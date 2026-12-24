@@ -3,7 +3,7 @@
 use std::{collections::HashSet, mem, ops::Range, sync::Arc};
 
 use rustide_user_interface::{RowExpansion, StatePart, TreeRow, TreeStatus};
-use rustide_workspace::{NodeId, NodeKey, NodeKind, SearchedTree, SolutionNode, SolutionTree};
+use rustide_workspace::{NodeId, NodeKey, SearchedTree, SolutionNode, SolutionTree};
 use serde_json::{Value, json};
 
 use crate::{
@@ -263,7 +263,7 @@ impl ExplorerTree {
     fn tree_row(&self, row: VisibleNode, node: &SolutionNode, status: Option<TreeStatus>) -> TreeRow {
         TreeRow {
             expansion: self.row_expansion(row),
-            is_bold: node.kind() == NodeKind::Solution,
+
             highlights: self.searched().and_then(|searched| searched.highlights(row.node_id)).unwrap_or_default().to_vec(),
             status,
             ..TreeRow::new(row.depth, node.text().to_owned(), node_icon(node.kind()))

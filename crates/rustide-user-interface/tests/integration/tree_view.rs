@@ -2,11 +2,13 @@
 
 use std::{cell::RefCell, collections::BTreeSet, ops::Range, rc::Rc, time::Duration};
 
-use gpui::{Bounds, KeyDownEvent, Keystroke, Modifiers, MouseButton, ScaledPixels, TestAppContext, VisualTestContext, point, px, size};
+use gpui::{
+    Bounds, Entity, KeyDownEvent, Keystroke, Modifiers, MouseButton, ScaledPixels, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, px, size,
+};
 use rustide_commands::{Command, CommandId};
 use rustide_text::ByteOffset;
 use rustide_theme::{LogicalPixels, Theme, ThemeColor};
-use rustide_user_interface::{ActiveTheme, CommandDispatcher, RowExpansion, TreeRow, TreeRowButton, TreeView, TreeViewEvent, to_color};
+use rustide_user_interface::{ActiveTheme, CommandDispatcher, ListScrollBar, RowExpansion, TreeRow, TreeRowButton, TreeView, TreeViewEvent, to_color};
 
 /// Returns `count` rows at alternating depths.
 fn rows(count: usize) -> Vec<TreeRow> {
@@ -256,6 +258,216 @@ fn set_rows_when_the_scroll_bar_has_its_own_name_should_show_it_under_that_name_
 
     // Assert
     assert_eq!(shown, [(false, false), (false, true)]);
+}
+
+/// A name that is wider than the windows of these tests.
+const LONG_NAME: &str = "A name of a row that is so long that no window of these tests is wide enough to show the whole of it at once.txt";
+
+/// Returns a window of `width` by `height` with a tree that scrolls to the side and shows `rows`.
+fn side_scrolling_tree(context: &mut TestAppContext, rows: Vec<TreeRow>, (width, height): (f32, f32)) -> (Entity<TreeView>, &mut VisualTestContext) {
+    context.update(|app| app.set_global(ActiveTheme(Theme::dark())));
+    let (tree_view, window) = context.add_window_view(|_, _| TreeView::new().with_side_scrolling());
+    window.simulate_resize(size(px(width), px(height)));
+    window.update(|_, app| tree_view.update(app, |view, view_context| view.set_rows(rows, None, view_context)));
+    window.run_until_parked();
+    (tree_view, window)
+}
+
+/// Turns a wheel to the side over the first row of the tree in `window`, by `distance`, which is less than zero to see more of the right.
+fn turn_to_the_side(window: &mut VisualTestContext, distance: f32) {
+    window.simulate_event(ScrollEvent {
+        position: point(px(120.0), row_middle(0)),
+        delta: ScrollDelta::Pixels(point(px(distance), px(0.0))),
+        ..ScrollEvent::default()
+    });
+    window.run_until_parked();
+}
+
+/// Covers SETREE-039: the horizontal scroll bar shows while a row in view is too wide, at the bottom and as high as the vertical one is wide.
+#[test]
+fn render_when_a_row_in_view_is_wider_than_the_tree_should_show_the_horizontal_scroll_bar() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let (tree_view, window) = side_scrolling_tree(&mut context, rows(3), (300.0, 200.0));
+    let with_short_rows = window.debug_bounds("tree-horizontal-scroll-bar").is_some();
+    let mut long_rows = rows(3);
+    long_rows[2].text = LONG_NAME.into();
+
+    // Act
+    window.update(|_, app| tree_view.update(app, |view, view_context| view.set_rows(long_rows, None, view_context)));
+    window.run_until_parked();
+
+    // Assert
+    let bar = window.debug_bounds("tree-horizontal-scroll-bar").expect("a row is too wide");
+    let has_vertical_bar = window.debug_bounds("tree-scroll-bar").is_some();
+    window.update(|_, app| tree_view.update(app, |view, view_context| view.set_rows(Vec::new(), None, view_context)));
+    window.run_until_parked();
+    assert!(!with_short_rows, "every row fits");
+    assert_eq!((bar.left(), bar.right(), bar.bottom()), (px(0.0), px(300.0), px(200.0)));
+    assert_eq!(bar.size.height, px(ListScrollBar::WIDTH));
+    assert!(!has_vertical_bar, "the rows are not taller than the tree");
+    assert!(window.debug_bounds("tree-horizontal-scroll-bar").is_none(), "there are no rows any more");
+}
+
+/// Covers SETREE-013 and SETREE-039: a tree that does not ask for it has no horizontal scroll bar, as the trees of other windows.
+#[test]
+fn render_when_a_tree_does_not_scroll_to_the_side_should_have_no_horizontal_scroll_bar() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let (tree_view, window) = context.add_window_view(|_, _| TreeView::new());
+    window.simulate_resize(size(px(300.0), px(200.0)));
+
+    // Act
+    window.update(|_, app| tree_view.update(app, |view, view_context| view.set_rows(vec![TreeRow::new(0, LONG_NAME, "file")], None, view_context)));
+    window.run_until_parked();
+
+    // Assert
+    let text = window.debug_bounds("tree-row-0-text").expect("the row is drawn");
+    assert!(window.debug_bounds("tree-horizontal-scroll-bar").is_none());
+    assert!(text.right() <= px(300.0), "its text ends inside the tree: {text:?}");
+}
+
+/// Covers SETREE-013 and SETREE-039: a wheel to the side moves whole rows as far as the end of the widest one, while the look of the selected one spans the
+/// tree.
+#[test]
+fn scroll_to_the_side_when_a_row_is_too_wide_should_move_the_rows_up_to_its_end() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let mut shown = rows(3);
+    shown[1].text = LONG_NAME.into();
+    let (tree_view, window) = side_scrolling_tree(&mut context, shown, (300.0, 200.0));
+    window.update(|_, app| tree_view.update(app, |view, view_context| view.set_selected(Some(1), view_context)));
+    window.run_until_parked();
+    let places = |drawn: &mut VisualTestContext| {
+        ["tree-row-0-chevron", "tree-row-0-text", "tree-row-1-text", "tree-row-1"].map(|part| drawn.debug_bounds(part).expect("it is drawn"))
+    };
+    let before = places(window);
+
+    // Act
+    turn_to_the_side(window, -40.0);
+    let after = places(window);
+    turn_to_the_side(window, -10_000.0);
+    let at_the_end = places(window);
+    turn_to_the_side(window, 10_000.0);
+    let back = places(window);
+
+    // Assert
+    let moved = |index: usize| after[index].left() - before[index].left();
+    assert!(before[2].right() > px(300.0), "the text is not cut short, only what is outside the tree is not seen: {:?}", before[2]);
+    assert_eq!([moved(0), moved(1), moved(2), moved(3)], [px(-40.0), px(-40.0), px(-40.0), px(0.0)]);
+    assert_eq!(after[3].size.width, px(300.0));
+    assert!(at_the_end[2].right() <= px(300.0) && at_the_end[2].right() > px(280.0), "the end of the text shows: {:?}", at_the_end[2]);
+    assert_eq!(back, before);
+}
+
+/// Covers SETREE-039: only the rows in view decide, and the tree goes back when none of them needs the room any more.
+#[test]
+fn render_when_the_wide_row_is_out_of_view_should_have_no_horizontal_scroll_bar() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let mut shown = rows(300);
+    shown[150].text = LONG_NAME.into();
+    let (tree_view, window) = side_scrolling_tree(&mut context, shown, (300.0, 200.0));
+    let scroll_to = |drawn: &mut VisualTestContext, row: usize| {
+        drawn.update(|_, app| {
+            tree_view.update(app, |view, view_context| {
+                view.scroll_to_row(row);
+                view_context.notify();
+            });
+        });
+        drawn.run_until_parked();
+        (drawn.debug_bounds("tree-horizontal-scroll-bar"), drawn.debug_bounds("tree-scroll-bar"))
+    };
+
+    // Act
+    let (at_the_top, _) = scroll_to(window, 0);
+    let (at_the_row, vertical) = scroll_to(window, 150);
+    turn_to_the_side(window, -60.0);
+    let (after_it, _) = scroll_to(window, 299);
+    let (back_at_the_top, _) = scroll_to(window, 0);
+
+    // Assert
+    let first = window.debug_bounds("tree-row-0-chevron").expect("the first row is drawn");
+    let (across, down) = (at_the_row.expect("the wide row is in view"), vertical.expect("there are many rows"));
+    assert_eq!((at_the_top, after_it, back_at_the_top), (None, None, None));
+    assert_eq!((across.right(), down.bottom()), (down.left(), across.top()), "the bars end where the other one begins");
+    assert!(first.left() >= px(0.0), "the tree is not scrolled to the side any more: {first:?}");
+}
+
+/// Covers SETREE-039: a row that the scroll bar itself would cover does not make it come and go for ever, wherever the edge of the tree is.
+#[test]
+fn render_when_the_wide_row_is_at_the_edge_should_come_to_rest() {
+    for height in 100_u8..160 {
+        // Arrange
+        let mut context = TestAppContext::single();
+        let mut shown = rows(6);
+        shown[5].text = LONG_NAME.into();
+
+        // Act
+        let (_view, window) = side_scrolling_tree(&mut context, shown, (300.0, f32::from(height)));
+
+        // Assert
+        let is_in_view = f32::from(height) > 5.0 * Theme::dark().metrics.tree_row_height.get();
+        assert_eq!(window.debug_bounds("tree-horizontal-scroll-bar").is_some(), is_in_view, "height: {height}");
+    }
+}
+
+/// Covers SETREE-040: only the text of a row that is cut off, at either edge, has a tooltip, which stands over the row and inside the window.
+#[test]
+fn hover_when_the_text_of_a_row_is_cut_off_should_show_all_of_it_over_the_row() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let mut shown = rows(3);
+    shown[1].text = "A name that is not quite as wide as the window.txt".into();
+    let (_view, window) = side_scrolling_tree(&mut context, shown, (300.0, 200.0));
+    let hover = |drawn: &mut VisualTestContext, row: u16| {
+        drawn.simulate_mouse_move(point(px(120.0), px(190.0)), None, Modifiers::none());
+        drawn.run_until_parked();
+        drawn.simulate_mouse_move(point(px(80.0), row_middle(row)), None, Modifiers::none());
+        drawn.executor().advance_clock(Duration::from_secs(2));
+        drawn.run_until_parked();
+        drawn.debug_bounds("tooltip")
+    };
+
+    // Act
+    let short = hover(window, 0);
+    let cut_at_the_right = hover(window, 1);
+    window.simulate_mouse_move(point(px(120.0), px(150.0)), None, Modifiers::none());
+    turn_to_the_side(window, -10_000.0);
+    let cut_at_the_left = hover(window, 1);
+    window.simulate_resize(size(px(900.0), px(200.0)));
+    window.run_until_parked();
+    let whole = hover(window, 1);
+
+    // Assert
+    assert_eq!((short, whole), (None, None), "the whole text shows");
+    for (case, tooltip) in [("right", cut_at_the_right), ("left", cut_at_the_left)] {
+        let shown_tooltip = tooltip.expect("a part of the text is outside the tree");
+        assert!(shown_tooltip.top() <= row_middle(1) && shown_tooltip.bottom() >= row_middle(1), "{case}: over the row: {shown_tooltip:?}");
+        assert!(shown_tooltip.left() >= px(0.0), "{case}: inside the window: {shown_tooltip:?}");
+    }
+}
+
+/// Covers SETREE-041: a row under the pointer looks as before, at once and later.
+#[test]
+fn hover_when_a_tree_does_not_mark_the_row_under_the_pointer_should_change_nothing() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let (_view, window) = side_scrolling_tree(&mut context, rows(3), (300.0, 200.0));
+    let painted =
+        |drawn: &mut VisualTestContext| drawn.update(|shown, _| shown.painted_quads().iter().map(|quad| (quad.bounds, quad.background)).collect::<Vec<_>>());
+    let before = painted(window);
+
+    // Act
+    window.simulate_mouse_move(point(px(80.0), row_middle(1)), None, Modifiers::none());
+    window.run_until_parked();
+    let at_once = painted(window);
+    window.executor().advance_clock(Duration::from_secs(3));
+    window.run_until_parked();
+
+    // Assert
+    assert_eq!(at_once, before);
+    assert_eq!(painted(window), before);
 }
 
 /// Covers GITCHANGES-053 and SETREE-034: Left and Right expand and collapse the selected row, go to its first child and to its parent, and do nothing on a leaf

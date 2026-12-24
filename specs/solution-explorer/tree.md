@@ -46,11 +46,27 @@ Examples in this spec use a neutral solution: `SampleSolution` with a web projec
 - **SETREE-011** — The root row (the solution) shows no chevron. Its children start one indentation step to the
   right of it. It is always expanded: neither a double click nor a key collapses it (observed 2026-12-23), and the command
   that collapses a node refuses it and says why (decision).
-- **SETREE-012** — Node text is drawn in the regular UI font, in near-white. The solution row's text is bold.
-- **SETREE-013** — Text that does not fit is cut off at the right edge of the tree, with no ellipsis.
+- **SETREE-012** — Node text is drawn in the regular UI font, in near-white. The solution row's text is in the regular weight
+  too (observed 2026-12-23).
+- **SETREE-013** — Text that does not fit is cut off at the right edge of the tree, with no ellipsis. The user can scroll to
+  it (SETREE-039), and the full text shows in a tooltip (SETREE-040).
 - **SETREE-014** — When the rows are taller than the tree, a vertical scroll bar appears at the right edge of the tree.
   It has an arrow button at each end (a small filled triangle pointing up or down), a track and a thumb whose length
   is proportional to the visible fraction of the rows.
+- **SETREE-039** — **Horizontal scroll bar.** As soon as a visible row is wider than the tree, a horizontal scroll bar
+  appears at the bottom of the tree, as high as the vertical one is wide, with the same parts (observed 2026-12-23).
+  - The rows in view decide, so it comes and goes while the user scrolls up and down, and the rest of the tree need not be
+    measured (decision). When the widest row in view needs less than the tree is scrolled to the side, the tree goes back as
+    far as that row needs (decision).
+  - The rows move as a whole, chevrons and icons included. The fill and border of a selected row go on to span the width of
+    the tree (decision).
+  - A wheel that turns to the side, or with Shift, scrolls to the side (decision, as in the lists with columns).
+  - Where both bars show, the square between them has the color of their tracks. (Observed: it is light gray, but its
+    color was not measured, so this is a decision until it is.)
+- **SETREE-040** — **Tooltip of a cut-off row.** When the pointer rests on the text of a row that is cut off at either edge
+  of the tree, a tooltip over the row shows the full text in one line, moved to the left as far as it must to fit
+  (observed 2026-12-23; that it stays inside the window, as every tooltip does, is a decision). A row whose text shows as a
+  whole has no tooltip (observed 2026-12-23).
 
 ### Root node
 
@@ -118,6 +134,7 @@ Examples in this spec use a neutral solution: `SampleSolution` with a web projec
   node's text in its usual near-white (see Measurements). Seen in one capture, on an expanded node at depth one with
   its children shown below it. That capture does not show whether the tree had keyboard focus; how a selected row looks
   without keyboard focus is an open question.
+- **SETREE-041** — A row under the pointer does not change, neither at once nor later (observed 2026-12-23).
 - **SETREE-033** — **Keys and double click.** While the tree has the keyboard focus, Up Arrow and Down Arrow select the
   row above or below and scroll it into view, stopping at the first and the last row (Down Arrow observed in the
   searched tree, SESEARCH-024, which behaves like the full tree by SESEARCH-026; the rest inferred). Enter, and a double
@@ -278,7 +295,9 @@ appearance is recorded here.
   icon. Rustide must draw its own container metaphor and must not use the container vendor's logo.
 - Keeping expanded nodes between sessions (open question 8).
 - Selecting several rows (open question 4): one row is selected at a time, because every command on the selection acts on
-  one node.
+  one node. When it comes, every selected row has the look of SETREE-031 with a border of its own, also next to another
+  selected row (observed 2026-12-23).
+- The bold name of the startup project (open question 1): the tree gets no word of which project that is.
 
 ## Open questions
 

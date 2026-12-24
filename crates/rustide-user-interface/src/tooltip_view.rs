@@ -79,6 +79,26 @@ impl TooltipView {
         }
     }
 
+    /// Returns a tooltip builder for a text that is drawn whole at `drawn` and can be seen only inside of `visible`, as in a tree that scrolls to the side, for
+    /// gpui's `tooltip` method (SETREE-040). When the pointer rests on it and a part of it is outside, the tooltip shows `text` in one line over what is drawn,
+    /// moved to the left as far as it must to stay inside the window; otherwise nothing shows.
+    pub(crate) fn builder_over_text_out_of_view(
+        text: SharedString,
+        drawn: ToolbarButtonBounds,
+        visible: ToolbarButtonBounds,
+    ) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+        move |_, app| {
+            let is_outside = |(text_bounds, view): &(Bounds<Pixels>, Bounds<Pixels>)| text_bounds.left() < view.left() || text_bounds.right() > view.right();
+            let Some((text_bounds, view)) = drawn.get().zip(visible.get()).filter(is_outside) else { return app.new(|_| EmptyView).into() };
+            let metrics = ActiveTheme::of(app).metrics;
+            // The letters of the tooltip stand on those of the row. It opens below an edge that is as far above as the usual gap.
+            let left = text_bounds.left().max(view.left()) - px(metrics.tooltip_text_inset.get());
+            let top = text_bounds.center().y - px(metrics.tooltip_height.get() / 2.0 + metrics.tooltip_gap.get());
+            let target = Some(Bounds::new(point(left, top), size(px(0.0), px(0.0))));
+            app.new(|_| Self { text: text.clone(), target, shape: false.into() }).into()
+        }
+    }
+
     /// Returns the box in `colors`, without the text.
     fn render_box(theme: &Theme, colors: TooltipColors) -> Div {
         let (fill, border, text) = colors.of(&theme.colors);

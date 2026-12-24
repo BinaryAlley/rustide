@@ -2,7 +2,7 @@
 
 use std::{collections::BTreeSet, time::Duration};
 
-use gpui::{KeyDownEvent, Keystroke, Modifiers, VisualTestContext, px, size};
+use gpui::{KeyDownEvent, Keystroke, Modifiers, VisualTestContext, point, px, size};
 use rustide_commands::CommandOutcome;
 use serde_json::{Value, json};
 
@@ -475,6 +475,34 @@ fn arrow_keys_when_the_next_row_is_out_of_view_should_scroll_it_into_view() {
     assert!(is_drawn, "the selected row is in view");
     assert!(!is_next_drawn, "the tree scrolled no further than it had to");
     assert_eq!(bounds_of(&mut window, row_selector(0)).top(), top, "back at the top");
+}
+
+/// Covers SETREE-039 and SETREE-040: the tree has a horizontal scroll bar while a name is too wide for it, and that name a tooltip.
+#[test]
+fn tree_when_a_name_is_wider_than_it_should_scroll_to_the_side_and_show_the_name_in_a_tooltip() {
+    // Arrange
+    let mut shell = SearchShell::with_solution().expect("the shell can be set up");
+    let long = format!("{}.cs", "AnInvoiceWithAVeryLongName".repeat(12));
+    shell.load.evaluate_project_with("Sample.Library", &[&long]);
+    let mut window = shell.open_window();
+    window.simulate_resize(size(px(900.0), px(500.0)));
+    shell.run_on(EXPAND_NODE, "Sample.Library");
+    window.run_until_parked();
+    let rows = shell.rows();
+    let mut has_tooltip = |name: &str| {
+        let row = rows.iter().position(|text| text.trim() == name).expect("the node is shown");
+        let start = bounds_of(&mut window, row_selector(row));
+        window.simulate_mouse_move(point(start.left() + px(100.0), start.center().y), None, Modifiers::none());
+        wait(&window, Duration::from_secs(2));
+        window.debug_bounds("tooltip").is_some()
+    };
+
+    // Act
+    let tooltips = [has_tooltip("Sample.App"), has_tooltip(&long)];
+
+    // Assert
+    assert_eq!(tooltips, [false, true], "only the long name is cut off");
+    assert!(window.debug_bounds("tree-horizontal-scroll-bar").is_some());
 }
 
 /// Covers SETREE-033: Enter expands and collapses a node that has children, opens a file, and does nothing to any other node.

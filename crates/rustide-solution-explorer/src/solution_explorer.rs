@@ -114,7 +114,7 @@ impl SolutionExplorer {
         let providers = SolutionExplorerProviders::global(app);
         let explorer = app.new(|context: &mut Context<'_, Self>| {
             let focus_handle = context.focus_handle();
-            let tree_view = context.new(|_| TreeView::new().with_focus_handle(focus_handle.clone()));
+            let tree_view = context.new(|_| TreeView::new().with_side_scrolling().with_focus_handle(focus_handle.clone()));
             let subscriptions = vec![
                 context.observe(solution, |this, changed_solution, context| this.show_tree(changed_solution.read(context).tree(), context)),
                 context.subscribe(&tree_view, |this, _, event: &TreeViewEvent, context| this.handle_tree_event(*event, context)),

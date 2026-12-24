@@ -237,6 +237,21 @@ fn tree_rows_when_a_range_is_asked_for_should_build_only_those_rows_with_their_h
     assert_eq!(highlight_counts, [0, 0, 0, 1, 1], "parents have none");
 }
 
+/// Covers SETREE-012: no row is bold, not even that of the solution.
+#[test]
+fn tree_rows_when_called_should_have_every_text_in_the_regular_weight() {
+    // Arrange
+    let mut tree = ExplorerTree::full(sample_tree("more.md"));
+    let source = node(&tree, "src");
+    tree.set_expanded(source, true);
+
+    // Act
+    let rows = tree.tree_rows(0..100);
+
+    // Assert
+    assert_eq!(rows.iter().map(|row| row.is_bold).collect::<Vec<_>>(), [false; 5]);
+}
+
 /// Covers SETREE-034: what Left and Right Arrow do to each kind of selected node.
 #[test]
 fn arrow_step_when_a_node_is_selected_should_expand_collapse_or_go_to_a_relative() {

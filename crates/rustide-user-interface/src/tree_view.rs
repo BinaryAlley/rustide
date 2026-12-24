@@ -6,7 +6,7 @@ use std::{cell::Cell, collections::BTreeSet, fmt, ops::Range, rc::Rc};
 use gpui::{
     AnyElement, App, Bounds, Context, Div, ElementId, Entity, EventEmitter, FocusHandle, FontWeight, HighlightStyle, InteractiveElement as _, IntoElement,
     KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement as _, Pixels, Point, Render, ScrollStrategy, SharedString, Stateful,
-    StatefulInteractiveElement as _, StrikethroughStyle, Styled as _, StyledText, UniformListScrollHandle, Window, canvas, div, point,
+    StatefulInteractiveElement as _, StrikethroughStyle, Styled as _, StyledText, UniformList, UniformListScrollHandle, Window, canvas, div, point,
     prelude::FluentBuilder as _, px, transparent_black, uniform_list,
 };
 use rustide_commands::CommandId;
@@ -14,7 +14,7 @@ use rustide_theme::{LogicalPixels, Theme, ThemeColor};
 
 use crate::{
     ActiveTheme, CommandDispatcher, RowExpansion, ToolbarButtonBounds, TooltipView, TreeRow, TreeRowButton, icon, icon_of_size, list_scroll_bar::ListScrollBar,
-    to_color, to_pixels, triangle::triangle,
+    side_scroll::SideScroll, to_color, to_pixels, triangle::triangle,
 };
 
 /// The space left of the chevron slot of a row at depth 0.
@@ -135,6 +135,10 @@ struct RowMarks {
     hovered_row: Option<usize>,
     /// Whether the row under the pointer is drawn with a fill.
     marks_row_under_pointer: bool,
+    /// How far to the right the rows are drawn, zero or less, in a tree that scrolls to the side; `None` in any other.
+    side_offset: Option<Pixels>,
+    /// Where the rows are drawn in the window.
+    viewport_bounds: ToolbarButtonBounds,
     /// The sizes the rows are laid out with.
     geometry: RowGeometry,
     /// The colors the rows are drawn with.
@@ -150,6 +154,15 @@ enum StatusSlot {
     Shown,
     /// The rows have no status glyph slot.
     Hidden,
+}
+
+/// What a [`TreeView`] does with rows that are wider than it is (SETREE-013).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WideRows {
+    /// Their texts end with an ellipsis.
+    EndWithEllipsis,
+    /// Their texts are cut off at the edge of the tree, which can be scrolled to the side.
+    ScrollToTheSide,
 }
 
 /// A tree whose rows the owner flattens. The owner either hands all of them over or says how to build those at a range of
@@ -195,6 +208,12 @@ pub struct TreeView {
     scroll: UniformListScrollHandle,
     /// The list's scroll bar.
     scroll_bar: ListScrollBar,
+    /// What happens to rows that are wider than the tree.
+    wide_rows: WideRows,
+    /// How far the rows are scrolled to the side, with the scroll bar for it.
+    side_scroll: SideScroll,
+    /// How wide the widest row in view was when the rows were drawn last, in a tree that scrolls to the side.
+    widest_row: Rc<Cell<Pixels>>,
     /// The columns of the list view, when the tree can show its rows with headings (GITCHANGES-081).
     columns: Option<TreeColumns>,
     /// Whether the columns and their headings are shown now.
@@ -234,6 +253,9 @@ impl TreeView {
             hover_fill: None,
             scroll: UniformListScrollHandle::new(),
             scroll_bar: ListScrollBar::default(),
+            wide_rows: WideRows::EndWithEllipsis,
+            side_scroll: SideScroll::new(),
+            widest_row: Rc::default(),
             columns: None,
             are_columns_shown: false,
             sorting: None,
@@ -284,6 +306,16 @@ impl TreeView {
     #[must_use]
     pub fn without_status_slot(mut self) -> Self {
         self.status_slot = StatusSlot::Hidden;
+        self
+    }
+
+    /// Returns the view that scrolls to the side when a row in view is wider than the tree, with a scroll bar at its bottom called
+    /// `{name}-horizontal-scroll-bar` in debug selectors. The texts of its rows are cut off at its edge without an ellipsis, and show whole in a tooltip then
+    /// (SETREE-013, SETREE-039, SETREE-040). It is for rows of a chevron, an icon and a text: buttons, letters and second columns would not stay at the right
+    /// edge. Without this, texts that do not fit end with an ellipsis.
+    #[must_use]
+    pub fn with_side_scrolling(mut self) -> Self {
+        self.wide_rows = WideRows::ScrollToTheSide;
         self
     }
 
@@ -543,42 +575,50 @@ impl Render for TreeView {
     fn render(&mut self, window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
         let theme = ActiveTheme::of(context);
         let entity = context.entity();
-        let build_rows = Rc::clone(&self.rows.build_rows);
         let is_focused = self.focus_handle.as_ref().is_none_or(|focus_handle| focus_handle.is_focused(window));
         let columns = self.columns.filter(|_| self.are_columns_shown);
+        if self.rows.row_count == 0 {
+            // No row is drawn that would say so.
+            self.widest_row.set(px(0.0));
+        }
+        let needed_width = self.widest_row.get();
+        self.side_scroll.stay_inside(needed_width);
         let marks = self.row_marks(&theme, columns, is_focused);
-        let has_status_slot = self.status_slot == StatusSlot::Shown;
         let row_text_color = to_color(marks.colors.text);
         let background = if self.has_names_only { theme.colors.dialog_fill } else { theme.colors.tool_window_background };
-        let list_theme = theme.clone();
         let name = self.name.clone();
-        let rows_name = name.clone();
         let scroll_bar_selector = self.scroll_bar_name.clone().unwrap_or_else(|| format!("{name}-scroll-bar").into());
         let scroll_bar = self
             .scroll_bar
             .is_needed(&self.scroll.0.borrow().base_handle)
             .then(|| self.scroll_bar.render(&self.scroll.0.borrow().base_handle, scroll_bar_selector, |view: &mut Self| &mut view.scroll_bar, &theme, context));
-        let listed_entity = entity.clone();
-        let listed_marks = marks.clone();
-        let list = uniform_list(SharedString::from(format!("{name}-rows")), self.rows.row_count, move |range, list_window, app| {
-            let rows = build_rows(range.clone(), app);
-            let renderer =
-                RowRenderer { entity: &listed_entity, name: &rows_name, marks: &listed_marks, has_status_slot, theme: &list_theme, window: list_window, app };
-            range.zip(&rows).map(|(index, row)| renderer.render(index, row)).collect()
-        })
-        .track_scroll(&self.scroll)
-        .size_full();
+        let right_inset = px(if scroll_bar.is_some() { ListScrollBar::WIDTH } else { 0.0 });
+
+        let list = self.render_list(&marks, &theme, &entity);
         let in_step = self.scroll_bar.keep_in_step(&self.scroll.0.borrow().base_handle, scroll_bar.is_some(), context);
-        let list_area = div().size_full().pr(px(if scroll_bar.is_some() { ListScrollBar::WIDTH } else { 0.0 })).child(list);
+        let to_the_side = self.scrolls_to_the_side().then(|| self.side_scroll.track(needed_width, right_inset));
+        let side_in_step =
+            self.scrolls_to_the_side().then(|| div().child(self.keep_widest_row_in_step(needed_width, context)).child(self.side_scroll.keep_in_step(context)));
+        let list_area = div().size_full().pr(right_inset).child(list);
         let recorded_bounds = Rc::clone(&self.viewport_bounds);
-        let row_area = canvas(move |drawn, _, _| recorded_bounds.set(Some(drawn)), |_, (), _, _| {})
-            .absolute()
-            .top_0()
-            .left_0()
-            .bottom_0()
-            .right(px(if scroll_bar.is_some() { ListScrollBar::WIDTH } else { 0.0 }));
+        let row_area = canvas(move |drawn, _, _| recorded_bounds.set(Some(drawn)), |_, (), _, _| {}).absolute().top_0().left_0().bottom_0().right(right_inset);
         let headings = self.heading_row(columns, &marks, &name, &theme, &entity);
-        let frame = div().relative().flex_1().min_h_0().w_full().child(row_area).child(list_area).child(in_step).children(scroll_bar);
+        let frame = div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .child(row_area)
+            .children(to_the_side)
+            .child(list_area)
+            .child(in_step)
+            .children(side_in_step)
+            .children(scroll_bar);
+        // The square between the two scroll bars has the color of their tracks (SETREE-039).
+        let side_scroll_bar = self
+            .side_scroll
+            .render_bar(&name, right_inset, |view: &mut Self| &mut view.side_scroll.bar, &theme, context)
+            .map(|bar| div().flex_none().w_full().bg(to_color(theme.colors.scroll_bar_track)).child(bar));
         div()
             .id(SharedString::from(format!("{name}-view")))
             .flex()
@@ -594,10 +634,62 @@ impl Render for TreeView {
             }))
             .children(headings)
             .child(frame)
+            .children(side_scroll_bar)
     }
 }
 
 impl TreeView {
+    /// Returns whether rows that are wider than the tree can be scrolled to the side.
+    fn scrolls_to_the_side(&self) -> bool {
+        self.wide_rows == WideRows::ScrollToTheSide
+    }
+
+    /// Returns the list of the rows in view, which stand out as `marks` say.
+    fn render_list(&self, marks: &RowMarks, theme: &Theme, entity: &Entity<Self>) -> UniformList {
+        let (build_rows, row_count) = (Rc::clone(&self.rows.build_rows), self.rows.row_count);
+        let (name, marks, theme, entity) = (self.name.clone(), marks.clone(), theme.clone(), entity.clone());
+        let has_status_slot = self.status_slot == StatusSlot::Shown;
+        let list_id = SharedString::from(format!("{name}-rows"));
+        let side = self.scrolls_to_the_side().then(|| (Rc::clone(&self.widest_row), self.rows_beside_side_scroll_bar(&theme)));
+        let mut list = uniform_list(list_id, row_count, move |range, list_window, app| {
+            let beside = side.as_ref().map_or(0, |(_, count)| *count);
+            let measured = range.start.saturating_sub(beside)..range.end.saturating_add(beside).min(row_count);
+            let rows = build_rows(measured.clone(), app);
+            let renderer = RowRenderer { entity: &entity, name: &name, marks: &marks, has_status_slot, theme: &theme, window: list_window, app };
+            if let Some((widest_row, _)) = &side {
+                widest_row.set(rows.iter().map(|row| renderer.needed_width(row)).fold(px(0.0), Pixels::max));
+            }
+            measured.zip(&rows).filter(|(index, _)| range.contains(index)).map(|(index, row)| renderer.render(index, row)).collect()
+        })
+        .track_scroll(&self.scroll)
+        .size_full();
+        // Otherwise a wheel that turns to the side scrolls up and down.
+        list.style().restrict_scroll_to_axis = self.scrolls_to_the_side().then_some(true);
+        list
+    }
+
+    /// Returns how many rows above and below those in view the horizontal scroll bar can cover. Their widths count while it shows, because it would go and come
+    /// again and again if the row that needs it were the one that it covers.
+    fn rows_beside_side_scroll_bar(&self, theme: &Theme) -> usize {
+        if self.side_scroll.is_bar_needed() { usize::from(px((ListScrollBar::WIDTH / self.row_geometry(theme).row_height.get()).ceil())) } else { 0 }
+    }
+
+    /// Returns an element without a size that draws the tree again when its widest row in view turns out to need another width than `needed_width`, with which
+    /// it is drawn now. It comes after the rows, because which of them are in view is known only once they were laid out.
+    fn keep_widest_row_in_step(&self, needed_width: Pixels, context: &Context<'_, Self>) -> impl IntoElement + use<> {
+        let (widest_row, view) = (Rc::clone(&self.widest_row), context.weak_entity());
+        let check = move |_: Bounds<Pixels>, _: &mut Window, app: &mut App| {
+            if widest_row.get() != needed_width {
+                app.defer(move |later_app| {
+                    if view.update(later_app, |_, view_context| view_context.notify()).is_err() {
+                        tracing::debug!("a tree is gone");
+                    }
+                });
+            }
+        };
+        canvas(check, |_, (), _, _| {}).absolute().size_0()
+    }
+
     /// Returns the heading row when the columns are shown, with an arrow after the heading that is sorted.
     fn heading_row(&self, columns: Option<TreeColumns>, marks: &RowMarks, name: &str, theme: &Theme, entity: &Entity<Self>) -> Option<AnyElement> {
         columns.map(|shown| {
@@ -616,6 +708,8 @@ impl TreeView {
             has_names_only: self.has_names_only,
             hovered_row: self.hovered_row,
             marks_row_under_pointer: self.marks_row_under_pointer,
+            side_offset: self.scrolls_to_the_side().then(|| self.side_scroll.offset()),
+            viewport_bounds: Rc::clone(&self.viewport_bounds),
             geometry: self.row_geometry(theme),
             colors: self.row_colors(theme),
             columns,
@@ -786,6 +880,10 @@ impl RowRenderer<'_> {
     /// Returns the slot of the row's chevron, with the chevron, its not-implemented wash and its click handler when the row has one.
     fn chevron_slot(&self, index: usize, row: &TreeRow) -> Div {
         let mut slot = div().w(px(CHEVRON_SLOT)).h_full().flex().items_center().justify_center().flex_none();
+        // What follows in the row moves with it.
+        if let Some(offset) = self.marks.side_offset {
+            slot = slot.ml(offset);
+        }
         let Some(name) = row.expansion.icon_name() else { return slot };
         let wash = to_color(self.theme.colors.not_implemented_icon_wash);
         let selector_name = self.name.clone();
@@ -826,6 +924,37 @@ impl RowRenderer<'_> {
             .into_any_element()
     }
 
+    /// Returns how wide `row` has to be to show its whole text, in a tree that scrolls to the side.
+    fn needed_width(&self, row: &TreeRow) -> Pixels {
+        let metrics = &self.theme.metrics;
+        let depth = f32::from(u16::try_from(row.depth).unwrap_or(u16::MAX));
+        let status = if self.has_status_slot { metrics.tree_status_slot_width.get() } else { 0.0 };
+        let before_the_text = ROW_LEFT + depth * self.marks.geometry.indent.get() + CHEVRON_SLOT + status + metrics.icon_size.get() + ICON_TEXT_GAP;
+        // Measured in the style that the rows are drawn with, so that the scroll bar ends where the text does.
+        let mut style = self.window.text_style();
+        if row.is_bold {
+            style.font_weight = FontWeight::BOLD;
+        }
+        let font_size = style.font_size.to_pixels(self.window.rem_size());
+        let shaped = self.window.text_system().shape_line(row.text.clone(), font_size, &[style.to_run(row.text.len())], None);
+        (px(before_the_text + ROW_LEFT) + shaped.width()).ceil()
+    }
+
+    /// Returns the text `text` of the row at `index` in a tree that scrolls to the side: as wide as it needs, with a tooltip that shows it when it does not all
+    /// fit in the tree (SETREE-013, SETREE-040).
+    fn uncut_text(&self, index: usize, text: Div, row: &TreeRow, highlights: TextHighlights) -> Stateful<Div> {
+        let bounds = ToolbarButtonBounds::default();
+        let bounds_cell = Rc::clone(&bounds);
+        let recorder = canvas(move |drawn, _, _| bounds_cell.set(Some(drawn)), |_, (), _, _| {}).absolute().top_0().left_0().size_full();
+        text.id(ElementId::Name(format!("{}-row-{index}-text", self.name).into()))
+            .relative()
+            .flex_none()
+            .whitespace_nowrap()
+            .child(StyledText::new(row.text.clone()).with_highlights(highlights))
+            .child(recorder)
+            .tooltip(TooltipView::builder_over_text_out_of_view(row.text.clone(), bounds, Rc::clone(&self.marks.viewport_bounds)))
+    }
+
     /// Returns the text of the row at `index`, with the space it may take and its not-implemented look when `is_implemented` is false.
     fn text_area(&self, index: usize, row: &TreeRow, is_implemented: bool) -> Div {
         let colors = &self.theme.colors;
@@ -845,6 +974,10 @@ impl RowRenderer<'_> {
             .min_w_0()
             .line_height(px(self.theme.metrics.search_match_height.get()))
             .text_color(text_color);
+        if self.marks.side_offset.is_some() {
+            let text = if row.is_bold { text.font_weight(FontWeight::BOLD) } else { text };
+            return div().flex_1().min_w_0().flex().flex_row().items_center().child(self.uncut_text(index, text, row, highlights));
+        }
         let suffix_parts = row.dimmed_suffix_start.and_then(|start| {
             let name = row.text.get(..start.get())?;
             let suffix = row.text.get(start.get()..)?;
