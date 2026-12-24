@@ -5143,6 +5143,7 @@ name = "rustide-task-list-window"
 version = "0.0.0"
 dependencies = [
  "gpui",
+ "parking_lot",
  "regex",
  "rustide-commands",
  "rustide-editor",

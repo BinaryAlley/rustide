@@ -11,6 +11,7 @@ use std::{
     time::SystemTime,
 };
 
+use parking_lot::Mutex;
 use rustide_editor::StructureProvider;
 use rustide_editor_view::StructureProviders;
 use rustide_platform::PathDestination;
@@ -90,6 +91,11 @@ pub(crate) struct FileRecords {
     left_out: HashMap<FileKey, bool>,
 }
 
+/// The files that looks have finished since the last look that came to its end, so that the next one need not look through them again when these are
+/// stopped (TASKLIST-025). Looks share it: one that is being stopped may still add the file that it is at.
+#[derive(Debug, Default)]
+pub(crate) struct FinishedFiles(Mutex<HashMap<FileKey, FileRecord>>);
+
 /// A document that is open.
 #[derive(Debug, Clone)]
 pub(crate) struct OpenDocument {
@@ -131,6 +137,8 @@ pub(crate) struct TaskScan {
     pub(crate) ids: Arc<TaskIds>,
     /// Whether it is to stop before the next file, because nobody wants what it finds any more (TASKLIST-025).
     pub(crate) is_stopped: Arc<AtomicBool>,
+    /// What stopped looks had finished, to which this one adds.
+    pub(crate) finished: Arc<FinishedFiles>,
 }
 
 /// A file that a look goes through.
@@ -151,6 +159,18 @@ struct LookedFile<'scan> {
     open_place: Option<&'scan PathDestination>,
     /// What was known of it before, if it was on the same side then: open to agents or not.
     known: Option<&'scan FileRecord>,
+}
+
+impl FinishedFiles {
+    /// Returns what a look has found in the file `key`, if one has finished it.
+    fn get(&self, key: &FileKey) -> Option<FileRecord> {
+        self.0.lock().get(key).cloned()
+    }
+
+    /// Takes note of `record`, which a look has just found.
+    fn add(&self, record: FileRecord) {
+        self.0.lock().insert(record.file.key.clone(), record);
+    }
 }
 
 impl TaskIds {
@@ -314,8 +334,8 @@ impl TaskScan {
     /// Returns what is known of the file `looked` after a look at its open document with `text`, in which `provider` says where the comments are.
     fn document_record(&self, looked: LookedFile<'_>, text: &TextSnapshot, provider: &dyn StructureProvider) -> FileRecord {
         let source = TaskSource::Document(text.version());
-        if let Some(same) = self.unchanged(looked.known, source) {
-            return FileRecord { file: Arc::clone(looked.file), ..same.clone() };
+        if let Some(same) = self.unchanged(looked, source) {
+            return FileRecord { file: Arc::clone(looked.file), ..same };
         }
         let found = if self.finder.may_have_tasks(&text.to_text()) { self.finder.tasks_in(text, provider) } else { Vec::new() };
         self.record(looked, source, Some(found))
@@ -327,8 +347,8 @@ impl TaskScan {
         let path = looked.path_to_read();
         let stamp = FileStamp::of(path);
         let source = TaskSource::Disk(stamp);
-        if let Some(same) = self.unchanged(looked.known, source).filter(|_| stamp.is_some()) {
-            return FileRecord { file: Arc::clone(looked.file), ..same.clone() };
+        if let Some(same) = self.unchanged(looked, source).filter(|_| stamp.is_some()) {
+            return FileRecord { file: Arc::clone(looked.file), ..same };
         }
         let read = stamp.filter(|now| now.length <= LARGEST_FILE).and_then(|_| TextFile::read(path).ok());
         let found = read.map(|text_file| {
@@ -342,12 +362,12 @@ impl TaskScan {
     }
 
     /// Returns what is known of the file `looked` now that the tasks `found` were found in `source`, or that it could not be read, with `None`. Whether the
-    /// solution holds the file is for the caller to say.
+    /// solution holds the file is for the caller to say. The next look finds the record too, should this one be stopped.
     fn record(&self, looked: LookedFile<'_>, source: TaskSource, found: Option<Vec<FoundTask>>) -> FileRecord {
         let is_open_to_agents = looked.open_place.is_some();
         let is_unread = found.is_none();
         let tasks = self.with_ids(found.unwrap_or_default(), looked.known, is_open_to_agents);
-        FileRecord {
+        let record = FileRecord {
             file: Arc::clone(looked.file),
             source,
             first_edit: self.first_edit,
@@ -356,12 +376,18 @@ impl TaskScan {
             generation: self.finder.generation(),
             tasks,
             is_unread,
-        }
+        };
+        self.finished.add(record.clone());
+        record
     }
 
-    /// Returns `known` if it was found in `source` with the tokens of now, so that nothing has to be looked through again.
-    fn unchanged<'known>(&self, known: Option<&'known FileRecord>, source: TaskSource) -> Option<&'known FileRecord> {
-        known.filter(|record| record.source == source && record.generation == self.finder.generation())
+    /// Returns what is known of the file `looked`, or what a stopped look had found in it, if that was found in `source` with the tokens of now, so that
+    /// nothing has to be looked through again. What was found while the file was on the other side, open to agents or not, does not count.
+    fn unchanged(&self, looked: LookedFile<'_>, source: TaskSource) -> Option<FileRecord> {
+        let is_same = |record: &FileRecord| record.source == source && record.generation == self.finder.generation();
+        let is_on_the_same_side = |record: &FileRecord| record.is_open_to_agents == looked.open_place.is_some();
+        let of_a_stopped_look = || self.finished.get(&looked.file.key).filter(|record| is_same(record) && is_on_the_same_side(record));
+        looked.known.filter(|record| is_same(record)).cloned().or_else(of_a_stopped_look)
     }
 
     /// Returns the tasks `found` in a file, each with its id: the one of the task that said the same in `known`, in their order, or a new one

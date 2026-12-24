@@ -31,7 +31,7 @@ use crate::{
     task_grouping::{GROUPING_SETTING, TaskGrouping},
     task_list::{Task, TaskLists, TaskPlace},
     task_rows::{Arrangement, TaskRow, TaskRowKey, TaskRows},
-    task_scan::{FileRecords, OpenDocument, ScannedFiles, TaskIds, TaskScan},
+    task_scan::{FileRecords, FinishedFiles, OpenDocument, ScannedFiles, TaskIds, TaskScan},
     task_token::TOKENS_SETTING,
     task_view::{ChosenView, ScopeDocument, TaskScope, WINDOW_TITLE},
     token_finder::TokenFinder,
@@ -141,6 +141,8 @@ pub(crate) struct TaskListService {
     finder: Arc<TokenFinder>,
     /// What gives the new tasks their ids.
     ids: Arc<TaskIds>,
+    /// The files that looks have finished since the last one that came to its end (TASKLIST-025).
+    finished: Arc<FinishedFiles>,
     /// The scope (TASKLIST-035). It is the entire solution each time Rustide starts.
     scope: TaskScope,
     /// The text of the search box (TASKLIST-036).
@@ -244,6 +246,7 @@ impl TaskListService {
             given_current: None,
             finder: Arc::new(TokenFinder::new(&SettingsRegistry::get(context, &TOKENS_SETTING), 0)),
             ids: Arc::default(),
+            finished: Arc::default(),
             scope: TaskScope::default(),
             search: String::new(),
             sorting: None,
@@ -824,6 +827,8 @@ impl TaskListService {
             // A file that has no record is looked through later, with the text that it has then.
             Arc::make_mut(&mut self.edits).keep_from(|key| records.files.get(key.to_str()?).map(|record| record.first_edit));
             drop_in_background(mem::replace(&mut self.records, Arc::new(records)), context);
+            // The records have all of it now.
+            drop_in_background(mem::take(&mut self.finished), context);
         }
         let rows = TaskRows::new(done.lists.everything, Arc::new(done.arrangement), Arc::clone(&self.edits));
         let given_rows = match done.given_arrangement {
@@ -857,6 +862,7 @@ impl TaskListService {
             reads_everything: self.reads_everything(),
             ids: Arc::clone(&self.ids),
             is_stopped: Arc::clone(is_stopped),
+            finished: Arc::clone(&self.finished),
         }
     }
 

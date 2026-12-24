@@ -10,6 +10,7 @@ autotests = false
 
 [dependencies]
 gpui.workspace = true
+parking_lot.workspace = true
 regex.workspace = true
 rustide-commands.workspace = true
 rustide-editor.workspace = true

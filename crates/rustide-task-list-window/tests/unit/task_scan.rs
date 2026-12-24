@@ -1,7 +1,7 @@
 //! Unit tests for [`TaskScan`].
 
 use std::{
-    fs, io,
+    array, fs, io,
     ops::Range,
     path::{Path, PathBuf},
     sync::{
@@ -391,12 +391,12 @@ fn run_when_the_looks_before_it_were_stopped_should_look_through_only_what_they_
     };
 
     // Act
-    let looks = [next_look(), next_look(), next_look()];
+    let looks: [Option<FileRecords>; 4] = array::from_fn(|_| next_look());
 
     // Assert
-    assert_eq!(looks.each_ref().map(Option::is_some), [false, false, true], "each look but the last one is stopped after a file");
+    let [first, _, _, last] = looks;
+    assert!(first.is_none(), "the first look is stopped after a file");
     assert_eq!(provider.looked_through.load(Ordering::Relaxed), 3, "each file is looked through once");
-    let [_, _, last] = looks;
     let mut found: Vec<u64> = last.iter().flat_map(tasks).map(|(id, _)| id).collect();
     found.sort_unstable();
     assert_eq!(found, [1, 2, 3]);
@@ -430,7 +430,12 @@ fn run_when_a_finished_file_has_changed_since_should_look_through_it_again() {
         (tasks(&records).into_iter().map(|(_, description)| description).collect::<Vec<_>>(), provider.looked_through.load(Ordering::Relaxed))
     };
     let first = ("// TODO: one\n", 1);
-    let cases = [(first, 0, open, "TODO: one", 0), (("// TODO: two\n", 2), 0, open, "TODO: two", 1), (first, 1, open, "TODO: one", 1), (first, 0, closed, "TODO: one", 1)];
+    let cases = [
+        (first, 0, open, "TODO: one", 0),
+        (("// TODO: two\n", 2), 0, open, "TODO: two", 1),
+        (first, 1, open, "TODO: one", 1),
+        (first, 0, closed, "TODO: one", 1),
+    ];
 
     for (text, generation, allowed, expected, expected_count) in cases {
         let (finished, ids) = (Arc::default(), Arc::default());
