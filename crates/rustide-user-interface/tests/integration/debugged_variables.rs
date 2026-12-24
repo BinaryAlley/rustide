@@ -55,9 +55,9 @@ fn list_variables_when_the_program_is_paused_should_tell_the_subscribers_the_ans
     let debugged = DebuggedShell::new().expect("the shell can be set up");
     let told: Rc<RefCell<Vec<DebuggedVariables>>> = Rc::default();
     let receiver = Rc::clone(&told);
-    let service = debugged.command(|_, context| context.entity());
+    let emitter = debugged.command(|_, context| context.entity());
     let _subscription =
-        debugged.shell.context.update(|app| app.subscribe(&service, move |_, answer: &DebuggedVariables, _| receiver.borrow_mut().push(answer.clone())));
+        debugged.shell.context.update(|app| app.subscribe(&emitter, move |_, answer: &DebuggedVariables, _| receiver.borrow_mut().push(answer.clone())));
     let variable = |name: &str| json!({"name": name, "value": "1", "type": "int", "evaluateName": name, "variablesReference": 0});
     debugged.fake_adapter.set_frames(vec![frame(1, "Add")]);
     debugged.fake_adapter.set_variables(1, vec![variable("price"), variable("total")]);
