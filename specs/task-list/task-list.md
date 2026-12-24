@@ -152,8 +152,9 @@ a service that Rustide does not have yet; each such requirement says what is mis
   TASKLIST-030 (decision). The sorting is kept while Rustide runs. Holding Shift to sort by a further column
   (documented) is stage 2: the shared list shows one sorted column.
 - **TASKLIST-032** (stage 1) — Dragging the line between two headings changes a column's width, and the widths are
-  remembered (ERRORLIST-017; inferred). Dragging a heading to another place to move its column (documented) is stage 2:
-  the shared list cannot move columns yet.
+  remembered (ERRORLIST-017; inferred). Dragging a heading to another place moves its column (documented; asked for by
+  the operator, 2026-12-24). Both work as [../shell/list-columns.md](../shell/list-columns.md) says (LISTCOL-001 to
+  LISTCOL-012).
 - **TASKLIST-033** (stage 1) — **Show Columns** of the context menu is a submenu with a row for each column of
   TASKLIST-003, in that order, the first one named "Priority", with a check mark for each column shown (observed).
   Choosing a row shows or hides its column. The choice is remembered for the IDE (inferred).
@@ -211,7 +212,7 @@ a service that Rustide does not have yet; each such requirement says what is mis
   editor can open. When no task is left, nothing happens and the status bar says so: "The Task List shows no task."
   (decision, our words), unless that would tell automation of tasks that it is not given (TASKLIST-075).
 - **TASKLIST-043** (stage 1) — **Copy**, Ctrl+C in the list (observed in the context menu, with its icon), writes one
-  line for each selected task to the clipboard, in the order shown: the cells of the columns shown, with tabs between
+  line for each selected task to the clipboard, in the order shown: the cells of the columns shown, from left to right, with tabs between
   them, the priority as its word (decision). It is disabled while no task is selected.
 - **TASKLIST-044** (stage 1) — **Context menu** of a task and, the same, of a heading and of the empty part of the list
   (observed): Show Columns ▸, Grouping ▸, Lock column widths, a separator, Copy "Ctrl+C", a separator, Next Task,
@@ -249,6 +250,8 @@ a service that Rustide does not have yet; each such requirement says what is mis
   | `task-list.toggle-column` | `column`, an id of TASKLIST-003 | TASKLIST-033 |
   | `task-list.show-project-rank` | — | not implemented (TASKLIST-003) |
   | `task-list.lock-column-widths` | — | TASKLIST-034 |
+  | `task-list.move-column` | `column` and `before`, ids of TASKLIST-003 | LISTCOL-011 |
+  | `task-list.set-column-width` | `column`, an id of TASKLIST-003, and `width` | LISTCOL-011 |
   | `task-list.group-by` | `column`: `priority`, `project`, `path` or `file` | switches the level of that column on or off (TASKLIST-038) |
   | `task-list.toggle-group` | `group`, the name of a group as the window's state gives it | collapses or expands it |
   | `task-list.copy` | — | TASKLIST-043 |
@@ -383,8 +386,8 @@ a service that Rustide does not have yet; each such requirement says what is mis
     Of two names that differ only in capitals the first counts. TODO is always a token: a list without it gets it
     back, with Normal (documented: it cannot be deleted or renamed, only its priority changes). A value that is no
     such list counts as if the user had chosen nothing.
-  - `task-list.columns`: which columns are hidden, their widths, and whether the widths are locked (TASKLIST-032 to
-    TASKLIST-034).
+  - `task-list.columns`: which columns are hidden, their widths and order, and whether the widths are locked
+    (TASKLIST-032 to TASKLIST-034).
   - `task-list.grouping`: the columns that the tasks are grouped by, from the outermost to the innermost and joined with
     "-then-", or none (TASKLIST-038). A value that names a column twice, or one that there is not, counts as if the user
     had chosen nothing.

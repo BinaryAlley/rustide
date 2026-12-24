@@ -5,6 +5,7 @@ mod agent_edge_cases;
 mod agent_going;
 mod agent_limits;
 mod agent_probes;
+mod arranging_columns;
 mod automation_view;
 mod changing_sides;
 mod edit_menu_copy;

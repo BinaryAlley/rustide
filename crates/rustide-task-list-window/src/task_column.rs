@@ -1,13 +1,25 @@
 //! The [`TaskColumn`] type: a column of the Task List (TASKLIST-003), and how the user arranged them (TASKLIST-032 to TASKLIST-034).
 
-use rustide_user_interface::{ColumnArrangement, Setting};
+use rustide_commands::CommandId;
+use rustide_user_interface::{ArrangedColumns, ColumnArrangement, Setting};
 
 /// How the user arranged the columns (TASKLIST-070).
 pub(crate) const COLUMNS_SETTING: Setting<ColumnArrangement> = Setting {
     name: "task-list.columns",
     default: ColumnArrangement::DEFAULT,
-    description: "The columns of the Task List: the hidden ones, the widths of those that were dragged, and whether the widths are locked.",
+    description: "The columns of the Task List: the hidden ones, their order, the widths of those that were dragged, and whether the widths are locked.",
 };
+
+/// The ids of every column, left to right as the list has them before the user moves one.
+const COLUMN_IDS: &[&str] = &[
+    TaskColumn::Priority.id(),
+    TaskColumn::Description.id(),
+    TaskColumn::Project.id(),
+    TaskColumn::Path.id(),
+    TaskColumn::File.id(),
+    TaskColumn::Line.id(),
+    TaskColumn::Column.id(),
+];
 
 /// The ids of the columns that are hidden until the user shows them (TASKLIST-003).
 pub(crate) const HIDDEN_AT_FIRST: [&str; 2] = [TaskColumn::Path.id(), TaskColumn::Column.id()];
@@ -32,7 +44,7 @@ pub(crate) enum TaskColumn {
 }
 
 impl TaskColumn {
-    /// Every column, left to right.
+    /// Every column, left to right as the list has them before the user moves one, as in [`COLUMN_IDS`].
     pub(crate) const ALL: [Self; 7] = [Self::Priority, Self::Description, Self::Project, Self::Path, Self::File, Self::Line, Self::Column];
 
     /// Returns the column that commands, states and the settings call `id`, if there is one.
@@ -94,9 +106,21 @@ impl TaskColumn {
         if HIDDEN_AT_FIRST.contains(&self.id()) { arrangement.with_toggled_of_hidden(self.id()) } else { arrangement.with_toggled(self.id()) }
     }
 
-    /// Returns the columns that `arrangement` shows, left to right.
+    /// Returns the columns that `arrangement` shows, left to right in its order (LISTCOL-002).
     pub(crate) fn shown(arrangement: &ColumnArrangement) -> Vec<Self> {
-        Self::ALL.into_iter().filter(|column| !column.is_hidden(arrangement)).collect()
+        let ordered = arrangement.order_of(COLUMN_IDS).into_iter().filter_map(|position| Self::ALL.get(position).copied());
+        ordered.filter(|column| !column.is_hidden(arrangement)).collect()
+    }
+}
+
+/// Returns the columns with the commands that arrange them as the mouse does (LISTCOL-011).
+pub(crate) const fn arranged_columns() -> ArrangedColumns {
+    ArrangedColumns {
+        move_command: (CommandId::new("task-list.move-column"), "Move Task List Column"),
+        width_command: (CommandId::new("task-list.set-column-width"), "Set Width of Task List Column"),
+        setting: COLUMNS_SETTING,
+        tables: &[COLUMN_IDS],
+        is_first_fixed: false,
     }
 }
 

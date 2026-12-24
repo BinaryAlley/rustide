@@ -11,7 +11,7 @@ use rustide_user_interface::{
 use rustide_workspace::SourcePosition;
 
 use crate::{
-    task_column::{COLUMNS_SETTING, TaskColumn},
+    task_column::{COLUMNS_SETTING, TaskColumn, arranged_columns},
     task_file::FileKey,
     task_grouping::GROUPING_SETTING,
     task_list::TaskPlace,
@@ -345,7 +345,7 @@ fn register_view_commands(app: &mut App, service: &Entity<TaskListService>) -> R
     CommandDispatcher::register(app, toggle_command, Some(toggle_group))
 }
 
-/// Registers the commands that change the columns (TASKLIST-032 to TASKLIST-034), and the one for the column that is not there yet.
+/// Registers the commands that change the columns (TASKLIST-032 to TASKLIST-034, LISTCOL-011), and the one for the column that is not there yet.
 fn register_column_commands(app: &mut App, service: &Entity<TaskListService>) -> Result<(), CommandError> {
     let toggle = asking(service, |arguments, _, handler_app| {
         let column = TaskColumn::from_argument(argument(arguments, "column")?)?;
@@ -360,6 +360,8 @@ fn register_column_commands(app: &mut App, service: &Entity<TaskListService>) ->
         Ok(())
     });
     CommandDispatcher::register(app, Command::new(LOCK_COLUMN_WIDTHS, "Lock column widths"), Some(lock))?;
+    let asked = service.clone();
+    rustide_user_interface::register_column_commands(app, arranged_columns(), move |run_app| ask(&asked, run_app))?;
     // It needs the references between the projects, which the session does not give to features yet.
     CommandDispatcher::register(app, Command::new(SHOW_PROJECT_RANK, "Project Rank").not_implemented(), None)
 }

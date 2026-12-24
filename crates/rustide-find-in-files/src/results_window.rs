@@ -419,6 +419,7 @@ impl ResultsWindow {
             "columnFilter": self.column_filter.as_ref().and_then(|open| open.state(app)),
             "description": set.search.as_ref().map(description),
             "columns": list.columns_state(),
+            "columnWidths": list.column_widths_state(app),
             "rows": rows,
             "unwrittenFiles": set.results.replaced().map(ReplacedFiles::unwritten_to_json),
             "contextMenu": menu_rows_state(&results_menu(app), app),

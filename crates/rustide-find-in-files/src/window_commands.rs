@@ -15,7 +15,7 @@ use crate::{
     find_commands::{enable_while, enable_while_told},
     grouping::{GROUP_BY_SETTING, GroupLevel, Grouping, LIST_VIEW_SETTING},
     look_in::LookIn,
-    result_columns::{COLUMNS, COLUMNS_SETTING, with_toggled},
+    result_columns::{ARRANGED_COLUMNS, COLUMNS, COLUMNS_SETTING, with_toggled},
     result_set::ResultSet,
 };
 
@@ -365,7 +365,7 @@ fn register_column_filter_commands(app: &mut App, service: &Entity<FindInFiles>,
     Ok(())
 }
 
-/// Registers the commands that change the columns of the results (FINDFILES-074). List View has none.
+/// Registers the commands that change the columns of the results (FINDFILES-074, LISTCOL-011). List View has none.
 fn register_column_commands(app: &mut App, service: &Entity<FindInFiles>) -> Result<(), CommandError> {
     let toggle: CommandHandler = Rc::new(move |arguments, handler_app| {
         let name = arguments.get("column").unwrap_or_default();
@@ -384,7 +384,8 @@ fn register_column_commands(app: &mut App, service: &Entity<FindInFiles>) -> Res
         Ok(())
     });
     CommandDispatcher::register(app, Command::new(LOCK_COLUMN_WIDTHS, "Lock column widths"), Some(lock))?;
-    for command in [TOGGLE_COLUMN, LOCK_COLUMN_WIDTHS] {
+    rustide_user_interface::register_column_commands(app, ARRANGED_COLUMNS, |_| {})?;
+    for command in [TOGGLE_COLUMN, LOCK_COLUMN_WIDTHS, ARRANGED_COLUMNS.move_command.0, ARRANGED_COLUMNS.width_command.0] {
         enable_while(app, command, service, |_, _, read_app| !SettingsRegistry::get(read_app, &LIST_VIEW_SETTING));
     }
     Ok(())
