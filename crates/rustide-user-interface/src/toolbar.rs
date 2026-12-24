@@ -13,8 +13,8 @@ use rustide_theme::Theme;
 use serde_json::{Value, json};
 
 use crate::{
-    ActiveTheme, CommandDispatcher, ToolWindowId, ToolbarDropDownBox, ToolbarSearchBox, TooltipMemory, TooltipShape, icon, icon_of_size, menu_rows_state,
-    to_color, to_pixels,
+    ActiveTheme, CommandDispatcher, ToolWindowId, ToolbarControl, ToolbarDropDownBox, ToolbarSearchBox, TooltipMemory, TooltipShape, icon, icon_of_size,
+    menu_rows_state, to_color, to_pixels,
 };
 
 /// The opacity of a disabled button's icon when it has no disabled icon of its own, as for a dimmed menu row's icon.
@@ -74,6 +74,8 @@ pub struct ToolbarButton {
     zoom: ZoomLevel,
     /// The space before the button from the left, for a gap after what stands before it.
     left_margin: Option<rustide_theme::LogicalPixels>,
+    /// Whether the button hides others of which one is not implemented, so that it is marked for that one.
+    hides_not_implemented: bool,
 }
 
 impl ToolbarButton {
@@ -99,6 +101,7 @@ impl ToolbarButton {
             tool_window: None,
             zoom: ZoomLevel::default(),
             left_margin: None,
+            hides_not_implemented: false,
         }
     }
 
@@ -240,6 +243,13 @@ impl ToolbarButton {
         self
     }
 
+    /// Returns the button marked as not implemented, whatever its own command is, when `is_hiding` says that something behind it is (SETOOL-022).
+    #[must_use]
+    pub(crate) const fn hiding_not_implemented(mut self, is_hiding: bool) -> Self {
+        self.hides_not_implemented = is_hiding;
+        self
+    }
+
     /// Returns whether the button's command can run right now, with what the button stands at and on the tool window that it belongs to.
     fn is_enabled(&self, app: &App) -> bool {
         self.is_available && CommandDispatcher::is_enabled_in(app, self.command, self.tool_window)
@@ -327,7 +337,7 @@ impl ToolbarButton {
 
     /// Returns `content`, under the not-implemented wash when the button is not implemented (NOTDONE-003).
     fn with_not_implemented_wash(&self, content: Div, theme: &Theme, app: &App) -> Div {
-        if self.is_implemented(app) {
+        if self.is_implemented(app) && !self.hides_not_implemented {
             return content;
         }
         content.child(div().absolute().inset_0().bg(to_color(theme.colors.not_implemented_icon_wash)))
@@ -526,6 +536,8 @@ pub enum ToolbarItem {
     DropDownBox(ToolbarDropDownBox),
     /// A box to search in, which takes what is left of the toolbar at its right end.
     SearchBox(ToolbarSearchBox),
+    /// A control that a feature draws itself.
+    Control(ToolbarControl),
     /// A separator between groups of buttons.
     Separator,
 }
@@ -534,14 +546,74 @@ impl ToolbarItem {
     /// Returns the entry as one in the toolbar of `tool_window`, whose command acts on that one of several: it is drawn, answers a click and says in the state
     /// what can be done there ([`CommandDispatcher::set_tool_window_enablement`]), also while the command would act on another one.
     #[must_use]
-    pub const fn of_tool_window(mut self, tool_window: ToolWindowId) -> Self {
+    pub fn of_tool_window(mut self, tool_window: ToolWindowId) -> Self {
         match &mut self {
             Self::Button(button) => button.tool_window = Some(tool_window),
             Self::DropDownBox(drop_down_box) => drop_down_box.tool_window = Some(tool_window),
             Self::SearchBox(search_box) => search_box.tool_window = Some(tool_window),
-            Self::Separator => {}
+            // It answers for itself.
+            Self::Control(_) | Self::Separator => {}
         }
         self
+    }
+
+    /// Returns the command of the entry, or `None` for a separator.
+    pub(crate) const fn command(&self) -> Option<CommandId> {
+        match self {
+            Self::Button(button) => Some(button.command),
+            Self::DropDownBox(drop_down_box) => Some(drop_down_box.command),
+            Self::SearchBox(search_box) => Some(search_box.command),
+            Self::Control(control) => Some(control.command),
+            Self::Separator => None,
+        }
+    }
+
+    /// Returns whether the entry is drawn as implemented, as a separator always is.
+    pub(crate) fn is_implemented(&self, app: &App) -> bool {
+        match self {
+            Self::Button(button) => button.is_implemented(app),
+            Self::DropDownBox(_) | Self::SearchBox(_) | Self::Control(_) | Self::Separator => {
+                self.command().is_none_or(|command| CommandDispatcher::is_implemented(app, command))
+            }
+        }
+    }
+
+    /// Returns whether the entry can be used right now, which a separator never can.
+    pub(crate) fn is_enabled(&self, app: &App) -> bool {
+        match self {
+            Self::Button(button) => button.is_enabled(app),
+            Self::DropDownBox(drop_down_box) => CommandDispatcher::is_enabled_in(app, drop_down_box.command, drop_down_box.tool_window),
+            Self::SearchBox(search_box) => CommandDispatcher::is_enabled_in(app, search_box.command, search_box.tool_window),
+            Self::Control(control) => CommandDispatcher::is_enabled(app, control.command),
+            Self::Separator => false,
+        }
+    }
+
+    /// Returns whether the list of the entry is open.
+    pub(crate) const fn is_list_open(&self) -> bool {
+        match self {
+            Self::Button(button) => button.is_drop_down_open,
+            Self::DropDownBox(drop_down_box) => drop_down_box.is_open,
+            Self::SearchBox(_) | Self::Control(_) | Self::Separator => false,
+        }
+    }
+
+    /// Returns whether the entry is a button as tall as the main window's toolbar row.
+    pub(crate) const fn is_row_height(&self) -> bool {
+        matches!(self, Self::Button(button) if button.is_row_height)
+    }
+
+    /// Records `bounds` as where the entry is, for a list that hangs from it while the entry itself is not drawn.
+    pub(crate) fn record_bounds(&self, bounds: Bounds<Pixels>) {
+        match self {
+            Self::Button(button) => {
+                if let Some(recorded) = &button.bounds {
+                    recorded.set(Some(bounds));
+                }
+            }
+            Self::DropDownBox(drop_down_box) => drop_down_box.record_bounds(bounds),
+            Self::SearchBox(_) | Self::Control(_) | Self::Separator => {}
+        }
     }
 }
 
@@ -551,15 +623,18 @@ impl RenderOnce for ToolbarItem {
             Self::Button(button) => button.into_any_element(),
             Self::DropDownBox(drop_down_box) => drop_down_box.into_any_element(),
             Self::SearchBox(search_box) => search_box.into_any_element(),
+            Self::Control(control) => control.into_any_element(),
             Self::Separator => toolbar_separator(app).into_any_element(),
         }
     }
 }
 
-/// Returns the toolbar of a tool window with `items` from left to right. What does not fit is cut off at the right, after the search box has shrunk.
+/// Returns the toolbar of a tool window with `items` from left to right. What does not fit is cut off at the right, after the search box has shrunk;
+/// [`overflowing_toolbar`](crate::overflowing_toolbar) keeps it in reach instead.
 pub fn tool_window_toolbar(items: Vec<ToolbarItem>, app: &App) -> Div {
-    let height = ActiveTheme::of(app).metrics.tool_window_toolbar_height.get();
-    div().flex().flex_row().items_center().h(px(height)).flex_none().px(px(3.0)).overflow_hidden().children(items)
+    let metrics = ActiveTheme::of(app).metrics;
+    let inset = to_pixels(metrics.tool_window_toolbar_inset);
+    div().flex().flex_row().items_center().h(to_pixels(metrics.tool_window_toolbar_height)).flex_none().px(inset).overflow_hidden().children(items)
 }
 
 /// Returns the entries of a toolbar as state, in the order they are drawn: the command of each control, its text, its tooltip and whether its command is
@@ -573,6 +648,7 @@ pub fn toolbar_state(items: &[ToolbarItem], app: &App) -> Value {
                 ToolbarItem::Button(button) => button.state(app),
                 ToolbarItem::DropDownBox(drop_down_box) => drop_down_box.state(app),
                 ToolbarItem::SearchBox(search_box) => search_box.state(app),
+                ToolbarItem::Control(control) => control.state(),
                 ToolbarItem::Separator => json!({ "kind": "separator" }),
             })
             .collect(),

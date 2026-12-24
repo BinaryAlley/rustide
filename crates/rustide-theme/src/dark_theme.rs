@@ -522,6 +522,7 @@ const fn dark_metrics() -> ThemeMetrics {
         tool_window_title_height: LogicalPixels::new(18.0),
         accent_line_height: LogicalPixels::new(2.0),
         tool_window_toolbar_height: LogicalPixels::new(31.0),
+        tool_window_toolbar_inset: LogicalPixels::new(3.0),
         toolbar_button_width: LogicalPixels::new(22.0),
         search_box_height: LogicalPixels::new(21.0),
         search_box_inset: LogicalPixels::new(2.0),

@@ -1,8 +1,8 @@
 //! The [`ToolbarSearchBox`] type.
 
 use gpui::{
-    App, Div, ElementId, Entity, Focusable as _, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, RenderOnce, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled, Window, div, prelude::FluentBuilder as _, px,
+    App, Div, ElementId, Entity, Focusable as _, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels, RenderOnce, SharedString,
+    Stateful, StatefulInteractiveElement as _, Styled, Window, div, prelude::FluentBuilder as _, px,
 };
 use rustide_commands::{CommandArguments, CommandId};
 use rustide_theme::{LogicalPixels, Theme};
@@ -18,7 +18,7 @@ use crate::{ActiveTheme, CommandDispatcher, TextField, ToolWindowId, icon, to_co
 #[derive(Debug, Clone, IntoElement)]
 pub struct ToolbarSearchBox {
     /// The command.
-    command: CommandId,
+    pub(crate) command: CommandId,
     /// What the empty box says.
     placeholder: SharedString,
     /// How wide the box is where there is room.
@@ -59,6 +59,18 @@ impl ToolbarSearchBox {
     #[must_use]
     pub const fn in_its_place(mut self) -> Self {
         self.is_in_its_place = true;
+        self
+    }
+
+    /// Returns how wide the box is where there is room.
+    pub(crate) const fn width(&self) -> LogicalPixels {
+        self.width
+    }
+
+    /// Returns the box `width` wide.
+    #[must_use]
+    pub(crate) fn resized(mut self, width: Pixels) -> Self {
+        self.width = LogicalPixels::new(width.as_f32());
         self
     }
 

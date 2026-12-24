@@ -175,6 +175,7 @@ Rustide draws its own icons (AGENTS.md rule 16). Metaphors and dominant colors s
 | Properties | A light gray wrench, diagonal. |
 | Preview Selected Items | A light gray horizontal rectangle (like a tab) with a small yellow spark at its right. |
 | Dropdown arrow | A small light gray filled triangle pointing down. |
+| Mark for the buttons that do not fit (SETOOL-022) | Two small light gray filled triangles pointing right, side by side. |
 
 ## Measurements
 

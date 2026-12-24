@@ -73,6 +73,8 @@ pub struct ThemeMetrics {
     pub accent_line_height: LogicalPixels,
     /// A tool window's toolbar band.
     pub tool_window_toolbar_height: LogicalPixels,
+    /// The space before the first and after the last control of that band.
+    pub tool_window_toolbar_inset: LogicalPixels,
     /// A toolbar button.
     pub toolbar_button_width: LogicalPixels,
     /// A search box.
