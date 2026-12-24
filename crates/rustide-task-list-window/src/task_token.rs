@@ -49,6 +49,9 @@ pub(crate) struct TaskToken {
 pub(crate) struct TaskTokens(Cow<'static, [TaskToken]>);
 
 impl TaskPriority {
+    /// Every priority, the most urgent first, which is the order of the list (TASKLIST-030).
+    pub(crate) const IN_ORDER: [Self; 3] = [Self::High, Self::Normal, Self::Low];
+
     /// Returns what the settings file and the states call the priority.
     pub(crate) const fn name(self) -> &'static str {
         match self {

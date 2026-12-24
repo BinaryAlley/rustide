@@ -222,7 +222,7 @@ fn open_entry_when_an_agent_tries_every_number_it_can_find_should_reach_no_task_
     let files = harbor();
     let mut shell = TaskListShell::new(&files).expect("the shell can be set up");
     let mut window = shell.open_window();
-    for place in [3, 5, 6, 7] {
+    for place in [0, 4, 6, 7] {
         click(&mut window, row_selector(place));
         shell.open(&files.path("Shop/Harbor.Boats/Tug.cs"));
         shell.run(SHOW, &[]);

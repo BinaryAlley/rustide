@@ -124,10 +124,10 @@ fn window_state_when_a_person_selects_only_tasks_that_are_not_given_should_show_
 
     // Act
     let with_nothing_selected = marks(&shell);
-    click(&mut window, row_selector(5));
+    click(&mut window, row_selector(6));
     shell.run(COPY, &[]);
     let (with_another_task, copied_by_the_person) = (marks(&shell), copied_descriptions(&shell));
-    click(&mut window, row_selector(0));
+    click(&mut window, row_selector(1));
     let with_a_task_given = marks(&shell);
 
     // Assert
@@ -148,14 +148,14 @@ fn navigation_history_when_a_person_goes_to_a_task_that_is_not_given_should_reco
     let ferry = shell.id_of("TODO: paint the ferry");
 
     // Act
-    double_click(&mut window, row_selector(5));
+    double_click(&mut window, row_selector(6));
     shell.settle();
     let after_another_task = items_of_window_places(&shell);
     let going_back = shell.run("view.navigate-backward", &[]);
     window.run_until_parked();
     shell.run(COPY, &[]);
     let back_in_the_window = (shell.state("shell.docking").get("active").cloned(), copied_descriptions(&shell));
-    double_click(&mut window, row_selector(0));
+    double_click(&mut window, row_selector(1));
     shell.settle();
     let after_a_task_given = items_of_window_places(&shell);
 

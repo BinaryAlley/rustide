@@ -179,7 +179,10 @@ fn window_state_when_read_should_list_the_context_menu_with_its_check_marks() {
     let copy = menu.as_array().and_then(|rows| rows.get(4)).cloned().unwrap_or_default();
     assert_eq!((text_in(&copy, "command"), text_in(&copy, "shortcut")), ("task-list.copy".to_owned(), "Ctrl+C".to_owned()));
     let grouped = submenu(&shell, "Grouping");
-    assert_eq!((labels(&grouped), checked(&grouped)), (["Path", "Priority", "Project", "File"].map(str::to_owned).to_vec(), vec!["Path".to_owned(), "Priority".to_owned()]));
+    assert_eq!(
+        (labels(&grouped), checked(&grouped)),
+        (["Path", "Priority", "Project", "File"].map(str::to_owned).to_vec(), vec!["Path".to_owned(), "Priority".to_owned()])
+    );
     assert_eq!(checked(&submenu(&shell, "Show Columns")), ["Priority", "Description", "Project", "Path", "File", "Line"]);
     assert_eq!(shell.window_state("isContextMenuOpen"), json!(false));
 }

@@ -62,15 +62,7 @@ fn group_by_when_a_second_column_is_chosen_should_put_its_groups_inside_those_of
 
     // Assert
     assert_eq!(outcomes, [CommandOutcome::Completed, CommandOutcome::Completed]);
-    let named = [
-        ("Shop.App", 0),
-        ("Shop.App > Normal", 1),
-        ("Shop.Core", 0),
-        ("Shop.Core > High", 1),
-        ("Shop.Core > Normal", 1),
-        ("", 0),
-        (" > Normal", 1),
-    ];
+    let named = [("Shop.App", 0), ("Shop.App > Normal", 1), ("Shop.Core", 0), ("Shop.Core > High", 1), ("Shop.Core > Normal", 1), ("", 0), (" > Normal", 1)];
     let expected = (
         BY_PROJECT_AND_PRIORITY.map(str::to_owned).to_vec(),
         named.map(|(group, level)| (group.to_owned(), json!(level))).to_vec(),
@@ -139,8 +131,8 @@ fn render_when_groups_stand_inside_each_other_should_draw_their_names_before_the
     let mut window = shell.open_window();
     let list_left = bounds_of(&mut window, row_selector(0)).left();
     let name_of = |row: usize| selector(format!("task-list-row-{row}-priority-text"));
-    let mut columns_begin = |shell: &TaskListShell| {
-        shell.settle();
+    let mut columns_begin = |settled: &TaskListShell| {
+        settled.settle();
         window.run_until_parked();
         [heading_selector("priority"), heading_selector("description")].map(|heading| bounds_of(&mut window, heading).left() - list_left)
     };

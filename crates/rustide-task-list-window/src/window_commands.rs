@@ -13,9 +13,10 @@ use rustide_workspace::SourcePosition;
 use crate::{
     task_column::{COLUMNS_SETTING, TaskColumn},
     task_file::FileKey,
+    task_grouping::GROUPING_SETTING,
     task_list::TaskPlace,
     task_list_service::TaskListService,
-    task_view::{GROUPING_SETTING, GroupColumn, TaskScope},
+    task_view::{GroupColumn, TaskScope},
 };
 
 /// View > Task List: shows the window (TASKLIST-001).
@@ -42,7 +43,7 @@ const TOGGLE_COLUMN: CommandId = CommandId::new("task-list.toggle-column");
 const SHOW_PROJECT_RANK: CommandId = CommandId::new("task-list.show-project-rank");
 /// Context menu: Lock column widths (TASKLIST-034).
 const LOCK_COLUMN_WIDTHS: CommandId = CommandId::new("task-list.lock-column-widths");
-/// Context menu: groups the tasks by a column, or ends the grouping (TASKLIST-038).
+/// Context menu: switches the groups by a column on or off (TASKLIST-038).
 const GROUP_BY: CommandId = CommandId::new("task-list.group-by");
 /// Collapses or expands a group (TASKLIST-038).
 pub(crate) const TOGGLE_GROUP: CommandId = CommandId::new("task-list.toggle-group");
@@ -131,7 +132,7 @@ const COLUMN_PARAMETERS: &[CommandParameter] = &[CommandParameter {
 /// The input of [`GROUP_BY`].
 const GROUPING_PARAMETERS: &[CommandParameter] = &[CommandParameter {
     name: "column",
-    description: "The column that the tasks are grouped by: priority, project, path or file. The column that they are grouped by already ends the grouping. It has to be given.",
+    description: "The column whose groups are switched on or off: priority, project, path or file. The groups of a column that is switched on stand inside those of the columns before it. It has to be given.",
     kind: ParameterKind::Text,
     is_required: false,
 }];
@@ -334,8 +335,8 @@ fn register_view_commands(app: &mut App, service: &Entity<TaskListService>) -> R
     CommandDispatcher::register(app, Command::new(SORT, "Sort Task List").with_parameters(SORTING_PARAMETERS), Some(sort))?;
     let group = asking(service, |arguments, _, handler_app| {
         let column = GroupColumn::from_argument(argument(arguments, "column")?)?;
-        let grouped_by = SettingsRegistry::get(handler_app, &GROUPING_SETTING);
-        SettingsRegistry::set(handler_app, &GROUPING_SETTING, (grouped_by != Some(column)).then_some(column));
+        let grouping = SettingsRegistry::get(handler_app, &GROUPING_SETTING);
+        SettingsRegistry::set(handler_app, &GROUPING_SETTING, grouping.with_toggled(column));
         Ok(())
     });
     CommandDispatcher::register(app, Command::new(GROUP_BY, "Group Task List").with_parameters(GROUPING_PARAMETERS), Some(group))?;
@@ -364,10 +365,10 @@ fn register_column_commands(app: &mut App, service: &Entity<TaskListService>) ->
 }
 
 /// Returns the context menu of a task, of a heading and of the empty part of the list, as it is now (TASKLIST-044): with a check mark for each column
-/// shown, for the column of the groups and for the lock.
+/// shown, for each column of the groups and for the lock. The columns of the groups come first in their submenu, from the outermost to the innermost.
 pub(crate) fn context_menu(app: &App) -> Vec<MenuItem> {
     let arrangement = SettingsRegistry::get(app, &COLUMNS_SETTING);
-    let grouped_by = SettingsRegistry::get(app, &GROUPING_SETTING);
+    let grouping = SettingsRegistry::get(app, &GROUPING_SETTING);
     let column_rows = |column: TaskColumn| {
         let row = MenuCommandRow::new(TOGGLE_COLUMN).with_argument("column", column.id()).with_label(column.label());
         let shown = MenuItem::CommandRow(row.with_check_mark(!column.is_hidden(&arrangement)));
@@ -376,11 +377,12 @@ pub(crate) fn context_menu(app: &App) -> Vec<MenuItem> {
     };
     let group_row = |column: GroupColumn| {
         let row = MenuCommandRow::new(GROUP_BY).with_argument("column", column.name()).with_label(column.label());
-        MenuItem::CommandRow(row.with_check_mark(grouped_by == Some(column)))
+        MenuItem::CommandRow(row.with_check_mark(grouping.has(column)))
     };
+    let group_columns = grouping.levels().chain(GroupColumn::ALL.into_iter().filter(|column| !grouping.has(*column)));
     vec![
         MenuItem::Submenu { label: "Show Columns", items: TaskColumn::ALL.into_iter().flat_map(column_rows).collect() },
-        MenuItem::Submenu { label: "Grouping", items: GroupColumn::ALL.map(group_row).to_vec() },
+        MenuItem::Submenu { label: "Grouping", items: group_columns.map(group_row).collect() },
         MenuItem::CommandRow(MenuCommandRow::new(LOCK_COLUMN_WIDTHS).with_check_mark(arrangement.are_widths_locked())),
         MenuItem::Separator,
         MenuItem::Command(COPY),

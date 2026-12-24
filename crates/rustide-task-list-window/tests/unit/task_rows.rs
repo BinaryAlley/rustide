@@ -295,8 +295,7 @@ fn new_when_the_tasks_are_grouped_by_two_columns_should_put_the_groups_of_the_se
     let shown = rows(&grouped);
 
     // Assert
-    let expected =
-        ["App (2)", "Normal (2)", "1", "2", "Core (2)", "High (1)", "3", "Low (1)", "4", "No project (1)", "Normal (1)", "5"];
+    let expected = ["App (2)", "Normal (2)", "1", "2", "Core (2)", "High (1)", "3", "Low (1)", "4", "No project (1)", "Normal (1)", "5"];
     assert_eq!((texts(&shown), shown.group_levels()), (expected.map(str::to_owned).to_vec(), 2));
     let names = ["App", "App > Normal", "Core > High", "", " > Normal"];
     let levels = names.map(|name| shown.group(name).map(|group| (group.level, group.count)));

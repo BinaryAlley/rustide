@@ -129,7 +129,8 @@ fn toggle_group_when_a_group_is_collapsed_should_hide_its_tasks_and_pass_over_th
 
     // Assert
     assert_eq!(outcome, CommandOutcome::Completed);
-    let expected = ["Shop.App (4)", "Shop.Core (2)"].into_iter().chain(shop_tasks(0..1)).chain(shop_tasks(5..6)).chain(["No project (1)"]).chain(shop_tasks(6..7));
+    let expected =
+        ["Shop.App (4)", "Shop.Core (2)"].into_iter().chain(shop_tasks(0..1)).chain(shop_tasks(5..6)).chain(["No project (1)"]).chain(shop_tasks(6..7));
     assert_eq!(collapsed, (expected.map(str::to_owned).collect(), Some(("Shop.App (4)".to_owned(), "Shop.App".to_owned(), false))));
     assert_eq!(next, ["UnresolvedMergeConflict in the totals"], "the first task that is shown");
     assert_eq!(previous, ["UNDONE: cancel an order"], "before the first one shown comes the last one shown");

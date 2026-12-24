@@ -17,12 +17,13 @@ use serde_json::{Map, Value, json};
 
 use crate::{
     task_column::{COLUMNS_SETTING, HIDDEN_AT_FIRST, TaskColumn},
+    task_grouping::GROUPING_SETTING,
     task_list_columns::task_list_content,
     task_list_service::TaskListService,
     task_list_toolbar::toolbar_items,
     task_rows::{TaskRow, TaskRowKey, TaskRows},
     task_token::TOKENS_SETTING,
-    task_view::{GROUPING_SETTING, GroupColumn, TaskScope},
+    task_view::{TaskScope, WINDOW_TITLE},
     window_commands::{
         COPY, OPEN_ENTRY, SEARCH, SELECT_ENTRY, SET_SCOPE, SORT, TASK_LIST_KEY_CONTEXT, TOGGLE_GROUP, UNSORTED, context_menu, given_context_menu,
         register_commands, show_command,
@@ -75,11 +76,11 @@ pub fn register_task_list_window(
     StateRegistry::register(
         app,
         WINDOW_STATE,
-        "The Task List's window: its toolbar, the scope, the text of the search box, the columns, the sorting, the grouping, up to 200 rows with the text of each column, the number of rows (rowCount) and the position of the first one given (firstRow), the text in place of rows, and the context menu of a task or a heading. The rows are the first ones, or those that end with the row of them that was selected last, wherever the window is scrolled to. Tasks of files that not every AI agent may use are left out. The state task-list.entries holds all the others.",
+        "The Task List's window: its title, its toolbar, the scope, the text of the search box, the columns, the sorting, the grouping (the names of its columns from the outermost on, joined by -then-), up to 200 rows with the text of each column and for a group its level, the number of rows (rowCount) and the position of the first one given (firstRow), the text in place of rows, and the context menu of a task or a heading. The rows are the first ones, or those that end with the row of them that was selected last, wherever the window is scrolled to. Tasks of files that not every AI agent may use are left out. The state task-list.entries holds all the others.",
         Rc::new(move |reader_app| shown.read(reader_app).state(reader_app)),
     )
     .map_err(|id| RegistrationError::DuplicateState { id })?;
-    let entry = ToolWindowEntry::new("Task List", &window, app);
+    let entry = ToolWindowEntry::new(WINDOW_TITLE, &window, app);
     // Each time the command shows the window, the files that changed on the disk are read again (TASKLIST-022).
     let preparation = Rc::new(move |prepared_app: &mut App| {
         let origin = CommandDispatcher::origin(prepared_app);
@@ -122,6 +123,8 @@ struct TaskListWindow {
     current: Option<TaskRowKey>,
     /// The box with the text that the shown tasks have.
     search_field: Entity<TextField>,
+    /// The title that the window was given last (TASKLIST-006).
+    given_title: String,
     /// The text that was searched for when the box was filled last.
     filled_text: String,
     /// Where the box of the scope is drawn, so that its list can hang from it.
@@ -173,6 +176,7 @@ impl TaskListWindow {
             list,
             current: None,
             search_field,
+            given_title: WINDOW_TITLE.to_owned(),
             filled_text: String::new(),
             scope_box: ToolbarButtonBounds::default(),
             scope_list: None,
@@ -194,7 +198,8 @@ impl TaskListWindow {
         let current = service.selection().current(&rows).filter(|key| rows.position(*key).is_some());
         let is_moved = current != self.current;
         self.current = current;
-        let search = service.search().to_owned();
+        let (search, title) = (service.search().to_owned(), service.title().to_owned());
+        self.show_title(title, context);
         if self.filled_text != search {
             self.search_field.update(context, |field, field_context| {
                 if field.text() != search {
@@ -203,16 +208,29 @@ impl TaskListWindow {
             });
             self.filled_text = search;
         }
-        let arrangement = SettingsRegistry::get(context, &COLUMNS_SETTING);
+        let (arrangement, group_levels) = (SettingsRegistry::get(context, &COLUMNS_SETTING), rows.group_levels());
         self.list.update(context, |list, list_context| {
             list.set_arrangement(arrangement, list_context);
             list.set_sorting(sorting, list_context);
+            list.set_group_levels(group_levels, list_context);
             list.set_rows(rows, message, list_context);
             if let Some(key) = current.filter(|_| is_moved) {
                 list.scroll_to(key, list_context);
             }
         });
         context.notify();
+    }
+
+    /// Makes `title` the one in the title bar, if it is another one than before (TASKLIST-006). The tab keeps its own.
+    fn show_title(&mut self, title: String, context: &mut Context<'_, Self>) {
+        if self.given_title == title {
+            return;
+        }
+        let titled = self.docking.update(context, |docking, docking_context| docking.set_title(TASK_LIST_WINDOW, title.clone(), docking_context));
+        if let Err(error) = titled {
+            tracing::debug!(%error, "the window of the Task List has no title bar");
+        }
+        self.given_title = title;
     }
 
     /// Shows only the tasks with `text`, by the command for it. It runs after the current update.
@@ -304,12 +322,11 @@ impl TaskListWindow {
         self.list.update(context, |list, list_context| list.set_context_menu_open(true, list_context));
     }
 
-    /// Opens the list of the scopes below their box, with a check mark at the chosen one (TASKLIST-035).
+    /// Opens the list of the scopes below their box. No row has a check mark: the box itself says which one is chosen (TASKLIST-035).
     fn open_scope_list(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
-        let chosen = self.service.read(context).scope();
         let choice = |scope: TaskScope| MenuChoice {
             label: scope.label().into(),
-            is_checked: scope == chosen,
+            is_checked: false,
             command: SET_SCOPE,
             arguments: CommandArguments::default().with("scope", scope.name()),
         };
@@ -359,7 +376,7 @@ impl TaskListWindow {
     /// Returns what a person sees of the window, without the tasks that automation does not give (TASKLIST-062, TASKLIST-064). Rows are given only
     /// while the window is shown.
     fn state(&self, app: &App) -> Value {
-        let (list, service) = (self.list.read(app), self.service.read(app));
+        let (list, service, docking) = (self.list.read(app), self.service.read(app), self.docking.read(app));
         let is_scope_list_open = self.scope_list.is_some();
         let items = toolbar_items(service, &ActiveTheme::of(app).metrics, |scope_box, search_box| (scope_box.open_when(is_scope_list_open), search_box));
         let shown_columns = TaskColumn::shown(&SettingsRegistry::get(app, &COLUMNS_SETTING));
@@ -367,15 +384,17 @@ impl TaskListWindow {
         // tell of those tasks, so it does not count (TASKLIST-072).
         let given = service.given_rows();
         let in_state = given.rows_in_state(service.current_position(CommandOrigin::Agent(None)));
-        let given_now = if self.docking.read(app).is_shown(TASK_LIST_WINDOW) { in_state.clone() } else { 0..0 };
+        let given_now = if docking.is_shown(TASK_LIST_WINDOW) { in_state.clone() } else { 0..0 };
         let rows: Vec<Value> = given_now.filter_map(|position| row_state(service, (given, position), &shown_columns)).collect();
         json!({
+            // It is read where it is drawn from.
+            "title": docking.tool_window(TASK_LIST_WINDOW).map(|registered| registered.entry.title().as_ref()),
             "toolbar": toolbar_state(&items, app),
             "scope": service.scope().name(),
             "search": service.search(),
             "columns": list.columns_state(),
             "sorting": service.sorting().map(|sorting| json!({ "column": sorting.column, "direction": sorting.direction.name() })),
-            "grouping": SettingsRegistry::get(app, &GROUPING_SETTING).map(GroupColumn::name),
+            "grouping": SettingsRegistry::get(app, &GROUPING_SETTING).name(),
             "rows": rows,
             "rowCount": given.row_count(),
             "firstRow": in_state.start,
@@ -438,11 +457,12 @@ fn row_state(service: &TaskListService, (rows, position): (&TaskRows, usize), sh
             "kind": "group",
             "group": group.identity,
             "text": group.text(),
+            "level": group.level,
             "count": group.count,
             "isExpanded": group.is_expanded,
             "isSelected": is_selected,
         }),
-        TaskRow::Task { task, place, .. } => {
+        TaskRow::Task { task, place } => {
             let mut row = Map::new();
             row.insert("kind".to_owned(), json!("task"));
             row.insert("id".to_owned(), json!(task.id));

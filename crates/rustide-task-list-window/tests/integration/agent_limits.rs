@@ -179,6 +179,8 @@ fn group_by_when_groups_hold_tasks_that_are_not_given_should_count_and_give_only
             assert_eq!(closed, Vec::<&str>::new(), "{column}: a group without a task that is given is not given: {group}");
         }
         assert_eq!(drawn_rows(&mut window), expected_drawn, "{column}: a person sees every group and every task");
+        // The groups of the next column stand alone again.
+        run_as_agent(&shell, "task-list.group-by", &[("column", column)]);
     }
 }
 

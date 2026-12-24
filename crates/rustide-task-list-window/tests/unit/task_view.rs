@@ -103,13 +103,8 @@ fn title_when_asked_for_each_scope_should_name_it_and_the_current_document() {
     let without_documents = TaskScope::ALL.map(|scope| title(scope, &[]));
 
     // Assert
-    let expected = [
-        "Task List",
-        "Task List - Current Project",
-        "Task List - Current Document (A.cs)",
-        "Task List - Changed Documents",
-        "Task List - Open Documents",
-    ];
+    let expected =
+        ["Task List", "Task List - Current Project", "Task List - Current Document (A.cs)", "Task List - Changed Documents", "Task List - Open Documents"];
     assert_eq!(with_documents, expected);
     assert_eq!(without_documents.get(2).map(String::as_str), Some("Task List - Current Document"));
 }

@@ -28,11 +28,12 @@ use serde_json::{Value, json};
 use crate::{
     task_column::{COLUMNS_SETTING, TaskColumn},
     task_file::FileKey,
+    task_grouping::{GROUPING_SETTING, TaskGrouping},
     task_list::{Task, TaskLists, TaskPlace},
     task_rows::{Arrangement, TaskRow, TaskRowKey, TaskRows},
     task_scan::{FileRecords, OpenDocument, ScannedFiles, TaskIds, TaskScan},
     task_token::TOKENS_SETTING,
-    task_view::{ChosenView, GROUPING_SETTING, GroupColumn, ScopeDocument, TaskScope},
+    task_view::{ChosenView, ScopeDocument, TaskScope, WINDOW_TITLE},
     token_finder::TokenFinder,
 };
 
@@ -96,6 +97,8 @@ struct RoundResult {
     arrangement: Arrangement,
     /// The rows that automation gives, when its tasks are not all those of the window (TASKLIST-064).
     given_arrangement: Option<Arrangement>,
+    /// The title of the window with these rows (TASKLIST-006).
+    title: String,
     /// Whether every file was looked through.
     was_everything: bool,
     /// How often the folders of the agents had changed when the round began.
@@ -146,8 +149,10 @@ pub(crate) struct TaskListService {
     sorting: Option<ColumnSorting>,
     /// The groups that are collapsed, by their keys, kept while Rustide runs.
     collapsed: Arc<HashSet<u64>>,
-    /// The columns shown and the column of the groups when the rows were worked out last.
-    arranged_for: (Vec<TaskColumn>, Option<GroupColumn>),
+    /// The columns shown and those of the groups when the rows were worked out last.
+    arranged_for: (Vec<TaskColumn>, TaskGrouping),
+    /// The title of the window with the rows that there are (TASKLIST-006).
+    title: String,
     /// The open documents when they were looked at last.
     open: Vec<OpenState>,
     /// The tree of the solution when it was looked at last, to see whether it is another one now.
@@ -204,10 +209,11 @@ impl RoundResult {
             None => None,
         };
         let tasks = records.as_ref().map_or(lists, FileRecords::lists);
+        let title = view.title();
         let resolved = view.resolve();
         let arrangement = Arrangement::new(&tasks.everything, &resolved);
         let given_arrangement = (!Arc::ptr_eq(&tasks.everything, &tasks.given)).then(|| Arrangement::new(&tasks.given, &resolved));
-        Some(Self { records, lists: tasks, arrangement, given_arrangement, was_everything, folder_changes })
+        Some(Self { records, lists: tasks, arrangement, given_arrangement, title, was_everything, folder_changes })
     }
 }
 
@@ -242,7 +248,8 @@ impl TaskListService {
             search: String::new(),
             sorting: None,
             collapsed: Arc::default(),
-            arranged_for: (Vec::new(), None),
+            arranged_for: (Vec::new(), TaskGrouping::NONE),
+            title: WINDOW_TITLE.to_owned(),
             open: Vec::new(),
             tree_seen: None,
             wanted: Wanted::default(),
@@ -297,6 +304,11 @@ impl TaskListService {
     /// Returns the scope.
     pub(crate) const fn scope(&self) -> TaskScope {
         self.scope
+    }
+
+    /// Returns the title of the window, which names the scope of the rows that there are now (TASKLIST-006).
+    pub(crate) fn title(&self) -> &str {
+        &self.title
     }
 
     /// Returns the text of the search box.
@@ -533,7 +545,7 @@ impl TaskListService {
         positions.sort_unstable();
         let columns = TaskColumn::shown(&SettingsRegistry::get(app, &COLUMNS_SETTING));
         let line = |position: usize| match rows.row(position)? {
-            TaskRow::Task { task, place, .. } => Some(columns.iter().map(|column| task.text(*column, place)).collect::<Vec<_>>().join("\t")),
+            TaskRow::Task { task, place } => Some(columns.iter().map(|column| task.text(*column, place)).collect::<Vec<_>>().join("\t")),
             TaskRow::Group(_) => None,
         };
         let lines: Vec<String> = positions.into_iter().filter_map(line).collect();
@@ -822,6 +834,7 @@ impl TaskListService {
         };
         drop_in_background(mem::replace(&mut self.rows, rows), context);
         drop_in_background(mem::replace(&mut self.given_rows, given_rows), context);
+        self.title = done.title;
         self.start_round(context);
         context.notify();
     }
@@ -869,8 +882,8 @@ fn solution_folder(solution: &Entity<SolutionService>, app: &App) -> Option<(Pat
     Some((file.folder().to_path_buf(), file.followed_folder().map(Path::to_path_buf)))
 }
 
-/// Returns the columns that the settings show and the column that they group by.
-fn shown_now(app: &App) -> (Vec<TaskColumn>, Option<GroupColumn>) {
+/// Returns the columns that the settings show and those that they group by.
+fn shown_now(app: &App) -> (Vec<TaskColumn>, TaskGrouping) {
     (TaskColumn::shown(&SettingsRegistry::get(app, &COLUMNS_SETTING)), SettingsRegistry::get(app, &GROUPING_SETTING))
 }
 

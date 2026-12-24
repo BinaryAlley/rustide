@@ -65,8 +65,11 @@ fn sort_when_a_column_and_a_direction_are_given_should_order_the_rows_by_it() {
     assert_eq!(by_line_down, in_order(["TODO: a", "URGENT: C", "LATER: b"], "line", "down"), "11, 10, 2: lines are numbers");
     assert_eq!(by_priority, in_order(["URGENT: C", "TODO: a", "LATER: b"], "priority", "up"));
     assert_eq!(by_priority_down, in_order(["LATER: b", "TODO: a", "URGENT: C"], "priority", "down"));
-    assert_eq!(unsorted, (CommandOutcome::Completed, vec!["URGENT: C".to_owned(), "TODO: a".to_owned(), "LATER: b".to_owned()], Value::Null),
-        "the order of the list is by priority");
+    assert_eq!(
+        unsorted,
+        (CommandOutcome::Completed, vec!["URGENT: C".to_owned(), "TODO: a".to_owned(), "LATER: b".to_owned()], Value::Null),
+        "the order of the list is by priority"
+    );
 }
 
 /// Covers TASKLIST-031: what is equal in the sorted column keeps the order of the list, in both directions.
@@ -81,7 +84,8 @@ fn sort_when_tasks_are_equal_in_the_column_should_keep_their_order() {
     shell.run(SORT, &[("column", "project"), ("direction", "down")]);
 
     // Assert
-    let expected: Vec<&str> = [SHOP_TASKS.get(..1), SHOP_TASKS.get(5..6), SHOP_TASKS.get(1..5), SHOP_TASKS.get(6..7)].into_iter().flatten().flatten().copied().collect();
+    let expected: Vec<&str> =
+        [SHOP_TASKS.get(..1), SHOP_TASKS.get(5..6), SHOP_TASKS.get(1..5), SHOP_TASKS.get(6..7)].into_iter().flatten().flatten().copied().collect();
     assert_eq!(shell.row_texts(), expected, "the projects stand backwards, the tasks of each as before; no project is the empty text");
 }
 
@@ -126,7 +130,7 @@ fn toggle_column_when_run_for_each_column_should_show_the_hidden_ones_and_hide_t
     assert_eq!(at_first, ["priority", "description", "project", "file", "line"]);
     assert_eq!(outcomes, [(); 7].map(|()| CommandOutcome::Completed));
     assert_eq!(toggled, ["path", "column"]);
-    assert_eq!(cells, (Some(files.path("Shop/Common").display().to_string()), Some("4".to_owned())));
+    assert_eq!(cells, (Some(files.path("Shop/Shop.Core").display().to_string()), Some("8".to_owned())));
     assert!(refused.iter().all(|outcome| matches!(outcome, CommandOutcome::Failed { message } if !message.is_empty())), "{refused:?}");
     assert!(shell.setting(COLUMNS_SETTING).is_object(), "the arrangement is a setting: {}", shell.setting(COLUMNS_SETTING));
 }

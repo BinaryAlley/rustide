@@ -5,6 +5,7 @@
 
 mod task_column;
 mod task_file;
+mod task_grouping;
 mod task_list;
 mod task_list_columns;
 mod task_list_service;

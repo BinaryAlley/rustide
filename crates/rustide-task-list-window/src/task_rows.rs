@@ -1,7 +1,7 @@
 //! The [`TaskRows`] type: the rows of the window at one moment, which are the tasks that the scope and the search leave, sorted and in their groups.
 
 use std::{
-    collections::{HashMap, hash_map::DefaultHasher},
+    collections::{HashMap, HashSet, hash_map::DefaultHasher},
     hash::{Hash, Hasher},
     ops::Range,
     sync::Arc,
@@ -21,15 +21,15 @@ use crate::{
 /// What the group of the tasks without a project is called (TASKLIST-038).
 const NO_PROJECT: &str = "No project";
 
-/// How far the tasks of a group are indented, in the steps of a list, so that their texts begin about where the name of their group does.
-const LEVEL_IN_GROUP: usize = 2;
+/// What stands between the name of a group and that of the group around it, in what commands and the state call it (TASKLIST-038).
+const INSIDE: &str = " > ";
 
 /// What tells a row apart from every other one, now and later.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum TaskRowKey {
     /// The task with this id.
     Task(u64),
-    /// The group with this key, which its column and its name make.
+    /// The group with this key, which its column, its name and the groups around it make.
     Group(u64),
 }
 
@@ -38,13 +38,16 @@ pub(crate) enum TaskRowKey {
 pub(crate) struct TaskGroup {
     /// What tells its row apart from every other one.
     pub(crate) key: u64,
-    /// What commands and the state call it: what its tasks have in the column, the whole path for a file, and nothing for the tasks without a project.
+    /// What commands and the state call it: what its tasks have in the column, the whole path for a file, and nothing for the tasks without a project,
+    /// behind what they call the group around it, if it is inside one.
     pub(crate) identity: String,
     /// What its row calls it.
     pub(crate) name: String,
     /// How many tasks it has.
     pub(crate) count: usize,
-    /// Whether its tasks are shown.
+    /// How many groups are around it.
+    pub(crate) level: usize,
+    /// Whether what is in it is shown.
     pub(crate) is_expanded: bool,
 }
 
@@ -57,8 +60,6 @@ pub(crate) enum TaskRow<'rows> {
         task: &'rows Task,
         /// Where its token stands now.
         place: TaskPlace,
-        /// How far its texts are indented, in the steps of a list.
-        level: usize,
     },
     /// The row that stands for a group.
     Group(&'rows TaskGroup),
@@ -92,10 +93,23 @@ pub(crate) struct Arrangement {
     rows: Vec<ArrangedRow>,
     /// Where each row is.
     positions: HashMap<TaskRowKey, usize>,
-    /// The groups, in their order.
+    /// The groups that have a row, in their order.
     groups: Vec<TaskGroup>,
-    /// The column in which the name of a group stands, while there are groups.
-    label_column: Option<TaskColumn>,
+    /// How many levels of groups stand inside each other.
+    group_levels: usize,
+}
+
+/// The rows of the groups, while they are made.
+#[derive(Debug)]
+struct GroupedRows<'work> {
+    /// The tasks.
+    list: &'work TaskList,
+    /// The groups that are collapsed, by their keys.
+    collapsed: &'work HashSet<u64>,
+    /// The rows so far, top down.
+    rows: Vec<ArrangedRow>,
+    /// The groups so far, in their order.
+    groups: Vec<TaskGroup>,
 }
 
 /// The rows of the window at one moment. A clone shares everything.
@@ -134,11 +148,19 @@ impl<'list> GroupOf<'list> {
 }
 
 impl TaskGroup {
-    /// Returns the key of the group of `column` that commands call `identity`.
+    /// Returns the key of the outermost group of `column` whose tasks have `identity` there.
     pub(crate) fn key_of(column: GroupColumn, identity: &str) -> u64 {
         let mut hasher = DefaultHasher::new();
         column.hash(&mut hasher);
         identity.hash(&mut hasher);
+        hasher.finish()
+    }
+
+    /// Returns the key of the group of `column` whose tasks have `identity` there, inside the group with the key `around`.
+    pub(crate) fn key_inside(around: u64, column: GroupColumn, identity: &str) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        around.hash(&mut hasher);
+        Self::key_of(column, identity).hash(&mut hasher);
         hasher.finish()
     }
 
@@ -147,11 +169,12 @@ impl TaskGroup {
         format!("{} ({})", self.name, self.count)
     }
 
-    /// Returns the group by `column` that `task` is one of `count` tasks of, and what the groups are ordered by: the priorities as High, Normal, Low, the
-    /// others by their names without regard to capitals, and the tasks without a project last.
-    fn of(task: &Task, column: GroupColumn, count: usize, view: &TaskView) -> (Self, (u64, String, String)) {
+    /// Returns the group by `column` inside the group `around`, if there is one, that `task` is one of `count` tasks of, and what the groups beside it are
+    /// ordered by: the priorities as High, Normal, Low, the others by their names without regard to capitals, and the tasks without a project last. It is
+    /// expanded.
+    fn of((task, count): (&Task, usize), column: GroupColumn, around: Option<&Self>) -> (Self, (u64, String, String)) {
         let file = &task.file;
-        let (identity, name, order) = match column {
+        let (own, name, order) = match column {
             GroupColumn::Priority => {
                 let label = task.found.priority.label();
                 (label.to_owned(), label.to_owned(), (task.found.priority.rank(), String::new(), String::new()))
@@ -163,8 +186,11 @@ impl TaskGroup {
             GroupColumn::Path => (file.folder.clone(), file.folder.clone(), (0, file.folder.to_lowercase(), String::new())),
             GroupColumn::File => (file.path.display().to_string(), file.name.clone(), (0, file.name.to_lowercase(), file.sort_path.clone())),
         };
-        let key = Self::key_of(column, &identity);
-        (Self { key, identity, name, count, is_expanded: !view.collapsed.contains(&key) }, order)
+        let (key, identity, level) = match around {
+            Some(outer) => (Self::key_inside(outer.key, column, &own), format!("{}{INSIDE}{own}", outer.identity), outer.level.saturating_add(1)),
+            None => (Self::key_of(column, &own), own, 0),
+        };
+        (Self { key, identity, name, count, level, is_expanded: true }, order)
     }
 }
 
@@ -181,22 +207,41 @@ impl Arrangement {
             // A position without a task cannot be: they are those of the list.
             direction.sort_by_key(&mut shown, |position| list.at(*position).map_or(SortValue::Number(0), |task| task.sort_value(column)));
         }
-        let (rows, groups) = match view.grouping {
-            Some(column) => Self::in_groups(list, &shown, column, view),
-            None => (shown.into_iter().map(ArrangedRow::Task).collect(), Vec::new()),
-        };
+        let columns: Vec<GroupColumn> = view.grouping.levels().collect();
+        let mut grouped = GroupedRows { list, collapsed: &view.collapsed, rows: Vec::with_capacity(shown.len()), groups: Vec::new() };
+        grouped.add(&shown, &columns, None);
+        let GroupedRows { rows, groups, .. } = grouped;
         let key_of = |row: &ArrangedRow| match row {
             ArrangedRow::Task(position) => list.at(*position).map(|task| TaskRowKey::Task(task.id)),
             ArrangedRow::Group(index) => groups.get(*index).map(|group| TaskRowKey::Group(group.key)),
         };
         let positions = rows.iter().enumerate().filter_map(|(position, row)| Some((key_of(row)?, position))).collect();
-        let label_column = view.grouping.and_then(|_| label_column(&view.shown_columns));
-        Self { rows, positions, groups, label_column }
+        Self { rows, positions, groups, group_levels: columns.len() }
+    }
+}
+
+impl GroupedRows<'_> {
+    /// Adds the rows of the tasks at the positions `shown` of the list, in their groups by the first of `columns`, inside which they stand in their groups by
+    /// the next one, and so on. Each group has its row before those of what is in it, which are left out while it is collapsed. All of it is inside the group
+    /// `around`, if there is one. It goes no deeper than there are columns.
+    fn add(&mut self, shown: &[usize], columns: &[GroupColumn], around: Option<&TaskGroup>) {
+        let Some((column, inner)) = columns.split_first() else {
+            self.rows.extend(shown.iter().copied().map(ArrangedRow::Task));
+            return;
+        };
+        for (group, members) in self.groups_of(shown, *column, around) {
+            self.rows.push(ArrangedRow::Group(self.groups.len()));
+            self.groups.push(group.clone());
+            if group.is_expanded {
+                self.add(&members, inner, Some(&group));
+            }
+        }
     }
 
-    /// Returns the rows of the tasks at the positions `shown` of `list` in their groups by `column`, each group with its row before those of its tasks that
-    /// are shown, and the groups in their order.
-    fn in_groups(list: &TaskList, shown: &[usize], column: GroupColumn, view: &TaskView) -> (Vec<ArrangedRow>, Vec<TaskGroup>) {
+    /// Returns the groups by `column` of the tasks at the positions `shown` of the list, in their order, each with the positions of its tasks. They are inside
+    /// the group `around`, if there is one.
+    fn groups_of(&self, shown: &[usize], column: GroupColumn, around: Option<&TaskGroup>) -> Vec<(TaskGroup, Vec<usize>)> {
+        let list = self.list;
         let mut members: Vec<Vec<usize>> = Vec::new();
         let mut index_of: HashMap<GroupOf<'_>, usize> = HashMap::new();
         for (position, task) in shown.iter().filter_map(|position| Some((*position, list.at(*position)?))) {
@@ -208,20 +253,14 @@ impl Arrangement {
                 of_group.push(position);
             }
         }
-        let first_task = |of_group: &Vec<usize>| of_group.first().and_then(|position| list.at(*position));
-        let mut ordered: Vec<_> =
-            members.iter().filter_map(|of_group| Some((TaskGroup::of(first_task(of_group)?, column, of_group.len(), view), of_group))).collect();
-        ordered.sort_by(|((_, one), _), ((_, other), _)| one.cmp(other));
-        let mut rows = Vec::new();
-        let mut groups = Vec::new();
-        for ((group, _), of_group) in ordered {
-            rows.push(ArrangedRow::Group(groups.len()));
-            if group.is_expanded {
-                rows.extend(of_group.iter().copied().map(ArrangedRow::Task));
-            }
-            groups.push(group);
-        }
-        (rows, groups)
+        let with_order = |of_group: Vec<usize>| {
+            let first = list.at(*of_group.first()?)?;
+            let (group, order) = TaskGroup::of((first, of_group.len()), column, around);
+            Some((TaskGroup { is_expanded: !self.collapsed.contains(&group.key), ..group }, order, of_group))
+        };
+        let mut ordered: Vec<_> = members.into_iter().filter_map(with_order).collect();
+        ordered.sort_by(|(_, one, _), (_, other, _)| one.cmp(other));
+        ordered.into_iter().map(|(group, _, of_group)| (group, of_group)).collect()
     }
 }
 
@@ -248,8 +287,7 @@ impl TaskRows {
         match *self.arrangement.rows.get(position)? {
             ArrangedRow::Task(in_list) => {
                 let task = self.list.at(in_list)?;
-                let level = if self.arrangement.label_column.is_some() { LEVEL_IN_GROUP } else { 0 };
-                Some(TaskRow::Task { task, place: self.place_of(task), level })
+                Some(TaskRow::Task { task, place: self.place_of(task) })
             }
             ArrangedRow::Group(index) => self.arrangement.groups.get(index).map(TaskRow::Group),
         }
@@ -262,14 +300,14 @@ impl TaskRows {
         TaskPlace { line: now.line, column: now.column.unwrap_or(1) }
     }
 
-    /// Returns the group that commands call `identity`, if there is one.
+    /// Returns the group that commands call `identity`, if it has a row.
     pub(crate) fn group(&self, identity: &str) -> Option<&TaskGroup> {
         self.arrangement.groups.iter().find(|group| group.identity == identity)
     }
 
-    /// Returns the column in which the name of a group stands, while there are groups.
-    pub(crate) fn label_column(&self) -> Option<TaskColumn> {
-        self.arrangement.label_column
+    /// Returns how many levels of groups stand inside each other, which is 0 without groups.
+    pub(crate) fn group_levels(&self) -> usize {
+        self.arrangement.group_levels
     }
 
     /// Returns the tasks shown from the one after the row at `from` on, or backwards from the one before it unless `is_forward`, each with where its token
@@ -284,7 +322,7 @@ impl TaskRows {
             unwrapped.checked_rem(count).unwrap_or(0)
         };
         (1..=count).map(position).filter_map(|at| match self.row(at)? {
-            TaskRow::Task { task, place, .. } => Some((task, place)),
+            TaskRow::Task { task, place } => Some((task, place)),
             TaskRow::Group(_) => None,
         })
     }
@@ -316,13 +354,6 @@ impl ListRows for TaskRows {
     fn position(&self, key: TaskRowKey) -> Option<usize> {
         self.arrangement.positions.get(&key).copied()
     }
-}
-
-/// Returns the column in which the name of a group stands when `shown` are the columns shown: the description, or else the first one that has room for a
-/// text.
-fn label_column(shown: &[TaskColumn]) -> Option<TaskColumn> {
-    let with_text = || shown.iter().copied().find(|column| *column != TaskColumn::Priority);
-    if shown.contains(&TaskColumn::Description) { Some(TaskColumn::Description) } else { with_text().or_else(|| shown.first().copied()) }
 }
 
 /// Returns whether `text` has `needle` in it, whatever the capitals of `text`. `needle` is in small letters and not empty.

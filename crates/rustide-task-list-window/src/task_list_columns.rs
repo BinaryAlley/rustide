@@ -30,24 +30,22 @@ pub(crate) fn task_list_content(metrics: &ThemeMetrics) -> ColumnListContent<Tas
     ColumnListContent { columns: TaskColumn::ALL.map(list_column).to_vec(), cells, full_text }
 }
 
-/// Returns the cells of the row at `position`, in the order of the columns. The row of a group has its name, in bold and with its expander, in one column
-/// and nothing in the others, and the tasks of a group begin further right in that column.
+/// Returns the cells of the row at `position`, in the order of the columns. The row of a group has its name, in bold and with its expander, across all
+/// columns.
 fn cells(rows: &TaskRows, position: usize) -> Vec<ListCell> {
-    let in_label_column = |column: TaskColumn| rows.label_column() == Some(column);
     match rows.row(position) {
         None => Vec::new(),
         Some(TaskRow::Group(group)) => {
             let expansion = if group.is_expanded { RowExpansion::Expanded } else { RowExpansion::Collapsed };
-            let cell = |column: TaskColumn| {
-                if in_label_column(column) { ListCell::text(&group.text()).bold().with_expansion(expansion) } else { ListCell::text("") }
-            };
-            TaskColumn::ALL.map(cell).to_vec()
+            let mut name = Some(ListCell::text(&group.text()).bold().with_expansion(expansion).at_level(group.level).across_the_columns());
+            // The cell across the columns is the first one.
+            TaskColumn::ALL.map(|_| name.take().unwrap_or_else(|| ListCell::text(""))).to_vec()
         }
-        Some(TaskRow::Task { task, place, level }) => {
+        Some(TaskRow::Task { task, place }) => {
             let cell = |column: TaskColumn| match column {
                 TaskColumn::Priority => priority_cell(task.found.priority),
                 TaskColumn::Description | TaskColumn::Project | TaskColumn::Path | TaskColumn::File | TaskColumn::Line | TaskColumn::Column => {
-                    ListCell::text(&task.text(column, place)).at_level(if in_label_column(column) { level } else { 0 })
+                    ListCell::text(&task.text(column, place))
                 }
             };
             TaskColumn::ALL.map(cell).to_vec()
@@ -68,7 +66,7 @@ fn priority_cell(priority: TaskPriority) -> ListCell {
 fn full_text(rows: &TaskRows, position: usize, id: &'static str) -> Option<SharedString> {
     let column = TaskColumn::from_id(id)?;
     match (rows.row(position)?, column) {
-        (TaskRow::Group(group), _) => (rows.label_column() == Some(column)).then(|| group.text().into()),
+        (TaskRow::Group(group), _) => Some(group.text().into()),
         (TaskRow::Task { task, .. }, TaskColumn::Description) => Some(SharedString::from(task.found.description.to_string())),
         (TaskRow::Task { task, .. }, TaskColumn::File) => Some(task.file.path.display().to_string().into()),
         (TaskRow::Task { .. }, TaskColumn::Priority | TaskColumn::Project | TaskColumn::Path | TaskColumn::Line | TaskColumn::Column) => None,

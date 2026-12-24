@@ -30,7 +30,7 @@ fn edit_when_a_task_is_typed_into_a_document_should_list_it_before_the_document_
     shell.settle();
 
     // Assert
-    assert_eq!(shell.descriptions().get(3..5), Some(&["HACK: typed just now".to_owned(), "TODO: greet the customer".to_owned()][..]));
+    assert_eq!(shell.descriptions().get(4..6), Some(&["HACK: typed just now".to_owned(), "TODO: greet the customer".to_owned()][..]));
     assert_eq!((line_of(&shell, "HACK: typed just now"), line_of(&shell, "TODO: greet the customer")), (json!(1), json!(3)));
     assert_eq!(fs::read_to_string(&program).expect("the test wrote the file"), PROGRAM, "the list changes no file (TASKLIST-039)");
 }

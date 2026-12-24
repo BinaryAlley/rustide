@@ -21,6 +21,7 @@ use rustide_workspace::{NodeKind, SolutionTree, TextFile};
 use crate::{
     task_file::{FileKey, TaskFile, TaskProject},
     task_list::{Task, TaskList, TaskLists},
+    task_token::TaskPriority,
     token_finder::{FoundTask, TokenFinder},
 };
 
@@ -194,9 +195,14 @@ impl FileRecords {
         let listed = || self.files.values().filter(|record| is_listed(record));
         let mut with_tasks: Vec<&FileRecord> = listed().filter(|record| !record.tasks.is_empty()).collect();
         with_tasks.sort_by(|one, other| one.file.order().cmp(&other.file.order()));
-        let tasks = with_tasks
-            .into_iter()
-            .flat_map(|record| record.tasks.iter().map(|(id, found)| Task { id: *id, file: Arc::clone(&record.file), found: found.clone() }));
+        let files = &with_tasks;
+        // The priority comes before everything else.
+        let tasks = TaskPriority::IN_ORDER.into_iter().flat_map(|priority| {
+            files.iter().flat_map(move |record| {
+                let of_priority = record.tasks.iter().filter(move |(_, found)| found.priority == priority);
+                of_priority.map(|(id, found)| Task { id: *id, file: Arc::clone(&record.file), found: found.clone() })
+            })
+        });
         TaskList::new(tasks, listed().filter(|record| record.is_unread).count(), files_left_out)
     }
 }

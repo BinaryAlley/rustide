@@ -144,12 +144,12 @@ fn tokens_when_the_setting_changes_should_look_through_every_file_again() {
     // Assert
     let seen: Vec<_> = shell.tasks().iter().map(|task| (text_in(task, "description"), text_in(task, "token"), text_in(task, "priority"))).collect();
     let expected = [
+        ("UNDONE: cancel an order", "UNDONE", "high"),
         ("TODO: share the prices", "TODO", "normal"),
-        ("HACK the total is rounded here", "hack", "low"),
         ("todo: empty the cart", "TODO", "normal"),
         ("TODO: greet the customer", "TODO", "normal"),
-        ("UNDONE: cancel an order", "UNDONE", "high"),
         ("TODO: write the sample", "TODO", "normal"),
+        ("HACK the total is rounded here", "hack", "low"),
     ]
     .map(|(description, token, priority)| (description.to_owned(), token.to_owned(), priority.to_owned()));
     assert_eq!(seen, expected);
@@ -173,7 +173,7 @@ fn show_when_a_file_changed_on_the_disk_should_list_its_new_tasks_and_keep_the_i
 
     // Assert
     assert_eq!(unchanged, SHOP_TASKS, "a file that another program changes is noticed when the window is shown again");
-    assert_eq!(shell.descriptions().get(1..3), Some(&["HACK: a new comment above".to_owned(), "todo: empty the cart".to_owned()][..]));
+    assert_eq!(shell.descriptions().get(2..4), Some(&["HACK: a new comment above".to_owned(), "todo: empty the cart".to_owned()][..]));
     assert_eq!((shell.id_of("TODO: greet the customer"), shell.id_of("todo: empty the cart")), stayed);
     assert!(!ids_before.contains(&shell.id_of("HACK: a new comment above")), "an id is not used again");
 }

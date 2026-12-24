@@ -56,13 +56,13 @@ fn select_entry_when_the_task_selected_last_is_not_given_should_act_for_an_agent
     let (first, last) = (GIVEN_TASKS.first().copied().unwrap_or_default(), GIVEN_TASKS.last().copied().unwrap_or_default());
 
     // Act
-    click(&mut window, row_selector(5));
+    click(&mut window, row_selector(6));
     let ranging = run_as_agent(&shell, SELECT, &[("entry", &crane), ("selection", "range")]);
     shell.run(COPY, &[]);
     let after_the_range = copied_descriptions(&shell);
-    click(&mut window, row_selector(5));
+    click(&mut window, row_selector(6));
     let forwards = (run_as_agent(&shell, NEXT, &[]), shell.selected());
-    click(&mut window, row_selector(5));
+    click(&mut window, row_selector(6));
     let backwards = (run_as_agent(&shell, PREVIOUS, &[]), shell.selected());
 
     // Assert
