@@ -9,14 +9,15 @@ use std::{
 };
 
 use rustide_platform::path_from_bytes;
-use rustide_text::TextEncoding;
+use rustide_text::EncodingDetection;
 use rustide_user_interface::MAXIMUM_CHANGE_MARK_BYTES;
 
 use crate::{GitProgram, RepositoryPath};
 
-/// Returns the text of `path` in `commit` of the repository at `top_folder`, with the conversions of a checkout, or `None` when it has no version there,
-/// Git cannot read it, or it is not text within [`MAXIMUM_CHANGE_MARK_BYTES`]. Blocks, so it is called on a background thread (AGENTS.md rule 24).
-pub(crate) fn read(program: &GitProgram, top_folder: &Path, commit: &str, path: &RepositoryPath) -> Option<String> {
+/// Returns the text of `path` in `commit` of the repository at `top_folder`, with the conversions of a checkout and in the encoding that `detection` finds, or
+/// `None` when it has no version there, Git cannot read it, or it is not text within [`MAXIMUM_CHANGE_MARK_BYTES`]. Blocks, so it is called on a background
+/// thread (AGENTS.md rule 24).
+pub(crate) fn read(program: &GitProgram, top_folder: &Path, commit: &str, (path, detection): (&RepositoryPath, EncodingDetection)) -> Option<String> {
     if program.is_missing() {
         return None;
     }
@@ -42,7 +43,7 @@ pub(crate) fn read(program: &GitProgram, top_folder: &Path, commit: &str, path: 
     if !status.success() {
         return None;
     }
-    TextEncoding::decode(&bytes).ok().map(|decoded| decoded.text)
+    detection.decode(&bytes).ok().map(|decoded| decoded.text)
 }
 
 /// Returns the path of `path` in `commit` of the repository at `top_folder` with the spelling of the commit's tree, or `None` when there is no such file
