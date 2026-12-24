@@ -9,7 +9,7 @@ use gpui::{
 };
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
 use rustide_language::{
-    Accessibility, CompletionDescription, CompletionItem, CompletionItemKind, DescriptionPart, LanguageService,
+    Accessibility, CompletionDescription, CompletionItem, CompletionItemId, CompletionItemKind, DescriptionPart, LanguageService,
     fixtures::{CompletionItemFixture, CompletionItemOverrides, FakeLanguageService},
 };
 use rustide_syntax::Classification;
@@ -40,6 +40,8 @@ struct Shown {
     window: VisualTestContext,
     /// The editor.
     editor: Entity<EditorView>,
+    /// The language service that offers the items.
+    service: Arc<FakeLanguageService>,
     /// The folder of the file; removed when dropped.
     _folder: TempDir,
 }
@@ -106,6 +108,17 @@ impl Shown {
         self.bounds("completion-list").expect("the completion list is drawn")
     }
 
+    /// Returns where the description box was drawn last, which it was.
+    fn description_bounds(&mut self) -> Bounds<Pixels> {
+        self.bounds("completion-description").expect("the description is drawn")
+    }
+
+    /// Lets the language service describe `item` with the plain text `text`.
+    fn describe(&self, item: CompletionItemId, text: &str) {
+        let parts = vec![DescriptionPart { text: text.to_owned(), classification: None }];
+        self.service.describe_item(item, CompletionDescription { parts });
+    }
+
     /// Presses the left button in the middle of `bounds` with `click_count` clicks.
     fn press(&mut self, bounds: Bounds<Pixels>, click_count: usize) {
         let position = bounds.center();
@@ -170,7 +183,7 @@ fn show(context: &mut TestAppContext, text: &str, caret: usize, items: Vec<Compl
         service.describe_item(first.id, CompletionDescription { parts });
     }
     service.offer_completions(items);
-    let registered: Arc<dyn LanguageService> = service;
+    let registered: Arc<dyn LanguageService> = Arc::<FakeLanguageService>::clone(&service);
     let opened = context.update(|app| {
         app.set_global(ActiveTheme(Theme::dark()));
         app.set_global(StatusMessage::default());
@@ -199,7 +212,7 @@ fn show(context: &mut TestAppContext, text: &str, caret: usize, items: Vec<Compl
     let editor = context.update(|app| target_editor(None, app))?;
     let hosted = editor.clone();
     let (_, window) = context.add_window_view(|_, _| EditorHost { editor: hosted });
-    let mut shown = Shown { window: window.clone(), editor, _folder: folder };
+    let mut shown = Shown { window: window.clone(), editor, service, _folder: folder };
     shown.run("editor.set-selection", &[("anchor", &caret.to_string())]);
     Ok(shown)
 }
@@ -431,6 +444,127 @@ fn render_completion_list_when_a_name_is_longer_than_the_window_should_be_as_wid
     // Assert
     let list = shown.list_bounds();
     assert_eq!((list.left(), list.right()), (px(0.0), px(900.0)));
+}
+
+/// Covers COMPLETION-141 and COMPLETION-142: a box that fits beside the list on the right.
+#[test]
+fn render_completion_list_when_the_description_fits_on_the_right_should_draw_it_unwrapped_at_the_selected_row() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let mut shown = show(&mut context, GARDEN, body(), garden_items()).expect("the file opens");
+    shown.type_text("plot0");
+
+    // Act
+    shown.wait(Duration::from_secs(1));
+
+    // Assert
+    let (list, description) = (shown.list_bounds(), shown.description_bounds());
+    let first_row = shown.bounds("completion-row-0").expect("the first row is drawn");
+    assert_eq!((description.left(), description.top()), (list.right(), first_row.top()));
+    assert_eq!(description.size.height, px(40.0), "two lines");
+}
+
+/// Covers COMPLETION-141 and COMPLETION-142: the side the box takes, and that it wraps only when it fits on neither.
+#[test]
+fn render_completion_list_when_the_description_does_not_fit_on_the_right_should_take_the_left_or_the_larger_side() {
+    // Arrange
+    let word = "garden ";
+    // The column of the word, how many words the description has, whether it is on the left, and whether it wraps.
+    let cases = [(8, 200, false, true), (90, 12, true, false), (90, 200, true, true)];
+
+    for (column, words, is_on_the_left, is_wrapped) in cases {
+        let items = garden_items();
+        let first = items.first().map(|item| item.id).expect("there are items");
+        let mut context = TestAppContext::single();
+        let text = format!("{}\n", " ".repeat(column));
+        let mut shown = show(&mut context, &text, column, items).expect("the file opens");
+        shown.window.simulate_resize(size(px(1_100.0), px(700.0)));
+        shown.describe(first, word.repeat(words).trim_end());
+
+        // Act
+        shown.type_text("plot0");
+        shown.wait(Duration::from_secs(1));
+
+        // Assert
+        let (list, description) = (shown.list_bounds(), shown.description_bounds());
+        let what = format!("{words} words at column {column}: {description:?} beside {list:?}");
+        if is_on_the_left {
+            assert!((description.right() - list.left()).abs() <= px(1.0), "{what}");
+        } else {
+            assert_eq!(description.left(), list.right(), "{what}");
+        }
+        assert_eq!(description.size.height > px(24.0), is_wrapped, "{what}");
+        assert!(description.left() >= px(0.0) && description.right() <= px(1_100.0), "{what}");
+    }
+}
+
+/// Covers COMPLETION-141: a box as tall as the room below the row does not have moves up.
+#[test]
+fn render_completion_list_when_the_description_is_taller_than_the_room_below_should_keep_it_in_the_window() {
+    // Arrange
+    let items = garden_items();
+    let first = items.first().map(|item| item.id).expect("there are items");
+    let mut context = TestAppContext::single();
+    let mut shown = show(&mut context, GARDEN, body(), items).expect("the file opens");
+    shown.window.simulate_resize(size(px(1_100.0), px(700.0)));
+    shown.describe(first, &"A line about it.\n".repeat(39));
+
+    // Act
+    shown.type_text("plot0");
+    shown.wait(Duration::from_secs(1));
+
+    // Assert
+    let description = shown.description_bounds();
+    assert_eq!(description.bottom(), px(700.0));
+    assert!(description.top() >= px(0.0), "{description:?}");
+}
+
+/// Covers COMPLETION-141: a list as wide as the window leaves no room for the box.
+#[test]
+fn render_completion_list_when_no_side_has_room_for_the_description_should_leave_it_out() {
+    // Arrange
+    let items = numbered_items_and(&"Z".repeat(2_000));
+    let first = items.first().map(|item| item.id).expect("there are items");
+    let mut context = TestAppContext::single();
+    let mut shown = show(&mut context, GARDEN, body(), items).expect("the file opens");
+    shown.describe(first, "A bed of the garden.");
+    shown.run("edit.complete-word", &[]);
+    shown.wait(Duration::from_secs(1));
+    let is_drawn_at_first = shown.bounds("completion-description").is_some();
+
+    // Act
+    shown.run("completion.scroll", &[("rows", "30")]);
+
+    // Assert
+    assert!(is_drawn_at_first, "there is room beside the list as it opens");
+    assert!(shown.bounds("completion-description").is_none(), "there is none beside the wide list");
+    assert!(shown.list().pointer("/description/parts/0").is_some(), "its text can still be read");
+}
+
+/// Covers COMPLETION-064 and COMPLETION-141: the box stays at its place while the list or the text scrolls.
+#[test]
+fn render_completion_list_when_the_list_or_the_view_scrolls_should_keep_the_description() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let text = format!("{}        \n{}", "        int field;\n".repeat(20), "        int field;\n".repeat(200));
+    let caret = 20 * "        int field;\n".len() + 8;
+    let mut shown = show(&mut context, &text, caret, garden_items()).expect("the file opens");
+    shown.type_text("p");
+    shown.run("completion.select-item", &[("index", "0")]);
+    shown.wait(Duration::from_secs(1));
+    let before = (shown.list_bounds(), shown.description_bounds());
+
+    // Act
+    shown.run("completion.scroll", &[("rows", "3")]);
+    let after_the_list_scrolled = (shown.list_bounds(), shown.description_bounds());
+    shown.run("editor.scroll-line-down", &[]);
+    let after_the_view_scrolled = (shown.list_bounds(), shown.description_bounds());
+
+    // Assert
+    assert_eq!(after_the_list_scrolled, before);
+    let moved = before.0.top() - after_the_view_scrolled.0.top();
+    assert!(moved > px(0.0), "the list moved with its word");
+    assert_eq!(before.1.top() - after_the_view_scrolled.1.top(), moved, "the description moved with the list");
 }
 
 #[test]

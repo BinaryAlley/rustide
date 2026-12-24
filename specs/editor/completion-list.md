@@ -192,7 +192,8 @@ underscores around the caret (empty right after a `.` or a space). The *filter t
 - **COMPLETION-063** — Clicking an item fully selects it and leaves the list open and the keyboard focus in the editor
   (observed). Double-clicking an item commits it (observed). Rows have no hover highlight (observed).
 - **COMPLETION-064** — The mouse wheel scrolls the list by three items per notch without changing the selection
-  (observed). The description box stays where it was while its item is scrolled out of view (observed).
+  (observed). The description box stays where it was while its item is scrolled out of view (observed), until something
+  else than the wheel changes the selection or the items (decision).
 
 ### Committing and closing
 
@@ -322,11 +323,18 @@ distinct drawing can be made; the same icons are used on the filter buttons (COM
 - **COMPLETION-141** — Position: the box's left edge directly against the list's right outer edge, its top at the
   top of the selected row (observed). When the box does not fit between the list and the right edge of the screen,
   it is placed left of the list instead, its right edge directly against the list's left outer edge, still at the
-  selected row's height (observed).
+  selected row's height (observed). When it fits on neither side, it takes the side with more room and wraps there
+  (COMPLETION-142; observed in two cases, the rule is inferred). *Revised (2026-12-24, observed, answers 8 and 10):*
+  - Rustide draws the box inside its window, so the window's edges stand for those of the screen (decision). A box that
+    would reach over the bottom of the window moves up as far as it needs (decision). Where the side with more room has
+    not even five line heights for a text, the box is left out (decision).
+  - The box stays when the view scrolls under the open list, and moves with the list (decision: that the product seems to
+    lose it then is not copied).
 - **COMPLETION-142** — Look: 1 px border THEMEDARK-100, fill THEMEDARK-099, padding about 3 px at the left and top and
   4 px at the right, lines 16 px apart, in the same UI font as the list (capital letters 9 px tall). The box is as wide
-  as its longest line (observed: 24 px tall for one line, 40 px for two). Its maximum width and line wrapping are
-  question 8.
+  as its longest line (observed: 24 px tall for one line, 40 px for two). *Revised (2026-12-24, observed, answer 8; before,
+  the width and the wrapping were open):* it has no maximum width of its own. Only a line longer than the room beside the
+  list wraps, between words.
 - **COMPLETION-143** — Contents: the first line is the item's signature, colored like code (THEMEDARK-066 for
   keywords, the type colors THEMEDARK-081 to THEMEDARK-083 for type names, THEMEDARK-084 for the method name,
   THEMEDARK-085 for local and parameter names, THEMEDARK-069 for punctuation, THEMEDARK-101 for other text), for
@@ -412,9 +420,8 @@ glyphs, checked against the exact code colors where they occur in the descriptio
 ## Edge cases
 
 - **No room below**: the list opens above the line (COMPLETION-102).
-- **No room on the right for the description**: the box goes to the left of the list (COMPLETION-141). Once, with the
-  list at the right edge of the screen, no description appeared for the first, softly selected item until the
-  selection moved (observed; question 10).
+- **No room on the right for the description**: the box goes to the left of the list (COMPLETION-141).
+- **The view scrolls under the open list**: list and description stay, at the word (COMPLETION-141).
 - **Caret near the right edge of the editor**: the list extends over the neighbouring tool window (COMPLETION-100).
 - **Nothing matches**: COMPLETION-043.
 - **Single-character filter**: all items stay (COMPLETION-032).
@@ -490,6 +497,7 @@ glyphs, checked against the exact code colors where they occur in the descriptio
    side seems to take the side with more room (inferred; it fits a third case too: beside a list from x 243 to x 1675 the
    box stayed on the right, 245 px of room against 243, 235 px wide, its second line wrapped).
    Captures 2026-12-24-00-21-14.png, 2026-12-24-00-21-23.png, 2026-12-24-00-22-38.png and 2026-12-24-00-21-07.png.
+   Now in COMPLETION-141 and COMPLETION-142.
 9. Which other punctuation keys commit (for example `)`, `]`, `:`, `<`, `?`, `!`, `-`, `*`)? Only `.`, `(`, `[`, `;`,
    `,`, `+`, `=` and space were tried.
    **Observed 2026-12-24:** Every one that was tried: with `plo` typed and `plot` fully selected, each of `)` `]` `:` `<`
@@ -505,7 +513,7 @@ glyphs, checked against the exact code colors where they occur in the descriptio
     other case: letters typed at the right edge of the editor made the text scroll sideways, the list moved with it, and
     2 s later the selected item still had no description. So the box is probably lost when the view scrolls under an open
     list (inferred from one case). Captures 2026-12-24-00-22-38.png, 2026-12-24-00-22-56.png (both with the box) and
-    2026-12-24-00-23-03.png (without).
+    2026-12-24-00-23-03.png (without). Rustide keeps the box (COMPLETION-141).
 11. Do the items from namespaces that are not imported ever appear with a one-letter filter, for example after waiting
     longer (COMPLETION-023)?
     **Observed 2026-12-24:** Not by waiting: `p` alone showed none of them after 9 s, and the expander stayed off. But they

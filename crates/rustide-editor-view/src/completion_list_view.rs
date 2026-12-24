@@ -10,7 +10,9 @@ use std::{borrow::Cow, cell::Cell, ops::Range, rc::Rc, time::Duration};
 
 use gpui::{App, Context, Global, Task};
 use rustide_commands::{CommandArguments, CommandError};
-use rustide_editor::{CompletionHistory, CompletionKey, CompletionMode, CompletionOpening, CompletionSelection, CompletionSession, EditorModel, KeyDecision};
+use rustide_editor::{
+    COMPLETION_PAGE_ROWS, CompletionHistory, CompletionKey, CompletionMode, CompletionOpening, CompletionSelection, CompletionSession, EditorModel, KeyDecision,
+};
 use rustide_language::{
     Accessibility, CompletionCommit, CompletionDescription, CompletionInsertion, CompletionItem, CompletionItemId, CompletionItemKind, CompletionList,
     CompletionTrigger, LanguageServiceError,
@@ -79,6 +81,26 @@ struct OpenList {
     word: WordStart,
     /// How wide the list has been drawn since it opened, as it is at 100% zoom (COMPLETION-104).
     width: Rc<Cell<f32>>,
+    /// How many rows below the first row in view the selected item was when the selection or the items changed last. Its description stays there while the
+    /// wheel scrolls the list (COMPLETION-064).
+    described_row: usize,
+}
+
+impl OpenList {
+    /// Returns the list just opened, with `session`, for the word that starts at `word`.
+    fn new(session: CompletionSession, word: WordStart) -> Self {
+        let mut open = Self { session, word, width: Rc::default(), described_row: 0 };
+        open.place_description();
+        open
+    }
+
+    /// Puts the description beside the selected item, wherever that is in the view now.
+    fn place_description(&mut self) {
+        let selected = self.session.selection().map_or(0, |selection| match selection {
+            CompletionSelection::Full(index) | CompletionSelection::Soft(index) => index,
+        });
+        self.described_row = selected.saturating_sub(self.session.first_visible_row()).min(COMPLETION_PAGE_ROWS - 1);
+    }
 }
 
 /// What the completion list is drawn from.
@@ -89,6 +111,8 @@ pub(crate) struct CompletionDrawing<'view> {
     pub(crate) word: Range<ByteOffset>,
     /// The selected item's description, once it is known.
     pub(crate) description: Option<&'view CompletionDescription>,
+    /// How many rows below the first row in view the description's top is.
+    pub(crate) described_row: usize,
     /// How wide the list has been drawn since it opened, as it is at 100% zoom. Drawing it writes this.
     pub(crate) width: &'view Rc<Cell<f32>>,
 }
@@ -198,6 +222,9 @@ impl EditorView {
             | CompletionAction::CommitOrNewLine
             | CompletionAction::Close
             | CompletionAction::CommitItem => {}
+        }
+        if action != CompletionAction::Scroll {
+            open.place_description();
         }
         self.refresh_description(context);
         context.notify();
@@ -330,7 +357,7 @@ impl EditorView {
             }
             return;
         }
-        self.completion.open = Some(OpenList { session, word, width: Rc::default() });
+        self.completion.open = Some(OpenList::new(session, word));
         self.close_information(context);
         self.refresh_description(context);
         context.notify();
@@ -396,6 +423,7 @@ impl EditorView {
         if open.session.filter_text() != filter_text {
             let session = &mut open.session;
             with_history(context, |history| session.set_filter_text(&filter_text, history));
+            open.place_description();
         }
         self.refresh_description(context);
         context.notify();
@@ -588,7 +616,8 @@ impl EditorView {
     pub(crate) fn completion_for_drawing(&self) -> Option<CompletionDrawing<'_>> {
         let open = self.completion.open.as_ref()?;
         let word = self.word_range(open.word)?;
-        Some(CompletionDrawing { session: &open.session, word, description: self.completion.description.as_ref(), width: &open.width })
+        let description = self.completion.description.as_ref();
+        Some(CompletionDrawing { session: &open.session, word, description, described_row: open.described_row, width: &open.width })
     }
 }
 

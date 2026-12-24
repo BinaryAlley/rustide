@@ -4,12 +4,12 @@
 use std::{ops::Range, rc::Rc};
 
 use gpui::{
-    AnyElement, App, AvailableSpace, FontWeight, HighlightStyle, InteractiveElement as _, IntoElement as _, MouseButton, MouseDownEvent, ParentElement as _,
-    Pixels, Point, ScrollDelta, ScrollEvent, SharedString, Size, Styled as _, StyledText, Window, canvas, deferred, div, point, px,
+    AnyElement, App, AvailableSpace, Bounds, FontWeight, HighlightStyle, InteractiveElement as _, IntoElement as _, MouseButton, MouseDownEvent,
+    ParentElement as _, Pixels, Point, ScrollDelta, ScrollEvent, SharedString, Size, Styled as _, StyledText, Window, canvas, deferred, div, point, px,
 };
 use rustide_commands::{CommandArguments, CommandId};
 use rustide_editor::{COMPLETION_PAGE_ROWS, CompletionSelection, CompletionSession, ShownItem, visual_column};
-use rustide_language::{Accessibility, CompletionDescription, CompletionItem, CompletionItemKind};
+use rustide_language::{Accessibility, CompletionItem, CompletionItemKind};
 use rustide_text::ByteOffset;
 use rustide_theme::Theme;
 use rustide_user_interface::{CommandDispatcher, icon_of_size, to_color, to_pixels};
@@ -17,7 +17,7 @@ use rustide_user_interface::{CommandDispatcher, icon_of_size, to_color, to_pixel
 use crate::{
     EditorView,
     completion_commands::{CompletionAction, completion_commands},
-    description_text::DescriptionLine,
+    completion_description::CompletionDescriptionBox,
     editor_geometry::{row_thumb, to_float},
 };
 
@@ -82,8 +82,10 @@ impl EditorView {
             .child(rows(session, &theme, window))
             .child(filter_bar(session, &theme, window))
             .into_any_element();
-        let mut description = drawing.description.map(|shown| description_box(shown, &theme));
+        let description = drawing.description.map(|shown| CompletionDescriptionBox::new(shown, &theme));
         let gap = to_pixels(theme.metrics.completion_gap_below_line);
+        let rows_above = drawing.described_row + usize::from(session.typed_text_row().is_some());
+        let row_offset = px(theme.metrics.completion_border_width.get() + to_float(rows_above) * theme.metrics.completion_row_height.get());
         let placed = canvas(
             move |_, prepaint_window, app| {
                 let largest = Size::new(AvailableSpace::MaxContent, AvailableSpace::MaxContent);
@@ -91,11 +93,8 @@ impl EditorView {
                 widest.set(widest.get().max(f32::from(taken.width) / scale));
                 let origin = word.list_origin(taken, gap, room);
                 list.prepaint_at(origin, prepaint_window, app);
-                if let Some(element) = &mut description {
-                    element.layout_as_root(largest, prepaint_window, app);
-                    element.prepaint_at(point(origin.x + taken.width, origin.y), prepaint_window, app);
-                }
-                (list, description)
+                let placed_box = description.and_then(|shown| shown.place(Bounds::new(origin, taken), origin.y + row_offset, prepaint_window, app));
+                (list, placed_box)
             },
             |_, (mut drawn_list, drawn_description), paint_window, app| {
                 drawn_list.paint(paint_window, app);
@@ -317,32 +316,6 @@ fn filter_bar(session: &CompletionSession, theme: &Theme, window: &Window) -> An
         .border_color(to_color(colors.completion_filter_bar_line))
         .children(expander)
         .children(buttons)
-        .into_any_element()
-}
-
-/// Returns the box describing the selected item beside the list, its code colored like the editor's (COMPLETION-141
-/// to COMPLETION-147).
-fn description_box(description: &CompletionDescription, theme: &Theme) -> AnyElement {
-    let metrics = &theme.metrics;
-    let colors = &theme.colors;
-    let lines = DescriptionLine::all_of(&description.parts, theme);
-    div()
-        .debug_selector(|| "completion-description".to_owned())
-        .ml(px(-metrics.completion_border_width.get()))
-        .pl(to_pixels(metrics.completion_description_padding_left))
-        .pt(to_pixels(metrics.completion_description_padding_top))
-        .pr(to_pixels(metrics.completion_description_padding_right))
-        .pb(to_pixels(metrics.completion_description_padding_top))
-        .bg(to_color(colors.completion_description_fill))
-        .border(to_pixels(metrics.completion_border_width))
-        .border_color(to_color(colors.completion_description_border))
-        .font_family(theme.fonts.user_interface_family)
-        .text_size(to_pixels(theme.fonts.user_interface_size))
-        .flex()
-        .flex_col()
-        .text_color(to_color(colors.completion_description_text))
-        .whitespace_nowrap()
-        .children(lines.into_iter().map(|line| div().min_h(to_pixels(metrics.completion_description_line_height)).flex().child(line.styled_text())))
         .into_any_element()
 }
 

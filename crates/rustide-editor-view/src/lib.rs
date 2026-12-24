@@ -7,6 +7,7 @@ mod caret_position;
 mod change_tracking;
 mod classified_ranges;
 mod completion_commands;
+mod completion_description;
 mod completion_list_view;
 mod completion_popup;
 mod completion_settings;
