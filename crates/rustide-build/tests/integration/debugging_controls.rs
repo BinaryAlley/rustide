@@ -22,6 +22,9 @@ const LINKED_BROWSERS: &str = "debug.refresh-linked-browsers";
 /// The command that starts the startup project without the debugger.
 const START_WITHOUT_DEBUGGING: &str = "debug.start-without-debugging";
 
+/// The command that brings the next statement into view.
+const SHOW_NEXT_STATEMENT: &str = "debug.show-next-statement";
+
 /// The command that opens the list of Start.
 const START_LIST: &str = "debug.start-list";
 
@@ -32,7 +35,7 @@ const CONTROLS: [Option<(&str, &str, bool)>; 10] = [
     Some((STOP_DEBUGGING, "Stop Debugging (Shift+F5)", true)),
     Some(("debug.restart", "Restart (Ctrl+Shift+F5)", false)),
     None,
-    Some(("debug.show-next-statement", "Show Next Statement (Alt+Num *)", false)),
+    Some((SHOW_NEXT_STATEMENT, "Show Next Statement (Alt+Num *)", true)),
     Some((STEP_INTO, "Step Into (F11)", true)),
     Some((STEP_OVER, "Step Over (F10)", true)),
     Some((STEP_OUT, "Step Out (Shift+F11)", true)),
@@ -41,10 +44,10 @@ const CONTROLS: [Option<(&str, &str, bool)>; 10] = [
 ];
 
 /// The controls of a session that do something already, and whether each is enabled in each state of a session (DEBUGRUN-010).
-const ENABLED_CONTROLS: [(&str, [(&str, bool); 5]); 3] = [
-    ("starting", [(BREAK_ALL, false), (STOP_DEBUGGING, true), (STEP_INTO, false), (STEP_OVER, false), (STEP_OUT, false)]),
-    ("running", [(BREAK_ALL, true), (STOP_DEBUGGING, true), (STEP_INTO, false), (STEP_OVER, false), (STEP_OUT, false)]),
-    ("paused", [(BREAK_ALL, false), (STOP_DEBUGGING, true), (STEP_INTO, true), (STEP_OVER, true), (STEP_OUT, true)]),
+const ENABLED_CONTROLS: [(&str, [(&str, bool); 6]); 3] = [
+    ("starting", [(BREAK_ALL, false), (STOP_DEBUGGING, true), (SHOW_NEXT_STATEMENT, false), (STEP_INTO, false), (STEP_OVER, false), (STEP_OUT, false)]),
+    ("running", [(BREAK_ALL, true), (STOP_DEBUGGING, true), (SHOW_NEXT_STATEMENT, false), (STEP_INTO, false), (STEP_OVER, false), (STEP_OUT, false)]),
+    ("paused", [(BREAK_ALL, false), (STOP_DEBUGGING, true), (SHOW_NEXT_STATEMENT, true), (STEP_INTO, true), (STEP_OVER, true), (STEP_OUT, true)]),
 ];
 
 /// The boxes and start controls that cannot be used during a session (DEBUGRUN-012, STARTBAR-006).

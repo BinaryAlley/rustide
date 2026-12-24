@@ -677,6 +677,8 @@ pub struct ThemeColors {
     pub breakpoint_disabled_border: ThemeColor,
     /// The mark of a breakpoint in the scroll bar (THEMEDARK-611).
     pub breakpoint_scroll_bar: ThemeColor,
+    /// What stands behind a line of code without being part of it, such as the time of the last step (THEMEDARK-620).
+    pub line_note_text: ThemeColor,
     /// The text of a faded cell in a list with columns, such as a test that is not run (THEMEDARK-420).
     pub list_faded_text: ThemeColor,
     /// The text of a cell that warns, such as the duration of a slow test (THEMEDARK-421).

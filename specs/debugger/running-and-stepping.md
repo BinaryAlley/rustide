@@ -136,7 +136,7 @@ The stages are shared by the three specs of this folder.
   | Step Out | `debug.step-out` | Shift+F11 | during a session |
   | — Quick Watch... (VARIABLES-040) | `debug.quick-watch` | Ctrl+D, Q | during a session |
   | — Toggle Breakpoint | `debug.toggle-breakpoint` | F9 | |
-  | New Breakpoint ▸, with the rows Breakpoint Group..., Function Breakpoint... and Data Breakpoint... | `debug.new-breakpoint-group`, `debug.new-function-breakpoint`, `debug.new-data-breakpoint` | Ctrl+K, B for the second | the last one is dimmed without a session |
+  | New Breakpoint ▸, with the rows Breakpoint Group..., Function Breakpoint... and Data Breakpoint... | `debug.new-breakpoint-group`, `debug.new-function-breakpoint`, `debug.new-data-breakpoint` | Ctrl+K, B for the second | the last one, once it does something, is dimmed without a session |
   | Delete All Breakpoints | `debug.delete-all-breakpoints` | Ctrl+Shift+F9 | dimmed without any |
   | Disable All Breakpoints | `debug.disable-all-breakpoints` | | shown with any |
   | — Clear All Data Tips, Export Data Tips..., Import Data Tips... | `debug.clear-all-data-tips`, `debug.export-data-tips`, `debug.import-data-tips` | | |
@@ -344,9 +344,12 @@ The stages are shared by the three specs of this folder.
   the next statement to the front, with the caret where the statement begins, and scrolls if the statement is not in view.
   A document that was closed is opened again and gets its mark (operator's request, 2026-12-24).
   - **When** (decision): it is enabled while the program is paused, and fails otherwise as the commands of DEBUGRUN-075 do.
-    When no place of the statement is known or its file cannot be opened, it fails with the reason of DEBUGRUN-044.
+    When no place of the statement is known, or the path alone says that its file is not opened, it fails with the reason of
+    DEBUGRUN-044. The file is read in the background, so what only the disk tells, such as that it is gone, comes after the
+    command has returned: in the status bar and as `reason` (DEBUGRUN-045).
   - **For whom** (decision): the file is opened for whoever runs the command, by the rules of DEBUGRUN-081. An agent
-    needs no permission for it, and gets no file that is closed to it: the command then fails, and changes nothing.
+    needs no permission for it. When the file lies outside the folders that it may use, or is closed to it otherwise, the
+    command fails with the refusal of MCPOPTIONS-059 and changes nothing, also when the file is open already.
 - **DEBUGRUN-047** (stage 1) — **The tooltip of the arrow** in the margin says in our own words that this statement runs
   next when the program goes on. The product's says also that the arrow can be dragged; Rustide's does not, as long as
   that cannot be done (DEBUGRUN-034; decision, 2026-12-24).

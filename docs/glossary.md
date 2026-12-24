@@ -420,6 +420,10 @@ this list (see `docs/technical/templates/RustConventions.md`).
   (`NextStatement`): the file, and the lines and columns at which the statement begins and ends, counted from one, the
   columns in UTF-16 code units. It is the place of the newest frame of the thread that paused. Its document is marked
   there while the program is paused.
+- **Elapsed time**: how long the program took from the step or Continue that the user asked for until the debugger had told
+  of the pause (`DebugSession::elapsed_time`). The work of the debugger is in it, so it is told as "at most".
+- **Mark words**: what a feature says beside the marks it has in a text (`MarkWords`): a **line note**, which stands small
+  and gray behind the end of the line and is no part of the text, and the tooltip of the marks' icon in the margin.
 - **Breakpoint line**, **breakpoint status**: a breakpoint of a source file as the debugger is told it (`BreakpointLine`),
   and what the debugger says about it (`BreakpointStatus`): its own identifier of it (`AdapterBreakpointId`), the line it
   is at, and whether it is **bound**, which means that code of the program belongs to it so that the program pauses

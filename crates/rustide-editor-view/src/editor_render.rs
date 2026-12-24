@@ -9,7 +9,8 @@ use gpui::{
     point, px, size,
 };
 use rustide_commands::MenuItem;
-use rustide_editor::EditorModel;
+use rustide_editor::{EditorModel, visual_column};
+use rustide_text::LineIndex;
 use rustide_theme::{LogicalPixels, Theme};
 use rustide_user_interface::{
     ActiveTheme, MarkTrack, MenuPopup, MenuPopupEvent, ScrollArrow, TooltipView, character_width, editor_font, icon, icon_of_size, text_width, to_color,
@@ -24,7 +25,7 @@ use crate::{
     editor_commands::{KEY_CONTEXT, ZOOM_PRESET_COMMANDS},
     editor_context_menu::editor_context_menu,
     editor_frame::{EditorFrame, Viewport},
-    editor_geometry::{EditorGeometry, horizontal_thumb, marked_part},
+    editor_geometry::{EditorGeometry, horizontal_thumb, marked_part, to_float},
     editor_painter::{ChangeMarkMetrics, EditorPaint, paint_editor, text_area},
     embedded_editor::EMBEDDED_KEY_CONTEXT,
     symbol_information::{OPEN_INFORMATION_KEY_CONTEXT, watch_pointer},
@@ -90,6 +91,7 @@ impl EditorView {
         let mut icons = self.render_indicator_margin(&paint, theme, window, context);
         icons.extend(self.render_inheritance_icons(&paint, theme, window, context));
         icons.extend(self.render_mark_icons(model, &paint, theme, window));
+        icons.extend(self.render_line_notes(model, &paint, theme));
         icons.extend(self.render_marked_block(&paint.geometry, theme));
         icons.extend(self.render_vertical_arrows(scroll_bar_width, theme, context));
         icons.extend(self.render_embedded(&paint.geometry, scroll_bar_width, theme, window, context));
@@ -109,9 +111,39 @@ impl EditorView {
                 let selector = format!("editor-mark-icon-{line}");
                 let top = row_top + (geometry.line_height - side) / 2.0;
                 let drawn = icon_of_size(name, LogicalPixels::new(side), window);
-                div().debug_selector(move || selector).absolute().left(px(left)).top(px(top)).child(drawn).into_any_element()
+                let placed = div().absolute().left(px(left)).top(px(top)).child(drawn);
+                match self.marks.icon_tooltip(name) {
+                    Some(told) => {
+                        let id = gpui::ElementId::Name(format!("{selector}-{name}").into());
+                        placed.id(id).debug_selector(move || selector).tooltip(TooltipView::builder(told)).into_any_element()
+                    }
+                    None => placed.debug_selector(move || selector).into_any_element(),
+                }
             })
             .collect()
+    }
+
+    /// Returns the words that marks have behind lines in view, over the text canvas and cut off where the text is, or `None` while there are none
+    /// (DEBUGRUN-042). They are elements of their own, so that the text, its width and the horizontal scroll bar know nothing of them.
+    fn render_line_notes(&self, model: &EditorModel, paint: &EditorPaint, theme: &Theme) -> Option<AnyElement> {
+        let told = self.marks.words_after_lines(model, &paint.frame);
+        if told.is_empty() {
+            return None;
+        }
+        let geometry = &paint.geometry;
+        let snapshot = model.snapshot();
+        let gap = theme.metrics.editor_line_note_gap.get() * geometry.scale;
+        let notes = told.into_iter().filter_map(|(row, words)| {
+            let line_end = snapshot.line_end(LineIndex::new(row.number.saturating_sub(1)))?;
+            let end_column = to_float(visual_column(&snapshot, line_end, model.settings().tab_size));
+            let left = geometry.x_of_column(end_column, self.scroll_left) - geometry.text_left + gap;
+            let selector = format!("editor-line-note-{}", row.number);
+            let note = div().debug_selector(move || selector).absolute().left(px(left)).top(px(row.top)).h(px(geometry.line_height));
+            Some(note.flex().items_center().whitespace_nowrap().child(words))
+        });
+        let area = div().absolute().left(px(geometry.text_left)).right(px(paint.scroll_bar.0)).top_0().bottom_0().overflow_hidden();
+        let styled = area.font_family(theme.fonts.user_interface_family).text_size(px(theme.fonts.line_note_size.get() * geometry.scale));
+        Some(styled.text_color(to_color(theme.colors.line_note_text)).children(notes).into_any_element())
     }
 
     /// Returns the change marks of the margin and of the scroll bar for the frame, and an invisible element with a tooltip over each margin mark

@@ -63,7 +63,7 @@ fn submenu_rows(label: &str, app: &App) -> Option<Vec<MenuItem>> {
 /// This is for submenus what [`CommandDispatcher::set_visibility`] is for the rows of a command, with the same rules: it is asked when a menu opens or
 /// automation reads the menus, and answers from memory only. As with [`register_submenu_rows`], the label alone says which submenu is meant, in whichever menu
 /// it stands.
-pub(crate) fn set_submenu_visibility(app: &mut App, label: &'static str, visibility: CommandVisibility) {
+pub fn set_submenu_visibility(app: &mut App, label: &'static str, visibility: CommandVisibility) {
     let visibilities = &mut app.default_global::<SubmenuRows>().visibilities;
     visibilities.retain(|(known, _)| *known != label);
     visibilities.push((label, visibility));

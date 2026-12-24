@@ -160,6 +160,12 @@ impl DebugService {
         matches!(session.state(), DebugSessionState::Paused { .. }).then(|| (session.pause_count(), session.frames()))
     }
 
+    /// Returns how long the program took to the pause that it is in, from the step or the Continue before it; `None` when there is no such time
+    /// ([`DebugSession::elapsed_time`], DEBUGRUN-042).
+    pub fn elapsed_time(&self) -> Option<Duration> {
+        self.session()?.elapsed_time()
+    }
+
     /// Returns on whose behalf a feature opens the file in which the program has paused (DEBUGRUN-081): in a session that was begun for an agent, the one for
     /// whom the program was let run last, and in every other session the one it was begun for, whoever stepped since. Without a session it is Rustide.
     pub fn pauses_for(&self) -> CommandOrigin {

@@ -265,6 +265,8 @@ pub struct ThemeMetrics {
     pub editor_line_height: LogicalPixels,
     /// The height of the line of a reference hint at 100% zoom, three quarters of an editor line (REFHINT-003).
     pub editor_reference_hint_height: LogicalPixels,
+    /// The distance between the end of a line of code and what stands behind it without being part of it, at 100% zoom (THEMEDARK-620).
+    pub editor_line_note_gap: LogicalPixels,
     /// The space the line number margin keeps left of the numbers, beyond the digits themselves (EDITOR-004).
     pub editor_line_number_leading: LogicalPixels,
     /// The width of the editor's vertical scroll bar, which zoom does not change (EDITOR-036).

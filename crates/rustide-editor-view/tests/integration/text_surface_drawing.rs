@@ -1,11 +1,11 @@
 //! Integration tests for what features put on the text editor as a text surface: marks behind the text and in the scroll bar, and a box over the corner
 //! (QUICKFIND-001, QUICKFIND-007, QUICKFIND-008, QUICKFIND-014, QUICKFIND-018). Sizes and colors are only compared with each other.
 
-use std::{cell::Cell, ops::Range, rc::Rc, slice};
+use std::{cell::Cell, ops::Range, rc::Rc, slice, time::Duration};
 
 use gpui::{Bounds, Modifiers, Quad, ScaledPixels};
 use rustide_commands::{Command, CommandId};
-use rustide_user_interface::{CommandDispatcher, TextSurfaceFocus, install_key_bindings};
+use rustide_user_interface::{CommandDispatcher, MarkWords, TextSurfaceFocus, install_key_bindings};
 
 use crate::text_surface_shell::{
     BOX, ColorOf, LOWER, SurfaceShell, TEXT_ONLY, UPPER, WITH_ICON, line_range, lower_fill, lower_scroll_bar, numbered_lines, offsets, upper_fill,
@@ -319,6 +319,66 @@ fn set_searched_area_when_lines_are_searched_should_paint_one_rectangle_in_each_
     assert!(moved.len() == 3 && moved[0].top() > painted[0].top(), "{painted:?}, {moved:?}");
     shell.update(|surface, app| surface.set_searched_area(None, app));
     assert!(shell.painted(fill).is_empty());
+}
+
+/// Covers DEBUGRUN-042: the words of a mark stand in the row of the line in which the mark ends, right of all of its text and not only of the mark. They
+/// change nothing about the text and how far it can be scrolled, follow an edit of their line, and go with the marks.
+#[test]
+fn set_mark_words_when_a_mark_ends_in_view_should_draw_them_behind_the_text_of_its_line() {
+    // Arrange
+    let mut shell = SurfaceShell::new("Statement.txt", "one\ntwo(\n  three); // four\nfive\n").expect("the document opens");
+    let scale = shell.window.update(|window, _| window.scale_factor());
+    shell.mark(&LOWER, slice::from_ref(&(11..26)));
+    let whole_line = bounds_of(&shell.painted(lower_fill)).first().copied().expect("the mark is painted");
+    let look = |shown: &SurfaceShell| {
+        shown.read(|surface, app| {
+            (surface.scroll_place(app).map(|place| (place.rows(), place.columns())), surface.text_snapshot(app).map(|text| text.version()))
+        })
+    };
+    let before = look(&shell);
+
+    // Act
+    shell.mark(&WITH_ICON, slice::from_ref(&(4..18)));
+    shell.update(|surface, app| surface.set_mark_words(&WITH_ICON, Some(MarkWords { after_line: Some("late".into()), icon_tooltip: None }), app));
+    let after = look(&shell);
+    let selectors = ["editor-line-note-1", "editor-line-note-2", "editor-line-note-3", "editor-line-note-4"];
+    let [first, second, third, fourth] = selectors.map(|selector| shell.window.debug_bounds(selector).map(|bounds| bounds.scale(scale)));
+    shell.run("editor.set-selection", &[("anchor", "26")]);
+    shell.run("editor.insert-text", &[("text", " and more")]);
+    shell.draw();
+    let moved = shell.window.debug_bounds("editor-line-note-3").map(|bounds| bounds.scale(scale));
+    shell.update(|surface, app| surface.set_marks(&WITH_ICON, None, app));
+    let is_left_behind = shell.window.debug_bounds("editor-line-note-3").is_some();
+
+    // Assert
+    assert!(first.is_none() && second.is_none() && fourth.is_none(), "the words are in one row only: {first:?}, {second:?}, {fourth:?}");
+    let note = third.expect("the words are in the row of the line in which the mark ends");
+    assert!(note.left() > whole_line.right(), "the words are right of the text: {note:?}, {whole_line:?}");
+    assert!(note.top() >= whole_line.top() && note.bottom() <= whole_line.bottom(), "the words are in the row: {note:?}, {whole_line:?}");
+    assert!(moved.is_some_and(|place| place.left() > note.left()), "the words follow the end of the line: {note:?}, {moved:?}");
+    assert_eq!(after, before, "the words change neither the text nor the scrolling");
+    assert!(!is_left_behind);
+}
+
+/// Covers DEBUGRUN-047: the pointer over the icon of a mark shows the words that the feature gave for it, and nothing while it gave none.
+#[test]
+fn set_mark_words_when_the_pointer_rests_on_the_icon_should_show_the_tooltip() {
+    for (case, icon_tooltip, expected) in [("with words", Some("runs next".into()), true), ("without words", None, false)] {
+        // Arrange
+        let mut shell = SurfaceShell::new("Statement.txt", "one\ntwo\n").expect("the document opens");
+        shell.mark(&WITH_ICON, slice::from_ref(&(4..7)));
+        shell.update(|surface, app| surface.set_mark_words(&WITH_ICON, Some(MarkWords { after_line: None, icon_tooltip }), app));
+        let icon = shell.window.debug_bounds("editor-mark-icon-2").expect("the icon is drawn");
+
+        // Act
+        shell.window.simulate_mouse_move(icon.center(), None, Modifiers::default());
+        shell.window.executor().advance_clock(Duration::from_secs(2));
+        shell.window.run_until_parked();
+        let is_shown = shell.window.debug_bounds("tooltip").is_some();
+
+        // Assert
+        assert_eq!(is_shown, expected, "case: {case}");
+    }
 }
 
 /// Covers DEBUGRUN-040: a kind with an icon has it in the margin left of the line numbers, beside the line in which its mark begins and beside no other,

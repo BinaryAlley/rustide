@@ -30,8 +30,15 @@ type PhaseCheck = fn(DebugPhase) -> bool;
 /// The commands of a session, each with what says in which phases it has something to do. Without a session, the two that start one have something to do
 /// only when the startup item can be started (DEBUGRUN-075). Stop Debugging is not among them: it has something to do before there is a session as well
 /// (DEBUGRUN-085).
-const PHASES: [(CommandId, PhaseCheck); 6] =
-    [(START, starts_or_resumes), (CONTINUE, is_paused), (BREAK_ALL, is_running), (STEP_INTO, starts_or_resumes), (STEP_OVER, is_paused), (STEP_OUT, is_paused)];
+const PHASES: [(CommandId, PhaseCheck); 7] = [
+    (START, starts_or_resumes),
+    (CONTINUE, is_paused),
+    (BREAK_ALL, is_running),
+    (SHOW_NEXT_STATEMENT, is_paused),
+    (STEP_INTO, starts_or_resumes),
+    (STEP_OVER, is_paused),
+    (STEP_OUT, is_paused),
+];
 
 /// The controls of a session on the toolbar, left to right, as the groups that separators stand between: each group with its identifier and its place, each
 /// button with its command, its icon and its tooltip (DEBUGRUN-010).

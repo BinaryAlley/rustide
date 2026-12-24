@@ -2,10 +2,11 @@
 
 use std::ops::Range;
 
+use gpui::SharedString;
 use rustide_editor::{EditorModel, TextMarks};
 use rustide_text::{ByteOffset, LineIndex};
 use rustide_theme::{ThemeColor, ThemeColors};
-use rustide_user_interface::{AreaColumns, ColoredMarks, MarkTrack, ShownLine, SurfaceMarks, TextMarkKind};
+use rustide_user_interface::{AreaColumns, ColoredMarks, MarkTrack, MarkWords, ShownLine, SurfaceMarks, TextMarkKind};
 
 use crate::{
     editor_frame::{EditorFrame, FrameRectangle, FrameRow, Viewport},
@@ -29,6 +30,11 @@ impl EditorMarks {
     /// Shows `marks` as those of `kind`, in place of the ones before, or takes these away.
     pub(crate) fn set(&mut self, kind: &'static TextMarkKind, marks: Option<TextMarks>) {
         self.marks.set(kind, marks);
+    }
+
+    /// Shows `words` with the marks of `kind`, in place of the ones before, or takes these away.
+    pub(crate) fn set_words(&mut self, kind: &'static TextMarkKind, words: Option<MarkWords>) {
+        self.marks.set_words(kind, words);
     }
 
     /// Returns whether a kind that is drawn over those with `order` has a mark exactly at `range` of the text of `model`.
@@ -92,6 +98,18 @@ impl EditorMarks {
     pub(crate) fn margin_icons(&self, model: &EditorModel, frame: &EditorFrame) -> Vec<(usize, f32, &'static str)> {
         let rows = frame.rows.iter().map(|row| (row, LineIndex::new(row.number.saturating_sub(1))));
         self.marks.margin_icons(model, rows).into_iter().map(|(row, icon)| (row.number, row.top, icon)).collect()
+    }
+
+    /// Returns the tooltip of the margin icon `icon`, if a feature gave one (DEBUGRUN-047).
+    pub(crate) fn icon_tooltip(&self, icon: &str) -> Option<SharedString> {
+        self.marks.icon_tooltip(icon)
+    }
+
+    /// Returns the words that stand behind lines of `frame`, which shows `model`, each with the row of its line (DEBUGRUN-042). A row that stands for a
+    /// collapsed region has none.
+    pub(crate) fn words_after_lines<'frame>(&self, model: &EditorModel, frame: &'frame EditorFrame) -> Vec<(&'frame FrameRow, SharedString)> {
+        let rows = frame.rows.iter().filter(|row| row.collapsed_box.is_none());
+        self.marks.words_after_lines(model, rows.map(|row| (row, LineIndex::new(row.number.saturating_sub(1)))))
     }
 
     /// Brings the places of the marks in the scroll bar up to date, which are in `track`.

@@ -18,6 +18,7 @@ pub(crate) fn dark_theme() -> Theme {
             editor_fallback_families: &["Consolas", "DejaVu Sans Mono", "Menlo"],
             editor_size: LogicalPixels::new(13.0),
             reference_hint_size: LogicalPixels::new(9.75),
+            line_note_size: LogicalPixels::new(12.0), // THEMEDARK-620
         },
     }
 }
@@ -361,6 +362,7 @@ const fn dark_colors() -> ThemeColors {
         breakpoint_no_fill: ThemeColor::rgba(0x00, 0x00, 0x00, 0x00),           // THEMEDARK-309
         breakpoint_disabled_border: ThemeColor::rgb(0x8A, 0x8A, 0x8A),          // THEMEDARK-611
         breakpoint_scroll_bar: ThemeColor::rgb(0x9B, 0x3B, 0x45),               // THEMEDARK-611
+        line_note_text: ThemeColor::rgb(0x96, 0x96, 0x96),                      // THEMEDARK-620
         list_faded_text: ThemeColor::rgb(0x7B, 0x7B, 0x7B),                     // THEMEDARK-420
         list_warning_text: ThemeColor::rgb(0xFF, 0xDE, 0x91),                   // THEMEDARK-421
         tool_window_tab_frame: ThemeColor::rgb(0x99, 0x99, 0x99),               // THEMEDARK-501
@@ -501,6 +503,7 @@ const fn dark_metrics() -> ThemeMetrics {
         editor_caret_line_border: LogicalPixels::new(2.0),
         editor_line_height: LogicalPixels::new(17.0),
         editor_reference_hint_height: LogicalPixels::new(12.75),
+        editor_line_note_gap: LogicalPixels::new(18.0), // THEMEDARK-620
         editor_line_number_leading: LogicalPixels::new(27.0),
         editor_scroll_bar_width: LogicalPixels::new(20.0),
         editor_scroll_thumb_width: LogicalPixels::new(11.0),

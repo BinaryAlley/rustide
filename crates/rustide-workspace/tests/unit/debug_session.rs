@@ -15,6 +15,9 @@ use crate::{
     LISTED_FRAME_LIMIT, PausedFrames, PendingDebugAnswer, SessionBreakpoint,
 };
 
+/// A command of the session that lets the paused program run.
+type SessionCommand = fn(&mut DebugSession) -> Result<DebugSessionStep, DebugSessionError>;
+
 /// The thread that the program of these tests starts with.
 const MAIN_THREAD: DebuggedThreadId = DebuggedThreadId::new(4348);
 
@@ -932,6 +935,72 @@ fn step_when_the_debugger_refuses_should_stay_paused_and_report_the_refusal() {
     );
     assert!(reported, "events: {:?}", played.events);
     assert_eq!(again, Ok(()));
+}
+
+/// Covers DEBUGRUN-042: after a step or Continue the session knows how long the program took to pause again, whatever paused it. The first pause has no such
+/// time, and none is told while the program runs.
+#[test]
+fn elapsed_time_when_the_program_pauses_after_a_step_or_continue_should_be_known_until_it_runs_on() {
+    // Arrange
+    let commands: [(&str, SessionCommand); 2] = [("step", |session| session.step(DebugStepKind::Over)), ("continue", DebugSession::resume)];
+    for (case, command) in commands {
+        let mut played = PlayedSession::start_paused().expect("the program is paused");
+        let at_first_pause = played.session.elapsed_time();
+
+        // Act
+        played.run(command).expect("a paused program can go on");
+        played.report(DebugAdapterEvent::Resumed { thread_id: Some(MAIN_THREAD) });
+        let while_running = played.session.elapsed_time();
+        played.report(paused(PauseReason::Breakpoint, Some(MAIN_THREAD)));
+
+        // Assert
+        assert_eq!((at_first_pause, while_running), (None, None), "case: {case}");
+        assert!(played.session.elapsed_time().is_some(), "case: {case}");
+    }
+}
+
+/// Covers DEBUGRUN-042: a pause that no step or Continue came before has no time, also when an earlier one had one.
+#[test]
+fn elapsed_time_when_the_program_pauses_without_being_let_run_should_be_none() {
+    // Arrange
+    let mut played = PlayedSession::start_paused().expect("the program is paused");
+    played.run(|session| session.step(DebugStepKind::Over)).expect("a paused program can take a step");
+    played.report(DebugAdapterEvent::Resumed { thread_id: Some(MAIN_THREAD) });
+    played.report(paused(PauseReason::Step, Some(MAIN_THREAD)));
+    let after_the_step = played.session.elapsed_time();
+
+    // Act
+    played.report(paused(PauseReason::Breakpoint, Some(MAIN_THREAD)));
+
+    // Assert
+    assert!(after_the_step.is_some());
+    assert_eq!(played.session.elapsed_time(), None);
+}
+
+/// Covers DEBUGRUN-042: a step or Continue that the debugger refuses leaves the time of the pause as it was, and does not count for a later pause.
+#[test]
+fn elapsed_time_when_the_debugger_refuses_should_stay_that_of_the_pause() {
+    // Arrange
+    let commands: [(&str, SessionCommand); 2] = [("step", |session| session.step(DebugStepKind::Out)), ("continue", DebugSession::resume)];
+    for (case, command) in commands {
+        let mut played = PlayedSession::start_paused().expect("the program is paused");
+        played.run(|session| session.step(DebugStepKind::Over)).expect("a paused program can take a step");
+        played.answer_next().expect("the debugger takes the step");
+        played.report(paused(PauseReason::Step, Some(MAIN_THREAD)));
+        played.list_frames(&json!([])).expect("the debugger lists the frames");
+        let before = played.session.elapsed_time();
+
+        // Act
+        played.run(command).expect("a paused program can go on");
+        played.refuse_next("the thread is not in managed code").expect("the debugger refuses");
+        let after_the_refusal = played.session.elapsed_time();
+        played.report(paused(PauseReason::Breakpoint, Some(MAIN_THREAD)));
+
+        // Assert
+        assert!(before.is_some(), "case: {case}");
+        assert_eq!(after_the_refusal, before, "case: {case}");
+        assert_eq!(played.session.elapsed_time(), None, "case: {case}");
+    }
 }
 
 /// Returns the frame of the method `name` at `line` of `Cart.cs`, as the protocol writes it.

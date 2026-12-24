@@ -3,7 +3,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt, mem,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use async_channel::Receiver;
@@ -75,6 +75,10 @@ pub struct DebugSession {
     exit_code: Option<i64>,
     /// Whether the debugger was asked to let the program run on or take a step, and has neither answered nor said that the program runs.
     is_resuming: bool,
+    /// When the debugger was asked to let the program run on or take a step, until the program has paused again or the debugger has refused.
+    asked_to_run_at: Option<Instant>,
+    /// How long the program took from there to the pause that it is in.
+    elapsed_time: Option<Duration>,
     /// What the program has written since its last line end, until it is handed on.
     unfinished_output: UnfinishedOutput,
 }
@@ -102,6 +106,8 @@ impl DebugSession {
             early_bindings: Vec::new(),
             exit_code: None,
             is_resuming: false,
+            asked_to_run_at: None,
+            elapsed_time: None,
             unfinished_output: UnfinishedOutput::default(),
         };
         let mut step = DebugSessionStep::default();
@@ -153,6 +159,13 @@ impl DebugSession {
     /// Returns how often the program has paused so far (DEBUGRUN-076).
     pub const fn pause_count(&self) -> u64 {
         self.pause_count
+    }
+
+    /// Returns how long the program took from the moment the debugger was asked for a step, or to let it run on, until the debugger had told of the pause
+    /// that the program is in (DEBUGRUN-042). The work of the debugger is in it. It is `None` while the program is not paused, and in a pause that no step
+    /// and no Continue came before, such as the first one.
+    pub const fn elapsed_time(&self) -> Option<Duration> {
+        self.elapsed_time
     }
 
     /// Returns what is known of the frames of the thread that paused (DEBUGRUN-050): nothing while the program is not paused, and after a pause until
@@ -255,6 +268,7 @@ impl DebugSession {
                 self.state = DebugSessionState::Paused { reason, thread_id, text };
                 step.events.push(DebugSessionEvent::StateChanged);
                 self.leave_pause(&mut step);
+                self.elapsed_time = self.asked_to_run_at.take().map(|asked_at| asked_at.elapsed());
                 if let Some(listed_thread) = thread_id.or_else(|| self.threads.first().copied()) {
                     let request = AdapterRequest::StackTrace { thread_id: listed_thread, first_frame: 0, frame_limit: LISTED_FRAME_LIMIT };
                     self.ask_about_pause(request, AnswerPurpose::ListingFrames { pause_count: self.pause_count }, &mut step);
@@ -335,6 +349,7 @@ impl DebugSession {
         let mut step = DebugSessionStep::default();
         self.ask(AdapterRequest::Resume { thread_id }, AnswerPurpose::Resuming { pause_count: self.pause_count }, &mut step);
         self.is_resuming = true;
+        self.asked_to_run_at = Some(Instant::now());
         Ok(step)
     }
 
@@ -354,6 +369,7 @@ impl DebugSession {
         let mut step = DebugSessionStep::default();
         self.ask(request, AnswerPurpose::Stepping { pause_count: self.pause_count }, &mut step);
         self.is_resuming = true;
+        self.asked_to_run_at = Some(Instant::now());
         Ok(step)
     }
 
@@ -607,8 +623,9 @@ impl DebugSession {
         step.events.push(DebugSessionEvent::StateChanged);
     }
 
-    /// Forgets the frames and the exception, which hold only while the program stands still, and says so for each that was known.
+    /// Forgets the time, the frames and the exception, which hold only while the program stands still, and says so for the last two when they were known.
     fn forget_pause(&mut self, step: &mut DebugSessionStep) {
+        self.elapsed_time = None;
         if self.frames != PausedFrames::Unknown {
             self.frames = PausedFrames::Unknown;
             step.events.push(DebugSessionEvent::FramesChanged);
@@ -646,12 +663,14 @@ impl DebugSession {
             AnswerPurpose::Resuming { pause_count } => {
                 if pause_count == self.pause_count {
                     self.is_resuming = false;
+                    self.asked_to_run_at = None;
                 }
                 step.events.push(DebugSessionEvent::CommandRefused { reason: format!("The program could not run on: {message}") });
             }
             AnswerPurpose::Stepping { pause_count } => {
                 if pause_count == self.pause_count {
                     self.is_resuming = false;
+                    self.asked_to_run_at = None;
                 }
                 step.events.push(DebugSessionEvent::CommandRefused { reason: format!("The step could not be taken: {message}") });
             }
