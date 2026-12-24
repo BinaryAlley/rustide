@@ -44,6 +44,10 @@ Each requirement names its source: **documented** or **decision**.
   places it remembers are of the older text (decision).
 - **TEXTDRAG-015** — Dragging costs the same for a selected word and for a selected file of 100,000 lines: the text is
   read only when it is dropped (AGENTS.md rule 24).
+- **TEXTDRAG-016** — Over a sticky line (STICKY-010) the text goes into that line and not into the row that it covers, as a
+  click there goes to the line (STICKY-015): to the character boundary nearest to the pointer, in the margins to the
+  beginning of the line. The caret of TEXTDRAG-010 is then in the sticky line; in a row that sticky lines cover in part,
+  only its uncovered part is drawn (decision).
 
 ### The drop
 

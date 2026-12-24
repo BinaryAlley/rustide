@@ -64,6 +64,7 @@ Each requirement names its source: **documented** or **decision**.
   partners can differ there (decision).
 - **BRACKET-023** — The marks at the caret, the selection and fading (SYNTAX-090) work with these colors as with any other. A mark
   that gives the text a color of its own, as that of the next statement does, goes before them (decision).
+- **BRACKET-024** — On a sticky line (STICKY-010) a bracket has the same color as on its own row (decision).
 
 ### Both
 

@@ -72,7 +72,7 @@ Each requirement names its source: **documented** (public documentation), **oper
   passed that was not in view (operator). Going to the top of the view goes to the first row that is not covered, going to
   its bottom to the last whole row, as without sticky lines.
 - **STICKY-023** — When the pointer drags a selection onto the sticky lines, the text beneath them counts, which the view then
-  scrolls to (decision).
+  scrolls to (decision). Selected text that is dragged there goes into the sticky line instead (TEXTDRAG-016).
 - **STICKY-024** — Toggling a block with the keyboard whose first line is above the view brings that line to the top of the
   view, as in EDITOR-095, below its sticky lines (decision).
 
