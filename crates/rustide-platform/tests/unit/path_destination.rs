@@ -2,13 +2,14 @@
 
 use std::{
     fs, io,
-    path::{Path, PathBuf},
+    path::{Component, MAIN_SEPARATOR_STR, Path, PathBuf},
 };
 
+use proptest::{collection, prelude::*, sample::select};
 use rustide_testkit::link_folder;
 use tempfile::TempDir;
 
-use crate::path_destination::{PathDestination, normalize_lexically};
+use crate::path_destination::{PathDestination, joined, normalize_lexically};
 
 /// Returns a new folder that holds the folder `store`, and the path the disk has for it.
 ///
@@ -246,4 +247,115 @@ fn of_when_a_name_below_a_missing_folder_reads_like_a_path_should_stay_below_tha
 
     // Assert
     assert!(destination.lies_in(Path::new(folder)), "{destination:?}");
+}
+
+/// Covers TESTEXP-027: a name that reads like a path leads nowhere else below a link, and neither when `..` stands before or behind it. Only Windows has such
+/// names.
+#[test]
+#[cfg(windows)]
+fn of_when_a_name_below_a_link_reads_like_a_path_should_stay_where_the_link_leads() {
+    // Arrange
+    let (folder, stored) = folder_with_a_store().expect("a temporary folder can be filled");
+    link_folder(&folder.path().join("store"), &folder.path().join("link")).expect("the folder can be linked");
+    let rests = [
+        r"link\/rustide-no-such-place/Cart.cs",
+        r"link\missing\/rustide-no-such-place/Cart.cs",
+        r"link\missing\..\/rustide-no-such-place/Cart.cs",
+        r"link\missing\/rustide-no-such-place/more\..\Cart.cs",
+        r"link\C:\Cart.cs",
+        r"link\missing\C:\Cart.cs",
+    ];
+
+    for rest in rests {
+        // Act
+        let destination = PathDestination::of(Path::new(&format!(r"{}\{rest}", stored.display())));
+
+        // Assert
+        assert!(destination.path().is_none() || destination.lies_in(&stored.join("store")), "case: {rest}, {destination:?}");
+    }
+}
+
+/// Covers TESTEXP-027: a name stays below the path it is added to, whatever that ends with. This fails: a share or a drive without a separator at its end, as a
+/// link can name it, grows by the name, so `\\server.invalid\share` and `x:y` become another share. Only Windows has such paths.
+#[test]
+#[cfg(windows)]
+fn push_part_when_the_path_is_a_bare_share_or_drive_should_keep_the_name_below_it() {
+    use crate::path_destination::push_part;
+
+    // Arrange
+    let starts = [r"\\server.invalid\share", r"\\?\UNC\server.invalid\share", r"\\?\C:", r"C:\.", r"C:\", r"C:\Shop", r"C:\Shop\", r"\\server.invalid\share\"];
+    let name = Path::new(r"\\?\C:\x:y").components().next_back().expect("the path has a name");
+
+    // Act
+    let grown = starts.map(|start| {
+        let mut path = PathBuf::from(start);
+        push_part(&mut path, name);
+        (start, path)
+    });
+
+    // Assert
+    let elsewhere: Vec<_> = grown.iter().filter(|(start, path)| !path.starts_with(start) || path.components().next_back() != Some(name)).collect();
+    assert!(elsewhere.is_empty(), "these lead elsewhere: {elsewhere:?}");
+}
+
+/// Returns a strategy for the start of an ordinary path, in each form that the system has.
+fn ordinary_start() -> impl Strategy<Value = &'static str> {
+    let everywhere = ["", ".", "..", "/", "Shop", "Shop/", "../Shop", "/Shop", "/Shop/Tests/"];
+    let on_windows = [
+        "C:",
+        "C:Shop",
+        r"C:\",
+        r"C:\Shop",
+        r"C:\Shop\",
+        r"\\?\C:\",
+        r"\\?\C:\Shop",
+        r"\\server.invalid\share",
+        r"\\server.invalid\share\Shop",
+        r"\\?\UNC\server.invalid\share",
+        r"\\?\UNC\server.invalid\share\Shop",
+    ];
+    select(if cfg!(windows) { [everywhere.as_slice(), on_windows.as_slice()].concat() } else { everywhere.to_vec() })
+}
+
+proptest! {
+    /// Covers TESTEXP-027: for an ordinary path, going on part by part leads to where the system's own way of joining paths does.
+    #[test]
+    fn joined_when_the_path_is_ordinary_should_be_what_joining_gives(
+        start in ordinary_start(),
+        parts in collection::vec(select(vec!["a", "B c", "\u{e9}.cs", ".git", "...", ".", ".."]), 1..=8),
+        separator in select(vec!["/", "//"]),
+    ) {
+        // Arrange
+        let rest = PathBuf::from(parts.join(separator));
+
+        // Act
+        let path = joined(Path::new(start), &rest.components());
+
+        // Assert
+        prop_assert_eq!(path, Path::new(start).join(&rest));
+    }
+
+    /// Covers TESTEXP-027: an ordinary path is normalized as it is when each part is pushed on those before it.
+    #[test]
+    fn normalize_lexically_when_the_path_is_ordinary_should_be_what_pushing_its_parts_gives(
+        start in ordinary_start(),
+        parts in collection::vec(select(vec!["a", "B c", "\u{e9}.cs", ".git", "...", ".", ".."]), 0..=8),
+    ) {
+        // Arrange
+        let path = [&[start], parts.as_slice()].concat().join(MAIN_SEPARATOR_STR);
+        let mut pushed = PathBuf::new();
+        for component in Path::new(&path).components() {
+            match component {
+                Component::Prefix(_) | Component::RootDir | Component::Normal(_) => pushed.push(component),
+                Component::CurDir => {}
+                Component::ParentDir => drop(pushed.pop()),
+            }
+        }
+
+        // Act
+        let normalized = normalize_lexically(Path::new(&path));
+
+        // Assert
+        prop_assert_eq!(normalized.as_os_str(), pushed.as_os_str());
+    }
 }

@@ -11,8 +11,7 @@ fn taken_for_local<'path>(paths: &[&'path str]) -> Vec<&'path str> {
 }
 
 /// Covers TESTEXP-027 and DEBUGRUN-081: in a path that begins with `\\?\` only `\` parts the names, so a name can hold slashes. Written plainly, as every path
-/// is before it is opened, such a name takes the place of everything before it. This fails: the path is taken for one of this computer and leads to a server or
-/// a pipe once it is written plainly.
+/// is before it is opened, such a name takes the place of everything before it.
 #[test]
 fn can_be_local_file_when_a_name_holds_a_path_with_slashes_should_refuse_it() {
     // Arrange
@@ -23,6 +22,7 @@ fn can_be_local_file_when_a_name_holds_a_path_with_slashes_should_refuse_it() {
         r"\\?\C:\//server.invalid@SSL/DavWWWRoot/Cart.cs",
         r"\\?\C:\//./pipe/rustide-no-such-pipe",
         r"\\?\C:\//?/UNC/server.invalid/share/Cart.cs",
+        r"\\?\C:\Shop\/\Cart.cs",
     ];
 
     // Act
@@ -30,6 +30,37 @@ fn can_be_local_file_when_a_name_holds_a_path_with_slashes_should_refuse_it() {
 
     // Assert
     assert_eq!(taken, Vec::new(), "these are taken for files of this computer, and this is what is opened");
+}
+
+/// Covers TESTEXP-027 and DEBUGRUN-081: a name that reads like a path of its own is refused in its other forms too: with one slash, with a drive, and with `..`
+/// around it or in it, on this computer and in the shared folder of the solution.
+#[test]
+fn can_be_local_file_when_a_name_reads_like_another_path_should_refuse_it_in_every_form() {
+    // Arrange
+    let names = [
+        "/other/Cart.cs",
+        r"/other\Cart.cs",
+        r"..\//other.invalid/share/Cart.cs",
+        r"//other.invalid/share\..\Cart.cs",
+        r"missing\..\/other/Cart.cs",
+        "a/../../../Cart.cs",
+        "a/Cart.cs",
+        "Cart.cs/",
+        "D:/Cart.cs",
+        r"D:\Cart.cs",
+        "D:Cart.cs",
+        r"D:\..\Cart.cs",
+        "?/UNC/other.invalid/share/Cart.cs",
+    ];
+    let folder = Path::new(r"\\server.invalid\work\Kiosk");
+
+    // Act
+    let local = names.map(|name| format!(r"\\?\C:\Shop\{name}")).into_iter().filter(|path| can_be_local_file(Path::new(path)));
+    let shared = names.map(|name| format!(r"\\?\UNC\server.invalid\work\Kiosk\{name}")).into_iter();
+    let taken: Vec<String> = local.chain(shared.filter(|path| can_be_file_in_shared_folder(Path::new(path), folder))).collect();
+
+    // Assert
+    assert_eq!(taken, Vec::<String>::new());
 }
 
 /// Covers TESTEXP-027 and DEBUGRUN-081: no other spelling of a server, a device, a pipe or a stream is taken for a file of this computer.
@@ -92,7 +123,6 @@ fn can_be_local_file_when_an_ordinary_path_is_written_plainly_should_still_hold(
         r"C:\\server.invalid\share\Cart.cs",
         "C://server.invalid/share/Cart.cs",
         r"\\?\C:\..\UNC\server.invalid\share\Cart.cs",
-        r"\\?\C:\Shop\/\Cart.cs",
         r"C:\Shop\Cart.cs. . ",
         r"C:\UNC\server.invalid\Cart.cs",
         long_path.as_str(),
