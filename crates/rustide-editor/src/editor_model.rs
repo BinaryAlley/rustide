@@ -2266,7 +2266,12 @@ impl EditorModel {
     }
 
     /// Applies `edits` as one undoable step recorded as `record` says, then selects what `selections_after` gives for the new text.
-    fn apply_edits(&mut self, edits: Vec<TextEdit>, record: EditRecord, selections_after: impl FnOnce(&TextBuffer) -> Selections) -> Result<(), EditorError> {
+    pub(crate) fn apply_edits(
+        &mut self,
+        edits: Vec<TextEdit>,
+        record: EditRecord,
+        selections_after: impl FnOnce(&TextBuffer) -> Selections,
+    ) -> Result<(), EditorError> {
         let (inverse, changes_text) = inverse_of(&edits, &self.buffer.snapshot())?;
         if !changes_text {
             // The text is what it was, so there is no step to undo (UNDOREDO-016).
