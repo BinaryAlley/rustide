@@ -721,14 +721,18 @@ this feature and not used yet.
 ### Task List
 
 Sizes are read off the operator's captures of 2026-12-22 (TASKLIST-002, TASKLIST-003); the colors are those of the
-controls named. THEMEDARK-482 to THEMEDARK-499 are kept for this feature and not used yet.
+controls named. THEMEDARK-483 to THEMEDARK-499 are kept for this feature and not used yet.
 
 - **THEMEDARK-480** — Task List: rows, headings and the selected task as in the Error List (THEMEDARK-215,
   THEMEDARK-217). Scope box 150 px wide; search box 200 px, as the Error List's (inferred). Columns at first: the one
   of the priority 38 px, Project 150 px, File 150 px, Line 50 px (observed); Path 300 px and Column 60 px (decision).
 - **THEMEDARK-481** — Priority glyphs, for drawing our own (AGENTS.md rule 16): the exclamation mark of High in the red
-  of the error disc, #F14B5C, the arrow of Low in the blue of the message disc, #51B4FF (inferred from THEMEDARK-216;
-  the captured mark stands on a light page).
+  of the error disc, #F14B5C, the arrow of Low in light gray, #E2E2E2 (both observed 2026-12-23 in the
+  list on its dark background, TASKLIST-012). *Revised 2026-12-24: the arrow was #51B4FF before.*
+- **THEMEDARK-482** — Groups inside groups in a list with columns (TASKLIST-038, observed 2026-12-23): the expander of
+  a group's row is that of THEMEDARK-336, in a box of the icon's size that begins 7 px from the list's left edge, and the
+  group's text follows the box directly, bold; each level begins 10 px further right. The columns and their headings
+  begin 25 px from the list's left edge with one level, and 10 px further right for each level more.
 
 ### Containers window
 
@@ -780,7 +784,7 @@ kept for this feature and not used yet.
 | Code coverage, THEMEDARK-260 to THEMEDARK-262 | as listed | #108718 and #FFA500: pixels of the margin bars in a published picture; the others not measured |
 | Dark tooltip and the boxes of the options pages, THEMEDARK-340 and THEMEDARK-341 | as listed | not measured; taken from the controls they name |
 | Peek view, THEMEDARK-400 to THEMEDARK-405 | as listed | pixel runs and pixel rows of the operator's three captures of 2026-12-22, which agree; the ring of a dot is between 1 and 2 px wide |
-| Task List, THEMEDARK-480 and THEMEDARK-481 | as listed | sizes: pixel rows of the operator's capture of 2026-12-22; colors not measured, taken from the controls they name |
+| Task List, THEMEDARK-480 and THEMEDARK-481 | as listed | sizes: pixel rows of the operator's capture of 2026-12-22; glyphs: captures of 2026-12-23; the other colors not measured, taken from the controls they name |
 | Containers window, THEMEDARK-500 to THEMEDARK-503 | as listed | pixel runs along rows and columns and the brightest pixel of the glyphs, operator's capture of 2026-12-22 |
 | Containers window, THEMEDARK-504 to THEMEDARK-507 | as listed | not measured; decisions |
 

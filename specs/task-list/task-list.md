@@ -68,6 +68,13 @@ a service that Rustide does not have yet; each such requirement says what is mis
   task comments..." while the files are read for the first time and nothing is found yet, "No task comments." when
   everything is read and there is none, "No task matches the filters." when the scope or the search hides all of them.
   Without a solution and without an open document the list is blank.
+- **TASKLIST-006** (stage 1) — **The title names the scope** (observed 2026-12-23, open question 5). With the scope
+  "Entire Solution" the title bar says "Task List". With another one the scope follows after a dash: "Task List -
+  Current Project (Shop.Core)", with the project of the active document in parentheses; "Task List - Current Document
+  (Orders.cs)", with the name of that document; "Task List - Changed Documents" and "Task List - Open Documents". While
+  no document is active, or the active one belongs to no project, there are no parentheses (decision). The tab and the
+  name on the edge of the main window stay "Task List" (observed). The title changes together with the rows, so that it
+  never names another scope than the one they show (decision). The state of the window gives it as `title`.
 
 ### What a task is
 
@@ -88,7 +95,7 @@ a service that Rustide does not have yet; each such requirement says what is mis
   check the total" (observed: rows begin with the token and a colon); the file; the project, the first one by name that
   the file belongs to, or none; the line and the column of the token's first character; and the priority of its token:
   High, Normal or Low (documented). The glyph of High is a red exclamation mark (observed on the options page), that of
-  Low a blue arrow that points down (decision), and Normal has none (observed).
+  Low a light gray arrow that points down (observed 2026-12-23, open question 3), and Normal has none (observed).
 - **TASKLIST-013** (stage 1) — **The tokens** are the setting `task-list.tokens` (TASKLIST-070), a list of names with a
   priority each. At first: HACK, TODO and UNDONE with Normal, UnresolvedMergeConflict with High (observed on the
   options page; documented for the names). When the list changes, every file is looked through again with the new
@@ -131,8 +138,9 @@ a service that Rustide does not have yet; each such requirement says what is mis
 
 ### Order, columns, scope and search
 
-- **TASKLIST-030** (stage 1) — **Order at first**: by project, then by the file's path, then by line; tasks without a
-  project come last (decision; ERRORLIST-015). Names and paths are compared without regard to capitals.
+- **TASKLIST-030** (stage 1) — **Order at first**: by priority, High, Normal and Low, before anything else
+  (observed 2026-12-23, open questions 1 and 3); within a priority by project, then by the file's path, then by line,
+  and tasks without a project last (decision; ERRORLIST-015). Names and paths are compared without regard to capitals.
 - **TASKLIST-031** (stage 1) — **Sorting.** A click on a heading sorts by that column (documented): upwards at first,
   downwards with the next click, and with the third the order of TASKLIST-030 is back (decision, as the lists of
   results; FINDFILES-090). A small arrow in the heading shows the direction. Lines and columns sort as numbers, texts
@@ -151,8 +159,9 @@ a service that Rustide does not have yet; each such requirement says what is mis
   "Current Project", those of the project of the active document; "Current Document", those of the active document;
   "Changed Documents", those of the open documents with unsaved changes; "Open Documents", those of all open
   documents (the meanings are decisions, as FINDFILES-072 and ERRORLIST-019). The list follows when the active
-  document, the open documents or what is unsaved changes. The box shows the chosen row, and its list has a check mark
-  at it. The scope is "Entire Solution" each time Rustide starts (decision).
+  document, the open documents or what is unsaved changes. The box shows the chosen row. Its list marks no
+  row with a check mark (observed 2026-12-23, open question 5). The scope is "Entire Solution" each time Rustide starts
+  (decision).
 - **TASKLIST-036** (stage 1) — **Search** (observed for the box; the rest as ERRORLIST-022 and FINDFILES-072): the box
   shows only the tasks that have its text in one of the columns shown, without regard to capitals, while the user
   types. The glyph of the priority is no text, so its column is not searched (decision). The order stays. Esc in the box empties it; Esc in an empty box goes to the active document, as everywhere
@@ -161,17 +170,21 @@ a service that Rustide does not have yet; each such requirement says what is mis
   sets the scope back to "Entire Solution" and empties the search box (ERRORLIST-020). It is enabled while the scope is
   another one; a text in the search box alone does not enable it (FINDFILES-072; decision).
 - **TASKLIST-038** (stage 1) — **Grouping** of the context menu is a submenu with the rows Priority, Project, Path and
-  File (observed; none was checked). Choosing a row puts the tasks into groups by that column and checks the row;
-  choosing the checked row again ends the grouping; choosing another row groups by that one instead (decision, as
-  ERRORLIST-021; in the product's lists of results each row switches a level on or off, FINDFILES-088, and that is
-  stage 2 here). A group has a row with its name in bold and its number of tasks in parentheses, such as "Shop.Core
-  (12)", and can be collapsed and expanded like a tree node (THEMEDARK-336 to THEMEDARK-338). The name stands in the
-  Description column, or in the first column with text while that one is hidden, and the tasks of a group begin two
-  steps further right there (decision). Groups stand in the
-  order of their names, those of Priority as High, Normal, Low, and the tasks inside keep their order or sorting.
-  The group of the tasks without a project is named "No project" and comes last. A group of File is one file: two
-  files with the same name in two folders are two groups. The grouping is remembered for the IDE (inferred). Groups
-  inside groups are stage 2.
+  File (observed; none was checked). Each row switches a level of groups on or off, and the levels stand inside each
+  other in the order in which they were switched on, so a new one is always the innermost (observed 2026-12-23, open
+  question 2; FINDFILES-088). Project and then Priority gives the projects with the priorities inside, and choosing
+  Project again then leaves the groups of Priority. The rows of the submenu show that order: first the levels that are
+  on, with a check mark, from the outermost to the innermost, then the others in the order above (observed). A group has
+  a row with its name in bold and the number of all tasks in it in parentheses, such as "Shop.Core (12)", and can be
+  collapsed and expanded like a tree node. What is inside a collapsed group has no row, its groups included; a group
+  inside keeps whether it is collapsed (decision). The name begins at the left edge of the list, before every column,
+  with the triangle before it, and each level begins a step further right; the columns with their headings move to the
+  right to make room (observed; THEMEDARK-482). Groups stand in the order of their names, those of Priority as High,
+  Normal, Low, and the tasks inside keep their order or sorting. The group of the tasks without a project is named "No
+  project" and comes last. A group of File is one file: two files with the same name in two folders are two groups. The
+  grouping is remembered for the IDE (inferred). Commands and states name a group by what it has in its column: the name
+  of the priority or of the project, nothing for the tasks without a project, the folder, or the whole path of the file.
+  A group inside another one is named by the name of that one, " > " and its own, such as "Shop.Core > High" (decision).
 - **TASKLIST-039** (stage 1) — Scope, search, sorting and grouping change only what is shown. They never change a
   file, and the state `task-list.entries` keeps listing every task (decision).
 
@@ -232,7 +245,7 @@ a service that Rustide does not have yet; each such requirement says what is mis
   | `task-list.toggle-column` | `column`, an id of TASKLIST-003 | TASKLIST-033 |
   | `task-list.show-project-rank` | — | not implemented (TASKLIST-003) |
   | `task-list.lock-column-widths` | — | TASKLIST-034 |
-  | `task-list.group-by` | `column`: `priority`, `project`, `path` or `file` | TASKLIST-038 |
+  | `task-list.group-by` | `column`: `priority`, `project`, `path` or `file` | switches the level of that column on or off (TASKLIST-038) |
   | `task-list.toggle-group` | `group`, the name of a group as the window's state gives it | collapses or expands it |
   | `task-list.copy` | — | TASKLIST-043 |
 
@@ -246,8 +259,10 @@ a service that Rustide does not have yet; each such requirement says what is mis
   (TASKLIST-064); a task gets a new id when its file changes sides.
 - **TASKLIST-062** (stage 1) — **State `task-list.window`**: what a person sees of the window, without the tasks of
   files that are not open to agents (TASKLIST-064): the toolbar with each control's command, tooltip, whether it is
-  enabled and `isImplemented` (NOTDONE-006), the scope and the text of the search box, the columns, the sorting, the
-  grouping, rows with the text of each cell (TASKLIST-072), the text of an empty list, and the context menu while
+  enabled and `isImplemented` (NOTDONE-006), the title (TASKLIST-006), the scope and the text of the search box, the
+  columns, the sorting, the grouping, which joins the names of its columns with "-then-" from the outermost to the
+  innermost, such as `project-then-priority`, and is null without one, rows with the text of each cell (TASKLIST-072)
+  and for a group also its `level`, counted from 0 for the outermost, the text of an empty list, and the context menu while
   it is open, with its check marks (TASKLIST-073). The rows are given only while the window is shown, as for the
   Error List (ERRORLIST-064).
 - **TASKLIST-063** (stage 1) — **Permissions for agents** (ADR 0006). Reading both states and every command of
@@ -366,7 +381,9 @@ a service that Rustide does not have yet; each such requirement says what is mis
     such list counts as if the user had chosen nothing.
   - `task-list.columns`: which columns are hidden, their widths, and whether the widths are locked (TASKLIST-032 to
     TASKLIST-034).
-  - `task-list.grouping`: the column that the tasks are grouped by, or none (TASKLIST-038).
+  - `task-list.grouping`: the columns that the tasks are grouped by, from the outermost to the innermost and joined with
+    "-then-", or none (TASKLIST-038). A value that names a column twice, or one that there is not, counts as if the user
+    had chosen nothing.
 - **TASKLIST-071** (stage 2) — **The options page** Environment > Task List (OPTENV-015; observed): the group "Task
   List Tokens" with the list of tokens, a glyph before those of High, the list "Priority:" and the text box "Name:" at
   its right, and the buttons Add, Delete and Change below it. It needs a control that the options window does not
@@ -382,7 +399,7 @@ Rustide draws its own (AGENTS.md rule 16). Colors: THEMEDARK-481.
 |---|---|---|
 | Task List (View menu) | A clipboard with gold text lines (MENUBAR-024). | Our own clipboard with two gold lines, each after a small check mark. |
 | High priority | A red exclamation mark. | Our own, with a round dot. |
-| Low priority | Not captured. | Our own blue arrow that points down. |
+| Low priority | A thin light gray arrow that points down. | Our own light gray arrow, with round ends and a smaller, heavier head. |
 | Clear All Filters | A funnel with a red cross, dark gray while disabled. | The icons of the Error List (ERRORLIST-002). |
 | Copy | Two pages. | The icon of the Edit menu. |
 
@@ -397,6 +414,8 @@ main window.
 | Priority column | 38 px | pixel row, from the left edge to the heading "Description" less its inset |
 | Project and File columns | 150 px each | pixel row between the lines of the headings |
 | Line column | 50 px | pixel row |
+| Name of a group | begins 23 px from the left edge of the list, 10 px further right for each level; its triangle ends 5 px before it | capture of 2026-12-23, less the 6 px before the list, which the heading Description gives (x 48 without groups) |
+| Columns while there are groups | 25 px further right with one level, 35 px with two | capture of 2026-12-23: the heading Description at x 48, 73 and 83 |
 | List below the search box | as wide as the box, about 75 px tall, empty | capture |
 | Context menu | the rows of TASKLIST-044, Copy with an icon and "Ctrl+C" | capture |
 
@@ -440,8 +459,8 @@ main window.
 - **Lines that a version control conflict leaves in a file**: nothing captured or documented says what the token
   UnresolvedMergeConflict does beyond being a token, so it is one like the others.
 - **Languages other than C#**: each brings its comments with its own support (TASKLIST-010).
-- **The Project Rank column, the list of earlier searches, sorting by several columns, moving columns, groups inside
-  groups and the options page**: stage 2, each named at its requirement with what it needs.
+- **The Project Rank column, the list of earlier searches, sorting by several columns, moving columns and the
+  options page**: stage 2, each named at its requirement with what it needs.
 
 ## Open questions
 
@@ -462,6 +481,7 @@ Task List was hidden on the bottom strip and slid out for the captures. The capt
    tasks of one file together by line, the file of the project Harbor.Cargo before that of Harbor.App. *Differs from
    TASKLIST-030*, which goes by project name, path and line and does not put High first. No heading showed a sorting
    arrow. What orders the projects was not found out.
+   **Taken over 2026-12-24:** the order by priority. The projects stay in the order of their names.
 2. Grouping takes one column at a time (TASKLIST-038). Default: as written. In the product's lists of results the
    rows are levels that are switched on and off one by one (FINDFILES-088); please try whether two rows of the Task
    List's menu can be checked at once, so that stage 2 builds what is there.
@@ -480,6 +500,7 @@ Task List was hidden on the bottom strip and slid out for the captures. The capt
    one level and at x 83 with two. The groups stood in the order of their names, High before Normal.
    *Differs from TASKLIST-038* in three points: more than one level at once (there stage 2), the rows' order in the
    menu, and where a group's name stands (there in the Description column).
+   **Taken over 2026-12-24**, all three.
 3. Low priority has a blue arrow that points down (TASKLIST-012). Default: as written. Please capture a task of a
    token with Low, and one with High in the window, so the glyphs can be compared.
    **Observed 2026-12-23:** The token UNDONE was set to Low for this (and back to Normal afterwards). Sizes in pixels,
@@ -501,6 +522,8 @@ Task List was hidden on the bottom strip and slid out for the captures. The capt
    from TASKLIST-030*). And the list did not follow the option at once: 20 s after OK the task still stood as Normal;
    it changed after the next edit in its file. *Differs from TASKLIST-013*, where every file is looked through again
    when the tokens change.
+   **Taken over 2026-12-24:** the color of the arrow and the order. Not taken over, on purpose: that the list follows a
+   changed priority only after the next edit; TASKLIST-013 stays.
 4. A file that another program changes is noticed at the moments of TASKLIST-022 only. Default: as written. Should
    the list also look again each time the main window becomes active?
 5. Does the title say the scope, as the Error List's does ("Task List - Current Project (Shop.Core)")? Default: no;
@@ -516,6 +539,8 @@ Task List was hidden on the bottom strip and slid out for the captures. The capt
    not a funnel with a cross. The scope's list has no check mark at the chosen row (2026-12-23-22-59-53.png; *differs
    from TASKLIST-035*). With Changed Documents and no changed document the list was blank, without a text in it
    (compare TASKLIST-005, a decision).
+   **Taken over 2026-12-24:** the title (TASKLIST-006) and the list of scopes without a check mark. The glyph of Clear
+   All Filters is that of every list (ERRORLIST-002) and stays, and so does the text of an empty list.
 6. Should an open document that belongs to no project have its tasks listed (TASKLIST-010)? Default: yes.
 7. Automation gives the tasks of the files in the solution's folder only (TASKLIST-064), also to an agent that was
    given folders of its own, because a state does not know who reads it. Default: as written. Should a state be told
