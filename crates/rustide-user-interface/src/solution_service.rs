@@ -11,11 +11,11 @@ use std::{
 use gpui::{App, AppContext as _, AsyncApp, Context, Entity, EventEmitter, Global, SharedString, Task, WeakEntity};
 use rustide_commands::CommandOrigin;
 use rustide_host_protocol::ProjectEvaluationOutcome;
-use rustide_platform::{PathSet, SaveRecovery};
+use rustide_platform::{PathSet, SaveRecovery, is_same_path};
 use rustide_workspace::{
-    ChangedFiles, EvaluationCause, EvaluationClearance, EvaluationRefusal, EvaluationWork, HostLaunchOptions, LanguageHostClient, LoadedProject, OutsideChange,
-    PendingEvaluation, ProjectRevision, ProjectState, RecoveredSave, SolutionFile, SolutionLoad, SolutionLoadEvent, SolutionSession, SolutionTree,
-    WorkspaceError,
+    ChangedFiles, EvaluationCause, EvaluationClearance, EvaluationRefusal, EvaluationWork, FileNestingChoice, HostLaunchOptions, LanguageHostClient,
+    LoadedProject, OutsideChange, PendingEvaluation, ProjectRevision, ProjectState, RecoveredSave, SolutionFile, SolutionLoad, SolutionLoadEvent,
+    SolutionSession, SolutionTree, WorkspaceError,
 };
 
 use crate::{
@@ -132,6 +132,8 @@ pub struct SolutionService {
     closing_count: u64,
     /// How often projects were added, or what they are made from was changed, so far.
     package_change_count: u64,
+    /// How the files nest in each solution for which that was chosen since Rustide started, by the solution's file (SENEST-010).
+    file_nesting: Vec<(PathBuf, FileNestingChoice)>,
 }
 
 impl EventEmitter<SolutionEvent> for SolutionService {}
@@ -166,6 +168,7 @@ impl SolutionService {
             opener: CommandOrigin::Rustide,
             closing_count: 0,
             package_change_count: 0,
+            file_nesting: Vec::new(),
         }
     }
 
@@ -188,6 +191,24 @@ impl SolutionService {
     /// [`Self::session`].
     pub fn tree(&self) -> Option<Arc<SolutionTree>> {
         self.tree.clone()
+    }
+
+    /// Returns how the files nest in the open solution, if any. The tree may still nest them as before.
+    pub fn file_nesting(&self) -> Option<FileNestingChoice> {
+        self.session.as_ref().map(SolutionSession::file_nesting)
+    }
+
+    /// Makes the files nest as `file_nesting` says in the open solution, for as long as Rustide runs (SENEST-005, SENEST-010). The tree follows. Returns
+    /// whether a solution is open.
+    pub fn set_file_nesting(&mut self, file_nesting: FileNestingChoice, context: &mut Context<'_, Self>) -> bool {
+        let Some(session) = &mut self.session else { return false };
+        session.set_file_nesting(file_nesting);
+        let path = session.solution().path().to_path_buf();
+        self.file_nesting.retain(|(known, _)| !is_same_path(known, &path));
+        self.file_nesting.push((path, file_nesting));
+        self.catch_up(context);
+        context.notify();
+        true
     }
 
     /// Returns whether a solution is still loading, which it is until the tree shows everything the load reported.
@@ -1014,7 +1035,10 @@ impl SolutionService {
                     self.configuration = Some(configuration);
                     self.platform = Some(platform);
                     self.open_workspace(context);
-                    self.session = Some(SolutionSession::new(solution));
+                    let chosen = self.file_nesting.iter().find(|(path, _)| is_same_path(path, solution.path())).map(|(_, choice)| *choice);
+                    let mut session = SolutionSession::new(solution);
+                    session.set_file_nesting(chosen.unwrap_or_default());
+                    self.session = Some(session);
                 }
                 // The answers to the later reading count, whichever come first.
                 SolutionLoadEvent::ProjectEvaluated { .. } if self.is_load_outdated => {}
