@@ -216,8 +216,9 @@ Each stage is useful alone, after the ones before it.
   line (observed for the double click; F12 public documentation), in the preview tab (observed). On a group it folds or
   unfolds (inferred). **Which files are opened** (decision): the path of a source is a word of the test program, so it
   is looked at by its name alone before anything asks the disk or the network about it. Only a path that is written whole
-  and can be that of an ordinary file on this computer is used. A test with any other path (on another computer, a device, a pipe, a name that Windows keeps for a device, a path that is not whole) counts as
-  a test without a source: nothing is opened, and the status bar says so.
+  and can be that of an ordinary file on this computer is used. A test with any other path (on another
+  computer, a device, a pipe, a name that Windows keeps for a device, a path that is not whole) counts as a test without
+  a source: nothing is opened, and the status bar says so.
   One path more is used (decision, 2026-12-24): when the open solution lies on another computer, one that lies inside
   the solution's folder by its name alone, after `.` and `..` are resolved in the text, so that a person whose solution
   is on a network share reaches their sources. It is never a device, a pipe or a name that is kept for a device, nor in
