@@ -222,6 +222,18 @@ Examples in this spec use a neutral solution: `SampleSolution` with a web projec
     typing.
   - The row that is selected scrolls into view.
 
+### Changes of the solution
+
+- **SETREE-044** — **The tree follows the solution without holding up the window** (decision). When the solution changes,
+  such as when a project has loaded, a file was added or the nesting of files was switched, however many nodes are
+  expanded:
+  - The rows of the changed solution are worked out while the window goes on, and shown all at once when they are complete.
+    Until then the rows are those from before, and they can be used as usual. Rows of two states of the solution are never
+    mixed.
+  - When the solution changes again before the rows are complete, they are given up, and those of the latest change follow.
+  - What is expanded, collapsed and selected meanwhile stays, and so does how far the tree is scrolled.
+  - The state says with `isFollowingSolution` that the rows are still those from before the latest change.
+
 ## Icons
 
 Rustide draws every icon itself (AGENTS.md rule 16). This table records the metaphor and dominant colors seen; the
