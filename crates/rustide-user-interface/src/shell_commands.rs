@@ -74,14 +74,13 @@ const NEEDS_DOCUMENT: [&str; 4] = ["file.close", "file.save-as", "file.page-setu
 
 /// The View menu's commands that do nothing without the feature that brings them (MENUBAR-024): identifier, label, shortcut
 /// text and icon. Each is a placeholder, which the command that a feature registers, such as with its tool window, replaces.
-const VIEW_NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 25] = [
+const VIEW_NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 26] = [
     (VIEW_SOLUTION_EXPLORER.as_str(), "Solution Explorer", Some("Ctrl+W, S"), Some("solution")),
     ("view.open", "Open", None, None),
     ("view.open-with", "Open With...", None, None),
     ("view.git-changes", "Git Changes", Some("Ctrl+0, Ctrl+G"), None),
     ("view.git-repository", "Git Repository", Some("Ctrl+0, Ctrl+R"), Some("view-history")),
     ("view.server-explorer", "Server Explorer", Some("Ctrl+W, L"), None),
-    ("view.database-object-explorer", "Database Object Explorer", Some("Ctrl+\\, Ctrl+S"), None),
     ("view.test-explorer", "Test Explorer", Some("Ctrl+E, T"), None),
     ("view.bookmark-window", "Bookmark Window", Some("Ctrl+W, B"), None),
     ("view.call-hierarchy", "Call Hierarchy", Some("Ctrl+W, K"), None),
@@ -94,6 +93,8 @@ const VIEW_NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 25] = [
     ("view.toolbox", "Toolbox", Some("Ctrl+W, X"), None),
     ("view.notifications", "Notifications", Some("Ctrl+\\, Ctrl+N"), None),
     ("view.terminal", "Terminal", Some("Ctrl+`"), None),
+    ("view.containers", "Containers", Some("Ctrl+K, Ctrl+O"), Some("containers")),
+    ("view.code-coverage", "Code Coverage", None, None),
     ("view.full-screen", "Full Screen", Some("Shift+Alt+Enter"), None),
     ("view.all-windows", "All Windows", Some("Shift+Alt+M"), None),
     ("view.next-task", "Next Task", None, None),
@@ -337,7 +338,6 @@ fn view_menu() -> Vec<MenuItem> {
         command("view.git-changes"),
         command("view.git-repository"),
         command("view.server-explorer"),
-        command("view.database-object-explorer"),
         command("view.test-explorer"),
         MenuItem::Separator,
         command("view.bookmark-window"),
@@ -353,7 +353,7 @@ fn view_menu() -> Vec<MenuItem> {
         command("view.notifications"),
         command("view.terminal"),
         submenu(FIND_RESULTS_MENU),
-        submenu("Other Windows"),
+        MenuItem::Submenu { label: "Other Windows", items: vec![command("view.containers"), command("view.code-coverage")] },
         MenuItem::Separator,
         submenu("Toolbars"),
         command("view.full-screen"),
