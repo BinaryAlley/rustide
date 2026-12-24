@@ -195,15 +195,15 @@ fn save_when_the_user_left_the_explorer_should_save_the_active_document_again() 
 }
 
 /// Covers FILECMD-024, FILECMD-031, FILECMD-040 and the edge cases of nothing open and nothing selected: a disabled save
-/// command saves nothing and shows no message; only its outcome says that it did not run.
+/// command saves nothing and shows no message; only its outcome says that it did not run. Save All, which is always enabled, runs and does the same.
 #[test]
 fn save_when_there_is_nothing_it_applies_to_should_do_nothing_and_leave_the_status_bar_alone() {
     // Arrange
     let cases = [
         ("Save Selected Items with no document open", SAVE, None),
-        ("Save All with no solution and no document open", SAVE_ALL, None),
         ("Save Selected Items with nothing selected in the focused explorer", SAVE, Some(SelectedItems::Nothing)),
         ("Save Selected Items with a folder selected in the focused explorer", SAVE, Some(one("docs"))),
+        ("Save All with no solution and no document open", SAVE_ALL, None),
     ];
 
     for (case, command, selection) in cases {
@@ -221,14 +221,17 @@ fn save_when_there_is_nothing_it_applies_to_should_do_nothing_and_leave_the_stat
         let outcome = shell.run(command, &[]);
 
         // Assert
-        assert!(matches!(outcome, CommandOutcome::Failed { .. }), "case: {case}: automation is told it did not run: {outcome:?}");
+        if command == SAVE_ALL {
+            assert_eq!(outcome, CommandOutcome::Completed, "case: {case}: it is always enabled");
+        } else {
+            assert!(matches!(outcome, CommandOutcome::Failed { .. }), "case: {case}: automation is told it did not run: {outcome:?}");
+        }
         assert_eq!(shell.status(), UNTOUCHED, "case: {case}");
         assert_eq!(changed.and_then(|path| shell.changes_and_saves(&path)).unwrap_or((true, 0)), (true, 0), "case: {case}");
     }
 }
 
-/// Covers FILECMD-023, FILECMD-031 and the edge case of nothing open: Save Selected Items needs a document, and Save All a
-/// document or a solution, changed or not.
+/// Covers FILECMD-023, FILECMD-031 and the edge case of nothing open: Save Selected Items needs a document, changed or not, and Save All nothing at all.
 #[test]
 fn is_enabled_when_documents_and_solutions_are_opened_and_closed_should_follow_what_is_open() {
     // Arrange
@@ -247,11 +250,11 @@ fn is_enabled_when_documents_and_solutions_are_opened_and_closed_should_follow_w
     let solution_closed = both(&shell);
 
     // Assert
-    assert_eq!(nothing_open, (false, false));
+    assert_eq!(nothing_open, (false, true));
     assert_eq!(document_open, (true, true), "an unchanged document is enough for both");
-    assert_eq!(last_document_closed, (false, false));
-    assert_eq!(solution_open, (false, true), "a solution alone is enough for Save All");
-    assert_eq!(solution_closed, (false, false));
+    assert_eq!(last_document_closed, (false, true));
+    assert_eq!(solution_open, (false, true), "a solution alone is not enough for Save Selected Items");
+    assert_eq!(solution_closed, (false, true));
 }
 
 /// Covers FILECMD-030: Save All saves every changed document, active or not, whatever is focused and selected, and writes

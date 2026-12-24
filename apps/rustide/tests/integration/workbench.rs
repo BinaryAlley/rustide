@@ -663,7 +663,7 @@ const ORIGINAL: &str = "original\n";
 const TYPED: &str = "changed ";
 
 /// A solution on disk with a solution folder and two projects, open in a workbench.
-struct SavingSolution {
+pub(crate) struct SavingSolution {
     /// The solution file, `Sample.slnx`.
     solution: PathBuf,
     /// `readme.md`, in the solution folder `docs`.
@@ -673,7 +673,7 @@ struct SavingSolution {
     /// The project file `App/App.csproj`.
     project: PathBuf,
     /// `App/notes.txt`, a file of the project `App`.
-    notes: PathBuf,
+    pub(crate) notes: PathBuf,
     /// `Lib/tool.txt`, a file of the project `Lib`.
     tool: PathBuf,
     /// `outside.txt`, which belongs to nothing in the solution.
@@ -699,7 +699,11 @@ impl SavingSolution {
 }
 
 /// Writes a [`SavingSolution`], opens it in a new workbench and waits for it to load.
-fn open_saving_solution(context: &TestAppContext) -> Result<(Workbench, SavingSolution), Box<dyn Error>> {
+///
+/// # Errors
+///
+/// Returns why the files, the programs or the workbench could not be made, or that the solution did not open.
+pub(crate) fn open_saving_solution(context: &TestAppContext) -> Result<(Workbench, SavingSolution), Box<dyn Error>> {
     let folder = tempfile::tempdir()?;
     let path = |relative: &str| relative.split('/').fold(folder.path().to_path_buf(), |joined, part| joined.join(part));
     let (solution, project, library) = (path("Sample.slnx"), path("App/App.csproj"), path("Lib/Lib.csproj"));
@@ -737,7 +741,7 @@ fn change_files(context: &TestAppContext, paths: &[&PathBuf]) {
 
 /// Shows the Solution Explorer, which gives it the focus, and selects the row whose text starts with `text`, as clicking the
 /// row does. The rows of the solution folder `docs` are shown first. Returns the key of the row, empty when there is none.
-fn click_explorer_row(context: &TestAppContext, text: &str) -> String {
+pub(crate) fn click_explorer_row(context: &TestAppContext, text: &str) -> String {
     let docs = tree_row_key(&read_state(context, "solution-explorer.tree"), "docs");
     run_command(context, "solution-explorer.expand-node", &[("node", &docs)]);
     let tree = read_state(context, "solution-explorer.tree");

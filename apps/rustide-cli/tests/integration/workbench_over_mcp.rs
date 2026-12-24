@@ -27,8 +27,8 @@ use rustide_language::{
 use rustide_platform::FolderWatch;
 use rustide_testkit::Override;
 use rustide_user_interface::{
-    CommandDispatcher, GroupPlace, MenuGroup, RegistrationError, SolutionService, StatusBarGroup, StatusBarItem, StatusBarSide, StatusMessage, ToolbarButton,
-    ToolbarGroup, ToolbarItem, register_menu_group, register_status_bar_group, register_toolbar_group,
+    CommandDispatcher, GroupPlace, MenuGroup, RegistrationError, SolutionService, StateRegistry, StatusBarGroup, StatusBarItem, StatusBarSide, StatusMessage,
+    ToolbarButton, ToolbarGroup, ToolbarItem, register_menu_group, register_status_bar_group, register_toolbar_group,
 };
 use rustide_workspace::{
     HostLaunchOptions, SolutionFile,
@@ -694,6 +694,49 @@ fn serve_mcp_when_an_agent_changes_a_file_should_let_it_read_that_save_is_enable
     let (documents, _) = tool_result(reading.get(1));
     assert_eq!(documents.pointer("/documents/0/isDirty"), Some(&json!(false)), "documents: {documents}");
     assert_eq!(fs::read_to_string(&file).ok().as_deref(), Some("changed first line\n"));
+}
+
+/// Returns the rows of the menu or submenu `label` in `entries`, the menus or the rows of one, or null when there is none.
+fn rows_of(entries: &Value, label: &str) -> Value {
+    entries.as_array().into_iter().flatten().find(|entry| entry["label"] == label).map_or(Value::Null, |entry| entry["rows"].clone())
+}
+
+/// Covers MENUBAR-021, MENUBAR-030, MENUBAR-052 and MENUBAR-054 through MCP (AGENTS.md rules 61 and 62): an agent reads the rows that a person sees, is told
+/// why the command of a row that is left out does nothing, and hides a toolbar.
+#[test]
+fn serve_mcp_when_nothing_is_open_should_let_an_agent_read_the_rows_that_are_left_and_hide_a_toolbar() {
+    // Arrange
+    let context = TestAppContext::single();
+    let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
+    let _workbench = context.update(|app| Workbench::create_with_git(app, options, git_that_reads_nothing())).expect("the workbench is created once");
+    let (client, answering) = context.update(start_automation);
+    answering.detach();
+    let seen = context.read(|app| StateRegistry::read(app, "shell.menus")).unwrap_or_default();
+    let empty = json!({});
+
+    // Act
+    let responses = mcp_session(
+        &context,
+        &client,
+        Vec::new(),
+        &[
+            tool_call(1, "state_shell_menus", &empty),
+            tool_call(2, "command_edit_duplicate", &empty),
+            tool_call(3, "command_view_toolbar-standard", &empty),
+            tool_call(4, "state_shell_menus", &empty),
+        ],
+    );
+
+    // Assert
+    let [before, duplicating, hiding, after] = [0, 1, 2, 3].map(|index| tool_result(responses.get(index)));
+    let standard = |menus: &Value| entry_of(&rows_of(&rows_of(menus, "View"), "Toolbars"), "view.toolbar-standard")["isChecked"].clone();
+    assert_eq!(before, (seen, false), "the agent reads what a person sees");
+    assert_eq!(rows_of(&rows_of(&before.0, "File"), "Add"), Value::Null, "no solution is open");
+    assert_eq!(entry_of(&rows_of(&before.0, "Edit"), "edit.duplicate"), Value::Null, "no document is open");
+    let reason = duplicating.0.get("message").and_then(Value::as_str).unwrap_or_default();
+    assert!(duplicating.1 && !reason.is_empty(), "{duplicating:?}");
+    assert!(!hiding.1, "{hiding:?}");
+    assert_eq!((standard(&before.0), standard(&after.0)), (json!(true), json!(false)));
 }
 
 /// A running Rustide with a solution of more than 1,000 files open in it, for an agent that reads the Solution Explorer in parts.

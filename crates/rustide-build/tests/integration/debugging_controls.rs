@@ -50,6 +50,14 @@ const ENABLED_CONTROLS: [(&str, [(&str, bool); 5]); 3] = [
 /// The boxes and start controls that cannot be used during a session (DEBUGRUN-012, STARTBAR-006).
 const DIMMED_DURING_A_SESSION: [&str; 4] = ["build.set-configuration", "build.set-platform", "debug.select-startup-item", START_WITHOUT_DEBUGGING];
 
+/// Shows and hides the controls of a session, from View > Toolbars > Debug (MENUBAR-054).
+const TOOLBAR_DEBUG: &str = "view.toolbar-debug";
+
+/// Returns the rows of the menu or submenu `label` in `entries`, the menus or the rows of one, or null when there is none.
+fn menu_rows(entries: &Value, label: &str) -> Value {
+    entries.as_array().into_iter().flatten().find(|entry| entry["label"] == label).map_or(Value::Null, |entry| entry["rows"].clone())
+}
+
 /// Returns the main toolbar as the state `shell.toolbar` lists it.
 fn toolbar(shell: &BuildShell) -> Vec<Value> {
     shell.state("shell.toolbar").as_array().cloned().unwrap_or_default()
@@ -121,6 +129,33 @@ fn session_controls_when_there_is_no_session_should_not_be_on_the_toolbar() {
     assert!(has_ended, "the session goes on: {}", debugging.session());
     assert_eq!(during.len(), CONTROLS.iter().flatten().count(), "during a session: {during:?}");
     assert_eq!((before, afterwards), (Vec::new(), Vec::new()));
+}
+
+/// Covers MENUBAR-054: during a session the row Debug of View > Toolbars has a check mark, and choosing it hides the controls of the session and shows them
+/// again.
+#[test]
+fn run_when_the_toolbar_debug_is_chosen_during_a_session_should_hide_the_controls_and_show_them_again() {
+    // Arrange
+    let debugging = DebuggingShell::new().expect("the shell can be set up");
+    let _program = debugging.start_running().expect("the program runs");
+    let read = || {
+        let toolbars = menu_rows(&menu_rows(&debugging.shell.state("shell.menus"), "View"), "Toolbars");
+        let row = toolbars.as_array().into_iter().flatten().find(|row| row["command"] == TOOLBAR_DEBUG).cloned().unwrap_or_default();
+        (row["isEnabled"].clone(), row["isChecked"].clone(), shown_controls(&debugging.shell).len())
+    };
+
+    // Act
+    let at_first = read();
+    let hiding = debugging.shell.run(TOOLBAR_DEBUG);
+    let hidden = read();
+    let showing = debugging.shell.run(TOOLBAR_DEBUG);
+    let again = read();
+
+    // Assert
+    assert_eq!((hiding, showing), (CommandOutcome::Completed, CommandOutcome::Completed));
+    assert_eq!(at_first, (json!(true), json!(true), CONTROLS.iter().flatten().count()));
+    assert_eq!(hidden, (json!(true), json!(false), 0));
+    assert_eq!(again, at_first);
 }
 
 /// Covers DEBUGRUN-002 and DEBUGRUN-075: the Start button reads Continue while the session is paused, in its text and in its tooltip, and Start otherwise.
