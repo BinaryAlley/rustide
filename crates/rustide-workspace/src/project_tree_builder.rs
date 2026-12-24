@@ -136,6 +136,8 @@ struct FolderContents {
     folders: BTreeMap<NameOrder, (String, PathBuf, Self)>,
     /// The files directly in this folder.
     files: Vec<ProjectFile>,
+    /// The names of `files` with the letters A to Z in lower case, since a name that differs in nothing else counts once.
+    file_names: HashSet<String>,
 }
 
 /// A file of a project, as one item gives it.
@@ -189,7 +191,7 @@ impl FolderContents {
             folder = &mut entry.2;
         }
         if let Some(name) = file_name
-            && !folder.files.iter().any(|file| file.name.eq_ignore_ascii_case(name))
+            && folder.file_names.insert(name.to_ascii_lowercase())
         {
             let is_linked = !path.starts_with(project_folder);
             folder.files.push(ProjectFile { name: name.clone(), path, is_linked, dependent_upon: item.dependent_upon.clone() });

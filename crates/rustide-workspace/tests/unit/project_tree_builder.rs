@@ -126,6 +126,23 @@ fn add_project_contents_when_items_are_linked_or_outside_should_place_them_by_li
     assert_eq!(child_texts(&tree, child_named(&tree, project_node, "Common")), ["Shared.cs"]);
 }
 
+#[test]
+fn add_project_contents_when_items_have_the_same_name_should_keep_the_first_of_each_folder() {
+    // Arrange
+    let project_folder = PathBuf::from("/solution/Sample.Library");
+    let names = ["Order.cs", "ORDER.cs", "Data/order.CS", "Data/Order.cs", "\u{c4}hre.cs", "\u{e4}hre.cs", "\u{c4}HRE.CS"];
+    let project = EvaluatedProject { items: names.iter().map(|name| item(&project_folder, "Compile", name)).collect(), ..project_of(&[]) };
+    let (mut tree, project_node) = tree_with_project();
+
+    // Act
+    add_project_contents(&mut tree, project_node, &NodeKey::new("project"), &project_folder.join("Sample.Library.csproj"), &project);
+
+    // Assert
+    let texts = child_texts(&tree, project_node);
+    assert_eq!(texts, ["Dependencies", "Data", "Order.cs", "\u{c4}hre.cs", "\u{e4}hre.cs"], "only the letters A to Z are the same in both cases");
+    assert_eq!(child_texts(&tree, child_named(&tree, project_node, "Data")), ["order.CS"]);
+}
+
 /// Covers SECTX-033: a project reference stands for the project file it refers to, and no other dependency for a file.
 #[test]
 fn add_project_contents_when_a_project_has_dependencies_should_give_only_project_references_a_path() {
