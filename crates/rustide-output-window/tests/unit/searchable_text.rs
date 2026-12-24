@@ -15,6 +15,8 @@ const BUILD: Option<&str> = Some("Build");
 enum Step {
     /// These lines are written.
     Write(Vec<String>),
+    /// This is written as a program does, whose lines can go on.
+    WriteOn(String),
     /// It is emptied.
     Empty,
     /// The text follows it.
@@ -54,8 +56,10 @@ fn joined(lines: &OutputSnapshot) -> String {
 /// Returns what can happen to an output.
 fn steps() -> impl Strategy<Value = Vec<Step>> {
     let line = "[a-c\u{85}\u{2028} ]{0,4}";
+    let written = "[a-c\r\n]{0,4}";
     let step = prop_oneof![
         4 => prop::collection::vec(line, 0..4).prop_map(Step::Write),
+        4 => written.prop_map(Step::WriteOn),
         1 => Just(Step::Empty),
         3 => Just(Step::Follow),
     ];
@@ -73,6 +77,7 @@ proptest! {
         for step in steps {
             match step {
                 Step::Write(lines) => write(&output, &lines),
+                Step::WriteOn(written) => output.append_written(&written),
                 Step::Empty => drop(output.clear()),
                 Step::Follow => {
                     let before = text.version();

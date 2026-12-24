@@ -2,7 +2,7 @@
 
 use std::{ops::RangeInclusive, sync::Arc};
 
-use rustide_editor::text_columns;
+use rustide_editor::next_column;
 
 use crate::{OutputLimits, OutputLine, OutputLineKind, OutputMessage};
 
@@ -27,6 +27,8 @@ pub(crate) struct OutputBlock {
     lines: Vec<StoredLine>,
     /// How many columns the widest of them spans.
     widest_columns: usize,
+    /// How many columns the last of them spans.
+    last_columns: usize,
 }
 
 /// What an [`OutputBlock`] keeps of a line.
@@ -39,7 +41,7 @@ struct StoredLine {
 }
 
 /// What is known of a line of an output besides its text.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct KnownOfLine {
     /// The number of its project, if it has one.
     pub(crate) project_number: Option<u32>,
@@ -106,8 +108,26 @@ impl OutputBlock {
             });
         }
         self.text.push_str(rest);
-        self.widest_columns = self.widest_columns.max(text_columns(self.text.get(start..).unwrap_or_default(), OUTPUT_TAB_SIZE));
         self.lines.push(StoredLine { end: self.text.len(), known });
+        self.last_columns = 0;
+        self.widen_last_line(start);
+    }
+
+    /// Adds the text of the only line of `more` to the end of the last line. It costs as much as that text is long, however long the line is.
+    pub(crate) fn extend_last_line(&mut self, more: &Self) {
+        let start = self.text.len();
+        let Some(last) = self.lines.last_mut() else { return };
+        self.text.push_str(&more.text);
+        last.end = self.text.len();
+        self.widen_last_line(start);
+    }
+
+    /// Takes the last line out and returns a block of its own with it.
+    pub(crate) fn take_last_line(&mut self) -> Self {
+        let Some(last) = self.lines.pop() else { return Self::default() };
+        let text = self.text.split_off(self.lines.last().map_or(0, |before| before.end));
+        let columns = self.last_columns;
+        Self { lines: vec![StoredLine { end: text.len(), ..last }], text, widest_columns: columns, last_columns: columns }
     }
 
     /// Adds the lines of `later`.
@@ -115,6 +135,7 @@ impl OutputBlock {
         let start = self.text.len();
         self.text.push_str(&later.text);
         self.widest_columns = self.widest_columns.max(later.widest_columns);
+        self.last_columns = later.last_columns;
         self.lines.extend(later.lines.iter().map(|line| StoredLine { end: line.end.saturating_add(start), ..line.clone() }));
     }
 
@@ -122,6 +143,13 @@ impl OutputBlock {
     pub(crate) fn shrink(&mut self) {
         self.text.shrink_to_fit();
         self.lines.shrink_to_fit();
+    }
+
+    /// Counts the columns of the text from the byte `start` on, which was added to the last line.
+    fn widen_last_line(&mut self, start: usize) {
+        let added = self.text.get(start..).unwrap_or_default();
+        self.last_columns = added.chars().fold(self.last_columns, |column, character| next_column(column, character, OUTPUT_TAB_SIZE));
+        self.widest_columns = self.widest_columns.max(self.last_columns);
     }
 }
 

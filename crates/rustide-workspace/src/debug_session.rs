@@ -3,6 +3,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt, mem,
+    time::Duration,
 };
 
 use async_channel::Receiver;
@@ -17,17 +18,22 @@ use crate::{
     debugger_words::in_one_line,
     pause_watch::PauseWatch,
     pending_debug_answer::{AnswerPurpose, DebugAnswer},
+    unfinished_output::UnfinishedOutput,
 };
 
 /// How many of the newest frames of the thread that paused a session asks the debugger for, and the most that it keeps of what the debugger lists
 /// (DEBUGRUN-056).
 pub const LISTED_FRAME_LIMIT: u32 = 1_000;
 
+/// How long text without a line end is held back for the rest of its line before it is shown as it is (DEBUGRUN-006).
+pub const HELD_OUTPUT_PATIENCE: Duration = Duration::from_millis(100);
+
 /// One debugging session: a program under the debugger, from the moment it is handed to the debugger until the session has ended (DEBUGRUN-001).
 ///
 /// The session never waits, so it can live on the user interface thread. Whoever owns it brings it what happens: each event of [`Self::adapter_events`]
 /// through [`Self::handle_event`], and the answer to each request the session sent, which a [`DebugSessionStep`] hands out as a pending answer, through
-/// [`Self::handle_answer`]. An answer and an event may come in either order; the events come in the order the debugger sent them.
+/// [`Self::handle_answer`]. An answer and an event may come in either order; the events come in the order the debugger sent them. Text that the program writes
+/// without a line end is held: whoever owns the session keeps the time for it, as [`DebugSessionStep::held_output`] says.
 ///
 /// The session says that the program runs or is paused only once the debugger has said so (AGENTS.md rule 30). When it ends, however it ends, the debugger
 /// is ended with it, and the program if it still runs (DEBUGRUN-022, DEBUGRUN-026).
@@ -67,8 +73,8 @@ pub struct DebugSession {
     exit_code: Option<i64>,
     /// Whether the debugger was asked to let the program run on or take a step, and has neither answered nor said that the program runs.
     is_resuming: bool,
-    /// What each category has written since its last end of line, in the order in which the categories first wrote.
-    unfinished_output: Vec<(OutputCategory, String)>,
+    /// What the program has written since its last line end, until it is handed on.
+    unfinished_output: UnfinishedOutput,
 }
 
 impl DebugSession {
@@ -93,7 +99,7 @@ impl DebugSession {
             early_bindings: Vec::new(),
             exit_code: None,
             is_resuming: false,
-            unfinished_output: Vec::new(),
+            unfinished_output: UnfinishedOutput::default(),
         };
         let mut step = DebugSessionStep::default();
         session.ask(AdapterRequest::initialize(), AnswerPurpose::Opening, &mut step);
@@ -288,6 +294,14 @@ impl DebugSession {
                 | DebugAdapterError::ConnectionFailed { .. }),
             ) => self.fail(&error.to_string(), &mut step),
         }
+        step
+    }
+
+    /// Hands on the text of `category` that is held because its line has not ended, as whoever owns the session asks once nothing has followed it for
+    /// [`HELD_OUTPUT_PATIENCE`]. What the program writes next goes on in the same line (DEBUGRUN-006). Nothing happens when no such text is held.
+    pub fn show_held_output(&mut self, category: OutputCategory) -> DebugSessionStep {
+        let mut step = DebugSessionStep::default();
+        step.events.extend(self.unfinished_output.release(category).map(|text| DebugSessionEvent::Output { category, text }));
         step
     }
 
@@ -648,19 +662,11 @@ impl DebugSession {
         }
     }
 
-    /// Takes `text`, which was written in `category`, and hands on the whole lines that the category has written by now (DEBUGRUN-006).
+    /// Takes `text`, which was written in `category`, and hands on the whole lines that the category has written by now, and an unfinished one that has
+    /// become long (DEBUGRUN-006).
     fn take_output(&mut self, category: OutputCategory, text: &str, step: &mut DebugSessionStep) {
-        let index = self.unfinished_output.iter().position(|(written_in, _)| *written_in == category).unwrap_or_else(|| {
-            self.unfinished_output.push((category, String::new()));
-            self.unfinished_output.len().saturating_sub(1)
-        });
-        let Some((_, unfinished)) = self.unfinished_output.get_mut(index) else { return };
-        unfinished.push_str(text);
-        if let Some(line_end) = unfinished.rfind('\n') {
-            let rest = unfinished.split_off(line_end.saturating_add(1));
-            let lines = mem::replace(unfinished, rest);
-            step.events.push(DebugSessionEvent::Output { category, text: lines });
-        }
+        step.events.extend(self.unfinished_output.take(category, text).map(|written| DebugSessionEvent::Output { category, text: written }));
+        step.held_output = self.unfinished_output.is_held(category).then_some(category);
     }
 
     /// Ends the session because the debugger stopped, for `reason`, which can hold words of the debugger.
@@ -685,11 +691,7 @@ impl DebugSession {
         if self.has_ended() {
             return;
         }
-        for (category, text) in mem::take(&mut self.unfinished_output) {
-            if !text.is_empty() {
-                step.events.push(DebugSessionEvent::Output { category, text });
-            }
-        }
+        step.events.extend(self.unfinished_output.release_all().map(|(category, text)| DebugSessionEvent::Output { category, text }));
         self.client.stop();
         self.is_resuming = false;
         self.state = DebugSessionState::Ended(end);

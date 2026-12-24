@@ -244,3 +244,80 @@ proptest! {
         }
     }
 }
+
+/// Returns the lines of `output`.
+fn texts(output: &OutputText) -> Vec<String> {
+    let lines = output.snapshot();
+    (0..lines.line_count()).filter_map(|index| lines.line(index)).map(|line| line.text.to_owned()).collect()
+}
+
+/// Covers DEBUGRUN-006 and OUTPUT-045: text that comes in pieces has the same lines as in one piece, wherever it was cut, also between the two characters of a
+/// line break.
+#[test]
+fn append_written_when_the_text_comes_in_pieces_should_have_the_same_lines() {
+    let text = "one\r\ntwo\rthree\n\nfo\tur\r\n\r\nfive";
+    for length in 1..=text.len() {
+        // Arrange
+        let (whole, in_pieces) = (OutputText::new(OutputLimits::default()), OutputText::new(OutputLimits::default()));
+        whole.append([OutputEntry { text: text.to_owned(), project_number: None, message: None }]);
+
+        // Act
+        for piece in text.as_bytes().chunks(length) {
+            in_pieces.append_written(&String::from_utf8_lossy(piece));
+        }
+
+        // Assert
+        assert_eq!(texts(&in_pieces), texts(&whole), "pieces of {length}");
+        assert_eq!(in_pieces.snapshot().widest_columns(), whole.snapshot().widest_columns(), "pieces of {length}");
+        assert_eq!(in_pieces.snapshot().byte_count(), whole.snapshot().byte_count(), "pieces of {length}");
+    }
+}
+
+/// Covers DEBUGRUN-006: a line goes on until it ends, something else is written, the writer ends it, or the output is emptied. A snapshot keeps what it has.
+#[test]
+fn append_written_when_the_line_was_ended_should_begin_another() {
+    // Arrange
+    let output = OutputText::new(OutputLimits::default());
+    output.append_written("a");
+    let before = output.snapshot();
+
+    // Act
+    output.append_written("");
+    output.append_written("b");
+    output.append(plain_lines(1));
+    output.append_written("c");
+    output.end_written_line();
+    output.append_written("d");
+    let all = texts(&output);
+    output.clear();
+    output.append_written("e");
+
+    // Assert
+    assert_eq!(all, ["ab", "a line", "c", "d"]);
+    assert_eq!(texts(&output), ["e"]);
+    assert_eq!(before.line(0).map(|line| line.text), Some("a"));
+}
+
+/// Covers DEBUGRUN-006 and OUTPUT-042: a line that grows beyond a block keeps its number and the lines before it, and once it is dropped because it is too long
+/// for the output, what follows is a line of its own.
+#[test]
+fn append_written_when_the_line_grows_beyond_the_limits_should_keep_the_other_lines_and_its_number() {
+    // Arrange
+    let output = OutputText::new(OutputLimits { maximum_line_count: 100, maximum_byte_count: 400 });
+    output.append_written("first\nsecond\nx");
+    let number = output.snapshot().number_of(2);
+
+    // Act
+    for _ in 0..3 {
+        output.append_written(&"x".repeat(60));
+    }
+    let grown = output.snapshot();
+    output.append_written(&"x".repeat(400));
+    output.append_written("end");
+
+    // Assert
+    assert_eq!((0..2).map(|index| grown.line(index).map(|line| line.text)).collect::<Vec<_>>(), [Some("first"), Some("second")]);
+    assert_eq!(grown.index_of(number), Some(2));
+    assert_eq!((grown.line_count(), grown.line(2).map(|line| line.text.len()), grown.widest_columns()), (3, Some(181), 181));
+    assert_eq!(texts(&output).last().map(String::as_str), Some("end"));
+}

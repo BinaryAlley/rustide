@@ -20,7 +20,7 @@ use rustide_theme::Theme;
 use rustide_user_interface::{
     CommandDispatcher, DebugPhase, DebugProgress, DebugService, DebugServiceError, DebugStart, OutputService, StatusMessage, to_color,
 };
-use rustide_workspace::{DebugStepKind, PausedFrames};
+use rustide_workspace::{DebugStepKind, HELD_OUTPUT_PATIENCE, PausedFrames};
 use serde_json::{Value, json};
 
 use crate::file_command_shell::{FileCommandShell, UNTOUCHED};
@@ -732,4 +732,70 @@ fn paused_frames_when_the_program_pauses_should_tell_the_observers_the_frames_of
     assert!(program.is_some() && !told_without_session, "session: {}", debugged.session());
     assert_eq!((has_heard, stepping, has_heard_again), (true, Ok(()), true), "heard: {:?}", heard.borrow());
     assert_eq!((resuming, has_run_on, is_told()), (Ok(()), true, false));
+}
+
+/// Returns the lines of the output that hold one of `words`.
+fn lines_with(debugged: &DebuggedShell, words: &[&str]) -> Vec<String> {
+    debugged.output().1.into_iter().map(|(line, _)| line).filter(|line| words.iter().any(|word| line.contains(word))).collect()
+}
+
+/// Lets the debugger tell of the end of the thread `thread_id`, and returns whether that is in the output, which shows that everything before it has arrived.
+/// The clock of the application stands still meanwhile.
+fn has_arrived(debugged: &DebuggedShell, program: &FakeDebuggedProgram, thread_id: i64) -> bool {
+    program.report("thread", json!({ "reason": "exited", "threadId": thread_id }));
+    debugged.wait_for_line(&format!("Thread {thread_id} has ended.")).is_some()
+}
+
+/// Covers DEBUGRUN-006 (decision, 2026-12-24): a question without a line end is shown when nothing has followed it for the time of the spec, counted from the
+/// last piece, and not before. The answer goes on in the same line. What the debugger reports meanwhile has a line of its own.
+#[test]
+fn output_when_the_program_asks_a_question_should_show_it_once_nothing_has_followed_for_a_moment() {
+    // Arrange
+    let debugged = DebuggedShell::new().expect("the shell can be set up");
+    let program = debugged.begin_running(1).expect("the program runs");
+    let pass = |time: Duration| {
+        debugged.shell.context.executor().advance_clock(time);
+        debugged.shell.context.run_until_parked();
+    };
+    let nearly = HELD_OUTPUT_PATIENCE.saturating_sub(Duration::from_millis(1));
+    let words = ["Your", "name", "Ada"];
+
+    // Act
+    program.write("stdout", "Your ");
+    let first_has_arrived = has_arrived(&debugged, &program, 71);
+    pass(nearly);
+    program.write("stdout", "name? ");
+    let second_has_arrived = has_arrived(&debugged, &program, 72);
+    pass(nearly);
+    let too_early = lines_with(&debugged, &words);
+    pass(Duration::from_millis(1));
+    let in_time = lines_with(&debugged, &words);
+    program.write("stdout", "Ada\nHello, Ada\n");
+    let answer_has_arrived = debugged.wait_for_line("Hello").is_some();
+
+    // Assert
+    assert!(first_has_arrived && second_has_arrived && answer_has_arrived, "{:?}", debugged.output());
+    assert_eq!(too_early, Vec::<String>::new());
+    assert_eq!(in_time, ["Your name? "]);
+    assert_eq!(lines_with(&debugged, &words), ["Your name? Ada", "Hello, Ada"]);
+}
+
+/// Covers DEBUGRUN-006: only what is written in the same place goes on in a line that has not ended. An error of the program has a line of its own.
+#[test]
+fn output_when_the_program_writes_an_error_after_a_question_should_give_it_a_line_of_its_own() {
+    // Arrange
+    let debugged = DebuggedShell::new().expect("the shell can be set up");
+    let program = debugged.begin_running(1).expect("the program runs");
+    program.write("stdout", "name? ");
+    let question_has_arrived = has_arrived(&debugged, &program, 71);
+    debugged.shell.context.executor().advance_clock(HELD_OUTPUT_PATIENCE);
+    debugged.shell.context.run_until_parked();
+
+    // Act
+    program.write("stderr", "no name\n");
+    let error_has_arrived = debugged.wait_for_line("no name").is_some();
+
+    // Assert
+    assert!(question_has_arrived && error_has_arrived, "{:?}", debugged.output());
+    assert_eq!(lines_with(&debugged, &["name"]), ["name? ", "no name"]);
 }

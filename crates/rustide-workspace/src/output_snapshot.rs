@@ -78,6 +78,12 @@ impl OutputSnapshot {
         self.emptied_count
     }
 
+    /// Returns how many bytes of text the lines have. Of two snapshots of an output with the same number of lines, none of them removed or emptied in between,
+    /// it tells whether the last line went on ([`crate::OutputText::append_written`]).
+    pub const fn byte_count(&self) -> usize {
+        self.byte_count
+    }
+
     /// Returns the number of the line at `index`. It stays the same while older lines are removed, until the output is emptied. The line that says how many are
     /// missing has the number of the last one of them.
     pub fn number_of(&self, index: usize) -> u64 {
@@ -119,19 +125,30 @@ impl OutputSnapshot {
         self.byte_count = self.byte_count.saturating_add(block.byte_count());
         self.widest_columns = self.widest_columns.max(block.widest_columns());
         if !self.open.has_room_for(block.line_count(), block.byte_count(), limits) {
-            if let Some(open) = Arc::get_mut(&mut self.open) {
-                open.shrink();
-            }
-            let start = self.open_start;
-            self.open_start = self.end();
-            let full = mem::take(&mut self.open);
-            Arc::make_mut(&mut self.full).push_back(NumberedBlock { start, widest_columns: full.widest_columns(), block: full });
+            self.begin_block();
         }
         if self.open.line_count() == 0 {
             self.open = Arc::new(block);
         } else {
             Arc::make_mut(&mut self.open).add_block(&block);
         }
+    }
+
+    /// Adds the text of the only line of `more` to the end of the last line, or as a line of its own when there is none. A line that becomes long gets a block
+    /// of its own, so that what is copied for a snapshot is no more than that line.
+    pub(crate) fn extend_last_line(&mut self, more: OutputBlock, limits: OutputLimits) {
+        if self.open.line_count() == 0 {
+            self.add(more, limits);
+            return;
+        }
+        if self.open.line_count() > 1 && !self.open.has_room_for(0, more.byte_count(), limits) {
+            let last = Arc::make_mut(&mut self.open).take_last_line();
+            self.begin_block();
+            self.open = Arc::new(last);
+        }
+        self.byte_count = self.byte_count.saturating_add(more.byte_count());
+        Arc::make_mut(&mut self.open).extend_last_line(&more);
+        self.widest_columns = self.widest_columns.max(self.open.widest_columns());
     }
 
     /// Removes the oldest blocks until what is left is within `limits`.
@@ -156,6 +173,17 @@ impl OutputSnapshot {
             }
             self.notice = Some(format!("({} earlier lines are missing here, because only the latest output is kept.)", self.removed_line_count).into());
         }
+    }
+
+    /// Puts the last lines among the full blocks, and begins a block without lines.
+    fn begin_block(&mut self) {
+        if let Some(open) = Arc::get_mut(&mut self.open) {
+            open.shrink();
+        }
+        let start = self.open_start;
+        self.open_start = self.end();
+        let full = mem::take(&mut self.open);
+        Arc::make_mut(&mut self.full).push_back(NumberedBlock { start, widest_columns: full.widest_columns(), block: full });
     }
 
     /// Returns the number the next line gets.

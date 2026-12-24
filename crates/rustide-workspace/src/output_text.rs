@@ -53,6 +53,20 @@ struct OutputContent {
     lines: OutputSnapshot,
     /// The edits made to documents since the output was last emptied.
     edits: EditLog,
+    /// How what was written last ends.
+    last_end: WrittenEnd,
+}
+
+/// How the text of an output ends, for what is written next.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum WrittenEnd {
+    /// The last line has ended.
+    #[default]
+    Ended,
+    /// The last line has ended with a carriage return, to which a line feed that comes next belongs.
+    CarriageReturn,
+    /// The last line goes on with what is written next.
+    Open,
 }
 
 impl OutputText {
@@ -79,11 +93,43 @@ impl OutputText {
         self.append_lines(None, entries);
     }
 
+    /// Adds `text`, which a program wrote, as it comes: when it does not end with a line break, its last line goes on with what this function is given next.
+    /// The line ends before that when something else is added, or with [`Self::end_written_line`] (DEBUGRUN-006).
+    pub fn append_written(&self, text: &str) {
+        let end = match text.chars().next_back() {
+            Some('\n') => WrittenEnd::Ended,
+            Some('\r') => WrittenEnd::CarriageReturn,
+            Some(_) => WrittenEnd::Open,
+            None => return,
+        };
+        let last_end = self.shared.content.lock().last_end;
+        // The two characters of one line break can come in two pieces.
+        let text = if last_end == WrittenEnd::CarriageReturn { text.strip_prefix('\n').unwrap_or(text) } else { text };
+        let mut lines = lines_of(text).filter(|_| !text.is_empty());
+        if last_end == WrittenEnd::Open
+            && let Some(rest_of_line) = lines.next()
+        {
+            let mut rest = OutputBlock::default();
+            rest.add_line(rest_of_line, KnownOfLine::default());
+            self.change_lines(|kept, limits| kept.extend_last_line(rest, limits));
+        }
+        let mut block = OutputBlock::default();
+        lines.for_each(|line| self.add_to_block(&mut block, line, KnownOfLine::default()));
+        self.add(block);
+        self.shared.content.lock().last_end = end;
+    }
+
+    /// Ends the last line of [`Self::append_written`] if it has not ended, so that what is written next begins a line of its own.
+    pub fn end_written_line(&self) {
+        self.shared.content.lock().last_end = WrittenEnd::Ended;
+    }
+
     /// Removes everything and returns what was there. When that may be much, drop it off the user interface thread.
     pub fn clear(&self) -> OutputSnapshot {
         let cleared = {
             let mut content = self.shared.content.lock();
             content.edits = EditLog::default();
+            content.last_end = WrittenEnd::Ended;
             let emptied = content.lines.emptied();
             mem::replace(&mut content.lines, emptied)
         };
@@ -128,22 +174,33 @@ impl OutputText {
                 message: message.map(|reported| Arc::new((reported, summary))),
             };
             for line in lines_of(&text) {
-                if !block.has_room_for(1, line.len(), self.shared.block_limits) {
-                    self.add(mem::take(&mut block));
-                }
-                block.add_line(line, known.clone());
+                self.add_to_block(&mut block, line, known.clone());
             }
         }
+        self.add(block);
+    }
+
+    /// Adds `line`, of which `known` is known, to `block`, after the lines of the block were added to the output when it has no room.
+    fn add_to_block(&self, block: &mut OutputBlock, line: &str, known: KnownOfLine) {
+        if !block.has_room_for(1, line.len(), self.shared.block_limits) {
+            self.add(mem::take(block));
+        }
+        block.add_line(line, known);
+    }
+
+    /// Adds the lines of `block`, if it has any.
+    fn add(&self, block: OutputBlock) {
         if block.line_count() > 0 {
-            self.add(block);
+            self.change_lines(|lines, limits| lines.add(block, limits));
         }
     }
 
-    /// Adds the lines of `block`.
-    fn add(&self, block: OutputBlock) {
+    /// Changes the lines with `change`, which gets the limits of a block, after which the last line has ended.
+    fn change_lines(&self, change: impl FnOnce(&mut OutputSnapshot, OutputLimits)) {
         {
             let mut content = self.shared.content.lock();
-            content.lines.add(block, self.shared.block_limits);
+            content.last_end = WrittenEnd::Ended;
+            change(&mut content.lines, self.shared.block_limits);
             content.lines.keep_within(self.shared.limits);
         }
         self.signal();

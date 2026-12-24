@@ -4,10 +4,10 @@ use std::{fmt, path::PathBuf, rc::Rc, time::Duration};
 
 use gpui::{App, AppContext as _, Context, Entity, Global, Subscription, Task};
 use rustide_commands::{CommandOrigin, Guarded};
-use rustide_debug_adapter::{ANSWER_TIME_LIMIT, DebugAdapterClient, DebugAdapterEvent, PauseReason};
+use rustide_debug_adapter::{ANSWER_TIME_LIMIT, DebugAdapterClient, DebugAdapterEvent, OutputCategory, PauseReason};
 use rustide_workspace::{
-    DebugAnswer, DebugSession, DebugSessionEnd, DebugSessionError, DebugSessionEvent, DebugSessionState, DebugSessionStep, DebugStepKind, OutputEntry,
-    OutputLimits, OutputLineKind, OutputText, PausedFrames,
+    DebugAnswer, DebugSession, DebugSessionEnd, DebugSessionError, DebugSessionEvent, DebugSessionState, DebugSessionStep, DebugStepKind, HELD_OUTPUT_PATIENCE,
+    OutputEntry, OutputLimits, OutputLineKind, OutputText, PausedFrames,
 };
 use serde_json::{Map, Value, json};
 
@@ -54,6 +54,8 @@ impl Global for MainDebug {}
 pub struct DebugService {
     /// The output "Debug", from the first session on.
     output: Option<OutputText>,
+    /// Where the debugged program or its debugger wrote last. Only what the same one writes next goes on in a line that has not ended (DEBUGRUN-006).
+    last_written_in: Option<OutputCategory>,
     /// The session, or the debugger that is being started for one.
     run: Option<DebugRun>,
     /// What the state tells of how the last session ended.
@@ -69,6 +71,8 @@ pub struct DebugService {
 struct DebugRun {
     /// Brings what the debugger reports to the session. It comes before the session, so that it is dropped first.
     _following: Task<()>,
+    /// For each category that has written text without a line end lately, what shows it when nothing follows (DEBUGRUN-006).
+    held_output: Vec<(OutputCategory, Task<()>)>,
     /// The number of the start.
     number: u64,
     /// The project file of the project that was started.
@@ -98,7 +102,7 @@ impl DebugService {
                 this.end_everything(quit_context);
                 async {}
             });
-            Self { output: None, run: None, last_end: None, last_outcome: None, _quit: quit }
+            Self { output: None, last_written_in: None, run: None, last_end: None, last_outcome: None, _quit: quit }
         });
         app.set_global(MainDebug(service.clone()));
         // The output comes with the first session, and the user can switch its permission on before (DEBUGRUN-082).
@@ -193,7 +197,17 @@ impl DebugService {
             }
         });
         let begun_for = CommandDispatcher::origin(context);
-        self.run = Some(DebugRun { _following: following, number, project, name, session, has_run: false, begun_for, let_run_for: begun_for });
+        self.run = Some(DebugRun {
+            _following: following,
+            held_output: Vec::new(),
+            number,
+            project,
+            name,
+            session,
+            has_run: false,
+            begun_for,
+            let_run_for: begun_for,
+        });
         self.last_outcome = None;
         self.apply(number, step, context);
         Self::tell(context);
@@ -329,6 +343,9 @@ impl DebugService {
                 })
                 .detach();
         }
+        if let Some(category) = step.held_output {
+            self.wait_for_rest_of_line(number, category, context);
+        }
         let mut has_changed = false;
         for event in step.events {
             has_changed |= self.take_session_event(event, context);
@@ -339,17 +356,36 @@ impl DebugService {
         }
     }
 
+    /// Shows the text that the program of the start `number` has written in `category` without a line end, unless more follows in time. A wait that began with
+    /// an earlier piece of the text ends (DEBUGRUN-006).
+    fn wait_for_rest_of_line(&mut self, number: u64, category: OutputCategory, context: &Context<'_, Self>) {
+        let Some(run) = self.run.as_mut().filter(|run| run.number == number) else { return };
+        let waiting = context.spawn(async move |service, task_context| {
+            task_context.background_executor().timer(HELD_OUTPUT_PATIENCE).await;
+            let showing = service.update(task_context, |this, update_context| {
+                let Some(waited_for) = this.run.as_mut().filter(|current| current.number == number) else { return };
+                let step = waited_for.session.show_held_output(category);
+                this.apply(number, step, update_context);
+            });
+            if showing.is_err() {
+                tracing::debug!("text without a line end was to be shown after Rustide had let go of the debugging session");
+            }
+        });
+        run.held_output.retain(|(held, _)| *held != category);
+        run.held_output.push((category, waiting));
+    }
+
     /// Takes `event` of the session: writes to the output what it reports, and returns whether what the service tells its observers may have changed.
-    fn take_session_event(&self, event: DebugSessionEvent, context: &mut Context<'_, Self>) -> bool {
+    fn take_session_event(&mut self, event: DebugSessionEvent, context: &mut Context<'_, Self>) -> bool {
         match event {
             // The frames of a pause are part of what the service tells its observers (DEBUGRUN-044).
             DebugSessionEvent::StateChanged | DebugSessionEvent::FramesChanged => return true,
-            DebugSessionEvent::Output { text, .. } => self.write(None, text),
+            DebugSessionEvent::Output { category, text } => self.write_program_text(category, &text),
             DebugSessionEvent::ModuleLoaded { path, symbol_status, .. } => {
                 let status = symbol_status.map_or_else(String::new, |status| format!(" {status}"));
-                self.write(Some(OutputLineKind::BuildMessage), format!("Loaded {path}.{status}"));
+                self.write(OutputLineKind::BuildMessage, format!("Loaded {path}.{status}"));
             }
-            DebugSessionEvent::ThreadEnded { thread_id } => self.write(Some(OutputLineKind::BuildMessage), format!("Thread {thread_id} has ended.")),
+            DebugSessionEvent::ThreadEnded { thread_id } => self.write(OutputLineKind::BuildMessage, format!("Thread {thread_id} has ended.")),
             DebugSessionEvent::ExceptionChanged => self.write_exception(),
             DebugSessionEvent::CommandRefused { reason } => StatusMessage::set(context, reason),
             DebugSessionEvent::BreakpointsChanged | DebugSessionEvent::ScopesListed { .. } | DebugSessionEvent::VariablesListed { .. } => {}
@@ -365,7 +401,7 @@ impl DebugService {
             Some(message) => format!("Exception {} in {}: {message}", details.full_type_name, details.source),
             None => format!("Exception {} in {}.", details.full_type_name, details.source),
         };
-        self.write(Some(OutputLineKind::BuildMessage), line);
+        self.write(OutputLineKind::BuildMessage, line);
     }
 
     /// Takes note that the program has run, or that the session has ended: then it says so in the output and in the status bar, keeps how the session
@@ -391,17 +427,24 @@ impl DebugService {
         }
         self.last_outcome = Some((ended.number, progress));
         StatusMessage::set(context, line.clone());
-        self.write(Some(kind), line);
+        self.write(kind, line);
     }
 
-    /// Writes `text` to the output "Debug", its lines of `kind`, or of no kind when it is what a program wrote (OUTCOLOR-003).
-    fn write(&self, kind: Option<OutputLineKind>, text: String) {
-        let Some(output) = &self.output else { return };
-        let entries = [OutputEntry { text, project_number: None, message: None }];
-        match kind {
-            Some(kind) => output.append_as(kind, entries),
-            None => output.append(entries),
+    /// Writes `text` to the output "Debug" in lines of its own, which have the kind `kind` (OUTCOLOR-003).
+    fn write(&self, kind: OutputLineKind, text: String) {
+        if let Some(output) = &self.output {
+            output.append_as(kind, [OutputEntry { text, project_number: None, message: None }]);
         }
+    }
+
+    /// Writes `text`, which was written in `category`, to the output "Debug" as it comes: what is written there next goes on in a line that has not ended
+    /// (DEBUGRUN-006). Its lines have no kind (OUTCOLOR-003).
+    fn write_program_text(&mut self, category: OutputCategory, text: &str) {
+        let Some(output) = &self.output else { return };
+        if self.last_written_in.replace(category) != Some(category) {
+            output.end_written_line();
+        }
+        output.append_written(text);
     }
 
     /// Returns the state `debug.session` (DEBUGRUN-076) for whoever reads it now.

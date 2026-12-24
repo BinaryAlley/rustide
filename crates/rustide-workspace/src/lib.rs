@@ -85,6 +85,7 @@ mod solution_session;
 mod solution_tree;
 mod source_position;
 mod text_file;
+mod unfinished_output;
 mod window_layout_file;
 
 #[cfg(any(test, feature = "fixtures"))]
@@ -93,7 +94,7 @@ pub mod fixtures;
 
 pub use breakpoint_binding::BreakpointBinding;
 pub use created_item::CreatedItem;
-pub use debug_session::{DebugSession, LISTED_FRAME_LIMIT};
+pub use debug_session::{DebugSession, HELD_OUTPUT_PATIENCE, LISTED_FRAME_LIMIT};
 pub use debug_session_end::DebugSessionEnd;
 pub use debug_session_event::DebugSessionEvent;
 pub use debug_session_state::DebugSessionState;

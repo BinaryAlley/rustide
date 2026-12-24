@@ -63,7 +63,7 @@ impl SearchableText {
 
     /// Returns whether the text has the lines `lines` of `output`.
     pub(crate) fn is_of(&self, output: Option<&'static str>, lines: &OutputSnapshot) -> bool {
-        let numbers = |of: &OutputSnapshot| (of.emptied_count(), of.removed_line_count(), of.line_count());
+        let numbers = |of: &OutputSnapshot| (of.emptied_count(), of.removed_line_count(), of.line_count(), of.byte_count());
         self.output == output && numbers(&self.lines) == numbers(lines)
     }
 
@@ -141,8 +141,8 @@ impl MarkedText for SearchableText {
     }
 }
 
-/// Returns the edits that make `text`, the lines `before`, the lines `after` of the same output a moment later: what was removed at the top goes, and new lines
-/// come at the end. It is `None` when no line is left of those before.
+/// Returns the edits that make `text`, the lines `before`, the lines `after` of the same output a moment later: what was removed at the top goes, the last line
+/// may go on, and new lines come at the end. It is `None` when no line is left of those before.
 fn edits_between(text: &TextSnapshot, before: &OutputSnapshot, after: &OutputSnapshot) -> Option<Vec<TextEdit>> {
     let mut edits = Vec::new();
     if after.removed_line_count() != before.removed_line_count() {
@@ -152,10 +152,11 @@ fn edits_between(text: &TextSnapshot, before: &OutputSnapshot, after: &OutputSna
         edits.push(TextEdit::new(ByteOffset::default()..text.line_start(LineIndex::new(first_kept))?, format!("{notice}\n")));
     }
     let last = before.line_count().checked_sub(1)?;
-    let first_new = after.index_of(before.number_of(last))?.saturating_add(1);
-    if first_new < after.line_count() {
-        let mut added = String::new();
-        push_lines(&mut added, after, first_new..after.line_count());
+    let last_now = after.index_of(before.number_of(last))?;
+    // Nothing but the last line changes, and only at its end.
+    let mut added = after.line(last_now)?.text.get(before.line(last)?.text.len()..)?.to_owned();
+    push_lines(&mut added, after, last_now.saturating_add(1)..after.line_count());
+    if !added.is_empty() {
         edits.push(TextEdit::insert(text.length(), added));
     }
     Some(edits)

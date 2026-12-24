@@ -29,7 +29,8 @@ pub enum DebugSessionEvent {
         /// The variables, or why the debugger did not list them.
         variables: Result<Vec<DebuggedVariable>, String>,
     },
-    /// The program or the debugger wrote `text`, which is one or more whole lines, or what was left of a line when the session ended (DEBUGRUN-006).
+    /// The program or the debugger wrote `text`: whole lines, and at the end perhaps a line that has not ended yet, which the next text of the category goes on
+    /// with (DEBUGRUN-006).
     Output {
         /// Who wrote it, and where.
         category: OutputCategory,
