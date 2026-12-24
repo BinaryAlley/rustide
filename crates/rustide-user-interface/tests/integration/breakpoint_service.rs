@@ -481,7 +481,7 @@ fn follow_session_when_a_breakpoint_with_a_message_is_hit_once_should_write_it_a
         settings.is_disabled_once_hit = true;
     });
     shell.change(|service, context| service.set_settings(vec![(id, given)], context)).expect("the settings can be set");
-    let program = begin_at_line_4(&shell, &path);
+    let program = begin_at_line_4(&shell, &path).expect("the program runs");
     shell.debugged.fake_adapter.set_values("total", &["12"]);
 
     // Act
@@ -509,7 +509,7 @@ fn follow_session_when_a_message_cannot_be_evaluated_should_pause_and_tell_the_r
         settings.action = message.map(|message| BreakpointAction { message, should_go_on: true });
     });
     shell.change(|service, context| service.set_settings(vec![(id, given)], context)).expect("the settings can be set");
-    let program = begin_at_line_4(&shell, &path);
+    let program = begin_at_line_4(&shell, &path).expect("the program runs");
 
     // Act
     program.pause("breakpoint");
@@ -524,12 +524,15 @@ fn follow_session_when_a_message_cannot_be_evaluated_should_pause_and_tell_the_r
 }
 
 /// Begins a session whose program is on line 4 of the file at `path` whenever it pauses, and returns the program once the breakpoint there is bound.
-fn begin_at_line_4(shell: &BreakpointShell, path: &Path) -> FakeDebuggedProgram {
+///
+/// # Errors
+///
+/// Returns why the program does not run, or that the breakpoint was not bound.
+fn begin_at_line_4(shell: &BreakpointShell, path: &Path) -> Result<FakeDebuggedProgram, String> {
     let source = json!({"name": "Cart.txt", "path": path.to_string_lossy()});
     shell.debugged.fake_adapter.set_frames(vec![json!({"id": 1, "name": "Shop.Cart.Add()", "line": 4, "column": 9, "source": source})]);
-    let program = shell.debugged.begin_running(1).expect("the program runs");
+    let program = shell.debugged.begin_running(1)?;
     let ids: Vec<BreakpointId> = shell.shell().context.read(|app| shell.service.read(app).all().iter().map(|listed| listed.id).collect());
     let is_bound = shell.debugged.wait_until(|_| ids.iter().all(|id| shell.binding(*id) == Some(BreakpointBinding::Bound { line: 4 })));
-    assert!(is_bound, "the breakpoint is not bound");
-    program
+    if is_bound { Ok(program) } else { Err("the breakpoint is not bound".to_owned()) }
 }

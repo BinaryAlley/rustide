@@ -211,11 +211,11 @@ fn real_debugger_when_a_step_passes_a_breakpoint_that_goes_on_should_end_where_t
     let has_paused = driven.drive_until(|session| has_listed_pause(session, 1));
 
     // Act
-    let stepped = driven.session.step(DebugStepKind::Over).map(|step| driven.take(step));
+    let was_taken = driven.session.step(DebugStepKind::Over).map(|step| driven.take(step));
     let has_stepped = driven.drive_until(|session| has_listed_pause(session, 2));
 
     // Assert
-    assert_eq!((has_paused, stepped, has_stepped), (true, Ok(()), true), "events: {:?}", driven.events);
+    assert_eq!((has_paused, was_taken, has_stepped), (true, Ok(()), true), "events: {:?}", driven.events);
     assert!(matches!(driven.session.state(), DebugSessionState::Paused { reason: PauseReason::Step, .. }), "state: {:?}", driven.session.state());
     let line = if let PausedFrames::Listed { frames, .. } = driven.session.frames() { frames.first().map(|frame| frame.line) } else { None };
     assert_eq!((line, messages(&driven)), (Some(LOOP_LINE + 1), vec!["price 0"]), "events: {:?}", driven.events);
