@@ -9,6 +9,8 @@ mod configuration_folder;
 mod console_window;
 mod folder_watch;
 mod hidden_folder;
+#[cfg(windows)]
+mod named_files;
 mod process_tree;
 mod recycle_bin;
 mod taskbar_progress;

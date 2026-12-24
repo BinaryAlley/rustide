@@ -28,6 +28,8 @@ mod sample_document;
 mod selecting_rows;
 #[cfg(windows)]
 mod sources_on_a_share;
+#[cfg(windows)]
+mod sources_with_slashes;
 mod stack_trace;
 mod status_counts;
 mod test_explorer_shell;
