@@ -3,7 +3,7 @@
 use rustide_text::{ByteOffset, LineIndex, TextSnapshot};
 
 use crate::{
-    caret_steps::{character_length_after, character_length_before, indentation_length, word_step_after, word_step_before},
+    caret_steps::{character_length_after, character_length_before, indentation_length, word_deletion_length_after, word_step_after, word_step_before},
     visual_columns::{offset_at_column, text_columns},
     word_lengths::word_lengths_around,
 };
@@ -22,6 +22,12 @@ pub(crate) fn next_boundary(snapshot: &TextSnapshot, offset: ByteOffset) -> Byte
 /// spaces. At the end of a line it is the start of the next line.
 pub(crate) fn word_right(snapshot: &TextSnapshot, offset: ByteOffset) -> ByteOffset {
     ByteOffset::new(offset.get().saturating_add(word_step_after(snapshot.chars_after(offset))))
+}
+
+/// Returns where the text ends that Ctrl+Delete deletes from `offset` on: the start of the word to the right, on the next
+/// line when `offset` is at the end of its line.
+pub(crate) fn word_deletion_end(snapshot: &TextSnapshot, offset: ByteOffset) -> ByteOffset {
+    ByteOffset::new(offset.get().saturating_add(word_deletion_length_after(snapshot.chars_after(offset))))
 }
 
 /// Returns the start of the word to the left of `offset`: back past spaces, then past the word or punctuation run. At

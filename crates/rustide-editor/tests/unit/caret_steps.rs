@@ -1,6 +1,6 @@
 //! Unit tests for the caret step functions.
 
-use super::{character_length_after, character_length_before, home_offset, indentation_length, word_step_after, word_step_before};
+use super::{character_length_after, character_length_before, home_offset, indentation_length, word_deletion_length_after, word_step_after, word_step_before};
 
 #[test]
 fn character_lengths_when_called_should_count_a_crlf_as_one_character() {
@@ -22,6 +22,32 @@ fn word_steps_when_called_should_pass_a_word_with_its_spaces_or_one_line_break()
 
         // Assert
         assert_eq!(steps, (after, before), "text: {text:?}");
+    }
+}
+
+/// Covers EDITOR-065.
+#[test]
+fn word_deletion_length_after_when_called_should_reach_the_next_word_or_sign() {
+    let cases = [
+        ("", 0),
+        ("two three", 4),
+        ("    three", 4),
+        ("two, three", 3),
+        (", three", 2),
+        ("two", 3),
+        ("two  \n  three", 5),
+        ("\n   two", 4),
+        ("\r\n\t two", 4),
+        ("\n\n  two", 1),
+        ("\n  \n  two", 3),
+        ("\n", 1),
+    ];
+    for (text, expected) in cases {
+        // Act
+        let length = word_deletion_length_after(text.chars());
+
+        // Assert
+        assert_eq!(length, expected, "text: {text:?}");
     }
 }
 

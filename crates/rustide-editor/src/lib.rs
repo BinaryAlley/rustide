@@ -62,7 +62,7 @@ pub use brace_indentation_provider::BraceIndentationProvider;
 pub use brace_structure_provider::BraceStructureProvider;
 pub use bracket_pair::BracketPair;
 pub use caret_navigation::{offset_at_visual_column, visual_column};
-pub use caret_steps::{character_length_after, character_length_before, home_offset, word_step_after, word_step_before};
+pub use caret_steps::{character_length_after, character_length_before, home_offset, word_deletion_length_after, word_step_after, word_step_before};
 pub use classification_map::ClassificationMap;
 pub use classification_to_update::{ClassificationToUpdate, UpdatedClassification};
 pub use completion_history::CompletionHistory;

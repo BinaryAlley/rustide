@@ -7,7 +7,7 @@ use gpui::{
     IntoElement, KeyDownEvent, Keystroke, ParentElement as _, Pixels, Point, Render, SharedString, Size, Styled as _, UTF16Selection, Window, canvas, div,
     point, size,
 };
-use rustide_editor::{Movement, character_length_after, character_length_before, word_step_after, word_step_before};
+use rustide_editor::{Movement, character_length_after, character_length_before, word_deletion_length_after, word_step_before};
 use rustide_text::LineEnding;
 
 use crate::{
@@ -384,7 +384,7 @@ impl TextField {
                 }
                 ("backspace", _) if is_control => self.delete_before(word_step_before(self.text_before_caret().chars().rev()), DELETE_WORD, context),
                 ("backspace", _) => self.delete_before(character_length_before(self.text_before_caret().chars().rev()), "Delete", context),
-                ("delete", _) if is_control => self.delete_after(word_step_after(self.text_after_caret().chars()), DELETE_WORD, context),
+                ("delete", _) if is_control => self.delete_after(word_deletion_length_after(self.text_after_caret().chars()), DELETE_WORD, context),
                 ("delete", _) => self.delete_forward(context),
                 ("a", _) if is_shortcut => self.select_all(context),
                 ("c", _) if is_shortcut => self.copy_selection(context),

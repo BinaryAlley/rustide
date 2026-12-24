@@ -185,6 +185,34 @@ fn delete_and_indent_commands_when_run_should_edit_around_the_caret() {
     assert_eq!(outdented, "three\n", "EDITOR-068");
 }
 
+/// Covers EDITOR-065: the cases that were observed (question 38).
+#[test]
+fn delete_word_forward_when_run_should_delete_up_to_the_next_word_or_sign() {
+    // Arrange
+    let cases = [
+        ("one two three", "4", "one three"),
+        ("one two three", "5", "one tthree"),
+        ("one two    three four", "7", "one twothree four"),
+        ("one two three", "3", "onetwo three"),
+        ("one two    three four", "4", "one three four"),
+        ("one two, three", "4", "one , three"),
+        ("one two\nthree", "4", "one \nthree"),
+        ("one\n   two three", "3", "onetwo three"),
+    ];
+
+    for (text, caret, expected) in cases {
+        let fixture = EditorFixture::new().expect("the shell can be set up");
+        fixture.open("notes.txt", text).expect("the file opens");
+        fixture.run("editor.set-selection", &[("anchor", caret)]);
+
+        // Act
+        fixture.run("editor.delete-word-forward", &[]);
+
+        // Assert
+        assert_eq!(fixture.text(), expected, "text: {text:?}, caret: {caret}");
+    }
+}
+
 #[test]
 fn copy_cut_and_paste_when_nothing_is_selected_should_move_whole_lines() {
     // Arrange

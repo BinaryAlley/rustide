@@ -19,7 +19,9 @@ use crate::{
     LineMeasuring, LineWidths, Movement, NavigationOutline, OpeningBraceStyle, Outlining, PaneCarets, PreparedChange, ReferenceHints, RegionIndex, SavePoint,
     Selection, SelectionMode, Selections, StepId, StructureKind, StructureRegion, TextToChange, UpdatedClassification, VirtualSpace, ZoomLevel,
     bracket_pair::{InsertedPair, inserts_closer, wraps_selection},
-    caret_navigation::{first_non_space, next_boundary, offset_at_visual_column, previous_boundary, visual_column, word_around, word_left, word_right},
+    caret_navigation::{
+        first_non_space, next_boundary, offset_at_visual_column, previous_boundary, visual_column, word_around, word_deletion_end, word_left, word_right,
+    },
     caret_steps::home_offset,
     classification_map::overlay,
     classification_to_update::moved_to_current,
@@ -576,7 +578,7 @@ impl EditorModel {
     ///
     /// Returns [`EditorError::EditRejected`] when the buffer rejects the edit.
     pub fn delete_word_forward(&mut self) -> Result<(), EditorError> {
-        self.delete_word_at_carets(|snapshot, head| head..word_right(snapshot, head))
+        self.delete_word_at_carets(|snapshot, head| head..word_deletion_end(snapshot, head))
     }
 
     /// Deletes the lines the selections touch, or the carets' lines, with their line breaks, as Ctrl+Shift+L does.

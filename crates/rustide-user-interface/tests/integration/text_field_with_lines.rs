@@ -525,6 +525,19 @@ fn control_backspace_and_delete_when_pressed_should_delete_a_word() {
     }
 }
 
+/// Covers TEXTFIELD-001 and EDITOR-065: at the end of a line Ctrl+Delete takes the next line's indentation along with the line break.
+#[test]
+fn control_delete_when_pressed_at_the_end_of_a_line_should_join_the_next_lines_text() {
+    // Arrange
+    let mut field = FieldWindow::with_several_lines("one\n   two three");
+
+    // Act
+    field.press("ctrl-home end ctrl-delete");
+
+    // Assert
+    assert_eq!((field.text(), field.selection()), ("onetwo three".to_owned(), 3..3));
+}
+
 /// Covers TEXTFIELD-001 and EDITOR-051: Ctrl+Left and Ctrl+Right go to the start of the word before or after the caret, and with Shift they select.
 #[test]
 fn control_left_and_right_when_pressed_should_go_by_words() {

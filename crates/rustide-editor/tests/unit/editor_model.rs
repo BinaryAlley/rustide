@@ -178,6 +178,27 @@ fn delete_word_backward_and_forward_when_inside_text_should_delete_to_the_word_e
     assert_eq!(text_of(&editor), "one ");
 }
 
+/// Covers EDITOR-065 with several carets: what two of them would delete goes once.
+#[test]
+fn delete_word_forward_when_a_caret_is_at_a_line_end_should_join_the_next_lines_text() {
+    // Arrange
+    let cases = [
+        ("one caret", vec![(3, 3)], "onetwo\n  three", vec![(3, 3)]),
+        ("a caret in the indentation too", vec![(3, 3), (5, 5)], "onetwo\n  three", vec![(3, 3)]),
+        ("a caret at each line's end", vec![(3, 3), (10, 10)], "onetwothree", vec![(3, 3), (6, 6)]),
+    ];
+
+    for (case, carets, expected, expected_carets) in cases {
+        let mut editor = with_carets("one\n   two\n  three", &carets);
+
+        // Act
+        editor.delete_word_forward().expect("the edit applies");
+
+        // Assert
+        assert_eq!((text_of(&editor).as_str(), carets_of(&editor)), (expected, expected_carets), "case: {case}");
+    }
+}
+
 #[test]
 fn indent_when_the_selection_spans_lines_should_indent_each_non_empty_line() {
     // Arrange

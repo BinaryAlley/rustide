@@ -18,11 +18,24 @@ pub fn character_length_before(mut before: impl Iterator<Item = char>) -> usize 
     }
 }
 
-/// Returns the bytes of `after`, the characters after a place, that Ctrl+Right passes and Ctrl+Delete deletes: the rest of the word or punctuation run, then
-/// spaces. At the end of a line it is the line break.
+/// Returns the bytes of `after`, the characters after a place, that Ctrl+Right passes: the rest of the word or punctuation run, then spaces. At the end of a
+/// line it is the line break.
 pub fn word_step_after(after: impl Iterator<Item = char>) -> usize {
     let mut after = after.peekable();
     if after.peek().is_some_and(|first| class_of(*first) == CharacterClass::LineBreak) { character_length_after(after) } else { word_length_after(after) }
+}
+
+/// Returns the bytes of `after`, the characters after a place, that Ctrl+Delete deletes: the rest of the word or punctuation run, then spaces. At the end of a
+/// line it is the line break and the spaces the next line starts with (EDITOR-065).
+pub fn word_deletion_length_after(after: impl Iterator<Item = char>) -> usize {
+    let mut after = after.peekable();
+    let line_break = match after.next_if(|first| class_of(*first) == CharacterClass::LineBreak) {
+        None => return word_length_after(after),
+        Some('\r') if after.next_if_eq(&'\n').is_some() => 2,
+        Some(character) => character.len_utf8(),
+    };
+    let indentation: usize = after.take_while(|character| class_of(*character) == CharacterClass::Space).map(char::len_utf8).sum();
+    indentation.saturating_add(line_break)
 }
 
 /// Returns the bytes of `before`, the characters before a place from the nearest one on, that Ctrl+Left passes and Ctrl+Backspace deletes: spaces, then the
