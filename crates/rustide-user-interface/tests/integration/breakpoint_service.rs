@@ -87,9 +87,9 @@ fn statement(line: u32) -> Range<SourcePosition> {
 
 /// Returns the lines of each request to set breakpoints that `program` has received.
 fn told_lines(program: &FakeDebuggedProgram) -> Vec<Vec<u32>> {
-    let lines = |request: AdapterRequest| match request {
-        AdapterRequest::SetBreakpoints { breakpoints, .. } => Some(breakpoints.iter().map(|breakpoint| breakpoint.line).collect()),
-        _ => None,
+    let lines = |request: AdapterRequest| {
+        let AdapterRequest::SetBreakpoints { breakpoints, .. } = request else { return None };
+        Some(breakpoints.iter().map(|breakpoint| breakpoint.line).collect())
     };
     program.requests().into_iter().filter_map(lines).collect()
 }

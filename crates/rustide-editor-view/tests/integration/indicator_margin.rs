@@ -69,7 +69,7 @@ fn cell(shell: &mut SurfaceShell, line: u32) -> Option<Bounds<Pixels>> {
 
 /// Presses `button` in the margin beside `line`.
 fn press(shell: &mut SurfaceShell, line: u32, button: MouseButton) {
-    let position = cell(shell, line).map(|bounds| bounds.center()).unwrap_or_default();
+    let position = cell(shell, line).map_or_default(|bounds| bounds.center());
     shell.window.simulate_mouse_move(position, None, Modifiers::none());
     shell.window.simulate_event(MouseDownEvent { position, modifiers: Modifiers::none(), button, click_count: 1, first_mouse: false });
     shell.window.simulate_event(MouseUpEvent { position, modifiers: Modifiers::none(), button, click_count: 1 });
@@ -98,7 +98,7 @@ fn margin_when_the_pointer_rests_on_a_line_with_a_box_should_open_it() {
     // Arrange
     let (mut shell, _, _) = shell_with_margin().expect("the shell can be set up");
     let mut opens = |line: u32| {
-        let position = cell(&mut shell, line).map(|bounds| bounds.center()).unwrap_or_default();
+        let position = cell(&mut shell, line).map_or_default(|bounds| bounds.center());
         shell.window.simulate_mouse_move(position, None, Modifiers::none());
         shell.fixture.context.executor().advance_clock(BOX_WAIT);
         shell.draw();
@@ -117,7 +117,7 @@ fn margin_when_the_pointer_rests_on_a_line_with_a_box_should_open_it() {
 fn margin_when_it_is_right_clicked_should_open_the_menu_only_where_there_are_rows() {
     // Arrange
     let (mut shell, _, presses) = shell_with_margin().expect("the shell can be set up");
-    let menu = |shell: &SurfaceShell| shell.fixture.state().get("isContextMenuOpen").and_then(Value::as_bool);
+    let menu = |shown: &SurfaceShell| shown.fixture.state().get("isContextMenuOpen").and_then(Value::as_bool);
 
     // Act
     press(&mut shell, 1, MouseButton::Right);

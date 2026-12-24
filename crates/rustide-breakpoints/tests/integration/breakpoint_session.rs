@@ -7,6 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use gpui::Modifiers;
 use rustide_debug_adapter::{LaunchRequest, fixtures::FakeDebugAdapter};
 use rustide_user_interface::{DebugService, DebugStart, fixtures::expect_other_threads};
 use serde_json::{Value, json};
@@ -15,6 +16,9 @@ use crate::breakpoints_shell::{BreakpointsShell, draw, painted_count};
 
 /// How long a test waits for the fake debugger, which answers on a thread of its own. It only guards against a test hanging.
 const WAIT_LIMIT: Duration = Duration::from_secs(120);
+
+/// Longer than the pointer has to rest until the bar opens.
+const BAR_WAIT: Duration = Duration::from_secs(2);
 
 /// Begins a session with `fake_adapter` in `shell`.
 fn begin(shell: &BreakpointsShell, fake_adapter: &FakeDebugAdapter) -> Result<(), String> {
@@ -84,6 +88,10 @@ fn marks_when_the_debugger_does_not_bind_a_breakpoint_should_say_why_and_have_no
     begin(&shell, &fake_adapter).expect("the session begins");
     let is_not_bound = wait_for(&shell, "binding", &json!("notBound"));
     draw(&mut window);
+    let on_the_ring = window.debug_bounds("editor-mark-icon-5").map_or_default(|bounds| bounds.center());
+    window.simulate_mouse_move(on_the_ring, None, Modifiers::none());
+    shell.context.executor().advance_clock(BAR_WAIT);
+    draw(&mut window);
 
     // Assert
     assert!(is_not_bound, "state: {:?}", shell.breakpoints());
@@ -91,4 +99,5 @@ fn marks_when_the_debugger_does_not_bind_a_breakpoint_should_say_why_and_have_no
     assert!(reason.as_ref().is_some_and(|said| said.contains("no such source")), "reason: {reason:?}");
     assert_eq!(painted_count(&mut window, |colors| colors.breakpoint_fill), 0);
     assert!(window.debug_bounds("editor-mark-icon-5").is_some());
+    assert!(window.debug_bounds("breakpoint-bar-line-1").is_some(), "the bar has the reason below the place");
 }
