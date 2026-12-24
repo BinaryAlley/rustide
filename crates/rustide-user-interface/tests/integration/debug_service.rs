@@ -19,8 +19,8 @@ use rustide_debug_adapter::{
 };
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    CommandDispatcher, DebugPhase, DebugProgress, DebugService, DebugServiceError, DebugStart, OutputService, StatusMessage, fixtures::expect_other_threads,
-    to_color,
+    CommandDispatcher, DebugPhase, DebugProgress, DebugService, DebugServiceError, DebugStart, DebuggedModule, OutputService, StatusMessage,
+    fixtures::expect_other_threads, to_color,
 };
 use rustide_workspace::{DebugStepKind, HELD_OUTPUT_PATIENCE, PausedFrames};
 use serde_json::{Value, json};
@@ -623,6 +623,54 @@ fn session_when_the_program_and_the_debugger_report_should_write_it_to_the_outpu
         [Some("buildMessage"), Some("buildText"), Some("buildText")]
     );
     assert!(lines.iter().any(|(line, _)| line.contains("Symbols loaded.")), "the module's symbols are not told: {lines:?}");
+}
+
+/// Covers OPTDEBUG-022 and OPTDEBUG-025: whoever subscribes to the service is told each module that the program loads, whether it has symbols, and which of
+/// them is the program itself.
+#[test]
+fn session_when_the_program_loads_modules_should_tell_the_subscribers() {
+    // Arrange
+    let debugged = DebuggedShell::new().expect("the shell can be set up");
+    let told: Rc<RefCell<Vec<DebuggedModule>>> = Rc::default();
+    let receiver = Rc::clone(&told);
+    let _subscription =
+        debugged.shell.context.update(|app| app.subscribe(&debugged.service, move |_, module: &DebuggedModule, _| receiver.borrow_mut().push(module.clone())));
+    let program = debugged.begin_running(1).expect("the program runs");
+    let load = |path: &str, status: Value| {
+        program.report("module", json!({"reason": "new", "module": {"id": path, "name": "a name", "path": path, "symbolStatus": status}}));
+    };
+
+    // Act
+    load("shop/bin/Shop.App.dll", json!("Symbols not found."));
+    load("shop/bin/Shop.Cart.dll", json!("Symbols loaded."));
+    load("shop/bin/Shop.Price.dll", Value::Null);
+    let were_all_told = debugged.wait_until(|_| told.borrow().len() == 3);
+
+    // Assert
+    assert!(were_all_told, "told: {told:?}");
+    let module = |path: &str, has_symbols, is_program| DebuggedModule { path: PathBuf::from(path), has_symbols, is_program, project_name: "Shop".to_owned() };
+    let expected = [
+        module("shop/bin/Shop.App.dll", Some(false), true),
+        module("shop/bin/Shop.Cart.dll", Some(true), false),
+        module("shop/bin/Shop.Price.dll", None, false),
+    ];
+    assert_eq!(*told.borrow(), expected);
+}
+
+/// Covers OPTDEBUG-022: a warning about the session is in the status bar and a line of its own in the output, and the session goes on.
+#[test]
+fn warn_when_a_program_runs_should_say_it_in_the_status_bar_and_the_output() {
+    // Arrange
+    let debugged = DebuggedShell::new().expect("the shell can be set up");
+    let _program = debugged.begin_running(1).expect("the program runs");
+
+    // Act
+    debugged.command(|service, context| service.warn("Shop has no symbols.".to_owned(), context));
+
+    // Assert
+    assert_eq!(debugged.wait_for_line("Shop has no symbols.").as_deref(), Some("warning"), "output: {:?}", debugged.output());
+    assert_eq!(debugged.shell.context.read(|app| StatusMessage::text(app).to_string()), "Shop has no symbols.");
+    assert_eq!(debugged.phase(), DebugPhase::Running);
 }
 
 /// Covers DEBUGRUN-075 and DEBUGRUN-076: when the debugger refuses what a command asked, the state stays as it was and the user is told.

@@ -7,9 +7,9 @@ use std::{
     time::Duration,
 };
 
-use gpui::{App, AppContext as _, Context, Entity, Global, Subscription, Task};
+use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global, Subscription, Task};
 use rustide_commands::{CommandOrigin, Guarded};
-use rustide_debug_adapter::{ANSWER_TIME_LIMIT, DebugAdapterClient, DebugAdapterEvent, OutputCategory, PauseReason, SourceFile};
+use rustide_debug_adapter::{ANSWER_TIME_LIMIT, DebugAdapterClient, DebugAdapterEvent, OutputCategory, PauseReason, SourceFile, has_symbols};
 use rustide_workspace::{
     BreakpointBinding, DebugAnswer, DebugSession, DebugSessionEnd, DebugSessionError, DebugSessionEvent, DebugSessionState, DebugSessionStep, DebugStepKind,
     HELD_OUTPUT_PATIENCE, OutputEntry, OutputLimits, OutputLineKind, OutputText, PausedFrames, in_one_line,
@@ -17,8 +17,8 @@ use rustide_workspace::{
 use serde_json::{Map, Value, json};
 
 use crate::{
-    AgentPermissions, BreakpointService, CommandDispatcher, DebugPhase, DebugProgress, DebugServiceError, DebugStart, ExitFinisher, ExitWork, OutputService,
-    READ_PROGRAM_OUTPUT, StateRegistry, StatusMessage, refresh_main_window_overlays, register_exit_work,
+    AgentPermissions, BreakpointService, CommandDispatcher, DebugPhase, DebugProgress, DebugServiceError, DebugStart, DebuggedModule, ExitFinisher, ExitWork,
+    OutputService, READ_PROGRAM_OUTPUT, StateRegistry, StatusMessage, refresh_main_window_overlays, register_exit_work,
 };
 
 /// The name of the output that gets what the debugged program writes and what the debugger reports (DEBUGRUN-025).
@@ -57,6 +57,8 @@ impl Global for MainDebug {}
 /// - The state `debug.session` tells the session to agents (DEBUGRUN-076). The output "Debug" gets what the program writes and what the debugger reports, and
 ///   is chosen when a session is begun (DEBUGRUN-006, DEBUGRUN-025). The service registers it when the first session is begun, so a Rustide in which nothing is
 ///   debugged has no output of this name. An agent reads that output only with the permission Read Program Output (DEBUGRUN-082).
+/// - Whoever needs the modules that the program loads subscribes to the service, which emits a [`DebuggedModule`] for each. [`DebugService::warn`] tells the
+///   user something about the session that did not go as wished, without stopping it.
 ///
 /// The service registers no command. The commands of a session belong to the feature that starts programs, which runs them through this service
 /// (DEBUGRUN-075).
@@ -88,6 +90,8 @@ struct DebugRun {
     project: PathBuf,
     /// The project's name.
     name: String,
+    /// The name of the file with the program's own code, when it is known.
+    module_name: Option<String>,
     /// The session.
     session: DebugSession,
     /// Whether the debugger has said that the program runs or is paused.
@@ -100,6 +104,8 @@ struct DebugRun {
     /// program was in then.
     let_run_before: Option<(CommandOrigin, u64)>,
 }
+
+impl EventEmitter<DebuggedModule> for DebugService {}
 
 impl DebugService {
     /// Returns the service of `app`, which has none until it is needed. From then on the service ends its debugger when Rustide exits, as one of the works
@@ -210,6 +216,7 @@ impl DebugService {
         }
         OutputService::choose(context, DEBUG_OUTPUT);
         let DebugStart { number, project, name, launch, connect } = start;
+        let module_name = launch.module_name();
         let (session, step) = DebugSession::start(DebugAdapterClient::with_connection(connect, ANSWER_TIME_LIMIT), launch);
         let adapter_events = session.adapter_events();
         let following = context.spawn(async move |service, task_context| {
@@ -226,6 +233,7 @@ impl DebugService {
             number,
             project,
             name,
+            module_name,
             session,
             has_run: false,
             begun_for,
@@ -310,6 +318,12 @@ impl DebugService {
         let number = run.number;
         let step = run.session.stop();
         self.apply(number, step, context);
+    }
+
+    /// Says `text` about the session as a warning: in the status bar, which agents read without a permission, and in the output "Debug".
+    pub fn warn(&self, text: String, context: &mut Context<'_, Self>) {
+        StatusMessage::set(context, text.clone());
+        self.write(OutputLineKind::Warning, text);
     }
 
     /// Registers the state `debug.session` (DEBUGRUN-076).
@@ -440,6 +454,7 @@ impl DebugService {
             DebugSessionEvent::StateChanged | DebugSessionEvent::FramesChanged | DebugSessionEvent::BreakpointsChanged => return true,
             DebugSessionEvent::Output { category, text } => self.write_program_text(category, &text),
             DebugSessionEvent::ModuleLoaded { path, symbol_status, .. } => {
+                self.tell_module(&path, symbol_status.as_deref(), context);
                 let status = symbol_status.map_or_else(String::new, |status| format!(" {}", in_one_line(&status)));
                 self.write(OutputLineKind::BuildMessage, format!("Loaded {}.{status}", in_one_line(&path)));
             }
@@ -449,6 +464,18 @@ impl DebugService {
             DebugSessionEvent::ScopesListed { .. } | DebugSessionEvent::VariablesListed { .. } => {}
         }
         false
+    }
+
+    /// Tells the subscribers that the module at `path` was loaded, of whose symbols the debugger says `symbol_status`.
+    fn tell_module(&self, path: &str, symbol_status: Option<&str>, context: &mut Context<'_, Self>) {
+        let Some(run) = &self.run else { return };
+        let file_name = path.rsplit(['/', '\\']).next().unwrap_or_default();
+        context.emit(DebuggedModule {
+            path: PathBuf::from(path),
+            has_symbols: symbol_status.and_then(has_symbols),
+            is_program: run.module_name.as_ref().is_some_and(|name| name.eq_ignore_ascii_case(file_name)),
+            project_name: run.name.clone(),
+        });
     }
 
     /// Writes the exception that the program paused at, once the debugger has told of it (DEBUGRUN-025).

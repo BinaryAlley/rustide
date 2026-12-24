@@ -30,6 +30,28 @@ pub struct LaunchRequest {
     pub should_step_over_properties: bool,
 }
 
+impl LaunchRequest {
+    /// Returns the name of the file that holds the program's own code, such as `Shop.App.dll` for the program `Shop.App.exe`, or for `dotnet` with that file as
+    /// an argument. It is `None` when `dotnet` gets no such file.
+    pub fn module_name(&self) -> Option<String> {
+        let file_name = |path: &str| path.rsplit(['/', '\\']).next().unwrap_or_default().to_owned();
+        let without = |name: &str, extension: &str| {
+            let (stem, end) = name.split_at_checked(name.len().checked_sub(extension.len())?)?;
+            end.eq_ignore_ascii_case(extension).then(|| stem.to_owned())
+        };
+        let is_module = |name: &String| without(name, ".dll").is_some();
+        let program = file_name(&self.program);
+        if is_module(&program) {
+            return Some(program);
+        }
+        let program = without(&program, ".exe").unwrap_or(program);
+        if program.eq_ignore_ascii_case("dotnet") {
+            return self.arguments.iter().map(|argument| file_name(argument)).find(is_module);
+        }
+        Some(format!("{program}.dll"))
+    }
+}
+
 #[cfg(test)]
 #[path = "../tests/unit/launch_request.rs"]
 mod tests;
