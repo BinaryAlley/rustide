@@ -341,8 +341,11 @@ The stages are shared by the three specs of this folder.
   (observed): a check box to break whenever this type is thrown, with one per module to leave it out, and links to the
   window of DEBUGRUN-064 and to the conditions.
 - **DEBUGRUN-063** (stage 1) — **Continue** after an unhandled exception ends the program (inferred). An exception that
-  the program handles does not pause it, unless the settings say so (inferred); it is reported in Output (observed for
-  an unhandled one).
+  the program handles does not pause it, unless the settings say so (inferred). One that nothing handles is reported in
+  Output (observed).
+  - **Handled exceptions are not reported** (decision, 2026-12-24): the pinned debugger tells of one only by pausing the
+    program at it. Pausing at each and going on at once would slow a program down that throws many, and would show
+    pauses that nobody asked for.
   - **How such a program ended** (decision, 2026-12-24; AGENTS.md rule 30): the pinned debugger tells the exit code 0 for a
     program that an unhandled exception ended, which would make a crash look like a success. When a session was paused at an
     unhandled exception and the program ends after Continue, a 0 is therefore not passed on: Output says that the program
