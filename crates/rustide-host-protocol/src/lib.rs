@@ -62,6 +62,8 @@ mod test_output_notification;
 mod test_results_notification;
 mod test_run_started_notification;
 mod tests_discovered_notification;
+mod unnecessary_code_request;
+mod unnecessary_code_response;
 mod utf16_offset;
 mod workspace_closed_notification;
 
@@ -123,5 +125,7 @@ pub use test_output_notification::{TestOutput, TestOutputNotification, TestOutpu
 pub use test_results_notification::{TestOutcome, TestResult, TestResultsNotification};
 pub use test_run_started_notification::TestRunStartedNotification;
 pub use tests_discovered_notification::{DiscoveredTest, TestTrait, TestsDiscoveredNotification};
+pub use unnecessary_code_request::UnnecessaryCodeRequest;
+pub use unnecessary_code_response::{UnnecessaryCodeKind, UnnecessaryCodeOutcome, UnnecessaryCodeResponse, UnnecessaryRange};
 pub use utf16_offset::Utf16Offset;
 pub use workspace_closed_notification::WorkspaceClosedNotification;

@@ -94,8 +94,10 @@ fn serialize_when_message_is_about_the_workspace_or_a_document_should_name_its_t
                 version: 2,
                 start: Utf16Offset::new(0),
                 end: Utf16Offset::new(1),
+                colorize_regular_expressions: true,
+                colorize_json: true,
             }),
-            r#"{"type":"classifyRequest","body":{"requestId":3,"path":"C:/a.cs","version":2,"start":0,"end":1}}"#,
+            r#"{"type":"classifyRequest","body":{"requestId":3,"path":"C:/a.cs","version":2,"start":0,"end":1,"colorizeRegularExpressions":true,"colorizeJson":true}}"#,
         ),
     ];
 
@@ -222,6 +224,8 @@ fn deserialize_when_given_each_serialized_message_should_return_the_same_message
             version: 2,
             start: Utf16Offset::new(0),
             end: Utf16Offset::new(1),
+            colorize_regular_expressions: true,
+            colorize_json: true,
         }),
         MessageToHost::CountReferencesRequest(CountReferencesRequest {
             request_id: RequestId::new(4),
@@ -477,4 +481,20 @@ fn deserialize_when_a_message_about_tests_comes_from_the_host_should_fail() {
         let error = result.expect_err("a message of the host must be rejected as a message to it");
         assert!(error.to_string().contains(message_type), "case: {message_type}, unexpected error: {error}");
     }
+}
+
+/// Covers SYNTAX-092.
+#[test]
+fn serialize_when_message_is_an_unnecessary_code_request_should_name_its_type_and_return_when_read_again() {
+    // Arrange
+    use crate::UnnecessaryCodeRequest;
+    let message = MessageToHost::UnnecessaryCodeRequest(UnnecessaryCodeRequest { request_id: RequestId::new(3), path: "C:/a.cs".to_owned(), version: 2 });
+
+    // Act
+    let json = serde_json::to_string(&message).expect("a message always serializes");
+
+    // Assert
+    assert_eq!(json, r#"{"type":"unnecessaryCodeRequest","body":{"requestId":3,"path":"C:/a.cs","version":2}}"#);
+    let round_tripped: MessageToHost = serde_json::from_str(&json).expect("serialized output always deserializes");
+    assert_eq!(round_tripped, message);
 }

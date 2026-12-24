@@ -13,14 +13,16 @@ use rustide_host_protocol::{
     DescribeSymbolRequest, DescriptionSection, DescriptionSectionKind, DocumentChange, EntryAccessibility, HighlightKind, HighlightSymbolOutcome,
     HighlightSymbolRequest, HighlightedRange, InheritanceMarginItem as ProtocolInheritanceMarginItem, InheritanceMarginOutcome, InheritanceMarginRequest,
     InheritanceRelationship as ProtocolInheritanceRelationship, InheritanceTarget as ProtocolInheritanceTarget, MessageFromHost, MessageToHost,
-    SymbolDescription, SymbolLocation, SymbolLocationOutcome, SymbolLocationRequest, SymbolRelation as ProtocolSymbolRelation, Utf16Offset,
+    SymbolDescription, SymbolLocation, SymbolLocationOutcome, SymbolLocationRequest, SymbolRelation as ProtocolSymbolRelation,
+    UnnecessaryCodeKind as ProtocolUnnecessaryCodeKind, UnnecessaryCodeOutcome, UnnecessaryCodeRequest, UnnecessaryRange, Utf16Offset,
 };
 use rustide_language::{
     Accessibility, CompletionCommit, CompletionDescription, CompletionInsertion, CompletionItem, CompletionItemId, CompletionItemKind, CompletionList,
     CompletionTrigger, DescriptionPart, GlobalImports, InformationSection, InformationSectionKind, InheritanceMarginItem, InheritancePlace,
     InheritanceRelationship, InheritanceTarget, LanguageDocument, LanguageService, LanguageServiceError, PendingCommit, PendingCompletion, PendingDescription,
-    PendingHighlights, PendingInformation, PendingInheritanceMargin, PendingReferenceCount, PendingSymbolLocations, ReferenceCount, SemanticClassification,
-    SymbolHighlight, SymbolHighlightKind, SymbolInformation, SymbolLocation as LanguageSymbolLocation, SymbolLocations, SymbolRelation, Utf16Column,
+    PendingHighlights, PendingInformation, PendingInheritanceMargin, PendingReferenceCount, PendingSymbolLocations, PendingUnnecessaryCode, ReferenceCount,
+    SemanticClassification, SymbolHighlight, SymbolHighlightKind, SymbolInformation, SymbolLocation as LanguageSymbolLocation, SymbolLocations, SymbolRelation,
+    UnnecessaryCode, UnnecessaryCodeKind, Utf16Column,
 };
 use rustide_syntax::{Classification, ClassificationUpdate, ClassifiedSpan};
 use rustide_text::{ByteOffset, LineIndex, TextBuffer, TextChange, TextEdit, TextSnapshot};
@@ -76,7 +78,9 @@ impl LanguageDocument for CSharpLanguageDocument {
         let version = snapshot.version().get();
         let start = utf16_offset(snapshot, range.start);
         let end = utf16_offset(snapshot, range.end);
-        let pending = self.host.request(|request_id| MessageToHost::ClassifyRequest(ClassifyRequest { request_id, path, version, start, end }));
+        let pending = self.host.request(|request_id| {
+            MessageToHost::ClassifyRequest(ClassifyRequest { request_id, path, version, start, end, colorize_regular_expressions: true, colorize_json: true })
+        });
         let snapshot = snapshot.clone();
         answer(pending, move |answered| {
             let MessageFromHost::ClassifyResponse(response) = answered else { return None };
@@ -205,6 +209,21 @@ impl LanguageDocument for CSharpLanguageDocument {
         })
     }
 
+    fn find_unnecessary_code(&mut self, snapshot: &TextSnapshot) -> PendingUnnecessaryCode {
+        let path = self.path.to_string_lossy().into_owned();
+        let version = snapshot.version().get();
+        let pending = self.host.request(|request_id| MessageToHost::UnnecessaryCodeRequest(UnnecessaryCodeRequest { request_id, path, version }));
+        let snapshot = snapshot.clone();
+        answer(pending, move |answered| {
+            let MessageFromHost::UnnecessaryCodeResponse(response) = answered else { return None };
+            Some(match response.outcome {
+                UnnecessaryCodeOutcome::Completed { ranges } => Ok(ranges.iter().filter_map(|found| unnecessary_code_of(&snapshot, found)).collect()),
+                UnnecessaryCodeOutcome::Cancelled => Err(LanguageServiceError::Outdated),
+                UnnecessaryCodeOutcome::Failed { message } => Err(LanguageServiceError::Failed { message }),
+            })
+        })
+    }
+
     fn describe_completion(&mut self, item: CompletionItemId) -> PendingDescription {
         let path = self.path.to_string_lossy().into_owned();
         let entry_id = item.get();
@@ -296,6 +315,19 @@ fn highlight_of(snapshot: &TextSnapshot, found: &HighlightedRange) -> Option<Sym
 /// character.
 fn exact_range(snapshot: &TextSnapshot, start: Utf16Offset, end: Utf16Offset) -> Option<Range<ByteOffset>> {
     byte_range(snapshot, start, end).filter(|range| utf16_offset(snapshot, range.start) == start && utf16_offset(snapshot, range.end) == end)
+}
+
+/// Returns the piece of `snapshot` that the host `found`, or `None` when it does not fit the text: past the end, empty, or cutting a character (SYNTAX-092).
+fn unnecessary_code_of(snapshot: &TextSnapshot, found: &UnnecessaryRange) -> Option<UnnecessaryCode> {
+    let end = Utf16Offset::new(found.start.get().checked_add(found.length)?);
+    let range = exact_range(snapshot, found.start, end).filter(|range| !range.is_empty())?;
+    let kind = match found.kind {
+        ProtocolUnnecessaryCodeKind::UnusedUsing => UnnecessaryCodeKind::UnusedUsing,
+        ProtocolUnnecessaryCodeKind::RedundantCast => UnnecessaryCodeKind::RedundantCast,
+        ProtocolUnnecessaryCodeKind::UnneededThis => UnnecessaryCodeKind::UnneededThis,
+        ProtocolUnnecessaryCodeKind::UnreachableStatement => UnnecessaryCodeKind::UnreachableStatement,
+    };
+    Some(UnnecessaryCode { range, kind })
 }
 
 /// Returns the item the host's `item` describes, or `None` when its line cannot exist (line 0).

@@ -11,7 +11,7 @@ use rustide_text::{ByteOffset, TextChange, TextSnapshot};
 
 use crate::{
     CompletionCommit, CompletionDescription, CompletionItemId, CompletionList, CompletionTrigger, GlobalImports, InheritanceMarginItem, LanguageServiceError,
-    ReferenceCount, SymbolHighlight, SymbolInformation, SymbolLocations, SymbolRelation,
+    ReferenceCount, SymbolHighlight, SymbolInformation, SymbolLocations, SymbolRelation, UnnecessaryCode,
 };
 
 /// The answer to [`LanguageDocument::classify`], which arrives later. Dropping it before it is ready cancels the
@@ -44,6 +44,10 @@ pub type PendingInheritanceMargin = Pin<Box<dyn Future<Output = Result<Vec<Inher
 /// The answer to [`LanguageDocument::find_symbol_locations`]: the symbol and the places found, in order, none where there is no symbol or destination.
 /// Dropping it before it is ready cancels the request.
 pub type PendingSymbolLocations = Pin<Box<dyn Future<Output = Result<SymbolLocations, LanguageServiceError>> + Send>>;
+
+/// The answer to [`LanguageDocument::find_unnecessary_code`], in the order of the text; of two pieces that begin at the same place the longer one is first.
+/// Dropping it before it is ready cancels the request.
+pub type PendingUnnecessaryCode = Pin<Box<dyn Future<Output = Result<Vec<UnnecessaryCode>, LanguageServiceError>> + Send>>;
 
 /// One open document, as a [`crate::LanguageService`] follows it. Dropping it tells the language service that the
 /// document was closed.
@@ -125,6 +129,15 @@ pub trait LanguageDocument: Send {
     fn find_symbol_locations(&mut self, snapshot: &TextSnapshot, position: ByteOffset, relation: SymbolRelation) -> PendingSymbolLocations {
         _ = (snapshot, position, relation);
         Box::pin(ready(Ok(SymbolLocations::default())))
+    }
+
+    /// Finds the code of `snapshot`, the version last given, that does nothing, which the editor fades (SYNTAX-085 to SYNTAX-087). The whole text is analyzed
+    /// for it, which can take long, so it must not hold up the other requests.
+    ///
+    /// A language that finds nothing unnecessary leaves the default, which answers an empty list.
+    fn find_unnecessary_code(&mut self, snapshot: &TextSnapshot) -> PendingUnnecessaryCode {
+        _ = snapshot;
+        Box::pin(ready(Ok(Vec::new())))
     }
 
     /// Asks for the description of the item `item` of the latest completion list (COMPLETION-143 to COMPLETION-147).

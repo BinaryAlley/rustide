@@ -339,6 +339,7 @@ impl TestHostRun {
             | MessageFromHost::DescribeSymbolResponse(_)
             | MessageFromHost::InheritanceMarginResponse(_)
             | MessageFromHost::SymbolLocationResponse(_)
+            | MessageFromHost::UnnecessaryCodeResponse(_)
             | MessageFromHost::BuildStartedNotification(_)
             | MessageFromHost::ProjectBuildStartedNotification(_)
             | MessageFromHost::ProjectBuildFinishedNotification(_)

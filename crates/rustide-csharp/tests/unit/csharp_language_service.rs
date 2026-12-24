@@ -2533,3 +2533,195 @@ fn find_symbol_locations_when_host_stops_or_answers_another_message_should_not_r
     assert_eq!(cancellation, Some(MessageToHost::CancelRequestNotification(CancelRequestNotification { request_id: cancelled.request_id })));
     assert!(matches!(unavailable, Some(Err(LanguageServiceError::Unavailable { .. }))), "unexpected result: {unavailable:?}");
 }
+
+/// Covers SYNTAX-087 and SYNTAX-092: the request names the document and the version, and the UTF-16 places of the answer become byte ranges.
+#[test]
+fn find_unnecessary_code_when_the_host_answers_should_return_the_byte_range_and_kind_of_every_piece() {
+    // Arrange
+    use rustide_host_protocol::{
+        UnnecessaryCodeKind as ProtocolKind, UnnecessaryCodeOutcome, UnnecessaryCodeRequest, UnnecessaryCodeResponse, UnnecessaryRange,
+    };
+    use rustide_language::{UnnecessaryCode, UnnecessaryCodeKind};
+
+    let fake_host = FakeLanguageHost::default();
+    let service = CSharpLanguageService::new(fake_host.client());
+    let path = env::temp_dir().join("Shelf.cs");
+    let snapshot = TextSnapshot::new("// é𝄞\nusing System;\nabcdefghij", TextVersion::new(4));
+    let mut document = service.open_document(&path, &snapshot);
+    let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
+    host.send_ready().expect("the client reads the host's messages");
+
+    // Act
+    let mut pending = document.find_unnecessary_code(&snapshot);
+
+    // Assert
+    assert!(pending.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending(), "the host has not answered yet");
+    let Some(MessageToHost::UnnecessaryCodeRequest(request)) = host.receive_until(|message| matches!(message, MessageToHost::UnnecessaryCodeRequest(_))) else {
+        panic!("the service asks the host for the unnecessary code");
+    };
+    assert_eq!(request, UnnecessaryCodeRequest { request_id: request.request_id, path: path.to_string_lossy().into_owned(), version: 4 });
+    let piece = |start, length, kind| UnnecessaryRange { start: Utf16Offset::new(start), length, kind };
+    let ranges = vec![
+        piece(3, 3, ProtocolKind::UnneededThis),
+        piece(7, 13, ProtocolKind::UnusedUsing),
+        piece(21, 10, ProtocolKind::UnreachableStatement),
+        piece(21, 2, ProtocolKind::RedundantCast),
+    ];
+    host.send(&MessageFromHost::UnnecessaryCodeResponse(UnnecessaryCodeResponse {
+        request_id: request.request_id,
+        outcome: UnnecessaryCodeOutcome::Completed { ranges },
+    }))
+    .expect("the client reads the host's messages");
+    let found = |start, end, kind| UnnecessaryCode { range: ByteOffset::new(start)..ByteOffset::new(end), kind };
+    assert_eq!(
+        fake_host.wait_for(pending),
+        Some(Ok(vec![
+            found(3, 9, UnnecessaryCodeKind::UnneededThis),
+            found(10, 23, UnnecessaryCodeKind::UnusedUsing),
+            found(24, 34, UnnecessaryCodeKind::UnreachableStatement),
+            found(24, 26, UnnecessaryCodeKind::RedundantCast),
+        ]))
+    );
+}
+
+/// Covers SYNTAX-092: a piece that does not fit the text is left out, and the others are kept.
+#[test]
+fn find_unnecessary_code_when_a_piece_does_not_fit_the_text_should_leave_it_out() {
+    // Arrange
+    use rustide_host_protocol::{UnnecessaryCodeKind as ProtocolKind, UnnecessaryCodeOutcome, UnnecessaryCodeResponse, UnnecessaryRange};
+    use rustide_language::{UnnecessaryCode, UnnecessaryCodeKind};
+
+    let fake_host = FakeLanguageHost::default();
+    let service = CSharpLanguageService::new(fake_host.client());
+    let path = env::temp_dir().join("Shelf.cs");
+    let snapshot = TextSnapshot::new("ab𝄞cd", TextVersion::new(1));
+    let mut document = service.open_document(&path, &snapshot);
+    let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
+    host.send_ready().expect("the client reads the host's messages");
+    let cases = [
+        ("it ends past the text", 5, 2),
+        ("it begins past the text", 7, 1),
+        ("its end is past 32 bits", 1, u32::MAX),
+        ("it begins inside a character", 3, 2),
+        ("it ends inside a character", 1, 2),
+        ("it is empty", 1, 0),
+    ];
+
+    for (case, start, length) in cases {
+        let mut pending = document.find_unnecessary_code(&snapshot);
+        assert!(pending.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending(), "the host has not answered yet");
+        let Some(MessageToHost::UnnecessaryCodeRequest(request)) = host.receive_until(|message| matches!(message, MessageToHost::UnnecessaryCodeRequest(_)))
+        else {
+            panic!("the service asks the host for the unnecessary code");
+        };
+        let ranges = vec![
+            UnnecessaryRange { start: Utf16Offset::new(0), length: 1, kind: ProtocolKind::RedundantCast },
+            UnnecessaryRange { start: Utf16Offset::new(start), length, kind: ProtocolKind::UnreachableStatement },
+            UnnecessaryRange { start: Utf16Offset::new(4), length: 2, kind: ProtocolKind::UnneededThis },
+        ];
+        host.send(&MessageFromHost::UnnecessaryCodeResponse(UnnecessaryCodeResponse {
+            request_id: request.request_id,
+            outcome: UnnecessaryCodeOutcome::Completed { ranges },
+        }))
+        .expect("the client reads the host's messages");
+
+        // Act
+        let answer = fake_host.wait_for(pending);
+
+        // Assert
+        let expected = vec![
+            UnnecessaryCode { range: ByteOffset::new(0)..ByteOffset::new(1), kind: UnnecessaryCodeKind::RedundantCast },
+            UnnecessaryCode { range: ByteOffset::new(6)..ByteOffset::new(8), kind: UnnecessaryCodeKind::UnneededThis },
+        ];
+        assert_eq!(answer, Some(Ok(expected)), "case: {case}");
+    }
+}
+
+/// Covers SYNTAX-087 and SYNTAX-092.
+#[test]
+fn find_unnecessary_code_when_the_host_does_not_find_it_should_say_why() {
+    // Arrange
+    use rustide_host_protocol::{UnnecessaryCodeOutcome, UnnecessaryCodeResponse};
+
+    let fake_host = FakeLanguageHost::default();
+    let service = CSharpLanguageService::new(fake_host.client());
+    let path = env::temp_dir().join("Shelf.cs");
+    let snapshot = TextSnapshot::new("class Shelf { }", TextVersion::new(1));
+    let mut document = service.open_document(&path, &snapshot);
+    let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
+    host.send_ready().expect("the client reads the host's messages");
+    let cases = [
+        ("nothing found", UnnecessaryCodeOutcome::Completed { ranges: Vec::new() }, Ok(Vec::new())),
+        ("cancelled", UnnecessaryCodeOutcome::Cancelled, Err(LanguageServiceError::Outdated)),
+        (
+            "failed",
+            UnnecessaryCodeOutcome::Failed { message: "no analysis".to_owned() },
+            Err(LanguageServiceError::Failed { message: "no analysis".to_owned() }),
+        ),
+    ];
+
+    for (case, outcome, expected) in cases {
+        let mut pending = document.find_unnecessary_code(&snapshot);
+        assert!(pending.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending(), "the host has not answered yet");
+        let Some(MessageToHost::UnnecessaryCodeRequest(request)) = host.receive_until(|message| matches!(message, MessageToHost::UnnecessaryCodeRequest(_)))
+        else {
+            panic!("the service asks the host for the unnecessary code");
+        };
+        host.send(&MessageFromHost::UnnecessaryCodeResponse(UnnecessaryCodeResponse { request_id: request.request_id, outcome }))
+            .expect("the client reads the host's messages");
+
+        // Act
+        let answer = fake_host.wait_for(pending);
+
+        // Assert
+        assert_eq!(answer, Some(expected), "case: {case}");
+    }
+}
+
+/// Covers SYNTAX-087: an answer that nobody waits for any more is cancelled.
+#[test]
+fn find_unnecessary_code_when_answer_is_dropped_before_it_arrives_should_cancel_the_request() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let service = CSharpLanguageService::new(fake_host.client());
+    let path = env::temp_dir().join("Shelf.cs");
+    let snapshot = TextSnapshot::new("class Shelf { }", TextVersion::new(1));
+    let mut document = service.open_document(&path, &snapshot);
+    let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
+    host.send_ready().expect("the client reads the host's messages");
+    let mut pending = document.find_unnecessary_code(&snapshot);
+    assert!(pending.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending(), "the host has not answered yet");
+    let Some(MessageToHost::UnnecessaryCodeRequest(request)) = host.receive_until(|message| matches!(message, MessageToHost::UnnecessaryCodeRequest(_))) else {
+        panic!("the service asks the host for the unnecessary code");
+    };
+
+    // Act
+    drop(pending);
+
+    // Assert
+    let message = host.receive();
+    assert_eq!(message, Some(MessageToHost::CancelRequestNotification(CancelRequestNotification { request_id: request.request_id })));
+}
+
+/// Covers SYNTAX-087: a language host that ends does not leave the request waiting.
+#[test]
+fn find_unnecessary_code_when_the_host_exits_should_fail_as_unavailable() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let service = CSharpLanguageService::new(fake_host.client());
+    let path = env::temp_dir().join("Shelf.cs");
+    let snapshot = TextSnapshot::new("class Shelf { }", TextVersion::new(1));
+    let mut document = service.open_document(&path, &snapshot);
+    let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
+    host.send_ready().expect("the client reads the host's messages");
+    let mut pending = document.find_unnecessary_code(&snapshot);
+    assert!(pending.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending(), "the host has not answered yet");
+    host.receive_until(|message| matches!(message, MessageToHost::UnnecessaryCodeRequest(_))).expect("the service asks the host for the unnecessary code");
+
+    // Act
+    host.exit();
+
+    // Assert
+    let answer = fake_host.wait_for(pending);
+    assert!(matches!(answer, Some(Err(LanguageServiceError::Unavailable { .. }))), "unexpected answer: {answer:?}");
+}

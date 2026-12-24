@@ -174,6 +174,7 @@ impl BuildRun {
             | MessageFromHost::DescribeSymbolResponse(_)
             | MessageFromHost::InheritanceMarginResponse(_)
             | MessageFromHost::SymbolLocationResponse(_)
+            | MessageFromHost::UnnecessaryCodeResponse(_)
             | MessageFromHost::TestsDiscoveredNotification(_)
             | MessageFromHost::TestRunStartedNotification(_)
             | MessageFromHost::TestResultsNotification(_)

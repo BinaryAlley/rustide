@@ -135,3 +135,18 @@ fn find_symbol_locations_when_the_language_finds_no_places_should_answer_no_symb
         assert_eq!(answer, Poll::Ready(Ok(SymbolLocations::default())), "relation: {relation:?}");
     }
 }
+
+/// Covers SYNTAX-087: a language that finds no unnecessary code says so at once.
+#[test]
+fn find_unnecessary_code_when_the_language_finds_nothing_should_answer_an_empty_list_at_once() {
+    // Arrange
+    let mut document = FakeLanguageDocumentWithoutCompletion;
+    let snapshot = TextSnapshot::new("class Garden\n", TextVersion::new(1));
+
+    // Act
+    let mut pending = document.find_unnecessary_code(&snapshot);
+
+    // Assert
+    let answer = pending.as_mut().poll(&mut Context::from_waker(Waker::noop()));
+    assert_eq!(answer, Poll::Ready(Ok(Vec::new())));
+}
