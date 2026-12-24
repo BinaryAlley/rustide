@@ -1,5 +1,7 @@
 //! Integration tests for what an agent finds and may do in the Breakpoints window (BREAKPOINT-076 to BREAKPOINT-078).
 
+use std::path::Path;
+
 use rustide_commands::{CommandOrigin, CommandOutcome};
 use rustide_user_interface::{CommandDispatcher, StateRegistry};
 use serde_json::{Value, json};
@@ -52,7 +54,7 @@ fn commands_when_an_agent_names_what_it_is_not_given_should_refuse_as_if_there_w
     // Arrange
     let shell = shell_with_one_outside("Theirs").expect("the shell can be set up");
     let (outside, missing) = (shell.files.path("Outside/Safe.cs"), shell.files.path("Outside/Missing.cs"));
-    let by_place = |id, path: &std::path::Path| shell.run_for(AGENT, id, &[("file", &path.to_string_lossy()), ("line", "5"), ("on", "false")]);
+    let by_place = |id, path: &Path| shell.run_for(AGENT, id, &[("file", &path.to_string_lossy()), ("line", "5"), ("on", "false")]);
     let by_group = |id, group| shell.run_for(AGENT, id, &[("group", group), ("on", "false")]);
 
     for id in ["breakpoints.select-row", "breakpoints.set-enabled"] {

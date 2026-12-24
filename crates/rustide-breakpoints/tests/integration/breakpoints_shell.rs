@@ -55,7 +55,7 @@ impl BreakpointsShell {
             register_docking_commands(app, &docking).map_err(|error| error.to_string())?;
             register_text_editor(app).map_err(|error| error.to_string())?;
             register_csharp_stand_in(app);
-            register_breakpoints(app, &solution, &documents, None).map_err(|error| error.to_string())?;
+            register_breakpoints(app, &solution, &documents, &docking, None).map_err(|error| error.to_string())?;
             install_key_bindings(app);
             Ok::<_, String>((solution, documents, docking))
         })?;

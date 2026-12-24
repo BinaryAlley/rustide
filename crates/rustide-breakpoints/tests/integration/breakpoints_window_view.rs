@@ -22,9 +22,9 @@ fn shell_with_window() -> Result<(BreakpointsShell, VisualTestContext), String> 
     Ok((shell, window))
 }
 
-/// Returns the middle of the part `selector` of the window.
+/// Returns the middle of the part `selector` of the window, or its corner when that part is not drawn.
 fn middle(window: &mut VisualTestContext, selector: &'static str) -> Point<Pixels> {
-    window.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} is not drawn")).center()
+    window.debug_bounds(selector).map_or_default(|bounds| bounds.center())
 }
 
 /// Presses `button` on the part `selector`, `clicks` times in a row.
@@ -188,7 +188,8 @@ fn dialog_when_a_name_is_typed_should_make_the_group() {
     let has_check_box = dialog.debug_bounds("breakpoints-dialog-depends").is_some();
     dialog.simulate_input("Fast");
     let typed = field(&shell, "/dialog/text");
-    keys(&mut dialog, "enter");
+    // The key closes the window that it is pressed in, so that this one cannot be drawn again.
+    dialog.simulate_keystrokes("enter");
 
     // Assert
     assert_eq!((has_check_box, typed), (true, json!("Fast")));

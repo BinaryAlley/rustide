@@ -24,6 +24,32 @@ use crate::workbench::git_that_reads_nothing;
 
 /// The commands agents may always run: what they change is shown only, or can be taken back.
 const HARMLESS: &[&str] = &[
+    "breakpoints.add-to-group",
+    "breakpoints.add-to-new-group",
+    "breakpoints.cancel-dialog",
+    "breakpoints.confirm-dialog",
+    "breakpoints.delete",
+    "breakpoints.edit-labels",
+    "breakpoints.focus-search",
+    "breakpoints.go-to-disassembly",
+    "breakpoints.go-to-source",
+    "breakpoints.move-column",
+    "breakpoints.new-group",
+    "breakpoints.open-columns-menu",
+    "breakpoints.open-new-menu",
+    "breakpoints.redo",
+    "breakpoints.search",
+    "breakpoints.select-all",
+    "breakpoints.select-row",
+    "breakpoints.set-column-width",
+    "breakpoints.set-dialog-text",
+    "breakpoints.set-enabled",
+    "breakpoints.show-later-column",
+    "breakpoints.sort",
+    "breakpoints.switch-selected",
+    "breakpoints.toggle-column",
+    "breakpoints.toggle-group",
+    "breakpoints.undo",
     "build.batch-build",
     "build.cancel",
     "build.close-configuration-list",
@@ -70,11 +96,14 @@ const HARMLESS: &[&str] = &[
     "build.set-platform",
     "build.set-project-context",
     "debug.add-exception",
+    "debug.add-to-breakpoint-group",
+    "debug.add-to-new-breakpoint-group",
     "debug.close-linked-browsers-list",
     "debug.close-start-list",
     "debug.close-startup-item-list",
     "debug.delete-exception",
     "debug.disable-breakpoint",
+    "debug.edit-breakpoint-labels",
     "debug.enable-breakpoint",
     "debug.linked-browsers-list",
     "debug.remove-breakpoint",
@@ -704,6 +733,9 @@ const HARMLESS: &[&str] = &[
 
 /// The commands agents may run only with a permission, with the permissions each is registered with.
 const DANGEROUS: &[(&str, &[PermissionNeed])] = &[
+    ("breakpoints.delete-shown", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
+    ("breakpoints.disable-shown", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
+    ("breakpoints.enable-shown", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("build.build-project", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("build.build-solution", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("build.clean-project", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
@@ -870,6 +902,7 @@ type DecidedAnswers = Option<&'static [(&'static str, &'static [&'static AgentPe
 
 /// Every kind of question a feature can ask, with what its answers need from agents. A new kind fails until it is decided here.
 const QUESTIONS: &[(&str, DecidedAnswers)] = &[
+    ("breakpoints.delete-shown", None),
     ("build.remove-name", Some(&[("remove", &[&DELETE_FILES]), ("cancel", &[])])),
     ("containers.prune-containers", Some(&[("remove", &[&REMOVE_CONTAINERS_AND_IMAGES]), ("cancel", &[])])),
     ("containers.prune-images", Some(&[("remove", &[&REMOVE_CONTAINERS_AND_IMAGES]), ("cancel", &[])])),
@@ -929,6 +962,10 @@ const QUESTIONS: &[(&str, DecidedAnswers)] = &[
 /// The commands that never run for an agent, whatever is turned on (ADR 0006, point 7): those of the options window and of its MCP section, once they exist,
 /// and what changes a choice that is the user's own (FINDFILES-061).
 const USER_ONLY: &[&str] = &[
+    "breakpoints.export-selected",
+    "breakpoints.export-shown",
+    "breakpoints.import",
+    "debug.export-breakpoint",
     "debug.options",
     "edit.incremental-search",
     "edit.reverse-incremental-search",
@@ -961,15 +998,13 @@ const USER_ONLY: &[&str] = &[
 /// The commands that do nothing yet and whose danger cannot be decided before their spec says what they will do, with what makes it doubtful. A command leaves
 /// this list at the latest when it is implemented.
 const UNDECIDED: &[(&str, &str)] = &[
-    ("debug.add-to-new-breakpoint-group", "it changes the user's own order of the breakpoints (BREAKPOINT-020)"),
+    ("breakpoints.enable-group-after-breakpoint", "what a group waits for belongs to the settings of a breakpoint (BREAKPOINT-067)"),
     ("debug.breakpoint-actions", "a message of a breakpoint runs code of the program (BREAKPOINT-052)"),
     ("debug.breakpoint-conditions", "a condition runs code of the program (BREAKPOINT-052)"),
     ("debug.breakpoint-settings", "it leads to conditions and messages, which run code of the program (BREAKPOINT-052)"),
     ("debug.clear-all-data-tips", "it removes the values the user pinned in the editor, and whether they can be brought back is open"),
     ("debug.debug-dump-file", "it reads a file from anywhere, and what debugging a dump starts is out of the scope of DEBUGRUN"),
     ("debug.debug-properties", "it opens what decides which program is started later, and no spec says what that is"),
-    ("debug.edit-breakpoint-labels", "it changes what the user has written on a breakpoint (BREAKPOINT-020)"),
-    ("debug.export-breakpoint", "it writes a file and can replace another one"),
     ("debug.export-data-tips", "it writes a file and can replace another one"),
     ("debug.import-data-tips", "it reads a file from anywhere"),
     ("debug.new-breakpoint-group", "no spec says what a group of breakpoints is and what enabling one switches on"),

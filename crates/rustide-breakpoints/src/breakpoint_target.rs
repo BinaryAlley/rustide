@@ -15,7 +15,10 @@ pub(crate) const FILE: &str = "file";
 pub(crate) const LINE: &str = "line";
 
 /// The parameters of a command for the breakpoints of a line (BREAKPOINT-053).
-pub(crate) const PLACE_PARAMETERS: &[CommandParameter] = &[
+pub(crate) const PLACE_PARAMETERS: &[CommandParameter] = &FILE_AND_LINE_PARAMETERS;
+
+/// The same, for a command that has others too.
+pub(crate) const FILE_AND_LINE_PARAMETERS: [CommandParameter; 2] = [
     CommandParameter {
         name: FILE,
         description: "The path of the source file. Without it and the line, the command acts at the caret of the active document.",
@@ -82,6 +85,16 @@ impl BreakpointTarget {
     pub(crate) fn breakpoints<'service>(&self, service: &'service BreakpointService) -> Vec<&'service ListedBreakpoint> {
         let there = breakpoints_on(service, &self.path, self.line).into_iter();
         there.filter(|listed| service.may_use(listed, &self.access)).collect()
+    }
+
+    /// Returns the ids of those breakpoints.
+    ///
+    /// # Errors
+    ///
+    /// Returns that there is none.
+    pub(crate) fn required_breakpoints(&self, service: &BreakpointService) -> Result<Vec<BreakpointId>, String> {
+        let there: Vec<BreakpointId> = self.breakpoints(service).iter().map(|listed| listed.id).collect();
+        if there.is_empty() { Err(format!("No breakpoint begins on line {}.", self.line)) } else { Ok(there) }
     }
 
     /// Returns the breakpoint that begins on the line and whose statement holds the caret.

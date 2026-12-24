@@ -63,7 +63,7 @@ fn export_when_the_file_exists_should_replace_it_only_from_the_dialog() {
 
     // Assert
     assert_eq!((kept.as_str(), is_asked), ("mine", true));
-    assert!(said.contains("exists"), "{said:?}");
+    assert!(said.contains("not exported") && said.contains("already"), "{said:?}");
     assert_eq!(written.pointer("/breakpoints/0/line").and_then(Value::as_u64), Some(7));
     assert_eq!(written.get("breakpoints").and_then(Value::as_array).map(Vec::len), Some(1));
 }

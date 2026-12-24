@@ -19,13 +19,13 @@ const DISABLE_ALL: CommandId = CommandId::new("debug.disable-all-breakpoints");
 const ENABLE_ALL: CommandId = CommandId::new("debug.enable-all-breakpoints");
 
 /// What an agent needs to change what the user has set in every file.
-const CHANGES_EVERY_FILE: AgentAccess = AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS)]);
+pub(crate) const CHANGES_EVERY_FILE: AgentAccess = AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS)]);
 
 /// The answer that deletes them.
-const YES: QuestionAnswer = QuestionAnswer { id: "yes", permissions: &[&RUN_PROGRAMS], is_default: true, is_way_out: false };
+pub(crate) const YES: QuestionAnswer = QuestionAnswer { id: "yes", permissions: &[&RUN_PROGRAMS], is_default: true, is_way_out: false };
 
 /// The answer that leaves them.
-const NO: QuestionAnswer = QuestionAnswer { id: "no", permissions: &[], is_default: false, is_way_out: true };
+pub(crate) const NO: QuestionAnswer = QuestionAnswer { id: "no", permissions: &[], is_default: false, is_way_out: true };
 
 /// Whether all breakpoints are deleted.
 const DELETE_ALL_QUESTION: QuestionKind = QuestionKind {
@@ -36,7 +36,7 @@ const DELETE_ALL_QUESTION: QuestionKind = QuestionKind {
 };
 
 /// What an agent is told that has switched all breakpoints it may use. It says the same whether there are others or not (BREAKPOINT-055).
-const OTHERS_STAY: &str = "Breakpoints in files outside the folders AI agents may use stay as they are, if there are any.";
+pub(crate) const OTHERS_STAY: &str = "Breakpoints in files outside the folders AI agents may use stay as they are, if there are any.";
 
 /// Returns the breakpoints of `service` that whoever is behind this now may use and that are enabled, or those that are not.
 fn ids_where(service: &Entity<BreakpointService>, app: &App, is_enabled: bool) -> Vec<BreakpointId> {

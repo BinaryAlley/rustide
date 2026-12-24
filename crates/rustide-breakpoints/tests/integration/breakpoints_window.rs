@@ -327,7 +327,8 @@ fn menu_when_rows_are_selected_should_have_the_rows_of_the_capture() {
 fn switch_selected_when_run_should_switch_every_selected_breakpoint() {
     // Arrange
     let shell = shell_with_three().expect("the shell can be set up");
-    let refused = [select(&shell, "6"), select(&shell, "many"), shell.run("breakpoints.select-row", &[("group", "None")]), shell.run("breakpoints.select-row", &[])];
+    let refused =
+        [select(&shell, "6"), select(&shell, "many"), shell.run("breakpoints.select-row", &[("group", "None")]), shell.run("breakpoints.select-row", &[])];
     shell.run("breakpoints.select-all", &[]);
 
     // Act
@@ -392,7 +393,7 @@ fn rows_when_there_are_ten_thousand_should_give_the_first_and_count_all() {
         write!(entries, "{separator}{{\"file\":\"Cart.cs\",\"line\":{line},\"column\":1,\"endLine\":{line},\"endColumn\":9,\"isEnabled\":true}}")
             .expect("a text takes everything");
     }
-    let path = shell.files.write("Many.json", &format!("{{\"kind\":\"rustide-breakpoints\",\"format\":1,\"groups\":[],\"breakpoints\":[{entries}]}}"));
+    let path = shell.files.write("Many.json", format!("{{\"kind\":\"rustide-breakpoints\",\"format\":1,\"groups\":[],\"breakpoints\":[{entries}]}}"));
 
     // Act
     shell.run("breakpoints.import", &[("path", &path.to_string_lossy())]);
