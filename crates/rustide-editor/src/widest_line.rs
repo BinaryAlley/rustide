@@ -45,6 +45,11 @@ impl WidestLine {
         self.columns
     }
 
+    /// Returns how many columns each character took when the lines were measured.
+    pub(crate) const fn layout(&self) -> ColumnLayout {
+        self.layout
+    }
+
     /// Returns the measuring of the whole text while it is missing.
     pub(crate) fn measuring(&self) -> Option<LineMeasuring> {
         self.waiting.as_ref().map(|waiting| waiting.measuring.clone())

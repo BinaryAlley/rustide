@@ -71,6 +71,7 @@ A **convention** is what these files say in the end about one document. A **conv
 - **CONVENTION-030** — `indent_style` is `space` or `tab`. It decides what Tab, Enter and the other commands that indent write
   (EDITOR-066, EDITOR-067, EDITOR-131), also in a file that is indented the other way (specified; documented).
 - **CONVENTION-031** — `indent_size` says how many columns one level is, and `tab_width` how many a tab spans (EDITOR-030).
+  A level that is not as wide as a tab is written with tabs and then spaces (decision).
   Without `tab_width`, a tab spans `indent_size`. `indent_size = tab` means as many as a tab spans (specified), and so
   does leaving `indent_size` out when `indent_style` is `tab` and `tab_width` is given (decision). Both are whole
   numbers from 1 to 64; others are not known (decision). What no convention says is 4.
@@ -95,7 +96,8 @@ A **convention** is what these files say in the end about one document. A **conv
   lines in view stay where they are. When there is nothing to change there is no step (decision). Undoing it
   leaves the document edited, and the next save makes it again.
 - **CONVENTION-044** — The text is worked out in the background when it is long. What is typed meanwhile is never lost, and is
-  saved too (decision; AGENTS.md rules 24 and 25). Only saving a document does this: features that write files that
+  saved too (decision; AGENTS.md rules 24 and 25). A document without edits is not written, so nothing happens to it
+  (FILECMD-024). Only saving a document does this: features that write files that
   are not open, such as Replace in Files, write what they were asked to (decision).
 
 ### The encoding

@@ -33,6 +33,7 @@ use crate::{
     text_search::{matching_bracket, next_occurrence, occurrences, word_and_next},
     text_to_change::inverse_of,
     undo_history::{EditKind, EditRecord, HistoryDirection, OtherSide, RegionReach, UndoEntry, UndoHistory, UndoStep},
+    visual_columns::text_columns,
 };
 
 /// From how many edits on a step keeps the text on its other side, with what follows it, so that going there does not walk through the edits. What it costs to
@@ -175,13 +176,8 @@ impl EditorModel {
     /// Shows the characters that cannot be seen as `shown` says from now on.
     /// When that changes how many columns characters take, the lines are measured anew: those of a long text in the background ([`Self::line_measuring`]).
     pub fn show_invisible_characters(&mut self, shown: InvisibleCharacters) {
-        let before = self.settings.column_layout();
         self.settings.invisible_characters = shown;
-        let layout = self.settings.column_layout();
-        if layout != before {
-            self.followers.lay_out(&self.buffer.snapshot(), layout);
-            self.revision = self.revision.saturating_add(1);
-        }
+        self.follow_column_layout();
     }
 
     /// Returns how large the text is drawn.
@@ -199,9 +195,25 @@ impl EditorModel {
         self.settings.line_spacing = spacing;
     }
 
-    /// Sets what indentation is written with from now on (EDITOR-143). The text stays as it is.
-    pub const fn set_indentation(&mut self, indentation: Indentation) {
-        self.settings.indentation = indentation;
+    /// Sets how many columns a tab spans and a level of indentation is, and what indentation is written with from now on (CONVENTION-030, CONVENTION-031,
+    /// EDITOR-143). The text stays as it is, and a caret at the indentation of an empty line goes to the new one (EDITOR-130). When a tab spans another number
+    /// of columns, the lines are measured anew: those of a long text in the background ([`Self::line_measuring`]).
+    pub fn set_indentation(&mut self, tab_size: usize, indent_size: usize, indentation: Indentation) {
+        let settings = EditorSettings { tab_size, indent_size, indentation, ..self.settings };
+        if settings == self.settings {
+            return;
+        }
+        self.settings = settings;
+        self.follow_column_layout();
+        let is_at_indentation = |caret: &Caret| caret.padding == Padding::Indentation && caret.selection.is_empty();
+        if !self.selections.carets().iter().any(is_at_indentation) {
+            return;
+        }
+        let snapshot = self.buffer.snapshot();
+        let without_space = |caret: Caret| Caret { virtual_space: VirtualSpace::default(), padding: Padding::Spaces, ..caret };
+        let placed = |caret: &Caret| if is_at_indentation(caret) { self.caret_at_indentation(&snapshot, without_space(*caret)) } else { *caret };
+        let carets: Vec<Caret> = self.selections.carets().iter().map(placed).collect();
+        self.selections = Selections::from_carets(carets, self.selections.primary_index());
     }
 
     /// Sets what decides the indentation a line needs (EDITOR-129); `None` indents a line like the nearest line above it
@@ -741,7 +753,7 @@ impl EditorModel {
     }
 
     /// Indents the selected lines one level when a selection spans lines; otherwise inserts indentation at each caret,
-    /// up to the next indentation stop, as Tab does.
+    /// up to the next indentation stop, as Tab does. A level that is not as wide as a tab is written with tabs and spaces (CONVENTION-031).
     ///
     /// # Errors
     ///
@@ -752,6 +764,10 @@ impl EditorModel {
             let lines = selected_lines(&snapshot, selection);
             lines.start() != lines.end()
         });
+        if !spans_lines && self.has_mixed_levels() {
+            let edits = self.selections.carets().iter().map(|caret| self.mixed_level_edit(&snapshot, caret)).collect();
+            return self.apply_caret_edits(edits, EditRecord::step("Indent"));
+        }
         if !spans_lines {
             let edits: Vec<CaretEdit> = self
                 .selections
@@ -775,6 +791,9 @@ impl EditorModel {
                 .collect();
             return self.apply_caret_edits(edits, EditRecord::step("Indent"));
         }
+        if self.has_mixed_levels() {
+            return self.move_mixed_levels("Indent", usize::saturating_add);
+        }
         let unit = self.indent_unit();
         let edits: Vec<TextEdit> = self
             .selected_line_set(&snapshot)
@@ -791,6 +810,9 @@ impl EditorModel {
     ///
     /// Returns [`EditorError::EditRejected`] when the buffer rejects the edit.
     pub fn outdent(&mut self) -> Result<(), EditorError> {
+        if self.has_mixed_levels() {
+            return self.move_mixed_levels("Outdent", usize::saturating_sub);
+        }
         let snapshot = self.buffer.snapshot();
         let size = self.settings.indent_size.max(1);
         let edits: Vec<TextEdit> = self
@@ -804,6 +826,63 @@ impl EditorModel {
             })
             .collect();
         self.apply_line_edits(edits, "Outdent")
+    }
+
+    /// Measures the lines anew when that was done with characters that took another number of columns than they take now.
+    fn follow_column_layout(&mut self) {
+        let layout = self.settings.column_layout();
+        if self.followers.widest_line.layout() != layout {
+            self.followers.lay_out(&self.buffer.snapshot(), layout);
+            self.revision = self.revision.saturating_add(1);
+        }
+    }
+
+    /// Returns whether the file is indented with tabs that are not as wide as a level, so that levels are written with tabs and spaces (CONVENTION-031).
+    fn has_mixed_levels(&self) -> bool {
+        self.settings.indentation == Indentation::Tabs && self.settings.indent_size.max(1) != self.settings.tab_size.max(1)
+    }
+
+    /// Returns the edit that indents at `caret` up to the next level. The white space right before it is written anew with it, so that tabs come before
+    /// spaces. With several carets it stays, since two of them can stand in the same white space.
+    fn mixed_level_edit(&self, snapshot: &TextSnapshot, caret: &Caret) -> CaretEdit {
+        let (selected, size) = (caret.selection.range(), self.settings.indent_size.max(1));
+        let line_start = snapshot.line_start(snapshot.line_of(selected.start)).unwrap_or_default();
+        let is_at_indentation = caret.padding == Padding::Indentation && caret.selection.is_empty();
+        let before = snapshot.text_in(line_start..selected.start).unwrap_or_default();
+        let kept = if is_at_indentation || self.selections.is_single() { before.trim_end_matches([' ', '\t']).len() } else { before.len() };
+        let tab_size = self.settings.tab_size;
+        let past_line_end = if is_at_indentation { caret.virtual_space.head } else { 0 };
+        let column = text_columns(&before, tab_size).saturating_add(past_line_end);
+        let next = column.saturating_sub(column % size).saturating_add(size);
+        let from = before.get(..kept).map_or(0, |text| text_columns(text, tab_size));
+        let start = ByteOffset::new(line_start.get().saturating_add(kept));
+        CaretEdit::replace(start..selected.end, self.white_space_between(from, next))
+    }
+
+    /// Returns the tabs and then spaces that go from the display column `from` to the column `to`.
+    fn white_space_between(&self, from: usize, to: usize) -> String {
+        let tab_size = self.settings.tab_size.max(1);
+        let tabs = (to / tab_size).saturating_sub(from / tab_size);
+        let spaces = if tabs == 0 { to.saturating_sub(from) } else { to % tab_size };
+        format!("{}{}", "\t".repeat(tabs), " ".repeat(spaces))
+    }
+
+    /// Writes the indentation of the selected lines, or of the carets' lines, with the columns that `moved` makes of those it has and those of a level, as
+    /// one step called `name`. Empty lines stay empty.
+    fn move_mixed_levels(&mut self, name: &'static str, moved: impl Fn(usize, usize) -> usize) -> Result<(), EditorError> {
+        let snapshot = self.buffer.snapshot();
+        let edits: Vec<TextEdit> = self
+            .selected_line_set(&snapshot)
+            .into_iter()
+            .filter(|line| snapshot.line_length(*line).is_some_and(|length| length.get() > 0))
+            .filter_map(|line| {
+                let old = indentation_of(&snapshot, line);
+                let new = self.indentation_text(moved(text_columns(&old, self.settings.tab_size), self.settings.indent_size.max(1)));
+                let start = snapshot.line_start(line)?;
+                (new != old).then(|| TextEdit::new(start..ByteOffset::new(start.get().saturating_add(old.len())), new))
+            })
+            .collect();
+        self.apply_line_edits(edits, name)
     }
 
     /// Returns the number of steps that can be undone.
@@ -1644,6 +1723,23 @@ impl EditorModel {
         Ok(step)
     }
 
+    /// Takes `change` over as [`Self::put_change`] does, for one that takes white space at the ends of lines away and leaves the lines of the carets as they
+    /// are up to these: a caret that stands past the end of its line stays there too (CONVENTION-042).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EditorError::ChangeOutdated`] when the document does not take it any more ([`Self::takes`]); nothing changes then.
+    pub fn put_tidying(&mut self, change: PreparedChange, name: &'static str) -> Result<Option<StepId>, EditorError> {
+        let before = self.selections.carets().to_vec();
+        let step = self.put_change(change, name)?;
+        let after = self.selections.carets();
+        if step.is_some() && after.len() == before.len() {
+            let carets = before.into_iter().zip(after).map(|(kept, moved)| Caret { selection: moved.selection, ..kept }).collect();
+            self.selections = Selections::from_carets(carets, self.selections.primary_index());
+        }
+        Ok(step)
+    }
+
     /// Takes the text of the file on the disk over, which `change` makes of this one, with `line_ending` for new lines, as one undoable step called `name`. The
     /// document counts as saved then (OUTSIDE-013, OUTSIDE-014). When the step before this one did the same, both are one step. Ends of selections stay at
     /// their text, and those inside of replaced text at their line and column (OUTSIDE-011, OUTSIDE-012). Returns which step it is, or `None` when the text
@@ -1821,6 +1917,7 @@ impl EditorModel {
         self.whole_to_classify_since = (!self.followers.is_classified).then(|| self.buffer.version());
         self.followers.collapse_as_in(&other_side.followers, (&edited, version), &self.buffer);
         other_side.edited = edited;
+        self.follow_column_layout();
         Ok(())
     }
 

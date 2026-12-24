@@ -371,7 +371,8 @@ impl EditorView {
         } else {
             model.hide_structure_guides();
         }
-        model.set_indentation(own_indentation.unwrap_or(Indentation::Spaces));
+        let (tab_size, indent_size) = (model.settings().tab_size, model.settings().indent_size);
+        model.set_indentation(tab_size, indent_size, own_indentation.unwrap_or(Indentation::Spaces));
         model.set_rectangle_editing(if settings.is_on(EditorSwitch::BoxSelection) { RectangleEditing::Box } else { RectangleEditing::Carets });
         let surrounds = settings.is_on(EditorSwitch::SurroundSelections);
         model.set_typing_over_selection(if surrounds { TypingOverSelection::Surrounds } else { TypingOverSelection::Replaces });
