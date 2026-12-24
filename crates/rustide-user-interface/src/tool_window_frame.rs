@@ -19,7 +19,8 @@ use crate::{
 /// The width of the title bar buttons of a tool window.
 const TITLE_BUTTON_WIDTH: f32 = 16.0;
 
-/// What a press on a title bar or on a tab does beyond the shell's own handling: the dock area starts a drag from it.
+/// What a press on a title bar or on a tab does beyond the shell's own handling: the dock area and the floating panels start a drag from it. Without it, the
+/// title bar of a floating group moves the window of the desktop that the group has.
 pub(crate) type HandlePress = Rc<dyn Fn(ToolWindowId, DragHandle, &MouseDownEvent, &mut Window, &mut App)>;
 
 /// What a tool window is dragged by.
@@ -38,7 +39,7 @@ pub(crate) enum FramePlace {
     Docked,
     /// Slid out from an auto-hide tab: the same buttons, the pin lying down, and no tabs (DOCK-034, DOCK-048).
     SlidOut,
-    /// In its own window: position menu, maximize, close; the title bar moves the window (DOCK-010).
+    /// In its own window or as a panel inside the main window: position menu, maximize, close; the title bar moves it (DOCK-010, DOCK-070).
     Floating,
 }
 
@@ -182,7 +183,7 @@ fn render_title_bar(bar: TitleBar, on_press: Option<HandlePress>, theme: &Theme,
         .pl(px(5.0))
         .pr(px(2.0))
         .text_color(to_color(title_color))
-        .when(place == FramePlace::Floating, |row| row.window_control_area(WindowControlArea::Drag))
+        .when(place == FramePlace::Floating && on_press.is_none(), |row| row.window_control_area(WindowControlArea::Drag))
         .on_mouse_down(MouseButton::Left, move |event, press_window, press_app| {
             if event.click_count == 2 && event.modifiers.control {
                 let command = if place == FramePlace::Floating { DOCK } else { FLOAT };

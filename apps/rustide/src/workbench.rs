@@ -22,8 +22,8 @@ use rustide_task_list_window::register_task_list_window;
 use rustide_test_explorer::{TestExplorerOptions, register_test_explorer};
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, DockingService, DocumentWell, ExitProgress, LanguageHost, MainWindow, SolutionService, StatusMessage, WindowLayout, exit_progress,
-    exit_rustide, install_key_bindings, register_docking_commands, register_documents_page, register_environment_general_page, register_mcp,
+    ActiveTheme, DockingService, DocumentWell, ExitProgress, FloatingHost, LanguageHost, MainWindow, SolutionService, StatusMessage, WindowLayout,
+    exit_progress, exit_rustide, install_key_bindings, register_docking_commands, register_documents_page, register_environment_general_page, register_mcp,
     register_shell_commands, register_shell_states, register_unfinished_saves,
 };
 use rustide_workspace::{HostLaunchOptions, LanguageHostClient};
@@ -100,7 +100,8 @@ impl Workbench {
         announce_options(app)?;
         register_documents_page(app)?;
         let edge_share = ActiveTheme::of(app).metrics.side_pane_width_fraction;
-        let docking = app.new(|_| DockingService::new(edge_share));
+        let floating_host = FloatingHost::of(app);
+        let docking = app.new(|_| DockingService::new(edge_share).with_floating_host(floating_host));
         register_docking_commands(app, &docking)?;
         register_environment_general_page(app)?;
         let explorer = SolutionExplorer::create(&solution, app)?;

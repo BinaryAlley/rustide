@@ -57,6 +57,18 @@ pub enum DockingError {
         /// The tool window's identifier.
         id: String,
     },
+    /// The tool window does not float, so there is no floating window to move (DOCK-070).
+    #[error("the tool window {id} does not float")]
+    NotFloating {
+        /// The tool window's identifier.
+        id: String,
+    },
+    /// Floating tool windows have windows of their own, which the user moves with what the desktop has for it (DOCK-070).
+    #[error("the floating tool window {id} is a window of the desktop, which only the desktop can move here")]
+    InOwnWindow {
+        /// The tool window's identifier.
+        id: String,
+    },
     /// A dock target written as text cannot be read.
     #[error(
         "{text} is not a dock target; write edge:<side>, group:<number>:center, group:<number>:inside:<side>, group:<number>:outside:<side>, documents:center, documents:inside:<side> or documents:outside:<side>"

@@ -90,6 +90,9 @@ mod files_in_change;
 #[path = "../tests/fixtures/fixtures.rs"]
 pub mod fixtures;
 mod floating_drag;
+mod floating_host;
+mod floating_panel_place;
+mod floating_panels;
 mod floating_tool_window;
 mod focus_holder;
 mod folder_place;
@@ -327,9 +330,9 @@ pub use dock_node::{DockNode, DockSplit, FloatingBounds, FloatingGroup, GroupId,
 pub use dock_side::{DockSide, SplitAxis};
 pub use dock_target::{DockTarget, GroupPosition};
 pub use docking_commands::{
-    AUTO_HIDE, CLOSE_TOOL_WINDOW, DOCK, DOCK_AS_TABBED_DOCUMENT, DOCK_TOOL_WINDOW, FLOAT, GO_TO_ACTIVE_DOCUMENT, POSITION_MENU, RESET_WINDOW_LAYOUT,
-    RESIZE_PANE, RESIZE_SLID_OUT_WINDOW, SHOW_TOOL_WINDOW, SLIDE_IN, add_tool_window, register_docking_commands, register_tool_window, show_tool_window,
-    tool_window,
+    AUTO_HIDE, CLOSE_TOOL_WINDOW, DOCK, DOCK_AS_TABBED_DOCUMENT, DOCK_TOOL_WINDOW, FLOAT, GO_TO_ACTIVE_DOCUMENT, PLACE_FLOATING_TOOL_WINDOW, POSITION_MENU,
+    RESET_WINDOW_LAYOUT, RESIZE_PANE, RESIZE_SLID_OUT_WINDOW, SHOW_TOOL_WINDOW, SLIDE_IN, add_tool_window, register_docking_commands, register_tool_window,
+    show_tool_window, tool_window,
 };
 pub use docking_service::{DockingEvent, DockingService, RegisteredToolWindow, ToolWindowPreparation};
 pub use document_commands::{
@@ -366,6 +369,7 @@ pub use file_access::{FileAccess, GIT_FOLDER_REFUSAL};
 pub use file_searches::{FileSearchEnd, FileSearchFollower, FileSearchOutcome, FileSearches};
 pub use files_in_change::{FileHold, FilesInChange};
 pub use floating_drag::FloatingMove;
+pub use floating_host::FloatingHost;
 pub use floating_tool_window::{FloatingToolWindow, floating_window_options};
 pub use folder_place::FolderPlace;
 pub use global_action::ChangedFile;

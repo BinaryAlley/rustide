@@ -10,7 +10,7 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 
 use crate::{
-    DockLayout, DockingEvent, DockingService, MainWindowPlace, Monitor, MonitorId,
+    DockLayout, DockingEvent, DockingService, FloatingHost, MainWindowPlace, Monitor, MonitorId,
     stored_main_window::{MainWindowOpening, StoredMainWindow},
     stored_tool_windows::StoredToolWindows,
     window_placing::{Placing, own_place},
@@ -183,7 +183,9 @@ impl WindowLayoutStore {
     pub(crate) fn follow(&mut self, docking: &Entity<DockingService>, context: &mut Context<'_, Self>) {
         let at_first = tool_windows_section(docking, self.can_choose_places, context);
         self.sections.insert(TOOL_WINDOWS, KeptSection::unchanged(at_first.clone()));
-        self.sections.insert(ARRANGEMENTS, KeptSection::unchanged(arrangements_section(docking.read(context).arrangements(), self.can_choose_places)));
+        let service = docking.read(context);
+        let arrangements = arrangements_section(service.arrangements(), keeps_places(service, self.can_choose_places));
+        self.sections.insert(ARRANGEMENTS, KeptSection::unchanged(arrangements));
         let subscriptions = [
             context.observe(docking, |this, _, update_context| this.tool_windows_changed(update_context)),
             context.subscribe(docking, |this, _, event: &DockingEvent, update_context| match event {
@@ -322,9 +324,10 @@ impl WindowLayoutStore {
         let (Some(docking), Some(stored)) = (&self.docking, &mut self.stored) else { return };
         let Some(section) = self.sections.get_mut(ARRANGEMENTS) else { return };
         let arrangements = mem::take(&mut stored.arrangements);
-        section.written = Some(arrangements_section(arrangements.iter().map(|(name, layout)| (name.as_str(), layout)), self.can_choose_places));
+        let is_place_kept = keeps_places(docking.service.read(context), self.can_choose_places);
+        section.written = Some(arrangements_section(arrangements.iter().map(|(name, layout)| (name.as_str(), layout)), is_place_kept));
         docking.service.update(context, |service, _| service.adopt_arrangements(arrangements));
-        section.current = arrangements_section(docking.service.read(context).arrangements(), self.can_choose_places);
+        section.current = arrangements_section(docking.service.read(context).arrangements(), is_place_kept);
         self.write_later(context);
     }
 
@@ -333,7 +336,8 @@ impl WindowLayoutStore {
     fn tool_windows_changed(&mut self, context: &mut Context<'_, Self>) {
         let Some(docking) = &self.docking else { return };
         let current = tool_windows_section(&docking.service, self.can_choose_places, context);
-        let arrangements = arrangements_section(docking.service.read(context).arrangements(), self.can_choose_places);
+        let service = docking.service.read(context);
+        let arrangements = arrangements_section(service.arrangements(), keeps_places(service, self.can_choose_places));
         if self.reading.is_some()
             && docking.was_reset(context)
             && let Some(section) = self.sections.get_mut(TOOL_WINDOWS)
@@ -451,15 +455,22 @@ fn main_window_section(place: &MainWindowPlace, can_choose_places: bool) -> Valu
     to_section(&StoredMainWindow::new(place, can_choose_places))
 }
 
-/// Returns what is kept of the usual arrangement of `docking`. A place without a monitor is only kept when `can_choose_places`.
+/// Returns whether the places of the tool windows of `docking` are kept without a monitor: when a program `can_choose_places`, or when floating ones are inside
+/// the main window, which no desktop has a say in (DOCK-070).
+fn keeps_places(docking: &DockingService, can_choose_places: bool) -> bool {
+    can_choose_places || docking.floating_host() == FloatingHost::MainWindow
+}
+
+/// Returns what is kept of the usual arrangement of `docking`. A place without a monitor is only kept as [`keeps_places`] says.
 fn tool_windows_section(docking: &Entity<DockingService>, can_choose_places: bool, app: &App) -> Value {
-    let stored = StoredToolWindows::of(docking.read(app).usual_layout(), can_choose_places);
+    let service = docking.read(app);
+    let stored = StoredToolWindows::of(service.usual_layout(), keeps_places(service, can_choose_places));
     to_section(&stored)
 }
 
-/// Returns what is kept of `arrangements`, each with its name. A place without a monitor is only kept when `can_choose_places`.
-fn arrangements_section<'name>(arrangements: impl Iterator<Item = (&'name str, &'name DockLayout)>, can_choose_places: bool) -> Value {
-    let sections = arrangements.map(|(name, layout)| (name.to_owned(), to_section(&StoredToolWindows::of(layout, can_choose_places))));
+/// Returns what is kept of `arrangements`, each with its name. A place without a monitor is only kept when `is_place_kept`.
+fn arrangements_section<'name>(arrangements: impl Iterator<Item = (&'name str, &'name DockLayout)>, is_place_kept: bool) -> Value {
+    let sections = arrangements.map(|(name, layout)| (name.to_owned(), to_section(&StoredToolWindows::of(layout, is_place_kept))));
     Value::Object(sections.collect())
 }
 

@@ -18,9 +18,9 @@ use rustide_commands::{Command, CommandArguments, CommandId, CommandOutcome};
 use rustide_text::{ByteOffset, LineIndex, TextPosition};
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, CommandDispatcher, DockSide, DockingService, DocumentEditorFactory, DocumentEntry, DocumentWell, MainWindow, SHOW_TOOL_WINDOW, SelectedItems,
-    SolutionService, StateRegistry, StatusMessage, ToolWindowEntry, ToolWindowId, ToolWindowSaving, install_key_bindings, register_docking_commands,
-    register_document_editor, register_shell_commands, register_shell_states, register_tool_window, tool_window,
+    ActiveTheme, CommandDispatcher, DockSide, DockingService, DocumentEditorFactory, DocumentEntry, DocumentWell, FloatingHost, MainWindow, SHOW_TOOL_WINDOW,
+    SelectedItems, SolutionService, StateRegistry, StatusMessage, ToolWindowEntry, ToolWindowId, ToolWindowSaving, install_key_bindings,
+    register_docking_commands, register_document_editor, register_shell_commands, register_shell_states, register_tool_window, tool_window,
 };
 use rustide_workspace::HostLaunchOptions;
 use serde_json::{Value, json};
@@ -87,6 +87,15 @@ impl FileCommandShell {
     ///
     /// Returns why the shell could not be set up.
     pub(crate) fn new() -> Result<Self, String> {
+        Self::with_floating_host(FloatingHost::OwnWindow)
+    }
+
+    /// Does what [`FileCommandShell::new`] does on a desktop where floating tool windows are in `host` (DOCK-070).
+    ///
+    /// # Errors
+    ///
+    /// Returns why the shell could not be set up.
+    pub(crate) fn with_floating_host(host: FloatingHost) -> Result<Self, String> {
         let context = TestAppContext::single();
         let created: Rc<RefCell<Vec<Entity<FakeDocumentView>>>> = Rc::default();
         let factory_created = Rc::clone(&created);
@@ -96,7 +105,7 @@ impl FileCommandShell {
             app.set_global(StatusMessage::default());
             let solution = app.new(|_| SolutionService::new(options));
             let documents = app.new(|_| DocumentWell::new());
-            let docking = app.new(|_| DockingService::new(0.25));
+            let docking = app.new(|_| DockingService::new(0.25).with_floating_host(host));
             register_shell_commands(app, &solution, &documents).map_err(|error| error.to_string())?;
             register_shell_states(app, &solution).map_err(str::to_owned)?;
             register_docking_commands(app, &docking).map_err(|error| error.to_string())?;

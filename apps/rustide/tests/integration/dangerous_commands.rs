@@ -638,6 +638,7 @@ const HARMLESS: &[&str] = &[
     "window.next-document",
     "window.next-split-pane",
     "window.pin-tab",
+    "window.place-floating-tool-window",
     "window.position-menu",
     "window.previous-difference",
     "window.previous-document",

@@ -6,9 +6,9 @@ use gpui::{App, AppContext as _, Context, DisplayId, Entity, FocusHandle, Focusa
 use rustide_workspace::WindowLayoutFile;
 use serde_json::{Value, json};
 
-use super::{MAIN_WINDOW, READING_PATIENCE, StoredLayout, WRITE_DELAY, WindowLayoutStore};
+use super::{MAIN_WINDOW, READING_PATIENCE, StoredLayout, WRITE_DELAY, WindowLayoutStore, keeps_places, tool_windows_section};
 use crate::{
-    DockSide, DockingService, ToolWindowArrangement, ToolWindowEntry, ToolWindowId, stored_main_window::StoredMainWindow,
+    DockSide, DockingService, FloatingBounds, FloatingHost, ToolWindowArrangement, ToolWindowEntry, ToolWindowId, stored_main_window::StoredMainWindow,
     stored_tool_windows::StoredToolWindows, tool_window, window_placing::Placing,
 };
 
@@ -226,4 +226,31 @@ fn follow_main_window_when_the_user_has_not_moved_it_should_keep_the_stored_plac
     assert_eq!(untouched, stored_place);
     assert_eq!((&kept()["width"], &kept()["height"]), (&json!(810), &json!(610)));
     assert_ne!(kept()["monitor"], json!("gone"));
+}
+
+/// Covers DOCK-051 and DOCK-070: where a program cannot choose places, the place of a floating window is only kept when it is one inside the main window.
+#[test]
+fn tool_windows_section_when_places_cannot_be_chosen_should_keep_those_inside_the_main_window() {
+    for (host, expected) in [(FloatingHost::MainWindow, Some(json!(40))), (FloatingHost::OwnWindow, None)] {
+        // Arrange
+        let context = TestAppContext::single();
+        let docking = context.update(|app| {
+            let docking = app.new(|_| DockingService::new(0.25).with_floating_host(host));
+            let view = app.new(|view_context| BlankToolWindow { focus_handle: view_context.focus_handle() });
+            let registered = tool_window(ToolWindowEntry::new("Explorer", &view, app), DockSide::Right);
+            docking.update(app, |service, docking_context| service.register(EXPLORER, registered, docking_context));
+            docking
+        });
+        let bounds = FloatingBounds { x: 40.0, y: 50.0, width: 300.0, height: 200.0 };
+        context.update(|app| docking.update(app, |service, docking_context| service.float(EXPLORER, bounds, docking_context))).expect("the explorer is there");
+
+        // Act
+        let section = context.read(|app| tool_windows_section(&docking, false, app));
+        let is_place_kept = context.read(|app| keeps_places(docking.read(app), false));
+
+        // Assert
+        assert_eq!(section.pointer("/floating/0/x").cloned(), expected, "{host:?}");
+        assert_eq!(section.pointer("/floating/0/width"), Some(&json!(300)), "{host:?}");
+        assert_eq!(is_place_kept, expected.is_some(), "{host:?}: what the arrangements of features go by");
+    }
 }

@@ -378,6 +378,7 @@ const fn dark_metrics() -> ThemeMetrics {
         slid_out_left_splitter_width: LogicalPixels::new(6.0),
         slid_out_smallest_size: LogicalPixels::new(27.0),
         slid_out_visible_behind: LogicalPixels::new(14.0),
+        floating_panel_smallest_width: LogicalPixels::new(100.0),
         status_bar_height: LogicalPixels::new(24.0),
         status_bar_message_left: LogicalPixels::new(28.0),
         status_bar_message_gap: LogicalPixels::new(16.0),

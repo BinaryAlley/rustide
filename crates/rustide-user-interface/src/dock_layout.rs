@@ -115,7 +115,7 @@ impl DockLayout {
         self.previous_group.iter().filter(|(id, left)| **left == group && self.is_floating(**id)).map(|(id, _)| *id).collect()
     }
 
-    /// Returns the floating groups.
+    /// Returns the floating groups. Inside the main window, a later one lies in front of an earlier one (DOCK-070).
     pub fn floating(&self) -> &[FloatingGroup] {
         &self.floating
     }
@@ -518,6 +518,28 @@ impl DockLayout {
     pub fn move_floating(&mut self, group: GroupId, bounds: FloatingBounds) -> Result<(), DockingError> {
         self.floating_group_mut(group)?.bounds = bounds;
         Ok(())
+    }
+
+    /// Puts the floating group `group` at `bounds` of the main window, where no monitor counts (DOCK-070).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DockingError::UnknownGroup`] when no floating group has this number.
+    pub(crate) fn place_in_main_window(&mut self, group: GroupId, bounds: FloatingBounds) -> Result<(), DockingError> {
+        let floating = self.floating_group_mut(group)?;
+        (floating.bounds, floating.monitor) = (bounds, None);
+        Ok(())
+    }
+
+    /// Makes the floating group `group` the last one, which is the one in front inside the main window (DOCK-070), and returns whether that changed anything.
+    pub(crate) fn bring_to_front(&mut self, group: GroupId) -> bool {
+        let Some(position) = self.floating.iter().position(|floating| floating.group.id == group) else { return false };
+        let is_behind = position.saturating_add(1) < self.floating.len();
+        if is_behind {
+            let raised = self.floating.remove(position);
+            self.floating.push(raised);
+        }
+        is_behind
     }
 
     /// Records that the window of the floating group `group` is on `monitor`, whose logical pixels its place counts in (DOCK-043).

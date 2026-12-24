@@ -49,12 +49,12 @@ pub struct ToolWindowGroup {
     pub is_auto_hidden: bool,
 }
 
-/// A tool window group floating in its own window (DOCK-009).
+/// A tool window group floating in its own window (DOCK-009), or as a panel inside the main window (DOCK-070).
 #[derive(Debug, Clone, PartialEq)]
 pub struct FloatingGroup {
     /// The group.
     pub group: ToolWindowGroup,
-    /// Where its window is, in logical pixels of its monitor.
+    /// Where its window is, in logical pixels of its monitor, or where its panel is in the main window.
     pub bounds: FloatingBounds,
     /// The monitor that its window is on; `None` when only the place is known.
     pub monitor: Option<MonitorId>,
@@ -63,7 +63,7 @@ pub struct FloatingGroup {
 /// Where a floating window opens when nobody says where.
 pub(crate) const FLOATING_ORIGIN: (f32, f32) = (200.0, 150.0);
 
-/// The position and size of a floating window, in logical pixels on the screen.
+/// The position and size of a floating window, in logical pixels on the screen, or in the main window when it is a panel there (DOCK-070).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FloatingBounds {
     /// The left edge.

@@ -12,6 +12,7 @@ use crate::{
     DebugService, DockArea, DockingEvent, DockingService, DocumentWell, DotGripOrientation, MenuChoice, MenuPopup, MenuPopupEvent, MenuStrip, ModalDialog,
     NAVIGATE_BACKWARD, NAVIGATE_FORWARD, NAVIGATION_HISTORY_LIST, NEW_PROJECT_LIST, NavigationService, QuestionId, QuestionService, REDO_LIST, SolutionService,
     StatusMessage, ToolbarItem, UNDO_LIST, UndoDirection, WindowActivation, dot_grip,
+    floating_panels::FloatingPanels,
     focus_holder::FocusHolder,
     icon,
     key_bindings::run_shortcut,
@@ -61,6 +62,8 @@ pub struct MainWindow {
     menu_strip: Entity<MenuStrip>,
     /// The docked tool windows around the document well.
     dock_area: Entity<DockArea>,
+    /// The floating tool windows that are inside this window, where they are (DOCK-070).
+    floating_panels: Entity<FloatingPanels>,
     /// The open solution.
     solution: Entity<SolutionService>,
     /// The question whose dialog is open, and that dialog.
@@ -99,7 +102,8 @@ impl MainWindow {
     ) -> Self {
         let menu_strip = context.new(|strip_context| MenuStrip::reading(menus_with_groups, strip_context));
         let focus_subscriptions = Self::watch_focus(&docking, window, context);
-        let dock_area = context.new(|area_context| DockArea::new(docking, documents.clone(), window, area_context));
+        let dock_area = context.new(|area_context| DockArea::new(docking.clone(), documents.clone(), window, area_context));
+        let floating_panels = context.new(|panels_context| FloatingPanels::new(docking, dock_area.clone(), panels_context));
         window
             .on_window_should_close(context, |_, close_app| CommandDispatcher::run(EXIT, &CommandArguments::default(), close_app) == CommandOutcome::Completed);
         let focus_handle = context.focus_handle();
@@ -128,6 +132,7 @@ impl MainWindow {
         Self {
             menu_strip,
             dock_area,
+            floating_panels,
             solution,
             question_dialog: None,
             history_list: ToolbarList::default(),
@@ -413,6 +418,8 @@ impl Render for MainWindow {
             .child(div().h(px(metrics.toolbar_gap.get())).flex_none())
             .child(div().flex_1().min_h_0().child(self.dock_area.clone()))
             .child(status_bar)
+            // What comes after them, and everything that is drawn later, such as menus, tooltips and the dock guides, lies above the panels.
+            .child(self.floating_panels.clone())
             .children(self.history_list.popup())
             .children(self.new_project_list.popup())
             .children(self.undo_list.popup())

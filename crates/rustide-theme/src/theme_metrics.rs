@@ -35,6 +35,8 @@ pub struct ThemeMetrics {
     pub slid_out_smallest_size: LogicalPixels,
     /// How much of what lies behind such a window stays visible beyond its splitter, however large it is (DOCK-060).
     pub slid_out_visible_behind: LogicalPixels,
+    /// The least width of a floating tool window inside the main window (DOCK-070). Its least height is that of a window that is slid into view.
+    pub floating_panel_smallest_width: LogicalPixels,
     /// The status bar.
     pub status_bar_height: LogicalPixels,
     /// Where the status bar's message begins, from the window's left edge (MAINWIN-034).

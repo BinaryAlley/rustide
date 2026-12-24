@@ -11,9 +11,9 @@ use rustide_commands::{CommandId, Guarded};
 use serde_json::{Value, json};
 
 use crate::{
-    ActiveTheme, DefaultPlace, DockLayout, DockTarget, DockingError, FloatingBounds, GroupId, ModalDialog, MonitorId, SavableCheck, ToolWindowArrangement,
-    ToolWindowEntry, ToolWindowId, ToolWindowNavigation, ToolWindowSaving, ToolWindowText, WindowActivation, dock_node::SlidOutSize, share_number,
-    text_field_in_use::TextFieldInUse, tool_window_in_use::ToolWindowInUse,
+    ActiveTheme, DefaultPlace, DockLayout, DockTarget, DockingError, FloatingBounds, FloatingGroup, FloatingHost, GroupId, ModalDialog, MonitorId,
+    SavableCheck, ToolWindowArrangement, ToolWindowEntry, ToolWindowId, ToolWindowNavigation, ToolWindowSaving, ToolWindowText, WindowActivation,
+    dock_node::SlidOutSize, share_number, text_field_in_use::TextFieldInUse, tool_window_in_use::ToolWindowInUse,
 };
 
 /// A tool window a feature registered, with the place it has when first shown.
@@ -170,6 +170,8 @@ pub struct DockingService {
     opening_behind: BTreeSet<GroupId>,
     /// The share of the main window a window docked along an edge takes.
     edge_share: f32,
+    /// What floating tool windows are in. It is decided once, before anything floats.
+    floating_host: FloatingHost,
     /// The registered tool windows, by identifier, in registration order of their identifiers.
     tool_windows: BTreeMap<ToolWindowId, RegisteredToolWindow>,
     /// The tool window last given the focus, which commands without a tool window argument act on.
@@ -183,7 +185,7 @@ pub struct DockingService {
 impl EventEmitter<DockingEvent> for DockingService {}
 
 impl DockingService {
-    /// Creates a service with no tool windows. A window docked along an edge takes `edge_share` of the main window.
+    /// Creates a service with no tool windows. A window docked along an edge takes `edge_share` of the main window. Floating ones have windows of their own.
     pub fn new(edge_share: f32) -> Self {
         Self {
             layout: DockLayout::new(edge_share),
@@ -192,11 +194,19 @@ impl DockingService {
             switch_count: 0,
             opening_behind: BTreeSet::new(),
             edge_share,
+            floating_host: FloatingHost::OwnWindow,
             tool_windows: BTreeMap::new(),
             active: None,
             slid_out: None,
             reset_count: 0,
         }
+    }
+
+    /// Returns the service with floating tool windows in `host`, for one that nothing was registered with yet (DOCK-070).
+    #[must_use]
+    pub const fn with_floating_host(mut self, host: FloatingHost) -> Self {
+        self.floating_host = host;
+        self
     }
 
     /// Returns the layout of the arrangement in force.
@@ -223,6 +233,16 @@ impl DockingService {
     /// Returns how often another arrangement came into force. What acts on a pane or a tab, such as a drag, is over when this changes.
     pub(crate) const fn switch_count(&self) -> usize {
         self.switch_count
+    }
+
+    /// Returns what floating tool windows are in (DOCK-070).
+    pub const fn floating_host(&self) -> FloatingHost {
+        self.floating_host
+    }
+
+    /// Returns the floating group `group` if one of its windows is open.
+    pub(crate) fn open_floating_group(&self, group: GroupId) -> Option<&FloatingGroup> {
+        self.layout.floating().iter().find(|floating| floating.group.id == group && !self.layout.open_windows(&floating.group).is_empty())
     }
 
     /// Returns the registered tool window `id`.
@@ -324,6 +344,7 @@ impl DockingService {
     pub fn show(&mut self, id: ToolWindowId, context: &mut Context<'_, Self>) -> Result<(), DockingError> {
         let place = self.registered(id)?.default_place;
         self.layout.show(id, place);
+        self.raise(id);
         self.slid_out = self.layout.is_auto_hidden(id).then_some(id);
         self.active = Some(id);
         self.request_focus(id, context);
@@ -401,6 +422,10 @@ impl DockingService {
             self.slid_out = Some(id);
         }
         let in_use = ToolWindowInUse::current(app).filter(|current| *current != id);
+        self.raise(id);
+        if let Some(current) = in_use {
+            self.raise(current);
+        }
         Ok(in_use.is_some() && [covered, slid_in].contains(&in_use))
     }
 
@@ -484,6 +509,7 @@ impl DockingService {
     pub fn dock(&mut self, id: ToolWindowId, target: DockTarget, context: &mut Context<'_, Self>) -> Result<(), DockingError> {
         self.registered(id)?;
         self.layout.dock(id, target)?;
+        self.raise(id);
         self.slid_out = None;
         self.active = Some(id);
         self.request_focus(id, context);
@@ -502,6 +528,7 @@ impl DockingService {
         self.layout.dock_group(group, target)?;
         self.slid_out = None;
         if let Some(in_view) = shown {
+            self.raise(in_view);
             self.active = Some(in_view);
             self.request_focus(in_view, context);
         }
@@ -546,6 +573,36 @@ impl DockingService {
         self.request_focus(id, context);
         context.notify();
         Ok(())
+    }
+
+    /// Puts the floating panel of `id` at `place` of the main window, at least as large as the least size of the theme (DOCK-070). Where the main window has
+    /// less room, it is shown moved inward and smaller.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DockingError::InOwnWindow`] where floating tool windows are windows of the desktop, [`DockingError::NotFloating`] when `id` does not float,
+    /// and [`DockingError::UnknownToolWindow`] when it is in no group.
+    pub fn place_floating(&mut self, id: ToolWindowId, place: FloatingBounds, context: &mut Context<'_, Self>) -> Result<(), DockingError> {
+        if self.floating_host == FloatingHost::OwnWindow {
+            return Err(DockingError::InOwnWindow { id: id.to_string() });
+        }
+        let group = self.layout.group_of(id).ok_or_else(|| DockingError::UnknownToolWindow { id: id.to_string() })?.id;
+        if !self.layout.is_floating(id) {
+            return Err(DockingError::NotFloating { id: id.to_string() });
+        }
+        let metrics = ActiveTheme::of(context).metrics;
+        let (least_width, least_height) = (metrics.floating_panel_smallest_width.get(), metrics.slid_out_smallest_size.get());
+        self.layout.place_in_main_window(group, FloatingBounds { width: place.width.max(least_width), height: place.height.max(least_height), ..place })?;
+        context.notify();
+        Ok(())
+    }
+
+    /// Puts the floating panel of `group` in front of the others, because the user pressed the mouse on it (DOCK-070). Nothing happens where floating tool
+    /// windows are windows of the desktop, which does this itself.
+    pub(crate) fn bring_panel_to_front(&mut self, group: GroupId, context: &mut Context<'_, Self>) {
+        if self.floating_host == FloatingHost::MainWindow && self.layout.bring_to_front(group) {
+            context.notify();
+        }
     }
 
     /// Records the new bounds of a floating group.
@@ -601,6 +658,9 @@ impl DockingService {
             return Err(DockingError::UnknownToolWindow { id: id.to_string() });
         }
         self.active = Some(id);
+        if self.raise(id) {
+            context.notify();
+        }
         context.emit(DockingEvent::PositionMenuRequested(id));
         Ok(())
     }
@@ -680,6 +740,7 @@ impl DockingService {
         let in_use = ToolWindowInUse::current(context).filter(|id| self.layout.is_open(*id));
         if let Some(id) = in_use {
             self.layout.select(id);
+            self.raise(id);
             self.active = Some(id);
             // Where it stays in the same window of the operating system, the focus and the text field in use stay by themselves.
             if floating_group_of(&left, id) != floating_group_of(&self.layout, id) {
@@ -734,8 +795,8 @@ impl DockingService {
     }
 
     /// Returns the docking state automation shows: the name of the arrangement in force, if it is that of a feature, the layout, the registered windows, the
-    /// active and slid-out ones, and the size that the slid-out one was resized to. A title that not everybody may read is replaced by the short one, whoever
-    /// reads.
+    /// active and slid-out ones, the size that the slid-out one was resized to, and what floating ones are in. A title that not everybody may read is replaced
+    /// by the short one, whoever reads.
     pub fn to_json(&self) -> Value {
         json!({
             "arrangement": self.arrangement().map(|arrangement| arrangement.name),
@@ -749,6 +810,7 @@ impl DockingService {
             "active": self.active.map(ToolWindowId::as_str),
             "slidOut": self.slid_out.map(ToolWindowId::as_str),
             "slidOutSize": self.slid_out_size().map(share_number),
+            "floatingIn": self.floating_host.name(),
         })
     }
 
@@ -760,6 +822,13 @@ impl DockingService {
         ToolWindowInUse::enter(context, id);
         TextFieldInUse::leave(context);
         context.emit(DockingEvent::FocusRequested(id));
+    }
+
+    /// Puts the panel of `id` in front of the others if it floats inside the main window (DOCK-070). Returns whether that changed anything,
+    /// which the caller tells the observers.
+    fn raise(&mut self, id: ToolWindowId) -> bool {
+        let group = self.layout.group_of(id).map(|group| group.id);
+        self.floating_host == FloatingHost::MainWindow && group.is_some_and(|found| self.layout.bring_to_front(found))
     }
 
     /// Returns the registered tool window `id`, or an error.

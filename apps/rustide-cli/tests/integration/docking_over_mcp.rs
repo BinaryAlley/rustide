@@ -87,3 +87,24 @@ fn serve_mcp_when_an_agent_docks_a_whole_floating_group_should_dock_all_its_tabs
     let beside = documents_in(&at(&after, "/layout/docked")).and_then(|(_, before)| before);
     assert_eq!((beside, group_of_explorer(&after)), (Some(json!(["solution-explorer", "output"])), None), "{after}");
 }
+
+/// Covers DOCK-070: an agent sees where floating windows are, and is told why it cannot move one that is a window of the desktop. The desktop of the headless
+/// workbench tells the places of windows.
+#[test]
+fn serve_mcp_when_an_agent_moves_a_floating_window_of_the_desktop_should_be_told_why_not() {
+    // Arrange
+    let mut files = SolutionOnDisk::new();
+    files.write("Shop/App/Cart.cs", "class Cart;\n");
+    files.add_project("App", &["Shop/App/Cart.cs"]);
+    let shared = SharedWorkbench::new(&files, Vec::new()).expect("the workbench can be made");
+    let floated = shared.agent_call("command_window_float", json!({ "toolWindow": "solution-explorer" }));
+    let (before, _) = shared.agent_call(DOCKING, json!({}));
+
+    // Act
+    let moved = shared.agent_call("command_window_place-floating-tool-window", json!({ "toolWindow": "solution-explorer", "x": "10" }));
+
+    // Assert
+    let (after, _) = shared.agent_call(DOCKING, json!({}));
+    assert!(!floated.1 && moved.1 && moved.0.to_string().contains("window of the desktop"), "{floated:?}, {moved:?}");
+    assert_eq!((at(&after, "/floatingIn"), at(&after, "/layout")), (json!("own-windows"), at(&before, "/layout")));
+}

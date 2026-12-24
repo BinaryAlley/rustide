@@ -7,7 +7,7 @@ use rustide_commands::{Command, CommandArguments, CommandId, CommandOutcome};
 use serde_json::json;
 
 use crate::{
-    CommandDispatcher, DefaultPlace, DockSide, DockingError, DockingService, FloatingBounds, RegisteredToolWindow, TextField, TextFieldStyle,
+    CommandDispatcher, DefaultPlace, DockSide, DockingError, DockingService, FloatingBounds, FloatingHost, RegisteredToolWindow, TextField, TextFieldStyle,
     ToolWindowArrangement, ToolWindowEntry, ToolWindowId, register_tool_window, show_tool_window, stored_tool_windows::StoredToolWindows,
     text_field_in_use::TextFieldInUse, tool_window, tool_window_in_use::ToolWindowInUse,
 };
@@ -374,5 +374,30 @@ fn restore_when_a_slid_out_window_was_resized_should_have_the_size_of_the_stored
         let shown = context.update(|app| docking.update(app, |service, docking_context| service.show(FILES, docking_context)));
         assert_eq!((resized, shown), (Ok(()), Ok(())), "{case}");
         assert_eq!(context.read(|app| (docking.read(app).slid_out(), docking.read(app).slid_out_size())), (Some(FILES), expected), "{case}");
+    }
+}
+
+/// Covers DOCK-070: only panels inside the main window have an order that a press changes. Windows of the desktop are put in front by the desktop.
+#[test]
+fn bring_panel_to_front_when_floating_windows_are_panels_or_not_should_change_the_order_or_not() {
+    for (host, expected) in [(FloatingHost::MainWindow, [FILES, OUTPUT]), (FloatingHost::OwnWindow, [OUTPUT, FILES])] {
+        // Arrange
+        let context = TestAppContext::single();
+        let docking = context.update(|app| {
+            let docking = app.new(|_| DockingService::new(0.25).with_floating_host(host));
+            for id in [OUTPUT, FILES] {
+                register(&docking, id, DefaultPlace::Floating { width: 300, height: 200, dock_beside: FILES }, app);
+            }
+            docking
+        });
+        let group = context.read(|app| docking.read(app).layout().group_of(OUTPUT).map(|group| group.id)).expect("the output floats");
+
+        // Act
+        context.update(|app| docking.update(app, |service, docking_context| service.bring_panel_to_front(group, docking_context)));
+
+        // Assert
+        let order: Vec<ToolWindowId> =
+            context.read(|app| docking.read(app).layout().floating().iter().flat_map(|floating| floating.group.windows.clone()).collect());
+        assert_eq!(order, expected, "{host:?}");
     }
 }

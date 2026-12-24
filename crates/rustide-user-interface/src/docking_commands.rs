@@ -7,7 +7,7 @@ use gpui::{App, Entity};
 use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandParameter, ParameterKind};
 
 use crate::{
-    CommandDispatcher, CommandHandler, DefaultPlace, DockTarget, DockingEvent, DockingService, FloatingBounds, ModalDialog, Monitor, MonitorId,
+    CommandDispatcher, CommandHandler, DefaultPlace, DockTarget, DockingEvent, DockingService, FloatingBounds, FloatingHost, ModalDialog, Monitor, MonitorId,
     NavigationService, RegisteredToolWindow, Setting, SettingsRegistry, StateRegistry, ToolWindowEditCommands, ToolWindowEntry, ToolWindowId, ToolWindowText,
     WindowActivation, dock_layout::LEAST_PANE_SHARE, dock_node::FLOATING_ORIGIN, document_commands::activating, document_editors::activate_again,
     save_service::SaveService, splitter_share::share_argument_from, tool_window_in_use::ToolWindowInUse, window_menu::register_window_menu,
@@ -37,6 +37,9 @@ pub const RESIZE_PANE: CommandId = CommandId::new("window.resize-pane");
 pub const SLIDE_IN: CommandId = CommandId::new("window.slide-in");
 /// Resizes the auto-hidden window that is slid into view: a drag of the splitter beside it (DOCK-060).
 pub const RESIZE_SLID_OUT_WINDOW: CommandId = CommandId::new("window.resize-slid-out-window");
+
+/// Moves and resizes a floating tool window inside the main window: a drag of its title bar or of its edges (DOCK-070).
+pub const PLACE_FLOATING_TOOL_WINDOW: CommandId = CommandId::new("window.place-floating-tool-window");
 
 /// Goes to the active document with the focus: Esc in a tool window, after everything in it that has Esc first (DOCK-059).
 pub const GO_TO_ACTIVE_DOCUMENT: CommandId = CommandId::new("window.go-to-active-document");
@@ -78,13 +81,13 @@ const FLOAT_PARAMETERS: &[CommandParameter] = &[
     },
     CommandParameter {
         name: "x",
-        description: "The left edge of the floating window on the screen, in logical pixels.",
+        description: "The left edge of the floating window on the screen, in logical pixels; in the main window where the state shell.docking says that floating windows are in it.",
         kind: ParameterKind::Text,
         is_required: false,
     },
     CommandParameter {
         name: "y",
-        description: "The top edge of the floating window on the screen, in logical pixels.",
+        description: "The top edge of the floating window on the screen, in logical pixels; in the main window where the state shell.docking says that floating windows are in it.",
         kind: ParameterKind::Text,
         is_required: false,
     },
@@ -92,7 +95,41 @@ const FLOAT_PARAMETERS: &[CommandParameter] = &[
     CommandParameter { name: "height", description: "The height of the floating window, in logical pixels.", kind: ParameterKind::Text, is_required: false },
     CommandParameter {
         name: "monitor",
-        description: "The monitor that the window opens on, as the state shell.docking names it for a floating window. x and y count in the logical pixels of this monitor. The monitor that the place is on when left out.",
+        description: "The monitor that the window opens on, as the state shell.docking names it for a floating window. x and y count in the logical pixels of this monitor. The monitor that the place is on when left out. Not where floating windows are in the main window.",
+        kind: ParameterKind::Text,
+        is_required: false,
+    },
+];
+
+/// The arguments of the command that moves and resizes a floating tool window inside the main window.
+const PLACE_FLOATING_PARAMETERS: &[CommandParameter] = &[
+    CommandParameter {
+        name: "toolWindow",
+        description: "The identifier of the tool window, as the state shell.docking lists it; the active tool window when left out.",
+        kind: ParameterKind::Text,
+        is_required: false,
+    },
+    CommandParameter {
+        name: "x",
+        description: "The left edge in the main window, in logical pixels; as it is when left out.",
+        kind: ParameterKind::Text,
+        is_required: false,
+    },
+    CommandParameter {
+        name: "y",
+        description: "The top edge in the main window, in logical pixels; as it is when left out.",
+        kind: ParameterKind::Text,
+        is_required: false,
+    },
+    CommandParameter {
+        name: "width",
+        description: "The width in logical pixels; as it is when left out. Less than the least one gives it that.",
+        kind: ParameterKind::Text,
+        is_required: false,
+    },
+    CommandParameter {
+        name: "height",
+        description: "The height in logical pixels; as it is when left out. Less than the title bar needs gives it that.",
         kind: ParameterKind::Text,
         is_required: false,
     },
@@ -184,6 +221,9 @@ pub fn register_docking_commands(app: &mut App, docking: &Entity<DockingService>
     let float_docking = docking.clone();
     let float: CommandHandler = Rc::new(move |arguments, handler_app| {
         let id = resolve_tool_window(&float_docking, arguments, handler_app)?;
+        if arguments.get("monitor").is_some() && float_docking.read(handler_app).floating_host() == FloatingHost::MainWindow {
+            return Err("monitor cannot be chosen here, because floating tool windows are inside the main window".to_owned());
+        }
         let monitor = named_monitor(arguments, handler_app)?;
         let bounds = floating_bounds_on(arguments, monitor.as_ref())?;
         let floated = float_docking.update(handler_app, |service, context| match monitor {
@@ -273,11 +313,12 @@ fn register_layout_commands(app: &mut App, docking: &Entity<DockingService>) -> 
     });
     CommandDispatcher::register(app, Command::new(DOCK_TOOL_WINDOW, "Dock Tool Window").with_parameters(DOCK_PARAMETERS), Some(dock_to))?;
     register_resize_commands(app, docking)?;
+    register_place_command(app, docking)?;
     let state_docking = docking.clone();
     StateRegistry::register(
         app,
         "shell.docking",
-        "The tool windows, each with the title of its title bar and that of its tab, and where each one is: the docked layout with its groups and splits, the floating, auto-hidden and closed windows, the active one, and the one that is slid into view with the width or height in pixels that it was resized to. Also the arrangement in force: the name of the one that a feature has switched to, such as debugging during a debugging session, and null for the usual one.",
+        "The tool windows, each with the title of its title bar and that of its tab, and where each one is: the docked layout with its groups and splits, the floating, auto-hidden and closed windows, the active one, and the one that is slid into view with the width or height in pixels that it was resized to. floatingIn says whether floating windows are own-windows of the desktop or panels in the main-window, whose places count from its corner and of which the last one lies in front. Also the arrangement in force: the name of the one that a feature has switched to, such as debugging during a debugging session, and null for the usual one.",
         Rc::new(move |reader_app| state_docking.read(reader_app).to_json()),
     )
     .map_err(|_| CommandError::DuplicateId { id: CommandId::new("shell.docking") })
@@ -301,6 +342,21 @@ fn register_resize_commands(app: &mut App, docking: &Entity<DockingService>) -> 
     });
     let command = Command::new(RESIZE_SLID_OUT_WINDOW, "Resize Slid-Out Tool Window").with_parameters(RESIZE_SLID_OUT_PARAMETERS);
     CommandDispatcher::register(app, command, Some(resize_slid_out))
+}
+
+/// Registers the command that moves and resizes a floating tool window inside the main window (DOCK-070).
+fn register_place_command(app: &mut App, docking: &Entity<DockingService>) -> Result<(), CommandError> {
+    let place_docking = docking.clone();
+    let place: CommandHandler = Rc::new(move |arguments, handler_app| {
+        let id = resolve_tool_window(&place_docking, arguments, handler_app)?;
+        let own = place_docking.read(handler_app).layout().floating().iter().find(|floating| floating.group.windows.contains(&id));
+        // Where it does not float, the service says so, whatever the place would be.
+        let now = own.map_or(FloatingBounds { x: 0.0, y: 0.0, width: 1.0, height: 1.0 }, |floating| floating.bounds);
+        let place = bounds_from(arguments, now)?;
+        place_docking.update(handler_app, |service, context| service.place_floating(id, place, context)).map_err(|error| error.to_string())
+    });
+    let command = Command::new(PLACE_FLOATING_TOOL_WINDOW, "Move Floating Tool Window").with_parameters(PLACE_FLOATING_PARAMETERS);
+    CommandDispatcher::register(app, command, Some(place))
 }
 
 /// Registers the tool window `id` with `docking` at its default place, shown at once unless it floats there, and registers `show_command`,
@@ -430,16 +486,26 @@ fn named_monitor(arguments: &CommandArguments, app: &App) -> Result<Option<Monit
 /// Returns the floating window's bounds from the `x`, `y`, `width` and `height` arguments, each defaulting when left
 /// out.
 fn floating_bounds(arguments: &CommandArguments) -> Result<FloatingBounds, String> {
+    let usual = FloatingBounds { x: FLOATING_ORIGIN.0, y: FLOATING_ORIGIN.1, width: FLOATING_SIZE.0, height: FLOATING_SIZE.1 };
+    bounds_from(arguments, usual)
+}
+
+/// Returns the bounds that the `x`, `y`, `width` and `height` arguments say, each as in `otherwise` when left out.
+///
+/// # Errors
+///
+/// Returns what is wrong when one is no number, or a size is not above zero.
+fn bounds_from(arguments: &CommandArguments, otherwise: FloatingBounds) -> Result<FloatingBounds, String> {
     let read = |name: &str, default: f32| match arguments.get(name) {
         None => Ok(default),
         Some(text) => text.parse::<f32>().ok().filter(|value| value.is_finite()).ok_or_else(|| format!("{name} must be a number")),
     };
-    let width = read("width", FLOATING_SIZE.0)?;
-    let height = read("height", FLOATING_SIZE.1)?;
+    let width = read("width", otherwise.width)?;
+    let height = read("height", otherwise.height)?;
     if width <= 0.0 || height <= 0.0 {
         return Err("width and height must be more than 0".to_owned());
     }
-    Ok(FloatingBounds { x: read("x", FLOATING_ORIGIN.0)?, y: read("y", FLOATING_ORIGIN.1)?, width, height })
+    Ok(FloatingBounds { x: read("x", otherwise.x)?, y: read("y", otherwise.y)?, width, height })
 }
 
 /// Returns [`floating_bounds`] for a window on `monitor`, where what is left out of the place is counted from the corner of that monitor.
