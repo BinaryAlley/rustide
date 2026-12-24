@@ -235,6 +235,16 @@ fn context_menu_when_node_is_the_solution_or_a_solution_folder_should_list_what_
     }
 }
 
+/// Covers SETREE-042: the row below a project that is not loaded stands for nothing that something could be done with.
+#[test]
+fn context_menu_when_the_node_repeats_the_text_of_a_project_should_be_empty() {
+    // Act
+    let items = context_menu(NodeKind::UnloadedProjectText, false);
+
+    // Assert
+    assert!(items.is_empty(), "{items:?}");
+}
+
 /// Covers the edge case "The project is still loading or failed to load" and FILEOP-007.
 #[test]
 fn context_menu_when_node_takes_no_items_should_offer_no_new_item() {

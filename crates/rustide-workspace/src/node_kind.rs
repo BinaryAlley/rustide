@@ -13,6 +13,8 @@ pub enum NodeKind {
     Project(ProjectKind),
     /// A project that could not be loaded.
     FailedProject,
+    /// The one row below a project that is not loaded. It repeats the project's text and stands for nothing on the disk (SETREE-042).
+    UnloadedProjectText,
     /// The Dependencies node of an SDK-style project.
     Dependencies,
     /// A group under Dependencies.

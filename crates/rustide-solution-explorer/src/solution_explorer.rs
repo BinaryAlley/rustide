@@ -442,21 +442,20 @@ impl SolutionExplorer {
     }
 
     /// Returns the status glyph of the node `node`: the first provider's status for its path, for a file, a folder (the padlock while known and unchanged), a
-    /// project (judged by its own file) and the solution (judged by its own file), and none for virtual or non-file nodes and while no provider has a state
-    /// (GITLINK-020, GITLINK-021, GITLINK-022).
+    /// project (judged by its own file) and the solution (judged by its own file), and none for virtual or non-file nodes, for a project that is not loaded
+    /// (SETREE-042) and while no provider has a state (GITLINK-020, GITLINK-021, GITLINK-022).
     fn node_status(&self, node: &SolutionNode, app: &App) -> Option<TreeStatus> {
         match node.kind() {
-            NodeKind::File(_)
-            | NodeKind::Solution
-            | NodeKind::Project(_)
-            | NodeKind::FailedProject
-            | NodeKind::Folder
-            | NodeKind::PropertiesFolder
-            | NodeKind::WebRootFolder => {
+            NodeKind::File(_) | NodeKind::Solution | NodeKind::Project(_) | NodeKind::Folder | NodeKind::PropertiesFolder | NodeKind::WebRootFolder => {
                 let path = node.path()?;
                 self.providers.read(app).all().iter().find_map(|provider| (provider.file_status)(path, app))
             }
-            NodeKind::SolutionFolder | NodeKind::Dependencies | NodeKind::DependencyGroup(_) | NodeKind::Dependency(_) => None,
+            NodeKind::SolutionFolder
+            | NodeKind::FailedProject
+            | NodeKind::UnloadedProjectText
+            | NodeKind::Dependencies
+            | NodeKind::DependencyGroup(_)
+            | NodeKind::Dependency(_) => None,
         }
     }
 
@@ -783,13 +782,14 @@ enum OpenedNode {
 }
 
 /// Returns the command that Enter and a double click on the node `node_id` of `tree` run (SETREE-033, SETREE-034), or `None` when they do nothing: a file
-/// opens, a project opens its project file when the setting says so, and any other node with children expands or collapses, but not the solution.
+/// opens, a project that is not known to have failed opens its project file when the setting says so, and any other node with children expands or collapses,
+/// but not the solution.
 fn activation_of(tree: &ExplorerTree, node_id: NodeId, app: &App) -> Option<CommandId> {
     let kind = tree.node(node_id)?.kind();
     if matches!(kind, NodeKind::File(_)) {
         return Some(OPEN);
     }
-    if matches!(kind, NodeKind::Project(_) | NodeKind::FailedProject) && SettingsRegistry::get(app, &OPENS_PROJECT_FILES) {
+    if matches!(kind, NodeKind::Project(_)) && SettingsRegistry::get(app, &OPENS_PROJECT_FILES) {
         return Some(EDIT_PROJECT_FILE);
     }
     if kind == NodeKind::Solution || !tree.has_children(node_id) {

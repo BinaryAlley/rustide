@@ -53,6 +53,9 @@ pub const fn project_icon(kind: ProjectKind) -> &'static str {
     }
 }
 
+/// The name of the icon of a project that failed to load, whatever its kind (SETREE-042).
+pub const FAILED_PROJECT_ICON: &str = "failed-project";
+
 /// Returns the name of the glyph of an error, a warning or a message, wherever one is listed (THEMEDARK-216).
 pub const fn severity_icon(severity: Severity) -> &'static str {
     match severity {

@@ -81,6 +81,17 @@ Examples in this spec use a neutral solution: `SampleSolution` with a web projec
   solution folders and files.
 - **SETREE-018** — A project shows its name without the project file's extension, and an icon that depends on the
   kind of project (see Icons): class library, web application, test project.
+- **SETREE-042** — **A project that is not loaded**, because it failed to load or because the user unloaded it, shows its
+  name with ` (unloaded)` after it, such as `Sample.Library (unloaded)`, in the same near-white as other rows, and an icon
+  of its own instead of the one of its kind (see Icons) (observed 2026-12-23).
+  - It has a chevron, and is collapsed at first. Expanding it shows one row without an icon that repeats the text of the
+    project, and none of its files (observed 2026-12-23). The place of the icon stays empty, so that the text starts where
+    that of other rows at its depth does (decision). That row stands for nothing on the disk: it has no context menu, Enter
+    does nothing on it, and a search does not find it beside the project (decision).
+  - It has no status glyph (observed 2026-12-23).
+  - Neither row says why the project failed to load, and neither has a tooltip (observed 2026-12-23). The reason is in the
+    state `shell.solution`, with the project, as `message` (decision).
+  - Rustide has no command that unloads a project yet, so today every such project failed to load.
 - **SETREE-019** — A folder inside a project shows its name and the folder icon.
 - **SETREE-020** — A folder icon looks the same whether the folder is expanded or collapsed. This holds for solution
   folders and for project folders.
@@ -102,7 +113,9 @@ Examples in this spec use a neutral solution: `SampleSolution` with a web projec
 ### Order
 
 - **SETREE-027** — Under the solution, solution folders come first, then projects. Each group is in the order of names
-  (SETREE-038), for example `build`, `docs`, `Solution Items`, `src`.
+  (SETREE-038), for example `build`, `docs`, `Solution Items`, `src`. Projects that failed to load come after all other
+  projects (observed 2026-12-23, directly under the solution; that it is the same in a solution folder is a decision), in
+  the order of names among themselves (decision).
 - **SETREE-028** — Under a project, the special nodes come first in this order: **Dependencies**, **Properties**,
   **wwwroot** (where present). Then the project's folders in the order of names (SETREE-038), then its files in that
   order.
@@ -144,6 +157,7 @@ Examples in this spec use a neutral solution: `SampleSolution` with a web projec
   |---|---|
   | File | opens it in its editor, which gets the focus (observed, SESEARCH-021 and SESEARCH-050) |
   | Project | opens its project file (SETREE-034) |
+  | Project that is not loaded | expands or collapses it (observed for Enter 2026-12-23; the double click inferred) |
   | Any other node with children | expands or collapses it (Enter on a folder observed, SESEARCH-021; the rest inferred) |
   | The solution, and a node without children | nothing (observed for a double click on the solution 2026-12-23; the rest inferred) |
 
@@ -158,8 +172,9 @@ Examples in this spec use a neutral solution: `SampleSolution` with a web projec
     no children. Both work on every node but the solution, which is always expanded, and with either value of the
     setting (decision, as in the options window's tree, OPTIONS-066). Opening the project file does not change whether
     the project is expanded.
-  - "When supported": Rustide edits a project file while the project is loaded, so it works for every project, also for
-    one that failed to load (decision). If the file is missing or cannot be opened, the message is that of opening any
+  - "When supported": Rustide edits a project file while the project is loaded or still loading. A project that is not
+    loaded expands or collapses instead (observed 2026-12-23), whatever the setting says; "Edit Project File" in its context
+    menu goes on to open its file (decision). If the file is missing or cannot be opened, the message is that of opening any
     file (decision).
   - In the searched tree it is the same (SESEARCH-026). `solution-explorer.open` goes on to refuse nodes that are no
     files; a project's file is opened by `solution-explorer.edit-project-file` (decision).
@@ -209,6 +224,8 @@ drawings must be our own and visibly different in detail.
 | Class library project (C#) | A light gray rectangular frame with a green "C#" mark inside. |
 | Web application project | A window outline (light gray, with a title strip) with a blue globe over its lower left corner. |
 | Test project | A window outline (light gray) with a green laboratory flask over its lower left corner. |
+| Project that failed to load | Two overlapping light gray window outlines with a blue disc over the lower right corner, in which there is a mark. |
+| Project unloaded by the user | The same two window outlines without the disc. |
 | Dependencies | Three small light gray boxes joined by connector lines, like a tiny dependency graph. |
 | Analyzers group | A few short horizontal light gray lines with a small marker, like a checklist. |
 | Frameworks group | A small light gray box with a dotted row inside. |

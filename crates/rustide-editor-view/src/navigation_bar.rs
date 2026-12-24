@@ -18,10 +18,10 @@ use rustide_language::Accessibility;
 use rustide_text::{ByteOffset, TextVersion};
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, CommandDispatcher, CommandHandler, RowHighlight, Setting, SettingsRegistry, SolutionService, TooltipView, dotted_outline, icon,
-    pointer_capture, popup_backdrop, project_icon, text_width, to_color, to_pixels, triangle,
+    ActiveTheme, CommandDispatcher, CommandHandler, FAILED_PROJECT_ICON, RowHighlight, Setting, SettingsRegistry, SolutionService, TooltipView, dotted_outline,
+    icon, pointer_capture, popup_backdrop, project_icon, text_width, to_color, to_pixels, triangle,
 };
-use rustide_workspace::{NodeKind, ProjectKind};
+use rustide_workspace::NodeKind;
 use serde_json::{Value, json};
 
 use crate::{
@@ -553,8 +553,9 @@ fn project_entries(path: &Path, app: &App) -> Vec<NavigationEntry> {
             let node = tree.node(node_id)?;
             let icon = match node.kind() {
                 NodeKind::Project(kind) => project_icon(kind),
-                NodeKind::FailedProject => project_icon(ProjectKind::Other),
+                NodeKind::FailedProject => FAILED_PROJECT_ICON,
                 NodeKind::Solution
+                | NodeKind::UnloadedProjectText
                 | NodeKind::SolutionFolder
                 | NodeKind::Dependencies
                 | NodeKind::DependencyGroup(_)

@@ -88,6 +88,7 @@ impl SolutionTree {
                 node.path().is_some_and(|own| normalize_lexically(own) == file) || self.project_files.get(&node_id).is_some_and(|files| files.contains(&file))
             }
             NodeKind::SolutionFolder
+            | NodeKind::UnloadedProjectText
             | NodeKind::Dependencies
             | NodeKind::DependencyGroup(_)
             | NodeKind::Dependency(_)

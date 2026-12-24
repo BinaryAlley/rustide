@@ -365,7 +365,7 @@ pub use folder_place::FolderPlace;
 pub use global_action::ChangedFile;
 pub use global_actions::GlobalActions;
 pub use group_place::GroupPlace;
-pub use icon::{file_icon, icon, icon_asset_path, icon_of_size, project_icon, severity_icon};
+pub use icon::{FAILED_PROJECT_ICON, file_icon, icon, icon_asset_path, icon_of_size, project_icon, severity_icon};
 pub use key_bindings::{RunCommandAction, install_key_bindings};
 pub use language_host::LanguageHost;
 pub use language_knowledge::LanguageKnowledge;

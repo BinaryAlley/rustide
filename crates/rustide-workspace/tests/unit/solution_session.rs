@@ -113,7 +113,47 @@ fn apply_project_outcome_when_evaluation_failed_should_mark_the_project_and_lowe
     let tree = session.build_tree();
     assert!(is_known);
     assert_eq!(tree.node(tree.root()).map(SolutionNode::text), Some("Solution 'SampleSolution' (1 of 2 projects)"));
-    assert!(child_texts(&tree, tree.root()).contains(&"Sample.Library (failed to load)".to_owned()));
+    assert!(child_texts(&tree, tree.root()).contains(&"Sample.Library (unloaded)".to_owned()));
+}
+
+/// Covers SETREE-042: below a project that failed to load there is one row, which repeats its text and stands for no file.
+#[test]
+fn build_tree_when_a_project_failed_to_load_should_have_one_row_below_it_that_repeats_its_text() {
+    // Arrange
+    let mut session = SolutionSession::new(sample_solution());
+    session.apply_project_outcome(&library_path(), ProjectEvaluationOutcome::Failed { message: "broken".to_owned() });
+
+    // Act
+    let tree = session.build_tree();
+
+    // Assert
+    let failed = node_called(&tree, "Sample.Library (unloaded)");
+    assert_eq!(child_texts(&tree, failed), ["Sample.Library (unloaded)"]);
+    let row = tree.node(failed).and_then(|project| tree.node(*project.children().first()?)).expect("the project has a row below it");
+    assert_eq!((row.path(), row.children()), (None, &[][..]));
+    assert_ne!(Some(row.key()), tree.node(failed).map(SolutionNode::key));
+}
+
+/// Covers SETREE-027: projects that failed to load come after the others of the same solution folder, in the order of names, and before its files.
+#[test]
+fn build_tree_when_projects_failed_to_load_should_place_them_after_the_others() {
+    // Arrange
+    let text = r#"<Solution>
+  <Folder Name="/src/"><Project Path="d/Delta.csproj" /><Project Path="e/Epsilon.csproj" /><File Path="notes.md" /></Folder>
+  <Project Path="b/Beta.csproj" /><Project Path="a/alpha.csproj" /><Project Path="c/Core.csproj" />
+</Solution>"#;
+    let mut session = SolutionSession::new(SolutionFile::parse(Path::new("/solutions/Order.slnx"), text).expect("the sample is a valid slnx file"));
+    for path in ["b/Beta.csproj", "a/alpha.csproj", "d/Delta.csproj"] {
+        let path = resolve_path(Path::new("/solutions"), path);
+        assert!(session.apply_project_outcome(&path, ProjectEvaluationOutcome::Failed { message: "broken".to_owned() }));
+    }
+
+    // Act
+    let tree = session.build_tree();
+
+    // Assert
+    assert_eq!(child_texts(&tree, tree.root()), ["src", "Core", "alpha (unloaded)", "Beta (unloaded)"]);
+    assert_eq!(child_texts(&tree, node_called(&tree, "src")), ["Epsilon", "Delta (unloaded)", "notes.md"]);
 }
 
 #[test]
@@ -285,7 +325,7 @@ fn contains_file_when_a_loaded_project_fails_later_should_know_only_its_project_
 
     // Assert
     let after = session.build_tree();
-    let failed = node_called(&after, "Sample.Library (failed to load)");
+    let failed = node_called(&after, "Sample.Library (unloaded)");
     assert!(is_known);
     assert!(before.contains_file(before.root(), &library_file), "an earlier tree keeps what it knew");
     assert!(!after.contains_file(after.root(), &library_file));

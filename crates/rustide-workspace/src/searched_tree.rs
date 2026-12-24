@@ -8,7 +8,7 @@ use std::{
 
 use rustide_text::ByteOffset;
 
-use crate::{NodeId, SearchQuery, SolutionNode, SolutionTree};
+use crate::{NodeId, NodeKind, SearchQuery, SolutionNode, SolutionTree};
 
 /// What a search shows of a [`SolutionTree`]: the nodes whose text matches a [`SearchQuery`] and, above each, its parents up to the solution
 /// (SESEARCH-040 to SESEARCH-042).
@@ -63,7 +63,10 @@ impl SearchedTree {
                 continue;
             }
             let Some(node) = tree.node(node_id) else { continue };
-            if let Some(found) = self.query.find_in(node.text()) {
+            // The row below a project that is not loaded says the same as the project, which is found already (SETREE-042).
+            if node.kind() != NodeKind::UnloadedProjectText
+                && let Some(found) = self.query.find_in(node.text())
+            {
                 self.add_match(node_id, found);
             }
             if let Some(included) = &self.included {

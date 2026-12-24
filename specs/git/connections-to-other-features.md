@@ -87,7 +87,7 @@ the extension point it needs exists ([shared-behavior.md](shared-behavior.md), S
   question 16 of [../solution-explorer/tree.md](../solution-explorer/tree.md) as far as public sources allow.
 - **GITLINK-021** (L2) — **A node above files** is judged by its own path: a folder shows the padlock while it is known
   and unchanged, even when a file in it is modified, new or deleted; a project and the solution show the state of their
-  own file only, so a project with a changed file in it has the padlock (operator, 2026-12-21, in a side-by-side
+  own file only (a project that is not loaded shows none, SETREE-042), so a project with a changed file in it has the padlock (operator, 2026-12-21, in a side-by-side
   comparison with the product; this answers open question 5, which had chosen otherwise). A solution folder and a node
   that is no file or folder, such as Dependencies, has no glyph (observed in the same comparison).
 - **GITLINK-022** (L2) — The glyphs come and change without moving any row, as the slot is always kept (SETREE-008).

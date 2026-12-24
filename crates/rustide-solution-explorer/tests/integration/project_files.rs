@@ -238,28 +238,59 @@ fn enter_when_the_settings_file_says_what_it_does_to_projects_should_follow_it()
     }
 }
 
-/// Covers SETREE-034: a project file opens also while its project still loads and after it failed to.
+/// Covers SETREE-034: a project file opens also while its project still loads.
 #[test]
-fn enter_when_the_project_is_loading_or_failed_should_open_its_file() {
+fn enter_when_the_project_is_loading_should_open_its_file() {
     // Arrange
     let mut shell = SearchShell::new().expect("the shell can be set up");
     shell.open_solution();
     shell.load.read_solution();
-    shell.load.fail_project("Sample.Library");
     shell.context.run_until_parked();
     let mut window = shell.open_window();
 
-    // Act: the rows are the solution, docs, Sample.App and Sample.Library.
+    // Act: the rows are the solution, docs, Sample.App and others.
     window.simulate_keystrokes("down down down enter");
     window.run_until_parked();
-    let while_loading = (shell.opened(), shell.focus(&mut window));
-    let rows = shell.rows();
-    double_click(&shell, &mut window, rows.get(3).map(|row| row.trim()).expect("the failed project has a row"));
 
     // Assert
     let app_file = "Sample.App.csproj".to_owned();
-    assert_eq!(while_loading, (vec![app_file.clone()], Focus::Document(app_file)), "rows: {rows:?}");
-    assert_eq!(shell.opened(), ["Sample.App.csproj", "Sample.Library.csproj"], "rows: {rows:?}");
+    assert_eq!((shell.opened(), shell.focus(&mut window)), (vec![app_file.clone()], Focus::Document(app_file)));
+}
+
+/// Covers SETREE-033, SETREE-034 and SETREE-042: Enter and a double click on a project that failed to load show and hide the row below it and open nothing,
+/// whatever the setting says, and its file still opens by the command.
+#[test]
+fn enter_and_double_click_when_the_project_failed_to_load_should_show_and_hide_its_row() {
+    for opens in [true, false] {
+        // Arrange
+        let mut shell = SearchShell::with_solution().expect("the shell can be set up");
+        shell.choose_setting(OPEN_PROJECT_FILES, json!(opens));
+        shell.load.fail_project("Sample.App");
+        shell.context.run_until_parked();
+        let mut window = shell.open_window();
+        let name = "Sample.App (unloaded)";
+        let shown = |after: &SearchShell| after.rows().iter().filter(|row| row.trim() == name).cloned().collect::<Vec<_>>();
+        let collapsed = shown(&shell);
+
+        // Act
+        press_on(&shell, &mut window, name, "enter");
+        let expanded = shown(&shell);
+        press_on(&shell, &mut window, name, "down enter");
+        let on_its_row = shown(&shell);
+        press_on(&shell, &mut window, name, "enter");
+        let hidden_again = shown(&shell);
+        double_click(&shell, &mut window, name);
+        let after_double_click = shown(&shell);
+
+        // Assert
+        assert_eq!(collapsed, [format!("  {name}")], "setting: {opens}");
+        assert_eq!(expanded, [format!("  {name}"), format!("    {name}")], "setting: {opens}");
+        assert_eq!((&on_its_row, &after_double_click), (&expanded, &expanded), "setting: {opens}");
+        assert_eq!(hidden_again, collapsed, "setting: {opens}");
+        assert_eq!(shell.opened(), Vec::<String>::new(), "setting: {opens}");
+        assert_eq!(shell.run_on(EDIT_PROJECT_FILE, name), CommandOutcome::Completed);
+        assert_eq!(shell.opened(), ["Sample.App.csproj"], "setting: {opens}");
+    }
 }
 
 /// Covers SETREE-034 and SESEARCH-026: in the searched tree it is the same.

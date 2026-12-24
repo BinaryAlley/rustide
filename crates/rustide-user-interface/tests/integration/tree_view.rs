@@ -260,6 +260,25 @@ fn set_rows_when_the_scroll_bar_has_its_own_name_should_show_it_under_that_name_
     assert_eq!(shown, [(false, false), (false, true)]);
 }
 
+/// Covers SETREE-008 and SETREE-042: a row without an icon leaves its place empty, so its text starts where that of other rows at its depth does.
+#[test]
+fn render_when_a_row_has_no_icon_should_start_its_text_where_other_rows_do() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let (tree_view, window) = context.add_window_view(|_, _| TreeView::new());
+    let shown = vec![TreeRow::new(1, "with", "file"), TreeRow::new(1, "without", None)];
+
+    // Act
+    window.update(|_, app| tree_view.update(app, |view, view_context| view.set_rows(shown, None, view_context)));
+    window.run_until_parked();
+
+    // Assert
+    let [with, without] = ["tree-row-0-text", "tree-row-1-text"].map(|text| window.debug_bounds(text).expect("the row is drawn"));
+    let icon = window.debug_bounds("icon-file").expect("one row has the icon");
+    assert_eq!(with.left(), without.left());
+    assert!(icon.bottom() <= without.top(), "only the first row has an icon: {icon:?}");
+}
+
 /// A name that is wider than the windows of these tests.
 const LONG_NAME: &str = "A name of a row that is so long that no window of these tests is wide enough to show the whole of it at once.txt";
 

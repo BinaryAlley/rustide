@@ -1,11 +1,13 @@
 //! The icon of each kind of node (SETREE-016 to SETREE-025 and the Icons table of `specs/solution-explorer/tree.md`).
 
-use rustide_user_interface::project_icon;
+use rustide_user_interface::{FAILED_PROJECT_ICON, project_icon};
 use rustide_workspace::{DependencyGroupKind, FileKind, NodeKind};
 
-/// Returns the name of the icon a node of `kind` shows.
-pub(crate) const fn node_icon(kind: NodeKind) -> &'static str {
-    match kind {
+/// Returns the name of the icon a node of `kind` shows, or `None` for the row below a project that is not loaded, which has none (SETREE-042).
+pub(crate) const fn node_icon(kind: NodeKind) -> Option<&'static str> {
+    Some(match kind {
+        NodeKind::UnloadedProjectText => return None,
+        NodeKind::FailedProject => FAILED_PROJECT_ICON,
         NodeKind::Solution => "solution",
         NodeKind::SolutionFolder | NodeKind::Folder => "folder-closed",
         NodeKind::Project(kind) => project_icon(kind),
@@ -14,9 +16,7 @@ pub(crate) const fn node_icon(kind: NodeKind) -> &'static str {
         NodeKind::DependencyGroup(DependencyGroupKind::Frameworks) | NodeKind::Dependency(DependencyGroupKind::Frameworks) => "frameworks",
         NodeKind::DependencyGroup(DependencyGroupKind::Packages) => "packages-group",
         NodeKind::Dependency(DependencyGroupKind::Packages) => "packages",
-        NodeKind::FailedProject | NodeKind::DependencyGroup(DependencyGroupKind::Projects) | NodeKind::Dependency(DependencyGroupKind::Projects) => {
-            "project-reference"
-        }
+        NodeKind::DependencyGroup(DependencyGroupKind::Projects) | NodeKind::Dependency(DependencyGroupKind::Projects) => "project-reference",
         NodeKind::PropertiesFolder => "properties-folder",
         NodeKind::WebRootFolder => "web-root-folder",
         NodeKind::File(FileKind::CSharp) => "csharp-file",
@@ -24,7 +24,7 @@ pub(crate) const fn node_icon(kind: NodeKind) -> &'static str {
         NodeKind::File(FileKind::Yaml) => "yaml-file",
         NodeKind::File(FileKind::Image) => "image-file",
         NodeKind::File(FileKind::Xml | FileKind::Razor | FileKind::Web | FileKind::Markdown | FileKind::Http | FileKind::Other) => "file",
-    }
+    })
 }
 
 #[cfg(test)]

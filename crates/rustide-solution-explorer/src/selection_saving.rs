@@ -31,6 +31,7 @@ impl SelectionSaving {
         let name = match kind {
             NodeKind::Solution | NodeKind::Project(_) | NodeKind::FailedProject => file_name.unwrap_or_else(|| node.text().to_owned()),
             NodeKind::SolutionFolder
+            | NodeKind::UnloadedProjectText
             | NodeKind::Dependencies
             | NodeKind::DependencyGroup(_)
             | NodeKind::Dependency(_)
@@ -64,6 +65,7 @@ const fn is_saved_as_file(kind: NodeKind) -> bool {
     match kind {
         NodeKind::Solution | NodeKind::Project(_) | NodeKind::FailedProject | NodeKind::File(_) => true,
         NodeKind::SolutionFolder
+        | NodeKind::UnloadedProjectText
         | NodeKind::Dependencies
         | NodeKind::DependencyGroup(_)
         | NodeKind::Dependency(_)

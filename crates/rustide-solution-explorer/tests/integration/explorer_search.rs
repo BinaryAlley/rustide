@@ -597,7 +597,7 @@ fn search_when_nothing_matches_yet_should_show_the_message_only_after_every_proj
     assert_eq!(shell.rows(), Vec::<String>::new());
 }
 
-/// Covers SESEARCH-057: a project that failed to load is found by its row's text, and its files are not known.
+/// Covers SESEARCH-057 and SETREE-042: a project that failed to load is found by its row's text, once, and its files are not known.
 #[test]
 fn search_when_a_project_failed_to_load_should_find_it_by_its_rows_text() {
     // Arrange
@@ -606,10 +606,10 @@ fn search_when_a_project_failed_to_load_should_find_it_by_its_rows_text() {
     shell.context.run_until_parked();
 
     // Act
-    shell.search_for("failed");
+    shell.search_for("unloaded");
 
     // Assert
-    assert_eq!(shell.rows(), ["Solution 'SampleSolution' (2 of 3 projects)", "  Sample.Library.Tests ([failed] to load)"]);
+    assert_eq!(shell.rows(), ["Solution 'SampleSolution' (2 of 3 projects)", "  Sample.Library.Tests ([unloaded])"]);
     shell.search_for("orderservicetests");
     assert_eq!(shell.rows(), Vec::<String>::new(), "its file is not known any more");
 }

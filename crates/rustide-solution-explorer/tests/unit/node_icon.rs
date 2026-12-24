@@ -45,11 +45,21 @@ fn node_icon_when_called_for_any_kind_should_name_an_icon_we_drew() {
 
     for kind in every_kind() {
         // Act
-        let name = node_icon(kind);
+        let name = node_icon(kind).unwrap_or_default();
 
         // Assert
         assert!(sources.join(format!("{name}.pcraft")).is_file(), "case: {kind:?}, icon: {name}");
     }
+}
+
+/// Covers SETREE-042.
+#[test]
+fn node_icon_when_the_node_repeats_the_text_of_a_project_should_be_none() {
+    // Act
+    let name = node_icon(NodeKind::UnloadedProjectText);
+
+    // Assert
+    assert_eq!(name, None);
 }
 
 #[test]
@@ -60,6 +70,7 @@ fn node_icon_when_kinds_differ_in_meaning_should_tell_them_apart() {
         (NodeKind::Project(ProjectKind::Web), NodeKind::Project(ProjectKind::Test)),
         (NodeKind::Folder, NodeKind::PropertiesFolder),
         (NodeKind::PropertiesFolder, NodeKind::WebRootFolder),
+        (NodeKind::FailedProject, NodeKind::Project(ProjectKind::Other)),
         (NodeKind::File(FileKind::CSharp), NodeKind::File(FileKind::Json)),
     ];
 

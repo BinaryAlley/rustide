@@ -105,7 +105,7 @@ pub(crate) fn context_menu(kind: NodeKind, is_expanded: bool) -> Vec<MenuItem> {
             [vec![Run("add-project-reference"), Run("add-shared-project-reference"), Line], COLLAPSE_GROUP.to_vec(), vec![Line, Dimmed("paste")]].concat()
         }
         NodeKind::DependencyGroup(DependencyGroupKind::Analyzers | DependencyGroupKind::Frameworks) => COLLAPSE_GROUP.to_vec(),
-        NodeKind::Dependency(_) => Vec::new(),
+        NodeKind::UnloadedProjectText | NodeKind::Dependency(_) => Vec::new(),
         NodeKind::PropertiesFolder | NodeKind::Folder => folder_menu(vec![Run("open")]),
         NodeKind::WebRootFolder => folder_menu(vec![Run("view-in-browser"), Run("browse-with")]),
         NodeKind::File(file_kind) => file_menu(file_kind),

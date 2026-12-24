@@ -45,8 +45,8 @@ pub struct TreeRow {
     pub depth: usize,
     /// The text.
     pub text: SharedString,
-    /// The icon's name.
-    pub icon: &'static str,
+    /// The icon's name. The place of the icon stays empty in a row without one.
+    pub icon: Option<&'static str>,
     /// Whether the row can be expanded, and whether it is.
     pub expansion: RowExpansion,
     /// Whether the text is bold.
@@ -79,12 +79,13 @@ pub struct TreeRow {
 }
 
 impl TreeRow {
-    /// Creates a row at `depth` with `text` and the icon called `icon`, without a chevron, letter, buttons, tooltip, status or special text look.
-    pub fn new(depth: usize, text: impl Into<SharedString>, icon: &'static str) -> Self {
+    /// Creates a row at `depth` with `text` and the icon called `icon`, if it has one, without a chevron, letter, buttons, tooltip, status or special text
+    /// look.
+    pub fn new(depth: usize, text: impl Into<SharedString>, icon: impl Into<Option<&'static str>>) -> Self {
         Self {
             depth,
             text: text.into(),
-            icon,
+            icon: icon.into(),
             expansion: RowExpansion::None,
             is_bold: false,
             highlights: Vec::new(),

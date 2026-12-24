@@ -89,7 +89,9 @@ fn menu_rows(node: TreeMenuNode<'_>) -> Vec<MenuItem> {
             let path = node.path.map_or_default(|path| path.to_string_lossy().into_owned());
             vec![MenuItem::CommandRow(MenuCommandRow::new(STAGE).with_argument("path", &path))]
         }
-        NodeKind::SolutionFolder | NodeKind::Dependencies | NodeKind::DependencyGroup(_) | NodeKind::Dependency(_) => Vec::new(),
+        NodeKind::SolutionFolder | NodeKind::UnloadedProjectText | NodeKind::Dependencies | NodeKind::DependencyGroup(_) | NodeKind::Dependency(_) => {
+            Vec::new()
+        }
     }
 }
 

@@ -120,7 +120,9 @@ fn menu_rows(service: &GitService, node: TreeMenuNode<'_>) -> Vec<MenuItem> {
         NodeKind::Folder | NodeKind::PropertiesFolder | NodeKind::WebRootFolder => under_menu(snapshot, path),
         NodeKind::Project(_) | NodeKind::FailedProject => path.parent().map_or_else(Vec::new, |folder| under_menu(snapshot, folder)),
         NodeKind::Solution => path.parent().map_or_else(Vec::new, |folder| solution_menu(snapshot, folder)),
-        NodeKind::SolutionFolder | NodeKind::Dependencies | NodeKind::DependencyGroup(_) | NodeKind::Dependency(_) => Vec::new(),
+        NodeKind::SolutionFolder | NodeKind::UnloadedProjectText | NodeKind::Dependencies | NodeKind::DependencyGroup(_) | NodeKind::Dependency(_) => {
+            Vec::new()
+        }
     }
 }
 

@@ -382,7 +382,7 @@ fn tree_row(node: &OptionsNode, app: &App) -> TreeRow {
         (true, false) => RowExpansion::Collapsed,
         (true, true) => RowExpansion::Expanded,
     };
-    TreeRow { expansion, is_bold: false, ..TreeRow::new(node.depth, node.name, "") }
+    TreeRow { expansion, is_bold: false, ..TreeRow::new(node.depth, node.name, None) }
 }
 
 /// Returns the search box, which shows only its placeholder while searching is not implemented (OPTIONS-060, NOTDONE-004).

@@ -127,13 +127,17 @@ impl SolutionSession {
         tree
     }
 
-    /// Adds `entries` under `parent`: solution folders, then projects, then files, each group in the order of names (SETREE-027, SETREE-038).
+    /// Adds `entries` under `parent`: solution folders, then projects, then those that failed to load, then files, each group in the order of names
+    /// (SETREE-027, SETREE-038).
     fn add_entries(&self, tree: &mut SolutionTree, parent: NodeId, parent_key: &NodeKey, entries: &[SolutionEntry]) {
         let mut sorted: Vec<&SolutionEntry> = entries.iter().collect();
         sorted.sort_by_cached_key(|entry| match entry {
             SolutionEntry::Folder { name, .. } => (0_u8, NameOrder::of(name)),
-            SolutionEntry::Project { name, .. } => (1, NameOrder::of(name)),
-            SolutionEntry::File { path } => (2, NameOrder::of(&path.file_name().unwrap_or_default().to_string_lossy())),
+            SolutionEntry::Project { name, path } => {
+                let has_failed = matches!(self.project_states.get(path.as_path()), Some(ProjectState::Failed { .. }));
+                (if has_failed { 2 } else { 1 }, NameOrder::of(name))
+            }
+            SolutionEntry::File { path } => (3, NameOrder::of(&path.file_name().unwrap_or_default().to_string_lossy())),
         });
         for entry in sorted {
             match entry {
@@ -151,7 +155,7 @@ impl SolutionSession {
         }
     }
 
-    /// Adds the project `name` at `path` under `parent`, with its contents once it is loaded.
+    /// Adds the project `name` at `path` under `parent`, with its contents once it is loaded, or the row that says that it is not (SETREE-042).
     fn add_project(&self, tree: &mut SolutionTree, parent: NodeId, name: &str, path: &Path) {
         let key = NodeKey::new(format!("project|{}", path.to_string_lossy()));
         let node = match self.project_states.get(path) {
@@ -168,7 +172,10 @@ impl SolutionSession {
                 node
             }
             Some(ProjectState::Failed { .. }) => {
-                tree.add_child(parent, key, NodeKind::FailedProject, format!("{name} (failed to load)"), Some(path.to_path_buf()))
+                let text = format!("{name} (unloaded)");
+                let node = tree.add_child(parent, key.clone(), NodeKind::FailedProject, text.clone(), Some(path.to_path_buf()));
+                tree.add_child(node, key.child("|unloaded"), NodeKind::UnloadedProjectText, text, None);
+                node
             }
             Some(ProjectState::Loading) | None => {
                 tree.add_child(parent, key, NodeKind::Project(ProjectKind::of_project(path, None)), name.to_owned(), Some(path.to_path_buf()))

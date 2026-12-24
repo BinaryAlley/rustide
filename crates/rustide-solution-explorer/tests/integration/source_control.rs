@@ -78,6 +78,25 @@ fn state_when_a_provider_gives_statuses_should_show_them_on_files_and_on_the_nod
     assert_eq!(dependencies.get("status"), Some(&Value::Null), "a node that is no file or folder has no glyph: {dependencies}");
 }
 
+/// Covers SETREE-042 and GITLINK-021: a project that failed to load and the row below it have no status glyph.
+#[test]
+fn state_when_a_project_failed_to_load_should_show_no_status_on_it() {
+    // Arrange
+    let shell = SourceControlShell::with_source(sample_source()).expect("the shell can be set up");
+
+    // Act
+    shell.shell.load.fail_project("Sample.Library");
+    shell.settle();
+    shell.expand("Sample.Library (unloaded)");
+
+    // Assert
+    let state = shell.shell.state();
+    let rows = state.get("rows").and_then(Value::as_array).expect("the tree has rows");
+    let statuses: Vec<_> = rows.iter().filter(|row| row.get("text") == Some(&json!("Sample.Library (unloaded)"))).map(|row| row.get("status")).collect();
+    assert_eq!(statuses, [Some(&Value::Null), Some(&Value::Null)]);
+    assert_eq!(status_of(&shell, "Sample.App"), Some(json!("unchanged")), "other projects keep theirs");
+}
+
 /// Covers GITLINK-021: a project and the solution are judged by what is under them in the tree, so a changed file on disk that is not in the tree leaves them
 /// with the padlock.
 #[test]
