@@ -1,4 +1,4 @@
-//! Unit tests for [`SettingsLock`] (ADR 0004).
+//! Unit tests for [`FolderLock`] (ADR 0004).
 
 use std::{
     fs,
@@ -9,7 +9,10 @@ use std::{
     thread,
 };
 
-use crate::settings_lock::{LOCK_FILE_NAME, SettingsLock};
+use crate::folder_lock::FolderLock;
+
+/// The name of the lock file in these tests.
+const LOCK_FILE_NAME: &str = "settings.lock";
 
 #[test]
 fn take_when_the_lock_is_given_up_should_leave_nothing_behind() {
@@ -18,7 +21,7 @@ fn take_when_the_lock_is_given_up_should_leave_nothing_behind() {
     let path = folder.path().join(LOCK_FILE_NAME);
 
     // Act
-    let lock = SettingsLock::take(folder.path()).expect("nobody holds the lock");
+    let lock = FolderLock::take(folder.path(), LOCK_FILE_NAME).expect("nobody holds the lock");
 
     // Assert
     let was_there = path.exists();
@@ -35,7 +38,7 @@ fn take_when_a_crash_left_the_lock_file_should_take_it_over() {
     fs::write(folder.path().join(LOCK_FILE_NAME), "").expect("the file can be written");
 
     // Act
-    let taken = SettingsLock::take(folder.path());
+    let taken = FolderLock::take(folder.path(), LOCK_FILE_NAME);
 
     // Assert
     assert!(taken.is_ok(), "{taken:?}");
@@ -49,7 +52,7 @@ fn take_when_another_file_has_the_locks_name_should_fail_and_leave_it_alone() {
     fs::write(&path, "mine").expect("the file can be written");
 
     // Act
-    let taken = SettingsLock::take(folder.path());
+    let taken = FolderLock::take(folder.path(), LOCK_FILE_NAME);
 
     // Assert
     assert!(taken.is_err(), "{taken:?}");
@@ -64,7 +67,7 @@ fn take_when_a_folder_has_the_locks_name_should_fail() {
     fs::create_dir_all(folder.path().join(LOCK_FILE_NAME)).expect("the folder can be created");
 
     // Act
-    let taken = SettingsLock::take(folder.path());
+    let taken = FolderLock::take(folder.path(), LOCK_FILE_NAME);
 
     // Assert
     assert!(taken.is_err(), "{taken:?}");
@@ -76,7 +79,7 @@ fn take_when_the_folder_is_missing_should_fail() {
     let folder = tempfile::tempdir().expect("a temporary folder can be created");
 
     // Act
-    let taken = SettingsLock::take(&folder.path().join("missing"));
+    let taken = FolderLock::take(&folder.path().join("missing"), LOCK_FILE_NAME);
 
     // Assert
     assert!(taken.is_err(), "{taken:?}");
@@ -92,7 +95,7 @@ fn take_when_many_want_the_lock_at_once_should_give_it_to_one_at_a_time() {
         let (path, is_held, turns) = (folder.path().to_path_buf(), Arc::clone(&is_held), Arc::clone(&turns));
         thread::spawn(move || {
             for _ in 0..TURN_COUNT {
-                let lock = SettingsLock::take(&path).expect("the lock is free sooner or later");
+                let lock = FolderLock::take(&path, LOCK_FILE_NAME).expect("the lock is free sooner or later");
                 assert!(!is_held.swap(true, Ordering::SeqCst), "somebody else holds it");
                 turns.fetch_add(1, Ordering::SeqCst);
                 is_held.store(false, Ordering::SeqCst);

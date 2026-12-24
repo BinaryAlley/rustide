@@ -1,27 +1,17 @@
 //! The [`SolutionSaves`] type.
 
-use std::{
-    fs::{self, DirBuilder},
-    io,
-    path::Path,
-};
+use std::{io, path::Path};
 
-use rustide_platform::{SavesFolder, hide_folder, replace_whole_file, write_whole_file, write_whole_file_through};
+use rustide_platform::{SavesFolder, replace_whole_file, write_whole_file, write_whole_file_through};
 use rustide_text::{EncodingDetection, TextEncoding};
 
-use crate::{FileChange, KnownText, TextFile, TextFileError};
+use crate::{
+    FileChange, KnownText, TextFile, TextFileError,
+    hidden_folder::{hidden_folder_in, prepare_hidden_folder},
+};
 
-/// The name of the hidden folder beside a solution file in which Rustide keeps what belongs to the solution (ADR 0007).
-const HIDDEN_FOLDER_NAME: &str = ".rt";
-
-/// The name of the folder in it for the temporary files of saves (SOLSTATE-010).
+/// The name of the folder for the temporary files of saves in the hidden folder of a solution (SOLSTATE-010).
 const SAVES_FOLDER_NAME: &str = "saves";
-
-/// The name of the file that keeps the hidden folder out of Git, itself included.
-const IGNORE_FILE_NAME: &str = ".gitignore";
-
-/// What that file holds.
-const IGNORE_EVERYTHING: &[u8] = b"*\n";
 
 /// How files are saved while a solution is open: the temporary files of those in its folder are in `.rt/saves` beside the solution file, so that neither Git
 /// nor other programs that watch the solution get to see them (FILECMD-044). Without a solution, and for other files, they are beside the file.
@@ -105,7 +95,7 @@ impl SolutionSaves {
     /// Returns the folder for the temporary file of a save of the file at `path`, ready for that as far as possible, or `None` when it goes beside the file.
     fn folder_for(&self, path: &Path) -> Option<&SavesFolder> {
         let folder = self.folder.as_ref().filter(|folder| folder.serves(path))?;
-        if let Err(error) = prepare(folder) {
+        if let Err(error) = prepare_hidden_folder(folder.root(), Path::new(SAVES_FOLDER_NAME)) {
             // The save goes beside the file then.
             tracing::debug!(%error, folder = %folder.path().display(), "the folder for saves cannot be used");
         }
@@ -114,7 +104,7 @@ impl SolutionSaves {
 
     /// Names the folder for the solutions whose files are in `solution_folder`.
     pub(crate) fn in_folder(solution_folder: &Path) -> Self {
-        let path = solution_folder.join(HIDDEN_FOLDER_NAME).join(SAVES_FOLDER_NAME);
+        let path = hidden_folder_in(solution_folder).join(SAVES_FOLDER_NAME);
         Self { folder: Some(SavesFolder::new(solution_folder, &path)), ..Self::default() }
     }
 }
@@ -131,44 +121,6 @@ fn encoded(path: &Path, text: &str, encoding: TextEncoding) -> Result<Vec<u8>, T
 /// Returns the error for the file at `path`, which could not be written because of `error`.
 fn unwritable(path: &Path, error: &io::Error) -> TextFileError {
     TextFileError::Unwritable { path: path.to_path_buf(), reason: error.to_string() }
-}
-
-/// Makes `folder` and the hidden folder around it, as far as they are missing. A solution's folder that is gone is not made again (SOLSTATE-008), and nothing
-/// is made behind a link (SOLSTATE-009).
-///
-/// # Errors
-///
-/// Returns the error of the operating system when something cannot be made.
-fn prepare(folder: &SavesFolder) -> io::Result<()> {
-    let hidden = folder.root().join(HIDDEN_FOLDER_NAME);
-    let ignore_file = hidden.join(IGNORE_FILE_NAME);
-    let is_ignored = || !fs::symlink_metadata(&ignore_file).is_err_and(|error| error.kind() == io::ErrorKind::NotFound);
-    if folder.is_usable() && is_ignored() {
-        return Ok(());
-    }
-    if create_if_missing(&hidden)? {
-        hide_folder(&hidden)?;
-    }
-    if !fs::symlink_metadata(&hidden)?.is_dir() {
-        return Err(io::ErrorKind::NotADirectory.into());
-    }
-    if !is_ignored() {
-        write_whole_file(&ignore_file, IGNORE_EVERYTHING)?;
-    }
-    create_if_missing(folder.path()).map(drop)
-}
-
-/// Makes the folder at `path`, in a folder that is there, and returns whether it was missing.
-///
-/// # Errors
-///
-/// Returns the error of the operating system when it cannot be made.
-fn create_if_missing(path: &Path) -> io::Result<bool> {
-    match DirBuilder::new().create(path) {
-        Ok(()) => Ok(true),
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(false),
-        Err(error) => Err(error),
-    }
 }
 
 #[cfg(test)]

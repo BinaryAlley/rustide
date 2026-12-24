@@ -9,10 +9,13 @@ use rustide_platform::{SaveRecovery, UnfinishedSave};
 use rustide_text::TextEncoding;
 use serde_json::{Map, Value};
 
-use crate::{ConfigurationFileError, RecoveredSave, TextFile, settings_lock::SettingsLock};
+use crate::{ConfigurationFileError, RecoveredSave, TextFile, folder_lock::FolderLock};
 
 /// The name of the number in a file that says how it is to be read (ADR 0008).
 pub(crate) const FORMAT: &str = "format";
+
+/// The name of the lock file in the folder.
+const LOCK_FILE_NAME: &str = "settings.lock";
 
 /// What some editors write at the start of a UTF-8 file.
 const BYTE_ORDER_MARK: &[u8] = "\u{feff}".as_bytes();
@@ -133,8 +136,8 @@ impl ConfigurationFile {
     }
 
     /// Waits until no other instance changes the settings folder, and keeps them from it until the result is dropped.
-    fn lock(&self) -> Result<SettingsLock, ConfigurationFileError> {
-        SettingsLock::take(&self.folder).map_err(|error| unwritable(&self.folder, &error))
+    fn lock(&self) -> Result<FolderLock, ConfigurationFileError> {
+        FolderLock::take(&self.folder, LOCK_FILE_NAME).map_err(|error| unwritable(&self.folder, &error))
     }
 
     /// Returns the saves of the file that were cut off or are running.
