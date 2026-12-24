@@ -35,7 +35,8 @@ chevron on a file; they switch it on or off, or pick another set of rules, from 
   for when it is switched on again. Web nests in every project what Default nests in a web project, so also
   `settings.Development.json` under `settings.json` in a class library, and no YAML files (observed); what else it nests
   waits until its rules are read from public documentation. Switching nesting or choosing a set keeps the selected file
-  selected and the open folders open (decision).
+  selected and the open folders open (decision). When the selected file had a row and now nests under a file that is
+  collapsed, that file is expanded, so that the selection stays on a row (decision).
 - **SENEST-009** — **What the project itself says** about a file's parent (`DependentUpon`) counts with every set and in every
   project. With nesting off it does not nest either (decision: off means that every file has a row of its own).
 - **SENEST-010** — **For each solution.** Whether nesting is on and which set is chosen belong to the solution: another
