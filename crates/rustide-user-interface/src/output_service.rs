@@ -3,14 +3,14 @@
 use std::{collections::BTreeMap, fmt, rc::Rc, time::Duration};
 
 use gpui::{App, AppContext as _, ClipboardItem, Context, Entity, Global, Task};
-use rustide_commands::AgentPermission;
+use rustide_commands::{AgentPermission, Guarded};
 use rustide_text::LineEnding;
 use rustide_workspace::{FilePlace, OutputLimits, OutputLine, OutputLineKind, OutputSnapshot, OutputText};
 use serde_json::{Value, json};
 
 use crate::{
-    AgentPermissions, DocumentEdits, DocumentEditsEvent, OutputPlace, OutputReading, OutputViewport, StatePart, StateReader, StateRegistry, drop_in_background,
-    error_list_service::severity_name,
+    AgentPermissions, CommandDispatcher, DocumentEdits, DocumentEditsEvent, OutputPlace, OutputReading, OutputViewport, StatePart, StateReader, StateRegistry,
+    drop_in_background, error_list_service::severity_name,
 };
 
 /// How long changes of an output are collected before the next time they are taken over: about a frame (OUTPUT-041).
@@ -214,6 +214,12 @@ impl OutputService {
         })
     }
 
+    /// Returns `told`, which repeats or tells something of the chosen output, with what an agent needs to read that (DEBUGRUN-082).
+    pub(crate) fn guarded<T>(app: &App, told: T) -> Guarded<T> {
+        let service = app.try_global::<MainOutput>().map(|main| main.0.read(app));
+        Guarded::new(told, service.and_then(|known| known.permission_of(known.chosen?)))
+    }
+
     /// Returns the index of the caret's line in the chosen output, or `None` when that has no lines.
     pub(crate) fn caret_line(app: &App) -> Option<usize> {
         let (snapshot, reading) = app.try_global::<MainOutput>()?.0.read(app).chosen_text();
@@ -268,7 +274,10 @@ impl OutputService {
     pub(crate) fn copy(app: &mut App) -> Result<(), String> {
         Self::check_chosen(app)?;
         let (snapshot, reading) = Self::global(app).read(app).chosen_text();
-        let (start, end) = reading.selection(&snapshot).ok_or_else(|| "No text is selected in the output.".to_owned())?;
+        let Some((start, end)) = reading.selection(&snapshot) else {
+            let reason = Self::guarded(app, "No text is selected in the output.".to_owned());
+            return Err(CommandDispatcher::reason_for(app, reason));
+        };
         let mut size = 0_usize;
         let is_short = (start.line..=end.line).filter_map(|index| snapshot.line(index)).all(|line| {
             size = size.saturating_add(line.text.len()).saturating_add(1);

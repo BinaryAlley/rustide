@@ -11,7 +11,7 @@ use gpui::{App, TestAppContext};
 use parking_lot::Mutex;
 use rustide_commands::{
     AgentAccess, AgentConnectionId, AgentPermission, Command, CommandArguments, CommandAvailability, CommandError, CommandId, CommandOrigin, CommandOutcome,
-    CommandParameter, MenuItem, ParameterKind, PermissionNeed,
+    CommandParameter, Guarded, MenuItem, ParameterKind, PermissionNeed,
 };
 use tracing::{
     Event, Metadata, Subscriber,
@@ -21,7 +21,7 @@ use tracing::{
 };
 
 use crate::{
-    CommandDispatcher, CommandHandler, StatusMessage, ToolWindowId,
+    CommandDispatcher, CommandHandler, READ_PROGRAM_OUTPUT, StatusMessage, ToolWindowId,
     command_dispatcher::{not_available_message, not_enabled_message},
 };
 
@@ -1028,4 +1028,48 @@ fn listen_to_user_commands_when_commands_run_should_be_told_of_those_of_the_user
 
     // Assert
     assert_eq!(*log.borrow(), ["test.working", "work", "test.missing", "work", "work"]);
+}
+
+/// Covers DEBUGRUN-082 (Why a command failed): a person gets the reason, also from a command that runs the one that fails, and the status bar gives an agent
+/// nothing of it. An agent gets the words that name the permission. The next command with the same words of its own is told to everybody.
+#[test]
+fn reason_for_when_a_command_fails_should_tell_only_the_person() {
+    const REASON: &str = "\"token7413\" is no name.";
+    // Arrange
+    let context = TestAppContext::single();
+    let (inner, outer, open) = (CommandId::new("test.inner"), CommandId::new("test.outer"), CommandId::new("test.open"));
+    let fail: CommandHandler = Rc::new(|_, app| Err(CommandDispatcher::reason_for(app, Guarded::new(REASON.to_owned(), Some(&READ_PROGRAM_OUTPUT)))));
+    let pass_on: CommandHandler = Rc::new(move |_, app| match CommandDispatcher::run(inner, &CommandArguments::default(), app) {
+        CommandOutcome::Failed { message } => Err(message),
+        other => Err(format!("{other:?}")),
+    });
+    let fail_openly: CommandHandler = Rc::new(|_, _| Err(REASON.to_owned()));
+    context.update(|app| {
+        for (id, handler) in [(inner, fail), (outer, pass_on), (open, fail_openly)] {
+            CommandDispatcher::register(app, Command::new(id, "Test"), Some(handler)).expect("the id is new");
+        }
+    });
+    let as_agent = |app: &mut App, work: &dyn Fn(&mut App) -> String| {
+        CommandDispatcher::run_with_permissions(app, CommandOrigin::Agent(None), [].into(), |agent_app| work(agent_app))
+    };
+
+    for id in [inner, outer] {
+        // Act
+        let (of_person, shown, read) = context.update(|app| {
+            StatusMessage::set(app, "Saved");
+            let outcome = CommandDispatcher::run(id, &CommandArguments::default(), app);
+            (outcome, StatusMessage::text(app), as_agent(app, &|agent_app| StatusMessage::text_for_reader(agent_app).to_string()))
+        });
+        let of_agent = context.update(|app| as_agent(app, &|agent_app| format!("{:?}", CommandDispatcher::run(id, &CommandArguments::default(), agent_app))));
+
+        // Assert
+        assert_eq!(of_person, CommandOutcome::Failed { message: REASON.to_owned() }, "{id}");
+        assert_eq!((shown.as_ref(), read.as_str()), (REASON, "Saved"), "{id}");
+        assert!(of_agent.contains(READ_PROGRAM_OUTPUT.name) && !of_agent.contains("token7413"), "{id}: {of_agent}");
+    }
+    let read_openly = context.update(|app| {
+        CommandDispatcher::run(open, &CommandArguments::default(), app);
+        as_agent(app, &|agent_app| StatusMessage::text_for_reader(agent_app).to_string())
+    });
+    assert_eq!(read_openly, REASON);
 }

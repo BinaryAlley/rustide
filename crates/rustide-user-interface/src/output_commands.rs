@@ -49,7 +49,13 @@ pub(crate) fn register_output_commands(app: &mut App, documents: &Entity<Documen
     CommandDispatcher::register(app, Command::new(SELECT_OUTPUT, "Show Output From").with_parameters(NAME_PARAMETERS), Some(select))?;
     CommandDispatcher::set_enablement(app, SELECT_OUTPUT, Rc::new(OutputService::has_outputs));
     let place_documents = documents.clone();
-    let go_to_message: CommandHandler = Rc::new(move |arguments, handler_app| go_to_message(arguments.get("line"), &place_documents, handler_app));
+    let go_to_message: CommandHandler = Rc::new(move |arguments, handler_app| {
+        OutputService::check_chosen(handler_app)?;
+        // Opening the place can choose another output, so what the reason needs is known before.
+        let of_output = OutputService::guarded(handler_app, ());
+        let outcome = go_to_message(arguments.get("line"), &place_documents, handler_app);
+        outcome.map_err(|reason| CommandDispatcher::reason_for(handler_app, of_output.with_value(reason)))
+    });
     let go_to_message_command = Command::new(GO_TO_MESSAGE, "Find Message in Code").with_parameters(LINE_PARAMETERS).with_icon("find-message-in-code");
     CommandDispatcher::register(app, go_to_message_command, Some(go_to_message))?;
     CommandDispatcher::set_enablement(app, GO_TO_MESSAGE, Rc::new(OutputService::is_caret_on_place));
@@ -69,9 +75,8 @@ pub(crate) fn register_output_commands(app: &mut App, documents: &Entity<Documen
 ///
 /// # Errors
 ///
-/// Returns why nothing was opened. To an agent that may not read the output that is always the same, whatever the output holds (DEBUGRUN-082).
+/// Returns why nothing was opened, which can tell something of the output.
 fn go_to_message(line: Option<&str>, documents: &Entity<DocumentWell>, app: &mut App) -> Result<(), String> {
-    OutputService::check_chosen(app)?;
     let index = match line {
         Some(text) => text.parse::<usize>().map_err(|_| format!("line must be a whole number from 0, not \"{text}\""))?,
         None => OutputService::caret_line(app).ok_or_else(|| "The output has no lines.".to_owned())?,
@@ -83,11 +88,12 @@ fn go_to_message(line: Option<&str>, documents: &Entity<DocumentWell>, app: &mut
         // The place that the user leaves is the window with the caret on this line (BUILDBASE-005).
         NavigationService::record_tool_window_activation(app, tool_window);
     }
+    let summary = message.summary.as_deref().map(|text| OutputService::guarded(app, single_line(text).to_string()));
     let position = message.place.position();
     open_at_place(documents, &message.place.path, Some(position..position), app)?;
     OutputService::mark_opened(app, &message);
-    if let Some(summary) = message.summary {
-        StatusMessage::set(app, single_line(&summary));
+    if let Some(shown) = summary {
+        StatusMessage::set_guarded(app, shown);
     }
     Ok(())
 }

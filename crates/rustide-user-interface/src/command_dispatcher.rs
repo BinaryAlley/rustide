@@ -9,7 +9,7 @@ use std::{
 use gpui::{App, AsyncApp, Global, SharedString};
 use rustide_commands::{
     AgentAccess, AgentPermission, Command, CommandArguments, CommandAvailability, CommandError, CommandId, CommandOrigin, CommandOutcome, CommandRegistry,
-    MenuItem, PermissionNeed,
+    Guarded, MenuItem, PermissionNeed,
 };
 
 use crate::{
@@ -114,6 +114,9 @@ const UNKNOWN_NEEDS: &str = "Rustide cannot say what an AI agent needs for it, s
 /// [`AgentAccess::UserOnly`], or whose needs say so at the moment, does not run while an agent is behind it, also when a command that the agent may run runs it
 /// inside. The same holds for a command that needs a permission which is off ([`AgentPermissions`]). The outcome of the command that the agent runs says why
 /// too, so that it does not look as if all of it had been done.
+///
+/// Why a command failed goes into the status bar, where agents read it too. A handler whose reason repeats or tells something of what is kept from agents
+/// returns what [`CommandDispatcher::reason_for`] makes of it.
 #[derive(Default)]
 pub struct CommandDispatcher {
     /// Every registered command.
@@ -140,6 +143,8 @@ pub struct CommandDispatcher {
     refusal_count: u64,
     /// Why the last of them did not run.
     last_refusal: String,
+    /// The reason that the handler which runs has returned, or is about to, when it is kept from agents.
+    guarded_reason: Option<Guarded<String>>,
 }
 
 impl fmt::Debug for CommandDispatcher {
@@ -158,6 +163,7 @@ impl fmt::Debug for CommandDispatcher {
             .field("origin", &self.origin)
             .field("refusal_count", &self.refusal_count)
             .field("last_refusal", &self.last_refusal)
+            .field("guarded_reason", &self.guarded_reason)
             .finish()
     }
 }
@@ -308,6 +314,15 @@ impl CommandDispatcher {
         // The update has ended, so everything that the work left has run.
         drop(hold);
         result
+    }
+
+    /// Returns `reason`, for which the command that runs now fails, as its handler returns it: the reason itself for a person, and for an agent that may not
+    /// read it the words that say so and name the permission. The status bar then shows the person the reason and gives an agent nothing of it (DEBUGRUN-082).
+    /// A handler that passes on why a command inside it failed leaves that as it is.
+    pub fn reason_for(app: &mut App, reason: Guarded<String>) -> String {
+        let told = AgentPermissions::read(app, &reason).cloned().unwrap_or_else(|withheld| withheld);
+        app.default_global::<Self>().guarded_reason = Some(reason);
+        told
     }
 
     /// Returns on whose behalf commands run now: the user, an agent, or Rustide itself while no command runs.
@@ -490,6 +505,7 @@ impl CommandDispatcher {
             tracing::warn!(%id, "a command that is not registered was run");
             return CommandOutcome::Unknown;
         };
+        app.default_global::<Self>().guarded_reason = None;
         let handler = app.try_global::<Self>().and_then(|dispatcher| dispatcher.handlers.get(&id).map(Rc::clone));
         let outcome = match handler.filter(|_| command.availability == CommandAvailability::Available) {
             Some(handler) => {
@@ -513,7 +529,10 @@ impl CommandDispatcher {
             None => CommandOutcome::NotImplemented { message: not_available_message(command.full_label()) },
         };
         match &outcome {
-            CommandOutcome::NotImplemented { message } | CommandOutcome::Failed { message } => StatusMessage::set(app, message.clone()),
+            CommandOutcome::NotImplemented { message } | CommandOutcome::Failed { message } => {
+                let guarded = app.default_global::<Self>().guarded_reason.clone().filter(|reason| reason.unguarded() == message);
+                StatusMessage::set_guarded(app, guarded.unwrap_or_else(|| Guarded::open(message.clone())));
+            }
             CommandOutcome::Completed | CommandOutcome::Started { .. } | CommandOutcome::Asked { .. } | CommandOutcome::Unknown => {}
         }
         outcome
