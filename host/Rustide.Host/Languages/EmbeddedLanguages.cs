@@ -27,13 +27,15 @@ internal static partial class EmbeddedLanguages
     /// <param name="span">The range asked about.</param>
     /// <returns>Each part's range in the document and its shared classification name.</returns>
     public static IEnumerable<(TextSpan Span, string Classification)> Classify(SyntaxNode root, SourceText text, TextSpan span) =>
-        Classify(root, text, span, null, CancellationToken.None);
+        Classify(root, text, span, null, true, true, CancellationToken.None);
 
     /// <summary>Returns the colored parts of the regular expressions and JSON in the string literals of <paramref name="root"/> that touch <paramref name="span"/>.</summary>
     /// <param name="root">The document's syntax tree's root.</param>
     /// <param name="text">The document's text.</param>
     /// <param name="span">The range asked about.</param>
     /// <param name="model">What the names in the tree mean, or <see langword="null"/> to find no patterns given to a regular expression API.</param>
+    /// <param name="colorizeRegularExpressions">Whether regular expressions have colored parts; without it they are strings like any other (SYNTAX-091).</param>
+    /// <param name="colorizeJson">Whether JSON has colored parts; without it it is a string like any other (SYNTAX-091).</param>
     /// <param name="cancellationToken">Cancels the classification.</param>
     /// <returns>Each part's range in the document and its shared classification name.</returns>
     public static IEnumerable<(TextSpan Span, string Classification)> Classify(
@@ -41,8 +43,14 @@ internal static partial class EmbeddedLanguages
         SourceText text,
         TextSpan span,
         SemanticModel? model,
+        bool colorizeRegularExpressions,
+        bool colorizeJson,
         CancellationToken cancellationToken)
     {
+        if (!colorizeRegularExpressions && !colorizeJson)
+        {
+            yield break;
+        }
         foreach (SyntaxToken token in root.DescendantTokens(span))
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -50,32 +58,36 @@ internal static partial class EmbeddedLanguages
             {
                 continue;
             }
-            foreach ((int start, int end, string classification) in PartsOf(token, value.Characters, text, model, cancellationToken))
+            foreach ((int start, int end, string classification) in PartsOf(token, value.Characters, text, model, colorizeRegularExpressions, colorizeJson, cancellationToken))
             {
                 yield return (value.SourceSpan(start, end), classification);
             }
         }
     }
 
-    /// <summary>Returns the colored parts of <paramref name="value"/>, the value of the string literal <paramref name="token"/>; none when it is neither a regular expression nor JSON.</summary>
+    /// <summary>Returns the colored parts of <paramref name="value"/>, the value of the string literal <paramref name="token"/>; none when it is neither a regular expression nor JSON, or one that is not to be colored.</summary>
     private static IEnumerable<(int Start, int End, string Classification)> PartsOf(
         SyntaxToken token,
         string value,
         SourceText text,
         SemanticModel? model,
+        bool colorizeRegularExpressions,
+        bool colorizeJson,
         CancellationToken cancellationToken)
     {
         int line = text.Lines.GetLineFromPosition(token.SpanStart).LineNumber;
         Match marker = line == 0 ? Match.Empty : LanguageComment().Match(text.Lines[line - 1].ToString());
         if (marker.Success)
         {
-            return marker.Groups[1].Value.Equals("regex", StringComparison.OrdinalIgnoreCase) ? RegexParts(value) : JsonParts(value);
+            return marker.Groups[1].Value.Equals("regex", StringComparison.OrdinalIgnoreCase)
+                ? colorizeRegularExpressions ? RegexParts(value) : []
+                : colorizeJson ? JsonParts(value) : [];
         }
-        if (model is not null && IsGivenAsPattern(token, model, cancellationToken))
+        if (colorizeRegularExpressions && model is not null && IsGivenAsPattern(token, model, cancellationToken))
         {
             return RegexParts(value);
         }
-        return LooksLikeJson(value) ? JsonParts(value) : [];
+        return colorizeJson && LooksLikeJson(value) ? JsonParts(value) : [];
     }
 
     /// <summary>Returns whether the string literal <paramref name="token"/> is an argument for a parameter that takes a regular expression.</summary>

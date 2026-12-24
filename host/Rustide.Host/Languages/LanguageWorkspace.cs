@@ -264,13 +264,22 @@ internal sealed class LanguageWorkspace : IDisposable
     /// <param name="version">The version the range refers to.</param>
     /// <param name="start">Where the range starts, in UTF-16 code units.</param>
     /// <param name="end">Where the range ends, in UTF-16 code units.</param>
+    /// <param name="colorizeRegularExpressions">Whether the parts of regular expressions are classified (SYNTAX-091).</param>
+    /// <param name="colorizeJson">Whether the parts of JSON in strings are classified (SYNTAX-091).</param>
     /// <param name="cancellationToken">Cancels the classification.</param>
     /// <returns>
     /// The classified ranges, in order, not overlapping and inside the range, with shared classification names; or
     /// cancelled when the document is not open at that version or the request was cancelled; or failed when the range
     /// does not fit the text.
     /// </returns>
-    public async Task<ClassifyOutcome> ClassifyAsync(string path, ulong version, uint start, uint end, CancellationToken cancellationToken)
+    public async Task<ClassifyOutcome> ClassifyAsync(
+        string path,
+        ulong version,
+        uint start,
+        uint end,
+        bool colorizeRegularExpressions,
+        bool colorizeJson,
+        CancellationToken cancellationToken)
     {
         using IDisposable waiting = _backgroundWork.GiveWay();
         Document? roslynDocument;
@@ -303,7 +312,9 @@ internal sealed class LanguageWorkspace : IDisposable
             SyntaxNode? root = await roslynDocument.GetSyntaxRootAsync(cancellationToken).ConfigureAwait(false);
             SourceText text = await roslynDocument.GetTextAsync(cancellationToken).ConfigureAwait(false);
             SemanticModel? model = await roslynDocument.GetSemanticModelAsync(cancellationToken).ConfigureAwait(false);
-            IEnumerable<(TextSpan Span, string Classification)> embedded = root is null ? [] : EmbeddedLanguages.Classify(root, text, span, model, cancellationToken);
+            IEnumerable<(TextSpan Span, string Classification)> embedded = root is null
+                ? []
+                : EmbeddedLanguages.Classify(root, text, span, model, colorizeRegularExpressions, colorizeJson, cancellationToken);
             return new ClassifyOutcome.Classified(Flatten(shared, embedded, span));
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -717,6 +728,51 @@ internal sealed class LanguageWorkspace : IDisposable
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             return new SymbolLocationOutcome.Cancelled();
+        }
+    }
+
+    /// <summary>
+    /// Finds the code of the open document at <paramref name="path"/> that does nothing (SYNTAX-085 to SYNTAX-087). It reads the
+    /// texts as they are when it is called, holds no lock while it analyzes them, and gives way to other work
+    /// (<see cref="BackgroundWork"/>).
+    /// </summary>
+    /// <param name="path">The document's absolute path.</param>
+    /// <param name="version">The version of the text to analyze.</param>
+    /// <param name="cancellationToken">Cancels the request.</param>
+    /// <returns>
+    /// The pieces, none in a loose file, where the names from libraries are unknown; or cancelled when the document is not open
+    /// at that version or the request was cancelled.
+    /// </returns>
+    public async Task<UnnecessaryCodeOutcome> FindUnnecessaryCodeAsync(string path, ulong version, CancellationToken cancellationToken)
+    {
+        Document? roslynDocument;
+        lock (_lock)
+        {
+            if (!_documents.TryGetValue(path, out MirroredDocument? document) || document.Version != version)
+            {
+                return new UnnecessaryCodeOutcome.Cancelled();
+            }
+            if (document.IsLoose)
+            {
+                return new UnnecessaryCodeOutcome.Completed([]);
+            }
+            roslynDocument = _solution?.GetDocument(document.Id);
+        }
+        if (roslynDocument is null)
+        {
+            return new UnnecessaryCodeOutcome.Cancelled();
+        }
+        // The document is read: the rest runs off the thread that reads the frontend's messages.
+        await Task.Yield();
+        try
+        {
+            return new UnnecessaryCodeOutcome.Completed(await _backgroundWork
+                .RunAsync(stopToken => UnnecessaryCode.FindAsync(roslynDocument, stopToken), cancellationToken)
+                .ConfigureAwait(false));
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return new UnnecessaryCodeOutcome.Cancelled();
         }
     }
 

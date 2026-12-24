@@ -166,6 +166,8 @@ public sealed class EmbeddedLanguagesTests
             tree.GetText(TestContext.Current.CancellationToken),
             new TextSpan(0, code.Length),
             model,
+            true,
+            true,
             TestContext.Current.CancellationToken);
 
         // Assert
