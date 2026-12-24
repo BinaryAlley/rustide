@@ -46,9 +46,13 @@ The File menu names the active document in some items; this spec writes it as Cu
 - **MENUBAR-006** — While an item's menu is open, the item's box takes the drop-down's own fill and border color. The
   box has a border on its top, left and right sides but none at the bottom: it flows straight into the drop-down,
   whose top border starts at the item's right edge. The label stays light gray.
-- **MENUBAR-007** — While a menu is open, moving the pointer to another top-level item closes the open menu and opens
-  that item's menu (inferred; standard menu bar behavior). Clicking the open item again, pressing Esc, or clicking
-  outside closes it (inferred).
+- **MENUBAR-007** — While a menu is open, moving the pointer to another top-level item closes the open menu, with its
+  submenus, and opens that item's menu in one step (confirmed by the operator, 2026-12-24). Pressing the mouse on
+  another item opens its menu at once (decision). Clicking the open item again, pressing Esc, or clicking outside
+  closes it (inferred). Moving over the empty part of the strip, or down into the menu, changes nothing. An item whose
+  menu has no rows in Rustide yet says so in the status bar, and no menu is open then (decision). When the last menu
+  closes, the focus goes back to what had it before the first one opened, and the tool window in use stays the same
+  all along (decision). While no menu is open, the pointer opens none.
 
 ### Drop-down menu
 

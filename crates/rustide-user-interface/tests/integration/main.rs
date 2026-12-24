@@ -65,6 +65,7 @@ mod main_window_place;
 mod menu_groups;
 mod menu_places;
 mod menu_popup;
+mod menu_strip;
 mod menu_titles;
 mod message_place;
 mod modal_dialog;

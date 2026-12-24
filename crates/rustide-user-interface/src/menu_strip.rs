@@ -4,8 +4,8 @@
 use std::fmt;
 
 use gpui::{
-    App, AppContext as _, Context, ElementId, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, point, px, transparent_black,
+    App, AppContext as _, Context, Deferred, ElementId, Entity, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, deferred, div, point, px, transparent_black,
 };
 use rustide_commands::MenuItem;
 
@@ -70,12 +70,25 @@ impl MenuStrip {
         Self { reader: Some(reader), ..Self::new(reader(context), context) }
     }
 
-    /// Opens the menu at `index` below its item, whose left edge is at `left`, or closes it when it is already open.
-    fn toggle_menu(&mut self, index: usize, left: f32, window: &mut Window, context: &mut Context<'_, Self>) {
-        if self.open_menu.take().is_some_and(|(open_index, ..)| open_index == index) {
+    /// Returns whether the menu at `index` is open.
+    fn is_open(&self, index: usize) -> bool {
+        self.open_menu.as_ref().is_some_and(|(open_index, ..)| *open_index == index)
+    }
+
+    /// Closes the menu that is open, if any, which gives the focus back to what had it.
+    fn close_menu(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
+        // The subscription goes first, because it would otherwise close the menu that opens in the same step.
+        if let Some((_, popup, subscription)) = self.open_menu.take() {
+            drop(subscription);
+            popup.update(context, |menu, menu_context| menu.dismiss(window, menu_context));
             context.notify();
-            return;
         }
+    }
+
+    /// Opens the menu at `index` below its item, whose left edge is at `left`, in place of the one that is open.
+    fn open_menu(&mut self, index: usize, left: f32, window: &mut Window, context: &mut Context<'_, Self>) {
+        // The menu that closes gives the focus back first, so that the one that opens remembers where the user works, and not the other menu.
+        self.close_menu(window, context);
         if let Some(reader) = self.reader {
             self.menus = reader(context);
         }
@@ -98,6 +111,32 @@ impl MenuStrip {
         });
         self.open_menu = Some((index, popup, subscription));
         context.notify();
+    }
+
+    /// Returns what lies over the item at `index`, whose left edge is at `left`, while a menu is open. The backdrop of the menu covers the whole window, so the
+    /// item itself hears nothing of the pointer then (MENUBAR-007). It is above that backdrop and, being drawn before the menu, below the menu.
+    fn render_pointer_area(index: usize, left: f32, context: &Context<'_, Self>) -> Deferred {
+        let area = div()
+            .absolute()
+            .inset_0()
+            .occlude()
+            .on_mouse_move(context.listener(move |this, _, move_window, move_context| {
+                if !this.is_open(index) {
+                    this.open_menu(index, left, move_window, move_context);
+                }
+            }))
+            .on_mouse_down(
+                MouseButton::Left,
+                context.listener(move |this, _, press_window, press_context| {
+                    if this.is_open(index) {
+                        this.close_menu(press_window, press_context);
+                    } else {
+                        this.open_menu(index, left, press_window, press_context);
+                    }
+                }),
+            )
+            .on_mouse_down(MouseButton::Right, context.listener(|this, _, press_window, press_context| this.close_menu(press_window, press_context)));
+        deferred(area).with_priority(2)
     }
 }
 
@@ -137,7 +176,8 @@ impl Render for MenuStrip {
                 .border_color(transparent_black())
                 .text_color(to_color(resting_text))
                 .child(div().debug_selector(|| format!("menu-strip-title-{title}")).child(title))
-                .on_click(context.listener(move |this, _, click_window, click_context| this.toggle_menu(index, item_left, click_window, click_context)));
+                .children(open_index.map(|_| Self::render_pointer_area(index, item_left, context)))
+                .on_click(context.listener(move |this, _, click_window, click_context| this.open_menu(index, item_left, click_window, click_context)));
             item = if open_index == Some(index) {
                 item.bg(to_color(colors.menu_fill)).border_color(to_color(colors.menu_border)).border_b_0()
             } else {
