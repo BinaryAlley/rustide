@@ -91,7 +91,7 @@ impl TryFrom<u16> for ZoomLevel {
     type Error = ZoomLevelError;
 
     fn try_from(percent: u16) -> Result<Self, Self::Error> {
-        if percent < Self::MINIMUM.0 || percent > Self::MAXIMUM.0 {
+        if !(Self::MINIMUM.0..=Self::MAXIMUM.0).contains(&percent) {
             return Err(ZoomLevelError { percent, smallest: Self::MINIMUM.0, largest: Self::MAXIMUM.0 });
         }
         Ok(Self(percent))
