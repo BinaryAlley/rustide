@@ -1,8 +1,12 @@
 //! Integration tests for the public API of `rustide-breakpoints`.
 
 mod breakpoint_commands;
+mod breakpoint_exchange;
 mod breakpoint_limits;
 mod breakpoint_margin;
 mod breakpoint_session;
 mod breakpoints_shell;
+mod breakpoints_window;
+mod breakpoints_window_limits;
+mod breakpoints_window_view;
 mod changing_all;

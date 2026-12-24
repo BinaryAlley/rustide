@@ -1,0 +1,126 @@
+//! Integration tests for exporting and importing breakpoints (BREAKPOINT-071 to BREAKPOINT-073). gpui's test platform answers the dialogs.
+
+use std::fs;
+
+use rustide_commands::CommandOutcome;
+use serde_json::Value;
+
+use crate::breakpoints_shell::{BreakpointsShell, CART};
+
+/// Returns the shell with breakpoints on the lines 5 and 7 in the solution, and one outside its folder.
+fn shell_with_three() -> Result<BreakpointsShell, String> {
+    let shell = BreakpointsShell::new()?;
+    let outside = shell.files.write("Outside/Safe.cs", CART);
+    for (path, line) in [(shell.cart(), 5), (shell.cart(), 7), (outside, 5)] {
+        shell.run_at("debug.set-breakpoint", &path, line);
+    }
+    Ok(shell)
+}
+
+/// Covers BREAKPOINT-071 and BREAKPOINT-072: what was exported comes back when it is imported, with its labels. What lies outside the folder of the solution
+/// is left out, and the status bar says so.
+#[test]
+fn export_and_import_when_the_breakpoints_were_deleted_should_bring_them_back() {
+    // Arrange
+    let shell = shell_with_three().expect("the shell can be set up");
+    let path = shell.files.path("Kept.json");
+    let argument = [("path", &*path.to_string_lossy())];
+    shell.run_at("debug.edit-breakpoint-labels", &shell.cart(), 5);
+    shell.run("breakpoints.set-dialog-text", &[("text", "slow")]);
+    shell.run("breakpoints.confirm-dialog", &[]);
+
+    // Act
+    let exported = (shell.run("breakpoints.export-shown", &argument), shell.status());
+    let written = fs::read_to_string(&path).unwrap_or_default();
+    shell.run_at("debug.remove-breakpoint", &shell.cart(), 5);
+    let imported = (shell.run("breakpoints.import", &argument), shell.status());
+
+    // Assert
+    assert_eq!((exported.0, imported.0), (CommandOutcome::Completed, CommandOutcome::Completed));
+    assert!(exported.1.contains("exported: 2") && exported.1.contains("solution: 1"), "{:?}", exported.1);
+    assert!(imported.1.contains("imported: 1") && imported.1.contains("there: 1"), "{:?}", imported.1);
+    assert!(!written.contains("Safe.cs") && !written.contains("Shop"), "the paths start in the folder of the solution: {written}");
+    let labels = shell.breakpoints().iter().filter(|entry| entry.get("labels").is_some()).count();
+    assert_eq!((shell.lines().len(), labels), (3, 1));
+}
+
+/// Covers BREAKPOINT-071: a path given to the command never replaces a file, while the dialog has asked for that itself.
+#[test]
+fn export_when_the_file_exists_should_replace_it_only_from_the_dialog() {
+    // Arrange
+    let shell = shell_with_three().expect("the shell can be set up");
+    let path = shell.files.write("Kept.json", "mine");
+    let read = || fs::read_to_string(&path).unwrap_or_default();
+
+    // Act
+    shell.run("breakpoints.export-shown", &[("path", &path.to_string_lossy())]);
+    let (kept, said) = (read(), shell.status());
+    shell.run_at("debug.export-breakpoint", &shell.cart(), 7);
+    let is_asked = shell.context.did_prompt_for_new_path();
+    shell.context.simulate_new_path_selection(|_| Some(path.clone()));
+    shell.context.run_until_parked();
+    let written: Value = serde_json::from_str(&read()).unwrap_or_default();
+
+    // Assert
+    assert_eq!((kept.as_str(), is_asked), ("mine", true));
+    assert!(said.contains("exists"), "{said:?}");
+    assert_eq!(written.pointer("/breakpoints/0/line").and_then(Value::as_u64), Some(7));
+    assert_eq!(written.get("breakpoints").and_then(Value::as_array).map(Vec::len), Some(1));
+}
+
+/// Covers BREAKPOINT-071 and BREAKPOINT-062: Export selected writes the selected breakpoints and those in selected groups.
+#[test]
+fn export_selected_when_a_group_is_selected_should_write_its_breakpoints() {
+    // Arrange
+    let shell = shell_with_three().expect("the shell can be set up");
+    let path = shell.files.path("Kept.json");
+    let without = shell.run("breakpoints.export-selected", &[("path", &path.to_string_lossy())]);
+    shell.run_at("debug.add-to-new-breakpoint-group", &shell.cart(), 7);
+    shell.run("breakpoints.set-dialog-text", &[("text", "Slow")]);
+    shell.run("breakpoints.confirm-dialog", &[]);
+    shell.run("breakpoints.select-row", &[("group", "Slow")]);
+
+    // Act
+    let outcome = shell.run("breakpoints.export-selected", &[("path", &path.to_string_lossy())]);
+
+    // Assert
+    let written = fs::read_to_string(&path).unwrap_or_default();
+    assert_ne!(without, CommandOutcome::Completed);
+    assert_eq!(outcome, CommandOutcome::Completed);
+    assert!(written.contains("Slow") && written.contains("\"line\": 7") && !written.contains("\"line\": 5"), "{written}");
+}
+
+/// Covers BREAKPOINT-072 and BREAKPOINT-073: the file is chosen in the dialog, and one that is no such file changes nothing and is not quoted.
+#[test]
+fn import_when_the_file_makes_no_sense_should_change_nothing_and_say_so() {
+    // Arrange
+    let shell = shell_with_three().expect("the shell can be set up");
+    let path = shell.files.write("Hostile.json", "{\"kind\":\"SECRET\"}");
+    let relative = shell.run("breakpoints.import", &[("path", "Hostile.json")]);
+
+    // Act
+    let outcome = shell.run("breakpoints.import", &[]);
+    let is_asked = shell.context.did_prompt_for_paths();
+    shell.context.simulate_path_prompt_response(|_| Some(vec![path.clone()]));
+    shell.context.run_until_parked();
+
+    // Assert
+    assert!(matches!(relative, CommandOutcome::Failed { .. }), "{relative:?}");
+    assert_eq!((outcome, is_asked, shell.lines().len()), (CommandOutcome::Completed, true, 3));
+    assert!(!shell.status().is_empty() && !shell.status().contains("SECRET"), "{:?}", shell.status());
+}
+
+/// Covers BREAKPOINT-071 and BREAKPOINT-072: without breakpoints there is nothing to export, and without a solution nothing to import into.
+#[test]
+fn exchange_when_there_is_nothing_to_work_on_should_not_be_offered() {
+    // Arrange
+    let shell = BreakpointsShell::new().expect("the shell can be set up");
+    let offers = || ["breakpoints.export-shown", "breakpoints.import"].map(|id| shell.offers(id).0);
+
+    // Act
+    let empty = offers();
+    shell.run("file.close-solution", &[]);
+
+    // Assert
+    assert_eq!((empty, offers()), ([false, true], [false, false]));
+}
