@@ -94,7 +94,7 @@ impl BoxShell {
         let state = self.shell.state(search_box.state());
         match search_box {
             SearchBox::QuickFind => state.as_array().is_some_and(|boxes| boxes.iter().any(|one| one["isOpen"] == true && one["text"] == text)),
-            SearchBox::FindInFiles => state["text"] == text,
+            SearchBox::FindInFiles => state.get("text").is_some_and(|shown| shown == text),
         }
     }
 
@@ -195,6 +195,8 @@ fn commands_when_an_agent_runs_them_in_a_field_with_the_text_should_be_refused_a
 
 /// Runs every command as an agent without a permission would, in two workbenches whose `search_box` holds a withheld text. The texts differ in their length
 /// and in whether they are an expression. Returns what tells the agent something of them, and what changed the box of the person.
+#[expect(clippy::expect_used, reason = "a workbench that does not open must fail the test")]
+#[track_caller]
 fn told_by_every_command(search_box: SearchBox) -> Vec<String> {
     const TEXTS: [&str; 2] = [SECRET, "token7413 and more("];
     // It ends the program, and with it the test.
@@ -213,7 +215,9 @@ fn told_by_every_command(search_box: SearchBox) -> Vec<String> {
         }
         let reads_all = index % ALL_STATES_AFTER == 0;
         if reads_all {
-            shells.iter().for_each(|shell| shell.shell.settle());
+            for shell in &shells {
+                shell.shell.settle();
+            }
         }
         let [one, other] = shells.each_ref().map(|shell| shell.read_some_as_agent(|state| reads_all || tells_of_search(state)));
         let differing = one.iter().zip(&other).filter(|(left, right)| left != right);
