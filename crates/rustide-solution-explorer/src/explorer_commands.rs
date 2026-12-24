@@ -19,8 +19,16 @@ pub(crate) const SYNC_WITH_ACTIVE_DOCUMENT: CommandId = CommandId::new("solution
 pub(crate) const COLLAPSE_ALL: CommandId = CommandId::new("solution-explorer.collapse-all");
 /// Toolbar: Show All Files.
 pub(crate) const SHOW_ALL_FILES: CommandId = CommandId::new("solution-explorer.show-all-files");
-/// Toolbar: File Nesting.
+/// Toolbar: File Nesting, which switches nesting off and on (SETOOL-009).
 pub(crate) const FILE_NESTING: CommandId = CommandId::new("solution-explorer.file-nesting");
+/// The arrow of File Nesting: opens the list of its settings (SENEST-006).
+pub(crate) const FILE_NESTING_LIST: CommandId = CommandId::new("solution-explorer.file-nesting-list");
+/// Closes the list of File Nesting.
+pub(crate) const CLOSE_FILE_NESTING_LIST: CommandId = CommandId::new("solution-explorer.close-file-nesting-list");
+/// The list of File Nesting: chooses a set of rules (SENEST-005).
+pub(crate) const SELECT_FILE_NESTING_SET: CommandId = CommandId::new("solution-explorer.select-file-nesting-set");
+/// The list of File Nesting: Add Custom Settings (SENEST-006).
+pub(crate) const ADD_CUSTOM_FILE_NESTING: CommandId = CommandId::new("solution-explorer.add-custom-file-nesting");
 /// Toolbar and context menus: Properties, which opens the page of a project (PROJPROP-001). The feature with these pages brings it; while there is none,
 /// [`properties_placeholder`] stands for it.
 pub(crate) const PROPERTIES: CommandId = CommandId::new("solution-explorer.properties");
@@ -230,6 +238,14 @@ const SEARCH_PARAMETERS: &[CommandParameter] = &[CommandParameter {
     is_required: true,
 }];
 
+/// The input of the command that chooses a set of nesting rules.
+const FILE_NESTING_SET_PARAMETERS: &[CommandParameter] = &[CommandParameter {
+    name: "set",
+    description: "The set of rules by which files nest: default for those of each kind of project, or web for those of web projects in every project.",
+    kind: ParameterKind::Text,
+    is_required: true,
+}];
+
 /// The commands whose shortcuts act on the selected node, so they work only while the Solution Explorer's tree holds the
 /// focus. The others' shortcuts work everywhere.
 const FOCUSED_SHORTCUTS: [&str; 10] = [
@@ -252,7 +268,7 @@ const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 62] = [
     ("solution-explorer.switch-views", "Switch Views", None, Some("switch-views")),
     ("solution-explorer.sync-with-active-document", "Sync with Active Document", Some("Ctrl+[, S"), Some("sync-with-active-document")),
     ("solution-explorer.show-all-files", "Show All Files", None, Some("show-all-files")),
-    ("solution-explorer.file-nesting", "File Nesting", None, Some("file-nesting")),
+    ("solution-explorer.add-custom-file-nesting", "Add Custom Settings...", None, Some("plus")),
     ("solution-explorer.search-within-file-contents", "Search within file contents", None, None),
     ("solution-explorer.rebuild-solution", "Rebuild Solution", None, None),
     ("solution-explorer.clean-solution", "Clean Solution", None, None),
@@ -365,6 +381,10 @@ pub(crate) fn command_id(suffix: &str) -> CommandId {
 pub(crate) fn explorer_commands() -> Vec<Command> {
     let mut commands = vec![
         Command::new(COLLAPSE_ALL, "Collapse All").with_icon("collapse-all"),
+        Command::new(FILE_NESTING, "File Nesting").with_icon("file-nesting"),
+        Command::new(FILE_NESTING_LIST, "File Nesting Settings"),
+        Command::new(CLOSE_FILE_NESTING_LIST, "Close File Nesting Settings"),
+        Command::new(SELECT_FILE_NESTING_SET, "Select File Nesting Settings").with_parameters(FILE_NESTING_SET_PARAMETERS),
         Command::new(PENDING_CHANGES_FILTER, "Pending Changes Filter").with_shortcut("Ctrl+[, P").with_icon("pending-changes-filter"),
         Command::new(PREVIEW_SELECTED_ITEMS, "Preview Selected Items").with_icon("preview-selected-items"),
         Command::new(COLLAPSE_ALL_DESCENDANTS, "Collapse All Descendants").with_shortcut("Ctrl+Left Arrow").with_icon("collapse"),

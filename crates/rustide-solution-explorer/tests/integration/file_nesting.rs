@@ -136,6 +136,104 @@ fn select_file_nesting_set_when_projects_differ_should_nest_what_the_set_nests_i
     }
 }
 
+/// Covers SENEST-005: whichever way the nesting changes, the selected file stays selected, and what is open or closed stays so.
+#[test]
+fn file_nesting_when_a_nested_file_is_selected_should_keep_it_selected_and_the_folders_as_they_are() {
+    // Arrange
+    let shell = SearchShell::with_solution().expect("the shell can be set up");
+    shell.run_on("solution-explorer.expand-node", "Sample.App");
+    shell.run_on("solution-explorer.expand-node", "Models");
+    shell.run_on("solution-explorer.expand-node", "appsettings.json");
+    shell.run_on("solution-explorer.select-node", "appsettings.Development.json");
+    let look = || {
+        let expansions = ["Sample.App", "Models", "Properties", "Sample.Library"].map(|row| shell.expansion(row));
+        (shell.selected(), expansions, shell.state().get("selectedRow").is_some_and(Value::is_u64))
+    };
+    let before = (look(), shell.rows());
+    let steps: [(&'static str, &[(&str, &str)]); 3] = [(FILE_NESTING, &[]), (FILE_NESTING, &[]), (SELECT_SET, &[("set", "web")])];
+
+    for (command, arguments) in steps {
+        // Act
+        let outcome = shell.run(command, arguments);
+
+        // Assert
+        assert_eq!((outcome, look()), (CommandOutcome::Completed, before.0.clone()), "{command}, {arguments:?}");
+    }
+    assert_eq!(before.0.0.as_deref(), Some("appsettings.Development.json"));
+    assert_eq!(shell.rows(), before.1, "the file that the selected one nests under is open again");
+}
+
+/// Covers SENEST-005: a selected file that had a row and comes to nest under a collapsed file still has one, but a file that was hidden before stays hidden.
+#[test]
+fn file_nesting_when_the_selected_file_comes_to_nest_should_expand_its_parent_only_if_the_file_had_a_row() {
+    for (is_hidden_before, expected) in [(false, "expanded"), (true, "collapsed")] {
+        // Arrange
+        let shell = SearchShell::with_solution().expect("the shell can be set up");
+        shell.run(FILE_NESTING, &[]);
+        shell.run_on("solution-explorer.expand-node", "Sample.App");
+        shell.run_on("solution-explorer.select-node", "appsettings.Development.json");
+        if is_hidden_before {
+            shell.run_on("solution-explorer.collapse-node", "Sample.App");
+        }
+
+        // Act
+        let outcome = shell.run(FILE_NESTING, &[]);
+
+        // Assert
+        let selected_row = shell.state().get("selectedRow").cloned();
+        assert_eq!(outcome, CommandOutcome::Completed);
+        assert_eq!(selected_row.is_some_and(|row| row.is_u64()), !is_hidden_before, "hidden before: {is_hidden_before}");
+        shell.run_on("solution-explorer.expand-node", "Sample.App");
+        assert_eq!(shell.expansion("appsettings.json").as_deref(), Some(expected), "hidden before: {is_hidden_before}");
+    }
+}
+
+/// Covers SENEST-005 and SENEST-006: a set that does not exist is refused by name, nothing works without a solution, and the refused commands change nothing.
+#[test]
+fn select_file_nesting_set_when_it_cannot_be_done_should_fail_and_change_nothing() {
+    // Arrange
+    let shell = SearchShell::with_solution().expect("the shell can be set up");
+    let before = shell.state();
+    let empty = SearchShell::new().expect("the shell can be set up");
+
+    // Act
+    let unknown = select_set(&shell, "everything");
+    let without_solution = [select_set(&empty, "web"), empty.run(FILE_NESTING, &[]), empty.run(FILE_NESTING_LIST, &[])];
+
+    // Assert
+    assert!(matches!(&unknown, CommandOutcome::Failed { message } if message.contains("everything")), "{unknown:?}");
+    assert_eq!(shell.state(), before);
+    assert!(without_solution.iter().all(|outcome| matches!(outcome, CommandOutcome::Failed { .. })), "{without_solution:?}");
+}
+
+/// Covers SENEST-006 and SETOOL-009: the first row of the open list does nothing, a set is chosen in its submenu, and the list closes then. Escape closes it
+/// too.
+#[test]
+fn file_nesting_list_when_it_is_open_should_choose_a_set_with_the_keys_and_close() {
+    // Arrange
+    let mut shell = SearchShell::with_solution().expect("the shell can be set up");
+    let mut window = shell.open_window();
+    let is_open = || nesting_button(&shell).pointer("/dropDown/isOpen").cloned();
+    shell.run(FILE_NESTING_LIST, &[]);
+    let drawn = window.debug_bounds("menu-0").is_some();
+
+    // Act
+    click(&mut window, "menu-0-row-0");
+    let after_first_row = is_open();
+    window.simulate_keystrokes("down enter down down enter");
+    window.run_until_parked();
+    let chosen = (is_open(), said_by_button(&shell).1, window.debug_bounds("menu-0"));
+    shell.run(FILE_NESTING_LIST, &[]);
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+
+    // Assert
+    assert!(drawn, "the list is drawn");
+    assert_eq!(after_first_row, Some(json!(true)), "the first row only informs");
+    assert_eq!(chosen, (Some(json!(false)), "File nesting: on. Settings: Web".to_owned(), None));
+    assert_eq!((is_open(), window.debug_bounds("menu-0")), (Some(json!(false)), None), "Escape closed it");
+}
+
 /// Covers SENEST-009: what the project says about a file's parent counts with every set, in a project that nests nothing by itself, but not with nesting off.
 #[test]
 fn file_nesting_when_the_project_names_the_parent_of_a_file_should_nest_it_with_every_set_and_not_when_off() {

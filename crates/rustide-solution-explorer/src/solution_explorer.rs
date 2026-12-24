@@ -34,14 +34,15 @@ use crate::{
         ADD_EXISTING_PROJECT, ADD_NEW_FOLDER, ADD_NEW_ITEM, ADD_NEW_PROJECT, ADD_PROJECT_REFERENCE, ADD_PROJECT_TO_SOLUTION, BACK, CANCEL_NEW_ITEM,
         CANCEL_REFERENCES, CLEAR_SEARCH, CLOSE_SEARCH_OPTIONS, COLLAPSE_ALL, COLLAPSE_ALL_DESCENDANTS, COLLAPSE_NODE, COMPARE_FILES, COMPARE_WITH,
         CONFIGURE_STARTUP_PROJECTS, CONFIRM_NEW_ITEM, CONFIRM_REFERENCES, COPY_FULL_PATH, CREATE_PROJECT_IN_SOLUTION, DELETE, EDIT_PROJECT_FILE,
-        EXPAND_ALL_DESCENDANTS, EXPAND_NODE, FILE_NESTING, FORWARD, HOME, KEY_CONTEXT, MANAGE_PROJECT_PACKAGES, OPEN, PENDING_CHANGES_FILTER,
-        PREVIEW_SELECTED_ITEMS, PROPERTIES, REMOVE, SEARCH, SEARCH_FOR, SEARCH_OPTIONS, SEARCH_REFERENCES, SEARCH_WITHIN_EXTERNAL_ITEMS, SELECT_NODE,
-        SELECT_REFERENCE, SELECT_STARTUP_ITEM, SET_AS_STARTUP_PROJECT, SET_NEW_ITEM_NAME, SHOW_ALL_FILES, STOP_FILE_OPERATION, SWITCH_VIEWS,
-        SYNC_WITH_ACTIVE_DOCUMENT, TOGGLE_REFERENCE, build_solution_placeholder, configure_startup_projects_placeholder, explorer_commands,
-        properties_placeholder, restore_packages_placeholder,
+        EXPAND_ALL_DESCENDANTS, EXPAND_NODE, FILE_NESTING, FILE_NESTING_LIST, FORWARD, HOME, KEY_CONTEXT, MANAGE_PROJECT_PACKAGES, OPEN,
+        PENDING_CHANGES_FILTER, PREVIEW_SELECTED_ITEMS, PROPERTIES, REMOVE, SEARCH, SEARCH_FOR, SEARCH_OPTIONS, SEARCH_REFERENCES,
+        SEARCH_WITHIN_EXTERNAL_ITEMS, SELECT_FILE_NESTING_SET, SELECT_NODE, SELECT_REFERENCE, SELECT_STARTUP_ITEM, SET_AS_STARTUP_PROJECT, SET_NEW_ITEM_NAME,
+        SHOW_ALL_FILES, STOP_FILE_OPERATION, SWITCH_VIEWS, SYNC_WITH_ACTIVE_DOCUMENT, TOGGLE_REFERENCE, build_solution_placeholder,
+        configure_startup_projects_placeholder, explorer_commands, properties_placeholder, restore_packages_placeholder,
     },
     explorer_search::{ExplorerSearch, SEARCHES_EXTERNAL_ITEMS},
     explorer_tree::{ExplorerTree, RowDetails},
+    file_nesting_list::{FileNestingList, file_nesting_handler},
     file_operations::FileOperations,
     filtered_tree::FilteredTree,
     item_adding::NewSelection,
@@ -111,6 +112,10 @@ pub struct SolutionExplorer {
     /// A context menu asked for by a right-click, opened at the next render, where a window is at hand: the row and
     /// the pointer's position.
     pending_context_menu: Option<(usize, Point<Pixels>)>,
+    /// The drop-down of the File Nesting button.
+    pub(crate) file_nesting_list: FileNestingList,
+    /// Whether the nesting of files changed while the selected node had a row, so that it is to have one in the new tree too (SENEST-005).
+    is_selection_to_be_shown: bool,
     /// The dialog for a new item, while it is open.
     pub(crate) new_item: Option<NewItemForm>,
     /// The dialog for references to projects, while it is open (REFS-001).
@@ -171,6 +176,8 @@ impl SolutionExplorer {
                 typed_word: None,
                 context_menu: None,
                 pending_context_menu: None,
+                file_nesting_list: FileNestingList::default(),
+                is_selection_to_be_shown: false,
                 new_item: None,
                 references: None,
                 reference_selection: ListSelection::default(),
@@ -311,7 +318,7 @@ impl SolutionExplorer {
     }
 
     /// Says when Back, Forward and Home can run and have something to do (SETOOL-017, SETOOL-020), when something can be added (FILEOP-004, FILEOP-011), and
-    /// when a startup project can be chosen (STARTBAR-013) or a project added (NEWPROJ-065, NEWPROJ-066).
+    /// when a startup project can be chosen (STARTBAR-013), a project added (NEWPROJ-065, NEWPROJ-066) or the nesting of files changed (SENEST-005).
     fn limit_commands(explorer: &Entity<Self>, app: &mut App) {
         for (id, direction) in [(BACK, SearchHistoryDirection::Back), (FORWARD, SearchHistoryDirection::Forward)] {
             let enabled = explorer.clone();
@@ -333,7 +340,7 @@ impl SolutionExplorer {
             let needs = Rc::new(move |arguments: &CommandArguments, needs_app: &App| Ok(adding.read(needs_app).needs_to_add(id, arguments, needs_app)));
             CommandDispatcher::set_agent_needs(app, id, needs);
         }
-        let enablements: [(CommandId, ExplorerEnablement); 13] = [
+        let enablements: [(CommandId, ExplorerEnablement); 16] = [
             // Without the feature that starts projects there is nothing that a startup project could be chosen for.
             (SET_AS_STARTUP_PROJECT, |_this, enabled_app| CommandDispatcher::is_implemented(enabled_app, SELECT_STARTUP_ITEM)),
             // The same holds for the feature with the NuGet windows.
@@ -353,6 +360,9 @@ impl SolutionExplorer {
             (REMOVE, Self::can_remove),
             // Both have the shortcut Del, and what can be done with a reference is to remove it.
             (DELETE, |this, _enabled_app| !this.is_reference_selected()),
+            (FILE_NESTING, |this, _enabled_app| this.full_tree.is_some()),
+            (FILE_NESTING_LIST, |this, _enabled_app| this.full_tree.is_some()),
+            (SELECT_FILE_NESTING_SET, Self::can_choose_file_nesting_set),
         ];
         for (id, is_enabled) in enablements {
             let enabled = explorer.clone();
@@ -413,6 +423,8 @@ impl SolutionExplorer {
                     drop_in_background(filtered, context);
                 }
                 self.abandon_adding(context);
+                self.file_nesting_list.set_open(false);
+                self.is_selection_to_be_shown = false;
                 self.clear_search(context);
                 self.search.forget_history();
                 self.follow_selection(context);
@@ -429,23 +441,45 @@ impl SolutionExplorer {
                 self.select_new_item(context);
                 self.refresh_sources(context);
             }
-            (Some(tree), Some(full_tree)) => {
-                if Arc::ptr_eq(&tree, full_tree.solution_tree()) {
-                    return;
-                }
-                let replaced = full_tree.follow(tree);
-                if self.search.results().is_none() {
-                    self.follow_selection(context);
-                    self.refresh_rows(context);
-                }
-                drop_in_background(replaced, context);
-                // The pending changes filter shows what it showed until its rows of the new tree are worked out, and so do the results of a search in it.
-                if !self.is_pending_changes_filter_on {
-                    self.update_results(context);
-                    self.select_new_item(context);
-                }
-                self.refresh_sources(context);
-            }
+            (Some(tree), Some(_)) => self.follow_tree(tree, context),
+        }
+    }
+
+    /// Shows `tree`, a later snapshot of the solution shown, in place of the one before.
+    fn follow_tree(&mut self, tree: Arc<SolutionTree>, context: &mut Context<'_, Self>) {
+        let has_selected_row = self.shown_tree().and_then(ExplorerTree::selected_row).is_some();
+        let Some(full_tree) = &mut self.full_tree else { return };
+        if Arc::ptr_eq(&tree, full_tree.solution_tree()) {
+            return;
+        }
+        if tree.file_nesting() != full_tree.solution_tree().file_nesting() {
+            self.is_selection_to_be_shown = has_selected_row || self.is_selection_to_be_shown;
+        }
+        let replaced = full_tree.follow(tree);
+        if self.search.results().is_none() {
+            self.follow_selection(context);
+            self.refresh_rows(context);
+        }
+        drop_in_background(replaced, context);
+        // The pending changes filter shows what it showed until its rows of the new tree are worked out, and so do the results of a search in it.
+        if !self.is_pending_changes_filter_on {
+            self.update_results(context);
+            self.select_new_item(context);
+        }
+        self.refresh_sources(context);
+    }
+
+    /// Expands the file that the selected one came to nest under when the nesting of files changed, if that hides a row that was there before (SENEST-005).
+    /// Until the tree shown is one with the new nesting, that waits.
+    fn show_selection_after_nesting(&mut self) {
+        if !self.is_selection_to_be_shown {
+            return;
+        }
+        let Some(current) = self.full_tree.as_ref().map(|full_tree| Arc::clone(full_tree.solution_tree())) else { return };
+        let Ok(tree) = self.shown_tree_mut() else { return };
+        if let Some(node_id) = tree.selected().filter(|_| Arc::ptr_eq(tree.solution_tree(), &current)) {
+            tree.select(node_id);
+            self.is_selection_to_be_shown = false;
         }
     }
 
@@ -664,8 +698,10 @@ impl SolutionExplorer {
             .collect()
     }
 
-    /// Works out what saving the selected node saves, and tells the shell that it changed (FILECMD-037).
+    /// Works out what saving the selected node saves, and tells the shell that it changed (FILECMD-037). It has a row again if a change of the nesting of files
+    /// took that away.
     pub(crate) fn follow_selection(&mut self, context: &mut Context<'_, Self>) {
+        self.show_selection_after_nesting();
         self.selection_saving =
             self.shown_tree().and_then(|tree| tree.selected().and_then(|node_id| SelectionSaving::new(Arc::clone(tree.solution_tree()), node_id)));
         self.follow_selected_reference(context);
@@ -905,7 +941,8 @@ impl SolutionExplorer {
             ];
             items.extend(buttons.map(|button| ToolbarItem::Button(button.keeping_focus())));
         }
-        items.extend(usual_toolbar_items(self.is_pending_changes_filter_on, SettingsRegistry::get(app, &PREVIEWS_SELECTED_FILES)));
+        let previews_selected_files = SettingsRegistry::get(app, &PREVIEWS_SELECTED_FILES);
+        items.extend(usual_toolbar_items(self.is_pending_changes_filter_on, self.file_nesting_button(app), previews_selected_files));
         items
     }
 }
@@ -1073,12 +1110,13 @@ fn add_project(explorer: &Entity<SolutionExplorer>, adding: CommandId, arguments
 }
 
 /// Returns a button of the toolbar with the icon `icon` that runs `command`, with the tooltip `tooltip`, as high as they all are (SETOOL-021).
-fn toolbar_button(command: CommandId, icon: &'static str, tooltip: &'static str) -> ToolbarButton {
+pub(crate) fn toolbar_button(command: CommandId, icon: &'static str, tooltip: impl Into<SharedString>) -> ToolbarButton {
     ToolbarButton::new(command, icon, tooltip).with_row_height()
 }
 
-/// Returns the toolbar's buttons and separators that are always there, in the order they are drawn (SETOOL-001 to SETOOL-005, GITLINK-024).
-fn usual_toolbar_items(is_pending_changes_filter_on: bool, are_selected_files_previewed: bool) -> [ToolbarItem; 11] {
+/// Returns the toolbar's buttons and separators that are always there, with `file_nesting` among them, in the order they are drawn (SETOOL-001 to SETOOL-005,
+/// GITLINK-024).
+fn usual_toolbar_items(is_pending_changes_filter_on: bool, file_nesting: ToolbarButton, are_selected_files_previewed: bool) -> [ToolbarItem; 11] {
     [
         ToolbarItem::Button(toolbar_button(SWITCH_VIEWS, "switch-views", "Switch between the solution and the other available views")),
         ToolbarItem::Separator,
@@ -1091,7 +1129,7 @@ fn usual_toolbar_items(is_pending_changes_filter_on: bool, are_selected_files_pr
         ToolbarItem::Button(toolbar_button(COLLAPSE_ALL, "collapse-all", "Collapse All")),
         ToolbarItem::Button(toolbar_button(SHOW_ALL_FILES, "show-all-files", "Show All Files")),
         ToolbarItem::Separator,
-        ToolbarItem::Button(toolbar_button(FILE_NESTING, "file-nesting", "File nesting: on. Settings: Default").with_drop_down().checked(true)),
+        ToolbarItem::Button(file_nesting),
         ToolbarItem::Separator,
         ToolbarItem::Button(toolbar_button(PROPERTIES, "wrench", "Properties (Alt+Enter)")),
         ToolbarItem::Button(toolbar_button(PREVIEW_SELECTED_ITEMS, "preview-selected-items", "Preview Selected Items").checked(are_selected_files_previewed)),
@@ -1226,7 +1264,7 @@ fn handler_for_selection(id: CommandId, explorer: Entity<SolutionExplorer>) -> O
     Some(handler)
 }
 
-/// Returns the handler of the command `id` of the dialog for references, acting on `explorer`, or `None` for other commands.
+/// Returns the handler of the command `id` of the dialog for references, acting on `explorer`, or that of another command.
 fn handler_for_references(id: CommandId, explorer: Entity<SolutionExplorer>) -> Option<CommandHandler> {
     let handler: CommandHandler = match id {
         SELECT_REFERENCE => Rc::new(move |arguments, app| explorer.update(app, |this, context| this.select_reference(arguments, context))),
@@ -1235,7 +1273,7 @@ fn handler_for_references(id: CommandId, explorer: Entity<SolutionExplorer>) -> 
             Rc::new(move |arguments, app| explorer.update(app, |this, context| this.search_references(arguments.get("text").unwrap_or_default(), context)))
         }
         CANCEL_REFERENCES => Rc::new(move |_, app| cancel_references(&explorer, app)),
-        _ => return None,
+        _ => return file_nesting_handler(id, explorer),
     };
     Some(handler)
 }
@@ -1389,6 +1427,7 @@ impl Render for SolutionExplorer {
         if let Some((index, position)) = self.pending_context_menu.take() {
             self.open_context_menu(index, position, window, context);
         }
+        self.show_file_nesting_list(window, context);
         self.follow_search_focus(window, context);
         let focus_handle = self.focus_handle.clone();
         let progress_line = self
@@ -1414,6 +1453,7 @@ impl Render for SolutionExplorer {
             .child(self.render_search_box(window, context))
             .child(div().relative().flex_1().min_h_0().mt(px(2.0)).child(tree).children(progress_line))
             .children(self.context_menu.as_ref().map(|(popup, _)| popup.clone()))
+            .children(self.file_nesting_list.popup())
     }
 }
 
