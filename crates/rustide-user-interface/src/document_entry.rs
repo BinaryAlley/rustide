@@ -26,6 +26,9 @@ use crate::{
 /// Reads something from a document's view.
 type DocumentReader<T> = Rc<dyn Fn(&App) -> T>;
 
+/// Gets a document ready to be saved, and returns the task that ends when it is, or `None` when it is already.
+type DocumentSavePreparer = Rc<dyn Fn(&mut App) -> Option<Task<Result<(), String>>>>;
+
 /// Starts saving a document over the contents of its file that are known or decided about, and returns the task that ends with the outcome.
 type DocumentSaver = Rc<dyn Fn(Option<FileFingerprint>, &mut App) -> Task<Result<DocumentSave, String>>>;
 
@@ -93,6 +96,8 @@ pub struct DocumentEntry {
     loss_on_closing: DocumentReader<Option<SharedString>>,
     /// Reads the automation state.
     state: DocumentReader<Value>,
+    /// Gets the document ready to be saved.
+    prepare_save: DocumentSavePreparer,
     /// Starts saving.
     save: DocumentSaver,
     /// Starts writing the text to another file.
@@ -200,6 +205,7 @@ impl FileFollower {
 impl DocumentEntry {
     /// Creates the entry of the document shown by `view`.
     pub fn new<V: DocumentView>(view: &Entity<V>, app: &App) -> Self {
+        let prepared_view = view.clone();
         let save_view = view.clone();
         let written_view = view.clone();
         let renewed_view = view.clone();
@@ -221,6 +227,7 @@ impl DocumentEntry {
             shows_unsaved_text: reader(view, V::shows_unsaved_text),
             loss_on_closing: reader_in_app(view, V::loss_on_closing),
             state: reader_in_app(view, V::state),
+            prepare_save: Rc::new(move |save_app| prepared_view.update(save_app, V::prepare_save)),
             save: Rc::new(move |decided, save_app| save_view.update(save_app, |saved, context| saved.save_over(decided, context))),
             save_as: Rc::new(move |target, save_app| written_view.update(save_app, |written, context| written.save_as(target, context))),
             renew: Rc::new(move |renew_app| Self::new(&renewed_view, renew_app)),
@@ -443,8 +450,8 @@ impl DocumentEntry {
 
     /// Starts saving the document, unless it is closed to whoever wants that ([`DocumentEntry::check_access`]). The returned task ends with why it was not
     /// saved, also when another program has changed the file. A feature that saves documents before it goes on uses [`crate::save_documents`] instead, which
-    /// asks the user then (OUTSIDE-040). Once it is saved, everybody who follows [`DocumentEdits`] is told. Rustide does not end while a document is being
-    /// saved (EXITING-011).
+    /// asks the user then (OUTSIDE-040). The document gets itself ready first ([`DocumentView::prepare_save`]). Once it is saved, everybody who follows
+    /// [`DocumentEdits`] is told. Rustide does not end while a document is being saved (EXITING-011).
     pub fn save(&self, app: &mut App) -> Task<Result<(), String>> {
         let saving = self.save_over(None, app);
         app.background_spawn(async move {
@@ -459,6 +466,39 @@ impl DocumentEntry {
     /// [`DocumentView::save_over`] says. When the file holds something else, its versions differ from then on. While the file gets another name this waits, and
     /// then saves under the name that it has.
     pub(crate) fn save_over(&self, decided: Option<FileFingerprint>, app: &mut App) -> Task<Result<DocumentSave, String>> {
+        self.once_ready(app, move |ready, save_app| ready.save_ready(decided, save_app))
+    }
+
+    /// Gets the document ready to be saved ([`DocumentView::prepare_save`]), and then runs `save` with the entry that it has by then, on behalf of whoever
+    /// wants it. Without anything to get ready, that is at once. Neither is done for whom the document is closed ([`DocumentEntry::check_access`]).
+    fn once_ready<T: 'static>(&self, app: &mut App, save: impl FnOnce(&Self, &mut App) -> Task<Result<T, String>> + 'static) -> Task<Result<T, String>> {
+        if let Err(refusal) = self.check_access(app) {
+            return Task::ready(Err(refusal));
+        }
+        let Some(preparing) = (self.prepare_save)(app) else { return save(self, app) };
+        let (document, origin, under_way) = (self.clone(), CommandDispatcher::origin(app), Self::saves(app).begin());
+        app.spawn(async move |task_app| {
+            let _under_way = under_way;
+            preparing.await?;
+            let save_now = |save_app: &mut App| {
+                let ready = document.as_it_is_now(save_app);
+                // An agent has waited for that.
+                match ready.check_access(save_app).and_then(|()| AgentPermissions::check_going_on(save_app, &[])) {
+                    Ok(()) => save(&ready, save_app),
+                    Err(refusal) => Task::ready(Err(refusal)),
+                }
+            };
+            task_app.update(|save_app| CommandDispatcher::run_for(save_app, origin, save_now)).await
+        })
+    }
+
+    /// Gets the document ready to be written to another file with [`Self::save_as`] ([`DocumentView::prepare_save`]). The task ends with why it must not be.
+    pub(crate) fn get_ready(&self, app: &mut App) -> Task<Result<(), String>> {
+        self.once_ready(app, |_, _| Task::ready(Ok(())))
+    }
+
+    /// Starts saving the document, which is ready for that, as [`Self::save_over`] says.
+    fn save_ready(&self, decided: Option<FileFingerprint>, app: &mut App) -> Task<Result<DocumentSave, String>> {
         if let Err(refusal) = self.check_access(app) {
             return Task::ready(Err(refusal));
         }
@@ -467,7 +507,7 @@ impl DocumentEntry {
             return app.spawn(async move |task_app| {
                 let _waiting = waiting;
                 let _closed = end.recv().await;
-                let save = |save_app: &mut App| document.as_it_is_now(save_app).save_over(decided, save_app);
+                let save = |save_app: &mut App| document.as_it_is_now(save_app).save_ready(decided, save_app);
                 task_app.update(|save_app| CommandDispatcher::run_for(save_app, origin, save)).await
             });
         }

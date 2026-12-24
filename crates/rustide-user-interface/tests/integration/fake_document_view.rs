@@ -36,6 +36,8 @@ pub(crate) struct FakeDocumentView {
     pub(crate) disk_mark: Option<FileFingerprint>,
     /// What its next save waits for before it ends, or `None` when it ends at once. What was there when the save began is what is written.
     pub(crate) save_gate: Option<oneshot::Receiver<()>>,
+    /// What it waits for before each save, with why it is not saved then, or `None` when there is nothing to do before.
+    pub(crate) preparation: Option<(oneshot::Receiver<()>, Result<(), String>)>,
     /// Its focus handle.
     pub(crate) focus_handle: FocusHandle,
     /// Where its caret is; going to a place in the document moves it there.
@@ -62,6 +64,7 @@ impl FakeDocumentView {
             saves: 0,
             disk_mark: None,
             save_gate: None,
+            preparation: None,
             focus_handle: context.focus_handle(),
             caret: TextPosition::new(LineIndex::new(0), ByteOffset::new(0)),
             lines: Vec::new(),
@@ -113,6 +116,15 @@ impl DocumentView for FakeDocumentView {
 
     fn shows_modified_marker(&self) -> bool {
         self.is_dirty || self.has_preview
+    }
+
+    fn prepare_save(&mut self, context: &mut Context<'_, Self>) -> Option<Task<Result<(), String>>> {
+        let (gate, outcome) = self.preparation.take()?;
+        Some(context.background_spawn(async move {
+            // A gate that was dropped is open too.
+            let _opened = gate.await;
+            outcome
+        }))
     }
 
     fn save(&mut self, context: &mut Context<'_, Self>) -> Task<Result<(), String>> {

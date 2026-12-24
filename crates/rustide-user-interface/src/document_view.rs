@@ -115,6 +115,14 @@ pub trait DocumentView: Render + Focusable {
         None
     }
 
+    /// Changes the document as it has to be saved, such as by the coding conventions of its project, right before each time that the shell saves it, also to
+    /// another file ([`Self::save_as`]). Returns
+    /// `None` when it is ready to be saved, or the task that ends when it is; with a reason it is not saved. What the task changes, it changes on behalf of
+    /// whoever ran the command, with [`crate::CommandDispatcher::run_for`]. The default changes nothing.
+    fn prepare_save(&mut self, _context: &mut Context<'_, Self>) -> Option<Task<Result<(), String>>> {
+        None
+    }
+
     /// Starts saving the document, and returns the task that ends with the outcome, or why it failed.
     fn save(&mut self, context: &mut Context<'_, Self>) -> Task<Result<(), String>>;
 

@@ -1,12 +1,57 @@
 //! Integration tests for what a [`DocumentView`] does that keeps the contract's defaults.
 
-use std::path::Path;
+use std::{env, path::Path};
 
+use futures_channel::oneshot;
 use gpui::{AppContext as _, TestAppContext};
+use rustide_commands::{AgentConnectionId, CommandOrigin};
 use rustide_text::{ByteOffset, LineIndex, TextPosition};
-use rustide_user_interface::{DocumentEntry, UndoDirection};
+use rustide_user_interface::{AgentFolders, ClosedFolder, ClosedFolders, CommandDispatcher, DocumentEntry, FolderPlace, UndoDirection};
+use serde_json::json;
 
 use crate::fake_document_view::FakeDocumentView;
+
+/// Covers CONVENTION-044: a document that has something to do before it is saved is saved after that, on behalf of whoever wanted it, and not when that fails.
+#[test]
+fn save_when_the_document_prepares_itself_should_save_after_that_for_the_same_one() {
+    const REFUSAL: &str = "The folder is closed.";
+    let connection = AgentConnectionId::new(4);
+    let agent = CommandOrigin::Agent(Some(connection));
+    let cases = [
+        ("a person", CommandOrigin::User, Ok(()), Ok(()), 1),
+        ("a failure", CommandOrigin::User, Err("It is too large.".to_owned()), Err("It is too large.".to_owned()), 0),
+        ("an agent whose folder is closed meanwhile", agent, Ok(()), Err(REFUSAL.to_owned()), 0),
+    ];
+    for (case, origin, prepared, expected, save_count) in cases {
+        // Arrange
+        let folder = env::temp_dir().join("work");
+        let context = TestAppContext::single();
+        let (gate, opened) = oneshot::channel();
+        let entry = context.update(|app| {
+            AgentFolders::give(app, connection, vec![FolderPlace::new(folder.clone())]);
+            let view = app.new(|view_context| {
+                let mut fake = FakeDocumentView::new(&folder.join("notes.txt"), view_context);
+                fake.preparation = Some((opened, prepared));
+                fake
+            });
+            DocumentEntry::new(&view, app)
+        });
+
+        // Act
+        let saving = context.update(|app| CommandDispatcher::run_for(app, origin, |origin_app| entry.save(origin_app)));
+        context.run_until_parked();
+        let (before, is_under_way) = context.update(|app| (entry.state(app), DocumentEntry::saves(app).is_under_way()));
+        context.update(|app| ClosedFolders::close(app, ClosedFolder::new(folder, REFUSAL)));
+        drop(gate);
+        let outcome = context.foreground_executor().block_test(saving);
+
+        // Assert
+        assert_eq!((before, is_under_way), (json!({ "saves": 0 }), true), "{case}");
+        assert_eq!(outcome, expected, "{case}");
+        let (after, is_still_under_way) = context.update(|app| (entry.state(app), DocumentEntry::saves(app).is_under_way()));
+        assert_eq!((after, is_still_under_way), (json!({ "saves": save_count }), false), "{case}");
+    }
+}
 
 /// Covers UNDOREDO-010: a document without a history has nothing to undo, and says so when it is asked to.
 #[test]

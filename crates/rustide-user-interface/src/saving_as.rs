@@ -148,6 +148,13 @@ pub(crate) fn save_to_file(document: DocumentEntry, target: SaveTarget, app: &mu
             });
             return started.map_err(|reason: String| failed(&reason))?.await.map(drop);
         }
+        let getting_ready = task_app.update(|start_app| {
+            CommandDispatcher::run_for(start_app, origin, |origin_app| {
+                check_is_free(&document, &path, origin_app)?;
+                Ok(document.as_it_is_now(origin_app).get_ready(origin_app))
+            })
+        });
+        getting_ready.map_err(|reason: String| failed(&reason))?.await.map_err(|reason| failed(&reason))?;
         let started = task_app.update(|start_app| {
             CommandDispatcher::run_for(start_app, origin, |origin_app| {
                 check_is_free(&document, &path, origin_app)?;

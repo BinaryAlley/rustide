@@ -44,6 +44,7 @@ mod comparison_selection;
 mod comparison_view;
 mod context_menu_key;
 mod contributed_groups;
+mod convention_file_changes;
 mod copies_on_disk;
 mod copy_badge;
 mod copy_schedule;
@@ -452,6 +453,7 @@ pub use command_dispatcher::{
 pub use compared_content::ComparedContent;
 pub use compared_version::ComparedVersion;
 pub use context_menu_key::{is_context_menu_key, show_row_for_menu};
+pub use convention_file_changes::ConventionFileChanges;
 pub use copy_badge::copy_badge;
 pub use corner_box::CornerBox;
 pub use debug_phase::DebugPhase;
