@@ -16,9 +16,8 @@ const PRIVATE: &str = "Private";
 /// The word of the output that the person selects. It is nowhere else.
 const SECRET: &str = "token7413";
 
-/// What an agent does in a box with the word "shop", while "pasted" is on the clipboard: the keys that a person has pressed before, the command, and the text
-/// that it makes.
-const CHANGES_OF_AGENT: [(&str, &str, &str); 2] = [("ctrl-a", "edit.paste", "pasted"), ("home", "edit.delete", "hop")];
+/// The commands that change the text of a field.
+const CHANGES: [&str; 5] = ["edit.delete", "edit.cut", "edit.paste", "edit.undo", "edit.redo"];
 
 /// The box that the person works in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -100,6 +99,28 @@ impl BoxShell {
             SearchBox::QuickFind => state.as_array().is_some_and(|boxes| boxes.iter().any(|one| one["isOpen"] == true && one["text"] == text)),
             SearchBox::FindInFiles => state.get("text").is_some_and(|shown| shown == text),
         }
+    }
+
+    /// Returns what a person sees in the boxes of the window Find in Files: the text, the new text, the file types and where to look.
+    fn texts_of_find_in_files(&self) -> [Value; 4] {
+        let state = self.shell.state(SearchBox::FindInFiles.state());
+        ["text", "newText", "fileTypes", "lookInText"].map(|name| state.get(name).cloned().unwrap_or_default())
+    }
+
+    /// Presses Tab in the window Find in Files until the box `control` has the focus.
+    ///
+    /// # Errors
+    ///
+    /// Returns that Tab does not reach it.
+    fn go_to_box(&mut self, control: &str) -> Result<(), String> {
+        const MOST_CONTROLS: usize = 40;
+        for _ in 0..MOST_CONTROLS {
+            if self.shell.state(SearchBox::FindInFiles.state()).get("focusedControl").is_some_and(|focused| focused == control) {
+                return Ok(());
+            }
+            self.press("tab");
+        }
+        Err(format!("Tab does not reach {control}"))
     }
 
     /// Presses `keys`, each to its end.
@@ -264,9 +285,10 @@ fn commands_when_an_agent_runs_every_one_beside_find_in_files_should_neither_tel
     // Assert
     assert!(told.is_empty(), "{}", told.join("\n"));
 }
-/// Covers DEBUGRUN-082 (Changing, Searches): a person has typed another word over the withheld text, so an agent may paste into the box of Find in Files, and
-/// is refused in that of Quick Find for another reason (QUICKFIND-044). It tries the withheld text and two others. The answers and the states are the same but
-/// for the guess itself, so the agent does not learn that it has guessed right.
+
+/// Covers DEBUGRUN-082 (Changing, Searches): a person has typed another word over the withheld text, so the box may be read, but it is the user's and Paste is
+/// refused there (QUICKFIND-044, FINDFILES-064). An agent tries the withheld text and two others. The answers and the states are the same but for the guess
+/// itself, so the agent does not learn that it has guessed right.
 #[test]
 fn paste_when_an_agent_guesses_the_withheld_text_should_not_tell_that_it_is_right() {
     for search_box in SearchBox::ALL {
@@ -286,102 +308,82 @@ fn paste_when_an_agent_guesses_the_withheld_text_should_not_tell_that_it_is_righ
     }
 }
 
-/// Covers DEBUGRUN-082 (Changing) and AGENTS.md rule 30: a person has typed another word over the withheld text in the box. When an agent's Paste answers
-/// that it is done, the box looks for what was pasted. When it is refused, as in the box of Quick Find (QUICKFIND-044), the box looks for the word of the
-/// person.
+/// Covers FINDFILES-064 and DEBUGRUN-082 (Changing): what is in a box of the window Find in Files is the user's. Every command that changes a text is refused
+/// to an agent there, with every permission as with none, and with a reason that tells nothing of the text. No box changes and nothing is copied, neither at
+/// once nor when the window takes its texts over again: after a person checks Match case, and after the window was closed and an agent showed it again.
 #[test]
-fn paste_when_an_agent_is_told_that_it_is_done_should_have_changed_what_the_box_looks_for() {
-    for search_box in [SearchBox::FindInFiles, SearchBox::QuickFind] {
-        // Arrange
-        let mut opened = BoxShell::with_other_word(search_box).expect("the workbench opens");
-        opened.shell.copy_to_clipboard("pasted");
-        opened.press("ctrl-a");
-
-        // Act
-        let pasted = opened.run_as_agent(&[READ_THE_CLIPBOARD.name], "edit.paste", &[]);
-
-        // Assert
-        let expected = if pasted == CommandOutcome::Completed { "pasted" } else { "shop" };
-        assert!(opened.shows(search_box, expected), "{search_box:?} does not look for \"{expected}\" after {}", told_by(&pasted));
-    }
-}
-
-/// Lets an agent run `id` in the box of Find in Files, which holds the word "shop" of a person who has pressed `keys` there. Returns the workbench and the text
-/// that the box has to have from then on: `changed` when the agent was told that it is done, and otherwise the word of the person.
-///
-/// # Errors
-///
-/// Returns what could not be set up, or that the box does not show that text at once.
-fn changed_by_agent(keys: &str, id: &'static str, changed: &'static str) -> Result<(BoxShell, &'static str), Box<dyn Error>> {
-    let mut opened = BoxShell::with_other_word(SearchBox::FindInFiles)?;
-    opened.shell.copy_to_clipboard("pasted");
-    opened.press(keys);
-    let outcome = opened.run_as_agent(&[READ_THE_CLIPBOARD.name], id, &[]);
-    let expected = if outcome == CommandOutcome::Completed { changed } else { "shop" };
-    if !opened.shows(SearchBox::FindInFiles, expected) {
-        return Err(format!("the box does not show \"{expected}\" after {id}: {}", told_by(&outcome)).into());
-    }
-    Ok((opened, expected))
-}
-
-/// Covers FINDFILES-061 and AGENTS.md rule 30: after an agent has changed the text in the box of Find in Files, Find All of a person, who presses Enter there,
-/// looks for the text that the box shows.
-#[test]
-fn find_all_when_an_agent_has_changed_the_box_should_look_for_the_text_that_it_shows() {
-    for (keys, id, changed) in CHANGES_OF_AGENT {
-        // Arrange
-        let (mut opened, expected) = changed_by_agent(keys, id, changed).expect("the box shows what the agent was told");
-
-        // Act
-        opened.press("enter");
-
-        // Assert
-        assert_eq!(opened.shell.state("find-in-files.results")["search"]["text"], expected, "{id}");
-        assert!(opened.shows(SearchBox::FindInFiles, expected), "{id}: {}", opened.shell.state("find-in-files.window")["text"]);
-    }
-}
-
-/// Covers FINDFILES-061 and AGENTS.md rule 30: what an agent was told that it has done in the box of Find in Files stays there when a person then checks Match
-/// case, or closes the window. An agent shows it again, which leaves the text as it is (FINDFILES-064); a person would get the word at the caret instead.
-#[test]
-fn box_when_an_agent_has_changed_it_should_keep_the_text_until_somebody_changes_it() {
-    type Steps = &'static [(CommandOrigin, &'static str, &'static [(&'static str, &'static str)])];
-    const WAYS: [(&str, Steps); 2] = [
-        ("Match case", &[(CommandOrigin::User, "find-in-files.set-choice", &[("choice", "matchCase"), ("value", "true")])]),
-        (
-            "closed and shown",
-            &[(CommandOrigin::User, "window.close-tool-window", &[("toolWindow", "find-in-files")]), (CommandOrigin::Agent(None), "edit.find-in-files", &[])],
-        ),
+fn changes_when_an_agent_makes_them_in_a_box_of_find_in_files_should_be_refused_and_never_show() {
+    const ALL_ON: &[&str] = &[READ_PROGRAM_OUTPUT.name, READ_THE_CLIPBOARD.name];
+    const BOXES: [(&str, &str, &str); 4] = [
+        ("text", "find", "edit.find-in-files"),
+        ("newText", "replace", "edit.replace-in-files"),
+        ("fileTypes", "find", "edit.find-in-files"),
+        ("lookIn", "find", "edit.find-in-files"),
     ];
-    let mut lost = Vec::new();
-    for (keys, id, changed) in CHANGES_OF_AGENT {
-        for (way, steps) in WAYS {
-            // Arrange
-            let (opened, expected) = changed_by_agent(keys, id, changed).expect("the box shows what the agent was told");
+    for (control, page, show) in BOXES {
+        // Arrange
+        let mut opened = BoxShell::with_other_word(SearchBox::FindInFiles).expect("the workbench opens");
+        opened.shell.run("find-in-files.set-choice", &[("choice", "page"), ("value", page)]);
+        opened.go_to_box(control).expect("Tab reaches the box");
+        opened.press("ctrl-a");
+        opened.shell.window.simulate_input("kept");
+        // One step can be taken back and another one made again, and there is a text to cut.
+        opened.press("x ctrl-z ctrl-a");
+        opened.shell.copy_to_clipboard("pasted");
+        let before = opened.texts_of_find_in_files();
+        assert!(before.contains(&"kept".into()), "{control}: {before:?}");
 
-            // Act
-            let outcomes: Vec<CommandOutcome> = steps
-                .iter()
-                .map(|(origin, step, pairs)| if *origin == CommandOrigin::User { opened.shell.run(step, pairs) } else { opened.run_as_agent(&[], step, pairs) })
-                .collect();
-            opened.shell.settle();
+        for names_on in [&[], ALL_ON] {
+            for id in CHANGES {
+                // Act
+                let refused = opened.run_as_agent(names_on, id, &[]);
 
-            // Assert
-            assert!(outcomes.iter().all(|outcome| *outcome == CommandOutcome::Completed), "{id}, {way}: {outcomes:?}");
-            if !opened.shows(SearchBox::FindInFiles, expected) {
-                lost.push(format!("{id}, {way}: {} instead of \"{expected}\"", opened.shell.state("find-in-files.window")["text"]));
+                // Assert
+                let message = message_of(&refused);
+                assert!(matches!(refused, CommandOutcome::Failed { .. }), "{control}, {id}, {names_on:?}: {}", told_by(&refused));
+                assert!(!["kept", "pasted", SECRET].iter().any(|text| message.contains(text)), "{control}, {id}, {names_on:?}: {message}");
+                assert!(names_on.is_empty() || message.contains("what the user chose in the window"), "{control}, {id}: {message}");
+                assert_eq!(opened.texts_of_find_in_files(), before, "{control}, {id}, {names_on:?}");
+                assert_eq!(opened.shell.clipboard().as_deref(), Some("pasted"), "{control}, {id}, {names_on:?}");
             }
         }
+
+        // Act
+        let checked = opened.shell.run("find-in-files.set-choice", &[("choice", "matchCase"), ("value", "true")]);
+        opened.shell.settle();
+        let after_match_case = opened.texts_of_find_in_files();
+        let closed = opened.shell.run("window.close-tool-window", &[("toolWindow", "find-in-files")]);
+        opened.shell.settle();
+        let shown = opened.run_as_agent(&[], show, &[]);
+
+        // Assert
+        assert_eq!([checked, closed, shown], [const { CommandOutcome::Completed }; 3], "{control}");
+        assert_eq!(after_match_case, before, "{control}, after Match case");
+        assert_eq!(opened.texts_of_find_in_files(), before, "{control}, closed and shown");
     }
-    assert!(lost.is_empty(), "{}", lost.join("\n"));
+}
+
+/// Covers FINDFILES-061 and FINDFILES-064: after an agent was refused every change in the box of Find in Files, Find All of a person, who presses Enter there,
+/// looks for the word of the person, which the box still shows.
+#[test]
+fn find_all_when_an_agent_was_refused_every_change_should_look_for_the_text_of_the_person() {
+    // Arrange
+    let mut opened = BoxShell::with_other_word(SearchBox::FindInFiles).expect("the workbench opens");
+    opened.shell.copy_to_clipboard("pasted");
+    opened.press("x ctrl-z ctrl-a");
+    let outcomes = CHANGES.map(|id| opened.run_as_agent(&[READ_PROGRAM_OUTPUT.name, READ_THE_CLIPBOARD.name], id, &[]));
+
+    // Act
+    opened.press("enter");
+
+    // Assert
+    assert!(outcomes.iter().all(|outcome| matches!(outcome, CommandOutcome::Failed { .. })), "{outcomes:?}");
+    assert_eq!(opened.shell.state("find-in-files.results")["search"]["text"], "shop");
+    assert!(opened.shows(SearchBox::FindInFiles, "shop"), "{}", opened.shell.state("find-in-files.window")["text"]);
 }
 
 /// Covers MENUBAR-030: the window Find in Files is docked and closed while its box has the focus. When it is shown again, with the focus in the box, Delete
 /// of the menu Edit acts on the box, as it did the first time.
-///
-/// What is wrong: a field reports that it is in use only when it gets the focus between two drawings. A closed window is not drawn, so its field still counts
-/// as focused when the window is shown again, reports nothing, and the commands of the menu Edit find the tool window in use instead: "Delete is disabled
-/// right now." Showing the window once more while its box has the focus does the same.
 #[test]
 fn delete_when_find_in_files_is_shown_again_should_act_on_its_box() {
     // Arrange
@@ -450,51 +452,35 @@ fn states_when_the_person_has_changed_the_withheld_text_should_not_tell_an_agent
     }
 }
 
-/// Covers DEBUGRUN-082 (Changing): an agent with the permission deletes a letter in the box of Find in Files. Once the permission is off and the person has
-/// typed something else and taken it back, what the agent left is withheld.
+/// Covers DEBUGRUN-082 (Changing), QUICKFIND-044 and FINDFILES-064: in the boxes of Quick Find and Find in Files, Delete is refused even to an agent with the
+/// permission. The reason is that the box is the user's, in the same words for another text. What the person then changes there and takes back is still
+/// withheld without the permission.
 #[test]
-fn states_when_the_permission_was_on_for_the_change_should_withhold_what_undo_brings_back() {
-    // Arrange
-    let mut opened = BoxShell::new(SECRET, SearchBox::FindInFiles).expect("the workbench opens");
-    opened.press("home");
+fn delete_when_the_permission_is_on_should_be_refused_in_both_searches_and_leave_the_text_withheld() {
+    for (search_box, reason) in [(SearchBox::QuickFind, "the user has in the box"), (SearchBox::FindInFiles, "what the user chose in the window")] {
+        // Arrange
+        let mut opened = BoxShell::new(SECRET, search_box).expect("the workbench opens");
+        let mut other = BoxShell::new("another text", search_box).expect("the workbench opens");
+        for shell in [&mut opened, &mut other] {
+            shell.press("home");
+        }
 
-    // Act
-    let outcome = opened.run_as_agent(&[READ_PROGRAM_OUTPUT.name], "edit.delete", &[]);
-    opened.press("ctrl-a s ctrl-z");
-    let state = opened.shell.state(SearchBox::FindInFiles.state()).to_string();
-    let while_open = opened.holding("oken7413");
+        // Act
+        let [refused, refused_for_other] = [&opened, &other].map(|shell| shell.run_as_agent(&[READ_PROGRAM_OUTPUT.name], "edit.delete", &[]));
+        let is_unchanged = opened.shows(search_box, SECRET);
+        opened.press("home delete ctrl-a s ctrl-z");
+        let is_taken_back = opened.shows(search_box, "oken7413");
+        let state = opened.shell.state(search_box.state()).to_string();
+        let holding = opened.holding("oken7413");
 
-    // Assert
-    assert_eq!(outcome, CommandOutcome::Completed, "{}", message_of(&outcome));
-    assert!(state.contains("oken7413") && !state.contains(SECRET), "{state}");
-    assert_eq!(while_open, Vec::<&str>::new());
-}
-
-/// Covers DEBUGRUN-082 (Changing) and QUICKFIND-044: in the box of Quick Find, Delete is refused even to an agent with the permission. The reason is that the
-/// box is the user's, in the same words for another text. What the person then changes there and takes back is still withheld without the permission.
-#[test]
-fn delete_when_the_permission_is_on_should_be_refused_in_quick_find_and_leave_the_text_withheld() {
-    // Arrange
-    let mut opened = BoxShell::new(SECRET, SearchBox::QuickFind).expect("the workbench opens");
-    let mut other = BoxShell::new("another text", SearchBox::QuickFind).expect("the workbench opens");
-    for shell in [&mut opened, &mut other] {
-        shell.press("home");
+        // Assert
+        assert!(matches!(refused, CommandOutcome::Failed { .. }), "{search_box:?}: {}", told_by(&refused));
+        assert!(message_of(&refused).contains(reason), "{search_box:?}: {}", message_of(&refused));
+        assert!(refused == refused_for_other, "{search_box:?}: {} / {}", message_of(&refused), message_of(&refused_for_other));
+        assert!(is_unchanged, "{search_box:?}: the refused command changed the box");
+        assert!(is_taken_back && !state.contains(SECRET), "{search_box:?}: {state}");
+        assert_eq!(holding, Vec::<&str>::new(), "{search_box:?}");
     }
-
-    // Act
-    let [refused, refused_for_other] = [&opened, &other].map(|shell| shell.run_as_agent(&[READ_PROGRAM_OUTPUT.name], "edit.delete", &[]));
-    let is_unchanged = opened.shows(SearchBox::QuickFind, SECRET);
-    opened.press("home delete ctrl-a s ctrl-z");
-    let is_taken_back = opened.shows(SearchBox::QuickFind, "oken7413");
-    let holding = opened.holding("oken7413");
-
-    // Assert
-    assert!(matches!(refused, CommandOutcome::Failed { .. }), "{}", told_by(&refused));
-    assert!(message_of(&refused).contains("the user has in the box"), "{}", message_of(&refused));
-    assert!(refused == refused_for_other, "{} / {}", message_of(&refused), message_of(&refused_for_other));
-    assert!(is_unchanged, "the refused command changed the box");
-    assert!(is_taken_back, "{}", opened.shell.state(SearchBox::QuickFind.state()));
-    assert_eq!(holding, Vec::<&str>::new());
 }
 
 /// A command does not say that it is done when there is nothing to delete behind the caret (AGENTS.md rule 30), and a person is refused nothing else.
