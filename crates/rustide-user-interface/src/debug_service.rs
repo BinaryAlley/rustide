@@ -1,19 +1,24 @@
 //! The [`DebugService`] type.
 
-use std::{fmt, path::PathBuf, rc::Rc, time::Duration};
+use std::{
+    fmt,
+    path::{Path, PathBuf},
+    rc::Rc,
+    time::Duration,
+};
 
 use gpui::{App, AppContext as _, Context, Entity, Global, Subscription, Task};
 use rustide_commands::{CommandOrigin, Guarded};
-use rustide_debug_adapter::{ANSWER_TIME_LIMIT, DebugAdapterClient, DebugAdapterEvent, OutputCategory, PauseReason};
+use rustide_debug_adapter::{ANSWER_TIME_LIMIT, DebugAdapterClient, DebugAdapterEvent, OutputCategory, PauseReason, SourceFile};
 use rustide_workspace::{
-    DebugAnswer, DebugSession, DebugSessionEnd, DebugSessionError, DebugSessionEvent, DebugSessionState, DebugSessionStep, DebugStepKind, HELD_OUTPUT_PATIENCE,
-    OutputEntry, OutputLimits, OutputLineKind, OutputText, PausedFrames, in_one_line,
+    BreakpointBinding, DebugAnswer, DebugSession, DebugSessionEnd, DebugSessionError, DebugSessionEvent, DebugSessionState, DebugSessionStep, DebugStepKind,
+    HELD_OUTPUT_PATIENCE, OutputEntry, OutputLimits, OutputLineKind, OutputText, PausedFrames, in_one_line,
 };
 use serde_json::{Map, Value, json};
 
 use crate::{
-    AgentPermissions, CommandDispatcher, DebugPhase, DebugProgress, DebugServiceError, DebugStart, ExitFinisher, ExitWork, OutputService, READ_PROGRAM_OUTPUT,
-    StateRegistry, StatusMessage, refresh_main_window_overlays, register_exit_work,
+    AgentPermissions, BreakpointService, CommandDispatcher, DebugPhase, DebugProgress, DebugServiceError, DebugStart, ExitFinisher, ExitWork, OutputService,
+    READ_PROGRAM_OUTPUT, StateRegistry, StatusMessage, refresh_main_window_overlays, register_exit_work,
 };
 
 /// The name of the output that gets what the debugged program writes and what the debugger reports (DEBUGRUN-025).
@@ -47,6 +52,8 @@ impl Global for MainDebug {}
 /// - The service remembers for whom the session was begun and for whom the program was let run last. A feature that opens a file because the program has paused
 ///   there does so for the one that [`DebugService::pauses_for`] names, and keeps the file from an agent that may not use it (DEBUGRUN-081). So whoever begins
 ///   a session later than the command that asked for it does it on behalf of whoever ran that command ([`CommandDispatcher::run_for`]).
+/// - The breakpoints are the [`BreakpointService`]'s. The session takes them from it when it begins, before the program runs, and is told each change after
+///   that; whoever begins a session does nothing for them (BREAKPOINT-004).
 /// - The state `debug.session` tells the session to agents (DEBUGRUN-076). The output "Debug" gets what the program writes and what the debugger reports, and
 ///   is chosen when a session is begun (DEBUGRUN-006, DEBUGRUN-025). The service registers it when the first session is begun, so a Rustide in which nothing is
 ///   debugged has no output of this name. An agent reads that output only with the permission Read Program Output (DEBUGRUN-082).
@@ -220,6 +227,9 @@ impl DebugService {
             let_run_before: None,
         });
         self.last_outcome = None;
+        for (source, lines) in BreakpointService::begin_session(context) {
+            self.set_breakpoints(source, lines, context);
+        }
         self.apply(number, step, context);
         Self::tell(context);
         Ok(())
@@ -250,6 +260,28 @@ impl DebugService {
     /// Returns [`DebugServiceError::NoSession`] without a session, and what [`DebugSession::step`] returns when the session cannot do it.
     pub fn step(&mut self, kind: DebugStepKind, context: &mut Context<'_, Self>) -> Result<(), DebugServiceError> {
         self.let_run(|session| session.step(kind), context)
+    }
+
+    /// Returns why the program is paused; `None` while it is not.
+    pub(crate) fn pause_reason(&self) -> Option<PauseReason> {
+        match self.session()?.state() {
+            DebugSessionState::Paused { reason, .. } => Some(*reason),
+            DebugSessionState::Starting | DebugSessionState::Running | DebugSessionState::Ended(_) => None,
+        }
+    }
+
+    /// Makes `lines` of `source` the ones at which the program pauses, in place of the file's earlier ones. Nothing happens when no debugger is there.
+    pub(crate) fn set_breakpoints(&mut self, source: SourceFile, lines: Vec<u32>, context: &mut Context<'_, Self>) {
+        let Some(run) = self.run.as_mut() else { return };
+        let number = run.number;
+        let step = run.session.set_breakpoints(source, lines);
+        self.apply(number, step, context);
+    }
+
+    /// Returns what the debugger says of the breakpoint that was set on `line` of the file at `path`; `None` when there is no debugger or none was set there.
+    pub(crate) fn breakpoint_binding(app: &App, path: &Path, line: u32) -> Option<BreakpointBinding> {
+        let run = app.try_global::<MainDebug>()?.0.read(app).run.as_ref()?;
+        run.session.breakpoints_of(&path.to_string_lossy()).iter().find(|breakpoint| breakpoint.line == line).map(|breakpoint| breakpoint.binding.clone())
     }
 
     /// Ends the session, the debugger and the program at once and without a question (DEBUGRUN-022), or gives up the start whose debugger is still being
@@ -398,8 +430,8 @@ impl DebugService {
     /// Takes `event` of the session: writes to the output what it reports, and returns whether what the service tells its observers may have changed.
     fn take_session_event(&mut self, event: DebugSessionEvent, context: &mut Context<'_, Self>) -> bool {
         match event {
-            // The frames of a pause are part of what the service tells its observers (DEBUGRUN-044).
-            DebugSessionEvent::StateChanged | DebugSessionEvent::FramesChanged => return true,
+            // The frames of a pause and what the debugger says of breakpoints are part of what the service tells its observers (DEBUGRUN-044, BREAKPOINT-013).
+            DebugSessionEvent::StateChanged | DebugSessionEvent::FramesChanged | DebugSessionEvent::BreakpointsChanged => return true,
             DebugSessionEvent::Output { category, text } => self.write_program_text(category, &text),
             DebugSessionEvent::ModuleLoaded { path, symbol_status, .. } => {
                 let status = symbol_status.map_or_else(String::new, |status| format!(" {}", in_one_line(&status)));
@@ -408,7 +440,7 @@ impl DebugService {
             DebugSessionEvent::ThreadEnded { thread_id } => self.write(OutputLineKind::BuildMessage, format!("Thread {thread_id} has ended.")),
             DebugSessionEvent::ExceptionChanged => self.write_exception(),
             DebugSessionEvent::CommandRefused { reason } => StatusMessage::set(context, reason),
-            DebugSessionEvent::BreakpointsChanged | DebugSessionEvent::ScopesListed { .. } | DebugSessionEvent::VariablesListed { .. } => {}
+            DebugSessionEvent::ScopesListed { .. } | DebugSessionEvent::VariablesListed { .. } => {}
         }
         false
     }

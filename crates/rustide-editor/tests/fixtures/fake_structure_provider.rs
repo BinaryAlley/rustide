@@ -13,7 +13,8 @@ const DECLARING_WORDS: [&str; 2] = ["class ", "void "];
 const COMMENT_MARK: &str = "//";
 
 /// A [`StructureProvider`] that finds the regions by the braces, takes every line that begins with `class` or `void` for the beginning of a declaration of
-/// the word behind it, and everything from the first `//` of a line to its end for a comment, wherever that stands.
+/// the word behind it, every line that ends with `;`, `{` or `}` for a place at which a program can pause, and everything from the first `//` of a line to its
+/// end for a comment, wherever that stands.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct FakeStructureProvider;
 
@@ -35,6 +36,24 @@ impl StructureProvider for FakeStructureProvider {
             names.push(DeclaredName { start: at(start), name: at(name)..at(end) });
         }
         names
+    }
+
+    fn knows_pause_places(&self) -> bool {
+        true
+    }
+
+    fn pause_places(&self, snapshot: &TextSnapshot) -> Option<Vec<Range<ByteOffset>>> {
+        let mut places = Vec::new();
+        for line in (0..snapshot.line_count()).map(LineIndex::new) {
+            let text = snapshot.line_text(line).unwrap_or_default();
+            let said = text.trim();
+            if said.ends_with([';', '{', '}']) {
+                let indentation = text.len().saturating_sub(text.trim_start().len());
+                let start = snapshot.line_start(line).unwrap_or_default().get().saturating_add(indentation);
+                places.push(ByteOffset::new(start)..ByteOffset::new(start.saturating_add(said.len())));
+            }
+        }
+        Some(places)
     }
 
     fn comment_lines(&self, snapshot: &TextSnapshot) -> Option<Vec<Range<ByteOffset>>> {

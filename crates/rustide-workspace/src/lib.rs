@@ -1,7 +1,9 @@
 //! The session: the open solution, its projects as MSBuild evaluates them, the language host that evaluates them and
 //! answers the language services' requests, and the debugging session of a program that runs under the debugger.
 
+mod breakpoint;
 mod breakpoint_binding;
+mod breakpoints_file;
 mod configuration_file;
 mod created_item;
 mod debug_session;
@@ -93,7 +95,9 @@ mod window_layout_file;
 #[path = "../tests/fixtures/fixtures.rs"]
 pub mod fixtures;
 
+pub use breakpoint::Breakpoint;
 pub use breakpoint_binding::BreakpointBinding;
+pub use breakpoints_file::BreakpointsFile;
 pub use created_item::CreatedItem;
 pub use debug_session::{DebugSession, HELD_OUTPUT_PATIENCE, LISTED_FRAME_LIMIT};
 pub use debug_session_end::DebugSessionEnd;
@@ -109,8 +113,8 @@ pub use entry_place::EntryPlace;
 pub use entry_project::EntryProject;
 pub(crate) use error::ConfigurationFileError;
 pub use error::{
-    DebugSessionError, FileOperationError, HostMessageError, NewItemNameError, RecentSolutionsFileError, RememberedConfigurationsFileError, SettingsFileError,
-    TextFileError, WindowLayoutFileError, WorkspaceError,
+    BreakpointsFileError, DebugSessionError, FileOperationError, HostMessageError, NewItemNameError, RecentSolutionsFileError,
+    RememberedConfigurationsFileError, SettingsFileError, TextFileError, WindowLayoutFileError, WorkspaceError,
 };
 pub use error_list::ErrorList;
 pub use error_list_entry::ErrorListEntry;

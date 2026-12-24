@@ -3,6 +3,7 @@
 mod application_menu_entry;
 mod asked_questions;
 mod auto_hidden_windows;
+mod breakpoint_service;
 mod bringing_forward;
 mod bringing_forward_over_the_user;
 mod changed_files_of_agents;

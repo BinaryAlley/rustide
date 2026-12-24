@@ -366,6 +366,9 @@ pub enum RegistrationError {
         /// The identifier.
         id: &'static str,
     },
+    /// A feature has registered already what the pointer does in the margin of the text editor.
+    #[error("the margin of the text editor belongs to another feature already")]
+    IndicatorMarginTaken,
     /// An overlay of the main window with this identifier is already registered.
     #[error("an overlay with the id {id} is already registered")]
     DuplicateOverlay {

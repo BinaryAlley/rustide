@@ -1,0 +1,524 @@
+//! The [`BreakpointService`] type.
+
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
+    ops::Range,
+    path::{Path, PathBuf},
+    rc::Rc,
+    slice,
+    time::Duration,
+};
+
+use gpui::{App, AppContext as _, Context, Entity, Global, Subscription, Task};
+use rustide_debug_adapter::{PauseReason, SourceFile};
+use rustide_platform::{PathDestination, is_same_path};
+use rustide_workspace::{Breakpoint, BreakpointBinding, DocumentEdit, EditLog, PausedFrames, SourcePosition};
+
+use crate::{
+    BreakpointId, DebugService, DocumentEdits, DocumentEditsEvent, ExitWork, FileAccess, ListedBreakpoint, RegistrationError, RenamedFiles, SolutionService,
+    breakpoint_store::BreakpointStore, register_exit_work,
+};
+
+/// The longest time that an exiting Rustide waits for the file of the breakpoints.
+const WRITING_PATIENCE: Duration = Duration::from_secs(5);
+
+/// The application's breakpoint service.
+struct MainBreakpoints(Entity<BreakpointService>);
+
+impl Global for MainBreakpoints {}
+
+/// The breakpoints of the user, whether or not a window shows them and whether or not a program is debugged (specs/debugger/breakpoints.md).
+///
+/// This is the one place that knows them. The margin of the editor, the Breakpoints window, the settings of a breakpoint and the commands all read them here
+/// and change them here. Its contract:
+///
+/// # What it offers
+///
+/// - [`BreakpointService::all`] and [`BreakpointService::in_file`] return the breakpoints by file and by place in it. There is at most one at the start of a
+///   statement. A [`BreakpointId`] names one for as long as Rustide runs, also when its text moves. A path is compared as the operating system does it.
+/// - [`BreakpointService::set`], [`BreakpointService::remove`] and [`BreakpointService::set_enabled`] change them at once, before, during and after a debugging
+///   session. Several are changed in one call, so that the debugger and the file are told once.
+/// - [`BreakpointService::binding`] returns what the debugger says of one, and [`BreakpointService::hit_count`] how often the program has paused there in this
+///   session.
+///
+/// # What a feature may rely on
+///
+/// - Whoever shows breakpoints observes the entity. It notifies after every change of anything that it offers, once for all that happened together, and not
+///   when nothing changed. So an edit of a text without breakpoints costs the observers nothing.
+/// - Breakpoints follow every edit of an open document by themselves, and go back when the document is closed without saving (BREAKPOINT-018). They follow a
+///   file that is renamed in Rustide.
+/// - They belong to the open solution: they come with it and go with it, and the service keeps them in the user's own file (BREAKPOINT-017). While they are
+///   read, the list is empty, and what the user sets meanwhile stays.
+/// - Nothing waits: the debugger and the disk answer later, and the observers are told then (AGENTS.md rule 24).
+///
+/// # What a feature must do
+///
+/// - Give a statement that the program can pause at. The service does not read the source file.
+/// - Ask [`BreakpointService::may_use`] before it changes or tells a breakpoint for whoever is behind it, who can be an agent. The other functions do not know
+///   on whose behalf they are called (BREAKPOINT-055).
+/// - Change nothing while the service or [`DebugService`] is being updated.
+///
+/// # Adding to what a breakpoint can do
+///
+/// A condition, a message, one hit only, another breakpoint that has to be hit first, labels and a group are what the user says of a breakpoint. Each becomes a
+/// field of [`Breakpoint`], which the file keeps beside the others, with a function here that changes it as [`BreakpointService::set_enabled`] does. What
+/// decides whether the program stays paused at a hit belongs where this service counts the hits, since the debugger pauses at every one.
+#[derive(Debug)]
+pub struct BreakpointService {
+    /// The breakpoints, by file and place.
+    breakpoints: Vec<ListedBreakpoint>,
+    /// The number of the last breakpoint.
+    last_number: u64,
+    /// The solution whose breakpoints they are.
+    solution_path: Option<PathBuf>,
+    /// Keeps them over a restart, when there is a folder for the user's files.
+    store: Option<BreakpointStore>,
+    /// Whether a breakpoint has moved since they were written.
+    has_moved: bool,
+    /// The edits that are not in a file yet, and those since the session began.
+    edits: EditLog,
+    /// What is known of the debugging session, while there is one.
+    session: Option<SessionPlaces>,
+    /// Reads the breakpoints of the solution.
+    reading: Option<Task<()>>,
+    /// Where the paths of the files with breakpoints lead, as far as that is known.
+    destinations: HashMap<PathBuf, PathDestination>,
+    /// Finds out where the others lead.
+    following: Option<Task<()>>,
+    /// The subscriptions to the solution and the debugging session.
+    _subscriptions: Vec<Subscription>,
+}
+
+/// The breakpoints as the debugged program has them, whose text stays as it was when the session began (BREAKPOINT-018).
+#[derive(Debug, Default)]
+struct SessionPlaces {
+    /// The number of the first edit since the session began.
+    first_edit: u64,
+    /// The line that each breakpoint has in the program.
+    lines: HashMap<BreakpointId, u32>,
+    /// The lines of each file that the debugger was told.
+    told: BTreeMap<PathBuf, Vec<u32>>,
+    /// The number of the pause that was counted last.
+    counted_pause: u64,
+    /// How often the program has paused at each breakpoint.
+    hit_counts: HashMap<BreakpointId, u64>,
+}
+
+impl BreakpointService {
+    /// Creates the service of `app`, which follows `solution` and keeps the breakpoints of each solution in `folder`, or only in memory without one.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error of [`register_exit_work`] when this was called before.
+    pub fn register(app: &mut App, solution: &Entity<SolutionService>, folder: Option<PathBuf>) -> Result<Entity<Self>, RegistrationError> {
+        let debug = DebugService::global(app);
+        let store = folder.map(|folder| BreakpointStore::new(folder, app));
+        let service = app.new(|context| {
+            let subscriptions = vec![
+                context.observe(solution, |this: &mut Self, observed, observer_context| {
+                    let path = observed.read(observer_context).session().map(|session| session.solution().path().to_path_buf());
+                    this.follow_solution(path, observer_context);
+                }),
+                context.observe(&debug, |this, _, observer_context| this.follow_session(observer_context)),
+            ];
+            Self {
+                breakpoints: Vec::new(),
+                last_number: 0,
+                solution_path: None,
+                store,
+                has_moved: false,
+                edits: EditLog::default(),
+                session: None,
+                reading: None,
+                destinations: HashMap::new(),
+                following: None,
+                _subscriptions: subscriptions,
+            }
+        });
+        let finished = service.clone();
+        let finish = Rc::new(move |finish_app: &mut App| {
+            let written = finished.update(finish_app, |this, _| {
+                this.write_if_moved();
+                this.store.as_ref().map(BreakpointStore::finish)
+            });
+            finish_app.background_spawn(async move {
+                match written {
+                    Some(done) => done.await.map_err(|_| "the breakpoints were not written".to_owned()),
+                    None => Ok(()),
+                }
+            })
+        });
+        register_exit_work(app, ExitWork { name: "Breakpoints", limit: WRITING_PATIENCE, finish })?;
+        let edited = service.clone();
+        DocumentEdits::follow(app, Rc::new(move |event, follower_app| edited.update(follower_app, |this, context| this.follow_edits(event, context))));
+        let renamed = service.clone();
+        RenamedFiles::follow(app, move |old, new, follower_app| renamed.update(follower_app, |this, context| this.follow_rename(old, new, context)));
+        app.set_global(MainBreakpoints(service.clone()));
+        Ok(service)
+    }
+
+    /// Returns the service of `app`, or `None` when nothing has registered it.
+    pub fn main(app: &App) -> Option<Entity<Self>> {
+        app.try_global::<MainBreakpoints>().map(|main| main.0.clone())
+    }
+
+    /// Returns every breakpoint, by file and by place in it.
+    pub fn all(&self) -> &[ListedBreakpoint] {
+        &self.breakpoints
+    }
+
+    /// Returns the breakpoints in the file at `path`, by place.
+    pub fn in_file(&self, path: &Path) -> impl Iterator<Item = &ListedBreakpoint> {
+        self.breakpoints.iter().filter(move |listed| is_in(listed, path))
+    }
+
+    /// Returns the breakpoint `id`, or `None` when it is gone.
+    pub fn get(&self, id: BreakpointId) -> Option<&ListedBreakpoint> {
+        self.breakpoints.iter().find(|listed| listed.id == id)
+    }
+
+    /// Returns whether the one with `access` may be told of `listed` and may change it. Where a path leads is only known a moment after its first breakpoint is
+    /// in the list. Until then an agent may not use it, since the path can go through a link.
+    pub fn may_use(&self, listed: &ListedBreakpoint, access: &FileAccess) -> bool {
+        let path = &listed.breakpoint.path;
+        access.is_unrestricted() || self.destinations.get(path).is_some_and(|known| access.check(path, Some(known)).is_ok())
+    }
+
+    /// Returns what the debugger says of the breakpoint `id`; `None` without a session, and for one that is disabled, which the debugger is not told.
+    pub fn binding(&self, id: BreakpointId, app: &App) -> Option<BreakpointBinding> {
+        let line = self.session.as_ref()?.lines.get(&id)?;
+        let listed = self.get(id).filter(|listed| listed.breakpoint.is_enabled)?;
+        DebugService::breakpoint_binding(app, &listed.breakpoint.path, *line)
+    }
+
+    /// Returns how often the program has paused at the breakpoint `id` in this session, which is never without one.
+    pub fn hit_count(&self, id: BreakpointId) -> u64 {
+        self.session.as_ref().and_then(|session| session.hit_counts.get(&id)).copied().unwrap_or_default()
+    }
+
+    /// Sets a breakpoint at `statement` of the file at `path`, which is absolute and written plainly, and returns it. When there is one that begins there, that
+    /// one stays as it is.
+    pub fn set(&mut self, path: &Path, statement: Range<SourcePosition>, context: &mut Context<'_, Self>) -> BreakpointId {
+        if let Some(there) = self.in_file(path).find(|listed| listed.breakpoint.statement.start == statement.start) {
+            return there.id;
+        }
+        // Every way to write the path of a file means the same file, so all its breakpoints have the first one.
+        let known = self.in_file(path).next().map_or_else(|| path.to_path_buf(), |listed| listed.breakpoint.path.clone());
+        let id = self.add(Breakpoint { path: known, statement, is_enabled: true });
+        self.finish_change(context);
+        id
+    }
+
+    /// Removes the breakpoints `ids`, as far as they are there.
+    pub fn remove(&mut self, ids: &[BreakpointId], context: &mut Context<'_, Self>) {
+        let count = self.breakpoints.len();
+        self.breakpoints.retain(|listed| !ids.contains(&listed.id));
+        if self.breakpoints.len() != count {
+            self.finish_change(context);
+        }
+    }
+
+    /// Switches the breakpoints `ids` on or off, as far as they are there.
+    pub fn set_enabled(&mut self, ids: &[BreakpointId], is_enabled: bool, context: &mut Context<'_, Self>) {
+        let mut has_changed = false;
+        for listed in self.breakpoints.iter_mut().filter(|listed| ids.contains(&listed.id) && listed.breakpoint.is_enabled != is_enabled) {
+            listed.breakpoint.is_enabled = is_enabled;
+            has_changed = true;
+        }
+        if has_changed {
+            self.finish_change(context);
+        }
+    }
+
+    /// Takes that a debugging session begins with the texts as they are now, and returns the lines of each source file at which its program is to pause.
+    pub(crate) fn begin_session(app: &mut App) -> Vec<(SourceFile, Vec<u32>)> {
+        let Some(service) = Self::main(app) else { return Vec::new() };
+        service.update(app, |this, _| {
+            this.session = Some(SessionPlaces { first_edit: this.edits.next_number(), ..SessionPlaces::default() });
+            this.changed_lines()
+        })
+    }
+}
+
+impl BreakpointService {
+    /// Adds `breakpoint` at its place in the list.
+    fn add(&mut self, breakpoint: Breakpoint) -> BreakpointId {
+        self.last_number = self.last_number.saturating_add(1);
+        let id = BreakpointId::new(self.last_number);
+        self.breakpoints.push(ListedBreakpoint { id, breakpoint });
+        self.sort();
+        id
+    }
+
+    /// Puts the list in order again.
+    fn sort(&mut self) {
+        self.breakpoints.sort_by(|left, right| {
+            let place = |listed: &ListedBreakpoint| listed.breakpoint.statement.start;
+            left.breakpoint.path.cmp(&right.breakpoint.path).then_with(|| place(left).cmp(&place(right)))
+        });
+    }
+
+    /// Finds out in the background where the paths lead that are new in the list.
+    fn follow_paths(&mut self, context: &mut Context<'_, Self>) {
+        let wanted: BTreeSet<&PathBuf> = self.breakpoints.iter().map(|listed| &listed.breakpoint.path).collect();
+        self.destinations.retain(|path, _| wanted.contains(path));
+        let unknown: Vec<PathBuf> = wanted.into_iter().filter(|path| !self.destinations.contains_key(*path)).cloned().collect();
+        if unknown.is_empty() {
+            return;
+        }
+        let finding = context.background_spawn(async move {
+            let follow = |path: PathBuf| {
+                let destination = PathDestination::of(&path);
+                (path, destination)
+            };
+            unknown.into_iter().map(follow).collect::<Vec<_>>()
+        });
+        self.following = Some(context.spawn(async move |service, task_context| {
+            let found = finding.await;
+            if service.update(task_context, |this, _| this.destinations.extend(found)).is_err() {
+                tracing::debug!("the paths of the breakpoints were followed after Rustide had let go of them");
+            }
+        }));
+    }
+
+    /// Keeps what the user has changed, and tells the debugger and the observers.
+    fn finish_change(&mut self, context: &mut Context<'_, Self>) {
+        self.follow_paths(context);
+        self.write();
+        self.tell_debugger(context);
+        context.notify();
+    }
+
+    /// Writes the breakpoints of the open solution. Without one they are not kept.
+    fn write(&mut self) {
+        self.has_moved = false;
+        // Until the kept ones are there, writing would lose them. What was set meanwhile is written with them.
+        if self.reading.is_none()
+            && let (Some(store), Some(solution_path)) = (&self.store, &self.solution_path)
+        {
+            store.write(solution_path.clone(), self.breakpoints.iter().map(|listed| listed.breakpoint.clone()).collect());
+        }
+    }
+
+    /// Writes them when edits have moved one since.
+    fn write_if_moved(&mut self) {
+        if self.has_moved {
+            self.write();
+        }
+    }
+
+    /// Takes that the open solution is the one at `path`, or none. The breakpoints of the one before go, and those of the new one are read.
+    fn follow_solution(&mut self, path: Option<PathBuf>, context: &mut Context<'_, Self>) {
+        if self.solution_path == path {
+            return;
+        }
+        if self.solution_path.is_some() {
+            self.write_if_moved();
+            self.breakpoints.clear();
+        }
+        self.reading = None;
+        self.solution_path = path;
+        if let (Some(store), Some(solution_path)) = (&self.store, &self.solution_path) {
+            let read = store.read(solution_path.clone());
+            self.reading = Some(context.spawn(async move |service, task_context| {
+                let kept = read.await.unwrap_or_default();
+                let taken = service.update(task_context, |this, update_context| this.take_kept(kept, update_context));
+                if taken.is_err() {
+                    tracing::debug!("the breakpoints were read after Rustide had let go of them");
+                }
+            }));
+        }
+        self.tell_debugger(context);
+        context.notify();
+    }
+
+    /// Takes `kept`, the breakpoints that the file has for the open solution, beside those that were set while it was read.
+    fn take_kept(&mut self, kept: Vec<Breakpoint>, context: &mut Context<'_, Self>) {
+        self.reading = None;
+        let has_new = !self.breakpoints.is_empty();
+        for breakpoint in kept {
+            let is_there = self.in_file(&breakpoint.path).any(|listed| listed.breakpoint.statement.start == breakpoint.statement.start);
+            if !is_there {
+                self.add(breakpoint);
+            }
+        }
+        if has_new {
+            self.write();
+        }
+        self.follow_paths(context);
+        self.tell_debugger(context);
+        context.notify();
+    }
+
+    /// Follows what happened to the text of a document (BREAKPOINT-018).
+    fn follow_edits(&mut self, event: DocumentEditsEvent<'_>, context: &mut Context<'_, Self>) {
+        match event {
+            DocumentEditsEvent::Edited { path, edit, .. } => {
+                self.edits.record(path, slice::from_ref(edit));
+                self.move_in(path, slice::from_ref(edit), context);
+            }
+            DocumentEditsEvent::Saved { path, unsaved_count } => {
+                self.edits.mark_saved(path, unsaved_count);
+                if self.session.is_none() {
+                    self.edits.forget_saved_in(path, self.edits.next_number());
+                }
+                self.write_if_moved();
+            }
+            DocumentEditsEvent::Discarded { path } => {
+                let before = self.edits.next_number();
+                self.edits.take_back_unsaved(path);
+                let steps: Vec<DocumentEdit> = self.edits.steps(path, before..self.edits.next_number()).collect();
+                self.move_in(path, &steps, context);
+                if self.session.is_none() {
+                    self.edits.forget_saved_in(path, self.edits.next_number());
+                }
+                self.write_if_moved();
+            }
+        }
+    }
+
+    /// Moves the breakpoints in the file at `path` as `edits` do, one after the other. Two that come together at one place become one.
+    fn move_in(&mut self, path: &Path, edits: &[DocumentEdit], context: &mut Context<'_, Self>) {
+        let mut has_changed = false;
+        self.breakpoints.retain_mut(|listed| {
+            if !is_in(listed, path) {
+                return true;
+            }
+            for edit in edits {
+                let Some(statement) = listed.breakpoint.statement_after(edit) else {
+                    has_changed = true;
+                    return false;
+                };
+                has_changed |= statement != listed.breakpoint.statement;
+                listed.breakpoint.statement = statement;
+            }
+            true
+        });
+        if has_changed {
+            self.breakpoints.dedup_by(|later, earlier| {
+                later.breakpoint.path == earlier.breakpoint.path && later.breakpoint.statement.start == earlier.breakpoint.statement.start
+            });
+            self.has_moved = true;
+            // A breakpoint whose statement is gone is gone for the debugger too. The others keep their lines.
+            self.tell_debugger(context);
+            context.notify();
+        }
+    }
+
+    /// Takes that the file or folder at `old` is called `new` now.
+    fn follow_rename(&mut self, old: &Path, new: &Path, context: &mut Context<'_, Self>) {
+        let mut has_changed = false;
+        for listed in &mut self.breakpoints {
+            if is_in(listed, old) {
+                listed.breakpoint.path = new.to_path_buf();
+                has_changed = true;
+            }
+        }
+        if has_changed {
+            self.sort();
+            self.write();
+            self.follow_paths(context);
+            context.notify();
+        }
+    }
+
+    /// Follows the debugging session: counts each pause at a breakpoint, and forgets the session when it has ended.
+    fn follow_session(&mut self, context: &mut Context<'_, Self>) {
+        if self.session.is_none() {
+            return;
+        }
+        if !DebugService::can_stop(context) {
+            self.session = None;
+            self.edits.forget_saved();
+        } else if let Some((pause, path, line)) = pause_at_breakpoint(context) {
+            self.count_hit(pause, &path, line, context);
+        }
+        context.notify();
+    }
+
+    /// Counts the pause with the number `pause`, at `line` of the file at `path`, for the breakpoints there, once.
+    fn count_hit(&mut self, pause: u64, path: &Path, line: u32, app: &App) {
+        let hit: Vec<BreakpointId> = self
+            .in_file(path)
+            .map(|listed| listed.id)
+            .filter(|id| match self.binding(*id, app) {
+                Some(BreakpointBinding::Bound { line: bound }) => bound == line,
+                Some(BreakpointBinding::Unknown | BreakpointBinding::NotBound { .. }) | None => false,
+            })
+            .collect();
+        let Some(session) = self.session.as_mut().filter(|session| session.counted_pause < pause) else { return };
+        session.counted_pause = pause;
+        for id in hit {
+            let count = session.hit_counts.entry(id).or_default();
+            *count = count.saturating_add(1);
+        }
+    }
+
+    /// Tells the debugger of a session the files whose lines have changed since it was told them.
+    fn tell_debugger(&mut self, context: &mut Context<'_, Self>) {
+        let changed = self.changed_lines();
+        if changed.is_empty() {
+            return;
+        }
+        DebugService::global(context).update(context, |debug, debug_context| {
+            for (source, lines) in changed {
+                debug.set_breakpoints(source, lines, debug_context);
+            }
+        });
+    }
+
+    /// Returns the lines of each file whose lines in the debugged program are other ones than the debugger was told, and takes that it is told them now.
+    /// Several breakpoints of a line are one for the debugger (BREAKPOINT-019). Without a session there are none.
+    fn changed_lines(&mut self) -> Vec<(SourceFile, Vec<u32>)> {
+        let Some(session) = &mut self.session else { return Vec::new() };
+        let edits = &self.edits;
+        let mut wanted: BTreeMap<PathBuf, Vec<u32>> = session.told.keys().map(|path| (path.clone(), Vec::new())).collect();
+        for ListedBreakpoint { id, breakpoint } in &self.breakpoints {
+            let first_edit = session.first_edit;
+            let line = *session.lines.entry(*id).or_insert_with(|| line_before(edits, breakpoint, first_edit));
+            if breakpoint.is_enabled {
+                wanted.entry(breakpoint.path.clone()).or_default().push(line);
+            }
+        }
+        let mut changed = Vec::new();
+        for (path, mut lines) in wanted {
+            lines.sort_unstable();
+            lines.dedup();
+            if session.told.get(&path).is_some_and(|told| *told == lines) {
+                continue;
+            }
+            let name = path.file_name().map_or_default(|name| name.to_string_lossy().into_owned());
+            changed.push((SourceFile { name, path: path.to_string_lossy().into_owned() }, lines.clone()));
+            session.told.insert(path, lines);
+        }
+        changed
+    }
+}
+
+/// Returns whether the breakpoint `listed` is in the file at `path`.
+fn is_in(listed: &ListedBreakpoint, path: &Path) -> bool {
+    listed.breakpoint.path == path || is_same_path(&listed.breakpoint.path, path)
+}
+
+/// Returns the line that the statement of `breakpoint` had before the edits with the number `first_edit` and later ones, by going back through them.
+fn line_before(edits: &EditLog, breakpoint: &Breakpoint, first_edit: u64) -> u32 {
+    let steps: Vec<DocumentEdit> = edits.steps(&breakpoint.path, first_edit..edits.next_number()).collect();
+    steps.iter().rev().fold(breakpoint.statement.start, |place, edit| edit.opposite().map(place)).line
+}
+
+/// Returns the number of the pause that the program is in, with the file and the line, when it paused at a breakpoint and the debugger has listed where.
+fn pause_at_breakpoint(app: &mut App) -> Option<(u64, PathBuf, u32)> {
+    let debug = DebugService::global(app);
+    let service = debug.read(app);
+    let (pause, frames) = service.paused_frames()?;
+    if service.pause_reason() != Some(PauseReason::Breakpoint) {
+        return None;
+    }
+    match frames {
+        PausedFrames::Listed { frames, .. } => {
+            let newest = frames.first()?;
+            Some((pause, PathBuf::from(&newest.source.as_ref()?.path), newest.line))
+        }
+        PausedFrames::Unknown | PausedFrames::Refused { .. } => None,
+    }
+}

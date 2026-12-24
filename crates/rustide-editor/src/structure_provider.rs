@@ -38,4 +38,17 @@ pub trait StructureProvider: Send + Sync {
     fn comment_lines(&self, _snapshot: &TextSnapshot) -> Option<Vec<Range<ByteOffset>>> {
         None
     }
+
+    /// Returns whether [`Self::pause_places`] can know any, so that the margin of the language's files offers breakpoints. It is asked at every drawing.
+    fn knows_pause_places(&self) -> bool {
+        false
+    }
+
+    /// Returns the places of `snapshot` at which a program can pause, ordered by where they begin, none of them empty and no two beginning at the same
+    /// offset, or `None` when the provider knows none of this language, so that its files get no breakpoints (BREAKPOINT-016). Of a statement that holds
+    /// others the place is its head alone. The provider may parse the whole text for this: it is asked on a background thread when the user sets a
+    /// breakpoint, never while the user types.
+    fn pause_places(&self, _snapshot: &TextSnapshot) -> Option<Vec<Range<ByteOffset>>> {
+        None
+    }
 }

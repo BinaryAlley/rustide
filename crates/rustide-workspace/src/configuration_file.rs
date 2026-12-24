@@ -223,6 +223,8 @@ pub(crate) enum ConfigurationFileKind {
     WindowLayout,
     /// The configurations and platforms chosen last for each solution ([`crate::RememberedConfigurationsFile`]).
     RememberedConfigurations,
+    /// The breakpoints of each solution ([`crate::BreakpointsFile`]).
+    Breakpoints,
 }
 
 impl ConfigurationFileKind {
@@ -233,6 +235,7 @@ impl ConfigurationFileKind {
             Self::Settings => "settings.json",
             Self::WindowLayout => "window-layout.json",
             Self::RememberedConfigurations => "solution-configurations.json",
+            Self::Breakpoints => "breakpoints.json",
         }
     }
 
@@ -243,6 +246,7 @@ impl ConfigurationFileKind {
             Self::Settings => "settings.broken.json",
             Self::WindowLayout => "window-layout.broken.json",
             Self::RememberedConfigurations => "solution-configurations.broken.json",
+            Self::Breakpoints => "breakpoints.broken.json",
         }
     }
 
@@ -250,7 +254,7 @@ impl ConfigurationFileKind {
     fn check(self, values: &Map<String, Value>) -> Result<(), String> {
         match self {
             Self::Settings => Ok(()),
-            Self::RecentSolutions | Self::WindowLayout | Self::RememberedConfigurations => match values.get(FORMAT) {
+            Self::RecentSolutions | Self::WindowLayout | Self::RememberedConfigurations | Self::Breakpoints => match values.get(FORMAT) {
                 Some(format) if format.as_u64().is_some_and(|number| number > 0) => Ok(()),
                 Some(format) => Err(format!("{format} is no format that a Rustide has written")),
                 None => Err("it does not say its format".to_owned()),

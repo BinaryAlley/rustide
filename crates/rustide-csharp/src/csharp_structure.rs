@@ -6,7 +6,7 @@ use rustide_editor::{BraceStructureProvider, DeclaredName, NavigationOutline, St
 use rustide_syntax::{Node, parse_text};
 use rustide_text::{ByteOffset, TextSnapshot};
 
-use crate::{csharp_comments, csharp_navigation, csharp_syntax_extension::CSharpSyntaxExtension};
+use crate::{csharp_comments, csharp_navigation, csharp_pause_places, csharp_syntax_extension::CSharpSyntaxExtension};
 
 /// How deep declarations are looked for inside each other. Nobody writes a program like that, but a file can hold it.
 const MAXIMUM_DEPTH: usize = 64;
@@ -42,6 +42,14 @@ impl StructureProvider for CSharpStructureProvider {
 
     fn comment_lines(&self, snapshot: &TextSnapshot) -> Option<Vec<Range<ByteOffset>>> {
         csharp_comments::comment_lines(snapshot)
+    }
+
+    fn knows_pause_places(&self) -> bool {
+        true
+    }
+
+    fn pause_places(&self, snapshot: &TextSnapshot) -> Option<Vec<Range<ByteOffset>>> {
+        csharp_pause_places::pause_places(snapshot)
     }
 }
 
