@@ -5,8 +5,8 @@ use std::ops::Range;
 use rustide_text::{ByteOffset, LineIndex, TextSnapshot};
 
 use crate::{
-    ClassificationMap,
-    bracket_block::{Bracket, BracketBlock},
+    BracketLevel, ClassificationMap,
+    bracket_block::{Balances, Bracket, BracketBlock, BracketKind},
 };
 
 /// The brackets of a document's text and which of them belong together (specs/editor/brackets.md), as the coloring by syntax has them. A document without it
@@ -46,6 +46,77 @@ impl<'model> Brackets<'model> {
             let (found, open) = bracket_at(offset, true)?;
             Some([self.range_of(first_line, open)?, self.closing_after(index, found, open)?])
         })
+    }
+
+    /// Returns the brackets `()`, `[]` and `{}` on `lines` that have a partner, in the order of the text, each with its level (BRACKET-020 to BRACKET-022).
+    /// `lines` are in order and each is there once. The time this takes grows with their brackets and with the number of blocks of the text, not with its
+    /// length.
+    pub fn levels_on(&self, lines: &[LineIndex]) -> Vec<BracketLevel> {
+        let mut levels = Vec::new();
+        for (line, (mut before, mut after)) in lines.iter().zip(self.balances_around(lines)) {
+            let of_line = self.brackets_on(*line);
+            let after_each: Vec<Balances> = of_line
+                .iter()
+                .rev()
+                .map(|bracket| {
+                    let behind = after;
+                    after.push_before(*bracket);
+                    behind
+                })
+                .collect();
+            for (bracket, behind) in of_line.iter().zip(after_each.into_iter().rev()) {
+                levels.extend(level_of(*bracket, &before, &behind).map(|level| BracketLevel { line: *line, offset: bracket.offset, level }));
+                before.push(*bracket);
+            }
+        }
+        levels
+    }
+
+    /// Returns how the text before and behind each of `lines` balances.
+    fn balances_around(&self, lines: &[LineIndex]) -> Vec<(Balances, Balances)> {
+        let (mut so_far, mut position) = (Balances::default(), 0_usize);
+        let mut before = Vec::with_capacity(lines.len());
+        for line in lines.iter().map(|line| line.get()) {
+            so_far = so_far.then(self.balances_of(position..line));
+            before.push(so_far);
+            position = line.saturating_add(1);
+            so_far = so_far.then(self.balances_of(line..position));
+        }
+        let (mut rest, mut end) = (Balances::default(), self.snapshot.line_count());
+        let mut behind = Vec::with_capacity(lines.len());
+        for line in lines.iter().rev().map(|line| line.get()) {
+            rest = self.balances_of(line.saturating_add(1)..end).then(rest);
+            behind.push(rest);
+            rest = self.balances_of(line..line.saturating_add(1)).then(rest);
+            end = line;
+        }
+        before.into_iter().zip(behind.into_iter().rev()).collect()
+    }
+
+    /// Returns how the brackets on `lines` balance, by the blocks that are in these lines as a whole and the brackets of the others.
+    fn balances_of(&self, lines: Range<usize>) -> Balances {
+        let mut balances = Balances::default();
+        if lines.is_empty() {
+            return balances;
+        }
+        for index in self.classifications.block_of_line(lines.start)..self.classifications.block_count() {
+            let Some((first_line, block)) = self.block(index).filter(|(first_line, _)| *first_line < lines.end) else { break };
+            let end_line = first_line.saturating_add(self.classifications.line_count_of_block(index));
+            if lines.start <= first_line && end_line <= lines.end {
+                balances = balances.then(block.balances);
+            } else {
+                let in_block = lines.start.saturating_sub(first_line)..lines.end.saturating_sub(first_line);
+                block.brackets_on(in_block).iter().for_each(|bracket| balances.push(*bracket));
+            }
+        }
+        balances
+    }
+
+    /// Returns the brackets on `line`.
+    fn brackets_on(&self, line: LineIndex) -> &'model [Bracket] {
+        let Some((first_line, block)) = self.block(self.classifications.block_of_line(line.get())) else { return &[] };
+        let in_block = line.get().saturating_sub(first_line);
+        block.brackets_on(in_block..in_block.saturating_add(1))
     }
 
     /// Returns the bracket that closes `open`, which has the index `found` in the block with the index `index`.
@@ -95,6 +166,25 @@ impl<'model> Brackets<'model> {
         let start = line_start.get().saturating_add(bracket.offset);
         Some(ByteOffset::new(start)..ByteOffset::new(start.saturating_add(1)))
     }
+}
+
+/// Returns how many pairs are around `bracket`, when `before` and `behind` are the balances of the text before and behind it; `None` for one without a partner
+/// and for an angle bracket. As many pairs of a kind are around a place as there are opening ones left before it and closing ones behind it.
+fn level_of(bracket: Bracket, before: &Balances, behind: &Balances) -> Option<usize> {
+    if bracket.kind == BracketKind::Angle {
+        return None;
+    }
+    let mut level = 0_usize;
+    for kind in [BracketKind::Round, BracketKind::Square, BracketKind::Curly] {
+        let (mut open_count, mut closing_count) = (before.of(kind).opening, behind.of(kind).closing);
+        if kind == bracket.kind {
+            // One of these is its partner, which is not around it.
+            let partners = if bracket.is_opening { &mut closing_count } else { &mut open_count };
+            *partners = partners.checked_sub(1)?;
+        }
+        level = level.saturating_add(open_count.min(closing_count));
+    }
+    Some(level)
 }
 
 #[cfg(test)]

@@ -106,6 +106,13 @@ pub(crate) const AUTOMATIC_DELIMITER_HIGHLIGHTING: Setting<bool> = Setting {
     description: "Whether a bracket and its partner are marked while the caret stands directly before the opening or behind the closing one.",
 };
 
+/// Whether brackets have a color for each level of nesting (BRACKET-030).
+pub(crate) const BRACE_PAIR_COLORIZATION: Setting<bool> = Setting {
+    name: "editor.brace-pair-colorization",
+    default: false,
+    description: "Whether parentheses, brackets and braces have a color by how deep they are nested, the same for both of a pair.",
+};
+
 /// A setting that is on or off and that every open editor follows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum EditorSwitch {
@@ -141,6 +148,8 @@ pub(crate) enum EditorSwitch {
     ShowTypingMode,
     /// [`AUTOMATIC_DELIMITER_HIGHLIGHTING`].
     AutomaticDelimiterHighlighting,
+    /// [`BRACE_PAIR_COLORIZATION`].
+    BracePairColorization,
 }
 
 impl EditorSwitch {
@@ -162,6 +171,7 @@ impl EditorSwitch {
         Self::ShowSelectionCount,
         Self::ShowTypingMode,
         Self::AutomaticDelimiterHighlighting,
+        Self::BracePairColorization,
     ];
 
     /// Returns its setting.
@@ -183,6 +193,7 @@ impl EditorSwitch {
             Self::ShowSelectionCount => &SHOW_SELECTION_COUNT,
             Self::ShowTypingMode => &SHOW_TYPING_MODE,
             Self::AutomaticDelimiterHighlighting => &AUTOMATIC_DELIMITER_HIGHLIGHTING,
+            Self::BracePairColorization => &BRACE_PAIR_COLORIZATION,
         }
     }
 

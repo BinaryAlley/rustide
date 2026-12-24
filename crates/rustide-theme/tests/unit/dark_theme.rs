@@ -1150,6 +1150,35 @@ fn dark_theme_when_called_should_mark_brackets_readably() {
     }
 }
 
+/// Covers BRACKET-020 and THEMEDARK-563: the colors of the levels are told apart from each other, from every color of code and from the not-implemented red,
+/// and can be read on the text area and on the mark of a bracket.
+#[test]
+fn dark_theme_when_called_should_give_the_levels_of_brackets_colors_of_their_own() {
+    // Arrange
+    let theme = dark_theme();
+    let colors = &theme.colors;
+    let distance = |first: ThemeColor, second: ThemeColor| -> f64 {
+        let channels = first.to_rgba().to_be_bytes().into_iter().zip(second.to_rgba().to_be_bytes());
+        channels.map(|(one, other)| (f64::from(one) - f64::from(other)).powi(2)).sum::<f64>().sqrt()
+    };
+    let of_code = Classification::WELL_KNOWN.into_iter().filter_map(|kind| Some((kind.name(), theme.classification_styles.style_for(kind.name())?.color)));
+    let of_code: Vec<(&str, ThemeColor)> = of_code.chain([("not implemented", colors.not_implemented_text)]).collect();
+
+    // Assert
+    let rgb = ThemeColor::rgb;
+    assert_eq!(colors.bracket_levels, [rgb(0xFF, 0xC8, 0x3D), rgb(0xE0, 0x60, 0xFF), rgb(0x7C, 0xE0, 0x3A), rgb(0x00, 0xD7, 0xFF)], "THEMEDARK-563");
+    for (level, color) in colors.bracket_levels.into_iter().enumerate() {
+        assert!(contrast(color, colors.editor_surface) >= 4.5, "level {level} on the text area");
+        assert!(contrast(color, colors.matching_bracket) >= 3.0, "level {level} on the mark");
+        for other in colors.bracket_levels.into_iter().skip(level + 1) {
+            assert!(distance(color, other) >= 120.0, "level {level} and {other:?}");
+        }
+        for (kind, other) in &of_code {
+            assert!(distance(color, *other) >= 60.0, "level {level} and {kind}");
+        }
+    }
+}
+
 /// Covers SYNTAX-085, SYNTAX-090 and THEMEDARK-550: the text of unnecessary code is 67% opaque, which over the editor's background comes near to the measured
 /// colors, as the specification says how near.
 #[test]

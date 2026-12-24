@@ -61,7 +61,7 @@ impl EditorView {
         let paint = EditorPaint {
             searched_area: self.marks.searched_area(model, &frame, (&geometry, viewport)),
             marks: self.marks.behind_text(model, &frame, (&geometry, viewport), metrics.editor_caret_width.get(), &theme.colors),
-            text_colors: self.marks.text_colors(model, &frame, (&geometry, viewport), &theme.colors),
+            text_colors: self.text_colors(model, &frame, (&geometry, viewport), &theme.colors),
             faded: self.faded_columns(model, &frame, geometry.columns_in(viewport.width).saturating_add(2)),
             scroll_bar_marks: self.marks.in_scroll_bar(&theme.colors),
             scroll_bar_mark_place: (metrics.editor_scroll_mark_left.get(), metrics.editor_scroll_mark_width.get()),

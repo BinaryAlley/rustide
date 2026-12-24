@@ -3,6 +3,7 @@
 //! A feature shows an editor between the lines of another one through the editor decoration [`EmbeddedEditor`], whose documentation is the contract of
 //! that extension point.
 
+mod bracket_colors;
 mod bracket_marks;
 mod caret_position;
 mod change_tracking;

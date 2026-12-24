@@ -10,9 +10,9 @@ use rustide_user_interface::{
 use crate::{
     change_tracking::CHANGE_TRACKING_MODE,
     followed_settings::{
-        AUTOMATIC_DELIMITER_HIGHLIGHTING, CUT_OR_COPY_LINE_WITHOUT_SELECTION, HIGHLIGHT_CURRENT_LINE, INDICATOR_MARGIN, SELECT_SUBWORD_ON_DOUBLE_CLICK,
-        SELECTION_MARGIN, SHOW_CARET_POSITION, SHOW_EDITING_CONTEXT, SHOW_INDENTATION, SHOW_LINE_ENDINGS, SHOW_STRUCTURE_GUIDE_LINES, SURROUND_SELECTIONS,
-        TRACK_CHANGES,
+        AUTOMATIC_DELIMITER_HIGHLIGHTING, BRACE_PAIR_COLORIZATION, CUT_OR_COPY_LINE_WITHOUT_SELECTION, HIGHLIGHT_CURRENT_LINE, INDICATOR_MARGIN,
+        SELECT_SUBWORD_ON_DOUBLE_CLICK, SELECTION_MARGIN, SHOW_CARET_POSITION, SHOW_EDITING_CONTEXT, SHOW_INDENTATION, SHOW_LINE_ENDINGS,
+        SHOW_STRUCTURE_GUIDE_LINES, SURROUND_SELECTIONS, TRACK_CHANGES,
     },
     line_spacing::{LINE_SPACING, LINE_SPACING_NAMES},
     overwrite_mode::SHOW_TYPING_MODE,
@@ -137,7 +137,7 @@ fn display_rows() -> Vec<OptionsItem> {
         OptionsItem::Setting(OptionsSetting::planned("Automatically indent when word wrap is enabled")),
         OptionsItem::Setting(OptionsSetting::planned("View bidirectional text control characters")),
         OptionsItem::Setting(OptionsSetting::planned("View zero-width characters")),
-        OptionsItem::Setting(OptionsSetting::planned("Enable brace pair colorization")),
+        OptionsItem::Setting(OptionsSetting::check_box(&BRACE_PAIR_COLORIZATION, "Enable brace pair colorization").harmless_for_agents()),
         OptionsItem::Setting(
             OptionsSetting::check_box(&SURROUND_SELECTIONS, "Automatically surround selections when typing quotes or brackets").harmless_for_agents(),
         ),

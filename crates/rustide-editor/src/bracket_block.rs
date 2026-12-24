@@ -1,5 +1,7 @@
 //! The [`BracketBlock`] type, with what a [`Bracket`] is and how the brackets of a part of the text balance.
 
+use std::ops::Range;
+
 use rustide_syntax::Classification;
 use rustide_text::{LineIndex, TextSnapshot};
 
@@ -46,6 +48,11 @@ impl Bracket {
             _ => return None,
         };
         Some(Self { line, offset, kind, is_opening })
+    }
+
+    /// Returns the balance of this bracket alone.
+    const fn balance(self) -> Balance {
+        if self.is_opening { Balance { closing: 0, opening: 1 } } else { Balance { closing: 1, opening: 0 } }
     }
 }
 
@@ -95,14 +102,35 @@ impl Balances {
 
     /// Adds `bracket`, which follows this part.
     pub(crate) const fn push(&mut self, bracket: Bracket) {
-        let balance = match bracket.kind {
+        let balance = self.of_mut(bracket.kind);
+        *balance = balance.then(bracket.balance());
+    }
+
+    /// Adds `bracket`, which this part follows.
+    pub(crate) const fn push_before(&mut self, bracket: Bracket) {
+        let balance = self.of_mut(bracket.kind);
+        *balance = bracket.balance().then(*balance);
+    }
+
+    /// Returns the balances of this part and `next`, the one that follows it.
+    #[must_use]
+    pub(crate) const fn then(self, next: Self) -> Self {
+        Self {
+            round: self.round.then(next.round),
+            square: self.square.then(next.square),
+            curly: self.curly.then(next.curly),
+            angle: self.angle.then(next.angle),
+        }
+    }
+
+    /// Returns the balance of the brackets of `kind`, to change it.
+    const fn of_mut(&mut self, kind: BracketKind) -> &mut Balance {
+        match kind {
             BracketKind::Round => &mut self.round,
             BracketKind::Square => &mut self.square,
             BracketKind::Curly => &mut self.curly,
             BracketKind::Angle => &mut self.angle,
-        };
-        let next = if bracket.is_opening { Balance { closing: 0, opening: 1 } } else { Balance { closing: 1, opening: 0 } };
-        *balance = balance.then(next);
+        }
     }
 }
 
@@ -136,6 +164,12 @@ impl BracketBlock {
             balances.push(*bracket);
         }
         Self { brackets, balances }
+    }
+
+    /// Returns the brackets on `lines`, counted from the first line of the block.
+    pub(crate) fn brackets_on(&self, lines: Range<usize>) -> &[Bracket] {
+        let index_of = |line: usize| self.brackets.partition_point(|bracket| bracket.line < line);
+        self.brackets.get(index_of(lines.start)..index_of(lines.end)).unwrap_or_default()
     }
 
     /// Returns the index of the bracket at `offset` of the line `line` of the block, if there is one.

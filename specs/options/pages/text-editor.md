@@ -51,7 +51,7 @@ that. Each page is built in a round of its own. How to read the tables is explai
   | Display | Automatically indent when word wrap is enabled | check box | on | — | — | not decided |
   | Display | View bidirectional text control characters | check box | on | — | shows characters that turn the direction of the text, with which code can be made to look like something else | not decided |
   | Display | View zero-width characters | check box | off | — | — | not decided |
-  | Display | Enable brace pair colorization | check box | off | — | each level of braces in its own color | as off (THEMEDARK-069) |
+  | Display | Enable brace pair colorization | check box | off | — | each level of braces in its own color | `editor.brace-pair-colorization` (BRACKET-030) |
   | Display | Automatically surround selections when typing quotes or brackets | check box | on | — | — | `editor.surround-selections` (EDITOR-124 and question 35 there) |
   | Display | Selection margin | check box | on | — | — | `editor.selection-margin` (EDITOR-009) |
   | Display | Indicator margin | check box | on | — | the strip for breakpoints and bookmarks | `editor.indicator-margin` (EDITOR-003) |

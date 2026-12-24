@@ -16,8 +16,11 @@ const SHOW_STRUCTURE_GUIDE_LINES: &str = "editor.show-structure-guide-lines";
 /// The marks of brackets, whose own tests are with these.
 const AUTOMATIC_DELIMITER_HIGHLIGHTING: &str = "editor.automatic-delimiter-highlighting";
 
+/// The colors of brackets by their level, whose own tests are with these.
+const BRACE_PAIR_COLORIZATION: &str = "editor.brace-pair-colorization";
+
 /// The settings that are on or off, each with whether it is on by default.
-const SWITCHES: [(&str, bool); 13] = [
+const SWITCHES: [(&str, bool); 14] = [
     ("editor.select-subword-on-double-click", false),
     ("editor.cut-or-copy-line-without-selection", true),
     ("editor.track-changes", true),
@@ -31,6 +34,7 @@ const SWITCHES: [(&str, bool); 13] = [
     ("editor.show-indentation", true),
     ("editor.show-line-endings", true),
     (AUTOMATIC_DELIMITER_HIGHLIGHTING, true),
+    (BRACE_PAIR_COLORIZATION, false),
 ];
 
 /// A text with blocks, whose first line has the name `Target` at byte 12.

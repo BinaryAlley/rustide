@@ -2,7 +2,7 @@
 
 use proptest::{collection, prelude::*, sample};
 use rustide_syntax::{Classification, ClassificationUpdate, ClassifiedSpan};
-use rustide_text::{ByteOffset, LineEnding, TextEdit};
+use rustide_text::{ByteOffset, LineEnding, LineIndex, TextEdit};
 
 use crate::{EditorModel, EditorSettings};
 
@@ -55,6 +55,26 @@ fn pairs_of(text: &str) -> Vec<(usize, usize)> {
         }
     }
     pairs
+}
+
+/// Returns the brackets with a level on `lines` of `editor`, each as its line, its place there and its level.
+fn levels_on(editor: &EditorModel, lines: &[usize]) -> Vec<(usize, usize, usize)> {
+    let lines: Vec<LineIndex> = lines.iter().copied().map(LineIndex::new).collect();
+    editor.brackets().levels_on(&lines).into_iter().map(|bracket| (bracket.line.get(), bracket.offset, bracket.level)).collect()
+}
+
+/// Returns the brackets with a level in the whole of `text`, as [`levels_on`] does, by counting the pairs around each.
+fn levels_of(text: &str) -> Vec<(usize, usize, usize)> {
+    let is_leveled = |offset: &usize| text.as_bytes().get(*offset) != Some(&b'<');
+    let pairs: Vec<(usize, usize)> = pairs_of(text).into_iter().filter(|(open, _)| is_leveled(open)).collect();
+    let mut offsets: Vec<usize> = pairs.iter().flat_map(|(open, close)| [*open, *close]).collect();
+    offsets.sort_unstable();
+    let level_of = |offset: usize| pairs.iter().filter(|(open, close)| *open < offset && offset < *close).count();
+    let place_of = |offset: usize| {
+        let line_starts = text.match_indices('\n').map(|(line_break, _)| line_break + 1).filter(|start| *start <= offset);
+        (line_starts.clone().count(), offset - line_starts.max().unwrap_or(0))
+    };
+    offsets.into_iter().map(|offset| (place_of(offset).0, place_of(offset).1, level_of(offset))).collect()
 }
 
 /// Checks that `editor` finds what a stack finds, for a caret before and behind every bracket of its text.
@@ -161,7 +181,67 @@ fn text_of(pieces: &[(char, usize)]) -> String {
     text
 }
 
+/// Covers BRACKET-020, BRACKET-021 and BRACKET-022.
+#[test]
+fn levels_on_when_brackets_are_nested_should_count_the_pairs_around_them() {
+    // Arrange
+    let cases = [
+        ("beside each other", "()[]{}", vec![0, 0, 0, 0, 0, 0]),
+        ("inside each other", "{[()]}", vec![0, 1, 2, 2, 1, 0]),
+        ("several inside one", "{()()}", vec![0, 1, 1, 1, 1, 0]),
+        ("angle brackets", "(<[]>)", vec![0, 1, 1, 0]),
+        ("an opening one without a partner", "({})(", vec![0, 1, 1, 0]),
+        ("inside one without a partner", "([]", vec![0, 0]),
+        ("behind a closing one without a partner", "])()", vec![0, 0]),
+        ("pairs that cross each other", "([)]", vec![0, 1, 1, 0]),
+        ("none", "a", vec![]),
+    ];
+
+    for (case, text, expected) in cases {
+        // Act
+        let levels: Vec<usize> = levels_on(&document(text), &[0]).into_iter().map(|(_, _, level)| level).collect();
+
+        // Assert
+        assert_eq!(levels, expected, "case: {case}");
+    }
+}
+
+/// Covers BRACKET-020 and BRACKET-031: a part of the lines, with others between them, has the levels that it has in the whole text.
+#[test]
+fn levels_on_when_only_some_lines_are_asked_for_should_give_what_these_have_in_the_whole_text() {
+    // Arrange
+    let text = format!("{{\n{}}}\n", "(\n[\n]\n)\n".repeat(1_000));
+    let editor = document(&text);
+    let whole = levels_of(&text);
+
+    for lines in [vec![0], vec![4_001], vec![1, 2, 3, 4], vec![0, 900, 1_030, 3_999, 4_000, 4_001, 4_002], vec![9_999], vec![]] {
+        // Act
+        let levels = levels_on(&editor, &lines);
+
+        // Assert
+        let expected: Vec<_> = whole.iter().copied().filter(|(line, ..)| lines.contains(line)).collect();
+        assert_eq!(levels, expected, "lines {lines:?}");
+    }
+}
+
 proptest! {
+    /// Covers BRACKET-020 to BRACKET-022, in texts of many blocks of lines.
+    #[test]
+    fn levels_on_when_the_text_is_any_should_count_the_pairs_around_each_bracket(
+        pieces in collection::vec((sample::select(BRACKETS.chars().collect::<Vec<_>>()), sample::select(vec![0_usize, 0, 1, 200])), 0..40),
+    ) {
+        // Arrange
+        let text = text_of(&pieces);
+        let editor = document(&text);
+        let lines: Vec<usize> = (0..editor.snapshot().line_count()).collect();
+
+        // Act
+        let levels = levels_on(&editor, &lines);
+
+        // Assert
+        prop_assert_eq!(levels, levels_of(&text));
+    }
+
     /// Covers BRACKET-003, in texts of many blocks of lines.
     #[test]
     fn pair_at_when_the_text_is_any_should_find_what_a_stack_finds(

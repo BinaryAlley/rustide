@@ -785,6 +785,8 @@ THEMEDARK-549 are kept for docking and not used yet.
 
 - **THEMEDARK-562** — Mark behind the bracket at the caret and its partner (BRACKET-013): #4B4B4B, border #8C8C8C, 1 px. That
   it is a gray box is documented; the values are our own. Brackets in the color of punctuation can be read well on it.
+- **THEMEDARK-563** — Brackets by their level (BRACKET-020), from the outermost on: #FFC83D, #E060FF, #7CE03A and #00D7FF, then
+  the same again. Our own choice: strong colors, while those of code are pale, so that none looks like a kind of code.
 
 ### Overwriting
 
@@ -829,7 +831,7 @@ THEMEDARK-549 are kept for docking and not used yet.
 | Windows slid into view, THEMEDARK-540 and THEMEDARK-541 | as listed | pixel runs, the observer's captures of 2026-12-23; the opacities calculated |
 | Sticky scroll, THEMEDARK-560 | as listed | not measured; decision |
 | Faded text, THEMEDARK-550 | as listed | calculated: the one opacity over the editor's background that comes nearest to the five measured pairs of SYNTAX-085; no opacity gives them exactly, and single channels differ by up to 13 |
-| Brackets that belong together, THEMEDARK-562 | as listed | not measured; decisions, checked by the contrast formula for web pages (WCAG 2) |
+| Brackets that belong together, THEMEDARK-562 and THEMEDARK-563 | as listed | not measured; decisions, checked by the contrast formula for web pages (WCAG 2) |
 | Caret while overwriting, THEMEDARK-580 | as listed | not measured; decision |
 
 ## Edge cases

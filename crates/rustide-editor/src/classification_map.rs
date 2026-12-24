@@ -111,6 +111,11 @@ impl ClassificationMap {
         Some((first_line, block.brackets.get_or_init(|| BracketBlock::new(&block.lines, first_line, snapshot))))
     }
 
+    /// Returns how many lines the block with the index `index` has.
+    pub(crate) fn line_count_of_block(&self, index: usize) -> usize {
+        self.blocks.get(index).map_or(0, |block| block.lines.len())
+    }
+
     /// Looks for the brackets in all blocks where this was not done yet, for a background thread to do so when these are many.
     pub(crate) fn find_brackets(&self, snapshot: &TextSnapshot) {
         for index in 0..self.block_count() {

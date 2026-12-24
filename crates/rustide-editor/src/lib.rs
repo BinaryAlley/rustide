@@ -5,6 +5,7 @@
 mod brace_indentation_provider;
 mod brace_structure_provider;
 mod bracket_block;
+mod bracket_level;
 mod bracket_pair;
 mod brackets;
 mod caret_navigation;
@@ -70,6 +71,7 @@ mod zoom_level;
 
 pub use brace_indentation_provider::BraceIndentationProvider;
 pub use brace_structure_provider::BraceStructureProvider;
+pub use bracket_level::BracketLevel;
 pub use bracket_pair::BracketPair;
 pub use brackets::Brackets;
 pub use caret_navigation::{offset_at_visual_column, visual_column};
