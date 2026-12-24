@@ -8,7 +8,7 @@ use std::{
     sync::Arc,
 };
 
-use rustide_language::{ReferenceCount, UnnecessaryCode};
+use rustide_language::{DocumentDiagnostics, ReferenceCount, UnnecessaryCode};
 use rustide_syntax::{ClassificationUpdate, ClassifiedSpan};
 use rustide_text::{
     Bias, ByteOffset, EditedText, LineEnding, LineIndex, ReversibleEdits, TextBuffer, TextChange, TextEdit, TextSnapshot, TextVersion, compose_edits,
@@ -1301,6 +1301,18 @@ impl EditorModel {
     /// pieces move along with edits, and one that an edit touches is gone until it is found again.
     pub fn unnecessary_code(&self) -> &[UnnecessaryCode] {
         self.followers.unnecessary_code.pieces()
+    }
+
+    /// Takes `found`, the diagnostics of the text at `version`, in the place of all that were known, moving them to the current version first when the text
+    /// changed since (DIAG-021). Diagnostics from before the last ones change nothing.
+    pub fn set_diagnostics(&mut self, found: DocumentDiagnostics, version: TextVersion) {
+        self.followers.diagnostics.replace(found, version, &self.buffer);
+    }
+
+    /// Returns the diagnostics of the current text, in [`rustide_language::Diagnostic::order`], or `None` before they were first given. They move along with
+    /// edits, and one is gone when nothing is left of its text (DIAG-020).
+    pub fn diagnostics(&self) -> Option<&DocumentDiagnostics> {
+        self.followers.diagnostics.found()
     }
 
     /// Returns where `offset`, a position in the text at `version`, is now: a position inside text replaced since

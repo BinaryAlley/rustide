@@ -2,7 +2,9 @@
 
 use rustide_text::{Bias, ByteOffset, EditedText, TextBuffer, TextEdit, TextSnapshot, TextVersion};
 
-use crate::{ClassificationMap, ColumnLayout, Outlining, undo_history::RegionReach, unnecessary_code_map::UnnecessaryCodeMap, widest_line::WidestLine};
+use crate::{
+    ClassificationMap, ColumnLayout, Outlining, diagnostics_map::DiagnosticsMap, undo_history::RegionReach, unnecessary_code_map::UnnecessaryCodeMap, widest_line::WidestLine,
+};
 
 /// What is worked out from a text and moves along with its edits: the regions and rows, the width of the lines, and the classifications.
 ///
@@ -21,6 +23,8 @@ pub(crate) struct TextFollowers {
     pub(crate) semantic_classifications: ClassificationMap,
     /// The pieces that do nothing, which are faded.
     pub(crate) unnecessary_code: UnnecessaryCodeMap,
+    /// The errors, warnings and messages, which are underlined.
+    pub(crate) diagnostics: DiagnosticsMap,
 }
 
 impl TextFollowers {
@@ -36,6 +40,7 @@ impl TextFollowers {
             is_classified: false,
             semantic_classifications: ClassificationMap::default(),
             unnecessary_code: UnnecessaryCodeMap::default(),
+            diagnostics: DiagnosticsMap::default(),
         }
     }
 
@@ -46,6 +51,7 @@ impl TextFollowers {
         self.is_classified = false;
         self.semantic_classifications.apply_edits_by_meaning(edits, before, after);
         self.unnecessary_code.apply_edits(edits);
+        self.diagnostics.apply_edits(edits);
         let ranges: Vec<_> = edited.new_ranges().collect();
         match reach {
             RegionReach::Expands => self.outlining.map_forward(buffer, before.version(), &ranges),

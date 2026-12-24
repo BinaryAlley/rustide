@@ -21,6 +21,7 @@ mod completion_session;
 mod copied_text;
 mod counts;
 mod declared_name;
+mod diagnostics_map;
 mod display_map;
 mod display_row;
 mod editor_model;

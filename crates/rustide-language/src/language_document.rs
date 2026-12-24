@@ -10,8 +10,8 @@ use rustide_syntax::ClassificationUpdate;
 use rustide_text::{ByteOffset, TextChange, TextSnapshot};
 
 use crate::{
-    CompletionCommit, CompletionDescription, CompletionItemId, CompletionList, CompletionTrigger, GlobalImports, InheritanceMarginItem, LanguageServiceError,
-    ReferenceCount, SymbolHighlight, SymbolInformation, SymbolLocations, SymbolRelation, UnnecessaryCode,
+    CompletionCommit, CompletionDescription, CompletionItemId, CompletionList, CompletionTrigger, DocumentDiagnostics, GlobalImports, InheritanceMarginItem,
+    LanguageServiceError, ReferenceCount, SymbolHighlight, SymbolInformation, SymbolLocations, SymbolRelation, UnnecessaryCode,
 };
 
 /// The answer to [`LanguageDocument::classify`], which arrives later. Dropping it before it is ready cancels the
@@ -48,6 +48,9 @@ pub type PendingSymbolLocations = Pin<Box<dyn Future<Output = Result<SymbolLocat
 /// The answer to [`LanguageDocument::find_unnecessary_code`], in the order of the text; of two pieces that begin at the same place the longer one is first.
 /// Dropping it before it is ready cancels the request.
 pub type PendingUnnecessaryCode = Pin<Box<dyn Future<Output = Result<Vec<UnnecessaryCode>, LanguageServiceError>> + Send>>;
+
+/// The answer to [`LanguageDocument::find_diagnostics`]. Dropping it before it is ready cancels the request.
+pub type PendingDiagnostics = Pin<Box<dyn Future<Output = Result<DocumentDiagnostics, LanguageServiceError>> + Send>>;
 
 /// One open document, as a [`crate::LanguageService`] follows it. Dropping it tells the language service that the
 /// document was closed.
@@ -138,6 +141,15 @@ pub trait LanguageDocument: Send {
     fn find_unnecessary_code(&mut self, snapshot: &TextSnapshot) -> PendingUnnecessaryCode {
         _ = snapshot;
         Box::pin(ready(Ok(Vec::new())))
+    }
+
+    /// Finds the errors, warnings and messages of `snapshot`, the version last given (specs/editor/diagnostics.md). Their places are inside `snapshot` and
+    /// never inside a character. The whole text is analyzed for it, which can take long, so it must not hold up the other requests (DIAG-014).
+    ///
+    /// A language that finds nothing wrong leaves the default, which answers none.
+    fn find_diagnostics(&mut self, snapshot: &TextSnapshot) -> PendingDiagnostics {
+        _ = snapshot;
+        Box::pin(ready(Ok(DocumentDiagnostics::default())))
     }
 
     /// Asks for the description of the item `item` of the latest completion list (COMPLETION-143 to COMPLETION-147).

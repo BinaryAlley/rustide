@@ -72,6 +72,8 @@ this list (see `docs/technical/templates/RustConventions.md`).
   when its answer arrives.
 - **Syntax extension**: what a language adds to a grammar-based classifier (`SyntaxExtension`): the text the grammar
   must not see, such as preprocessor directives and inactive code, and finer spans inside the query's spans.
+- **Diagnostic**: an error, a warning or a message of the compiler about a place in a text (`Diagnostic`), drawn as a wavy
+  line. It moves along with edits until the language service has looked at the text again.
 - **Inactive code**: code that conditional compilation leaves out, shown dimmed.
 - **Display row**: a row the editor shows, counted from 0 (`DisplayRow`). Rows differ from lines where collapsed
   regions hide lines; the **display map** turns one into the other.

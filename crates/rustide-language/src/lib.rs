@@ -8,6 +8,7 @@ mod completion_description;
 mod completion_item;
 mod completion_list;
 mod completion_trigger;
+mod diagnostic;
 #[cfg(any(test, feature = "fixtures"))]
 #[path = "../tests/fixtures/fixtures.rs"]
 pub mod fixtures;
@@ -32,14 +33,15 @@ pub use completion_description::{CompletionDescription, DescriptionPart};
 pub use completion_item::{Accessibility, CompletionInsertion, CompletionItem, CompletionItemId, CompletionItemKind};
 pub use completion_list::CompletionList;
 pub use completion_trigger::CompletionTrigger;
+pub use diagnostic::{Diagnostic, DiagnosticSeverity, DocumentDiagnostics};
 pub use global_imports::GlobalImports;
 pub use inheritance_margin_item::InheritanceMarginItem;
 pub use inheritance_place::InheritancePlace;
 pub use inheritance_relationship::InheritanceRelationship;
 pub use inheritance_target::InheritanceTarget;
 pub use language_document::{
-    LanguageDocument, PendingCommit, PendingCompletion, PendingDescription, PendingHighlights, PendingInformation, PendingInheritanceMargin,
-    PendingReferenceCount, PendingSymbolLocations, PendingUnnecessaryCode, SemanticClassification,
+    LanguageDocument, PendingCommit, PendingCompletion, PendingDescription, PendingDiagnostics, PendingHighlights, PendingInformation,
+    PendingInheritanceMargin, PendingReferenceCount, PendingSymbolLocations, PendingUnnecessaryCode, SemanticClassification,
 };
 pub use language_service::LanguageService;
 pub use language_service_error::LanguageServiceError;
