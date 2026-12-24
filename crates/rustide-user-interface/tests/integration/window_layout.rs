@@ -7,7 +7,7 @@ use gpui::{AnyWindowHandle, AppContext as _, DisplayId, VisualContext as _, Visu
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
 use rustide_user_interface::{
     AUTO_HIDE, CLOSE_TOOL_WINDOW, CommandDispatcher, DOCK, DOCK_TOOL_WINDOW, DockArea, DockSide, DocumentWell, ExitProgress, FLOAT, Monitor,
-    RESET_WINDOW_LAYOUT, RESIZE_PANE, SHOW_TOOL_WINDOW, SLIDE_IN, WindowLayout,
+    RESET_WINDOW_LAYOUT, RESIZE_PANE, RESIZE_SLID_OUT_WINDOW, SHOW_TOOL_WINDOW, SLIDE_IN, WindowLayout,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -287,6 +287,63 @@ fn start_when_a_window_was_active_and_slid_out_should_forget_that() {
     assert_eq!(in_use(&first), (Some(EXPLORER.id), Some(EXPLORER.id)));
     assert_eq!(in_use(&second), (None, None));
     assert_eq!(second.place_of(EXPLORER).map(|place| place.is_auto_hidden), Some(true));
+}
+
+/// Covers DOCK-060 with DOCK-049: each window slides into view with the size that it had before the restart, also when it was docked or closed then. The file
+/// has the sizes of the windows that were resized, and of no other one.
+#[test]
+fn start_when_windows_slid_into_view_were_resized_should_have_their_sizes() {
+    let cases: [(&str, &[CommandId]); 3] = [("hidden", &[]), ("docked", &[AUTO_HIDE]), ("closed", &[CLOSE_TOOL_WINDOW])];
+    for (case, afterwards) in cases {
+        // Arrange
+        let folder = tempfile::tempdir().expect("a temporary folder can be created");
+        let first = LayoutShell::open(folder.path(), &USUAL).expect("the commands are new");
+        for (tool, size) in [(ERRORS, "389.4"), (EXPLORER, "310")] {
+            first.run(AUTO_HIDE, tool, &[]);
+            first.run(SHOW_TOOL_WINDOW, tool, &[]);
+            let resized = first.run_with(RESIZE_SLID_OUT_WINDOW, &CommandArguments::default().with("size", size));
+            assert_eq!(resized, CommandOutcome::Completed, "case: {case}");
+        }
+        for command in afterwards {
+            first.run(*command, ERRORS, &[]);
+        }
+        first.settle();
+
+        // Act
+        let second = LayoutShell::open(folder.path(), &USUAL).expect("the commands are new");
+
+        // Assert
+        let size_of = |tool: Tool| {
+            second.run(SHOW_TOOL_WINDOW, tool, &[]);
+            if second.place_of(tool).is_some_and(|place| !place.is_auto_hidden) {
+                second.run(AUTO_HIDE, tool, &[]);
+                second.run(SHOW_TOOL_WINDOW, tool, &[]);
+            }
+            second.context.read(|app| second.docking.read(app).slid_out_size())
+        };
+        assert_eq!([ERRORS, EXPLORER, OUTPUT].map(size_of), [Some(389.0), Some(310.0), None], "case: {case}");
+        assert_eq!(file_in(folder.path())["toolWindows"]["slidOutSizes"], json!({ "errors": { "height": 389 }, "explorer": { "width": 310 } }), "case: {case}");
+    }
+}
+
+/// Covers DOCK-060 with DOCK-050: the size of a window that does not exist any more stays in the file, as its place does.
+#[test]
+fn start_when_a_resized_window_is_gone_for_a_while_should_have_its_size_back() {
+    // Arrange
+    let hidden = json!({ "kind": "group", "windows": ["explorer", "changes"], "isAutoHidden": true });
+    let sizes = json!({ "changes": { "width": 402 }, "nowhere": { "width": 5 } });
+    let folder = folder_with(&json!({ "docked": docked_with(&hidden), "slidOutSizes": sizes })).expect("the file can be written");
+    let without = LayoutShell::open(folder.path(), &[EXPLORER]).expect("the commands are new");
+    without.run(CLOSE_TOOL_WINDOW, EXPLORER, &[]);
+    without.settle();
+
+    // Act
+    let with = LayoutShell::open(folder.path(), &[EXPLORER, CHANGES]).expect("the commands are new");
+
+    // Assert
+    with.run(SHOW_TOOL_WINDOW, CHANGES, &[]);
+    assert_eq!(with.context.read(|app| with.docking.read(app).slid_out_size()), Some(402.0));
+    assert_eq!(file_in(folder.path())["toolWindows"]["slidOutSizes"], json!({ "changes": { "width": 402 } }), "one that is nowhere says nothing");
 }
 
 /// Covers ADR 0008: what is in the file, with places and sizes in whole logical pixels. The closed window still stands in its group.
@@ -679,6 +736,16 @@ fn impossible_floating_groups() -> Vec<(&'static str, Value)> {
     ]
 }
 
+/// Returns sizes of windows slid into view that cannot be, each with what is wrong with it.
+fn impossible_slid_out_sizes() -> Vec<(&'static str, Value)> {
+    vec![
+        ("a slid-out width of zero", json!({ "explorer": { "width": 0 } })),
+        ("a slid-out height below zero", json!({ "explorer": { "width": 300, "height": -5 } })),
+        ("a slid-out size that is no number", json!({ "explorer": { "width": "wide" } })),
+        ("no slid-out sizes but a number", json!(300)),
+    ]
+}
+
 /// Covers DOCK-052: one impossible part sets the whole file aside, and the next change starts a new one.
 #[test]
 fn start_when_the_layout_is_impossible_should_set_the_file_aside_and_have_the_default_one() {
@@ -688,7 +755,9 @@ fn start_when_the_layout_is_impossible_should_set_the_file_aside_and_have_the_de
     let floating =
         impossible_floating_groups().into_iter().map(|(case, group)| (case, json!({ "docked": docked_with(&explorer_group()), "floating": [group] })));
 
-    for (case, tool_windows) in docked.chain(floating).chain([("no object", json!("docked")), ("empty", json!({}))]) {
+    let sizes = impossible_slid_out_sizes().into_iter().map(|(case, sizes)| (case, json!({ "docked": docked_with(&explorer_group()), "slidOutSizes": sizes })));
+
+    for (case, tool_windows) in docked.chain(floating).chain(sizes).chain([("no object", json!("docked")), ("empty", json!({}))]) {
         let folder = folder_with(&tool_windows).expect("the file can be written");
         let before = file_in(folder.path());
 

@@ -195,6 +195,7 @@ mod shell_states;
 mod shown_line;
 mod side_scroll;
 mod single_line;
+mod slid_out_place;
 mod solution_builds;
 mod solution_explorer_provider;
 mod solution_service;

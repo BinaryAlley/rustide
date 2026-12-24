@@ -76,6 +76,29 @@ pub struct FloatingBounds {
     pub height: f32,
 }
 
+/// The sizes that a tool window slides into view with once the user has resized it, in logical pixels from border line to border line (DOCK-060). They are
+/// apart from the size of its docked group, and the width is apart from the height.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub(crate) struct SlidOutSize {
+    /// The width that it has at the left and the right edge of the main window.
+    pub(crate) width: Option<f32>,
+    /// The height that it has at the top and the bottom edge.
+    pub(crate) height: Option<f32>,
+}
+
+impl SlidOutSize {
+    /// The largest size that is kept, more than any main window has room for.
+    pub(crate) const LARGEST: f32 = 65_535.0;
+
+    /// Returns the size along `axis`.
+    pub(crate) const fn along(self, axis: SplitAxis) -> Option<f32> {
+        match axis {
+            SplitAxis::Row => self.width,
+            SplitAxis::Column => self.height,
+        }
+    }
+}
+
 impl DockNode {
     /// Returns the node at `path`, child indexes from this node.
     pub fn at(&self, path: &[usize]) -> Option<&Self> {

@@ -23,6 +23,16 @@ pub struct ThemeMetrics {
     pub side_pane_width_fraction: f32,
     /// The strips of auto-hidden tool window tabs at the bottom and right.
     pub auto_hide_strip: LogicalPixels,
+    /// The border line around a tool window's pane (DOCK-001).
+    pub pane_border_width: LogicalPixels,
+    /// The splitter beside a window that is slid into view at the bottom, right or top edge (DOCK-060).
+    pub slid_out_splitter_width: LogicalPixels,
+    /// The splitter beside a window that is slid into view at the left edge (DOCK-060).
+    pub slid_out_left_splitter_width: LogicalPixels,
+    /// The least width or height of a window that is slid into view, with its border lines (DOCK-060).
+    pub slid_out_smallest_size: LogicalPixels,
+    /// How much of what lies behind such a window stays visible beyond its splitter, however large it is (DOCK-060).
+    pub slid_out_visible_behind: LogicalPixels,
     /// The status bar.
     pub status_bar_height: LogicalPixels,
     /// Where the status bar's message begins, from the window's left edge (MAINWIN-034).

@@ -26,19 +26,19 @@ impl StoredPlace {
     pub(crate) fn new(bounds: FloatingBounds, monitor: Option<&MonitorId>, can_choose_places: bool) -> Self {
         let is_placed = monitor.is_some() || can_choose_places;
         let position = |edge: f32| is_placed.then(|| WholePixels::from(f64::from(edge)));
-        let length = |pixels: f32| Length(WholePixels::from(f64::from(pixels).max(1.0)));
+
         Self {
             x: position(bounds.x),
             y: position(bounds.y),
-            width: length(bounds.width),
-            height: length(bounds.height),
+            width: Length::new(bounds.width),
+            height: Length::new(bounds.height),
             monitor: monitor.map(|id| id.as_str().to_owned()),
         }
     }
 
     /// Returns the width and the height, which are above zero.
     pub(crate) const fn size(&self) -> (f32, f32) {
-        (self.width.0.get(), self.height.0.get())
+        (self.width.get(), self.height.get())
     }
 
     /// Returns the left and the top edge, if they are known.
@@ -81,7 +81,19 @@ impl From<WholePixels> for i64 {
 /// A number of whole logical pixels that is above zero.
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(try_from = "f64", into = "i64")]
-struct Length(WholePixels);
+pub(crate) struct Length(WholePixels);
+
+impl Length {
+    /// Creates the whole number of pixels that is nearest to `pixels`, and at least 1.
+    pub(crate) fn new(pixels: f32) -> Self {
+        Self(WholePixels::from(f64::from(pixels).max(1.0)))
+    }
+
+    /// Returns the number.
+    pub(crate) const fn get(self) -> f32 {
+        self.0.get()
+    }
+}
 
 impl TryFrom<f64> for Length {
     type Error = String;

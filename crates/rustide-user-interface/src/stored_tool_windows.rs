@@ -6,8 +6,10 @@ use serde::Deserialize as _;
 use serde_json::Value;
 
 use crate::{
-    DockLayout, DockNode, DockSplit, FloatingBounds, FloatingGroup, GroupId, SplitAxis, SplitChild, ToolWindowGroup, ToolWindowId, dock_node::FLOATING_ORIGIN,
-    share_number, stored_place::StoredPlace,
+    DockLayout, DockNode, DockSplit, FloatingBounds, FloatingGroup, GroupId, SplitAxis, SplitChild, ToolWindowGroup, ToolWindowId,
+    dock_node::{FLOATING_ORIGIN, SlidOutSize},
+    share_number,
+    stored_place::{Length, StoredPlace},
 };
 
 /// Where the tool windows are, as the file of the window layout has it (ADR 0008, point 4). Nothing in it refers to anything by a number.
@@ -21,6 +23,20 @@ pub(crate) struct StoredToolWindows {
     /// The closed tool windows, which still stand in the group that they come back to.
     #[serde(default)]
     closed: Vec<String>,
+    /// The sizes that tool windows slide into view with, for those that the user has resized (DOCK-060).
+    #[serde(default, rename = "slidOutSizes", skip_serializing_if = "BTreeMap::is_empty")]
+    slid_out_sizes: BTreeMap<String, StoredSlidOutSize>,
+}
+
+/// The sizes that a tool window slides into view with.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+struct StoredSlidOutSize {
+    /// The width at the left and the right edge.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    width: Option<Length>,
+    /// The height at the top and the bottom edge.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    height: Option<Length>,
 }
 
 /// A part of the docked layout.
@@ -97,6 +113,7 @@ impl StoredToolWindows {
             docked: stored_node(layout.root(), layout),
             floating: layout.floating().iter().map(|floating| stored_floating_group(floating, can_choose_places)).collect(),
             closed: names(layout.closed()),
+            slid_out_sizes: layout.slid_out_sizes().iter().map(|(id, size)| (id.to_string(), StoredSlidOutSize::from(*size))).collect(),
         }
     }
 
@@ -115,7 +132,21 @@ impl StoredToolWindows {
         let floating = stored.floating.into_iter().map(|group| reader.floating_group(group)).collect::<Result<Vec<_>, String>>()?;
         let closed = stored.closed.iter().filter_map(|name| reader.known.get(name.as_str()).copied()).collect();
         let last_docked = reader.last_docked.iter().filter_map(|(name, group)| Some((*reader.known.get(name.as_str())?, *group))).collect();
-        Ok(DockLayout::restored(root, floating, closed, last_docked))
+        let slid_out_sizes = stored.slid_out_sizes.iter().filter_map(|(name, size)| Some((*reader.known.get(name.as_str())?, (*size).into()))).collect();
+        Ok(DockLayout::restored(root, floating, closed, last_docked, slid_out_sizes))
+    }
+}
+
+impl From<SlidOutSize> for StoredSlidOutSize {
+    fn from(size: SlidOutSize) -> Self {
+        Self { width: size.width.map(Length::new), height: size.height.map(Length::new) }
+    }
+}
+
+impl From<StoredSlidOutSize> for SlidOutSize {
+    fn from(stored: StoredSlidOutSize) -> Self {
+        let size = |length: Option<Length>| length.map(|length| length.get().min(Self::LARGEST));
+        Self { width: size(stored.width), height: size(stored.height) }
     }
 }
 

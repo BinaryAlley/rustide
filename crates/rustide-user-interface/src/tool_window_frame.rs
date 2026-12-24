@@ -84,6 +84,7 @@ pub(crate) fn render_group_frame(
     let is_active = entry.focus_handle().contains_focused(window, app);
     let active_docking = docking.clone();
     let content_focus = entry.focus_handle().clone();
+    let border_width = px(theme.metrics.pane_border_width.get());
     let border_color = to_color(if place == FramePlace::Floating { colors.accent } else { colors.pane_border });
     // A floating window's accent border goes around its tab strip too; a docked pane's side borders end at the strip, which has no frame of its own.
     let border_around_strip = has_tabs && place == FramePlace::Floating;
@@ -93,7 +94,7 @@ pub(crate) fn render_group_frame(
         .flex_1()
         .min_h_0()
         .when(!border_around_strip, |content| {
-            content.border_1().border_color(border_color).when(has_tabs && place == FramePlace::Docked, gpui::Styled::border_b_0)
+            content.border(border_width).border_color(border_color).when(has_tabs && place == FramePlace::Docked, gpui::Styled::border_b_0)
         })
         .child(render_title_bar(TitleBar { id: shown, title: entry.title().clone(), is_active, place }, on_title_press, &theme, window, app))
         .child(div().flex_1().min_h_0().child(entry.view().clone()));
@@ -102,7 +103,7 @@ pub(crate) fn render_group_frame(
         .flex()
         .flex_col()
         .size_full()
-        .when(border_around_strip, |frame| frame.border_1().border_color(border_color))
+        .when(border_around_strip, |frame| frame.border(border_width).border_color(border_color))
         .bg(to_color(colors.tool_window_background))
         .on_mouse_down(MouseButton::Left, move |_, mouse_window, mouse_app| {
             NavigationService::record_tool_window_activation(mouse_app, shown);

@@ -142,8 +142,8 @@ const RESIZE_PARAMETERS: &[CommandParameter] = &[
 
 /// The argument of the command that resizes the auto-hidden window that is slid into view.
 const RESIZE_SLID_OUT_PARAMETERS: &[CommandParameter] = &[CommandParameter {
-    name: "share",
-    description: "The share, between 0.05 and 0.95, of the area of the docked panes that the window takes while it is slid into view: of its width for a window at the left or right edge of the main window, of its height for one at the top or bottom edge.",
+    name: "size",
+    description: "How large the window is while it is slid into view, in logical pixels with its border: its width at the left or right edge of the main window, its height at the top or bottom edge. Less than its title bar needs gives it that size; more than the main window has room for is kept, and the window shows as large as there is room.",
     kind: ParameterKind::Text,
     is_required: true,
 }];
@@ -276,7 +276,7 @@ fn register_layout_commands(app: &mut App, docking: &Entity<DockingService>) -> 
     StateRegistry::register(
         app,
         "shell.docking",
-        "The tool windows, each with the title of its title bar and that of its tab, and where each one is: the docked layout with its groups and splits, the floating, auto-hidden and closed windows, the active one, and the one that is slid into view with the share of the area of the docked panes that it was resized to.",
+        "The tool windows, each with the title of its title bar and that of its tab, and where each one is: the docked layout with its groups and splits, the floating, auto-hidden and closed windows, the active one, and the one that is slid into view with the width or height in pixels that it was resized to.",
         Rc::new(move |reader_app| state_docking.read(reader_app).to_json()),
     )
     .map_err(|_| CommandError::DuplicateId { id: CommandId::new("shell.docking") })
@@ -294,8 +294,9 @@ fn register_resize_commands(app: &mut App, docking: &Entity<DockingService>) -> 
     CommandDispatcher::register(app, Command::new(RESIZE_PANE, "Resize Pane").with_parameters(RESIZE_PARAMETERS), Some(resize))?;
     let slid_out_docking = docking.clone();
     let resize_slid_out: CommandHandler = Rc::new(move |arguments, handler_app| {
-        let share = share_argument(arguments)?;
-        slid_out_docking.update(handler_app, |service, context| service.resize_slid_out(share, context)).map_err(|error| error.to_string())
+        let size = arguments.get("size").unwrap_or_default().parse::<f32>().ok().filter(|size| size.is_finite());
+        let size = size.ok_or_else(|| "size must be a number of pixels".to_owned())?;
+        slid_out_docking.update(handler_app, |service, context| service.resize_slid_out(size, context)).map_err(|error| error.to_string())
     });
     let command = Command::new(RESIZE_SLID_OUT_WINDOW, "Resize Slid-Out Tool Window").with_parameters(RESIZE_SLID_OUT_PARAMETERS);
     CommandDispatcher::register(app, command, Some(resize_slid_out))

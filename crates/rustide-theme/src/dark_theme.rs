@@ -29,6 +29,9 @@ const fn dark_colors() -> ThemeColors {
         frame_background: ThemeColor::rgb(0x1F, 0x1F, 0x1F),
         tool_window_background: ThemeColor::rgb(0x1F, 0x1F, 0x1F),
         pane_border: ThemeColor::rgb(0x3D, 0x3D, 0x3D),
+        slid_out_splitter_pressed: ThemeColor::rgb(0x0F, 0x0F, 0x0F),          // THEMEDARK-540
+        slid_out_splitter_line: ThemeColor::rgba(0x00, 0x00, 0x00, 0x80),      // THEMEDARK-541
+        slid_out_left_splitter_line: ThemeColor::rgba(0x00, 0x00, 0x00, 0x40), // THEMEDARK-541
         accent: ThemeColor::rgb(0x71, 0x60, 0xE8),
         grip_dots: ThemeColor::rgb(0x66, 0x66, 0x66),
         text_primary: ThemeColor::rgb(0xFA, 0xFA, 0xFA),
@@ -368,6 +371,11 @@ const fn dark_metrics() -> ThemeMetrics {
         splitter_width: LogicalPixels::new(6.0),
         side_pane_width_fraction: 0.23,
         auto_hide_strip: LogicalPixels::new(31.0),
+        pane_border_width: LogicalPixels::new(1.0),
+        slid_out_splitter_width: LogicalPixels::new(3.0),
+        slid_out_left_splitter_width: LogicalPixels::new(6.0),
+        slid_out_smallest_size: LogicalPixels::new(27.0),
+        slid_out_visible_behind: LogicalPixels::new(14.0),
         status_bar_height: LogicalPixels::new(24.0),
         status_bar_message_left: LogicalPixels::new(28.0),
         status_bar_message_gap: LogicalPixels::new(16.0),

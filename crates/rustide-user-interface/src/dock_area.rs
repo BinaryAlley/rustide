@@ -30,6 +30,7 @@ use crate::{
     guide_window::GuideWindow,
     place_on_monitor,
     pointer_capture::{DRAG_THRESHOLD, cancellable_pointer_capture},
+    slid_out_place::SlidOutPlace,
     to_color,
     tool_window_frame::{FramePlace, TitlePress, position_menu_items, render_group_frame, run_for},
     tool_window_in_use::ToolWindowFocusWatch,
@@ -86,16 +87,18 @@ enum Drag {
         /// The size of both children next to the splitter at the start, along the axis.
         total: f32,
     },
-    /// The splitter beside the window that is slid out is moved (DOCK-060).
+    /// The splitter beside the window that is slid out is pressed, and a line follows the pointer once it moves (DOCK-060).
     SlidOutSplitter {
-        /// The edge of the main window that the window is at.
-        side: DockSide,
-        /// Where the drag started.
+        /// The tool window.
+        id: ToolWindowId,
+        /// Where the window stands.
+        place: SlidOutPlace,
+        /// Where the press was.
         start: Point<Pixels>,
-        /// How far the window reached from that edge at the start.
+        /// The size of the window, which it keeps until the button is released.
         size: f32,
-        /// How far the docked area reaches from that edge, which the window has a share of.
-        room: f32,
+        /// The size that it gets then.
+        next: f32,
     },
     /// A title bar is pressed; it becomes a window drag once the pointer moves far enough.
     Pressed {
@@ -362,13 +365,17 @@ impl DockArea {
         context.notify();
     }
 
-    /// Starts moving the splitter beside the window that is slid out at `side`, which takes `share` of the docked area (DOCK-060).
-    fn press_slid_out_splitter(&mut self, side: DockSide, share: f32, position: Point<Pixels>, context: &mut Context<'_, Self>) {
-        let Some(area) = self.drawn.borrow().area else { return };
-        let room = f32::from(if side.axis() == SplitAxis::Row { area.size.width } else { area.size.height });
-        if room > 0.0 {
-            self.drag = Some(Drag::SlidOutSplitter { side, start: position, size: room * share, room });
-            context.notify();
+    /// Starts moving the splitter beside the window `id` that is slid out at `place` with `size` (DOCK-060).
+    fn press_slid_out_splitter(&mut self, id: ToolWindowId, place: SlidOutPlace, size: f32, position: Point<Pixels>, context: &mut Context<'_, Self>) {
+        self.drag = Some(Drag::SlidOutSplitter { id, place, start: position, size, next: size });
+        context.notify();
+    }
+
+    /// Returns the size that the window `id` gets when the splitter beside it is let go now, if that is another one than it has.
+    fn next_slid_out_size(&self, id: ToolWindowId) -> Option<f32> {
+        match &self.drag {
+            Some(Drag::SlidOutSplitter { id: resized, size, next, .. }) if *resized == id && next.to_bits() != size.to_bits() => Some(*next),
+            Some(Drag::Splitter { .. } | Drag::SlidOutSplitter { .. } | Drag::Pressed { .. } | Drag::Window { .. } | Drag::Floating { .. }) | None => None,
         }
     }
 
@@ -453,13 +460,12 @@ impl DockArea {
                 let outcome = CommandDispatcher::run(RESIZE_PANE, &arguments, context);
                 tracing::trace!(?outcome, "splitter moved");
             }
-            Some(Drag::SlidOutSplitter { side, start, size, room }) => {
-                let moved = f32::from(if side.axis() == SplitAxis::Row { position.x - start.x } else { position.y - start.y });
-                // The window grows toward the documents, which come after it when it is at the left or the top.
-                let grown = if side.comes_first() { moved } else { -moved };
-                let arguments = CommandArguments::default().with("share", ((size + grown) / room).to_string());
-                let outcome = CommandDispatcher::run(RESIZE_SLID_OUT_WINDOW, &arguments, context);
-                tracing::trace!(?outcome, "splitter beside the slid-out window moved");
+            Some(Drag::SlidOutSplitter { id, place, start, size, next: last }) => {
+                let next = place.dragged_size(size, position - start);
+                if next.to_bits() != last.to_bits() {
+                    self.drag = Some(Drag::SlidOutSplitter { id, place, start, size, next });
+                    context.notify();
+                }
             }
             Some(Drag::Pressed { id, start }) => {
                 let moved = f32::from((position.x - start.x).abs()).max(f32::from((position.y - start.y).abs()));
@@ -493,8 +499,13 @@ impl DockArea {
     }
 
     /// Ends a drag: a window dropped on a guide docks there (DOCK-026); dropped anywhere else, or with Ctrl held, it
-    /// floats where it was dropped, keeping its size (DOCK-027, DOCK-043). `window` is the main window.
+    /// floats where it was dropped, keeping its size (DOCK-027, DOCK-043). The window that is slid out gets the size at which the line beside it is
+    /// (DOCK-060). `window` is the main window.
     fn drag_ended(&mut self, window: &Window, context: &mut Context<'_, Self>) {
+        if let Some(size) = self.docking.read(context).slid_out().and_then(|id| self.next_slid_out_size(id)) {
+            let outcome = CommandDispatcher::run(RESIZE_SLID_OUT_WINDOW, &CommandArguments::default().with("size", size.to_string()), context);
+            tracing::debug!(?outcome, "splitter beside the slid-out window dropped");
+        }
         let target = self.target(&ActiveTheme::of(context).metrics);
         let drag = self.drag.take();
         context.notify();
@@ -510,7 +521,7 @@ impl DockArea {
         tracing::debug!(?outcome, "tool window dropped");
     }
 
-    /// Ends a drag that Esc was pressed in: the tool window stays where it was, and a splitter where it is (DOCK-059).
+    /// Ends a drag that Esc was pressed in: the tool window stays where and as large as it was, and a splitter where it is (DOCK-059).
     fn drag_cancelled(&mut self, context: &mut Context<'_, Self>) {
         self.drag = None;
         context.notify();
@@ -716,8 +727,8 @@ impl DockArea {
         if is_vertical { container.flex_col().w(px(strip)).h_full() } else { container.flex_row().h(px(strip)).w_full() }.into_any_element()
     }
 
-    /// Returns the slid-out auto-hidden window, next to its strip (DOCK-033), with the splitter that resizes it beside its inner edge (DOCK-060). The splitter
-    /// is a part of the panel, so a press on it is no click outside the window.
+    /// Returns the slid-out auto-hidden window, next to its strip (DOCK-033), with the splitter that resizes it beside its inner edge, and the line that
+    /// follows the pointer while that is dragged (DOCK-060). The splitter is a part of the panel, so a press on it is no click outside the window.
     fn render_slid_out(
         &self,
         strips: &BTreeMap<DockSide, Vec<ToolWindowId>>,
@@ -729,41 +740,40 @@ impl DockArea {
         let id = service.slid_out()?;
         let group = service.layout().group_of(id)?.clone();
         let side = service.layout().auto_hide_side(group.id);
-        let share = service.slid_out_share().unwrap_or(theme.metrics.side_pane_width_fraction);
         let area = self.drawn.borrow().area?;
+        let place = SlidOutPlace::new(side, area.size, |edge| strips.contains_key(&edge), &theme.metrics);
+        let shown_size = place.shown_size(service.slid_out_size());
         let docking = self.docking.clone();
         let frame = render_group_frame(&group, &docking, FramePlace::SlidOut, None, window, context)?;
-        let strip = theme.metrics.auto_hide_strip.get();
-        let margin = theme.metrics.frame_margin.get();
-        let offset = |strip_side: DockSide| if strips.contains_key(&strip_side) { strip } else { margin };
         let tab_bounds = Rc::clone(&self.tab_bounds);
-        let panel = div().absolute().occlude().flex().on_mouse_down_out(move |event: &MouseDownEvent, _, out_app| {
+        let panel = div().occlude().flex().overflow_hidden().on_mouse_down_out(move |event: &MouseDownEvent, _, out_app| {
             if tab_bounds.borrow().values().any(|bounds| bounds.contains(&event.position)) {
                 return;
             }
             let outcome = CommandDispatcher::run(SLIDE_IN, &CommandArguments::default(), out_app);
             tracing::trace!(?outcome, "clicked outside the slid-out window");
         });
-        let splitter_width = theme.metrics.splitter_width.get();
-        let width = f32::from(area.size.width) * share + splitter_width;
-        let height = f32::from(area.size.height) * share + splitter_width;
-        let panel = match side {
-            DockSide::Left => panel.left(px(offset(DockSide::Left))).top(px(0.0)).bottom(px(offset(DockSide::Bottom))).w(px(width)),
-            DockSide::Right => panel.right(px(offset(DockSide::Right))).top(px(0.0)).bottom(px(offset(DockSide::Bottom))).w(px(width)),
-            DockSide::Top => panel.top(px(offset(DockSide::Top))).left(px(offset(DockSide::Left))).right(px(offset(DockSide::Right))).h(px(height)),
-            DockSide::Bottom => panel.bottom(px(offset(DockSide::Bottom))).left(px(offset(DockSide::Left))).right(px(offset(DockSide::Right))).h(px(height)),
-        };
-        let splitter = slid_out_splitter(side, theme).on_mouse_down(
+        let panel = place.put(panel, 0.0, shown_size + place.splitter());
+        let is_pressed = matches!(&self.drag, Some(Drag::SlidOutSplitter { id: resized, .. }) if *resized == id);
+        let splitter = slid_out_splitter(side, place.splitter(), is_pressed, theme);
+        let zone = slid_out_splitter_zone(side, place.splitter(), theme).on_mouse_down(
             MouseButton::Left,
-            context.listener(move |this, event: &MouseDownEvent, _, this_context| {
-                this.press_slid_out_splitter(side, share, event.position, this_context);
+            context.listener(move |this, event: &MouseDownEvent, press_window, this_context| {
+                // The window that is resized keeps the focus.
+                press_window.prevent_default();
+                this.press_slid_out_splitter(id, place, shown_size, event.position, this_context);
             }),
         );
-        let pane = div().relative().flex_1().min_w_0().min_h_0().child(frame);
+        let pane = div().relative().flex_1().min_w_0().min_h_0().overflow_hidden().child(frame);
         let panel = if side.axis() == SplitAxis::Row { panel.flex_row() } else { panel.flex_col() };
         // The documents are after a window at the left or the top, and before one at the right or the bottom.
         let panel = if side.comes_first() { panel.child(pane).child(splitter) } else { panel.child(splitter).child(pane) };
-        Some(panel.into_any_element())
+        let line = self.next_slid_out_size(id).map(|next| {
+            let color = if side == DockSide::Left { theme.colors.slid_out_left_splitter_line } else { theme.colors.slid_out_splitter_line };
+            let line = resizing_along(div(), side.axis()).debug_selector(|| "slid-out-splitter-line".to_owned()).bg(to_color(color));
+            place.put(line, next, place.splitter())
+        });
+        Some(div().absolute().inset_0().child(panel.child(zone)).children(line).into_any_element())
     }
 
     /// Returns the guides and the drop preview while a docked window is dragged. Those for a floating window have a window of their own (DOCK-055).
@@ -827,16 +837,38 @@ impl Render for DockArea {
 /// that says which way it moves (DOCK-019). `name` tells it from the other splitters.
 fn splitter_strip(name: String, axis: SplitAxis, theme: &Theme) -> Stateful<Div> {
     let width = px(theme.metrics.splitter_width.get());
-    let strip = div().id(ElementId::Name(name.into())).flex_none();
-    if axis == SplitAxis::Row { strip.w(width).h_full().cursor_col_resize() } else { strip.h(width).w_full().cursor_row_resize() }
+    let strip = resizing_along(div(), axis).id(ElementId::Name(name.into())).flex_none();
+    if axis == SplitAxis::Row { strip.w(width).h_full() } else { strip.h(width).w_full() }
 }
 
-/// Returns the splitter beside the window that is slid out at `side` of the main window, without what a press on it does (DOCK-060). It is the strip of the
-/// splitter beside a pane that is docked at that side, so the pointer over it is the same, and it is not drawn.
-fn slid_out_splitter(side: DockSide, theme: &Theme) -> Stateful<Div> {
-    splitter_strip("slid-out-splitter".to_owned(), side.axis(), theme).debug_selector(|| "slid-out-splitter".to_owned())
+/// Returns `element` with the pointer over it that says that a splitter moves along `axis`.
+fn resizing_along(element: Div, axis: SplitAxis) -> Div {
+    match axis {
+        SplitAxis::Row => element.cursor_col_resize(),
+        SplitAxis::Column => element.cursor_row_resize(),
+    }
 }
 
+/// Returns what is seen of the splitter beside the window that is slid out at `side` of the main window: a strip of `width`, darker while it is pressed
+/// (DOCK-060).
+fn slid_out_splitter(side: DockSide, width: f32, is_pressed: bool, theme: &Theme) -> Div {
+    let color = if is_pressed { theme.colors.slid_out_splitter_pressed } else { theme.colors.frame_background };
+    let strip = div().debug_selector(|| "slid-out-splitter".to_owned()).flex_none().bg(to_color(color));
+    if side.axis() == SplitAxis::Row { strip.w(px(width)).h_full() } else { strip.h(px(width)).w_full() }
+}
+
+/// Returns where the pointer resizes the window that is slid out at `side`, without what a press there does: over the splitter of `width`, and at the right and
+/// the bottom over the border line of the window, too (DOCK-060). It lies over the panel.
+fn slid_out_splitter_zone(side: DockSide, width: f32, theme: &Theme) -> Div {
+    let zone = resizing_along(div(), side.axis()).debug_selector(|| "slid-out-splitter-zone".to_owned()).absolute().occlude();
+    let over_border = px(width + theme.metrics.pane_border_width.get());
+    match side {
+        DockSide::Left => zone.top_0().bottom_0().right_0().w(px(width)),
+        DockSide::Right => zone.top_0().bottom_0().left_0().w(over_border),
+        DockSide::Top => zone.left_0().right_0().bottom_0().h(px(width)),
+        DockSide::Bottom => zone.left_0().right_0().top_0().h(over_border),
+    }
+}
 /// Returns an element that records where the auto-hide tab of `id` was drawn in `bounds`.
 fn record_tab_bounds(id: ToolWindowId, bounds: Rc<RefCell<HashMap<ToolWindowId, Bounds<Pixels>>>>) -> impl IntoElement {
     canvas(

@@ -21,6 +21,7 @@ fn varied_layout() -> Option<DockLayout> {
     layout.set_monitor(floating, MonitorId::new("second")).ok()?;
     layout.close(output).ok()?;
     layout.toggle_auto_hide(history).ok()?;
+    layout.set_slid_out_size(history, 311.0);
     Some(layout)
 }
 
@@ -41,7 +42,8 @@ fn read_when_given_what_is_kept_of_a_layout_should_give_that_layout() {
     }
     assert!(nobody_is_there);
     assert_eq!(serde_json::to_value(StoredToolWindows::of(&read, true)).ok(), Some(section));
-    let [_, _, finder, _] = WINDOWS;
+    let [_, _, finder, history] = WINDOWS;
+    assert_eq!(read.slid_out_size(history), Some(311.0));
     assert_eq!(read.dock_back(finder, DockSide::Top), Ok(()));
     assert_eq!(read.group_of(finder).map(|group| group.windows.len()), Some(2), "it is back behind the explorer");
 }

@@ -216,22 +216,22 @@ fn resize_slid_out_when_no_window_is_slid_out_should_return_no_slid_out_window()
     context.update(|app| docking.update(app, DockingService::slide_in));
 
     // Act
-    let result = context.update(|app| docking.update(app, |service, docking_context| service.resize_slid_out(0.4, docking_context)));
+    let result = context.update(|app| docking.update(app, |service, docking_context| service.resize_slid_out(300.0, docking_context)));
 
     // Assert
     let shown = context.update(|app| docking.update(app, |service, docking_context| service.show(FILES, docking_context)));
     assert_eq!((result, shown), (Err(DockingError::NoSlidOutWindow), Ok(())));
-    assert_eq!(context.read(|app| (docking.read(app).slid_out(), docking.read(app).slid_out_share())), (Some(FILES), None));
+    assert_eq!(context.read(|app| (docking.read(app).slid_out(), docking.read(app).slid_out_size())), (Some(FILES), None));
 }
 
 /// Covers DOCK-060 with DOCK-036: the default layout begins without the size that a window slid out was given.
 #[test]
-fn reset_when_a_slid_out_window_was_resized_should_forget_its_share() {
+fn reset_when_a_slid_out_window_was_resized_should_forget_its_size() {
     // Arrange
     let context = TestAppContext::single();
     let docking = slid_out_group(&context);
-    let resized = context.update(|app| docking.update(app, |service, docking_context| service.resize_slid_out(0.4, docking_context)));
-    let kept = context.read(|app| docking.read(app).slid_out_share());
+    let resized = context.update(|app| docking.update(app, |service, docking_context| service.resize_slid_out(300.0, docking_context)));
+    let kept = context.read(|app| docking.read(app).slid_out_size());
 
     // Act
     context.update(|app| docking.update(app, DockingService::reset));
@@ -243,6 +243,61 @@ fn reset_when_a_slid_out_window_was_resized_should_forget_its_share() {
             service.show(FILES, docking_context)
         })
     });
-    assert_eq!((resized, kept, shown), (Ok(()), Some(0.4), Ok(())));
-    assert_eq!(context.read(|app| (docking.read(app).slid_out(), docking.read(app).slid_out_share())), (Some(FILES), None));
+    assert_eq!((resized, kept, shown), (Ok(()), Some(300.0), Ok(())));
+    assert_eq!(context.read(|app| (docking.read(app).slid_out(), docking.read(app).slid_out_size())), (Some(FILES), None));
+}
+
+/// Covers DOCK-060: the size is kept for the window that is slid out and no other one, in whole pixels, and is never less than the least one.
+#[test]
+fn resize_slid_out_when_a_window_is_slid_out_should_keep_the_size_for_that_window() {
+    let cases = [
+        ("a size", 300.0_f32, 300.0_f32),
+        ("rounded", 300.6, 301.0),
+        ("the least", 27.0, 27.0),
+        ("below the least", 26.0, 27.0),
+        ("far below", f32::MIN, 27.0),
+        ("far above", f32::MAX, 65_535.0),
+        ("without end", f32::INFINITY, 65_535.0),
+    ];
+    for (case, size, kept) in cases {
+        // Arrange
+        let context = TestAppContext::single();
+        let docking = slid_out_group(&context);
+        let at_first = context.read(|app| docking.read(app).slid_out_size());
+
+        // Act
+        let result = context.update(|app| docking.update(app, |service, docking_context| service.resize_slid_out(size, docking_context)));
+
+        // Assert
+        let (of_first, state) = context.read(|app| (docking.read(app).slid_out_size(), docking.read(app).to_json()));
+        let shown = context.update(|app| docking.update(app, |service, docking_context| service.show(OUTPUT, docking_context)));
+        let of_second = context.read(|app| (docking.read(app).slid_out(), docking.read(app).slid_out_size()));
+        assert_eq!((at_first, result, shown), (None, Ok(()), Ok(())), "{case}");
+        assert_eq!((of_first, of_second), (Some(kept), (Some(OUTPUT), None)), "{case}");
+        assert_eq!(state.get("slidOutSize"), Some(&json!(kept)), "{case}");
+    }
+}
+
+/// Covers DOCK-060 with DOCK-049: a stored layout brings the sizes that it was stored with, in place of those that there are.
+#[test]
+fn restore_when_a_slid_out_window_was_resized_should_have_the_size_of_the_stored_layout() {
+    let cases = [("one is stored", json!({ "files": { "width": 412, "height": 99 } }), Some(412.0)), ("none is stored", json!({}), None)];
+    for (case, sizes, expected) in cases {
+        // Arrange
+        let context = TestAppContext::single();
+        let docking = slid_out_group(&context);
+        let resized = context.update(|app| docking.update(app, |service, docking_context| service.resize_slid_out(300.0, docking_context)));
+        let group = json!({ "kind": "group", "windows": ["files", "output"], "isAutoHidden": true });
+        let children = json!([{ "share": 1, "node": { "kind": "documents" } }, { "share": 1, "node": group }]);
+        let docked = json!({ "kind": "split", "axis": "row", "children": children });
+        let stored = StoredToolWindows::read(&json!({ "docked": docked, "slidOutSizes": sizes })).expect("the layout can be");
+
+        // Act
+        context.update(|app| docking.update(app, |service, docking_context| service.restore(stored, docking_context)));
+
+        // Assert
+        let shown = context.update(|app| docking.update(app, |service, docking_context| service.show(FILES, docking_context)));
+        assert_eq!((resized, shown), (Ok(()), Ok(())), "{case}");
+        assert_eq!(context.read(|app| (docking.read(app).slid_out(), docking.read(app).slid_out_size())), (Some(FILES), expected), "{case}");
+    }
 }

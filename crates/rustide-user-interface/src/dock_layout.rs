@@ -9,11 +9,11 @@ use serde_json::{Value, json};
 
 use crate::{
     DefaultPlace, DockNode, DockSide, DockSplit, DockTarget, DockingError, FloatingBounds, FloatingGroup, GroupId, GroupPlace, GroupPosition, MonitorId,
-    SplitAxis, SplitChild, ToolWindowGroup, ToolWindowId, dock_node::FLOATING_ORIGIN,
+    SplitAxis, SplitChild, ToolWindowGroup, ToolWindowId,
+    dock_node::{FLOATING_ORIGIN, SlidOutSize},
 };
 
-/// The smallest share of two neighbors' space a splitter leaves either of them, and of the docked area the splitter beside a window that is slid out leaves
-/// that window and the rest (DOCK-060).
+/// The smallest share of two neighbors' space a splitter leaves either of them.
 pub(crate) const MINIMUM_SHARE: f32 = 0.05;
 
 /// The share of a pane a window takes when it is docked beside that pane (an inner or outer target).
@@ -45,6 +45,8 @@ pub struct DockLayout {
     tabs_after: BTreeMap<ToolWindowId, ToolWindowId>,
     /// The hidden group of the windows that are new and belong below the documents (DOCK-050).
     new_below_documents: Option<GroupId>,
+    /// The sizes that windows slide into view with, for those that the user has resized (DOCK-060).
+    slid_out_sizes: BTreeMap<ToolWindowId, SlidOutSize>,
     /// The share of the main window a window takes when docked along one of its edges.
     edge_share: f32,
     /// The number the next new group gets.
@@ -64,15 +66,23 @@ impl DockLayout {
             below_documents: BTreeMap::new(),
             tabs_after: BTreeMap::new(),
             new_below_documents: None,
+            slid_out_sizes: BTreeMap::new(),
             edge_share: edge_share.clamp(MINIMUM_SHARE, 1.0 - MINIMUM_SHARE),
             next_group: 1,
         }
     }
 
     /// Creates a layout out of the parts of a stored one, in which no window is there yet: each one comes back to its place with [`Self::add_to_restored`].
-    /// `last_docked` has the groups that floating windows were docked in last. [`Self::set_edge_share`] completes it.
-    pub(crate) fn restored(root: DockNode, floating: Vec<FloatingGroup>, closed: BTreeSet<ToolWindowId>, last_docked: BTreeMap<ToolWindowId, GroupId>) -> Self {
-        let mut layout = Self { root, floating, closed, ..Self::new(0.0) };
+    /// `last_docked` has the groups that floating windows were docked in last, and `slid_out_sizes` the sizes that windows slide into view with.
+    /// [`Self::set_edge_share`] completes it.
+    pub(crate) fn restored(
+        root: DockNode,
+        floating: Vec<FloatingGroup>,
+        closed: BTreeSet<ToolWindowId>,
+        last_docked: BTreeMap<ToolWindowId, GroupId>,
+        slid_out_sizes: BTreeMap<ToolWindowId, SlidOutSize>,
+    ) -> Self {
+        let mut layout = Self { root, floating, closed, slid_out_sizes, ..Self::new(0.0) };
         layout.absent = layout.all_groups().iter().flat_map(|group| &group.windows).copied().collect();
         layout.next_group = layout.all_groups().iter().map(|group| group.id.0).max().unwrap_or_default().saturating_add(1);
         layout.previous_group = last_docked.into_iter().filter(|(id, _)| layout.is_floating(*id)).collect();
@@ -285,6 +295,32 @@ impl DockLayout {
     /// Returns whether the group of `id` is auto-hidden.
     pub fn is_auto_hidden(&self, id: ToolWindowId) -> bool {
         self.group_of(id).is_some_and(|group| group.is_auto_hidden && !self.is_floating(id))
+    }
+
+    /// Returns the size that the user has given to `id` for when it is slid into view at the edge that it is at, its width or its height. `None` when nobody
+    /// has resized it there, and while it floats: whoever draws it gives it the size that it has at first (DOCK-060).
+    pub(crate) fn slid_out_size(&self, id: ToolWindowId) -> Option<f32> {
+        self.slid_out_sizes.get(&id)?.along(self.edge_axis(id)?)
+    }
+
+    /// Makes `size` what [`Self::slid_out_size`] returns for `id` at the edge that it is at. The other sizes stay as they are, and so does the docked group.
+    pub(crate) fn set_slid_out_size(&mut self, id: ToolWindowId, size: f32) {
+        let Some(axis) = self.edge_axis(id) else { return };
+        let sizes = self.slid_out_sizes.entry(id).or_default();
+        match axis {
+            SplitAxis::Row => sizes.width = Some(size),
+            SplitAxis::Column => sizes.height = Some(size),
+        }
+    }
+
+    /// Returns the sizes of every window that was resized while it was slid into view, also those that nobody has registered.
+    pub(crate) const fn slid_out_sizes(&self) -> &BTreeMap<ToolWindowId, SlidOutSize> {
+        &self.slid_out_sizes
+    }
+
+    /// Returns the axis along which `id` grows from the edge of the main window that it is at, or `None` while it floats.
+    fn edge_axis(&self, id: ToolWindowId) -> Option<SplitAxis> {
+        self.group_of(id).filter(|_| !self.is_floating(id)).map(|group| self.auto_hide_side(group.id).axis())
     }
 
     /// Returns whether `one` and `other` are at the same edge of the main window, docked or auto-hidden. A floating window is at none.

@@ -65,6 +65,23 @@ fn dark_theme_when_called_should_size_rows_to_fit_their_icons() {
     assert!(metrics.side_pane_width_fraction > 0.0 && metrics.side_pane_width_fraction < 0.5);
 }
 
+/// Covers DOCK-060, THEMEDARK-540 and THEMEDARK-541: the splitter beside a window slid into view darkens under the button, the line that follows the pointer
+/// lets what lies below it show through, more so at the left, and the least size has room for the title bar.
+#[test]
+fn dark_theme_when_called_should_set_the_splitter_beside_a_window_slid_into_view_apart_while_it_is_used() {
+    // Act
+    let theme = dark_theme();
+
+    // Assert
+    let (colors, metrics) = (&theme.colors, &theme.metrics);
+    let opacity = |color: ThemeColor| color.to_rgba() & 0xFF;
+    assert!(colors.slid_out_splitter_pressed.brightness() < colors.frame_background.brightness());
+    assert!(opacity(colors.slid_out_splitter_line) < 0xFF && opacity(colors.slid_out_left_splitter_line) < opacity(colors.slid_out_splitter_line));
+    assert!(metrics.slid_out_splitter_width < metrics.splitter_width);
+    assert_eq!(metrics.slid_out_left_splitter_width, metrics.splitter_width);
+    assert!(metrics.slid_out_smallest_size.get() > metrics.tool_window_title_height.get() + 2.0 * metrics.pane_border_width.get());
+}
+
 #[test]
 fn dark_theme_when_called_should_set_editor_text_apart_from_its_surfaces() {
     // Act

@@ -153,7 +153,7 @@ impl LayoutShell {
     }
 
     /// Runs `command` with exactly `arguments`.
-    fn run_with(&self, command: CommandId, arguments: &CommandArguments) -> CommandOutcome {
+    pub(crate) fn run_with(&self, command: CommandId, arguments: &CommandArguments) -> CommandOutcome {
         let outcome = self.context.update(|app| CommandDispatcher::run(command, arguments, app));
         self.context.run_until_parked();
         outcome

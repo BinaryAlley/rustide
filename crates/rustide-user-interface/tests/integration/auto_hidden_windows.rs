@@ -10,9 +10,8 @@ use gpui::{
 use rustide_commands::{Command, CommandArguments, CommandId, CommandOutcome};
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    AUTO_HIDE, ActiveTheme, CommandDispatcher, DockArea, DockSide, DockTarget, DockingService, DocumentWell, GroupPosition, RESET_WINDOW_LAYOUT,
-    RESIZE_SLID_OUT_WINDOW, SHOW_TOOL_WINDOW, SLIDE_IN, StateRegistry, StatusMessage, ToolWindowEntry, ToolWindowId, register_docking_commands,
-    register_tool_window, to_color, tool_window,
+    AUTO_HIDE, ActiveTheme, CommandDispatcher, DockArea, DockSide, DockTarget, DockingService, DocumentWell, GroupPosition, SHOW_TOOL_WINDOW, StateRegistry,
+    StatusMessage, ToolWindowEntry, ToolWindowId, register_docking_commands, register_tool_window, to_color, tool_window,
 };
 use serde_json::{Value, json};
 
@@ -33,9 +32,6 @@ pub(crate) const TOOL_WINDOWS: [(ToolWindowId, &str, CommandId); 3] = [
 
 /// The first of the [`TOOL_WINDOWS`].
 pub(crate) const FIRST: ToolWindowId = TOOL_WINDOWS[0].0;
-
-/// Where the splitter beside a window that is slid into view is drawn (DOCK-060).
-const SPLITTER: &str = "slid-out-splitter";
 
 /// A tool window whose content fills the room it gets, which is found by the window's identifier.
 struct FillingToolWindow {
@@ -128,7 +124,7 @@ impl GroupShell {
     }
 
     /// Returns the tool windows whose content is drawn, each with where it is.
-    fn contents(&mut self) -> Vec<(ToolWindowId, Bounds<Pixels>)> {
+    pub(crate) fn contents(&mut self) -> Vec<(ToolWindowId, Bounds<Pixels>)> {
         TOOL_WINDOWS.into_iter().filter_map(|(id, ..)| Some((id, self.window.debug_bounds(id.as_str())?))).collect()
     }
 
@@ -137,45 +133,28 @@ impl GroupShell {
         self.window.read(|app| self.docking.read(app).slid_out())
     }
 
-    /// Returns where the splitter beside the window slid into view and the content of that window are drawn, when there is one of each.
-    fn splitter_and_content(&mut self) -> Option<[Bounds<Pixels>; 2]> {
-        let splitter = self.window.debug_bounds(SPLITTER)?;
-        match self.contents().as_slice() {
-            [(_, content)] => Some([splitter, *content]),
-            _ => None,
-        }
-    }
-
     /// Returns whether the content of the window `id` has the focus.
-    fn has_focus(&mut self, id: ToolWindowId) -> bool {
+    pub(crate) fn has_focus(&mut self, id: ToolWindowId) -> bool {
         let docking = self.docking.clone();
         self.window.update(|drawn, app| docking.read(app).tool_window(id).is_some_and(|registered| registered.entry.focus_handle().is_focused(drawn)))
     }
 
     /// Presses the left button at `position`.
-    fn press(&mut self, position: Point<Pixels>) {
+    pub(crate) fn press(&mut self, position: Point<Pixels>) {
         self.window.simulate_mouse_down(position, MouseButton::Left, Modifiers::none());
         self.window.run_until_parked();
     }
 
     /// Moves the pointer to `position` with the left button down.
-    fn drag_to(&mut self, position: Point<Pixels>) {
+    pub(crate) fn drag_to(&mut self, position: Point<Pixels>) {
         self.window.simulate_mouse_move(position, Some(MouseButton::Left), Modifiers::none());
         self.window.run_until_parked();
     }
 
     /// Lets the left button go at `position`.
-    fn release(&mut self, position: Point<Pixels>) {
+    pub(crate) fn release(&mut self, position: Point<Pixels>) {
         self.window.simulate_mouse_up(position, MouseButton::Left, Modifiers::none());
         self.window.run_until_parked();
-    }
-
-    /// Presses the left button at `from`, moves the pointer to `to` in two steps and lets go there.
-    fn drag(&mut self, from: Point<Pixels>, to: Point<Pixels>) {
-        self.press(from);
-        self.drag_to(point((from.x + to.x) / 2.0, (from.y + to.y) / 2.0));
-        self.drag_to(to);
-        self.release(to);
     }
 
     /// Returns the window in front of the group.
@@ -194,25 +173,15 @@ impl GroupShell {
     }
 
     /// Returns where the tool windows are, as agents read it.
-    fn docking_state(&self) -> Value {
+    pub(crate) fn docking_state(&self) -> Value {
         self.window.read(|app| StateRegistry::read(app, "shell.docking")).unwrap_or_default()
     }
 
-    /// Returns the share of the area of the panes that the window slid into view was resized to, as agents read it.
-    fn slid_out_share(&self) -> Value {
-        self.docking_state().pointer("/slidOutShare").cloned().unwrap_or_default()
-    }
-
     /// Runs `command` with `arguments`, as agents do, and lets the window draw what comes of it.
-    fn run_with(&mut self, command: CommandId, arguments: &CommandArguments) -> CommandOutcome {
+    pub(crate) fn run_with(&mut self, command: CommandId, arguments: &CommandArguments) -> CommandOutcome {
         let outcome = self.window.update(|_, app| CommandDispatcher::run(command, arguments, app));
         self.window.run_until_parked();
         outcome
-    }
-
-    /// Gives the window slid into view `share` of the area of the panes, with the command as agents write it.
-    fn resize_slid_out(&mut self, share: &str) -> CommandOutcome {
-        self.run_with(RESIZE_SLID_OUT_WINDOW, &CommandArguments::default().with("share", share))
     }
 }
 
@@ -238,59 +207,6 @@ fn content_alone(side: DockSide) -> Result<[Bounds<Pixels>; 2], Box<dyn Error>> 
         ([(_, docked)], [(_, slid_out)]) => Ok([*docked, *slid_out]),
         _ => Err(format!("the window is not drawn: {docked:?}, {slid_out:?}").into()),
     }
-}
-
-/// Opens a main window in which the first tool window is auto-hidden at `side` and slid into view.
-///
-/// # Errors
-///
-/// Returns why the window could not be set up.
-fn slid_into_view(context: &mut TestAppContext, side: DockSide) -> Result<GroupShell, Box<dyn Error>> {
-    let shell = GroupShell::new(context, side, 1)?;
-    for command in [AUTO_HIDE, SHOW_TOOL_WINDOW] {
-        shell.run(command, FIRST);
-    }
-    Ok(shell)
-}
-
-/// Returns how long `bounds` is the way a window at `side` grows and shrinks, and how long along that side.
-fn lengths(side: DockSide, bounds: Bounds<Pixels>) -> [Pixels; 2] {
-    match side {
-        DockSide::Left | DockSide::Right => [bounds.size.width, bounds.size.height],
-        DockSide::Top | DockSide::Bottom => [bounds.size.height, bounds.size.width],
-    }
-}
-
-/// Returns the step of `distance` pixels from a window at `side` toward the documents.
-fn toward_documents(side: DockSide, distance: f32) -> Point<Pixels> {
-    match side {
-        DockSide::Left => point(px(distance), px(0.0)),
-        DockSide::Right => point(px(-distance), px(0.0)),
-        DockSide::Top => point(px(0.0), px(distance)),
-        DockSide::Bottom => point(px(0.0), px(-distance)),
-    }
-}
-
-/// Returns how far `splitter` is from `content`, the content of a window at `side`, toward the documents: nothing or more when it lies wholly on that side.
-fn gap_toward_documents(side: DockSide, splitter: Bounds<Pixels>, content: Bounds<Pixels>) -> Pixels {
-    match side {
-        DockSide::Left => splitter.left() - content.right(),
-        DockSide::Right => content.left() - splitter.right(),
-        DockSide::Top => splitter.top() - content.bottom(),
-        DockSide::Bottom => content.top() - splitter.bottom(),
-    }
-}
-
-/// Returns the share of `area`, where the panes are, that a window slid into view at `side` takes: it reaches from that edge of the area to its `splitter`.
-fn share_of_area(side: DockSide, splitter: Bounds<Pixels>, area: Bounds<Pixels>) -> f32 {
-    let [room, _] = lengths(side, area);
-    let taken = match side {
-        DockSide::Left => splitter.left() - area.left(),
-        DockSide::Right => area.right() - splitter.right(),
-        DockSide::Top => splitter.top() - area.top(),
-        DockSide::Bottom => area.bottom() - splitter.bottom(),
-    };
-    taken / room
 }
 
 /// Covers DOCK-002 and DOCK-034: the pin stands upright while the window is docked and lies while it is only slid into view, from the moment it is clicked or
@@ -456,82 +372,4 @@ fn render_when_the_pin_has_docked_the_window_should_not_show_its_old_tooltip() {
         let to_hide = tooltip_after_resting_at(&mut shell.window, upright).expect("the pin has a tooltip");
         assert!(to_hide.size.width > to_dock.size.width, "{case}: the longer text to hide, {to_hide:?}");
     }
-}
-
-/// Covers DOCK-060: beside the inner edge of a window that is slid into view lies a splitter, as wide as the one beside a docked pane and along the whole
-/// edge. A window that is hidden has none.
-#[test]
-fn render_when_a_window_is_slid_into_view_should_have_a_splitter_beside_its_inner_edge() {
-    let width = px(Theme::dark().metrics.splitter_width.get());
-    for side in DockSide::ALL {
-        // Arrange
-        let mut context = TestAppContext::single();
-        let mut shell = GroupShell::new(&mut context, side, 1).expect("the windows can be docked");
-        shell.run(AUTO_HIDE, FIRST);
-        let while_hidden = shell.window.debug_bounds(SPLITTER);
-
-        // Act
-        shell.run(SHOW_TOOL_WINDOW, FIRST);
-
-        // Assert
-        let case = format!("{side:?}");
-        let Some([splitter, pane]) = shell.splitter_and_content() else { panic!("{case}: the splitter or the window is not drawn") };
-        let ([across, along], [_, edge]) = (lengths(side, splitter), lengths(side, pane));
-        assert_eq!(while_hidden, None, "{case}: a hidden window has no splitter");
-        assert_eq!(across, width, "{case}: it is as wide as a splitter between panes: {splitter:?}");
-        assert!(along >= edge, "{case}: it lies along the whole edge: {splitter:?}, window {pane:?}");
-        assert!(gap_toward_documents(side, splitter, pane) >= px(0.0), "{case}: it lies toward the documents: {splitter:?}, window {pane:?}");
-    }
-}
-
-/// Covers DOCK-060 and AGENTS.md rule 30: without a window slid into view, or with a share that is no number, the command refuses and nothing changes.
-#[test]
-fn resize_slid_out_window_when_it_cannot_run_should_refuse_and_change_nothing() {
-    let cases = [
-        ("no window is slid into view", false, Some("0.5")),
-        ("no share", true, None),
-        ("a word", true, Some("wide")),
-        ("not a number", true, Some("NaN")),
-        ("without end", true, Some("inf")),
-    ];
-    for (case, is_in_view, share) in cases {
-        // Arrange
-        let mut context = TestAppContext::single();
-        let mut shell = GroupShell::new(&mut context, DockSide::Bottom, 1).expect("the windows can be docked");
-        shell.run(AUTO_HIDE, FIRST);
-        if is_in_view {
-            shell.run(SHOW_TOOL_WINDOW, FIRST);
-        }
-        let before = (shell.docking_state(), shell.contents());
-        let arguments = share.map_or_else(CommandArguments::default, |written| CommandArguments::default().with("share", written));
-
-        // Act
-        let outcome = shell.run_with(RESIZE_SLID_OUT_WINDOW, &arguments);
-
-        // Assert
-        assert!(matches!(&outcome, CommandOutcome::Failed { message } if !message.is_empty()), "{case}: {outcome:?}");
-        assert_eq!((shell.docking_state(), shell.contents()), before, "{case}");
-    }
-}
-
-/// Covers DOCK-060 with DOCK-036: Reset Window Layout forgets the size that the window slid into view was given.
-#[test]
-fn reset_window_layout_when_a_window_slid_into_view_was_resized_should_forget_its_size() {
-    // Arrange
-    let mut context = TestAppContext::single();
-    let mut shell = slid_into_view(&mut context, DockSide::Right).expect("the window can be hidden and shown");
-    let at_first = shell.contents();
-    let resized = shell.resize_slid_out("0.5");
-    let larger = shell.contents();
-
-    // Act
-    let reset = shell.run_with(RESET_WINDOW_LAYOUT, &CommandArguments::default());
-    for command in [AUTO_HIDE, SHOW_TOOL_WINDOW] {
-        shell.run(command, FIRST);
-    }
-
-    // Assert
-    assert_eq!((resized, reset), (CommandOutcome::Completed, CommandOutcome::Completed));
-    assert_ne!(larger, at_first, "the command had resized it");
-    assert_eq!((shell.contents(), shell.slid_out_share()), (at_first, Value::Null), "it is as large as at first again");
 }
