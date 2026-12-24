@@ -21,10 +21,10 @@ use serde_json::Value;
 use crate::{
     containers_shell::{ContainersShell, DETAILS_STATE, WINDOW_STATE},
     engine_samples::{
-        DATABASE_ID, LIST_CONTAINERS, OTHER_ID, Step, WEB_SHOP_IMAGE, begin_reading, calls_of, container_description, container_line, finish, give, has_ended,
-        listing, message, print, rows, rows_of_kind, sample_containers, sample_shell_with, selected_ids, show_details, show_window, status, text,
+        DATABASE_ID, LIST_CONTAINERS, OTHER_ID, Step, WEB_SHOP_IMAGE, begin_reading, calls_of, container_description, container_line, give, has_ended, listing,
+        message, print, rows, rows_of_kind, sample_containers, sample_shell_with, selected_ids, show_details, show_window, status, text,
     },
-    hostile_input::{FAR, NO_ANSWER, SHORT, SMALL, TOO_LATE, TOO_MUCH, give_up_reads_soon, limits_with_times, unhurried_shell},
+    hostile_input::{FAR, NO_ANSWER, READ_TIMES, SMALL, TOO_LATE, TOO_MUCH, give_up_action, give_up_reads_after, limits_with_times, unhurried_shell},
 };
 
 /// How long to wait, without the application, for programs to end. It only guards against a test hanging; no test asserts how long anything takes.
@@ -114,28 +114,34 @@ fn reads_when_the_client_never_ends_should_end_it_with_everything_it_started() {
     ];
 
     for (read, state, steps) in cases {
-        let shell = unhurried_shell();
-        let _clients = RunningClients { shell: &shell };
-        give(&shell, read, FakeEngineAnswer::hanging());
-        let reads = calls_of(&shell, read).len();
+        // On a busy machine the client may not have begun when its time is over; then it gets more time in another shell.
+        let was_run = READ_TIMES.into_iter().any(|patience| {
+            let shell = unhurried_shell();
+            let _clients = RunningClients { shell: &shell };
+            give(&shell, read, FakeEngineAnswer::hanging());
+            let reads = calls_of(&shell, read).len();
 
-        // Act
-        // The last thing that is done starts the read that never ends; what is read before it has to succeed.
-        if steps.is_empty() {
-            give_up_reads_soon(&shell);
-        }
-        show_window(&shell);
-        for (index, (command, arguments)) in steps.iter().enumerate() {
-            if index + 1 == steps.len() {
-                give_up_reads_soon(&shell);
+            // Act
+            // The last thing that is done starts the read that never ends; what is read before it has to succeed.
+            if steps.is_empty() {
+                give_up_reads_after(&shell, patience);
+                begin_reading(&shell);
+            } else {
+                show_window(&shell);
             }
-            show_details(&shell, command, arguments);
-        }
+            for (index, (command, arguments)) in steps.iter().enumerate() {
+                if index + 1 == steps.len() {
+                    give_up_reads_after(&shell, patience);
+                }
+                show_details(&shell, command, arguments);
+            }
 
-        // Assert
-        assert!(shell.wait_until(|waiting| message(waiting, state) == TOO_LATE), "{read}: {}", shell.state(state));
-        assert!(calls_of(&shell, read).len() > reads, "{read}: the client was run");
-        assert!(shell.wait_until(|waiting| running(waiting) == 0), "{read}: the client or what it started still runs");
+            // Assert
+            assert!(shell.wait_until(|waiting| message(waiting, state) == TOO_LATE), "{read}: {}", shell.state(state));
+            assert!(shell.wait_until(|waiting| running(waiting) == 0), "{read}: the client or what it started still runs");
+            calls_of(&shell, read).len() > reads
+        });
+        assert!(was_run, "{read}: the client was run");
     }
 }
 
@@ -144,18 +150,14 @@ fn reads_when_the_client_never_ends_should_end_it_with_everything_it_started() {
 #[test]
 fn stop_when_the_client_never_ends_should_end_it_with_everything_it_started() {
     // Arrange
-    let shell = sample_shell_with(limits_with_times(FAR, SHORT, FAR));
+    let shell = unhurried_shell();
     let _clients = RunningClients { shell: &shell };
-    give(&shell, "container stop", FakeEngineAnswer::hanging());
     show_window(&shell);
 
     // Act
-    let end = finish(&shell, shell.run("containers.stop", &[("container", "web-shop")]));
+    give_up_action(&shell, "container stop", ("containers.stop", &[("container", "web-shop")]), |time| limits_with_times(FAR, time, FAR));
 
     // Assert
-    assert!(end.has_failed, "{end:?}");
-    assert_eq!(end.message, TOO_LATE);
-    assert_eq!(calls_of(&shell, "container stop").len(), 1);
     assert!(shell.wait_until(|waiting| running(waiting) == 0), "the client or what it started still runs");
 }
 

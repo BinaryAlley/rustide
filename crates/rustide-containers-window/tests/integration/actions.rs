@@ -261,10 +261,10 @@ fn stop_when_the_client_fails_should_keep_its_message_and_read_the_list_again() 
 #[test]
 fn actions_when_one_runs_should_be_refused_until_it_has_ended() {
     // Arrange
-    let limits = EngineLimits { action_time: Duration::from_secs(2), ..EngineLimits::default() };
-    let shell = ContainersShell::with_limits(limits).expect("the shell can be set up");
+    let unhurried = EngineLimits { action_time: Duration::from_secs(3_600), ..EngineLimits::default() };
+    let shell = ContainersShell::with_limits(unhurried).expect("the shell can be set up");
     shell.answer("container ls", sample_containers());
-    shell.engine.answer("container stop", FakeEngineAnswer::hanging()).expect("the answer can be written");
+    shell.engine.answer("container stop", FakeEngineAnswer::printing("").held()).expect("the answer can be written");
     shell.show();
     shell.select_container("builder");
 
@@ -273,14 +273,24 @@ fn actions_when_one_runs_should_be_refused_until_it_has_ended() {
     let while_running = shell.state(WINDOW_STATE);
     let status_while_running = shell.status_bar();
     let second = shell.run("containers.start", &[]);
+    assert!(shell.wait_until(|waiting| waiting.engine.held_runs().is_ok_and(|held| held == 1)), "the client runs");
+    shell.engine.release().expect("the client can be let go");
     let ended = shell.wait_for_operation(1);
+    let enabled_after_the_end = is_enabled(&shell.state(WINDOW_STATE), "containers.start");
+    // The next one never ends, so that it is given up for its time.
+    shell.engine.answer("container stop", FakeEngineAnswer::hanging()).expect("the answer can be written");
+    shell.use_limits(EngineLimits { action_time: Duration::from_millis(300), ..EngineLimits::default() });
+    let next = shell.run("containers.stop", &[("container", "web-shop")]);
+    let given_up = shell.wait_for_operation(2);
 
     // Assert
     assert_eq!(stopping, CommandOutcome::Started { operation: 1 });
     assert_eq!((while_running["operations"][0]["state"].clone(), is_enabled(&while_running, "containers.start")), (json!("running"), json!(false)));
     assert_eq!(status_while_running, "Stopping web-shop...");
     assert!(matches!(second, CommandOutcome::Failed { .. }), "{second:?}");
-    assert_eq!(ended["message"], json!("The container engine's client did not answer in time, so Rustide ended it."));
+    assert_eq!((ended["state"].clone(), enabled_after_the_end), (json!("done"), json!(true)));
+    assert_eq!(next, CommandOutcome::Started { operation: 2 });
+    assert_eq!(given_up["message"], json!("The container engine's client did not answer in time, so Rustide ended it."));
     assert_eq!(is_enabled(&shell.state(WINDOW_STATE), "containers.start"), json!(true));
 }
 

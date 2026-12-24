@@ -45,8 +45,13 @@ const LOG_TOO_LONG: &str = "The log is longer than Rustide reads.";
 /// A time limit that no test waits for: a client is not ended for it while a test runs.
 pub(crate) const FAR: Duration = Duration::from_secs(3_600);
 
-/// A time limit for a client that never ends, in a test in which no other client has to answer within it.
-pub(crate) const SHORT: Duration = Duration::from_millis(300);
+/// The time limits that an action gets one after the other whose client never ends, until the client had begun before its time was over
+/// ([`give_up_action`]). On a machine that is not busy the first one is enough; the last only keeps a broken test from going on for ever.
+const ACTION_TIMES: [Duration; 5] =
+    [Duration::from_millis(300), Duration::from_millis(1_200), Duration::from_secs(5), Duration::from_secs(20), Duration::from_secs(80)];
+
+/// The time limits that a read gets one after the other whose client never ends, in a test in which that client has to have begun before its time was over.
+pub(crate) const READ_TIMES: [Duration; 3] = [PATIENT, Duration::from_secs(12), Duration::from_secs(60)];
 
 /// A time limit for a read whose client never ends, in a test in which other reads have to succeed: short enough to wait for. Only the read that never
 /// ends begins with it ([`give_up_reads_soon`]); the reads that have to succeed begin while no client is ended for its time ([`give_reads_time`]), so that
@@ -70,13 +75,61 @@ pub(crate) fn unhurried_shell() -> ContainersShell {
 
 /// Gives every read that begins from now on the time [`PATIENT`]: the next read of the test is the one whose client never ends.
 pub(crate) fn give_up_reads_soon(shell: &ContainersShell) {
-    shell.use_limits(limits_with_times(PATIENT, FAR, FAR));
+    give_up_reads_after(shell, PATIENT);
+}
+
+/// Gives every read that begins from now on the time `patience`, as [`give_up_reads_soon`] does with the time [`PATIENT`].
+pub(crate) fn give_up_reads_after(shell: &ContainersShell, patience: Duration) {
+    shell.use_limits(limits_with_times(patience, FAR, FAR));
 }
 
 /// Gives every read that begins from now on a time that no test waits for: the next reads of the test have to succeed, however busy the machine is. A
 /// read that began with the time [`PATIENT`] keeps it.
 pub(crate) fn give_reads_time(shell: &ContainersShell) {
     shell.use_limits(limits_with_times(FAR, FAR, FAR));
+}
+
+/// Runs `command` with `arguments`, an action for which the client is run with `run` and never ends, until it was given up after the client had begun.
+/// `limits_of` makes the limits from the time that the action gets. The client of a busy machine may not have begun when its time is over; then the action
+/// is run again with more time. So this does not depend on how fast the machine is: each time the action has to fail for its time, and in the end the
+/// client has to have been run for it exactly once.
+#[track_caller]
+pub(crate) fn give_up_action(shell: &ContainersShell, run: &str, (command, arguments): Step, limits_of: impl Fn(Duration) -> EngineLimits) {
+    give(shell, run, FakeEngineAnswer::hanging());
+    let mut runs = 0;
+    for time in ACTION_TIMES {
+        shell.use_limits(limits_of(time));
+        let end = finish(shell, shell.run(command, arguments));
+        assert!(end.has_failed, "{command}: {end:?}");
+        assert_eq!(end.message, TOO_LATE, "{command}");
+        runs = calls_of(shell, run).len();
+        if runs > 0 {
+            break;
+        }
+    }
+    assert_eq!(runs, 1, "{command}: {:?}", calls(shell));
+}
+
+/// Returns a shell in which `begin` has begun a read whose client is run with `read` and never ends, and the time that this read has. The client has begun,
+/// and its time may be over at any moment from now on; what is read from now on has the time to succeed. `prepare` is done before the client hangs. On a
+/// busy machine a client may not have begun when its time is over; then all of it is done again in another shell with more time.
+#[expect(clippy::expect_used, reason = "a client that never begins must fail the test")]
+#[track_caller]
+fn shell_with_hanging_read(read: &str, prepare: fn(&ContainersShell), begin: fn(&ContainersShell)) -> (ContainersShell, Duration) {
+    let begun = READ_TIMES.into_iter().find_map(|patience| {
+        let shell = unhurried_shell();
+        prepare(&shell);
+        give(&shell, read, FakeEngineAnswer::hanging());
+        let reads = calls_of(&shell, read).len();
+        give_up_reads_after(&shell, patience);
+        begin(&shell);
+        give_reads_time(&shell);
+        let has_begun = |waiting: &ContainersShell| calls_of(waiting, read).len() > reads;
+        let is_given_up = |waiting: &ContainersShell| [WINDOW_STATE, DETAILS_STATE].iter().any(|state| message(waiting, state) == TOO_LATE);
+        assert!(shell.wait_until(|waiting| has_begun(waiting) || is_given_up(waiting)), "{read}: the read neither began nor was given up");
+        has_begun(&shell).then_some((shell, patience))
+    });
+    begun.expect("the client begins within the longest time")
 }
 
 /// Returns the limits of the spec with at most `output_bytes` of output read.
@@ -163,12 +216,12 @@ fn missing_client(shell: &ContainersShell) -> ContainerEngineClient {
 }
 
 /// Shows the list of images, lets the read of it be given up because the client never ends, and shows the list of containers again. Every read that
-/// began before this with the time [`PATIENT`] has run out of its time by then, without any test waiting for a time: the read of the images begins with
+/// began before this with the time `patience` has run out of its time by then, without any test waiting for a time: the read of the images begins with
 /// the same time, and later. What is read after it has to succeed, and gets the time for that.
 #[track_caller]
-fn outlast_earlier_reads(shell: &ContainersShell) {
+fn outlast_earlier_reads(shell: &ContainersShell, patience: Duration) {
     give(shell, LIST_IMAGES, FakeEngineAnswer::hanging());
-    give_up_reads_soon(shell);
+    give_up_reads_after(shell, patience);
     assert_eq!(shell.run("containers.show-images", &[]), CommandOutcome::Completed);
     give_reads_time(shell);
     assert!(shell.wait_until(|waiting| message(waiting, WINDOW_STATE) == TOO_LATE), "the read of the images was not given up: {}", shell.state(WINDOW_STATE));
@@ -209,10 +262,11 @@ fn lists_when_the_client_never_ends_should_be_given_up_and_say_so() {
         if is_about_images {
             select_images(&shell);
         } else {
-            show_window(&shell);
+            begin_reading(&shell);
         }
 
         // Assert
+        assert!(shell.wait_until(|waiting| has_ended(waiting, WINDOW_STATE)), "case: {case}: {}", shell.state(WINDOW_STATE));
         assert_eq!(status(&shell, WINDOW_STATE), "failed", "case: {case}");
         assert_eq!(message(&shell, WINDOW_STATE), TOO_LATE, "case: {case}");
         assert_eq!(rows(&shell, WINDOW_STATE), Vec::<Value>::new(), "case: {case}");
@@ -278,24 +332,18 @@ fn show_logs_when_the_client_never_ends_should_be_given_up_and_say_so() {
 #[test]
 fn actions_when_the_client_never_ends_should_fail_after_their_time() {
     // Arrange
-    let cases = [
-        ("containers.start", "database", "container start"),
-        ("containers.stop", "web-shop", "container stop"),
-        ("containers.remove", "database", "container rm"),
+    let cases: [(&str, Step); 3] = [
+        ("container start", ("containers.start", &[("container", "database")])),
+        ("container stop", ("containers.stop", &[("container", "web-shop")])),
+        ("container rm", ("containers.remove", &[("container", "database")])),
     ];
 
-    for (command, container, run) in cases {
-        let shell = sample_shell_with(limits_with_times(FAR, SHORT, FAR));
-        give(&shell, run, FakeEngineAnswer::hanging());
+    for (run, action) in cases {
+        let shell = unhurried_shell();
         show_window(&shell);
 
-        // Act
-        let end = finish(&shell, shell.run(command, &[("container", container)]));
-
-        // Assert
-        assert!(end.has_failed, "{command}: {end:?}");
-        assert_eq!(end.message, TOO_LATE, "{command}");
-        assert_eq!(calls_of(&shell, run).len(), 1, "{command}: {:?}", calls(&shell));
+        // Act and assert
+        give_up_action(&shell, run, action, |time| limits_with_times(FAR, time, FAR));
     }
 }
 
@@ -307,20 +355,14 @@ fn pruning_when_the_client_never_ends_should_fail_after_its_time() {
     let cases = [("containers.prune", "container prune", false), ("containers.prune-images", "image prune", true)];
 
     for (command, run, is_about_images) in cases {
-        let shell = sample_shell_with(limits_with_times(FAR, FAR, SHORT));
-        give(&shell, run, FakeEngineAnswer::hanging());
+        let shell = unhurried_shell();
         show_window(&shell);
         if is_about_images {
             select_images(&shell);
         }
 
-        // Act
-        let end = finish(&shell, shell.run(command, &[]));
-
-        // Assert
-        assert!(end.has_failed, "{command}: {end:?}");
-        assert_eq!(end.message, TOO_LATE, "{command}");
-        assert_eq!(calls_of(&shell, run).len(), 1, "{command}: {:?}", calls(&shell));
+        // Act and assert
+        give_up_action(&shell, run, (command, &[]), |time| limits_with_times(FAR, FAR, time));
     }
 }
 
@@ -1045,7 +1087,6 @@ fn show_images_when_the_client_has_not_answered_yet_should_say_that_it_is_readin
     let shell = unhurried_shell();
     show_window(&shell);
     give(&shell, LIST_IMAGES, FakeEngineAnswer::hanging());
-    give_up_reads_soon(&shell);
 
     // Act
     let outcome = shell.run("containers.show-images", &[]);
@@ -1055,6 +1096,9 @@ fn show_images_when_the_client_has_not_answered_yet_should_say_that_it_is_readin
     assert!(shell.wait_until(|waiting| status(waiting, WINDOW_STATE) == "reading"), "the list of images is not being read: {}", shell.state(WINDOW_STATE));
     assert_eq!(message(&shell, WINDOW_STATE), READING);
     assert_eq!(rows(&shell, WINDOW_STATE), Vec::<Value>::new());
+    give_up_reads_soon(&shell);
+    let again = shell.run("containers.refresh", &[]);
+    assert!(matches!(again, CommandOutcome::Completed | CommandOutcome::Started { .. }), "{again:?}");
     assert!(shell.wait_until(|waiting| status(waiting, WINDOW_STATE) == "failed"), "the read is given up, so that no client is left behind");
 }
 
@@ -1063,13 +1107,7 @@ fn show_images_when_the_client_has_not_answered_yet_should_say_that_it_is_readin
 #[test]
 fn refresh_when_an_earlier_read_has_not_answered_should_show_the_newer_answer_and_keep_it() {
     // Arrange
-    let shell = unhurried_shell();
-    give(&shell, LIST_CONTAINERS, FakeEngineAnswer::hanging());
-    let reads = calls_of(&shell, LIST_CONTAINERS).len();
-    give_up_reads_soon(&shell);
-    begin_reading(&shell);
-    give_reads_time(&shell);
-    assert!(shell.wait_until(|waiting| calls_of(waiting, LIST_CONTAINERS).len() > reads), "the earlier read runs");
+    let (shell, patience) = shell_with_hanging_read(LIST_CONTAINERS, |_| {}, begin_reading);
     print(&shell, LIST_CONTAINERS, sample_containers());
 
     // Act
@@ -1078,7 +1116,7 @@ fn refresh_when_an_earlier_read_has_not_answered_should_show_the_newer_answer_an
     // Assert
     assert!(matches!(outcome, CommandOutcome::Completed | CommandOutcome::Started { .. }), "{outcome:?}");
     assert!(shell.wait_until(|waiting| rows_of_kind(waiting, "container").len() == 2), "the newer answer does not show: {}", shell.state(WINDOW_STATE));
-    outlast_earlier_reads(&shell);
+    outlast_earlier_reads(&shell, patience);
     assert_eq!(status(&shell, WINDOW_STATE), "read");
     assert_eq!(column(&rows_of_kind(&shell, "container"), "name"), ["database", "web-shop"]);
 }
@@ -1088,20 +1126,17 @@ fn refresh_when_an_earlier_read_has_not_answered_should_show_the_newer_answer_an
 #[test]
 fn select_container_when_the_read_for_another_container_ends_late_should_keep_the_details_of_the_selected_one() {
     // Arrange
-    let shell = unhurried_shell();
-    show_window(&shell);
-    give(&shell, "container inspect", FakeEngineAnswer::hanging());
-    give_up_reads_soon(&shell);
-    assert_eq!(shell.run("containers.select-container", &[("container", "web-shop")]), CommandOutcome::Completed);
-    give_reads_time(&shell);
-    assert!(shell.wait_until(|waiting| calls_of(waiting, "container inspect").len() == 1), "the description of web-shop is being read");
+    let (shell, patience) = shell_with_hanging_read("container inspect", show_window, |prepared| {
+        assert_eq!(prepared.run("containers.select-container", &[("container", "web-shop")]), CommandOutcome::Completed);
+    });
+    assert_eq!(calls_of(&shell, "container inspect").len(), 1, "the description of web-shop is being read");
     print(&shell, "container inspect", container_description(&["SHOP_MODE=sample"]));
 
     // Act
     show_details(&shell, "containers.select-container", &[("container", "database")]);
 
     // Assert
-    outlast_earlier_reads(&shell);
+    outlast_earlier_reads(&shell, patience);
     assert_eq!(selected_ids(&shell), [DATABASE_ID]);
     assert_eq!(status(&shell, DETAILS_STATE), "read");
     assert_eq!(column(&rows(&shell, DETAILS_STATE), "name"), ["SHOP_MODE"]);
@@ -1117,7 +1152,6 @@ fn refresh_when_the_list_shows_should_keep_it_until_the_answer_and_replace_it_wh
     show_window(&shell);
     give(&shell, LIST_CONTAINERS, FakeEngineAnswer::hanging());
     let reads = calls_of(&shell, LIST_CONTAINERS).len();
-    give_up_reads_soon(&shell);
 
     // Act
     let outcome = shell.run("containers.refresh", &[]);
@@ -1126,6 +1160,9 @@ fn refresh_when_the_list_shows_should_keep_it_until_the_answer_and_replace_it_wh
     assert!(matches!(outcome, CommandOutcome::Completed | CommandOutcome::Started { .. }), "{outcome:?}");
     assert!(shell.wait_until(|waiting| calls_of(waiting, LIST_CONTAINERS).len() > reads), "the list is being read again");
     assert_eq!(rows_of_kind(&shell, "container").len(), 2, "the list stays while it is read again");
+    give_up_reads_soon(&shell);
+    let again = shell.run("containers.refresh", &[]);
+    assert!(matches!(again, CommandOutcome::Completed | CommandOutcome::Started { .. }), "{again:?}");
     assert!(shell.wait_until(|waiting| status(waiting, WINDOW_STATE) == "failed"), "the read is given up: {}", shell.state(WINDOW_STATE));
     assert_eq!(message(&shell, WINDOW_STATE), TOO_LATE);
     assert_eq!(rows(&shell, WINDOW_STATE), Vec::<Value>::new());
