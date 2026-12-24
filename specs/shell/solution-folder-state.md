@@ -64,8 +64,9 @@ project, 2026-12-19).
 ### Open documents
 
 - **SOLSTATE-020** (stage 1) — **Opening a solution opens the documents again that were open when it was closed**
-  (operator; capture): in the same order, pinned ones pinned, with the same one active. The focus is in the active one,
-  unless the user has put it elsewhere meanwhile (decision).
+  (operator; capture): in the same order, pinned ones pinned, with the same one active. Where the tab of a newly opened
+  document goes (DOCWELL-004) does not change that order. The focus is in the active one, unless the user has put it
+  elsewhere meanwhile (decision).
 - **SOLSTATE-021** (stage 1) — **Each is where it was**: carets and selections, and the scroll position both ways
   (operator for the scroll position). The place is remembered as lines and columns. If the file has changed since, each
   is as near as the new text allows, and the first visible line is the same number or the last there is (decision).

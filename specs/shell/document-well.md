@@ -59,8 +59,15 @@ drop-downs".
 - **DOCWELL-004** — Tabs keep their order as documents are switched: activating a tab does not move it (capture: the
   active tab is the first one while others are open to its right; inferred as a rule).
   *Revised (2026-12-24; before, where a new tab goes was open):* a newly opened document's tab takes the first place,
-  or with pinned tabs the first place after them, whichever tab was active (observed, questions 1 and 13). **Later
-  stage:** Rustide still adds a new tab at the right end of the tab order.
+  or with pinned tabs the first place after them, whichever tab was active (observed, questions 1 and 13). The other
+  tabs move one place to the right.
+  - It makes no difference how the document was opened, or by whom: a person, a command or an agent (decision).
+  - Opening a file that is open already activates its tab, which stays where it is.
+  - **The setting `document-well.insert-new-tabs-to-the-right`** (options page, "Insert new tabs to the right of existing
+    tabs"), **off by default** as observed, puts the tab of a newly opened document in the last place instead. It counts
+    for the documents opened from then on; the tabs that are there stay where they are (decision).
+  - Documents that come back with their solution are not newly opened ones: they have the order they had, with either
+    value of the setting (SOLSTATE-020).
 - **DOCWELL-005** — The active tab is filled with its tab color (DOCWELL-013) over the full 22 px, so that it joins
   the line under the strip. Its label is black and bold (DOCWELL-024), starts 8 px from the tab's left edge, and is
   vertically centered.

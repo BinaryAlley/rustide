@@ -371,7 +371,7 @@ about that product's development.
   | Document Tabs | Set tab layout: | list | Top | — | — | as seen (DOCWELL-001) |
   | Document Tabs | Tab sorting | radio buttons (new) | Alphabetical, disabled | Alphabetical, Most recently opened tabs first, Most recently opened tabs last; likely disabled because the tabs are at the top (inferred) | — | not decided |
   | Document Tabs | Group tabs by project/path | check box | on, disabled | as above | — | not decided |
-  | Document Tabs | Insert new tabs to the right of existing tabs | check box | off | — | — | not decided: question 1 of [../../shell/document-well.md](../../shell/document-well.md). The value seen suggests that new tabs go to the left |
+  | Document Tabs | Insert new tabs to the right of existing tabs | check box | off | — | off: a new tab takes the first place, on: the last (observed for off, [../../shell/document-well.md](../../shell/document-well.md), question 1) | setting `document-well.insert-new-tabs-to-the-right` (DOCWELL-004) |
   | Document Tabs | Show tabs in multiple rows | check box | off | — | — | DOCWELL-034, OPTIONS-079 |
   | Document Tabs | Toggle multiple rows with mouse wheel | check box | on | — | — | as on (DOCWELL-034) |
   | Document Tabs | Bold text on selected tabs | check box | on | — | — | as on (DOCWELL-024) |

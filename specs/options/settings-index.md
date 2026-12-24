@@ -133,7 +133,7 @@ A setting that depends on one whose behavior is missing has no row of its own; i
 | Coloring | Fade out unused members | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | — | — | on | behavior missing | as above |
 | Coloring | Fade out unreachable code | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | — | — | on | behavior missing | as above |
 | Tabs | Set tab layout | [Environment > Tabs and Windows](pages/environment.md), OPTENV-014 | DOCWELL-001 | Top | Top | fixed in the spec | tabs at the left or right are out of scope |
-| Tabs | Insert new tabs to the right of existing tabs | [Environment > Tabs and Windows](pages/environment.md), OPTENV-014 | DOCWELL-004 | not given | off | fixed in the spec | answers question 1 of document-well.md if confirmed |
+| Tabs | Insert new tabs to the right of existing tabs | [Environment > Tabs and Windows](pages/environment.md), OPTENV-014 | DOCWELL-004 | off | off | setting exists | `document-well.insert-new-tabs-to-the-right` |
 | Tabs | Show tabs in multiple rows | [Environment > Tabs and Windows](pages/environment.md), OPTENV-014 | DOCWELL-034 | off, then as chosen last | off | fixed in the spec | the spec asks for it to be remembered (OPTIONS-079) |
 | Tabs | Toggle multiple rows with mouse wheel | [Environment > Tabs and Windows](pages/environment.md), OPTENV-014 | DOCWELL-034 | on | on | fixed in the spec | — |
 | Tabs | Bold text on selected tabs | [Environment > Tabs and Windows](pages/environment.md), OPTENV-014 | DOCWELL-024 | on | on | fixed in the spec | the operator's choice; the product's default is off |
