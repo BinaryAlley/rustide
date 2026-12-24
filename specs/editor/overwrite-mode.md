@@ -1,9 +1,11 @@
 # Overwrite mode
 
-Observed in: public documentation only; nothing was measured
-Observer: none; written on 2026-12-24
-Sources: the documentation page options-text-editor-general under https://learn.microsoft.com/en-us/visualstudio/ide/reference/, as of October 2026, which
-names the item "Insert/Overwrite" and says nothing about what it shows or how overwriting works. Everything below is a decision, except that name.
+Observed in: Visual Studio 2022 (version not recorded), Windows, Dark theme, and only that the bottom bar has no item for the mode while a document inserts
+Observer: the operator's captures of 2026-12-17 and 2026-12-18, read by an agent session on 2026-12-24
+Sources: three captures of the text editor (2026-12-17-13-24-00, 2026-12-17-17-12-18 and 2026-12-17-17-13-18) and the one of the options page (OPTEDITOR-001),
+not kept in the repository; the documentation page options-text-editor-general under https://learn.microsoft.com/en-us/visualstudio/ide/reference/, as of October 2026, which
+names the item "Insert/Overwrite" and says nothing about what it shows or how overwriting works. Everything below is a decision, except that name and what is
+marked as capture.
 
 ## Summary
 
@@ -49,12 +51,15 @@ command and the item in the bottom bar.
 
 ### Bottom bar
 
-- **OVERWRITE-030** — **Item**. A boxed item like that of EDITOR-047, left of it, shows INS while the document inserts and OVR while it overwrites. A click on
-  it switches as the command does and leaves the keyboard where it is. Its box has the same width for both. Resting the pointer on it says what it is. A
-  peek view has no such item. In a bar that is too narrow for everything in it, this item is left out after that of SELCOUNT-001, so that the zoom box and
-  the items of EDITOR-046 to EDITOR-048 keep their size.
-- **OVERWRITE-031** — **Setting**. `editor.show-typing-mode`, "Insert/Overwrite" on the page Text Editor > General (OPTEDITOR-001), shows the item; on by
-  default (documentation: such an item can be switched off). It shows or hides the item at once in every editor. The key Insert works all the same.
+- **OVERWRITE-030** — **Item**. A boxed item like that of EDITOR-047, left of it, shows OVR while the document overwrites. While it
+  inserts there is no such item and nothing is kept free for it (capture: three bars without one, although the options page has "Insert/Overwrite" switched
+  on; that it shows while overwriting is a decision). A click on it switches back to inserting as the command does, with which the item goes, and leaves the
+  keyboard where it is. Resting the pointer on it says what it is. A peek view has no such item. The horizontal scroll bar gives it the room, and where that
+  is does not change (SELCOUNT-003). In a bar that is too narrow for everything in it, this item is left out after that of SELCOUNT-001, so that the zoom
+  box and the items of EDITOR-046 to EDITOR-048 keep their size.
+- **OVERWRITE-031** — **Setting**. `editor.show-typing-mode`, "Insert/Overwrite" on the page Text Editor > General (OPTEDITOR-001), lets the item show; on by
+  default (documentation: such an item can be switched off). It shows only while "Show editing context in the editor" is on too (EDITOR-041). A change shows
+  at once in every editor. The key Insert works all the same.
   Agents may change it.
 
 ### Automation

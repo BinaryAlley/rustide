@@ -468,8 +468,9 @@ given at 100% by dividing by 0.9, marked "about"; the fourth round's captures at
   The documentation only says that the first choice adjusts the bar to the available space. Rustide takes that to mean
   (decision): the bar stays in the bottom bar as long as at least 120 px are left for it, triangles included, and moves
   into the row above when there is less, as in a narrow window. Only the width decides, never the text, so the bar does
-  not jump while the user types or scrolls: the caret position counts with a fixed width, enough for a line and a column
-  of seven digits each (decision, 2026-12-19). The row above takes its height from the text area, and the first visible
+  not jump while the user types, scrolls or selects: the items that come and go (SELCOUNT-003, OVERWRITE-030) do not
+  count, and the caret position counts with a fixed width, enough for a line and a column of seven digits each
+  (decision, 2026-12-19). The row above takes its height from the text area, and the first visible
   line stays the first.
 - **EDITOR-040** — Mouse wheel scrolls the view vertically; Shift with the wheel scrolls it horizontally (inferred).
   Ctrl+Up and Ctrl+Down scroll the view one line without moving the caret (public documentation).
@@ -498,8 +499,9 @@ given at 100% by dividing by 0.9, marked "about"; the fourth round's captures at
   What the bar tells about the place and the file, its editing context, is the setting `editor.show-editing-context`,
   and one more for each item: `editor.show-caret-position` (EDITOR-046), `editor.show-indentation` (EDITOR-047) and
   `editor.show-line-endings` (EDITOR-048), all on by default (OPTEDITOR-001). An item shows while the context and its own
-  setting are on. The bar itself, the zoom box and the horizontal scroll bar always stay, and the scroll bar gets the room
-  of the items that are gone, also when it is decided whether it fits in the bar (EDITOR-039; decision).
+  setting are on. Two more belong to the context and show only while they have something to tell: how much is selected
+  (SELCOUNT-001), left of the caret position, and that typing overwrites (OVERWRITE-030), right of it. The bar itself,
+  the zoom box and the horizontal scroll bar always stay, and the scroll bar gets the room of the items that are gone, also when it is decided whether it fits in the bar (EDITOR-039; decision).
 - **EDITOR-042** — The zoom box is a 60 px wide editable drop-down at the bar's left end, with a 1 px border and a fill
   lighter than the bar (THEMEDARK-060). It shows the current zoom as a number, a space and "%" (for example "90 %"),
   2 px from its left edge, and a small downward arrow 2 px from its right edge (capture). The user can type a zoom
