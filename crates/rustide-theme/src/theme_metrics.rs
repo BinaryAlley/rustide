@@ -1139,6 +1139,8 @@ pub struct ThemeMetrics {
     pub navigation_list_scroll_arrow_inset: LogicalPixels,
     /// How thick the lines are that close an embedded editor at the top and at the bottom (THEMEDARK-401).
     pub embedded_editor_frame: LogicalPixels,
+    /// How thick the line below the sticky lines at the top of an editor is (THEMEDARK-560).
+    pub sticky_lines_border: LogicalPixels,
     /// How high the peek view is, from the top of its strip to the line at its bottom, before it is rounded up to whole rows (THEMEDARK-405).
     pub peek_view_height: LogicalPixels,
     /// How high the strip above the editor of the peek view is, which is the height of its file tab with the border (THEMEDARK-402).

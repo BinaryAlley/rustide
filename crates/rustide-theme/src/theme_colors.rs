@@ -645,6 +645,8 @@ pub struct ThemeColors {
     pub embedded_editor_surface: ThemeColor,
     /// The lines that close an embedded editor at the top and at the bottom (THEMEDARK-401).
     pub embedded_editor_frame: ThemeColor,
+    /// The line below the sticky lines at the top of an editor (THEMEDARK-560).
+    pub sticky_lines_border: ThemeColor,
     /// The fill of the file tab of the peek view (THEMEDARK-402).
     pub peek_tab_fill: ThemeColor,
     /// The text of the file tab of the peek view (THEMEDARK-402).

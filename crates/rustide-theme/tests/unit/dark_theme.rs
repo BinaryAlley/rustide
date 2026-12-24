@@ -539,6 +539,19 @@ fn dark_theme_when_called_should_draw_the_peek_view_with_its_measured_values() {
     assert!(metrics.peek_dots_right > metrics.peek_tab_text_inset && metrics.embedded_editor_frame < metrics.peek_strip_height, "THEMEDARK-401, THEMEDARK-402");
 }
 
+/// Covers STICKY-010 and THEMEDARK-560: the line below the sticky lines is thin and stands out from the background of the editor and of the peek view.
+#[test]
+fn dark_theme_when_called_should_draw_a_thin_line_below_the_sticky_lines() {
+    // Act
+    let theme = dark_theme();
+
+    // Assert
+    assert_eq!(theme.colors.sticky_lines_border, ThemeColor::rgb(0x3D, 0x3D, 0x3D), "THEMEDARK-560");
+    assert_ne!(theme.colors.sticky_lines_border, theme.colors.editor_surface);
+    assert_ne!(theme.colors.sticky_lines_border, theme.colors.embedded_editor_surface);
+    assert!(theme.metrics.sticky_lines_border.get() > 0.0 && theme.metrics.sticky_lines_border < theme.metrics.editor_line_height, "THEMEDARK-560");
+}
+
 /// Covers DEBUGRUN-002 and DEBUGRUN-040.
 #[test]
 fn dark_theme_when_called_should_mark_a_debugging_session_with_its_measured_values() {
