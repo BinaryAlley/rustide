@@ -116,7 +116,7 @@ pub(crate) fn give_up_action(shell: &ContainersShell, run: &str, (command, argum
 #[expect(clippy::expect_used, reason = "a client that never begins must fail the test")]
 #[track_caller]
 fn shell_with_hanging_read(read: &str, prepare: fn(&ContainersShell), begin: fn(&ContainersShell)) -> (ContainersShell, Duration) {
-    let begun = READ_TIMES.into_iter().find_map(|patience| {
+    let hanging = READ_TIMES.into_iter().find_map(|patience| {
         let shell = unhurried_shell();
         prepare(&shell);
         give(&shell, read, FakeEngineAnswer::hanging());
@@ -129,7 +129,7 @@ fn shell_with_hanging_read(read: &str, prepare: fn(&ContainersShell), begin: fn(
         assert!(shell.wait_until(|waiting| has_begun(waiting) || is_given_up(waiting)), "{read}: the read neither began nor was given up");
         has_begun(&shell).then_some((shell, patience))
     });
-    begun.expect("the client begins within the longest time")
+    hanging.expect("the client begins within the longest time")
 }
 
 /// Returns the limits of the spec with at most `output_bytes` of output read.
