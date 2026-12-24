@@ -54,8 +54,19 @@ The product's own labels for these kinds in its options were not recorded.
 - **SYNTAX-004** — Editing recolors the edited text in the first frame after the keystroke, by the syntax pass. The
   semantic colors of the edited text follow when the language host's new classification arrives (observed: typing
   `/*` turned the rest of the file into comment color within a tenth of a second; a parameter name typed into a line
-  had its parameter color a few seconds later, the earliest moment captured). What the edited line shows in the
-  meantime for names whose semantic color it had before is open (question 6).
+  had its parameter color a few seconds later, the earliest moment captured).
+  *Revised (2026-12-24; before, what the edited line shows in the meantime was open):* until the new classification
+  arrives, names keep the semantic colors they had, on the edited line too, moved along with their text (observed,
+  question 6).
+  - A name that is edited keeps its color as a whole, with the letters typed into its middle (observed), at its start or at
+    its end, as long as what stands there is still one name. A character that splits it leaves both parts their color
+    (decision).
+  - Where the syntax pass now says something else than a name, its color shows at once: in a comment, a string, a
+    keyword or a number that the edit has made, on every line it reaches (SYNTAX-080, SYNTAX-081) (decision).
+  - Text that is new and does not touch a colored name has the color of the syntax pass only. Undo, redo and Replace All
+    follow the same rule as typing (decision).
+  - Nothing of this waits for the language host, and a classification for an older version never takes the place of what
+    a newer one said (AGENTS.md rules 24 and 25).
 - **SYNTAX-005** — Colors apply over the whole length of a line, however long. A line of about 4,300 characters was
   colored by both passes up to its last character (observed).
 - **SYNTAX-006** — A name the language host cannot resolve, such as an undeclared name or a member of an unresolved
@@ -436,7 +447,7 @@ not captured.
    typed into the middle of `Describe` in `plot.Describe();`: in the capture taken about 60 ms after the key, the whole
    word `Desqcribe`, the new letter included, still had the method color, and `plot` its local color; 1.5 s later the
    word, which no longer resolves, was plain and `plot` unchanged. Nothing fell back to plain in between, as far as the
-   two captures tell. Captures 2026-12-24-00-35-18.png and 2026-12-24-00-35-20.png. SYNTAX-004 leaves this open.
+   two captures tell. Captures 2026-12-24-00-35-18.png and 2026-12-24-00-35-20.png.
 7. Before the semantic pass, what color are the values of `cref` and `name` attributes in a documentation comment?
    **Observed 2026-12-24:** Plain code text, #DCDCDC, for `cref` values and for the `name` values of `param` and
    `typeparam` alike; the quotes around them have the attribute color #C8C8C8 from the start. A moment later (less than 1 s)
