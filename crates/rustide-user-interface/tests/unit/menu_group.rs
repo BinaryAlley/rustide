@@ -105,10 +105,10 @@ fn has_submenu_rows_when_a_feature_gives_rows_or_none_should_say_whether_there_a
     context.update(|app| register_submenu_rows(app, "Reports", rows)).expect("the label is new");
 
     // Act
-    let with_none = context.read(|app| has_submenu_rows("Reports", app));
+    let while_empty = context.read(|app| has_submenu_rows("Reports", app));
     count.set(1);
-    let with_one = context.read(|app| has_submenu_rows("Reports", app));
+    let while_filled = context.read(|app| has_submenu_rows("Reports", app));
 
     // Assert
-    assert_eq!([without_feature, with_none, with_one], [false, false, true]);
+    assert_eq!([without_feature, while_empty, while_filled], [false, false, true]);
 }

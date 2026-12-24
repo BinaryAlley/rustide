@@ -21,6 +21,12 @@ use crate::{
 /// The tool window of the tests.
 const EXPLORER: ToolWindowId = ToolWindowId::new("explorer");
 
+/// What the user does before the file was read.
+type Change = fn(&mut App);
+
+/// A case with a kept toolbar: its name, the change, whether the file is read too late, the toolbars that are hidden then, and those that are written.
+type ToolbarCase<'case> = (&'case str, Option<Change>, bool, &'case [CommandId], Value);
+
 /// A tool window with nothing in it.
 struct BlankToolWindow {
     /// Its focus handle.
@@ -266,9 +272,9 @@ fn tool_windows_section_when_places_cannot_be_chosen_should_keep_those_inside_th
 #[test]
 fn take_over_when_toolbars_were_kept_should_use_them_unless_the_user_changed_something_or_it_is_too_late() {
     let (standard, debug) = (CommandId::new("view.toolbar-standard"), CommandId::new("view.toolbar-debug"));
-    let hide: fn(&mut App) = |app| ShownToolbars::toggle(app, CommandId::new("view.toolbar-debug"));
-    let hide_and_show: fn(&mut App) = |app| (0..2).for_each(|_| ShownToolbars::toggle(app, CommandId::new("view.toolbar-debug")));
-    let cases: [(&str, Option<fn(&mut App)>, bool, &[CommandId], Value); 5] = [
+    let hide: Change = |app| ShownToolbars::toggle(app, CommandId::new("view.toolbar-debug"));
+    let hide_and_show: Change = |app| (0..2).for_each(|_| ShownToolbars::toggle(app, CommandId::new("view.toolbar-debug")));
+    let cases: [ToolbarCase<'_>; 5] = [
         ("untouched", None, false, &[standard], Value::Null),
         ("too late", None, true, &[], Value::Null),
         ("another one is hidden", Some(hide), false, &[debug], json!([debug.as_str()])),

@@ -48,7 +48,7 @@ impl ShownToolbars {
 
     /// Returns the commands of the hidden toolbars.
     pub(crate) fn hidden(app: &App) -> BTreeSet<String> {
-        app.try_global::<Self>().map(|toolbars| toolbars.hidden.clone()).unwrap_or_default()
+        app.try_global::<Self>().map_or_default(|toolbars| toolbars.hidden.clone())
     }
 
     /// Returns how often somebody has shown or hidden toolbars.
