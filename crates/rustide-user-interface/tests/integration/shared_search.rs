@@ -1,9 +1,11 @@
 //! Integration tests for [`SharedSearch`]: what one feature searched for is there for the next (FINDFILES-007, QUICKFIND-005).
 
+use std::{cell::Cell, fs, rc::Rc, time::Duration};
+
 use gpui::{App, TestAppContext};
-use rustide_commands::CommandArguments;
+use rustide_commands::{CommandArguments, CommandOrigin, Guarded};
 use rustide_text_search::{SearchOption, TextQuery};
-use rustide_user_interface::{Setting, SettingsRegistry, SharedSearch, StatusMessage};
+use rustide_user_interface::{CommandDispatcher, READ_PROGRAM_OUTPUT, Setting, SettingsRegistry, SharedSearch, StatusMessage};
 
 /// Covers QUICKFIND-005 and AGENTS.md rule 60: every feature that searches registers the settings, whichever of them are there.
 #[test]
@@ -54,27 +56,27 @@ fn last_query_when_texts_and_options_were_kept_should_return_the_last_ones() {
         should_match_whole_word: on == Some(SearchOption::MatchWholeWord),
         should_use_expressions: on == Some(SearchOption::UseRegularExpressions),
     };
-    let at_first = context.update(|app| SharedSearch::register(app).map(|()| SharedSearch::last_query(app)));
+    let at_first = context.update(|app| SharedSearch::register(app).map(|()| SharedSearch::last_query(app).into_open()));
 
     // Act
     let after_texts = context.update(|app| {
         for text in ["Cart", "Item"] {
             SharedSearch::keep_text(app, text);
         }
-        SharedSearch::last_query(app)
+        SharedSearch::last_query(app).into_open()
     });
     let after_options = SearchOption::ALL.map(|option| {
         context.update(|app| {
             SharedSearch::keep_options(app, &query("not kept", None));
             SharedSearch::keep_option(app, option, true);
-            SharedSearch::last_query(app)
+            SharedSearch::last_query(app).into_open()
         })
     });
 
     // Assert
-    assert_eq!(at_first, Ok(query("", None)));
-    assert_eq!(after_texts, query("Item", None));
-    assert_eq!(after_options, SearchOption::ALL.map(|option| query("Item", Some(option))));
+    assert_eq!(at_first, Ok(Some(query("", None))));
+    assert_eq!(after_texts, Some(query("Item", None)));
+    assert_eq!(after_options, SearchOption::ALL.map(|option| Some(query("Item", Some(option)))));
     assert_eq!(context.read(SharedSearch::earlier_texts).texts(), ["Item", "Cart"]);
 }
 
@@ -82,6 +84,7 @@ fn last_query_when_texts_and_options_were_kept_should_return_the_last_ones() {
 #[test]
 fn query_with_when_arguments_name_some_parts_should_change_only_those() {
     // Arrange
+    let context = TestAppContext::single();
     let query = TextQuery { text: "cart".to_owned(), should_match_case: true, should_match_whole_word: false, should_use_expressions: true };
     let cases = [
         (CommandArguments::default(), query.clone()),
@@ -95,10 +98,10 @@ fn query_with_when_arguments_name_some_parts_should_change_only_those() {
 
     for (arguments, expected) in cases {
         // Act
-        let changed = SharedSearch::query_with(query.clone(), &arguments);
+        let changed = context.read(|app| SharedSearch::query_with(app, Guarded::open(query.clone()), &arguments));
 
         // Assert
-        assert_eq!(changed, Ok(expected), "{arguments:?}");
+        assert_eq!(changed, Ok(Guarded::open(expected)), "{arguments:?}");
     }
 }
 
@@ -108,10 +111,12 @@ fn query_with_when_an_option_is_neither_on_nor_off_should_name_it() {
     for option in SearchOption::ALL {
         for value in ["", "yes", "True", "1"] {
             // Arrange
+            let context = TestAppContext::single();
             let query = TextQuery { text: "cart".to_owned(), should_match_case: false, should_match_whole_word: false, should_use_expressions: false };
 
             // Act
-            let refused = SharedSearch::query_with(query, &CommandArguments::default().with(option.name(), value));
+            let arguments = CommandArguments::default().with(option.name(), value);
+            let refused = context.read(|app| SharedSearch::query_with(app, Guarded::open(query), &arguments));
 
             // Assert
             assert!(refused.as_ref().is_err_and(|message| message.contains(option.name())), "{value}: {refused:?}");
@@ -123,11 +128,12 @@ fn query_with_when_an_option_is_neither_on_nor_off_should_name_it() {
 #[test]
 fn parameters_when_given_should_all_be_read() {
     // Arrange
-    let query = TextQuery { text: "cart".to_owned(), should_match_case: false, should_match_whole_word: false, should_use_expressions: false };
+    let context = TestAppContext::single();
+    let query = Guarded::open(TextQuery { text: "cart".to_owned(), should_match_case: false, should_match_whole_word: false, should_use_expressions: false });
     let names = SharedSearch::PARAMETERS.map(|parameter| parameter.name);
 
     // Act
-    let changed = names.map(|name| SharedSearch::query_with(query.clone(), &CommandArguments::default().with(name, "true")));
+    let changed = names.map(|name| context.read(|app| SharedSearch::query_with(app, query.clone(), &CommandArguments::default().with(name, "true"))));
 
     // Assert
     assert!(changed.iter().all(|outcome| outcome.as_ref().is_ok_and(|read| *read != query)), "{names:?}: {changed:?}");
@@ -199,4 +205,136 @@ fn take_message_back_when_a_search_said_something_should_only_take_that_back() {
         // Assert
         assert_eq!(left, [StatusMessage::READY, "Saved"]);
     }
+}
+
+/// A text that was selected in a sensitive output.
+const SECRET: &str = "token7413";
+
+/// Returns [`SECRET`], guarded.
+fn secret() -> Guarded<String> {
+    Guarded::new(SECRET.to_owned(), Some(&READ_PROGRAM_OUTPUT))
+}
+
+/// Covers DEBUGRUN-082: a guarded text is the last search, but never among those that are remembered, and whoever shows the last search is told of it.
+#[test]
+fn keep_text_when_the_text_is_guarded_should_not_remember_it() {
+    // Arrange
+    let context = TestAppContext::single();
+    context.update(SharedSearch::register).expect("nothing is registered yet");
+    let changes = Rc::new(Cell::new(0_u32));
+    let counted = Rc::clone(&changes);
+    context.update(|app| app.observe_global::<SettingsRegistry>(move |_| counted.set(counted.get().saturating_add(1))).detach());
+    context.update(|app| SharedSearch::keep_text(app, "Cart"));
+    let before = changes.get();
+
+    // Act
+    context.update(|app| SharedSearch::keep_text(app, secret()));
+    let last = context.read(SharedSearch::last_query);
+    let texts = context.read(SharedSearch::earlier_texts);
+    let told = changes.get();
+    context.update(|app| SharedSearch::keep_text(app, "Cart"));
+
+    // Assert
+    assert_eq!((last.unguarded().text.as_str(), last.needs()), (SECRET, secret().needs()));
+    assert_eq!(texts.texts(), ["Cart"]);
+    assert!(told > before, "nobody was told of the new last search");
+    assert_eq!(context.read(SharedSearch::last_query).into_open().map(|query| query.text), Some("Cart".to_owned()));
+}
+
+/// Covers DEBUGRUN-082: an agent that names no text would search for the withheld one, so it is refused with the words that name the permission, whatever else
+/// it says. With a text of its own, or with the permission, it searches.
+#[test]
+fn query_with_when_the_last_text_is_kept_from_the_agent_should_refuse_it() {
+    // Arrange
+    let context = TestAppContext::single();
+    context.update(SharedSearch::register).expect("nothing is registered yet");
+    context.update(|app| SharedSearch::keep_text(app, secret()));
+    let query_of_agent = |names_on: &[&'static str], arguments: CommandArguments| {
+        let names_on = names_on.iter().copied().collect();
+        context.update(|app| {
+            CommandDispatcher::run_with_permissions(app, CommandOrigin::Agent(None), names_on, |agent_app| {
+                SharedSearch::query_with(agent_app, SharedSearch::last_query(agent_app), &arguments)
+            })
+        })
+    };
+
+    // Act
+    let refused = query_of_agent(&[], CommandArguments::default().with("matchCase", "maybe"));
+    let with_own_text = query_of_agent(&[], CommandArguments::default().with("text", "Cart"));
+    let allowed = query_of_agent(&[READ_PROGRAM_OUTPUT.name], CommandArguments::default());
+
+    // Assert
+    assert!(refused.as_ref().is_err_and(|message| message.contains(READ_PROGRAM_OUTPUT.name)), "{refused:?}");
+    assert_eq!(with_own_text.map(|query| query.into_open().map(|open| open.text)), Ok(Some("Cart".to_owned())));
+    assert_eq!(allowed.map(|query| query.unguarded().text.clone()), Ok(SECRET.to_owned()));
+}
+
+/// Covers DEBUGRUN-082: a text that a person only changes is still that of the output, and something else is not. An agent learns nothing from what it types.
+#[test]
+fn with_typed_text_when_the_text_was_guarded_should_stay_so_until_it_is_another() {
+    // Arrange
+    let context = TestAppContext::single();
+    let cases =
+        [("token7413", true), ("token741", true), ("oken7413", true), ("token7413!", true), ("my token7413", true), ("t", false), ("Cart", false), ("", false)];
+
+    for (typed, expected) in cases {
+        // Act
+        let of_person = context.read(|app| SharedSearch::with_typed_text(app, &secret(), typed.to_owned()));
+        let of_agent = context.update(|app| {
+            CommandDispatcher::run_with_permissions(app, CommandOrigin::Agent(None), [].into(), |agent_app| {
+                SharedSearch::with_typed_text(agent_app, &secret(), typed.to_owned())
+            })
+        });
+
+        // Assert
+        assert_eq!((of_person.unguarded().as_str(), !of_person.needs().is_empty()), (typed, expected), "{typed}");
+        assert_eq!(of_agent, Guarded::open(typed.to_owned()), "{typed}");
+    }
+}
+
+/// Covers DEBUGRUN-082: what a search says about a guarded text is as guarded as the text, and is taken back like every other message.
+#[test]
+fn warn_when_the_message_is_guarded_should_tell_an_agent_nothing_of_it() {
+    // Arrange
+    let context = TestAppContext::single();
+    context.update(SharedSearch::register).expect("nothing is registered yet");
+    context.update(|app| StatusMessage::set(app, "Saved"));
+
+    // Act
+    context.update(|app| SharedSearch::warn(app, secret().map(|text| format!("{text} was not found."))));
+    let of_agent = context.update(|app| {
+        CommandDispatcher::run_with_permissions(app, CommandOrigin::Agent(None), [].into(), |agent_app| StatusMessage::text_for_reader(agent_app))
+    });
+    let of_person = context.read(StatusMessage::text_for_reader);
+    context.update(SharedSearch::take_message_back);
+
+    // Assert
+    assert_eq!((of_agent.as_ref(), of_person.as_ref()), ("Saved", "token7413 was not found."));
+    assert_eq!(context.read(StatusMessage::text), StatusMessage::READY);
+}
+
+/// Covers DEBUGRUN-082: the settings file holds the texts that were searched for, and nothing of one that was guarded, also after Rustide has ended.
+#[test]
+fn keep_text_when_the_text_is_guarded_should_leave_it_out_of_the_settings_file() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a folder can be made");
+    let context = TestAppContext::single();
+    context.update(|app| {
+        SettingsRegistry::start(app, Some(folder.path().to_path_buf()));
+        SharedSearch::register(app).expect("nothing is registered yet");
+    });
+    context.run_until_parked();
+
+    // Act
+    for text in [Guarded::open("Cart".to_owned()), secret(), Guarded::open("Shop".to_owned()), secret()] {
+        context.update(|app| SharedSearch::keep_text(app, text));
+        context.run_until_parked();
+        context.executor().advance_clock(Duration::from_secs(10));
+        context.run_until_parked();
+    }
+
+    // Assert
+    let written = fs::read_to_string(folder.path().join("settings.json")).expect("the settings were written");
+    assert!(written.contains("Cart") && written.contains("Shop"), "{written}");
+    assert!(!written.contains(SECRET), "{written}");
 }

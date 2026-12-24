@@ -1,6 +1,7 @@
 //! The [`BoxLook`] type.
 
 use gpui::SharedString;
+use rustide_commands::Guarded;
 use rustide_text_search::TextQuery;
 use rustide_user_interface::NewText;
 
@@ -9,8 +10,8 @@ use crate::{box_place::BoxPlace, search_step::StepDirection};
 /// What the box shows of the search in its document.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct BoxLook {
-    /// What is looked for.
-    pub(crate) query: TextQuery,
+    /// What is looked for, with what an agent needs to read it. The rest says how much was found for it and is as guarded.
+    pub(crate) query: Guarded<TextQuery>,
     /// What is wrong with it (QUICKFIND-015), or `None`.
     pub(crate) error: Option<String>,
     /// How many matches there are, or `None` while they are counted or there is nothing to look for.
@@ -54,13 +55,13 @@ impl BoxLook {
     /// place that is wider than the document can have matches elsewhere.
     pub(crate) fn is_wrong(&self) -> bool {
         let has_no_match = self.number.is_some_and(|number| number.count == 0 && number.is_complete);
-        self.error.is_some() || (has_no_match && !self.query.text.is_empty() && !self.place.is_wider())
+        self.error.is_some() || (has_no_match && !self.query.unguarded().text.is_empty() && !self.place.is_wider())
     }
 
     /// Returns what the status bar says about the number of matches in the document, which is nothing without a text that can be looked for. Where a wider
     /// place is searched, others can have some, so it says that there are none at all only when that is known (QUICKFIND-035).
     pub(crate) fn number_text(&self) -> String {
-        if self.query.text.is_empty() || self.error.is_some() {
+        if self.query.unguarded().text.is_empty() || self.error.is_some() {
             return String::new();
         }
         let Some(MatchNumber { selected, count, is_complete }) = self.number else { return "...".to_owned() };

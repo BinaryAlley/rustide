@@ -126,7 +126,7 @@ impl FindChoice {
     /// knows it.
     pub(crate) const fn is_on(self, choices: &SearchChoices, new_text: &NewText) -> bool {
         match self {
-            Self::Option(option) => choices.query.is_on(option),
+            Self::Option(option) => choices.query.unguarded().is_on(option),
             Self::PreserveCase => new_text.should_preserve_case,
             Self::IncludeMiscellaneousFiles => choices.should_include_miscellaneous_files,
             Self::IncludeSubfolders => choices.should_include_subfolders,

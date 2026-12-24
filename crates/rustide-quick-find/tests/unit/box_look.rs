@@ -1,13 +1,14 @@
 //! Unit tests for what the box says about the number of matches (QUICKFIND-013).
 
+use rustide_commands::Guarded;
 use rustide_text_search::TextQuery;
 
 use super::{BoxLook, MatchNumber};
 use crate::{box_place::BoxPlace, search_step::StepDirection};
 
 /// Returns the query for `text` without options.
-fn query_for(text: &str) -> TextQuery {
-    TextQuery { text: text.to_owned(), should_match_case: false, should_match_whole_word: false, should_use_expressions: false }
+fn query_for(text: &str) -> Guarded<TextQuery> {
+    Guarded::open(TextQuery { text: text.to_owned(), should_match_case: false, should_match_whole_word: false, should_use_expressions: false })
 }
 
 /// Returns the look of a box with a text and the number `number`.

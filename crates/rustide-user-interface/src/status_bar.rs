@@ -107,10 +107,10 @@ pub(crate) fn status_bar_state(app: &App) -> Value {
         .enumerate()
         .map(|(index, placed)| placed.item.state(placed.side.as_str(), drawn.left_out.contains(&placed.item.key(index)), app))
         .collect();
-    let command = StatusMessage::command(app);
+    let command = StatusMessage::command_for_reader(app);
     present_fields(json!({
         "standingText": StatusMessage::standing_text_for_reader(app).as_deref(),
-        "text": StatusMessage::text(app).as_ref(),
+        "text": StatusMessage::text_for_reader(app).as_ref(),
         "command": command.map(CommandId::as_str),
         "isImplemented": command.map(|id| CommandDispatcher::is_implemented(app, id)),
         "isEnabled": command.map(|id| CommandDispatcher::is_enabled(app, id)),

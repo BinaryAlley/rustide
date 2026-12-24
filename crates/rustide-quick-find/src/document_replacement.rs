@@ -8,6 +8,7 @@ use std::{
 };
 
 use gpui::{App, AppContext as _, Context};
+use rustide_commands::Guarded;
 use rustide_editor::{PreparedChange, TextToChange};
 use rustide_text::{ByteOffset, TextEdit, TextVersion};
 use rustide_text_search::{ReplacementText, SearchedParts, TextPattern};
@@ -141,7 +142,7 @@ impl DocumentSearch {
                 tracing::debug!("a replacement ended after its document was closed");
             }
         });
-        self.running = Some(RunningSearch::for_replacement((step.query.clone(), area), is_stopped, following));
+        self.running = Some(RunningSearch::for_replacement((step.query.unguarded().clone(), area), is_stopped, following));
     }
 
     /// Puts `prepared` in place, the replacement of the first step in the area with the number `area`, and goes on. When the document has changed since, the
@@ -167,7 +168,8 @@ impl DocumentSearch {
                 Err(reason) => {
                     self.steps.pop_front();
                     refuse(&step, reason.clone(), context);
-                    self.set_last_step(LastStep { operation: replacement.operation, status: LastStepStatus::NotFound(reason), replacement_count: Some(0) });
+                    let ended = LastStep { operation: replacement.operation, status: LastStepStatus::NotFound(reason), replacement_count: Some(0) };
+                    self.set_last_step(self.guarded(&step.query, ended, context));
                 }
             }
         }
@@ -194,7 +196,8 @@ impl DocumentSearch {
                     Ok(behind) => behind,
                     Err(reason) => {
                         refuse(step, reason.clone(), context);
-                        self.set_last_step(LastStep { operation, status: LastStepStatus::NotFound(reason), replacement_count: Some(0) });
+                        let ended = LastStep { operation, status: LastStepStatus::NotFound(reason), replacement_count: Some(0) };
+                        self.set_last_step(self.guarded(&step.query, ended, context));
                         return;
                     }
                 }
@@ -207,14 +210,15 @@ impl DocumentSearch {
             NewText::keep_text(context, &replacement.new_text.text);
         }
         // Somebody who has closed the box or looks for something else by now does not want to go to a match of this any more.
-        if step.is_of_the_user() && self.box_query() != Some(&step.query) {
-            let last = self.last_step.take_if(|last| last.operation == operation);
+        if step.is_of_the_user() && self.box_query().map(Guarded::unguarded) != Some(step.query.unguarded()) {
+            let last = self.last_step.take_if(|last| last.unguarded().operation == operation);
             if has_replaced && last.is_some() {
-                self.last_step = Some(LastStep { operation, status: LastStepStatus::Found, replacement_count: Some(1) });
+                self.last_step = Some(self.guarded(&step.query, LastStep { operation, status: LastStepStatus::Found, replacement_count: Some(1) }, context));
             }
             return;
         }
-        self.set_last_step(LastStep { operation, status: LastStepStatus::Running, replacement_count: Some(usize::from(has_replaced)) });
+        let going_on = LastStep { operation, status: LastStepStatus::Running, replacement_count: Some(usize::from(has_replaced)) };
+        self.set_last_step(self.guarded(&step.query, going_on, context));
         let goal = StepGoal::Select { operation, direction: StepDirection::Next, origin, replacement_count: Some(usize::from(has_replaced)) };
         self.steps.push_front(SearchStep::new(goal, (step.query.clone(), step.pattern.clone()), start));
     }
@@ -252,9 +256,10 @@ impl DocumentSearch {
         self.steps.pop_front();
         let replaced = if count == 0 {
             if step.is_of_the_user() {
-                SharedSearch::warn(context, not_found(&step.query));
+                let message = self.guarded(&step.query, not_found(step.query.unguarded()), context);
+                SharedSearch::warn(context, message);
             }
-            Err(not_found(&step.query))
+            Err(not_found(step.query.unguarded()))
         } else {
             let put = CommandDispatcher::run_for(context, origin, |app| entry.put_change(change, "Replace All".into(), app));
             put.inspect_err(|reason| refuse(step, reason.clone(), context))
@@ -269,16 +274,17 @@ impl DocumentSearch {
         if replacement_count > 0 && step.is_of_the_user() {
             NewText::keep_text(context, &replacement.new_text.text);
             let message = if count == 1 { "1 match was replaced.".to_owned() } else { format!("{count} matches were replaced.") };
-            StatusMessage::set(context, message);
+            StatusMessage::set_guarded(context, step.query.with_value(message));
         }
-        self.set_last_step(LastStep { operation, status, replacement_count: Some(replacement_count) });
+        self.set_last_step(self.guarded(&step.query, LastStep { operation, status, replacement_count: Some(replacement_count) }, context));
     }
 
     /// Ends `step`, which was taken away and has replaced nothing, for this `reason`.
     pub(crate) fn give_up(&mut self, step: &SearchStep, reason: &str, context: &mut Context<'_, Self>) {
         refuse(step, reason.to_owned(), context);
         if let Some(operation) = step.operation() {
-            self.set_last_step(LastStep { operation, status: LastStepStatus::NotFound(reason.to_owned()), replacement_count: Some(0) });
+            let ended = LastStep { operation, status: LastStepStatus::NotFound(reason.to_owned()), replacement_count: Some(0) };
+            self.set_last_step(self.guarded(&step.query, ended, context));
         }
     }
 
@@ -296,6 +302,6 @@ impl DocumentSearch {
 /// Says `reason` in the status bar, for which nothing was replaced, when `step` is one of the user.
 fn refuse(step: &SearchStep, reason: String, app: &mut App) {
     if step.is_of_the_user() {
-        StatusMessage::set(app, reason);
+        StatusMessage::set_guarded(app, step.query.with_value(reason));
     }
 }

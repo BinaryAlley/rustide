@@ -3,7 +3,7 @@
 use std::ops::Range;
 
 use gpui::{App, Global};
-use rustide_commands::CommandOrigin;
+use rustide_commands::{CommandOrigin, Guarded};
 use rustide_text::{ByteOffset, TextVersion};
 use rustide_text_search::{ReplacementText, TextPattern, TextQuery};
 
@@ -14,8 +14,8 @@ use crate::{document_search::SeenText, searched_area::SearchedArea};
 pub(crate) struct SearchStep {
     /// What it does with the matches.
     pub(crate) goal: StepGoal,
-    /// What to look for.
-    pub(crate) query: TextQuery,
+    /// What to look for, with what an agent needs to read it.
+    pub(crate) query: Guarded<TextQuery>,
     /// The same, checked.
     pub(crate) pattern: TextPattern,
     /// Where it begins.
@@ -134,7 +134,7 @@ pub(crate) enum StepStart {
 
 impl SearchStep {
     /// Creates the step `goal` to a match of `query`, which `pattern` is made of, from `start` on, in the place where the box looks.
-    pub(crate) fn new(goal: StepGoal, (query, pattern): (TextQuery, TextPattern), start: StepStart) -> Self {
+    pub(crate) fn new(goal: StepGoal, (query, pattern): (Guarded<TextQuery>, TextPattern), start: StepStart) -> Self {
         Self { goal, query, pattern, start, place: StepPlace::OfBox, selected: None }
     }
 

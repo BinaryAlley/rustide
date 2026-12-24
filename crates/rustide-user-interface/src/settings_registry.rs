@@ -215,7 +215,7 @@ impl SettingsRegistry {
     }
 
     /// Returns the settings of `app`, which has none until they are needed.
-    fn store(app: &mut App) -> Entity<SettingsStore> {
+    pub(crate) fn store(app: &mut App) -> Entity<SettingsStore> {
         if let Some(registry) = app.try_global::<Self>() {
             return registry.store.clone();
         }

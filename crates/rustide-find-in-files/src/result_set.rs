@@ -8,12 +8,12 @@ use std::{
 };
 
 use gpui::{App, AppContext as _, Context, EventEmitter, Subscription, Task};
-use rustide_commands::CommandOrigin;
+use rustide_commands::{CommandOrigin, Guarded};
 use rustide_text::TextSnapshot;
 use rustide_text_search::TextPattern;
 use rustide_user_interface::{
-    ColumnSorting, CommandDispatcher, DocumentEditsEvent, FileSearchOutcome, FileSearches, ListSelection, NewText, SettingsRegistry, StatePart, StatusMessage,
-    drop_in_background,
+    AgentPermissions, ColumnSorting, CommandDispatcher, DocumentEditsEvent, FileSearchOutcome, FileSearches, ListSelection, NewText, SettingsRegistry,
+    SharedSearch, StatePart, StatusMessage, drop_in_background,
 };
 use rustide_workspace::EditLog;
 use serde_json::Value;
@@ -220,8 +220,9 @@ impl ResultSet {
     ///
     /// # Errors
     ///
-    /// Returns why nothing was started.
+    /// Returns why nothing was started, which for an agent can be that it may not read the results.
     pub(crate) fn refresh(&mut self, operation: u64, context: &mut Context<'_, Self>) -> Result<(), String> {
+        self.check_reading(context)?;
         let moved = |planned: &PlannedSearch| Ok(PlannedSearch { choices: planned.choices.clone(), place: PlacesToLookIn::moved(&planned.place, context)? });
         let searches: Vec<PlannedSearch> = self.searches.iter().map(moved).collect::<Result<_, String>>()?;
         let last = searches.last().cloned().ok_or_else(|| "There is no search to run again.".to_owned())?;
@@ -233,7 +234,7 @@ impl ResultSet {
         };
         let mut waiting: VecDeque<(PlannedSearch, Arc<SearchAccess>)> = searches.iter().cloned().map(with_access).collect::<Result<_, String>>()?;
         let Some((first, access)) = waiting.pop_front() else { return Ok(()) };
-        let run = self.begin_run(&first, TextPattern::new(&first.choices.query)?, access, context)?;
+        let run = self.begin_run(&first, SharedSearch::pattern_of(&first.choices.query)?, access, context)?;
         self.finish_hiding(context);
         let filters = self.filters.clone();
         self.empty_results(context);
@@ -258,12 +259,14 @@ impl ResultSet {
         })
     }
 
-    /// Checks whether whoever asks right now may read the results: not an agent while some of them are from a text that is withheld from it (DEBUGRUN-082).
+    /// Checks whether whoever asks right now may read the results: not an agent while some of them are from a text that is withheld from it, or a text was
+    /// looked for that is (DEBUGRUN-082). Every command that goes by the results asks this first, so that its answer does not tell whether there are any.
     ///
     /// # Errors
     ///
     /// Returns what an agent gets in place of them.
     pub(crate) fn check_reading(&self, app: &App) -> Result<(), String> {
+        self.searches.iter().try_for_each(|planned| AgentPermissions::check_needs(app, planned.choices.query.needs()))?;
         self.searched_tool_windows().try_for_each(|part| part.check_reading(app))
     }
 
@@ -375,12 +378,12 @@ impl ResultSet {
             Ok(()) => {
                 if let Some(replaced) = self.results.replaced() {
                     let message = replaced.message(was_stopped);
-                    StatusMessage::set(context, message);
+                    StatusMessage::set_guarded(context, self.guarded(message));
                 }
                 if was_stopped { SearchStatus::Stopped } else { SearchStatus::Finished }
             }
             Err(message) => {
-                Refusal::show(context, message);
+                Refusal::show(context, self.guarded(message));
                 if self.search.as_ref().is_some_and(|search| search.is_continued) { SearchStatus::Stopped } else { SearchStatus::Refused }
             }
         };
@@ -391,12 +394,18 @@ impl ResultSet {
         context.notify();
     }
 
+    /// Returns `message`, which says how the search went, as guarded as what it looked for.
+    fn guarded(&self, message: String) -> Guarded<String> {
+        let of_query = self.search.as_ref().map(|search| search.choices.query.with_value(()));
+        of_query.unwrap_or_default().with_value(message)
+    }
+
     /// Looks for what `planned` says, too, as part of the same operation.
     fn go_on_with(&mut self, (planned, access): (PlannedSearch, Arc<SearchAccess>), context: &mut Context<'_, Self>) -> Result<(), String> {
         if let Some(search) = &mut self.search {
             search.is_continued = true;
         }
-        let run = self.begin_run(&planned, TextPattern::new(&planned.choices.query)?, access, context)?;
+        let run = self.begin_run(&planned, SharedSearch::pattern_of(&planned.choices.query)?, access, context)?;
         self.results.begin_part(self.edits.next_number());
         let status = Self::running(run, context);
         if let Some(search) = &mut self.search

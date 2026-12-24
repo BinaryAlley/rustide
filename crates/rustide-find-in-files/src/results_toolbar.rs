@@ -1,5 +1,6 @@
 //! The toolbar of the results (FINDFILES-032), the title, and the lines above and below the list (FINDFILES-030, FINDFILES-031).
 
+use rustide_commands::Guarded;
 use rustide_text_search::{SearchOption, quoted};
 use rustide_theme::ThemeMetrics;
 use rustide_user_interface::{ToolWindowId, ToolbarButton, ToolbarDropDownBox, ToolbarItem, ToolbarSearchBox};
@@ -55,15 +56,17 @@ pub(crate) fn toolbar_items(
     items.into_iter().map(|item| item.of_tool_window(tool_window)).collect()
 }
 
-/// Returns the title of the window while it shows the results of `search`, or of none.
-pub(crate) fn title(search: Option<&ActiveSearch>) -> String {
-    let Some(shown) = search else { return "Find Results".to_owned() };
-    format!("{} {}", if shown.new_text.is_some() { "Replace" } else { "Find" }, quoted_texts(shown))
+/// Returns the title of the window while it shows the results of `search`, or of none. It repeats the text and is as guarded.
+pub(crate) fn title(search: Option<&ActiveSearch>) -> Guarded<String> {
+    let Some(shown) = search else { return "Find Results".into() };
+    let words = format!("{} {}", if shown.new_text.is_some() { "Replace" } else { "Find" }, quoted_texts(shown));
+    shown.choices.query.with_value(words)
 }
 
-/// Returns the line that repeats `search`: its text, the options that are on, where it looks, and the file types when they are not the default.
+/// Returns the line that repeats `search`: its text, the options that are on, where it looks, and the file types when they are not the default. It belongs to
+/// the results, which are withheld as a whole ([`ResultSet::check_reading`]).
 pub(crate) fn description(search: &ActiveSearch) -> String {
-    let query = &search.choices.query;
+    let query = search.choices.query.unguarded();
     let options = SearchOption::ALL.into_iter().filter(|option| query.is_on(*option)).map(|option| option.label().to_owned());
     let preserves_case = search.new_text.as_ref().is_some_and(|new_text| new_text.should_preserve_case);
     let more_options = preserves_case.then(|| PRESERVE_CASE_LABEL.to_owned());
@@ -112,6 +115,6 @@ pub(crate) fn summary(search: &ActiveSearch, results: &ResultList) -> String {
 
 /// Returns the text that `search` looks for, and the new one when it replaces, as the title repeats them.
 fn quoted_texts(search: &ActiveSearch) -> String {
-    let text = quoted(&search.choices.query.text);
+    let text = quoted(&search.choices.query.unguarded().text);
     search.new_text.as_ref().map_or_else(|| format!("\"{text}\""), |new_text| format!("\"{text}\" with \"{}\"", quoted(&new_text.text)))
 }

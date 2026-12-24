@@ -3,7 +3,7 @@
 use std::fs;
 
 use gpui::{AppContext as _, Entity, TestAppContext};
-use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
+use rustide_commands::{CommandArguments, CommandId, CommandOutcome, Guarded};
 use rustide_editor_view::register_text_editor;
 use rustide_text_search::TextQuery;
 use rustide_theme::Theme;
@@ -14,8 +14,8 @@ use tempfile::TempDir;
 use super::DocumentSearch;
 
 /// Returns the query for `text` without options.
-fn query_for(text: &str) -> TextQuery {
-    TextQuery { text: text.to_owned(), should_match_case: false, should_match_whole_word: false, should_use_expressions: false }
+fn query_for(text: &str) -> Guarded<TextQuery> {
+    Guarded::open(TextQuery { text: text.to_owned(), should_match_case: false, should_match_whole_word: false, should_use_expressions: false })
 }
 
 /// Opens a document with `text` and returns the search in it, with the folder that has to live as long.

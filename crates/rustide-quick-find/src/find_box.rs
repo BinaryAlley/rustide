@@ -456,7 +456,7 @@ impl FindBox {
     /// Switches `option` on or off.
     pub(crate) fn switch_option(&self, option: SearchOption, context: &mut Context<'_, Self>) {
         let Some(search) = self.search.upgrade() else { return };
-        let Some(is_on) = search.read(context).box_query().map(|query| query.is_on(option)) else { return };
+        let Some(is_on) = search.read(context).box_query().map(|query| query.unguarded().is_on(option)) else { return };
         set_choice_later(option.name(), (!is_on).to_string(), context);
     }
 
@@ -491,7 +491,7 @@ impl FindBox {
     fn follow_search(&mut self, search: &Entity<DocumentSearch>, context: &mut Context<'_, Self>) {
         let followed = search.read(context);
         if let Some((query, look)) = followed.box_query().cloned().zip(followed.replace_look(context)) {
-            self.text.follow(&query.text, context);
+            self.text.follow(&query.unguarded().text, context);
             self.new_text.follow(&look.new_text.text, context);
         }
         self.withdraw_expressions(context);

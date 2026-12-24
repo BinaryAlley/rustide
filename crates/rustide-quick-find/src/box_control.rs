@@ -115,9 +115,9 @@ impl BoxControl {
     /// Returns whether a box with `look` shows the control.
     const fn is_shown(self, look: &BoxLook, has_new_text: bool) -> bool {
         match self {
-            Self::ClearText => !look.query.text.is_empty(),
+            Self::ClearText => !look.query.unguarded().text.is_empty(),
             Self::NewText | Self::NewTextList | Self::ReplaceNext | Self::ReplaceAll | Self::PreserveCase => has_new_text,
-            Self::Expressions => look.query.should_use_expressions,
+            Self::Expressions => look.query.unguarded().should_use_expressions,
             Self::ReplaceSwitch | Self::Text | Self::TextList | Self::FindNext | Self::Close | Self::Option(_) | Self::Place => true,
         }
     }

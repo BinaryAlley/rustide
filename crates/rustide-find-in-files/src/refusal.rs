@@ -1,6 +1,7 @@
 //! The [`Refusal`] type.
 
 use gpui::{App, Global};
+use rustide_commands::Guarded;
 use rustide_user_interface::StatusMessage;
 
 /// The reason in the status bar why a search, a step or a replacement did not begin or did not go on. It goes when the next one begins, because it has nothing
@@ -12,9 +13,9 @@ impl Global for Refusal {}
 
 impl Refusal {
     /// Shows `reason` in the status bar.
-    pub(crate) fn show(app: &mut App, reason: String) {
-        StatusMessage::set(app, reason.clone());
-        Self::note(app, reason);
+    pub(crate) fn show(app: &mut App, reason: Guarded<String>) {
+        Self::note(app, reason.unguarded().clone());
+        StatusMessage::set_guarded(app, reason);
     }
 
     /// Takes note of `reason`, which the status bar shows because a command was refused with it.

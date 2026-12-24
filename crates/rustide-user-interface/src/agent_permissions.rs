@@ -4,7 +4,7 @@ use std::{collections::BTreeSet, path::Path};
 
 use async_channel::Receiver;
 use gpui::{App, Global, Task};
-use rustide_commands::{AgentAccess, AgentPermission, CommandError, CommandOrigin};
+use rustide_commands::{AgentAccess, AgentPermission, CommandError, CommandOrigin, Guarded, ReadingNeeds};
 use rustide_workspace::SettingsFile;
 use serde_json::{Value, json};
 
@@ -107,6 +107,9 @@ const ENTRIES: [AgentPermissionEntry; 10] = [
 /// - A feature that keeps something from being read by agents while a permission of its own is off, such as a part of a state it registers, says so once with
 ///   [`AgentPermissions::need_for_reading`]. The permission then counts as needed, so that the user can switch it on, although no command names it. An output
 ///   of the Output window needs none of this: it names its permission when it is registered ([`crate::OutputService::register_sensitive`]).
+/// - What such a feature takes out of the sensitive thing, and what it makes of it, goes on as a [`Guarded`] value, which carries what an agent needs to read
+///   it. A state or an answer tells it with [`AgentPermissions::read`], and a message, a title or the argument of a command takes it over as it is
+///   ([`crate::StatusMessage::set_guarded`], [`crate::DockingService::set_guarded_title`], [`rustide_commands::CommandArguments::with_guarded`]).
 /// - Only the user switches a permission on or off, in the options window or in the settings file. No function offers it to a feature (MCPOPTIONS-050).
 /// - [`CommandDispatcher::run`] checks the permissions of every command that an agent is behind. A feature checks nothing itself.
 ///
@@ -185,6 +188,24 @@ impl AgentPermissions {
             return Err(format!("Withheld from AI agents. The user can allow it with {} in Tools > Options > MCP > Dangerous Actions.", permission.name));
         }
         Ok(())
+    }
+
+    /// Checks whether whoever asks right now may read what needs `needs`, all of them ([`Self::check_reading`]).
+    ///
+    /// # Errors
+    ///
+    /// Returns what an agent gets in place of it. It names a permission that is off.
+    pub fn check_needs(app: &App, needs: &ReadingNeeds) -> Result<(), String> {
+        needs.permissions().try_for_each(|permission| Self::check_reading(app, permission))
+    }
+
+    /// Returns `guarded` as a plain value, if whoever asks right now may read it. What it returns is told at once and not kept.
+    ///
+    /// # Errors
+    ///
+    /// Returns what an agent gets in place of it. It names a permission that is off.
+    pub fn read<'value, T>(app: &App, guarded: &'value Guarded<T>) -> Result<&'value T, String> {
+        Self::check_needs(app, guarded.needs()).map(|()| guarded.unguarded())
     }
 
     /// Returns the names of all permissions that are on.

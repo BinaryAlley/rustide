@@ -1,5 +1,6 @@
 //! The [`FileOperation`] type.
 
+use rustide_commands::Guarded;
 use rustide_text_search::TextQuery;
 
 use crate::{box_place::BoxPlace, searched_text::SearchedText};
@@ -11,8 +12,8 @@ pub(crate) struct FileOperation {
     pub(crate) operation: u64,
     /// The text whose box it is.
     pub(crate) text: SearchedText,
-    /// What it looks for.
-    pub(crate) query: TextQuery,
+    /// What it looks for, with what an agent needs to read it.
+    pub(crate) query: Guarded<TextQuery>,
     /// Where.
     pub(crate) place: BoxPlace,
     /// What it does.

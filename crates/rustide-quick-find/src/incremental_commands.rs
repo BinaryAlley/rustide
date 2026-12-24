@@ -65,11 +65,11 @@ fn search_incrementally(quick_find: &Entity<QuickFind>, direction: StepDirection
     if matches!(known.focus_place(app), FocusPlace::SearchText | FocusPlace::NewText) {
         return Ok(());
     }
-    let in_box = known.box_query().map(|query| query.text.clone());
+    let in_box = known.box_query().map(|query| query.clone().map(|known_query| known_query.text));
     end_running_search(quick_find, IncrementalEnd::Other, app);
     if let Some(text) = in_box {
         // The box closes, as by its command.
-        SharedSearch::keep_text(app, &text);
+        SharedSearch::keep_text(app, text);
     }
     search.update(app, |this, context| this.begin_incremental(direction, context));
     stop_outdated_steps(quick_find, app);

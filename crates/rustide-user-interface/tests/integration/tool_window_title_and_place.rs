@@ -7,13 +7,13 @@
 
 use std::{cell::RefCell, rc::Rc};
 
-use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext, px, size};
-use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandOutcome};
+use gpui::{AppContext as _, Entity, SharedString, TestAppContext, VisualTestContext, px, size};
+use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandOutcome, Guarded};
 use rustide_theme::Theme;
 use rustide_user_interface::{
     AUTO_HIDE, ActiveTheme, CLOSE_TOOL_WINDOW, CommandDispatcher, DefaultPlace, DockArea, DockSide, DockingError, DockingService, DocumentWell, FLOAT,
-    GroupPlace, RESET_WINDOW_LAYOUT, SHOW_TOOL_WINDOW, StateRegistry, StatusMessage, ToolWindowEntry, ToolWindowId, register_docking_commands,
-    register_tool_window, tool_window,
+    GroupPlace, READ_PROGRAM_OUTPUT, RESET_WINDOW_LAYOUT, SHOW_TOOL_WINDOW, StateRegistry, StatusMessage, ToolWindowEntry, ToolWindowId,
+    register_docking_commands, register_tool_window, tool_window,
 };
 use serde_json::{Value, json};
 
@@ -111,6 +111,28 @@ fn set_title_when_called_should_change_the_title_and_not_the_tab() {
     assert_eq!(changed, json!(["Changes - Shop", "Changes"]));
     assert_eq!(titles(&context, EXPLORER), json!(["Explorer", "Explorer"]));
     assert_eq!((notified_once, *notified.borrow()), (1, 1), "what is drawn already is not drawn again");
+}
+
+/// Covers DEBUGRUN-082: a title that repeats a text which is kept from agents is on the title bar, and the state has the name of the window instead, until the
+/// window gets a title that everybody may read.
+#[test]
+fn set_guarded_title_when_the_title_needs_a_permission_should_keep_it_out_of_the_state() {
+    // Arrange
+    let context = TestAppContext::single();
+    let docking = docking_with(&context, &[EXPLORER, CHANGES]).expect("the commands are new");
+    let set = |title: Guarded<SharedString>| {
+        context.update(|app| docking.update(app, |service, docking_context| service.set_guarded_title(CHANGES, title, docking_context)))
+    };
+
+    // Act
+    let guarded = set(Guarded::new("Changes - token7413".into(), Some(&READ_PROGRAM_OUTPUT)));
+    let while_guarded = titles(&context, CHANGES);
+    let open = set(Guarded::open("Changes - Shop".into()));
+
+    // Assert
+    assert_eq!((guarded, open), (Ok(()), Ok(())));
+    assert_eq!(while_guarded, json!(["Changes", "Changes"]));
+    assert_eq!(titles(&context, CHANGES), json!(["Changes - Shop", "Changes"]));
 }
 
 /// Covers DOCK-047: a window that is named after what it shows changes the name on its tab, and its title bar keeps its own title until that is set too.

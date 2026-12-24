@@ -2,7 +2,9 @@
 
 use std::path::PathBuf;
 
-use gpui::Task;
+use gpui::{App, Task};
+use rustide_commands::ReadingNeeds;
+use rustide_user_interface::AgentPermissions;
 use rustide_workspace::SourcePosition;
 use serde_json::{Value, json};
 
@@ -13,6 +15,8 @@ use crate::find_step::FindStep;
 pub(crate) struct ActiveStep {
     /// The number of the operation.
     pub(crate) operation: u64,
+    /// What an agent needs to read how it went, which tells something of what it looked for (DEBUGRUN-082).
+    pub(crate) needs: ReadingNeeds,
     /// How far it is.
     pub(crate) status: StepStatus,
 }
@@ -58,8 +62,11 @@ impl ActiveStep {
         }
     }
 
-    /// Returns the step as automation shows it (FINDFILES-062).
-    pub(crate) fn to_json(&self) -> Value {
+    /// Returns the step as automation shows it (FINDFILES-062) to whoever reads it now.
+    pub(crate) fn to_json(&self, app: &App) -> Value {
+        if let Err(withheld) = AgentPermissions::check_needs(app, &self.needs) {
+            return json!({ "operation": self.operation, "withheld": withheld });
+        }
         let (status, found) = match &self.status {
             StepStatus::Running { .. } => ("running", None),
             StepStatus::Found { path, position, has_begun_again } => ("found", Some((path, position, *has_begun_again))),

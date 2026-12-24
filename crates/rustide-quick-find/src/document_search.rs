@@ -10,7 +10,7 @@ use std::{
 };
 
 use gpui::{App, AppContext as _, Context, Entity, Focusable as _, Subscription, Task};
-use rustide_commands::CommandOrigin;
+use rustide_commands::{CommandOrigin, Guarded};
 use rustide_editor::{TextMarks, ZoomLevel};
 use rustide_text::{Bias, ByteOffset, TextVersion};
 use rustide_text_search::{SnapshotSearch, TextPattern, TextQuery};
@@ -67,8 +67,8 @@ pub(crate) struct DocumentSearch {
     found_for_steps: Option<Found>,
     /// The steps that wait for matches, in the order in which they were asked for.
     pub(crate) steps: VecDeque<SearchStep>,
-    /// How the last step went.
-    pub(crate) last_step: Option<LastStep>,
+    /// How the last step went. It tells something of the text that was searched then and of what was looked for, and is as guarded as both.
+    pub(crate) last_step: Option<Guarded<LastStep>>,
     /// The search that runs.
     pub(crate) running: Option<RunningSearch>,
     /// What was started in the box, while it goes on.
@@ -135,8 +135,8 @@ impl DocumentSearch {
         search
     }
 
-    /// Returns what the open box looks for, or `None` while it is closed.
-    pub(crate) fn box_query(&self) -> Option<&TextQuery> {
+    /// Returns what the open box looks for with what an agent needs to read it, or `None` while it is closed.
+    pub(crate) fn box_query(&self) -> Option<&Guarded<TextQuery>> {
         self.open.as_ref().map(|open| &open.query)
     }
 
@@ -146,8 +146,8 @@ impl DocumentSearch {
     }
 
     /// Returns whether the open box looks for `query` in `place`.
-    pub(crate) fn looks_for(&self, query: &TextQuery, place: BoxPlace) -> bool {
-        self.open.as_ref().is_some_and(|open| open.query == *query && open.place == place)
+    pub(crate) fn looks_for(&self, query: &Guarded<TextQuery>, place: BoxPlace) -> bool {
+        self.open.as_ref().is_some_and(|open| open.query.unguarded() == query.unguarded() && open.place == place)
     }
 
     /// Returns where the search of the open box begins, or `None` while it is closed.
@@ -176,7 +176,7 @@ impl DocumentSearch {
     pub(crate) fn focus_box(&self, place: FocusPlace, context: &mut Context<'_, Self>) {
         let Some(open) = self.open.as_ref().filter(|_| matches!(place, FocusPlace::SearchText | FocusPlace::NewText)) else { return };
         open.view.update(context, |view, box_context| {
-            view.select_text(&open.query.text, box_context);
+            view.select_text(&open.query.unguarded().text, box_context);
             view.is_new_text_wanted = place == FocusPlace::NewText;
         });
         self.surface.focus(TextSurfaceFocus::CornerBox, context);
@@ -198,35 +198,41 @@ impl DocumentSearch {
     }
 
     /// Returns how the last step went, or `None` when there was none.
-    pub(crate) const fn last_step(&self) -> Option<&LastStep> {
+    pub(crate) const fn last_step(&self) -> Option<&Guarded<LastStep>> {
         self.last_step.as_ref()
     }
 
     /// Opens the box, or begins anew with the one that is open: it looks for `query` from `start` on, or from the caret without one (QUICKFIND-003). The focus
     /// goes to it with all its text selected when it `takes_focus`.
-    pub(crate) fn open(&mut self, query: TextQuery, start: Option<ByteOffset>, takes_focus: bool, context: &mut Context<'_, Self>) {
+    pub(crate) fn open(&mut self, query: Guarded<TextQuery>, start: Option<ByteOffset>, takes_focus: bool, context: &mut Context<'_, Self>) {
         let place = self.place().unwrap_or_else(|| self.text.whole());
         self.open_in(place, (query, start), takes_focus, context);
     }
 
     /// Opens the box as [`Self::open`] does, looking in `place`. An area that it looks in already stays, but not one whose text is gone, and a selection only
     /// while nothing else is selected.
-    pub(crate) fn open_in(&mut self, place: BoxPlace, (query, start): (TextQuery, Option<ByteOffset>), takes_focus: bool, context: &mut Context<'_, Self>) {
+    pub(crate) fn open_in(
+        &mut self,
+        place: BoxPlace,
+        (query, start): (Guarded<TextQuery>, Option<ByteOffset>),
+        takes_focus: bool,
+        context: &mut Context<'_, Self>,
+    ) {
         self.follow_text(context);
         let begin = start.or_else(|| self.caret(context)).unwrap_or_default();
         if self.open.is_none() {
             let search = context.entity();
             let new_text = NewText::chosen_last(context).text;
-            let view = context.new(|box_context| FindBox::new(&search, (&query.text, &new_text), box_context));
+            let view = context.new(|box_context| FindBox::new(&search, (&query.unguarded().text, &new_text), box_context));
             let focus_handle = view.focus_handle(context);
             let key_context = if self.incremental.is_some() { INCREMENTAL_KEY_CONTEXT } else { TEXT_KEY_CONTEXT };
             let corner_box = CornerBox { view: view.clone().into(), focus_handle, key_context };
             self.surface.set_corner_box(Some(corner_box), context);
-            let nothing = TextQuery { text: String::new(), ..query };
+            let nothing = TextQuery { text: String::new(), ..query.unguarded().clone() };
             let pattern = TextPattern::new(&nothing);
             self.open = Some(OpenBox {
                 pattern,
-                query: nothing,
+                query: Guarded::open(nothing),
                 new_text,
                 is_replace_shown: false,
                 place: self.text.whole(),
@@ -249,7 +255,7 @@ impl DocumentSearch {
             self.begin_place(place, context);
         }
         if let Some(open) = self.open.as_ref().filter(|_| takes_focus) {
-            open.view.update(context, |view, box_context| view.select_text(&query.text, box_context));
+            open.view.update(context, |view, box_context| view.select_text(&query.unguarded().text, box_context));
             self.surface.focus(TextSurfaceFocus::CornerBox, context);
         }
         self.look_for(query, false, context);
@@ -259,9 +265,9 @@ impl DocumentSearch {
     }
 
     /// Makes the open box look for `query`. The view goes to the first match when it `shows_match` (QUICKFIND-010). Without an open box nothing happens.
-    pub(crate) fn look_for(&mut self, query: TextQuery, shows_match: bool, context: &mut Context<'_, Self>) {
+    pub(crate) fn look_for(&mut self, query: Guarded<TextQuery>, shows_match: bool, context: &mut Context<'_, Self>) {
         let Some(open) = self.open.as_mut().filter(|open| open.query != query) else { return };
-        let pattern = TextPattern::new(&query);
+        let pattern = TextPattern::new(query.unguarded());
         open.pattern.clone_from(&pattern);
         open.query.clone_from(&query);
         open.is_nowhere = false;
@@ -299,7 +305,7 @@ impl DocumentSearch {
     }
 
     /// Adds the step `goal` to a match of `query`, which `pattern` is made of, from `start` on.
-    pub(crate) fn add_step(&mut self, goal: StepGoal, (query, pattern): (TextQuery, TextPattern), start: StepStart, context: &mut Context<'_, Self>) {
+    pub(crate) fn add_step(&mut self, goal: StepGoal, (query, pattern): (Guarded<TextQuery>, TextPattern), start: StepStart, context: &mut Context<'_, Self>) {
         self.follow_text(context);
         let mut step = SearchStep::new(goal, (query, pattern), start);
         if step.replacement().is_some() {
@@ -315,7 +321,7 @@ impl DocumentSearch {
         }
         if let Some(operation) = step.operation() {
             let replacement_count = step.replacement().map(|_| 0);
-            self.last_step = Some(LastStep { operation, status: LastStepStatus::Running, replacement_count });
+            self.last_step = Some(self.guarded(&step.query, LastStep { operation, status: LastStepStatus::Running, replacement_count }, context));
         }
         self.steps.push_back(step);
         self.go_on(context);
@@ -327,7 +333,7 @@ impl DocumentSearch {
         let open = self.open.as_ref()?;
         let now = self.text_now(app);
         let error = open.error().cloned();
-        let number = if open.query.text.is_empty() || error.is_some() {
+        let number = if open.query.unguarded().text.is_empty() || error.is_some() {
             Some(MatchNumber { selected: None, count: 0, is_complete: true })
         } else {
             now.as_ref().and_then(|seen| Some((seen, open.matches_at(seen.version)?))).map(|(seen, matches)| MatchNumber {
@@ -336,7 +342,8 @@ impl DocumentSearch {
                 is_complete: matches.rest().is_none(),
             })
         };
-        let is_stepping = self.last_step.as_ref().is_some_and(|step| step.status == LastStepStatus::Running && step.replacement_count.is_none());
+        let is_stepping =
+            self.last_step.as_ref().map(Guarded::unguarded).is_some_and(|step| step.status == LastStepStatus::Running && step.replacement_count.is_none());
         Some(BoxLook {
             query: open.query.clone(),
             error,
@@ -410,7 +417,7 @@ impl DocumentSearch {
     /// to a match for it.
     fn follow_options(&mut self, context: &mut Context<'_, Self>) {
         let Some(open) = self.open.as_ref().filter(|_| self.incremental.is_none()) else { return };
-        let query = TextQuery { text: open.query.text.clone(), ..SharedSearch::last_query(context) };
+        let query = open.query.clone().map(|shown| TextQuery { text: shown.text, ..SharedSearch::last_query(context).unguarded().clone() });
         let is_active = self.text.is_in_front(self.documents.read(context), context);
         self.look_for(query, is_active, context);
         context.notify();
@@ -507,12 +514,12 @@ impl DocumentSearch {
 
     /// Returns whether the box or a step looks for `query` in the area with the number `area`.
     fn needs(&self, query: &TextQuery, area: u64) -> bool {
-        self.is_in_box(query, area) || self.steps.iter().any(|step| step.query == *query && self.area_of(step) == area)
+        self.is_in_box(query, area) || self.steps.iter().any(|step| step.query.unguarded() == query && self.area_of(step) == area)
     }
 
     /// Returns whether the box looks for `query` in the area with the number `area`.
     pub(crate) fn is_in_box(&self, query: &TextQuery, area: u64) -> bool {
-        self.box_query() == Some(query) && self.area_number() == area
+        self.box_query().map(Guarded::unguarded) == Some(query) && self.area_number() == area
     }
 
     /// Returns the number of the area that `step` searches: a step of the user that of the box, or the one it was asked for in, and one of an agent the whole
@@ -526,17 +533,17 @@ impl DocumentSearch {
     }
 
     /// Returns what has to be looked for next, and the number of the area where: something new in the box first, because the user waits for it, then the first
-    /// step, then the box again after edits.
+    /// step, then the box again after edits. The query is a plain one here, as in [`Found`] and [`RunningSearch`], which only compare it.
     fn next_need(&self, app: &App) -> Option<(TextQuery, TextPattern, u64)> {
         let version = self.text_now(app)?.version;
         let area = self.area_number();
         let of_box = self.open.as_ref().filter(|_| !self.waits_for_area()).and_then(|open| Some((open, open.pattern.as_ref().ok()?)));
-        let of_step = || self.first_ready_step().map(|step| (step.query.clone(), step.pattern.clone(), self.area_of(step)));
+        let of_step = || self.first_ready_step().map(|step| (step.query.unguarded().clone(), step.pattern.clone(), self.area_of(step)));
         match of_box {
-            Some((open, pattern)) if !open.was_searched() => Some((open.query.clone(), pattern.clone(), area)),
+            Some((open, pattern)) if !open.was_searched() => Some((open.query.unguarded().clone(), pattern.clone(), area)),
             Some((open, pattern)) => of_step().or_else(|| {
-                let is_known = open.found.as_ref().is_some_and(|found| found.answers(&open.query, area, version));
-                (!is_known && self.collecting_edits.is_none()).then(|| (open.query.clone(), pattern.clone(), area))
+                let is_known = open.found.as_ref().is_some_and(|found| found.answers(open.query.unguarded(), area, version));
+                (!is_known && self.collecting_edits.is_none()).then(|| (open.query.unguarded().clone(), pattern.clone(), area))
             }),
             None => of_step(),
         }
@@ -634,7 +641,7 @@ impl DocumentSearch {
     fn found_for(&self, step: &SearchStep, version: TextVersion) -> Option<&Found> {
         let of_box = self.open.as_ref().and_then(|open| open.found.as_ref());
         let area = self.area_of(step);
-        of_box.into_iter().chain(&self.found_for_steps).find(|found| found.answers(&step.query, area, version))
+        of_box.into_iter().chain(&self.found_for_steps).find(|found| found.answers(step.query.unguarded(), area, version))
     }
 
     /// Returns what is known about the match that `step` goes to, or `None` while the text as it is now was not searched for it.
@@ -696,7 +703,7 @@ impl DocumentSearch {
                 tracing::debug!("a step ended after its document was closed");
             }
         });
-        self.running = Some(RunningSearch::new((step.query.clone(), self.area_of(step)), is_stopped, following));
+        self.running = Some(RunningSearch::new((step.query.unguarded().clone(), self.area_of(step)), is_stopped, following));
     }
 
     /// Ends the first step with `outcome`, unless the search was stopped or the text is not the one at `version` any more; then the step begins again.
@@ -705,7 +712,7 @@ impl DocumentSearch {
         let is_current = self.text_now(context).is_some_and(|seen| seen.version == version);
         if is_current
             && let Ok(found) = outcome
-            && let Some(step) = self.steps.pop_front_if(|step| step.query == running.query)
+            && let Some(step) = self.steps.pop_front_if(|step| *step.query.unguarded() == running.query)
         {
             self.finish_step(&step, Ok(found), context);
         }
@@ -733,19 +740,20 @@ impl DocumentSearch {
                 return;
             }
         };
-        let selected = outcome.and_then(|found| found.ok_or_else(|| not_found(&step.query)));
+        let selected = outcome.and_then(|found| found.ok_or_else(|| not_found(step.query.unguarded())));
         let status = match selected.and_then(|found| self.go_to_match(step, &found, origin, context)) {
             Ok(()) => LastStepStatus::Found,
             // What was asked for is done. That there is no other match is nothing to complain about.
             Err(_) if replacement_count > Some(0) => LastStepStatus::Found,
             Err(message) => {
                 if step.is_of_the_user() {
-                    SharedSearch::warn(context, message.clone());
+                    let told = self.guarded(&step.query, message.clone(), context);
+                    SharedSearch::warn(context, told);
                 }
                 LastStepStatus::NotFound(message)
             }
         };
-        self.set_last_step(LastStep { operation, status, replacement_count });
+        self.set_last_step(self.guarded(&step.query, LastStep { operation, status, replacement_count }, context));
     }
 
     /// Selects `found`, the match that `step` goes to, for `origin`, and says so when the search began again at the other end to get there.
@@ -772,15 +780,23 @@ impl DocumentSearch {
                 Some(BoxPlace::CurrentWindow) => "window",
                 Some(_) | None => "document",
             };
-            SharedSearch::inform(context, format!("The search began again at the {end} of the {searched}."));
+            let message = self.guarded(&step.query, format!("The search began again at the {end} of the {searched}."), context);
+            SharedSearch::inform(context, message);
         }
         Ok(())
     }
 
-    /// Makes `step` the state of the last step, unless another one was asked for since.
-    pub(crate) fn set_last_step(&mut self, step: LastStep) {
-        if self.last_step.as_ref().is_some_and(|last| last.operation == step.operation) {
-            self.last_step = Some(step);
+    /// Returns `told`, which tells what became of a search for `query` in the text as it is now, with what an agent needs to read it: what it needs for the
+    /// query and for the text (DEBUGRUN-082).
+    pub(crate) fn guarded<T>(&self, query: &Guarded<TextQuery>, told: T, app: &App) -> Guarded<T> {
+        query.with_value(told).also_needing(self.text.permission(app))
+    }
+
+    /// Makes `step` the state of the last step, unless another one was asked for since. It stays as guarded as it was, because the tool window can show another
+    /// text by now.
+    pub(crate) fn set_last_step(&mut self, step: Guarded<LastStep>) {
+        if let Some(last) = self.last_step.take_if(|last| last.unguarded().operation == step.unguarded().operation) {
+            self.last_step = Some(step.also_needing(last.needs()));
         }
     }
 
@@ -801,8 +817,9 @@ impl DocumentSearch {
         let (ended, left): (VecDeque<_>, VecDeque<_>) =
             mem::take(&mut self.steps).into_iter().partition(|step| step.is_of_the_user() && step.replacement().is_none());
         self.steps = left;
-        if let Some(last) = self.last_step.take_if(|last| ended.iter().any(|step| step.operation() == Some(last.operation))) {
-            self.last_step = (last.replacement_count > Some(0)).then_some(LastStep { status: LastStepStatus::Found, ..last });
+        if let Some(last) = self.last_step.take_if(|last| ended.iter().any(|step| step.operation() == Some(last.unguarded().operation))) {
+            let has_replaced = last.unguarded().replacement_count > Some(0);
+            self.last_step = has_replaced.then(|| last.map(|step| LastStep { status: LastStepStatus::Found, ..step }));
         }
     }
 
@@ -824,7 +841,7 @@ impl DocumentSearch {
 /// Why nothing is replaced in the text of a tool window.
 pub(crate) const CANNOT_BE_CHANGED: &str = "This text can be searched, but not changed.";
 
-/// Returns the sentence that says that nothing was found for `query`.
+/// Returns the sentence that says that nothing was found for `query`. It is as guarded as the query and the text that was searched.
 pub(crate) fn not_found(query: &TextQuery) -> String {
     format!("\"{}\" was not found.", query.quoted())
 }

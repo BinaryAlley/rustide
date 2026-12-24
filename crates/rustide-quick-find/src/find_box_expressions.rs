@@ -74,6 +74,6 @@ impl FindBox {
     /// Returns whether the search text is a regular expression.
     fn offers_expressions(&self, app: &App) -> bool {
         let search = self.search.upgrade();
-        search.is_some_and(|open| open.read(app).box_query().is_some_and(|query| query.is_on(SearchOption::UseRegularExpressions)))
+        search.is_some_and(|open| open.read(app).box_query().is_some_and(|query| query.unguarded().is_on(SearchOption::UseRegularExpressions)))
     }
 }

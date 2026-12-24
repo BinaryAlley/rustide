@@ -3,7 +3,7 @@
 use std::{collections::BTreeSet, fs, rc::Rc};
 
 use gpui::TestAppContext;
-use rustide_commands::{AgentAccess, AgentPermission, Command, CommandError, CommandId, CommandOrigin, PermissionNeed};
+use rustide_commands::{AgentAccess, AgentPermission, Command, CommandError, CommandId, CommandOrigin, Guarded, PermissionNeed};
 use rustide_platform::fixtures::{SaveStep, start_whole_file};
 use serde_json::Value;
 
@@ -176,4 +176,33 @@ fn need_for_reading_when_no_command_names_the_permission_should_make_it_needed()
     let state = context.read(AgentPermissions::state);
     let shown = state.as_array().into_iter().flatten().find(|permission| permission["name"] == SEND_MAIL.name).cloned();
     assert_eq!(shown.map(|permission| permission["isImplemented"].clone()), Some(Value::Bool(true)));
+}
+
+/// Covers DEBUGRUN-082: a guarded value is there for a person, and for an agent only with the permission that it carries; without it the agent gets the words
+/// that name the permission. One that needs nothing is there for everybody.
+#[test]
+fn read_when_a_value_is_guarded_should_give_it_only_to_those_who_may_read_it() {
+    let secret = Guarded::new("token7413", Some(&READ_PROGRAM_OUTPUT));
+    let open = Guarded::open("Cart");
+    let agent = CommandOrigin::Agent(None);
+    let cases = [(CommandOrigin::User, false, &secret, true), (agent, false, &secret, false), (agent, true, &secret, true), (agent, false, &open, true)];
+
+    for (origin, is_on, value, expected) in cases {
+        // Arrange
+        let context = TestAppContext::single();
+        let names_on = if is_on { BTreeSet::from([READ_PROGRAM_OUTPUT.name]) } else { BTreeSet::new() };
+
+        // Act
+        let (read, checked) = context.update(|app| {
+            CommandDispatcher::run_with_permissions(app, origin, names_on, |asked| {
+                (AgentPermissions::read(asked, value).copied(), AgentPermissions::check_needs(asked, value.needs()))
+            })
+        });
+
+        // Assert
+        assert_eq!((read.is_ok(), checked.is_ok()), (expected, expected), "{origin:?}, on: {is_on}");
+        if let Err(words) = read {
+            assert!(words.contains(READ_PROGRAM_OUTPUT.name) && !words.contains("token7413"), "{words}");
+        }
+    }
 }

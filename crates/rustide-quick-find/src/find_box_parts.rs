@@ -123,7 +123,7 @@ impl FindBox {
                     .min_w_0()
                     .h_full()
                     .child(self.text.field.clone())
-                    .when(incremental_found.is_some(), |area| area.child(render_text_cover(look.query.text.is_empty(), theme))),
+                    .when(incremental_found.is_some(), |area| area.child(render_text_cover(look.query.unguarded().text.is_empty(), theme))),
             )
             .child(self.render_text_button(look, theme, window, context))
             .child(render_list_button(("quick-find-text-list-button", list), BoxControl::TextList.tooltip(look), theme, window, context))
@@ -183,7 +183,7 @@ impl FindBox {
         let mut options = div().flex_none().flex().gap(to_pixels(metrics.find_box_gap));
         for option in SearchOption::ALL {
             let switch = context.listener(move |this: &mut Self, _: &ClickEvent, _, click_context| this.switch_option(option, click_context));
-            options = options.child(render_option(look_of_option(option, look), look.query.is_on(option), switch, (theme, window, context)));
+            options = options.child(render_option(look_of_option(option, look), look.query.unguarded().is_on(option), switch, (theme, window, context)));
         }
         let replace = self.replace_look(context).filter(|shown| shown.is_shown);
         let is_replace_shown = replace.is_some();

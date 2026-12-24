@@ -1,11 +1,12 @@
 //! The [`FindWindow`] type: the window "Find and Replace" (FINDFILES-001 to FINDFILES-007).
 
 use gpui::{AnyView, AnyWindowHandle, App, AppContext as _, Context, Entity, FocusHandle, Focusable, Pixels, SharedString, Subscription, Window, point, px};
-use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
+use rustide_commands::{CommandArguments, CommandId, CommandOutcome, Guarded};
 use rustide_text_search::{SearchOption, TextPattern, TextQuery};
 use rustide_user_interface::{
-    ActiveTheme, CLOSE_TOOL_WINDOW, CommandDispatcher, DockingService, EXPRESSIONS_LABEL, ExpressionTarget, MenuChoice, MenuPopup, MenuPopupEvent, NewText,
-    SettingsRegistry, SharedSearch, TextField, TextFieldEvent, ToolbarButtonBounds, dialog_text_field_style, shorten_in_middle, text_width,
+    ActiveTheme, AgentPermissions, CLOSE_TOOL_WINDOW, CommandDispatcher, DockingService, EXPRESSIONS_LABEL, ExpressionTarget, MenuChoice, MenuPopup,
+    MenuPopupEvent, NewText, SettingsRegistry, SharedSearch, TextField, TextFieldEvent, ToolbarButtonBounds, dialog_text_field_style, shorten_in_middle,
+    text_width,
 };
 use serde_json::{Value, json};
 
@@ -103,7 +104,7 @@ pub(crate) struct FindWindow {
     /// The control that had the focus when the window was drawn last.
     pub(crate) focused: Option<FindControl>,
     /// What the search looks for that [`Self::message`] is about.
-    query: Option<TextQuery>,
+    query: Option<Guarded<TextQuery>>,
     /// What is wrong with the search text alone.
     pattern_message: Option<String>,
     /// What is wrong with the texts (FINDFILES-017), and whether that is the one in the box Look in, or `None` when nothing is or when there is no text to
@@ -200,8 +201,8 @@ impl FindWindow {
     }
 
     /// Returns the title of the window that results are added to, or nothing while there is none (FINDFILES-073).
-    pub(crate) fn append_label(&self, app: &App) -> String {
-        self.service.read(app).window_to_append_to(app).map_or_else(String::new, |set| title(set.read(app).search.as_ref()))
+    pub(crate) fn append_label(&self, app: &App) -> Guarded<String> {
+        self.service.read(app).window_to_append_to(app).map_or_default(|set| title(set.read(app).search.as_ref()))
     }
 
     /// Returns whether the check box of `choice` is on.
@@ -230,7 +231,7 @@ impl FindWindow {
 
     /// Returns whether there is something to search for.
     fn can_search(&self) -> bool {
-        self.message.is_none() && self.query.as_ref().is_some_and(|query| !query.text.is_empty())
+        self.message.is_none() && self.query.as_ref().is_some_and(|query| !query.unguarded().text.is_empty())
     }
 
     /// Selects the whole text, so that typing replaces it (FINDFILES-005).
@@ -243,14 +244,14 @@ impl FindWindow {
         let SearchChoices { query, file_types, .. } = self.choices(context);
         let new_text = (self.page(context) == FindPage::Replace).then(|| self.new_text(context));
         let (look_in_text, look_in) = self.service.read(context).shown_look_in(context);
-        self.text_box.show(&query.text, context);
+        self.text_box.show(&query.unguarded().text, context);
         self.look_in_box.show(&look_in_text, context);
         self.file_types_box.show(file_types.text(), context);
         if let Some(shown) = &new_text {
             self.new_text_box.show(&shown.text, context);
         }
         if self.query.as_ref() != Some(&query) {
-            self.pattern_message = TextPattern::new(&query).err().filter(|_| !query.text.is_empty());
+            self.pattern_message = TextPattern::new(query.unguarded()).err().filter(|_| !query.unguarded().text.is_empty());
             self.query = Some(query);
         }
         self.withdraw_list(context);
@@ -312,7 +313,8 @@ impl FindWindow {
             return;
         }
         let closes = command == FIND_ALL && this.docking.read(app).layout().is_floating(FIND_WINDOW);
-        let with_text = || CommandArguments::default().with("text", this.text_box.shown_text.clone());
+        let text = SharedSearch::with_typed_text(app, &this.choices(app).text(), this.text_box.shown_text.clone());
+        let with_text = || CommandArguments::default().with_guarded("text", text.clone());
         let arguments = match command {
             STOP | CHOOSE_FOLDERS => CommandArguments::default(),
             REPLACE_NEXT | REPLACE_ALL => with_text().with("newText", this.new_text_box.shown_text.clone()),
@@ -447,7 +449,7 @@ impl FindWindow {
             let appended_to = find.window_to_append_to(app);
             let of_window = |set: &Entity<ResultSet>| {
                 let shown = set.read(app);
-                row(&shown.number.to_string(), &title(shown.search.as_ref()), appended_to.as_ref() == Some(set))
+                row(&shown.number.to_string(), title(shown.search.as_ref()).unguarded(), appended_to.as_ref() == Some(set))
             };
             return find.open_sets(app).iter().map(of_window).collect();
         }
@@ -465,26 +467,34 @@ impl FindWindow {
 
     /// Returns what a person sees of the window: the chosen page, the text and what is selected in it, the new text, where the search looks, the file types,
     /// the title of the window that results are added to, the open list, its expressions if it has some (FINDFILES-075), what is wrong with the text, the
-    /// control with the focus, and the controls from top to bottom (FINDFILES-062, NOTDONE-006).
+    /// control with the focus, and the controls from top to bottom (FINDFILES-062, NOTDONE-006). While the text is kept from whoever reads, it, what is
+    /// selected in it and what is wrong with it are null, and `withheld` says so (DEBUGRUN-082).
     pub(crate) fn state(&self, app: &App) -> Value {
         let field = self.text_box.field.read(app);
         let page = self.page(app);
-        json!({
+        let withheld = AgentPermissions::check_needs(app, self.choices(app).query.needs()).err();
+        let is_told = withheld.is_none();
+        let append_label = self.append_label(app);
+        let mut state = json!({
             "page": page.name(),
-            "text": field.text(),
-            "selectedText": field.text().get(field.selection()),
+            "text": is_told.then(|| field.text()),
+            "selectedText": field.text().get(field.selection()).filter(|_| is_told),
             "newText": (page == FindPage::Replace).then(|| self.new_text_box.field.read(app).text()),
             "lookIn": self.service.read(app).shown_look_in(app).1.ok().map(String::from),
             "lookInText": self.look_in_box.field.read(app).text(),
             "fileTypes": self.file_types_box.field.read(app).text(),
-            "appendWindow": self.append_label(app),
+            "appendWindow": AgentPermissions::read(app, &append_label).cloned().unwrap_or_else(|words| words),
             "openList": self.open_list.as_ref().map(|list| list.control.id()),
             "expressions": self.listed_expressions().map(ExpressionTarget::state),
-            "message": self.message.as_ref().map(|(message, _)| message),
+            "message": self.message.as_ref().filter(|_| is_told).map(|(message, _)| message),
             "hasMovingLine": self.has_moving_line(app),
             "focusedControl": self.focused_state(app),
             "controls": self.controls_state(app),
-        })
+        });
+        if let Some((fields, words)) = state.as_object_mut().zip(withheld) {
+            fields.insert("withheld".to_owned(), words.into());
+        }
+        state
     }
 
     /// Returns the control with the focus, while the window can be seen: the one whose list is open, or else the one that has it itself.

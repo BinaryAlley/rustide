@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use gpui::{AppContext as _, Entity, TestAppContext};
+use rustide_commands::Guarded;
 use rustide_text_search::{TextPattern, TextQuery};
 use rustide_user_interface::{DocumentFocus, DocumentWell, SolutionService, StatePart, StatusMessage};
 use rustide_workspace::HostLaunchOptions;
@@ -29,7 +30,7 @@ fn find_with_a_pattern_that_is_too_large(context: &TestAppContext) -> (Entity<Fi
     let expression = r"(\w{1000}){1000}".to_owned();
     let query = TextQuery { text: expression.clone(), should_match_case: true, should_match_whole_word: false, should_use_expressions: true };
     let choices = SearchChoices {
-        query,
+        query: Guarded::open(query),
         look_in: LookIn::AllOpenDocuments,
         file_types: FileTypes::DEFAULT,
         should_include_miscellaneous_files: true,

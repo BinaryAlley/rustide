@@ -1,6 +1,7 @@
 //! The [`SearchChoices`] type, and the settings that keep it (FINDFILES-007).
 
 use gpui::App;
+use rustide_commands::Guarded;
 use rustide_text_search::TextQuery;
 use rustide_user_interface::{NewText, Setting, SettingsRegistry, SharedSearch};
 
@@ -30,8 +31,8 @@ const INCLUDE_SUBFOLDERS: Setting<bool> = Setting {
 /// What a search is told: what to look for and where. Those of the user's last search are kept for the next one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SearchChoices {
-    /// What to look for.
-    pub(crate) query: TextQuery,
+    /// What to look for, with what an agent needs to read it.
+    pub(crate) query: Guarded<TextQuery>,
     /// Where to look.
     pub(crate) look_in: LookIn,
     /// Which part of the current document is searched.
@@ -70,6 +71,16 @@ impl SearchChoices {
             should_include_miscellaneous_files: SettingsRegistry::get(app, &INCLUDE_MISCELLANEOUS_FILES),
             should_include_subfolders: SettingsRegistry::get(app, &INCLUDE_SUBFOLDERS),
         }
+    }
+
+    /// Returns the text to look for, as guarded as it is.
+    pub(crate) fn text(&self) -> Guarded<String> {
+        self.query.with_value(self.query.unguarded().text.clone())
+    }
+
+    /// Looks for `text` instead, with the options as they are.
+    pub(crate) fn set_text(&mut self, text: Guarded<String>) {
+        self.query = text.map(|wanted| TextQuery { text: wanted, ..self.query.unguarded().clone() });
     }
 
     /// Returns where the user chose last to look.
@@ -111,12 +122,12 @@ impl SearchChoices {
         Self::keep_include_miscellaneous_files(app, self.should_include_miscellaneous_files);
         Self::keep_include_subfolders(app, self.should_include_subfolders);
         self.file_types.keep_choice(app);
-        SharedSearch::keep_options(app, &self.query);
+        SharedSearch::keep_options(app, self.query.unguarded());
     }
 
     /// Keeps the choices as the user's last ones.
     pub(crate) fn keep(&self, app: &mut App) {
-        SharedSearch::keep_text(app, &self.query.text);
+        SharedSearch::keep_text(app, self.text());
         self.file_types.keep(app);
         if let LookIn::Folders(folders) = &self.look_in {
             folders.keep(app);

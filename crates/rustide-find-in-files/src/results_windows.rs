@@ -5,8 +5,8 @@ use std::{mem, rc::Rc};
 use gpui::{App, AppContext as _, Context, Entity, Subscription};
 use rustide_commands::{CommandId, CommandOrigin};
 use rustide_user_interface::{
-    CommandDispatcher, CommandHandler, DefaultPlace, DockingEvent, DockingService, GroupPlace, RegistrationError, SettingsRegistry, StateRegistry,
-    ToolWindowEntry, ToolWindowId, ToolWindowInUse, add_tool_window, show_tool_window, tool_window,
+    AgentPermissions, CommandDispatcher, CommandHandler, DefaultPlace, DockingEvent, DockingService, GroupPlace, RegistrationError, SettingsRegistry,
+    StateRegistry, ToolWindowEntry, ToolWindowId, ToolWindowInUse, add_tool_window, show_tool_window, tool_window,
 };
 use serde_json::{Value, json};
 
@@ -89,7 +89,7 @@ pub(crate) fn register_results_windows(service: &Entity<FindInFiles>, docking: &
     StateRegistry::register(
         app,
         RESULTS_WINDOWS_STATE,
-        "The windows with results of Find in Files, in the order of their numbers: each with its number, its tool window, its title, whether its results are kept when something else is searched for, whether it was used last, and its toolbar, where isEnabled says what can be done in that window. The commands of Find in Files act on that one, and the other states of the results show it. The toolbar is null while the results are kept from AI agents.",
+        "The windows with results of Find in Files, in the order of their numbers: each with its number, its tool window, its title, whether its results are kept when something else is searched for, whether it was used last, and its toolbar, where isEnabled says what can be done in that window. The commands of Find in Files act on that one, and the other states of the results show it. The toolbar is null while the results are kept from AI agents, and a title that names a text which is kept from them says so instead.",
         Rc::new(move |reader_app| listed.read(reader_app).state(reader_app)),
     )
     .map_err(|id| RegistrationError::DuplicateState { id })
@@ -182,7 +182,7 @@ impl ResultsWindows {
             let (id, new_title) = (window.tool_window, title(search));
             let takes_focus = search.is_some_and(|shown| shown.is_of_the_user && shown.new_text.is_none());
             let shown = self.docking.update(context, |docking_service, docking_context| {
-                docking_service.set_title(id, new_title, docking_context)?;
+                docking_service.set_guarded_title(id, new_title.map(Into::into), docking_context)?;
                 if operation.is_some() && !takes_focus { docking_service.bring_forward(id, docking_context) } else { Ok(()) }
             });
             let focused = if takes_focus { show_tool_window(&self.docking, id, context) } else { Ok(()) };
@@ -221,10 +221,11 @@ impl ResultsWindows {
         let used_last = self.service.read(app).used_last();
         let of_window = |window: &AddedWindow| {
             let set = window.set.read(app);
+            let shown_title = title(set.search.as_ref());
             json!({
                 "window": set.number,
                 "toolWindow": window.tool_window.as_str(),
-                "title": title(set.search.as_ref()),
+                "title": AgentPermissions::read(app, &shown_title).cloned().unwrap_or_else(|withheld| withheld),
                 "isKept": set.is_kept,
                 "isUsedLast": window.set == *used_last,
                 // What is enabled there tells whether something was found.

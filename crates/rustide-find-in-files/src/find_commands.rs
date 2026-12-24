@@ -259,7 +259,7 @@ pub(crate) fn register_find_commands(app: &mut App, service: &Entity<FindInFiles
             ResultSet::go_to_neighbor(&results, is_forward, handler_app)
         });
         CommandDispatcher::register(app, Command::new(id, label).with_shortcut(shortcut), Some(go_to_neighbor))?;
-        enable_while(app, id, service, |_, set, _| set.has_results());
+        enable_while_told(app, id, service, ResultSet::has_results);
     }
     Ok(())
 }
@@ -351,6 +351,17 @@ pub(crate) fn enable_while(app: &mut App, id: CommandId, service: &Entity<FindIn
     CommandDispatcher::set_tool_window_enablement(app, id, enablement);
 }
 
+/// Enables the command `id` as [`enable_while`] does while `condition` holds for the results, which tells something of them. For an agent from which they are
+/// withheld it is enabled always, and refuses by itself (DEBUGRUN-082).
+pub(crate) fn enable_while_told(app: &mut App, id: CommandId, service: &Entity<FindInFiles>, condition: fn(&ResultSet) -> bool) {
+    let asked = service.clone();
+    let enablement: ToolWindowCommandEnablement = Rc::new(move |tool_window, enabled_app| {
+        let set = results_in(asked.read(enabled_app), tool_window).read(enabled_app);
+        condition(set) || set.check_reading(enabled_app).is_err()
+    });
+    CommandDispatcher::set_tool_window_enablement(app, id, enablement);
+}
+
 /// Returns what the argument `selection` says becomes of the other rows: they are unselected when it is left out.
 fn selection_change(arguments: &CommandArguments) -> Result<SelectionChange, String> {
     let Some(text) = arguments.get("selection") else { return Ok(SelectionChange::Only) };
@@ -390,7 +401,7 @@ fn request_of(service: &Entity<FindInFiles>, arguments: &CommandArguments, app: 
     let parts: Option<SearchedParts> = arguments.get("searchedParts").map(str::parse).transpose()?;
     let part = parts.map(|searched| (searched, arguments.get("partLabel").unwrap_or_default().to_owned()));
     Ok(SearchRequest {
-        choices: choices_of(arguments, base)?,
+        choices: choices_of(arguments, base, app)?,
         is_apart,
         part,
         tool_window: arguments.get("toolWindow").map(str::to_owned),
@@ -405,9 +416,9 @@ fn request_of(service: &Entity<FindInFiles>, arguments: &CommandArguments, app: 
 ///
 /// # Errors
 ///
-/// Returns which argument makes no sense.
-fn choices_of(arguments: &CommandArguments, mut choices: SearchChoices) -> Result<SearchChoices, String> {
-    choices.query = SharedSearch::query_with(choices.query, arguments)?;
+/// Returns which argument makes no sense, or that an agent may not read the text that it would search for.
+fn choices_of(arguments: &CommandArguments, mut choices: SearchChoices, app: &App) -> Result<SearchChoices, String> {
+    choices.query = SharedSearch::query_with(app, choices.query, arguments)?;
     if let Some(name) = arguments.get("lookIn") {
         choices.look_in = LookIn::from_argument(name)?;
     }

@@ -214,7 +214,7 @@ impl FindWindow {
 
     /// Returns the row below Append Results with the window that results are added to.
     fn render_append_window(&self, theme: &Theme, window: &Window, context: &Context<'_, Self>) -> Div {
-        let shown = (self.append_label(context), "find-window-append-window", &self.append_box);
+        let shown = (self.append_label(context).unguarded().clone(), "find-window-append-window", &self.append_box);
         let append_box = self.render_drop_down_box(FindChoice::AppendWindow, shown, window, context);
         Self::render_labelled(FindChoice::AppendWindow, append_box, theme)
     }

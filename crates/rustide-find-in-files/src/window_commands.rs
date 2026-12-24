@@ -12,7 +12,7 @@ use crate::{
     column_filters::FilteredColumn,
     file_filter::FileFilter,
     find_choice::FindChoice,
-    find_commands::enable_while,
+    find_commands::{enable_while, enable_while_told},
     grouping::{GROUP_BY_SETTING, GroupLevel, Grouping, LIST_VIEW_SETTING},
     look_in::LookIn,
     result_columns::{COLUMNS, COLUMNS_SETTING, with_toggled},
@@ -215,6 +215,10 @@ pub(crate) fn register_window_commands(app: &mut App, service: &Entity<FindInFil
             return Ok(());
         }
         let choice = FindChoice::from_name(name).ok_or_else(|| format!("There is no choice called \"{name}\"."))?;
+        if let (FindChoice::Text, Some(text)) = (choice, arguments.guarded("value")) {
+            FindInFiles::change_text(&changed, text.clone(), handler_app);
+            return Ok(());
+        }
         FindInFiles::change_choice(&changed, choice, arguments.get("value").unwrap_or_default(), handler_app)
     });
     let set_command = Command::new(SET_CHOICE, "Set Find Choice")
@@ -228,7 +232,7 @@ pub(crate) fn register_window_commands(app: &mut App, service: &Entity<FindInFil
     let copy: CommandHandler = Rc::new(move |_, handler_app| copied.read(handler_app).used_last().read(handler_app).copy_selected(handler_app));
     let copy_command = Command::new(COPY, "Copy").with_shortcut("Ctrl+C").with_shortcut_context(RESULTS_KEY_CONTEXT).with_icon("copy");
     CommandDispatcher::register(app, copy_command, Some(copy))?;
-    enable_while(app, COPY, service, |_, set, _| set.has_selected_result());
+    enable_while_told(app, COPY, service, ResultSet::has_selected_result);
     register_filter_commands(app, service)?;
     register_column_commands(app, service)?;
     register_column_filter_commands(app, service, show_column_filter)?;
@@ -307,7 +311,7 @@ fn register_filter_commands(app: &mut App, service: &Entity<FindInFiles>) -> Res
         Ok(())
     });
     CommandDispatcher::register(app, Command::new(CLEAR_ALL_FILTERS, "Clear All Filters").with_icon("clear-all-filters"), Some(clear))?;
-    enable_while(app, CLEAR_ALL_FILTERS, service, |_, set, _| set.has_filters_to_clear());
+    enable_while_told(app, CLEAR_ALL_FILTERS, service, ResultSet::has_filters_to_clear);
     let kept = service.clone();
     let keep: CommandHandler = Rc::new(move |_, handler_app| kept.update(handler_app, FindInFiles::toggle_kept));
     CommandDispatcher::register(app, Command::new(KEEP_RESULTS, "Keep Results").with_icon("status-padlock"), Some(keep))?;
@@ -339,6 +343,8 @@ fn register_column_filter_commands(app: &mut App, service: &Entity<FindInFiles>,
         let column = FilteredColumn::from_arguments(arguments)?;
         let is_shown = arguments.get("isShown").and_then(|value| value.parse().ok()).ok_or_else(|| "isShown is either true or false.".to_owned())?;
         let results = filtered.read(handler_app).used_last().clone();
+        // Whether there is such a value tells what was found.
+        results.read(handler_app).check_reading(handler_app)?;
         results.update(handler_app, |this, context| this.filter_column(column, arguments.get("value"), is_shown, context))
     });
     let filter_command = Command::new(FILTER_COLUMN, "Filter Find Results by Column").with_parameters(COLUMN_FILTER_PARAMETERS);

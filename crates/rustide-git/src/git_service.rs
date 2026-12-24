@@ -570,13 +570,11 @@ impl RunningOperationStatus {
     }
 }
 
-/// The status bar's text before an operation named itself there, and the text that named it (GITBASE-031).
+/// What the status bar showed before an operation named itself there, and the text that named it (GITBASE-031).
 #[derive(Debug)]
 struct NamedStatusText {
-    /// The text the status bar showed before.
-    before_text: SharedString,
-    /// The command a click on that text ran, if any.
-    before_command: Option<CommandId>,
+    /// What the status bar showed before.
+    before: StatusMessage,
     /// The text that named the operation.
     shown_text: SharedString,
 }
@@ -1869,10 +1867,7 @@ impl GitService {
         if StatusMessage::text(context) != named.shown_text || StatusMessage::command(context).is_some() {
             return;
         }
-        match named.before_command {
-            Some(command) => StatusMessage::set_with_command(context, named.before_text, command),
-            None => StatusMessage::set(context, named.before_text),
-        }
+        StatusMessage::restore(context, named.before);
     }
 
     /// Returns the state `git.repository`.
@@ -3774,11 +3769,10 @@ impl GitService {
                     return;
                 }
                 this.progress.running_is_long = true;
-                let before_text = StatusMessage::text(update_context);
-                let before_command = StatusMessage::command(update_context);
+                let before = StatusMessage::current(update_context);
                 let shown_text: SharedString = this.running_text(kind).into();
                 StatusMessage::set(update_context, shown_text.clone());
-                this.status_texts = Some(NamedStatusText { before_text, before_command, shown_text });
+                this.status_texts = Some(NamedStatusText { before, shown_text });
                 update_context.notify();
             });
             if named.is_err() {

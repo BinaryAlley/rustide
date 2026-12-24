@@ -42,8 +42,10 @@ impl ResultSet {
         Ok(())
     }
 
-    /// Returns the key of the row `text`, and its position among the results when it is one.
+    /// Returns the key of the row `text`, and its position among the results when it is one. An agent from which the results are withheld is told that, whether
+    /// there is such a row or not (DEBUGRUN-082).
     fn find_row(&self, text: &str, app: &App) -> Result<(ResultRowKey, Option<usize>), String> {
+        self.check_reading(app)?;
         // A result that the filters hide is still in the state, which agents read.
         let is_there = |key: &ResultRowKey| self.position_of_result(*key).is_some() || self.results.rows().position(*key).is_some();
         let key = ResultRowKey::from_text(text).filter(is_there).ok_or_else(|| format!("There is no result with the id \"{text}\"."))?;
@@ -57,9 +59,10 @@ impl ResultSet {
     ///
     /// # Errors
     ///
-    /// Returns why nothing happened.
+    /// Returns why nothing happened. For an agent from which the results are withheld that is always the same.
     pub(crate) fn go_to_neighbor(service: &Entity<Self>, is_forward: bool, app: &mut App) -> Result<(), String> {
         let this = service.read(app);
+        this.check_reading(app)?;
         let rows = this.results.rows();
         let count = rows.shown_count();
         let (mut position, mut remaining) = (this.position_to_go_on_from(is_forward), count);

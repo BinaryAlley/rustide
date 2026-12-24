@@ -2,7 +2,7 @@
 
 use std::{collections::BTreeMap, rc::Rc};
 
-use gpui::{App, AppContext as _, Context, Entity, SharedString, Subscription};
+use gpui::{App, AppContext as _, Context, Entity, Subscription};
 use rustide_commands::{CommandError, CommandId};
 use rustide_text_search::SearchOption;
 use rustide_user_interface::{
@@ -223,9 +223,13 @@ impl QuickFind {
     /// Shows the number of matches in the text that it is about in the status bar, or none when that has no open box or nothing to count.
     fn show_number(&self, context: &mut Context<'_, Self>) {
         let search = self.numbered_text(context).and_then(|text| self.searches.get(&text));
-        let number = search.and_then(|used| used.read(context).look(context)).map(|look| look.number_text());
-        let permission = search.and_then(|used| used.read(context).text.permission(context));
-        StatusMessage::set_standing_text_about(context, number.filter(|text| !text.is_empty()).map(SharedString::from), permission);
+        let number = search.and_then(|used| {
+            let numbered = used.read(context);
+            let look = numbered.look(context)?;
+            Some(numbered.guarded(&look.query, look.number_text(), context)).filter(|text| !text.unguarded().is_empty())
+        });
+        let needs = number.as_ref().map_or_default(|text| text.needs().clone());
+        StatusMessage::set_standing_text_about(context, number.map(|text| text.unguarded().into()), needs);
     }
 
     /// Tells `search` whether Find in Files still does something for its box.
@@ -257,11 +261,18 @@ impl QuickFind {
         of_documents.chain(of_tool_windows).collect()
     }
 
-    /// Returns the state of the box of `text`, with the field that says which text it is.
+    /// Returns the state of the box of `text`, with the field that says which text it is. While what the box looks for is kept from whoever reads, it has
+    /// besides that field only the words that say so and, unless that is kept as well, the last step, which can be one of the agent itself (DEBUGRUN-082).
     fn box_state(&self, text: &SearchedText, (kind, name): (&str, &str), app: &App) -> Value {
         // The small form of the box has a state of its own.
         let search = self.searches.get(text).map(|search| search.read(app)).filter(|search| search.incremental.is_none());
         let shown = search.and_then(|search| search.look(app));
+        let needs = shown.as_ref().map_or_else(|| SharedSearch::last_query(app).needs().clone(), |look| look.query.needs().clone());
+        let last_step = search.and_then(DocumentSearch::last_step).map(|step| AgentPermissions::read(app, step).map(LastStep::to_json));
+        if let Err(withheld) = AgentPermissions::check_needs(app, &needs) {
+            let step = last_step.and_then(Result::ok).map(|told| ("lastStep".to_owned(), told));
+            return [(kind.to_owned(), name.into()), ("withheld".to_owned(), withheld.into())].into_iter().chain(step).collect();
+        }
         let is_open = shown.is_some();
         let number_text = shown.as_ref().map(BoxLook::number_text).filter(|shown_number| !shown_number.is_empty());
         let closed = || BoxLook {
@@ -285,6 +296,7 @@ impl QuickFind {
             None => BoxPlace::offered(text, text.path().or(active), (false, false), app).into_iter().map(|offered| offered.to_json(offered.label())).collect(),
         };
         let searched_range = search.and_then(DocumentSearch::searched_range);
+        let query = query.unguarded();
         let mut fields =
             Map::from_iter([(kind.to_owned(), name.into()), ("isOpen".to_owned(), is_open.into()), ("text".to_owned(), query.text.clone().into())]);
         fields.extend(SearchOption::ALL.map(|option| (option.name().to_owned(), query.is_on(option).into())));
@@ -305,7 +317,7 @@ impl QuickFind {
             "hasMovingLine": takes_long,
             "error": error,
             "tooltips": tooltips,
-            "lastStep": search.and_then(DocumentSearch::last_step).map(LastStep::to_json),
+            "lastStep": last_step.map(|step| step.unwrap_or_else(|withheld| json!({ "withheld": withheld }))),
         });
         if let Value::Object(rest) = rest {
             fields.extend(rest);
@@ -337,7 +349,7 @@ pub fn register_quick_find(app: &mut App, documents: &Entity<DocumentWell>) -> R
     StateRegistry::register(
         app,
         BOXES_STATE,
-        "The box of Quick Find of each open document, and of the Output window while that shows an output: the path of the document, or the name of the output as output, whether the box is open, its text, whether capitals and small letters differ, whether only whole words match, whether the text is a regular expression, whether the box has the row for the new text, the new text, whether that takes over the capitals of what it replaces, the place that is searched, the places to choose from, each with its name, what the box calls it and whether it is implemented, where the part of the document is that is searched, from start to end in bytes, or null when it is all of it, the width of the box, the list that is open (earlier-texts, earlier-new-texts, text-expressions, new-text-expressions, find-next or places) or null, the rows of an open list of expressions, each with its text and an explanation, or null, the number of matches in the document in words as the status bar shows it for the box that was used last, or null when there is none, that number itself, which is null while they are counted and 1000000 when there are more, whether that is all of them, which match is selected, counted from 1, whether a line moves in the box because something that was started in it takes longer, what is wrong with the text or null, the tooltip of each control that the box shows, by the name of the control, or null while the box is closed, and the last Find Next, Find Previous, Replace Next or Replace All with its operation, status (running, found or not-found), message and how many matches it replaced, or null when there was none. While the box is closed, texts and options are those that were used last. The entry of an output that is kept from AI agents has only output and withheld, which says so and names the permission that the user can switch on.",
+        "The box of Quick Find of each open document, and of the Output window while that shows an output: the path of the document, or the name of the output as output, whether the box is open, its text, whether capitals and small letters differ, whether only whole words match, whether the text is a regular expression, whether the box has the row for the new text, the new text, whether that takes over the capitals of what it replaces, the place that is searched, the places to choose from, each with its name, what the box calls it and whether it is implemented, where the part of the document is that is searched, from start to end in bytes, or null when it is all of it, the width of the box, the list that is open (earlier-texts, earlier-new-texts, text-expressions, new-text-expressions, find-next or places) or null, the rows of an open list of expressions, each with its text and an explanation, or null, the number of matches in the document in words as the status bar shows it for the box that was used last, or null when there is none, that number itself, which is null while they are counted and 1000000 when there are more, whether that is all of them, which match is selected, counted from 1, whether a line moves in the box because something that was started in it takes longer, what is wrong with the text or null, the tooltip of each control that the box shows, by the name of the control, or null while the box is closed, and the last Find Next, Find Previous, Replace Next or Replace All with its operation, status (running, found or not-found), message and how many matches it replaced, or null when there was none. While the box is closed, texts and options are those that were used last. The entry of an output that is kept from AI agents has only output and withheld, which says so and names the permission that the user can switch on. The same goes for a box whose text comes from such an output, which has withheld and lastStep besides its path or output, and a last step that tells something of such an output has only withheld.",
         Rc::new(move |reader_app| quick_find.read(reader_app).boxes_state(reader_app)),
     )
     .map_err(duplicate)

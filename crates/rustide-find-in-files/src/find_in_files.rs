@@ -4,12 +4,12 @@ use std::{mem, ops::Range, path::PathBuf, rc::Rc, slice};
 
 use async_channel::Receiver;
 use gpui::{App, AppContext as _, Context, Entity, SharedString, Subscription};
-use rustide_commands::{CommandError, CommandId, CommandOrigin};
+use rustide_commands::{CommandError, CommandId, CommandOrigin, Guarded};
 use rustide_text::{TextEdit, TextVersion};
 use rustide_text_search::{TextPattern, quoted};
 use rustide_user_interface::{
-    CommandDispatcher, DocumentEdits, DocumentEditsEvent, DocumentFocus, DocumentWell, FileSearchOutcome, FileSearches, NewText, Setting, SettingsRegistry,
-    SharedSearch, SolutionService, StatePart, StateRegistry, TextStep, go_to_place, place_in_document,
+    AgentPermissions, CommandDispatcher, DocumentEdits, DocumentEditsEvent, DocumentFocus, DocumentWell, FileSearchOutcome, FileSearches, NewText, Setting,
+    SettingsRegistry, SharedSearch, SolutionService, StatePart, StateRegistry, TextStep, go_to_place, place_in_document,
 };
 use rustide_workspace::EditLog;
 use serde_json::{Value, json};
@@ -100,7 +100,7 @@ pub struct FindInFiles {
     /// The page that the window shows.
     pub(crate) page: FindPage,
     /// What the user typed into the window since the last search, or `None` while the window shows the text that was searched for last.
-    pub(crate) typed_text: Option<String>,
+    pub(crate) typed_text: Option<Guarded<String>>,
     /// What the user typed into Look in, unless that is just what the window calls the place that was chosen last (FINDFILES-082).
     pub(crate) typed_look_in: Option<String>,
     /// The file types in the window when they are too long to search with, or `None` while it shows those that the user chose last.
@@ -317,7 +317,7 @@ impl FindInFiles {
     /// Returns why it cannot be carried out.
     fn checked(&self, request: &SearchRequest, app: &mut App) -> Result<CheckedRequest, String> {
         let mut choices = request.choices.clone();
-        let pattern = TextPattern::new(&choices.query)?;
+        let pattern = SharedSearch::pattern_of(&choices.query)?;
         if FindChoice::FileTypes.fits(Some(&choices.look_in)) {
             choices.file_types.check()?;
         }
@@ -385,7 +385,7 @@ impl FindInFiles {
     fn round_to_go_on(&self, (request, choices): (&SearchRequest, &SearchChoices), direction: StepDirection, app: &App) -> Option<RoundStand> {
         let round = self.round.as_ref().filter(|_| request.goes_in_rounds)?;
         let entry = self.places.documents().read(app).active()?;
-        let is_same = round.query == choices.query && round.look_in == choices.look_in && round.direction == direction;
+        let is_same = round.query == *choices.query.unguarded() && round.look_in == choices.look_in && round.direction == direction;
         let is_there = key_of(entry.path()) == round.key && entry.selected_range(app) == Some(place_in_document(entry, &round.last, app));
         (is_same && is_there).then(|| round.stand.clone())
     }
@@ -418,7 +418,7 @@ impl FindInFiles {
         let searched = &choices;
         let replacement = ReplacementRequest {
             pattern,
-            new_text: new_text.for_query(&searched.query),
+            new_text: new_text.for_query(searched.query.unguarded()),
             files: self.places.files_in(&place, searched, context)?,
             part: if let SearchPlace::Part(part) = &place { Some(part.clone()) } else { None },
             access: self.places.access(&place, context)?,
@@ -451,7 +451,7 @@ impl FindInFiles {
         let access = self.places.access(&place, context)?;
         let description = describe(&choices, new_text);
         let selected = self.places.step_start(context).zip(self.places.active_text(context)).map(|(start, (path, text))| {
-            let replacement = new_text.for_query(&choices.query);
+            let replacement = new_text.for_query(choices.query.unguarded());
             SelectedMatch { start, path, text, pattern: pattern.clone(), new_text: replacement, files, access }
         });
         self.keep(request, &place, context);
@@ -470,6 +470,7 @@ impl FindInFiles {
         };
         let after_replacing = stand.clone().unwrap_or_else(|| selected_match.round_stand());
         let origin = CommandDispatcher::origin(context);
+        let needs = choices.query.needs().clone();
         let (key, version) = (selected_match.start.key.clone(), selected_match.text.version());
         let replacing = context.background_spawn(async move { selected_match.replace() });
         let going = context.spawn(async move |service, task_context| {
@@ -478,6 +479,7 @@ impl FindInFiles {
             task_context.update(|app| {
                 CommandDispatcher::run_for(app, origin, |step_app| {
                     let start = edit.and_then(|made| replace_selected(&this, made, (&key, version), description, step_app));
+                    let of_query = choices.query.with_value(());
                     let outcome = this.update(step_app, |updated, update_context| {
                         let taken = match start {
                             Some(behind) => course(&updated.places, (Some(behind), None), Some(after_replacing), update_context),
@@ -486,12 +488,12 @@ impl FindInFiles {
                         updated.begin_step(operation, (choices, pattern), &place, (taken, focus), update_context)
                     });
                     if let Err(message) = outcome {
-                        Self::stop_step(&this, message, step_app);
+                        Self::stop_step(&this, of_query.with_value(message), step_app);
                     }
                 });
             });
         });
-        self.follow_step(ActiveStep { operation, status: StepStatus::Running { step: None, _going: going } }, context);
+        self.follow_step(ActiveStep { operation, needs, status: StepStatus::Running { step: None, _going: going } }, context);
         Ok(operation)
     }
 
@@ -554,7 +556,7 @@ impl FindInFiles {
         StateRegistry::register(
             app,
             SEARCH_STATE,
-            "What the next search of Find in Files does when it is not told otherwise: the text, the earlier texts with the latest first, whether capitals and small letters differ, whether only whole words match, whether the text is a regular expression, where it looks, and which part of the current document; the file types, the earlier ones with the latest first, the rows of their list, each with whether it is the chosen one, and whether open documents that belong to no project are searched with the entire solution; for replacing the new text, the earlier new texts with the latest first, and whether the new text takes over capitals; whether the results of Find All are added to those of a window, and the number of that window, or null when there is none; the places to look in, each with its id, label and whether it is there now; and the last Find Next, Find Previous, Skip File or Replace Next with its operation, status (running, found, notFound, roundEnded when there is no other match in a round that visits each once, or stopped), the path, line and column of the match, and whether the search began again to get there, or null when there was none.",
+            "What the next search of Find in Files does when it is not told otherwise: the text, the earlier texts with the latest first, whether capitals and small letters differ, whether only whole words match, whether the text is a regular expression, where it looks, and which part of the current document; the file types, the earlier ones with the latest first, the rows of their list, each with whether it is the chosen one, and whether open documents that belong to no project are searched with the entire solution; for replacing the new text, the earlier new texts with the latest first, and whether the new text takes over capitals; whether the results of Find All are added to those of a window, and the number of that window, or null when there is none; the places to look in, each with its id, label and whether it is there now; and the last Find Next, Find Previous, Skip File or Replace Next with its operation, status (running, found, notFound, roundEnded when there is no other match in a round that visits each once, or stopped), the path, line and column of the match, and whether the search began again to get there, or null when there was none. A text that comes from an output which is kept from AI agents is null, and withheld says so and names the permission that the user can switch on; a step that looked for such a text has only its operation and withheld.",
             Rc::new(move |reader_app| shown.read(reader_app).search_state(reader_app)),
         )
     }
@@ -657,6 +659,7 @@ impl FindInFiles {
         let access = self.places.access(place, context)?;
         let (step, finding) = FindStep::begin(pattern, files, course, access, context.background_executor());
         let first_edit = self.edits.next_number();
+        let needs = choices.query.needs().clone();
         let going = context.spawn(async move |service, task_context| {
             let outcome = finding.await;
             let Some(this) = service.upgrade() else { return };
@@ -665,18 +668,18 @@ impl FindInFiles {
                 CommandDispatcher::run_for(app, origin, |step_app| match outcome {
                     Ok(Some(found)) => Self::go_to_match(&this, &found, &choices, (first_edit, direction, focus), step_app),
                     Ok(None) if goes_on => {
-                        SharedSearch::inform(step_app, FileSearches::NO_MORE_MATCHES);
+                        SharedSearch::inform(step_app, choices.query.with_value(FileSearches::NO_MORE_MATCHES.to_owned()));
                         Self::finish_step(&this, (StepStatus::RoundEnded, FileSearchOutcome::NotFound), step_app);
                     }
                     Ok(None) => {
-                        SharedSearch::warn(step_app, format!("\"{}\" was not found.", choices.query.quoted()));
+                        SharedSearch::warn(step_app, choices.query.with_value(format!("\"{}\" was not found.", choices.query.unguarded().quoted())));
                         Self::finish_step(&this, (StepStatus::NotFound, FileSearchOutcome::NotFound), step_app);
                     }
-                    Err(message) => Self::stop_step(&this, message, step_app),
+                    Err(message) => Self::stop_step(&this, choices.query.with_value(message), step_app),
                 });
             });
         });
-        self.follow_step(ActiveStep { operation, status: StepStatus::Running { step: Some(step), _going: going } }, context);
+        self.follow_step(ActiveStep { operation, needs, status: StepStatus::Running { step: Some(step), _going: going } }, context);
         Ok(operation)
     }
 
@@ -769,15 +772,15 @@ impl FindInFiles {
             (StepDirection::Previous, Some(_)) => "The search began again at the end of the document.",
         };
         if let Err(message) = opened {
-            Self::stop_step(service, message, app);
+            Self::stop_step(service, choices.query.with_value(message), app);
             return;
         }
         if found.has_begun_again {
-            SharedSearch::inform(app, begun_again);
+            SharedSearch::inform(app, choices.query.with_value(begun_again.to_owned()));
         }
         if let Some(stand) = found.stand.clone() {
             let SearchChoices { query, look_in, .. } = choices.clone();
-            let round = SearchRound { query, look_in, direction, key: found.key.clone(), last: start..end, stand };
+            let round = SearchRound { query: query.unguarded().clone(), look_in, direction, key: found.key.clone(), last: start..end, stand };
             service.update(app, |updated, _| updated.round = Some(round));
         }
         let status = StepStatus::Found { path: path.clone(), position: start, has_begun_again: found.has_begun_again };
@@ -785,7 +788,7 @@ impl FindInFiles {
     }
 
     /// Ends the find step, which could not look everywhere, and says why with `message` in the status bar.
-    fn stop_step(service: &Entity<Self>, message: String, app: &mut App) {
+    fn stop_step(service: &Entity<Self>, message: Guarded<String>, app: &mut App) {
         Refusal::show(app, message);
         Self::finish_step(service, (StepStatus::Stopped, FileSearchOutcome::Stopped), app);
     }
@@ -821,14 +824,17 @@ impl FindInFiles {
         }
     }
 
-    /// Returns the state of what the next search does (FINDFILES-003, FINDFILES-062).
+    /// Returns the state of what the next search does (FINDFILES-003, FINDFILES-062). A text that is kept from whoever reads is null, and `withheld` says so
+    /// (DEBUGRUN-082).
     fn search_state(&self, app: &App) -> Value {
         let SearchChoices { query, look_in, document_part, file_types, should_include_miscellaneous_files, should_include_subfolders } =
             SearchChoices::chosen_last(app);
         let file_type_row = |text: String| json!({ "isChosen": text == file_types.text(), "text": text });
         let new_text = NewText::chosen_last(app);
-        json!({
-            "text": query.text,
+        let withheld = AgentPermissions::check_needs(app, query.needs()).err();
+        let query = query.unguarded();
+        let mut state = json!({
+            "text": withheld.is_none().then_some(&query.text),
             "earlierTexts": SharedSearch::earlier_texts(app).texts(),
             "matchCase": query.should_match_case,
             "matchWholeWord": query.should_match_whole_word,
@@ -846,14 +852,22 @@ impl FindInFiles {
             "appendResults": self.should_append,
             "appendWindow": self.window_to_append_to(app).map(|set| set.read(app).number),
             "lookInChoices": self.places.to_json(app),
-            "step": self.step.as_ref().map(ActiveStep::to_json),
-        })
+            "step": self.step.as_ref().map(|step| step.to_json(app)),
+        });
+        if let Some((fields, words)) = state.as_object_mut().zip(withheld) {
+            fields.insert("withheld".to_owned(), words.into());
+        }
+        state
     }
 }
 
-/// Returns what a replacement as `choices` say by `new_text` is called (FINDFILES-057).
+/// Returns what a replacement as `choices` say by `new_text` is called (FINDFILES-057). The name stands among the steps to undo, where everybody reads it, so
+/// it leaves a guarded text out (DEBUGRUN-082).
 fn describe(choices: &SearchChoices, new_text: &NewText) -> SharedString {
-    format!("Replace '{}' with '{}'", quoted(&choices.query.text), quoted(&new_text.text)).into()
+    if !choices.query.needs().is_empty() {
+        return format!("Replace with '{}'", quoted(&new_text.text)).into();
+    }
+    format!("Replace '{}' with '{}'", quoted(&choices.query.unguarded().text), quoted(&new_text.text)).into()
 }
 
 /// Makes `edit` in the active document as a step called `name`, if that is still the one with the key `key` and its text has the version `version`. Returns

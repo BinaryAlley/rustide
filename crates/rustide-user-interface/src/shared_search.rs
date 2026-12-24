@@ -1,10 +1,10 @@
 //! The [`SharedSearch`] type, and the settings that keep it (FINDFILES-007, QUICKFIND-005).
 
-use gpui::{App, Global, SharedString};
-use rustide_commands::{CommandArguments, CommandParameter, ParameterKind};
-use rustide_text_search::{SearchOption, TextQuery};
+use gpui::{App, Global};
+use rustide_commands::{CommandArguments, CommandOrigin, CommandParameter, Guarded, ParameterKind};
+use rustide_text_search::{SearchOption, TextPattern, TextQuery};
 
-use crate::{EarlierTexts, Setting, SettingsRegistry, StatusMessage};
+use crate::{AgentPermissions, CommandDispatcher, EarlierTexts, Setting, SettingsRegistry, StatusMessage};
 
 /// The texts that were searched for last.
 const EARLIER_TEXTS: Setting<EarlierTexts> = Setting {
@@ -32,6 +32,16 @@ const USE_REGULAR_EXPRESSIONS: Setting<bool> = Setting {
 ///
 /// No feature needs another one for it: each calls [`SharedSearch::register`] when it is registered itself. What changes it is the user's own search; a search
 /// of an agent leaves it as it is (FINDFILES-064).
+///
+/// The text of a search can be a selection of a sensitive output, which is kept from AI agents (DEBUGRUN-082). So the text goes from feature to feature as a
+/// [`Guarded`] value, and this is what each feature relies on and keeps to:
+///
+/// - A feature that takes a text out of a document or a tool window guards it there with what that one needs, and keeps it guarded in its box, its running
+///   search and the arguments of a command that hands it on. [`Self::with_typed_text`] says what becomes of it while somebody types.
+/// - [`Self::keep_text`] writes down only what everybody may read. A guarded text is the last search for as long as Rustide runs and is among no earlier ones.
+/// - [`Self::query_with`] refuses an agent that searches without a text of its own while the last one is kept from it.
+/// - What a search found, that it found nothing and that it began again tells something of the text it looked through and of the text it looked for. It is
+///   guarded with the needs of both, in every state and in what is said with [`Self::inform`] and [`Self::warn`].
 #[derive(Debug, Clone, Copy)]
 pub struct SharedSearch;
 
@@ -100,34 +110,67 @@ impl SharedSearch {
     }
 
     /// Returns the text that was searched for last, with the options as they are now. The text is empty when nothing was searched for yet.
-    pub fn last_query(app: &App) -> TextQuery {
-        TextQuery {
-            text: Self::earlier_texts(app).latest().unwrap_or_default().to_owned(),
+    pub fn last_query(app: &App) -> Guarded<TextQuery> {
+        let guarded_text = app.try_global::<GuardedLastText>().and_then(|last| last.0.clone());
+        let last_text = guarded_text.unwrap_or_else(|| Guarded::open(Self::earlier_texts(app).latest().unwrap_or_default().to_owned()));
+        last_text.map(|text| TextQuery {
+            text,
             should_match_case: SettingsRegistry::get(app, &MATCH_CASE),
             should_match_whole_word: SettingsRegistry::get(app, &MATCH_WHOLE_WORD),
             should_use_expressions: SettingsRegistry::get(app, &USE_REGULAR_EXPRESSIONS),
-        }
+        })
     }
 
     /// Returns `query` with what `arguments` say instead: the text as `text`, and each option by its name ([`SearchOption::name`]) as `true` or `false`.
     ///
     /// # Errors
     ///
-    /// Returns which option has another value.
-    pub fn query_with(mut query: TextQuery, arguments: &CommandArguments) -> Result<TextQuery, String> {
-        if let Some(text) = arguments.get("text") {
-            text.clone_into(&mut query.text);
-        }
+    /// Returns which option has another value, or what an agent is told that would search for a text which it may not read.
+    pub fn query_with(app: &App, query: Guarded<TextQuery>, arguments: &CommandArguments) -> Result<Guarded<TextQuery>, String> {
+        let guarded = match arguments.guarded("text").cloned() {
+            Some(given) => given.map(|text| TextQuery { text, ..query.unguarded().clone() }),
+            None => query,
+        };
+        AgentPermissions::check_needs(app, guarded.needs())?;
+        let mut changed = guarded.unguarded().clone();
         for option in SearchOption::ALL {
             let Some(value) = arguments.get(option.name()) else { continue };
             let is_on = value.parse().map_err(|_| format!("{} is either true or false.", option.name()))?;
             match option {
-                SearchOption::MatchCase => query.should_match_case = is_on,
-                SearchOption::MatchWholeWord => query.should_match_whole_word = is_on,
-                SearchOption::UseRegularExpressions => query.should_use_expressions = is_on,
+                SearchOption::MatchCase => changed.should_match_case = is_on,
+                SearchOption::MatchWholeWord => changed.should_match_whole_word = is_on,
+                SearchOption::UseRegularExpressions => changed.should_use_expressions = is_on,
             }
         }
-        Ok(query)
+        Ok(guarded.with_value(changed))
+    }
+
+    /// Returns `text`, which was typed into a box that held `before`, as what the box holds now.
+    ///
+    /// A text of an agent and one that has nothing to do with a guarded one is open. One that a person has only changed still gives some of the guarded text
+    /// away and stays as guarded: one that begins or ends as it does, and is longer than one character.
+    pub fn with_typed_text(app: &App, before: &Guarded<String>, text: String) -> Guarded<String> {
+        let is_of_agent = matches!(CommandDispatcher::origin(app), CommandOrigin::Agent(_));
+        let earlier = before.unguarded();
+        let begins_alike = text.chars().next().is_some_and(|character| earlier.starts_with(character));
+        let ends_alike = text.chars().next_back().is_some_and(|character| earlier.ends_with(character));
+        let is_part_of_it = text == *earlier || (text.chars().nth(1).is_some() && (begins_alike || ends_alike));
+        if !is_of_agent && is_part_of_it { before.with_value(text) } else { Guarded::open(text) }
+    }
+
+    /// Returns the pattern that `query` stands for.
+    ///
+    /// # Errors
+    ///
+    /// Returns why there is none, in words that everybody may read ([`Self::reason_for_all`]).
+    pub fn pattern_of(query: &Guarded<TextQuery>) -> Result<TextPattern, String> {
+        TextPattern::new(query.unguarded()).map_err(|reason| Self::reason_for_all(query, reason))
+    }
+
+    /// Returns `reason`, for which nothing is searched for `query`, as a command answers it, which everybody may read. A reason can repeat some of the text, so
+    /// one about a guarded text is replaced by a sentence that does not.
+    pub fn reason_for_all(query: &Guarded<TextQuery>, reason: String) -> String {
+        if query.needs().is_empty() { reason } else { "The selected text cannot be searched for as it is.".to_owned() }
     }
 
     /// Returns whether a search begins with the text at hand in the editor, as the user chose it.
@@ -136,14 +179,14 @@ impl SharedSearch {
     }
 
     /// Says `message`, that a search began again at the other end, in the status bar, unless the user wants no such messages.
-    pub fn inform(app: &mut App, message: impl Into<SharedString>) {
+    pub fn inform(app: &mut App, message: impl Into<Guarded<String>>) {
         if SettingsRegistry::get(app, &Self::SHOW_INFORMATIONAL_MESSAGES) {
             Self::say(app, message.into());
         }
     }
 
     /// Says `message`, that nothing was found, in the status bar, unless the user wants no such messages.
-    pub fn warn(app: &mut App, message: impl Into<SharedString>) {
+    pub fn warn(app: &mut App, message: impl Into<Guarded<String>>) {
         if SettingsRegistry::get(app, &Self::SHOW_WARNING_MESSAGES) {
             Self::say(app, message.into());
         }
@@ -158,9 +201,9 @@ impl SharedSearch {
     }
 
     /// Shows `message` in the status bar until it is taken back or another one comes.
-    fn say(app: &mut App, message: SharedString) {
-        StatusMessage::set(app, message.clone());
-        app.set_global(SearchMessage(Some(message)));
+    fn say(app: &mut App, message: Guarded<String>) {
+        app.set_global(SearchMessage(Some(message.unguarded().clone())));
+        StatusMessage::set_guarded(app, message);
     }
 
     /// Returns the texts that the user searched for last.
@@ -168,10 +211,21 @@ impl SharedSearch {
         SettingsRegistry::get(app, &EARLIER_TEXTS)
     }
 
-    /// Makes `text` the one that was searched for last.
-    pub fn keep_text(app: &mut App, text: &str) {
-        let texts = Self::earlier_texts(app).with_latest(text);
-        SettingsRegistry::set(app, &EARLIER_TEXTS, texts);
+    /// Makes `text` the one that was searched for last. It is among the earlier ones, and in the settings file, only when everybody may read it.
+    pub fn keep_text(app: &mut App, text: impl Into<Guarded<String>>) {
+        let last = text.into();
+        let had_guarded = app.try_global::<GuardedLastText>().is_some_and(|earlier| earlier.0.is_some());
+        let guarded = (!last.needs().is_empty()).then(|| last.clone());
+        let is_guarded = guarded.is_some();
+        app.set_global(GuardedLastText(guarded));
+        if let Some(open_text) = last.into_open() {
+            let texts = Self::earlier_texts(app).with_latest(&open_text);
+            SettingsRegistry::set(app, &EARLIER_TEXTS, texts);
+        }
+        if is_guarded || had_guarded {
+            // Whoever shows the last search follows the settings, and here it changed without them.
+            SettingsRegistry::notify(SettingsRegistry::store(app), app);
+        }
     }
 
     /// Keeps `is_on` for `option` as the user's last choice.
@@ -192,8 +246,14 @@ impl SharedSearch {
     }
 }
 
+/// The text that was searched for last when it is kept from AI agents, until another one is.
+#[derive(Debug)]
+struct GuardedLastText(Option<Guarded<String>>);
+
+impl Global for GuardedLastText {}
+
 /// The last message that a search has shown in the status bar, until it is taken back.
-#[derive(Debug, Default)]
-struct SearchMessage(Option<SharedString>);
+#[derive(Default)]
+struct SearchMessage(Option<String>);
 
 impl Global for SearchMessage {}

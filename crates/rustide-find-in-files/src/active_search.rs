@@ -72,14 +72,14 @@ impl ActiveSearch {
         (!is_chosen_elsewhere).then(|| part.name())
     }
 
-    /// Returns the search as automation shows it (FINDFILES-062).
+    /// Returns the search as automation shows it (FINDFILES-062), to whoever may read all that it looked for and what it looked through.
     pub(crate) fn to_json(&self) -> Value {
         let status = match self.status {
             SearchStatus::Running { .. } => "running",
             SearchStatus::Finished => "finished",
             SearchStatus::Stopped | SearchStatus::Refused => "stopped",
         };
-        let query = &self.choices.query;
+        let query = self.choices.query.unguarded();
         let mut state = json!({
             "operation": self.operation,
             "status": status,

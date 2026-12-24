@@ -7,7 +7,7 @@ use std::{
 };
 
 use gpui::{App, Context, EventEmitter, SharedString};
-use rustide_commands::CommandId;
+use rustide_commands::{CommandId, Guarded};
 use serde_json::{Value, json};
 
 use crate::{
@@ -231,8 +231,18 @@ impl DockingService {
     ///
     /// Returns [`DockingError::UnknownToolWindow`] when no such tool window is registered.
     pub fn set_title(&mut self, id: ToolWindowId, title: impl Into<SharedString>, context: &mut Context<'_, Self>) -> Result<(), DockingError> {
+        self.set_guarded_title(id, Guarded::open(title.into()), context)
+    }
+
+    /// Does what [`Self::set_title`] does with a title that can name something which is kept from AI agents, such as a text that was selected in a sensitive
+    /// output. The state has the short title in place of one that not everybody may read.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DockingError::UnknownToolWindow`] when no such tool window is registered.
+    pub fn set_guarded_title(&mut self, id: ToolWindowId, title: Guarded<SharedString>, context: &mut Context<'_, Self>) -> Result<(), DockingError> {
         let registered = self.tool_windows.get_mut(&id).ok_or_else(|| DockingError::UnknownToolWindow { id: id.to_string() })?;
-        if registered.entry.set_title(title.into()) {
+        if registered.entry.set_title(title) {
             context.notify();
         }
         Ok(())
@@ -585,13 +595,13 @@ impl DockingService {
     }
 
     /// Returns the docking state automation shows: the layout, the registered windows, the active and slid-out ones, and the size that the slid-out one was
-    /// resized to.
+    /// resized to. A title that not everybody may read is replaced by the short one, whoever reads.
     pub fn to_json(&self) -> Value {
         json!({
             "layout": self.layout.to_json(),
             "toolWindows": self.tool_windows.iter().map(|(id, tool_window)| json!({
                 "id": id.as_str(),
-                "title": tool_window.entry.title().as_ref(),
+                "title": tool_window.entry.told_title().as_ref(),
                 "tabTitle": tool_window.entry.tab_title().as_ref(),
                 "isOpen": self.layout.is_open(*id),
             })).collect::<Vec<_>>(),

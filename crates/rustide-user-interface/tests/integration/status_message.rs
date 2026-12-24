@@ -1,7 +1,7 @@
 //! Integration tests for [`StatusMessage`]: the command that a click on the message runs.
 
 use gpui::{point, px};
-use rustide_commands::{CommandId, CommandOrigin};
+use rustide_commands::{CommandId, CommandOrigin, Guarded};
 use rustide_user_interface::{CommandDispatcher, READ_PROGRAM_OUTPUT, StateRegistry, StatusMessage};
 use serde_json::{Value, json};
 
@@ -185,4 +185,82 @@ fn take_back_when_another_message_shows_should_leave_it() {
 
     // Assert
     assert_eq!(left, [StatusMessage::READY, MESSAGE, MESSAGE]);
+}
+
+/// Shows `text` as a message that only an agent with Read Program Output may read.
+fn show_guarded(status_bar: &StatusBarShell, text: &str) {
+    let guarded = Guarded::new(text.to_owned(), Some(&READ_PROGRAM_OUTPUT));
+    status_bar.shell.context.update(|app| StatusMessage::set_guarded(app, guarded));
+}
+
+/// Returns the state of the status bar as an agent with the permissions `names_on` reads it.
+fn state_for_agent(status_bar: &StatusBarShell, names_on: &[&'static str]) -> Value {
+    let names_on = names_on.iter().copied().collect();
+    status_bar.shell.context.update(|app| {
+        CommandDispatcher::run_with_permissions(app, CommandOrigin::Agent(None), names_on, |agent_app| StateRegistry::read(agent_app, "shell.status-bar"))
+            .unwrap_or_default()
+    })
+}
+
+/// Covers DEBUGRUN-082: a person sees a guarded message, and an agent without the permission the one before it, with its command, as if nothing had come.
+#[test]
+fn set_guarded_when_an_agent_reads_the_status_bar_should_tell_it_the_message_before() {
+    // Arrange
+    let status_bar = StatusBarShell::new(|_| Vec::new(), |_| Vec::new()).expect("the shell can be set up");
+    show_message(&status_bar, Some(WORKS));
+    let before = state_for_agent(&status_bar, &[]);
+
+    // Act
+    show_guarded(&status_bar, "token7413 was not found.");
+    let (withheld, allowed) = (state_for_agent(&status_bar, &[]), state_for_agent(&status_bar, &[READ_PROGRAM_OUTPUT.name]));
+    let of_a_person = status_bar.state();
+    show_message(&status_bar, None);
+
+    // Assert
+    assert_eq!(withheld, before);
+    assert_eq!([&allowed, &of_a_person], [&json!({ "text": "token7413 was not found." }); 2]);
+    assert_eq!(state_for_agent(&status_bar, &[]), json!({ "text": MESSAGE }));
+}
+
+/// Covers DEBUGRUN-082: that a guarded message was taken back is not told either.
+#[test]
+fn take_back_when_the_message_is_guarded_should_change_nothing_for_an_agent() {
+    // Arrange
+    let status_bar = StatusBarShell::new(|_| Vec::new(), |_| Vec::new()).expect("the shell can be set up");
+    show_message(&status_bar, None);
+    show_guarded(&status_bar, "token7413 was not found.");
+
+    // Act
+    status_bar.shell.context.update(|app| StatusMessage::take_back(app, "token7413 was not found."));
+
+    // Assert
+    assert_eq!(status_bar.shell.status(), StatusMessage::READY);
+    assert_eq!(state_for_agent(&status_bar, &[]), json!({ "text": MESSAGE }));
+}
+
+/// Covers GITBASE-031 and DEBUGRUN-082: a message that comes back is as guarded as it was, and has its command again. What stands in front of it stays.
+#[test]
+fn restore_when_another_message_came_should_show_the_earlier_one_as_it_was() {
+    // Arrange
+    let status_bar = StatusBarShell::new(|_| Vec::new(), |_| Vec::new()).expect("the shell can be set up");
+    show_message(&status_bar, Some(WORKS));
+    let with_command = status_bar.shell.context.read(StatusMessage::current);
+    show_guarded(&status_bar, "token7413 was not found.");
+    let guarded = status_bar.shell.context.read(StatusMessage::current);
+
+    // Act
+    let shown = [guarded, with_command].map(|earlier| {
+        show_message(&status_bar, None);
+        status_bar.shell.context.update(|app| {
+            StatusMessage::set_standing_text(app, Some("3 of 17".into()));
+            StatusMessage::restore(app, earlier);
+        });
+        (status_bar.shell.status(), status_bar.shell.context.read(StatusMessage::command), state_for_agent(&status_bar, &[]).to_string())
+    });
+
+    // Assert
+    let [(guarded_text, guarded_command, guarded_state), (text, command, _)] = shown;
+    assert_eq!((guarded_text.as_str(), guarded_command), ("token7413 was not found.", None));
+    assert!(!guarded_state.contains("token7413") && guarded_state.contains("3 of 17"), "{guarded_state}");
+    assert_eq!((text.as_str(), command), (MESSAGE, Some(WORKS)));
 }

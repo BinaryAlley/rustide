@@ -2,6 +2,7 @@
 //! box, and each letter selects the first match from where the search began.
 
 use gpui::{App, AppContext as _, Context, Global};
+use rustide_commands::Guarded;
 use rustide_text::{Bias, ByteOffset};
 use rustide_text_search::{TextPattern, TextQuery};
 use rustide_user_interface::{SharedSearch, TextSurfaceFocus, TypingReceiver};
@@ -45,9 +46,9 @@ struct LastText(String);
 
 impl Global for LastText {}
 
-/// Returns the query for `text`, which goes by none of the options.
-const fn query_of(text: String) -> TextQuery {
-    TextQuery { text, should_match_case: false, should_match_whole_word: false, should_use_expressions: false }
+/// Returns the query for `text`, which somebody has typed and which goes by none of the options.
+fn query_of(text: String) -> Guarded<TextQuery> {
+    Guarded::open(TextQuery { text, should_match_case: false, should_match_whole_word: false, should_use_expressions: false })
 }
 
 impl DocumentSearch {
@@ -76,13 +77,13 @@ impl DocumentSearch {
     /// Adds `typed` to the text of the search that runs, and selects the first match of it.
     fn type_incrementally(&mut self, typed: &str, context: &mut Context<'_, Self>) {
         if let Some(query) = self.box_query() {
-            self.search_incrementally(format!("{}{typed}", query.text), context);
+            self.search_incrementally(format!("{}{typed}", query.unguarded().text), context);
         }
     }
 
     /// Takes the last letter back, and searches again from where the search began. Without a text nothing happens.
     pub(crate) fn take_letter_back(&mut self, context: &mut Context<'_, Self>) {
-        if let Some(mut text) = self.box_query().map(|query| query.text.clone())
+        if let Some(mut text) = self.box_query().map(|query| query.unguarded().text.clone())
             && text.pop().is_some()
         {
             self.search_incrementally(text, context);
@@ -97,7 +98,7 @@ impl DocumentSearch {
             return;
         }
         self.look_for(query.clone(), false, context);
-        if !query.text.is_empty() {
+        if !query.unguarded().text.is_empty() {
             self.add_incremental_step(direction, query, StepStart::Incremental, context);
         }
     }
@@ -105,7 +106,7 @@ impl DocumentSearch {
     /// Goes to the next match in `direction`. A search without a text takes the last one, and goes the way in which it began.
     pub(crate) fn go_on_incrementally(&mut self, direction: StepDirection, context: &mut Context<'_, Self>) {
         let Some(query) = self.box_query().cloned() else { return };
-        if !query.text.is_empty() {
+        if !query.unguarded().text.is_empty() {
             self.add_incremental_step(direction, query, StepStart::Caret, context);
         } else if let Some(last) = context.try_global::<LastText>().map(|last| last.0.clone()) {
             self.search_incrementally(last, context);
@@ -113,9 +114,9 @@ impl DocumentSearch {
     }
 
     /// Adds the step to a match of `query` that lies in `direction` from `start`.
-    fn add_incremental_step(&mut self, direction: StepDirection, query: TextQuery, start: StepStart, context: &mut Context<'_, Self>) {
+    fn add_incremental_step(&mut self, direction: StepDirection, query: Guarded<TextQuery>, start: StepStart, context: &mut Context<'_, Self>) {
         // Letters are not an expression, so nothing can be wrong with them.
-        if let Ok(pattern) = TextPattern::new(&query) {
+        if let Ok(pattern) = TextPattern::new(query.unguarded()) {
             SharedSearch::take_message_back(context);
             self.steps.push_back(SearchStep::new(StepGoal::SelectIncrementally(direction), (query, pattern), start));
             self.go_on(context);
@@ -125,10 +126,10 @@ impl DocumentSearch {
     /// Ends the search as `end` says, with the small form of the box. Its text joins the earlier ones (QUICKFIND-005).
     pub(crate) fn end_incremental(&mut self, end: IncrementalEnd, context: &mut Context<'_, Self>) {
         let Some(search) = self.incremental.take() else { return };
-        if let Some(text) = self.box_query().map(|query| query.text.clone()).filter(|text| !text.is_empty()) {
-            SharedSearch::keep_text(context, &text);
+        if let Some(text) = self.box_query().map(|query| query.clone().map(|known| known.text)).filter(|text| !text.unguarded().is_empty()) {
+            SharedSearch::keep_text(context, text.clone());
             if end == IncrementalEnd::Accepted {
-                context.set_global(LastText(text));
+                context.set_global(LastText(text.unguarded().clone()));
             }
         }
         self.surface.set_typing_receiver(None, context);
@@ -160,7 +161,7 @@ impl DocumentSearch {
         self.incremental.as_ref()?;
         let open = self.open.as_ref()?;
         let matches = self.text_now(app).and_then(|now| open.matches_at(now.version));
-        Some(!open.query.text.is_empty() && matches.is_none_or(|found| !found.ranges().is_empty()))
+        Some(!open.query.unguarded().text.is_empty() && matches.is_none_or(|found| !found.ranges().is_empty()))
     }
 
     /// Returns the state of the search that runs, or `None` when none does.
@@ -168,7 +169,7 @@ impl DocumentSearch {
         let search = self.incremental.as_ref()?;
         Some(json!({
             "path": self.text.path().map(|path| path.display().to_string()),
-            "text": self.box_query().map_or_default(|query| query.text.as_str()),
+            "text": self.box_query().map_or_default(|query| query.unguarded().text.as_str()),
             "isBackwards": search.direction == StepDirection::Previous,
             "isFound": self.finds_incrementally(app),
         }))

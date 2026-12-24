@@ -1,7 +1,7 @@
 //! What the window "Find and Replace" shows and how the user changes it (FINDFILES-003, FINDFILES-005, FINDFILES-061).
 
 use gpui::{App, Context, Entity};
-use rustide_commands::CommandOrigin;
+use rustide_commands::{CommandOrigin, Guarded};
 use rustide_editor::text_at_hand;
 use rustide_text_search::MAXIMUM_TEXT_LENGTH;
 use rustide_user_interface::{CommandDispatcher, NewText, SharedSearch};
@@ -16,7 +16,7 @@ impl FindInFiles {
     pub(crate) fn shown_choices(&self, app: &App) -> SearchChoices {
         let mut choices = SearchChoices::chosen_last(app);
         if let Some(typed) = &self.typed_text {
-            choices.query.text.clone_from(typed);
+            choices.set_text(typed.clone());
         }
         if let Some(typed) = &self.typed_file_types {
             choices.file_types.clone_from(typed);
@@ -84,7 +84,7 @@ impl FindInFiles {
                 let page = FindPage::from_name(value).ok_or_else(|| format!("There is no page called \"{value}\"."))?;
                 service.update(app, |this, context| this.show_page(page, context));
             }
-            FindChoice::Text => service.update(app, |this, context| this.show_text(Some(value.to_owned()), context)),
+            FindChoice::Text => Self::change_text(service, Guarded::open(value.to_owned()), app),
             FindChoice::NewText => service.update(app, |this, context| {
                 this.typed_new_text = Some(value.to_owned());
                 context.notify();
@@ -135,6 +135,14 @@ impl FindInFiles {
         Ok(())
     }
 
+    /// Changes the text to search for without searching. One that comes guarded from another feature stays so, and any other is what the user made of the text
+    /// that the window shows ([`SharedSearch::with_typed_text`]).
+    pub(crate) fn change_text(service: &Entity<Self>, text: Guarded<String>, app: &mut App) {
+        let shown = service.read(app).shown_choices(app).text();
+        let changed = if text.needs().is_empty() { SharedSearch::with_typed_text(app, &shown, text.unguarded().clone()) } else { text };
+        service.update(app, |this, context| this.show_text(Some(changed), context));
+    }
+
     /// Puts the text into the window that the user most likely looks for: the one selected in the active document, or the word at its caret, or else the last
     /// one (FINDFILES-005), which it also is when the user does not want it from the editor (FINDFILES-077). When an agent opens the window, the text stays as
     /// the user has it (FINDFILES-064).
@@ -151,7 +159,7 @@ impl FindInFiles {
             let (text, selected) = (entry.text_snapshot(context)?, entry.selected_range(context)?);
             text_at_hand(&text, (selected.start, selected.end), MAXIMUM_TEXT_LENGTH)
         });
-        self.show_text(at_hand, context);
+        self.show_text(at_hand.map(Guarded::open), context);
     }
 
     /// Puts the text and the options of the search that the results belong to into the window, on the page for finding, or on that for replacing with the new
@@ -175,12 +183,12 @@ impl FindInFiles {
             self.typed_new_text = Some(new_text.text);
             self.page = FindPage::Replace;
         }
-        self.show_text(Some(choices.query.text), context);
+        self.show_text(Some(choices.text()), context);
         Ok(())
     }
 
     /// Shows `text` in the window, or the text that was searched for last.
-    fn show_text(&mut self, text: Option<String>, context: &mut Context<'_, Self>) {
+    fn show_text(&mut self, text: Option<Guarded<String>>, context: &mut Context<'_, Self>) {
         self.typed_text = text;
         context.notify();
     }

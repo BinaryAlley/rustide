@@ -2,7 +2,7 @@
 //! match (QUICKFIND-035).
 
 use gpui::{App, Context, Entity};
-use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
+use rustide_commands::{CommandArguments, CommandId, CommandOutcome, Guarded};
 use rustide_text_search::{SearchOption, TextQuery};
 use rustide_user_interface::{CommandDispatcher, FileSearchEnd, FileSearchOutcome, FileSearches, NewText, SharedSearch};
 
@@ -37,7 +37,7 @@ pub(crate) fn find_in_place(
     quick_find: &Entity<QuickFind>,
     search: &Entity<DocumentSearch>,
     direction: StepDirection,
-    (query, place): (TextQuery, BoxPlace),
+    (query, place): (Guarded<TextQuery>, BoxPlace),
     app: &mut App,
 ) -> Result<u64, String> {
     let command = match direction {
@@ -59,7 +59,7 @@ pub(crate) fn replace_next_in_place(
     quick_find: &Entity<QuickFind>,
     search: &Entity<DocumentSearch>,
     new_text: &NewText,
-    (query, place): (TextQuery, BoxPlace),
+    (query, place): (Guarded<TextQuery>, BoxPlace),
     app: &mut App,
 ) -> Result<u64, String> {
     let focus = search.read(app).focus_place(app);
@@ -77,7 +77,7 @@ pub(crate) fn replace_all_in_place(
     quick_find: &Entity<QuickFind>,
     search: &Entity<DocumentSearch>,
     new_text: &NewText,
-    (query, place): (TextQuery, BoxPlace),
+    (query, place): (Guarded<TextQuery>, BoxPlace),
     app: &mut App,
 ) -> Result<u64, String> {
     let arguments = with_new_text(search_arguments(&query, place), new_text);
@@ -93,14 +93,14 @@ pub(crate) fn replace_all_in_place(
 pub(crate) fn list_in_place(
     quick_find: &Entity<QuickFind>,
     search: &Entity<DocumentSearch>,
-    (query, place): (TextQuery, BoxPlace),
+    (query, place): (Guarded<TextQuery>, BoxPlace),
     app: &mut App,
 ) -> Result<Option<u64>, String> {
     let known = search.read(app);
     let parts = known.area().filter(|_| known.place() == Some(place)).map(|area| area.parts().cloned().ok_or("The block at the caret is not known yet."));
     let arguments = match parts.transpose()? {
         // Nothing is left of it, which is no text that names parts.
-        Some(gone) if gone.is_empty() => return Err(not_found(&query)),
+        Some(gone) if gone.is_empty() => return Err(SharedSearch::reason_for_all(&query, not_found(query.unguarded()))),
         Some(searched) => {
             let of_document = search_arguments(&query, BoxPlace::CurrentDocument);
             of_document.with("searchedParts", searched.to_string()).with("partLabel", known.place_label(place, app).to_string())
@@ -140,7 +140,7 @@ pub(crate) fn follow_end(quick_find: &Entity<QuickFind>, end: FileSearchEnd<'_>,
     let status = match end.outcome {
         FileSearchOutcome::WentTo(_) | FileSearchOutcome::Listed(_) => Some(LastStepStatus::Found),
         FileSearchOutcome::NotFound if end.is_end_of_round => Some(LastStepStatus::NotFound(FileSearches::NO_MORE_MATCHES.to_owned())),
-        FileSearchOutcome::NotFound => Some(LastStepStatus::NotFound(not_found(&ended.query))),
+        FileSearchOutcome::NotFound => Some(LastStepStatus::NotFound(not_found(ended.query.unguarded()))),
         FileSearchOutcome::Stopped => None,
     };
     let replacement_count = match (ended.goal, end.outcome) {
@@ -151,7 +151,8 @@ pub(crate) fn follow_end(quick_find: &Entity<QuickFind>, end: FileSearchEnd<'_>,
     QuickFind::tell_whether_in_files(quick_find, &search, app);
     search.update(app, |this, context| {
         if let Some(operation) = ended.step() {
-            this.end_file_step(operation, status.map(|known| LastStep { operation, status: known, replacement_count }), context);
+            let step = status.map(|known| ended.query.with_value(LastStep { operation, status: known, replacement_count }));
+            this.end_file_step(operation, step, context);
         }
         if is_wanted && ended.place.is_wider() && end.outcome == FileSearchOutcome::NotFound && !end.is_end_of_round {
             this.note_found_nowhere(context);
@@ -210,11 +211,12 @@ fn start_step(
     quick_find: &Entity<QuickFind>,
     search: &Entity<DocumentSearch>,
     (command, arguments): (CommandId, &CommandArguments),
-    ((query, place), goal): ((TextQuery, BoxPlace), impl FnOnce(u64) -> FileGoal),
+    ((query, place), goal): ((Guarded<TextQuery>, BoxPlace), impl FnOnce(u64) -> FileGoal),
     app: &mut App,
 ) -> Result<u64, String> {
     let operation = run_in_files(command, arguments, app)?.ok_or("Find in Files did not start.")?;
     let text = search.read(app).text.clone();
+    let of_query = query.with_value(());
     let (step, made) = quick_find.update(app, |this, _| {
         let step = this.next_operation();
         let made = goal(step);
@@ -223,7 +225,8 @@ fn start_step(
     });
     let replacement_count = matches!(made, FileGoal::Replace { .. }).then_some(0);
     QuickFind::tell_whether_in_files(quick_find, search, app);
-    search.update(app, |this, context| this.begin_file_step(LastStep { operation: step, status: LastStepStatus::Running, replacement_count }, context));
+    let begun = of_query.with_value(LastStep { operation: step, status: LastStepStatus::Running, replacement_count });
+    search.update(app, |this, context| this.begin_file_step(begun, context));
     Ok(step)
 }
 
@@ -241,15 +244,16 @@ fn run_in_files(command: CommandId, arguments: &CommandArguments, app: &mut App)
     }
 }
 
-/// Returns the arguments with which Find in Files looks for `query` in `place`, and leaves alone what the user has in its window.
-fn search_arguments(query: &TextQuery, place: BoxPlace) -> CommandArguments {
-    let named = CommandArguments::default().with("text", query.text.clone()).with("lookIn", place.name()).with("isApart", "true");
-    SearchOption::ALL.into_iter().fold(named, |given, option| given.with(option.name(), query.is_on(option).to_string()))
+/// Returns the arguments with which Find in Files looks for `query` in `place`, and leaves alone what the user has in its window. The text goes on as guarded
+/// as it is.
+fn search_arguments(query: &Guarded<TextQuery>, place: BoxPlace) -> CommandArguments {
+    let named = CommandArguments::default().with_guarded("text", query.clone().map(|known| known.text)).with("lookIn", place.name()).with("isApart", "true");
+    SearchOption::ALL.into_iter().fold(named, |given, option| given.with(option.name(), query.unguarded().is_on(option).to_string()))
 }
 
 /// Returns the same for a step that begins where the box of `search` does, while the focus is at `focus`. It belongs to a round that ends, and it goes from
 /// text to text with the step, stays in a tool window, and goes from box to box with [`take_box_along`].
-fn step_arguments(search: &Entity<DocumentSearch>, (query, place): (&TextQuery, BoxPlace), focus: FocusPlace, app: &App) -> CommandArguments {
+fn step_arguments(search: &Entity<DocumentSearch>, (query, place): (&Guarded<TextQuery>, BoxPlace), focus: FocusPlace, app: &App) -> CommandArguments {
     let arguments = search_arguments(query, place).with("moveFocus", (focus == FocusPlace::Document).to_string()).with("goesInRounds", "true");
     let known = search.read(app);
     // From a tool window the steps begin at the caret of the active document.
@@ -284,7 +288,7 @@ impl QuickFind {
 
 impl DocumentSearch {
     /// Makes `step`, which runs in files, the last one.
-    fn begin_file_step(&mut self, step: LastStep, context: &mut Context<'_, Self>) {
+    fn begin_file_step(&mut self, step: Guarded<LastStep>, context: &mut Context<'_, Self>) {
         SharedSearch::take_message_back(context);
         self.last_step = Some(step);
         context.emit(BoxUsed);
@@ -292,8 +296,8 @@ impl DocumentSearch {
     }
 
     /// Makes `ended` what became of the step `operation`, or forgets the step when it was stopped. It changes nothing when there was another step since.
-    fn end_file_step(&mut self, operation: u64, ended: Option<LastStep>, context: &mut Context<'_, Self>) {
-        if self.last_step.as_ref().is_some_and(|last| last.operation == operation) {
+    fn end_file_step(&mut self, operation: u64, ended: Option<Guarded<LastStep>>, context: &mut Context<'_, Self>) {
+        if self.last_step.as_ref().is_some_and(|last| last.unguarded().operation == operation) {
             self.last_step = ended;
             context.notify();
         }
