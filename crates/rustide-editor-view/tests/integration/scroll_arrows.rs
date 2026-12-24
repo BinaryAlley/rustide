@@ -8,7 +8,7 @@ use rustide_theme::Theme;
 use serde_json::{Value, json};
 
 use crate::{
-    horizontal_scroll_bar::{THUMB, beside, first_line_inside, is_near, wide_peek_shell, wide_shell},
+    horizontal_scroll_bar::{THUMB, TRACK, beside, first_line_inside, is_near, wide_peek_shell, wide_shell},
     peek_definition::peek,
     split_editor::{bounds, drag, shell_with_navigation_bar},
     text_surface_shell::{SurfaceShell, numbered_lines},
@@ -25,9 +25,6 @@ const LEFT: &str = "editor-scroll-arrow-left";
 
 /// The arrow at its right end.
 const RIGHT: &str = "editor-scroll-arrow-right";
-
-/// The part of the horizontal scroll bar that the thumb moves in.
-const TRACK: &str = "editor-horizontal-scroll-track";
 
 /// The horizontal scroll bar with its arrows.
 const BAR: &str = "editor-horizontal-scroll-bar";

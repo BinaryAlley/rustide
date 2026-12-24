@@ -357,12 +357,13 @@ fn scroll_bar_when_pressed_or_dragged_should_scroll_the_view() {
     let window = show(&mut context, &editor);
     let bar = editor.read_with(window, |view, _| view.text_bounds.get().map(|bounds| (bounds.right() + px(5.0), bounds.origin.y, bounds.bottom())));
     let (bar_x, top, bottom) = bar.expect("the editor was drawn");
+    let arrow = window.debug_bounds("editor-scroll-arrow-up").expect("the arrow is drawn").size.height;
     let scroll_top = |visual: &mut VisualTestContext| editor.read_with(visual, |view, _| view.scroll_top);
 
     // Act
-    press(window, point(bar_x, bottom - px(5.0)), 1, Modifiers::none());
+    press(window, point(bar_x, bottom - arrow - px(5.0)), 1, Modifiers::none());
     let paged = scroll_top(window);
-    let thumb = point(bar_x, top + px(1.0) + (bottom - top) * (paged / 2_000.0));
+    let thumb = point(bar_x, top + arrow + px(1.0) + (bottom - top - arrow * 2.0) * (paged / 2_000.0));
     window.simulate_mouse_down(thumb, MouseButton::Left, Modifiers::none());
     window.simulate_mouse_move(point(bar_x, bottom), Some(MouseButton::Left), Modifiers::none());
     window.simulate_mouse_up(point(bar_x, bottom), MouseButton::Left, Modifiers::none());
@@ -826,7 +827,7 @@ fn painted_thumb(window: &mut VisualTestContext) -> Option<Bounds<Pixels>> {
 /// bar gets narrower when the caret position beside it gets longer.
 fn thumb_share(window: &mut VisualTestContext) -> Option<f32> {
     let thumb = painted_thumb(window)?;
-    Some(thumb.size.width / window.debug_bounds("editor-horizontal-scroll-bar")?.size.width)
+    Some(thumb.size.width / window.debug_bounds("editor-horizontal-scroll-track")?.size.width)
 }
 
 /// Returns how many whole columns of text fit beside the margins.

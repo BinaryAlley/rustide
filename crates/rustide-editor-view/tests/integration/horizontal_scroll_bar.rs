@@ -14,6 +14,9 @@ use crate::{
 /// The horizontal scroll bar.
 const BAR: &str = "editor-horizontal-scroll-bar";
 
+/// The part of it that the thumb moves in, between the arrows.
+pub(crate) const TRACK: &str = "editor-horizontal-scroll-track";
+
 /// Its thumb.
 pub(crate) const THUMB: &str = "editor-horizontal-scroll-thumb";
 
@@ -116,7 +119,7 @@ fn thumb_when_dragged_should_follow_the_pointer_and_scroll_the_text() {
 fn thumb_when_dragged_past_an_end_of_the_bar_should_stop_there() {
     // Arrange
     let mut shell = wide_shell("in-bottom-bar").expect("the window can be opened");
-    let (bar, thumb) = (bounds(&mut shell, BAR), bounds(&mut shell, THUMB));
+    let (track, thumb) = (bounds(&mut shell, TRACK), bounds(&mut shell, THUMB));
 
     // Act
     drag(&mut shell, thumb.center(), &[beside(thumb.center(), 5_000.0)], false);
@@ -128,10 +131,10 @@ fn thumb_when_dragged_past_an_end_of_the_bar_should_stop_there() {
     let at_the_start = bounds(&mut shell, THUMB);
 
     // Assert
-    assert!(bar.size.width > thumb.size.width, "there is room to drag: {thumb:?} in {bar:?}");
-    assert!(is_near(at_the_end.right(), bar.right()), "{at_the_end:?} in {bar:?}");
+    assert!(track.size.width > thumb.size.width, "there is room to drag: {thumb:?} in {track:?}");
+    assert!(is_near(at_the_end.right(), track.right()), "{at_the_end:?} in {track:?}");
     assert!(end_of_the_line.x > text_area.center().x && end_of_the_line.x < text_area.right(), "the widest line ends at the right: {end_of_the_line:?}");
-    assert!(is_near(at_the_start.left(), bar.left()), "{at_the_start:?} in {bar:?}");
+    assert!(is_near(at_the_start.left(), track.left()), "{at_the_start:?} in {track:?}");
 }
 
 /// Covers EDITOR-137 and EDITOR-136: when the view is scrolled past the text, a drag back to the left leaves the bar and the width of the thumb as they are,
@@ -144,7 +147,7 @@ fn thumb_when_dragged_back_from_past_the_text_should_keep_the_bar_and_its_width_
             let mut shell = SurfaceShell::new("Text.txt", &text).expect("the window can be opened");
             shell.fixture.choose_setting(LOCATION, json!(place));
             scroll_right(&mut shell, 2_000.0);
-            let (bar, thumb) = (bounds(&mut shell, BAR), bounds(&mut shell, THUMB));
+            let (bar, track, thumb) = (bounds(&mut shell, BAR), bounds(&mut shell, TRACK), bounds(&mut shell, THUMB));
             let places = [-50.0, -200.0, -400.0, -5_000.0].map(|distance| beside(thumb.center(), distance));
             let mut seen: Vec<(Bounds<Pixels>, Bounds<Pixels>)> = Vec::new();
 
@@ -160,13 +163,13 @@ fn thumb_when_dragged_back_from_past_the_text_should_keep_the_bar_and_its_width_
 
             // Assert
             let case = format!("{place}, needed at the start: {is_needed_after}");
-            assert!(is_near(thumb.right(), bar.right()) && thumb.size.width < bar.size.width, "{case}: {thumb:?} in {bar:?}");
+            assert!(is_near(thumb.right(), track.right()) && thumb.size.width < track.size.width, "{case}: {thumb:?} in {track:?}");
             for (drawn_bar, drawn_thumb) in &seen {
                 assert_eq!(*drawn_bar, bar, "{case}: the bar stays");
                 assert!(is_near(drawn_thumb.size.width, thumb.size.width), "{case}: {drawn_thumb:?}, at first {thumb:?}");
             }
             assert!(is_near(seen[0].1.left(), thumb.left() - px(50.0)), "{case}: the thumb is under the pointer: {:?}, at first {thumb:?}", seen[0].1);
-            assert!(is_near(seen[3].1.left(), bar.left()), "{case}: the thumb is at the start: {:?}", seen[3].1);
+            assert!(is_near(seen[3].1.left(), track.left()), "{case}: the thumb is at the start: {:?}", seen[3].1);
             assert_eq!(shell.window.debug_bounds(BAR).is_some(), is_needed_after, "{case}: after the release");
         }
     }
@@ -178,8 +181,8 @@ fn horizontal_scroll_bar_when_pressed_beside_the_thumb_should_scroll_by_a_page()
     for place in PLACES {
         // Arrange
         let mut shell = wide_shell(place).expect("the window can be opened");
-        let (bar, first) = (bounds(&mut shell, BAR), bounds(&mut shell, THUMB));
-        let (right_end, left_end) = (point(bar.right() - px(2.0), bar.center().y), point(bar.left() + px(2.0), bar.center().y));
+        let (track, first) = (bounds(&mut shell, TRACK), bounds(&mut shell, THUMB));
+        let (right_end, left_end) = (point(track.right() - px(2.0), track.center().y), point(track.left() + px(2.0), track.center().y));
 
         // Act
         shell.window.simulate_click(right_end, Modifiers::none());
@@ -199,7 +202,7 @@ fn horizontal_scroll_bar_when_pressed_beside_the_thumb_should_scroll_by_a_page()
         // Assert
         let moved = f32::from(second.left() - first.left());
         assert!((moved / f32::from(first.size.width) - 1.0).abs() < 0.05, "{place}: a page is as long as the thumb: {second:?} after {first:?}");
-        assert!(is_near(last.right(), bar.right()) && is_near(last.size.width, first.size.width), "{place}: at the end of the text: {last:?} in {bar:?}");
+        assert!(is_near(last.right(), track.right()) && is_near(last.size.width, first.size.width), "{place}: at the end of the text: {last:?} in {track:?}");
         assert!(is_near(back.left(), first.left()), "{place}: at the start of the text again: {back:?}");
     }
 }
@@ -242,20 +245,20 @@ fn thumb_when_it_is_that_of_a_peek_view_should_scroll_the_editor_inside() {
             let mut shell = wide_peek_shell(is_split, has_keyboard).expect("the window can be set up");
             shell.fixture.choose_setting(LOCATION, json!(place));
             shell.draw();
-            let (view, bar, first) = (bounds(&mut shell, "editor-embedded"), bounds(&mut shell, BAR), bounds(&mut shell, THUMB));
+            let (view, track, first) = (bounds(&mut shell, "editor-embedded"), bounds(&mut shell, TRACK), bounds(&mut shell, THUMB));
             let keyboard_before = peek(&shell.fixture)["hasKeyboard"].clone();
 
             // Act
             drag(&mut shell, first.center(), &[beside(first.center(), 30.0), point(first.center().x + px(60.0), view.top() - px(40.0))], true);
             let dragged = bounds(&mut shell, THUMB);
-            shell.window.simulate_click(point(bar.right() - px(2.0), bar.center().y), Modifiers::none());
+            shell.window.simulate_click(point(track.right() - px(2.0), track.center().y), Modifiers::none());
             shell.draw();
             let paged = bounds(&mut shell, THUMB);
 
             // Assert
             let case = format!("split: {is_split}, keyboard in the view: {has_keyboard}, {place}");
             assert_eq!(keyboard_before, json!(has_keyboard), "{case}");
-            assert!(view.contains(&bar.center()) && bar.contains(&first.center()), "{case}: the bar is in the view: {bar:?} in {view:?}");
+            assert!(view.contains(&track.center()) && track.contains(&first.center()), "{case}: the bar is in the view: {track:?} in {view:?}");
             assert!(is_near(dragged.left(), first.left() + px(60.0)), "{case}: dragged: {dragged:?}, before {first:?}");
             assert!(paged.left() > dragged.left() + px(10.0), "{case}: pressed beside the thumb: {paged:?} after {dragged:?}");
             assert_eq!(peek(&shell.fixture)["hasKeyboard"], json!(true), "{case}: a press in the view gives it the keyboard");
@@ -291,7 +294,7 @@ fn vertical_scroll_bar_when_it_is_that_of_a_peek_view_should_scroll_the_editor_i
         shell.window.simulate_resize(size(px(1_600.0), px(1_400.0)));
         shell.draw();
         let view = bounds(&mut shell, "editor-embedded");
-        let near_the_top = point(view.right() - px(10.0), view.top() + px(32.0));
+        let near_the_top = point(view.right() - px(10.0), bounds(&mut shell, "editor-scroll-arrow-up").bottom() + px(10.0));
 
         // Act
         drag(&mut shell, near_the_top, &[point(near_the_top.x - px(400.0), near_the_top.y + px(100.0))], true);
