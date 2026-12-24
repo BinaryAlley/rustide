@@ -1750,6 +1750,48 @@ fn insert_text_when_the_filter_reaches_two_letters_should_add_the_items_of_names
     assert_eq!(plane, Some(json!("System.Numerics")), "the namespace is shown at the row's right end");
 }
 
+/// Covers COMPLETION-023: once added, the items stay for one letter, and nothing is asked of the language service for it.
+#[test]
+fn delete_backward_when_items_of_namespaces_not_imported_were_added_should_keep_them_without_asking_again() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    let mut item_fixture = CompletionItemFixture::default();
+    let mut items = garden_items(&mut item_fixture);
+    items.push(unimported_plane(&mut item_fixture));
+    let service = service_offering(items);
+    open_with_caret(&fixture, &service, GARDEN, body()).expect("the file opens");
+    fixture.type_text("Pl");
+
+    // Act
+    fixture.run("editor.delete-backward", &[]);
+
+    // Assert
+    assert!(shown_texts(&fixture).contains(&"Plane".to_owned()), "{:?}", shown_texts(&fixture));
+    assert_eq!(expander(&fixture), Some((true, true)));
+    assert_eq!(complete_requests(&service).len(), 1, "the list has all it needs");
+}
+
+/// Covers COMPLETION-023 and COMPLETION-162.
+#[test]
+fn toggle_expander_when_one_letter_is_typed_should_add_the_items_of_namespaces_not_imported() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    let mut item_fixture = CompletionItemFixture::default();
+    let mut items = garden_items(&mut item_fixture);
+    items.push(unimported_plane(&mut item_fixture));
+    let service = service_offering(items);
+    open_with_caret(&fixture, &service, GARDEN, body()).expect("the file opens");
+    fixture.type_text("P");
+
+    // Act
+    let outcome = fixture.run("completion.toggle-expander", &[]);
+
+    // Assert
+    assert_eq!(outcome, CommandOutcome::Completed);
+    assert!(shown_texts(&fixture).contains(&"Plane".to_owned()), "{:?}", shown_texts(&fixture));
+    assert_eq!(expander(&fixture), Some((true, true)));
+}
+
 /// Covers COMPLETION-162 and COMPLETION-164.
 #[test]
 fn toggle_expander_when_run_twice_should_remove_then_restore_the_items_of_namespaces_not_imported() {

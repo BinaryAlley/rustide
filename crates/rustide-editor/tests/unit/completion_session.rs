@@ -829,6 +829,96 @@ fn is_expander_filled_when_the_filter_text_has_one_letter_should_be_false_while_
     assert!(session.is_expander_enabled());
 }
 
+/// Returns a session opened by typing `filter_text`, with an item for each name of `names`, which says whether it is from a namespace that is not imported.
+fn session_with(names: &[(&str, bool)], filter_text: &str) -> CompletionSession {
+    let mut item_fixture = CompletionItemFixture::default();
+    let items = names.iter().map(|(name, is_from_unimported_namespace)| {
+        item_fixture.create_with(CompletionItemOverrides {
+            display_text: Override::Fixed((*name).to_owned()),
+            is_from_unimported_namespace: Override::Fixed(*is_from_unimported_namespace),
+            is_preselected: Override::Fixed(false),
+            ..CompletionItemOverrides::default()
+        })
+    });
+    let list = CompletionListFixture::default().create_with(CompletionListOverrides {
+        items: Override::Fixed(items.collect()),
+        is_suggestion_mode_required: Override::Fixed(false),
+        ..CompletionListOverrides::default()
+    });
+    CompletionSession::open(list, filter_text, CompletionOpening::Typed, CompletionMode::Completion, &CompletionHistory::new())
+}
+
+/// Items of imported and other namespaces, of which some begin with P: `Partitioner` matches `P` better than `plot`, which is imported.
+const MIXED_NAMES: [(&str, bool); 5] = [("Partitioner", true), ("plot", false), ("Action", false), ("Queue", true), ("Plant", false)];
+
+/// Covers COMPLETION-023 and COMPLETION-032.
+#[test]
+fn set_filter_text_when_the_second_letter_is_deleted_should_keep_the_items_from_unimported_namespaces_behind_the_matches() {
+    // Arrange
+    let history = CompletionHistory::new();
+    let mut session = session_with(&MIXED_NAMES, "P");
+    let with_one_letter: Vec<String> = shown_names(&session).into_iter().map(str::to_owned).collect();
+    session.set_filter_text("Pa", &history);
+
+    // Act
+    session.set_filter_text("P", &history);
+
+    // Assert
+    assert_eq!(with_one_letter, ["Plant", "plot", "Action"]);
+    assert_eq!(shown_names(&session), ["Plant", "plot", "Partitioner", "Action"]);
+    assert!(session.is_expander_filled());
+}
+
+/// Covers COMPLETION-023: they stay for an empty word too, all in alphabetical order.
+#[test]
+fn set_filter_text_when_the_whole_word_is_deleted_should_keep_the_items_from_unimported_namespaces() {
+    // Arrange
+    let mut session = session_with(&MIXED_NAMES, "Pa");
+
+    // Act
+    session.set_filter_text("", &CompletionHistory::new());
+
+    // Assert
+    assert_eq!(shown_names(&session), ["Action", "Partitioner", "Plant", "plot", "Queue"]);
+}
+
+/// Covers COMPLETION-023 and COMPLETION-162.
+#[test]
+fn toggle_expander_when_one_letter_is_typed_should_add_the_matching_items_then_remove_them_for_good() {
+    // Arrange
+    let history = CompletionHistory::new();
+    let mut session = session_with(&MIXED_NAMES, "P");
+
+    // Act
+    session.toggle_expander(&history);
+    let is_filled_after_one = session.is_expander_filled() && session.is_expander_enabled();
+    let after_one: Vec<String> = shown_names(&session).into_iter().map(str::to_owned).collect();
+    session.toggle_expander(&history);
+    let after_two: Vec<String> = shown_names(&session).into_iter().map(str::to_owned).collect();
+    session.set_filter_text("Pa", &history);
+
+    // Assert
+    assert!(is_filled_after_one);
+    assert_eq!(after_one, ["Plant", "plot", "Partitioner", "Action"]);
+    assert_eq!(after_two, ["Plant", "plot", "Action"]);
+    assert!(!shown_names(&session).contains(&"Partitioner"), "a second letter does not turn the expander on again");
+    assert!(!session.is_expander_enabled());
+}
+
+/// Covers COMPLETION-032: of these items only those that match are shown for one letter.
+#[test]
+fn toggle_expander_when_no_name_begins_with_the_letter_should_not_show_items_from_unimported_namespaces() {
+    // Arrange
+    let mut session = session_with(&MIXED_NAMES, "x");
+
+    // Act
+    session.toggle_expander(&CompletionHistory::new());
+
+    // Assert
+    assert_eq!(shown_names(&session), ["Action", "Plant", "plot"]);
+    assert!(!session.is_expander_filled());
+}
+
 /// Covers COMPLETION-040.
 #[test]
 fn open_when_filter_text_matches_by_prefix_word_starts_or_inside_a_word_should_show_the_item() {

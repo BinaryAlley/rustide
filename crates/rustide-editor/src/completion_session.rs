@@ -1,6 +1,6 @@
 //! The [`CompletionSession`] type.
 
-use std::{cmp::Ordering, mem, ops::Range};
+use std::{cmp::Ordering, collections::HashSet, mem, ops::Range};
 
 use rustide_language::{CompletionItem, CompletionItemKind, CompletionList};
 
@@ -88,6 +88,17 @@ pub enum KeyDecision {
     Filter,
 }
 
+/// What the expander makes of the items from namespaces that are not imported (COMPLETION-023, COMPLETION-162).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum UnimportedItems {
+    /// They are added as soon as the word has two letters.
+    Waiting,
+    /// They are offered, whatever the word's length.
+    Added,
+    /// They are not offered.
+    Off,
+}
+
 /// An open completion list: which of its items are shown for the typed text, in which order, which is selected, and
 /// what the keys do (specs/editor/completion-list.md). It holds no drawing and no text: the editor tells it the word
 /// typed so far and does what it decides.
@@ -110,7 +121,7 @@ pub struct CompletionSession {
     /// The kinds whose filter is on.
     kind_filters: Vec<CompletionItemKind>,
     /// Whether items from namespaces that are not imported are offered.
-    is_expander_enabled: bool,
+    unimported_items: UnimportedItems,
     /// The number of items that match the typed word.
     match_count: usize,
 }
@@ -118,7 +129,7 @@ pub struct CompletionSession {
 /// The rows the list shows whole: the last of [`COMPLETION_PAGE_ROWS`] is shown in part.
 const WHOLE_ROWS: usize = COMPLETION_PAGE_ROWS - 1;
 
-/// The fewest typed characters for items from namespaces that are not imported (COMPLETION-023), and for a list of
+/// The fewest typed characters that add the items from namespaces that are not imported (COMPLETION-023), and for a list of
 /// the matches only (COMPLETION-032).
 const MATCHES_ONLY_LENGTH: usize = 2;
 
@@ -136,7 +147,7 @@ impl CompletionSession {
             selection: None,
             first_visible_row: 0,
             kind_filters: Vec::new(),
-            is_expander_enabled: true,
+            unimported_items: UnimportedItems::Waiting,
             match_count: 0,
         };
         session.refilter(history, None);
@@ -286,10 +297,10 @@ impl CompletionSession {
         self.refilter(history, previous);
     }
 
-    /// Returns whether items from namespaces that are not imported are offered, which the expander turns on and off;
-    /// on when the list opens (COMPLETION-162).
+    /// Returns whether items from namespaces that are not imported are offered, or will be once the word has two letters. The
+    /// expander turns this on and off; it is on when the list opens (COMPLETION-162).
     pub const fn is_expander_enabled(&self) -> bool {
-        self.is_expander_enabled
+        !matches!(self.unimported_items, UnimportedItems::Off)
     }
 
     /// Returns whether the expander button is filled: such items are among the shown items (COMPLETION-162).
@@ -297,9 +308,13 @@ impl CompletionSession {
         self.shown_items.iter().any(|shown| self.item(shown).is_some_and(|item| item.is_from_unimported_namespace))
     }
 
-    /// Turns the items from namespaces that are not imported off or on (COMPLETION-023, COMPLETION-162).
+    /// Removes the items from namespaces that are not imported when they have been added, else adds them, whatever the word's length
+    /// (COMPLETION-023, COMPLETION-162).
     pub fn toggle_expander(&mut self, history: &CompletionHistory) {
-        self.is_expander_enabled = !self.is_expander_enabled;
+        self.unimported_items = match self.unimported_items {
+            UnimportedItems::Added => UnimportedItems::Off,
+            UnimportedItems::Waiting | UnimportedItems::Off => UnimportedItems::Added,
+        };
         let previous = self.selected_index();
         self.refilter(history, previous);
     }
@@ -357,11 +372,10 @@ impl CompletionSession {
     }
 
     /// Returns whether `item` may be shown at all: its kind's filter is on or none is, and an item from a namespace
-    /// that is not imported only with two or more typed characters while the expander is enabled (COMPLETION-023,
-    /// COMPLETION-161).
+    /// that is not imported only once such items have been added (COMPLETION-023, COMPLETION-161).
     fn is_offered(&self, item: &CompletionItem) -> bool {
         let kind_passes = self.kind_filters.is_empty() || self.kind_filters.contains(&item.kind);
-        let namespace_passes = !item.is_from_unimported_namespace || (self.is_expander_enabled && self.filter_text.chars().count() >= MATCHES_ONLY_LENGTH);
+        let namespace_passes = !item.is_from_unimported_namespace || self.unimported_items == UnimportedItems::Added;
         kind_passes && namespace_passes
     }
 
@@ -369,30 +383,43 @@ impl CompletionSession {
     /// before (COMPLETION-030 to COMPLETION-034, COMPLETION-040 to COMPLETION-044).
     fn refilter(&mut self, history: &CompletionHistory, previous: Option<usize>) {
         let typed_length = self.filter_text.chars().count();
-        let alphabetical = self.offered_alphabetically();
-        let (matches, best_count) = self.offered_matches();
+        if self.unimported_items == UnimportedItems::Waiting && typed_length >= MATCHES_ONLY_LENGTH {
+            self.unimported_items = UnimportedItems::Added;
+        }
+        let (matches, best_count) = self.offered_matches(typed_length);
         self.match_count = matches.len();
         let previous_shown = mem::take(&mut self.shown_items);
         if typed_length == 0 {
-            self.show_everything(&alphabetical, history, previous);
+            self.show_everything(history, previous);
         } else if matches.is_empty() {
-            self.show_without_match(&alphabetical, previous_shown, typed_length);
+            self.show_without_match(previous_shown, typed_length);
         } else {
-            self.show_matches(&alphabetical, matches, best_count, history, typed_length);
+            self.show_matches(matches, best_count, history, typed_length);
         }
         self.keep_selection_in_view();
     }
 
-    /// Returns the list indexes of the items that may be shown, in alphabetical order (COMPLETION-030).
-    fn offered_alphabetically(&self) -> Vec<usize> {
-        let mut offered: Vec<(usize, &CompletionItem)> = self.list.items.iter().enumerate().filter(|(_, item)| self.is_offered(item)).collect();
+    /// Returns the items that may be shown without matching the typed word, but for those of `left_out`, in alphabetical order with nothing bold
+    /// (COMPLETION-030). While a single letter is typed, items from namespaces that are not imported are not among them, unless the list was opened with List
+    /// Members (COMPLETION-032).
+    fn offered_alphabetically(&self, typed_length: usize, left_out: &[ShownItem]) -> Vec<ShownItem> {
+        let left_out: HashSet<usize> = left_out.iter().map(|shown| shown.item_index).collect();
+        let has_unimported = typed_length != 1 || self.opening == CompletionOpening::ListMembers;
+        let mut offered: Vec<(usize, &CompletionItem)> = self
+            .list
+            .items
+            .iter()
+            .enumerate()
+            .filter(|(item_index, item)| self.is_offered(item) && (has_unimported || !item.is_from_unimported_namespace) && !left_out.contains(item_index))
+            .collect();
         offered.sort_by(|(_, first), (_, second)| compare_alphabetically(first, second));
-        offered.into_iter().map(|(index, _)| index).collect()
+        offered.into_iter().map(|(item_index, _)| ShownItem { item_index, matched_ranges: Vec::new() }).collect()
     }
 
-    /// Returns the items that may be shown and match the typed word, best match first, then imported before unimported,
-    /// then alphabetically, and how many of them match best (COMPLETION-031, COMPLETION-032, COMPLETION-040).
-    fn offered_matches(&self) -> (Vec<ShownItem>, usize) {
+    /// Returns the items that may be shown and match the typed word of `typed_length` letters, and how many of them match best: best match first, then
+    /// imported before unimported, then alphabetically. For a single letter all imported ones come first (COMPLETION-031, COMPLETION-032, COMPLETION-040).
+    fn offered_matches(&self, typed_length: usize) -> (Vec<ShownItem>, usize) {
+        let is_behind = |item: &CompletionItem| typed_length < MATCHES_ONLY_LENGTH && item.is_from_unimported_namespace;
         let mut matches: Vec<(&CompletionItem, MatchQuality, ShownItem)> = self
             .list
             .items
@@ -412,8 +439,9 @@ impl CompletionSession {
             })
             .collect();
         matches.sort_by(|(first, first_quality, _), (second, second_quality, _)| {
-            first_quality
-                .cmp(second_quality)
+            is_behind(first)
+                .cmp(&is_behind(second))
+                .then_with(|| first_quality.cmp(second_quality))
                 .then_with(|| first.is_from_unimported_namespace.cmp(&second.is_from_unimported_namespace))
                 .then_with(|| compare_alphabetically(first, second))
         });
@@ -424,8 +452,8 @@ impl CompletionSession {
 
     /// Shows every offered item, for an empty word: the preselected item selected, else the item selected before or the
     /// one committed most recently, softly (COMPLETION-010, COMPLETION-011, COMPLETION-033).
-    fn show_everything(&mut self, alphabetical: &[usize], history: &CompletionHistory, previous: Option<usize>) {
-        self.shown_items = alphabetical.iter().map(|item_index| ShownItem { item_index: *item_index, matched_ranges: Vec::new() }).collect();
+    fn show_everything(&mut self, history: &CompletionHistory, previous: Option<usize>) {
+        self.shown_items = self.offered_alphabetically(0, &[]);
         let positions: Vec<usize> = (0..self.shown_items.len()).collect();
         let preselected = positions.iter().copied().find(|position| self.shown_item_at(*position).is_some_and(|item| item.is_preselected));
         let remembered = previous.and_then(|item_index| self.position_of(item_index)).or_else(|| self.most_recent(history, &positions));
@@ -438,11 +466,11 @@ impl CompletionSession {
 
     /// Shows the items when nothing matches the typed word: the items shown before when the word is long enough to
     /// show only matches, otherwise every offered item, with the first selected softly (COMPLETION-043).
-    fn show_without_match(&mut self, alphabetical: &[usize], previous_shown: Vec<ShownItem>, typed_length: usize) {
+    fn show_without_match(&mut self, previous_shown: Vec<ShownItem>, typed_length: usize) {
         self.shown_items = if typed_length >= MATCHES_ONLY_LENGTH && !previous_shown.is_empty() {
             previous_shown.into_iter().map(|shown| ShownItem { item_index: shown.item_index, matched_ranges: Vec::new() }).collect()
         } else {
-            alphabetical.iter().map(|item_index| ShownItem { item_index: *item_index, matched_ranges: Vec::new() }).collect()
+            self.offered_alphabetically(typed_length, &[])
         };
         self.selection = (!self.shown_items.is_empty()).then_some(CompletionSelection::Soft(0));
         self.first_visible_row = 0;
@@ -451,17 +479,9 @@ impl CompletionSession {
     /// Shows the matches, the first `best_count` of them the best, followed by the other offered items while the word is short or the list was opened with List
     /// Members, and selects the preselected or most recently committed of the best matches, else the first
     /// (COMPLETION-011, COMPLETION-033, COMPLETION-034, COMPLETION-041, COMPLETION-042).
-    fn show_matches(&mut self, alphabetical: &[usize], matches: Vec<ShownItem>, best_count: usize, history: &CompletionHistory, typed_length: usize) {
+    fn show_matches(&mut self, matches: Vec<ShownItem>, best_count: usize, history: &CompletionHistory, typed_length: usize) {
         let shows_everything = self.opening == CompletionOpening::ListMembers || typed_length < MATCHES_ONLY_LENGTH;
-        let unmatched: Vec<ShownItem> = if shows_everything {
-            alphabetical
-                .iter()
-                .filter(|item_index| !matches.iter().any(|shown| shown.item_index == **item_index))
-                .map(|item_index| ShownItem { item_index: *item_index, matched_ranges: Vec::new() })
-                .collect()
-        } else {
-            Vec::new()
-        };
+        let unmatched = if shows_everything { self.offered_alphabetically(typed_length, &matches) } else { Vec::new() };
         self.shown_items = matches;
         self.shown_items.extend(unmatched);
         let best: Vec<usize> = (0..best_count).collect();

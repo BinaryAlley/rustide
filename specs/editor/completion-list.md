@@ -114,9 +114,13 @@ underscores around the caret (empty right after a `.` or a space). The *filter t
 - **COMPLETION-022** — A generic type or method shows `<>` after its name (`Predicate<>`, `PriorityQueue<>`,
   `CreateChecked<>`); the brackets are not inserted on commit (inferred).
 - **COMPLETION-023** — Types from namespaces the file does not import are offered too, each with its namespace as
-  secondary text at the right end of the row (`Plane` with `System.Numerics`) (observed). They appear only when the
-  filter text has two or more letters (observed: present for `Pl`, `qu`, `SB`, `StrBu`; absent for `p`, `q`, `Z`),
-  and only while the expander button is on (COMPLETION-162). Committing one inserts the name and adds the `using`
+  secondary text at the right end of the row (`Plane` with `System.Numerics`) (observed). While the expander is on
+  (COMPLETION-162), they are added when the filter text first has two letters (observed: present for `Pl`, `qu`, `SB`,
+  `StrBu`; absent for `p`, `q`, `Z`, also after 9 s), or when the user presses the expander before that. Once added they
+  stay for as long as this list is open and the expander is on, whatever the word's length (observed for one letter, after
+  Backspace and after Alt+A; for an empty word by decision). *Revised 2026-12-24 (observed, answer 11; before, they never
+  appeared with one letter).* The list does not wait for them: adding them is only filtering what the language host has
+  already given, and asks it nothing (AGENTS.md rules 24 and 26). Committing one inserts the name and adds the `using`
   directive for its namespace among the file's other `using` directives, in sorted position (observed: `using
   System.Text;` was added after `using System.Collections.Generic;`); a single Undo removes both (observed).
 - **COMPLETION-024** — A snippet item shows the snippet's title as secondary text (observed: `cw` with
@@ -145,7 +149,10 @@ underscores around the caret (empty right after a `.` or a space). The *filter t
   (observed: `Plot` before `Plane`, `Queue<>` before `QualifiedAce`).
 - **COMPLETION-032** — When the filter text is a single character, the list keeps all items: the matching ones first,
   as in COMPLETION-031, followed by all the others in alphabetical order (observed for `q`, `Z`, `S` after `using`,
-  and a single `x`). From two characters on, only matching items remain (COMPLETION-040).
+  and a single `x`). From two characters on, only matching items remain (COMPLETION-040). Of the items from namespaces
+  that are not imported, if they have been added (COMPLETION-023), only the matching ones are shown, after all matching
+  items from imported namespaces however well they match (observed for the place, answer 11; that the others are left out
+  is a decision).
 - **COMPLETION-033** — When the list opens with filter text, the first item in the sorted order is fully selected,
   except that among equally good matches the most recently committed item is chosen (observed: `Pl` selected `Plant`
   at first, and `Plot` after `Plot` had been committed). When the context expects a type, that type is fully selected
@@ -370,7 +377,8 @@ distinct drawing can be made; the same icons are used on the filter buttons (COM
 - **COMPLETION-162** — The expander button (a green plus inside four light gray corner marks) turns the items from
   namespaces that are not imported on and off (COMPLETION-023). It is filled with THEMEDARK-097 while such items are
   in the list, and not filled when they are off or have not been added (observed: off for one-letter filters; Alt+A
-  removed them and Alt+A again restored them). It is on by default (public documentation).
+  removed them and Alt+A again restored them). Pressed while they have not been added yet, it adds them (observed). It is
+  on by default (public documentation).
 - **COMPLETION-163** — Pointing at a button fills it with THEMEDARK-097 and, after a moment, shows a tooltip below it
   naming what the button does and its key in parentheses (observed). The keys, which work while the list is open
   (observed for Alt+M, Alt+C, Alt+A), are: expander Alt+A; namespaces Alt+N; classes Alt+C; structures Alt+S;
@@ -424,7 +432,7 @@ glyphs, checked against the exact code colors where they occur in the descriptio
 - **The view scrolls under the open list**: list and description stay, at the word (COMPLETION-141).
 - **Caret near the right edge of the editor**: the list extends over the neighbouring tool window (COMPLETION-100).
 - **Nothing matches**: COMPLETION-043.
-- **Single-character filter**: all items stay (COMPLETION-032).
+- **Single-character filter**: all items stay, items from namespaces that are not imported by COMPLETION-032.
 - **Very long name or secondary text**: cut off only in a list as wide as Rustide's window (COMPLETION-104).
 - **Item scrolled out of view by the wheel**: the description stays (COMPLETION-064).
 - **Enter on a soft selection**: inserts a line break, commits nothing (COMPLETION-067).
@@ -525,7 +533,7 @@ glyphs, checked against the exact code colors where they occur in the descriptio
     Captures 2026-12-24-00-19-17.png (after waiting), 2026-12-24-00-19-29.png (after Backspace), 2026-12-24-00-19-47.png and
     2026-12-24-00-19-57.png (after Alt+A, at the top and scrolled down).
     *Differs from COMPLETION-023*, by which they appear only with two or more letters: that holds for lists that were just
-    opened by typing.
+    opened by typing. Now in COMPLETION-023, COMPLETION-032 and COMPLETION-162.
 12. With several filter buttons on, is the dimmed look of the others the same as for kinds with no matching items
     (both measured about #4E4E4E), and what does a pressed (mouse down) button look like?
     **Observed 2026-12-24:** The look is the same: with the class and method filters on, the glyphs of all other kind
