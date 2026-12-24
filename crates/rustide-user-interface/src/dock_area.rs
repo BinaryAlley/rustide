@@ -218,7 +218,7 @@ impl DockArea {
                 DockingEvent::PositionMenuRequested(id) => this.open_position_menu(id, window, context),
                 DockingEvent::Closed(_) | DockingEvent::WorkGoesOnInMainWindow | DockingEvent::FloatingWindowMoved(_) => {}
             }),
-            // The title bar of the tool window in use is marked (DOCK-071).
+            // The title bar of the tool window in use is marked (DOCK-072).
             context.observe_global::<ToolWindowInUse>(|_, context| context.notify()),
         ];
         let mut focus_watch = ToolWindowFocusWatch::default();

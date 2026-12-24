@@ -1,4 +1,4 @@
-//! Integration tests for the title bar of the active tool window in the real [`rustide::Workbench`] (DOCK-003, DOCK-018, DOCK-071): with every registered tool
+//! Integration tests for the title bar of the active tool window in the real [`rustide::Workbench`] (DOCK-003, DOCK-018, DOCK-072): with every registered tool
 //! window among the tabs at the bottom, however the user goes to it.
 
 use std::error::Error;
@@ -189,7 +189,7 @@ impl PanelShell {
     }
 }
 
-/// Covers DOCK-003, DOCK-018 and DOCK-071: whichever tool window at the bottom the user goes to, and however, it alone has the accent line; none has it in a
+/// Covers DOCK-003, DOCK-018 and DOCK-072: whichever tool window at the bottom the user goes to, and however, it alone has the accent line; none has it in a
 /// document.
 #[test]
 fn activate_when_a_tool_window_is_docked_at_the_bottom_should_mark_its_title_bar_alone() {
@@ -215,7 +215,7 @@ fn activate_when_a_tool_window_is_docked_at_the_bottom_should_mark_its_title_bar
     assert!(mistakes.is_empty(), "{}", mistakes.join("\n"));
 }
 
-/// Covers DOCK-003, DOCK-018 and DOCK-071: a press anywhere in the content of a tool window makes it the active one, with either button, also on a control.
+/// Covers DOCK-003, DOCK-018 and DOCK-072: a press anywhere in the content of a tool window makes it the active one, with either button, also on a control.
 #[test]
 fn activate_when_the_content_is_pressed_should_mark_the_title_bar() {
     // Arrange
@@ -245,7 +245,7 @@ fn activate_when_the_content_is_pressed_should_mark_the_title_bar() {
     assert!(mistakes.is_empty(), "{}", mistakes.join("\n"));
 }
 
-/// Covers DOCK-003, DOCK-018 and DOCK-071: the row of the View menu that shows a tool window makes it the active one.
+/// Covers DOCK-003, DOCK-018 and DOCK-072: the row of the View menu that shows a tool window makes it the active one.
 #[test]
 fn activate_when_a_row_of_the_view_menu_is_chosen_should_mark_the_title_bar() {
     // Arrange
@@ -264,7 +264,7 @@ fn activate_when_a_row_of_the_view_menu_is_chosen_should_mark_the_title_bar() {
     }
 }
 
-/// Covers DOCK-061 and DOCK-071: the accent line stays while a menu holds the keyboard, and a menu that opens over a document gives no tool window the line.
+/// Covers DOCK-061 and DOCK-072: the accent line stays while a menu holds the keyboard, and a menu that opens over a document gives no tool window the line.
 #[test]
 fn open_menu_when_a_tool_window_is_active_should_keep_its_line() {
     // Arrange

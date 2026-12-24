@@ -121,7 +121,7 @@ impl FloatingToolWindow {
                     this.docking.update(context, |_, docking_context| docking_context.emit(DockingEvent::WorkGoesOnInMainWindow));
                 }
             }),
-            // The title bar of the tool window in use is marked (DOCK-071).
+            // The title bar of the tool window in use is marked (DOCK-072).
             context.observe_global::<ToolWindowInUse>(|_, context| context.notify()),
             context.observe_window_bounds(window, Self::bounds_changed),
             context.observe_window_display(window, Self::monitor_changed),

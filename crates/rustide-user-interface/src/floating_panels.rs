@@ -63,7 +63,7 @@ impl FloatingPanels {
             this.drag = this.drag.filter(|drag| is_same_arrangement && service.open_panel(drag.group).is_some());
             context.notify();
         });
-        // The title bar of the tool window in use is marked (DOCK-071).
+        // The title bar of the tool window in use is marked (DOCK-072).
         let in_use_subscription = context.observe_global::<ToolWindowInUse>(|_, context| context.notify());
         let switch_count = docking.read(context).switch_count();
         Self { docking, dock_area, drag: None, switch_count, _subscriptions: [subscription, in_use_subscription] }

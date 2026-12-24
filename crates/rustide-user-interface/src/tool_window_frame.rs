@@ -112,7 +112,7 @@ pub(crate) fn render_group_frame(
     let has_tabs = titles.len() > 1 && place != FramePlace::SlidOut;
     let theme = crate::ActiveTheme::of(app);
     let colors = &theme.colors;
-    // Not whoever has the focus: a menu or a list takes that while it is open, and the user still works in the tool window (DOCK-071).
+    // Not whoever has the focus: a menu or a list takes that while it is open, and the user still works in the tool window (DOCK-072).
     let is_active = ToolWindowInUse::current(app) == Some(shown);
     let active_docking = docking.clone();
     let content_focus = entry.focus_handle().clone();

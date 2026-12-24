@@ -129,7 +129,7 @@ questions.
 - **DOCK-018** — A docked tool window that is not the active one has no accent line and no grip dots on its title
   bar: only its title, in a dimmer gray, and its three buttons. The pane's top border is the ordinary border color.
   This is the same observation as MAINWIN-021 (main window capture, with the keyboard focus in a document).
-- **DOCK-071** — **Which tool window is the active one** (reported by the operator 2026-12-24: at the bottom, nothing
+- **DOCK-072** — **Which tool window is the active one** (reported by the operator 2026-12-24: at the bottom, nothing
   showed which window was the active one; decision, except where a source is named). It is the tool window that the user
   works in, wherever it is: docked, slid into view or floating. The look of the document tabs and the navigation history
   go by the same.
