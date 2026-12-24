@@ -37,6 +37,18 @@ internal static class Program
         int price = 21;
         int total = Twice(price);
         System.Console.WriteLine(\"total \" + total);
+        while (total > 41)
+        {
+            total--;
+        }
+        try
+        {
+            throw new System.FormatException(\"the price is no number\");
+        }
+        catch (System.FormatException)
+        {
+            total = 0;
+        }
         return 3;
     }
 }
@@ -182,4 +194,113 @@ fn debug_session_when_a_real_program_throws_an_exception_that_nothing_handles_sh
     assert_eq!(driven.session.state(), &DebugSessionState::Ended(DebugSessionEnd::Stopped));
     assert_eq!(driven.session.exception(), None);
     assert!(is_debugger_gone, "the test does not end before the debugger's process is gone (DEBUGRUN-029)");
+}
+
+/// Covers DEBUGRUN-031 and DEBUGRUN-032 with the debugger that Rustide ships: steps stop at the opening and at the closing brace of a method and of a loop, and
+/// a step into a line that only calls the framework ends at the next line of the program, never in code of the framework.
+#[test]
+fn step_when_a_real_program_is_stepped_through_should_stop_at_braces_and_only_in_the_code_of_the_user() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a folder for the program can be made");
+    let (source_path, assembly) = build_program(folder.path()).expect("the program is built");
+    let path = source_path.to_string_lossy().into_owned();
+    let client = DebugAdapterClient::start(DebugAdapterLaunchOptions::from_environment());
+    let mut driven = DrivenSession::start(FakeDebugAdapter::default(), client, launch_of(folder.path(), &assembly, &[]));
+    let set = driven.session.set_breakpoints(SourceFile { name: "Program.cs".to_owned(), path }, vec![CALL_LINE]);
+    driven.take(set);
+    let has_listed_pause = |session: &DebugSession, pause_count: u64| {
+        matches!(session.state(), DebugSessionState::Ended(_)) || (session.pause_count() == pause_count && newest_frame(session).is_some())
+    };
+    let has_paused = driven.drive_until(|session| has_listed_pause(session, 1));
+    // From the call into `Twice`, through it and back to the call, over the call of the framework, and through the loop.
+    let steps = [
+        (DebugStepKind::Into, 6),
+        (DebugStepKind::Over, 7),
+        (DebugStepKind::Over, 8),
+        (DebugStepKind::Over, 9),
+        (DebugStepKind::Over, CALL_LINE),
+        (DebugStepKind::Over, 19),
+        (DebugStepKind::Into, 20),
+        (DebugStepKind::Into, 21),
+        (DebugStepKind::Into, 22),
+        (DebugStepKind::Into, 23),
+    ];
+
+    // Act
+    let mut stopped_at = Vec::new();
+    for (pause_count, (kind, _)) in (2..).zip(steps) {
+        if let Ok(step) = driven.session.step(kind) {
+            driven.take(step);
+            driven.drive_until(|session| has_listed_pause(session, pause_count));
+        }
+        stopped_at.push(newest_frame(&driven.session).map(|(_, line, file)| (line, file)));
+    }
+    let stopped = driven.session.stop();
+    driven.take(stopped);
+    let is_debugger_gone = driven.wait_until_debugger_is_gone();
+
+    // Assert
+    assert!(has_paused, "events: {:?}", driven.events);
+    let expected: Vec<_> = steps.into_iter().map(|(_, line)| Some((line, Some("Program.cs".to_owned())))).collect();
+    assert_eq!(stopped_at, expected);
+    assert!(is_debugger_gone, "the test does not end before the debugger's process is gone (DEBUGRUN-029)");
+}
+
+/// Covers DEBUGRUN-063 with the debugger that Rustide ships: an exception that the program handles does not pause it.
+#[test]
+fn debug_session_when_a_real_program_handles_an_exception_should_not_pause() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a folder for the program can be made");
+    let (_, assembly) = build_program(folder.path()).expect("the program is built");
+    let client = DebugAdapterClient::start(DebugAdapterLaunchOptions::from_environment());
+    let mut driven = DrivenSession::start(FakeDebugAdapter::default(), client, launch_of(folder.path(), &assembly, &[]));
+
+    // Act
+    driven.drive_until(|session| matches!(session.state(), DebugSessionState::Ended(_) | DebugSessionState::Paused { .. }));
+
+    // Assert
+    let state = driven.session.state();
+    assert_eq!(state, &DebugSessionState::Ended(DebugSessionEnd::Exited { exit_code: Some(3) }), "events: {:?}", driven.events);
+    assert_eq!(driven.session.pause_count(), 0);
+    assert!(driven.wait_until_debugger_is_gone(), "the test does not end before the debugger's process is gone (DEBUGRUN-029)");
+}
+
+/// Covers DEBUGRUN-063 with the debugger that Rustide ships: an exception that the program handles is reported among what goes to the output "Debug".
+#[test]
+fn debug_session_when_a_real_program_handles_an_exception_should_report_it() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a folder for the program can be made");
+    let (_, assembly) = build_program(folder.path()).expect("the program is built");
+    let client = DebugAdapterClient::start(DebugAdapterLaunchOptions::from_environment());
+    let mut driven = DrivenSession::start(FakeDebugAdapter::default(), client, launch_of(folder.path(), &assembly, &[]));
+
+    // Act
+    driven.drive_until(|session| matches!(session.state(), DebugSessionState::Ended(_)));
+    let is_debugger_gone = driven.wait_until_debugger_is_gone();
+
+    // Assert
+    assert!(is_debugger_gone, "the test does not end before the debugger's process is gone (DEBUGRUN-029)");
+    let is_reported = driven.events.iter().any(|event| format!("{event:?}").contains("System.FormatException"));
+    assert!(is_reported, "nothing tells of the exception: {:?}", driven.events);
+}
+
+/// Covers DEBUGRUN-063 with the debugger that Rustide ships: Continue after an exception that nothing handles ends the program.
+#[test]
+fn resume_when_a_real_program_is_paused_at_an_unhandled_exception_should_end_the_program() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a folder for the program can be made");
+    let (_, assembly) = build_program(folder.path()).expect("the program is built");
+    let client = DebugAdapterClient::start(DebugAdapterLaunchOptions::from_environment());
+    let mut driven = DrivenSession::start(FakeDebugAdapter::default(), client, launch_of(folder.path(), &assembly, &["empty"]));
+    let has_paused = driven.drive_until(|session| matches!(session.state(), DebugSessionState::Ended(_)) || session.exception().is_some());
+
+    // Act
+    let resumed = driven.session.resume().map(|step| driven.take(step));
+    let has_ended = driven.drive_until(|session| matches!(session.state(), DebugSessionState::Ended(_)) || session.pause_count() > 1);
+
+    // Assert
+    assert_eq!((has_paused, resumed, has_ended), (true, Ok(()), true), "events: {:?}", driven.events);
+    let state = driven.session.state();
+    assert!(matches!(state, DebugSessionState::Ended(DebugSessionEnd::Exited { .. })), "state: {state:?}");
+    assert!(driven.wait_until_debugger_is_gone(), "the test does not end before the debugger's process is gone (DEBUGRUN-029)");
 }
