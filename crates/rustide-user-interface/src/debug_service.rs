@@ -7,7 +7,7 @@ use rustide_commands::{CommandOrigin, Guarded};
 use rustide_debug_adapter::{ANSWER_TIME_LIMIT, DebugAdapterClient, DebugAdapterEvent, OutputCategory, PauseReason};
 use rustide_workspace::{
     DebugAnswer, DebugSession, DebugSessionEnd, DebugSessionError, DebugSessionEvent, DebugSessionState, DebugSessionStep, DebugStepKind, HELD_OUTPUT_PATIENCE,
-    OutputEntry, OutputLimits, OutputLineKind, OutputText, PausedFrames,
+    OutputEntry, OutputLimits, OutputLineKind, OutputText, PausedFrames, in_one_line,
 };
 use serde_json::{Map, Value, json};
 
@@ -390,8 +390,8 @@ impl DebugService {
             DebugSessionEvent::StateChanged | DebugSessionEvent::FramesChanged => return true,
             DebugSessionEvent::Output { category, text } => self.write_program_text(category, &text),
             DebugSessionEvent::ModuleLoaded { path, symbol_status, .. } => {
-                let status = symbol_status.map_or_else(String::new, |status| format!(" {status}"));
-                self.write(OutputLineKind::BuildMessage, format!("Loaded {path}.{status}"));
+                let status = symbol_status.map_or_else(String::new, |status| format!(" {}", in_one_line(&status)));
+                self.write(OutputLineKind::BuildMessage, format!("Loaded {}.{status}", in_one_line(&path)));
             }
             DebugSessionEvent::ThreadEnded { thread_id } => self.write(OutputLineKind::BuildMessage, format!("Thread {thread_id} has ended.")),
             DebugSessionEvent::ExceptionChanged => self.write_exception(),
@@ -405,9 +405,10 @@ impl DebugService {
     fn write_exception(&self) {
         let Some(thrown) = self.run.as_ref().and_then(|run| run.session.exception()) else { return };
         let details = &thrown.details;
+        let (type_name, source) = (in_one_line(&details.full_type_name), in_one_line(&details.source));
         let line = match &details.message {
-            Some(message) => format!("Exception {} in {}: {message}", details.full_type_name, details.source),
-            None => format!("Exception {} in {}.", details.full_type_name, details.source),
+            Some(message) => format!("Exception {type_name} in {source}: {message}"),
+            None => format!("Exception {type_name} in {source}."),
         };
         self.write(OutputLineKind::BuildMessage, line);
     }

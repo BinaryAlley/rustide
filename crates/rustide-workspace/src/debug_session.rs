@@ -231,7 +231,7 @@ impl DebugSession {
         match event {
             DebugAdapterEvent::Initialized => self.hand_over(self.handover.when_ready(), &mut step),
             DebugAdapterEvent::ProcessStarted { name, process_id } => {
-                self.process_name = Some(name);
+                self.process_name = Some(in_one_line(&name));
                 self.process_id = process_id;
                 if self.state == DebugSessionState::Starting {
                     self.state = DebugSessionState::Running;
@@ -621,11 +621,12 @@ impl DebugSession {
     }
 
     /// Takes that the debugger refused what was asked for `purpose`, saying `message`. A program that the debugger does not take or start ends the session;
-    /// a refused command leaves it as it was (DEBUGRUN-026, DEBUGRUN-075).
+    /// a refused command leaves it as it was (DEBUGRUN-026, DEBUGRUN-075). The words are one short line wherever they are told (DEBUGRUN-083).
     fn take_refusal(&mut self, purpose: AnswerPurpose, message: &str, step: &mut DebugSessionStep) {
+        let message = in_one_line(message);
         match purpose {
             AnswerPurpose::Opening | AnswerPurpose::Launching | AnswerPurpose::Configuring => {
-                self.end_as_failed(format!("The debugger could not start the program: {}", in_one_line(message)), step);
+                self.end_as_failed(format!("The debugger could not start the program: {message}"), step);
             }
             AnswerPurpose::Resuming { pause_count } => {
                 if pause_count == self.pause_count {
@@ -781,7 +782,7 @@ fn binding_of(status: BreakpointStatus) -> BreakpointBinding {
     if status.is_bound {
         BreakpointBinding::Bound { line: status.line }
     } else {
-        BreakpointBinding::NotBound { reason: status.message.unwrap_or_else(|| "The debugger gave no reason.".to_owned()) }
+        BreakpointBinding::NotBound { reason: status.message.map_or_else(|| "The debugger gave no reason.".to_owned(), |words| in_one_line(&words)) }
     }
 }
 

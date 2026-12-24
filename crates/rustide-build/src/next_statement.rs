@@ -8,7 +8,7 @@ use std::{
 
 use rustide_debug_adapter::CallFrame;
 use rustide_text::{ByteOffset, LineIndex, TextSnapshot};
-use rustide_workspace::SourcePosition;
+use rustide_workspace::{SourcePosition, in_one_line};
 use serde_json::{Map, Value, json};
 
 /// Where the statement is that a paused program runs next, as the debugger told it: lines and columns count from one, columns in UTF-16 code units
@@ -31,10 +31,10 @@ impl NextStatement {
     /// Returns why there is no statement to show, as a sentence for the user: the debugger knows no source file of the frame, or no line in it.
     pub(crate) fn of_frame(frame: &CallFrame) -> Result<Self, String> {
         let Some(source) = &frame.source else {
-            return Err(format!("The next statement is in {}, for which the debugger knows no source file.", frame.name));
+            return Err(format!("The next statement is in {}, for which the debugger knows no source file.", in_one_line(&frame.name)));
         };
         if frame.line == 0 {
-            return Err(format!("The debugger did not tell the line of the next statement in {}.", source.name));
+            return Err(format!("The debugger did not tell the line of the next statement in {}.", in_one_line(&source.name)));
         }
         let is_end_told = frame.end_line > 0 && frame.end_column > 0;
         Ok(Self {
@@ -54,9 +54,9 @@ impl NextStatement {
         self.start
     }
 
-    /// Returns the name of the statement's file without its folder, for sentences about it.
+    /// Returns the name of the statement's file without its folder, for sentences about it, which are one line (DEBUGRUN-083).
     pub(crate) fn file_name(&self) -> String {
-        self.path.file_name().map_or_else(|| self.path.to_string_lossy(), OsStr::to_string_lossy).into_owned()
+        in_one_line(&self.path.file_name().map_or_else(|| self.path.to_string_lossy(), OsStr::to_string_lossy))
     }
 
     /// Returns where the statement is in `text`: from the first character of its line that is not white space when the debugger told no column to begin

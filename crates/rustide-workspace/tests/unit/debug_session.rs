@@ -1628,3 +1628,40 @@ fn handle_answer_when_the_debugger_lists_more_frames_than_it_was_asked_for_shoul
     assert_eq!(kept, newest_asked_for);
     assert_eq!(*total_count, u64::try_from(listed_count).ok());
 }
+
+/// Covers DEBUGRUN-083 (decision, 2026-12-24): why the debugger lists no frames, scopes or variables, what it says of a breakpoint in an answer, a refusal and
+/// an event, and the name of the process are each one line without control characters.
+#[test]
+fn debugger_words_when_they_have_line_breaks_should_be_one_line_wherever_the_session_tells_them() {
+    // Arrange
+    let words = "one\r\ntwo\u{1b}three";
+    let expected = "one two three";
+    let mut played = PlayedSession::start_running().expect("the program runs");
+    let not_bound = json!([{"id": 1, "line": 22, "verified": false, "message": words}]);
+    let mut told = Vec::new();
+
+    // Act
+    played.report(DebugAdapterEvent::ProcessStarted { name: words.to_owned(), process_id: Some(1) });
+    told.push(("the process", format!("{:?}", played.session.process_name())));
+    let set = played.session.set_breakpoints(cart(), vec![22]);
+    played.take(set);
+    played.answer_breakpoints(&not_bound).expect("the breakpoints are asked for");
+    told.push(("a breakpoint", format!("{:?}", cart_breakpoints(&played))));
+    let again = played.session.set_breakpoints(cart(), vec![23]);
+    played.take(again);
+    played.refuse_next(words).expect("the breakpoints are asked for");
+    told.push(("a refused breakpoint", format!("{:?}", cart_breakpoints(&played))));
+    played.report(paused(PauseReason::Breakpoint, Some(MAIN_THREAD)));
+    played.refuse_next(words).expect("the frames are asked for");
+    told.push(("the frames", format!("{:?}", played.session.frames())));
+    played.run(|session| session.list_scopes(CallFrameId::new(10))).expect("the program is paused");
+    played.refuse_next(words).expect("the scopes are asked for");
+    told.push(("the scopes", format!("{:?}", played.events.last())));
+    played.run(|session| session.list_variables(variable_set(7), 0, 0)).expect("the program is paused");
+    played.refuse_next(words).expect("the variables are asked for");
+    told.push(("the variables", format!("{:?}", played.events.last())));
+
+    // Assert
+    let wrong: Vec<_> = told.iter().filter(|(_, text)| !text.contains(expected)).collect();
+    assert!(wrong.is_empty(), "not in one line: {wrong:?}");
+}
