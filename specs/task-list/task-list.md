@@ -129,7 +129,8 @@ a service that Rustide does not have yet; each such requirement says what is mis
   (decision). Tasks of a file that leaves the solution go, and those of a new one come.
 - **TASKLIST-024** (stage 1) — **Speed.** A file in which no token occurs at all, as plain text, is not parsed (decision);
   so the first look costs little more than reading the files. Only what changed is looked through again
-  (TASKLIST-021, TASKLIST-022). Typing in a document never waits for the list (AGENTS.md rule 46). The list stays
+  (TASKLIST-021, TASKLIST-022), and while the tasks of an edited document stay as they are, the list and its rows are
+  not worked out again (decision, 2026-12-24). Typing in a document never waits for the list (AGENTS.md rule 46). The list stays
   quick with 1,000 projects, with a file of 100,000 lines, and with 100,000 tasks.
 - **TASKLIST-025** (stage 1) — **A look can be stopped** (decision, 2026-12-23). When the solution closes while its
   files are looked through, or when every file is to be looked through anew, the look that runs stops before the
