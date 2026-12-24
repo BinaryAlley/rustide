@@ -11,8 +11,8 @@ use rustide_syntax::Classification;
 use rustide_theme::ThemeMetrics;
 use rustide_user_interface::{
     ActiveTheme, ColumnList, ColumnListEvent, CommandDispatcher, DefaultPlace, DockingService, GroupPlace, RegistrationError, StatePart, StateRegistry,
-    ToolWindowEntry, ToolWindowId, ToolbarButton, ToolbarDropDownBox, ToolbarItem, ToolbarSearchBox, add_tool_window, show_tool_window, tool_window,
-    tool_window_toolbar, toolbar_state,
+    ToolWindowEntry, ToolWindowId, ToolbarButton, ToolbarDropDownBox, ToolbarItem, ToolbarSearchBox, add_tool_window, follow_column_setting, show_tool_window,
+    tool_window, tool_window_toolbar, toolbar_state,
 };
 use serde_json::{Value, json};
 
@@ -21,7 +21,7 @@ use crate::{
         CLEAR_ALL_FILTERS, COPY, GROUP_BY, KEEP_RESULTS, LIST_VIEW, NEXT_LOCATION, OPEN_RESULT, PREVIOUS_LOCATION, SCOPE, SEARCH, SELECT_RESULT, SymbolResults,
         TOGGLE_GROUP,
     },
-    symbol_results_columns::symbol_results_content,
+    symbol_results_columns::{COLUMNS_SETTING, symbol_results_content},
     symbol_results_rows::{SymbolResultKey, SymbolResultsRows},
 };
 
@@ -55,7 +55,7 @@ pub fn register_symbol_results_window(app: &mut App, docking: &Entity<DockingSer
     StateRegistry::register_long(
         app,
         WINDOW_STATE,
-        "The Find Symbol Results window: the text of its title bar and the text of its tab, the symbol the results are for, whether it is shown, its groups with their counts, whether each is collapsed and whether its heading is selected, a part of all places in order with their code as text and in its colored parts and whether each is selected, how many places there are in all and the position of the first one given, whether new results are being grouped, which show only once they are ready, the columns, the rows on the screen, its toolbar and the place that was selected last, which symbol-results.open opens when it is given no row. The state shell.docking says where the window is. Its list is `locations`.",
+        "The Find Symbol Results window: the text of its title bar and the text of its tab, the symbol the results are for, whether it is shown, its groups with their counts, whether each is collapsed and whether its heading is selected, a part of all places in order with their code as text and in its colored parts and whether each is selected, how many places there are in all and the position of the first one given, whether new results are being grouped, which show only once they are ready, the columns in the order shown, their widths in pixels (columnWidths, null for the one that takes the rest), the rows on the screen, its toolbar and the place that was selected last, which symbol-results.open opens when it is given no row. The state shell.docking says where the window is. Its list is `locations`.",
         Rc::new(move |reader_app, part| shown.read(reader_app).state(part, reader_app)),
     )
     .map_err(|id| RegistrationError::DuplicateState { id })?;
@@ -114,10 +114,11 @@ impl SymbolResultsWindow {
             let list = ColumnList::new("symbol-results", columns, rows, move |app| reading.read(app).selection(), list_focus);
             list.with_row_height(row_height).with_groups()
         });
-        let subscriptions = vec![
+        let mut subscriptions = vec![
             context.observe(results, |this, _, context| this.refresh(context)),
             context.subscribe(&list, |this, _, event: &ColumnListEvent<SymbolResultKey>, context| this.handle_list_event(*event, context)),
         ];
+        subscriptions.extend(follow_column_setting(&list, COLUMNS_SETTING, context));
         Self {
             results: results.clone(),
             docking: docking.clone(),
@@ -171,6 +172,7 @@ impl SymbolResultsWindow {
                     context.defer(move |app| run_command(TOGGLE_GROUP, &arguments, app));
                 }
             },
+            // What the user does with the columns goes into their setting.
             ColumnListEvent::ContextMenuRequested { .. }
             | ColumnListEvent::HeadingClicked(_)
             | ColumnListEvent::FilterRequested(_)
@@ -218,6 +220,7 @@ impl SymbolResultsWindow {
             "locationCount": results.entries().len(),
             "firstLocation": part.start(),
             "columns": list.columns_state(),
+            "columnWidths": list.column_widths_state(app),
             "rows": rows,
             "toolbar": toolbar_state(&toolbar_items(&ActiveTheme::of(app).metrics), app),
             "selectedRow": results.selected_location(),

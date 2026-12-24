@@ -330,6 +330,7 @@ They are changed where they are used, and are settings like all others (ADR 0004
 | Error List | `error-list.show-errors`, `error-list.show-warnings`, `error-list.show-messages` | ERRORLIST-012 |
 | Error List | `error-list.columns`, the widths and the order of the columns, later also which are shown | ERRORLIST-017, ERRORLIST-018 |
 | Test Explorer | `test-explorer.columns`, the widths and the order of the columns | TESTEXP-049 |
+| Find Symbol Results | `symbol-results.columns`, the widths and the order of the columns | GODEF-021 |
 | Output | `output.word-wrap` | OUTPUT-033 |
 | Git Changes | the default action, list or tree | GITCHANGES-080 |
 

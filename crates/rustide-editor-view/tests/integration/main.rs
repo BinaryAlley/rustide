@@ -47,6 +47,7 @@ mod symbol_navigation_origins;
 mod symbol_navigation_requests;
 mod symbol_navigation_sweep;
 mod symbol_navigation_view;
+mod symbol_results_columns;
 mod symbol_results_commands;
 mod symbol_results_in_the_background;
 mod symbol_results_window;
