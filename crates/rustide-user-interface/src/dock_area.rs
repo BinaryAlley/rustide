@@ -18,9 +18,9 @@ use rustide_platform::NativeWindow;
 use rustide_theme::{Theme, ThemeColor, ThemeMetrics};
 
 use crate::{
-    ActiveTheme, CommandDispatcher, DOCK_TOOL_WINDOW, DockCross, DockNode, DockPane, DockSide, DockTarget, DockingEvent, DockingService, DocumentWell,
-    DocumentWellView, FLOAT, FloatingBounds, FloatingGroup, FloatingMove, FloatingToolWindow, GroupId, MainWindow, MenuPopup, MenuPopupEvent, Monitor,
-    RESIZE_PANE, RESIZE_SLID_OUT_WINDOW, SHOW_TOOL_WINDOW, SLIDE_IN, SettingsRegistry, SplitAxis, ToolWindowId, WindowActivation, cross_guides,
+    ActiveTheme, CommandDispatcher, DOCK_TOOL_WINDOW, DockCross, DockLayout, DockNode, DockPane, DockSide, DockTarget, DockingEvent, DockingService,
+    DocumentWell, DocumentWellView, FLOAT, FloatingBounds, FloatingGroup, FloatingMove, FloatingToolWindow, GroupId, MainWindow, MenuPopup, MenuPopupEvent,
+    Monitor, RESIZE_PANE, RESIZE_SLID_OUT_WINDOW, SHOW_TOOL_WINDOW, SLIDE_IN, SettingsRegistry, SplitAxis, ToolWindowId, WindowActivation, cross_guides,
     dock_guides::DockGuides,
     dock_overlay::{ShownGuides, render_dock_overlay},
     docking_commands::{FLOATING_SIZE, SHOW_AUTO_HIDDEN_WINDOWS_ON_HOVER},
@@ -83,6 +83,8 @@ enum Resized {
         total: f32,
         /// Where the splitter is.
         strip: Bounds<Pixels>,
+        /// The layout that the splitter belongs to. The drag ends with it, because the path and the child can be those of other panes then.
+        layout: Box<DockLayout>,
     },
     /// The window that is slid out (DOCK-060).
     SlidOut(ToolWindowId),
@@ -197,6 +199,7 @@ impl DockArea {
             context.observe_in(&docking, window, |this, docking, window, context| {
                 this.focus_watch.watch(&docking, window, context);
                 this.sync_floating_windows(context);
+                this.end_outdated_splitter_drag(context);
                 context.notify();
             }),
             context.subscribe_in(&docking, window, |this, _, event: &DockingEvent, window, context| match *event {
@@ -392,7 +395,7 @@ impl DockArea {
         let total = f32::from(size + other);
         let limits = SizeLimits { least: least_first, greatest: total - least_second };
         let drag = SplitterDrag::new(axis, true, position, f32::from(size), limits);
-        self.drag = Some(Drag::Splitter { resized: Resized::Panes { path, index, total, strip }, drag });
+        self.drag = Some(Drag::Splitter { resized: Resized::Panes { path, index, total, strip, layout: Box::new(layout.clone()) }, drag });
         context.notify();
     }
 
@@ -400,6 +403,15 @@ impl DockArea {
     fn press_slid_out_splitter(&mut self, id: ToolWindowId, drag: SplitterDrag, context: &mut Context<'_, Self>) {
         self.drag = Some(Drag::Splitter { resized: Resized::SlidOut(id), drag });
         context.notify();
+    }
+
+    /// Ends the drag of a splitter between panes when the layout is another one than when it was pressed, such as after an agent has closed a pane (DOCK-019).
+    fn end_outdated_splitter_drag(&mut self, context: &mut Context<'_, Self>) {
+        if let Some(Drag::Splitter { resized: Resized::Panes { layout, .. }, .. }) = &self.drag
+            && self.docking.read(context).layout() != layout.as_ref()
+        {
+            self.drag_cancelled(context);
+        }
     }
 
     /// Returns the splitter that is pressed, with what it resizes.

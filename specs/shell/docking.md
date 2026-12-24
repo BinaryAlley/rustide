@@ -133,7 +133,8 @@ questions.
     (THEMEDARK-540). A press without a move changes nothing.
   - **Dragging** leaves all panes as large as they are. A line as wide and as long as the splitter follows the pointer, a
     shade over what lies below it (THEMEDARK-541). The two panes take their new sizes when the button is released, so
-    the documents are laid out once. Esc during the drag ends it, and the panes stay as they are (DOCK-059).
+    the documents are laid out once. Esc during the drag ends it, and the panes stay as they are (DOCK-059). So does any
+    other change of the layout, such as a pane that an agent closes meanwhile (decision).
   - **The least size** of a pane is 30 px, with its border lines. The line stops there, at both ends. The same holds for
     the documents (decision; how small they can get in the product was not tried). Where a neighbor of the splitter is
     itself split, each pane in it keeps its 30 px (decision). In a smaller main window, and whatever share an agent

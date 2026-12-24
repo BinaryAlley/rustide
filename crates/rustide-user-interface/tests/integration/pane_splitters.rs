@@ -4,7 +4,7 @@
 use gpui::{Pixels, Point, TestAppContext, px, size};
 use rustide_commands::{CommandArguments, CommandOutcome};
 use rustide_theme::Theme;
-use rustide_user_interface::{DOCK_TOOL_WINDOW, DockSide, RESIZE_PANE};
+use rustide_user_interface::{CLOSE_TOOL_WINDOW, DOCK_TOOL_WINDOW, DockSide, RESIZE_PANE};
 
 use crate::{
     auto_hidden_windows::{FIRST, GroupShell, TOOL_WINDOWS},
@@ -116,6 +116,34 @@ fn render_when_a_splitter_between_panes_is_dragged_beyond_a_limit_should_stop_th
         assert!(least.is_some_and(|least| (least - LEAST).abs() < 0.1), "{case}: {least:?}");
         assert!(near(edges(side, line)[1], edges(side, strip)[1]), "{case}: the line {line:?} stopped where the splitter is, {strip:?}");
     }
+}
+
+/// Covers DOCK-019: when the layout changes while a splitter is dragged, such as by an agent that closes the pane beside it, the drag ends, so that letting go
+/// resizes no other panes.
+#[test]
+fn render_when_the_layout_changes_while_a_splitter_is_dragged_should_end_the_drag() {
+    // Arrange: three windows side by side at the right of the documents.
+    let mut context = TestAppContext::single();
+    let mut shell = GroupShell::new(&mut context, DockSide::Right, TOOL_WINDOWS.len()).expect("the windows can be docked");
+    let [first, second, third] = TOOL_WINDOWS.map(|(id, ..)| id);
+    for id in [second, third] {
+        let arguments = CommandArguments::default().with("toolWindow", id.as_str()).with("target", "edge:right");
+        assert_eq!(shell.run_with(DOCK_TOOL_WINDOW, &arguments), CommandOutcome::Completed, "{id:?}");
+    }
+    let from = drawn(&mut shell, SPLITTER).expect("the splitter is drawn").center();
+    let to = from + toward_documents(DockSide::Right, 40.0);
+    drag_without_release(&mut shell, from, to);
+    let line = drawn(&mut shell, LINE);
+
+    // Act
+    let closing = shell.run_with(CLOSE_TOOL_WINDOW, &CommandArguments::default().with("toolWindow", first.as_str()));
+    let (line_afterwards, before_release) = (drawn(&mut shell, LINE), (shell.docking_state(), drawn(&mut shell, DOCUMENTS)));
+    shell.release(to);
+
+    // Assert
+    assert!(line.is_some(), "the splitter was not dragged");
+    assert_eq!((closing, line_afterwards), (CommandOutcome::Completed, None), "the line is gone with the layout that it belonged to");
+    assert_eq!((shell.docking_state(), drawn(&mut shell, DOCUMENTS)), before_release, "letting go resizes nothing");
 }
 
 /// Covers DOCK-019: where a neighbor of the splitter is itself split, each pane in it keeps the least size.
