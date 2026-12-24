@@ -36,6 +36,7 @@ mod go_to_line;
 mod go_to_line_dialog;
 mod grouped_results;
 mod horizontal_scroll_bar;
+mod indicator_margin;
 mod inheritance_margin;
 mod inheritance_menu;
 mod kept_view;

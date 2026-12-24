@@ -437,6 +437,12 @@ pub struct ThemeMetrics {
     pub toolbar_grip_gap: LogicalPixels,
     /// The space between a separator of the main toolbar and the group after it (FILECMD-001).
     pub toolbar_group_gap: LogicalPixels,
+    /// The smallest width of the bar at a breakpoint (THEMEDARK-610).
+    pub breakpoint_bar_width: LogicalPixels,
+    /// The height of the row with the links of that bar (THEMEDARK-610).
+    pub breakpoint_bar_height: LogicalPixels,
+    /// The height of each line of text below them (THEMEDARK-610).
+    pub breakpoint_bar_line_height: LogicalPixels,
     /// The space between a toolbar button and its tooltip below it (MAINWIN-042).
     pub tooltip_gap: LogicalPixels,
     /// The height of a tooltip, border included (MAINWIN-042).

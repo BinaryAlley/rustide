@@ -354,6 +354,13 @@ const fn dark_colors() -> ThemeColors {
         next_statement_fill: ThemeColor::rgb(0xC5, 0xC8, 0x70),                 // THEMEDARK-312
         next_statement_text: ThemeColor::rgb(0x00, 0x00, 0x00),                 // THEMEDARK-312
         other_call_fill: ThemeColor::rgb(0x4E, 0x4E, 0x4E),                     // THEMEDARK-312
+        breakpoint_fill: ThemeColor::rgb(0x76, 0x2C, 0x2C),                     // THEMEDARK-309
+        breakpoint_text: ThemeColor::rgb(0xFF, 0xFF, 0xFF),                     // THEMEDARK-309
+        breakpoint_caret_fill: ThemeColor::rgb(0x7C, 0x3B, 0x3B),               // THEMEDARK-309
+        breakpoint_caret_border: ThemeColor::rgb(0xC3, 0x51, 0x5C),             // THEMEDARK-611
+        breakpoint_no_fill: ThemeColor::rgba(0x00, 0x00, 0x00, 0x00),           // THEMEDARK-309
+        breakpoint_disabled_border: ThemeColor::rgb(0x8A, 0x8A, 0x8A),          // THEMEDARK-611
+        breakpoint_scroll_bar: ThemeColor::rgb(0x9B, 0x3B, 0x45),               // THEMEDARK-611
         list_faded_text: ThemeColor::rgb(0x7B, 0x7B, 0x7B),                     // THEMEDARK-420
         list_warning_text: ThemeColor::rgb(0xFF, 0xDE, 0x91),                   // THEMEDARK-421
         tool_window_tab_frame: ThemeColor::rgb(0x99, 0x99, 0x99),               // THEMEDARK-501
@@ -579,6 +586,9 @@ const fn dark_metrics() -> ThemeMetrics {
         toolbar_drop_down_width: LogicalPixels::new(10.0),
         toolbar_grip_gap: LogicalPixels::new(3.0),
         toolbar_group_gap: LogicalPixels::new(4.0),
+        breakpoint_bar_width: LogicalPixels::new(220.0),
+        breakpoint_bar_height: LogicalPixels::new(22.0),
+        breakpoint_bar_line_height: LogicalPixels::new(20.0),
         tooltip_gap: LogicalPixels::new(4.0),
         tooltip_height: LogicalPixels::new(25.0),
         tooltip_line_height: LogicalPixels::new(20.0),

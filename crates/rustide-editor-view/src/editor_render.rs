@@ -87,7 +87,8 @@ impl EditorView {
             typing_receiver: self.typing_receiver.clone(),
             focus_handle: self.focus_handle.clone(),
         };
-        let mut icons = self.render_inheritance_icons(&paint, theme, window, context);
+        let mut icons = self.render_indicator_margin(&paint, theme, window, context);
+        icons.extend(self.render_inheritance_icons(&paint, theme, window, context));
         icons.extend(self.render_mark_icons(model, &paint, theme, window));
         icons.extend(self.render_marked_block(&paint.geometry, theme));
         icons.extend(self.render_vertical_arrows(scroll_bar_width, theme, context));

@@ -12,6 +12,7 @@ mod failed_classification;
 mod go_to_line;
 mod horizontal_scroll_bar;
 mod hostile_input;
+mod indicator_margin;
 mod inheritance_margin;
 mod l3_sweep;
 mod language_support;
