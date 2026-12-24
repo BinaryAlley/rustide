@@ -102,6 +102,16 @@ impl EncodingDetection {
         if self.detects_utf8 || text.is_ascii() { TextEncoding::Utf8 } else { TextEncoding::Utf8WithByteOrderMark }
     }
 
+    /// Returns whether a file that is written in `encoding` is found to have it when it is read again, whatever text it holds, so that writing it so does no
+    /// harm (CONVENTION-051).
+    pub fn finds(self, encoding: TextEncoding) -> bool {
+        match encoding {
+            TextEncoding::Utf8WithByteOrderMark | TextEncoding::Utf16LittleEndian | TextEncoding::Utf16BigEndian => true,
+            TextEncoding::Utf8 => self.detects_utf8 || !matches!(self.system, TextEncoding::CodePage(_)),
+            TextEncoding::CodePage(_) => encoding == self.system,
+        }
+    }
+
     /// Reads `bytes`, which are a whole file, as text. For a file with a name, [`Self::decode_file`] does it.
     ///
     /// # Errors

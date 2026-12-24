@@ -126,6 +126,27 @@ fn switched_when_called_should_be_the_detection_with_the_other_option() {
     assert_eq!(switched.switched(), EncodingDetection::new(western(), true));
 }
 
+/// Covers CONVENTION-051: only what is found again when the file is opened anew.
+#[test]
+fn finds_when_a_file_is_written_should_know_whether_its_encoding_is_found_again() {
+    // Arrange
+    let signed = [TextEncoding::Utf8WithByteOrderMark, TextEncoding::Utf16LittleEndian, TextEncoding::Utf16BigEndian];
+    let cases = [
+        (EncodingDetection::new(western(), true), [true, true, false]),
+        (EncodingDetection::new(western(), false), [false, true, false]),
+        (EncodingDetection::new(TextEncoding::Utf8, false), [true, false, false]),
+    ];
+
+    for (detection, expected) in cases {
+        // Act
+        let found = [TextEncoding::Utf8, western(), TextEncoding::of_code_page(1255)].map(|encoding| detection.finds(encoding));
+
+        // Assert
+        assert_eq!(found, expected, "{detection:?}");
+        assert!(signed.iter().all(|encoding| detection.finds(*encoding)), "{detection:?}");
+    }
+}
+
 proptest! {
     /// Covers ENCODING-004 and ENCODING-010: whatever a file holds, saving the text that was read gives the same bytes.
     #[test]

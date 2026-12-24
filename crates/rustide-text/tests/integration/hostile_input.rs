@@ -3,8 +3,70 @@
 use std::{borrow::Cow, sync::atomic::AtomicBool};
 
 use rustide_text::{
-    Bias, ByteOffset, ComparedSide, LineIndex, TextBuffer, TextComparison, TextEdit, TextEncoding, TextError, TextSnapshot, TextVersion, WhiteSpaceAtEnds,
+    Bias, ByteOffset, CodingConventions, ComparedSide, ConventionFile, LineIndex, TextBuffer, TextComparison, TextEdit, TextEncoding, TextError, TextSnapshot,
+    TextVersion, WhiteSpaceAtEnds,
 };
+
+/// Covers CONVENTION-071: patterns that take ages when every way to match is tried by itself. The test ends, and an ordinary section before them counts.
+#[test]
+fn apply_to_when_patterns_are_made_to_take_long_should_come_to_an_end() {
+    // Arrange
+    let path = "a/".repeat(2_000);
+    let patterns = [
+        "{".repeat(1_024),
+        "{,".repeat(512),
+        format!("{}{}", "{a,".repeat(200), "}".repeat(200)),
+        "**/".repeat(341),
+        "**a".repeat(341),
+        "*a".repeat(512),
+        "*{a,aa,a,}".repeat(100),
+        "**{1..99999999999999999999}".repeat(37),
+        "[".repeat(1_024),
+        "\\".repeat(1_023),
+    ];
+
+    for pattern in patterns {
+        let mut conventions = CodingConventions::default();
+        let text = format!("[*]\ntab_width = 7\n[{pattern}b]\nindent_size = 3\n");
+
+        // Act
+        ConventionFile::parse(text.as_bytes()).apply_to(&format!("{path}c"), &mut conventions);
+
+        // Assert
+        assert_eq!((conventions.tab_size(), conventions.indent_size()), (Some(7), None), "{pattern}");
+    }
+}
+
+/// Covers CONVENTION-071: what is left when the work is used up does not count, and is counted.
+#[test]
+fn apply_to_when_there_are_thousands_of_costly_sections_should_leave_the_last_ones_out() {
+    // Arrange
+    let costly = format!("[{}b]\nindent_size = 3\n", "**a".repeat(300)).repeat(1_000);
+    let text = format!("[*]\ntab_width = 7\n{costly}[*]\ntab_width = 8\n");
+    let mut conventions = CodingConventions::default();
+
+    // Act
+    let left_out = ConventionFile::parse(text.as_bytes()).apply_to(&"a".repeat(2_000), &mut conventions);
+
+    // Assert
+    assert_eq!(conventions.tab_size(), Some(7));
+    assert!((1..1_002).contains(&left_out), "{left_out}");
+}
+
+/// Covers CONVENTION-071: a large file as people write them stays far below the limit.
+#[test]
+fn apply_to_when_there_are_thousands_of_ordinary_sections_should_use_them_all() {
+    // Arrange
+    let sections: String = (0..5_000_u32).map(|number| ["[*.{x", &number.to_string(), ",y}]\nindent_size = 3\n"].concat()).collect();
+    let mut conventions = CodingConventions::default();
+
+    // Act
+    let left_out =
+        ConventionFile::parse(format!("{sections}[*.cs]\nindent_size = 5\n").as_bytes()).apply_to("source/library/models/customer.cs", &mut conventions);
+
+    // Assert
+    assert_eq!((left_out, conventions.indent_size()), (0, Some(5)));
+}
 
 #[test]
 fn decode_when_bytes_are_truncated_or_invalid_should_return_a_typed_error() {
