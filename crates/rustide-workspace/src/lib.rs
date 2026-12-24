@@ -102,9 +102,13 @@ mod solution_load_event;
 mod solution_node;
 mod solution_saves;
 mod solution_session;
+mod solution_state_folder;
+mod solution_state_lock;
 mod solution_tree;
 mod source_position;
 mod step_goal;
+mod state_file_name;
+mod state_key;
 mod text_file;
 mod unfinished_output;
 mod unhandled_exception;
@@ -139,7 +143,7 @@ pub use entry_project::EntryProject;
 pub(crate) use error::ConfigurationFileError;
 pub use error::{
     BreakpointSettingsError, BreakpointsFileError, DebugSessionError, FileOperationError, HostMessageError, NewItemNameError, RecentSolutionsFileError,
-    RememberedConfigurationsFileError, SettingsFileError, SharedBreakpointsFileError, TextFileError, WindowLayoutFileError, WorkspaceError,
+    RememberedConfigurationsFileError, SettingsFileError, SharedBreakpointsFileError, SolutionStateError, TextFileError, WindowLayoutFileError, WorkspaceError,
 };
 pub use error_list::ErrorList;
 pub use error_list_entry::ErrorListEntry;
@@ -200,8 +204,11 @@ pub use solution_load_event::SolutionLoadEvent;
 pub use solution_node::SolutionNode;
 pub use solution_saves::SolutionSaves;
 pub use solution_session::{ProjectState, SolutionSession};
+pub use solution_state_folder::SolutionStateFolder;
+pub use solution_state_lock::SolutionStateLock;
 pub use solution_tree::SolutionTree;
 pub use source_position::SourcePosition;
+pub use state_file_name::StateFileName;
 pub use text_file::{FileChange, TextFile};
 pub use unhandled_exception::UnhandledException;
 pub use window_layout_file::WindowLayoutFile;

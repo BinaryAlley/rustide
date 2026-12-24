@@ -1,6 +1,6 @@
 //! The [`WorkspaceError`], [`HostMessageError`], [`TextFileError`], [`ConfigurationFileError`], [`SettingsFileError`], [`WindowLayoutFileError`],
-//! [`RecentSolutionsFileError`], [`BreakpointsFileError`], [`SharedBreakpointsFileError`], [`BreakpointSettingsError`], [`NewItemNameError`],
-//! [`FileOperationError`] and [`DebugSessionError`] types.
+//! [`RecentSolutionsFileError`], [`BreakpointsFileError`], [`SharedBreakpointsFileError`], [`BreakpointSettingsError`], [`SolutionStateError`],
+//! [`NewItemNameError`], [`FileOperationError`] and [`DebugSessionError`] types.
 
 use std::{
     io::{self, ErrorKind},
@@ -420,6 +420,25 @@ impl From<ConfigurationFileError> for WindowLayoutFileError {
             ConfigurationFileError::Unwritable { path, reason } => Self::Unwritable { path, reason },
         }
     }
+}
+
+/// Why something could not be remembered about a solution.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum SolutionStateError {
+    /// The name could lead out of the solution's folder in `.rt`, or to something else than a file.
+    #[error("{name:?} cannot be the name of something that is remembered about a solution")]
+    InvalidName {
+        /// The refused name.
+        name: String,
+    },
+    /// A file, a folder or the key cannot be written.
+    #[error("cannot write {path:?}: {reason}")]
+    Unwritable {
+        /// What could not be written.
+        path: PathBuf,
+        /// Why, as the operating system reported it.
+        reason: String,
+    },
 }
 
 /// Why a name cannot be used for a new file or folder (FILEOP-023, FILEOP-075). The texts are the ones the user sees.

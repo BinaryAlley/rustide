@@ -5376,6 +5376,8 @@ version = "0.0.0"
 dependencies = [
  "async-channel",
  "futures-channel",
+ "getrandom 0.4.4",
+ "hmac",
  "parking_lot",
  "proptest",
  "quick-xml",
@@ -5387,6 +5389,7 @@ dependencies = [
  "rustide-text",
  "rustide-workspace",
  "serde_json",
+ "sha2",
  "tempfile",
  "thiserror 2.0.21",
  "tracing",

@@ -122,6 +122,10 @@ this list (see `docs/technical/templates/RustConventions.md`).
   the user chooses.
 - **Saves folder**: the folder `.rt/saves` beside a solution file, where the temporary files are while files of the
   solution are saved (`SavesFolder`, `SolutionSaves`).
+- **Solution's state folder**: the folder `.rt/<name of the solution file>` beside a solution file, where Rustide
+  remembers things about that solution for this user on this computer (`SolutionStateFolder`, `SolutionState`). Every file
+  in it begins with a **mark**, a checksum made with the user's secret **key** (`StateKey`); without the right one a file
+  counts as not there.
 - **Save prompt**: the question whether to save documents with unsaved changes before they close, Rustide exits, or Git
   reads their files.
 - **Exit work**: what a feature has to finish before Rustide ends, such as changing a repository or writing a file, with the

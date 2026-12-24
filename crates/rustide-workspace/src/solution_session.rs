@@ -7,7 +7,7 @@ use std::{
 };
 
 use rustide_host_protocol::ProjectEvaluationOutcome;
-use rustide_platform::normalize_lexically;
+use rustide_platform::{is_in_rustide_folder, normalize_lexically};
 
 use crate::{
     FileKind, LoadedProject, NodeId, NodeKey, NodeKind, ProjectKind, SolutionEntry, SolutionFile, SolutionNode, SolutionTree, name_order::NameOrder,
@@ -50,6 +50,7 @@ impl SolutionSession {
         let project_states = solution.project_paths().into_iter().map(|path| (path.into(), ProjectState::Loading)).collect();
         let mut file_paths = vec![solution.path().to_path_buf()];
         SolutionEntry::collect_file_paths(solution.entries(), &mut file_paths);
+        file_paths.retain(|path| !is_in_rustide_folder(path));
         let solution_files = file_paths.iter().map(|path| normalize_lexically(path)).collect::<HashSet<_>>().into();
         Self { solution: Arc::new(solution), project_states, solution_files, version: 1 }
     }
@@ -147,6 +148,8 @@ impl SolutionSession {
                     self.add_entries(tree, node, &key, folder_entries);
                 }
                 SolutionEntry::Project { name, path } => self.add_project(tree, parent, name, path),
+                // What Rustide itself keeps beside the solution is none of the user's files (SOLSTATE-002).
+                SolutionEntry::File { path } if is_in_rustide_folder(path) => {}
                 SolutionEntry::File { path } => {
                     let name = path.file_name().map_or_default(|name| name.to_string_lossy().into_owned());
                     tree.add_child(parent, parent_key.child(&name), NodeKind::File(FileKind::of_path(path)), name, Some(path.clone()));

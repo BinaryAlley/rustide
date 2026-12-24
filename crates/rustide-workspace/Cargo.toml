@@ -14,6 +14,8 @@ fixtures = ["dep:rustide-testkit", "dep:tempfile"]
 [dependencies]
 async-channel.workspace = true
 futures-channel.workspace = true
+getrandom.workspace = true
+hmac.workspace = true
 parking_lot.workspace = true
 quick-xml.workspace = true
 rustide-debug-adapter.workspace = true
@@ -23,6 +25,7 @@ rustide-platform.workspace = true
 rustide-text.workspace = true
 rustide-testkit = { workspace = true, optional = true }
 serde_json = { workspace = true, features = ["float_roundtrip"] }
+sha2.workspace = true
 tempfile = { workspace = true, optional = true }
 thiserror.workspace = true
 tracing.workspace = true
