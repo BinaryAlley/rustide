@@ -65,10 +65,14 @@ const fn at_thrown(thrown: ExceptionSelection) -> ExceptionBreaks {
 }
 
 /// Builds [`PROGRAM`] and returns the folder that holds it.
-fn built_program() -> TempDir {
-    let folder = tempfile::tempdir().expect("a folder for the program can be made");
-    build_program_of(PROGRAM, folder.path()).expect("the program is built");
-    folder
+///
+/// # Errors
+///
+/// Returns why there is no folder, or why the program could not be built.
+fn built_program() -> Result<TempDir, String> {
+    let folder = tempfile::tempdir().map_err(|error| error.to_string())?;
+    build_program_of(PROGRAM, folder.path())?;
+    Ok(folder)
 }
 
 /// Debugs the program in `folder` with `arguments` to its end, pausing at `breaks`, and lets it run on after each pause. After the first pause it pauses at
@@ -107,7 +111,7 @@ fn set_exception_breaks_when_a_real_program_throws_should_pause_at_exactly_the_c
     const CART: &str = "Shop.App.CartException";
     const EMPTY: &str = "Shop.App.EmptyCartException";
     const FORMAT: &str = "System.FormatException";
-    let folder = built_program();
+    let folder = built_program().expect("the program is built");
     let cases: [(ExceptionSelection, &[&str]); 5] = [
         (ExceptionSelection::None, &[]),
         (only(&[CART]), &[CART, CART]),
@@ -130,7 +134,7 @@ fn set_exception_breaks_when_a_real_program_throws_should_pause_at_exactly_the_c
 #[test]
 fn set_exception_breaks_when_the_choice_changes_during_a_real_session_should_follow_it_at_once() {
     // Arrange
-    let folder = built_program();
+    let folder = built_program().expect("the program is built");
     let cart = || at_thrown(only(&["Shop.App.CartException"]));
 
     // Act
@@ -148,7 +152,7 @@ fn set_exception_breaks_when_the_choice_changes_during_a_real_session_should_fol
 #[test]
 fn set_exception_breaks_when_only_the_framework_handles_an_exception_should_pause_unless_the_type_continues() {
     // Arrange
-    let folder = built_program();
+    let folder = built_program().expect("the program is built");
     let unhandled_by_user = |selection| ExceptionBreaks { thrown: ExceptionSelection::None, unhandled_by_user: selection };
 
     // Act
