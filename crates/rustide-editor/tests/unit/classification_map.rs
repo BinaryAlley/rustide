@@ -372,6 +372,44 @@ fn apply_edits_when_a_deletion_ends_where_text_is_inserted_inside_a_span_should_
     assert_eq!(texts_of(&map, &after), [(0, "xa".to_owned(), "variable")]);
 }
 
+#[test]
+fn apply_edits_when_an_edit_ends_where_a_line_break_is_inserted_inside_a_span_should_leave_its_new_text_unclassified() {
+    // Arrange
+    let insert = |offset: usize, text: &str| TextEdit::insert(ByteOffset::new(offset), text);
+    let cases = [
+        ("an insertion before the break", "aa", [insert(1, "x"), insert(1, "\n")], vec![(0, "a"), (1, "a")]),
+        ("text after the break", "aa", [insert(1, "x"), insert(1, "\r\ny")], vec![(0, "a"), (1, "ya")]),
+        ("a replacement before the break", "aaa", [TextEdit::new(ByteOffset::new(1)..ByteOffset::new(2), "x"), insert(2, "\n")], vec![(0, "a"), (1, "a")]),
+        (
+            "the input the property test found",
+            "\n\na\naa\n\n  a \n a\n aa",
+            [insert(18, "x"), insert(18, "\n")],
+            vec![(2, "a"), (3, "aa"), (5, "a"), (6, "a"), (7, "a"), (8, "a")],
+        ),
+    ];
+
+    for (case, text, edits, expected) in cases {
+        let mut buffer = TextBuffer::new(text);
+        let before = buffer.snapshot();
+        let mut map = ClassificationMap::default();
+        let words = text.split(|character: char| character != 'a').scan(0, |start, word| {
+            let range = ByteOffset::new(*start)..ByteOffset::new(*start + word.len());
+            *start += word.len() + 1;
+            Some(ClassifiedSpan { range, classification: VARIABLE })
+        });
+        let spans = words.filter(|span| span.range.start < span.range.end).collect();
+        map.apply_update(&ClassificationUpdate { range: ByteOffset::new(0)..before.length(), spans }, &before);
+        let after = buffer.apply(&edits).expect("the edits are valid");
+
+        // Act
+        map.apply_edits(&edits, &before, &after);
+
+        // Assert
+        let expected: Vec<_> = expected.into_iter().map(|(line, text)| (line, text.to_owned(), "variable")).collect();
+        assert_eq!(texts_of(&map, &after), expected, "case: {case}");
+    }
+}
+
 /// Returns the classification's name at each byte of `snapshot`, however its spans are cut.
 fn classified_bytes(map: &ClassificationMap, snapshot: &TextSnapshot) -> Vec<Vec<Option<&'static str>>> {
     lines_of(map, snapshot)

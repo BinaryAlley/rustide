@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc c99533e9c227051876affcbe3f5832ae3cd800b1fbd4fae2512f0a8538d3621c # shrinks to text = " a\naa\naaa \na \n\n\naa\naa \n a\n \naaaa  \na\naa", edits = [(38, 0, ""), (38, 0, ""), (38, 0, ""), (0, 0, "x")]
+cc 9be4c8befafc27d1c461d0650be571dd9c03d09d817976bfa125ac6f3ccf5c8c # shrinks to text = "\n\na\naa\n\n  a \n a\n aa", edits = [(19, 19, ""), (19, 18, ""), (18, 18, "x"), (0, 0, "\n"), (19, 0, ""), (0, 19, ""), (19, 18, "")]

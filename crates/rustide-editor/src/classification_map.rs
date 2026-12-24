@@ -46,7 +46,8 @@ impl ClassificationMap {
     /// Moves the classifications along with `edits`, which turned the text `before` into the text `after`; the edits'
     /// ranges refer to `before`, in order. Text no edit touched keeps its classifications. A span an edit cut into
     /// keeps the part that is left; text inserted strictly inside a span becomes part of it, and text inserted at a
-    /// span's edge or replacing a whole span has no classification until the next update.
+    /// span's edge or replacing a whole span has no classification until the next update. Many edits leave what they
+    /// leave when they are made one by one from the last to the first, also where one ends at the place the next begins.
     pub fn apply_edits(&mut self, edits: &[TextEdit], before: &TextSnapshot, after: &TextSnapshot) {
         self.follow_edits(edits, before, after, |lines, _, _| lines);
     }
@@ -191,7 +192,7 @@ fn moved_spans(spans: Vec<ClassifiedSpan>, edits: &[TextEdit], growth: &mut isiz
         let reaching = remaining.partition_point(|edit| edit.range.start < span.range.end);
         let mut pieces = vec![span];
         for edit in remaining.iter().take(reaching).rev() {
-            pieces = pieces.into_iter().flat_map(|piece| moved(piece, edit.range.clone(), edit.text.len())).collect();
+            pieces = pieces.into_iter().flat_map(|piece| moved(piece, edit.range.clone(), &edit.text)).collect();
         }
         left.extend(pieces.into_iter().map(|piece| ClassifiedSpan {
             range: shifted(piece.range.start, moved_before)..shifted(piece.range.end, moved_before),
@@ -224,11 +225,13 @@ fn outside(span: &ClassifiedSpan, range: &Range<ByteOffset>) -> Vec<ClassifiedSp
     [before, after].into_iter().filter(|part| part.start < part.end).map(|part| ClassifiedSpan { range: part, classification: span.classification }).collect()
 }
 
-/// Returns what is left of `span` after the bytes of `replaced` were replaced by `inserted` bytes: the parts outside
-/// the replaced range, moved, or the whole span grown or shrunk when the replaced range lies strictly inside it.
-fn moved(span: ClassifiedSpan, replaced: Range<ByteOffset>, inserted: usize) -> Vec<ClassifiedSpan> {
+/// Returns what is left of `span` after the bytes of `replaced` were replaced by `inserted`: the parts outside the
+/// replaced range, moved, or the whole span grown or shrunk when the replaced range lies strictly inside it. A line
+/// break at the start of `inserted` cuts it there, because a span ends with its line: what an edit before it puts at that
+/// place is then at the span's edge.
+fn moved(span: ClassifiedSpan, replaced: Range<ByteOffset>, inserted: &str) -> Vec<ClassifiedSpan> {
     let removed = replaced.end.get().saturating_sub(replaced.start.get());
-    let growth = to_signed(inserted).saturating_sub(to_signed(removed));
+    let growth = to_signed(inserted.len()).saturating_sub(to_signed(removed));
     let classification = span.classification;
     if span.range.end <= replaced.start {
         return vec![span];
@@ -237,7 +240,14 @@ fn moved(span: ClassifiedSpan, replaced: Range<ByteOffset>, inserted: usize) -> 
         return vec![ClassifiedSpan { range: shifted(span.range.start, growth)..shifted(span.range.end, growth), classification }];
     }
     if span.range.start < replaced.start && replaced.end < span.range.end {
-        return vec![ClassifiedSpan { range: span.range.start..shifted(span.range.end, growth), classification }];
+        let end = shifted(span.range.end, growth);
+        if inserted.starts_with(['\n', '\r']) {
+            return vec![
+                ClassifiedSpan { range: span.range.start..replaced.start, classification },
+                ClassifiedSpan { range: replaced.start..end, classification },
+            ];
+        }
+        return vec![ClassifiedSpan { range: span.range.start..end, classification }];
     }
     let left = span.range.start..span.range.end.min(replaced.start);
     let right = shifted(span.range.start.max(replaced.end), growth)..shifted(span.range.end, growth);
