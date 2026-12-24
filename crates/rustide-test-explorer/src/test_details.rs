@@ -1,6 +1,6 @@
 //! The [`TestDetails`] type: what the Test Explorer says of the one selected row (TESTEXP-050 to TESTEXP-053).
 
-use std::{path::Path, sync::Arc};
+use std::{iter, path::Path, sync::Arc};
 
 use serde_json::{Value, json};
 
@@ -222,7 +222,7 @@ fn code_lines(text: &ResultText) -> impl Iterator<Item = DetailLine> {
 /// Returns the section `label` of the details with `lines`, and a note when the text that they are of was cut (TESTEXP-130).
 fn section(label: &'static str, lines: impl Iterator<Item = DetailLine>, is_cut: bool) -> impl Iterator<Item = DetailLine> {
     let heading = DetailLine::row(None, [(label.into(), DetailTextKind::Plain)]);
-    std::iter::once(heading).chain(lines).chain(is_cut.then(cut_note))
+    iter::once(heading).chain(lines).chain(is_cut.then(cut_note))
 }
 /// Returns the line `shown` of the stack trace as the window's state lists it: its text, the file and the line that it names, and whether it is a link.
 fn stack_line_state(shown: &StackTraceLine) -> Value {

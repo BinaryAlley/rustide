@@ -122,7 +122,7 @@ impl EndedRun {
             fields.insert("noResultCount".to_owned(), json!(left_out.no_result_count));
             fields.insert("missingCount".to_owned(), json!(left_out.missing_count));
             fields.insert("notBuiltCount".to_owned(), json!(left_out.not_built_count));
-            fields.insert("notBuiltProjectCount".to_owned(), json!(left_out.not_built_project_count));
+            fields.insert("notBuiltProjectCount".to_owned(), json!(left_out.not_built_projects));
         }
         state
     }

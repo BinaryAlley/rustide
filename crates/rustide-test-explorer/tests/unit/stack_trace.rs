@@ -98,7 +98,6 @@ fn shown_when_a_line_names_no_place_should_show_it_as_plain_text() {
 ///
 /// Panics when that is no solution, which makes the test fail.
 #[cfg(windows)]
-#[expect(clippy::expect_used, reason = "a solution that cannot be read must fail the test that needs it")]
 fn tree_of(folder: &str, file: &str) -> SolutionTree {
     let text = format!("<Solution><Folder Name=\"/files/\"><File Path=\"{file}\" /></Folder></Solution>");
     let solution = SolutionFile::parse(&Path::new(folder).join("Shop.slnx"), &text).expect("the text is a solution");

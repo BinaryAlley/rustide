@@ -565,7 +565,7 @@ impl TestExplorerWindow {
     /// Returns the details of the selected row below their buttons. The mouse selects their text (TESTEXP-050).
     fn render_details(&mut self, theme: &Theme, window: &Window, context: &mut Context<'_, Self>) -> Stateful<Div> {
         let (lines, texts) = self.shown_details(context);
-        let (content, layouts) = DetailLine::render_all(&lines, self.details_selection.of(&texts), theme, window, context);
+        let (drawn, layouts) = DetailLine::render_all(&lines, self.details_selection.of(&texts), theme, window, context);
         self.details_selection.set_drawn(layouts, &texts);
         let text = div()
             .id("test-explorer-details-text")
@@ -582,7 +582,7 @@ impl TestExplorerWindow {
                     press_context.notify();
                 }),
             )
-            .child(content);
+            .child(drawn);
         let dragging = self.details_selection.is_dragging().then(|| {
             pointer_capture(
                 context.listener(|this, event: &MouseMoveEvent, _, move_context| {

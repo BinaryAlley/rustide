@@ -6,17 +6,17 @@ use super::LeftOutTests;
 #[test]
 fn reasons_when_tests_were_left_out_should_give_each_reason_its_number() {
     // Arrange
-    let one = LeftOutTests { no_result_count: 0, missing_count: 1, not_built_count: 1, not_built_project_count: 1 };
-    let several = LeftOutTests { no_result_count: 0, missing_count: 2, not_built_count: 3, not_built_project_count: 4 };
+    let one = LeftOutTests { no_result_count: 0, missing_count: 1, not_built_count: 1, not_built_projects: 1 };
+    let several = LeftOutTests { no_result_count: 0, missing_count: 2, not_built_count: 3, not_built_projects: 4 };
 
     // Act
-    let (of_one, of_several, of_none) = (one.reasons(), several.reasons(), LeftOutTests::default().reasons());
+    let (for_one, for_several, without_any) = (one.reasons(), several.reasons(), LeftOutTests::default().reasons());
 
     // Assert
     let starts = |reasons: &[String], expected: [&str; 3]| reasons.len() == 3 && reasons.iter().zip(expected).all(|(reason, start)| reason.starts_with(start));
-    assert!(starts(&of_one, ["1 test was", "1 test was", "The tests of 1 project were"]), "{of_one:?}");
-    assert!(starts(&of_several, ["2 tests were", "3 tests were", "The tests of 4 projects were"]), "{of_several:?}");
-    assert_eq!(of_none, Vec::<String>::new());
+    assert!(starts(&for_one, ["1 test was", "1 test was", "The tests of 1 project were"]), "{for_one:?}");
+    assert!(starts(&for_several, ["2 tests were", "3 tests were", "The tests of 4 projects were"]), "{for_several:?}");
+    assert_eq!(without_any, Vec::<String>::new());
     assert!(LeftOutTests::default().is_empty() && !one.is_empty());
 }
 

@@ -503,7 +503,7 @@ impl TestModel {
             no_result_count: self.tally.failed_count.saturating_sub(failed_before),
             missing_count: missing_test_count.saturating_sub(not_built_count),
             not_built_count,
-            not_built_project_count: not_built.len().saturating_sub(with_known_tests.len()),
+            not_built_projects: not_built.len().saturating_sub(with_known_tests.len()),
         };
     }
 
