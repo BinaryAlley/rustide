@@ -9,7 +9,10 @@ use std::{
 
 use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global, Subscription, Task};
 use rustide_commands::{CommandOrigin, Guarded};
-use rustide_debug_adapter::{ANSWER_TIME_LIMIT, DebugAdapterClient, DebugAdapterEvent, ExceptionBreaks, OutputCategory, PauseReason, SourceFile, has_symbols};
+use rustide_debug_adapter::{
+    ANSWER_TIME_LIMIT, CallFrame, CallFrameId, DebugAdapterClient, DebugAdapterEvent, ExceptionBreaks, OutputCategory, PauseReason, SourceFile, VariableSetId,
+    has_symbols,
+};
 use rustide_workspace::{
     BreakpointBinding, DebugAnswer, DebugSession, DebugSessionEnd, DebugSessionError, DebugSessionEvent, DebugSessionState, DebugSessionStep, DebugStepKind,
     HELD_OUTPUT_PATIENCE, OutputEntry, OutputLimits, OutputLineKind, OutputText, PausedFrames, in_one_line,
@@ -17,8 +20,8 @@ use rustide_workspace::{
 use serde_json::{Map, Value, json};
 
 use crate::{
-    AgentPermissions, BreakpointService, CommandDispatcher, DebugPhase, DebugProgress, DebugServiceError, DebugStart, DebuggedModule, ExitFinisher, ExitWork,
-    OutputService, READ_PROGRAM_OUTPUT, StateRegistry, StatusMessage, refresh_main_window_overlays, register_exit_work,
+    AgentPermissions, BreakpointService, CommandDispatcher, DebugPhase, DebugProgress, DebugServiceError, DebugStart, DebuggedModule, DebuggedVariables,
+    ExitFinisher, ExitWork, OutputService, READ_PROGRAM_OUTPUT, StateRegistry, StatusMessage, refresh_main_window_overlays, register_exit_work,
 };
 
 /// The name of the output that gets what the debugged program writes and what the debugger reports (DEBUGRUN-025).
@@ -59,6 +62,10 @@ impl Global for MainDebug {}
 ///   debugged has no output of this name. An agent reads that output only with the permission Read Program Output (DEBUGRUN-082).
 /// - Whoever needs the modules that the program loads subscribes to the service, which emits a [`DebuggedModule`] for each. [`DebugService::warn`] tells the
 ///   user something about the session that did not go as wished, without stopping it.
+/// - One call of the paused thread is the current one, whose variables and statement features show: the newest, until a feature lets the user choose another
+///   one with [`DebugService::choose_frame`]. The observers are told, and read it with [`DebugService::current_frame`] (VARIABLES-060).
+/// - [`DebugService::list_scopes`] and [`DebugService::list_variables`] ask the debugger for the variables of the paused program and return at once. The
+///   answers are emitted as [`DebuggedVariables`], to every subscriber. An answer that comes when the program has run on is dropped (AGENTS.md rule 25).
 /// - A feature by which the user chooses the exceptions to pause at tells them with [`DebugService::set_exception_breaks`], when it is registered and on every
 ///   change. The service keeps them, for a session that goes on and for every later one. Without such a feature a program pauses only at exceptions that
 ///   nothing handles (DEBUGRUN-063, DEBUGRUN-065).
@@ -108,9 +115,13 @@ struct DebugRun {
     /// For whom the program was let run before the step or Continue that the debugger has neither done nor refused yet, with the number of the pause that the
     /// program was in then.
     let_run_before: Option<(CommandOrigin, u64)>,
+    /// The place of the call that was chosen among those of the paused thread, with the number of the pause that it was chosen in (VARIABLES-060).
+    chosen_frame: Option<(u64, usize)>,
 }
 
 impl EventEmitter<DebuggedModule> for DebugService {}
+
+impl EventEmitter<DebuggedVariables> for DebugService {}
 
 impl DebugService {
     /// Returns the service of `app`, which has none until it is needed. From then on the service ends its debugger when Rustide exits, as one of the works
@@ -169,6 +180,49 @@ impl DebugService {
     pub fn paused_frames(&self) -> Option<(u64, &PausedFrames)> {
         let session = self.session()?;
         matches!(session.state(), DebugSessionState::Paused { .. }).then(|| (session.pause_count(), session.frames()))
+    }
+
+    /// Returns the current call of the paused thread: the one that was chosen in this pause, or else the newest; `None` while the program is not paused and
+    /// until the debugger has listed the calls (VARIABLES-060).
+    pub fn current_frame(&self) -> Option<&CallFrame> {
+        let (pause, PausedFrames::Listed { frames, .. }) = self.paused_frames()? else { return None };
+        let chosen = self.run.as_ref().and_then(|run| run.chosen_frame).filter(|(chosen_in, _)| *chosen_in == pause);
+        frames.get(chosen.map_or(0, |(_, index)| index))
+    }
+
+    /// Makes the call at `index` of the paused thread, counted from zero for the newest, the current one until the program runs on (VARIABLES-060).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DebugServiceError::NoSuchFrame`] when the program is not paused or the debugger has listed no such call.
+    pub fn choose_frame(&mut self, index: usize, context: &mut Context<'_, Self>) -> Result<(), DebugServiceError> {
+        let listed = self.paused_frames().filter(|(_, frames)| matches!(frames, PausedFrames::Listed { frames, .. } if index < frames.len()));
+        let pause = listed.map(|(pause, _)| pause).ok_or(DebugServiceError::NoSuchFrame)?;
+        if let Some(run) = &mut self.run {
+            run.chosen_frame = Some((pause, index));
+            context.notify();
+        }
+        Ok(())
+    }
+
+    /// Asks the debugger for the groups of variables that the call `frame_id` of the paused program can see (VARIABLES-010). The answer comes as
+    /// [`DebuggedVariables::Scopes`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DebugServiceError::NoSession`] without a session, and what [`DebugSession::list_scopes`] returns when the program is not paused.
+    pub fn list_scopes(&mut self, frame_id: CallFrameId, context: &mut Context<'_, Self>) -> Result<(), DebugServiceError> {
+        self.command(|session| session.list_scopes(frame_id), context)
+    }
+
+    /// Asks the debugger for variables of `set`: at most `count` of them, or all for zero, after the first `first` (VARIABLES-061). It can run code of the
+    /// program to answer, the properties of an object (VARIABLES-071). The answer comes as [`DebuggedVariables::Members`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DebugServiceError::NoSession`] without a session, and what [`DebugSession::list_variables`] returns when the program is not paused.
+    pub fn list_variables(&mut self, set: VariableSetId, first: u32, count: u32, context: &mut Context<'_, Self>) -> Result<(), DebugServiceError> {
+        self.command(|session| session.list_variables(set, first, count), context)
     }
 
     /// Returns how long the program took to the pause that it is in, from the step or the Continue before it; `None` when there is no such time
@@ -245,6 +299,7 @@ impl DebugService {
             begun_for,
             let_run_for: begun_for,
             let_run_before: None,
+            chosen_frame: None,
         });
         self.last_outcome = None;
         for (source, lines) in BreakpointService::begin_session(context) {
@@ -484,7 +539,8 @@ impl DebugService {
             DebugSessionEvent::ThreadEnded { thread_id } => self.write(OutputLineKind::BuildMessage, format!("Thread {thread_id} has ended.")),
             DebugSessionEvent::ExceptionChanged => self.write_exception(),
             DebugSessionEvent::CommandRefused { reason } => StatusMessage::set(context, reason),
-            DebugSessionEvent::ScopesListed { .. } | DebugSessionEvent::VariablesListed { .. } => {}
+            DebugSessionEvent::ScopesListed { frame_id, scopes } => context.emit(DebuggedVariables::Scopes { frame_id, scopes }),
+            DebugSessionEvent::VariablesListed { set, first, variables } => context.emit(DebuggedVariables::Members { set, first, variables }),
         }
         false
     }

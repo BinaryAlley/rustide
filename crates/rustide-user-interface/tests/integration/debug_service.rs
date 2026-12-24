@@ -96,7 +96,7 @@ impl DebuggedShell {
     }
 
     /// Runs `command` on the service and returns what it returns.
-    fn command<Output>(&self, command: impl FnOnce(&mut DebugService, &mut Context<'_, DebugService>) -> Output) -> Output {
+    pub(crate) fn command<Output>(&self, command: impl FnOnce(&mut DebugService, &mut Context<'_, DebugService>) -> Output) -> Output {
         self.shell.context.update(|app| self.service.update(app, command))
     }
 
