@@ -1,6 +1,6 @@
 //! Unit tests for [`ZoomLevel`].
 
-use crate::ZoomLevel;
+use crate::{ZoomLevel, ZoomLevelError};
 
 #[test]
 fn new_when_outside_the_limits_should_keep_the_zoom_inside() {
@@ -51,6 +51,25 @@ fn parse_when_given_typed_text_should_accept_whole_percents_from_20_to_400_only(
     // Assert
     assert_eq!(accepted.map(|zoom| zoom.map(ZoomLevel::get)), [Some(150), Some(150), Some(150), Some(20), Some(400)], "EDITOR-042");
     assert_eq!(refused, [None; 9], "EDITOR-042: out of range or not a whole number");
+}
+
+/// Covers EDITOR-141: a number that was kept is a zoom when it is within the limits, and none when it is outside.
+#[test]
+fn try_from_when_given_a_number_should_accept_20_to_400_only() {
+    for percent in [20, 135, 400] {
+        // Act
+        let zoom = ZoomLevel::try_from(percent);
+
+        // Assert
+        assert_eq!(zoom.map(u16::from), Ok(percent), "percent: {percent}");
+    }
+    for percent in [0, 19, 401, u16::MAX] {
+        // Act
+        let refused = ZoomLevel::try_from(percent);
+
+        // Assert
+        assert_eq!(refused, Err(ZoomLevelError { percent, smallest: 20, largest: 400 }), "percent: {percent}");
+    }
 }
 
 #[test]

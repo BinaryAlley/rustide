@@ -140,7 +140,7 @@ pub(crate) fn drag(shell: &mut SurfaceShell, from: Point<Pixels>, places: &[Poin
 }
 
 /// Returns a place in the text of the zoom box of the pane `selector` in the window of `shell`: at the left end of the bottom bar that the pane ends with.
-fn zoom_box_of(shell: &mut SurfaceShell, selector: &'static str) -> Point<Pixels> {
+pub(crate) fn zoom_box_of(shell: &mut SurfaceShell, selector: &'static str) -> Point<Pixels> {
     let pane = bounds(shell, selector);
     point(pane.left() + px(8.0), pane.bottom() - px(Theme::dark().metrics.editor_bottom_bar_height.get() / 2.0))
 }
@@ -156,7 +156,7 @@ fn shown_in_zoom_box(shell: &mut SurfaceShell, selector: &'static str) -> Option
 }
 
 /// Turns the wheel by `delta` with Ctrl held, with the pointer in the middle of the pane `selector`, and draws what came of it.
-fn turn_wheel_with_ctrl(shell: &mut SurfaceShell, selector: &'static str, delta: ScrollDelta) {
+pub(crate) fn turn_wheel_with_ctrl(shell: &mut SurfaceShell, selector: &'static str, delta: ScrollDelta) {
     let position = bounds(shell, selector).center();
     shell.window.simulate_event(ScrollEvent { position, delta, modifiers: Modifiers::control(), ..ScrollEvent::default() });
     shell.draw();

@@ -15,6 +15,7 @@ mod hostile_input;
 mod inheritance_margin;
 mod l3_sweep;
 mod language_support;
+mod last_zoom;
 mod loading_from_disk_for_agents;
 mod navigation_bar;
 mod new_file_contents;
