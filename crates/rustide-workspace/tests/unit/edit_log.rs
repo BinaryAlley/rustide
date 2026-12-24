@@ -1,6 +1,6 @@
 //! Unit tests for [`EditLog`].
 
-use std::{ops::Range, path::Path};
+use std::{ops::Range, path::Path, sync::Arc};
 
 use proptest::prelude::*;
 use rustide_text::{ByteOffset, TextChange, TextSnapshot, TextVersion};
@@ -242,4 +242,27 @@ fn forget_saved_when_called_should_keep_the_edits_that_are_not_saved() {
     // Assert
     assert_eq!([counts(&everywhere), counts(&in_one), counts(&up_to_one)], [[1, 1], [1, 3], [2, 3]]);
     assert_eq!((in_one.first_unsaved(path), in_one.first_unsaved(Path::new("/shop/Unknown.cs"))), (2, 0));
+}
+
+/// Covers TASKLIST-024: a clone shares the edits of a document until one of the two changes them, so that taking note of an edit while a clone is in use
+/// copies only those of its document, and nothing is copied when every edit is kept. The clone stays as it was.
+#[test]
+fn clone_when_one_document_is_edited_afterwards_should_go_on_sharing_the_others() {
+    // Arrange
+    let (edited, other) = (Path::new("/shop/Customer.cs"), Path::new("/shop/Other.cs"));
+    let mut log = EditLog::default();
+    log.record(edited, &[lines_inserted(0, 10)]);
+    log.record(other, &[lines_inserted(0, 100)]);
+    let before = log.clone();
+
+    // Act
+    log.record(edited, &[lines_inserted(0, 1)]);
+    log.keep_from(|_| Some(0));
+    log.forget_before(0);
+
+    // Assert
+    let is_shared = |path: &Path| log.documents.get(path).zip(before.documents.get(path)).map(|(one, another)| Arc::ptr_eq(one, another));
+    assert_eq!([edited, other].map(is_shared), [Some(false), Some(true)]);
+    let lines = [&before, &log].map(|of| of.map(edited, start_of(0), 0).line);
+    assert_eq!(lines, [11, 12]);
 }

@@ -1,23 +1,32 @@
 //! Unit tests for [`TaskListService`]: the tasks that it keeps for a person's window and those that it keeps for automation, and on which of them its
 //! functions act for a person and for an agent.
 
-use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::Arc, time::Duration};
+use std::{
+    cell::RefCell,
+    path::{Path, PathBuf},
+    rc::Rc,
+    sync::Arc,
+    time::Duration,
+};
 
 use gpui::{App, AppContext as _, Context, Entity, TestAppContext};
 use rustide_commands::CommandOrigin;
 use rustide_editor::fixtures::FakeStructureProvider;
-use rustide_editor_view::{LanguageSupport, register_language};
-use rustide_user_interface::{CommandDispatcher, DocumentWell, ListRows as _, SelectionChange, SettingsRegistry, SolutionService, StatePart};
+use rustide_editor_view::{LanguageSupport, StructureProviders, register_language};
+use rustide_text::{TextSnapshot, TextVersion};
+use rustide_user_interface::{CommandDispatcher, DocumentWell, FileAccess, ListRows as _, SelectionChange, SettingsRegistry, SolutionService, StatePart};
 use rustide_workspace::{HostLaunchOptions, fixtures::SolutionOnDisk};
 use serde_json::{Value, json};
 
 use crate::{
-    task_column::COLUMNS_SETTING,
+    task_column::{COLUMNS_SETTING, TaskColumn},
     task_grouping::{GROUPING_SETTING, TaskGrouping},
-    task_list_service::TaskListService,
+    task_list_service::{RoundResult, TaskListService},
     task_rows::{TaskRow, TaskRowKey, TaskRows},
-    task_token::{TOKENS_SETTING, TaskPriority},
-    task_view::GroupColumn,
+    task_scan::{FileRecords, OpenDocument, ScannedFiles, TaskScan},
+    task_token::{TOKENS_SETTING, TaskPriority, TaskTokens},
+    task_view::{ChosenView, GroupColumn, TaskScope},
+    token_finder::TokenFinder,
 };
 
 /// An agent that was given no folders of its own.
@@ -25,6 +34,21 @@ const AGENT: CommandOrigin = CommandOrigin::Agent(None);
 
 /// A person.
 const PERSON: CommandOrigin = CommandOrigin::User;
+
+/// Returns the language of the files whose names end in `.cs`, in which what follows two slashes in a line is a comment.
+fn commented_language() -> LanguageSupport {
+    LanguageSupport {
+        can_handle: |path| path.extension().is_some_and(|extension| extension == "cs"),
+        structure_provider: Some(Arc::new(FakeStructureProvider)),
+        line_comment: Some("//"),
+        classifier: None,
+        language_service: None,
+        indentation_provider: None,
+        bracket_pairs: None,
+        opening_brace_style: None,
+        new_file_contents: None,
+    }
+}
 
 /// The service with a solution open whose second project has its file outside the solution's folder, so that this file is not open to agents.
 struct Tasks {
@@ -78,20 +102,7 @@ impl Tasks {
             ] {
                 registered.map_err(str::to_owned)?;
             }
-            register_language(
-                app,
-                LanguageSupport {
-                    can_handle: |path| path.extension().is_some_and(|extension| extension == "cs"),
-                    structure_provider: Some(Arc::new(FakeStructureProvider)),
-                    line_comment: Some("//"),
-                    classifier: None,
-                    language_service: None,
-                    indentation_provider: None,
-                    bracket_pairs: None,
-                    opening_brace_style: None,
-                    new_file_contents: None,
-                },
-            );
+            register_language(app, commented_language());
             let solution = app.new(|_| SolutionService::new(options));
             let documents = app.new(|_| DocumentWell::new());
             let service = app.new(|service_context| TaskListService::new(&solution, &documents, service_context));
@@ -469,4 +480,80 @@ fn current_position_when_a_person_turns_a_row_that_is_not_given_should_stay_for_
     assert_eq!(with_another_added, (Some(1), Some(1)), "the agent goes on from the last task, and the person from the one between");
     assert_eq!((with_the_first_added, with_the_first_turned_off), ((Some(0), Some(0)), (Some(0), Some(0))), "a row that was turned around counts");
     assert_eq!(with_only_another, (None, Some(1)), "no row given is selected any more");
+}
+
+/// Returns what a round comes to that looks through the open document `Edited.cs` with `text` again, beside a document that stays as it is, and the rows
+/// before it, of which the one that the round is given has the text `// TODO: one`. `is_view_same` says whether the user still sees the same.
+fn round_after(text: &str, is_view_same: bool) -> (TaskRows, RoundResult) {
+    let context = TestAppContext::single();
+    let edited = Path::new("nowhere").join("Edited.cs");
+    let document =
+        |path: &Path, written: &str, version: u64| OpenDocument { path: path.to_path_buf(), text: Some(TextSnapshot::new(written, TextVersion::new(version))) };
+    context.update(|app| register_language(app, commented_language()));
+    let scan = |files: ScannedFiles, (written, version): (&str, u64), known: &Arc<FileRecords>| TaskScan {
+        files,
+        documents: vec![document(&edited, written, version), document(&Path::new("nowhere").join("Other.cs"), "// TODO: other\n", 1)],
+        first_edit: 0,
+        known: Arc::clone(known),
+        finder: Arc::new(TokenFinder::new(&TaskTokens::DEFAULT, 0)),
+        providers: context.read(StructureProviders::now),
+        agents: context.read(FileAccess::now),
+        reads_everything: true,
+        ids: Arc::default(),
+        is_stopped: Arc::default(),
+        finished: Arc::default(),
+    };
+    let view = || ChosenView {
+        scope: TaskScope::EntireSolution,
+        documents: Vec::new(),
+        tree: None,
+        search: String::new(),
+        shown_columns: vec![TaskColumn::Description],
+        sorting: None,
+        grouping: TaskGrouping::NONE,
+        collapsed: Arc::default(),
+    };
+    let nothing = (TaskRows::default(), TaskRows::default());
+    let first = RoundResult::of(Some(scan(ScannedFiles::Everything(None), ("// TODO: one\nint a;\n", 1), &Arc::default())), view(), nothing, (false, 0))
+        .expect("nothing stops the look");
+    let rows = TaskRows::new(first.lists.everything, first.arrangement, Arc::default());
+    let known = Arc::new(first.records.unwrap_or_default());
+    let again = scan(ScannedFiles::Files(vec![edited.clone()]), (text, 2), &known);
+    let done = RoundResult::of(Some(again), view(), (rows.clone(), rows.clone()), (is_view_same, 0)).expect("nothing stops the look");
+    (rows, done)
+}
+
+/// Covers TASKLIST-024: while the tasks of an edited document stay as they are, the list is not worked out again, and neither are its rows unless the user
+/// chose to see something else.
+#[test]
+fn of_when_the_tasks_of_the_edited_document_stay_should_keep_the_list_and_its_rows() {
+    for is_view_same in [true, false] {
+        // Act
+        let (before, done) = round_after("// TODO: one\nint another;\n", is_view_same);
+
+        // Assert
+        assert!(Arc::ptr_eq(before.list(), &done.lists.everything) && Arc::ptr_eq(before.list(), &done.lists.given), "{is_view_same}");
+        assert_eq!(Arc::ptr_eq(before.arrangement(), &done.arrangement), is_view_same);
+        assert!(done.records.is_some() && done.given_arrangement.is_none(), "{is_view_same}");
+    }
+}
+
+/// Covers TASKLIST-024 and TASKLIST-021: a task of the edited document that says something else, stands elsewhere, came or went is in the new list.
+#[test]
+fn of_when_a_task_of_the_edited_document_changes_should_work_out_the_list_again() {
+    let cases: [(&str, &[(&str, u32)]); 4] = [
+        ("// TODO: two\nint a;\n", &[("TODO: two", 1), ("TODO: other", 1)]),
+        ("\n// TODO: one\nint a;\n", &[("TODO: one", 2), ("TODO: other", 1)]),
+        ("// TODO: one\n// HACK: new\n", &[("TODO: one", 1), ("HACK: new", 2), ("TODO: other", 1)]),
+        ("int a;\n", &[("TODO: other", 1)]),
+    ];
+    for (text, expected) in cases {
+        // Act
+        let (_, done) = round_after(text, true);
+
+        // Assert
+        let rows = TaskRows::new(done.lists.everything, done.arrangement, Arc::default());
+        let found: Vec<(&str, u32)> = rows.tasks_beside(None, true).map(|(task, place)| (&*task.found.description, place.line)).collect();
+        assert_eq!(found, expected, "{text:?}");
+    }
 }
