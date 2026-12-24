@@ -33,8 +33,8 @@ const QUICK_WATCH: CommandId = CommandId::new("debug.quick-watch");
 /// Writes the memory of the debugged program to a file; it does nothing yet (DEBUGRUN-013).
 const SAVE_DUMP_AS: CommandId = CommandId::new("debug.save-dump-as");
 
-/// The commands whose rows are in the menu only during a session (DEBUGRUN-013).
-const ONLY_DURING_A_SESSION: [CommandId; 8] = [BREAK_ALL, STOP_DEBUGGING, DETACH_ALL, TERMINATE_ALL, RESTART, STEP_OUT, QUICK_WATCH, SAVE_DUMP_AS];
+/// The commands whose rows are in the menu only during a session (DEBUGRUN-013). That of Stop Debugging is there earlier (DEBUGRUN-085).
+const ONLY_DURING_A_SESSION: [CommandId; 7] = [BREAK_ALL, DETACH_ALL, TERMINATE_ALL, RESTART, STEP_OUT, QUICK_WATCH, SAVE_DUMP_AS];
 
 /// The commands whose rows are in the menu only while there is no session (DEBUGRUN-013).
 const ONLY_WITHOUT_A_SESSION: [CommandId; 2] = [START_WITHOUT_DEBUGGING, REATTACH_TO_PROCESS];
@@ -197,6 +197,7 @@ pub(crate) fn register_debug_menu(app: &mut App) -> Result<(), RegistrationError
     for id in ONLY_DURING_A_SESSION {
         CommandDispatcher::set_visibility(app, id, Rc::new(|listed_app| DebugService::phase(listed_app).is_session()));
     }
+    CommandDispatcher::set_visibility(app, STOP_DEBUGGING, Rc::new(DebugService::can_stop));
     for id in ONLY_WITHOUT_A_SESSION {
         CommandDispatcher::set_visibility(app, id, Rc::new(|listed_app| !DebugService::phase(listed_app).is_session()));
     }

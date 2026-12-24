@@ -40,6 +40,8 @@ impl Global for MainDebug {}
 /// - [`DebugService::resume`], [`DebugService::pause`], [`DebugService::step`] and [`DebugService::stop`] ask the debugger and return at once. Each fails with
 ///   the state of the session when the session is not in a state for it, and changes nothing then. The state tells what came of a request: it never says that
 ///   the program runs or is paused before the debugger said so (rule 30). What the debugger refuses is told in the status bar.
+/// - [`DebugService::stop`] also gives up a start whose debugger is still being started, when there is no session yet. [`DebugService::can_stop`] says whether
+///   there is anything to stop, and the start is told as one that was not started (DEBUGRUN-085).
 /// - Whoever shows something of the session observes the service's entity, which notifies on every change, and reads it: [`DebugService::phase`] for what
 ///   enables commands, [`DebugService::progress_of`] for the start that began a session. How the last start ended stays known until the next session is begun.
 /// - The service remembers for whom the session was begun and for whom the program was let run last. A feature that opens a file because the program has paused
@@ -130,6 +132,11 @@ impl DebugService {
     /// (DEBUGRUN-075, DEBUGRUN-076).
     pub fn phase(app: &App) -> DebugPhase {
         app.try_global::<MainDebug>().and_then(|main| main.0.read(app).session()).map_or(DebugPhase::Stopped, phase_of)
+    }
+
+    /// Returns whether [`DebugService::stop`] has something to stop: a session, or a debugger that is still being started for one (DEBUGRUN-085).
+    pub fn can_stop(app: &App) -> bool {
+        app.try_global::<MainDebug>().is_some_and(|main| main.0.read(app).run.is_some())
     }
 
     /// Returns the name of the project whose program is being debugged, for what has to name it; `None` while there is no session, which includes the
@@ -245,13 +252,18 @@ impl DebugService {
         self.let_run(|session| session.step(kind), context)
     }
 
-    /// Ends the session, the debugger and the program at once and without a question (DEBUGRUN-022).
+    /// Ends the session, the debugger and the program at once and without a question (DEBUGRUN-022), or gives up the start whose debugger is still being
+    /// started (DEBUGRUN-085).
     ///
     /// # Errors
     ///
-    /// Returns [`DebugServiceError::NoSession`] without a session.
+    /// Returns [`DebugServiceError::NoSession`] when there is no session and no debugger is being started.
     pub fn stop(&mut self, context: &mut Context<'_, Self>) -> Result<(), DebugServiceError> {
-        self.command(|session| Ok(session.stop()), context)
+        if self.run.is_none() {
+            return Err(DebugServiceError::NoSession);
+        }
+        self.end_everything(context);
+        Ok(())
     }
 
     /// Ends the session and the debugger at once, also a debugger that is still being started: nothing of them stays behind (DEBUGRUN-026).

@@ -29,6 +29,7 @@ mod debugging_output_for_agents;
 mod debugging_refused_commands;
 mod debugging_session_of_the_user;
 mod debugging_shell;
+mod debugging_start_given_up;
 mod debugging_turns;
 mod debugging_window_closing;
 mod exiting;

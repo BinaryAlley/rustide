@@ -28,16 +28,10 @@ type SessionControl = (CommandId, &'static str, &'static str);
 type PhaseCheck = fn(DebugPhase) -> bool;
 
 /// The commands of a session, each with what says in which phases it has something to do. Without a session, the two that start one have something to do
-/// only when the startup item can be started (DEBUGRUN-075).
-const PHASES: [(CommandId, PhaseCheck); 7] = [
-    (START, starts_or_resumes),
-    (CONTINUE, is_paused),
-    (STOP_DEBUGGING, DebugPhase::is_session),
-    (BREAK_ALL, is_running),
-    (STEP_INTO, starts_or_resumes),
-    (STEP_OVER, is_paused),
-    (STEP_OUT, is_paused),
-];
+/// only when the startup item can be started (DEBUGRUN-075). Stop Debugging is not among them: it has something to do before there is a session as well
+/// (DEBUGRUN-085).
+const PHASES: [(CommandId, PhaseCheck); 6] =
+    [(START, starts_or_resumes), (CONTINUE, is_paused), (BREAK_ALL, is_running), (STEP_INTO, starts_or_resumes), (STEP_OVER, is_paused), (STEP_OUT, is_paused)];
 
 /// The controls of a session on the toolbar, left to right, as the groups that separators stand between: each group with its identifier and its place, each
 /// button with its command, its icon and its tooltip (DEBUGRUN-010).
@@ -94,16 +88,16 @@ fn ask_session(app: &mut App, id: CommandId, ask: SessionRequest) -> Result<(), 
     asked.map_err(|error| format!("{} did nothing: {error}.", CommandDispatcher::label(app, id)))
 }
 
-/// Checks that the command `id` has something to do while the session is as far as it is.
+/// Checks that the command `id` can run, for which `has_work` says whether it has something to do now.
 ///
 /// # Errors
 ///
 /// Returns a sentence that names the command and how far the session is (DEBUGRUN-075).
-fn check_phase(app: &App, id: CommandId, has_work: PhaseCheck) -> Result<(), String> {
-    let phase = DebugService::phase(app);
-    if has_work(phase) {
+fn check_has_work(app: &App, id: CommandId, has_work: bool) -> Result<(), String> {
+    if has_work {
         return Ok(());
     }
+    let phase = DebugService::phase(app);
     Err(format!("{} cannot run now: the debugging session is {}.", CommandDispatcher::label(app, id), phase.name()))
 }
 
@@ -156,8 +150,14 @@ pub(crate) fn register_session_commands(app: &mut App, starts: &Entity<StartServ
             has_work(phase) && (phase.is_session() || of_enablement.read(enabled_app).can_start(enabled_app))
         };
         CommandDispatcher::set_enablement(app, id, Rc::new(is_enabled));
-        CommandDispatcher::set_run_check(app, id, Rc::new(move |checked_app| check_phase(checked_app, id, has_work)));
+        CommandDispatcher::set_run_check(app, id, Rc::new(move |checked_app| check_has_work(checked_app, id, has_work(DebugService::phase(checked_app)))));
     }
+    CommandDispatcher::set_enablement(app, STOP_DEBUGGING, Rc::new(DebugService::can_stop));
+    CommandDispatcher::set_run_check(
+        app,
+        STOP_DEBUGGING,
+        Rc::new(|checked_app| check_has_work(checked_app, STOP_DEBUGGING, DebugService::can_stop(checked_app))),
+    );
     for (id, place, buttons) in TOOLBAR_GROUPS {
         register_toolbar_group(
             app,

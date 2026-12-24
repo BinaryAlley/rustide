@@ -6,6 +6,7 @@ use std::{
     collections::BTreeMap,
     path::PathBuf,
     rc::Rc,
+    sync::mpsc,
     thread,
     time::{Duration, Instant},
 };
@@ -14,7 +15,7 @@ use gpui::{App, Context, Entity, Hsla, TestAppContext, VisualTestContext};
 use rustide_commands::CommandOrigin;
 use rustide_debug_adapter::{
     AdapterRequest, DebuggedThreadId, LaunchRequest,
-    fixtures::{FakeDebugAdapter, FakeDebuggedProgram},
+    fixtures::{FakeDebugAdapter, FakeDebuggedProgram, ReceivedMessage},
 };
 use rustide_theme::Theme;
 use rustide_user_interface::{
@@ -305,6 +306,62 @@ fn stop_when_the_debugger_has_not_taken_up_the_conversation_should_give_the_star
     assert!(matches!(progress, Some(DebugProgress::NotStarted { .. })), "progress: {progress:?}");
     assert!(process.wait_until_closed(), "the debugger runs on");
     assert_eq!((debugged.session(), debugged.progress(2)), (json!({"state": "stopped"}), Some(DebugProgress::Starting)));
+}
+
+/// Covers DEBUGRUN-085: a debugger whose process comes only after its start was given up is ended when it comes, and nothing tells of it.
+#[test]
+fn stop_when_the_process_of_the_debugger_comes_later_should_end_it_then_and_change_nothing() {
+    // Arrange
+    let debugged = DebuggedShell::with_debugger(FakeDebugAdapter::default()).expect("the shell can be set up");
+    let (let_come, held_back) = mpsc::channel::<()>();
+    let connect = debugged.fake_adapter.connector();
+    let connect_later = move || {
+        let _was_let_come: bool = held_back.recv_timeout(WAIT_LIMIT).is_ok();
+        connect()
+    };
+    let held_start = DebugStart { connect: Box::new(connect_later), ..start(&debugged.fake_adapter, 1, false) };
+    debugged.command(|service, context| service.begin(held_start, context)).expect("the start begins");
+    let look = || (debugged.progress(1), debugged.session(), debugged.output(), debugged.shell.status());
+
+    // Act
+    let stopping = debugged.command(DebugService::stop);
+    let (told, started_before) = (look(), debugged.fake_adapter.start_count());
+    let is_let_come = let_come.send(()).is_ok();
+    let mut process = debugged.fake_adapter.next_start().expect("the process comes");
+    let is_closed = process.wait_until_closed();
+    debugged.shell.context.run_until_parked();
+
+    // Assert
+    assert_eq!((stopping, started_before, is_let_come), (Ok(()), 0, true));
+    assert!(matches!(&told.0, Some(DebugProgress::NotStarted { cause }) if cause.contains("stopped")), "progress: {:?}", told.0);
+    assert!(is_closed, "the debugger that came later runs on");
+    assert_eq!(look(), told, "the debugger that came later changed something");
+}
+
+/// Covers DEBUGRUN-085: the first answer of a debugger whose start was given up begins no session, and the debugger is not handed the program.
+#[test]
+fn stop_when_the_debugger_answers_later_should_change_nothing() {
+    // Arrange
+    let debugged = DebuggedShell::with_debugger(FakeDebugAdapter::default()).expect("the shell can be set up");
+    debugged.begin(1, false).expect("the start begins");
+    let mut process = debugged.fake_adapter.next_start().expect("the debugger was started");
+    let (sequence, _) = process.receive_request().expect("the debugger is asked for its first answer");
+    let look = || (debugged.progress(1), debugged.session(), debugged.output(), debugged.shell.status());
+
+    // Act
+    let stopping = debugged.command(DebugService::stop);
+    let told = look();
+    // Whether the answer can still be written depends on how far the connection is closed by then.
+    let _was_written: bool = process.respond(sequence, "initialize", &json!({})).is_ok();
+    let is_closed = process.wait_until_closed();
+    debugged.shell.context.run_until_parked();
+
+    // Assert
+    assert_eq!((stopping, is_closed), (Ok(()), true));
+    assert_eq!(look(), told, "the late answer changed something");
+    assert_eq!(told.1, json!({"state": "stopped"}), "there was no session, so none has ended");
+    let is_launch = |message: &ReceivedMessage| matches!(message, ReceivedMessage::Request { request: AdapterRequest::Launch(_), .. });
+    assert!(!process.received().iter().any(is_launch), "the debugger was handed the program: {:?}", process.received());
 }
 
 /// Covers DEBUGRUN-026 and EXITING-014: no debugger and no debugged program stays behind when Rustide ends.
