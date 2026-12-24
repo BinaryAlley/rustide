@@ -103,7 +103,6 @@ const HARMLESS: &[&str] = &[
     "debug.delete-exception",
     "debug.disable-breakpoint",
     "debug.edit-breakpoint-labels",
-    "debug.enable-breakpoint",
     "debug.linked-browsers-list",
     "debug.new-breakpoint-group",
     "debug.remove-breakpoint",
@@ -116,7 +115,6 @@ const HARMLESS: &[&str] = &[
     "debug.show-next-statement",
     "debug.show-threads-in-source",
     "debug.start-list",
-    "debug.switch-breakpoint",
     "debug.toggle-breakpoint",
     "debug.toggle-css-hot-reload",
     "debug.toggle-linked-browsers",
@@ -930,6 +928,8 @@ const DANGEROUS: &[(&str, &[PermissionNeed])] = &[
 
 /// The commands whose danger depends on the state Rustide is in. What they need each time is decided in [`QUESTIONS`].
 const DEPENDS_ON_STATE: &[&str] = &[
+    // An expression or a message of the breakpoint runs code of the program (BREAKPOINT-088).
+    "debug.switch-breakpoint",
     "build.edit-remove",
     "build.remove-configuration",
     "build.remove-platform",
@@ -1022,6 +1022,11 @@ const USER_ONLY: &[&str] = &[
     "breakpoints.import",
     "debug.export-breakpoint",
     "debug.options",
+    // Until a test author has written the tests of their limits (BREAKPOINT-088).
+    "debug.set-breakpoint-action",
+    "debug.set-breakpoint-conditions",
+    "debug.set-breakpoint-dependency",
+    "debug.set-breakpoint-once-hit",
     "edit.incremental-search",
     "edit.reverse-incremental-search",
     "find-in-files.choose-folders",
