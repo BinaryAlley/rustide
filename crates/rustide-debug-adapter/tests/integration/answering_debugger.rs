@@ -377,7 +377,7 @@ fn request_when_breakpoints_are_set_should_bind_them_once_the_program_runs() {
     let source = SourceFile { name: "Cart.cs".to_owned(), path: "shop/Cart.cs".to_owned() };
     let set = |lines: &[u32]| AdapterRequest::SetBreakpoints {
         source: source.clone(),
-        breakpoints: lines.iter().map(|line| BreakpointLine { line: *line }).collect(),
+        breakpoints: lines.iter().map(|line| BreakpointLine { line: *line, condition: None }).collect(),
     };
     let opened = ask(&fake_adapter, &client, AdapterRequest::initialize());
     let launched = ask(&fake_adapter, &client, launch(false));
@@ -444,6 +444,26 @@ fn request_when_scopes_and_variables_are_asked_for_should_list_what_the_test_gav
     assert_eq!(all, Some(Ok(AdapterResponse::Variables(vec![listed("price", 0), listed("cart", 2), listed("total", 0)]))));
     assert_eq!(part, Some(Ok(AdapterResponse::Variables(vec![listed("cart", 2)]))));
     assert_eq!(none, Some(Ok(AdapterResponse::Variables(Vec::new()))));
+}
+
+/// A debugger that answers by itself gives an expression the values that the test gave it, one after the other and the last one from then on, and refuses
+/// every other expression.
+#[test]
+fn request_when_an_expression_is_evaluated_should_return_the_values_of_the_test_in_turn_or_refuse() {
+    // Arrange
+    let fake_adapter = FakeDebugAdapter::answering();
+    fake_adapter.set_values("round", &["1", "2"]);
+    let client = fake_adapter.client();
+    let evaluate = |expression: &str| ask(&fake_adapter, &client, AdapterRequest::evaluate(expression.to_owned(), CallFrameId::new(0)));
+
+    // Act
+    let known = [(); 3].map(|()| evaluate("round"));
+    let unknown = evaluate("price");
+
+    // Assert
+    let value = |text: &str| Some(Ok(AdapterResponse::Value(text.to_owned())));
+    assert_eq!(known, [value("1"), value("2"), value("2")]);
+    assert!(matches!(unknown, Some(Err(DebugAdapterError::RequestRefused { .. }))), "unexpected answer: {unknown:?}");
 }
 
 /// A debugger that answers by itself tells of the exception that the test gave it, and refuses to tell of one until then.

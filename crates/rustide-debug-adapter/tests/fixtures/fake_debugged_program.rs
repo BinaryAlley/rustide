@@ -255,6 +255,10 @@ fn answer(
             let listed = part_of(&all, *first, *count);
             process.respond(sequence, command, &json!({"variables": listed})).ok()
         }
+        AdapterRequest::Evaluate { expression, .. } => match next_value(behavior, expression) {
+            Some(value) => process.respond(sequence, command, &json!({"result": value, "type": "", "variablesReference": 0})).ok(),
+            None => process.refuse(sequence, command, "error: the expression has no value here").ok(),
+        },
         AdapterRequest::SetBreakpoints { source, breakpoints } => take_breakpoints(process, sequence, (source, breakpoints), program),
         AdapterRequest::Disconnect { .. } => {
             process.respond(sequence, command, &json!({})).ok()?;
@@ -288,6 +292,13 @@ fn list_frames(process: &mut FakeAdapterProcess, behavior: &Mutex<FakeBehavior>,
     let all = behavior.lock().frames.clone();
     let listed = part_of(&all, first_frame, frame_limit);
     process.respond(sequence, "stackTrace", &json!({"stackFrames": listed, "totalFrames": all.len()})).ok()
+}
+
+/// Returns the value that `behavior` has for `expression` now, and goes on to the next one when there is one.
+fn next_value(behavior: &Mutex<FakeBehavior>, expression: &str) -> Option<String> {
+    let mut behavior = behavior.lock();
+    let values = behavior.values.get_mut(expression)?;
+    if values.len() > 1 { values.pop_front() } else { values.front().cloned() }
 }
 
 /// Returns the part of `all` that begins after the first `first` and holds at most `limit` of them, or all the rest for zero.

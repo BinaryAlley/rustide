@@ -46,7 +46,10 @@ fn serialize_when_called_should_produce_the_wire_format() {
             r#"{"command":"stackTrace","arguments":{"threadId":7,"startFrame":0,"levels":20}}"#,
         ),
         (
-            AdapterRequest::SetBreakpoints { source: source.clone(), breakpoints: vec![BreakpointLine { line: 37 }, BreakpointLine { line: 28 }] },
+            AdapterRequest::SetBreakpoints {
+                source: source.clone(),
+                breakpoints: vec![BreakpointLine { line: 37, condition: None }, BreakpointLine { line: 28, condition: None }],
+            },
             r#"{"command":"setBreakpoints","arguments":{"source":{"name":"Program.cs","path":"C:\\shop\\Program.cs"},"breakpoints":[{"line":37},{"line":28}]}}"#,
         ),
         (
@@ -56,6 +59,10 @@ fn serialize_when_called_should_produce_the_wire_format() {
         (AdapterRequest::ExceptionInfo { thread_id }, r#"{"command":"exceptionInfo","arguments":{"threadId":7}}"#),
         (AdapterRequest::Scopes { frame_id: CallFrameId::new(3) }, r#"{"command":"scopes","arguments":{"frameId":3}}"#),
         (AdapterRequest::Variables { set, first: 100, count: 50 }, r#"{"command":"variables","arguments":{"variablesReference":8,"start":100,"count":50}}"#),
+        (
+            AdapterRequest::Evaluate { expression: "cart.Count".to_owned(), frame_id: CallFrameId::new(3), context: "watch".to_owned() },
+            r#"{"command":"evaluate","arguments":{"expression":"cart.Count","frameId":3,"context":"watch"}}"#,
+        ),
         (AdapterRequest::Disconnect { should_end_program: true }, r#"{"command":"disconnect","arguments":{"terminateDebuggee":true}}"#),
         (AdapterRequest::Cancel { request_id: 12 }, r#"{"command":"cancel","arguments":{"requestId":12}}"#),
     ];
@@ -108,6 +115,7 @@ fn command_when_called_should_return_the_name_that_is_written() {
         AdapterRequest::Scopes { frame_id: CallFrameId::new(0) },
         AdapterRequest::ExceptionInfo { thread_id },
         AdapterRequest::Variables { set: VariableSetId::from_reference(1).expect("a reference that is not zero names a set"), first: 0, count: 0 },
+        AdapterRequest::evaluate("cart.Count".to_owned(), CallFrameId::new(0)),
         AdapterRequest::Disconnect { should_end_program: false },
         AdapterRequest::Cancel { request_id: 1 },
     ];

@@ -379,10 +379,11 @@ fn debug_session_when_breakpoints_are_set_before_and_during_the_session_should_k
     assert_eq!(driven.session.breakpoints().count(), 0);
     let requests = program.requests();
     let position = |wanted: &AdapterRequest| requests.iter().position(|request| request == wanted);
-    let told_first = position(&AdapterRequest::SetBreakpoints { source: cart, breakpoints: vec![BreakpointLine { line: 22 }, BreakpointLine { line: 9 }] });
+    let plain = |line: u32| BreakpointLine { line, condition: None };
+    let told_first = position(&AdapterRequest::SetBreakpoints { source: cart, breakpoints: vec![plain(22), plain(9)] });
     let let_go = position(&AdapterRequest::ConfigurationDone);
     assert!(told_first.is_some() && told_first < let_go, "requests: {requests:?}");
-    assert!(position(&AdapterRequest::SetBreakpoints { source: till, breakpoints: vec![BreakpointLine { line: 30 }] }) > let_go, "requests: {requests:?}");
+    assert!(position(&AdapterRequest::SetBreakpoints { source: till, breakpoints: vec![plain(30)] }) > let_go, "requests: {requests:?}");
 }
 
 /// Covers VARIABLES-004 and VARIABLES-010: while the program is paused, the scopes of a frame and the variables of a scope are listed as the debugger

@@ -473,7 +473,7 @@ impl DebugSession {
 
     /// Tells the debugger the breakpoints of `file`.
     fn tell_breakpoints(&mut self, file: &FileBreakpoints, step: &mut DebugSessionStep) {
-        let breakpoints = file.breakpoints.iter().map(|breakpoint| BreakpointLine { line: breakpoint.line }).collect();
+        let breakpoints = file.breakpoints.iter().map(|breakpoint| BreakpointLine { line: breakpoint.line, condition: None }).collect();
         let request = AdapterRequest::SetBreakpoints { source: file.source.clone(), breakpoints };
         self.awaited_breakpoint_answers = self.awaited_breakpoint_answers.saturating_add(1);
         self.ask(request, AnswerPurpose::SettingBreakpoints { revision: file.revision }, step);

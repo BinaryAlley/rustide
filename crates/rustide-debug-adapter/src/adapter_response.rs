@@ -25,6 +25,8 @@ pub enum AdapterResponse {
     Scopes(Vec<VariableScope>),
     /// Variables of a set, in the debugger's order.
     Variables(Vec<DebuggedVariable>),
+    /// The value of an expression, as text.
+    Value(String),
     /// The exception that a thread is paused at.
     Exception(Box<ThrownException>),
 }
@@ -79,6 +81,23 @@ struct VariableFields {
     named_variables: Option<u64>,
 }
 
+/// The body of the answer to an expression.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct EvaluateBody {
+    /// The value, as text.
+    result: String,
+    /// The name of the value's type; not used.
+    #[serde(rename = "type", default)]
+    _type_name: IgnoredAny,
+    /// The debugger's number of the set that holds the value's members; not used.
+    #[serde(rename = "variablesReference")]
+    _variables_reference: IgnoredAny,
+    /// How many members the set holds; not used.
+    #[serde(rename = "namedVariables", default)]
+    _named_variables: IgnoredAny,
+}
+
 /// The body of the answer to the breakpoints of a source file.
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -126,7 +145,11 @@ impl AdapterResponse {
                 let listed: BreakpointsBody = read_body(command, body)?;
                 Ok(Self::Breakpoints(listed.breakpoints))
             }
-            "exceptionInfo" => Ok(Self::Exception(Box::new(read_body(command, body)?))),
+            "evaluate" => {
+                let evaluated: EvaluateBody = read_body(command, body)?;
+                Ok(Self::Value(evaluated.result))
+            }
+            "exceptionInfo" =>Ok(Self::Exception(Box::new(read_body(command, body)?))),
             "scopes" => {
                 let listed: ScopesBody = read_body(command, body)?;
                 let scopes = listed.scopes.into_iter().map(|scope| VariableScope {

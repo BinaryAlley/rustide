@@ -92,6 +92,15 @@ pub enum AdapterRequest {
         /// The most variables to return; zero for all.
         count: u32,
     },
+    /// Asks for the value of an expression in a frame of a paused thread, which can run code of the program.
+    Evaluate {
+        /// The expression, in the language of the program.
+        expression: String,
+        /// The frame whose names the expression can use.
+        frame_id: CallFrameId,
+        /// What the value is for, as the protocol names it.
+        context: String,
+    },
     /// Says which breakpoints a source file has. They take the place of all that the debugger was told for the file before.
     SetBreakpoints {
         /// The file.
@@ -138,6 +147,11 @@ impl AdapterRequest {
         Self::SetExceptionBreakpoints { filters: Vec::new(), filter_options }
     }
 
+    /// Returns the request for the value of `expression` in the frame `frame_id`, for somebody who watches it.
+    pub fn evaluate(expression: String, frame_id: CallFrameId) -> Self {
+        Self::Evaluate { expression, frame_id, context: "watch".to_owned() }
+    }
+
     /// Returns the request's command, as the protocol names it.
     pub const fn command(&self) -> &'static str {
         match self {
@@ -154,6 +168,7 @@ impl AdapterRequest {
             Self::ExceptionInfo { .. } => "exceptionInfo",
             Self::Scopes { .. } => "scopes",
             Self::Variables { .. } => "variables",
+            Self::Evaluate { .. } => "evaluate",
             Self::SetBreakpoints { .. } => "setBreakpoints",
             Self::SetExceptionBreakpoints { .. } => "setExceptionBreakpoints",
             Self::Disconnect { .. } => "disconnect",

@@ -1,7 +1,7 @@
 //! The [`FakeDebugAdapter`] and [`FakeAdapterProcess`] types.
 
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet, VecDeque},
     fmt,
     future::Future,
     io::{self, BufReader, PipeReader, PipeWriter, Write},
@@ -77,6 +77,8 @@ pub(crate) struct FakeBehavior {
     pub(crate) frames: Vec<Value>,
     /// The variables that a debugger which answers by itself lists for each set, by the set's number, each as the protocol writes it.
     pub(crate) variables: BTreeMap<u32, Vec<Value>>,
+    /// The values that a debugger which answers by itself gives each expression, the next one first; the last one stays.
+    pub(crate) values: HashMap<String, VecDeque<String>>,
     /// The exception that a debugger which answers by itself says its thread is paused at, as the protocol writes it; `None` when it is at none.
     pub(crate) exception: Option<Value>,
 }
@@ -133,6 +135,12 @@ impl FakeDebugAdapter {
     /// set with the number one is that of the local variables, the one scope such a debugger has. Until a test says so every set is empty.
     pub fn set_variables(&self, set: u32, variables: Vec<Value>) {
         self.behavior.lock().variables.insert(set, variables);
+    }
+
+    /// Makes the debuggers that answer by themselves give `expression` the `values`, one each time that it is evaluated, and the last one from then on. Until
+    /// a test says so they refuse to evaluate it.
+    pub fn set_values(&self, expression: &str, values: &[&str]) {
+        self.behavior.lock().values.insert(expression.to_owned(), values.iter().map(|value| (*value).to_owned()).collect());
     }
 
     /// Makes the debuggers that answer by themselves say that their thread is paused at `exception`, as the protocol writes the answer about an

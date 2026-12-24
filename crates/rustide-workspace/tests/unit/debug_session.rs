@@ -1165,7 +1165,7 @@ fn cart() -> SourceFile {
 
 /// Returns the request that tells the debugger the breakpoints on `lines` of [`cart`].
 fn set_cart_breakpoints(lines: &[u32]) -> AdapterRequest {
-    AdapterRequest::SetBreakpoints { source: cart(), breakpoints: lines.iter().map(|line| BreakpointLine { line: *line }).collect() }
+    AdapterRequest::SetBreakpoints { source: cart(), breakpoints: lines.iter().map(|line| BreakpointLine { line: *line, condition: None }).collect() }
 }
 
 /// Returns what the session knows of the breakpoints of [`cart`].

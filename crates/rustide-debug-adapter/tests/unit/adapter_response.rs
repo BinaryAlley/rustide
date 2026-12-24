@@ -248,6 +248,40 @@ fn decode_when_scopes_or_variables_are_not_as_the_protocol_gives_them_should_ret
     }
 }
 
+/// Covers BREAKPOINT-083. The bodies are what the pinned debugger answered for a small program of our own.
+#[test]
+fn decode_when_the_command_is_evaluate_should_return_the_value() {
+    // Arrange
+    let number = json!({"result": "3", "type": "int", "variablesReference": 0});
+    let item = json!({"result": "{Shop.App.Item}", "type": "Shop.App.Item", "variablesReference": 4, "namedVariables": 2});
+
+    // Act
+    let decoded = [number, item].map(|body| AdapterResponse::decode("evaluate", Some(body)));
+
+    // Assert
+    let value = |text: &str| Ok(AdapterResponse::Value(text.to_owned()));
+    assert_eq!(decoded, [value("3"), value("{Shop.App.Item}")]);
+}
+
+#[test]
+fn decode_when_the_value_is_not_as_the_protocol_gives_it_should_return_malformed_message() {
+    // Arrange
+    let cases = [
+        ("no body", None),
+        ("no value", Some(json!({"type": "int", "variablesReference": 0}))),
+        ("a value that is no text", Some(json!({"result": 3, "type": "int", "variablesReference": 0}))),
+        ("an unknown field", Some(json!({"result": "3", "type": "int", "variablesReference": 0, "more": 1}))),
+    ];
+
+    for (case, body) in cases {
+        // Act
+        let response = AdapterResponse::decode("evaluate", body);
+
+        // Assert
+        assert!(matches!(response, Err(DebugAdapterError::MalformedMessage { .. })), "case: {case}, unexpected response: {response:?}");
+    }
+}
+
 /// The body is what netcoredbg 3.2.0 answered for a small program of our own that had thrown an exception which nothing handled.
 #[test]
 fn decode_when_the_command_is_exception_info_should_return_the_exception() {
