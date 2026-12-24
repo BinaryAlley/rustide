@@ -75,7 +75,7 @@ about application domains and partial trust, which only the old .NET Framework h
   | General | Ignore GPU memory access exceptions if the data written didn't change the value | check box in a list (new) | off | — | — | left out: Rustide debugs no GPU code |
   | General | Warn when using custom debugger visualizers against potentially unsafe processes (Managed only) | check box in a list (new) | on | — | a visualizer runs code in the program | planned: there are no visualizers |
   | General | Enable Windows debug heap allocator (Native only) | check box in a list (new) | off | — | — | left out: native only |
-  | General | Enable Diagnostic Tools while debugging | check box in a list (new) | on | — | opens a window with memory, processor use and events | planned: there is no such window |
+  | General | Enable Diagnostic Tools while debugging | check box in a list (new) | on | — | opens a window with memory, processor use and events | `debug.diagnostic-tools`: a session collects numbers and opens the window (DIAGTOOLS-006) |
   | General | Show elapsed time in the editor while debugging | check box in a list (new) | on | — | how long the last step took | `debug.show-elapsed-time` (OPTDEBUG-027) |
   | General | Enable Hot Reload | check box in a list (new) | on | the same setting as on the page Hot Reload (inferred) | — | planned: there is no Hot Reload |
   | General | ↳ Automatically apply changes on continue (Native only) | check box in a list (new) | on | depends on the one above (inferred) | — | left out: native only |

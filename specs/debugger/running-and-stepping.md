@@ -681,7 +681,8 @@ THEMEDARK-308 to THEMEDARK-312.
 
 ## Out of scope
 
-- Diagnostic tools, profiling, memory dumps, disassembly, registers and memory.
+- Diagnostic tools, which have a spec of their own ([diagnostic-tools.md](diagnostic-tools.md)).
+- Profiling, memory dumps, disassembly, registers and memory.
 - Debugging on another computer or in a container.
 - Parallel stacks and tasks.
 

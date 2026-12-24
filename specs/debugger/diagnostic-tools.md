@@ -24,7 +24,7 @@ memory grows, how often garbage is collected, and what a step or a stretch betwe
 itself when a session starts.
 
 Requirements are marked **observed**, **public documentation** with the number of the source, **inferred** or
-**proposal** (a choice for Rustide that the observation does not settle and the coordinator may change).
+**decision** (a choice for Rustide that the observation does not settle).
 
 ## Stages
 
@@ -58,7 +58,7 @@ Requirements are marked **observed**, **public documentation** with the number o
 - **DIAGTOOLS-005** (stage 1) — **Start Without Debugging** (Ctrl+F5) shows no window and collects nothing (observed).
 - **DIAGTOOLS-006** (stage 1) — **The option** "Enable Diagnostic Tools while debugging" of Debugging > General
   (OPTDEBUG-001), on by default (observed for the operator's settings; public documentation 1 and 3 say that it shows
-  unless it was switched off). Proposal for the name of the setting: `debug.diagnostic-tools`. Off:
+  unless it was switched off). The setting is `debug.diagnostic-tools`. Off:
   - nothing is collected; a window that is part of the arrangement still opens, with one centered line of text that says
     that it is switched off in the options (observed). The toolbar then has only the menu Select Tools (observed);
   - Show Diagnostic Tools shows it and asks whether to switch the option on, with Yes and No (observed). Yes switches it
@@ -68,7 +68,7 @@ Requirements are marked **observed**, **public documentation** with the number o
   product supports programs for .NET, ASP.NET, ASP.NET Core and native code (public documentation 2 and 3). A program
   that Rustide attaches to is supported as well (public documentation 5).
 - **DIAGTOOLS-008** (stage 1) — **When a tool cannot collect** (the runtime does not answer, the system refuses the
-  numbers), its graph stays, empty, with one line that says why; the other graphs and the session go on (proposal;
+  numbers), its graph stays, empty, with one line that says why; the other graphs and the session go on (decision;
   AGENTS.md rule 30).
 
 ### Where it is and what it holds
@@ -94,7 +94,7 @@ Requirements are marked **observed**, **public documentation** with the number o
   while the program runs and stands still at a pause (observed).
 - **DIAGTOOLS-016** (stage 1) — **Changed tools count from the next session on.** A bar in our own words says so, below
   the title bar, with a blue information sign and a cross that closes it (observed; the product also shows it when the
-  menu was only opened, which Rustide does not copy: proposal).
+  menu was only opened, which Rustide does not copy: decision).
 
 ### Time line and ruler
 
@@ -119,7 +119,7 @@ Requirements are marked **observed**, **public documentation** with the number o
   in it (inferred). The wheel does not zoom (observed without a modifier).
 - **DIAGTOOLS-027** (stage 1) — **Reset View** goes back to the first scale at the present, drops the selection and
   follows again. In the product the first click selected everything up to that moment and stood still, and only the
-  second did this (observed twice); Rustide needs one click (proposal).
+  second did this (observed twice); Rustide needs one click (decision).
 - **DIAGTOOLS-028** (stage 1) — **Context menu of the graphs** (observed): Zoom In, Zoom To Selection, Zoom Out, Reset
   View. Zoom To Selection makes the selection fill the view (inferred).
 
@@ -134,7 +134,7 @@ Requirements are marked **observed**, **public documentation** with the number o
 - **DIAGTOOLS-033** (stage 1) — **A pause selects by itself** the time from the last Continue to the pause; steps keep
   the start and move the end (observed; public documentation 5). The view then shows the selection; its scale differed:
   it stayed, fitted 30 seconds that were longer than the view, and after short steps showed a few milliseconds
-  (observed; question 2). Rustide keeps the scale and widens it only if the selection does not fit (proposal). At the
+  (observed; question 2). Rustide keeps the scale and widens it only if the selection does not fit (decision). At the
   first pause of two sessions nothing was selected, of a third everything (observed; question 2).
 - **DIAGTOOLS-034** (stage 1) — **The tabs follow the selection**: Summary counts the events in it and all, such as "(1
   of 5)" (observed). Events is filtered to it in public documentation 5; in our observation it went on listing all of
@@ -200,7 +200,7 @@ Requirements are marked **observed**, **public documentation** with the number o
   opens the file at the line (inferred).
 - **DIAGTOOLS-073** (stage 1) — **Exceptions that the program handles, and output,** are no events in the observed
   edition: the list stayed empty while the program threw, caught and wrote (observed). Public documentation 1, 5 and 6
-  list them for editions that record more. Rustide lists both, as kinds "Exception" and "Output" (proposal, from the
+  list them for editions that record more. Rustide lists both, as kinds "Exception" and "Output" (decision, from the
   operator's wish for stage 1); they have a time and a thread but no duration, and no bar in the track.
 - **DIAGTOOLS-074** (stage 1) — **Filter** is a menu with a box for each kind that has events, and how many (public
   documentation 6). Without such kinds it holds one dimmed row that says so (observed, also with pauses in the list).
@@ -208,7 +208,7 @@ Requirements are marked **observed**, **public documentation** with the number o
 - **DIAGTOOLS-075** (stage 1) — **A search box**, hint "Filter Events", at the right of it (observed), searches all
   columns, also while the program runs; Esc or its cross empties it (public documentation 6).
 - **DIAGTOOLS-076** (stage 1) — **Many events**: a program can throw or write thousands of times a second. The list
-  keeps a limited number of the newest ones and says how many it left out; it never slows down the window (proposal;
+  keeps a limited number of the newest ones and says how many it left out; it never slows down the window (decision;
   AGENTS.md rules 24 and 46).
 
 ### Memory Usage
@@ -255,29 +255,29 @@ Requirements are marked **observed**, **public documentation** with the number o
   Diagnostic Tools shows it, with the whole session in the view (observed). Zooming, selecting and the tabs work on it
   (inferred).
 - **DIAGTOOLS-101** (stage 1) — **Without a session** the window has a place of its own in the usual arrangement: it
-  slid in from the right edge, 304 px wide (observed). Before the first session it is empty and says so (proposal).
+  slid in from the right edge, 304 px wide (observed). Before the first session it is empty and says so (decision).
 - **DIAGTOOLS-102** (stage 1) — **The next start drops the data** and begins at 0; scale, selection and graphs of
-  counters go back to what they are at first (observed). The data is not written to a file in stage 1 (proposal).
+  counters go back to what they are at first (observed). The data is not written to a file in stage 1 (decision).
 
 ### Speed and limits
 
 - **DIAGTOOLS-110** (stage 1) — **Nothing here waits.** Collecting runs beside the window and beside the debugger, and
   neither the program's start, a pause nor typing waits for it (AGENTS.md rule 24). Drawing costs the same after eight
-  hours as after a minute: per column of pixels at most the lowest and the highest value are drawn (proposal).
+  hours as after a minute: per column of pixels at most the lowest and the highest value are drawn (decision).
 - **DIAGTOOLS-111** (stage 1) — **Long sessions**: the memory that the data takes has a limit. The product stops the
   collection when it uses more than a share of the disk or an amount of memory, after a shortest time (observed
-  defaults: 20%, 8192 MB, 5 minutes). Rustide thins out the oldest values instead (proposal).
+  defaults: 20%, 8192 MB, 5 minutes). Rustide thins out the oldest values instead (decision).
 
 ### Automation
 
 - **DIAGTOOLS-120** (stage 1) — **Commands** for everything the toolbar, the context menu and the tabs do, also headless
   and through MCP (AGENTS.md rules 22, 61 and 62). Selecting takes a start and an end in milliseconds of session time
-  (proposal).
-- **DIAGTOOLS-121** (stage 1) — **State** (proposal): whether data is collected or why not, the session time, the view
+  (decision).
+- **DIAGTOOLS-121** (stage 1) — **State** (decision): whether data is collected or why not, the session time, the view
   and whether it follows, the selection, the newest value of each graph, the number of garbage collections; the values
   and the events of a stretch in parts ([../shell/reading-long-state.md](../shell/reading-long-state.md)).
 - **DIAGTOOLS-122** (stage 1) — **What an agent may read**: the text of output and exceptions is what the program
-  writes, and follows DEBUGRUN-082 (proposal).
+  writes, and follows DEBUGRUN-082 (decision).
 
 ## Measurements
 
@@ -324,9 +324,9 @@ listed are those of every tool window (THEMEDARK-001 to THEMEDARK-019).
   6 seconds in a session that had no values yet).
 - **The program ends by itself**: the same as Stop (observed: the arrangement goes, the data stays).
 - **The program is restarted**: a new session from 0 (DIAGTOOLS-102).
-- **Several programs in one session**: one program at a time, chosen as in the box Process of the toolbar (proposal; not
+- **Several programs in one session**: one program at a time, chosen as in the box Process of the toolbar (decision; not
   seen).
-- **The computer sleeps**: a gap without data, not a line across it (proposal).
+- **The computer sleeps**: a gap without data, not a line across it (decision).
 
 ## Out of scope
 
@@ -352,7 +352,7 @@ the magenta parts of them were painted over before they were saved.
    (2026-12-25-00-48-41.png). Public documentation 5 says that it is filtered. Default: filtered, as Summary counts.
 4. Is there more to see at the mark of a garbage collection, such as its generation or reason? Seen once, with the
    pointer near a mark: only time and value (2026-12-25-00-15-25.png). Default for Rustide: a box with the generation
-   (proposal).
+   (decision).
 5. When does the window not appear, though a program is started? **Observed 2026-12-25:**
    - after Start Without Debugging (2026-12-25-00-39-11.png);
    - when it was closed in an earlier session: it stayed closed in the next one, without a word
