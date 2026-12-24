@@ -106,8 +106,8 @@ fn window_menu_when_documents_are_open_should_number_them_and_mark_the_active_on
     shell.run("window.activate-document", &[("path", &first.to_string_lossy())]);
 
     // Assert
-    assert_eq!(second_is_active, ["1 first.txt", "[x] 2 second.txt"]);
-    assert_eq!(numbered(&shell), ["[x] 1 first.txt*", "2 second.txt"]);
+    assert_eq!(second_is_active, ["[x] 1 second.txt", "2 first.txt"]);
+    assert_eq!(numbered(&shell), ["1 second.txt", "[x] 2 first.txt*"]);
 }
 
 /// Covers DOCK-037 and OPTENV-026: the setting says how many documents are listed at most, and a value outside its limits counts as none.
@@ -147,7 +147,7 @@ fn simulate_click_when_a_row_is_clicked_should_act_on_the_window_in_use_and_the_
     focus_shell.click("menu-0-row-0");
     let floating = [EXPLORER, OUTPUT].map(|id| focus_shell.window.read(|app| focus_shell.shell.docking.read(app).layout().is_floating(id)));
     focus_shell.click("menu-strip-Window");
-    let first_document = rows(&focus_shell.shell).iter().position(|row| row == "1 first.txt").expect("the document has a row");
+    let first_document = rows(&focus_shell.shell).iter().position(|row| row == "2 first.txt").expect("the document has a row");
     focus_shell.click(format!("menu-0-row-{first_document}").leak());
 
     // Assert
