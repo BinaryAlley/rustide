@@ -256,7 +256,7 @@ fn resize_when_splitter_exists_should_share_the_neighbors_space_within_limits() 
     // Assert
     assert_eq!((resized, clamped), (Ok(()), Ok(())));
     assert!(after_resize.first().zip(after_resize.get(1)).is_some_and(|(first, second)| (first / (first + second) - 0.6).abs() < 0.001));
-    assert!(after_clamp.first().zip(after_clamp.get(1)).is_some_and(|(first, second)| (first / (first + second) - 0.95).abs() < 0.001));
+    assert!(after_clamp.first().zip(after_clamp.get(1)).is_some_and(|(first, second)| (first / (first + second) - 0.999).abs() < 0.0001));
     assert!(matches!(layout.resize(&[], 1, 0.5), Err(DockingError::UnknownSplitter { .. })));
     assert!(matches!(layout.resize(&[0], 0, 0.5), Err(DockingError::UnknownSplitter { .. })));
 }

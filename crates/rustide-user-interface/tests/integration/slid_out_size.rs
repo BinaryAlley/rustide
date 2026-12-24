@@ -45,7 +45,7 @@ fn slid_into_view(context: &mut TestAppContext, side: DockSide, count: usize) ->
 }
 
 /// Returns how long `bounds` is the way a window at `side` grows and shrinks, and how long along that side.
-fn lengths(side: DockSide, bounds: Bounds<Pixels>) -> [f32; 2] {
+pub(crate) fn lengths(side: DockSide, bounds: Bounds<Pixels>) -> [f32; 2] {
     let (width, height) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
     match side {
         DockSide::Left | DockSide::Right => [width, height],
@@ -54,7 +54,7 @@ fn lengths(side: DockSide, bounds: Bounds<Pixels>) -> [f32; 2] {
 }
 
 /// Returns the step of `distance` pixels from a window at `side` toward the documents.
-fn toward_documents(side: DockSide, distance: f32) -> Point<Pixels> {
+pub(crate) fn toward_documents(side: DockSide, distance: f32) -> Point<Pixels> {
     match side {
         DockSide::Left => point(px(distance), px(0.0)),
         DockSide::Right => point(px(-distance), px(0.0)),
@@ -65,7 +65,7 @@ fn toward_documents(side: DockSide, distance: f32) -> Point<Pixels> {
 
 /// Returns the edges of `bounds` as a window at `side` has them, each as the way from that edge of the main window's coordinates: the outer one, which is
 /// nearer to the edge of the main window, and the inner one. Both grow toward the documents.
-fn edges(side: DockSide, bounds: Bounds<Pixels>) -> [f32; 2] {
+pub(crate) fn edges(side: DockSide, bounds: Bounds<Pixels>) -> [f32; 2] {
     match side {
         DockSide::Left => [bounds.left(), bounds.right()],
         DockSide::Right => [-bounds.right(), -bounds.left()],
@@ -99,12 +99,12 @@ fn borders(shell: &mut GroupShell, side: DockSide) -> Result<[f32; 2], String> {
 /// # Errors
 ///
 /// Returns that not one window is drawn.
-fn window_size(shell: &mut GroupShell, side: DockSide) -> Result<f32, String> {
+pub(crate) fn window_size(shell: &mut GroupShell, side: DockSide) -> Result<f32, String> {
     borders(shell, side).map(|[outer, inner]| inner - outer)
 }
 
-/// Returns where `part` of the splitter is drawn.
-fn drawn(shell: &mut GroupShell, part: &'static str) -> Option<Bounds<Pixels>> {
+/// Returns where `part` is drawn, such as a part of the splitter.
+pub(crate) fn drawn(shell: &mut GroupShell, part: &'static str) -> Option<Bounds<Pixels>> {
     shell.window.debug_bounds(part)
 }
 
@@ -118,7 +118,7 @@ fn splitter(shell: &mut GroupShell) -> Result<Bounds<Pixels>, String> {
 }
 
 /// Returns whether something is painted in `color` with the bounds `bounds`.
-fn is_painted(shell: &mut GroupShell, color: ThemeColor, bounds: Bounds<Pixels>) -> bool {
+pub(crate) fn is_painted(shell: &mut GroupShell, color: ThemeColor, bounds: Bounds<Pixels>) -> bool {
     shell.window.update(|window, _| {
         let scale_factor = window.scale_factor();
         window.painted_quads().iter().any(|quad| {
@@ -130,7 +130,7 @@ fn is_painted(shell: &mut GroupShell, color: ThemeColor, bounds: Bounds<Pixels>)
 }
 
 /// Returns whether two lengths are the same but for rounding to whole pixels.
-fn near(one: f32, other: f32) -> bool {
+pub(crate) fn near(one: f32, other: f32) -> bool {
     (one - other).abs() <= 1.0
 }
 
@@ -205,7 +205,7 @@ fn render_when_the_splitter_is_pressed_without_a_move_should_only_darken_it() {
         let mut context = TestAppContext::single();
         let mut shell = slid_into_view(&mut context, side, 1).expect("the window can be hidden and shown");
         let strip = splitter(&mut shell).expect("the splitter is drawn");
-        let pressed_color = Theme::dark().colors.slid_out_splitter_pressed;
+        let pressed_color = Theme::dark().colors.splitter_pressed;
         let before = (shell.docking_state(), shell.contents(), is_painted(&mut shell, pressed_color, strip));
 
         // Act
@@ -241,7 +241,7 @@ fn render_when_the_splitter_is_dragged_should_resize_the_window_on_release() {
         shell.drag_to(to);
         let during = (shell.docking_state(), shell.contents(), drawn(&mut shell, SPLITTER));
         let line = drawn(&mut shell, LINE).expect("a line follows the pointer");
-        let line_color = if side == DockSide::Left { colors.slid_out_left_splitter_line } else { colors.slid_out_splitter_line };
+        let line_color = if side == DockSide::Left { colors.slid_out_left_splitter_line } else { colors.splitter_line };
         let is_shaded = is_painted(&mut shell, line_color, line);
 
         // Act

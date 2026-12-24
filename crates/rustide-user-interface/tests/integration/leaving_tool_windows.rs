@@ -100,7 +100,7 @@ fn go_to_active_document_when_a_dialog_is_open_should_leave_it_in_front() {
     assert!(dialog.update(|window, _| window.is_window_active()), "the main window took the keys from the dialog");
 }
 
-/// Covers DOCK-059: a drag of a splitter has Esc first too. The splitter stays where it is, and follows the pointer no longer.
+/// Covers DOCK-059 and DOCK-019: a drag of a splitter has Esc first too. The panes stay as large as they are, and no line follows the pointer any longer.
 #[test]
 fn escape_when_a_splitter_is_dragged_should_end_the_drag_first() {
     // Arrange
@@ -117,15 +117,21 @@ fn escape_when_a_splitter_is_dragged_should_end_the_drag_first() {
     window.simulate_mouse_move(splitter + point(inwards, px(0.0)), Some(MouseButton::Left), Modifiers::none());
     window.run_until_parked();
     let while_dragged = (explorer_width(&mut window), focus_shell.holder());
+    let line_while_dragged = window.debug_bounds("splitter-line");
 
     // Act
     window.simulate_keystrokes("escape");
     window.simulate_mouse_move(splitter + point(inwards * 2.0, px(0.0)), Some(MouseButton::Left), Modifiers::none());
     window.run_until_parked();
     let after_the_drag = (explorer_width(&mut window), focus_shell.holder());
+    let line_afterwards = window.debug_bounds("splitter-line");
     window.simulate_mouse_up(splitter + point(inwards * 2.0, px(0.0)), MouseButton::Left, Modifiers::none());
+    window.run_until_parked();
 
     // Assert
-    assert!(while_dragged.0 > at_first, "{at_first:?} and {while_dragged:?}: the splitter did not move");
+    assert!(line_while_dragged.is_some(), "the splitter was not dragged");
+    assert_eq!(line_afterwards, None, "the line is gone");
+    assert_eq!(while_dragged.0, at_first, "the panes keep their sizes during the drag");
     assert_eq!(after_the_drag, while_dragged);
+    assert_eq!(explorer_width(&mut window), at_first, "letting go after Esc resizes nothing");
 }

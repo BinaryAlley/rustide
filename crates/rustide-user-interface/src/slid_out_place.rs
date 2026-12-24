@@ -1,9 +1,9 @@
 //! The [`SlidOutPlace`] type: where a tool window that is slid into view stands, and how large it can be (DOCK-060).
 
-use gpui::{Pixels, Point, Size, Styled, px};
+use gpui::{Pixels, Size, Styled, px};
 use rustide_theme::ThemeMetrics;
 
-use crate::{DockSide, SplitAxis};
+use crate::{DockSide, SplitAxis, splitter_drag::SizeLimits};
 
 /// Where a tool window that is slid into view stands in the dock area, and between which sizes. A size is the way from border line to border line, across the
 /// edge of the main window that the window is at.
@@ -21,10 +21,8 @@ pub(crate) struct SlidOutPlace {
     splitter: f32,
     /// The size of a window that nobody has resized.
     usual: f32,
-    /// The least size.
-    least: f32,
-    /// The greatest size, which leaves some of what lies behind visible. It is the least one where there is no room for more.
-    greatest: f32,
+    /// The least and the greatest size. The greatest leaves some of what lies behind visible, and is the least one where there is no room for more.
+    limits: SizeLimits,
 }
 
 impl SlidOutPlace {
@@ -46,8 +44,7 @@ impl SlidOutPlace {
             end,
             splitter,
             usual: (room * metrics.side_pane_width_fraction).round(),
-            least,
-            greatest: (room + margin - splitter - metrics.slid_out_visible_behind.get()).max(least),
+            limits: SizeLimits { least, greatest: (room + margin - splitter - metrics.slid_out_visible_behind.get()).max(least) },
         }
     }
 
@@ -58,18 +55,12 @@ impl SlidOutPlace {
 
     /// Returns the size that a window is shown with to which the user has given the size `own`, if any: as much of it as there is room for.
     pub(crate) fn shown_size(&self, own: Option<f32>) -> f32 {
-        own.unwrap_or(self.usual).clamp(self.least, self.greatest)
+        own.unwrap_or(self.usual).clamp(self.limits.least, self.limits.greatest)
     }
 
-    /// Returns the size, in whole pixels but for the limits, that a window of `size` gets when its splitter is dragged by `moved`.
-    pub(crate) fn dragged_size(&self, size: f32, moved: Point<Pixels>) -> f32 {
-        let along = f32::from(if self.side.axis() == SplitAxis::Row { moved.x } else { moved.y }).round();
-        if along == 0.0 {
-            return size;
-        }
-        // The window grows toward the documents, which come after it when it is at the left or the top.
-        let grown = if self.side.comes_first() { along } else { -along };
-        (size + grown).round().clamp(self.least, self.greatest)
+    /// Returns between which sizes the window can be.
+    pub(crate) const fn limits(&self) -> SizeLimits {
+        self.limits
     }
 
     /// Returns `element` along the whole edge, `length` pixels wide or high, beginning `from` pixels inside the outer border line of the window.

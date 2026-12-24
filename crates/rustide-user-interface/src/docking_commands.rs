@@ -9,8 +9,8 @@ use rustide_commands::{Command, CommandArguments, CommandError, CommandId, Comma
 use crate::{
     CommandDispatcher, CommandHandler, DefaultPlace, DockTarget, DockingEvent, DockingService, FloatingBounds, ModalDialog, Monitor, MonitorId,
     NavigationService, RegisteredToolWindow, Setting, SettingsRegistry, StateRegistry, ToolWindowEditCommands, ToolWindowEntry, ToolWindowId, ToolWindowText,
-    WindowActivation, dock_node::FLOATING_ORIGIN, document_commands::activating, document_editors::activate_again, save_service::SaveService, share_argument,
-    tool_window_in_use::ToolWindowInUse, window_menu::register_window_menu,
+    WindowActivation, dock_layout::LEAST_PANE_SHARE, dock_node::FLOATING_ORIGIN, document_commands::activating, document_editors::activate_again,
+    save_service::SaveService, splitter_share::share_argument_from, tool_window_in_use::ToolWindowInUse, window_menu::register_window_menu,
 };
 
 /// Float: the active tool window floats in its own window (DOCK-021, DOCK-023).
@@ -134,7 +134,7 @@ const RESIZE_PARAMETERS: &[CommandParameter] = &[
     CommandParameter { name: "index", description: "The index of the child before the splitter.", kind: ParameterKind::Text, is_required: true },
     CommandParameter {
         name: "share",
-        description: "The share, between 0.05 and 0.95, of the space of the two children next to the splitter that the first one gets.",
+        description: "The share, between 0.001 and 0.999, of the space of the two children next to the splitter that the first one gets.",
         kind: ParameterKind::Text,
         is_required: true,
     },
@@ -289,7 +289,7 @@ fn register_resize_commands(app: &mut App, docking: &Entity<DockingService>) -> 
     let resize: CommandHandler = Rc::new(move |arguments, handler_app| {
         let path = parse_split_path(arguments.get("split").unwrap_or_default())?;
         let index = arguments.get("index").unwrap_or_default().parse::<usize>().map_err(|_| "index must be a whole number".to_owned())?;
-        let share = share_argument(arguments)?;
+        let share = share_argument_from(arguments, LEAST_PANE_SHARE)?;
         resize_docking.update(handler_app, |service, context| service.resize(&path, index, share, context)).map_err(|error| error.to_string())
     });
     CommandDispatcher::register(app, Command::new(RESIZE_PANE, "Resize Pane").with_parameters(RESIZE_PARAMETERS), Some(resize))?;

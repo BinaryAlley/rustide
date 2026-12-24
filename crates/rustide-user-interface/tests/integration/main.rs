@@ -81,6 +81,7 @@ mod options_setting_on_two_pages;
 mod options_shell;
 mod options_window;
 mod output_service;
+mod pane_splitters;
 mod path_dialog;
 mod question_checks;
 mod question_commands;

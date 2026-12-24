@@ -199,6 +199,7 @@ mod slid_out_place;
 mod solution_builds;
 mod solution_explorer_provider;
 mod solution_service;
+mod splitter_drag;
 mod splitter_share;
 mod state_part;
 mod state_registry;

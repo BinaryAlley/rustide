@@ -11,11 +11,11 @@ pub struct ThemeColors {
     pub tool_window_background: ThemeColor,
     /// The border around a docked tool window pane and the document area.
     pub pane_border: ThemeColor,
-    /// The splitter beside a window slid into view while the button is held on it (THEMEDARK-540).
-    pub slid_out_splitter_pressed: ThemeColor,
-    /// The line that follows the pointer while that splitter is dragged (THEMEDARK-541).
-    pub slid_out_splitter_line: ThemeColor,
-    /// The same line beside a window at the left edge (THEMEDARK-541).
+    /// A splitter between docked panes or beside a window slid into view while the button is held on it (THEMEDARK-540).
+    pub splitter_pressed: ThemeColor,
+    /// The line that follows the pointer while such a splitter is dragged (THEMEDARK-541).
+    pub splitter_line: ThemeColor,
+    /// The same line beside a window slid into view at the left edge (THEMEDARK-541).
     pub slid_out_left_splitter_line: ThemeColor,
     /// The accent: the active tool window's top line and the border of checked toolbar buttons.
     pub accent: ThemeColor,

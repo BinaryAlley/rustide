@@ -19,6 +19,8 @@ pub struct ThemeMetrics {
     pub toolbar_gap: LogicalPixels,
     /// The splitter between the document area and a tool window pane.
     pub splitter_width: LogicalPixels,
+    /// The least width or height that a splitter leaves a docked pane or the document area, with its border lines (DOCK-019).
+    pub smallest_pane_size: LogicalPixels,
     /// The part of the window's width a tool window pane docked at a side takes by default, from 0 to 1.
     pub side_pane_width_fraction: f32,
     /// The strips of auto-hidden tool window tabs at the bottom and right.

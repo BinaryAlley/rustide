@@ -9,13 +9,13 @@ use std::{
 };
 
 use gpui::{
-    AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, Context, Div, ElementId, Entity, Focusable as _, InteractiveElement as _, IntoElement,
+    AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, Context, Div, ElementId, Entity, Focusable as _, Hsla, InteractiveElement as _, IntoElement,
     Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render, SharedString,
     Stateful, StatefulInteractiveElement as _, Styled as _, Subscription, TextRun, WeakEntity, Window, canvas, deferred, div, font, point, px, svg,
 };
 use rustide_commands::CommandArguments;
 use rustide_platform::NativeWindow;
-use rustide_theme::{Theme, ThemeMetrics};
+use rustide_theme::{Theme, ThemeColor, ThemeMetrics};
 
 use crate::{
     ActiveTheme, CommandDispatcher, DOCK_TOOL_WINDOW, DockCross, DockNode, DockPane, DockSide, DockTarget, DockingEvent, DockingService, DocumentWell,
@@ -31,6 +31,7 @@ use crate::{
     place_on_monitor,
     pointer_capture::{DRAG_THRESHOLD, cancellable_pointer_capture},
     slid_out_place::SlidOutPlace,
+    splitter_drag::{SizeLimits, SplitterDrag},
     to_color,
     tool_window_frame::{DragHandle, FramePlace, HandlePress, position_menu_items, render_group_frame, run_for},
     tool_window_in_use::ToolWindowFocusWatch,
@@ -69,36 +70,33 @@ impl DrawnBounds {
     }
 }
 
-/// A drag in progress.
+/// What a splitter resizes.
 #[derive(Debug, Clone, PartialEq)]
-enum Drag {
-    /// A splitter is moved.
-    Splitter {
+enum Resized {
+    /// The two panes beside the splitter (DOCK-019). The size in the drag is that of the one before it.
+    Panes {
         /// The path of the split.
         path: Vec<usize>,
         /// The child before the splitter.
         index: usize,
-        /// The split's axis.
-        axis: SplitAxis,
-        /// Where the drag started.
-        start: Point<Pixels>,
-        /// The size of the child before the splitter at the start, along the axis.
-        first: f32,
-        /// The size of both children next to the splitter at the start, along the axis.
+        /// The size of both panes together, along the axis.
         total: f32,
+        /// Where the splitter is.
+        strip: Bounds<Pixels>,
     },
-    /// The splitter beside the window that is slid out is pressed, and a line follows the pointer once it moves (DOCK-060).
-    SlidOutSplitter {
-        /// The tool window.
-        id: ToolWindowId,
-        /// Where the window stands.
-        place: SlidOutPlace,
-        /// Where the press was.
-        start: Point<Pixels>,
-        /// The size of the window, which it keeps until the button is released.
-        size: f32,
-        /// The size that it gets then.
-        next: f32,
+    /// The window that is slid out (DOCK-060).
+    SlidOut(ToolWindowId),
+}
+
+/// A drag in progress.
+#[derive(Debug, Clone, PartialEq)]
+enum Drag {
+    /// A splitter is pressed, and a line follows the pointer once it moves (DOCK-019, DOCK-060).
+    Splitter {
+        /// What gets another size when the button is released.
+        resized: Resized,
+        /// The splitter.
+        drag: SplitterDrag,
     },
     /// A title bar or a tab is pressed; it becomes a window drag once the pointer moves far enough.
     Pressed {
@@ -372,36 +370,61 @@ impl DockArea {
         context.notify();
     }
 
-    /// Starts moving the splitter after child `index` of the split at `path`.
+    /// Starts moving the splitter after child `index` of the split at `path` (DOCK-019).
     fn press_splitter(&mut self, path: Vec<usize>, index: usize, axis: SplitAxis, position: Point<Pixels>, context: &mut Context<'_, Self>) {
-        let service = self.docking.read(context);
-        let Some(DockNode::Split(split)) = service.layout().root().at(&path) else { return };
-        let next =
-            split.children.iter().enumerate().skip(index.saturating_add(1)).find(|(_, child)| service.layout().takes_space(&child.node)).map(|(next, _)| next);
+        let metrics = ActiveTheme::of(context).metrics;
+        let layout = self.docking.read(context).layout();
+        let Some(DockNode::Split(split)) = layout.root().at(&path) else { return };
+        let next = split.children.iter().enumerate().skip(index.saturating_add(1)).find(|(_, child)| layout.takes_space(&child.node));
+        let (Some(first), Some((next, second))) = (split.children.get(index), next) else { return };
+        let [least_first, least_second] = [first, second].map(|child| layout.least_size(&child.node, axis, &metrics));
         let drawn = self.drawn.borrow();
-        let length = |child: usize| {
-            let mut child_path = path.clone();
-            child_path.push(child);
-            drawn.nodes.get(&child_path).map(|bounds| f32::from(if axis == SplitAxis::Row { bounds.size.width } else { bounds.size.height }))
-        };
-        let (Some(first), Some(second)) = (length(index), next.and_then(length)) else { return };
+        let bounds_of = |child: usize| drawn.nodes.get(&[path.as_slice(), &[child]].concat()).copied();
+        let (Some(before), Some(after)) = (bounds_of(index), bounds_of(next)) else { return };
         drop(drawn);
-        self.drag = Some(Drag::Splitter { path, index, axis, start: position, first, total: first + second });
+        let width = px(metrics.splitter_width.get());
+        let (size, other, strip) = match axis {
+            SplitAxis::Row => (before.size.width, after.size.width, Bounds::new(point(before.right(), before.top()), gpui::size(width, before.size.height))),
+            SplitAxis::Column => {
+                (before.size.height, after.size.height, Bounds::new(point(before.left(), before.bottom()), gpui::size(before.size.width, width)))
+            }
+        };
+        let total = f32::from(size + other);
+        let limits = SizeLimits { least: least_first, greatest: total - least_second };
+        let drag = SplitterDrag::new(axis, true, position, f32::from(size), limits);
+        self.drag = Some(Drag::Splitter { resized: Resized::Panes { path, index, total, strip }, drag });
         context.notify();
     }
 
-    /// Starts moving the splitter beside the window `id` that is slid out at `place` with `size` (DOCK-060).
-    fn press_slid_out_splitter(&mut self, id: ToolWindowId, place: SlidOutPlace, size: f32, position: Point<Pixels>, context: &mut Context<'_, Self>) {
-        self.drag = Some(Drag::SlidOutSplitter { id, place, start: position, size, next: size });
+    /// Starts the `drag` of the splitter beside the window `id` that is slid out (DOCK-060).
+    fn press_slid_out_splitter(&mut self, id: ToolWindowId, drag: SplitterDrag, context: &mut Context<'_, Self>) {
+        self.drag = Some(Drag::Splitter { resized: Resized::SlidOut(id), drag });
         context.notify();
     }
 
-    /// Returns the size that the window `id` gets when the splitter beside it is let go now, if that is another one than it has.
-    fn next_slid_out_size(&self, id: ToolWindowId) -> Option<f32> {
+    /// Returns the splitter that is pressed, with what it resizes.
+    const fn pressed_splitter(&self) -> Option<(&Resized, &SplitterDrag)> {
         match &self.drag {
-            Some(Drag::SlidOutSplitter { id: resized, size, next, .. }) if *resized == id && next.to_bits() != size.to_bits() => Some(*next),
-            Some(Drag::Splitter { .. } | Drag::SlidOutSplitter { .. } | Drag::Pressed { .. } | Drag::Window { .. } | Drag::Floating { .. }) | None => None,
+            Some(Drag::Splitter { resized, drag }) => Some((resized, drag)),
+            Some(Drag::Pressed { .. } | Drag::Window { .. } | Drag::Floating { .. }) | None => None,
         }
+    }
+
+    /// Gives what the splitter resizes the size at which the line is.
+    fn resize_dropped(&self, resized: &Resized, drag: &SplitterDrag, context: &mut Context<'_, Self>) {
+        let Some(size) = drag.new_size() else { return };
+        let (command, arguments) = match resized {
+            Resized::Panes { path, index, total, .. } => {
+                let split = path.iter().map(ToString::to_string).collect::<Vec<_>>().join("/");
+                let share = (size / total).to_string();
+                (RESIZE_PANE, CommandArguments::default().with("split", split).with("index", index.to_string()).with("share", share))
+            }
+            // Another window can have come into view meanwhile, whose size this is not.
+            Resized::SlidOut(id) if self.docking.read(context).slid_out() != Some(*id) => return,
+            Resized::SlidOut(_) => (RESIZE_SLID_OUT_WINDOW, CommandArguments::default().with("size", size.to_string())),
+        };
+        let outcome = CommandDispatcher::run(command, &arguments, context);
+        tracing::debug!(?outcome, "splitter dropped");
     }
 
     /// Returns whether `group` floats and has an open tool window.
@@ -470,25 +493,17 @@ impl DockArea {
     pub(crate) fn guide_window(&self, app: &App) -> Option<NativeWindow> {
         match &self.drag {
             Some(Drag::Floating { guides, .. }) => guides.read(app).native(),
-            Some(Drag::Splitter { .. } | Drag::SlidOutSplitter { .. } | Drag::Pressed { .. } | Drag::Window { .. }) | None => None,
+            Some(Drag::Splitter { .. } | Drag::Pressed { .. } | Drag::Window { .. }) | None => None,
         }
     }
 
     /// Follows the pointer during a drag.
     fn drag_moved(&mut self, position: Point<Pixels>, is_control_held: bool, context: &mut Context<'_, Self>) {
         match self.drag.clone() {
-            Some(Drag::Splitter { path, index, axis, start, first, total }) => {
-                let delta = f32::from(if axis == SplitAxis::Row { position.x - start.x } else { position.y - start.y });
-                let share = if total > 0.0 { (first + delta) / total } else { 0.5 };
-                let split = path.iter().map(ToString::to_string).collect::<Vec<_>>().join("/");
-                let arguments = CommandArguments::default().with("split", split).with("index", index.to_string()).with("share", share.to_string());
-                let outcome = CommandDispatcher::run(RESIZE_PANE, &arguments, context);
-                tracing::trace!(?outcome, "splitter moved");
-            }
-            Some(Drag::SlidOutSplitter { id, place, start, size, next: last }) => {
-                let next = place.dragged_size(size, position - start);
-                if next.to_bits() != last.to_bits() {
-                    self.drag = Some(Drag::SlidOutSplitter { id, place, start, size, next });
+            Some(Drag::Splitter { resized, drag: last }) => {
+                let drag = last.moved(position);
+                if drag != last {
+                    self.drag = Some(Drag::Splitter { resized, drag });
                     context.notify();
                 }
             }
@@ -512,16 +527,15 @@ impl DockArea {
     }
 
     /// Ends a drag: a window dropped on a guide docks there (DOCK-026); dropped anywhere else, or with Ctrl held, it
-    /// floats where it was dropped, keeping its size (DOCK-027, DOCK-043). The window that is slid out gets the size at which the line beside it is
-    /// (DOCK-060). `window` is the main window.
+    /// floats where it was dropped, keeping its size (DOCK-027, DOCK-043). What a splitter resizes gets the size at which the line is
+    /// (DOCK-019, DOCK-060). `window` is the main window.
     fn drag_ended(&mut self, window: &Window, context: &mut Context<'_, Self>) {
-        if let Some(size) = self.docking.read(context).slid_out().and_then(|id| self.next_slid_out_size(id)) {
-            let outcome = CommandDispatcher::run(RESIZE_SLID_OUT_WINDOW, &CommandArguments::default().with("size", size.to_string()), context);
-            tracing::debug!(?outcome, "splitter beside the slid-out window dropped");
-        }
         let target = self.target(&ActiveTheme::of(context).metrics);
         let drag = self.drag.take();
         context.notify();
+        if let Some(Drag::Splitter { resized, drag: splitter }) = &drag {
+            self.resize_dropped(resized, splitter, context);
+        }
         let Some(Drag::Window { id, grab, pane_size, aim: Aim { position: Some(position), .. } }) = drag else { return };
         let (command, arguments) = if let Some(target) = target {
             (DOCK_TOOL_WINDOW, CommandArguments::default().with("toolWindow", id.as_str()).with("target", target.to_string()))
@@ -534,7 +548,7 @@ impl DockArea {
         tracing::debug!(?outcome, "tool window dropped");
     }
 
-    /// Ends a drag that Esc was pressed in: the tool window stays where and as large as it was, and a splitter where it is (DOCK-059).
+    /// Ends a drag that Esc was pressed in: the tool window stays where and as large as it was, and so does what a splitter resizes (DOCK-059).
     fn drag_cancelled(&mut self, context: &mut Context<'_, Self>) {
         self.drag = None;
         context.notify();
@@ -544,7 +558,7 @@ impl DockArea {
     const fn aim(&self) -> Option<Aim> {
         match &self.drag {
             Some(Drag::Window { aim, .. } | Drag::Floating { aim, .. }) => Some(*aim),
-            Some(Drag::Splitter { .. } | Drag::SlidOutSplitter { .. } | Drag::Pressed { .. }) | None => None,
+            Some(Drag::Splitter { .. } | Drag::Pressed { .. }) | None => None,
         }
     }
 
@@ -635,9 +649,10 @@ impl DockArea {
             child_path.push(index);
             let Some(element) = self.render_node(&child.node, &child_path, window, context) else { continue };
             if let Some(before) = previous {
-                container = container.child(Self::render_splitter(path.to_vec(), before, axis, theme, context));
+                container = container.child(self.render_splitter(path.to_vec(), before, axis, theme, context));
             }
             previous = Some(index);
+            let least = px(self.docking.read(context).layout().least_size(&child.node, axis, &theme.metrics));
             let drawn = Rc::clone(&self.drawn);
             let recorded_path = child_path.clone();
             let recorder = canvas(
@@ -650,23 +665,20 @@ impl DockArea {
             .top_0()
             .left_0()
             .size_full();
-            container = container.child(
-                div()
-                    .relative()
-                    .flex_grow(if shown_weight > 0.0 { child.weight / shown_weight } else { 1.0 })
-                    .flex_basis(px(0.0))
-                    .min_w_0()
-                    .min_h_0()
-                    .child(element)
-                    .child(recorder),
-            );
+            let pane = div().relative().flex_grow(if shown_weight > 0.0 { child.weight / shown_weight } else { 1.0 }).flex_basis(px(0.0));
+            let pane = if axis == SplitAxis::Row { pane.min_w(least).min_h_0() } else { pane.min_w_0().min_h(least) };
+            container = container.child(pane.child(element).child(recorder));
         }
         container.into_any_element()
     }
 
-    /// Returns the splitter after child `index` of the split at `path`.
-    fn render_splitter(path: Vec<usize>, index: usize, axis: SplitAxis, theme: &Theme, context: &mut Context<'_, Self>) -> AnyElement {
+    /// Returns the splitter after child `index` of the split at `path`, darker while it is pressed (DOCK-019).
+    fn render_splitter(&self, path: Vec<usize>, index: usize, axis: SplitAxis, theme: &Theme, context: &mut Context<'_, Self>) -> AnyElement {
+        let is_pressed = self
+            .pressed_splitter()
+            .is_some_and(|(resized, _)| matches!(resized, Resized::Panes { path: pressed, index: before, .. } if *pressed == path && *before == index));
         splitter_strip(format!("splitter-{path:?}-{index}"), axis, theme)
+            .bg(splitter_color(is_pressed, theme))
             .on_mouse_down(
                 MouseButton::Left,
                 context.listener(move |this, event: &MouseDownEvent, _, this_context| {
@@ -674,6 +686,19 @@ impl DockArea {
                 }),
             )
             .into_any_element()
+    }
+
+    /// Returns the line that follows the pointer while a splitter between panes is dragged, in the area of the panes (DOCK-019).
+    fn render_pane_splitter_line(&self, theme: &Theme) -> Option<Div> {
+        let (Resized::Panes { strip, .. }, drag) = self.pressed_splitter()? else { return None };
+        let offset = px(drag.line_offset()?);
+        let origin = strip.origin - self.drawn.borrow().area?.origin;
+        let (left, top) = match drag.axis() {
+            SplitAxis::Row => (origin.x + offset, origin.y),
+            SplitAxis::Column => (origin.x, origin.y + offset),
+        };
+        let line = splitter_line("splitter-line", drag.axis(), theme.colors.splitter_line);
+        Some(line.absolute().left(left).top(top).w(strip.size.width).h(strip.size.height))
     }
 
     /// Returns the auto-hide strip of `side` with a tab for each of `windows` (DOCK-012, DOCK-039, DOCK-040): each
@@ -764,24 +789,24 @@ impl DockArea {
         let frame = render_group_frame(&group, &docking, FramePlace::SlidOut, None, window, context)?;
         let panel = div().occlude().flex().overflow_hidden();
         let panel = place.put(panel, 0.0, shown_size + place.splitter());
-        let is_pressed = matches!(&self.drag, Some(Drag::SlidOutSplitter { id: resized, .. }) if *resized == id);
-        let splitter = slid_out_splitter(side, place.splitter(), is_pressed, theme);
+        let pressed = self.pressed_splitter().filter(|(resized, _)| **resized == Resized::SlidOut(id)).map(|(_, drag)| *drag);
+        let splitter = slid_out_splitter(side, place.splitter(), pressed.is_some(), theme);
         let zone = slid_out_splitter_zone(side, place.splitter(), theme).on_mouse_down(
             MouseButton::Left,
             context.listener(move |this, event: &MouseDownEvent, press_window, this_context| {
                 // The window that is resized keeps the focus.
                 press_window.prevent_default();
-                this.press_slid_out_splitter(id, place, shown_size, event.position, this_context);
+                let drag = SplitterDrag::new(side.axis(), side.comes_first(), event.position, shown_size, place.limits());
+                this.press_slid_out_splitter(id, drag, this_context);
             }),
         );
         let pane = div().relative().flex_1().min_w_0().min_h_0().overflow_hidden().child(frame);
         let panel = if side.axis() == SplitAxis::Row { panel.flex_row() } else { panel.flex_col() };
         // The documents are after a window at the left or the top, and before one at the right or the bottom.
         let panel = if side.comes_first() { panel.child(pane).child(splitter) } else { panel.child(splitter).child(pane) };
-        let line = self.next_slid_out_size(id).map(|next| {
-            let color = if side == DockSide::Left { theme.colors.slid_out_left_splitter_line } else { theme.colors.slid_out_splitter_line };
-            let line = resizing_along(div(), side.axis()).debug_selector(|| "slid-out-splitter-line".to_owned()).bg(to_color(color));
-            place.put(line, next, place.splitter())
+        let line = pressed.and_then(|drag| drag.new_size()).map(|next| {
+            let color = if side == DockSide::Left { theme.colors.slid_out_left_splitter_line } else { theme.colors.splitter_line };
+            place.put(splitter_line("slid-out-splitter-line", side.axis(), color), next, place.splitter())
         });
         Some(div().absolute().inset_0().child(panel.child(zone)).children(line).into_any_element())
     }
@@ -813,9 +838,10 @@ impl Render for DockArea {
         let top = side(DockSide::Top);
         let slid_out = self.render_slid_out(&strips, &theme, window, context);
         let overlay = self.render_drag_overlay(&theme);
+        let line = self.render_pane_splitter_line(&theme);
         self.drawn.borrow_mut().nodes.clear();
         self.drawn.borrow_mut().panes.clear();
-        let has_pointer = matches!(self.drag, Some(Drag::Splitter { .. } | Drag::SlidOutSplitter { .. } | Drag::Pressed { .. } | Drag::Window { .. }));
+        let has_pointer = matches!(self.drag, Some(Drag::Splitter { .. } | Drag::Pressed { .. } | Drag::Window { .. }));
         let listener = has_pointer.then(|| drag_listener(context.entity().downgrade()));
         let pressed_docking = self.docking.clone();
         let middle = div()
@@ -834,6 +860,7 @@ impl Render for DockArea {
                     .min_h_0()
                     .children(docked)
                     .child(area_recorder)
+                    .children(line)
                     .children(overlay),
             )
             .child(bottom);
@@ -865,7 +892,8 @@ fn distance_from_tabs(pane: Bounds<Pixels>, position: Point<Pixels>, metrics: &T
 /// that says which way it moves (DOCK-019). `name` tells it from the other splitters.
 fn splitter_strip(name: String, axis: SplitAxis, theme: &Theme) -> Stateful<Div> {
     let width = px(theme.metrics.splitter_width.get());
-    let strip = resizing_along(div(), axis).id(ElementId::Name(name.into())).flex_none();
+    let selector = name.clone();
+    let strip = resizing_along(div(), axis).id(ElementId::Name(name.into())).debug_selector(move || selector).flex_none();
     if axis == SplitAxis::Row { strip.w(width).h_full() } else { strip.h(width).w_full() }
 }
 
@@ -877,11 +905,20 @@ fn resizing_along(element: Div, axis: SplitAxis) -> Div {
     }
 }
 
+/// Returns the color of a splitter, which is darker while it is pressed (DOCK-019, DOCK-060).
+fn splitter_color(is_pressed: bool, theme: &Theme) -> Hsla {
+    to_color(if is_pressed { theme.colors.splitter_pressed } else { theme.colors.frame_background })
+}
+
+/// Returns the line in `color` that follows the pointer while a splitter that moves along `axis` is dragged. `name` tells it from the others in tests.
+fn splitter_line(name: &'static str, axis: SplitAxis, color: ThemeColor) -> Div {
+    resizing_along(div(), axis).debug_selector(|| name.to_owned()).bg(to_color(color))
+}
+
 /// Returns what is seen of the splitter beside the window that is slid out at `side` of the main window: a strip of `width`, darker while it is pressed
 /// (DOCK-060).
 fn slid_out_splitter(side: DockSide, width: f32, is_pressed: bool, theme: &Theme) -> Div {
-    let color = if is_pressed { theme.colors.slid_out_splitter_pressed } else { theme.colors.frame_background };
-    let strip = div().debug_selector(|| "slid-out-splitter".to_owned()).flex_none().bg(to_color(color));
+    let strip = div().debug_selector(|| "slid-out-splitter".to_owned()).flex_none().bg(splitter_color(is_pressed, theme));
     if side.axis() == SplitAxis::Row { strip.w(px(width)).h_full() } else { strip.h(px(width)).w_full() }
 }
 

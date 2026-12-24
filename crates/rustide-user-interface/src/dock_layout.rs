@@ -5,6 +5,7 @@ use std::{
     mem,
 };
 
+use rustide_theme::ThemeMetrics;
 use serde_json::{Value, json};
 
 use crate::{
@@ -13,8 +14,11 @@ use crate::{
     dock_node::{FLOATING_ORIGIN, SlidOutSize},
 };
 
-/// The smallest share of two neighbors' space a splitter leaves either of them.
+/// The least share that a window docked along an edge takes and leaves, and that a splitter within a window leaves on either side.
 pub(crate) const MINIMUM_SHARE: f32 = 0.05;
+
+/// The least share of the room of two panes that either of them can be given. How small they are drawn is limited in pixels (DOCK-019).
+pub(crate) const LEAST_PANE_SHARE: f32 = 0.001;
 
 /// The share of a pane a window takes when it is docked beside that pane (an inner or outer target).
 const BESIDE_SHARE: f32 = 0.5;
@@ -163,6 +167,23 @@ impl DockLayout {
             DockNode::DocumentWell => true,
             DockNode::Group(group) => !group.is_auto_hidden && !self.open_windows(group).is_empty(),
             DockNode::Split(split) => split.children.iter().any(|child| self.takes_space(&child.node)),
+        }
+    }
+
+    /// Returns the least size of `node` along `axis`, in which each pane in it has the least size and there is room for the splitters between them (DOCK-019).
+    pub(crate) fn least_size(&self, node: &DockNode, axis: SplitAxis, metrics: &ThemeMetrics) -> f32 {
+        match node {
+            DockNode::DocumentWell | DockNode::Group(_) => metrics.smallest_pane_size.get(),
+            DockNode::Split(split) => {
+                let shown = split.children.iter().filter(|child| self.takes_space(&child.node)).map(|child| self.least_size(&child.node, axis, metrics));
+                if split.axis == axis {
+                    let splitter = metrics.splitter_width.get();
+                    // There is one splitter fewer than panes.
+                    (shown.map(|least| least + splitter).sum::<f32>() - splitter).max(0.0)
+                } else {
+                    shown.fold(0.0, f32::max)
+                }
+            }
         }
     }
 
@@ -476,7 +497,7 @@ impl DockLayout {
     }
 
     /// Moves the splitter after child `index` of the split at `path`, so that child takes `share` of the space it and
-    /// the next child that takes space have together. The share is kept between 0.05 and 0.95.
+    /// the next child that takes space have together. The share is kept between 0.001 and 0.999.
     ///
     /// # Errors
     ///
@@ -497,7 +518,7 @@ impl DockLayout {
             (Some(first), Some(second)) => first.weight + second.weight,
             _ => return Err(unknown()),
         };
-        let share = share.clamp(MINIMUM_SHARE, 1.0 - MINIMUM_SHARE);
+        let share = share.clamp(LEAST_PANE_SHARE, 1.0 - LEAST_PANE_SHARE);
         if let Some(first) = resized.children.get_mut(index) {
             first.weight = total * share;
         }

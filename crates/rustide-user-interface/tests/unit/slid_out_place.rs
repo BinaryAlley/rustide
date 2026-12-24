@@ -4,7 +4,7 @@ use gpui::{Pixels, Size, point, px, size};
 use rustide_theme::Theme;
 
 use super::SlidOutPlace;
-use crate::DockSide;
+use crate::{DockSide, splitter_drag::SplitterDrag};
 
 /// The area of the panes in most tests.
 const AREA: Size<Pixels> = size(px(1_000.0), px(600.0));
@@ -54,7 +54,7 @@ fn shown_size_when_there_is_no_room_should_be_the_least_size() {
 
 /// Covers DOCK-060: a window grows with a move toward the documents, by whole pixels, and a move along its edge or of less than half a pixel changes nothing.
 #[test]
-fn dragged_size_when_moved_should_grow_toward_the_documents() {
+fn limits_when_the_splitter_is_dragged_should_let_the_window_grow_toward_the_documents() {
     let cases = [
         (DockSide::Left, 40.0, 7.0, 340.0_f32),
         (DockSide::Right, 40.0, 7.0, 260.0),
@@ -67,10 +67,14 @@ fn dragged_size_when_moved_should_grow_toward_the_documents() {
         (DockSide::Left, 5_000.0, 0.0, 986.0),
     ];
     for (side, x, y, expected) in cases {
+        // Arrange
+        let start = point(px(0.0), px(0.0));
+
         // Act
-        let dragged = place(side, AREA).dragged_size(300.0, point(px(x), px(y)));
+        let drag = SplitterDrag::new(side.axis(), side.comes_first(), start, 300.0, place(side, AREA).limits()).moved(point(px(x), px(y)));
 
         // Assert
+        let dragged = drag.new_size().unwrap_or(300.0);
         assert!((dragged - expected).abs() < 0.01, "{side:?} by {x}, {y}: {dragged}, not {expected}");
     }
 }
