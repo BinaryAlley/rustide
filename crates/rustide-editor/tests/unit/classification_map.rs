@@ -405,7 +405,7 @@ fn apply_edits_when_an_edit_ends_where_a_line_break_is_inserted_inside_a_span_sh
         map.apply_edits(&edits, &before, &after);
 
         // Assert
-        let expected: Vec<_> = expected.into_iter().map(|(line, text)| (line, text.to_owned(), "variable")).collect();
+        let expected: Vec<_> = expected.into_iter().map(|(line, colored)| (line, colored.to_owned(), "variable")).collect();
         assert_eq!(texts_of(&map, &after), expected, "case: {case}");
     }
 }
