@@ -46,8 +46,7 @@ pub fn register_text_editor(app: &mut App) -> Result<(), CommandError> {
     register_completion_commands(app)?;
     register_completion_preferences(app)?;
     register_change_tracking(app)?;
-    SettingsRegistry::register(app, &HORIZONTAL_SCROLL_BAR_LOCATION).map_err(|name| CommandError::DuplicateId { id: CommandId::new(name) })?;
-    SettingsRegistry::register(app, &LAST_ZOOM).map_err(|name| CommandError::DuplicateId { id: CommandId::new(name) })?;
+    register_view_settings(app)?;
     register_code_features(app)?;
     register_language(
         app,
@@ -103,6 +102,17 @@ pub fn register_text_editor(app: &mut App) -> Result<(), CommandError> {
         },
     );
     Ok(())
+}
+
+/// Registers the settings of the view that are on no page of the options window: where the horizontal scroll bar is, and the zoom that the user set last.
+///
+/// # Errors
+///
+/// Returns [`CommandError::DuplicateId`] when one of them is already registered.
+fn register_view_settings(app: &mut App) -> Result<(), CommandError> {
+    let duplicate = |name| CommandError::DuplicateId { id: CommandId::new(name) };
+    SettingsRegistry::register(app, &HORIZONTAL_SCROLL_BAR_LOCATION).map_err(duplicate)?;
+    SettingsRegistry::register(app, &LAST_ZOOM).map_err(duplicate)
 }
 
 /// Registers what the editor shows about the meaning of code, with its settings and their pages of the options window, and going to a line.

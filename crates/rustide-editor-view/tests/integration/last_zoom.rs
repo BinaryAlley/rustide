@@ -217,8 +217,8 @@ fn open_file_when_a_level_was_given_in_the_zoom_box_should_start_at_it() {
     let after_typing = zoom_of_new_document(&shell.fixture, "second.txt");
     shell.run(SPLIT, &[]);
     shell.draw();
-    let in_box = zoom_box_of(&mut shell, "editor-pane-lower");
-    let arrow = point(bounds(&mut shell, "editor-pane-lower").left() + px(Theme::dark().metrics.zoom_box_width.get() - 4.0), in_box.y);
+    let in_lower_box = zoom_box_of(&mut shell, "editor-pane-lower");
+    let arrow = point(bounds(&mut shell, "editor-pane-lower").left() + px(Theme::dark().metrics.zoom_box_width.get() - 4.0), in_lower_box.y);
     shell.window.simulate_click(arrow, Modifiers::none());
     shell.draw();
     let sixth_row = bounds(&mut shell, "menu-0-row-5");
@@ -245,7 +245,7 @@ fn set_zoom_when_an_agent_runs_it_should_not_change_the_level_that_documents_sta
             }
             let before = zoom(&fixture);
             let by_agent = fixture.file("by-agent.txt", "text\n").expect("the file can be written");
-            let folder = by_agent.parent().map(Path::to_path_buf).unwrap_or_default();
+            let folder = by_agent.parent().map_or_default(Path::to_path_buf);
             fixture.context.update(|app| AgentFolders::give(app, CONNECTION, vec![FolderPlace::new(&folder).follow()]));
 
             // Act
