@@ -176,7 +176,7 @@ impl DocumentSearch {
     pub(crate) fn focus_box(&self, place: FocusPlace, context: &mut Context<'_, Self>) {
         let Some(open) = self.open.as_ref().filter(|_| matches!(place, FocusPlace::SearchText | FocusPlace::NewText)) else { return };
         open.view.update(context, |view, box_context| {
-            view.select_text(&open.query.unguarded().text, box_context);
+            view.select_text(&open.query, box_context);
             view.is_new_text_wanted = place == FocusPlace::NewText;
         });
         self.surface.focus(TextSurfaceFocus::CornerBox, context);
@@ -223,7 +223,7 @@ impl DocumentSearch {
         if self.open.is_none() {
             let search = context.entity();
             let new_text = NewText::chosen_last(context).text;
-            let view = context.new(|box_context| FindBox::new(&search, (&query.unguarded().text, &new_text), box_context));
+            let view = context.new(|box_context| FindBox::new(&search, (&query, &new_text), box_context));
             let focus_handle = view.focus_handle(context);
             let key_context = if self.incremental.is_some() { INCREMENTAL_KEY_CONTEXT } else { TEXT_KEY_CONTEXT };
             let corner_box = CornerBox { view: view.clone().into(), focus_handle, key_context };
@@ -255,7 +255,7 @@ impl DocumentSearch {
             self.begin_place(place, context);
         }
         if let Some(open) = self.open.as_ref().filter(|_| takes_focus) {
-            open.view.update(context, |view, box_context| view.select_text(&query.unguarded().text, box_context));
+            open.view.update(context, |view, box_context| view.select_text(&query, box_context));
             self.surface.focus(TextSurfaceFocus::CornerBox, context);
         }
         self.look_for(query, false, context);

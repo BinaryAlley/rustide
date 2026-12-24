@@ -317,7 +317,7 @@ impl FindInFiles {
     /// Returns why it cannot be carried out.
     fn checked(&self, request: &SearchRequest, app: &mut App) -> Result<CheckedRequest, String> {
         let mut choices = request.choices.clone();
-        let pattern = SharedSearch::pattern_of(&choices.query)?;
+        let pattern = SharedSearch::pattern_of(app, &choices.query)?;
         if FindChoice::FileTypes.fits(Some(&choices.look_in)) {
             choices.file_types.check()?;
         }

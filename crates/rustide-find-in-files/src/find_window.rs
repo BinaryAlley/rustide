@@ -245,6 +245,7 @@ impl FindWindow {
         let new_text = (self.page(context) == FindPage::Replace).then(|| self.new_text(context));
         let (look_in_text, look_in) = self.service.read(context).shown_look_in(context);
         self.text_box.show(&query.unguarded().text, context);
+        self.text_box.field.update(context, |field, _| field.set_reading_needs(query.needs()));
         self.look_in_box.show(&look_in_text, context);
         self.file_types_box.show(file_types.text(), context);
         if let Some(shown) = &new_text {

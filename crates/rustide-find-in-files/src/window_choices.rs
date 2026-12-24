@@ -136,10 +136,10 @@ impl FindInFiles {
     }
 
     /// Changes the text to search for without searching. One that comes guarded from another feature stays so, and any other is what the user made of the text
-    /// that the window shows ([`SharedSearch::with_typed_text`]).
+    /// that the window shows ([`SharedSearch::take_typed_text`]).
     pub(crate) fn change_text(service: &Entity<Self>, text: Guarded<String>, app: &mut App) {
         let shown = service.read(app).shown_choices(app).text();
-        let changed = if text.needs().is_empty() { SharedSearch::with_typed_text(app, &shown, text.unguarded().clone()) } else { text };
+        let changed = if text.needs().is_empty() { SharedSearch::take_typed_text(app, &shown, text.unguarded().clone()) } else { text };
         service.update(app, |this, context| this.show_text(Some(changed), context));
     }
 

@@ -258,6 +258,9 @@ fn open_box(quick_find: &Entity<QuickFind>, shows_replace: bool, app: &mut App) 
     let begins_with_selection = is_user && limits_to_selection(app) && search.read(app).has_selected_lines(app);
     let fills = is_user && !begins_with_selection && SharedSearch::fills_from_editor(app);
     let at_caret = if fills { text_at_caret(search.read(app), app) } else { None };
+    if let Some((text, _)) = &at_caret {
+        SharedSearch::note_withheld(app, text);
+    }
     // An open box keeps its own text where the editor has none for it (QUICKFIND-006).
     let last = search.read(app).box_query().cloned().unwrap_or_else(|| SharedSearch::last_query(app));
     let (query, start) = match at_caret {
@@ -298,7 +301,7 @@ fn find_match(quick_find: &Entity<QuickFind>, direction: StepDirection, argument
     let search = QuickFind::search_text_in_use(quick_find, app)?;
     let in_box = search.read(app).box_query().cloned();
     let query = SharedSearch::query_with(app, in_box.unwrap_or_else(|| SharedSearch::last_query(app)), arguments)?;
-    let pattern = SharedSearch::pattern_of(&query)?;
+    let pattern = SharedSearch::pattern_of(app, &query)?;
     if is_for_an_agent(app) {
         return Ok(start_step(quick_find, &search, select(direction), (query, pattern, StepStart::Caret), app));
     }
@@ -332,7 +335,7 @@ fn replace_matches(quick_find: &Entity<QuickFind>, scope: ReplacementScope, argu
         let shown = search.read(app).replace_look(app).filter(|look| look.is_shown);
         shown.ok_or("The box of Quick Find does not show a new text. Open it with Quick Replace.")?.new_text.with(arguments)?
     };
-    let pattern = SharedSearch::pattern_of(&query)?;
+    let pattern = SharedSearch::pattern_of(app, &query)?;
     new_text.check()?;
     if !is_agent {
         SharedSearch::keep_text(app, query.clone().map(|wanted| wanted.text));
@@ -361,11 +364,17 @@ fn replace_matches(quick_find: &Entity<QuickFind>, scope: ReplacementScope, argu
 fn find_selected(quick_find: &Entity<QuickFind>, direction: StepDirection, app: &mut App) -> Result<u64, String> {
     let search = QuickFind::search_text_in_use(quick_find, app)?;
     let version = search.read(app).surface.text_snapshot(app).map_or_default(|text| text.version());
-    let (text, (start, end)) = text_at_caret(search.read(app), app).ok_or("Nothing in a single line is selected, and there is no word at the caret.")?;
+    let Some((text, (start, end))) = text_at_caret(search.read(app), app) else {
+        // That there is nothing tells something of a sensitive output.
+        let reason = "Nothing in a single line is selected, and there is no word at the caret.".to_owned();
+        let guarded = Guarded::new(reason, search.read(app).text.permission(app));
+        return Err(CommandDispatcher::reason_for(app, guarded));
+    };
     let chosen = with_text(&SharedSearch::last_query(app), text);
     let query = chosen.clone().map(|wanted| TextQuery { should_use_expressions: false, ..wanted });
-    let pattern = SharedSearch::pattern_of(&query)?;
+    let pattern = SharedSearch::pattern_of(app, &query)?;
     if !is_for_an_agent(app) {
+        SharedSearch::note_withheld(app, &chosen.clone().map(|wanted| wanted.text));
         SharedSearch::keep_text(app, chosen.clone().map(|wanted| wanted.text));
         search.update(app, |this, context| this.look_for(chosen, false, context));
     }
@@ -398,7 +407,7 @@ fn find_all_matches(quick_find: &Entity<QuickFind>, app: &mut App) -> Result<Opt
     let search = QuickFind::search_text_in_use(quick_find, app)?;
     let in_box = search.read(app).box_query().cloned();
     let query = SharedSearch::query_with(app, in_box.unwrap_or_else(|| SharedSearch::last_query(app)), &CommandArguments::default())?;
-    SharedSearch::pattern_of(&query)?;
+    SharedSearch::pattern_of(app, &query)?;
     if !is_for_an_agent(app) {
         search.update(app, DocumentSearch::renew_lost_block);
     }
@@ -471,7 +480,7 @@ fn change_choice(quick_find: &Entity<QuickFind>, choice: BoxChoice, app: &mut Ap
     search.update(app, |_, context| context.emit(BoxUsed));
     match choice {
         BoxChoice::Text(text) => {
-            let typed = SharedSearch::with_typed_text(app, &query.with_value(query.unguarded().text.clone()), text);
+            let typed = SharedSearch::take_typed_text(app, &query.with_value(query.unguarded().text.clone()), text);
             search.update(app, |this, context| this.look_for(with_text(&query, typed), true, context));
         }
         // Every open box follows the settings that keep the options.

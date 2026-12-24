@@ -338,3 +338,57 @@ fn keep_text_when_the_text_is_guarded_should_leave_it_out_of_the_settings_file()
     assert!(written.contains("Cart") && written.contains("Shop"), "{written}");
     assert!(!written.contains(SECRET), "{written}");
 }
+
+/// Covers DEBUGRUN-082: what goes into a box out of a sensitive output is withheld again when a person comes back to it from something else, and a text of an
+/// agent never is, so that the agent learns nothing from what it types.
+#[test]
+fn take_typed_text_when_a_withheld_text_comes_back_should_guard_it_for_a_person_only() {
+    // Arrange
+    let context = TestAppContext::single();
+    let other = Guarded::open("shop".to_owned());
+    let before_noting = context.update(|app| SharedSearch::take_typed_text(app, &other, SECRET.to_owned()));
+    context.update(|app| {
+        SharedSearch::note_withheld(app, &other);
+        SharedSearch::note_withheld(app, &secret());
+    });
+
+    // Act
+    let changed = context.update(|app| SharedSearch::take_typed_text(app, &secret(), "txyz".to_owned()));
+    let come_back = [SECRET, "TXYZ"].map(|text| context.update(|app| SharedSearch::take_typed_text(app, &other, text.to_owned())));
+    let without_noting = context.read(|app| SharedSearch::with_typed_text(app, &other, SECRET.to_owned()));
+    let of_agent = context.update(|app| {
+        CommandDispatcher::run_with_permissions(app, CommandOrigin::Agent(None), [].into(), |agent_app| {
+            SharedSearch::take_typed_text(agent_app, &other, SECRET.to_owned())
+        })
+    });
+    let unchanged = context.update(|app| SharedSearch::take_typed_text(app, &Guarded::open(SECRET.to_owned()), SECRET.to_owned()));
+
+    // Assert
+    assert_eq!([&before_noting, &of_agent, &unchanged], [&Guarded::open(SECRET.to_owned()); 3]);
+    assert_eq!(changed.needs(), secret().needs());
+    assert_eq!(come_back.map(|text| text.needs().clone()), [secret().needs().clone(), secret().needs().clone()]);
+    assert_eq!(without_noting, secret());
+}
+
+/// Covers DEBUGRUN-082 (Why a command failed): a person learns what is wrong with a guarded text as with any other, and an agent only which permission it
+/// needs.
+#[test]
+fn pattern_of_when_a_guarded_text_is_no_expression_should_tell_only_the_person_why() {
+    // Arrange
+    let context = TestAppContext::single();
+    let query =
+        |text: Guarded<String>| text.map(|text| TextQuery { text, should_match_case: false, should_match_whole_word: false, should_use_expressions: true });
+    let (open, guarded) = (query(Guarded::open("cart(".to_owned())), query(secret().with_value("cart(".to_owned())));
+
+    // Act
+    let of_open = context.update(|app| SharedSearch::pattern_of(app, &open).err());
+    let of_person = context.update(|app| SharedSearch::pattern_of(app, &guarded).err());
+    let of_agent = context.update(|app| {
+        CommandDispatcher::run_with_permissions(app, CommandOrigin::Agent(None), [].into(), |agent_app| SharedSearch::pattern_of(agent_app, &guarded).err())
+    });
+
+    // Assert
+    assert!(of_open.is_some(), "the text is an expression");
+    assert_eq!(of_person, of_open);
+    assert!(of_agent.as_ref().is_some_and(|words| words.contains(READ_PROGRAM_OUTPUT.name)) && of_agent != of_open, "{of_agent:?}");
+}

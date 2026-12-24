@@ -278,6 +278,7 @@ mod window_layout;
 mod window_layout_store;
 mod window_menu;
 mod window_placing;
+mod withheld_texts;
 mod work_in_progress;
 
 pub use active_theme::ActiveTheme;

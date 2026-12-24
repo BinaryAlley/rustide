@@ -452,3 +452,153 @@ fn commands_for_a_selection_when_it_is_in_a_withheld_output_should_give_an_agent
     }
     assert!(told.is_empty(), "ways that give the selected text:\n{}", told.join("\n"));
 }
+
+/// Covers DEBUGRUN-082 (a search for anything else is an ordinary one and is remembered): the person removes the withheld text at once or letter by letter,
+/// and types a word that begins like it. An agent reads that word, and it is among the earlier searches.
+#[test]
+fn states_when_the_person_types_another_word_should_remember_it_and_give_it_to_an_agent() {
+    for removing in ["ctrl-a delete", "end backspace backspace backspace backspace backspace backspace backspace backspace backspace"] {
+        for typed in ["shop", "total", "Tomato"] {
+            // Arrange
+            let mut private = PrivateShell::with_selection_in_box("a shop\n").expect("the workbench opens");
+            private.press(removing);
+
+            // Act
+            private.shell.window.simulate_input(typed);
+            private.shell.settle();
+            private.press("enter escape");
+
+            // Assert
+            let search = private.for_agent(&[], |app| StateRegistry::read(app, "find-in-files.search").unwrap_or_default());
+            assert_eq!((&search["text"], &search["earlierTexts"][0]), (&Value::from(typed), &Value::from(typed)), "{removing}, {typed}: {search}");
+            assert_eq!(private.holding(SECRET), Vec::<&str>::new(), "{removing}, {typed}");
+        }
+    }
+}
+
+/// Covers DEBUGRUN-082 (one that was withheld in a box before is withheld again): what comes back with Ctrl+Z is a changed form that has only its first letter
+/// in common with the selection.
+#[test]
+fn states_when_a_change_back_to_a_changed_form_is_taken_should_withhold_that_again() {
+    // Arrange
+    let mut private = PrivateShell::with_selection_in_box("a shop\n").expect("the workbench opens");
+    private.press("home right shift-end");
+    private.shell.window.simulate_input("xyz");
+    private.shell.settle();
+    private.press("ctrl-a delete");
+    private.shell.window.simulate_input("shop");
+    private.shell.settle();
+
+    // Act
+    private.press("ctrl-a delete ctrl-z ctrl-z ctrl-z ctrl-z ctrl-z ctrl-z");
+    let boxes = private.shell.state("quick-find.boxes").to_string();
+    private.press("enter escape");
+
+    // Assert
+    assert!(boxes.contains("txyz"), "the changed form did not come back: {boxes}");
+    assert_eq!(private.holding("txyz"), Vec::<&str>::new());
+}
+
+/// Covers DEBUGRUN-082 (Copying): an agent is refused with the name of the permission and changes nothing in the box, and with the permission it copies. A
+/// person copies and cuts as ever.
+#[test]
+fn copy_and_cut_when_a_search_box_holds_the_withheld_text_should_only_refuse_an_agent() {
+    for (opens_window, state) in [(false, "quick-find.boxes"), (true, "find-in-files.window")] {
+        // Arrange
+        let private = PrivateShell::with_selection_in_box("a shop\n").expect("the workbench opens");
+        if opens_window {
+            private.run("quick-find.find-in-files", &[]);
+        }
+        private.shell.copy_to_clipboard(COPIED_BEFORE);
+
+        // Act
+        let refused = ["edit.copy", "edit.cut"].map(|id| private.run_as_agent(&[], id, &[]));
+        let shown = private.shell.state(state);
+        let allowed = private.run_as_agent(&[READ_PROGRAM_OUTPUT.name], "edit.copy", &[]);
+        let copied_by_agent = private.shell.clipboard();
+        private.shell.copy_to_clipboard(COPIED_BEFORE);
+        let copied = (private.run("edit.copy", &[]), private.shell.clipboard());
+        private.shell.copy_to_clipboard(COPIED_BEFORE);
+        let cut = (private.run("edit.cut", &[]), private.shell.clipboard());
+
+        // Assert
+        for outcome in refused {
+            assert!(matches!(&outcome, CommandOutcome::Failed { message } if message.contains(READ_PROGRAM_OUTPUT.name)), "{state}: {outcome:?}");
+        }
+        assert!(shown.to_string().contains(SECRET), "{state}: the refused command changed the box: {shown}");
+        assert_eq!((allowed, copied_by_agent.as_deref()), (CommandOutcome::Completed, Some(SECRET)), "{state}");
+        assert_eq!(copied, (CommandOutcome::Completed, Some(SECRET.to_owned())), "{state}");
+        assert_eq!(cut, (CommandOutcome::Completed, Some(SECRET.to_owned())), "{state}");
+        assert!(!private.shell.state(state).to_string().contains(SECRET), "{state}: the text was not cut");
+    }
+}
+
+/// Covers DEBUGRUN-082 (Copying): the person has typed something else into the box. An agent that takes this back would have the withheld text there again,
+/// where it could copy it, so it is refused, and the person can do it.
+#[test]
+fn undo_when_a_step_brings_the_withheld_text_back_should_only_refuse_an_agent() {
+    // Arrange
+    let mut private = PrivateShell::with_selection_in_box("a shop\n").expect("the workbench opens");
+    private.press("ctrl-a");
+    private.shell.window.simulate_input("s");
+    private.shell.settle();
+
+    // Act
+    let refused = private.run_as_agent(&[], "edit.undo", &[]);
+    private.shell.copy_to_clipboard(COPIED_BEFORE);
+    private.run_as_agent(&[], "edit.select-all", &[]);
+    private.run_as_agent(&[], "edit.copy", &[]);
+    let (copied, holding) = (private.shell.clipboard(), private.holding(SECRET));
+    let of_person = private.run("edit.undo", &[]);
+
+    // Assert
+    assert!(matches!(&refused, CommandOutcome::Failed { message } if message.contains(READ_PROGRAM_OUTPUT.name)), "{refused:?}");
+    assert_eq!((copied.as_deref(), holding), (Some("s"), Vec::new()));
+    assert_eq!(of_person, CommandOutcome::Completed);
+    let boxes = private.shell.state("quick-find.boxes").to_string();
+    assert!(boxes.contains(SECRET), "the text did not come back: {boxes}");
+}
+
+/// Covers DEBUGRUN-082 (Why a command failed): the person reads in the status bar what is wrong with the selected text as an expression, and an agent neither
+/// that nor that there is such a reason.
+#[test]
+fn status_bar_when_the_selection_is_no_expression_should_tell_only_the_person_why() {
+    // Arrange
+    let mut private = PrivateShell::new("a shop\n", &["cart(", "a rope"]).expect("the workbench opens");
+    private.press("ctrl-home shift-end ctrl-f enter");
+    let before = private.for_agent(&[], |app| StateRegistry::read(app, "shell.status-bar").unwrap_or_default());
+
+    // Act
+    let outcome = private.run("find-in-files.find-all", &[("useRegularExpressions", "true"), ("lookIn", "all-open-documents")]);
+    let of_person = private.shell.state("shell.status-bar").to_string();
+    let of_agent = private.for_agent(&[], |app| StateRegistry::read(app, "shell.status-bar").unwrap_or_default());
+
+    // Assert
+    let CommandOutcome::Failed { message } = outcome else { panic!("the search began: {outcome:?}") };
+    let sentence = Value::from(message).to_string();
+    assert!(of_person.contains(sentence.trim_matches('"')), "{sentence}: {of_person}");
+    assert_eq!(of_agent, before);
+}
+
+/// Covers DEBUGRUN-082 (Why a command failed) with OUTPUT-063: a person runs a command on the withheld output that has nothing to act on there. The person
+/// reads why, and for an agent the status bar is as before.
+#[test]
+fn status_bar_when_a_command_finds_nothing_in_a_withheld_output_should_tell_only_the_person() {
+    const COMMANDS: [(&str, &[(&str, &str)]); 2] = [("output.go-to-message", &[("line", "0")]), ("quick-find.find-next-selected", &[])];
+    for (id, pairs) in COMMANDS {
+        // Arrange
+        let mut private = PrivateShell::new("a shop\n", &["", "a rope"]).expect("the workbench opens");
+        private.press("ctrl-home");
+        let before = private.for_agent(&[], |app| StateRegistry::read(app, "shell.status-bar").unwrap_or_default());
+
+        // Act
+        let outcome = private.run(id, pairs);
+        let of_person = private.shell.state("shell.status-bar").to_string();
+        let of_agent = private.for_agent(&[], |app| StateRegistry::read(app, "shell.status-bar").unwrap_or_default());
+
+        // Assert
+        let CommandOutcome::Failed { message } = outcome else { panic!("{id} did something: {outcome:?}") };
+        assert!(of_person.contains(Value::from(message.as_str()).to_string().trim_matches('"')), "{id}: {message}: {of_person}");
+        assert_eq!(of_agent, before, "{id}");
+    }
+}

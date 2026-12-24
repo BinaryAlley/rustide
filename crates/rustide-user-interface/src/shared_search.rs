@@ -1,10 +1,10 @@
 //! The [`SharedSearch`] type, and the settings that keep it (FINDFILES-007, QUICKFIND-005).
 
 use gpui::{App, Global};
-use rustide_commands::{CommandArguments, CommandOrigin, CommandParameter, Guarded, ParameterKind};
+use rustide_commands::{CommandArguments, CommandOrigin, CommandParameter, Guarded, ParameterKind, ReadingNeeds};
 use rustide_text_search::{SearchOption, TextPattern, TextQuery};
 
-use crate::{AgentPermissions, CommandDispatcher, EarlierTexts, Setting, SettingsRegistry, StatusMessage};
+use crate::{AgentPermissions, CommandDispatcher, EarlierTexts, Setting, SettingsRegistry, StatusMessage, withheld_texts::WithheldTexts};
 
 /// The texts that were searched for last.
 const EARLIER_TEXTS: Setting<EarlierTexts> = Setting {
@@ -37,7 +37,9 @@ const USE_REGULAR_EXPRESSIONS: Setting<bool> = Setting {
 /// [`Guarded`] value, and this is what each feature relies on and keeps to:
 ///
 /// - A feature that takes a text out of a document or a tool window guards it there with what that one needs, and keeps it guarded in its box, its running
-///   search and the arguments of a command that hands it on. [`Self::with_typed_text`] says what becomes of it while somebody types.
+///   search and the arguments of a command that hands it on. It says so once with [`Self::note_withheld`], and [`Self::take_typed_text`] says what becomes of
+///   the text while somebody types.
+/// - The field that shows the text knows what an agent needs to read it ([`crate::TextField::set_reading_needs`]), so that no command takes it out there.
 /// - [`Self::keep_text`] writes down only what everybody may read. A guarded text is the last search for as long as Rustide runs and is among no earlier ones.
 /// - [`Self::query_with`] refuses an agent that searches without a text of its own while the last one is kept from it.
 /// - What a search found, that it found nothing and that it began again tells something of the text it looked through and of the text it looked for. It is
@@ -145,32 +147,52 @@ impl SharedSearch {
         Ok(guarded.with_value(changed))
     }
 
-    /// Returns `text`, which was typed into a box that held `before`, as what the box holds now.
-    ///
-    /// A text of an agent and one that has nothing to do with a guarded one is open. One that a person has only changed still gives some of the guarded text
-    /// away and stays as guarded: one that begins or ends as it does, and is longer than one character.
-    pub fn with_typed_text(app: &App, before: &Guarded<String>, text: String) -> Guarded<String> {
-        let is_of_agent = matches!(CommandDispatcher::origin(app), CommandOrigin::Agent(_));
-        let earlier = before.unguarded();
-        let begins_alike = text.chars().next().is_some_and(|character| earlier.starts_with(character));
-        let ends_alike = text.chars().next_back().is_some_and(|character| earlier.ends_with(character));
-        let is_part_of_it = text == *earlier || (text.chars().nth(1).is_some() && (begins_alike || ends_alike));
-        if !is_of_agent && is_part_of_it { before.with_value(text) } else { Guarded::open(text) }
+    /// Takes note of `text`, which goes from a sensitive output into a search box. Everything that a person makes of it there is compared with it. A text that
+    /// everybody may read changes nothing.
+    pub fn note_withheld(app: &mut App, text: &Guarded<String>) {
+        app.default_global::<WithheldTexts>().note(text);
     }
 
-    /// Returns the pattern that `query` stands for.
+    /// Returns `text`, which was typed into a box that held `before`, as what the box holds now, and takes note of it when it is withheld from agents.
+    ///
+    /// A text of an agent and one that has nothing to do with a guarded one is open. One that a person has only changed still gives some of the guarded text
+    /// away and stays as guarded: one of two or more characters that begins or ends as the text that came from the output, or one that has three characters in
+    /// a row in common with it, whatever the capitals. After something else was typed, a text that was guarded in a box before is guarded again (DEBUGRUN-082).
+    pub fn take_typed_text(app: &mut App, before: &Guarded<String>, text: String) -> Guarded<String> {
+        if let Some(needs) = Self::needs_without_comparing(app, before, &text) {
+            return Guarded::new(text, needs);
+        }
+        let needs = app.default_global::<WithheldTexts>().take_change(before, &text);
+        Guarded::new(text, needs)
+    }
+
+    /// Returns what [`Self::take_typed_text`] returns, without taking note of it.
+    pub fn with_typed_text(app: &App, before: &Guarded<String>, text: String) -> Guarded<String> {
+        if let Some(needs) = Self::needs_without_comparing(app, before, &text) {
+            return Guarded::new(text, needs);
+        }
+        let needs = app
+            .try_global::<WithheldTexts>()
+            .map_or_else(|| WithheldTexts::default().needs_after_change(before, &text), |withheld| withheld.needs_after_change(before, &text));
+        Guarded::new(text, needs)
+    }
+
+    /// Returns what an agent needs to read `text`, which was typed into a box that held `before`, when that does not depend on what it has in common with a
+    /// guarded text: an agent typed it, or nothing changed.
+    fn needs_without_comparing(app: &App, before: &Guarded<String>, text: &str) -> Option<ReadingNeeds> {
+        if matches!(CommandDispatcher::origin(app), CommandOrigin::Agent(_)) {
+            return Some(ReadingNeeds::default());
+        }
+        (text == before.unguarded()).then(|| before.needs().clone())
+    }
+
+    /// Returns the pattern that `query` stands for, for a command that searches for it.
     ///
     /// # Errors
     ///
-    /// Returns why there is none, in words that everybody may read ([`Self::reason_for_all`]).
-    pub fn pattern_of(query: &Guarded<TextQuery>) -> Result<TextPattern, String> {
-        TextPattern::new(query.unguarded()).map_err(|reason| Self::reason_for_all(query, reason))
-    }
-
-    /// Returns `reason`, for which nothing is searched for `query`, as a command answers it, which everybody may read. A reason can repeat some of the text, so
-    /// one about a guarded text is replaced by a sentence that does not.
-    pub fn reason_for_all(query: &Guarded<TextQuery>, reason: String) -> String {
-        if query.needs().is_empty() { reason } else { "The selected text cannot be searched for as it is.".to_owned() }
+    /// Returns why there is none, as the command answers it. The reason can repeat some of the text, so it is as guarded ([`CommandDispatcher::reason_for`]).
+    pub fn pattern_of(app: &mut App, query: &Guarded<TextQuery>) -> Result<TextPattern, String> {
+        TextPattern::new(query.unguarded()).map_err(|reason| CommandDispatcher::reason_for(app, query.with_value(reason)))
     }
 
     /// Returns whether a search begins with the text at hand in the editor, as the user chose it.

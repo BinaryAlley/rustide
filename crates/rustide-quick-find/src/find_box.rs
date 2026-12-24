@@ -6,9 +6,9 @@ use gpui::{
     App, AppContext as _, Context, Entity, FocusHandle, Focusable, KeyDownEvent, MouseDownEvent, MouseUpEvent, Pixels, SharedString, Subscription, WeakEntity,
     Window, point,
 };
-use rustide_commands::{CommandArguments, CommandId, MenuItem};
+use rustide_commands::{CommandArguments, CommandId, Guarded, MenuItem};
 use rustide_editor::ZoomLevel;
-use rustide_text_search::SearchOption;
+use rustide_text_search::{SearchOption, TextQuery};
 use rustide_user_interface::{
     ActiveTheme, CommandDispatcher, ExpressionList, ExpressionTarget, MenuPopup, MenuPopupEvent, NewText, RowHighlight, SharedSearch, TextField,
     TextFieldEvent, ToolbarButtonBounds, dialog_text_field_style,
@@ -153,9 +153,10 @@ impl BoxField {
 }
 
 impl FindBox {
-    /// Creates the box of `search` with the search text `text` and the new text `new_text` in it.
-    pub(crate) fn new(search: &Entity<DocumentSearch>, (text, new_text): (&str, &str), context: &mut Context<'_, Self>) -> Self {
-        let (text, new_text) = (BoxField::new(text, context), BoxField::new(new_text, context));
+    /// Creates the box of `search` with the text of `query` and the new text `new_text` in it.
+    pub(crate) fn new(search: &Entity<DocumentSearch>, (query, new_text): (&Guarded<TextQuery>, &str), context: &mut Context<'_, Self>) -> Self {
+        let (text, new_text) = (BoxField::new(&query.unguarded().text, context), BoxField::new(new_text, context));
+        text.field.update(context, |field, _| field.set_reading_needs(query.needs()));
         let mut subscriptions = vec![context.observe(search, |this, followed, observer_context| this.follow_search(&followed, observer_context))];
         for (typed_in, choice) in [(&text, BoxChoice::TEXT), (&new_text, BoxChoice::NEW_TEXT)] {
             subscriptions.push(context.subscribe(&typed_in.field, move |_, field, event: &TextFieldEvent, field_context| {
@@ -180,10 +181,13 @@ impl FindBox {
         }
     }
 
-    /// Puts `text` into the box with all of it selected, so that typing replaces it (QUICKFIND-003).
-    pub(crate) fn select_text(&mut self, text: &str, context: &mut Context<'_, Self>) {
-        self.text.show(text, context);
-        self.text.field.update(context, TextField::select_all);
+    /// Puts the text of `query` into the box with all of it selected, so that typing replaces it (QUICKFIND-003).
+    pub(crate) fn select_text(&mut self, query: &Guarded<TextQuery>, context: &mut Context<'_, Self>) {
+        self.text.show(&query.unguarded().text, context);
+        self.text.field.update(context, |field, field_context| {
+            field.set_reading_needs(query.needs());
+            field.select_all(field_context);
+        });
     }
 
     /// Returns how large the box is drawn: as the text that it lies over (QUICKFIND-039).
@@ -492,6 +496,7 @@ impl FindBox {
         let followed = search.read(context);
         if let Some((query, look)) = followed.box_query().cloned().zip(followed.replace_look(context)) {
             self.text.follow(&query.unguarded().text, context);
+            self.text.field.update(context, |field, _| field.set_reading_needs(query.needs()));
             self.new_text.follow(&look.new_text.text, context);
         }
         self.withdraw_expressions(context);

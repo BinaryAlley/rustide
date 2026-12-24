@@ -100,7 +100,10 @@ pub(crate) fn list_in_place(
     let parts = known.area().filter(|_| known.place() == Some(place)).map(|area| area.parts().cloned().ok_or("The block at the caret is not known yet."));
     let arguments = match parts.transpose()? {
         // Nothing is left of it, which is no text that names parts.
-        Some(gone) if gone.is_empty() => return Err(SharedSearch::reason_for_all(&query, not_found(query.unguarded()))),
+        Some(gone) if gone.is_empty() => {
+            let reason = known.guarded(&query, not_found(query.unguarded()), app);
+            return Err(CommandDispatcher::reason_for(app, reason));
+        }
         Some(searched) => {
             let of_document = search_arguments(&query, BoxPlace::CurrentDocument);
             of_document.with("searchedParts", searched.to_string()).with("partLabel", known.place_label(place, app).to_string())

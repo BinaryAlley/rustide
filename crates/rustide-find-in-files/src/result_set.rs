@@ -234,7 +234,8 @@ impl ResultSet {
         };
         let mut waiting: VecDeque<(PlannedSearch, Arc<SearchAccess>)> = searches.iter().cloned().map(with_access).collect::<Result<_, String>>()?;
         let Some((first, access)) = waiting.pop_front() else { return Ok(()) };
-        let run = self.begin_run(&first, SharedSearch::pattern_of(&first.choices.query)?, access, context)?;
+        let pattern = SharedSearch::pattern_of(context, &first.choices.query)?;
+        let run = self.begin_run(&first, pattern, access, context)?;
         self.finish_hiding(context);
         let filters = self.filters.clone();
         self.empty_results(context);
@@ -405,7 +406,8 @@ impl ResultSet {
         if let Some(search) = &mut self.search {
             search.is_continued = true;
         }
-        let run = self.begin_run(&planned, SharedSearch::pattern_of(&planned.choices.query)?, access, context)?;
+        let pattern = SharedSearch::pattern_of(context, &planned.choices.query)?;
+        let run = self.begin_run(&planned, pattern, access, context)?;
         self.results.begin_part(self.edits.next_number());
         let status = Self::running(run, context);
         if let Some(search) = &mut self.search
