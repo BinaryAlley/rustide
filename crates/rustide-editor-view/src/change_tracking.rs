@@ -13,6 +13,7 @@ use crate::{
     EditorView,
     editor_frame::EditorFrame,
     editor_geometry::{EditorGeometry, mark_top, marked_part, to_float},
+    followed_settings::EditorSwitch,
 };
 
 /// What the change marks compare the text with (EDITOR-007, EDITOR-135).
@@ -297,8 +298,9 @@ pub(crate) struct ChangeTracking {
     marks: Vec<ResolvedChange>,
     /// What the marks are really compared with (EDITOR-135).
     compared_with: ComparedWith,
-    /// Whether the text is above the size for which marks are shown (GITLINK-034).
-    is_too_large: bool,
+    /// Whether nothing is compared and there are no marks: the setting is off (EDITOR-007), or the text is above the size for which marks are shown
+    /// (GITLINK-034).
+    is_idle: bool,
     /// How often the resolved marks changed, which tells the scroll bar marks when to be worked out again.
     revision: u64,
     /// The generation of the local comparison under way.
@@ -325,7 +327,7 @@ impl Default for ChangeTracking {
             local: None,
             marks: Vec::new(),
             compared_with: ComparedWith::File,
-            is_too_large: false,
+            is_idle: false,
             revision: 0,
             local_generation: 0,
             provider_generation: 0,
@@ -354,7 +356,7 @@ impl ChangeTracking {
         self.local = None;
         self.marks.clear();
         self.compared_with = ComparedWith::File;
-        self.is_too_large = false;
+        self.is_idle = false;
         self.local_generation = self.local_generation.saturating_add(1);
         self.provider_generation = self.provider_generation.saturating_add(1);
         self.local_task = None;
@@ -444,8 +446,8 @@ impl EditorView {
         }
         let Some(model) = self.model() else { return };
         let snapshot = model.snapshot();
-        if snapshot.length().get() > MAXIMUM_CHANGE_MARK_BYTES {
-            self.change_tracking.is_too_large = true;
+        if !self.followed_settings.is_on(EditorSwitch::TrackChanges) || snapshot.length().get() > MAXIMUM_CHANGE_MARK_BYTES {
+            self.change_tracking.is_idle = true;
             self.change_tracking.marks.clear();
             self.change_tracking.compared_with = ComparedWith::File;
             self.change_tracking.local = None;
@@ -458,7 +460,7 @@ impl EditorView {
             self.change_tracking.scroll_bar.0.replace(None);
             return;
         }
-        self.change_tracking.is_too_large = false;
+        self.change_tracking.is_idle = false;
         if self.change_tracking.opened.is_none() {
             self.change_tracking.opened = Some(snapshot.clone());
         }
@@ -481,7 +483,7 @@ impl EditorView {
 
     /// Brings the marks up to date after the document was saved, which changes which changes are saved.
     pub(crate) fn follow_change_tracking_after_save(&mut self, context: &mut Context<'_, Self>) {
-        if self.change_tracking.is_too_large {
+        if self.change_tracking.is_idle {
             return;
         }
         if self.change_tracking.opened.is_some() {
@@ -521,7 +523,7 @@ impl EditorView {
 
     /// Asks the provider for the marks of the file at the text as it is now, away from the user interface thread (GITLINK-031, GITLINK-032).
     pub(crate) fn request_provider_marks(&mut self, context: &mut Context<'_, Self>) {
-        if self.change_tracking.is_too_large {
+        if self.change_tracking.is_idle {
             return;
         }
         let Some(model) = self.model() else { return };
@@ -590,7 +592,7 @@ impl EditorView {
 
     /// Drops the old marks and asks again when the provider or what it compares files with changed (GITLINK-002).
     fn change_tracking_provider_changed(&mut self, context: &mut Context<'_, Self>) {
-        if self.change_tracking.mode != ChangeTrackingMode::Git || self.change_tracking.is_too_large {
+        if self.change_tracking.mode != ChangeTrackingMode::Git || self.change_tracking.is_idle {
             return;
         }
         self.change_tracking.provider_generation = self.change_tracking.provider_generation.saturating_add(1);
@@ -607,7 +609,7 @@ impl EditorView {
     pub(crate) fn rebuild_change_marks(&mut self, context: &mut Context<'_, Self>) {
         let Some(model) = self.model() else { return };
         let snapshot = model.snapshot();
-        if self.change_tracking.is_too_large {
+        if self.change_tracking.is_idle {
             self.change_tracking.marks.clear();
             self.change_tracking.compared_with = ComparedWith::File;
             self.finish_rebuild();

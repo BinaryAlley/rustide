@@ -39,7 +39,7 @@ A setting that depends on one whose behavior is missing has no row of its own; i
 | Editor | Cut or Copy the current line without selection | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-071 | on | on | setting exists | `editor.cut-or-copy-line-without-selection` |
 | Editor | Apply Cut or Copy to blank lines when there is no selection | [Text Editor > All Languages > General](pages/text-editor.md), OPTEDITOR-007 | EDITOR-071 | on | on | fixed in the spec | for each language |
 | Editor | Automatic delimiter highlighting | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | — | — | on | behavior missing | — |
-| Editor | Track changes | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-007 | on | on | fixed in the spec | — |
+| Editor | Track changes | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-007 | on | on | setting exists | `editor.track-changes` |
 | Editor | Tracking mode | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-007, EDITOR-133 to EDITOR-135 | Git changes | Git changes | setting exists | `editor.change-tracking-mode` |
 | Editor | Auto-detect UTF-8 encoding without signature | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | — | — | on | behavior missing | text-editor.md puts detecting encodings out of scope |
 | Editor | Follow project coding conventions | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | — | — | on | behavior missing | the project's `.editorconfig` |

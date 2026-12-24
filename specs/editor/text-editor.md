@@ -111,7 +111,11 @@ given at 100% by dividing by 0.9, marked "about"; the fourth round's captures at
 ### Change marks
 
 - **EDITOR-007** — **Change marks.** While change tracking is on (public documentation: options page, "Track changes"),
-  the selection margin marks the lines that were changed. What they are compared with is the setting
+  the selection margin marks the lines that were changed. The setting `editor.track-changes`, on by default, switches it
+  (OPTEDITOR-001). While it is off, nothing is compared and nothing is asked of Git: there are no marks in the margin,
+  in the scroll bar (EDITOR-038) or in the editor's state. Rustide still remembers the text as it was opened and as it was
+  saved, so the marks are the same after switching it back on as if it had been on all the time (decision). What the
+  lines are compared with is the setting
   `editor.change-tracking-mode` (capture and public documentation: options page, "Tracking mode"), which agents may
   change:
 

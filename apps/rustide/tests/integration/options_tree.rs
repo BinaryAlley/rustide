@@ -16,7 +16,7 @@ const EXTERNAL_ITEMS: &str = "solution-explorer.search-within-external-items";
 const ASK_BEFORE_GLOBAL_UNDO: &str = "edit.ask-before-global-undo-in-edited-files";
 
 /// The settings of the editor that have a page, in the order of their names.
-const EDITOR_SETTINGS: [&str; 18] = [
+const EDITOR_SETTINGS: [&str; 19] = [
     "editor.change-tracking-mode",
     "editor.combine-inheritance-margin-with-indicator-margin",
     "editor.cut-or-copy-line-without-selection",
@@ -35,6 +35,7 @@ const EDITOR_SETTINGS: [&str; 18] = [
     "editor.show-structure-guide-lines",
     "editor.show-symbol-information-on-hover",
     "editor.surround-selections",
+    "editor.track-changes",
 ];
 
 /// The settings of Quick Find that work, in the order of their names (QUICKFIND-042).

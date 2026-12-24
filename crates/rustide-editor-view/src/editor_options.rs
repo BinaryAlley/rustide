@@ -10,6 +10,7 @@ use crate::{
     change_tracking::CHANGE_TRACKING_MODE,
     followed_settings::{
         CUT_OR_COPY_LINE_WITHOUT_SELECTION, HIGHLIGHT_CURRENT_LINE, SELECT_SUBWORD_ON_DOUBLE_CLICK, SHOW_STRUCTURE_GUIDE_LINES, SURROUND_SELECTIONS,
+        TRACK_CHANGES,
     },
     peek_definition::OPEN_DEFINITION_IN_PEEK_VIEW,
     selected_text::SHOW_SELECTION_MATCHES,
@@ -55,7 +56,10 @@ fn settings_rows() -> Vec<OptionsItem> {
             OptionsSetting::check_box(&CUT_OR_COPY_LINE_WITHOUT_SELECTION, "Cut or Copy the current line without selection").harmless_for_agents(),
         ),
         OptionsItem::Setting(OptionsSetting::planned("Automatic delimiter highlighting")),
-        OptionsItem::Group { heading: Some(OptionsHeading::CheckBox(OptionsSetting::planned("Track changes"))), items: change_tracking_rows() },
+        OptionsItem::Group {
+            heading: Some(OptionsHeading::CheckBox(OptionsSetting::check_box(&TRACK_CHANGES, "Track changes").harmless_for_agents())),
+            items: change_tracking_rows(),
+        },
         OptionsItem::Setting(OptionsSetting::planned("Auto-detect UTF-8 encoding without signature")),
         OptionsItem::Setting(OptionsSetting::planned("Follow project coding conventions")),
         OptionsItem::Setting(OptionsSetting::planned("Enable audio cues")),

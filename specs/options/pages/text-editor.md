@@ -34,7 +34,7 @@ that. Each page is built in a round of its own. How to read the tables is explai
   | Settings | Select subword on double click | check box | off | — | takes a part of a name with capitals inside it, not all of it | `editor.select-subword-on-double-click` (EDITOR-060) |
   | Settings | Cut or Copy the current line without selection | check box | on | — | — | `editor.cut-or-copy-line-without-selection` (EDITOR-071) |
   | Settings | Automatic delimiter highlighting | check box | on | — | marks the brackets that belong together | **differs**: not there yet |
-  | Settings | Track changes | check box as a heading | on | — | marks changed lines in the margin | as on (EDITOR-007) |
+  | Settings | Track changes | check box as a heading | on | — | marks changed lines in the margin | `editor.track-changes` (EDITOR-007) |
   | Settings > Track changes | Tracking mode | list | Git changes | Git changes, File changes (documentation) | — | `editor.change-tracking-mode` (EDITOR-007, EDITOR-133 to EDITOR-135) |
   | Settings | Auto-detect UTF-8 encoding without signature | check box | on | — | looks at the bytes when a file does not say its encoding | not decided |
   | Settings | Follow project coding conventions | check box | on | — | the project's `.editorconfig` goes before these options | not decided |

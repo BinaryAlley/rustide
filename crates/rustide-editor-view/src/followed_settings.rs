@@ -33,6 +33,10 @@ pub(crate) const CUT_OR_COPY_LINE_WITHOUT_SELECTION: Setting<bool> = Setting {
     description: "Whether Cut and Copy take the line of the caret when nothing is selected.",
 };
 
+/// Whether changed lines are marked (EDITOR-007).
+pub(crate) const TRACK_CHANGES: Setting<bool> =
+    Setting { name: "editor.track-changes", default: true, description: "Whether changed lines are marked in the margin and in the scroll bar." };
+
 /// Whether a quote or bracket typed over a selection goes around it (EDITOR-124).
 pub(crate) const SURROUND_SELECTIONS: Setting<bool> = Setting {
     name: "editor.surround-selections",
@@ -55,6 +59,8 @@ pub(crate) enum EditorSwitch {
     SelectSubwordOnDoubleClick,
     /// [`CUT_OR_COPY_LINE_WITHOUT_SELECTION`].
     CutOrCopyLineWithoutSelection,
+    /// [`TRACK_CHANGES`].
+    TrackChanges,
     /// [`SURROUND_SELECTIONS`].
     SurroundSelections,
     /// [`HIGHLIGHT_CURRENT_LINE`].
@@ -68,6 +74,7 @@ impl EditorSwitch {
     const ALL: &[Self] = &[
         Self::SelectSubwordOnDoubleClick,
         Self::CutOrCopyLineWithoutSelection,
+        Self::TrackChanges,
         Self::SurroundSelections,
         Self::HighlightCurrentLine,
         Self::ShowStructureGuideLines,
@@ -78,6 +85,7 @@ impl EditorSwitch {
         match self {
             Self::SelectSubwordOnDoubleClick => &SELECT_SUBWORD_ON_DOUBLE_CLICK,
             Self::CutOrCopyLineWithoutSelection => &CUT_OR_COPY_LINE_WITHOUT_SELECTION,
+            Self::TrackChanges => &TRACK_CHANGES,
             Self::SurroundSelections => &SURROUND_SELECTIONS,
             Self::HighlightCurrentLine => &HIGHLIGHT_CURRENT_LINE,
             Self::ShowStructureGuideLines => &SHOW_STRUCTURE_GUIDE_LINES,
@@ -127,8 +135,12 @@ impl EditorView {
     pub(crate) fn follow_editor_settings(context: &mut Context<'_, Self>) -> Subscription {
         context.observe_global::<SettingsRegistry>(|this, settings_context| {
             let settings = FollowedSettings::read(settings_context);
-            if mem::replace(&mut this.followed_settings, settings) != settings {
+            let before = mem::replace(&mut this.followed_settings, settings);
+            if before != settings {
                 this.apply_followed_settings();
+                if before.is_on(EditorSwitch::TrackChanges) != settings.is_on(EditorSwitch::TrackChanges) {
+                    this.follow_change_tracking(settings_context);
+                }
                 settings_context.notify();
             }
         })
