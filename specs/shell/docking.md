@@ -125,8 +125,22 @@ questions.
   bar: only its title, in a dimmer gray, and its three buttons. The pane's top border is the ordinary border color.
   This is the same observation as MAINWIN-021 (main window capture, with the keyboard focus in a document).
 - **DOCK-019** — Between a tool window pane and its neighbor (the document well or another pane) is a 6 px gap of
-  frame background, the splitter (MAINWIN-018). Tool windows can be resized (public documentation); that the user
-  resizes them by dragging this gap is inferred.
+  frame background, the splitter (MAINWIN-018). The user resizes the two by dragging it, as the splitter beside a window
+  slid into view (DOCK-060). *Revised (2026-12-24, observed, answer 9; before, the panes followed the pointer, the
+  splitter kept its look, and each of the two kept at least a twentieth of their room):*
+  - **The pointer** that says which way the splitter moves shows over its whole width (decision; in the product over all
+    but its first pixel). Resting the pointer on it changes nothing. While the button is held on it, it is darker
+    (THEMEDARK-540). A press without a move changes nothing.
+  - **Dragging** leaves all panes as large as they are. A line as wide and as long as the splitter follows the pointer, a
+    shade over what lies below it (THEMEDARK-541). The two panes take their new sizes when the button is released, so
+    the documents are laid out once. Esc during the drag ends it, and the panes stay as they are (DOCK-059).
+  - **The least size** of a pane is 30 px, with its border lines. The line stops there, at both ends. The same holds for
+    the documents (decision; how small they can get in the product was not tried). Where a neighbor of the splitter is
+    itself split, each pane in it keeps its 30 px (decision). In a smaller main window, and whatever share an agent
+    chose, no pane is drawn smaller either, as long as there is room for all (decision).
+  - The command is `window.resize-pane`, with the `share` that the pane before the splitter gets of the room of the two.
+    Since 30 px can be a small part of a large window, the share can be anything from 0.001 to 0.999, and what is beyond
+    counts as the nearer of these (decision; before, 0.05 to 0.95).
 
 ### Window position menu
 
@@ -455,6 +469,7 @@ scale (100%, MAINWIN measurements; inferred).
 | Drop preview, Dark | over a #1E1E1E background it measures #3F386F; estimated as the accent color at roughly 35–40% opacity | pixel samples over two known backgrounds |
 | Drop preview border, Dark | #3F3F3F to #404040, about 5 px | pixel row |
 | Splitter between panes, Dark | 6 px of frame background (MAINWIN-018, main window capture) | pixel row |
+| Pane beside a splitter, least size | 30 px from border line to border line (answer 9) | pixel row |
 | Splitter beside a window slid into view, Dark | 3 px of frame background at the bottom, right and top edge, 6 px at the left (answers 21, 27 and 28) | pixel rows and columns |
 | Zone of its resize pointer | the splitter, and at the bottom and right edge the window's border line of 1 px beside it (answer 28) | scanned one pixel at a time |
 | Window slid into view, least size | 27 px from border line to border line (answers 24 and 27) | pixel rows and columns |

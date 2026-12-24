@@ -764,11 +764,12 @@ kept for this feature and not used yet.
 Observed in the captures of 2026-12-23 (DOCK-060, answers 21 and 27 of `specs/shell/docking.md`). THEMEDARK-542 to
 THEMEDARK-549 are kept for docking and not used yet.
 
-- **THEMEDARK-540** — Splitter beside a window slid into view: the frame background, #1F1F1F (THEMEDARK-036), and
-  #0F0F0F while the button is held on it.
-- **THEMEDARK-541** — Line that follows the pointer while that splitter is dragged: black at 50% opacity, which gives
-  #0F0F0F over the editor's background (THEMEDARK-046). Beside a window at the left edge it is black at 25%, which gives
-  #171717.
+- **THEMEDARK-540** — Splitter between docked panes (DOCK-019) and beside a window slid into view (DOCK-060): the frame
+  background, #1F1F1F (THEMEDARK-036), and #0F0F0F while the button is held on it.
+- **THEMEDARK-541** — Line that follows the pointer while such a splitter is dragged: black at 50% opacity, which gives
+  #0F0F0F over the editor's background (THEMEDARK-046). That it lets text show through was seen beside a window slid into
+  view only; between docked panes it is the same (decision). Beside a window slid into view at the left edge it is black
+  at 25%, which gives #171717.
 
 ## Measurements
 

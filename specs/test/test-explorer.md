@@ -112,7 +112,7 @@ Each stage is useful alone, after the ones before it.
     down. Over it the pointer has the shape for resizing in that direction, as over a splitter between docked panes.
   - **Dragging** makes the border follow the pointer, and each step runs the command `test.move-details-border` with
     `share`, the list's part of the room that the list and the details have together: of their width side by side, of
-    their height one below the other. The share is kept between 0.05 and 0.95, as for a splitter between docked panes.
+    their height one below the other. The share is kept between 0.05 and 0.95.
     A value that is no number is refused and changes nothing. Esc ends the drag where the border is (DOCK-059).
   - **One share for both arrangements.** A window that gets narrow or wide keeps its share. It is 0.52 at first, is
     kept while Rustide runs, also while the window is closed, and is not remembered when Rustide starts again.
