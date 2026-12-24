@@ -8,6 +8,7 @@ use rustide_theme::{ThemeColor, ThemeColors};
 use rustide_user_interface::{AreaColumns, ColoredMarks, MarkTrack, ShownLine, SurfaceMarks, TextMarkKind};
 
 use crate::{
+    bracket_marks::BracketMarks,
     editor_frame::{EditorFrame, FrameRectangle, FrameRow, Viewport},
     editor_geometry::{EditorGeometry, to_count, to_float},
     selected_text::SelectedText,
@@ -23,6 +24,8 @@ pub(crate) struct EditorMarks {
     pub(crate) symbol: SymbolHighlights,
     /// The marked places of the selected text.
     pub(crate) selected_text: SelectedText,
+    /// The marked brackets at the carets.
+    pub(crate) brackets: BracketMarks,
 }
 
 impl EditorMarks {

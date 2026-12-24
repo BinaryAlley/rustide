@@ -509,6 +509,7 @@ impl EditorView {
             "selection": { "anchor": model.selection().anchor.get(), "head": model.selection().head.get() },
             "stickyLines": self.sticky_lines_state(),
             "firstVisibleLine": number(display.line_of_row(self.first_uncovered_row())),
+            "matchingBrackets": self.matching_brackets_state(),
             "definitionLines": self.marked_block_lines().map(|(first, last)| json!([number(first), number(last)])),
             "visibleText": visible.join("\n"),
         });

@@ -1,5 +1,6 @@
 //! Integration tests for `rustide-editor-view`.
 
+mod bracket_marks;
 mod change_tracking;
 mod changed_knowledge;
 mod changes_put_in_place;

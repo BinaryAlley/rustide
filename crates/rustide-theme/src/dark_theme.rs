@@ -152,6 +152,8 @@ const fn dark_colors() -> ThemeColors {
         symbol_reference_border: ThemeColor::rgb(0x53, 0x72, 0x94),             // THEMEDARK-330
         selected_text_match: ThemeColor::rgba(0x3D, 0x3D, 0x3D, 0xCC),          // THEMEDARK-331, 80% of 255
         selected_text_match_scroll_bar: ThemeColor::rgb(0xB2, 0xB2, 0xB2),      // THEMEDARK-332
+        matching_bracket: ThemeColor::rgb(0x4B, 0x4B, 0x4B),                    // THEMEDARK-562
+        matching_bracket_border: ThemeColor::rgb(0x8C, 0x8C, 0x8C),             // THEMEDARK-562
         output_find_match: ThemeColor::rgb(0x9E, 0x72, 0x25),                   // QUICKFIND-036
         output_find_match_selected: ThemeColor::rgb(0x0E, 0x2E, 0x66),          // QUICKFIND-036, chosen so that the text can be read
         searched_area: ThemeColor::rgba(0x0F, 0x20, 0x2D, 0xCC),                // THEMEDARK-328, 80% of 255

@@ -10,8 +10,9 @@ use rustide_user_interface::{
 use crate::{
     change_tracking::CHANGE_TRACKING_MODE,
     followed_settings::{
-        CUT_OR_COPY_LINE_WITHOUT_SELECTION, HIGHLIGHT_CURRENT_LINE, INDICATOR_MARGIN, SELECT_SUBWORD_ON_DOUBLE_CLICK, SELECTION_MARGIN, SHOW_CARET_POSITION,
-        SHOW_EDITING_CONTEXT, SHOW_INDENTATION, SHOW_LINE_ENDINGS, SHOW_STRUCTURE_GUIDE_LINES, SURROUND_SELECTIONS, TRACK_CHANGES,
+        AUTOMATIC_DELIMITER_HIGHLIGHTING, CUT_OR_COPY_LINE_WITHOUT_SELECTION, HIGHLIGHT_CURRENT_LINE, INDICATOR_MARGIN, SELECT_SUBWORD_ON_DOUBLE_CLICK,
+        SELECTION_MARGIN, SHOW_CARET_POSITION, SHOW_EDITING_CONTEXT, SHOW_INDENTATION, SHOW_LINE_ENDINGS, SHOW_STRUCTURE_GUIDE_LINES, SURROUND_SELECTIONS,
+        TRACK_CHANGES,
     },
     line_spacing::{LINE_SPACING, LINE_SPACING_NAMES},
     overwrite_mode::SHOW_TYPING_MODE,
@@ -46,6 +47,9 @@ const GENERAL_PAGE: OptionsEntry = OptionsEntry {
         "height",
         "insert",
         "overwrite",
+        "bracket",
+        "brace",
+        "delimiter",
     ],
 };
 
@@ -80,7 +84,7 @@ fn settings_rows() -> Vec<OptionsItem> {
         OptionsItem::Setting(
             OptionsSetting::check_box(&CUT_OR_COPY_LINE_WITHOUT_SELECTION, "Cut or Copy the current line without selection").harmless_for_agents(),
         ),
-        OptionsItem::Setting(OptionsSetting::planned("Automatic delimiter highlighting")),
+        OptionsItem::Setting(OptionsSetting::check_box(&AUTOMATIC_DELIMITER_HIGHLIGHTING, "Automatic delimiter highlighting").harmless_for_agents()),
         OptionsItem::Group {
             heading: Some(OptionsHeading::CheckBox(OptionsSetting::check_box(&TRACK_CHANGES, "Track changes").harmless_for_agents())),
             items: change_tracking_rows(),

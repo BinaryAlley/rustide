@@ -256,6 +256,10 @@ pub struct ThemeColors {
     pub selected_text_match: ThemeColor,
     /// The mark of such a place in the vertical scroll bar (THEMEDARK-332).
     pub selected_text_match_scroll_bar: ThemeColor,
+    /// The mark behind the bracket at the caret and its partner (THEMEDARK-562).
+    pub matching_bracket: ThemeColor,
+    /// The border of that mark (THEMEDARK-562).
+    pub matching_bracket_border: ThemeColor,
     /// The mark behind a match of a search in the Output window (QUICKFIND-036).
     pub output_find_match: ThemeColor,
     /// The mark behind the match there that is selected, in place of [`Self::output_find_match`] (QUICKFIND-036).

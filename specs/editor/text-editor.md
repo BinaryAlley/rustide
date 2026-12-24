@@ -1187,8 +1187,9 @@ captured item. Single-pixel samples as above.
 
 ## Out of scope
 
-- Syntax highlighting and semantic coloring (later, AGENTS.md rule 4); brace matching; delimiter highlighting; the
-  highlighted box around other occurrences of a word (seen on one word in a capture).
+- Syntax highlighting and semantic coloring (later, AGENTS.md rule 4); the highlighted box around other occurrences of
+  a word (seen on one word in a capture). Marks and colors of brackets that belong together are in
+  [brackets.md](brackets.md).
 - Reference hint rows above declarations, test status hints, quick action glyphs (a small screwdriver seen left of the
   text), completion lists, error squiggles, the file health indicator's contents and code cleanup.
 - The navigation bar (DOCWELL-020). Splitting the editor is in [split-editor.md](split-editor.md),

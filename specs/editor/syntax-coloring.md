@@ -432,9 +432,9 @@ not captured.
 
 ## Out of scope
 
-- The highlight that marks other references to the name at the caret, the highlight of a matching brace and of a
-  matching `#region`/`#endregion` pair, and squiggles for errors and warnings. They change backgrounds and add marks,
-  but never the text's colors (SYNTAX-007).
+- The highlight that marks other references to the name at the caret, the highlight of a matching brace
+  ([brackets.md](brackets.md)) and of a matching `#region`/`#endregion` pair, and squiggles for errors and warnings.
+  They change backgrounds and add marks, but never the text's colors (SYNTAX-007).
 
 - Inline hints (parameter names, types) and reference hints above members.
 - Code colors in other themes, and the options page where a user changes them.

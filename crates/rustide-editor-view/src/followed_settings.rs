@@ -99,6 +99,13 @@ pub(crate) const SHOW_INDENTATION: Setting<bool> = Setting {
 pub(crate) const SHOW_LINE_ENDINGS: Setting<bool> =
     Setting { name: "editor.show-line-endings", default: true, description: "Whether the line endings of the file are part of what the bottom bar tells." };
 
+/// Whether the bracket at the caret and its partner are marked (BRACKET-030).
+pub(crate) const AUTOMATIC_DELIMITER_HIGHLIGHTING: Setting<bool> = Setting {
+    name: "editor.automatic-delimiter-highlighting",
+    default: true,
+    description: "Whether a bracket and its partner are marked while the caret stands directly before the opening or behind the closing one.",
+};
+
 /// A setting that is on or off and that every open editor follows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum EditorSwitch {
@@ -132,6 +139,8 @@ pub(crate) enum EditorSwitch {
     ShowSelectionCount,
     /// [`SHOW_TYPING_MODE`].
     ShowTypingMode,
+    /// [`AUTOMATIC_DELIMITER_HIGHLIGHTING`].
+    AutomaticDelimiterHighlighting,
 }
 
 impl EditorSwitch {
@@ -152,6 +161,7 @@ impl EditorSwitch {
         Self::StickyScroll,
         Self::ShowSelectionCount,
         Self::ShowTypingMode,
+        Self::AutomaticDelimiterHighlighting,
     ];
 
     /// Returns its setting.
@@ -172,6 +182,7 @@ impl EditorSwitch {
             Self::StickyScroll => &STICKY_SCROLL,
             Self::ShowSelectionCount => &SHOW_SELECTION_COUNT,
             Self::ShowTypingMode => &SHOW_TYPING_MODE,
+            Self::AutomaticDelimiterHighlighting => &AUTOMATIC_DELIMITER_HIGHLIGHTING,
         }
     }
 

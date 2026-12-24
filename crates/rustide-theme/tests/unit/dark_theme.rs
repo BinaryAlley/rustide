@@ -1132,6 +1132,24 @@ fn dark_theme_when_called_should_size_the_parts_of_the_test_explorer() {
     assert!(metrics.test_explorer_details_inset.get() > metrics.list_cell_inset.get(), "TESTEXP-050: the details stand further in than a list's text");
 }
 
+/// Covers BRACKET-013 and THEMEDARK-562: the mark of a bracket stands out from the text area and from the marks that it can lie over, and brackets can be read
+/// on it.
+#[test]
+fn dark_theme_when_called_should_mark_brackets_readably() {
+    // Arrange
+    let colors = dark_theme().colors;
+    let behind = [colors.editor_surface, colors.selection_fill, colors.symbol_definition, colors.symbol_reference, colors.selected_text_match];
+
+    // Assert
+    assert_eq!(colors.matching_bracket, ThemeColor::rgb(0x4B, 0x4B, 0x4B), "THEMEDARK-562");
+    assert_eq!(colors.matching_bracket_border, ThemeColor::rgb(0x8C, 0x8C, 0x8C), "THEMEDARK-562");
+    assert!(contrast(colors.editor_text, colors.matching_bracket) >= 4.5, "a bracket on its mark");
+    assert!(contrast(colors.matching_bracket, colors.editor_surface) >= 1.8, "the mark on the text area");
+    for other in behind {
+        assert!(contrast(colors.matching_bracket_border, other) >= 1.6, "the border on {other:?}");
+    }
+}
+
 /// Covers SYNTAX-085, SYNTAX-090 and THEMEDARK-550: the text of unnecessary code is 67% opaque, which over the editor's background comes near to the measured
 /// colors, as the specification says how near.
 #[test]

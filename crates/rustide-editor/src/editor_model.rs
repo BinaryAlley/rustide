@@ -15,7 +15,7 @@ use rustide_text::{
 };
 
 use crate::{
-    BracketPair, ClassificationMap, ClassificationToUpdate, CopiedText, DisplayRow, EditorError, EditorSettings, Indentation, IndentationProvider,
+    BracketPair, Brackets, ClassificationMap, ClassificationToUpdate, CopiedText, DisplayRow, EditorError, EditorSettings, Indentation, IndentationProvider,
     LineMeasuring, LineSpacing, LineWidths, Movement, NavigationOutline, OpeningBraceStyle, Outlining, PaneCarets, PreparedChange, ReferenceHints, RegionIndex,
     SavePoint, Selection, SelectionMode, Selections, StepId, StructureKind, StructureRegion, TextToChange, TypingMode, TypingOverSelection,
     UpdatedClassification, VirtualSpace, ZoomLevel,
@@ -1248,6 +1248,11 @@ impl EditorModel {
     /// Returns the classifications of the current text, which the editor colors it by.
     pub const fn classifications(&self) -> &ClassificationMap {
         &self.followers.classifications
+    }
+
+    /// Returns the brackets of the current text and which of them belong together, as the classifications have them (BRACKET-004).
+    pub fn brackets(&self) -> Brackets<'_> {
+        Brackets::new(&self.followers.classifications, self.buffer.snapshot())
     }
 
     /// Takes the semantic pass's classification update `update`, worked out for the text at `version`, moving it to the

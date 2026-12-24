@@ -1475,6 +1475,7 @@ impl EditorView {
                     "stickyLines": self.sticky_lines_state(),
                     "referenceHints": self.hints_state(),
                     "symbolHighlights": self.highlights_state(),
+                    "matchingBrackets": self.matching_brackets_state(),
                     "symbolInformation": self.information_state(app),
                     "goToLine": self.go_to_line_state(),
                     "visibleRowCount": self.rows_below_top().saturating_add(1).saturating_sub(first_row.get().saturating_sub(self.row_at_top().get())),

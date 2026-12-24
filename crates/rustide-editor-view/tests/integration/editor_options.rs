@@ -135,6 +135,7 @@ fn options_page_when_it_is_shown_should_mark_the_rows_without_a_setting_as_not_i
         [
             "editor.select-subword-on-double-click",
             "editor.cut-or-copy-line-without-selection",
+            "editor.automatic-delimiter-highlighting",
             "editor.track-changes",
             "editor.change-tracking-mode",
             "editor.auto-detect-utf8-encoding",
