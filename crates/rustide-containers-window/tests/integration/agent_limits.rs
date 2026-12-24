@@ -1494,8 +1494,8 @@ fn column_widths_when_a_table_shows_should_be_null_for_the_column_that_takes_the
     }
 }
 
-/// Covers LISTCOL-012 and CONTAINERS-103: while the window is drawn, with everything in it that the user sees, the widths are the same whether a withheld
-/// value is short or long, and the column of the values has none, also after an agent tried to give it one.
+/// Covers LISTCOL-011, LISTCOL-012 and CONTAINERS-103: while the window is drawn, with everything in it that the user sees, the widths are the same
+/// whether a withheld value is short or long. The column of the values has none while it takes the rest; after an agent gave it a width, it has that one.
 #[test]
 fn column_widths_when_the_window_is_drawn_should_tell_nothing_of_the_withheld_values() {
     // Arrange
@@ -1517,10 +1517,12 @@ fn column_widths_when_the_window_is_drawn_should_tell_nothing_of_the_withheld_va
     // Assert
     let widths = read.each_ref().map(|states| states.each_ref().map(|state| state.get("columnWidths").cloned()));
     let [of_short, of_long] = &widths;
-    for state in read.iter().flatten() {
-        assert_eq!(text(state, "/withheld"), WITHHELD, "{state}");
-        assert_eq!(state.pointer("/columnWidths/value"), Some(&Value::Null), "{state}");
-        assert!(state.pointer("/columnWidths/name").is_some_and(Value::is_u64), "{state}");
+    for states in &read {
+        for (state, value_width) in states.iter().zip([Value::Null, json!(120)]) {
+            assert_eq!(text(state, "/withheld"), WITHHELD, "{state}");
+            assert_eq!(state.pointer("/columnWidths/value"), Some(&value_width), "{state}");
+            assert!(state.pointer("/columnWidths/name").is_some_and(Value::is_u64), "{state}");
+        }
     }
     assert_eq!(of_short, of_long);
 }
