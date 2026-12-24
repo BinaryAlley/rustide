@@ -1196,7 +1196,8 @@ captured item. Single-pixel samples as above.
   text, word wrap, visible white space, sticky scroll, line spacing options, the scroll bar's map mode, bookmarks and
   breakpoints; Hide Selection and Stop Hiding Current (user-defined regions); Format Document and Format Selection
   (they need language services); next and previous highlighted reference.
-- Encoding detection and conversion; the Insert/Overwrite and Selections items of the bottom bar.
+- Converting a file to another encoding (how files are read and written is in [file-encodings.md](file-encodings.md));
+  the Insert/Overwrite and Selections items of the bottom bar.
 
 ## Open questions
 

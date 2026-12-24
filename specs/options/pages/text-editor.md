@@ -36,7 +36,7 @@ that. Each page is built in a round of its own. How to read the tables is explai
   | Settings | Automatic delimiter highlighting | check box | on | — | marks the brackets that belong together | **differs**: not there yet |
   | Settings | Track changes | check box as a heading | on | — | marks changed lines in the margin | `editor.track-changes` (EDITOR-007) |
   | Settings > Track changes | Tracking mode | list | Git changes | Git changes, File changes (documentation) | — | `editor.change-tracking-mode` (EDITOR-007, EDITOR-133 to EDITOR-135) |
-  | Settings | Auto-detect UTF-8 encoding without signature | check box | on | — | looks at the bytes when a file does not say its encoding | not decided |
+  | Settings | Auto-detect UTF-8 encoding without signature | check box | on | — | looks at the bytes when a file does not say its encoding | `editor.auto-detect-utf8-encoding` (ENCODING-002) |
   | Settings | Follow project coding conventions | check box | on | — | the project's `.editorconfig` goes before these options | not decided |
   | Settings | Enable audio cues | check box | off | — | a sound when the caret comes to a line with an error, a warning or a breakpoint | not decided |
   | Settings | Enable mouse click to perform Go to Definition | check box as a heading | on | — | — | `editor.enable-go-to-definition-on-click` (GODEF-007) |
