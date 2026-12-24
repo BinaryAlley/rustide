@@ -418,7 +418,16 @@ The stages are shared by the three specs of this folder.
   that output that a person's selection puts into a search box is withheld from an agent there as well, also as the last
   search, until the person types something else (decision, 2026-12-24). A changed form of it is not something else: a
   text of two or more characters stays withheld when its first or last character is that of the withheld one, or when it
-  has three characters in a row in common with it, compared without regard to capitals.
+  has three characters in a row in common with it, compared without regard to capitals. Every change
+  is compared with the text that came from the output, not with the one just before, until the person has typed something
+  else. After that a text is withheld again when it is, whatever its capitals, one that was withheld in a box before, so
+  that Undo opens nothing. A search for anything else is an ordinary one and is remembered (decision, 2026-12-24).
+  - **Copying.** An agent cannot copy or cut out of a box that holds such a text: the command is refused and names the
+    permission.
+  - **What a person moves on purpose** is open: text that a person copies from the output and pastes elsewhere, also into
+    a search box, is treated like typed text, and so is the selection in a document that has the same words (decision).
+  - **The permission switched off in another Rustide** counts here before the next state is read, as before the next
+    command (MCPOPTIONS-044).
   - **Searches.** Such a text is never remembered among the earlier searches, in no state and in no settings file, so
     that nothing has to be withheld later. What a search found in a withheld output, that it found nothing and that it
     began again at the start, is withheld in the status bar and in every state, also after another output was chosen.

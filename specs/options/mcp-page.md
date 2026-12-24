@@ -203,9 +203,10 @@ Each requirement names its **stage** (the stages of options-window.md) and its s
   feature. It names the permissions that are missing and no other: one that the command needs and that is on is not
   named, because the text says of each permission in it that it is off (decision).
 - **MCPOPTIONS-044** (stage 1) — **Several Rustides.** They share one settings file, and agents may be working in one
-  without a window. Switching MCP or a permission off must reach them all: before a dangerous command runs for an agent, the
-  settings file is consulted, in the background, and if it holds the permission as off, the command is refused even if
-  this Rustide still has it as on. Switching one on reaches another Rustide when it is started again. A change made in
+  without a window. Switching MCP or a permission off must reach them all: before a dangerous command runs for an agent, and
+  before an agent is given a state, the settings file is consulted, in the background, and if it holds the permission as
+  off, the command is refused, and what the state keeps back is withheld (DEBUGRUN-082), even if this Rustide still has
+  it as on. Switching one on reaches another Rustide when it is started again. A change made in
   this Rustide counts at once, also while it is still being written (decision; it adds to ADR 0004, whose other settings
   reach other instances only after a restart). So when MCP is switched off and on again in the file while this Rustide
   runs, it stays off here until the user switches it on in this Rustide or starts it again (decision, 2026-12-19).
