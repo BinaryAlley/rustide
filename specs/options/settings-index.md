@@ -156,7 +156,7 @@ A setting that depends on one whose behavior is missing has no row of its own; i
 | Main window | Apply title case styling to menu bar | [Environment > General](pages/environment.md), OPTENV-021 | MENUBAR-001 | on | on | setting exists | `environment.title-case-menu-bar` |
 | Main window | Use compact menu and search bar | [Environment > General](pages/environment.md), OPTENV-001 | MAINWIN-005, MAINWIN-009 | on | on | fixed in the spec | after a restart |
 | Main window | Show status bar | [Environment > General](pages/environment.md), OPTENV-001 | MAINWIN-033 | on | on | fixed in the spec | after a restart in the product |
-| Main window | Items to show in Window menu | [Environment > General](pages/environment.md), OPTENV-001 | — | — | 10 | behavior missing | — |
+| Main window | Items to show in Window menu | [Environment > General](pages/environment.md), OPTENV-026 | DOCK-037 | 10 | 10 | setting exists | `environment.window-menu-item-count` |
 | Main window | Items to show in recently used files list | [Environment > General](pages/environment.md), OPTENV-020 | RECENTSLN-003 | 10 | 10 | setting exists | `environment.recent-item-count`, for the recent solutions; Recent Files is missing |
 | Main window | On startup, open | [Environment > General](pages/environment.md), OPTENV-001 | — | — | Start window | behavior missing | — |
 | Main window | Light or dark tooltips | [Environment > General](pages/environment.md), OPTENV-023 | GITBASE-064 | light | not on the page | setting exists | added by us (OPTIONS-079); `environment.tooltip-colors` |

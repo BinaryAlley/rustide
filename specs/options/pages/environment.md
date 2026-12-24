@@ -45,7 +45,7 @@ sentences or held a product name are in our own words. "↳" marks a setting tha
   | Visual Experience | ↳ Enable rich client visual experience | check box | on, disabled | disabled while the one above is on (documentation) | gradients and animations | not decided |
   | Visual Experience | ↳ Use hardware graphics acceleration if available | check box | off, disabled | disabled while the one above is on | — | not decided |
   | Visual Experience | a line that says how the program is drawing at the moment, and that this follows the computer | text | — | changes with the state | — | — |
-  | none | Items to show in Window menu: | number | 10 | 1 to 24 (documentation) | how many open windows the Window menu lists | not decided |
+  | none | Items to show in Window menu: | number | 10 | 1 to 24 (documentation) | how many open windows the Window menu lists | setting `environment.window-menu-item-count` (DOCK-037, OPTENV-026) |
   | none | Items to show in recently used files list: | number | 10 | 1 to 24 (documentation) | length of the lists of recent projects and files in the File menu | setting `environment.recent-item-count` for the recent solutions (RECENTSLN-003, OPTENV-020); Recent Files does not exist yet |
   | none | Show status bar (requires restart) | check box | on | — | — | always shown (MAINWIN-033) |
   | none | Close button affects active tool window only | check box | on | — | off closes the whole tab group | setting `docking.close-button-affects-active-tool-window-only` (OPTENV-022) |
@@ -67,7 +67,7 @@ as marked.
      "Optimize rendering for screens with different pixel densities" (requires restart), "Automatically adjust visual
      experience based on client performance", and indented below that one "Enable rich client visual experience" and
      "Use hardware graphics acceleration if available". Those without a kind are check boxes;
-  2. outside any group: "Items to show in Window menu:" (number), "Items to show in recently used files list:"
+  2. outside any group: "Items to show in Window menu:" (number, OPTENV-026), "Items to show in recently used files list:"
      (number, OPTENV-020), "Show status bar" (check box, requires restart), "Close button affects active tool window
      only" (check box, OPTENV-022), "Auto Hide button affects active tool window only" (check box) and "On startup,
      open:" (choice).
@@ -87,7 +87,6 @@ as marked.
   | Use compact menu and search bar | no spec for the look with two rows (MAINWIN-005, MAINWIN-009 describe the compact one) |
   | Optimize rendering for screens with different pixel densities | Rustide always draws sharp on every screen; there is nothing to switch off |
   | Automatically adjust visual experience based on client performance, and the two rows below it | Rustide has no reduced effects |
-  | Items to show in Window menu: | no spec says that the Window menu lists the open windows |
   | Show status bar | the status bar holds the mark that says MCP is on (ADR 0006); whether it may be hidden is the operator's decision (question 1 of this page) |
   | Auto Hide button affects active tool window only | docking hides whole tab groups (DOCK-041, DOCK-048); hiding one window of a group has no spec |
   | On startup, open: | Rustide has no start window (MENUBAR-020), and no spec says what it opens at the start |
@@ -96,6 +95,9 @@ as marked.
   `environment.recent-item-count` (RECENTSLN-003): a whole number from 1 to 24 (public documentation), 10 at first.
   After OK the File menu's "Recent Projects and Solutions" lists that many solutions at once. Agents may change it
   (OPTIONS-081). The label is the captured one, also while Rustide has no list of recent files.
+- **OPTENV-026** (stage 1) — **Items to show in Window menu:** is the number of the setting
+  `environment.window-menu-item-count`: a whole number from 1 to 24, 10 at first (public documentation). The Window menu
+  lists at most that many open documents (DOCK-037), from the next time it opens. Agents may change it (OPTIONS-081).
 - **OPTENV-021** (stage 1) — **Apply title case styling to menu bar** is the setting
   `environment.title-case-menu-bar`, on at first (MENUBAR-001). Off, the titles of the menu strip are drawn in capitals,
   "FILE" for "File" (public documentation); the rows of the menus, the shortcuts and the access keys stay as they are.
@@ -462,8 +464,8 @@ within 2 px.
    row stays red until the docking spec says how one window of a group hides and comes back.
 3. Environment > General, "On startup, open:": what shall Rustide be able to open when it starts, now that it has no
    start window (MENUBAR-020)? Default: the row stays red and Rustide starts as it does now.
-4. Environment > General, "Items to show in Window menu:": shall the Window menu list the open documents? Default: the
-   row stays red until a spec of the Window menu says so.
+4. Environment > General, "Items to show in Window menu:": shall the Window menu list the open documents? *Answered
+   (observed 2026-12-23, docking.md, answer 15):* yes (DOCK-037, OPTENV-026).
 5. Environment > General, "Color Theme:": which themes shall the list offer while only the Dark theme exists? Default:
    the row stays red until a second theme and the preview of OPTIONS-053 exist.
 6. Environment > General, "Tooltip colors:": are the place of the row (below "Color Theme:") and the dark colors

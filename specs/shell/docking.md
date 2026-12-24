@@ -335,10 +335,29 @@ questions.
   (MAINWIN-019). It also forgets the last docked places and the places of windows that no longer exist, and no window is
   hidden afterwards because it is new (decision, 2026-12-20). It is kept like any other change, does not ask first, and leaves the main window and dialogs as they are
   (decision).
-- **DOCK-037** — The Window menu holds window management commands that act on the active window: Float, Dock, Dock
-  as Tabbed Document, Auto Hide, Hide, Pin Tab, then Auto Hide All, Close All Documents and Reset Window Layout
-  (public documentation; the published screenshot is of an older version in a light theme, so the current Window
-  menu is still to be captured, see open questions).
+- **DOCK-037** — **The Window menu** (observed 2026-12-23, answer 15) has these groups of rows, from top to bottom, with
+  a separator between them. What it holds depends on where the user works when it opens:
+  1. "New Window"; "Split", or "Remove Split" while the editor is split (SPLIT-004, SPLIT-018). The user works in a tool
+     window, or no document is open: both cannot be chosen;
+  2. the rows that move the window:
+     - in a tool window: "Float", "Dock", "Dock as Tabbed Document", "Auto Hide" and "Close" with "Shift+Esc". They act on
+       that window and can be chosen as in its window position menu (DOCK-021);
+     - in a document: "Float"; "Dock" and "Auto Hide", which cannot be chosen;
+     - in neither: "Float", "Dock", "Auto Hide" and "Close", none of which can be chosen;
+  3. "Pin Tab", which can be chosen in a document only (DOCWELL-011), and there also the submenu "Set Tab Color";
+  4. "Save Window Layout", the submenu "Apply Window Layout", "Manage Window Layouts" and "Reset Window Layout" (DOCK-036);
+  5. "Show Sidebar Tabs" with a check mark, "Auto Hide All", "Close All Tabs", "Close Document Tabs" and "Restore Closed
+     Tab" with "Ctrl+K, Ctrl+Z";
+  6. one row for each open document with its number before its name, "1 Vessel.cs", the active one with a check mark, and
+     "Windows...". A document's row activates it. The rows are in the order of the tabs, there are at most as many as the
+     setting of OPTENV-026 says, and a name has its "*" as in the other lists of documents (decision).
+
+  Not implemented yet, and so drawn red (AGENTS.md rule 30): "New Window", "Float" for a document, "Dock as Tabbed
+  Document" (DOCK-024), "Set Tab Color", the saved layouts, the five rows of group 5, and "Windows...". Whether they can be
+  chosen comes with their behavior. "Close" and "Pin Tab" have an icon; "New Window", "Split", "Close All Tabs" and "Close
+  Document Tabs" have one, too, of which only that of "Split" is drawn yet; no other row has one. The state `shell.menus` lists the rows as they are at the moment, so an agent reads what
+  a person sees. *Revised (2026-12-24, observed, answer 15; before, from public documentation of an older version, the menu
+  had the rows "Hide" and "Close All Documents", and none for layouts, sidebar tabs, closed tabs and documents).*
 
 ### Keyboard
 
