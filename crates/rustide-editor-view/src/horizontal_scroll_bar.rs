@@ -55,9 +55,9 @@ pub(crate) struct HeldThumb {
     pub(crate) grab: f32,
     /// How many columns the whole bar stood for when the drag began. It stands for as many until the release, so that the thumb keeps its width.
     pub(crate) columns: f32,
-    /// Where the bar begins, from the left edge of the window.
+    /// Where its track begins, from the left edge of the window.
     pub(crate) track_left: Pixels,
-    /// How wide the bar is.
+    /// How wide the track is.
     pub(crate) track: f32,
 }
 

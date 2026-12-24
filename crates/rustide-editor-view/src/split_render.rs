@@ -8,7 +8,7 @@ use gpui::{
     ScrollEvent, StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, canvas, div, px,
 };
 use rustide_theme::Theme;
-use rustide_user_interface::{CommandDispatcher, TooltipView, icon, to_color, to_pixels};
+use rustide_user_interface::{CommandDispatcher, ScrollArrow, TooltipView, icon, to_color, to_pixels};
 
 use crate::{
     EditorView,
@@ -81,17 +81,28 @@ impl EditorView {
     }
 
     /// Returns what the navigation bar has at its right end, and how far that is from the third box: the split button while the editor is one pane
-    /// (SPLIT-001), and while it is split the track of the upper pane's scroll bar, which begins there (SPLIT-009). `view` is this editor.
+    /// (SPLIT-001), and while it is split the up arrow of the upper pane's scroll bar, which begins there (SPLIT-009). `view` is this editor.
     pub(crate) fn render_split_end(&self, view: WeakEntity<Self>, theme: &Theme, window: &Window) -> (AnyElement, Pixels) {
         let metrics = &theme.metrics;
         if self.split().is_some() {
             let width = metrics.navigation_split_gap.get() + metrics.navigation_split_button_width.get() - metrics.navigation_split_scroll_bar_gap.get();
+            // The press gives the upper pane the focus, as one on the rest of its scroll bar does.
+            let up = ScrollArrow::Up.element(theme, move |place, press_window, press_app| {
+                let pressed = view.update(press_app, |editor, press_context| {
+                    editor.focus_pane(SplitPane::Upper, press_context);
+                    editor.press_scroll_arrow(ScrollArrow::Up, *place, press_window, press_context);
+                });
+                if pressed.is_err() {
+                    tracing::debug!("the editor closed before the arrow of its scroll bar was pressed");
+                }
+            });
             let track = div()
                 .debug_selector(|| "navigation-split-scroll-bar".to_owned())
                 .flex_none()
                 .w(px(width))
                 .h(to_pixels(metrics.navigation_bar_height))
-                .bg(to_color(theme.colors.scroll_bar_track));
+                .bg(to_color(theme.colors.scroll_bar_track))
+                .child(up.w_full().h(px(ScrollArrow::room(metrics))));
             return (track.into_any_element(), to_pixels(metrics.navigation_split_scroll_bar_gap));
         }
         let arguments = arguments_for(self);

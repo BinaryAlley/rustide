@@ -29,7 +29,7 @@ use rustide_platform::PathDestination;
 use rustide_syntax::{ClassificationUpdate, DocumentClassifier};
 use rustide_text::{Bias, ByteOffset, LineEnding, LineIndex, ReversibleEdits, TextEncoding, TextPosition, TextSnapshot, TextVersion};
 use rustide_user_interface::{
-    ActiveTheme, CaretBlink, DocumentVisibility, FileAccess, FilesInChange, LanguageKnowledge, MenuPopup, OpenSolutionSaves, Span, StatusMessage,
+    ActiveTheme, CaretBlink, DocumentVisibility, FileAccess, FilesInChange, HeldRepeat, LanguageKnowledge, MenuPopup, OpenSolutionSaves, Span, StatusMessage,
     SurfaceCorner, TextField, TextFieldEvent, TextFieldStyle, TextFromDisk, TextStep, TextSurfaceFocus, TextSurfaceHandle, TypingReceiver, UndoDirection,
     UnfinishedSaves, drop_in_background, first_beside_corner, first_to_show, menu_rows_state, to_color,
 };
@@ -57,6 +57,7 @@ use crate::{
     },
     navigation_bar::NavigationBarState,
     peek_definition::PeekSession,
+    scroll_arrows::HeldArrow,
     scrolled_rows::TopRow,
     shared_language_document::SharedLanguageDocument,
     split_drag::SplitDrag,
@@ -111,6 +112,8 @@ pub struct EditorView {
     pub(crate) caret_position_room: CaretPositionRoom,
     /// What the pointer is dragging.
     pub(crate) drag: Option<PointerDrag>,
+    /// Scrolls on while an arrow of a scroll bar is held (EDITOR-138).
+    pub(crate) arrow_repeat: HeldRepeat,
     /// The text an input method is composing, which it may still replace.
     pub(crate) marked: Option<Range<ByteOffset>>,
     /// Finds the text's regions; `None` for files no provider serves.
@@ -349,6 +352,8 @@ pub(crate) enum PointerDrag {
     Thumb(f32),
     /// The horizontal scroll bar's thumb (EDITOR-137).
     HorizontalThumb(HeldThumb),
+    /// An arrow of a scroll bar, held where it is (EDITOR-138).
+    Arrow(HeldArrow),
 }
 
 impl fmt::Debug for EditorView {
@@ -385,6 +390,7 @@ impl EditorView {
                 horizontal_scroll_bar: HorizontalScrollBarPlace::new(context),
                 caret_position_room: CaretPositionRoom::default(),
                 drag: None,
+                arrow_repeat: HeldRepeat::default(),
                 marked: None,
                 structure_provider: opened.structure_provider,
                 line_comment: opened.line_comment,
@@ -1257,10 +1263,11 @@ impl EditorView {
     }
 
     /// Returns whether the horizontal scroll bar is needed while the view is scrolled `scroll_left` columns right: the widest line is wider than the text
-    /// area, or the view is scrolled to the right at all (EDITOR-136). It stays while its thumb is dragged (EDITOR-137).
+    /// area, or the view is scrolled to the right at all (EDITOR-136). It stays while its thumb is dragged (EDITOR-137) and while one of its arrows is held
+    /// (EDITOR-138).
     pub(crate) fn needs_horizontal_scroll_bar(&self, model: &EditorModel, scroll_left: f32) -> bool {
         let is_too_wide = || self.shown_columns().is_some_and(|columns| model.widest_columns() > columns);
-        scroll_left > 0.0 || is_too_wide() || self.held_horizontal_thumb().is_some()
+        scroll_left > 0.0 || is_too_wide() || self.held_horizontal_thumb().is_some() || self.holds_horizontal_arrow()
     }
 
     /// Returns how many whole columns of text are in view, or `None` before the text was drawn.

@@ -85,6 +85,8 @@ pub struct ThemeColors {
     pub scroll_bar_track: ThemeColor,
     /// The scroll bar thumb.
     pub scroll_bar_thumb: ThemeColor,
+    /// The arrows at the ends of a scroll bar.
+    pub scroll_bar_arrow: ThemeColor,
     /// The fill of the solution name badge.
     pub badge_fill: ThemeColor,
     /// The status bar's fill.

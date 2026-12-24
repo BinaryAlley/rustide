@@ -115,6 +115,8 @@ fn dark_theme_when_called_should_size_the_editor_margins_and_font_to_fit_a_line(
     assert!(fonts.editor_size > fonts.user_interface_size);
     assert!(metrics.editor_line_height > fonts.editor_size);
     assert!(metrics.editor_scroll_bar_width > metrics.editor_scroll_thumb_width);
+    assert!(metrics.scroll_arrow_breadth > metrics.scroll_arrow_length && metrics.scroll_arrow_breadth < metrics.editor_scroll_bar_width, "EDITOR-036");
+    assert!(metrics.scroll_arrow_length.get() > 0.0 && metrics.scroll_arrow_inset.get() > 0.0, "EDITOR-036");
     assert!(!fonts.editor_fallback_families.contains(&fonts.editor_family));
 }
 

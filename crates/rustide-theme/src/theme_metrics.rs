@@ -271,6 +271,12 @@ pub struct ThemeMetrics {
     pub editor_scroll_bar_width: LogicalPixels,
     /// The width of the vertical scroll bar's thumb (EDITOR-036).
     pub editor_scroll_thumb_width: LogicalPixels,
+    /// How long the triangle of a scroll bar's arrow is, from its base to where it points (EDITOR-036, EDITOR-039).
+    pub scroll_arrow_length: LogicalPixels,
+    /// How broad its base is.
+    pub scroll_arrow_breadth: LogicalPixels,
+    /// The distance of the triangle from the end of the scroll bar, and from the track on its other side.
+    pub scroll_arrow_inset: LogicalPixels,
     /// The height of the horizontal scroll bar's thumb in the bottom bar (EDITOR-039).
     pub editor_horizontal_thumb_height: LogicalPixels,
     /// The least room the horizontal scroll bar needs to stay in the bottom bar (EDITOR-039).

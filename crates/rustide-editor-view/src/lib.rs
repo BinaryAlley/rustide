@@ -44,6 +44,7 @@ mod navigation_bar;
 mod peek_definition;
 mod reference_counting;
 mod reference_hints;
+mod scroll_arrows;
 mod scrolled_rows;
 mod selected_text;
 mod shared_language_document;
