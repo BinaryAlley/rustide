@@ -9,8 +9,7 @@ use serde_json::json;
 
 use crate::test_explorer_shell::{EXPAND_ALL, PROJECT, TestExplorerShell};
 
-/// Covers TESTEXP-027 and TESTEXP-051: a source that leads to another computer or a pipe is no link, whatever its path begins with. This fails: the path is
-/// taken for one of this computer, and Go To Test opens `//server.invalid/share/ScoreTests.cs`.
+/// Covers TESTEXP-027 and TESTEXP-051: a source that leads to another computer or a pipe is no link, whatever its path begins with.
 #[test]
 fn window_state_when_a_name_in_the_source_holds_the_path_of_a_server_should_have_no_link_to_it() {
     // Arrange

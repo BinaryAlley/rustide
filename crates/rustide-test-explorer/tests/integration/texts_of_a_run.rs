@@ -11,8 +11,7 @@ use crate::{
     test_explorer_shell::{bounds_of, report_of},
 };
 
-/// Covers TESTEXP-004: a click on the numbers of warnings and errors, at the right end of the status line, leads to the output of the tests. This fails: the
-/// numbers are plain text that a click does nothing with.
+/// Covers TESTEXP-004: a click on the numbers of warnings and errors, at the right end of the status line, leads to the output of the tests.
 #[test]
 fn click_when_the_numbers_of_warnings_and_errors_are_clicked_should_choose_the_output_of_the_tests() {
     // Arrange
@@ -32,7 +31,7 @@ fn click_when_the_numbers_of_warnings_and_errors_are_clicked_should_choose_the_o
     assert_eq!(shell.state("output.text").get("selected"), Some(&json!("Tests")));
 }
 
-/// Covers TESTEXP-050: a text in the details can be selected with the mouse and copied. This fails: a drag over the details selects nothing.
+/// Covers TESTEXP-050: a text in the details can be selected with the mouse and copied.
 #[test]
 fn copy_when_the_details_were_dragged_over_should_put_their_text_on_the_clipboard() {
     // Arrange

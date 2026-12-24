@@ -12,7 +12,7 @@ use crate::{
 };
 
 /// Covers TESTEXP-034, TESTEXP-036 and TESTEXP-125: after Cancel no test owes a result, so a test without one keeps what it had, also when the host answers
-/// that the run is complete. This fails: the tests that Cancel stopped are shown as failed because no result came, and the run as incomplete.
+/// that the run is complete.
 #[test]
 fn cancel_when_the_host_calls_the_run_complete_should_leave_the_unfinished_tests_as_they_were() {
     // Arrange
@@ -41,8 +41,7 @@ fn cancel_when_the_host_calls_the_run_complete_should_leave_the_unfinished_tests
     assert_eq!(shell.last_run("ending"), json!("cancelled"));
 }
 
-/// Covers TESTEXP-036 and TESTEXP-128: every chosen test without a result is counted, as one that is gone or as one that no result came for. This fails: a host
-/// that names no test and says that one is gone leaves both chosen tests without a result, and only one of them is counted.
+/// Covers TESTEXP-036 and TESTEXP-128: every chosen test without a result is counted, as one that is gone or as one that no result came for.
 #[test]
 fn run_when_the_host_says_that_fewer_tests_are_gone_than_it_left_out_should_count_all_of_them() {
     // Arrange
