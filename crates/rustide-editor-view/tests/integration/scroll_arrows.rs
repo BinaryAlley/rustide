@@ -14,6 +14,9 @@ use crate::{
     text_surface_shell::{SurfaceShell, numbered_lines},
 };
 
+/// Where things begin and end from the top of the window, in logical pixels.
+type Spans = Vec<(f32, f32)>;
+
 /// The arrow at the top of the vertical scroll bar.
 const UP: &str = "editor-scroll-arrow-up";
 
@@ -72,7 +75,7 @@ fn turn_wheel(shell: &mut SurfaceShell, lines: f32, columns: f32) {
 }
 
 /// Returns the places of the caret's mark in the scroll bars and of their thumbs, in logical pixels, those of the vertical bar at the right of `area`.
-fn marks_beside(shell: &mut SurfaceShell, area: Bounds<Pixels>) -> (Vec<(f32, f32)>, Vec<(f32, f32)>) {
+fn marks_beside(shell: &mut SurfaceShell, area: Bounds<Pixels>) -> (Spans, Spans) {
     let scale = shell.window.update(|window, _| window.scale_factor());
     let bar_left = f32::from(area.right()) - Theme::dark().metrics.editor_scroll_bar_width.get();
     let mut beside = |color| {

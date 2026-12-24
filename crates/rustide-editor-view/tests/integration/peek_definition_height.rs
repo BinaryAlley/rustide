@@ -6,6 +6,7 @@ use gpui::{Modifiers, MouseButton, Pixels, Point, point, px};
 use rustide_commands::CommandOutcome;
 use rustide_language::{SymbolRelation, fixtures::FakeLanguageService};
 use rustide_theme::Theme;
+use rustide_user_interface::ScrollPlace;
 use serde_json::{Value, json};
 
 use crate::{
@@ -54,7 +55,7 @@ fn peeked_shell_below(count: usize) -> Result<(SurfaceShell, Arc<FakeLanguageSer
 
 /// Returns how many rows the document is scrolled down.
 fn scrolled_rows(shell: &SurfaceShell) -> f32 {
-    shell.read(|surface, app| surface.scroll_place(app).map_or(f32::NAN, |place| place.rows()))
+    shell.read(|surface, app| surface.scroll_place(app).map_or(f32::NAN, ScrollPlace::rows))
 }
 
 /// Returns how many rows the peek view takes, as the state tells it.
