@@ -4,9 +4,10 @@ use std::{fs, path::Path, rc::Rc, sync::Arc};
 
 use gpui::{App, AppContext as _, Context, Entity, EntityId, Subscription, Task};
 use rustide_editor::TextMarks;
-use rustide_platform::can_be_local_file;
+use rustide_platform::{can_be_file_in_shared_folder, can_be_local_file};
 use rustide_user_interface::{
-    CommandDispatcher, DebugService, DocumentWell, FileAccess, RegistrationError, StateRegistry, StatusMessage, TextMarkKind, TextSurfaceHandle, open_at_place,
+    CommandDispatcher, DebugService, DocumentWell, FileAccess, RegistrationError, SolutionService, StateRegistry, StatusMessage, TextMarkKind,
+    TextSurfaceHandle, open_at_place,
 };
 use rustide_workspace::PausedFrames;
 use serde_json::{Map, Value, json};
@@ -101,14 +102,15 @@ impl NextStatementService {
 
     /// Finds out whether the file of `statement` may be opened, and returns the task that opens it then. The path is a word of another program: its name
     /// decides first, and for a name that no ordinary file on this computer can have neither the disk nor the network is asked. What is there is looked up on
-    /// a background thread (AGENTS.md rule 24). An agent that is behind the pause gets no file that is closed to it (DEBUGRUN-081, MCPOPTIONS-055).
+    /// a background thread (AGENTS.md rule 24). A file in the folder of an open solution that lies on another computer counts as one on this computer, also by
+    /// its name alone. An agent that is behind the pause gets no file that is closed to it (DEBUGRUN-081, MCPOPTIONS-055).
     ///
     /// # Errors
     ///
     /// Returns why the file is not opened, as a sentence for the user, when the name tells it.
     fn look_at_file(&self, statement: &NextStatement, context: &mut Context<'_, Self>) -> Result<Task<()>, String> {
         let path = statement.path();
-        if !can_be_local_file(path) {
+        if !can_be_local_file(path) && !is_in_shared_solution(path, context) {
             return Err(not_opened(statement, NO_ORDINARY_FILE));
         }
         let origin = self.debug.read(context).pauses_for();
@@ -238,6 +240,13 @@ fn statement_of(frames: &PausedFrames) -> Option<Result<NextStatement, String>> 
 /// Returns the sentence that says that the file of `statement` is not opened because of `cause`.
 fn not_opened(statement: &NextStatement, cause: &str) -> String {
     format!("The next statement is in {}, which cannot be opened: {}.", statement.file_name(), cause.trim_end_matches('.'))
+}
+
+/// Returns whether `path` is by its name that of a file in the folder of the open solution, and that folder is on another computer (DEBUGRUN-081).
+fn is_in_shared_solution(path: &Path, app: &App) -> bool {
+    let solution = SolutionService::main(app);
+    let session = solution.as_ref().and_then(|open| open.read(app).session());
+    session.is_some_and(|open| can_be_file_in_shared_folder(path, open.solution().folder()))
 }
 
 /// Checks that nothing but a file is at `path`, which can be the path of one. When nothing is there or nobody can say what, the document that is opened says
