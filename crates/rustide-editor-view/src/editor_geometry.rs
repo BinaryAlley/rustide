@@ -205,6 +205,11 @@ pub(crate) fn rows_to_hold(height: f32, metrics: &ThemeMetrics, zoom: ZoomLevel)
     to_count((height / heights(metrics, zoom).0).ceil()).max(1)
 }
 
+/// Returns how high `rows` rows are at `zoom`, in pixels.
+pub(crate) fn height_of_rows(rows: usize, metrics: &ThemeMetrics, zoom: ZoomLevel) -> f32 {
+    to_float(rows) * heights(metrics, zoom).0
+}
+
 /// The shortest the vertical scroll bar's thumb gets, so it can still be grabbed.
 const MINIMUM_THUMB: f32 = 16.0;
 

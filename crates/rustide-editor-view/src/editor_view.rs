@@ -1462,7 +1462,7 @@ impl EditorView {
 }
 
 /// The rows a page moves before the view has been drawn.
-const DEFAULT_PAGE_ROWS: usize = 30;
+pub(crate) const DEFAULT_PAGE_ROWS: usize = 30;
 
 /// Returns the number of rows that a page moves in a view that was drawn with `geometry` in `text_bounds`: the rows that fit in it, or a default before it
 /// is drawn.

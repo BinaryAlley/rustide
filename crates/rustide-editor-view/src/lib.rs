@@ -28,6 +28,7 @@ mod editor_render;
 mod editor_surface;
 mod editor_undo;
 mod editor_view;
+mod embedded_drag;
 mod embedded_editor;
 mod failed_requests;
 mod focused_commands;
@@ -61,6 +62,7 @@ mod symbol_results_window;
 mod text_editor;
 
 pub use editor_view::EditorView;
+pub use embedded_drag::EmbeddedResize;
 pub use embedded_editor::{EmbeddedEditor, EmbeddedStrip, EmbeddedStripContent};
 pub use language_support::{LanguageSupport, new_file_contents_for, register_language};
 pub use structure_providers::StructureProviders;

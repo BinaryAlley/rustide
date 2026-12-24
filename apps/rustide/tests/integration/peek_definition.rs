@@ -3,7 +3,7 @@
 
 use std::{collections::BTreeMap, fs, path::Path, sync::Arc};
 
-use rustide_automation::{AutomationRequest, AutomationResponse, RunOutcome, answer_request};
+use rustide_automation::{AgentAccessDescription, AutomationRequest, AutomationResponse, RunOutcome, answer_request};
 use rustide_language::{SymbolLocation, SymbolRelation, fixtures::FakeLanguageService};
 use serde_json::{Value, json};
 
@@ -138,6 +138,43 @@ fn answer_request_when_an_agent_lists_the_commands_should_find_those_of_the_peek
         assert!(command.is_implemented, "{id}");
     }
     assert!(!is_completed(closed.as_ref()), "without a peek view, closing it does not look like it worked: {closed:?}");
+}
+
+/// Covers PEEK-027 and PEEK-016: an agent finds the command for the height of the peek view, which needs no permission, changes the height with it, reads the
+/// new one in the state, and is told why when it names no number or no view is open.
+#[test]
+fn answer_request_when_an_agent_sets_the_height_of_the_peek_view_should_change_it_and_show_it_in_state() {
+    // Arrange
+    let shell = EditShell::new().expect("the workbench opens");
+    let service = Arc::new(FakeLanguageService::default());
+    use_language_service(&shell, &service);
+    let source = shell.open("Use.cs", USE).expect("the source opens");
+    let target = shell.folder().join("Target.cs");
+    fs::write(&target, TARGET).expect("the target can be written");
+    service.set_symbol_locations(SymbolRelation::Definition, vec![location(&target, 2)]);
+    let set_height = |rows: &str| run_as_agent(&shell, "editor.peek-set-height", &[("rows", rows)]);
+    let rows = || document_state(&shell, &source)["peekDefinition"]["rows"].clone();
+
+    // Act
+    let listed = shell.context.update(|app| answer_request(AutomationRequest::ListCommands, app));
+    let without_view = set_height("12");
+    run_as_agent(&shell, "editor.set-selection", &[("anchor", "12"), ("head", "12")]);
+    run_as_agent(&shell, "edit.peek-definition", &[]);
+    let (usual, set, now) = (rows(), set_height("12"), rows());
+    let (refused, after) = (set_height("high"), rows());
+
+    // Assert
+    let AutomationResponse::Commands { commands } = listed else {
+        panic!("automation lists the commands");
+    };
+    let command = commands.iter().find(|command| command.id == "editor.peek-set-height").expect("the command is registered");
+    assert!(command.is_implemented);
+    assert_eq!(command.agent_access, AgentAccessDescription::Harmless);
+    assert!(!is_completed(without_view.as_ref()), "{without_view:?}");
+    assert!(is_completed(set.as_ref()), "{set:?}");
+    assert_ne!(usual, json!(12));
+    assert_eq!((now, after), (json!(12), json!(12)));
+    assert!(matches!(&refused, Some(RunOutcome::Failed { message }) if message.contains("rows")), "{refused:?}");
 }
 
 /// Covers PEEK-001 and PEEK-013: with a peek view open, Shift+Esc moves the keyboard between the view and the document while the editor has the focus, and

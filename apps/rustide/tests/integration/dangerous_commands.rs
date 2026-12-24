@@ -283,6 +283,7 @@ const HARMLESS: &[&str] = &[
     "editor.peek-next",
     "editor.peek-previous",
     "editor.peek-promote",
+    "editor.peek-set-height",
     "editor.peek-show",
     "editor.peek-switch-focus",
     "editor.scroll-line-down",

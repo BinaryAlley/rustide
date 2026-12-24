@@ -38,6 +38,8 @@ const PEEK_NEXT: CommandId = CommandId::new("editor.peek-next");
 const PEEK_SHOW: CommandId = CommandId::new("editor.peek-show");
 /// Opens the file of the current definition as a document (PEEK-011).
 const PEEK_PROMOTE: CommandId = CommandId::new("editor.peek-promote");
+/// Makes the peek view higher or lower, as dragging its bottom edge does (PEEK-027).
+const PEEK_SET_HEIGHT: CommandId = CommandId::new("editor.peek-set-height");
 /// Closes the peek view (PEEK-012).
 const PEEK_CLOSE: CommandId = CommandId::new("editor.peek-close");
 /// Moves the keyboard between the peek view and the document (PEEK-013).
@@ -50,6 +52,14 @@ const CLOSE_KEY_CONTEXT: &str = "Editor && EmbeddedEditor";
 const SHOW_PARAMETERS: &[CommandParameter] = &[CommandParameter {
     name: "index",
     description: "The number of a definition among the entries that the state peekDefinition lists, counted from 1.",
+    kind: ParameterKind::Text,
+    is_required: true,
+}];
+
+/// The input of `editor.peek-set-height`.
+const HEIGHT_PARAMETERS: &[CommandParameter] = &[CommandParameter {
+    name: "rows",
+    description: "How high the peek view gets: a whole number of rows of the document, as rows in the state peekDefinition. Beyond what is possible, the nearest height is taken.",
     kind: ParameterKind::Text,
     is_required: true,
 }];
@@ -73,6 +83,8 @@ pub(crate) struct PeekSession {
     entries: Vec<PeekEntry>,
     /// Which one is shown, counted from 0.
     current: usize,
+    /// How high the view is with its strip, in pixels, which the user can change (PEEK-027).
+    height: f32,
 }
 
 /// A definition that was peeked at.
@@ -156,6 +168,7 @@ pub(crate) fn register_peek_definition(app: &mut App) -> Result<(), CommandError
         },
     )?;
     register_promote(app)?;
+    register_set_height(app)?;
     register_on_view(
         app,
         Command::new(PEEK_CLOSE, "Close Peek View").with_shortcut("Esc").with_shortcut_context(CLOSE_KEY_CONTEXT),
@@ -193,6 +206,20 @@ fn register_promote(app: &mut App) -> Result<(), CommandError> {
         app,
         Command::new(PEEK_PROMOTE, "Promote Peek View to Document").with_shortcut("Ctrl+Alt+Home").with_shortcut_context(KEY_CONTEXT),
         Some(promote),
+    )
+}
+
+/// Registers the command that sets the height of the peek view, which a drag of its bottom edge runs too (PEEK-027).
+///
+/// # Errors
+///
+/// Returns [`CommandError::DuplicateId`] when the command is already registered.
+fn register_set_height(app: &mut App) -> Result<(), CommandError> {
+    register_on_view(
+        app,
+        Command::new(PEEK_SET_HEIGHT, "Set Height of Peek View").with_parameters(HEIGHT_PARAMETERS),
+        |_| true,
+        |view, arguments, context| view.set_peek_rows(arguments.get("rows"), context),
     )
 }
 
@@ -329,7 +356,7 @@ impl EditorView {
                 session.current = session.entries.len().saturating_sub(1);
                 session
             }
-            None => PeekSession { entries: vec![entry], current: 0 },
+            None => PeekSession { entries: vec![entry], current: 0, height: ActiveTheme::of(context).metrics.peek_view_height.get() },
         };
         self.peek = Some(session);
         match from_document.map(|asked| asked.pane) {
@@ -365,8 +392,25 @@ impl EditorView {
             height: theme.metrics.peek_strip_height.get(),
             render: Rc::new(move |window: &mut Window, app: &mut App| render_strip(&shown, window, app)),
         };
-        let embedded = EmbeddedEditor { editor: entry.editor.clone(), line, height: theme.metrics.peek_view_height.get(), strip: Some(strip) };
-        self.embed(embedded, context)
+        let embedded = EmbeddedEditor { editor: entry.editor.clone(), line, height: session.height, strip: Some(strip) };
+        self.embed(embedded, context)?;
+        self.set_embedded_resize(Rc::new(|rows, app| run_in_strip(PEEK_SET_HEIGHT, &CommandArguments::default().with("rows", rows.to_string()), app)));
+        Ok(())
+    }
+
+    /// Makes the peek view as many rows high as `rows` says, or as near to that as its limits let it (PEEK-027).
+    ///
+    /// # Errors
+    ///
+    /// Returns why nothing changes: `rows` is missing or no whole number, or the text of this document is not open.
+    fn set_peek_rows(&mut self, rows: Option<&str>, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let text = rows.ok_or_else(|| "The argument rows is missing.".to_owned())?;
+        let wanted: usize = text.parse().map_err(|_| format!("The height must be a whole number of rows, such as 20, not \"{text}\"."))?;
+        self.set_embedded_rows(wanted, context)?;
+        if let Some((session, height)) = self.peek.as_mut().zip(self.embedding.height()) {
+            session.height = height;
+        }
+        Ok(())
     }
 
     /// Shows the entry numbered `index`, counted from 0, in the peek view (PEEK-010).
@@ -519,7 +563,7 @@ fn file_name(location: &SymbolLocation) -> String {
     location.path.file_name().map_or_else(|| location.path.display().to_string(), |name| name.to_string_lossy().into_owned())
 }
 
-/// Runs the command `command` of a control in the strip.
+/// Runs the command `command` of a control in the strip, or of the bottom edge.
 fn run_in_strip(command: CommandId, arguments: &CommandArguments, app: &mut App) {
     let outcome = CommandDispatcher::run(command, arguments, app);
     tracing::debug!(%command, ?outcome, "a control of the peek view was used");

@@ -416,6 +416,7 @@ impl Render for EditorView {
         root.children(navigation_bar)
             .children(panes)
             .children(self.render_split_drag(context))
+            .children(self.render_embedded_drag(context))
             .children(self.zoom_menu.as_ref().map(|(popup, _)| popup.clone()))
             .children(self.context_menu.as_ref().map(|(popup, _)| popup.clone()))
             .children(navigation_popup)

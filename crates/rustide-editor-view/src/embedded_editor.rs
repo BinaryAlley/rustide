@@ -21,6 +21,7 @@ use crate::{
     EditorView,
     editor_geometry::{EditorGeometry, rows_to_hold, to_float},
     editor_view::STRUCTURE_DELAY,
+    embedded_drag::EmbeddedEdge,
     kept_view::KeptView,
     shared_language_document::SharedLanguageDocument,
     split_editor::SplitPane,
@@ -56,7 +57,10 @@ pub(crate) const EMBEDDED_KEY_CONTEXT: &str = "EmbeddedEditor";
 ///   room empty at those lines, because both panes show the same rows. The rows are those that the height takes at the zoom of the pane that shows the editor
 ///   inside, and the other pane draws them at its own zoom (SPLIT-022). The editor inside has the keyboard only while its pane has the focus. A feature that
 ///   embeds another editor in place of the one that is there gives that pane the focus first, with [`EditorView::focus_embedded_pane`], when the editor is to
-///   stay in its pane. Splitting the host leaves the editor inside in the lower pane, and removing the split in the pane that stays.
+///   stay in its pane. Splitting the host leaves the editor inside in the lower pane, and removing the split in the pane that stays;
+/// - another height when it asks for one with [`EditorView::set_embedded_rows`], within limits that leave the editor inside a few rows and keep it no higher
+///   than the host shows (PEEK-027). A feature that lets the user drag the bottom edge says so with [`EditorView::set_embedded_resize`] after each
+///   [`EditorView::embed`], and gets each step of a drag there, to run its command.
 ///
 /// It may rely on this: nothing of the editor inside is drawn while its room is scrolled out of view, opening it reads no file on the user interface
 /// thread, and typing in the host costs what it cost without it (PEEK-017). The file is read on behalf of whoever the [`FileAccess`] stands for that the
@@ -98,6 +102,8 @@ pub(crate) struct Embedding {
     inside: Option<InsideHost>,
     /// The editor embedded in this one.
     slot: Option<EmbeddedSlot>,
+    /// The bottom edge of the editor embedded in this one.
+    pub(crate) edge: EmbeddedEdge,
 }
 
 /// What an embedded editor knows about where it is.
@@ -179,12 +185,17 @@ impl Global for EmbeddedEditors {}
 impl Embedding {
     /// Returns what an editor has that is embedded in `host`, reads its file with `access` and shows `place`.
     fn inside(host: WeakEntity<EditorView>, access: FileAccess, place: SourcePosition) -> Self {
-        Self { inside: Some(InsideHost { host, access, place: Some(place), marked_block: None, followed: None }), slot: None }
+        Self { inside: Some(InsideHost { host, access, place: Some(place), marked_block: None, followed: None }), ..Self::default() }
     }
 
     /// Returns whether this is an embedded editor.
     pub(crate) const fn is_inside(&self) -> bool {
         self.inside.is_some()
+    }
+
+    /// Returns how high the editor embedded in this one is with its strip, in pixels.
+    pub(crate) fn height(&self) -> Option<f32> {
+        self.slot.as_ref().map(|slot| slot.embedded.height)
     }
 
     /// Returns what the one may do who asked for an embedded editor.
@@ -267,6 +278,7 @@ impl EditorView {
         }
         embedded.editor.update(context, |view, view_context| view.set_visibility(visibility, view_context));
         self.embedding.slot = Some(EmbeddedSlot { embedded, has_keyboard: true, wants_focus: true, leaves: false });
+        self.embedding.edge = EmbeddedEdge::default();
         self.show_embedded_in_focused_pane();
         self.reveal_embedded();
         context.notify();
@@ -277,13 +289,12 @@ impl EditorView {
     /// had it.
     pub fn remove_embedded(&mut self, context: &mut Context<'_, Self>) -> Option<EmbeddedEditor> {
         let slot = self.embedding.slot.take()?;
+        self.embedding.edge = EmbeddedEdge::default();
         if let Ok(model) = self.model_mut() {
             model.set_row_gap(None);
         }
         self.follow_rows();
-        // The pane of a split editor that is kept aside finds its lines now, as it does with every drawing, so that its state is right before the next one.
-        self.exchange_panes();
-        self.exchange_panes();
+        self.settle_other_pane();
         if slot.has_keyboard {
             self.wanted_focus = Some(TextSurfaceFocus::Text);
         }
@@ -295,6 +306,11 @@ impl EditorView {
     /// Returns the editor embedded in this one.
     pub fn embedded(&self) -> Option<&EmbeddedEditor> {
         self.embedding.slot.as_ref().map(|slot| &slot.embedded)
+    }
+
+    /// Returns the editor embedded in this one, to change what its feature said about it.
+    pub(crate) fn embedded_mut(&mut self) -> Option<&mut EmbeddedEditor> {
+        self.embedding.slot.as_mut().map(|slot| &mut slot.embedded)
     }
 
     /// Returns the line that the embedded editor stands below now, and how many rows of this editor it takes.
@@ -661,7 +677,8 @@ impl EditorView {
             .child(frame_line())
             .children(strip)
             .child(div().flex_1().min_h_0().child(slot.embedded.editor.clone()))
-            .child(frame_line());
+            .child(frame_line())
+            .children(self.render_embedded_edge(&theme.metrics, context));
         let margins = div().absolute().top(px(top)).left_0().w(px(geometry.text_left)).h(px(height)).occlude().on_any_mouse_down(Self::focusing(pane, context));
         vec![margins.into_any_element(), view.into_any_element()]
     }

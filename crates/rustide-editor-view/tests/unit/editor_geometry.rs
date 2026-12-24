@@ -4,8 +4,8 @@ use rustide_editor::{DisplayRow, EditorSettings, ZoomLevel};
 use rustide_theme::Theme;
 
 use crate::editor_geometry::{
-    EditorArea, EditorGeometry, InheritanceMarginPlace, columns_for_thumb, horizontal_thumb, mark_top, row_thumb, rows_to_hold, scroll_for_thumb, to_count,
-    to_float, vertical_thumb,
+    EditorArea, EditorGeometry, InheritanceMarginPlace, columns_for_thumb, height_of_rows, horizontal_thumb, mark_top, row_thumb, rows_to_hold,
+    scroll_for_thumb, to_count, to_float, vertical_thumb,
 };
 
 /// The character width the tests use at 100%.
@@ -360,6 +360,21 @@ fn rows_to_hold_when_zoomed_in_should_take_fewer_rows() {
     // Assert
     assert!(zoomed < normal, "{zoomed} rows at 200% and {normal} at 100%");
     assert!(zoomed >= normal / 2);
+}
+
+/// Covers PEEK-027: the height that a number of rows has is held by as many rows, at every zoom.
+#[test]
+fn height_of_rows_when_held_by_rows_again_should_take_as_many() {
+    let metrics = Theme::dark().metrics;
+    for percent in 20..=400 {
+        for rows in [1, 7, 22, 99, 1_000] {
+            // Act
+            let height = height_of_rows(rows, &metrics, ZoomLevel::new(percent));
+
+            // Assert
+            assert_eq!(rows_to_hold(height, &metrics, ZoomLevel::new(percent)), rows, "at {percent}%: {height}");
+        }
+    }
 }
 
 #[test]
