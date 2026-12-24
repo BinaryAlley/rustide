@@ -20,6 +20,12 @@ public sealed class CompletionSolution : IAsyncLifetime
     /// <summary>The path of the document the tests open: <c>App/Use.cs</c>.</summary>
     internal string DocumentPath => _solution.UseDocumentPath;
 
+    /// <summary>
+    /// The path of <c>Models/Shelf.cs</c>, a document of another project that references the same framework. A text opened
+    /// there must declare <c>Models.Shelf</c>, which other tests use.
+    /// </summary>
+    internal string OtherDocumentPath => _solution.PathOf("Models/Shelf.cs");
+
     public async ValueTask InitializeAsync()
     {
         Assert.True(MSBuildRegistration.TryRegister(_solution.SolutionFolder, out string? failure), failure);

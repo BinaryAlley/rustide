@@ -38,7 +38,7 @@ public sealed class LanguageWorkspaceWarmUpTests(CompletionSolution solution) : 
     {
         // Arrange (COMPLETION-181): a workspace of its own, so the first preparation, which also loads Roslyn's
         // completion, runs while the list is made and committed. Roslyn gives the items it caches the span of the
-        // latest list they were added to, so lists asked for elsewhere in the workspace must not move them.
+        // latest list they were added to, in any workspace, so neither the preparation nor other tests may move them.
         using SampleSolution sample = new();
         using LanguageWorkspace workspace = new();
         Assert.True(MSBuildRegistration.TryRegister(sample.SolutionFolder, out string? failure), failure);

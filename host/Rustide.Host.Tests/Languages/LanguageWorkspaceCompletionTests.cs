@@ -760,6 +760,28 @@ public sealed class LanguageWorkspaceCompletionTests(CompletionSolution solution
         Assert.Equal("StringBuilder", edited[(caret - "StringBuilder".Length)..caret]);
     }
 
+    /// <summary>Covers COMPLETION-023: Roslyn shares its items for types that are not imported between all lists of the process.</summary>
+    [Fact]
+    public async Task CommitCompletionAsync_WhenAListWasMadeElsewhereMeanwhile_ShouldStillReplaceTheWordAtTheCaret()
+    {
+        // Arrange (COMPLETION-023)
+        OpenedText opened = solution.Open(CompletionCode.InBody("        StrBu$$"));
+        CompletionEntry builder = CompletionResults.EntryOf(await CompleteAsync(opened, Invoked), "StringBuilder", "class");
+        (string otherText, uint otherPosition) = CompletionCode.WithoutCaret("namespace Models;\n\npublic class Shelf\n{\n    void Fill()\n    {\n        $$\n    }\n}\n");
+        solution.Workspace.OpenDocument(solution.OtherDocumentPath, 1, otherText);
+        CompletionOutcome elsewhere = await solution.Workspace.CompleteAsync(solution.OtherDocumentPath, 1, otherPosition, Invoked, TestContext.Current.CancellationToken);
+        CompletionResults.EntryOf(elsewhere, "StringBuilder", "class");
+
+        // Act
+        CompletionCommitOutcome outcome = await solution.Workspace.CommitCompletionAsync(solution.DocumentPath, opened.Version, builder.Id, null, TestContext.Current.CancellationToken);
+
+        // Assert
+        CompletionCommitOutcome.Committed committed = Assert.IsType<CompletionCommitOutcome.Committed>(outcome);
+        string edited = CompletionResults.Apply(opened.Text, committed.Edits);
+        Assert.Contains("        StringBuilder\n", edited, StringComparison.Ordinal);
+        Assert.DoesNotContain("StrBu\n", edited, StringComparison.Ordinal);
+    }
+
     /// <summary>Covers COMPLETION-068.</summary>
     [Fact]
     public async Task CommitCompletionAsync_WhenTheEntryIsASnippet_ShouldExpandItWithTheCaretInside()

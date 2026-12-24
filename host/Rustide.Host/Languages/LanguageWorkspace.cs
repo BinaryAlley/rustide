@@ -390,7 +390,7 @@ internal sealed class LanguageWorkspace : IDisposable
                 }
                 if (_documents.ContainsKey(path))
                 {
-                    _completionLists[path] = new LatestCompletionList(version, roslynDocument, items);
+                    _completionLists[path] = new LatestCompletionList(version, roslynDocument, list.Span, items);
                 }
             }
             return new CompletionOutcome.Completed((uint)list.Span.Start, (uint)list.Span.End, entries, list.SuggestionModeItem is not null);
@@ -950,9 +950,8 @@ internal sealed class LanguageWorkspace : IDisposable
     /// <summary>
     /// Asks Roslyn for the list a user invokes and the list a typed letter opens, in a method body of a scratch
     /// workspace with <paramref name="references"/>, and drops them, so that Roslyn's completion code is loaded and
-    /// compiled before the first list the frontend asks for. Not in the document's own workspace: Roslyn caches some
-    /// items in each workspace and gives each item the span of the latest list it was added to, so a list asked for
-    /// there would move the items of a list the frontend is showing.
+    /// compiled before the first list the frontend asks for. These lists move items that the list the frontend is showing
+    /// has too, which <see cref="TryGetLatestEntry"/> makes harmless.
     /// </summary>
     private static async Task LoadCompletionAsync(IEnumerable<MetadataReference> references, CancellationToken cancellationToken)
     {
@@ -990,12 +989,20 @@ internal sealed class LanguageWorkspace : IDisposable
         }
     }
 
+    /// <summary>
+    /// Finds an entry of the latest completion list of the document at <paramref name="path"/>. The returned item is a copy
+    /// that nobody else has, with the span of that list: Roslyn shares its items for types that are not imported between
+    /// all lists of the process, whatever their workspace, and moves them to the span of the list made last.
+    /// </summary>
     private bool TryGetLatestEntry(string path, uint entryId, [NotNullWhen(true)] out LatestCompletionList? list, [NotNullWhen(true)] out CompletionItem? item)
     {
         lock (_lock)
         {
-            if (_completionLists.TryGetValue(path, out list) && list.Items.TryGetValue(entryId, out item))
+            if (_completionLists.TryGetValue(path, out list) && list.Items.TryGetValue(entryId, out CompletionItem? shared))
             {
+                // Only a changed property makes a copy, and only a new list sets the span of its items.
+                item = shared.WithIsComplexTextEdit(!shared.IsComplexTextEdit).WithIsComplexTextEdit(shared.IsComplexTextEdit);
+                CompletionList.Create(list.Span, [item]);
                 return true;
             }
         }
@@ -1004,8 +1011,8 @@ internal sealed class LanguageWorkspace : IDisposable
         return false;
     }
 
-    // A document's latest completion list: the version and document it was made for, and its items by entry id.
-    private sealed record LatestCompletionList(ulong Version, Document Document, Dictionary<uint, CompletionItem> Items);
+    // A document's latest completion list: the version and document it was made for, the span it replaces, and its items by entry id.
+    private sealed record LatestCompletionList(ulong Version, Document Document, TextSpan Span, Dictionary<uint, CompletionItem> Items);
 
     private sealed record MirroredDocument(ulong Version, SourceText Text, DocumentId Id, bool IsLoose);
 }
