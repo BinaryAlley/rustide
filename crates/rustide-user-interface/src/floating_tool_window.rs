@@ -12,6 +12,7 @@ use crate::{
     focus_holder::FocusHolder,
     key_bindings::run_shortcut,
     modal_dialog::modal_blocker,
+    text_field_in_use::TextFieldInUse,
     to_color,
     tool_window_frame::{FramePlace, position_menu_items, render_group_frame},
     tool_window_in_use::ToolWindowFocusWatch,
@@ -59,6 +60,7 @@ impl FloatingToolWindow {
             context.subscribe_in(&docking, window, |this, _, event: &DockingEvent, window, context| match *event {
                 DockingEvent::FocusRequested(id) if this.holds(id, context) => {
                     this.focus(id, window, context);
+                    TextFieldInUse::go_on_in(window, context);
                     WindowActivation::follow_focus(window, context);
                 }
                 DockingEvent::PositionMenuRequested(id) => this.open_position_menu(id, window, context),

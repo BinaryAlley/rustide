@@ -503,6 +503,43 @@ fn run_when_a_text_field_has_the_focus_should_edit_its_text_and_leave_the_docume
     assert_eq!((shell.text().as_str(), shell.clipboard().as_deref()), ("one two", Some("ab")));
 }
 
+/// Covers MENUBAR-030: a command that shows a tool window whose box has the focus already leaves the focus there, so the rows go on acting on the box, also
+/// while the user works in another program. A box that keeps the focus of the main window is left alone while such a command shows a floating window.
+#[test]
+fn run_when_a_tool_window_is_shown_again_should_act_on_the_field_that_has_the_focus() {
+    for (is_active, is_floating) in [(true, false), (false, false), (false, true)] {
+        // Arrange
+        let mut shell = EditShell::new().expect("the workbench opens");
+        shell.open("notes.txt", "one two").expect("the file opens");
+        if is_floating {
+            shell.run("window.float", &[("toolWindow", "output")]);
+            shell.settle();
+        }
+        shell.window.update(|opened, _| opened.activate_window());
+        shell.dock_find_in_files();
+        shell.run("edit.find-in-files", &[]);
+        shell.settle();
+        shell.press("ctrl-a");
+        shell.window.simulate_input("ab");
+        if !is_active {
+            shell.window.deactivate_window();
+        }
+
+        // Act
+        let shown = shell.run(if is_floating { "view.output" } else { "edit.find-in-files" }, &[]);
+        shell.settle();
+        let deleted = shell.run("edit.delete", &[]);
+
+        // Assert
+        // The command that shows the window selects the text in its box, so Delete takes all of it.
+        let case = format!("active: {is_active}, floating: {is_floating}");
+        assert_eq!(shown, CommandOutcome::Completed, "case: {case}");
+        assert_eq!(deleted == CommandOutcome::Completed, !is_floating, "case: {case}: {deleted:?}");
+        assert_eq!(shell.state("find-in-files.window")["text"], if is_floating { "ab" } else { "" }, "case: {case}");
+        assert_eq!(shell.text(), "one two", "case: {case}");
+    }
+}
+
 /// Covers MENUBAR-030: in the tree the rows do nothing rather than change the document, but a command that names the document runs on it.
 #[test]
 fn run_when_the_tree_has_the_focus_should_change_the_document_only_when_it_is_named() {

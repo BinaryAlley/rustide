@@ -32,6 +32,7 @@ use crate::{
     pointer_capture::{DRAG_THRESHOLD, cancellable_pointer_capture},
     slid_out_place::SlidOutPlace,
     splitter_drag::{SizeLimits, SplitterDrag},
+    text_field_in_use::TextFieldInUse,
     to_color,
     tool_window_frame::{DragHandle, FramePlace, HandlePress, position_menu_items, render_group_frame, run_for},
     tool_window_in_use::ToolWindowFocusWatch,
@@ -236,6 +237,7 @@ impl DockArea {
         if let Some(registered) = service.tool_window(id) {
             let handle = registered.entry.focus_handle().clone();
             window.focus(&handle, context);
+            TextFieldInUse::go_on_in(window, context);
             WindowActivation::follow_focus(window, context);
         }
     }

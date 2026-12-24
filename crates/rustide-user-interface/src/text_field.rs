@@ -561,9 +561,11 @@ impl TextField {
         self.done.push(FieldStep { name, start: replaced.start, removed, inserted: inserted.to_owned(), anchor: self.anchor, head: self.head.offset });
     }
 
-    /// Tells the shell when the field gets or loses the focus, which decides whether the editing commands act on it.
+    /// Tells the shell when the field gets or loses the focus, which decides whether the editing commands act on it. A field that is not drawn does not notice
+    /// that it is no longer in use, so one that has the focus also tells it when the shell knows of no field.
     fn report_focus(&mut self, is_focused: bool, window: &Window, context: &mut Context<'_, Self>) {
-        if mem::replace(&mut self.was_focused, is_focused) == is_focused {
+        let is_unchanged = mem::replace(&mut self.was_focused, is_focused) == is_focused;
+        if is_unchanged && !(is_focused && TextFieldInUse::is_awaited_in(window, context)) {
             return;
         }
         let field = context.weak_entity();
