@@ -1600,7 +1600,7 @@ fn render_when_a_tab_is_double_clicked_should_only_activate_its_document() {
         open_all(&context, &["a.txt".to_owned(), "b.txt".to_owned(), "c.txt".to_owned()]);
         let mut window = open_window(&mut context, &documents);
         let position = tab_bounds(&mut window, "a.txt").expect("the first tab is drawn").center();
-        let status = context.read(|app| StatusMessage::text(app));
+        let status = context.read(StatusMessage::text);
 
         // Act
         for click_count in [1, 2] {
@@ -1613,7 +1613,7 @@ fn render_when_a_tab_is_double_clicked_should_only_activate_its_document() {
         let case = format!("with {modifiers:?}");
         assert_eq!(tabs(&context, &documents), (vec![file("a.txt"), file("b.txt"), file("c.txt")], Some(file("a.txt"))), "{case}");
         assert_eq!(context.windows().len(), 1, "{case}: no other window");
-        assert_eq!(context.read(|app| StatusMessage::text(app)), status, "{case}: no message");
+        assert_eq!(context.read(StatusMessage::text), status, "{case}: no message");
     }
 }
 
