@@ -186,7 +186,7 @@ const WINDOWS: [Row; 23] = [
 
 /// The rows of the New Breakpoint submenu (DEBUGRUN-013).
 const NEW_BREAKPOINT: &[Row] =
-    &[Row::later("debug.new-breakpoint-group"), Row::later("debug.new-function-breakpoint"), Row::later("debug.new-data-breakpoint")];
+    &[Row::Labelled(CommandId::new("debug.new-breakpoint-group"), "Breakpoint Group..."), Row::later("debug.new-function-breakpoint"), Row::later("debug.new-data-breakpoint")];
 
 /// The identifier of the group of [`START_ROWS`].
 const START_GROUP: &str = "debug.menu-start";

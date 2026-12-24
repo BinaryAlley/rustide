@@ -132,7 +132,7 @@ fn changing_shown_when_an_agent_has_no_permission_should_be_refused() {
 fn changing_shown_when_an_agent_has_the_permission_should_leave_other_files() {
     // Arrange
     let shell = shell_with_one_outside("Both").expect("the shell can be set up");
-    shell.choose_setting("debug.ask-before-deleting-all-breakpoints", json!(false));
+    shell.choose_setting("debug.confirm-delete-all-breakpoints", json!(false));
     let run = |id| shell.run_permitted(AGENT, id);
 
     // Act

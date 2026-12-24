@@ -63,7 +63,7 @@ pub(crate) const OPEN_NEW_MENU: CommandId = CommandId::new("breakpoints.open-new
 /// Toolbar: opens the menu Show Columns.
 pub(crate) const OPEN_COLUMNS_MENU: CommandId = CommandId::new("breakpoints.open-columns-menu");
 /// New: Breakpoint group.
-pub(crate) const NEW_GROUP: CommandId = CommandId::new("breakpoints.new-group");
+pub(crate) const NEW_GROUP: CommandId = CommandId::new("debug.new-breakpoint-group");
 /// New: Function Breakpoint, which does nothing yet.
 pub(crate) const NEW_FUNCTION: CommandId = CommandId::new("debug.new-function-breakpoint");
 /// New: Data Breakpoint, which does nothing yet.
@@ -181,7 +181,7 @@ pub(crate) const fn show_command() -> Command {
 /// Returns [`CommandError::DuplicateId`] when one of them is already registered.
 pub(crate) fn register_window_commands(app: &mut App, view: &Entity<BreakpointsView>, documents: &Entity<DocumentWell>) -> Result<(), CommandError> {
     for command in LATER_COMMANDS {
-        CommandDispatcher::register_placeholder(app, command)?;
+        CommandDispatcher::register(app, command, None)?;
     }
     register_row_commands(app, view)?;
     register_selected_commands(app, view)?;

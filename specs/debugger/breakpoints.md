@@ -132,7 +132,7 @@ those of [running-and-stepping.md](running-and-stepping.md).
 
   | Control | Command | Shortcut | Enabled |
   |---|---|---|---|
-  | New ▾, a text without an icon: Breakpoint group..., Function Breakpoint... (red), Data Breakpoint... (red) | `breakpoints.new-group`, `debug.new-function-breakpoint`, `debug.new-data-breakpoint` | Ctrl+G; Ctrl+K, B; none | always |
+  | New ▾, a text without an icon: Breakpoint group..., Function Breakpoint... (red), Data Breakpoint... (red) | `debug.new-breakpoint-group`, `debug.new-function-breakpoint`, `debug.new-data-breakpoint` | Ctrl+G; Ctrl+K, B; none | always |
   | — Delete | `breakpoints.delete` | Alt+F9, D | with a selected row |
   | — Delete All | `breakpoints.delete-shown` | | with a breakpoint shown |
   | Disable All; Enable All when all that are shown are disabled | `breakpoints.disable-shown`, `breakpoints.enable-shown` | | with a breakpoint shown |

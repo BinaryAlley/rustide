@@ -299,12 +299,12 @@ fn dialog_when_the_text_cannot_be_used_should_stay_open() {
     // Arrange
     let shell = shell_with_three().expect("the shell can be set up");
     let without = shell.run("breakpoints.confirm-dialog", &[]);
-    shell.run("breakpoints.new-group", &[]);
+    shell.run("debug.new-breakpoint-group", &[]);
 
     // Act
     shell.run("breakpoints.set-dialog-text", &[("text", "  ")]);
     let empty = (shell.run("breakpoints.confirm-dialog", &[]), field(&shell, "/dialog/canConfirm"));
-    let second = shell.run("breakpoints.new-group", &[]);
+    let second = shell.run("debug.new-breakpoint-group", &[]);
     shell.run("breakpoints.set-dialog-text", &[("text", "Good")]);
     let can_confirm = field(&shell, "/dialog/canConfirm");
     let cancelled = shell.run("breakpoints.cancel-dialog", &[]);
@@ -399,7 +399,7 @@ fn delete_shown_when_confirmed_should_delete_what_the_search_leaves() {
     let CommandOutcome::Asked { question } = &outcome else { panic!("{outcome:?}") };
     shell.run("window.answer-question", &[("question", &question.to_string()), ("answer", "yes")]);
     shell.run("breakpoints.search", &[("text", "")]);
-    shell.choose_setting("debug.ask-before-deleting-all-breakpoints", json!(false));
+    shell.choose_setting("debug.confirm-delete-all-breakpoints", json!(false));
     let left = shell.rows();
     let at_once = shell.run("breakpoints.delete-shown", &[]);
 
