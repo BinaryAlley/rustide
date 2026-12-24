@@ -312,6 +312,13 @@ impl ExplorerTree {
         self.rows.collapse_all();
     }
 
+    /// Selects the nearest node above the selected one that has a row, when the selected one has none (SETOOL-007).
+    pub(crate) fn select_shown(&mut self) {
+        if let Some(node_id) = self.key_row().and_then(|row| self.node_at(row)) {
+            self.selected = self.key_of(node_id);
+        }
+    }
+
     /// Collapses the node `node_id` and every node below it (SECTX-003).
     pub(crate) fn collapse_descendants(&mut self, node_id: NodeId) {
         if Some(node_id) == self.rows.tree().root() {

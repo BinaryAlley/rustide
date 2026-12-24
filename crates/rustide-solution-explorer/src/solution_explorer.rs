@@ -852,12 +852,15 @@ impl SolutionExplorer {
         context.notify();
     }
 
-    /// Collapses every node of the tree shown except the root (SETOOL-007, SESEARCH-051).
+    /// Collapses every node of the tree shown except the root. When that hides the selected node, the nearest one above it that is shown is selected
+    /// (SETOOL-007, SESEARCH-051).
     fn collapse_all(&mut self, context: &mut Context<'_, Self>) {
         if let Ok(tree) = self.shown_tree_mut() {
             tree.collapse_all();
+            tree.select_shown();
         }
         self.expanding = None;
+        self.follow_selection(context);
         self.refresh_rows(context);
     }
 
