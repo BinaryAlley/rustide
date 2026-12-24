@@ -645,6 +645,8 @@ fn options_settings_when_read_should_name_the_page_only_of_the_settings_that_are
     assert_eq!(listed.len(), registered.len());
     let on_a_page = listed.iter().filter(|setting| !text(setting, "name").starts_with("mcp.") && setting.get("page") != Some(&Value::Null));
     let expected: Vec<&str> = [
+        "completion-list.show-item-filters",
+        "completion-list.show-unimported-items",
         "containers.confirm-before-pruning-containers",
         "containers.confirm-before-pruning-images",
         "containers.confirm-before-removing-a-container",

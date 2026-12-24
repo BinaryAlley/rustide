@@ -905,6 +905,26 @@ fn toggle_expander_when_one_letter_is_typed_should_add_the_matching_items_then_r
     assert!(!session.is_expander_enabled());
 }
 
+/// Covers COMPLETION-162: a list that opens without the items of other namespaces gets them only from the expander.
+#[test]
+fn turn_expander_off_when_run_should_leave_the_items_out_until_the_expander_is_toggled() {
+    // Arrange
+    let history = CompletionHistory::new();
+    let mut session = session_with(&MIXED_NAMES, "P");
+
+    // Act
+    session.turn_expander_off(&history);
+    session.set_filter_text("Pa", &history);
+    let names_while_off: Vec<String> = shown_names(&session).into_iter().map(str::to_owned).collect();
+    let is_enabled = session.is_expander_enabled();
+    session.toggle_expander(&history);
+
+    // Assert
+    assert!(!is_enabled);
+    assert!(!names_while_off.contains(&"Partitioner".to_owned()), "{names_while_off:?}");
+    assert_eq!(shown_names(&session), ["Partitioner"]);
+}
+
 /// Covers COMPLETION-032: of these items only those that match are shown for one letter.
 #[test]
 fn toggle_expander_when_no_name_begins_with_the_letter_should_not_show_items_from_unimported_namespaces() {

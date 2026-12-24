@@ -402,7 +402,7 @@ impl Render for EditorView {
         let navigation_bar = self.render_navigation_bar(&theme, window, context);
         let panes = self.render_panes(&theme, window, context);
         let navigation_popup = self.render_navigation_popup(&theme, window, context);
-        let completion_list = self.render_completion_list(&theme, window);
+        let completion_list = self.render_completion_list(&theme, window, context);
         let information = self.render_information(&theme, window, context);
         let inheritance_menu = self.inheritance_menu.as_ref().map(|(popup, _)| popup.clone());
         root.children(navigation_bar)

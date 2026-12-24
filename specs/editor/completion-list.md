@@ -385,6 +385,9 @@ distinct drawing can be made; the same icons are used on the filter buttons (COM
   in the list, and not filled when they are off or have not been added (observed: off for one-letter filters; Alt+A
   removed them and Alt+A again restored them). Pressed while they have not been added yet, it adds them (observed). It is
   on by default (public documentation).
+  - Whether it is on when a list opens is the setting `completion-list.show-unimported-items`, on by default (options page,
+    "Show items from unimported namespaces"; OPTCSHARP-012), which agents may change. With the setting off, the expander
+    still adds the items to the open list (decision).
 - **COMPLETION-163** — Pointing at a button, the expander too, fills it with THEMEDARK-097 and, after a moment, shows a
   tooltip below it naming what the button does and its key in parentheses (observed). A button held down with the mouse
   looks the same, and it acts when the mouse button is let go on it (observed 2026-12-24, answer 12); let go elsewhere, it
@@ -402,6 +405,10 @@ distinct drawing can be made; the same icons are used on the filter buttons (COM
   on an empty statement); its key is Alt+J. It needs the language host to say of each item whether its type fits, which the
   protocol does not have: the host only says which single item is preselected. Its icon is to be our own drawing (AGENTS.md
   rule 16). Until then Rustide has neither the button nor the key.
+
+- **COMPLETION-165** — The setting `completion-list.show-item-filters`, on by default (options page, "Show completion item
+  filters"; OPTCSHARP-012), which agents may change, says whether lists have the filter bar. Without the bar the keys of
+  COMPLETION-163 and their commands work as before, and the list is as wide as its rows need (decision).
 
 ### Suggestions ranked by a model
 

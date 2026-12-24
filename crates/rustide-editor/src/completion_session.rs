@@ -319,6 +319,13 @@ impl CompletionSession {
         self.refilter(history, previous);
     }
 
+    /// Leaves out the items from namespaces that are not imported until the expander adds them (COMPLETION-162).
+    pub fn turn_expander_off(&mut self, history: &CompletionHistory) {
+        self.unimported_items = UnimportedItems::Off;
+        let previous = self.selected_index();
+        self.refilter(history, previous);
+    }
+
     /// Returns what `key` does to the list (COMPLETION-066, COMPLETION-067, COMPLETION-082).
     pub fn decide(&self, key: CompletionKey) -> KeyDecision {
         let is_full = matches!(self.selection, Some(CompletionSelection::Full(_)));

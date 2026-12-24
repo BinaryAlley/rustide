@@ -378,14 +378,16 @@ that. Each page is built in a round of its own. How to read the tables is explai
   | Completion | ↳ Show completion list after a character is deleted | check box | off | depends on the one above (inferred) | — | as off (COMPLETION-012) |
   | Completion | Automatically show completion list in argument lists | check box | on | — | — | as on (COMPLETION-005) |
   | Completion | Highlight matching portions of completion list items | check box | on | — | — | as on (COMPLETION-041) |
-  | Completion | Show completion item filters | check box | on | — | — | as on (COMPLETION-160) |
+  | Completion | Show completion item filters | check box | on | — | — | `completion-list.show-item-filters` (COMPLETION-165) |
   | Completion | Automatically complete statement on semicolon | check box | on | — | — | not decided by COMPLETION-066 |
   | Completion | Snippets behavior | radio buttons (new) | Always include snippets | Never include snippets; Always include snippets; Include snippets when ?-Tab is typed after an identifier | — | as seen (COMPLETION-024) |
   | Completion | Enter key behavior: | radio buttons (new) | Never add new line on enter | Never add new line on enter; Only add new line on enter after end of fully typed word; Always add new line on enter | whether Enter also breaks the line after it has completed a word | as seen (COMPLETION-067) |
   | Completion | Show name suggestions | check box | on | — | suggests names for new variables | as on (COMPLETION-009) |
-  | Completion | Show items from unimported namespaces | check box | on | — | — | as on (COMPLETION-023, COMPLETION-162) |
+  | Completion | Show items from unimported namespaces | check box | on | — | — | `completion-list.show-unimported-items` (COMPLETION-162) |
   | Completion | Tab twice to insert arguments (experimental) | check box | off | — | writes a call with its arguments | as off |
   | Completion | Show new snippet experience (experimental) | check box | on | — | — | leave out: about the product's change from an old to a new way |
+
+  The page exists with the settings that Rustide has; the others come with what they change.
 
   The choice between completion mode and suggestion mode is on Text Editor > Advanced (OPTEDITOR-002, OPTIONS-079).
 

@@ -13,12 +13,13 @@ use rustide_editor::{COMPLETION_PAGE_ROWS, CompletionSelection, CompletionSessio
 use rustide_language::{Accessibility, CompletionItem, CompletionItemKind};
 use rustide_text::ByteOffset;
 use rustide_theme::{Theme, ThemeColor, ThemeColors};
-use rustide_user_interface::{CommandDispatcher, icon_of_size, to_color, to_pixels};
+use rustide_user_interface::{CommandDispatcher, SettingsRegistry, icon_of_size, to_color, to_pixels};
 
 use crate::{
     EditorView,
     completion_commands::{CompletionAction, completion_commands},
     completion_description::CompletionDescriptionBox,
+    completion_settings::SHOW_ITEM_FILTERS,
     editor_geometry::{row_thumb, to_float},
 };
 
@@ -54,7 +55,7 @@ impl WordPlace {
 impl EditorView {
     /// Returns the completion list with the description of its selected item, placed at the word being completed and as large as the text is zoomed
     /// (COMPLETION-109), or `None` while no list is open or before the editor has been drawn.
-    pub(crate) fn render_completion_list(&self, theme: &Theme, window: &Window) -> Option<AnyElement> {
+    pub(crate) fn render_completion_list(&self, theme: &Theme, window: &Window, app: &App) -> Option<AnyElement> {
         let drawing = self.completion_for_drawing()?;
         let word = self.place_of_word(drawing.word.start)?;
         let scale = self.geometry?.scale;
@@ -78,26 +79,26 @@ impl EditorView {
             .text_size(to_pixels(theme.fonts.user_interface_size))
             .children(session.typed_text_row().map(|typed| typed_text_row(typed, session.selection(), &theme)))
             .child(rows(session, &theme, window))
-            .child(filter_bar(session, &theme, window))
+            .children(SettingsRegistry::get(app, &SHOW_ITEM_FILTERS).then(|| filter_bar(session, &theme, window)))
             .into_any_element();
         let description = drawing.description.map(|shown| CompletionDescriptionBox::new(shown, &theme));
         let gap = to_pixels(theme.metrics.completion_gap_below_line);
         let rows_above = drawing.described_row + usize::from(session.typed_text_row().is_some());
         let row_offset = px(theme.metrics.completion_border_width.get() + to_float(rows_above) * theme.metrics.completion_row_height.get());
         let placed = canvas(
-            move |_, prepaint_window, app| {
+            move |_, prepaint_window, prepaint_app| {
                 let largest = Size::new(AvailableSpace::MaxContent, AvailableSpace::MaxContent);
-                let taken = list.layout_as_root(largest, prepaint_window, app);
+                let taken = list.layout_as_root(largest, prepaint_window, prepaint_app);
                 widest.set(widest.get().max(f32::from(taken.width) / scale));
                 let origin = word.list_origin(taken, gap, room);
-                list.prepaint_at(origin, prepaint_window, app);
-                let placed_box = description.and_then(|shown| shown.place(Bounds::new(origin, taken), origin.y + row_offset, prepaint_window, app));
+                list.prepaint_at(origin, prepaint_window, prepaint_app);
+                let placed_box = description.and_then(|shown| shown.place(Bounds::new(origin, taken), origin.y + row_offset, prepaint_window, prepaint_app));
                 (list, placed_box)
             },
-            |_, (mut drawn_list, drawn_description), paint_window, app| {
-                drawn_list.paint(paint_window, app);
+            |_, (mut drawn_list, drawn_description), paint_window, paint_app| {
+                drawn_list.paint(paint_window, paint_app);
                 if let Some(mut element) = drawn_description {
-                    element.paint(paint_window, app);
+                    element.paint(paint_window, paint_app);
                 }
             },
         );

@@ -12,6 +12,7 @@ use rustide_language::{
 use rustide_syntax::Classification;
 use rustide_testkit::Override;
 use rustide_text::{ByteOffset, TextEdit};
+use rustide_user_interface::{GroupPlace, OptionsEntry, StateRegistry, register_options_entry};
 use serde_json::{Value, json};
 
 use crate::editor_fixture::EditorFixture;
@@ -24,6 +25,15 @@ const DEFAULT_MODE: &str = "completion-list.default-mode";
 
 /// The setting that keeps the mode in use when Rustide was last closed (COMPLETION-080).
 const LAST_MODE: &str = "completion-list.last-mode";
+
+/// The setting that says whether lists open with the items of namespaces that are not imported.
+const SHOW_UNIMPORTED_ITEMS: &str = "completion-list.show-unimported-items";
+
+/// The setting that says whether lists have the filter bar.
+const SHOW_ITEM_FILTERS: &str = "completion-list.show-item-filters";
+
+/// The page of the options window with the settings of the completion list.
+const COMPLETION_PAGE: &str = "text-editor.c-sharp.completion-list";
 
 /// The key context of the commands that work only while the completion list is open.
 const LIST_CONTEXT: &str = "Editor && CompletionList";
@@ -1838,6 +1848,60 @@ fn toggle_expander_when_one_letter_is_typed_should_add_the_items_of_namespaces_n
     assert_eq!(outcome, CommandOutcome::Completed);
     assert!(shown_texts(&fixture).contains(&"Plane".to_owned()), "{:?}", shown_texts(&fixture));
     assert_eq!(expander(&fixture), Some((true, true)));
+}
+
+/// Covers COMPLETION-162: the setting decides how a list opens, and the expander still changes the open one.
+#[test]
+fn insert_text_when_unimported_items_are_chosen_or_not_should_open_the_list_with_or_without_them() {
+    for is_shown in [true, false] {
+        // Arrange
+        let fixture = EditorFixture::new().expect("the shell can be set up");
+        let mut item_fixture = CompletionItemFixture::default();
+        let mut items = garden_items(&mut item_fixture);
+        items.push(unimported_plane(&mut item_fixture));
+        let service = service_offering(items);
+        open_with_caret(&fixture, &service, GARDEN, body()).expect("the file opens");
+        fixture.choose_setting(SHOW_UNIMPORTED_ITEMS, json!(is_shown));
+
+        // Act
+        fixture.type_text("Pl");
+        let opened = (shown_texts(&fixture).contains(&"Plane".to_owned()), expander(&fixture));
+        fixture.run("completion.toggle-expander", &[]);
+
+        // Assert
+        assert_eq!(opened, (is_shown, Some((is_shown, is_shown))), "{is_shown}");
+        assert_eq!(shown_texts(&fixture).contains(&"Plane".to_owned()), !is_shown, "{is_shown}: the expander changes the open list");
+    }
+}
+
+/// Covers OPTCSHARP-012: the settings on Text Editor > C# > Completion List, which agents may change.
+#[test]
+fn options_page_should_show_the_completion_settings_in_their_group() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    fixture.context.update(|app| {
+        for (id, name, parent, place) in [("text-editor", "Text Editor", None, None), ("text-editor.c-sharp", "C#", Some("text-editor"), Some(10))] {
+            let entry = OptionsEntry { id, name, parent, place: place.map(GroupPlace::new), search_words: &[] };
+            register_options_entry(app, entry).expect("the option entry is new");
+        }
+    });
+
+    // Act
+    let outcome = fixture.run("tools.options", &[("page", COMPLETION_PAGE)]);
+
+    // Assert
+    assert_eq!(outcome, CommandOutcome::Completed);
+    let window = fixture.context.read(|app| StateRegistry::read(app, "options.window")).unwrap_or(Value::Null);
+    assert_eq!(window.pointer("/contents/0/heading"), Some(&json!("Completion")));
+    let settings = fixture.context.read(|app| StateRegistry::read(app, "options.settings")).unwrap_or(Value::Null);
+    let labels = [(SHOW_ITEM_FILTERS, "Show completion item filters"), (SHOW_UNIMPORTED_ITEMS, "Show items from unimported namespaces")];
+    for (index, (name, label)) in labels.into_iter().enumerate() {
+        let item = window.pointer(&format!("/contents/0/items/{index}")).cloned().unwrap_or(Value::Null);
+        let shown = ["setting", "label", "value"].map(|field| item.get(field).cloned().unwrap_or(Value::Null));
+        assert_eq!(shown, [json!(name), json!(label), json!(true)], "{item}");
+        let listed = settings.as_array().and_then(|all| all.iter().find(|setting| setting.get("name") == Some(&json!(name)))).cloned().unwrap_or(Value::Null);
+        assert_eq!((listed.get("page"), listed.get("isForUserOnly")), (Some(&json!(COMPLETION_PAGE)), Some(&json!(false))), "{listed}");
+    }
 }
 
 /// Covers COMPLETION-162 and COMPLETION-164.

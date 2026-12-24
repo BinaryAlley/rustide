@@ -24,7 +24,7 @@ use serde_json::{Value, json};
 use crate::{
     EditorView,
     completion_commands::CompletionAction,
-    completion_settings::{DEFAULT_COMPLETION_MODE, DefaultCompletionMode, LAST_COMPLETION_MODE, register_completion_settings},
+    completion_settings::{DEFAULT_COMPLETION_MODE, DefaultCompletionMode, LAST_COMPLETION_MODE, SHOW_UNIMPORTED_ITEMS, register_completion_settings},
     editor_commands::{CaretAction, CaretTarget, EditAction, EditorAction},
     editor_view::report,
 };
@@ -345,7 +345,14 @@ impl EditorView {
         let Some(model) = self.model() else { return };
         let filter_text = model.snapshot().text_in(range.clone()).ok().map_or_else(String::new, Cow::into_owned);
         let mode = context.try_global::<CompletionPreferences>().map_or_else(CompletionMode::default, |preferences| preferences.mode);
-        let session = with_history(context, |history| CompletionSession::open(list, &filter_text, pending.opening, mode, history));
+        let has_unimported_items = SettingsRegistry::get(context, &SHOW_UNIMPORTED_ITEMS);
+        let session = with_history(context, |history| {
+            let mut opened = CompletionSession::open(list, &filter_text, pending.opening, mode, history);
+            if !has_unimported_items {
+                opened.turn_expander_off(history);
+            }
+            opened
+        });
         if session.shown_items().is_empty() {
             return;
         }

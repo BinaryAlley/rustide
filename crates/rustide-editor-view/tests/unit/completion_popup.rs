@@ -15,12 +15,15 @@ use rustide_language::{
 use rustide_syntax::Classification;
 use rustide_testkit::Override;
 use rustide_theme::{Theme, ThemeColor};
-use rustide_user_interface::{ActiveTheme, CommandDispatcher, DocumentWell, SolutionService, StatusMessage, register_shell_commands};
+use rustide_user_interface::{ActiveTheme, CommandDispatcher, DocumentWell, SettingsRegistry, SolutionService, StatusMessage, register_shell_commands};
 use rustide_workspace::HostLaunchOptions;
 use serde_json::Value;
 use tempfile::TempDir;
 
-use crate::{EditorView, LanguageSupport, completion_popup::dimmed_glyph_opacity, editor_commands::target_editor, register_language, register_text_editor};
+use crate::{
+    EditorView, LanguageSupport, completion_popup::dimmed_glyph_opacity, completion_settings::SHOW_ITEM_FILTERS, editor_commands::target_editor,
+    register_language, register_text_editor,
+};
 
 /// A window's root view that shows an editor.
 struct EditorHost {
@@ -666,6 +669,27 @@ fn dimmed_glyph_opacity_when_drawn_over_the_list_should_give_the_dimmed_color() 
     let (fill, glyph) = (brightness(colors.completion_list_fill), brightness(colors.completion_item_text));
     let drawn = fill + (glyph - fill) * f64::from(opacity);
     assert!((drawn - brightness(colors.completion_filter_button_dimmed)).abs() < 1.0, "{opacity} draws {drawn}");
+}
+
+/// Covers COMPLETION-165: without the bar the list is as wide as its rows need, and the commands of the buttons still work.
+#[test]
+fn render_completion_list_when_the_filter_bar_is_not_wanted_should_draw_none() {
+    for is_wanted in [true, false] {
+        // Arrange
+        let mut context = TestAppContext::single();
+        let mut shown = show(&mut context, GARDEN, body(), garden_items()).expect("the file opens");
+        shown.type_text("pl");
+        let with_the_bar = shown.list_bounds();
+
+        // Act
+        shown.window.update(|_, app| SettingsRegistry::set(app, &SHOW_ITEM_FILTERS, is_wanted));
+
+        // Assert
+        assert_eq!(shown.bounds("completion-filter-bar").is_some(), is_wanted);
+        assert_eq!(shown.list_bounds().size.height == with_the_bar.size.height, is_wanted);
+        shown.run("completion.filter-methods", &[]);
+        assert_eq!(shown.list().pointer("/items").and_then(Value::as_array).map(Vec::len), Some(1), "{is_wanted}: the command filters");
+    }
 }
 
 #[test]
