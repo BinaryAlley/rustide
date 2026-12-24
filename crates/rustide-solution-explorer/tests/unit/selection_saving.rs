@@ -2,6 +2,7 @@
 
 use std::{path::Path, sync::Arc};
 
+use rustide_user_interface::SelectedKind;
 use rustide_workspace::{NodeId, SolutionFile, SolutionSession, SolutionTree};
 
 use crate::selection_saving::SelectionSaving;
@@ -54,6 +55,31 @@ fn new_when_a_node_is_selected_should_name_it_by_its_file_and_say_whether_it_can
         // Assert
         assert_eq!(selection.name().as_ref(), name, "case: {case}");
         assert_eq!(selection.is_savable(), is_savable, "case: {case}");
+    }
+}
+
+/// Covers MENUBAR-052: the menus take a project that failed to load for a project, and what is neither a file nor a project for something else.
+#[test]
+fn selected_kind_when_a_node_is_selected_should_say_what_the_menus_take_it_for() {
+    // Arrange
+    let cases = [
+        (false, "Solution ", SelectedKind::Other),
+        (false, "Shop", SelectedKind::Project),
+        (true, "Shop", SelectedKind::Project),
+        (false, "docs", SelectedKind::Other),
+        (false, "readme", SelectedKind::File),
+    ];
+
+    for (is_failed, text, expected) in cases {
+        let tree = tree(is_failed).expect("the solution is valid");
+        let node_id = node_called(&tree, text).expect("the solution has the node");
+        let selection = SelectionSaving::new(tree, node_id).expect("the node is in the tree");
+
+        // Act
+        let kind = selection.selected_kind();
+
+        // Assert
+        assert_eq!(kind, expected, "case: {text}, failed to load: {is_failed}");
     }
 }
 

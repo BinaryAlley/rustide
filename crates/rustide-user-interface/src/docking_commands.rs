@@ -8,9 +8,10 @@ use rustide_commands::{Command, CommandArguments, CommandError, CommandId, Comma
 
 use crate::{
     CommandDispatcher, CommandHandler, DefaultPlace, DockTarget, DockingEvent, DockingService, FloatingBounds, FloatingHost, ModalDialog, Monitor, MonitorId,
-    NavigationService, RegisteredToolWindow, Setting, SettingsRegistry, StateRegistry, ToolWindowEditCommands, ToolWindowEntry, ToolWindowId, ToolWindowText,
-    WindowActivation, dock_layout::LEAST_PANE_SHARE, dock_node::FLOATING_ORIGIN, document_commands::activating, document_editors::activate_again,
-    save_service::SaveService, splitter_share::share_argument_from, tool_window_in_use::ToolWindowInUse, window_menu::register_window_menu,
+    NavigationService, RegisteredToolWindow, SelectedKind, Setting, SettingsRegistry, StateRegistry, ToolWindowEditCommands, ToolWindowEntry, ToolWindowId,
+    ToolWindowText, WindowActivation, dock_layout::LEAST_PANE_SHARE, dock_node::FLOATING_ORIGIN, document_commands::activating,
+    document_editors::activate_again, save_service::SaveService, splitter_share::share_argument_from, tool_window_in_use::ToolWindowInUse,
+    window_menu::register_window_menu,
 };
 
 /// Float: the active tool window floats in its own window (DOCK-021, DOCK-023).
@@ -401,7 +402,8 @@ fn register_own_window_commands(app: &mut App, docking: &Entity<DockingService>)
 /// [`NavigationService`]): showing it or clicking into it records it as a place. While the user works in a tool window
 /// registered [`RegisteredToolWindow::with_saving`], Save Selected Items applies to what is selected in it (see
 /// [`crate::ToolWindowSaving`]). With [`RegisteredToolWindow::with_edit_commands`], rows of the Edit menu run commands of the tool window in the same way,
-/// and with [`RegisteredToolWindow::with_text`] its text can be searched.
+/// and with [`RegisteredToolWindow::with_text`] its text can be searched. One whose items are files and projects says with
+/// [`RegisteredToolWindow::with_selected_kind`] which are selected, and the rows of the menus that are about such an item go by it.
 ///
 /// Esc in a tool window goes to the active document ([`GO_TO_ACTIVE_DOCUMENT`]), and the window does nothing for that. What has Esc first in it, such as an
 /// open list or the text of a search box, handles the key and stops its propagation. A drag that [`crate::pointer_capture`] follows does so by itself.
@@ -440,7 +442,10 @@ pub fn add_tool_window(app: &mut App, docking: &Entity<DockingService>, id: Tool
         NavigationService::add_tool_window(app, id, tool_window.entry.tab_title().clone(), navigation);
     }
     SaveService::add_tool_window(app, id, &tool_window);
-    ToolWindowEditCommands::add_tool_window(app, id, tool_window.edit_commands);
+    ToolWindowEditCommands::add_tool_window(app, id, tool_window.edit_commands, tool_window.project_edit_commands);
+    if let Some(reader) = tool_window.selected_kind.clone() {
+        SelectedKind::add_tool_window(app, id, reader);
+    }
     if let Some(text) = tool_window.text.clone() {
         ToolWindowText::add_tool_window(app, id, text);
     }
@@ -478,6 +483,8 @@ pub fn tool_window(entry: ToolWindowEntry, default_place: impl Into<DefaultPlace
         entry,
         default_place: default_place.into(),
         edit_commands: &[],
+        project_edit_commands: None,
+        selected_kind: None,
         navigation: None,
         saving: None,
         savable_check: None,

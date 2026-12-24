@@ -5,14 +5,15 @@ use std::collections::BTreeMap;
 use gpui::{App, Global};
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
 
-use crate::{CommandDispatcher, ToolWindowId};
+use crate::{CommandDispatcher, SelectedKind, ToolWindowId};
 
 /// What the rows of the Edit menu that act on what the user works in do in a tool window (MENUBAR-030): the tool window's own commands for them.
 ///
 /// This is the editing extension point of tool windows. Its contract:
 ///
 /// - A tool window is registered with pairs of an Edit menu command, such as `edit.select-all`, and its own command for it
-///   ([`crate::RegisteredToolWindow::with_edit_commands`]). Cut, Copy, Paste, Duplicate, Delete and Select All ask for them.
+///   ([`crate::RegisteredToolWindow::with_edit_commands`]). Cut, Copy, Paste, Duplicate, Delete and Select All ask for them. It can have others for while
+///   projects are selected in it ([`crate::RegisteredToolWindow::with_project_edit_commands`]).
 /// - While the user works in the tool window, also while the menu is open, the row runs the tool window's command without arguments, and is enabled when that
 ///   command is implemented and enabled. A row that the tool window names no command for is disabled, and never changes the document behind it.
 /// - In a text field inside the tool window the rows act on the text, not on the tool window.
@@ -23,9 +24,18 @@ pub struct ToolWindowEditCommands {
     commands: &'static [(CommandId, CommandId)],
 }
 
-/// The commands of each tool window that registered some.
+/// The commands of a tool window for the Edit menu.
+#[derive(Debug, Clone, Copy)]
+struct EditCommandsBySelection {
+    /// The usual ones.
+    usual: &'static [(CommandId, CommandId)],
+    /// Those for selected projects, unless they are the usual ones.
+    of_projects: Option<&'static [(CommandId, CommandId)]>,
+}
+
+/// The commands of each tool window that was registered.
 #[derive(Debug, Default)]
-struct RegisteredEditCommands(BTreeMap<ToolWindowId, &'static [(CommandId, CommandId)]>);
+struct RegisteredEditCommands(BTreeMap<ToolWindowId, EditCommandsBySelection>);
 
 impl Global for RegisteredEditCommands {}
 
@@ -54,13 +64,24 @@ impl ToolWindowEditCommands {
         }
     }
 
-    /// Makes the tool window `id` answer Edit menu commands with `commands`.
-    pub(crate) fn add_tool_window(app: &mut App, id: ToolWindowId, commands: &'static [(CommandId, CommandId)]) {
-        app.default_global::<RegisteredEditCommands>().0.insert(id, commands);
+    /// Makes the tool window `id` answer Edit menu commands with `usual`, and with `of_projects` while projects are selected in it, if there are such.
+    pub(crate) fn add_tool_window(
+        app: &mut App,
+        id: ToolWindowId,
+        usual: &'static [(CommandId, CommandId)],
+        of_projects: Option<&'static [(CommandId, CommandId)]>,
+    ) {
+        app.default_global::<RegisteredEditCommands>().0.insert(id, EditCommandsBySelection { usual, of_projects });
     }
 
-    /// Returns the commands of the tool window `id`, which may be none.
+    /// Returns the commands of the tool window `id` for what is selected in it now, which may be none.
     pub(crate) fn of_tool_window(app: &App, id: ToolWindowId) -> Self {
-        Self { commands: app.try_global::<RegisteredEditCommands>().and_then(|registered| registered.0.get(&id).copied()).unwrap_or_default() }
+        let Some(registered) = app.try_global::<RegisteredEditCommands>().and_then(|all| all.0.get(&id).copied()) else { return Self { commands: &[] } };
+        let of_projects = registered.of_projects.filter(|_| SelectedKind::in_tool_window(app, id) == Some(SelectedKind::Project));
+        Self { commands: of_projects.unwrap_or(registered.usual) }
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/tool_window_edit_commands.rs"]
+mod tests;

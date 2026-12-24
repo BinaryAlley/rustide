@@ -6,7 +6,8 @@ use gpui::App;
 use rustide_commands::{AgentAccess, Command, CommandError, CommandId, MenuItem, PermissionNeed};
 
 use crate::{
-    CommandDispatcher, READ_THE_CLIPBOARD, REDO, REDO_LAST_GLOBAL_ACTION, UNDO, UNDO_LAST_GLOBAL_ACTION, active_document, menu_group::set_submenu_visibility,
+    CommandDispatcher, READ_THE_CLIPBOARD, REDO, REDO_LAST_GLOBAL_ACTION, SelectedKind, UNDO, UNDO_LAST_GLOBAL_ACTION, active_document,
+    menu_group::set_submenu_visibility,
 };
 
 /// One row of the Edit menu as written in the spec: a command, a submenu or a separator.
@@ -263,6 +264,13 @@ pub(crate) fn register_edit_menu_commands(app: &mut App) -> Result<(), CommandEr
     for id in ONLY_WITH_DOCUMENT {
         CommandDispatcher::set_visibility(app, CommandId::new(id), Rc::new(|listed_app| active_document(listed_app).is_some()));
     }
+    // The text editor brings both commands. Projects are not copied, and they are removed from the solution rather than deleted.
+    CommandDispatcher::set_visibility(app, CommandId::new("edit.copy"), Rc::new(|listed_app| !SelectedKind::is_project_edited(listed_app)));
+    CommandDispatcher::set_label(
+        app,
+        CommandId::new("edit.delete"),
+        Rc::new(|named_app| if SelectedKind::is_project_edited(named_app) { "Remove".into() } else { "Delete".into() }),
+    );
     for label in SUBMENUS_ONLY_WITH_DOCUMENT {
         set_submenu_visibility(app, label, Rc::new(|listed_app| active_document(listed_app).is_some()));
     }

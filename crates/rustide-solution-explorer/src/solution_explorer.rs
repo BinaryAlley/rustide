@@ -9,10 +9,10 @@ use gpui::{
 use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandOutcome, MenuItem};
 use rustide_user_interface::{
     CommandDispatcher, CommandHandler, DockSide, DockingService, ExitWork, GroupPlace, MenuPopup, MenuPopupEvent, NavigationService, OPEN_FILE, OptionsEntry,
-    OptionsItem, OptionsPage, OptionsSetting, RegistrationError, SelectedItems, Setting, SettingsRegistry, SolutionExplorerProviders, SolutionService,
-    StatePart, StateRegistry, StatusMessage, ToolWindowEntry, ToolWindowId, ToolWindowNavigation, ToolWindowSaving, ToolbarButton, ToolbarItem, TreeMenuNode,
-    TreeRow, TreeStatus, TreeView, TreeViewEvent, drop_in_background, menu_rows_state, moving_line, register_exit_work, register_options_page,
-    register_tool_window, tool_window, tool_window_toolbar, toolbar_state,
+    OptionsItem, OptionsPage, OptionsSetting, RegistrationError, SelectedItems, SelectedKind, Setting, SettingsRegistry, SolutionExplorerProviders,
+    SolutionService, StatePart, StateRegistry, StatusMessage, ToolWindowEntry, ToolWindowId, ToolWindowNavigation, ToolWindowSaving, ToolbarButton,
+    ToolbarItem, TreeMenuNode, TreeRow, TreeStatus, TreeView, TreeViewEvent, drop_in_background, menu_rows_state, moving_line, register_exit_work,
+    register_options_page, register_tool_window, tool_window, tool_window_toolbar, toolbar_state,
 };
 use rustide_workspace::{NodeId, NodeKey, NodeKind, SolutionNode, SolutionTree};
 use serde_json::{Value, json};
@@ -974,10 +974,26 @@ pub const SOLUTION_EXPLORER_WINDOW: ToolWindowId = ToolWindowId::new("solution-e
 /// View > Solution Explorer (MENUBAR-024, MENUBAR-027): shows the Solution Explorer, also after it was closed.
 const SHOW_SOLUTION_EXPLORER: CommandId = CommandId::new("view.solution-explorer");
 
+/// The rows of the Edit menu that act on the selected node while the tool window is in use (MENUBAR-030).
+const EDIT_COMMANDS: &[(CommandId, CommandId)] = &[
+    (CommandId::new("edit.cut"), CommandId::new("solution-explorer.cut")),
+    (CommandId::new("edit.copy"), CommandId::new("solution-explorer.copy")),
+    (CommandId::new("edit.paste"), CommandId::new("solution-explorer.paste")),
+    (CommandId::new("edit.delete"), CommandId::new("solution-explorer.delete")),
+];
+
+/// The same while a project is selected, which is not copied, and is removed from the solution rather than deleted (FILEOP-006, FILEOP-008).
+const PROJECT_EDIT_COMMANDS: &[(CommandId, CommandId)] = &[
+    (CommandId::new("edit.cut"), CommandId::new("solution-explorer.cut")),
+    (CommandId::new("edit.paste"), CommandId::new("solution-explorer.paste")),
+    (CommandId::new("edit.delete"), CommandId::new("solution-explorer.remove")),
+];
+
 impl SolutionExplorer {
     /// Registers `explorer` as a tool window of `docking`, docked along the right edge at first, with the command
     /// that shows it. It takes part in the navigation history with its selected node (NAVHIST-024), and Save Selected
-    /// Items saves what that node stands for while the user works in it (FILECMD-022).
+    /// Items saves what that node stands for while the user works in it (FILECMD-022). The rows of the menus that are about a file or a project go by that node
+    /// then (MENUBAR-052), and Cut, Copy, Paste and Delete act on it (MENUBAR-030).
     ///
     /// # Errors
     ///
@@ -1008,7 +1024,13 @@ impl SolutionExplorer {
                 covering.read(reader_app).selection_saving.as_ref().is_some_and(|selection| selection.saves_file(path))
             }),
         };
+        let kind_explorer = explorer.clone();
+        let selected_kind =
+            move |reader_app: &App| kind_explorer.read(reader_app).selection_saving.as_ref().map_or(SelectedKind::Other, SelectionSaving::selected_kind);
         let registered = tool_window(entry, DockSide::Right)
+            .with_edit_commands(EDIT_COMMANDS)
+            .with_project_edit_commands(PROJECT_EDIT_COMMANDS)
+            .with_selected_kind(Rc::new(selected_kind))
             .with_navigation(navigation)
             .with_saving(saving)
             .with_savable_check(Rc::new(move |reader_app| checked.read(reader_app).selection_saving.as_ref().is_some_and(SelectionSaving::is_savable)));

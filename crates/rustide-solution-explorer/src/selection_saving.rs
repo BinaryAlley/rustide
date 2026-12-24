@@ -3,6 +3,7 @@
 use std::{path::Path, sync::Arc};
 
 use gpui::SharedString;
+use rustide_user_interface::SelectedKind;
 use rustide_workspace::{NodeId, NodeKind, SolutionTree};
 
 /// What saving the selected node saves (FILECMD-022, FILECMD-025): a file itself, a project its own file and its files,
@@ -52,6 +53,23 @@ impl SelectionSaving {
     /// Returns whether the node could ever be saved, which a folder or a dependency cannot.
     pub(crate) const fn is_savable(&self) -> bool {
         is_saved_as_file(self.kind)
+    }
+
+    /// Returns what the menus take the node for (MENUBAR-052): a file, a project, also one that could not be loaded, or something else.
+    pub(crate) const fn selected_kind(&self) -> SelectedKind {
+        match self.kind {
+            NodeKind::File(_) => SelectedKind::File,
+            NodeKind::Project(_) | NodeKind::FailedProject => SelectedKind::Project,
+            NodeKind::Solution
+            | NodeKind::SolutionFolder
+            | NodeKind::UnloadedProjectText
+            | NodeKind::Dependencies
+            | NodeKind::DependencyGroup(_)
+            | NodeKind::Dependency(_)
+            | NodeKind::PropertiesFolder
+            | NodeKind::WebRootFolder
+            | NodeKind::Folder => SelectedKind::Other,
+        }
     }
 
     /// Returns whether saving the node saves the file at `path`.

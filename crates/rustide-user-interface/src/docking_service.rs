@@ -12,8 +12,9 @@ use serde_json::{Value, json};
 
 use crate::{
     ActiveTheme, DefaultPlace, DockLayout, DockTarget, DockingError, FloatingBounds, FloatingGroup, FloatingHost, FloatingWindowSize, GroupId, ModalDialog,
-    MonitorId, SavableCheck, ToolWindowArrangement, ToolWindowEntry, ToolWindowId, ToolWindowNavigation, ToolWindowSaving, ToolWindowText, WindowActivation,
-    dock_node::SlidOutSize, docking_commands::USUAL_FLOATING_BOUNDS, share_number, text_field_in_use::TextFieldInUse, tool_window_in_use::ToolWindowInUse,
+    MonitorId, SavableCheck, SelectedKindReader, ToolWindowArrangement, ToolWindowEntry, ToolWindowId, ToolWindowNavigation, ToolWindowSaving, ToolWindowText,
+    WindowActivation, dock_node::SlidOutSize, docking_commands::USUAL_FLOATING_BOUNDS, share_number, text_field_in_use::TextFieldInUse,
+    tool_window_in_use::ToolWindowInUse,
 };
 
 /// A tool window a feature registered, with the place it has when first shown.
@@ -32,6 +33,10 @@ pub struct RegisteredToolWindow {
     pub savable_check: Option<SavableCheck>,
     /// Its own command for each Edit menu command that it answers while the user works in it (MENUBAR-030).
     pub edit_commands: &'static [(CommandId, CommandId)],
+    /// The same for while projects are selected in it, or `None` when these are no different (MENUBAR-030).
+    pub project_edit_commands: Option<&'static [(CommandId, CommandId)]>,
+    /// Says what kind of item is selected in it, or `None` when the menus go by the active document while the user works in it (MENUBAR-052).
+    pub selected_kind: Option<SelectedKindReader>,
     /// The text that it shows and that features can search, if there is one.
     pub text: Option<ToolWindowText>,
     /// Whether it is closed until something shows it for the first time, and again after Reset Window Layout, also when its default place is docked.
@@ -76,6 +81,22 @@ impl RegisteredToolWindow {
         self
     }
 
+    /// Returns the registration with the rows of the Edit menu running `commands`, and no others, while projects are selected in the tool window, as
+    /// [`Self::with_selected_kind`] says (MENUBAR-030).
+    #[must_use]
+    pub const fn with_project_edit_commands(mut self, commands: &'static [(CommandId, CommandId)]) -> Self {
+        self.project_edit_commands = Some(commands);
+        self
+    }
+
+    /// Returns the registration with the rows of the menus that are about a file or a project going by what is selected in the tool window while the user works
+    /// in it, which `reader` says (MENUBAR-052). [`crate::SelectedKind`] has the contract.
+    #[must_use]
+    pub fn with_selected_kind(mut self, reader: SelectedKindReader) -> Self {
+        self.selected_kind = Some(reader);
+        self
+    }
+
     /// Returns the registration with the tool window showing `text`, which features can search. [`ToolWindowText`] has the contract.
     #[must_use]
     pub fn with_text(mut self, text: ToolWindowText) -> Self {
@@ -110,6 +131,7 @@ impl fmt::Debug for RegisteredToolWindow {
             .field("navigation", &self.navigation)
             .field("saving", &self.saving)
             .field("edit_commands", &self.edit_commands)
+            .field("project_edit_commands", &self.project_edit_commands)
             .field("text", &self.text)
             .field("is_closed_at_first", &self.is_closed_at_first)
             .finish_non_exhaustive()

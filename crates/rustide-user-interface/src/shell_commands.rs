@@ -7,8 +7,8 @@ use rustide_commands::{AgentAccess, Command, CommandError, CommandId, CommandPar
 
 use crate::{
     CommandDispatcher, CommandHandler, DocumentWell, EXIT_RUSTIDE, FileAccess, NAVIGATE_BACKWARD, NAVIGATE_FORWARD, NAVIGATION_HISTORY_LIST, NEW_PROJECT,
-    NEW_PROJECT_LIST, NavigationService, OPEN_FILE, OPEN_SOLUTIONS, PathDialog, RUN_PROGRAMS, SAVE, SAVE_ALL, SolutionService, StatusMessage, ToolbarButton,
-    ToolbarItem, TopLevelMenu, active_document,
+    NEW_PROJECT_LIST, NavigationService, OPEN_FILE, OPEN_SOLUTIONS, PathDialog, RUN_PROGRAMS, SAVE, SAVE_ALL, SelectedKind, SolutionService, StatusMessage,
+    ToolbarButton, ToolbarItem, TopLevelMenu, active_document,
     agent_permissions::register_agent_permissions,
     document_commands::register_document_commands,
     document_well_settings::register_document_well_settings,
@@ -181,6 +181,14 @@ fn follow_what_is_open(app: &mut App, solution: &Entity<SolutionService>) {
     };
     CommandDispatcher::set_enablement(app, CLOSE_SOLUTION, Rc::new(can_close));
     set_submenu_visibility(app, FIND_RESULTS_MENU, Rc::new(|listed_app| has_submenu_rows(FIND_RESULTS_MENU, listed_app)));
+    for id in ["view.open", "view.open-with"] {
+        CommandDispatcher::set_visibility(app, CommandId::new(id), Rc::new(SelectedKind::is_about_file));
+    }
+    CommandDispatcher::set_enablement(
+        app,
+        CommandId::new("view.property-pages"),
+        Rc::new(|enabled_app| SelectedKind::current(enabled_app) == Some(SelectedKind::Project)),
+    );
     let with_solution = solution.clone();
     set_submenu_visibility(app, ADD_MENU, Rc::new(move |listed_app| with_solution.read(listed_app).session().is_some()));
 }
@@ -320,7 +328,6 @@ pub fn command_tooltip(id: CommandId, app: &App) -> SharedString {
 /// Returns the View menu (MENUBAR-024).
 fn view_menu() -> Vec<MenuItem> {
     let command = |id: &'static str| MenuItem::Command(CommandId::new(id));
-    let disabled = |id: &'static str| MenuItem::DisabledCommand(CommandId::new(id));
     let submenu = |label: &'static str| MenuItem::Submenu { label, items: Vec::new() };
     vec![
         command("view.open"),
@@ -350,7 +357,7 @@ fn view_menu() -> Vec<MenuItem> {
         MenuItem::Separator,
         submenu("Toolbars"),
         command("view.full-screen"),
-        disabled("view.all-windows"),
+        MenuItem::DisabledCommand(CommandId::new("view.all-windows")),
         MenuItem::Separator,
         MenuItem::Command(NAVIGATE_BACKWARD),
         MenuItem::Command(NAVIGATE_FORWARD),
@@ -358,7 +365,7 @@ fn view_menu() -> Vec<MenuItem> {
         command("view.previous-task"),
         MenuItem::Separator,
         command("view.properties-window"),
-        disabled("view.property-pages"),
+        command("view.property-pages"),
     ]
 }
 
