@@ -8,7 +8,9 @@ use std::{
 use gpui::{App, Modifiers, point, px};
 use rustide_commands::{Command, CommandError, CommandId, MenuItem};
 use rustide_theme::Theme;
-use rustide_user_interface::{CommandDispatcher, CommandHandler, GroupPlace, MenuGroup, RegistrationError, register_menu_group, register_submenu_rows};
+use rustide_user_interface::{
+    CommandDispatcher, CommandHandler, GroupPlace, MenuGroup, RegistrationError, register_menu_group, register_menu_group_rows, register_submenu_rows,
+};
 use serde_json::{Value, json};
 
 use crate::{
@@ -377,6 +379,47 @@ fn register_submenu_rows_when_registered_should_fill_the_submenu_each_time_the_m
     assert_eq!(parent_before, Some(json!(false)), "the submenu is drawn in red while it has no row that works");
     assert_eq!(after, (vec!["test.report".to_owned()], Some(true)), "the rows come from the feature");
     assert_eq!(parent_after, Some(json!(true)), "the submenu is normal once a row works");
+}
+
+/// Covers DOCK-037: a group takes its rows from the feature each time the menus are read, whichever of the two is registered first, and is gone with its
+/// separator while it has none.
+#[test]
+fn register_menu_group_rows_when_registered_should_fill_the_group_each_time_the_menus_are_read() {
+    for are_rows_first in [true, false] {
+        // Arrange
+        let shell = FileCommandShell::new().expect("the shell can be set up");
+        let provided: Rc<RefCell<Vec<MenuItem>>> = Rc::new(RefCell::new(Vec::new()));
+        let register_rows = || {
+            let rows = Rc::clone(&provided);
+            shell.context.update(|app| register_menu_group_rows(app, "test.changing", Rc::new(move |_| rows.borrow().clone())))
+        };
+        let register_groups =
+            || register(&shell, [group("test.changing", TITLE_ONLY, 100, &["test.own"]), group("test.fixed", TITLE_ONLY, 200, &["test.fixed"])]);
+
+        // Act
+        let results = if are_rows_first { [register_rows(), register_groups()] } else { [register_groups(), register_rows()] };
+        let while_empty = menu_outline(&shell, TITLE_ONLY);
+        *provided.borrow_mut() = vec![MenuItem::Command(CommandId::new("test.a")), MenuItem::Command(CommandId::new("test.b"))];
+
+        // Assert
+        assert_eq!(results, [Ok(()), Ok(())], "the rows first: {are_rows_first}");
+        assert_eq!(while_empty, ["test.fixed"], "the rows first: {are_rows_first}");
+        assert_eq!(menu_outline(&shell, TITLE_ONLY), ["test.a", "test.b", SEPARATOR, "test.fixed"], "the rows first: {are_rows_first}");
+    }
+}
+
+#[test]
+fn register_menu_group_rows_when_the_group_takes_its_rows_already_should_fail() {
+    // Arrange
+    let shell = FileCommandShell::new().expect("the shell can be set up");
+    let provider = || Rc::new(|_: &App| Vec::new());
+    shell.context.update(|app| register_menu_group_rows(app, "test.changing", provider())).expect("the group is new");
+
+    // Act
+    let again = shell.context.update(|app| register_menu_group_rows(app, "test.changing", provider()));
+
+    // Assert
+    assert_eq!(again, Err(RegistrationError::DuplicateGroup { id: "test.changing" }));
 }
 
 #[test]

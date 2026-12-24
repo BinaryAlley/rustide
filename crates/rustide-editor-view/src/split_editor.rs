@@ -4,10 +4,13 @@
 use std::{cell::Cell, mem, rc::Rc};
 
 use gpui::{App, Bounds, Context, Entity, MouseButton, MouseDownEvent, Pixels, Point, Subscription, Window, px};
-use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandParameter, MenuItem, ParameterKind};
+use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandParameter, MenuCommandRow, MenuItem, ParameterKind};
 use rustide_editor::{Selection, Selections, ZoomLevel};
 use rustide_text::{LineIndex, TextSnapshot};
-use rustide_user_interface::{ActiveTheme, CommandDispatcher, GroupPlace, MenuGroup, PressBeside, TextField, TextSurfaceFocus, register_menu_group};
+use rustide_user_interface::{
+    ActiveTheme, CommandDispatcher, GroupPlace, MenuGroup, PressBeside, TextField, TextSurfaceFocus, ToolWindowInUse, register_menu_group,
+    register_menu_group_rows,
+};
 use serde_json::{Value, json};
 
 use crate::{
@@ -27,6 +30,9 @@ use crate::{
 
 /// Window > Split, and the split button of the navigation bar (SPLIT-004).
 pub(crate) const SPLIT_EDITOR: CommandId = CommandId::new("window.split-editor");
+
+/// Opens the active document in a second tab, which does nothing yet (DOCK-037).
+const NEW_WINDOW: CommandId = CommandId::new("window.new-window");
 
 /// Window > Remove Split (SPLIT-018).
 pub(crate) const REMOVE_SPLIT: CommandId = CommandId::new("window.remove-split");
@@ -560,13 +566,18 @@ pub(crate) fn register_split_editor(app: &mut App) -> Result<(), CommandError> {
     for (id, label) in [(NEXT_SPLIT_PANE, "Next Split Pane"), (PREVIOUS_SPLIT_PANE, "Previous Split Pane")] {
         register_for_document_editor(app, Command::new(id, label).with_parameters(&[PATH_PARAMETER]), |view, _, context| view.go_to_other_pane(context))?;
     }
-    let rows = MenuGroup {
-        id: SPLIT_MENU_GROUP,
-        menu: &["Window"],
-        place: GroupPlace::new(100),
-        items: vec![MenuItem::Command(SPLIT_EDITOR), MenuItem::Command(REMOVE_SPLIT)],
-    };
-    register_menu_group(app, rows).map_err(|_| CommandError::DuplicateId { id: CommandId::new(SPLIT_MENU_GROUP) })
+    CommandDispatcher::register_placeholder(app, Command::new(NEW_WINDOW, "New Window"))?;
+    let duplicate = |_| CommandError::DuplicateId { id: CommandId::new(SPLIT_MENU_GROUP) };
+    let group = MenuGroup { id: SPLIT_MENU_GROUP, menu: &["Window"], place: GroupPlace::new(100), items: Vec::new() };
+    register_menu_group(app, group).map_err(duplicate)?;
+    register_menu_group_rows(app, SPLIT_MENU_GROUP, Rc::new(menu_rows)).map_err(duplicate)
+}
+
+/// Returns the first rows of the Window menu (DOCK-037). While the user works in a tool window, none of them can be chosen.
+fn menu_rows(app: &App) -> Vec<MenuItem> {
+    let is_in_document = ToolWindowInUse::current(app).is_none();
+    let row = |id| MenuItem::CommandRow(MenuCommandRow::new(id).available_when(is_in_document));
+    vec![row(NEW_WINDOW), row(SPLIT_EDITOR), row(REMOVE_SPLIT)]
 }
 
 /// Returns whether the active document is a text editor of which `check` holds. The split belongs to the document, also while the keyboard is in an editor

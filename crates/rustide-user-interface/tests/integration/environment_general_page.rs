@@ -13,9 +13,14 @@ use crate::{
 const PAGE: &str = "environment.general";
 
 /// The settings of the page that do something, as the settings file names them: the number of recent items, the title case of the menu bar, what the close
-/// button closes, and the colors of the tooltips.
-const SETTINGS: [&str; 4] =
-    ["environment.recent-item-count", "environment.title-case-menu-bar", "docking.close-button-affects-active-tool-window-only", "environment.tooltip-colors"];
+/// button closes, the colors of the tooltips, and the number of documents in the Window menu.
+const SETTINGS: [&str; 5] = [
+    "environment.recent-item-count",
+    "environment.title-case-menu-bar",
+    "docking.close-button-affects-active-tool-window-only",
+    "environment.tooltip-colors",
+    "environment.window-menu-item-count",
+];
 
 /// The rows of the group Visual Experience from top to bottom: the label, the kind of control, whether it does something, and whether it needs a restart.
 const VISUAL_EXPERIENCE: [(&str, &str, bool, bool); 10] = [
@@ -33,7 +38,7 @@ const VISUAL_EXPERIENCE: [(&str, &str, bool, bool); 10] = [
 
 /// The rows below the group, in the same way.
 const BELOW_THE_GROUP: [(&str, &str, bool, bool); 6] = [
-    ("Items to show in Window menu:", "number", false, false),
+    ("Items to show in Window menu:", "number", true, false),
     ("Items to show in recently used files list:", "number", true, false),
     ("Show status bar", "check-box", false, true),
     ("Close button affects active tool window only", "check-box", true, false),
@@ -105,8 +110,8 @@ fn register_environment_general_page_when_called_should_put_the_rows_of_the_spec
     assert_eq!(red_with_a_value, Vec::<Value>::new(), "a row that is not implemented shows no value");
 }
 
-/// Covers OPTENV-020 to OPTENV-023, OPTIONS-081 and OPTIONS-083: each setting of the page is listed with the page, its label, its default and what it
-/// allows, and agents may change every one of them.
+/// Covers OPTENV-020 to OPTENV-023, OPTENV-026, OPTIONS-081 and OPTIONS-083: each setting of the page is listed with the page, its label, its default and what
+/// it allows, and agents may change every one of them.
 #[test]
 fn options_settings_when_read_should_list_the_settings_of_the_page_with_what_they_allow() {
     // Arrange
@@ -116,6 +121,7 @@ fn options_settings_when_read_should_list_the_settings_of_the_page_with_what_the
         ("Apply title case styling to menu bar", json!(true), json!({ "kind": "boolean" })),
         ("Close button affects active tool window only", json!(true), json!({ "kind": "boolean" })),
         ("Tooltip colors:", json!("light"), json!({ "kind": "choice", "values": ["light", "dark"] })),
+        ("Items to show in Window menu:", json!(10), json!({ "kind": "number", "minimum": 1, "maximum": 24 })),
     ];
 
     for (name, (label, default, allowed)) in SETTINGS.into_iter().zip(expected) {
@@ -132,8 +138,8 @@ fn options_settings_when_read_should_list_the_settings_of_the_page_with_what_the
     }
 }
 
-/// Covers OPTENV-020 to OPTENV-023 and OPTIONS-050: what the user chooses on the page is in force after OK, all of it, and the list of tooltip colors names
-/// its two values.
+/// Covers OPTENV-020 to OPTENV-023, OPTENV-026 and OPTIONS-050: what the user chooses on the page is in force after OK, all of it, and the list of tooltip
+/// colors names its two values.
 #[test]
 fn accept_when_the_settings_of_the_page_were_changed_should_put_them_in_force() {
     // Arrange
@@ -147,7 +153,7 @@ fn accept_when_the_settings_of_the_page_were_changed_should_put_them_in_force() 
     // Act
     let outcomes: Vec<CommandOutcome> = SETTINGS
         .into_iter()
-        .zip(["3", "false", "false", "dark"])
+        .zip(["3", "false", "false", "dark", "4"])
         .map(|(name, value)| shell.run("options.set-value", &[("setting", name), ("value", value)]))
         .collect();
     let before_ok = SETTINGS.map(|name| listed(&shell, name).get("value").cloned().unwrap_or_default());
@@ -156,8 +162,11 @@ fn accept_when_the_settings_of_the_page_were_changed_should_put_them_in_force() 
     // Assert
     assert_eq!(colors.get("choices"), Some(&json!([{ "value": "light", "name": "Light" }, { "value": "dark", "name": "Dark" }])));
     assert!(outcomes.iter().all(|outcome| *outcome == CommandOutcome::Completed) && accepted == CommandOutcome::Completed, "{outcomes:?}, {accepted:?}");
-    assert_eq!(before_ok, [json!(10), json!(true), json!(true), json!("light")], "OPTIONS-052");
-    assert_eq!(SETTINGS.map(|name| listed(&shell, name).get("value").cloned().unwrap_or_default()), [json!(3), json!(false), json!(false), json!("dark")]);
+    assert_eq!(before_ok, [json!(10), json!(true), json!(true), json!("light"), json!(10)], "OPTIONS-052");
+    assert_eq!(
+        SETTINGS.map(|name| listed(&shell, name).get("value").cloned().unwrap_or_default()),
+        [json!(3), json!(false), json!(false), json!("dark"), json!(4)]
+    );
     let in_capitals: Vec<Value> = titles_before.iter().map(|title| json!(title.as_str().unwrap_or_default().to_uppercase())).collect();
     assert!(!titles_before.is_empty() && titles() == in_capitals, "the menu strip follows at once: {:?}", titles());
 }

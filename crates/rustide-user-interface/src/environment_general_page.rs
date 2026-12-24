@@ -7,7 +7,7 @@ use gpui::App;
 use crate::{
     GroupPlace, OptionsChoice, OptionsEntry, OptionsHeading, OptionsItem, OptionsPage, OptionsSetting, RegistrationError,
     docking_commands::CLOSE_BUTTON_AFFECTS_ACTIVE_TOOL_WINDOW_ONLY,
-    environment_settings::{TITLE_CASE_MENU_BAR, TOOLTIP_COLORS},
+    environment_settings::{TITLE_CASE_MENU_BAR, TOOLTIP_COLORS, WINDOW_MENU_ITEM_COUNT},
     recent_solutions::ITEM_COUNT,
     register_options_page,
 };
@@ -43,7 +43,7 @@ pub fn register_environment_general_page(app: &mut App) -> Result<(), Registrati
         OptionsSetting::planned("Use hardware graphics acceleration if available").indented(),
     ];
     let below_the_group = [
-        OptionsSetting::planned_number("Items to show in Window menu:"),
+        OptionsSetting::number(&WINDOW_MENU_ITEM_COUNT, "Items to show in Window menu:").harmless_for_agents(),
         OptionsSetting::number(&ITEM_COUNT, "Items to show in recently used files list:").harmless_for_agents(),
         OptionsSetting::planned("Show status bar").requires_restart(),
         OptionsSetting::check_box(&CLOSE_BUTTON_AFFECTS_ACTIVE_TOOL_WINDOW_ONLY, "Close button affects active tool window only").harmless_for_agents(),

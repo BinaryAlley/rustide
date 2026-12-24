@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 
 use crate::{
     CommandDispatcher, ExitWork, FileAccess, Question, QuestionAnswer, QuestionKind, QuestionService, Setting, SettingsRegistry, SolutionService,
-    StateRegistry, StatusMessage, recent_solution_count::RecentSolutionCount, register_exit_work, register_submenu_rows, shell_commands::open_solution_at,
+    StateRegistry, StatusMessage, listed_item_count::ListedItemCount, register_exit_work, register_submenu_rows, shell_commands::open_solution_at,
     shorten_in_middle,
 };
 
@@ -36,9 +36,9 @@ const PLACE_PARAMETERS: &[CommandParameter] = &[CommandParameter {
 }];
 
 /// How many solutions are shown (RECENTSLN-003, OPTENV-020).
-pub(crate) const ITEM_COUNT: Setting<RecentSolutionCount> = Setting {
+pub(crate) const ITEM_COUNT: Setting<ListedItemCount> = Setting {
     name: "environment.recent-item-count",
-    default: RecentSolutionCount::DEFAULT,
+    default: ListedItemCount::DEFAULT,
     description: "How many solutions the File menu lists under Recent Projects and Solutions, from 1 to 24.",
 };
 

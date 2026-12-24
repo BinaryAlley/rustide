@@ -59,5 +59,6 @@ mod undecided_versions;
 mod undo_redo;
 mod unfinished_saves;
 mod visible_build;
+mod window_menu;
 mod windows_of_test_runs;
 mod workbench;

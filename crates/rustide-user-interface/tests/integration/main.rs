@@ -138,5 +138,6 @@ mod version_comparison;
 mod waiting_questions;
 mod window_activation;
 mod window_layout;
+mod window_menu;
 
 mod main_window_overlay;

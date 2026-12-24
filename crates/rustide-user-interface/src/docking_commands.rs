@@ -10,7 +10,7 @@ use crate::{
     CommandDispatcher, CommandHandler, DefaultPlace, DockTarget, DockingEvent, DockingService, FloatingBounds, ModalDialog, Monitor, MonitorId,
     NavigationService, RegisteredToolWindow, Setting, SettingsRegistry, StateRegistry, ToolWindowEditCommands, ToolWindowEntry, ToolWindowId, ToolWindowText,
     WindowActivation, dock_node::FLOATING_ORIGIN, document_commands::activating, document_editors::activate_again, save_service::SaveService, share_argument,
-    tool_window_in_use::ToolWindowInUse,
+    tool_window_in_use::ToolWindowInUse, window_menu::register_window_menu,
 };
 
 /// Float: the active tool window floats in its own window (DOCK-021, DOCK-023).
@@ -162,8 +162,8 @@ pub(crate) const CLOSE_BUTTON_AFFECTS_ACTIVE_TOOL_WINDOW_ONLY: Setting<bool> = S
     description: "Whether the close button in the title bar of a tool window closes only the window in front. When this is off it closes every open window of the tab group.",
 };
 
-/// Registers the docking commands acting on `docking`, the settings of the auto-hidden tool windows and of the close button, and the `shell.docking`
-/// state.
+/// Registers the docking commands acting on `docking`, the settings of the auto-hidden tool windows and of the close button, the `shell.docking` state, and
+/// the rows of the Window menu (DOCK-037).
 ///
 /// # Errors
 ///
@@ -197,7 +197,7 @@ pub fn register_docking_commands(app: &mut App, docking: &Entity<DockingService>
     CommandDispatcher::register_placeholder(app, Command::new(DOCK_AS_TABBED_DOCUMENT, "Dock as Tabbed Document"))?;
     CommandDispatcher::register(
         app,
-        Command::new(AUTO_HIDE, "Auto Hide").with_icon("pin").with_parameters(TOOL_WINDOW_PARAMETERS),
+        Command::new(AUTO_HIDE, "Auto Hide").with_parameters(TOOL_WINDOW_PARAMETERS),
         Some(on_window(DockingService::toggle_auto_hide)),
     )?;
     let close_docking = docking.clone();
@@ -224,7 +224,8 @@ pub fn register_docking_commands(app: &mut App, docking: &Entity<DockingService>
         show_tool_window(&show_docking, id, handler_app)
     });
     CommandDispatcher::register(app, Command::new(SHOW_TOOL_WINDOW, "Show Tool Window").with_parameters(SHOW_PARAMETERS), Some(show))?;
-    register_layout_commands(app, docking)
+    register_layout_commands(app, docking)?;
+    register_window_menu(app, docking)
 }
 
 /// Returns whether `arguments` ask for all windows of a tab group, with `wholeGroup`, which they do not when they leave it out.

@@ -17,6 +17,9 @@ use crate::{
 /// Window > Split.
 const SPLIT: &str = "window.split-editor";
 
+/// The row above it.
+const NEW_WINDOW: &str = "window.new-window";
+
 /// Window > Remove Split.
 const REMOVE_SPLIT: &str = "window.remove-split";
 
@@ -81,12 +84,13 @@ fn scroll_down(fixture: &EditorFixture, lines: usize) {
     }
 }
 
-/// Returns the commands of the rows of the Window menu, top to bottom, as automation reads them.
+/// Returns the commands of the rows of the Window menu above its first separator, top to bottom, as automation reads them.
 fn window_menu(fixture: &EditorFixture) -> Vec<String> {
     let menus = fixture.context.read(|app| StateRegistry::read(app, "shell.menus")).unwrap_or_default();
     let window = menus.as_array().and_then(|all| all.iter().find(|menu| menu.get("label") == Some(&json!("Window")))).cloned().unwrap_or_default();
     let rows = window.get("rows").and_then(Value::as_array).cloned().unwrap_or_default();
-    rows.iter().filter_map(|row| row.get("command").and_then(Value::as_str).map(str::to_owned)).collect()
+    let first_group = rows.iter().take_while(|row| row.get("kind") != Some(&json!("separator")));
+    first_group.filter_map(|row| row.get("command").and_then(Value::as_str).map(str::to_owned)).collect()
 }
 
 /// Returns whether the command `id` can run right now.
@@ -641,7 +645,8 @@ fn split_editor_when_another_document_is_shown_or_the_document_is_closed_should_
     assert_eq!(split_at(&fixture, ""), Value::Null, "a document opens as one pane");
 }
 
-/// Covers SPLIT-004 and SPLIT-018: the Window menu lists Split while the editor is one pane and Remove Split while it is split.
+/// Covers SPLIT-004, SPLIT-018 and DOCK-037: the Window menu begins with New Window and lists Split below it while the editor is one pane, and Remove Split
+/// while it is split.
 #[test]
 fn window_menu_when_the_editor_is_split_or_not_should_list_split_or_remove_split() {
     // Arrange
@@ -656,10 +661,10 @@ fn window_menu_when_the_editor_is_split_or_not_should_list_split_or_remove_split
     fixture.run(REMOVE_SPLIT, &[]);
 
     // Assert
-    assert_eq!(without_document, (vec![SPLIT.to_owned()], false), "without a document the row is there and cannot be chosen");
-    assert_eq!(in_one_pane, (vec![SPLIT.to_owned()], true, false));
-    assert_eq!(while_split, (vec![REMOVE_SPLIT.to_owned()], false, true));
-    assert_eq!(window_menu(&fixture), [SPLIT]);
+    assert_eq!(without_document, (vec![NEW_WINDOW.to_owned(), SPLIT.to_owned()], false), "without a document the row is there and cannot be chosen");
+    assert_eq!(in_one_pane, (vec![NEW_WINDOW.to_owned(), SPLIT.to_owned()], true, false));
+    assert_eq!(while_split, (vec![NEW_WINDOW.to_owned(), REMOVE_SPLIT.to_owned()], false, true));
+    assert_eq!(window_menu(&fixture), [NEW_WINDOW, SPLIT]);
 }
 
 /// Covers SPLIT-006, SPLIT-007, SPLIT-008 and THEMEDARK-380: the panes are one above the other, each with its bottom bar, and the divider is between them.

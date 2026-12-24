@@ -551,6 +551,7 @@ fn options_window_when_environment_general_is_selected_should_show_what_works_an
     let expected = [
         ("Tooltip colors:", "choice", "environment.tooltip-colors", Some(json!("light"))),
         ("Apply title case styling to menu bar", "check-box", "environment.title-case-menu-bar", Some(json!(true))),
+        ("Items to show in Window menu:", "number", "environment.window-menu-item-count", Some(json!(10))),
         ("Items to show in recently used files list:", "number", "environment.recent-item-count", Some(json!(10))),
         ("Close button affects active tool window only", "check-box", "docking.close-button-affects-active-tool-window-only", Some(json!(true))),
     ];
@@ -558,7 +559,7 @@ fn options_window_when_environment_general_is_selected_should_show_what_works_an
     assert_eq!(text(&window, "selected"), "environment.general", "{window}");
     assert_eq!(working, expected.iter().map(|(label, kind, setting, value)| (*label, *kind, *setting, value.as_ref())).collect::<Vec<_>>());
     let red: Vec<&&Value> = rows.iter().filter(|row| row.get("isImplemented") == Some(&json!(false))).collect();
-    assert_eq!(red.len(), 12, "{red:?}");
+    assert_eq!(red.len(), 11, "{red:?}");
     assert!(red.iter().all(|row| row.get("value") == Some(&Value::Null) && row.get("isEnabled") == Some(&json!(false))), "{red:?}");
     let first_of_environment = name_paths(&tree(&shell)).into_iter().find(|path| path.starts_with("Environment > "));
     assert_eq!(first_of_environment.as_deref(), Some("Environment > General"));
@@ -663,7 +664,13 @@ fn options_settings_when_read_should_name_the_page_only_of_the_settings_that_are
     ]
     .into_iter()
     .chain(["editor.show-selection-matches", "editor.show-symbol-information-on-hover"])
-    .chain(["environment.recent-item-count", "environment.title-case-menu-bar", "environment.tooltip-colors", KEEP_RESULTS])
+    .chain([
+        "environment.recent-item-count",
+        "environment.title-case-menu-bar",
+        "environment.tooltip-colors",
+        "environment.window-menu-item-count",
+        KEEP_RESULTS,
+    ])
     .chain(QUICK_FIND_SETTINGS)
     .chain([EXTERNAL_ITEMS])
     .collect();

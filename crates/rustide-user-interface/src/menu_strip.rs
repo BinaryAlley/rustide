@@ -31,11 +31,16 @@ impl TopLevelMenu {
     }
 }
 
+/// Returns the menus of a strip with the rows that they have at the moment.
+type MenusReader = fn(&App) -> Vec<TopLevelMenu>;
+
 /// The menu strip with the drop-down that is open, if any. A press on it leaves the focus where it is until a drop-down
 /// opens, so that the drop-down gives the focus back to what the user was working in.
 pub struct MenuStrip {
     /// The top-level menus, left to right.
     menus: Vec<TopLevelMenu>,
+    /// Returns the menus with the rows that they have now, or `None` when they stay as they are.
+    reader: Option<MenusReader>,
     /// The index of the open menu, its drop-down and the subscription to its events.
     open_menu: Option<(usize, Entity<MenuPopup>, Subscription)>,
     /// The subscription that draws the titles anew when a setting changes.
@@ -56,7 +61,13 @@ impl MenuStrip {
     /// Creates a strip showing `menus`. It writes their titles as the settings say, from now on (OPTENV-021).
     pub fn new(menus: Vec<TopLevelMenu>, context: &mut Context<'_, Self>) -> Self {
         let settings_subscription = context.observe_global::<SettingsRegistry>(|_, settings_context| settings_context.notify());
-        Self { menus, open_menu: None, _settings_subscription: settings_subscription }
+        Self { menus, reader: None, open_menu: None, _settings_subscription: settings_subscription }
+    }
+
+    /// Creates a strip showing the menus that `reader` returns, which it asks again each time a menu opens, because the rows of some depend on where the user
+    /// works (DOCK-037).
+    pub(crate) fn reading(reader: MenusReader, context: &mut Context<'_, Self>) -> Self {
+        Self { reader: Some(reader), ..Self::new(reader(context), context) }
     }
 
     /// Opens the menu at `index` below its item, whose left edge is at `left`, or closes it when it is already open.
@@ -64,6 +75,9 @@ impl MenuStrip {
         if self.open_menu.take().is_some_and(|(open_index, ..)| open_index == index) {
             context.notify();
             return;
+        }
+        if let Some(reader) = self.reader {
+            self.menus = reader(context);
         }
         let Some(menu) = self.menus.get(index) else { return };
         if menu.items.is_empty() {

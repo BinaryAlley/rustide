@@ -14,11 +14,13 @@ use crate::{
 /// Returns the rows of a submenu as they are now, such as those of the recent solutions or of the local repositories (RECENTSLN-001, GITBAR-013).
 pub type SubmenuRowsReader = Rc<dyn Fn(&App) -> Vec<MenuItem>>;
 
-/// The features' readers of the rows of the submenus that change while Rustide runs, by the submenu's label.
+/// The features' readers of the rows of the submenus and groups that change while Rustide runs.
 #[derive(Default)]
 struct SubmenuRows {
     /// Each submenu's label and the reader of its rows.
     rows: Vec<(&'static str, SubmenuRowsReader)>,
+    /// The identifier of each group of a menu, and the reader of its rows.
+    groups: Vec<(&'static str, SubmenuRowsReader)>,
 }
 
 impl Global for SubmenuRows {}
@@ -53,6 +55,30 @@ fn submenu_rows(label: &str, app: &App) -> Option<Vec<MenuItem>> {
     Some(rows(app))
 }
 
+/// Makes the menu group `id` take its rows from `rows` each time its menu opens or automation reads the menus, in place of [`MenuGroup::items`]. A group whose
+/// rows depend on where the user works, such as those of the Window menu (DOCK-037), is registered with [`register_menu_group`] and with this.
+///
+/// The contract is that of [`register_submenu_rows`], with the group's identifier for the label: `rows` answers from memory only, with the rules of
+/// [`MenuGroup::items`]. While it gives no rows, the group is not shown. It makes no difference which of the two registrations comes first.
+///
+/// # Errors
+///
+/// Returns [`RegistrationError::DuplicateGroup`] when the group already takes its rows this way; nothing changes then.
+pub fn register_menu_group_rows(app: &mut App, id: &'static str, rows: SubmenuRowsReader) -> Result<(), RegistrationError> {
+    let registered = &mut app.default_global::<SubmenuRows>().groups;
+    if registered.iter().any(|(known, _)| *known == id) {
+        return Err(RegistrationError::DuplicateGroup { id });
+    }
+    registered.push((id, rows));
+    Ok(())
+}
+
+/// Returns the rows that `group` has now.
+fn group_rows(group: &MenuGroup, app: &App) -> Vec<MenuItem> {
+    let reader = app.try_global::<SubmenuRows>().and_then(|registered| registered.groups.iter().find(|(known, _)| *known == group.id));
+    reader.map_or_else(|| group.items.clone(), |(_, rows)| rows(app))
+}
+
 /// Rows that a feature adds to a menu of the menu strip or to one of its submenus, with a separator before and after them where other groups stand.
 ///
 /// A row asks the command registry for its command's label, shortcut and state each time it is drawn or read, so a row may name a command that is registered
@@ -85,7 +111,7 @@ impl ContributedGroup for MenuGroup {
     }
 }
 
-/// Adds `group` to the menus. See [`RegistrationError`] for when a feature does this. The menu strip reads the groups once, when the main window opens.
+/// Adds `group` to the menus. See [`RegistrationError`] for when a feature does this. The menu strip reads the groups each time a menu opens.
 ///
 /// # Errors
 ///
@@ -99,10 +125,11 @@ pub fn register_menu_group(app: &mut App, group: MenuGroup) -> Result<(), Regist
     ContributedGroups::register(app, group)
 }
 
-/// Returns the menu strip's menus with the shell's own rows and those that features added.
+/// Returns the menu strip's menus with the shell's own rows and those that features added, as they are now.
 pub(crate) fn menus_with_groups(app: &App) -> Vec<TopLevelMenu> {
-    let groups = ContributedGroups::<MenuGroup>::all(app);
-    main_menus().into_iter().map(|menu| TopLevelMenu { label: menu.label, items: rows_with_groups(menu.items, &[menu.label], groups) }).collect()
+    let groups: Vec<MenuGroup> =
+        ContributedGroups::<MenuGroup>::all(app).iter().map(|group| MenuGroup { items: group_rows(group, app), ..group.clone() }).collect();
+    main_menus().into_iter().map(|menu| TopLevelMenu { label: menu.label, items: rows_with_groups(menu.items, &[menu.label], &groups) }).collect()
 }
 
 /// Returns the rows of the menu or submenu at `path`: its `own` rows and those of the `groups` added to it, and the same for each submenu in it.
