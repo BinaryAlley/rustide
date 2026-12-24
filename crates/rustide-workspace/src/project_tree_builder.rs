@@ -1,7 +1,7 @@
 //! Building a project's part of the [`SolutionTree`] from its MSBuild evaluation.
 
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     path::{Component, Path, PathBuf},
 };
 
@@ -9,16 +9,20 @@ use rustide_host_protocol::{EvaluatedProject, ProjectItem};
 use rustide_platform::{is_in_rustide_folder, is_temporary_file, normalize_lexically};
 
 use crate::{
-    DependencyGroupKind, FileKind, NodeId, NodeKey, NodeKind, SolutionTree, file_nesting::nest_files, name_order::NameOrder, solution_file::file_stem_text,
+    DependencyGroupKind, FileKind, NodeId, NodeKey, NodeKind, SolutionTree,
+    file_nesting::{NestingRules, nest_files},
+    name_order::NameOrder,
+    solution_file::file_stem_text,
 };
 
 /// The name of a web project's web root folder.
 const WEB_ROOT_FOLDER: &str = "wwwroot";
 
 /// Adds the contents of the project at `project_path` under its node `project_node`: the Dependencies node, the
-/// properties folder, the web root folder, then the other folders and the files.
+/// properties folder, the web root folder, then the other folders and the files, nested as the tree's choice says.
 pub(crate) fn add_project_contents(tree: &mut SolutionTree, project_node: NodeId, project_key: &NodeKey, project_path: &Path, project: &EvaluatedProject) {
     let mut root = FolderContents::of_project(project_path, project);
+    let rules = tree.file_nesting().rules_for(project_path, project.is_web_project);
     if project.is_sdk_style {
         add_dependencies(tree, project_node, project_key, project);
     }
@@ -26,15 +30,15 @@ pub(crate) fn add_project_contents(tree: &mut SolutionTree, project_node: NodeId
         && let Some((name, path, contents)) = root.take_folder(properties_folder)
     {
         let node = tree.add_child(project_node, project_key.child(&name), NodeKind::PropertiesFolder, name.clone(), Some(path));
-        add_folder_contents(tree, node, &project_key.child(&name), &contents);
+        add_folder_contents(tree, node, &project_key.child(&name), &contents, rules);
     }
     if project.is_web_project
         && let Some((name, path, contents)) = root.take_folder(WEB_ROOT_FOLDER)
     {
         let node = tree.add_child(project_node, project_key.child(&name), NodeKind::WebRootFolder, name.clone(), Some(path));
-        add_folder_contents(tree, node, &project_key.child(&name), &contents);
+        add_folder_contents(tree, node, &project_key.child(&name), &contents, rules);
     }
-    add_folder_contents(tree, project_node, project_key, &root);
+    add_folder_contents(tree, project_node, project_key, &root, rules);
 }
 
 /// Returns the normalized paths of the files that [`add_project_contents`] adds a node for.
@@ -79,39 +83,51 @@ fn add_dependencies(tree: &mut SolutionTree, project_node: NodeId, project_key: 
     }
 }
 
-/// Adds the folders, then the files, of `contents` under `parent`, each group in the order of names (SETREE-038).
-fn add_folder_contents(tree: &mut SolutionTree, parent: NodeId, parent_key: &NodeKey, contents: &FolderContents) {
+/// Adds the folders, then the files, of `contents` under `parent`, each group in the order of names (SETREE-038). The files nest by `rules`, or not at all when
+/// there are none.
+fn add_folder_contents(tree: &mut SolutionTree, parent: NodeId, parent_key: &NodeKey, contents: &FolderContents, rules: Option<NestingRules>) {
     for (name, path, folder) in contents.folders.values() {
         let key = parent_key.child(name);
         let node = tree.add_child(parent, key.clone(), NodeKind::Folder, name.clone(), Some(path.clone()));
-        add_folder_contents(tree, node, &key, folder);
+        add_folder_contents(tree, node, &key, folder, rules);
     }
-    let nesting_input: Vec<(&str, Option<&str>)> = contents.files.iter().map(|file| (file.name.as_str(), file.dependent_upon.as_deref())).collect();
-    let parents = nest_files(&nesting_input);
-    add_files(tree, parent, parent_key, contents, &parents, None);
+    add_files(tree, parent, parent_key, &nested_files(&contents.files, rules), None);
 }
 
-/// Adds the files whose nesting parent is `nesting_parent`, and recursively the files nested under each of them.
-fn add_files(
-    tree: &mut SolutionTree,
-    parent: NodeId,
-    parent_key: &NodeKey,
-    contents: &FolderContents,
-    parents: &[Option<usize>],
-    nesting_parent: Option<usize>,
-) {
-    let mut indices: Vec<usize> = (0..contents.files.len()).filter(|index| parents.get(*index).copied().flatten() == nesting_parent).collect();
-    indices.sort_by_cached_key(|index| contents.files.get(*index).map(|file| NameOrder::of(&file.name)));
-    for index in indices {
-        let Some(file) = contents.files.get(index) else {
-            continue;
-        };
-        let key = parent_key.child(&file.name);
-        let node = tree.add_child(parent, key.clone(), NodeKind::File(FileKind::of_path(&file.path)), file.name.clone(), Some(file.path.clone()));
+/// The files of one folder by the index of the file they nest under, or `None` for those directly in the folder, each group in the order of names and each file
+/// with its own index.
+type NestedFiles<'files> = HashMap<Option<usize>, Vec<(usize, &'files ProjectFile)>>;
+
+/// Returns `files`, those of one folder, by the file they nest under: by `rules`, or not at all when there are none.
+fn nested_files(files: &[ProjectFile], rules: Option<NestingRules>) -> NestedFiles<'_> {
+    let parents = rules.map_or_else(
+        || vec![None; files.len()],
+        |rules| {
+            let nesting_input: Vec<(&str, Option<&str>)> = files.iter().map(|file| (file.name.as_str(), file.dependent_upon.as_deref())).collect();
+            nest_files(&nesting_input, rules)
+        },
+    );
+    let mut nested = NestedFiles::new();
+    for ((index, file), nesting_parent) in files.iter().enumerate().zip(parents) {
+        nested.entry(nesting_parent).or_default().push((index, file));
+    }
+    for group in nested.values_mut() {
+        group.sort_by_cached_key(|(_, file)| NameOrder::of(&file.name));
+    }
+    nested
+}
+
+/// Adds the files of `files` that nest under the one with the index `nesting_parent`, whose node is `parent`, and recursively the files nested under each of
+/// them. The key of each is that of its folder, `folder_key`, with its name, whatever it nests under, so that it stays the same when the nesting changes
+/// (SENEST-005).
+fn add_files(tree: &mut SolutionTree, parent: NodeId, folder_key: &NodeKey, files: &NestedFiles<'_>, nesting_parent: Option<usize>) {
+    for (index, file) in files.get(&nesting_parent).into_iter().flatten() {
+        let node =
+            tree.add_child(parent, folder_key.child(&file.name), NodeKind::File(FileKind::of_path(&file.path)), file.name.clone(), Some(file.path.clone()));
         if file.is_linked {
             tree.mark_linked(node);
         }
-        add_files(tree, node, &key, contents, parents, Some(index));
+        add_files(tree, node, folder_key, files, Some(*index));
     }
 }
 

@@ -9,7 +9,7 @@ use std::{
 
 use rustide_platform::normalize_lexically;
 
-use crate::{NodeId, NodeKey, NodeKind, ProjectIndex, SolutionNode};
+use crate::{FileNestingChoice, NodeId, NodeKey, NodeKind, ProjectIndex, SolutionNode};
 
 /// The normalized paths of files that belong together, shared by every tree built while they stay the same.
 pub(crate) type SharedFiles = Arc<HashSet<PathBuf>>;
@@ -30,6 +30,8 @@ pub struct SolutionTree {
     project_files: HashMap<NodeId, SharedFiles>,
     /// Every project, in the order of their names.
     projects_by_name: Vec<NamedProject>,
+    /// How the files of the projects nest.
+    file_nesting: FileNestingChoice,
 }
 
 /// A project among the others of its solution. The order is that of the names, ignoring case, then of the paths.
@@ -47,7 +49,15 @@ impl SolutionTree {
     /// Creates a tree holding only its root.
     pub(crate) fn with_root(root: SolutionNode, version: u64) -> Self {
         let nodes_by_key = HashMap::from([(root.key().clone(), NodeId::new(0))]);
-        Self { nodes: vec![root], nodes_by_key, version, solution_files: SharedFiles::default(), project_files: HashMap::new(), projects_by_name: Vec::new() }
+        Self {
+            nodes: vec![root],
+            nodes_by_key,
+            version,
+            solution_files: SharedFiles::default(),
+            project_files: HashMap::new(),
+            projects_by_name: Vec::new(),
+            file_nesting: FileNestingChoice::default(),
+        }
     }
 
     /// Returns the root node's identifier.
@@ -69,6 +79,11 @@ impl SolutionTree {
     /// Returns the version of this snapshot.
     pub const fn version(&self) -> u64 {
         self.version
+    }
+
+    /// Returns how the files of the projects nest in this tree.
+    pub const fn file_nesting(&self) -> FileNestingChoice {
+        self.file_nesting
     }
 
     /// Returns the identifier of the node whose key is `key`, if this tree has one.
@@ -163,6 +178,11 @@ impl SolutionTree {
         let project = NamedProject { lower_case_name: name.to_lowercase(), path: normalize_lexically(path), node_id };
         let index = self.projects_by_name.partition_point(|other| *other <= project);
         self.projects_by_name.insert(index, project);
+    }
+
+    /// Makes the files of the projects that are added from now on nest as `file_nesting` says.
+    pub(crate) const fn set_file_nesting(&mut self, file_nesting: FileNestingChoice) {
+        self.file_nesting = file_nesting;
     }
 
     /// Records `files` as the files the solution file itself names.

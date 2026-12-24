@@ -10,8 +10,8 @@ use rustide_host_protocol::ProjectEvaluationOutcome;
 use rustide_platform::{PathMap, PathSet, is_in_rustide_folder, is_same_path, normalize_lexically};
 
 use crate::{
-    ChangedFiles, FileKind, LoadedProject, NodeId, NodeKey, NodeKind, ProjectKind, ProjectRevision, SolutionEntry, SolutionFile, SolutionNode, SolutionTree,
-    is_build_file,
+    ChangedFiles, FileKind, FileNestingChoice, LoadedProject, NodeId, NodeKey, NodeKind, ProjectKind, ProjectRevision, SolutionEntry, SolutionFile,
+    SolutionNode, SolutionTree, is_build_file,
     name_order::NameOrder,
     project_entries::{EntriesProblem, ProjectEntries},
     project_tree_builder::add_project_contents,
@@ -30,6 +30,8 @@ pub struct SolutionSession {
     project_states: HashMap<Arc<Path>, ProjectState>,
     /// The files the solution file itself names, for every tree to share.
     solution_files: SharedFiles,
+    /// How the files of the projects nest.
+    file_nesting: FileNestingChoice,
     /// The version the next tree gets. It grows with every change.
     version: u64,
 }
@@ -72,11 +74,11 @@ impl ProjectState {
 }
 
 impl SolutionSession {
-    /// Creates a session for `solution`, with every project loading.
+    /// Creates a session for `solution`, with every project loading and the nesting that a solution starts with.
     pub fn new(solution: SolutionFile) -> Self {
         let project_states = solution.project_paths().into_iter().map(|path| (path.into(), ProjectState::Loading)).collect();
         let solution_files = files_named_in(&solution);
-        Self { solution: Arc::new(solution), project_states, solution_files, version: 1 }
+        Self { solution: Arc::new(solution), project_states, solution_files, file_nesting: FileNestingChoice::default(), version: 1 }
     }
 
     /// Puts `solution`, which the same file holds now, in the place of the solution file as it was. What is known of the projects that both have stays; the
@@ -110,6 +112,19 @@ impl SolutionSession {
     /// Returns the version of what is known now, which a tree built from it gets too. Every change gives a higher one.
     pub const fn version(&self) -> u64 {
         self.version
+    }
+
+    /// Returns how the files of the projects nest.
+    pub const fn file_nesting(&self) -> FileNestingChoice {
+        self.file_nesting
+    }
+
+    /// Makes the files of the projects nest as `file_nesting` says, from the next tree on (SENEST-005).
+    pub fn set_file_nesting(&mut self, file_nesting: FileNestingChoice) {
+        if self.file_nesting != file_nesting {
+            self.file_nesting = file_nesting;
+            self.version = self.version.saturating_add(1);
+        }
     }
 
     /// Returns the state of the project at `project_path`, or `None` when the solution has no such project.
@@ -267,6 +282,7 @@ impl SolutionSession {
         let mut tree =
             SolutionTree::with_root(SolutionNode::new(root_key.clone(), NodeKind::Solution, text, Some(self.solution.path().to_path_buf())), self.version);
         tree.set_solution_files(SharedFiles::clone(&self.solution_files));
+        tree.set_file_nesting(self.file_nesting);
         let root = tree.root();
         self.add_entries(&mut tree, root, &root_key, self.solution.entries());
         tree

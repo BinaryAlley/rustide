@@ -1,6 +1,10 @@
 //! Unit tests for file nesting.
 
-use crate::{NodeId, NodeKind, SolutionTree, file_nesting::nest_files, fixtures::SampleSolutionLoad};
+use crate::{
+    NodeId, NodeKind, SolutionTree,
+    file_nesting::{NestingRules, nest_files},
+    fixtures::SampleSolutionLoad,
+};
 
 /// Adds the files below `node_id` to `lines` in the order of `tree`, two spaces per file they nest under.
 fn add_files(tree: &SolutionTree, node_id: NodeId, depth: usize, lines: &mut Vec<String>) {
@@ -61,11 +65,13 @@ fn nest_files_when_dependent_upon_is_given_should_nest_under_that_file() {
     // Arrange
     let files = [("Strings.resx", None), ("Strings.Designer.cs", Some("Strings.resx")), ("Form.cs", None), ("Form.Designer.cs", Some("..\\Form.CS"))];
 
-    // Act
-    let parents = nest_files(&files);
+    for rules in [NestingRules::Nothing, NestingRules::WebFiles, NestingRules::YamlFiles] {
+        // Act
+        let parents = nest_files(&files, rules);
 
-    // Assert
-    assert_eq!(parents, vec![None, Some(0), None, Some(2)]);
+        // Assert
+        assert_eq!(parents, vec![None, Some(0), None, Some(2)], "rules: {rules:?}");
+    }
 }
 
 #[test]
@@ -74,7 +80,7 @@ fn nest_files_when_dependent_upon_forms_a_cycle_should_show_those_files_directly
     let files = [("a.txt", Some("b.txt")), ("b.txt", Some("a.txt")), ("c.txt", Some("c.txt")), ("d.txt", Some("missing.txt"))];
 
     // Act
-    let parents = nest_files(&files);
+    let parents = nest_files(&files, NestingRules::WebFiles);
 
     // Assert
     assert_eq!(parents, vec![None, None, None, None]);
@@ -83,7 +89,7 @@ fn nest_files_when_dependent_upon_forms_a_cycle_should_show_those_files_directly
 #[test]
 fn nest_files_when_folder_is_empty_should_return_nothing() {
     // Act
-    let parents = nest_files(&[]);
+    let parents = nest_files(&[], NestingRules::WebFiles);
 
     // Assert
     assert_eq!(parents, []);

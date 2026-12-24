@@ -126,6 +126,28 @@ fn add_project_contents_when_items_are_linked_or_outside_should_place_them_by_li
     assert_eq!(child_texts(&tree, child_named(&tree, project_node, "Common")), ["Shared.cs"]);
 }
 
+/// Covers SENEST-005: the key of a file does not depend on the file that it nests under, so that what is selected and expanded stays when the nesting changes.
+#[test]
+fn add_project_contents_when_files_nest_should_give_each_the_key_of_its_folder_and_name() {
+    // Arrange
+    let project_folder = PathBuf::from("/solution/Sample.App");
+    let names = ["appsettings.json", "appsettings.Development.json", "Data/seed.json", "Data/seed.Test.json", "Data/seed.Test.Local.json"];
+    let project =
+        EvaluatedProject { is_web_project: true, items: names.iter().map(|name| item(&project_folder, "Content", name)).collect(), ..project_of(&[]) };
+    let (mut tree, project_node) = tree_with_project();
+
+    // Act
+    add_project_contents(&mut tree, project_node, &NodeKey::new("project"), &project_folder.join("Sample.App.csproj"), &project);
+
+    // Assert
+    for name in names {
+        let found = tree.find(&NodeKey::new(format!("project/{name}"))).and_then(|node_id| tree.node(node_id)).map(SolutionNode::text);
+        assert_eq!(found, name.rsplit('/').next(), "file: {name}");
+    }
+    let seed = child_named(&tree, child_named(&tree, project_node, "Data"), "seed.json");
+    assert_eq!(child_texts(&tree, seed), ["seed.Test.json"], "the files are nested");
+}
+
 /// Covers SETREE-043: files outside the project's folder are linked, with and without a name for the link; its own files are not, whatever name they are given,
 /// and neither are folders.
 #[test]

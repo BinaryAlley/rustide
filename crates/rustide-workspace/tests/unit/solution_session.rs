@@ -11,8 +11,8 @@ use rustide_host_protocol::{EvaluatedProject, ProjectEvaluationOutcome, ProjectI
 use tempfile::TempDir;
 
 use crate::{
-    ChangedFiles, LoadedProject, NodeId, NodeKey, NodeKind, ProjectKind, ProjectState, SolutionFile, SolutionNode, SolutionSession, SolutionTree,
-    fixtures::project_of, solution_file::resolve_path,
+    ChangedFiles, FileNestingChoice, FileNestingSet, LoadedProject, NodeId, NodeKey, NodeKind, ProjectKind, ProjectState, SolutionFile, SolutionNode,
+    SolutionSession, SolutionTree, fixtures::project_of, solution_file::resolve_path,
 };
 
 /// Returns the texts of `node_id`'s children.
@@ -67,6 +67,37 @@ fn build_tree_when_names_begin_with_a_hyphen_should_order_them_by_the_letters_af
     // Assert
     let expected = ["build", "-docs", "src", "-Alpha", "Beta", "-Gamma", "_first.md", "notes.md", "-readme.md"];
     assert_eq!(child_texts(&tree, tree.root()), expected);
+}
+
+/// Covers SENEST-005: another choice gives a new tree with the same files, all under the same keys, and the same choice changes nothing.
+#[test]
+fn set_file_nesting_when_the_choice_changes_should_give_a_newer_tree_with_the_same_keys() {
+    // Arrange
+    let mut session = SolutionSession::new(sample_solution());
+    let folder = library_path().parent().map(Path::to_path_buf).expect("the project has a folder");
+    let paths = ["settings.json", "settings.Development.json"].map(|name| folder.join(name));
+    let project = project_of(&[&paths[0], &paths[1]]);
+    session.apply_project_outcome(&library_path(), ProjectEvaluationOutcome::Evaluated { project: Box::new(project) });
+    let web = FileNestingChoice { is_on: true, set: FileNestingSet::Web };
+    let before = session.build_tree();
+
+    // Act
+    session.set_file_nesting(web);
+    let version = session.version();
+    session.set_file_nesting(web);
+
+    // Assert
+    let after = session.build_tree();
+    let library = NodeKey::new(format!("project|{}", library_path().to_string_lossy()));
+    let key = library.child("settings.Development.json");
+    let parent_text = |tree: &SolutionTree| {
+        let parent = tree.find(&key).and_then(|node_id| tree.node(node_id)).and_then(SolutionNode::parent);
+        parent.and_then(|node_id| tree.node(node_id)).map(|node| node.text().to_owned())
+    };
+    assert_eq!((session.file_nesting(), after.file_nesting(), before.file_nesting()), (web, web, FileNestingChoice::default()));
+    assert!(after.version() > before.version());
+    assert_eq!(session.version(), version, "the same choice again changes nothing");
+    assert_eq!([parent_text(&before), parent_text(&after)], ["Sample.Library", "settings.json"].map(|text| Some(text.to_owned())));
 }
 
 #[test]
