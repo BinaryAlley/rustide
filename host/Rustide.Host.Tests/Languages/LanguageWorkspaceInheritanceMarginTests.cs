@@ -384,24 +384,21 @@ public sealed class LanguageWorkspaceInheritanceMarginTests(InheritanceSolution 
     }
 
     [Theory]
-    [InlineData("older than the document's", 1UL, true)]
-    [InlineData("newer than the document's", 3UL, true)]
-    [InlineData("of a path that is not open", 2UL, false)]
-    public async Task InheritanceMarginAsync_WhenTheHostDoesNotHaveTheVersion_ShouldReturnCancelled(string kind, ulong version, bool isOpen)
+    [InlineData("older than the document's", -1, true)]
+    [InlineData("newer than the document's", 1, true)]
+    [InlineData("of a path that is not open", 0, false)]
+    public async Task InheritanceMarginAsync_WhenTheHostDoesNotHaveTheVersion_ShouldReturnCancelled(string kind, int versionOffset, bool isOpen)
     {
-        // Arrange
-        (string path, _) = solution.Open("App/Use.cs", "namespace App;\n");
+        // Arrange: the version the document gets depends on how many tests of this class ran before.
+        (string path, ulong openVersion) = solution.Open("App/Use.cs", "namespace App;\n");
+        ulong askedVersion = (ulong)((long)openVersion + versionOffset);
         if (!isOpen)
         {
             path = Path.Combine(Path.GetDirectoryName(path)!, "Missing.cs");
         }
-        else if (kind == "older than the document's")
-        {
-            version = 2;
-        }
 
         // Act
-        InheritanceMarginOutcome outcome = await solution.Workspace.InheritanceMarginAsync(path, version, 0, 12, false, TestContext.Current.CancellationToken);
+        InheritanceMarginOutcome outcome = await solution.Workspace.InheritanceMarginAsync(path, askedVersion, 0, 12, false, TestContext.Current.CancellationToken);
 
         // Assert
         Assert.True(outcome is InheritanceMarginOutcome.Cancelled, $"{kind}: got {outcome}");
