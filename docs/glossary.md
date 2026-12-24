@@ -122,6 +122,9 @@ this list (see `docs/technical/templates/RustConventions.md`).
   being saved, which an exit work can wait for.
 - **Document editor**: a kind of view that opens documents, chosen by the file a person opens.
 - **Tool window**: a dockable window such as the Solution Explorer.
+- **Floating panel**: a floating group of tool windows that is drawn inside the main window, where the desktop does not tell a
+  program the places of its windows (`FloatingPanels`). Elsewhere a floating group has a window of its own
+  (`FloatingToolWindow`). The **floating host** says which of the two it is (`FloatingHost`).
 - **Default place**: where a tool window is until the user moves it, and again after Reset Window Layout
   (`DefaultPlace`): docked at an edge of the main window or **below the documents**, or floating, and then closed until
   it is shown.

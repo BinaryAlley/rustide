@@ -4,7 +4,8 @@ Observed in: Visual Studio 2022 (version not recorded), Windows, Dark theme as c
 Observer: agent session, 2026-12-17; revised by an agent session, 2026-12-18, from the capture of the options page and
 the operator's decision on the defaults (DOCK-033), and 2026-12-19, from an operator-provided capture of a floating
 "Find and Replace" window while it is dragged; revised by an agent session, 2026-12-24, from the observations of
-2026-12-23 that answer the open questions
+2026-12-23 that answer the open questions, and on the same day from the operator's report on KDE Plasma under Wayland
+(DOCK-070)
 Sources: operator-provided captures of the product (not kept in the repository);
 https://learn.microsoft.com/en-us/visualstudio/ide/default-keyboard-shortcuts-in-visual-studio;
 https://learn.microsoft.com/en-us/visualstudio/ide/customizing-window-layouts-in-visual-studio (page dated
@@ -15,7 +16,8 @@ https://learn.microsoft.com/en-us/visualstudio/extensibility/ux-guidelines/appli
 ## Summary
 
 Tool windows such as Solution Explorer live in panes around the document area. They can be docked to a side, grouped
-as tabs, floated as separate windows, docked as a tab among the documents, or auto-hidden to a tab on the window edge.
+as tabs, floated as separate windows (or, where the desktop keeps the places of windows to itself, as panels inside the
+main window, DOCK-070), docked as a tab among the documents, or auto-hidden to a tab on the window edge.
 A user drags a tool window by its title bar and drops it on a dock guide to move it, or uses the window position menu
 on its title bar. A closed tool window comes back from the View menu ([menu-bar.md](menu-bar.md), MENUBAR-026). This
 spec records what the captures and the public documentation show: the docked and floating title bars, the tab strip
@@ -56,7 +58,8 @@ questions.
 
 ### Floating tool window
 
-- **DOCK-009** — A floating tool window is its own window with a one-pixel accent-colored border on all sides.
+- **DOCK-009** — A floating tool window is its own window with a one-pixel accent-colored border on all sides. Under
+  Wayland it is a panel with the same border inside the main window (DOCK-070).
 - **DOCK-010** — Its title bar shows the title, the dot grip pattern, and three buttons: the window position menu
   (downward triangle), maximize (a square with a thick top edge), and close (a cross). It has no pin.
 - **DOCK-011** — Below the title bar, a floating Solution Explorer shows the same toolbar, search box and tree as when
@@ -208,7 +211,7 @@ questions.
   the main window.
 - **DOCK-031** — By default a floating tool window belongs to the main window: it is minimized with it, stays in
   front of it while the IDE is active, and has no taskbar button of its own (public documentation). A floating window
-  may be moved to another monitor (public documentation).
+  may be moved to another monitor (public documentation). Under Wayland it cannot leave the main window (DOCK-070).
 - **DOCK-055** — **Dragging a floating window** by its title bar (DOCK-026, observed for the guides) (decision, 2026-12-19,
   except where marked):
   - The system moves the window, so that it feels as every other window does and goes to screen edges and other monitors
@@ -221,8 +224,41 @@ questions.
   - While another window covers the main window under the pointer, no guides show and nothing docks. A tab that was closed
     in the floating window stays closed when the window docks.
   - A floating window is not docked into another floating one yet.
-  - Where the desktop does not tell a program where its windows and the pointer are, as under Wayland, no guides show.
-    The window position menu (DOCK-021) and Ctrl + double-click (DOCK-029) do the same there.
+  - Where the system does not tell a program how its windows are moved, no guides show. The window position menu (DOCK-021)
+    and Ctrl + double-click (DOCK-029) do the same there. *Revised (reported by the operator 2026-12-24; before, this was
+    said of Wayland, too):* under Wayland floating windows are inside the main window, and the guides show (DOCK-070).
+- **DOCK-070** — **Floating inside the main window.** *Revised (reported by the operator 2026-12-24: under KDE Plasma with
+  Wayland an undocked tool window had a taskbar entry and the title bar of the desktop, showed no guides and could not be
+  docked again by dragging).* Where the desktop does not tell a program the places of its windows, as under Wayland, a
+  floating group is a **panel inside the main window** instead of a window of the desktop. Everywhere else, floating windows
+  are windows of their own as described above. Which of the two it is follows from the desktop alone and is no option
+  (decision, with all that follows):
+  - **What it is.** The panel has its own title bar with the buttons of DOCK-010, the border of DOCK-009 and the tabs of
+    DOCK-028. The desktop knows nothing of it: it has no taskbar entry and no other frame. Every command does the same as
+    for a floating window, and the focus, the shortcuts, Esc and the window position menu work as in a docked one.
+  - **Where it lies.** Above everything that belongs to the main window itself: the menu bar, the toolbars, the documents,
+    the docked tool windows, the one that is slid into view, and the status bar. Menus, lists, tooltips, dialogs and the
+    dock guides lie above it. What is below a panel gets no press and no turn of the wheel there.
+  - **Several panels.** The one that was shown or pressed last lies in front. A panel that comes forward by itself (BUILD-050)
+    goes in front of the others, but not of the one that the user works in. The order is kept with the layout.
+  - **Moving.** The title bar moves it from the fifth pixel on, as in DOCK-026. The guides and the drop preview of DOCK-013 to
+    DOCK-016 show meanwhile, and DOCK-055 holds for what a drop, Ctrl and Esc do. Other panels under the pointer change
+    nothing: the guides are those of the pane below them. A docked window that is dropped away from every target
+    (DOCK-043, DOCK-063) becomes a panel there. A panel is not docked into another one yet, as in DOCK-055.
+  - **Resizing.** Its four borders and four corners resize it, and it follows the pointer. Esc gives it its former size back.
+    It is at least as high as its title bar with the border lines and at least 100 px wide.
+  - **It stays within reach.** The whole title bar is always inside the main window, and the panel is never shown larger than
+    the main window; the lower part of a panel can be outside. In a smaller main window it moves inward and shrinks as far as
+    needed. Its own place and size do not change by that, and it is back at them as soon as there is room.
+  - **It cannot leave the main window**, so it cannot stand on another monitor either. This is the price of being able to
+    dock it by dragging.
+  - **Places** count in logical pixels from the upper left corner of the main window. `window.float` takes them so, and
+    refuses a `monitor`. The command `window.place-floating-tool-window` moves and resizes a panel: `x`, `y`, `width` and
+    `height`, each as it is when left out. Agents can run it too, as it changes nothing but a place on the screen. Where
+    floating windows are windows of the desktop, it refuses and says so. The state `shell.docking` says as `floatingIn`
+    whether floating groups are in the `main-window` or in their `own-windows`.
+  - **Layouts** are kept as DOCK-049 says. One that was stored where floating windows are windows of the desktop, or by an
+    older version, opens with its panels inside the main window, moved inward as above.
 
 ### Auto-hide
 
@@ -345,7 +381,9 @@ questions.
   or smaller, opens on the nearest monitor and shrinks to fit. Its stored place stays until the user moves it, so it is
   back once the monitor is. A title bar can be reached when its whole height and at least 64 px of its width are in the
   part of one monitor that windows can use; otherwise the window moves the shortest way until it is wholly inside the
-  nearest monitor (decision, 2026-12-20). Where the desktop does not let a program choose places, as on Wayland, only sizes are kept.
+  nearest monitor (decision, 2026-12-20). Where the desktop does not let a program choose places, as on Wayland, only the
+  size of the main window is kept; floating tool windows are inside it there and keep their places, too (DOCK-070; *revised,
+  reported by the operator 2026-12-24*).
 - **DOCK-052** — **Files that do not fit** (decision). A damaged or impossible layout is set aside, and Rustide starts
   with the default one. A file of a newer version of Rustide is neither used nor changed nor set aside. If the layout
   cannot be read or written, Rustide goes on with the one in memory. Each of these is logged once. Impossible is a window
