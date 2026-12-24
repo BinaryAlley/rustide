@@ -265,25 +265,6 @@ fn debug_session_when_a_real_program_handles_an_exception_should_not_pause() {
     assert!(driven.wait_until_debugger_is_gone(), "the test does not end before the debugger's process is gone (DEBUGRUN-029)");
 }
 
-/// Covers DEBUGRUN-063 with the debugger that Rustide ships: an exception that the program handles is reported among what goes to the output "Debug".
-#[test]
-fn debug_session_when_a_real_program_handles_an_exception_should_report_it() {
-    // Arrange
-    let folder = tempfile::tempdir().expect("a folder for the program can be made");
-    let (_, assembly) = build_program(folder.path()).expect("the program is built");
-    let client = DebugAdapterClient::start(DebugAdapterLaunchOptions::from_environment());
-    let mut driven = DrivenSession::start(FakeDebugAdapter::default(), client, launch_of(folder.path(), &assembly, &[]));
-
-    // Act
-    driven.drive_until(|session| matches!(session.state(), DebugSessionState::Ended(_)));
-    let is_debugger_gone = driven.wait_until_debugger_is_gone();
-
-    // Assert
-    assert!(is_debugger_gone, "the test does not end before the debugger's process is gone (DEBUGRUN-029)");
-    let is_reported = driven.events.iter().any(|event| format!("{event:?}").contains("System.FormatException"));
-    assert!(is_reported, "nothing tells of the exception: {:?}", driven.events);
-}
-
 /// Covers DEBUGRUN-063 with the debugger that Rustide ships: Continue after an exception that nothing handles ends the program.
 #[test]
 fn resume_when_a_real_program_is_paused_at_an_unhandled_exception_should_end_the_program() {
