@@ -776,6 +776,49 @@ internal sealed class LanguageWorkspace : IDisposable
         }
     }
 
+    /// <summary>
+    /// Finds the errors, warnings and messages of the open document at <paramref name="path"/> (DIAG-001 to DIAG-007). It reads
+    /// the texts as they are when it is called, holds no lock while it analyzes them, and gives way to other work
+    /// (<see cref="BackgroundWork"/>).
+    /// </summary>
+    /// <param name="path">The document's absolute path.</param>
+    /// <param name="version">The version of the text to analyze.</param>
+    /// <param name="cancellationToken">Cancels the request.</param>
+    /// <returns>
+    /// What was found, in a loose file only about its syntax; or cancelled when the document is not open at that version or
+    /// the request was cancelled.
+    /// </returns>
+    public async Task<DiagnosticsOutcome> FindDiagnosticsAsync(string path, ulong version, CancellationToken cancellationToken)
+    {
+        Document? roslynDocument;
+        bool isLoose;
+        lock (_lock)
+        {
+            if (!_documents.TryGetValue(path, out MirroredDocument? document) || document.Version != version)
+            {
+                return new DiagnosticsOutcome.Cancelled();
+            }
+            isLoose = document.IsLoose;
+            roslynDocument = (isLoose ? _looseSolution : _solution)?.GetDocument(document.Id);
+        }
+        if (roslynDocument is null)
+        {
+            return new DiagnosticsOutcome.Cancelled();
+        }
+        // The document is read: the rest runs off the thread that reads the frontend's messages.
+        await Task.Yield();
+        try
+        {
+            return await _backgroundWork
+                .RunAsync(stopToken => CodeDiagnostics.FindAsync(roslynDocument, isLoose, stopToken), cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return new DiagnosticsOutcome.Cancelled();
+        }
+    }
+
     /// <inheritdoc/>
     public void Dispose()
     {
