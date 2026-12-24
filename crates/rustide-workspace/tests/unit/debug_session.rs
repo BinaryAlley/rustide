@@ -1816,10 +1816,13 @@ fn set_exception_breaks_when_the_debugger_is_not_ready_yet_should_tell_them_befo
     assert_eq!((told, then), (Some(expected), Some(AdapterRequest::ConfigurationDone)));
 }
 
+/// Brings a session into a state.
+type StartSession = fn() -> Option<PlayedSession>;
+
 /// Covers DEBUGRUN-065: exceptions that are chosen while the program runs or is paused are told to the debugger at once, and the session stays as it is.
 #[test]
 fn set_exception_breaks_when_the_program_runs_or_is_paused_should_tell_them_at_once() {
-    let cases: [(fn() -> Option<PlayedSession>, &str); 2] = [(PlayedSession::start_running, "running"), (PlayedSession::start_paused, "paused")];
+    let cases: [(StartSession, &str); 2] = [(PlayedSession::start_running, "running"), (PlayedSession::start_paused, "paused")];
     for (start, state) in cases {
         // Arrange
         let mut played = start().expect("the session comes this far");
