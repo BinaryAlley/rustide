@@ -9,7 +9,9 @@ https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nf-shobjidl_co
 https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nf-shobjidl_core-itaskbarlist3-setprogressvalue,
 https://learn.microsoft.com/en-us/windows/win32/shell/taskbar-extensions,
 https://developer.apple.com/documentation/appkit/nsdocktile and https://wiki.ubuntu.com/Unity/LauncherAPI (gone; read in
-an archive, as of 2021-02-01)
+an archive, as of 2021-02-01). For the program icon on Linux: https://specifications.freedesktop.org/desktop-entry/latest/,
+https://specifications.freedesktop.org/icon-theme/latest/, https://specifications.freedesktop.org/basedir/latest/ and
+https://wayland.app/protocols/xdg-shell
 
 ## Summary
 
@@ -61,12 +63,37 @@ Example names below (SampleSolution, Customer.cs) stand in for whatever is open.
   before that. DOCK-051 to DOCK-054 hold for it too, and Reset Window Layout does not change it. Full screen is not kept:
   the window opens as it was before. Its place is taken note of only while it is neither maximized nor full screen
   (decision, 2026-12-20).
-- **MAINWIN-050** — **The program icon on Linux** (operator, 2026-12-19: the desktop showed a placeholder). All windows of
-  Rustide, dialogs and floating ones too, name the program `rustide` to the desktop, and on X11 they bring the icon with
-  them. The archive for Linux has an entry for the application menu and the icon in all sizes, and a script that puts
-  both into the user's own folders, with the place where Rustide was unpacked, and takes them away again. Rustide never
-  writes there by itself; without the script it works all the same, and a desktop on Wayland may show a placeholder
-  (decision).
+- **MAINWIN-050** — **The program icon on Linux** (operator, 2026-12-19: the desktop showed a placeholder; revised,
+  operator, 2026-12-20: Rustide itself adds what the desktop needs on its first start, and nobody runs a script to see an
+  icon). Everything below without a name is a decision of 2026-12-24.
+  - **Every window names the program** `rustide` to the desktop: the main window, dialogs, floating windows and the dock
+    guides. On X11 they bring the icon with them too.
+  - **What is written**: under Wayland a desktop finds the icon by that name, in the entry `rustide.desktop` of the
+    application menu. So Rustide writes `applications/rustide.desktop` and `icons/hicolor/<size>x<size>/apps/rustide.png`,
+    in each size that the program icon is exported in, into the user's own data folder: `$XDG_DATA_HOME`, or
+    `~/.local/share` when that is not set, empty or relative. Nothing is written anywhere else.
+  - **When**: at each start with a window, in the background, once the settings are read. The main window does not wait for
+    it. It is written when it is missing, when the entry starts a Rustide in another place because the folder was moved,
+    or when the icon is another one. When all is right, nothing is written. Each file is written as a whole or not at all,
+    the icons before the entry.
+  - **When not**: by root; when one of the system's data folders (`$XDG_DATA_DIRS`, or `/usr/local/share` and `/usr/share`)
+    has an entry for Rustide; without a window, by `rustide-cli` or in tests; when the icons are not beside the program;
+    and when a desktop could not start the program, because its path has an equals sign, a control character or no valid
+    UTF-8 (the first is a rule of the desktop entry specification).
+  - **Never over the files of others**: the entry has the line `X-Rustide-Icons`, which marks it as Rustide's and says
+    which icons belong to it. An entry without that line is left as it is, and then no icon is written either. An icon of
+    that name that is not Rustide's stays, and the other sizes are written. Who wants an entry of their own deletes the
+    line; a comment in the file says so.
+  - **At once**: caches of icons have to look at the date of the folder `hicolor` again, but only every five seconds (icon
+    theme specification), so that date is renewed too. After something was written, every open window gives its name to the
+    desktop anew, once at once and once after six seconds. Whether a desktop shows the icon on the very first start is up
+    to it.
+  - **Taking it away**: the command `tools.show-in-application-menu`, a row with a check mark in the Tools menu, there only
+    on Linux and with a window. While it is checked, Rustide keeps the entry up to date. Choosing it then deletes the
+    entry and the icons that are Rustide's, and Rustide does not write them again until it is chosen again. This is the
+    setting `application-menu.keeps-entry`, on at first. The status bar says how it went. An agent can neither run the
+    command nor change the setting, whatever is allowed, because it writes outside of the solution (ADR 0006).
+  - A failure at the start is logged and changes nothing else.
 - **MAINWIN-038** — **No console window** (operator, 2026-12-18): starting the desktop app opens only its main window.
   No console or terminal window opens with it, and none opens for the background processes it starts, such as the
   language host.

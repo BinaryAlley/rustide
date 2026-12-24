@@ -425,6 +425,8 @@ The File menu names the active document in some items; this spec writes it as Cu
   Rows that installed extensions and the user's own external tools added to the captured menu are left out; extensions'
   rows stood in groups of their own between rows 2 and 3, external tools before row 11. Row 5 carries the name of a
   database product in the capture; Rustide shows "Database Server" (AGENTS.md rule 19; open question 9).
+  On Linux, Rustide's own row Show in Application Menu (MAINWIN-050) stands in a group of its own between rows 11 and 12
+  (decision, 2026-12-24).
 - **MENUBAR-034** — **Options...** opens the options window
   ([../options/options-window.md](../options/options-window.md), OPTIONS-001). It is always enabled (inferred). An agent
   cannot run it (OPTIONS-080). All other rows are listed, registered as not implemented and drawn in red (NOTDONE-001,
