@@ -2,7 +2,7 @@
 
 use std::{fs, path::Path};
 
-use rustide_text::{LineEnding, TextEdit, TextEncoding, apply_edits};
+use rustide_text::{EncodingDetection, LineEnding, TextEdit, TextEncoding, apply_edits};
 
 use crate::{KnownText, SolutionSaves, TextFileError};
 
@@ -30,26 +30,51 @@ pub struct FileChange<'change> {
 }
 
 impl TextFile {
-    /// Reads the file at `path`.
+    /// Reads the file at `path`, whose format says that it is UTF-8 unless a signature says otherwise, such as a project. The user's own files are read with
+    /// [`Self::read_as`].
     ///
     /// # Errors
     ///
     /// Returns [`TextFileError::Unreadable`] when the file cannot be read, and [`TextFileError::NotText`] when its
     /// bytes are not text.
     pub fn read(path: &Path) -> Result<Self, TextFileError> {
-        Self::read_with_bytes(path).map(|(file, _)| file)
+        Self::read_as(path, EncodingDetection::default())
     }
 
-    /// Reads the file at `path` as [`Self::read`] does, and returns its bytes too.
+    /// Reads the file at `path`, whose encoding `detection` finds (ENCODING-001 to ENCODING-005).
     ///
     /// # Errors
     ///
     /// Returns what [`Self::read`] returns.
-    pub(crate) fn read_with_bytes(path: &Path) -> Result<(Self, Vec<u8>), TextFileError> {
-        let bytes = fs::read(path).map_err(|error| TextFileError::Unreadable { path: path.to_path_buf(), reason: error.to_string() })?;
-        let decoded = TextEncoding::decode(&bytes).map_err(|source| TextFileError::NotText { path: path.to_path_buf(), source })?;
+    pub fn read_as(path: &Path, detection: EncodingDetection) -> Result<Self, TextFileError> {
+        Self::decode(path, &bytes_of(path)?, detection)
+    }
+
+    /// Reads the file at `path`, which holds `expected`, as [`Self::read_as`] does, and returns its bytes too. When it holds another text, it is read with the
+    /// other choice about detecting UTF-8 as well, since the user may have changed that after the text was found (ENCODING-022).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TextFileError::Changed`] when it holds another text either way, and what [`Self::read`] returns.
+    pub(crate) fn read_expected(path: &Path, detection: EncodingDetection, expected: &KnownText) -> Result<(Self, Vec<u8>), TextFileError> {
+        let bytes = bytes_of(path)?;
+        let read = |way: EncodingDetection| Self::decode(path, &bytes, way);
+        let found = [detection, detection.switched()].into_iter().filter_map(|way| read(way).ok()).find(|file| expected.is(&file.text));
+        match found {
+            Some(file) => Ok((file, bytes)),
+            None => read(detection).and(Err(TextFileError::Changed { path: path.to_path_buf() })),
+        }
+    }
+
+    /// Reads `bytes`, which are those of the file at `path`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TextFileError::NotText`] when they are not text.
+    fn decode(path: &Path, bytes: &[u8], detection: EncodingDetection) -> Result<Self, TextFileError> {
+        let decoded = detection.decode(bytes).map_err(|source| TextFileError::NotText { path: path.to_path_buf(), source })?;
         let line_ending = LineEnding::detect(&decoded.text);
-        Ok((Self { text: decoded.text, encoding: decoded.encoding, line_ending }, bytes))
+        Ok(Self { text: decoded.text, encoding: decoded.encoding, line_ending })
     }
 
     /// Writes `text` to the file at `path` in `encoding`, or creates it, as [`SolutionSaves::write`] does it without a solution.
@@ -87,14 +112,23 @@ impl TextFile {
         Ok(Self { text, ..self })
     }
 
-    /// Checks that the file at `path` holds the text `expected`.
+    /// Checks that the file at `path` holds the text `expected`, as [`SolutionSaves::check`] does it without a solution.
     ///
     /// # Errors
     ///
     /// Returns [`TextFileError::Changed`] when it holds another one, and what [`Self::read`] returns.
     pub fn check(path: &Path, expected: &KnownText) -> Result<(), TextFileError> {
-        if expected.is(&Self::read(path)?.text) { Ok(()) } else { Err(TextFileError::Changed { path: path.to_path_buf() }) }
+        SolutionSaves::default().check(path, expected)
     }
+}
+
+/// Returns the bytes of the file at `path`.
+///
+/// # Errors
+///
+/// Returns [`TextFileError::Unreadable`] when it cannot be read.
+fn bytes_of(path: &Path) -> Result<Vec<u8>, TextFileError> {
+    fs::read(path).map_err(|error| TextFileError::Unreadable { path: path.to_path_buf(), reason: error.to_string() })
 }
 
 #[cfg(test)]

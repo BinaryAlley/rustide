@@ -135,7 +135,7 @@ pub enum TextFileError {
     Unwritable {
         /// The file.
         path: PathBuf,
-        /// The operating system's reason.
+        /// The operating system's reason, or the character that the file's encoding does not have.
         reason: String,
     },
     /// The file holds another text than the one that was to be changed.
