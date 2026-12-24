@@ -99,6 +99,7 @@ mod shell_commands;
 mod shell_outline;
 mod shell_states;
 mod slid_out_size;
+mod slid_out_view;
 mod solution_builds;
 mod solution_explorer_provider;
 mod solution_service;

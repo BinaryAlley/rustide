@@ -90,7 +90,7 @@ impl FocusShell {
     }
 
     /// Presses `keys`.
-    fn press(&mut self, keys: &str) {
+    pub(crate) fn press(&mut self, keys: &str) {
         self.window.simulate_keystrokes(keys);
         self.window.run_until_parked();
     }
@@ -101,7 +101,7 @@ impl FocusShell {
     ///
     /// Panics when it is not drawn, which makes the test fail.
     #[expect(clippy::panic, reason = "an element that is not drawn must fail the test that clicks it")]
-    fn click(&mut self, selector: &'static str) {
+    pub(crate) fn click(&mut self, selector: &'static str) {
         let bounds = self.window.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} is not drawn"));
         self.window.simulate_click(bounds.center(), Modifiers::none());
         self.window.run_until_parked();
@@ -173,7 +173,7 @@ impl FocusShell {
 
     /// Checks that the focus is in the document at `document`, or in the main window when there is none, and that the global shortcut works. `case` says which
     /// check this is.
-    fn check(&mut self, document: Option<&Path>, case: &str) {
+    pub(crate) fn check(&mut self, document: Option<&Path>, case: &str) {
         let expected = document.map_or(Holder::Other, |path| Holder::Document(path.to_path_buf()));
         assert_eq!(self.holder(), expected, "{case}: the focus is elsewhere");
         assert!(self.does_shortcut_run(), "{case}: the global shortcut does nothing");
@@ -296,14 +296,14 @@ fn slide_in_when_the_empty_document_area_is_clicked_should_give_the_focus_to_the
     focus_shell.check(None, "click on the empty document area");
 }
 
-/// Covers DOCK-033 and DOCK-044: in the main window, a click on the tab of the auto-hidden window that is out and has the focus slides it back and leaves it
-/// in, and the next click on the tab shows it again with the focus.
+/// Covers DOCK-033, DOCK-044 and DOCK-061: in the main window, a click on the tab of the auto-hidden window that is out and has the focus slides it back and
+/// leaves it in, with the focus in the main window also when a document is open. The next click on the tab shows it again with the focus.
 #[test]
 fn click_when_the_tab_of_the_window_that_is_out_is_clicked_should_slide_it_in_until_the_next_click() {
     for has_document in [true, false] {
         // Arrange
         let mut focus_shell = FocusShell::new().expect("the shell can be set up");
-        let path = has_document.then(|| focus_shell.shell.open("first.txt"));
+        let _path = has_document.then(|| focus_shell.shell.open("first.txt"));
         focus_shell.run_for(AUTO_HIDE, EXPLORER);
         focus_shell.shell.show(EXPLORER);
         let holder_before = focus_shell.holder();
@@ -316,10 +316,10 @@ fn click_when_the_tab_of_the_window_that_is_out_is_clicked_should_slide_it_in_un
 
         // Assert
         let case = format!("with a document: {has_document}");
-        let expected_holder = path.map_or(Holder::Other, Holder::Document);
+
         assert_eq!(holder_before, Holder::ToolWindow(EXPLORER), "{case}");
         assert!(!is_drawn_after_one_click, "{case}: the click on the tab of the window that is out showed it again");
-        assert_eq!(holder_after_one_click, expected_holder, "{case}: the focus stayed in the window that slid in");
+        assert_eq!(holder_after_one_click, Holder::Other, "{case}: the main window has no focus");
         assert!(focus_shell.window.debug_bounds(EXPLORER.as_str()).is_some(), "{case}: the second click did not show the window");
         assert_eq!(focus_shell.holder(), Holder::ToolWindow(EXPLORER), "{case}: the window that is shown again has no focus");
     }

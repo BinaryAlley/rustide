@@ -33,7 +33,7 @@ pub const SHOW_TOOL_WINDOW: CommandId = CommandId::new("window.show-tool-window"
 pub const DOCK_TOOL_WINDOW: CommandId = CommandId::new("window.dock-tool-window");
 /// Moves a splitter (DOCK-019).
 pub const RESIZE_PANE: CommandId = CommandId::new("window.resize-pane");
-/// Slides an auto-hidden window back in: a click outside it (DOCK-033).
+/// Slides an auto-hidden window back in: a press where the documents and the docked tool windows are, or a click on its tab (DOCK-033, DOCK-061).
 pub const SLIDE_IN: CommandId = CommandId::new("window.slide-in");
 /// Resizes the auto-hidden window that is slid into view: a drag of the splitter beside it (DOCK-060).
 pub const RESIZE_SLID_OUT_WINDOW: CommandId = CommandId::new("window.resize-slid-out-window");

@@ -271,9 +271,9 @@ impl DockingService {
     }
 
     /// Brings `id` forward without disturbing the user: it opens where it last was and becomes the selected tab of its group (BUILD-052). An auto-hidden one
-    /// slides out and stays auto-hidden (BUILD-050), in place of the one that is out, since only one can be. It stays out until the user presses the mouse
-    /// outside it, or another window takes its place or gets the focus. A docked one slides in the one that is out over the edge it is docked at, which would
-    /// cover it (BUILD-051); one that is out at another edge stays out.
+    /// slides out and stays auto-hidden (BUILD-050), in place of the one that is out, since only one can be. It stays out until the user goes on
+    /// elsewhere with the mouse (DOCK-061), or another window takes its place or gets the focus. A docked one slides in the one that is out over the edge it is
+    /// docked at, which would cover it (BUILD-051); one that is out at another edge stays out.
     ///
     /// The user goes on working where they are: the active window, the focus, the window of the operating system in front and the navigation history stay as
     /// they are, and no [`DockingEvent`] is emitted. There is one exception: when the tool window the user works in goes out of sight, because

@@ -9,9 +9,9 @@ use std::{
 };
 
 use gpui::{
-    AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, Context, Div, ElementId, Entity, InteractiveElement as _, IntoElement, Modifiers,
-    ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, Subscription, TextRun, WeakEntity, Window, canvas, deferred, div, font, point, px, svg,
+    AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, Context, Div, ElementId, Entity, Focusable as _, InteractiveElement as _, IntoElement,
+    Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render, SharedString,
+    Stateful, StatefulInteractiveElement as _, Styled as _, Subscription, TextRun, WeakEntity, Window, canvas, deferred, div, font, point, px, svg,
 };
 use rustide_commands::CommandArguments;
 use rustide_platform::NativeWindow;
@@ -19,8 +19,8 @@ use rustide_theme::{Theme, ThemeMetrics};
 
 use crate::{
     ActiveTheme, CommandDispatcher, DOCK_TOOL_WINDOW, DockCross, DockNode, DockPane, DockSide, DockTarget, DockingEvent, DockingService, DocumentWell,
-    DocumentWellView, FLOAT, FloatingBounds, FloatingGroup, FloatingMove, FloatingToolWindow, GroupId, MenuPopup, MenuPopupEvent, Monitor, RESIZE_PANE,
-    RESIZE_SLID_OUT_WINDOW, SHOW_TOOL_WINDOW, SLIDE_IN, SettingsRegistry, SplitAxis, ToolWindowId, WindowActivation, cross_guides,
+    DocumentWellView, FLOAT, FloatingBounds, FloatingGroup, FloatingMove, FloatingToolWindow, GroupId, MainWindow, MenuPopup, MenuPopupEvent, Monitor,
+    RESIZE_PANE, RESIZE_SLID_OUT_WINDOW, SHOW_TOOL_WINDOW, SLIDE_IN, SettingsRegistry, SplitAxis, ToolWindowId, WindowActivation, cross_guides,
     dock_guides::DockGuides,
     dock_overlay::{ShownGuides, render_dock_overlay},
     docking_commands::{FLOATING_SIZE, SHOW_AUTO_HIDDEN_WINDOWS_ON_HOVER},
@@ -169,8 +169,7 @@ pub struct DockArea {
     docking: Entity<DockingService>,
     /// Where the parts were drawn in the last frame.
     drawn: Rc<RefCell<DrawnBounds>>,
-    /// Where the auto-hide tabs were drawn in the last frame, by the tool window each stands for.
-    tab_bounds: Rc<RefCell<HashMap<ToolWindowId, Bounds<Pixels>>>>,
+
     /// The drag in progress.
     drag: Option<Drag>,
     /// The open window position menu and its subscription.
@@ -214,7 +213,6 @@ impl DockArea {
             docking,
             document_well,
             drawn: Rc::default(),
-            tab_bounds: Rc::default(),
             drag: None,
             position_menu: None,
             floating_windows: BTreeMap::new(),
@@ -674,7 +672,6 @@ impl DockArea {
         let font_size = theme.fonts.user_interface_size.get();
         let is_vertical = matches!(side, DockSide::Left | DockSide::Right);
         let docking = self.docking.clone();
-        let tab_bounds = Rc::clone(&self.tab_bounds);
         let service = self.docking.read(app);
         let titles = windows.iter().filter_map(|id| service.tool_window(*id).map(|registered| (*id, registered.entry.tab_title().clone())));
         let tabs = titles.map(|(id, title): (ToolWindowId, SharedString)| {
@@ -712,23 +709,29 @@ impl DockArea {
                 if side == DockSide::Bottom { tab.flex_col().child(label).child(bar_element) } else { tab.flex_col().child(bar_element).child(label) }
             };
             let click_docking = docking.clone();
-            // A press on a tab leaves the focus where it is: the main window would take it otherwise, which slides the window that is out back in before the
-            // click arrives, so that the click would show it again instead of hiding it (DOCK-033).
-            tab.child(record_tab_bounds(id, Rc::clone(&tab_bounds)))
-                .on_mouse_down(MouseButton::Left, |_, press_window, _| press_window.prevent_default())
-                .on_click(move |_, _, click_app| click_auto_hide_tab(&click_docking, id, click_app))
-                .on_hover(move |is_hovered, _, hover_app| {
+
+            tab.on_click(move |_, click_window, click_app| click_auto_hide_tab(&click_docking, id, click_window, click_app)).on_hover(
+                move |is_hovered, _, hover_app| {
                     if *is_hovered && SettingsRegistry::get(hover_app, &SHOW_AUTO_HIDDEN_WINDOWS_ON_HOVER) {
                         run_for(SHOW_TOOL_WINDOW, id, hover_app);
                     }
-                })
+                },
+            )
         });
-        let container = div().flex().flex_none().gap(px(metrics.auto_hide_tab_gap.get())).bg(to_color(colors.frame_background)).children(tabs);
+        // A press on the strip leaves the focus where it is: the main window would take it otherwise, which slides the window that is out back in (DOCK-061).
+        // On the tab of that window it would do so before the click arrives, so that the click would show it again instead of hiding it (DOCK-033).
+        let container = div()
+            .on_any_mouse_down(|_, press_window, _| press_window.prevent_default())
+            .flex()
+            .flex_none()
+            .gap(px(metrics.auto_hide_tab_gap.get()))
+            .bg(to_color(colors.frame_background))
+            .children(tabs);
         if is_vertical { container.flex_col().w(px(strip)).h_full() } else { container.flex_row().h(px(strip)).w_full() }.into_any_element()
     }
 
     /// Returns the slid-out auto-hidden window, next to its strip (DOCK-033), with the splitter that resizes it beside its inner edge, and the line that
-    /// follows the pointer while that is dragged (DOCK-060). The splitter is a part of the panel, so a press on it is no click outside the window.
+    /// follows the pointer while that is dragged (DOCK-060).
     fn render_slid_out(
         &self,
         strips: &BTreeMap<DockSide, Vec<ToolWindowId>>,
@@ -745,14 +748,7 @@ impl DockArea {
         let shown_size = place.shown_size(service.slid_out_size());
         let docking = self.docking.clone();
         let frame = render_group_frame(&group, &docking, FramePlace::SlidOut, None, window, context)?;
-        let tab_bounds = Rc::clone(&self.tab_bounds);
-        let panel = div().occlude().flex().overflow_hidden().on_mouse_down_out(move |event: &MouseDownEvent, _, out_app| {
-            if tab_bounds.borrow().values().any(|bounds| bounds.contains(&event.position)) {
-                return;
-            }
-            let outcome = CommandDispatcher::run(SLIDE_IN, &CommandArguments::default(), out_app);
-            tracing::trace!(?outcome, "clicked outside the slid-out window");
-        });
+        let panel = div().occlude().flex().overflow_hidden();
         let panel = place.put(panel, 0.0, shown_size + place.splitter());
         let is_pressed = matches!(&self.drag, Some(Drag::SlidOutSplitter { id: resized, .. }) if *resized == id);
         let splitter = slid_out_splitter(side, place.splitter(), is_pressed, theme);
@@ -792,7 +788,6 @@ impl Render for DockArea {
         let metrics = &theme.metrics;
         let root = self.docking.read(context).layout().root().clone();
         let strips = self.docking.read(context).layout().auto_hidden();
-        self.tab_bounds.borrow_mut().clear();
         let docked = self.render_node(&root, &[], window, context);
         let drawn = Rc::clone(&self.drawn);
         let area_recorder = canvas(move |bounds, _, _| drawn.borrow_mut().area = Some(bounds), |_, (), _, _| {}).absolute().top_0().left_0().size_full();
@@ -808,6 +803,7 @@ impl Render for DockArea {
         self.drawn.borrow_mut().panes.clear();
         let has_pointer = matches!(self.drag, Some(Drag::Splitter { .. } | Drag::SlidOutSplitter { .. } | Drag::Pressed { .. } | Drag::Window { .. }));
         let listener = has_pointer.then(|| drag_listener(context.entity().downgrade()));
+        let pressed_docking = self.docking.clone();
         let middle = div()
             .flex()
             .flex_col()
@@ -815,7 +811,17 @@ impl Render for DockArea {
             .min_w_0()
             .h_full()
             .children(top)
-            .child(div().relative().flex_1().min_h_0().children(docked).child(area_recorder).children(overlay))
+            .child(
+                // What lies over the panes, such as an open menu or the window that is slid out, keeps a press from them.
+                div()
+                    .capture_any_mouse_down(move |_, _, press_app| slide_in_for_press(&pressed_docking, press_app))
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .children(docked)
+                    .child(area_recorder)
+                    .children(overlay),
+            )
             .child(bottom);
         let menu = self.position_menu.as_ref().map(|(popup, _)| popup.clone());
         div()
@@ -869,23 +875,23 @@ fn slid_out_splitter_zone(side: DockSide, width: f32, theme: &Theme) -> Div {
         DockSide::Bottom => zone.left_0().right_0().top_0().h(over_border),
     }
 }
-/// Returns an element that records where the auto-hide tab of `id` was drawn in `bounds`.
-fn record_tab_bounds(id: ToolWindowId, bounds: Rc<RefCell<HashMap<ToolWindowId, Bounds<Pixels>>>>) -> impl IntoElement {
-    canvas(
-        move |drawn_bounds, _, _| {
-            bounds.borrow_mut().insert(id, drawn_bounds);
-        },
-        |_, (), _, _| {},
-    )
-    .absolute()
-    .top_0()
-    .left_0()
-    .size_full()
+/// Slides in the window that is out over its edge, if there is one, because the user pressed the mouse where the documents and the docked tool windows are
+/// (DOCK-061).
+fn slide_in_for_press(docking: &Entity<DockingService>, app: &mut App) {
+    if docking.read(app).slid_out().is_some() {
+        let outcome = CommandDispatcher::run(SLIDE_IN, &CommandArguments::default(), app);
+        tracing::trace!(?outcome, "pressed beside the slid-out window");
+    }
 }
 
-/// Handles a click on the auto-hide tab of `id`: shows its window, or slides it back in when it is already out (DOCK-033).
-fn click_auto_hide_tab(docking: &Entity<DockingService>, id: ToolWindowId, app: &mut App) {
+/// Handles a click on the auto-hide tab of `id`: shows its window, or slides it back in when it is already out (DOCK-033). The main window has the focus then,
+/// not the document (DOCK-061).
+fn click_auto_hide_tab(docking: &Entity<DockingService>, id: ToolWindowId, window: &mut Window, app: &mut App) {
     if docking.read(app).slid_out() == Some(id) {
+        if let Some(main_window) = window.root::<MainWindow>().flatten() {
+            let handle = main_window.focus_handle(app);
+            window.focus(&handle, app);
+        }
         let outcome = CommandDispatcher::run(SLIDE_IN, &CommandArguments::default(), app);
         tracing::trace!(?outcome, %id, "clicked the tab of the slid-out window");
     } else {
