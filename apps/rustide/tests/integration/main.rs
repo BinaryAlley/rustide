@@ -19,6 +19,7 @@ mod git_changes_window;
 mod git_links;
 mod kept_main_window;
 mod kept_tool_windows;
+mod kept_toolbars;
 mod l2_sweep;
 mod later_work_and_agents;
 mod mcp_and_agents;

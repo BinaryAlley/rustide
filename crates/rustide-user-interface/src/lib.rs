@@ -220,6 +220,7 @@ mod stopping_before_closing;
 mod stored_main_window;
 mod stored_place;
 mod stored_tool_windows;
+mod stored_toolbars;
 mod surface_corner;
 mod surface_marks;
 mod tab_color;

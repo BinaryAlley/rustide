@@ -10,8 +10,8 @@ use crate::{
     CommandDispatcher, CommandHandler, DefaultPlace, DockTarget, DockingEvent, DockingService, FloatingBounds, FloatingHost, ModalDialog, Monitor, MonitorId,
     NavigationService, RegisteredToolWindow, SelectedKind, Setting, SettingsRegistry, StateRegistry, ToolWindowEditCommands, ToolWindowEntry, ToolWindowId,
     ToolWindowText, WindowActivation, dock_layout::LEAST_PANE_SHARE, dock_node::FLOATING_ORIGIN, document_commands::activating,
-    document_editors::activate_again, save_service::SaveService, splitter_share::share_argument_from, tool_window_in_use::ToolWindowInUse,
-    window_menu::register_window_menu,
+    document_editors::activate_again, save_service::SaveService, shown_toolbars::ShownToolbars, splitter_share::share_argument_from,
+    tool_window_in_use::ToolWindowInUse, window_menu::register_window_menu,
 };
 
 /// Float: the active tool window floats in its own window (DOCK-021, DOCK-023).
@@ -295,6 +295,7 @@ fn register_layout_commands(app: &mut App, docking: &Entity<DockingService>) -> 
     let reset_docking = docking.clone();
     let reset: CommandHandler = Rc::new(move |_, handler_app| {
         reset_docking.update(handler_app, DockingService::reset);
+        ShownToolbars::show_all(handler_app);
         Ok(())
     });
     CommandDispatcher::register(app, Command::new(RESET_WINDOW_LAYOUT, "Reset Window Layout"), Some(reset))?;

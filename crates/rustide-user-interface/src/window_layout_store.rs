@@ -11,8 +11,10 @@ use serde_json::{Map, Value};
 
 use crate::{
     DockLayout, DockingEvent, DockingService, FloatingHost, MainWindowPlace, Monitor, MonitorId,
+    shown_toolbars::ShownToolbars,
     stored_main_window::{MainWindowOpening, StoredMainWindow},
     stored_tool_windows::StoredToolWindows,
+    stored_toolbars::StoredToolbars,
     window_placing::{Placing, own_place},
 };
 
@@ -30,6 +32,9 @@ const TOOL_WINDOWS: &str = "toolWindows";
 
 /// The name of the section with the arrangements that features have of the tool windows (ADR 0008).
 const ARRANGEMENTS: &str = "toolWindowArrangements";
+
+/// The name of the section with the toolbars (ADR 0008).
+const TOOLBARS: &str = "toolbars";
 
 /// What is behind [`crate::WindowLayout`]: what the file holds as far as this Rustide knows, and what it should hold.
 ///
@@ -59,6 +64,10 @@ pub(crate) struct WindowLayoutStore {
     stored_main_window: Option<StoredMainWindow>,
     /// The main window, once it is followed.
     main_window: Option<FollowedMainWindow>,
+    /// How often somebody had shown or hidden toolbars when they began to be followed.
+    toolbar_change_count: usize,
+    /// What tells of toolbars that are shown or hidden.
+    _toolbar_subscription: Subscription,
     /// What is kept, by the name of its section.
     sections: BTreeMap<&'static str, KeptSection>,
     /// What writes the changes once nothing has changed for a while.
@@ -76,6 +85,8 @@ struct StoredLayout {
     tool_windows: Option<DockLayout>,
     /// Where they were in the arrangements of features, by name.
     arrangements: BTreeMap<String, DockLayout>,
+    /// Which toolbars were hidden, if that was kept.
+    toolbars: Option<StoredToolbars>,
 }
 
 /// The tool windows that are followed.
@@ -173,7 +184,9 @@ impl WindowLayoutStore {
             docking: None,
             stored_main_window: None,
             main_window: None,
-            sections: BTreeMap::new(),
+            toolbar_change_count: ShownToolbars::change_count(context),
+            _toolbar_subscription: context.observe_global::<ShownToolbars>(Self::toolbars_changed),
+            sections: BTreeMap::from([(TOOLBARS, KeptSection::unchanged(toolbars_section(context)))]),
             writing: None,
             is_finished: false,
         }
@@ -290,6 +303,9 @@ impl WindowLayoutStore {
     fn take_over(&mut self, mut stored: StoredLayout, context: &mut Context<'_, Self>) {
         self.reading = None;
         self.stored_main_window = stored.main_window.take().filter(|_| !self.is_too_late);
+        if let Some(toolbars) = stored.toolbars.take() {
+            self.restore_toolbars(toolbars, context);
+        }
         self.stored = Some(stored);
         self.place_tool_windows(context);
         for waiting in mem::take(&mut self.waiting) {
@@ -347,6 +363,28 @@ impl WindowLayoutStore {
         }
         self.note(TOOL_WINDOWS, current, context);
         self.note(ARRANGEMENTS, arrangements, context);
+    }
+
+    /// Hides the toolbars that were hidden, once the file was read, unless it is too late or the user has shown or hidden toolbars meanwhile (DOCK-054).
+    fn restore_toolbars(&mut self, stored: StoredToolbars, context: &mut Context<'_, Self>) {
+        let is_untouched = ShownToolbars::change_count(context) == self.toolbar_change_count;
+        if is_untouched && !self.is_too_late && !self.is_finished {
+            ShownToolbars::restore(context, stored.hidden);
+            self.sections.insert(TOOLBARS, KeptSection::unchanged(toolbars_section(context)));
+        }
+    }
+
+    /// Takes note of which toolbars are hidden now. What the user does before the file was read replaces what is in it, also when nobody can say yet whether
+    /// that is something else.
+    fn toolbars_changed(&mut self, context: &mut Context<'_, Self>) {
+        if self.reading.is_some()
+            && let Some(section) = self.sections.get_mut(TOOLBARS)
+        {
+            section.written = None;
+            self.write_later(context);
+        }
+        let current = toolbars_section(context);
+        self.note(TOOLBARS, current, context);
     }
 
     /// Takes note that the section `name` should hold `current`, and writes it later if that is a change.
@@ -422,7 +460,8 @@ impl StoredLayout {
         let main_window = sections.get(MAIN_WINDOW).map(StoredMainWindow::read).transpose()?;
         let tool_windows = sections.get(TOOL_WINDOWS).map(StoredToolWindows::read).transpose()?;
         let arrangements = sections.get(ARRANGEMENTS).map(read_arrangements).transpose()?.unwrap_or_default();
-        Ok(Self { main_window, tool_windows, arrangements })
+        let toolbars = sections.get(TOOLBARS).map(StoredToolbars::read).transpose()?;
+        Ok(Self { main_window, tool_windows, arrangements, toolbars })
     }
 }
 
@@ -472,6 +511,11 @@ fn tool_windows_section(docking: &Entity<DockingService>, can_choose_places: boo
 fn arrangements_section<'name>(arrangements: impl Iterator<Item = (&'name str, &'name DockLayout)>, is_place_kept: bool) -> Value {
     let sections = arrangements.map(|(name, layout)| (name.to_owned(), to_section(&StoredToolWindows::of(layout, is_place_kept))));
     Value::Object(sections.collect())
+}
+
+/// Returns what is kept of the toolbars.
+fn toolbars_section(app: &App) -> Value {
+    to_section(&StoredToolbars { hidden: ShownToolbars::hidden(app) })
 }
 
 /// Returns `stored` as a section of the file.

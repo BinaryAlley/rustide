@@ -1,15 +1,21 @@
 //! Unit tests for [`WindowLayoutStore`], for what depends on how long reading the file takes.
 
-use std::{collections::BTreeMap, fs, path::Path, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    path::Path,
+    time::Duration,
+};
 
 use gpui::{App, AppContext as _, Context, DisplayId, Entity, FocusHandle, Focusable, IntoElement, Render, Task, TestAppContext, Window, div, px, size};
+use rustide_commands::CommandId;
 use rustide_workspace::WindowLayoutFile;
 use serde_json::{Value, json};
 
 use super::{MAIN_WINDOW, READING_PATIENCE, StoredLayout, WRITE_DELAY, WindowLayoutStore, keeps_places, tool_windows_section};
 use crate::{
-    DockSide, DockingService, FloatingBounds, FloatingHost, ToolWindowArrangement, ToolWindowEntry, ToolWindowId, stored_main_window::StoredMainWindow,
-    stored_tool_windows::StoredToolWindows, tool_window, window_placing::Placing,
+    DockSide, DockingService, FloatingBounds, FloatingHost, ToolWindowArrangement, ToolWindowEntry, ToolWindowId, shown_toolbars::ShownToolbars,
+    stored_main_window::StoredMainWindow, stored_tool_windows::StoredToolWindows, stored_toolbars::StoredToolbars, tool_window, window_placing::Placing,
 };
 
 /// The tool window of the tests.
@@ -252,5 +258,50 @@ fn tool_windows_section_when_places_cannot_be_chosen_should_keep_those_inside_th
         assert_eq!(section.pointer("/floating/0/x").cloned(), expected, "{host:?}");
         assert_eq!(section.pointer("/floating/0/width"), Some(&json!(300)), "{host:?}");
         assert_eq!(is_place_kept, expected.is_some(), "{host:?}: what the arrangements of features go by");
+    }
+}
+
+/// Covers MENUBAR-054 with DOCK-054: what the user does with the toolbars before the file was read counts, also a reset or a change that was taken back, and is
+/// written. Without a change the stored toolbars are in force, unless they come too late, and nothing is written.
+#[test]
+fn take_over_when_toolbars_were_kept_should_use_them_unless_the_user_changed_something_or_it_is_too_late() {
+    let (standard, debug) = (CommandId::new("view.toolbar-standard"), CommandId::new("view.toolbar-debug"));
+    let hide: fn(&mut App) = |app| ShownToolbars::toggle(app, CommandId::new("view.toolbar-debug"));
+    let hide_and_show: fn(&mut App) = |app| (0..2).for_each(|_| ShownToolbars::toggle(app, CommandId::new("view.toolbar-debug")));
+    let cases: [(&str, Option<fn(&mut App)>, bool, &[CommandId], Value); 5] = [
+        ("untouched", None, false, &[standard], Value::Null),
+        ("too late", None, true, &[], Value::Null),
+        ("another one is hidden", Some(hide), false, &[debug], json!([debug.as_str()])),
+        ("a change is taken back", Some(hide_and_show), false, &[], json!([])),
+        ("reset", Some(ShownToolbars::show_all), false, &[], json!([])),
+    ];
+
+    for (case, change, is_too_late, hidden, written) in cases {
+        // Arrange
+        let folder = tempfile::tempdir().expect("a temporary folder can be created");
+        let context = TestAppContext::single();
+        let (_docking, store) = endlessly_reading(folder.path(), &context);
+        let _loaded = context.update(|app| store.update(app, WindowLayoutStore::loaded));
+        if is_too_late {
+            context.executor().advance_clock(READING_PATIENCE);
+            context.run_until_parked();
+        }
+        if let Some(change) = change {
+            context.update(change);
+            context.run_until_parked();
+        }
+        let toolbars = StoredToolbars::read(&json!({ "hidden": [standard.as_str()] })).expect("the toolbars can be");
+
+        // Act
+        let stored = StoredLayout { toolbars: Some(toolbars), ..StoredLayout::default() };
+        context.update(|app| store.update(app, |layout, store_context| layout.take_over(stored, store_context)));
+
+        // Assert
+        context.executor().advance_clock(WRITE_DELAY);
+        context.run_until_parked();
+        let file: Value = fs::read(folder.path().join("window-layout.json")).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
+        let expected: BTreeSet<String> = hidden.iter().map(|id| id.as_str().to_owned()).collect();
+        assert_eq!(context.read(ShownToolbars::hidden), expected, "case: {case}");
+        assert_eq!(file.pointer("/toolbars/hidden").cloned().unwrap_or_default(), written, "case: {case}");
     }
 }

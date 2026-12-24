@@ -19,7 +19,8 @@ Rustide, and several Rustides can write it at once.
    is added without that. A Rustide that meets a higher number neither uses nor changes the file (DOCK-052).
 3. **Every other name at the top is a section that is complete in itself**: `mainWindow` and `toolWindows` at first. A
    write replaces the sections that changed and keeps all others, also those it does not know. So two Rustides never mix
-   halves of one layout.
+   halves of one layout. `toolbars` has the commands of the toolbars that the user has `hidden`, such as
+   `view.toolbar-standard` (added 2026-12-24, without a new `format`: an older Rustide keeps it and does not use it).
 4. **`toolWindows` is a tree.** `docked` has nodes of the kind `split` (an `axis` and `children`, each with its `share`
    of the room), `documents` (exactly one) and `group` (its `windows` in order, the `selected` one, and `isAutoHidden`).
    `floating` has groups with a place. `closed` names the windows that are closed; they still stand in the group to which
@@ -55,7 +56,8 @@ Rustide, and several Rustides can write it at once.
       { "windows": ["find-in-files"], "selected": "find-in-files", "x": 2100, "y": 140, "width": 538, "height": 569, "monitor": "91fe..." }
     ],
     "closed": ["find-in-files"]
-  }
+  },
+  "toolbars": { "hidden": ["view.toolbar-standard"] }
 }
 ```
 
