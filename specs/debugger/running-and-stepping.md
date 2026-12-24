@@ -332,6 +332,11 @@ The stages are shared by the three specs of this folder.
 - **DEBUGRUN-063** (stage 1) — **Continue** after an unhandled exception ends the program (inferred). An exception that
   the program handles does not pause it, unless the settings say so (inferred); it is reported in Output (observed for
   an unhandled one).
+  - **How such a program ended** (decision, 2026-12-24; AGENTS.md rule 30): the pinned debugger tells the exit code 0 for a
+    program that an unhandled exception ended, which would make a crash look like a success. When a session was paused at an
+    unhandled exception and the program ends after Continue, a 0 is therefore not passed on: Output says that the program
+    was ended by the unhandled exception, with its type, and `lastEnd` and the start in `debug.starts` have no `exitCode`.
+    Any other code is told as always, beside the exception.
 - **DEBUGRUN-064** (stage 2) — **The window Exception Settings** (Ctrl+Alt+E) is a tree "Break When Thrown" with a
   column Conditions: groups of exceptions by platform, with check boxes of three states, and the types below them
   (observed). Its toolbar has a filter, add, remove, edit the conditions, and put the defaults back, and a search box at
