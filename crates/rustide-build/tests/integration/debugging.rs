@@ -1,11 +1,13 @@
 //! Behavior tests for what the states tell of a debugging session and of its start, with builds that the test plays and a debugger that answers by itself
 //! (specs/debugger/running-and-stepping.md, DEBUGRUN-076 and DEBUGRUN-077).
 
-use std::path::Path;
+use std::{collections::BTreeSet, path::Path};
 
-use rustide_commands::CommandOutcome;
+use gpui::App;
+use rustide_commands::{CommandOrigin, CommandOutcome};
 use rustide_debug_adapter::fixtures::FakeDebugAdapter;
 use rustide_host_protocol::BuildOutcome;
+use rustide_user_interface::{CommandDispatcher, READ_PROGRAM_OUTPUT, StateRegistry};
 use serde_json::{Value, json};
 
 use crate::{
@@ -236,4 +238,32 @@ fn session_when_started_after_another_has_ended_should_tell_the_number_of_its_ow
         debugging.starts().iter().map(|start| (start["number"].clone(), start["withDebugger"].clone(), start["state"].clone())).collect();
     assert_eq!(listed, [(json!(2), json!(true), json!("running")), (json!(1), json!(true), json!("ended"))]);
     assert_eq!(debugging.fake_adapter.start_count(), 2, "each session has a debugger of its own");
+}
+
+/// Covers DEBUGRUN-082 with DEBUGRUN-076 (decision, 2026-12-24): what the debugger says about a pause can be the message of an exception, which the program
+/// wrote. An agent reads it only with the permission Read Program Output, and is told so without it; why the program paused it always reads.
+#[test]
+fn session_when_the_program_pauses_at_an_exception_should_withhold_its_words_from_an_agent() {
+    // Arrange
+    let debugging = DebuggingShell::new().expect("the shell can be set up");
+    let program = debugging.start_running().expect("the program runs");
+    let words = "The token token7413 is not valid.";
+    program.pause_saying("exception", words);
+    let has_paused = debugging.wait_for_pause(1);
+    let read_as_agent = |names_on: &[&'static str]| {
+        let names_on: BTreeSet<&'static str> = names_on.iter().copied().collect();
+        let read = |app: &mut App| StateRegistry::read(app, "debug.session").unwrap_or_default();
+        debugging.shell.context.update(|app| CommandDispatcher::run_with_permissions(app, CommandOrigin::Agent(None), names_on, read))
+    };
+
+    // Act
+    let (withheld, allowed) = (read_as_agent(&[]), read_as_agent(&[READ_PROGRAM_OUTPUT.name]));
+
+    // Assert
+    assert!(has_paused, "the session does not pause: {}", debugging.session());
+    assert!(!withheld.to_string().contains("token7413"), "{withheld}");
+    assert!(text_of(&withheld, "withheld").contains(READ_PROGRAM_OUTPUT.name), "{withheld}");
+    assert_eq!((withheld.get("pauseReason"), withheld.get("pauseText")), (Some(&json!("exception")), None), "{withheld}");
+    assert_eq!((allowed.get("pauseText"), allowed.get("withheld")), (Some(&json!(words)), None), "{allowed}");
+    assert_eq!(allowed, debugging.session(), "a person sees something else");
 }

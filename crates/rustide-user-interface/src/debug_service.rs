@@ -3,7 +3,7 @@
 use std::{fmt, path::PathBuf, rc::Rc, time::Duration};
 
 use gpui::{App, AppContext as _, Context, Entity, Global, Subscription, Task};
-use rustide_commands::CommandOrigin;
+use rustide_commands::{CommandOrigin, Guarded};
 use rustide_debug_adapter::{ANSWER_TIME_LIMIT, DebugAdapterClient, DebugAdapterEvent, PauseReason};
 use rustide_workspace::{
     DebugAnswer, DebugSession, DebugSessionEnd, DebugSessionError, DebugSessionEvent, DebugSessionState, DebugSessionStep, DebugStepKind, OutputEntry,
@@ -254,8 +254,8 @@ impl DebugService {
         StateRegistry::register(
             app,
             "debug.session",
-            "The debugging session: its state (stopped, starting, running or paused). While there is a session: the number of its start in debug.starts, the path and the name of the project, how often the program has paused, and the program's process once the debugger told it. While paused: the reason (step, breakpoint, exception, break or entry), the thread, and what the debugger says about the pause. Without a session: how the last one ended (exited with the exit code, stopped, or debuggerFailed with the reason).",
-            Rc::new(move |reader_app| service.read(reader_app).state()),
+            "The debugging session: its state (stopped, starting, running or paused). While there is a session: the number of its start in debug.starts, the path and the name of the project, how often the program has paused, and the program's process once the debugger told it. While paused: the reason (step, breakpoint, exception, break or entry), the thread, and what the debugger says about the pause, which can be the message of an exception: while it is kept from AI agents, withheld says so instead and names the permission that the user can switch on. Without a session: how the last one ended (exited with the exit code, stopped, or debuggerFailed with the reason).",
+            Rc::new(move |reader_app| service.read(reader_app).state(reader_app)),
         )
     }
 }
@@ -404,8 +404,8 @@ impl DebugService {
         }
     }
 
-    /// Returns the state `debug.session` (DEBUGRUN-076).
-    fn state(&self) -> Value {
+    /// Returns the state `debug.session` (DEBUGRUN-076) for whoever reads it now.
+    fn state(&self, app: &App) -> Value {
         let mut state = Map::new();
         let Some(run) = self.shown_run() else {
             state.insert("state".to_owned(), json!(DebugPhase::Stopped.name()));
@@ -423,7 +423,12 @@ impl DebugService {
         if let DebugSessionState::Paused { reason, thread_id, text } = session.state() {
             state.insert("pauseReason".to_owned(), json!(pause_reason_name(*reason)));
             state.extend(thread_id.map(|paused_thread| ("pausedThread".to_owned(), json!(paused_thread.get()))));
-            state.extend(text.as_ref().map(|pause_text| ("pauseText".to_owned(), json!(pause_text))));
+            // It can hold what the program wrote, such as the message of an exception (DEBUGRUN-082).
+            let pause_text = text.as_ref().map(|told| Guarded::new(told, Some(&READ_PROGRAM_OUTPUT)));
+            state.extend(pause_text.map(|guarded| match AgentPermissions::read(app, &guarded) {
+                Ok(told) => ("pauseText".to_owned(), json!(told)),
+                Err(withheld) => ("withheld".to_owned(), json!(withheld)),
+            }));
         }
         Value::Object(state)
     }
