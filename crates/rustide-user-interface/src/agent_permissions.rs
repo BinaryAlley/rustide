@@ -218,7 +218,7 @@ impl AgentPermissions {
     }
 
     /// Looks into the settings file, in the background, whether MCP or a permission was switched off there, and follows it. Whoever answers an agent waits for
-    /// the returned task before it runs a command. There is nothing to wait for while everything is off (MCPOPTIONS-044).
+    /// the returned task before it runs a command or reads a state. There is nothing to wait for while everything is off (MCPOPTIONS-044).
     pub fn follow_settings_file(app: &mut App) -> Task<()> {
         if SettingsRegistry::is_loading(app) || Self::is_mcp_on(app) { SettingsRegistry::follow_file_for_agents(app) } else { Task::ready(()) }
     }
