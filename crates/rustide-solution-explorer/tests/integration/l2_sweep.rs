@@ -112,24 +112,31 @@ fn state_when_two_providers_register_should_use_the_first_status_and_keep_their_
     assert_eq!(order, [json!("test.first"), json!("separator"), json!("test.second")], "the rows follow registration order");
 }
 
-/// Covers GITLINK-024 and SETOOL-011: without a solution the pending changes filter cannot run, and the toolbar says it is disabled and not checked.
+/// Covers GITLINK-024, SETOOL-002 and SETOOL-011: without a solution the pending changes filter has no button and cannot run, and a solution opened afterwards
+/// starts with the filter off.
 #[test]
 fn run_when_the_pending_changes_filter_is_used_without_a_solution_should_fail_and_change_nothing() {
     // Arrange
-    let shell = SearchShell::new().expect("the shell can be set up");
+    let mut shell = SearchShell::new().expect("the shell can be set up");
     let command = "solution-explorer.pending-changes-filter";
-    let before = toolbar_button(&shell.state(), command);
+    let before = shell.state();
 
     // Act
     let outcome = shell.run(command, &[]);
-    let after = toolbar_button(&shell.state(), command);
+    let after = shell.state();
+    let rows = shell.rows();
 
     // Assert
     assert!(matches!(outcome, CommandOutcome::Failed { .. }), "outcome: {outcome:?}");
-    assert_eq!(before.get("isEnabled"), Some(&json!(false)), "the button is disabled while no solution is open: {before}");
-    assert_eq!(after.get("isChecked"), Some(&json!(false)), "the button is not checked: {after}");
-    assert_eq!(after.get("isImplemented"), Some(&json!(true)), "the filter works once a solution is open: {after}");
-    assert_eq!(shell.rows(), Vec::<String>::new(), "no rows appear without a solution");
+    assert_eq!(after, before, "nothing changed");
+    assert_eq!(rows, Vec::<String>::new(), "no rows appear without a solution");
+    assert_eq!(toolbar_button(&after, command), Value::Null, "the button is not there while no solution is open");
+    shell.open_solution();
+    shell.load.finish_everything();
+    shell.context.run_until_parked();
+    let button = toolbar_button(&shell.state(), command);
+    let said = ["isEnabled", "isChecked", "isImplemented"].map(|field| button.get(field).cloned());
+    assert_eq!(said, [Some(json!(true)), Some(json!(false)), Some(json!(true))], "the filter works once a solution is open, and is off: {button}");
 }
 
 /// Covers GITLINK-020, GITLINK-021 and GITLINK-024: where disks ignore case, another spelling of a changed file's path names the same tree node, so the

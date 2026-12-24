@@ -4,6 +4,7 @@ mod adding_outside;
 mod comparing_files;
 mod existing_projects;
 mod explorer_search;
+mod file_nesting;
 mod file_operations;
 mod file_operations_stopping;
 mod file_shell;

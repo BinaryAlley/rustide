@@ -100,13 +100,24 @@ fn of_each_window(windows: &WindowShell, field: &str) -> Vec<Value> {
     windows.results_windows().iter().map(|window| value_at(window, field).clone()).collect()
 }
 
+/// Returns what the field `field` of the button of `command` is in the state, for each window with results that is open. It is `None` for a button without it.
+fn said_of_button(windows: &WindowShell, command: &str, field: &str) -> Vec<Option<bool>> {
+    let field_of = |toolbar: &Value| {
+        let control = toolbar.as_array()?.iter().find(|control| value_at(control, "/command") == command)?;
+        value_at(control, field).as_bool()
+    };
+    of_each_window(windows, "/toolbar").iter().map(field_of).collect()
+}
+
 /// Returns whether the state says that the button of `command` can be used, for each window with results that is open.
 fn stated(windows: &WindowShell, command: &str) -> Vec<Option<bool>> {
-    let is_enabled = |toolbar: &Value| {
-        let control = toolbar.as_array()?.iter().find(|control| value_at(control, "/command") == command)?;
-        value_at(control, "/isEnabled").as_bool()
-    };
-    of_each_window(windows, "/toolbar").iter().map(is_enabled).collect()
+    said_of_button(windows, command, "/isEnabled")
+}
+
+/// Returns whether the state says that the button of `command` is checked in the window with the number `window`. The windows are numbered from 1 without a
+/// gap.
+fn is_checked(windows: &WindowShell, window: u64, command: &str) -> bool {
+    (1..).zip(said_of_button(windows, command, "/isChecked")).any(|(number, is_checked)| number == window && is_checked == Some(true))
 }
 
 /// Moves the pointer in `window` to `position` and lets nothing else happen, so that what runs in the background still runs.
@@ -117,10 +128,12 @@ fn point_at(window: &mut VisualTestContext, position: Point<Pixels>) {
     });
 }
 
-/// Returns whether the button of `command` in `window` is drawn as one that can be used: it gets a box under the pointer.
-fn looks_enabled(window: &mut VisualTestContext, command: &str) -> bool {
+/// Returns whether the button of `command` in `window` is drawn as one that can be used: it gets a box under the pointer, which has a fill of its own for a
+/// button that `is_checked` (MAINWIN-052).
+fn looks_enabled(window: &mut VisualTestContext, command: &str, is_checked: bool) -> bool {
     let bounds = bounds_of(window, button(command));
-    let fill = to_color(Theme::dark().colors.highlight_fill);
+    let colors = Theme::dark().colors;
+    let fill = to_color(if is_checked { colors.toolbar_checked_hover_fill } else { colors.highlight_fill });
     point_at(window, bounds.center());
     let (quads, scale_factor) = window.update(|drawn, _| (drawn.painted_quads(), drawn.scale_factor()));
     point_at(window, point(px(1.0), px(1.0)));
@@ -128,7 +141,7 @@ fn looks_enabled(window: &mut VisualTestContext, command: &str) -> bool {
     quads.iter().any(|quad| quad.background.as_solid() == Some(fill) && around.contains(&quad.bounds.center()))
 }
 
-/// Covers FINDFILES-073 and THEMEDARK-103: each window draws its own buttons as those that it can use.
+/// Covers FINDFILES-073, THEMEDARK-103 and MAINWIN-052: each window draws its own buttons as those that it can use.
 #[test]
 fn buttons_when_another_window_was_used_last_should_look_as_their_own_window_allows() {
     for (floating, used_last) in [(2, 1), (2, 2), (1, 1), (1, 2)] {
@@ -138,9 +151,9 @@ fn buttons_when_another_window_was_used_last_should_look_as_their_own_window_all
         // Assert
         for (window, has_results) in [(1, true), (2, false)] {
             let mut around = two.around(window);
-            let look = FOR_RESULTS.map(|command| (command, looks_enabled(&mut around, command)));
+            let look = FOR_RESULTS.map(|command| (command, looks_enabled(&mut around, command, is_checked(&two.windows, window, command))));
             assert_eq!(look, FOR_RESULTS.map(|command| (command, has_results)), "window {window}, {floating} floats, {used_last} was used last");
-            let for_all = [REFRESH, KEEP_RESULTS, STOP].map(|command| looks_enabled(&mut around, command));
+            let for_all = [REFRESH, KEEP_RESULTS, STOP].map(|command| looks_enabled(&mut around, command, is_checked(&two.windows, window, command)));
             assert_eq!(for_all, [true, true, false], "Refresh, Keep Results and Stop in window {window}, {floating} floats, {used_last} was used last");
         }
     }
@@ -271,7 +284,7 @@ fn stop_when_only_one_window_searches_should_be_usable_only_there() {
         let [mut idle, mut searching] = [two.around(1), two.around(2)];
 
         // Act
-        let looks = [looks_enabled(&mut idle, STOP), looks_enabled(&mut searching, STOP)];
+        let looks = [looks_enabled(&mut idle, STOP, false), looks_enabled(&mut searching, STOP, false)];
         let said = stated(&two.windows, STOP);
         click_at_once(&mut idle, button(STOP));
         two.windows.shell.start(SHOW_RESULTS, &[("window", "2")]);
@@ -309,7 +322,8 @@ fn keep_results_when_five_windows_are_kept_should_be_usable_in_those_and_not_in_
         let [mut first, mut sixth] = [two.around(1), two.around(6)];
 
         // Act
-        let looks = [looks_enabled(&mut first, KEEP_RESULTS), looks_enabled(&mut sixth, KEEP_RESULTS)];
+        let checked = [1, 6].map(|window| is_checked(&two.windows, window, KEEP_RESULTS));
+        let looks = [looks_enabled(&mut first, KEEP_RESULTS, checked[0]), looks_enabled(&mut sixth, KEEP_RESULTS, checked[1])];
         let said = stated(&two.windows, KEEP_RESULTS);
         click(&mut sixth, button(KEEP_RESULTS));
         let after_the_sixth: Vec<bool> = two.windows.titles().into_iter().map(|(_, is_kept)| is_kept).collect();
@@ -318,7 +332,7 @@ fn keep_results_when_five_windows_are_kept_should_be_usable_in_those_and_not_in_
         let after_the_first: Vec<bool> = two.windows.titles().into_iter().map(|(_, is_kept)| is_kept).collect();
 
         // Assert
-        assert_eq!(looks, [true, false], "{used_last} was used last");
+        assert_eq!((looks, checked), ([true, false], [true, false]), "the first window is kept and the sixth is not, {used_last} was used last");
         assert_eq!(said, [true, true, true, true, true, false].map(Some), "{used_last} was used last");
         assert_eq!(after_the_sixth, [true, true, true, true, true, false], "{used_last} was used last");
         assert_eq!(after_the_first, [false, true, true, true, true, false], "{used_last} was used last");

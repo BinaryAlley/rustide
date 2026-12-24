@@ -327,6 +327,50 @@ fn serve_mcp_when_an_agent_goes_back_forward_and_home_should_let_it_read_where_i
     }
 }
 
+/// Covers SENEST-005, SENEST-006 and SETOOL-009 through MCP (AGENTS.md rules 61 and 62).
+#[test]
+fn serve_mcp_when_an_agent_chooses_the_file_nesting_should_let_it_read_whether_it_is_on_and_its_set() {
+    // Arrange
+    let context = TestAppContext::single();
+    let mut solution_fixture = SolutionFileFixture::default();
+    let solution_file = solution_fixture.create();
+    let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
+    let workbench = context.update(|app| Workbench::create_with_git(app, options, git_that_reads_nothing())).expect("the workbench is created once");
+    let (client, answering) = context.update(start_automation);
+    answering.detach();
+    let call = |name: &str, arguments: &Value| {
+        let initialize = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "test", "version": "1" } } });
+        let initialized = json!({ "jsonrpc": "2.0", "method": "notifications/initialized" });
+        let messages = [initialize, initialized, tool_call(2, name, arguments)];
+        let result = tool_result(mcp_session(&context, &client, vec![solution_file.folder().to_path_buf()], &messages).get(1));
+        context.run_until_parked();
+        result
+    };
+    open_solution_as_a_person(&context, &workbench, solution_file.path()).expect("the solution opens");
+    let select_set = "command_solution-explorer_select-file-nesting-set";
+    // Each step: the tool, its arguments, whether it runs, and whether nesting is on and which set is chosen after it.
+    let steps = [
+        (select_set, json!({ "set": "web" }), true, true, "Web"),
+        ("command_solution-explorer_file-nesting", json!({}), true, false, "Web"),
+        (select_set, json!({ "set": "default" }), false, false, "Web"),
+        ("command_solution-explorer_file-nesting", json!({}), true, true, "Web"),
+        (select_set, json!({ "set": "everything" }), false, true, "Web"),
+        (select_set, json!({ "set": "default" }), true, true, "Default"),
+    ];
+
+    for (step, (tool, arguments, has_run, is_on, set)) in steps.into_iter().enumerate() {
+        // Act
+        let (result, is_error) = call(tool, &arguments);
+
+        // Assert
+        let (tree, _) = call("state_solution-explorer_tree", &json!({}));
+        let button = entry_of(tree.get("toolbar").unwrap_or(&Value::Null), "solution-explorer.file-nesting");
+        assert_eq!(is_error, !has_run, "step {step}, {tool}: {result}");
+        assert_eq!(button.get("isChecked"), Some(&json!(is_on)), "step {step}, {tool}: {button}");
+        assert_eq!(button.pointer("/dropDown/rows/0/label"), Some(&json!(format!("Active Settings: {set}"))), "step {step}, {tool}: {button}");
+    }
+}
+
 /// Covers SETREE-034 and DOCWELL-041 through MCP (AGENTS.md rules 61 and 62).
 #[test]
 fn serve_mcp_when_an_agent_edits_a_project_file_should_open_it_and_let_it_read_the_color_of_its_tab() {

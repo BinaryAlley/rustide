@@ -678,7 +678,7 @@ fn home_when_run_from_a_search_should_leave_the_rest_of_the_toolbar_as_it_is() {
     assert_eq!(toolbar(&shell).get(3..), Some(at_first.as_slice()));
 }
 
-/// Covers SESEARCH-099, SETOOL-016 and SESEARCH-058: closing the solution or opening another empties the history and takes the buttons away.
+/// Covers SESEARCH-099, SETOOL-002, SETOOL-016 and SESEARCH-058: closing the solution or opening another empties the history and takes the buttons away.
 #[test]
 fn close_when_there_is_a_search_history_should_empty_it_and_take_the_buttons_away() {
     let cases: [(&str, &[Step], bool); 4] = [
@@ -708,7 +708,9 @@ fn close_when_there_is_a_search_history_should_empty_it_and_take_the_buttons_awa
         // Assert
         assert!(shown_before.iter().all(Option::is_some), "case: {case}");
         assert_eq!((enabled_buttons(&shell), places(&shell)), ([None; 3], (Value::Null, Value::Null)), "case: {case}");
-        assert_eq!(toolbar_commands(&shell).first(), Some(&Some(SWITCH_VIEWS.to_owned())), "case: {case}");
+        // Without a solution only Properties is there (SETOOL-002).
+        let first_button = if opens_another { SWITCH_VIEWS } else { "solution-explorer.properties" };
+        assert_eq!(toolbar_commands(&shell).first(), Some(&Some(first_button.to_owned())), "case: {case}");
         for command in [BACK, FORWARD, HOME] {
             assert!(matches!(shell.run(command, &[]), CommandOutcome::Failed { .. }), "case: {case}: {command}");
         }
