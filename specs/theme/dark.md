@@ -793,6 +793,13 @@ THEMEDARK-549 are kept for docking and not used yet.
 - **THEMEDARK-580** — Caret over the character that typing replaces (OVERWRITE-020): the color of the caret
   (THEMEDARK-057) at 45% opacity, so that the character stays readable through it (decision, 2026-12-24).
 
+### Invisible characters
+
+- **THEMEDARK-595** — Dots and arrows of visible white space (INVISCHAR-001): #5A5A5A, darker than comments and line
+  numbers, so that code stays in front (decision, 2026-12-24).
+- **THEMEDARK-596** — Code and box of a placeholder for a character that cannot be seen (INVISCHAR-011): #D7A65A, a color
+  no kind of code has, so that it stands out (decision, 2026-12-24).
+
 ## Measurements
 
 | Item | Value | How measured |
@@ -833,6 +840,7 @@ THEMEDARK-549 are kept for docking and not used yet.
 | Faded text, THEMEDARK-550 | as listed | calculated: the one opacity over the editor's background that comes nearest to the five measured pairs of SYNTAX-085; no opacity gives them exactly, and single channels differ by up to 13 |
 | Brackets that belong together, THEMEDARK-562 and THEMEDARK-563 | as listed | not measured; decisions, checked by the contrast formula for web pages (WCAG 2) |
 | Caret while overwriting, THEMEDARK-580 | as listed | not measured; decision |
+| Invisible characters, THEMEDARK-595 and THEMEDARK-596 | as listed | not measured; decisions |
 
 ## Edge cases
 

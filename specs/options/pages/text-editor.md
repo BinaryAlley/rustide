@@ -47,10 +47,10 @@ that. Each page is built in a round of its own. How to read the tables is explai
   | Settings > Sticky scroll | Maximum sticky lines: | number | 5 | 1 to 100 (decision) | how many of them there are at most | `editor.maximum-sticky-lines` (STICKY-031) |
   | Settings > Sticky scroll | a sentence: they never take more than half of the view | text | — | — | — | in our own words (STICKY-031) |
   | Settings > Sticky scroll | When number of scopes exceeds the maximum: | list | Prefer inner scopes | Prefer outer scopes, Prefer inner scopes (documentation) | which lines are left out | `editor.sticky-lines-to-prefer` (STICKY-032) |
-  | Display | View whitespace | check box | off | — | shows spaces and tabs | as off; the menu row exists (MENUBAR-031) |
+  | Display | View whitespace | check box | off | — | shows spaces and tabs | `editor.view-white-space` (INVISCHAR-004); also a menu row (MENUBAR-031) |
   | Display | Automatically indent when word wrap is enabled | check box | on | — | — | not decided |
-  | Display | View bidirectional text control characters | check box | on | — | shows characters that turn the direction of the text, with which code can be made to look like something else | not decided |
-  | Display | View zero-width characters | check box | off | — | — | not decided |
+  | Display | View bidirectional text control characters | check box | on | — | shows characters that turn the direction of the text, with which code can be made to look like something else | `editor.view-bidirectional-control-characters` (INVISCHAR-013) |
+  | Display | View zero-width characters | check box | off | — | shows characters that take no room of their own | `editor.view-zero-width-characters` (INVISCHAR-021) |
   | Display | Enable brace pair colorization | check box | off | — | each level of braces in its own color | `editor.brace-pair-colorization` (BRACKET-030) |
   | Display | Automatically surround selections when typing quotes or brackets | check box | on | — | — | `editor.surround-selections` (EDITOR-124 and question 35 there) |
   | Display | Selection margin | check box | on | — | — | `editor.selection-margin` (EDITOR-009) |

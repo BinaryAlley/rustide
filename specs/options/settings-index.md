@@ -46,9 +46,9 @@ A setting that depends on one whose behavior is missing has no row of its own; i
 | Editor | Sticky scroll | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | STICKY-030 | off | off | setting exists | `editor.sticky-scroll` |
 | Editor | Maximum sticky lines | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | STICKY-031 | 5 | 5 | setting exists | `editor.maximum-sticky-lines` |
 | Editor | When number of scopes exceeds the maximum | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | STICKY-032 | Prefer inner scopes | Prefer inner scopes | setting exists | `editor.sticky-lines-to-prefer` |
-| Editor | View whitespace | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | MENUBAR-031 | — | off | behavior missing | the menu row exists and is red |
-| Editor | View bidirectional text control characters | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | — | — | on | behavior missing | protects against code that looks like something else |
-| Editor | View zero-width characters | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | — | — | off | behavior missing | — |
+| Editor | View whitespace | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | INVISCHAR-001 to INVISCHAR-004 | off | off | setting exists | `editor.view-white-space`; also the menu row of MENUBAR-031 |
+| Editor | View bidirectional text control characters | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | INVISCHAR-010 to INVISCHAR-013 | on | on | setting exists | `editor.view-bidirectional-control-characters`; protects against code that looks like something else |
+| Editor | View zero-width characters | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | INVISCHAR-020, INVISCHAR-021 | off | off | setting exists | `editor.view-zero-width-characters` |
 | Editor | Automatically surround selections when typing quotes or brackets | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-124 | on | on | setting exists | `editor.surround-selections` |
 | Editor | Selection margin | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-009 | on | on | setting exists | `editor.selection-margin` |
 | Editor | Indicator margin | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-003 | on | on | setting exists | `editor.indicator-margin` |
