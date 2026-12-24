@@ -108,6 +108,9 @@ pub enum BreakpointSettingsError {
     /// A breakpoint cannot be hit for the zeroth time.
     #[error("The number of hits has to be 1 or more.")]
     NoHits,
+    /// A breakpoint would wait until it was hit itself, also through others.
+    #[error("A breakpoint cannot wait for itself, also not through others.")]
+    WaitsForItself,
 }
 
 /// Why a host that was started cannot be talked to any more.

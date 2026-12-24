@@ -7,7 +7,10 @@ use gpui::{Context, Entity, Subscription};
 use rustide_commands::CommandOrigin;
 use rustide_debug_adapter::{AdapterRequest, fixtures::FakeDebuggedProgram};
 use rustide_user_interface::{BreakpointId, BreakpointService, FileAccess, RenamedFiles};
-use rustide_workspace::{Breakpoint, BreakpointBinding, BreakpointsFile, KeptBreakpoints, SourcePosition};
+use rustide_workspace::{
+    Breakpoint, BreakpointAction, BreakpointBinding, BreakpointMessage, BreakpointSettings, BreakpointSettingsError, BreakpointsFile, HitComparison,
+    HitCondition, KeptBreakpoints, SourcePosition,
+};
 use serde_json::json;
 use tempfile::TempDir;
 
@@ -394,4 +397,139 @@ fn follow_solution_when_it_is_opened_again_should_bring_labels_and_groups_back()
     let listed = shell.shell().context.read(|app| shell.service.read(app).all().to_vec());
     assert_eq!(listed.first().map(|one| one.breakpoint.labels.clone()), Some(vec!["slow".to_owned()]));
     assert!(listed.first().map(|one| one.id) > listed.last().map(|one| one.id), "the order in which they were set is lost: {listed:?}");
+}
+
+/// Returns settings that change nothing but what `change` does to them.
+fn settings(change: impl FnOnce(&mut BreakpointSettings)) -> BreakpointSettings {
+    let mut settings = BreakpointSettings::default();
+    change(&mut settings);
+    settings
+}
+
+/// Covers BREAKPOINT-080 and BREAKPOINT-086: settings are kept over a restart, also what a breakpoint waits for, and one that waits for a breakpoint that is
+/// deleted waits no longer.
+#[test]
+fn set_settings_when_the_solution_is_opened_again_should_have_kept_them() {
+    // Arrange
+    let shell = BreakpointShell::new().expect("the shell can be set up");
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    shell.shell().open_solution_in(folder.path()).expect("the solution opens");
+    let path = folder.path().join("Cart.txt");
+    let (later, first) = (shell.set(&path, 8), shell.set(&path, 2));
+    let hits = HitCondition::new(HitComparison::AtLeast, 3).ok();
+    let given = settings(|settings| {
+        settings.hit_condition = hits;
+        settings.waits_for = Some(later);
+    });
+    let settings_of = |line: u32| {
+        shell.shell().context.read(|app| {
+            let all = shell.service.read(app).all();
+            all.iter().find(|listed| listed.breakpoint.line() == line).map(|listed| (listed.id, listed.breakpoint.settings.clone()))
+        })
+    };
+
+    // Act
+    let result = shell.change(|service, context| service.set_settings(vec![(first, given)], context));
+    shell.shell().close_solution();
+    shell.shell().open_solution_in(folder.path()).expect("the solution opens");
+    let is_back = shell.debugged.wait_until(|_| shell.list().len() == 2);
+    let (kept, awaited) = (settings_of(2), settings_of(8).map(|(id, _)| id));
+    shell.change(|service, context| service.remove(awaited.as_slice(), context));
+
+    // Assert
+    assert_eq!(result, Ok(()));
+    assert!(is_back, "the breakpoints are not back: {:?}", shell.list());
+    let expected = settings(|settings| {
+        settings.hit_condition = hits;
+        settings.waits_for = awaited;
+    });
+    assert_eq!(kept.map(|(_, kept)| kept), Some(expected));
+    assert_eq!(settings_of(2).map(|(_, freed)| freed.waits_for), Some(None));
+}
+
+/// Covers BREAKPOINT-086: a breakpoint cannot wait for itself, also not through others, and nothing changes then.
+#[test]
+fn set_settings_when_a_breakpoint_would_wait_for_itself_should_fail_and_change_nothing() {
+    // Arrange
+    let shell = BreakpointShell::new().expect("the shell can be set up");
+    let path = shell.settings.path().join("Cart.txt");
+    let (first, second) = (shell.set(&path, 2), shell.set(&path, 8));
+    let waiting_for = |id| settings(|settings| settings.waits_for = Some(id));
+    shell.change(|service, context| service.set_settings(vec![(second, waiting_for(first))], context)).expect("the breakpoint can wait");
+    let (count, _subscription) = shell.count_notifications();
+
+    // Act
+    let results = [first, second].map(|awaited| shell.change(|service, context| service.set_settings(vec![(first, waiting_for(awaited))], context)));
+
+    // Assert
+    assert_eq!(results, [Err(BreakpointSettingsError::WaitsForItself), Err(BreakpointSettingsError::WaitsForItself)]);
+    let waits = shell.shell().context.read(|app| shell.service.read(app).get(first).map(|listed| listed.breakpoint.settings.waits_for));
+    assert_eq!((waits, count.get()), (Some(None), 0));
+}
+
+/// Covers BREAKPOINT-034, BREAKPOINT-082, BREAKPOINT-084 and BREAKPOINT-085: a message is a line of the output "Debug", the session never shows a pause, and
+/// the breakpoint is switched off once it was hit.
+#[test]
+fn follow_session_when_a_breakpoint_with_a_message_is_hit_once_should_write_it_and_switch_the_breakpoint_off() {
+    // Arrange
+    let shell = BreakpointShell::new().expect("the shell can be set up");
+    let path = shell.settings.path().join("Cart.txt");
+    let id = shell.set(&path, 4);
+    let given = settings(|settings| {
+        let message = BreakpointMessage::new("total {total}".to_owned()).ok();
+        settings.action = message.map(|message| BreakpointAction { message, should_go_on: true });
+        settings.is_disabled_once_hit = true;
+    });
+    shell.change(|service, context| service.set_settings(vec![(id, given)], context)).expect("the settings can be set");
+    let program = begin_at_line_4(&shell, &path);
+    shell.debugged.fake_adapter.set_values("total", &["12"]);
+
+    // Act
+    program.pause("breakpoint");
+    let is_off = shell.debugged.wait_until(|_| shell.list() == [("Cart.txt".to_owned(), 4, false)]);
+
+    // Assert
+    assert!(is_off, "the breakpoints: {:?}", shell.list());
+    assert_eq!(shell.hits(id), 1);
+    assert_eq!(shell.debugged.wait_for_line("total 12"), Some("buildText".to_owned()));
+    let session = shell.debugged.session();
+    assert_eq!((&session["state"], &session["pauseCount"]), (&json!("running"), &json!(0)));
+}
+
+/// Covers BREAKPOINT-035 and BREAKPOINT-083: when a message cannot be evaluated, the program pauses, the output says why, and the status bar, which agents read
+/// without a permission, names neither the expression nor the reason.
+#[test]
+fn follow_session_when_a_message_cannot_be_evaluated_should_pause_and_tell_the_reason_only_in_the_output() {
+    // Arrange
+    let shell = BreakpointShell::new().expect("the shell can be set up");
+    let path = shell.settings.path().join("Cart.txt");
+    let id = shell.set(&path, 4);
+    let given = settings(|settings| {
+        let message = BreakpointMessage::new("{secret}".to_owned()).ok();
+        settings.action = message.map(|message| BreakpointAction { message, should_go_on: true });
+    });
+    shell.change(|service, context| service.set_settings(vec![(id, given)], context)).expect("the settings can be set");
+    let program = begin_at_line_4(&shell, &path);
+
+    // Act
+    program.pause("breakpoint");
+    let has_paused = shell.debugged.wait_for_state("paused");
+
+    // Assert
+    assert!(has_paused, "the session: {}", shell.debugged.session());
+    let told = shell.debugged.wait_for_line("could not be evaluated: error: the expression has no value here");
+    assert_eq!(told, Some("warning".to_owned()));
+    let status = shell.shell().status();
+    assert!(status.contains("message of a breakpoint could not be evaluated") && !status.contains("secret") && !status.contains("no value"), "{status}");
+}
+
+/// Begins a session whose program is on line 4 of the file at `path` whenever it pauses, and returns the program once the breakpoint there is bound.
+fn begin_at_line_4(shell: &BreakpointShell, path: &Path) -> FakeDebuggedProgram {
+    let source = json!({"name": "Cart.txt", "path": path.to_string_lossy()});
+    shell.debugged.fake_adapter.set_frames(vec![json!({"id": 1, "name": "Shop.Cart.Add()", "line": 4, "column": 9, "source": source})]);
+    let program = shell.debugged.begin_running(1).expect("the program runs");
+    let ids: Vec<BreakpointId> = shell.shell().context.read(|app| shell.service.read(app).all().iter().map(|listed| listed.id).collect());
+    let is_bound = shell.debugged.wait_until(|_| ids.iter().all(|id| shell.binding(*id) == Some(BreakpointBinding::Bound { line: 4 })));
+    assert!(is_bound, "the breakpoint is not bound");
+    program
 }

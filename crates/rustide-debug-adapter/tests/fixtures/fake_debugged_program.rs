@@ -238,13 +238,7 @@ fn answer(
             process.send_event("stopped", &stopped("step")).ok()
         }
         AdapterRequest::StackTrace { first_frame, frame_limit, .. } => list_frames(process, behavior, sequence, (*first_frame, *frame_limit)),
-        AdapterRequest::ExceptionInfo { .. } => {
-            let exception = behavior.lock().exception.clone();
-            match exception {
-                Some(exception) => process.respond(sequence, command, &exception).ok(),
-                None => process.refuse(sequence, command, "the thread is not paused at an exception").ok(),
-            }
-        }
+        AdapterRequest::ExceptionInfo { .. } => describe_exception(process, behavior, sequence),
         AdapterRequest::Scopes { .. } => {
             let count = behavior.lock().variables.get(&LOCALS_SET).map_or(0, Vec::len);
             let locals = json!({"name": "Locals", "variablesReference": LOCALS_SET, "namedVariables": count, "expensive": false});
@@ -255,10 +249,7 @@ fn answer(
             let listed = part_of(&all, *first, *count);
             process.respond(sequence, command, &json!({"variables": listed})).ok()
         }
-        AdapterRequest::Evaluate { expression, .. } => match next_value(behavior, expression) {
-            Some(value) => process.respond(sequence, command, &json!({"result": value, "type": "", "variablesReference": 0})).ok(),
-            None => process.refuse(sequence, command, "error: the expression has no value here").ok(),
-        },
+        AdapterRequest::Evaluate { expression, .. } => evaluate(process, behavior, sequence, expression),
         AdapterRequest::SetBreakpoints { source, breakpoints } => take_breakpoints(process, sequence, (source, breakpoints), program),
         AdapterRequest::Disconnect { .. } => {
             process.respond(sequence, command, &json!({})).ok()?;
@@ -292,6 +283,23 @@ fn list_frames(process: &mut FakeAdapterProcess, behavior: &Mutex<FakeBehavior>,
     let all = behavior.lock().frames.clone();
     let listed = part_of(&all, first_frame, frame_limit);
     process.respond(sequence, "stackTrace", &json!({"stackFrames": listed, "totalFrames": all.len()})).ok()
+}
+
+/// Answers the request `sequence` for the exception that the program is paused at with the one that `behavior` holds.
+fn describe_exception(process: &mut FakeAdapterProcess, behavior: &Mutex<FakeBehavior>, sequence: u64) -> Option<()> {
+    let exception = behavior.lock().exception.clone();
+    match exception {
+        Some(exception) => process.respond(sequence, "exceptionInfo", &exception).ok(),
+        None => process.refuse(sequence, "exceptionInfo", "the thread is not paused at an exception").ok(),
+    }
+}
+
+/// Answers the request `sequence` for the value of `expression` with the one that `behavior` has for it now, or refuses it when there is none.
+fn evaluate(process: &mut FakeAdapterProcess, behavior: &Mutex<FakeBehavior>, sequence: u64, expression: &str) -> Option<()> {
+    match next_value(behavior, expression) {
+        Some(value) => process.respond(sequence, "evaluate", &json!({"result": value, "type": "", "variablesReference": 0})).ok(),
+        None => process.refuse(sequence, "evaluate", "error: the expression has no value here").ok(),
+    }
 }
 
 /// Returns the value that `behavior` has for `expression` now, and goes on to the next one when there is one.

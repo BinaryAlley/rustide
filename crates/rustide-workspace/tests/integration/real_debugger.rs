@@ -13,6 +13,7 @@ use rustide_debug_adapter::{
 };
 use rustide_workspace::{
     BreakpointBinding, DebugSession, DebugSessionEnd, DebugSessionEvent, DebugSessionState, DebugStepKind, PausedFrames, SessionBreakpoint,
+    fixtures::plain_breakpoints,
 };
 
 use crate::debug_session::DrivenSession;
@@ -142,7 +143,7 @@ fn debug_session_when_a_real_program_runs_to_a_breakpoint_steps_and_ends_should_
     };
 
     // Act
-    let set = driven.session.set_breakpoints(SourceFile { name: "Program.cs".to_owned(), path: path.clone() }, vec![CALL_LINE]);
+    let set = driven.session.set_breakpoints(SourceFile { name: "Program.cs".to_owned(), path: path.clone() }, plain_breakpoints([CALL_LINE]));
     driven.take(set);
     let has_paused = driven.drive_until(|session| has_listed_pause(session, 1));
     let at_the_breakpoint = (driven.session.state().clone(), newest_frame(&driven.session), driven.session.breakpoints_of(&path).to_vec());
@@ -215,7 +216,7 @@ fn step_when_a_real_program_is_stepped_through_should_stop_at_braces_and_only_in
     let path = source_path.to_string_lossy().into_owned();
     let client = DebugAdapterClient::start(DebugAdapterLaunchOptions::from_environment());
     let mut driven = DrivenSession::start(FakeDebugAdapter::default(), client, launch_of(folder.path(), &assembly, &[]));
-    let set = driven.session.set_breakpoints(SourceFile { name: "Program.cs".to_owned(), path }, vec![CALL_LINE]);
+    let set = driven.session.set_breakpoints(SourceFile { name: "Program.cs".to_owned(), path }, plain_breakpoints([CALL_LINE]));
     driven.take(set);
     let has_listed_pause = |session: &DebugSession, pause_count: u64| {
         matches!(session.state(), DebugSessionState::Ended(_)) || (session.pause_count() == pause_count && newest_frame(session).is_some())
@@ -329,7 +330,7 @@ fn step_when_a_breakpoint_is_inside_the_call_that_is_stepped_over_should_pause_a
     let source = || SourceFile { name: "Program.cs".to_owned(), path: path.clone() };
     let client = DebugAdapterClient::start(DebugAdapterLaunchOptions::from_environment());
     let mut driven = DrivenSession::start(FakeDebugAdapter::default(), client, launch_of(folder.path(), &assembly, &[]));
-    let set = driven.session.set_breakpoints(source(), vec![CALL_LINE]);
+    let set = driven.session.set_breakpoints(source(), plain_breakpoints([CALL_LINE]));
     driven.take(set);
     let has_listed_pause = |session: &DebugSession, pause_count: u64| {
         matches!(session.state(), DebugSessionState::Ended(_)) || (session.pause_count() == pause_count && newest_frame(session).is_some())
@@ -338,7 +339,7 @@ fn step_when_a_breakpoint_is_inside_the_call_that_is_stepped_over_should_pause_a
     let inside = 7;
 
     // Act
-    let added = driven.session.set_breakpoints(source(), vec![inside, CALL_LINE]);
+    let added = driven.session.set_breakpoints(source(), plain_breakpoints([inside, CALL_LINE]));
     driven.take(added);
     let is_bound = driven.drive_until(|session| {
         let inside_binding = session.breakpoints_of(&path).iter().find(|breakpoint| breakpoint.line == inside).map(|breakpoint| breakpoint.binding.clone());

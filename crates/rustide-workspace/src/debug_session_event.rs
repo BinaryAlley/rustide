@@ -1,4 +1,4 @@
-//! The [`DebugSessionEvent`] type.
+//! The [`DebugSessionEvent`] and [`BreakpointPart`] types.
 
 use rustide_debug_adapter::{CallFrameId, DebuggedThreadId, DebuggedVariable, OutputCategory, VariableScope, VariableSetId};
 
@@ -13,6 +13,18 @@ pub enum DebugSessionEvent {
     ExceptionChanged,
     /// What the session knows of breakpoints changed: which there are, or what the debugger says about one.
     BreakpointsChanged,
+    /// A breakpoint wrote its message (BREAKPOINT-084).
+    BreakpointMessage {
+        /// The message with the values in it, as one line.
+        text: String,
+    },
+    /// The debugger could not evaluate what a breakpoint asks for, so the program pauses there (BREAKPOINT-083).
+    BreakpointFailed {
+        /// The part of the breakpoint that could not be evaluated.
+        part: BreakpointPart,
+        /// Why, in one line with the debugger's own words, which can repeat the expression.
+        reason: String,
+    },
     /// The debugger answered to [`crate::DebugSession::list_scopes`], and the program has not run on since.
     ScopesListed {
         /// The frame whose scopes were asked for.
@@ -56,4 +68,13 @@ pub enum DebugSessionEvent {
         /// What was not done and why, as a sentence with the debugger's own words.
         reason: String,
     },
+}
+
+/// A part of a breakpoint that holds an expression of the program.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BreakpointPart {
+    /// Its condition.
+    Condition,
+    /// Its message.
+    Message,
 }

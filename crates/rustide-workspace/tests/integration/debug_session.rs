@@ -14,7 +14,7 @@ use rustide_debug_adapter::{
 };
 use rustide_workspace::{
     BreakpointBinding, DebugSession, DebugSessionEnd, DebugSessionEvent, DebugSessionState, DebugSessionStep, DebugStepKind, PausedFrames, PendingDebugAnswer,
-    SessionBreakpoint,
+    SessionBreakpoint, fixtures::plain_breakpoints,
 };
 use serde_json::json;
 
@@ -34,7 +34,7 @@ fn launch(should_stop_at_entry: bool) -> LaunchRequest {
 /// A session with what its owner keeps: the debugger's events, the answers the session waits for, and what happened so far.
 pub(crate) struct DrivenSession {
     /// The fake debugger, which also says how long a wait for the session's debugger may take.
-    fake_adapter: FakeDebugAdapter,
+    pub(crate) fake_adapter: FakeDebugAdapter,
     /// The session.
     pub(crate) session: DebugSession,
     /// Where the debugger's events arrive.
@@ -360,11 +360,11 @@ fn debug_session_when_breakpoints_are_set_before_and_during_the_session_should_k
     };
 
     // Act
-    let before = driven.session.set_breakpoints(cart.clone(), vec![22, 9]);
+    let before = driven.session.set_breakpoints(cart.clone(), plain_breakpoints([22, 9]));
     driven.take(before);
     let has_bound_the_first = driven.drive_until(|session| are_bound(session, "shop/Cart.cs", 2));
     let while_running = driven.session.state().clone();
-    let during = driven.session.set_breakpoints(till.clone(), vec![30]);
+    let during = driven.session.set_breakpoints(till.clone(), plain_breakpoints([30]));
     driven.take(during);
     let has_bound_the_second = driven.drive_until(|session| are_bound(session, "shop/Till.cs", 1));
     let first = driven.session.breakpoints_of("shop/Cart.cs").to_vec();

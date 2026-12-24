@@ -159,7 +159,7 @@ impl DebuggedShell {
     }
 
     /// Waits until a line of the chosen output holds `text`, and returns the kind of the first such line.
-    fn wait_for_line(&self, text: &str) -> Option<String> {
+    pub(crate) fn wait_for_line(&self, text: &str) -> Option<String> {
         let find = |waiting: &Self| waiting.output().1.into_iter().find(|(line, _)| line.contains(text)).map(|(_, kind)| kind);
         self.wait_until(|waiting| find(waiting).is_some()).then(|| find(self)).flatten()
     }

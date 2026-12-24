@@ -10,10 +10,11 @@ use std::{
 };
 
 use gpui::{App, AppContext as _, Context, Entity, Global, Subscription, Task};
-use rustide_debug_adapter::{PauseReason, SourceFile};
+use rustide_debug_adapter::SourceFile;
 use rustide_platform::{PathDestination, is_same_path, part_key};
 use rustide_workspace::{
-    Breakpoint, BreakpointBinding, BreakpointGroups, BreakpointId, DocumentEdit, EditLog, KeptBreakpoints, PausedFrames, SourcePosition, add_label, has_label,
+    Breakpoint, BreakpointBinding, BreakpointGroups, BreakpointId, BreakpointSettings, BreakpointSettingsError, DocumentEdit, EditLog, KeptBreakpoints,
+    LineBreakpoint, SourcePosition, add_label, has_label, would_wait_for_itself,
 };
 
 use crate::{
@@ -42,8 +43,8 @@ impl Global for MainBreakpoints {}
 ///   session. Several are changed in one call, so that the debugger and the file are told once.
 /// - [`BreakpointService::groups`] returns the groups, which [`BreakpointService::add_group`], [`BreakpointService::set_group`] and
 ///   [`BreakpointService::remove_groups`] change, [`BreakpointService::change_labels`] changes labels, and [`BreakpointService::import`] adds many.
-/// - [`BreakpointService::binding`] returns what the debugger says of one, and [`BreakpointService::hit_count`] how often the program has paused there in this
-///   session.
+/// - [`BreakpointService::set_settings`] gives breakpoints other conditions, another message and the rest of [`BreakpointSettings`] (BREAKPOINT-080).
+/// - [`BreakpointService::binding`] returns what the debugger says of one, and [`BreakpointService::hit_count`] how often it was hit in this session.
 ///
 /// # What a feature may rely on
 ///
@@ -64,9 +65,10 @@ impl Global for MainBreakpoints {}
 ///
 /// # Adding to what a breakpoint can do
 ///
-/// A condition, a message, one hit only, another breakpoint that has to be hit first, labels and a group are what the user says of a breakpoint. Each becomes a
-/// field of [`Breakpoint`], which the file keeps beside the others, with a function here that changes it as [`BreakpointService::set_enabled`] does. What
-/// decides whether the program stays paused at a hit belongs where this service counts the hits, since the debugger pauses at every one.
+/// What the user says of a breakpoint is a field of [`Breakpoint`], which the file keeps beside the others, with a function here that changes it. What decides
+/// whether the program pauses at it, or what happens there, is a field of [`BreakpointSettings`]. The debugging session gets the settings with the line and
+/// decides by itself, since the user is to see nothing of a pause that does not count (BREAKPOINT-082). This service only shows what the session has counted,
+/// and switches off what is to be switched off once hit.
 #[derive(Debug)]
 pub struct BreakpointService {
     /// The breakpoints, by file and place.
@@ -102,11 +104,9 @@ struct SessionPlaces {
     first_edit: u64,
     /// The line that each breakpoint has in the program.
     lines: HashMap<BreakpointId, u32>,
-    /// The lines of each file that the debugger was told.
-    told: BTreeMap<PathBuf, Vec<u32>>,
-    /// The number of the pause that was counted last.
-    counted_pause: u64,
-    /// How often the program has paused at each breakpoint.
+    /// The breakpoints of each file that the session was told.
+    told: BTreeMap<PathBuf, Vec<LineBreakpoint>>,
+    /// How often each breakpoint was hit.
     hit_counts: HashMap<BreakpointId, u64>,
 }
 
@@ -210,7 +210,7 @@ impl BreakpointService {
         DebugService::breakpoint_binding(app, &listed.breakpoint.path, *line)
     }
 
-    /// Returns how often the program has paused at the breakpoint `id` in this session, which is never without one.
+    /// Returns how often the breakpoint `id` was hit in this session, which is never without one (BREAKPOINT-081).
     pub fn hit_count(&self, id: BreakpointId) -> u64 {
         self.session.as_ref().and_then(|session| session.hit_counts.get(&id)).copied().unwrap_or_default()
     }
@@ -313,8 +313,36 @@ impl BreakpointService {
         added
     }
 
-    /// Takes that a debugging session begins with the texts as they are now, and returns the lines of each source file at which its program is to pause.
-    pub(crate) fn begin_session(app: &mut App) -> Vec<(SourceFile, Vec<u32>)> {
+    /// Gives each breakpoint of `changes` its settings, as far as it is there. One that waits for a breakpoint that is not there waits for none.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BreakpointSettingsError::WaitsForItself`] when a breakpoint would wait for itself, also through others. Nothing changes then.
+    pub fn set_settings(&mut self, changes: Vec<(BreakpointId, BreakpointSettings)>, context: &mut Context<'_, Self>) -> Result<(), BreakpointSettingsError> {
+        let mut waits: HashMap<BreakpointId, BreakpointId> =
+            self.breakpoints.iter().filter_map(|listed| Some((listed.id, listed.breakpoint.settings.waits_for?))).collect();
+        for (id, settings) in &changes {
+            waits.remove(id);
+            waits.extend(settings.waits_for.map(|awaited| (*id, awaited)));
+        }
+        if waits.iter().any(|(id, awaited)| would_wait_for_itself(*id, *awaited, |waiting| waits.get(&waiting).copied())) {
+            return Err(BreakpointSettingsError::WaitsForItself);
+        }
+        let mut has_changed = false;
+        for (id, settings) in changes {
+            if let Some(listed) = self.breakpoints.iter_mut().find(|listed| listed.id == id && listed.breakpoint.settings != settings) {
+                listed.breakpoint.settings = settings;
+                has_changed = true;
+            }
+        }
+        if has_changed {
+            self.finish_change(context);
+        }
+        Ok(())
+    }
+
+    /// Takes that a debugging session begins with the texts as they are now, and returns the breakpoints of each source file that are on, with their lines.
+    pub(crate) fn begin_session(app: &mut App) -> Vec<(SourceFile, Vec<LineBreakpoint>)> {
         let Some(service) = Self::main(app) else { return Vec::new() };
         service.update(app, |this, _| {
             this.session = Some(SessionPlaces { first_edit: this.edits.next_number(), ..SessionPlaces::default() });
@@ -434,10 +462,19 @@ impl BreakpointService {
 
     /// Keeps what the user has changed, and tells the debugger and the observers.
     fn finish_change(&mut self, context: &mut Context<'_, Self>) {
+        self.free_waiting();
         self.follow_paths(context);
         self.write();
         self.tell_debugger(context);
         context.notify();
+    }
+
+    /// Lets the breakpoints that wait for one that is gone wait no longer (BREAKPOINT-086).
+    fn free_waiting(&mut self) {
+        let there: BTreeSet<BreakpointId> = self.breakpoints.iter().map(|listed| listed.id).collect();
+        for listed in &mut self.breakpoints {
+            listed.breakpoint.settings.waits_for = listed.breakpoint.settings.waits_for.filter(|awaited| there.contains(awaited));
+        }
     }
 
     /// Writes the breakpoints of the open solution. Without one they are not kept.
@@ -548,6 +585,7 @@ impl BreakpointService {
             self.breakpoints.dedup_by(|later, earlier| {
                 later.breakpoint.path == earlier.breakpoint.path && later.breakpoint.statement.start == earlier.breakpoint.statement.start
             });
+            self.free_waiting();
             self.has_moved = true;
             // A breakpoint whose statement is gone is gone for the debugger too. The others keep their lines.
             self.tell_debugger(context);
@@ -572,74 +610,60 @@ impl BreakpointService {
         }
     }
 
-    /// Follows the debugging session: counts each pause at a breakpoint, and forgets the session when it has ended.
+    /// Follows the debugging session: takes over how often each breakpoint was hit, switches off those that are to be switched off once hit, and forgets the
+    /// session when it has ended.
     fn follow_session(&mut self, context: &mut Context<'_, Self>) {
-        if self.session.is_none() {
-            return;
-        }
+        let Some(session) = &mut self.session else { return };
         if !DebugService::can_stop(context) {
             self.session = None;
             self.edits.forget_saved();
-        } else if let Some((pause, path, line)) = pause_at_breakpoint(context) {
-            self.count_hit(pause, &path, line, context);
+            context.notify();
+            return;
         }
+        let debug = DebugService::global(context);
+        let service = debug.read(context);
+        session.hit_counts = self.breakpoints.iter().map(|listed| (listed.id, service.breakpoint_hit_count(listed.id))).collect();
+        let is_spent = |listed: &&ListedBreakpoint| listed.breakpoint.is_enabled && service.is_breakpoint_spent(listed.id);
+        let spent: Vec<BreakpointId> = self.breakpoints.iter().filter(is_spent).map(|listed| listed.id).collect();
+        self.set_enabled(&spent, false, context);
         context.notify();
     }
 
-    /// Counts the pause with the number `pause`, at `line` of the file at `path`, for the breakpoints there, once.
-    fn count_hit(&mut self, pause: u64, path: &Path, line: u32, app: &App) {
-        let hit: Vec<BreakpointId> = self
-            .in_file(path)
-            .filter(|listed| match self.binding_of(listed, app) {
-                Some(BreakpointBinding::Bound { line: bound }) => bound == line,
-                Some(BreakpointBinding::Unknown | BreakpointBinding::NotBound { .. }) | None => false,
-            })
-            .map(|listed| listed.id)
-            .collect();
-        let Some(session) = self.session.as_mut().filter(|session| session.counted_pause < pause) else { return };
-        session.counted_pause = pause;
-        for id in hit {
-            let count = session.hit_counts.entry(id).or_default();
-            *count = count.saturating_add(1);
-        }
-    }
-
-    /// Tells the debugger of a session the files whose lines have changed since it was told them.
+    /// Tells the session the files whose breakpoints have changed since it was told them.
     fn tell_debugger(&mut self, context: &mut Context<'_, Self>) {
         let changed = self.changed_lines();
         if changed.is_empty() {
             return;
         }
         DebugService::global(context).update(context, |debug, debug_context| {
-            for (source, lines) in changed {
-                debug.set_breakpoints(source, lines, debug_context);
+            for (source, breakpoints) in changed {
+                debug.set_breakpoints(source, breakpoints, debug_context);
             }
         });
     }
 
-    /// Returns the lines of each file whose lines in the debugged program are other ones than the debugger was told, and takes that it is told them now.
-    /// Several breakpoints of a line are one for the debugger (BREAKPOINT-019). Without a session there are none.
-    fn changed_lines(&mut self) -> Vec<(SourceFile, Vec<u32>)> {
+    /// Returns the breakpoints that are on of each file of which the session was told other ones, with their lines in the debugged program, and takes that it
+    /// is told them now. Without a session there are none.
+    fn changed_lines(&mut self) -> Vec<(SourceFile, Vec<LineBreakpoint>)> {
         let Some(session) = &mut self.session else { return Vec::new() };
         let edits = &self.edits;
-        let mut wanted: BTreeMap<PathBuf, Vec<u32>> = session.told.keys().map(|path| (path.clone(), Vec::new())).collect();
+        let mut wanted: BTreeMap<PathBuf, Vec<LineBreakpoint>> = session.told.keys().map(|path| (path.clone(), Vec::new())).collect();
         for ListedBreakpoint { id, breakpoint } in &self.breakpoints {
             let first_edit = session.first_edit;
             let line = *session.lines.entry(*id).or_insert_with(|| line_before(edits, breakpoint, first_edit));
             if breakpoint.is_enabled {
-                wanted.entry(breakpoint.path.clone()).or_default().push(line);
+                wanted.entry(breakpoint.path.clone()).or_default().push(LineBreakpoint { id: *id, line, settings: breakpoint.settings.clone() });
             }
         }
         let mut changed = Vec::new();
-        for (path, mut lines) in wanted {
-            lines.sort_unstable();
-            lines.dedup();
-            if session.told.get(&path).is_some_and(|told| *told == lines) {
+        for (path, mut breakpoints) in wanted {
+            breakpoints.sort_by_key(|breakpoint| breakpoint.line);
+            if session.told.get(&path).is_some_and(|told| *told == breakpoints) {
                 continue;
             }
             let name = path.file_name().map_or_default(|name| name.to_string_lossy().into_owned());
-            changed.push((SourceFile { name, path: path.to_string_lossy().into_owned() }, lines.clone()));
-            session.told.insert(path, lines);
+            changed.push((SourceFile { name, path: path.to_string_lossy().into_owned() }, breakpoints.clone()));
+            session.told.insert(path, breakpoints);
         }
         changed
     }
@@ -654,21 +678,4 @@ fn is_in(listed: &ListedBreakpoint, path: &Path) -> bool {
 fn line_before(edits: &EditLog, breakpoint: &Breakpoint, first_edit: u64) -> u32 {
     let steps: Vec<DocumentEdit> = edits.steps(&breakpoint.path, first_edit..edits.next_number()).collect();
     steps.iter().rev().fold(breakpoint.statement.start, |place, edit| edit.opposite().map(place)).line
-}
-
-/// Returns the number of the pause that the program is in, with the file and the line, when it paused at a breakpoint and the debugger has listed where.
-fn pause_at_breakpoint(app: &mut App) -> Option<(u64, PathBuf, u32)> {
-    let debug = DebugService::global(app);
-    let service = debug.read(app);
-    let (pause, frames) = service.paused_frames()?;
-    if service.pause_reason() != Some(PauseReason::Breakpoint) {
-        return None;
-    }
-    match frames {
-        PausedFrames::Listed { frames, .. } => {
-            let newest = frames.first()?;
-            Some((pause, PathBuf::from(&newest.source.as_ref()?.path), newest.line))
-        }
-        PausedFrames::Unknown | PausedFrames::Refused { .. } => None,
-    }
 }

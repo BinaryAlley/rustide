@@ -1,5 +1,6 @@
 //! Integration tests for the public API of `rustide-workspace`.
 
+mod breakpoint_settings;
 mod debug_session;
 mod debug_session_limits;
 mod error_list;
@@ -11,6 +12,7 @@ mod navigation_history;
 mod output_line_kinds;
 mod output_text;
 mod real_debugger;
+mod real_debugger_breakpoints;
 mod real_debugger_exceptions;
 mod real_debugger_variables;
 mod recent_solutions_file;

@@ -11,8 +11,9 @@ use rustide_debug_adapter::{
 use serde_json::{Value, json};
 
 use crate::{
-    BreakpointBinding, DebugSession, DebugSessionEnd, DebugSessionError, DebugSessionEvent, DebugSessionState, DebugSessionStep, DebugStepKind,
-    LISTED_FRAME_LIMIT, PausedFrames, PendingDebugAnswer, SessionBreakpoint,
+    BreakpointAction, BreakpointBinding, BreakpointId, BreakpointMessage, BreakpointSettings, DebugSession, DebugSessionEnd, DebugSessionError,
+    DebugSessionEvent, DebugSessionState, DebugSessionStep, DebugStepKind, LISTED_FRAME_LIMIT, LineBreakpoint, PausedFrames, PendingDebugAnswer,
+    SessionBreakpoint, fixtures::plain_breakpoints,
 };
 
 /// A command of the session that lets the paused program run.
@@ -1181,7 +1182,7 @@ fn set_breakpoints_when_the_debugger_is_not_ready_yet_should_tell_them_before_th
     let mut played = PlayedSession::start().expect("the session starts its debugger");
 
     // Act
-    let step = played.session.set_breakpoints(cart(), vec![22, 9]);
+    let step = played.session.set_breakpoints(cart(), plain_breakpoints([22, 9]));
     let asked_at_once = step.pending.len();
     played.take(step);
     let opened = played.answer_next();
@@ -1207,7 +1208,7 @@ fn set_breakpoints_when_the_program_runs_should_tell_them_at_once_and_keep_what_
     let events_before = played.events.len();
 
     // Act
-    let step = played.session.set_breakpoints(cart(), vec![22, 28, 400]);
+    let step = played.session.set_breakpoints(cart(), plain_breakpoints([22, 28, 400]));
     played.take(step);
     let (sequence, request) = played.receive().expect("the session tells the debugger");
     let source = json!({"name": "Cart.cs", "path": "shop/Cart.cs"});
@@ -1237,7 +1238,7 @@ fn set_breakpoints_when_the_program_runs_should_tell_them_at_once_and_keep_what_
 fn handle_event_when_the_debugger_says_that_a_breakpoint_changed_should_follow_it() {
     // Arrange
     let mut played = PlayedSession::start_running().expect("the program runs");
-    let step = played.session.set_breakpoints(cart(), vec![22, 9]);
+    let step = played.session.set_breakpoints(cart(), plain_breakpoints([22, 9]));
     played.take(step);
     let (sequence, request) = played.receive().expect("the session tells the debugger");
     let waiting = "The breakpoint is pending and will be resolved when debugging starts.";
@@ -1268,10 +1269,10 @@ fn handle_event_when_the_debugger_says_that_a_breakpoint_changed_should_follow_i
 fn set_breakpoints_when_they_are_set_again_should_drop_the_answer_to_the_earlier_ones() {
     // Arrange
     let mut played = PlayedSession::start_running().expect("the program runs");
-    let first = played.session.set_breakpoints(cart(), vec![22]);
+    let first = played.session.set_breakpoints(cart(), plain_breakpoints([22]));
     played.take(first);
     let (first_sequence, first_request) = played.receive().expect("the session tells the debugger");
-    let second = played.session.set_breakpoints(cart(), vec![9]);
+    let second = played.session.set_breakpoints(cart(), plain_breakpoints([9]));
     played.take(second);
     let (second_sequence, second_request) = played.receive().expect("the session tells the debugger again");
     let source = json!({"name": "Cart.cs", "path": "shop/Cart.cs"});
@@ -1303,7 +1304,7 @@ fn handle_answer_when_the_debugger_does_not_take_the_breakpoints_should_keep_the
     let mut refused = PlayedSession::start_running().expect("the program runs");
     let mut miscounted = PlayedSession::start_running().expect("the program runs");
     for played in [&mut refused, &mut miscounted] {
-        let step = played.session.set_breakpoints(cart(), vec![22, 9]);
+        let step = played.session.set_breakpoints(cart(), plain_breakpoints([22, 9]));
         played.take(step);
     }
 
@@ -1327,7 +1328,7 @@ fn handle_answer_when_the_debugger_does_not_take_the_breakpoints_should_keep_the
 fn set_breakpoints_when_the_session_has_ended_should_do_nothing() {
     // Arrange
     let mut played = PlayedSession::start_running().expect("the program runs");
-    let set = played.session.set_breakpoints(cart(), vec![22]);
+    let set = played.session.set_breakpoints(cart(), plain_breakpoints([22]));
     played.take(set);
     let stopped = played.session.stop();
     let has_said_so = stopped.events.contains(&DebugSessionEvent::BreakpointsChanged);
@@ -1335,7 +1336,7 @@ fn set_breakpoints_when_the_session_has_ended_should_do_nothing() {
     let waiting_before = played.pending.len();
 
     // Act
-    let step = played.session.set_breakpoints(cart(), vec![9]);
+    let step = played.session.set_breakpoints(cart(), plain_breakpoints([9]));
     let happened = step.events.len();
     played.take(step);
 
@@ -1352,7 +1353,7 @@ fn set_breakpoints_when_the_session_has_ended_should_do_nothing() {
 fn handle_event_when_a_breakpoint_changes_before_the_answer_that_names_it_should_keep_the_later_word() {
     // Arrange
     let mut played = PlayedSession::start_running().expect("the program runs");
-    let step = played.session.set_breakpoints(cart(), vec![22, 9]);
+    let step = played.session.set_breakpoints(cart(), plain_breakpoints([22, 9]));
     played.take(step);
     let (sequence, request) = played.receive().expect("the session tells the debugger");
     let status = |id: i64, line: u32| BreakpointStatus { id: AdapterBreakpointId::new(id), line, is_bound: true, message: None, end_line: None, source: None };
@@ -1367,7 +1368,7 @@ fn handle_event_when_a_breakpoint_changes_before_the_answer_that_names_it_should
     let before_the_answer = cart_breakpoints(&played);
     let answered = played.answer(sequence, &request, &said);
     let after_the_answer = cart_breakpoints(&played);
-    let again = played.session.set_breakpoints(cart(), vec![1]);
+    let again = played.session.set_breakpoints(cart(), plain_breakpoints([1]));
     played.take(again);
     let told_again = played.answer_breakpoints(&json!([{"id": 77, "line": 1, "verified": false, "message": waiting}]));
 
@@ -1633,7 +1634,7 @@ fn handle_event_when_the_pause_is_over_should_cancel_what_was_asked_about_it() {
 fn handle_event_when_the_pause_is_over_should_keep_waiting_for_a_command_and_for_breakpoints() {
     // Arrange
     let mut played = PlayedSession::start_paused().expect("the program is paused");
-    let step = played.session.set_breakpoints(cart(), vec![22]);
+    let step = played.session.set_breakpoints(cart(), plain_breakpoints([22]));
     played.take(step);
     played.run(DebugSession::resume).expect("a paused program can run on");
     let (breakpoints_sequence, breakpoints_request) = played.receive().expect("the session tells the debugger the breakpoints");
@@ -1712,11 +1713,11 @@ fn debugger_words_when_they_have_line_breaks_should_be_one_line_wherever_the_ses
     // Act
     played.report(DebugAdapterEvent::ProcessStarted { name: words.to_owned(), process_id: Some(1) });
     told.push(("the process", format!("{:?}", played.session.process_name())));
-    let set = played.session.set_breakpoints(cart(), vec![22]);
+    let set = played.session.set_breakpoints(cart(), plain_breakpoints([22]));
     played.take(set);
     played.answer_breakpoints(&not_bound).expect("the breakpoints are asked for");
     told.push(("a breakpoint", format!("{:?}", cart_breakpoints(&played))));
-    let again = played.session.set_breakpoints(cart(), vec![23]);
+    let again = played.session.set_breakpoints(cart(), plain_breakpoints([23]));
     played.take(again);
     played.refuse_next(words).expect("the breakpoints are asked for");
     told.push(("a refused breakpoint", format!("{:?}", cart_breakpoints(&played))));
@@ -1870,4 +1871,168 @@ fn set_exception_breaks_when_the_session_has_ended_should_do_nothing() {
 
     // Assert
     assert_eq!((step.pending.len(), step.events.len()), (0, 0));
+}
+
+/// The other thread of the program of the tests about breakpoints that do not pause.
+const OTHER_THREAD: DebuggedThreadId = DebuggedThreadId::new(77);
+
+/// Starts a session and plays the debugger until the program is paused at its first statement with `call_count` calls on its call stack, and until line 22 of
+/// [`cart`] has a breakpoint that writes "here" and lets the program go on. Without a count the debugger refuses to list the frames.
+fn start_with_a_message(call_count: Option<usize>) -> Option<PlayedSession> {
+    let mut played = PlayedSession::start_running()?;
+    let action = BreakpointMessage::new("here".to_owned()).ok().map(|message| BreakpointAction { message, should_go_on: true });
+    let settings = BreakpointSettings { action, ..BreakpointSettings::default() };
+    let step = played.session.set_breakpoints(cart(), vec![LineBreakpoint { id: BreakpointId::new(1), line: 22, settings }]);
+    played.take(step);
+    played.answer_breakpoints(&json!([{"id": 1, "line": 22, "endLine": 22, "verified": true, "source": {"name": "Cart.cs", "path": "shop/Cart.cs"}}]))?;
+    played.report(paused(PauseReason::Entry, Some(MAIN_THREAD)));
+    match call_count {
+        Some(count) => played.list_frames(&calls(1, count))?,
+        None => played.refuse_next("busy")?,
+    };
+    Some(played)
+}
+
+/// Returns `count` frames of [`cart`], the newest of which is on `line`.
+fn calls(line: u32, count: usize) -> Value {
+    (0..count).map(|index| frame_json(i64::try_from(index).unwrap_or_default(), "Shop.Cart.Total()", if index == 0 { line } else { 100 })).collect()
+}
+
+/// Returns the messages that breakpoints have written in `played`.
+fn message_count(played: &PlayedSession) -> usize {
+    played.events.iter().filter(|event| matches!(event, DebugSessionEvent::BreakpointMessage { .. })).count()
+}
+
+/// Covers BREAKPOINT-082: a step over a call goes on past a breakpoint in it that does not pause: out of the call, and on to the end of the statement.
+#[test]
+fn step_when_a_breakpoint_in_the_call_does_not_pause_should_go_on_to_its_own_end() {
+    // Arrange
+    let mut played = start_with_a_message(Some(1)).expect("the program is paused");
+
+    // Act
+    let stepped = played.run(|session| session.step(DebugStepKind::Over));
+    let over = played.answer_next();
+    played.report(paused(PauseReason::Breakpoint, Some(MAIN_THREAD)));
+    let at_the_breakpoint = played.session.state().clone();
+    let place = played.list_frames(&calls(22, 2));
+    let out = played.answer_next();
+    played.report(paused(PauseReason::Step, Some(MAIN_THREAD)));
+    let way_back = played.list_frames(&calls(22, 1));
+    let over_again = played.answer_next();
+    let pauses_before = played.session.pause_count();
+    played.report(paused(PauseReason::Step, Some(MAIN_THREAD)));
+
+    // Assert
+    let thread_id = MAIN_THREAD;
+    let newest = Some(AdapterRequest::StackTrace { thread_id, first_frame: 0, frame_limit: 1 });
+    assert_eq!((stepped, over, at_the_breakpoint), (Ok(()), Some(AdapterRequest::StepOver { thread_id }), DebugSessionState::Running));
+    assert_eq!((place, out), (newest.clone(), Some(AdapterRequest::StepOut { thread_id })));
+    assert_eq!((way_back, over_again), (newest, Some(AdapterRequest::StepOver { thread_id })));
+    assert_eq!((pauses_before, played.session.pause_count()), (1, 2));
+    assert_eq!(played.session.state(), &paused_state(PauseReason::Step, Some(MAIN_THREAD)));
+    assert_eq!(message_count(&played), 1, "the way back leads through the middle of a statement, where no breakpoint is hit");
+}
+
+/// Covers BREAKPOINT-082: a step that has come to where it would end when a breakpoint interrupts it ends there, although the breakpoint does not pause.
+#[test]
+fn step_when_a_breakpoint_that_does_not_pause_is_where_it_ends_should_pause_as_a_step() {
+    // Arrange
+    let mut played = start_with_a_message(Some(1)).expect("the program is paused");
+    played.run(|session| session.step(DebugStepKind::Over)).expect("the program is paused");
+    played.answer_next();
+
+    // Act
+    played.report(paused(PauseReason::Breakpoint, Some(MAIN_THREAD)));
+    played.list_frames(&calls(22, 1));
+
+    // Assert
+    assert_eq!(played.session.state(), &paused_state(PauseReason::Step, Some(MAIN_THREAD)));
+    assert_eq!((message_count(&played), played.session.hit_count(BreakpointId::new(1))), (1, 1));
+}
+
+/// Covers BREAKPOINT-082: when the frames are not known yet, the session asks how many calls there are before the step, and asks the thread of the step when
+/// another thread has come to the breakpoint.
+#[test]
+fn step_when_another_thread_comes_to_the_breakpoint_should_go_on_with_the_step_of_its_own_thread() {
+    // Arrange
+    let mut played = start_with_a_message(None).expect("the program is paused");
+
+    // Act
+    let stepped = played.run(|session| session.step(DebugStepKind::Into));
+    let counted = played.list_frames(&calls(1, 1));
+    let into = played.answer_next();
+    played.report(paused(PauseReason::Breakpoint, Some(OTHER_THREAD)));
+    let place = played.list_frames(&calls(22, 4));
+    let counted_again = played.list_frames(&calls(1, 1));
+    let into_again = played.answer_next();
+
+    // Assert
+    let newest = |thread_id| Some(AdapterRequest::StackTrace { thread_id, first_frame: 0, frame_limit: 1 });
+    let into_of_main = Some(AdapterRequest::StepInto { thread_id: MAIN_THREAD });
+    assert_eq!((stepped, counted, into), (Ok(()), newest(MAIN_THREAD), into_of_main.clone()));
+    assert_eq!((place, counted_again, into_again), (newest(OTHER_THREAD), newest(MAIN_THREAD), into_of_main));
+    assert_eq!((played.session.state(), message_count(&played)), (&DebugSessionState::Running, 1));
+}
+
+/// Covers BREAKPOINT-082: when the debugger does not tell how many calls there are, the session cannot take the step to its end, so the program pauses at the
+/// breakpoint.
+#[test]
+fn step_when_it_is_not_known_how_far_it_had_come_should_pause_at_the_breakpoint() {
+    // Arrange
+    let mut played = start_with_a_message(None).expect("the program is paused");
+    played.run(|session| session.step(DebugStepKind::Over)).expect("the program is paused");
+    played.refuse_next("busy");
+    played.answer_next();
+
+    // Act
+    played.report(paused(PauseReason::Breakpoint, Some(MAIN_THREAD)));
+    played.list_frames(&calls(22, 2));
+
+    // Assert
+    assert_eq!(played.session.state(), &paused_state(PauseReason::Breakpoint, Some(MAIN_THREAD)));
+    assert_eq!(message_count(&played), 1);
+}
+
+/// Covers BREAKPOINT-082 and AGENTS.md rule 30: when the debugger does not say where the program stands, nobody can decide, so it is paused.
+#[test]
+fn handle_answer_when_the_debugger_does_not_say_where_the_program_stands_should_pause() {
+    // Arrange
+    let mut played = start_with_a_message(Some(1)).expect("the program is paused");
+    played.run(DebugSession::resume).expect("the program is paused");
+    played.answer_next();
+
+    // Act
+    played.report(paused(PauseReason::Breakpoint, Some(MAIN_THREAD)));
+    let while_deciding = played.session.state().clone();
+    let asked = played.refuse_next("busy");
+
+    // Assert
+    assert_eq!(while_deciding, DebugSessionState::Running);
+    assert!(matches!(asked, Some(AdapterRequest::StackTrace { .. })), "asked: {asked:?}");
+    assert_eq!(played.session.state(), &paused_state(PauseReason::Breakpoint, Some(MAIN_THREAD)));
+    assert_eq!(message_count(&played), 0);
+}
+
+/// Covers BREAKPOINT-082: Break All that comes when the debugger was just told to let the program go on is asked of the debugger, and when the program comes to
+/// a breakpoint before that, it does not go on from there.
+#[test]
+fn pause_when_the_program_was_just_let_go_on_should_pause_it_at_the_next_breakpoint_at_the_latest() {
+    // Arrange
+    let mut played = start_with_a_message(Some(1)).expect("the program is paused");
+    played.run(DebugSession::resume).expect("the program is paused");
+    played.answer_next();
+    played.report(paused(PauseReason::Breakpoint, Some(MAIN_THREAD)));
+    played.list_frames(&calls(22, 1));
+
+    // Act
+    let has_paused = played.run(DebugSession::pause);
+    let requests = [played.answer_next(), played.answer_next()];
+    played.report(paused(PauseReason::Breakpoint, Some(MAIN_THREAD)));
+    played.list_frames(&calls(22, 1));
+
+    // Assert
+    let thread_id = MAIN_THREAD;
+    assert_eq!((has_paused, requests), (Ok(()), [Some(AdapterRequest::Resume { thread_id }), Some(AdapterRequest::Pause { thread_id })]));
+    assert_eq!(played.session.state(), &paused_state(PauseReason::Requested, Some(MAIN_THREAD)));
+    assert_eq!(message_count(&played), 2);
 }

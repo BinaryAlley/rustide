@@ -66,6 +66,16 @@ pub(crate) enum AnswerPurpose {
     },
     /// Telling the exceptions that the program is to pause at.
     SettingExceptionBreaks,
+    /// Finding out whether the program pauses at the breakpoints where it stands, and letting it go on when it does not (BREAKPOINT-082).
+    Deciding {
+        /// Which decision of the session it is.
+        decision: u64,
+    },
+    /// Asking how many calls are on the call stack of the thread that is about to take a step.
+    CountingCalls {
+        /// How often the session had paused when it asked.
+        pause_count: u64,
+    },
 }
 
 /// An answer of the debugger that a [`crate::DebugSession`] waits for. Dropping it tells the debugger that its request is not wanted any more

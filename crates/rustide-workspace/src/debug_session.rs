@@ -3,21 +3,26 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt, mem,
+    ops::ControlFlow,
     time::{Duration, Instant},
 };
 
 use async_channel::Receiver;
 use rustide_debug_adapter::{
-    AdapterBreakpointId, AdapterRequest, AdapterResponse, BreakpointLine, BreakpointStatus, CallFrameId, DebugAdapterClient, DebugAdapterError,
-    DebugAdapterEvent, DebuggedThreadId, ExceptionBreaks, LaunchRequest, OutputCategory, PauseReason, SourceFile, ThrownException, VariableSetId,
+    AdapterBreakpointId, AdapterRequest, AdapterResponse, BreakpointStatus, CallFrame, CallFrameId, DebugAdapterClient, DebugAdapterError, DebugAdapterEvent,
+    DebuggedThreadId, ExceptionBreaks, LaunchRequest, OutputCategory, PauseReason, SourceFile, ThrownException, VariableSetId,
 };
 
 use crate::{
-    BreakpointBinding, DebugSessionEnd, DebugSessionError, DebugSessionEvent, DebugSessionState, DebugSessionStep, DebugStepKind, PausedFrames,
-    PendingDebugAnswer, SessionBreakpoint, UnhandledException,
+    BreakpointBinding, BreakpointId, BreakpointSettings, DebugSessionEnd, DebugSessionError, DebugSessionEvent, DebugSessionState, DebugSessionStep,
+    DebugStepKind, LineBreakpoint, PausedFrames, PendingDebugAnswer, SessionBreakpoint, UnhandledException,
+    breakpoint_decision::{BreakpointDecision, DecisionNeed, ProgressByBreakpoint, StopPlace},
     debugger_words::in_one_line,
+    file_breakpoints::{FileBreakpoints, binding_of},
+    open_decision::{DebuggerStop, DecisionStage, OpenDecision},
     pause_watch::PauseWatch,
     pending_debug_answer::{AnswerPurpose, DebugAnswer},
+    step_goal::{StepCourse, StepGoal},
     unfinished_output::UnfinishedOutput,
 };
 
@@ -37,6 +42,9 @@ pub const HELD_OUTPUT_PATIENCE: Duration = Duration::from_millis(100);
 ///
 /// The session says that the program runs or is paused only once the debugger has said so (AGENTS.md rule 30). When it ends, however it ends, the debugger
 /// is ended with it, and the program if it still runs (DEBUGRUN-022, DEBUGRUN-026).
+///
+/// When the debugger pauses the program at a breakpoint with settings, the session first finds out whether the program pauses there for the user. Until then,
+/// and when it goes on, the session stays running and tells of no pause (BREAKPOINT-082).
 pub struct DebugSession {
     /// The debugger of this session.
     client: DebugAdapterClient,
@@ -71,6 +79,20 @@ pub struct DebugSession {
     /// What the debugger said about breakpoints that it has not named in an answer yet, while it owes such answers: an event may overtake the answer
     /// that tells the identifier it speaks of.
     early_bindings: Vec<(AdapterBreakpointId, BreakpointBinding)>,
+    /// What is remembered of the breakpoints that the program has come to.
+    progress: ProgressByBreakpoint,
+    /// Why the debugger could not evaluate the condition of a breakpoint, from when it says so until it pauses the program there.
+    condition_failures: BTreeMap<AdapterBreakpointId, String>,
+    /// What is being found out about the breakpoints at the place where the program stands.
+    decision: Option<OpenDecision>,
+    /// How many such decisions there were.
+    decision_count: u64,
+    /// Whether the breakpoints at the place of the present pause are to be looked at once the debugger has listed the frames.
+    should_look_around: bool,
+    /// The step that the user has asked for, until it has ended or something has paused the program for good.
+    step_goal: Option<StepGoal>,
+    /// Whether the user wants the program to pause, so that it does not go on from a breakpoint.
+    is_pause_wanted: bool,
     /// The exceptions that the program is to pause at, once they were chosen (DEBUGRUN-065).
     exception_breaks: Option<ExceptionBreaks>,
     /// The exit code of the program, once the debugger told it.
@@ -106,6 +128,13 @@ impl DebugSession {
             breakpoint_revision: 0,
             awaited_breakpoint_answers: 0,
             early_bindings: Vec::new(),
+            progress: BTreeMap::new(),
+            condition_failures: BTreeMap::new(),
+            decision: None,
+            decision_count: 0,
+            should_look_around: false,
+            step_goal: None,
+            is_pause_wanted: false,
             exception_breaks: None,
             exit_code: None,
             is_resuming: false,
@@ -193,35 +222,49 @@ impl DebugSession {
     /// Returns the source files that have breakpoints in this session, each with what is known of them, in the order of the files' paths
     /// (BREAKPOINT-051). There are none once the session has ended.
     pub fn breakpoints(&self) -> impl Iterator<Item = (&SourceFile, &[SessionBreakpoint])> {
-        self.breakpoints.values().map(|file| (&file.source, file.breakpoints.as_slice()))
+        self.breakpoints.values().map(|file| (file.source(), file.lines()))
     }
 
     /// Returns what is known of the breakpoints of the source file at `path`, in the order in which they were set; none when the file has none.
     pub fn breakpoints_of(&self, path: &str) -> &[SessionBreakpoint] {
-        self.breakpoints.get(path).map_or(&[], |file| file.breakpoints.as_slice())
+        self.breakpoints.get(path).map_or(&[], FileBreakpoints::lines)
     }
 
-    /// Sets the breakpoints of `source` to those on `lines`, counted from one. They take the place of the file's earlier ones (BREAKPOINT-004). The
-    /// debugger is told at once, or as soon as it has taken the program, which is before the program starts. Until it has answered, nothing is known of
-    /// whether they are bound (BREAKPOINT-013). Nothing happens once the session has ended.
-    pub fn set_breakpoints(&mut self, source: SourceFile, lines: Vec<u32>) -> DebugSessionStep {
+    /// Sets the breakpoints of `source` that are on to `breakpoints`. They take the place of the file's earlier ones (BREAKPOINT-004), but what the session
+    /// has counted of those that stay remains. The debugger is told at once, or as soon as it has taken the program, which is before the program starts. Until
+    /// it has answered, nothing is known of whether they are bound (BREAKPOINT-013). Nothing happens once the session has ended.
+    pub fn set_breakpoints(&mut self, source: SourceFile, breakpoints: Vec<LineBreakpoint>) -> DebugSessionStep {
         let mut step = DebugSessionStep::default();
         if self.has_ended() {
             return step;
         }
-        self.breakpoint_revision = self.breakpoint_revision.saturating_add(1);
-        let breakpoints = lines.into_iter().map(|line| SessionBreakpoint { line, binding: BreakpointBinding::Unknown }).collect();
-        let file = FileBreakpoints { source, revision: self.breakpoint_revision, breakpoints, ids: Vec::new() };
+        let path = source.path.clone();
+        let mut file = FileBreakpoints::new(source, breakpoints);
         if self.handover == Handover::Done {
-            self.tell_breakpoints(&file, &mut step);
+            self.tell_breakpoints(&mut file, &mut step);
         }
-        if file.breakpoints.is_empty() {
-            self.breakpoints.remove(&file.source.path);
-        } else {
-            self.breakpoints.insert(file.source.path.clone(), file);
+        if let Some(before) = self.breakpoints.remove(&path) {
+            // One that was switched off works again once it is switched on (BREAKPOINT-085).
+            for gone in before.all().iter().filter(|gone| !file.all().iter().any(|breakpoint| breakpoint.id == gone.id)) {
+                self.progress.entry(gone.id).and_modify(|progress| progress.is_spent = false);
+            }
+        }
+        if !file.all().is_empty() {
+            self.breakpoints.insert(path, file);
         }
         step.events.push(DebugSessionEvent::BreakpointsChanged);
         step
+    }
+
+    /// Returns how often the breakpoint `id` was hit in this session (BREAKPOINT-081).
+    pub fn hit_count(&self, id: BreakpointId) -> u64 {
+        self.progress.get(&id).map_or(0, |progress| progress.hits)
+    }
+
+    /// Returns whether the breakpoint `id` has taken effect and is to be switched off for that (BREAKPOINT-085). It does nothing more until it was set without
+    /// being among the breakpoints of its file, and then among them again.
+    pub fn is_spent(&self, id: BreakpointId) -> bool {
+        self.progress.get(&id).is_some_and(|progress| progress.is_spent)
     }
 
     /// Makes the program pause at the exceptions of `breaks`, in place of those chosen earlier (DEBUGRUN-065, DEBUGRUN-067). The debugger is told at once,
@@ -281,24 +324,7 @@ impl DebugSession {
                 step.events.push(DebugSessionEvent::StateChanged);
             }
             DebugAdapterEvent::Paused { reason, thread_id, text, .. } => {
-                self.threads.extend(thread_id);
-                self.pause_count = self.pause_count.saturating_add(1);
-                self.is_resuming = false;
-                self.state = DebugSessionState::Paused { reason, thread_id, text };
-                step.events.push(DebugSessionEvent::StateChanged);
-                self.leave_pause(&mut step);
-                self.elapsed_time = self.asked_to_run_at.take().map(|asked_at| asked_at.elapsed());
-                if let Some(listed_thread) = thread_id.or_else(|| self.threads.first().copied()) {
-                    let request = AdapterRequest::StackTrace { thread_id: listed_thread, first_frame: 0, frame_limit: LISTED_FRAME_LIMIT };
-                    self.ask_about_pause(request, AnswerPurpose::ListingFrames { pause_count: self.pause_count }, &mut step);
-                }
-                if reason == PauseReason::Exception {
-                    self.unhandled_exception = Some(UnhandledException::default());
-                }
-                if let (PauseReason::Exception, Some(throwing_thread)) = (reason, thread_id) {
-                    let purpose = AnswerPurpose::DescribingException { pause_count: self.pause_count };
-                    self.ask_about_pause(AdapterRequest::ExceptionInfo { thread_id: throwing_thread }, purpose, &mut step);
-                }
+                self.take_stop(DebuggerStop { reason, thread_id, text }, &mut step);
             }
             DebugAdapterEvent::Resumed { .. } => self.run_on(&mut step),
             DebugAdapterEvent::ThreadStarted { thread_id } => {
@@ -312,7 +338,13 @@ impl DebugSession {
                 step.events.push(DebugSessionEvent::ModuleLoaded { name, path, symbol_status });
             }
             DebugAdapterEvent::ModuleUnloaded { .. } => {}
-            DebugAdapterEvent::BreakpointChanged { status } => self.rebind(status.id, binding_of(status), &mut step),
+            DebugAdapterEvent::BreakpointChanged { status } => {
+                // Of a breakpoint that is bound the debugger has nothing to say but that it could not evaluate its condition.
+                if let (true, Some(message)) = (status.is_bound, &status.message) {
+                    self.condition_failures.insert(status.id, message.clone());
+                }
+                self.rebind(status.id, binding_of(status), &mut step);
+            }
             DebugAdapterEvent::BreakpointRemoved { status } => {
                 self.rebind(status.id, BreakpointBinding::NotBound { reason: "The debugger dropped the breakpoint.".to_owned() }, &mut step);
             }
@@ -366,6 +398,7 @@ impl DebugSession {
     pub fn resume(&mut self) -> Result<DebugSessionStep, DebugSessionError> {
         let thread_id = self.thread_to_run_by()?;
         let mut step = DebugSessionStep::default();
+        self.step_goal = None;
         self.ask(AdapterRequest::Resume { thread_id }, AnswerPurpose::Resuming { pause_count: self.pause_count }, &mut step);
         self.is_resuming = true;
         self.asked_to_run_at = Some(Instant::now());
@@ -380,19 +413,21 @@ impl DebugSession {
     /// Returns what [`Self::resume`] returns in the same cases. Nothing changes then.
     pub fn step(&mut self, kind: DebugStepKind) -> Result<DebugSessionStep, DebugSessionError> {
         let thread_id = self.thread_to_run_by()?;
-        let request = match kind {
-            DebugStepKind::Into => AdapterRequest::StepInto { thread_id },
-            DebugStepKind::Over => AdapterRequest::StepOver { thread_id },
-            DebugStepKind::Out => AdapterRequest::StepOut { thread_id },
-        };
         let mut step = DebugSessionStep::default();
-        self.ask(request, AnswerPurpose::Stepping { pause_count: self.pause_count }, &mut step);
+        let call_count = if let PausedFrames::Listed { total_count, .. } = &self.frames { *total_count } else { None };
+        if call_count.is_none() && self.has_settings() {
+            let request = AdapterRequest::StackTrace { thread_id, first_frame: 0, frame_limit: 1 };
+            self.ask(request, AnswerPurpose::CountingCalls { pause_count: self.pause_count }, &mut step);
+        }
+        self.step_goal = Some(StepGoal::new(kind, thread_id, call_count));
+        self.ask(step_request(kind, thread_id), AnswerPurpose::Stepping { pause_count: self.pause_count }, &mut step);
         self.is_resuming = true;
         self.asked_to_run_at = Some(Instant::now());
         Ok(step)
     }
 
-    /// Asks the debugger to pause the running program (DEBUGRUN-024). The session keeps running until the debugger says that the program has paused.
+    /// Asks the debugger to pause the running program (DEBUGRUN-024). The session keeps running until the debugger says that the program has paused, or until
+    /// what is being evaluated at a breakpoint is done.
     ///
     /// # Errors
     ///
@@ -402,6 +437,11 @@ impl DebugSession {
             return Err(DebugSessionError::NotRunning { state: self.state.clone() });
         }
         let mut step = DebugSessionStep::default();
+        // The program may stand at a breakpoint, or come to one before the debugger pauses it. It does not go on from there then (BREAKPOINT-082).
+        self.is_pause_wanted = self.decision.is_some() || self.has_settings();
+        if self.decision.as_ref().is_some_and(|open| !matches!(open.stage, DecisionStage::GoingOn)) {
+            return Ok(step);
+        }
         match self.threads.first() {
             Some(thread_id) => self.ask(AdapterRequest::Pause { thread_id: *thread_id }, AnswerPurpose::Pausing, &mut step),
             None => self.ask(AdapterRequest::Threads, AnswerPurpose::FindingThreadToPause, &mut step),
@@ -472,11 +512,25 @@ impl DebugSession {
     }
 
     /// Tells the debugger the breakpoints of `file`.
-    fn tell_breakpoints(&mut self, file: &FileBreakpoints, step: &mut DebugSessionStep) {
-        let breakpoints = file.breakpoints.iter().map(|breakpoint| BreakpointLine { line: breakpoint.line, condition: None }).collect();
-        let request = AdapterRequest::SetBreakpoints { source: file.source.clone(), breakpoints };
+    fn tell_breakpoints(&mut self, file: &mut FileBreakpoints, step: &mut DebugSessionStep) {
+        self.breakpoint_revision = self.breakpoint_revision.saturating_add(1);
         self.awaited_breakpoint_answers = self.awaited_breakpoint_answers.saturating_add(1);
-        self.ask(request, AnswerPurpose::SettingBreakpoints { revision: file.revision }, step);
+        let request = file.tell(self.breakpoint_revision, &self.progress);
+        self.ask(request, AnswerPurpose::SettingBreakpoints { revision: self.breakpoint_revision }, step);
+    }
+
+    /// Tells the debugger the breakpoints that have waited for one that has taken effect by now (BREAKPOINT-086).
+    fn tell_released(&mut self, step: &mut DebugSessionStep) {
+        if self.handover != Handover::Done {
+            return;
+        }
+        let mut files = mem::take(&mut self.breakpoints);
+        for file in files.values_mut() {
+            if file.has_to_be_told(&self.progress) {
+                self.tell_breakpoints(file, step);
+            }
+        }
+        self.breakpoints = files;
     }
 
     /// Tells the debugger the exceptions that the program is to pause at, once they were chosen.
@@ -490,7 +544,7 @@ impl DebugSession {
     /// unless its breakpoints were set again since. What the debugger said early holds only as long as it owes such an answer.
     fn answered_breakpoints(&mut self, revision: u64) -> Option<&mut FileBreakpoints> {
         self.awaited_breakpoint_answers = self.awaited_breakpoint_answers.saturating_sub(1);
-        self.breakpoints.values_mut().find(|file| file.revision == revision)
+        self.breakpoints.values_mut().find(|file| file.revision() == revision)
     }
 
     /// Keeps what the debugger says in `statuses` about the breakpoints that it was told as `revision`. When it does not answer for each of them, none
@@ -498,15 +552,7 @@ impl DebugSession {
     fn take_breakpoint_statuses(&mut self, revision: u64, statuses: Vec<BreakpointStatus>, step: &mut DebugSessionStep) {
         let mut early_bindings = mem::take(&mut self.early_bindings);
         if let Some(file) = self.answered_breakpoints(revision) {
-            if statuses.len() == file.breakpoints.len() {
-                file.ids = statuses.iter().map(|status| status.id).collect();
-                for (breakpoint, status) in file.breakpoints.iter_mut().zip(statuses) {
-                    let early = early_bindings.iter().position(|(id, _)| *id == status.id).map(|index| early_bindings.swap_remove(index).1);
-                    breakpoint.binding = early.unwrap_or_else(|| binding_of(status));
-                }
-            } else {
-                file.mark_not_bound(&format!("The debugger answered for {} of {} breakpoints.", statuses.len(), file.breakpoints.len()));
-            }
+            file.take_statuses(statuses, &mut early_bindings);
             step.events.push(DebugSessionEvent::BreakpointsChanged);
         }
         if self.awaited_breakpoint_answers > 0 {
@@ -517,16 +563,18 @@ impl DebugSession {
     /// Keeps `binding` as what the debugger says now about the breakpoint that it knows as `id`. While the debugger owes an answer to breakpoints, the
     /// identifier may be one that this answer is about to tell, so it is kept for then.
     fn rebind(&mut self, id: AdapterBreakpointId, binding: BreakpointBinding, step: &mut DebugSessionStep) {
-        let known = self.breakpoints.values_mut().find_map(|file| {
-            let index = file.ids.iter().position(|known| *known == id)?;
-            file.breakpoints.get_mut(index)
+        let rebound = self.breakpoints.values_mut().try_fold(binding, |wanted, file| match file.rebind(id, wanted) {
+            Ok(before) => ControlFlow::Break(before),
+            Err(wanted) => ControlFlow::Continue(wanted),
         });
-        if let Some(breakpoint) = known {
-            breakpoint.binding = binding;
-            step.events.push(DebugSessionEvent::BreakpointsChanged);
-        } else if self.awaited_breakpoint_answers > 0 {
-            self.early_bindings.retain(|(early, _)| *early != id);
-            self.early_bindings.push((id, binding));
+        match rebound {
+            ControlFlow::Break(_) => step.events.push(DebugSessionEvent::BreakpointsChanged),
+            ControlFlow::Continue(early) => {
+                if self.awaited_breakpoint_answers > 0 {
+                    self.early_bindings.retain(|(known, _)| *known != id);
+                    self.early_bindings.push((id, early));
+                }
+            }
         }
     }
 
@@ -536,8 +584,8 @@ impl DebugSession {
         let is_newly_done = next == Handover::Done && self.handover != Handover::Done;
         self.handover = next;
         if is_newly_done {
-            let files = mem::take(&mut self.breakpoints);
-            for file in files.values() {
+            let mut files = mem::take(&mut self.breakpoints);
+            for file in files.values_mut() {
                 self.tell_breakpoints(file, step);
             }
             self.breakpoints = files;
@@ -576,13 +624,7 @@ impl DebugSession {
             }
             AnswerPurpose::FindingThreadToPause => self.pause_one_of(response, step),
             AnswerPurpose::ListingFrames { pause_count } => {
-                let frames = if let AdapterResponse::Frames { mut frames, total_count } = response {
-                    // The newest frames come first, so of a debugger that lists more than it was asked for the newest are kept (DEBUGRUN-056).
-                    frames.truncate(usize::try_from(LISTED_FRAME_LIMIT).unwrap_or(usize::MAX));
-                    PausedFrames::Listed { frames, total_count }
-                } else {
-                    PausedFrames::Refused { reason: "The debugger did not list the frames.".to_owned() }
-                };
+                let frames = listed_frames(response);
                 self.take_frames(pause_count, frames, step);
             }
             AnswerPurpose::DescribingException { pause_count } => {
@@ -615,6 +657,12 @@ impl DebugSession {
                 let statuses = if let AdapterResponse::Breakpoints(statuses) = response { statuses } else { Vec::new() };
                 self.take_breakpoint_statuses(revision, statuses, step);
             }
+            AnswerPurpose::Deciding { decision } => self.take_decision_answer(decision, Ok(response), step),
+            AnswerPurpose::CountingCalls { pause_count } => {
+                if let (true, Some(goal)) = (pause_count == self.pause_count, &mut self.step_goal) {
+                    goal.set_begun_at(call_count_of(&response));
+                }
+            }
         }
     }
 
@@ -624,6 +672,9 @@ impl DebugSession {
         if self.is_of_this_pause(pause_count) {
             self.frames = frames;
             step.events.push(DebugSessionEvent::FramesChanged);
+            if mem::take(&mut self.should_look_around) {
+                self.look_around(step);
+            }
         }
     }
 
@@ -631,6 +682,8 @@ impl DebugSession {
     /// (DEBUGRUN-027), and what was known of it is forgotten. A session that ends does not come here: its debugger ends with it, so nothing is cancelled.
     fn leave_pause(&mut self, step: &mut DebugSessionStep) {
         mem::replace(&mut self.pause_watch, PauseWatch::new()).end();
+        self.should_look_around = false;
+        self.drop_decision(step);
         self.forget_pause(step);
     }
 
@@ -702,13 +755,16 @@ impl DebugSession {
                 step.events.push(DebugSessionEvent::CommandRefused { reason: format!("The step could not be taken: {message}") });
             }
             AnswerPurpose::Pausing | AnswerPurpose::FindingThreadToPause => {
+                self.is_pause_wanted = false;
                 step.events.push(DebugSessionEvent::CommandRefused { reason: format!("The program could not be paused: {message}") });
             }
             AnswerPurpose::ListingFrames { pause_count } => {
                 let frames = PausedFrames::Refused { reason: format!("The debugger could not list the frames: {message}") };
                 self.take_frames(pause_count, frames, step);
             }
-            AnswerPurpose::DescribingException { .. } => {}
+            // How far a step has come is not known then, which counts only when a breakpoint interrupts it.
+            AnswerPurpose::DescribingException { .. } | AnswerPurpose::CountingCalls { .. } => {}
+            AnswerPurpose::Deciding { decision } => self.take_decision_answer(decision, Err(message), step),
             AnswerPurpose::ListingScopes { pause_count, frame_id } => {
                 if self.is_of_this_pause(pause_count) {
                     let scopes = Err(format!("The debugger could not list the scopes: {message}"));
@@ -772,6 +828,7 @@ impl DebugSession {
         step.events.extend(self.unfinished_output.release_all().map(|(category, text)| DebugSessionEvent::Output { category, text }));
         self.client.stop();
         self.is_resuming = false;
+        self.decision = None;
         self.state = DebugSessionState::Ended(end);
         step.events.push(DebugSessionEvent::StateChanged);
         self.forget_pause(step);
@@ -780,6 +837,269 @@ impl DebugSession {
             self.breakpoints.clear();
             step.events.push(DebugSessionEvent::BreakpointsChanged);
         }
+    }
+}
+
+/// What the session does with the breakpoints at which the debugger pauses the program (BREAKPOINT-081 to BREAKPOINT-086).
+impl DebugSession {
+    /// Returns whether a breakpoint has settings, so that the program may go on from a place where the debugger pauses it.
+    fn has_settings(&self) -> bool {
+        self.breakpoints.values().flat_map(FileBreakpoints::all).any(|breakpoint| breakpoint.settings != BreakpointSettings::default())
+    }
+
+    /// Takes that the debugger has paused the program. The session tells of it at once, unless the program may go on from there.
+    fn take_stop(&mut self, stopped: DebuggerStop, step: &mut DebugSessionStep) {
+        self.threads.extend(stopped.thread_id);
+        self.drop_decision(step);
+        let is_undecided = match stopped.reason {
+            PauseReason::Breakpoint => self.has_settings(),
+            PauseReason::Step => self.step_goal.is_some_and(StepGoal::is_way_back),
+            PauseReason::Exception | PauseReason::Requested | PauseReason::Entry => false,
+        };
+        match stopped.thread_id.or_else(|| self.threads.first().copied()) {
+            Some(thread_id) if is_undecided => self.find_place(stopped, thread_id, step),
+            Some(_) | None => self.show_stop(stopped, true, step),
+        }
+    }
+
+    /// Takes that the program is paused for the user, as `stopped` says. The breakpoints at that place are looked at once the debugger has listed the frames
+    /// when `should_look_around` says so, which it does not when that was done.
+    fn show_stop(&mut self, stopped: DebuggerStop, should_look_around: bool, step: &mut DebugSessionStep) {
+        let DebuggerStop { reason, thread_id, text } = stopped;
+        self.pause_count = self.pause_count.saturating_add(1);
+        self.is_resuming = false;
+        self.is_pause_wanted = false;
+        self.state = DebugSessionState::Paused { reason, thread_id, text };
+        step.events.push(DebugSessionEvent::StateChanged);
+        self.leave_pause(step);
+        self.elapsed_time = self.asked_to_run_at.take().map(|asked_at| asked_at.elapsed());
+        self.should_look_around = should_look_around && matches!(reason, PauseReason::Breakpoint | PauseReason::Step);
+        if !self.should_look_around {
+            self.step_goal = None;
+        }
+        if let Some(listed_thread) = thread_id.or_else(|| self.threads.first().copied()) {
+            let request = AdapterRequest::StackTrace { thread_id: listed_thread, first_frame: 0, frame_limit: LISTED_FRAME_LIMIT };
+            self.ask_about_pause(request, AnswerPurpose::ListingFrames { pause_count: self.pause_count }, step);
+        }
+        if reason == PauseReason::Exception {
+            self.unhandled_exception = Some(UnhandledException::default());
+        }
+        if let (PauseReason::Exception, Some(throwing_thread)) = (reason, thread_id) {
+            let purpose = AnswerPurpose::DescribingException { pause_count: self.pause_count };
+            self.ask_about_pause(AdapterRequest::ExceptionInfo { thread_id: throwing_thread }, purpose, step);
+        }
+    }
+
+    /// Keeps the pause of `stopped` to itself, so that the session counts as running, and asks the debugger where `thread_id` stands.
+    fn find_place(&mut self, stopped: DebuggerStop, thread_id: DebuggedThreadId, step: &mut DebugSessionStep) {
+        self.run_on(step);
+        if self.state == DebugSessionState::Starting {
+            self.state = DebugSessionState::Running;
+            step.events.push(DebugSessionEvent::StateChanged);
+        }
+        let number = self.open_decision(stopped, true, DecisionStage::FindingPlace);
+        let request = AdapterRequest::StackTrace { thread_id, first_frame: 0, frame_limit: self.needed_frame_count() };
+        self.ask(request, AnswerPurpose::Deciding { decision: number }, step);
+    }
+
+    /// Begins to find out about the breakpoints where the program stands, and returns the number of that decision.
+    fn open_decision(&mut self, stopped: DebuggerStop, is_hidden: bool, stage: DecisionStage) -> u64 {
+        self.decision_count = self.decision_count.saturating_add(1);
+        self.decision = Some(OpenDecision { number: self.decision_count, stopped, is_hidden, call_count: None, stage });
+        self.decision_count
+    }
+
+    /// Takes that nothing more is to be found out about the breakpoints where the program stood. What has taken effect by then has.
+    fn drop_decision(&mut self, step: &mut DebugSessionStep) {
+        if self.decision.take().is_some() {
+            self.tell_released(step);
+        }
+    }
+
+    /// Returns how many of the newest frames the messages of the breakpoints need.
+    fn needed_frame_count(&self) -> u32 {
+        let actions = self.breakpoints.values().flat_map(FileBreakpoints::all).filter_map(|breakpoint| breakpoint.settings.action.as_ref());
+        actions.map(|action| action.message.frame_count()).max().unwrap_or(1)
+    }
+
+    /// Takes `answer`, the debugger's answer for the decision `number` or the words with which it refused, unless that decision is over.
+    fn take_decision_answer(&mut self, number: u64, answer: Result<AdapterResponse, String>, step: &mut DebugSessionStep) {
+        let Some(mut open) = self.decision.take_if(|open| open.number == number) else { return };
+        match &mut open.stage {
+            DecisionStage::FindingPlace => self.take_place(open, answer, step),
+            DecisionStage::Deciding(decision) => {
+                decision.take_answer(answer, &mut self.progress);
+                self.advance_decision(open, step);
+            }
+            DecisionStage::CountingCalls => {
+                open.call_count = answer.as_ref().ok().and_then(call_count_of);
+                self.follow_goal(open, false, step);
+            }
+            DecisionStage::GoingOn => {
+                if let Err(message) = answer {
+                    self.show_stop(open.stopped, false, step);
+                    step.events.push(DebugSessionEvent::CommandRefused { reason: format!("The program could not run on: {message}") });
+                }
+            }
+        }
+    }
+
+    /// Takes the frames in `answer`, which say where the program stands, and goes through the breakpoints there.
+    fn take_place(&mut self, mut open: OpenDecision, answer: Result<AdapterResponse, String>, step: &mut DebugSessionStep) {
+        let Ok(AdapterResponse::Frames { frames, total_count }) = answer else {
+            self.show_stop(open.stopped, true, step);
+            return;
+        };
+        open.call_count = total_count;
+        // A step that only leads back ends in the middle of a statement, where no breakpoint is hit.
+        if open.stopped.reason == PauseReason::Step {
+            self.follow_goal(open, false, step);
+            return;
+        }
+        let Some((breakpoints, told_condition)) = self.breakpoints_at(frames.first()) else {
+            self.show_stop(open.stopped, false, step);
+            return;
+        };
+        let place = StopPlace { told_condition, ..self.place_of(open.stopped.thread_id, frames) };
+        open.stage = DecisionStage::Deciding(Box::new(BreakpointDecision::new(breakpoints, place)));
+        self.advance_decision(open, step);
+    }
+
+    /// Goes through the breakpoints where the program is paused for the user. That changes nothing of the pause: they count the hit, write their messages, and
+    /// set those free that wait for them.
+    fn look_around(&mut self, step: &mut DebugSessionStep) {
+        let goal = self.step_goal.take();
+        let DebugSessionState::Paused { reason, thread_id, text } = &self.state else { return };
+        let PausedFrames::Listed { frames, total_count } = &self.frames else { return };
+        if *reason == PauseReason::Step && goal.is_some_and(|goal| !goal.does_end_at_statement(*total_count)) {
+            return;
+        }
+        let stopped = DebuggerStop { reason: *reason, thread_id: *thread_id, text: text.clone() };
+        let count = usize::try_from(self.needed_frame_count()).unwrap_or(usize::MAX);
+        let place = self.place_of(stopped.thread_id, frames.iter().take(count).cloned().collect());
+        // What the debugger has evaluated itself is not known here: a step may have ended before it did.
+        let Some((breakpoints, _)) = self.breakpoints_at(place.frames.first()) else { return };
+        self.open_decision(stopped, false, DecisionStage::Deciding(Box::new(BreakpointDecision::new(breakpoints, place))));
+        if let Some(open) = self.decision.take() {
+            self.advance_decision(open, step);
+        }
+    }
+
+    /// Returns the breakpoints that can be hit where `frame` is, with what the debugger has said of the expression of the only one, or `None` when there is
+    /// none at all, not even one that waits or is to be switched off.
+    fn breakpoints_at(&mut self, frame: Option<&CallFrame>) -> Option<(Vec<LineBreakpoint>, ToldCondition)> {
+        let frame = frame?;
+        let path = &frame.source.as_ref()?.path;
+        let there: Vec<(&FileBreakpoints, &LineBreakpoint)> =
+            self.breakpoints.values().flat_map(|file| file.at(path, frame.line).map(move |breakpoint| (file, breakpoint))).collect();
+        if there.is_empty() {
+            return None;
+        }
+        let is_free = |id: BreakpointId| self.progress.get(&id).is_some_and(|awaited| awaited.has_taken_effect);
+        let can_be_hit = |breakpoint: &LineBreakpoint| !self.is_spent(breakpoint.id) && breakpoint.settings.waits_for.is_none_or(is_free);
+        let hittable: Vec<_> = there.into_iter().filter(|(_, breakpoint)| can_be_hit(breakpoint)).collect();
+        let told_condition = if let [(file, breakpoint)] = hittable.as_slice() { file.told_condition(breakpoint, &mut self.condition_failures) } else { None };
+        Some((hittable.into_iter().map(|(_, breakpoint)| breakpoint.clone()).collect(), told_condition))
+    }
+
+    /// Returns the place where `thread_id` stands with `frames` as the newest of its call stack.
+    fn place_of(&self, thread_id: Option<DebuggedThreadId>, frames: Vec<CallFrame>) -> StopPlace {
+        StopPlace { thread_id, frames, process_name: self.process_name.clone(), process_id: self.process_id, told_condition: None }
+    }
+
+    /// Goes on with `open` as far as possible without the debugger, and asks it for what is needed next.
+    fn advance_decision(&mut self, mut open: OpenDecision, step: &mut DebugSessionStep) {
+        let DecisionStage::Deciding(decision) = &mut open.stage else { return };
+        let need = decision.advance(&mut self.progress);
+        let frame_id = decision.frame().map(|frame| frame.id);
+        let request = match (need, frame_id) {
+            // Whoever wants the program to pause does not wait for more than the expression that was being evaluated.
+            (DecisionNeed::Value(_) | DecisionNeed::Threads, _) if self.is_pause_wanted => None,
+            (DecisionNeed::Value(expression), Some(frame_id)) => Some(AdapterRequest::evaluate(expression, frame_id)),
+            (DecisionNeed::Threads, _) => Some(AdapterRequest::Threads),
+            (DecisionNeed::Value(_), None) | (DecisionNeed::Nothing, _) => None,
+        };
+        let Some(request) = request else {
+            self.finish_decision(open, step);
+            return;
+        };
+        let purpose = AnswerPurpose::Deciding { decision: open.number };
+        if open.is_hidden {
+            self.ask(request, purpose, step);
+        } else {
+            self.ask_about_pause(request, purpose, step);
+        }
+        self.decision = Some(open);
+    }
+
+    /// Takes what has come of `finished`: tells it, and pauses the program for the user or lets it go on when the user knows of no pause yet.
+    fn finish_decision(&mut self, finished: OpenDecision, step: &mut DebugSessionStep) {
+        let OpenDecision { number, mut stopped, is_hidden, call_count, stage } = finished;
+        let DecisionStage::Deciding(decision) = stage else { return };
+        let outcome = decision.into_outcome();
+        step.events.extend(outcome.messages.into_iter().map(|text| DebugSessionEvent::BreakpointMessage { text }));
+        step.events.extend(outcome.failure.map(|(part, reason)| DebugSessionEvent::BreakpointFailed { part, reason }));
+        if outcome.has_hits {
+            step.events.push(DebugSessionEvent::BreakpointsChanged);
+        }
+        self.tell_released(step);
+        if !is_hidden {
+            return;
+        }
+        if outcome.should_pause || self.is_pause_wanted {
+            if !outcome.should_pause {
+                stopped.reason = PauseReason::Requested;
+            }
+            self.show_stop(stopped, false, step);
+            return;
+        }
+        let mut open = OpenDecision { number, stopped, is_hidden, call_count, stage: DecisionStage::GoingOn };
+        match self.step_goal {
+            Some(goal) if Some(goal.thread_id()) == open.stopped.thread_id => self.follow_goal(open, true, step),
+            Some(goal) => {
+                open.stage = DecisionStage::CountingCalls;
+                let request = AdapterRequest::StackTrace { thread_id: goal.thread_id(), first_frame: 0, frame_limit: 1 };
+                self.ask(request, AnswerPurpose::Deciding { decision: number }, step);
+                self.decision = Some(open);
+            }
+            None => match open.stopped.thread_id.or_else(|| self.threads.first().copied()) {
+                Some(thread_id) => self.go_on(open, AdapterRequest::Resume { thread_id }, step),
+                None => self.show_stop(open.stopped, false, step),
+            },
+        }
+    }
+
+    /// Takes the step that the user has asked for to its end, from where its thread stands now, which is at the start of a statement or not.
+    fn follow_goal(&mut self, mut open: OpenDecision, is_at_statement: bool, step: &mut DebugSessionStep) {
+        let Some(goal) = &mut self.step_goal else {
+            self.show_stop(open.stopped, false, step);
+            return;
+        };
+        match goal.course_from(open.call_count, is_at_statement) {
+            StepCourse::Ended => {
+                open.stopped.reason = PauseReason::Step;
+                open.stopped.thread_id = Some(goal.thread_id());
+                self.show_stop(open.stopped, false, step);
+            }
+            StepCourse::Take { kind, is_way_back } => {
+                goal.set_way_back(is_way_back);
+                let request = step_request(kind, goal.thread_id());
+                self.go_on(open, request, step);
+            }
+            StepCourse::Lost => self.show_stop(open.stopped, false, step),
+        }
+    }
+
+    /// Lets the program go on as `request` asks, unless the user wants it to pause.
+    fn go_on(&mut self, mut open: OpenDecision, request: AdapterRequest, step: &mut DebugSessionStep) {
+        if self.is_pause_wanted {
+            open.stopped.reason = PauseReason::Requested;
+            self.show_stop(open.stopped, false, step);
+            return;
+        }
+        self.ask(request, AnswerPurpose::Deciding { decision: open.number }, step);
+        open.stage = DecisionStage::GoingOn;
+        self.decision = Some(open);
     }
 }
 
@@ -826,35 +1146,32 @@ impl Handover {
     }
 }
 
-/// The breakpoints of one source file, as a session keeps them.
-struct FileBreakpoints {
-    /// The file.
-    source: SourceFile,
-    /// Which telling of breakpoints of the session these are. The debugger's answer to them carries it.
-    revision: u64,
-    /// The breakpoints, in the order in which they were set.
-    breakpoints: Vec<SessionBreakpoint>,
-    /// The debugger's identifier of each breakpoint, in the same order, once it has told them.
-    ids: Vec<AdapterBreakpointId>,
-}
+/// What the debugger has said of the expression of a breakpoint that it evaluates itself: that it holds, or why it could not be evaluated.
+type ToldCondition = Option<Result<(), String>>;
 
-impl FileBreakpoints {
-    /// Takes that none of the breakpoints is bound, for `reason`.
-    fn mark_not_bound(&mut self, reason: &str) {
-        self.ids.clear();
-        for breakpoint in &mut self.breakpoints {
-            breakpoint.binding = BreakpointBinding::NotBound { reason: reason.to_owned() };
-        }
-    }
-}
-
-/// Returns what `status` says about whether its breakpoint is bound.
-fn binding_of(status: BreakpointStatus) -> BreakpointBinding {
-    if status.is_bound {
-        BreakpointBinding::Bound { line: status.line }
+/// Returns the frames that `response` lists, or that the debugger listed none.
+fn listed_frames(response: AdapterResponse) -> PausedFrames {
+    if let AdapterResponse::Frames { mut frames, total_count } = response {
+        // The newest frames come first, so of a debugger that lists more than it was asked for the newest are kept (DEBUGRUN-056).
+        frames.truncate(usize::try_from(LISTED_FRAME_LIMIT).unwrap_or(usize::MAX));
+        PausedFrames::Listed { frames, total_count }
     } else {
-        BreakpointBinding::NotBound { reason: status.message.map_or_else(|| "The debugger gave no reason.".to_owned(), |words| in_one_line(&words)) }
+        PausedFrames::Refused { reason: "The debugger did not list the frames.".to_owned() }
     }
+}
+
+/// Returns the request for a step of `kind` that `thread_id` takes.
+const fn step_request(kind: DebugStepKind, thread_id: DebuggedThreadId) -> AdapterRequest {
+    match kind {
+        DebugStepKind::Into => AdapterRequest::StepInto { thread_id },
+        DebugStepKind::Over => AdapterRequest::StepOver { thread_id },
+        DebugStepKind::Out => AdapterRequest::StepOut { thread_id },
+    }
+}
+
+/// Returns how many calls are on the call stack that `response` lists, when the debugger tells it.
+const fn call_count_of(response: &AdapterResponse) -> Option<u64> {
+    if let AdapterResponse::Frames { total_count, .. } = response { *total_count } else { None }
 }
 
 #[cfg(test)]

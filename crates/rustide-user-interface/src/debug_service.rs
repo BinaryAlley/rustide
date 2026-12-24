@@ -14,8 +14,8 @@ use rustide_debug_adapter::{
     has_symbols,
 };
 use rustide_workspace::{
-    BreakpointBinding, DebugAnswer, DebugSession, DebugSessionEnd, DebugSessionError, DebugSessionEvent, DebugSessionState, DebugSessionStep, DebugStepKind,
-    HELD_OUTPUT_PATIENCE, OutputEntry, OutputLimits, OutputLineKind, OutputText, PausedFrames, in_one_line,
+    BreakpointBinding, BreakpointId, BreakpointPart, DebugAnswer, DebugSession, DebugSessionEnd, DebugSessionError, DebugSessionEvent, DebugSessionState,
+    DebugSessionStep, DebugStepKind, HELD_OUTPUT_PATIENCE, LineBreakpoint, OutputEntry, OutputLimits, OutputLineKind, OutputText, PausedFrames, in_one_line,
 };
 use serde_json::{Map, Value, json};
 
@@ -311,8 +311,8 @@ impl DebugService {
             chosen_frame: None,
         });
         self.last_outcome = None;
-        for (source, lines) in BreakpointService::begin_session(context) {
-            self.set_breakpoints(source, lines, context);
+        for (source, breakpoints) in BreakpointService::begin_session(context) {
+            self.set_breakpoints(source, breakpoints, context);
         }
         self.apply(number, step, context);
         if let Some(telling) = set {
@@ -363,19 +363,11 @@ impl DebugService {
         self.let_run(Some(kind), |session| session.step(kind), context)
     }
 
-    /// Returns why the program is paused; `None` while it is not.
-    pub(crate) fn pause_reason(&self) -> Option<PauseReason> {
-        match self.session()?.state() {
-            DebugSessionState::Paused { reason, .. } => Some(*reason),
-            DebugSessionState::Starting | DebugSessionState::Running | DebugSessionState::Ended(_) => None,
-        }
-    }
-
-    /// Makes `lines` of `source` the ones at which the program pauses, in place of the file's earlier ones. Nothing happens when no debugger is there.
-    pub(crate) fn set_breakpoints(&mut self, source: SourceFile, lines: Vec<u32>, context: &mut Context<'_, Self>) {
+    /// Sets the breakpoints of `source` that are on to `breakpoints`, in place of the file's earlier ones. Nothing happens when no debugger is there.
+    pub(crate) fn set_breakpoints(&mut self, source: SourceFile, breakpoints: Vec<LineBreakpoint>, context: &mut Context<'_, Self>) {
         let Some(run) = self.run.as_mut() else { return };
         let number = run.number;
-        let step = run.session.set_breakpoints(source, lines);
+        let step = run.session.set_breakpoints(source, breakpoints);
         self.apply(number, step, context);
     }
 
@@ -383,6 +375,16 @@ impl DebugService {
     pub(crate) fn breakpoint_binding(app: &App, path: &Path, line: u32) -> Option<BreakpointBinding> {
         let run = app.try_global::<MainDebug>()?.0.read(app).run.as_ref()?;
         run.session.breakpoints_of(&path.to_string_lossy()).iter().find(|breakpoint| breakpoint.line == line).map(|breakpoint| breakpoint.binding.clone())
+    }
+
+    /// Returns how often the breakpoint `id` was hit in the session (BREAKPOINT-081).
+    pub(crate) fn breakpoint_hit_count(&self, id: BreakpointId) -> u64 {
+        self.run.as_ref().map_or(0, |run| run.session.hit_count(id))
+    }
+
+    /// Returns whether the breakpoint `id` has taken effect in the session and is to be switched off for that (BREAKPOINT-085).
+    pub(crate) fn is_breakpoint_spent(&self, id: BreakpointId) -> bool {
+        self.run.as_ref().is_some_and(|run| run.session.is_spent(id))
     }
 
     /// Ends the session, the debugger and the program at once and without a question (DEBUGRUN-022), or gives up the start whose debugger is still being
@@ -557,6 +559,16 @@ impl DebugService {
             DebugSessionEvent::ThreadEnded { thread_id } => self.write(OutputLineKind::BuildMessage, format!("Thread {thread_id} has ended.")),
             DebugSessionEvent::ExceptionChanged => self.write_exception(),
             DebugSessionEvent::CommandRefused { reason } => StatusMessage::set(context, reason),
+            DebugSessionEvent::BreakpointMessage { text } => self.write(OutputLineKind::BuildText, text),
+            DebugSessionEvent::BreakpointFailed { part, reason } => {
+                let failed = match part {
+                    BreakpointPart::Condition => "The condition of a breakpoint could not be evaluated",
+                    BreakpointPart::Message => "The message of a breakpoint could not be evaluated",
+                };
+                // Agents read the status bar without a permission, and the reason can repeat the expression and what the program holds (BREAKPOINT-083).
+                StatusMessage::set(context, format!("{failed}, so the program is paused there. The output \"{DEBUG_OUTPUT}\" tells why."));
+                self.write(OutputLineKind::Warning, format!("{failed}: {reason}"));
+            }
             DebugSessionEvent::ScopesListed { frame_id, scopes } => context.emit(DebuggedVariables::Scopes { frame_id, scopes }),
             DebugSessionEvent::VariablesListed { set, first, variables } => context.emit(DebuggedVariables::Members { set, first, variables }),
         }

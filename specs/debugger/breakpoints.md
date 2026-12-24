@@ -142,7 +142,8 @@ those of [running-and-stepping.md](running-and-stepping.md).
 - **BREAKPOINT-082** (stage 2) — **While Rustide decides** (decision) the session stays as it was: running, with no change
   of the state, the document or the window in front.
   - A place where several breakpoints are pauses when one of them does. A pause for another reason, such as an exception or
-    the end of a step, stays one; breakpoints at the place where a step ends are hit there too.
+    the end of a step, stays one; breakpoints at the place where a step ends are hit there too, unless the step has only come
+    back to the caller, which is then in the middle of its statement.
   - A step that comes past a breakpoint that does not pause goes on to its own end. When Rustide cannot tell how far the step
     had come, the program pauses at the breakpoint.
   - Break All while Rustide decides pauses the program where it is, once the expression that is being evaluated has ended. Stop

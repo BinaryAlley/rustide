@@ -53,7 +53,7 @@ fn new_when_the_text_makes_no_sense_should_say_why() {
         // Assert
         assert_eq!(taken, Err(expected));
     }
-    assert!(BreakpointMessage::new("x".repeat(4_096)).is_ok());
+    assert_eq!(BreakpointMessage::new("x".repeat(4_096)).map(|message| message.text().len()), Ok(4_096));
 }
 
 /// The frames that are asked for at each hit are only as many as the message names (BREAKPOINT-082).
