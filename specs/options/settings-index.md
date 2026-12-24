@@ -241,6 +241,7 @@ A setting that depends on one whose behavior is missing has no row of its own; i
 | Build | Stop the build after the first failed project | [Output Coloring > General](pages/output-coloring.md), OPTOUTCOLOR-001 | OUTCOLOR-040 | off | off | fixed in the spec | `build.stop-after-first-failed-project` |
 | Build | Show a list of the projects at the end of a build | [Output Coloring > General](pages/output-coloring.md), OPTOUTCOLOR-001 | OUTCOLOR-043 | off | off | fixed in the spec | `build.show-report` |
 | Build | Show when a build ended and how long it took | [Output Coloring > General](pages/output-coloring.md), OPTOUTCOLOR-001 | OUTCOLOR-042 | off | off | fixed in the spec | `build.show-end-time` |
+| Debugger | Bring Rustide to the foreground when breaking in the debugger | [Debugging > General](pages/debugging.md), OPTDEBUG-001 | DEBUGRUN-004 | on | on | setting exists | `debug.bring-to-front-on-pause`; its page comes with the options of the debugger |
 | Output and Error List | Show Output window when build starts | [Projects and Solutions > General](pages/projects-and-solutions.md), OPTPROJ-001 | BUILD-050 | on | on | fixed in the spec | OPTIONS-079 |
 | Output and Error List | Always show Error List if build finishes with errors | [Projects and Solutions > General](pages/projects-and-solutions.md), OPTPROJ-001 | BUILD-051 | on | on | fixed in the spec | OPTIONS-079 |
 | Output Coloring | Color the lines of the output | [Output Coloring > General](pages/output-coloring.md), OPTOUTCOLOR-001 | OUTCOLOR-006 | on | not on the page | fixed in the spec | `output.color-lines` |
@@ -333,7 +334,7 @@ They are changed where they are used, and are settings like all others (ADR 0004
 
 ## Out of scope
 
-- The pages of features no spec describes yet: debugging, tests except code coverage, containers, databases,
+- The pages of features no spec describes yet: debugging except the rows above, tests except code coverage, containers, databases,
   designers, the terminal, the task list, templates, package sources, and languages other than C#. Their settings are in
   [pages/](pages/) and get rows here when such a feature gets its spec.
 - The preferences for code style, naming and formatting (OPTCSHARP-005 to OPTCSHARP-011), except the two behaviors that

@@ -30,6 +30,7 @@ mod debug_commands;
 mod debug_menu;
 mod debug_toolbar_overlay;
 mod ended_build;
+mod front_on_pause;
 mod maximum_parallel_projects;
 mod next_statement;
 mod next_statement_service;

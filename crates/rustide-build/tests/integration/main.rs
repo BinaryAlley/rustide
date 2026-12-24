@@ -22,6 +22,7 @@ mod debugging_failure_reason;
 mod debugging_files_for_agents;
 mod debugging_frame_paths;
 mod debugging_hostile_debugger;
+mod debugging_in_front;
 mod debugging_late_opening;
 mod debugging_limits;
 mod debugging_other_solutions;

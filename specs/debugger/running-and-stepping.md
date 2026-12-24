@@ -59,6 +59,12 @@ The stages are shared by the three specs of this folder.
     is in DOCK-064 of [../shell/docking.md](../shell/docking.md) (decision, 2026-12-24).
 - **DEBUGRUN-004** (stage 1) — When the program pauses, Rustide comes to the front, if the option says so
   (OPTDEBUG-001; observed as on).
+  - **How** (decision, 2026-12-24): the setting is `debug.bring-to-front-on-pause`, on by default, and a change counts
+    from the next pause on. Each pause brings Rustide forward once, whoever let the program run, so also after a
+    command of an agent. The main window comes, or the dialog that waits for an answer, with the keyboard focus in it
+    where it was. While a window of Rustide is active, or a file picker of the operating system that Rustide opened,
+    nothing changes: the user is working there. An operating system that lets no program come forward by itself shows
+    only that Rustide asks for attention.
 - **DEBUGRUN-005** (stage 1) — **A console program** runs in a console window of its own. After the session ends it
   stays open until the user closes it, unless the option closes it (OPTDEBUG-001; observed with the option off).
 - **DEBUGRUN-006** (stage 1) — **Until Rustide can give a debugged console program a window** (open question 4): what

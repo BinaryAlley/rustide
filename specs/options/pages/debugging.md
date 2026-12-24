@@ -83,7 +83,7 @@ about application domains and partial trust, which only the old .NET Framework h
   | General | Show Run To Click button while debugging | check box in a list (new) | off | — | — | not decided |
   | General | Automatically close the console when debugging stops | check box in a list (new) | off | — | — | not decided |
   | General | Load debug symbols in external process (Native only) | check box in a list (new) | on | — | saves memory | not decided |
-  | General | Bring Rustide to the foreground when breaking in the debugger | check box in a list (new) | on | — | — | not decided |
+  | General | Bring Rustide to the foreground when breaking in the debugger | check box in a list (new) | on | — | — | `debug.bring-to-front-on-pause` (DEBUGRUN-004) |
   | General | Enable fast expression evaluation (Managed only) | check box in a list (new) | on | — | works out simple properties without running them in the program | not decided |
   | General | Enable the External Sources node in Solution Explorer | check box in a list (new) | off | — | shows decompiled code there | not decided |
   | General | Keep expanded data tips open until clicked away | check box in a list (new) | off | — | — | not decided |

@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use gpui::{App, PathPromptOptions};
+use gpui::{App, Global, PathPromptOptions};
 
 use crate::{CommandDispatcher, StatusMessage, single_line};
 
@@ -16,6 +16,11 @@ pub enum PathDialog {
 }
 
 impl PathDialog {
+    /// Returns whether one is open, in which the user works then, though none of Rustide's own windows is active.
+    pub(crate) fn is_any_open(app: &App) -> bool {
+        app.try_global::<OpenPathDialogs>().is_some_and(|open| open.0 > 0)
+    }
+
     /// Opens the dialog and gives the path that the user chooses there to `take`, on behalf of whoever wants the dialog now. Nothing happens when the user
     /// chooses none. The status bar says why when `take` fails, or when the dialog cannot be opened, for example because a Linux desktop has none for programs
     /// (FINDFILES-085).
@@ -31,8 +36,11 @@ impl PathDialog {
         };
         let receiver = app.prompt_for_paths(PathPromptOptions { files, directories: !files, multiple: false, prompt: Some(button.into()) });
         let origin = CommandDispatcher::origin(app);
+        app.default_global::<OpenPathDialogs>().0 += 1;
         app.spawn(async move |task_app| {
-            let failure = match receiver.await {
+            let answer = receiver.await;
+            task_app.update(|answered_app| answered_app.default_global::<OpenPathDialogs>().0 -= 1);
+            let failure = match answer {
                 Ok(Ok(chosen)) => {
                     let Some(path) = chosen.and_then(|mut paths| paths.pop()) else { return };
                     task_app.update(|chosen_app| CommandDispatcher::run_for(chosen_app, origin, |origin_app| take(path, origin_app))).err()
@@ -61,13 +69,19 @@ impl PathDialog {
     }
 }
 
+/// How many of the dialogs are open.
+#[derive(Debug, Default)]
+struct OpenPathDialogs(usize);
+
+impl Global for OpenPathDialogs {}
+
 /// Why no dialog can be opened, in a test.
 #[cfg(any(test, feature = "fixtures"))]
 #[derive(Debug)]
 struct FailingPathDialogs(gpui::SharedString);
 
 #[cfg(any(test, feature = "fixtures"))]
-impl gpui::Global for FailingPathDialogs {}
+impl Global for FailingPathDialogs {}
 
 /// Makes every dialog for a file or a folder fail from now on because of `reason`. This is for tests only: gpui has no way to make its own one fail.
 #[cfg(any(test, feature = "fixtures"))]
