@@ -61,7 +61,9 @@ questions.
 - **DOCK-009** — A floating tool window is its own window with a one-pixel accent-colored border on all sides. Under
   Wayland it is a panel with the same border inside the main window (DOCK-070).
 - **DOCK-010** — Its title bar shows the title, the dot grip pattern, and three buttons: the window position menu
-  (downward triangle), maximize (a square with a thick top edge), and close (a cross). It has no pin.
+  (downward triangle), maximize (a square with a thick top edge), and close (a cross). It has no pin. Where floating
+  groups are panels, one more button at the left of maximize makes the panel a window of the desktop, or that window a
+  panel again (DOCK-071).
 - **DOCK-011** — Below the title bar, a floating Solution Explorer shows the same toolbar, search box and tree as when
   docked.
 
@@ -154,7 +156,8 @@ questions.
   ([context-menu.md](context-menu.md)). (Published documentation screenshot, Dark theme.)
 - **DOCK-021** — For a docked tool window, the window position menu holds, in this order and with no separators:
   "Float"; "Dock", disabled because the window is already docked; "Dock as Tabbed Document"; "Auto Hide"; "Close",
-  with a cross icon and the shortcut "Shift+Esc". Only Close has an icon. (Published documentation screenshot.)
+  with a cross icon and the shortcut "Shift+Esc". Only Close has an icon. (Published documentation screenshot.) Where
+  floating groups are panels, "Undock to Window" or "Return to Main Window" follows "Dock" (DOCK-071).
 - **DOCK-022** — Right-clicking a tool window's title bar, or its tab in a tab group, opens a menu with that window's
   docking, floating and hiding commands (public documentation). That it is the same menu as DOCK-021 is inferred.
   Alt+- opens the window position menu from the keyboard (DOCK-004).
@@ -211,7 +214,8 @@ questions.
   the main window.
 - **DOCK-031** — By default a floating tool window belongs to the main window: it is minimized with it, stays in
   front of it while the IDE is active, and has no taskbar button of its own (public documentation). A floating window
-  may be moved to another monitor (public documentation). Under Wayland it cannot leave the main window (DOCK-070).
+  may be moved to another monitor (public documentation). Under Wayland it cannot leave the main window (DOCK-070),
+  unless the user makes it a window of the desktop, which then has a taskbar button (DOCK-071).
 - **DOCK-055** — **Dragging a floating window** by its title bar (DOCK-026, observed for the guides) (decision, 2026-12-19,
   except where marked):
   - The system moves the window, so that it feels as every other window does and goes to screen edges and other monitors
@@ -231,8 +235,8 @@ questions.
   Wayland an undocked tool window had a taskbar entry and the title bar of the desktop, showed no guides and could not be
   docked again by dragging).* Where the desktop does not tell a program the places of its windows, as under Wayland, a
   floating group is a **panel inside the main window** instead of a window of the desktop. Everywhere else, floating windows
-  are windows of their own as described above. Which of the two it is follows from the desktop alone and is no option
-  (decision, with all that follows):
+  are windows of their own as described above. Which of the two it is at first follows from the desktop alone and is no
+  option (decision, with all that follows); the user can make a single panel a window of the desktop (DOCK-071):
   - **What it is.** The panel has its own title bar with the buttons of DOCK-010, the border of DOCK-009 and the tabs of
     DOCK-028. The desktop knows nothing of it: it has no taskbar entry and no other frame. Every command does the same as
     for a floating window, and the focus, the shortcuts, Esc and the window position menu work as in a docked one.
@@ -251,7 +255,7 @@ questions.
     the main window; the lower part of a panel can be outside. In a smaller main window it moves inward and shrinks as far as
     needed. Its own place and size do not change by that, and it is back at them as soon as there is room.
   - **It cannot leave the main window**, so it cannot stand on another monitor either. This is the price of being able to
-    dock it by dragging.
+    dock it by dragging. For another monitor, "Undock to Window" makes it a window (DOCK-071).
   - **Places** count in logical pixels from the upper left corner of the main window. `window.float` takes them so, and
     refuses a `monitor`. The command `window.place-floating-tool-window` moves and resizes a panel: `x`, `y`, `width` and
     `height`, each as it is when left out. Agents can run it too, as it changes nothing but a place on the screen. Where
@@ -259,6 +263,39 @@ questions.
     whether floating groups are in the `main-window` or in their `own-windows`.
   - **Layouts** are kept as DOCK-049 says. One that was stored where floating windows are windows of the desktop, or by an
     older version, opens with its panels inside the main window, moved inward as above.
+- **DOCK-071** — **A panel as a window of the desktop** (asked for by the operator, 2026-12-24; the details are decisions).
+  Where floating groups are panels (DOCK-070), the user can make one a window of the desktop and back, for example to put
+  it on a second screen. Where floating groups are windows of the desktop anyway, nothing of this is there.
+  - **There.** The title bar of a panel has a button "Undock to Window" at the left of Maximize. It makes the whole group,
+    with its tabs, a window of the desktop. The window position menu has the same row after "Dock", also for a docked or
+    hidden tool window, which then goes straight to a window of its own, without the other tabs of its group, as with Float.
+    A tool window that is dropped away from every target, or floated, is a panel as before.
+  - **Back.** In that window the button and the row are called "Return to Main Window". They make the group a panel again,
+    at the place and the size that it last had as a panel; a group that never was one gets the place that Float gives.
+    "Dock", docking at an edge and "Auto Hide" work from the window directly.
+  - **A proper window.** It has an entry in the taskbar with the title of the tool window in view. It is not kept above the
+    main window, can go to another screen, and is moved, maximized, minimized and tiled by the desktop. The smallest size
+    is that of a panel. Its title bar is Rustide's own, with the buttons of DOCK-010, and its border is that of DOCK-009;
+    the title bar moves it, its four borders and corners resize it, and Maximize maximizes it and gives it its former size
+    back. Rustide asks the desktop for no frame. A desktop that draws one all the same shows two title bars; both move the
+    window then, and the frame of the desktop resizes it.
+  - **No docking by dragging.** The desktop does not tell where the window is, so no guides show while it is dragged. The
+    tooltip of "Return to Main Window" says that the group can be docked by dragging again afterwards.
+  - **Focus.** The focus and the text field in use go with the group, both ways. A command that shows a tool window in such
+    a window brings that window forward, as far as the desktop allows it.
+  - **Closing.** Closing the window from the desktop closes all tool windows in it, which their commands open again in a
+    window. Nothing closes while a dialog waits for an answer. Closing the main window ends Rustide with all its windows.
+  - **Kept** with the layout (DOCK-049) are that the group is a window, its size, and the place it had as a panel. After a
+    restart it is a window again, where the desktop puts it. The size while it is maximized is not kept. A layout from an
+    older version has panels only. A desktop where floating groups are windows anyway does not use this, but keeps it.
+    Reset Window Layout forgets it.
+  - **Arrangements** (DOCK-064) keep it, too. A window that both arrangements have with the same tool windows stays open,
+    at its place and size, without closing and opening again. A panel in one that is a window in the other changes.
+  - **Commands.** `window.undock-to-window` and `window.return-to-main-window` take a `toolWindow`, or act on the one in use,
+    as `window.float` does. Agents can run both. Each refuses with the reason where it has nothing to do: where floating
+    groups are windows anyway, and for a group that is a window, or is none, already. `window.place-floating-tool-window`
+    refuses for such a window. The state `shell.docking` says for each floating group as `shownIn` whether it is a panel in
+    the `main-window` or in its `own-window`, and gives the size of the latter as `windowSize`.
 
 ### Auto-hide
 
@@ -383,7 +420,7 @@ questions.
   part of one monitor that windows can use; otherwise the window moves the shortest way until it is wholly inside the
   nearest monitor (decision, 2026-12-20). Where the desktop does not let a program choose places, as on Wayland, only the
   size of the main window is kept; floating tool windows are inside it there and keep their places, too (DOCK-070; *revised,
-  reported by the operator 2026-12-24*).
+  reported by the operator 2026-12-24*). Of a panel that the user made a window, the size of the window is kept as well (DOCK-071).
 - **DOCK-052** — **Files that do not fit** (decision). A damaged or impossible layout is set aside, and Rustide starts
   with the default one. A file of a newer version of Rustide is neither used nor changed nor set aside. If the layout
   cannot be read or written, Rustide goes on with the one in memory. Each of these is logged once. Impossible is a window

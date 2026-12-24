@@ -33,7 +33,9 @@ Rustide, and several Rustides can write it at once.
    two monitors where each has a scaling of its own. On a desktop that does not let a program choose places, as on
    Wayland, only sizes are written for the main window. Floating tool windows are inside the main window there (DOCK-070);
    their places count from its corner and have no monitor (added 2026-12-24, without a new `format`: an older Rustide reads
-   them as places without a monitor).
+   them as places without a monitor). A floating group that the user made a window of the desktop there (DOCK-071) also has
+   `ownWindow` with the `width` and the `height` of that window, beside the place that it had as a panel (added 2026-12-24 in
+   the same way: an older Rustide ignores it and shows a panel).
 6. **Tool windows are named by their identifiers**, such as `find-in-files`, which therefore never change. A name that
    nobody registers stays where it is in the file.
 
