@@ -48,6 +48,9 @@ pub(crate) enum TableColumn {
 }
 
 impl TableKind {
+    /// Every kind.
+    pub(crate) const ALL: [Self; 4] = [Self::Programs, Self::Types, Self::Objects, Self::Comparison];
+
     /// Returns what the state calls it.
     pub(crate) const fn name(self) -> &'static str {
         match self {
@@ -138,7 +141,7 @@ impl TableColumn {
     }
 
     /// Returns what stands over it.
-    const fn heading(self) -> &'static str {
+    pub(crate) const fn heading(self) -> &'static str {
         match self {
             Self::Name => "Name",
             Self::Process => "Process",

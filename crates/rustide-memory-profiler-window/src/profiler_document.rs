@@ -12,7 +12,7 @@ use rustide_user_interface::{
     ActiveTheme, DocumentView, READ_PROGRAM_OUTPUT, SplitAxis, ToolWindowTab, ToolbarButton, ToolbarItem, ViewSplit, ViewSplitBorder, ViewSplitLayout,
     ViewSplitStyle, command_tooltip, to_color, to_pixels, tool_window_tabs, tool_window_toolbar,
 };
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use crate::{
     holding_view::HoldingView,
@@ -103,6 +103,11 @@ impl ProfilerDocument {
             self.snapshots.update(context, |list, list_context| list.select_any(list_context));
         }
         context.stop_propagation();
+    }
+
+    /// Returns the columns of the table in view and their widths, as fields of its state (LISTCOL-012).
+    pub(crate) fn columns_state(&self, app: &App) -> Map<String, Value> {
+        self.table.read(app).columns_state(app)
     }
 
     /// Returns the snapshots and the view beside them (MEMPROF-003).

@@ -1379,6 +1379,8 @@ pub struct ThemeMetrics {
     pub diagnostic_graphs_fraction: f32,
     /// The snapshots' part of the width that they share with the view beside them in the Memory Profiler, until the user drags the splitter (MEMPROF-003).
     pub memory_profiler_snapshots_fraction: f32,
+    /// The narrowest that the column with the names of programs or types gets in the Memory Profiler, however narrow the document is (MEMPROF-007).
+    pub memory_profiler_name_column_minimum_width: LogicalPixels,
     /// A column with numbers in the Memory Profiler.
     pub memory_profiler_number_column_width: LogicalPixels,
     /// The column with the time at which a program was started.

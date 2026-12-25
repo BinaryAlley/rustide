@@ -209,11 +209,10 @@ impl ShownTable {
         })
     }
 
-    /// Returns what a person sees of it without its rows (MEMPROF-141).
+    /// Returns what a person sees of it without its rows and its columns, which the list knows (MEMPROF-141).
     pub(crate) fn state(&self) -> Value {
         json!({
             "kind": self.kind().name(),
-            "columns": self.kind().columns().iter().map(|column| column.id()).collect::<Vec<_>>(),
             "filter": self.filter.text(),
             "sorting": { "column": self.sorting.column, "direction": self.sorting.direction.name() },
             "isArranging": self.is_arranging(),

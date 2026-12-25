@@ -6,9 +6,11 @@ use gpui::{
 };
 use rustide_commands::{CommandArguments, CommandId, MenuItem};
 use rustide_user_interface::{
-    ActiveTheme, ColumnList, ColumnListEvent, ColumnListLook, ColumnListPointerEvent, ColumnSorting, MenuPopup, MenuPopupEvent, SortDirection, TextField,
-    TextFieldEvent, ToolbarButton, ToolbarItem, ToolbarSearchBox, command_tooltip, dialog_text_field_style, is_context_menu_key, tool_window_toolbar,
+    ActiveTheme, ColumnList, ColumnListEvent, ColumnListLook, ColumnListPointerEvent, ColumnSorting, MenuPopup, MenuPopupEvent, SettingsRegistry,
+    SortDirection, TextField, TextFieldEvent, ToolbarButton, ToolbarItem, ToolbarSearchBox, command_tooltip, dialog_text_field_style, is_context_menu_key,
+    tool_window_toolbar,
 };
+use serde_json::{Map, Value};
 
 use crate::{
     comparison_side::ComparisonSide,
@@ -33,28 +35,33 @@ pub(crate) struct TableView {
     filter_field: Entity<TextField>,
     /// The open menu of a row and the subscription to its events.
     row_menu: Option<(Entity<MenuPopup>, Subscription)>,
-    /// Where the menu was asked for by a right click. It is opened at the next render, where a window is at hand.
-    pending_row_menu: Option<Point<Pixels>>,
+    /// Where the menu was asked for, and whether it is that of a row and not that of the headings. It is opened at the next render, where a window is at hand.
+    pending_row_menu: Option<(Point<Pixels>, bool)>,
     /// The focus handle of the table.
     focus_handle: FocusHandle,
-    /// The subscriptions to the analysis, the list and the filter box.
-    _subscriptions: [Subscription; 4],
+    /// The subscriptions to the analysis, the settings, the list and the filter box.
+    _subscriptions: [Subscription; 5],
 }
 
 impl TableView {
     /// Creates the view of the table of `analysis`.
     pub(crate) fn new(analysis: &Entity<MemoryAnalysis>, context: &mut Context<'_, Self>) -> Self {
         let focus_handle = context.focus_handle();
-        let columns = table_content(TableKind::Programs, &ActiveTheme::of(context).metrics);
+        let metrics = ActiveTheme::of(context).metrics;
+        let columns = table_content(TableKind::Programs, &metrics);
         let (selecting, list_focus) = (analysis.clone(), focus_handle.clone());
         let list = context.new(|_| {
             let list = ColumnList::new("memory-profiler-rows", columns, TableRows::none(), move |app| selecting.read(app).selection(), list_focus);
-            list.with_sortable_headings()
+            list.with_sortable_headings().with_minimum_width(TableColumn::Name.id(), metrics.memory_profiler_name_column_minimum_width)
         });
         let style = dialog_text_field_style(context);
         let filter_field = context.new(|field_context| TextField::new("", style, field_context).keeping_focus());
         let subscriptions = [
-            context.observe(analysis, |this, _, observer_context| this.follow_filter(observer_context)),
+            context.observe(analysis, |this, _, observer_context| {
+                this.follow_filter(observer_context);
+                this.refresh_list(observer_context);
+            }),
+            context.observe_global::<SettingsRegistry>(|this, settings_context| this.arrange_columns(settings_context)),
             context.subscribe(&list, |this, _, event: &ColumnListEvent<RowKey>, list_context| this.handle_list_event(*event, list_context)),
             context.subscribe(&list, |_, _, event: &ColumnListPointerEvent<RowKey>, list_context| match event {
                 ColumnListPointerEvent::LinkClicked { key, column } => {
@@ -79,6 +86,27 @@ impl TableView {
             pending_row_menu: None,
             focus_handle,
             _subscriptions: subscriptions,
+        }
+    }
+
+    /// Returns the columns of the list and their widths, as fields of the state of the table (LISTCOL-012).
+    pub(crate) fn columns_state(&self, app: &App) -> Map<String, Value> {
+        let list = self.list.read(app);
+        [("columns", list.columns_state()), ("columnWidths", list.column_widths_state(app))].map(|(name, value)| (name.to_owned(), value)).into_iter().collect()
+    }
+
+    /// Arranges the columns as the user did for the kind of table in the list (MEMPROF-007).
+    fn arrange_columns(&self, context: &mut Context<'_, Self>) {
+        let Some((kind, ..)) = self.listed else { return };
+        let arrangement = SettingsRegistry::get(context, &kind.columns_setting());
+        self.list.update(context, |list, list_context| list.set_arrangement(arrangement, list_context));
+    }
+
+    /// Keeps how the user has arranged the columns with the mouse, for the kind of table in the list (LISTCOL-010).
+    fn keep_columns(&self, context: &mut Context<'_, Self>) {
+        let Some((kind, ..)) = self.listed else { return };
+        if let Some(arrangement) = self.list.read(context).arrangement().cloned() {
+            context.defer(move |app| SettingsRegistry::set(app, &kind.columns_setting(), arrangement));
         }
     }
 
@@ -130,6 +158,9 @@ impl TableView {
                 list.scroll_to_top(list_context);
             }
         });
+        if is_other_kind {
+            self.arrange_columns(context);
+        }
     }
 
     /// Reacts to the mouse and the keys in the list by running the commands that these stand for (AGENTS.md rule 22). They run after the current update.
@@ -146,7 +177,7 @@ impl TableView {
                 if let Some(row) = key {
                     select_row(row, context);
                 }
-                self.pending_row_menu = key.map(|_| position);
+                self.pending_row_menu = Some((position, key.is_some()));
                 context.notify();
             }
             ColumnListEvent::HeadingClicked(column) => {
@@ -156,15 +187,20 @@ impl TableView {
                 let arguments = CommandArguments::default().with("column", sorting.column).with("direction", sorting.direction.name());
                 run_later(SORT, arguments, context);
             }
-            // Its rows have no check boxes, its headings no filters, and its columns no setting.
-            ColumnListEvent::CheckClicked(_) | ColumnListEvent::FilterRequested(_) | ColumnListEvent::WidthsChanged | ColumnListEvent::ColumnMoved => {}
+            ColumnListEvent::WidthsChanged | ColumnListEvent::ColumnMoved => self.keep_columns(context),
+            // Its rows have no check boxes, and its headings no filters.
+            ColumnListEvent::CheckClicked(_) | ColumnListEvent::FilterRequested(_) => {}
         }
     }
 
-    /// Opens the menu of the selected row at `position` in the window.
-    fn open_row_menu(&mut self, position: Point<Pixels>, window: &mut Window, context: &mut Context<'_, Self>) {
+    /// Opens the menu of the selected row at `position` in the window, or that of the headings when it is not `is_of_row`.
+    fn open_row_menu(&mut self, (position, is_of_row): (Point<Pixels>, bool), window: &mut Window, context: &mut Context<'_, Self>) {
         let Some(kind) = self.analysis.read(context).table().map(ShownTable::kind) else { return };
-        let items = row_menu(kind);
+        let mut items = if is_of_row { row_menu(kind) } else { Vec::new() };
+        if is_of_row {
+            items.push(MenuItem::Separator);
+        }
+        items.push(kind.columns_menu(context));
         let popup = context.new(|popup_context| MenuPopup::new(items, position, window, popup_context));
         let subscription = context.subscribe(&popup, |this, _, event: &MenuPopupEvent, popup_context| match event {
             MenuPopupEvent::Dismissed => {
@@ -184,7 +220,7 @@ impl TableView {
         }
         if is_context_menu_key(&event.keystroke) {
             let selected = self.analysis.read(context).table().and_then(ShownTable::selected);
-            self.pending_row_menu = selected.map(|key| self.list.read(context).menu_place(Some(key), context));
+            self.pending_row_menu = Some((self.list.read(context).menu_place(selected, context), selected.is_some()));
             context.notify();
         } else if !self.list.update(context, |list, list_context| list.key_down(event, list_context)) {
             return;
@@ -258,8 +294,8 @@ impl Focusable for TableView {
 impl Render for TableView {
     fn render(&mut self, window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
         self.refresh_list(context);
-        if let Some(position) = self.pending_row_menu.take() {
-            self.open_row_menu(position, window, context);
+        if let Some(place) = self.pending_row_menu.take() {
+            self.open_row_menu(place, window, context);
         }
         let field = self.filter_field.clone();
         let kind = self.analysis.read(context).table().map(ShownTable::kind);

@@ -1,5 +1,6 @@
 //! Integration tests for the public API of `rustide-memory-profiler-window`.
 
+mod columns;
 mod going_to_source;
 mod held_objects;
 mod keyboard;

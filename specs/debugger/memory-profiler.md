@@ -118,6 +118,16 @@ Each stage is useful by itself.
   of MEMPROF-050 hold. The switch Show Just My Code of DIAGTOOLS-083 is the grouping and filter of MEMPROF-061 and 062.
 - **MEMPROF-006** (all stages) — **What is not built yet** is in the not-implemented red (AGENTS.md rule 30). Views that a snapshot cannot
   have, such as values in one that was told by events, are something else: they are dimmed and say why (decision).
+- **MEMPROF-007** (stage 1) — **The columns of the tables** are arranged by the user as in every list
+  ([../shell/list-columns.md](../shell/list-columns.md)): their widths and their order, and which are shown. Each kind of
+  table, that is the programs, the types, the objects and the comparison, has its own arrangement, which holds for all
+  documents and is kept in a setting: `memory-profiler.program-columns`, `memory-profiler.type-columns`,
+  `memory-profiler.object-columns` and `memory-profiler.comparison-columns`. The commands of LISTCOL-011 are there for each,
+  `memory-profiler.move-type-column` and `memory-profiler.set-type-column-width` and so on, and one more shows or hides
+  a column, `memory-profiler.toggle-type-column`. They work whichever table is in view, also without any. The menu of a
+  heading and that of a row have Show Columns with a check mark for each shown column. The first column, Type or Name, says
+  what a row is and cannot be hidden. It takes the rest of the width and never gets narrower than about 200 pixels, so that
+  it can be read in a narrow document too; the list then scrolls to the side (decision, 2026-12-25).
 
 ### Choosing a program
 
@@ -674,7 +684,7 @@ Each stage is useful by itself.
 
   | Commands | For an agent |
   |---|---|
-  | `debug.memory-profiler`, `memory-profiler.refresh-programs`, `memory-profiler.move-splitter` | harmless: they give away nothing |
+  | `debug.memory-profiler`, `memory-profiler.refresh-programs`, `memory-profiler.move-splitter`, the commands for columns (MEMPROF-007) | harmless: they give away nothing |
   | `memory-profiler.attach`, `memory-profiler.detach`, `memory-profiler.take-snapshot`, `memory-profiler.cancel-snapshot`, `diagnostic-tools.take-snapshot` | Run Programs |
   | `memory-profiler.delete-snapshot`; the answer "Delete" to its question; the answer that closes a document with its snapshots | Delete Files; before exiting also Exit Rustide |
   | `memory-profiler.work-out-retained-sizes` | not possible, user only |

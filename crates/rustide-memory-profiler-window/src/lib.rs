@@ -14,6 +14,7 @@ mod name_filter;
 mod numbers;
 mod ordered_keys;
 mod profiled_session;
+mod profiler_columns;
 mod profiler_commands;
 mod profiler_document;
 mod profiler_view;

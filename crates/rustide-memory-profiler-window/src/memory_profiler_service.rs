@@ -21,6 +21,7 @@ use serde_json::{Value, json};
 use crate::{
     memory_analysis::MemoryAnalysis,
     profiled_session::{SessionOrigin, sentence},
+    profiler_columns::register_profiler_columns,
     profiler_commands::{NOT_OPEN, register_commands},
     profiler_document::{ProfilerDocument, view_tabs},
     snapshot_commands::register_snapshot_commands,
@@ -93,12 +94,13 @@ pub fn register_memory_profiler(
     let service = app.new(|context| MemoryProfilerService::new(solution.clone(), documents.clone(), Box::new(start), context));
     register_commands(app, &service)?;
     register_snapshot_commands(app, &service)?;
+    register_profiler_columns(app)?;
     AgentPermissions::need_for_reading(app, &READ_PROGRAM_OUTPUT);
     let read = service.clone();
     StateRegistry::register(
         app,
         PROFILER_STATE,
-        "The Memory Profiler, as its document that was in front last shows it: the identifier of the document, or null when none is open; the message in place of a session; the list of running programs while there is no session, whose rows are in memory-profiler.rows; the session with its program and whether that can still be asked; whether a snapshot can be taken now and why not; the snapshots with their sizes, how far the work on each is and why one has failed; the comparison; which view is shown, of what, and which others there are; its table with the filter, the columns, what it is sorted by and the text in place of rows; and, while that is the view, what holds an object: whether that is known, the stretch that all paths share and the ways to the roots with the numbers of their objects and of those that the drawing leaves out, and the selected object.",
+        "The Memory Profiler, as its document that was in front last shows it: the identifier of the document, or null when none is open; the message in place of a session; the list of running programs while there is no session, whose rows are in memory-profiler.rows; the session with its program and whether that can still be asked; whether a snapshot can be taken now and why not; the snapshots with their sizes, how far the work on each is and why one has failed; the comparison; which view is shown, of what, and which others there are; its table with the filter, the columns in the order shown and how wide each is in pixels, with null for the one that takes the rest, what it is sorted by and the text in place of rows; and, while that is the view, what holds an object: whether that is known, the stretch that all paths share and the ways to the roots with the numbers of their objects and of those that the drawing leaves out, and the selected object.",
         Rc::new(move |reader_app| read.read(reader_app).state(reader_app)),
     )
     .map_err(|id| RegistrationError::DuplicateState { id })?;
@@ -396,6 +398,12 @@ impl MemoryProfilerService {
         let Some(analysis) = self.current() else { return json!({ "document": null }) };
         let analysis = analysis.read(app);
         let mut state = analysis.state();
+        let well = self.documents.read(app);
+        let view =
+            well.documents().iter().find(|entry| entry.path() == analysis.path()).and_then(|entry| entry.view().clone().downcast::<ProfilerDocument>().ok());
+        if let (Some(Value::Object(table)), Some(document)) = (state.get_mut("table"), view) {
+            table.extend(document.read(app).columns_state(app));
+        }
         if let Value::Object(fields) = &mut state {
             fields.insert("views".to_owned(), tool_window_tabs_state(&view_tabs(analysis), app));
         }
