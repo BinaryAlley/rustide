@@ -193,6 +193,16 @@ The stages are shared by the three specs of this folder.
   started, also one that comes later, and the start is `notStarted` with the reason that it was stopped. That is no
   failure: no question, no error and no window tells of it. The next start can begin right away. The state `debug.session`
   stays as it was: `stopped`, and without a `lastEnd` of this start, which never had a session.
+- **DEBUGRUN-124** (stage 3) — **Restart**, `debug.restart` (Ctrl+Shift+F5), ends the session as Stop Debugging does and starts
+  the same project again as `debug.start` does, with the build before it (decision, 2026-12-25). It is enabled while the
+  program runs or is paused.
+  - **The same project** is the one of the session, also when another one is the startup item by now. When it cannot be
+    started any more, the command fails and says why, and the session goes on.
+  - The new session pauses at breakpoints as every start does, and not at the first statement, whichever command began the
+    one before. A place of DEBUGRUN-120 is not run to again.
+  - **When the build fails** nothing starts: the program stays ended, and the user is told as after `debug.start`.
+  - **Pressed twice** it starts once: until the new session is there, the command is not enabled and fails.
+  - It returns the number of the new start. An agent needs Run Programs for it, as for DEBUGRUN-078.
 - **DEBUGRUN-023** (stage 1) — **The program ends by itself**: the session ends, and the Output window says with which
   exit code (inferred).
 - **DEBUGRUN-024** (stage 1) — **Break All** pauses the running program (public documentation); the next statement may
@@ -281,7 +291,8 @@ The stages are shared by the three specs of this folder.
 - **DEBUGRUN-032** (stage 1) — **Only the user's own code**: steps do not stop in code without symbols, such as the
   framework's (observed; the option "Enable My Code Only" is on, and OPTDEBUG-021 says what it changes).
 - **DEBUGRUN-033** (stage 1) — A breakpoint that is reached during a step ends it there (inferred).
-- **DEBUGRUN-034** (stage 2) — **Run to Cursor** (Ctrl+F10) runs until the line of the caret (public documentation).
+- **DEBUGRUN-034** (stage 2) — **Run to Cursor** (Ctrl+F10) runs until the line of the caret (public documentation;
+  DEBUGRUN-120 to DEBUGRUN-123).
   **Set Next Statement** moves the next statement without running what is between (inferred). Both are in the editor's
   context menu.
   - **Set Next Statement cannot be done yet** (tried 2026-12-24 with the pinned debugger). The Debug Adapter Protocol has
@@ -289,6 +300,47 @@ The stages are shared by the three specs of this folder.
     the command `debug.set-next-statement`, with `file` and `line`, counted from one, is registered as not implemented,
     the arrow in the margin cannot be dragged, and no text of Rustide says that it can (AGENTS.md rule 30; decision). For an
     agent the command needs Run Programs, because it changes what the program does.
+- **DEBUGRUN-120** (stage 2) — **Run To Cursor**, `editor.run-to-cursor` (Ctrl+F10 in the editor), lets the program run until
+  it comes to a place in the source (public documentation: it is like a breakpoint for one time; decision for the rest,
+  2026-12-25).
+  - **When**: while the program is paused it goes on. Without a session the startup item is built and started as by
+    `debug.start`, under the same conditions, and pauses at the place. While the program starts or runs, the command is
+    not enabled and fails as those of DEBUGRUN-075 do. It is not enabled either while no document with a caret is active.
+  - **Where**: the statement at the caret, or the one that a breakpoint set there would get (BREAKPOINT-003,
+    BREAKPOINT-016). With `file` and `line`, counted from one and given together, it is the statement of that line. The
+    statement is looked up in the background; when there is none, the status bar says so and nothing runs. The line is
+    the one that the statement has in the running program (BREAKPOINT-018). A place that is waited for during a build
+    moves with the text until the program starts.
+  - **On the way** everything pauses the program as always: breakpoints with their conditions, exceptions, Break All.
+  - **The place is forgotten** when the program pauses, wherever and for whatever reason, when the session ends, and when
+    the debugger refuses to let the program run on. So it counts once, and there is one place at most. When the program
+    never comes there, it just runs on.
+  - **It is no breakpoint of the user**: no dot, no row in the window Breakpoints, no state and no file has it, and no
+    count of hits changes. The pause there has the reason `step` everywhere, also in Diagnostic Tools.
+  - **A breakpoint of the user on the same line** does what it always does: it counts, writes its message, and when it
+    pauses the program the reason is `breakpoint`. When its condition does not hold, or it only writes a message, the
+    program pauses all the same, for the place.
+- **DEBUGRUN-121** (stage 2) — **Force Run To Cursor**, `editor.force-run-to-cursor`, does the same, and neither breakpoints
+  nor thrown exceptions pause the program on the way (public documentation). Breakpoints passed on the way are not
+  counted and write no message (decision, 2026-12-25). Once the place is forgotten, all of them count again as the user
+  has them then, also with what the user changed meanwhile. An exception that nothing handles pauses the program as always,
+  because the program ends by it and never comes to the place; so do Break All and a pause that the program itself asks for
+  (decision).
+- **DEBUGRUN-122** (stage 2) — **The Run To Click button** (public documentation: a green arrow beside the statement under the
+  pointer, while the program is paused; decision for the details, 2026-12-25). While the program is paused and the pointer
+  is on a line where a statement begins, a green arrow stands directly left of the first statement that begins there, over
+  the text and as large as the other icons of the editor. A click on it runs `editor.run-to-cursor` with this file and
+  line; it moves no caret and selects nothing. Its tooltip says in our own words that the program runs to this line.
+  - It goes when the pointer leaves the line or the text, while a mouse button is held for something else, and when the
+    program runs. It is not there in a file whose language does not say where a program can pause.
+  - Where the statements are is worked out in the background, once for each version of the text and only while the program
+    is paused. A movement of the pointer reads no file and no text (AGENTS.md rule 24).
+  - The setting `debug.show-run-to-click` switches it off (OPTDEBUG-030). A change counts at once.
+  - The product's second button, which appears while Shift is held and forces the run, is not there yet.
+- **DEBUGRUN-123** (stage 2) — **For an agent** (decision, 2026-12-25): both commands need Run Programs, named from
+  registration, whether they start the program or let it go on. The file has to be one that the agent may use, by the rules
+  for the breakpoints (BREAKPOINT-055); otherwise the command is refused in the words of MCPOPTIONS-059 and nothing runs.
+  The commands return once the statement is being looked up; `debug.starts` and `debug.session` tell the rest.
 - **DEBUGRUN-035** (stage 1) — While the program is paused the user may edit. Whether the change reaches the running
   program belongs to Hot Reload (STARTBAR-030). Marks move with the text (observed: a line inserted above the next
   statement moved it and the breakpoint).

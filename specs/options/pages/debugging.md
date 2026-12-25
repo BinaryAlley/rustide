@@ -80,7 +80,7 @@ about application domains and partial trust, which only the old .NET Framework h
   | General | Enable Hot Reload | check box in a list (new) | on | the same setting as on the page Hot Reload (inferred) | — | planned: there is no Hot Reload |
   | General | ↳ Automatically apply changes on continue (Native only) | check box in a list (new) | on | depends on the one above (inferred) | — | left out: native only |
   | General | ↳ Warn about stale code (Native only) | check box in a list (new) | on | as above | — | left out: native only |
-  | General | Show Run To Click button while debugging | check box in a list (new) | off | — | — | planned: there is no such button |
+  | General | Show Run To Click button while debugging | check box in a list (new) | off | — | a green arrow beside the statement under the pointer runs the program to it | `debug.show-run-to-click` (OPTDEBUG-030) |
   | General | Automatically close the console when debugging stops | check box in a list (new) | off | — | — | planned: a debugged program has no console yet (DEBUGRUN-006) |
   | General | Load debug symbols in external process (Native only) | check box in a list (new) | on | — | saves memory | left out: native only |
   | General | Bring Rustide to the foreground when breaking in the debugger | check box in a list (new) | on | — | — | `debug.bring-to-front-on-pause` (DEBUGRUN-004) |
@@ -149,6 +149,11 @@ about application domains and partial trust, which only the old .NET Framework h
   and the warning about visualizers. Agents may change the other options that work.
 - **OPTDEBUG-029** (stage 1) — **Debug > Options...**, `debug.options`, opens the options window at this page. When the
   window is open already it goes to the page, as `tools.options` does. No agent can run it.
+
+- **OPTDEBUG-030** (stage 2) — **Show Run To Click button while debugging**, `debug.show-run-to-click`, on by default
+  (decision, 2026-12-25: the public documentation presents the button as part of a paused session and names no default;
+  the capture shows the option off, which may be the operator's choice). Off, the button of DEBUGRUN-122 never shows. A
+  change counts at once. Agents may change it.
 
 ### Debugging > .NET / C++ Hot Reload
 
