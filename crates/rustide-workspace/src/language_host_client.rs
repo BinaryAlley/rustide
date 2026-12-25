@@ -3,6 +3,7 @@
 use std::{
     collections::{HashMap, HashSet},
     io::{BufRead, Write},
+    num::NonZeroU32,
     path::{Path, PathBuf},
     sync::Arc,
     thread,
@@ -12,13 +13,13 @@ use async_channel::{Receiver, Sender};
 use parking_lot::Mutex;
 use rustide_host_protocol::{
     CancelRequestNotification, DocumentChange, DocumentChangedNotification, DocumentClosedNotification, DocumentOpenedNotification, EvaluateProjectsRequest,
-    MessageFromHost, MessageToHost, OpenWorkspaceRequest, RequestId, SourceFilesAddedNotification, WorkspaceClosedNotification,
+    MessageFromHost, MessageToHost, OpenWorkspaceRequest, ReferencesTakenNotification, RequestId, SourceFilesAddedNotification, WorkspaceClosedNotification,
 };
 use rustide_platform::ProcessTree;
 use rustide_text::TextSnapshot;
 
 use crate::{
-    HostConnection, HostLaunchOptions, LanguageHostEvent, PendingEvaluation, PendingResponse, WorkspaceError, host_connection::end_host,
+    HostConnection, HostLaunchOptions, LanguageHostEvent, PendingAnswers, PendingEvaluation, PendingResponse, WorkspaceError, host_connection::end_host,
     pending_response::ResponseSender, read_host_message, read_host_ready, write_host_message,
 };
 
@@ -31,7 +32,7 @@ const STOPS_BEFORE_GIVING_UP: u32 = 3;
 /// The host is started when the first message must be sent, on a background thread, never on the caller's; no method
 /// blocks. Messages are written in the order they are given. Requests are matched to their responses by
 /// [`RequestId`], so any number can be pending at once; dropping a [`PendingResponse`] before it is ready cancels its
-/// request at the host.
+/// request at the host, and so does dropping [`PendingAnswers`] before the last of them.
 ///
 /// The client mirrors the open workspace and the open documents to the host: it keeps the solution path and each open
 /// document's latest text. When the host stops (it exits, its pipes break, or it breaks the protocol), every pending
@@ -80,7 +81,8 @@ struct ClientState {
 enum Outgoing {
     /// A message that changes nothing in the mirror.
     Plain(MessageToHost),
-    /// A message that is only worth anything to a host that runs already: one that starts later reads the same from the disk.
+    /// A message that is only worth anything to a host that runs already: one that starts later reads the same from the disk, or knows nothing of what it is
+    /// about.
     OnlyWhenRunning(MessageToHost),
     /// A message that opens the solution at the path, or closes it.
     Workspace(Option<PathBuf>, MessageToHost),
@@ -162,7 +164,7 @@ impl LanguageHostClient {
         let path = solution_path.to_owned();
         let solution_path = solution_path.to_string_lossy().into_owned();
         let pair = self.state.lock().pair.clone();
-        self.send_request(|request_id| {
+        self.send_request(PendingResponse::new, |request_id| {
             let (configuration, platform) = pair.map_or((None, None), |(configuration, platform)| (Some(configuration), Some(platform)));
             Outgoing::Workspace(Some(path), MessageToHost::OpenWorkspaceRequest(OpenWorkspaceRequest { request_id, solution_path, configuration, platform }))
         })
@@ -230,11 +232,28 @@ impl LanguageHostClient {
     /// Sends the request `make` builds with a new identifier, and returns its pending response. A request to evaluate projects is answered by the first project
     /// that the host reports, or by the response when it reports none.
     pub fn request(&self, make: impl FnOnce(RequestId) -> MessageToHost) -> PendingResponse {
-        self.send_request(|request_id| Outgoing::Plain(make(request_id)))
+        self.send_request(PendingResponse::new, |request_id| Outgoing::Plain(make(request_id)))
     }
 
-    /// Sends the request `make` builds with a new identifier, and returns its pending response.
-    fn send_request(&self, make: impl FnOnce(RequestId) -> Outgoing) -> PendingResponse {
+    /// Sends the request `make` builds with a new identifier, which the host answers with several messages, and returns its pending answers.
+    pub fn request_answers(&self, make: impl FnOnce(RequestId) -> MessageToHost) -> PendingAnswers {
+        self.send_request(PendingAnswers::new, |request_id| Outgoing::Plain(make(request_id)))
+    }
+
+    /// Tells the host that one more batch of the references that the request `request_id` has found was taken, so that it goes on (FINDREF-026). Without a
+    /// running host it does nothing and starts none.
+    pub fn take_references(&self, request_id: RequestId) {
+        let notification = ReferencesTakenNotification { request_id, batch_count: NonZeroU32::MIN };
+        self.send(Outgoing::OnlyWhenRunning(MessageToHost::ReferencesTakenNotification(notification)));
+    }
+
+    /// Sends the request `make` builds with a new identifier, and returns what `wait` makes to wait for the answer with, from the identifier and what cancels
+    /// the request.
+    fn send_request<Pending>(
+        &self,
+        wait: impl FnOnce(RequestId, Box<dyn FnOnce() + Send>) -> (Pending, ResponseSender),
+        make: impl FnOnce(RequestId) -> Outgoing,
+    ) -> Pending {
         let (request_id, is_given_up) = {
             let mut state = self.state.lock();
             let request_id = RequestId::new(state.next_request_id);
@@ -252,7 +271,7 @@ impl LanguageHostClient {
                 }
             }
         });
-        let (pending, sender) = PendingResponse::new(request_id, cancel);
+        let (pending, sender) = wait(request_id, cancel);
         if is_given_up {
             sender.fail(given_up());
             return pending;
@@ -431,8 +450,12 @@ fn read_messages(mut reader: Box<dyn BufRead + Send>, state: &Mutex<ClientState>
                 }
                 continue;
             }
+            MessageFromHost::ReferencesFoundNotification(notification) => {
+                let request_id = notification.request_id;
+                tell_before_response(state, request_id, message);
+                continue;
+            }
             MessageFromHost::HostReadyNotification(_)
-            | MessageFromHost::ReferencesFoundNotification(_)
             | MessageFromHost::BuildStartedNotification(_)
             | MessageFromHost::ProjectBuildStartedNotification(_)
             | MessageFromHost::BuildOutputNotification(_)
@@ -450,6 +473,18 @@ fn read_messages(mut reader: Box<dyn BufRead + Send>, state: &Mutex<ClientState>
         if let Some(sender) = sender {
             sender.succeed(message);
         }
+    }
+}
+
+/// Hands `message`, which comes before the response to the request `request_id`, to whoever waits for the answers. Nobody may any more (FINDREF-028).
+fn tell_before_response(state: &Mutex<ClientState>, request_id: RequestId, message: MessageFromHost) {
+    let sender = {
+        let mut current = state.lock();
+        current.stops_without_response = 0;
+        current.pending.get(&request_id).and_then(ResponseSender::before_response)
+    };
+    if sender.is_none_or(|sender| sender.try_send(Ok(message)).is_err()) {
+        tracing::debug!(%request_id, "a message arrived for a request that nobody waits for");
     }
 }
 
