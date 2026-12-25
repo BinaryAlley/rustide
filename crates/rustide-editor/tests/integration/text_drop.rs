@@ -200,3 +200,26 @@ fn drop_text_when_regions_are_collapsed_should_expand_what_it_touches() {
         assert_eq!(display.row_count(), model.snapshot().line_count(), "case: {case}");
     }
 }
+
+/// Covers TEXTDRAG-041: a place inside a character, of which a CRLF line break is one, is the one before it.
+#[test]
+fn place_to_drop_at_when_it_is_inside_a_character_should_be_before_that() {
+    let cases = [
+        ("before a line break", 3, 3),
+        ("inside one", 4, 3),
+        ("behind one", 5, 5),
+        ("behind a lone line feed", 7, 7),
+        ("inside a letter", 8, 7),
+        ("at the end", 10, 10),
+    ];
+    for (case, offset, expected) in cases {
+        // Arrange
+        let model = with_selections("one\r\n\n\n\u{e9}\r", LineEnding::CarriageReturnLineFeed, &[(0, 0)]);
+
+        // Act
+        let place = model.place_to_drop_at(at(offset));
+
+        // Assert
+        assert_eq!(place, at(expected), "case: {case}");
+    }
+}

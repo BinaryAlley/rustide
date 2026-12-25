@@ -125,11 +125,12 @@ impl EditorView {
     fn place_argument(&self, arguments: &CommandArguments) -> Result<ByteOffset, String> {
         let text = arguments.get("offset").ok_or_else(|| "The argument offset is missing.".to_owned())?;
         let offset = text.parse::<usize>().map(ByteOffset::new).map_err(|_| format!("The argument offset must be a byte offset, not {text}."))?;
-        let snapshot = self.model().map(EditorModel::snapshot).ok_or_else(|| format!("{} is not open yet.", self.file_path().display()))?;
-        if offset > snapshot.length() {
-            return Err(format!("The offset {text} is past the end of the text, which is {} bytes long.", snapshot.length().get()));
+        let model = self.model().ok_or_else(|| format!("{} is not open yet.", self.file_path().display()))?;
+        let length = model.snapshot().length();
+        if offset > length {
+            return Err(format!("The offset {text} is past the end of the text, which is {} bytes long.", length.get()));
         }
-        Ok(snapshot.floor_to_character(offset))
+        Ok(model.place_to_drop_at(offset))
     }
 
     /// Returns the pane that the argument `pane` names, if it is there.

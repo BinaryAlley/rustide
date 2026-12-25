@@ -4,7 +4,7 @@ use std::ops::Range;
 
 use rustide_text::{Bias, ByteOffset, TextEdit};
 
-use crate::{EditorError, EditorModel, Selection, Selections, undo_history::EditRecord};
+use crate::{EditorError, EditorModel, Selection, Selections, caret_navigation::previous_boundary, undo_history::EditRecord};
 
 /// What becomes of selected text that is dropped at another place (TEXTDRAG-011).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -29,6 +29,14 @@ impl EditorModel {
     /// Returns where the selected text is, piece by piece in the order of the text, without the carets that select nothing.
     pub fn selected_ranges(&self) -> Vec<Range<ByteOffset>> {
         self.selections().all().filter(|selection| !selection.is_empty()).map(|selection| selection.range()).collect()
+    }
+
+    /// Returns where text goes that is dropped at `offset`: before the character that this is in, of which a CRLF line break is one (TEXTDRAG-041).
+    pub fn place_to_drop_at(&self, offset: ByteOffset) -> ByteOffset {
+        let snapshot = self.snapshot();
+        let place = snapshot.floor_to_character(offset);
+        let is_inside_line_break = snapshot.character_before(place) == Some('\r') && snapshot.character_after(place) == Some('\n');
+        if is_inside_line_break { previous_boundary(&snapshot, ByteOffset::new(place.get().saturating_add(1))) } else { place }
     }
 
     /// Returns whether text that is dropped at `place` is dropped into the selection itself, which changes nothing (TEXTDRAG-022). The two edges of a single
