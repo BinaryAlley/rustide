@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Rustide.Host.Protocol;
 
 /// <summary>What MSBuild evaluation found in one project: its kind, its files and folders, and what it depends on.</summary>
@@ -15,6 +17,7 @@ namespace Rustide.Host.Protocol;
 /// <param name="FrameworkReferences">The shared frameworks the project references, such as <c>Microsoft.AspNetCore.App</c>.</param>
 /// <param name="Analyzers">The absolute paths of the analyzer assemblies the project references.</param>
 /// <param name="StartTarget">How the program that the project builds is started; <see langword="null"/> for a project that builds no program.</param>
+/// <param name="InputFiles">The absolute paths of the files outside the .NET SDK that the evaluation read, or would have read if they had been there; <see langword="null"/> when they are not known, and then not written.</param>
 internal sealed record EvaluatedProject(
     bool IsWebProject,
     bool IsTestProject,
@@ -29,4 +32,5 @@ internal sealed record EvaluatedProject(
     IReadOnlyList<string> ProjectReferences,
     IReadOnlyList<string> FrameworkReferences,
     IReadOnlyList<string> Analyzers,
-    StartTarget? StartTarget);
+    StartTarget? StartTarget,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? InputFiles = null);

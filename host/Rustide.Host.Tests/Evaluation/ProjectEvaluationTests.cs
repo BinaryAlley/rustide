@@ -171,6 +171,58 @@ public sealed class ProjectEvaluationTests : IDisposable
         Assert.Equal(new EvaluateProjectsResponse(11, new EvaluationCompletion.Cancelled()), Assert.Single(_output.Responses));
     }
 
+    /// <summary>Covers MCPOPTIONS-061: the files that decide what an evaluation does are reported, also those that are not there yet, without the SDK's.</summary>
+    [Fact]
+    public async Task AnswerRequestAsync_WhenProjectImportsAndLooksForFiles_ShouldReportThemAsInputs()
+    {
+        // Arrange
+        string projectPath = _projects.WriteProject("Inputs", """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup>
+                <TargetFramework>net10.0</TargetFramework>
+                <Shared>shared</Shared>
+              </PropertyGroup>
+              <Import Project="$(Shared).xml" />
+              <Import Project="absent.settings" Condition="Exists('absent.settings')" />
+              <PropertyGroup Condition="Exists('$(MSBuildProjectDirectory)\flag.txt')">
+                <DefineConstants>FLAG</DefineConstants>
+              </PropertyGroup>
+            </Project>
+            """);
+        await File.WriteAllTextAsync(_projects.PathOf("Inputs/shared.xml"), """<Project><Import Project="nested.xml" Condition="false" /></Project>""", TestContext.Current.CancellationToken);
+
+        // Act
+        EvaluatedProject project = await EvaluateOneAsync(projectPath);
+
+        // Assert
+        Assert.NotNull(project.InputFiles);
+        foreach (string name in new[] { "Inputs.csproj", "shared.xml", "nested.xml", "absent.settings", "flag.txt" })
+        {
+            Assert.Contains(_projects.PathOf($"Inputs/{name}"), project.InputFiles);
+        }
+        Assert.DoesNotContain(project.InputFiles, path => path.EndsWith("Microsoft.NET.Sdk.props", StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>Covers MCPOPTIONS-061: when nobody can say which files an evaluation reads, it says so, and the frontend counts every file.</summary>
+    [Theory]
+    [InlineData("""<PropertyGroup><Text>$([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)/version.txt'))</Text></PropertyGroup>""")]
+    [InlineData("""<PropertyGroup><Above>$([MSBuild]::GetPathOfFileAbove('version.txt'))</Above></PropertyGroup>""")]
+    [InlineData("""<Import Project="parts/*.xml" />""")]
+    public async Task AnswerRequestAsync_WhenProjectReadsFilesThatItDoesNotName_ShouldReportNoInputs(string part)
+    {
+        // Arrange
+        string projectPath = _projects.WriteProject(
+            "Unclear",
+            $"""<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>{part}</Project>""",
+            "version.txt");
+
+        // Act
+        EvaluatedProject project = await EvaluateOneAsync(projectPath);
+
+        // Assert
+        Assert.Null(project.InputFiles);
+    }
+
     private async Task<EvaluatedProject> EvaluateOneAsync(string projectPath)
     {
         await AnswerAsync([projectPath], CancellationToken.None);

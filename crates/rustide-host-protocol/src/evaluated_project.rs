@@ -35,6 +35,10 @@ pub struct EvaluatedProject {
     pub analyzers: Vec<String>,
     /// How the program that the project builds is started; `None` for a project that builds no program, such as a library.
     pub start_target: Option<StartTarget>,
+    /// The absolute paths of the files outside the .NET SDK that the evaluation read, or would have read if they had been there: the project file, what it and
+    /// its imports import, and what their conditions look for. `None`, which is not written, when they are not known (MCPOPTIONS-061).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_files: Option<Vec<String>>,
 }
 
 #[cfg(test)]

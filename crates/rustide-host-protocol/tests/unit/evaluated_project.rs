@@ -26,6 +26,7 @@ fn serialize_when_called_should_produce_the_wire_format() {
             working_directory: "C:/Sample".to_owned(),
             is_console_program: true,
         }),
+        input_files: None,
     };
 
     // Act
@@ -47,6 +48,27 @@ fn serialize_when_called_should_produce_the_wire_format() {
     );
 }
 
+/// Covers MCPOPTIONS-061: a host that does not say what the evaluation read leaves it unknown, and what it says is read and written as `inputFiles`.
+#[test]
+fn deserialize_when_the_input_files_are_given_or_left_out_should_tell_known_from_unknown() {
+    // Arrange
+    let without = concat!(
+        r#"{"isWebProject":false,"isTestProject":false,"isSdkStyle":true,"propertiesFolder":null,"targetFrameworks":[],"rootNamespace":null,"#,
+        r#""languageVersion":null,"items":[],"itemPatterns":[],"packageReferences":[],"projectReferences":[],"frameworkReferences":[],"#,
+        r#""analyzers":[],"startTarget":null}"#,
+    );
+    let with = without.replace(r#""startTarget":null}"#, r#""startTarget":null,"inputFiles":["C:/Sample/shared.xml"]}"#);
+
+    // Act
+    let unknown: EvaluatedProject = serde_json::from_str(without).expect("the message is complete");
+    let known: EvaluatedProject = serde_json::from_str(&with).expect("the message is complete");
+
+    // Assert
+    assert_eq!(unknown.input_files, None);
+    assert_eq!(known.input_files, Some(vec!["C:/Sample/shared.xml".to_owned()]));
+    assert_eq!(serde_json::to_string(&known).expect("a project always serializes"), with);
+}
+
 /// Covers STARTBAR-015.
 #[test]
 fn serialize_when_project_builds_no_program_should_produce_a_null_start_target() {
@@ -66,6 +88,7 @@ fn serialize_when_project_builds_no_program_should_produce_a_null_start_target()
         framework_references: Vec::new(),
         analyzers: Vec::new(),
         start_target: None,
+        input_files: None,
     };
 
     // Act
@@ -121,6 +144,7 @@ fn deserialize_when_given_serialized_project_should_return_the_same_project() {
         framework_references: Vec::new(),
         analyzers: Vec::new(),
         start_target: None,
+        input_files: None,
     };
     let project_with_start_target = EvaluatedProject {
         start_target: Some(StartTarget {
@@ -129,6 +153,7 @@ fn deserialize_when_given_serialized_project_should_return_the_same_project() {
             working_directory: "é/𝄞".to_owned(),
             is_console_program: false,
         }),
+        input_files: None,
         ..project_without_start_target.clone()
     };
     let cases = [("a project that builds no program", project_without_start_target), ("a project that builds a program", project_with_start_target)];

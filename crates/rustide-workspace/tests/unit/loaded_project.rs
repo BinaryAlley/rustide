@@ -34,6 +34,7 @@ fn evaluation_of(files: &[&Path]) -> EvaluatedProject {
         framework_references: Vec::new(),
         analyzers: Vec::new(),
         start_target: None,
+        input_files: None,
     }
 }
 
