@@ -254,7 +254,8 @@ impl DiagnosticsShell {
         }
         self.shell.wait_until(|_| !self.host.received("symbolLocationRequest").is_empty());
         let request = self.host.received("symbolLocationRequest").pop().ok_or("the definition was not asked for")?;
-        let place = json!({ "path": self.shell.path_of(name), "startLine": 1, "startColumn": columns.start, "endLine": 1, "endColumn": columns.end, "code": [] });
+        let place =
+            json!({ "path": self.shell.path_of(name), "startLine": 1, "startColumn": columns.start, "endLine": 1, "endColumn": columns.end, "code": [] });
         let found = json!({ "kind": "completed", "symbol": "Peeked", "locations": [place] });
         self.host.respond("symbolLocationResponse", &request, &found).map_err(|error| error.to_string())?;
         let is_open = self.shell.wait_until(|shell| !shell.active_state("peekDefinition").is_null());

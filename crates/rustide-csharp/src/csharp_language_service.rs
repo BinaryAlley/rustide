@@ -1,6 +1,7 @@
 //! The [`CSharpLanguageService`] type.
 
 use std::{
+    fmt::{self, Write as _},
     future::Future,
     ops::Range,
     path::{Path, PathBuf},
@@ -359,12 +360,32 @@ fn answer<Output: Send + 'static>(
     Box::pin(async move {
         match pending.await {
             Ok(message) => {
-                let described = format!("{message:?}");
-                outcome(message).unwrap_or_else(|| Err(LanguageServiceError::Unavailable { reason: format!("the host answered with {described}") }))
+                let kind = message_kind(&message);
+                outcome(message).unwrap_or_else(|| Err(LanguageServiceError::Unavailable { reason: format!("the host answered with {kind}") }))
             }
             Err(error) => Err(LanguageServiceError::Unavailable { reason: error.to_string() }),
         }
     })
+}
+
+/// Returns the name of the kind of `message`, at the same cost however much is in it.
+fn message_kind(message: &MessageFromHost) -> String {
+    let mut kind = FirstWord::default();
+    // An error only says that there was more than the first word.
+    let _: fmt::Result = write!(kind, "{message:?}");
+    kind.0
+}
+
+/// Keeps the first word of what is written to it and refuses the rest, which ends the writing.
+#[derive(Debug, Default)]
+struct FirstWord(String);
+
+impl fmt::Write for FirstWord {
+    fn write_str(&mut self, text: &str) -> fmt::Result {
+        let word = text.split(|character: char| !character.is_alphanumeric()).next().unwrap_or_default();
+        self.0.push_str(word);
+        if word.len() == text.len() { Ok(()) } else { Err(fmt::Error) }
+    }
 }
 
 /// Returns the shared classification named `name`, or `None` for a name Rustide does not know.
