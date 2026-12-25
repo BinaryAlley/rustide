@@ -379,6 +379,8 @@ const fn dark_colors() -> ThemeColors {
         breakpoint_no_fill: ThemeColor::rgba(0x00, 0x00, 0x00, 0x00),           // THEMEDARK-309
         breakpoint_disabled_border: ThemeColor::rgb(0x8A, 0x8A, 0x8A),          // THEMEDARK-611
         breakpoint_scroll_bar: ThemeColor::rgb(0x9B, 0x3B, 0x45),               // THEMEDARK-611
+        breakpoint_box_focused_fill: ThemeColor::rgb(0x00, 0x1F, 0x33),         // THEMEDARK-310
+        breakpoint_box_fill: ThemeColor::rgb(0x25, 0x25, 0x25),                 // THEMEDARK-310
         line_note_text: ThemeColor::rgb(0x96, 0x96, 0x96),                      // THEMEDARK-620
         list_faded_text: ThemeColor::rgb(0x7B, 0x7B, 0x7B),                     // THEMEDARK-420
         list_warning_text: ThemeColor::rgb(0xFF, 0xDE, 0x91),                   // THEMEDARK-421
@@ -737,6 +739,23 @@ const fn dark_metrics() -> ThemeMetrics {
         breakpoints_file_width: LogicalPixels::new(300.0),
         breakpoints_search_box_width: LogicalPixels::new(296.0),
         breakpoints_dialog_width: LogicalPixels::new(790.0),
+        breakpoint_box_top: LogicalPixels::new(15.0),
+        breakpoint_box_bottom: LogicalPixels::new(21.0),
+        breakpoint_box_row_height: LogicalPixels::new(22.0),
+        breakpoint_box_add_row_height: LogicalPixels::new(24.0),
+        breakpoint_box_check_row_height: LogicalPixels::new(26.0),
+        breakpoint_box_actions_top: LogicalPixels::new(5.0),
+        breakpoint_box_button_top: LogicalPixels::new(10.0),
+        breakpoint_box_inset: LogicalPixels::new(19.0),
+        breakpoint_box_list_inset: LogicalPixels::new(69.0),
+        breakpoint_box_kind_width: LogicalPixels::new(176.0),
+        breakpoint_box_comparison_width: LogicalPixels::new(126.0),
+        breakpoint_box_text_width: LogicalPixels::new(503.0),
+        breakpoint_box_awaited_width: LogicalPixels::new(301.0),
+        breakpoint_box_gap: LogicalPixels::new(5.0),
+        breakpoint_box_awaited_gap: LogicalPixels::new(14.0),
+        breakpoint_box_button_width: LogicalPixels::new(75.0),
+        breakpoint_box_button_height: LogicalPixels::new(23.0),
         variables_name_width: LogicalPixels::new(618.0),
         variables_value_width: LogicalPixels::new(930.0),
         variables_search_box_width: LogicalPixels::new(222.0),

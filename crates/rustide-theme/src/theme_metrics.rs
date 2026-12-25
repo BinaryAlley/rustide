@@ -672,6 +672,40 @@ pub struct ThemeMetrics {
     pub breakpoints_search_box_width: LogicalPixels,
     /// The dialogs of the Breakpoints window (THEMEDARK-662).
     pub breakpoints_dialog_width: LogicalPixels,
+    /// The space above the first row of the box Breakpoint Settings (THEMEDARK-680, as the six below).
+    pub breakpoint_box_top: LogicalPixels,
+    /// The space below its button.
+    pub breakpoint_box_bottom: LogicalPixels,
+    /// Its rows of the location, of a condition, of the message and of Continue code execution, and of what is wrong with one.
+    pub breakpoint_box_row_height: LogicalPixels,
+    /// Its row of Add condition.
+    pub breakpoint_box_add_row_height: LogicalPixels,
+    /// Its rows of the other check boxes.
+    pub breakpoint_box_check_row_height: LogicalPixels,
+    /// The space between its conditions and Actions.
+    pub breakpoint_box_actions_top: LogicalPixels,
+    /// The space above its button.
+    pub breakpoint_box_button_top: LogicalPixels,
+    /// The space between its left edge and its check boxes (THEMEDARK-681, as the seven below).
+    pub breakpoint_box_inset: LogicalPixels,
+    /// The space between its left edge and the lists of a condition.
+    pub breakpoint_box_list_inset: LogicalPixels,
+    /// The list of the kinds of conditions.
+    pub breakpoint_box_kind_width: LogicalPixels,
+    /// The list of the comparisons.
+    pub breakpoint_box_comparison_width: LogicalPixels,
+    /// The text box of a condition and that of the message, which are narrower when there is less room.
+    pub breakpoint_box_text_width: LogicalPixels,
+    /// The list of the breakpoints to wait for.
+    pub breakpoint_box_awaited_width: LogicalPixels,
+    /// The space between two controls of a row.
+    pub breakpoint_box_gap: LogicalPixels,
+    /// The space before the list of the breakpoints.
+    pub breakpoint_box_awaited_gap: LogicalPixels,
+    /// The width of its button Close (THEMEDARK-682).
+    pub breakpoint_box_button_width: LogicalPixels,
+    /// The height of that button (THEMEDARK-682).
+    pub breakpoint_box_button_height: LogicalPixels,
     /// The column Name of the windows with variables; Type has what is left (THEMEDARK-700).
     pub variables_name_width: LogicalPixels,
     /// Their column Value.

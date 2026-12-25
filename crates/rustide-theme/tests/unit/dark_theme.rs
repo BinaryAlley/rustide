@@ -565,6 +565,34 @@ fn dark_theme_when_called_should_draw_a_thin_line_below_the_sticky_lines() {
     assert!(theme.metrics.sticky_lines_border.get() > 0.0 && theme.metrics.sticky_lines_border < theme.metrics.editor_line_height, "THEMEDARK-560");
 }
 
+/// Covers BREAKPOINT-030, BREAKPOINT-090 and BREAKPOINT-092.
+#[test]
+fn dark_theme_when_called_should_draw_the_box_breakpoint_settings_with_its_measured_values() {
+    // Act
+    let theme = dark_theme();
+
+    // Assert
+    let (colors, metrics) = (&theme.colors, &theme.metrics);
+    assert_eq!(colors.breakpoint_box_focused_fill, ThemeColor::rgb(0x00, 0x1F, 0x33), "THEMEDARK-310: with the keyboard");
+    assert_eq!(colors.breakpoint_box_fill, ThemeColor::rgb(0x25, 0x25, 0x25), "THEMEDARK-310: without it");
+    let rows = [metrics.breakpoint_box_row_height, metrics.breakpoint_box_add_row_height, metrics.breakpoint_box_check_row_height];
+    assert!(rows.is_sorted(), "THEMEDARK-680: {rows:?}");
+    assert!(metrics.breakpoint_box_button_height > metrics.breakpoint_box_row_height, "THEMEDARK-682");
+    assert!(metrics.breakpoint_box_button_width > metrics.breakpoint_box_button_height, "THEMEDARK-682");
+    assert!(
+        metrics.breakpoint_box_bottom > metrics.breakpoint_box_top && metrics.breakpoint_box_button_top > metrics.breakpoint_box_actions_top,
+        "THEMEDARK-680"
+    );
+    assert!(
+        metrics.breakpoint_box_list_inset > metrics.breakpoint_box_inset && metrics.breakpoint_box_awaited_gap > metrics.breakpoint_box_gap,
+        "THEMEDARK-681"
+    );
+    let widths =
+        [metrics.breakpoint_box_comparison_width, metrics.breakpoint_box_kind_width, metrics.breakpoint_box_awaited_width, metrics.breakpoint_box_text_width];
+    assert!(widths.is_sorted(), "THEMEDARK-681: {widths:?}");
+}
+
+/// Covers DEBUGRUN-002, DEBUGRUN-040 and DEBUGRUN-041.
 #[test]
 fn dark_theme_when_called_should_mark_a_debugging_session_with_its_measured_values() {
     // Arrange

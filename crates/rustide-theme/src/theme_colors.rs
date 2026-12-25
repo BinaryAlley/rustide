@@ -699,6 +699,10 @@ pub struct ThemeColors {
     pub breakpoint_disabled_border: ThemeColor,
     /// The mark of a breakpoint in the scroll bar (THEMEDARK-611).
     pub breakpoint_scroll_bar: ThemeColor,
+    /// The fill of the box Breakpoint Settings while it has the keyboard (THEMEDARK-310).
+    pub breakpoint_box_focused_fill: ThemeColor,
+    /// The fill of that box while it does not have the keyboard (THEMEDARK-310).
+    pub breakpoint_box_fill: ThemeColor,
     /// What stands behind a line of code without being part of it, such as the time of the last step (THEMEDARK-620).
     pub line_note_text: ThemeColor,
     /// The text of a faded cell in a list with columns, such as a test that is not run (THEMEDARK-420).
