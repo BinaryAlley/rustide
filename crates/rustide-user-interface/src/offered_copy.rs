@@ -1,6 +1,6 @@
 //! The [`OfferedCopy`] and [`CopyRemark`] types.
 
-use std::time::SystemTime;
+use std::{path::Path, time::SystemTime};
 
 use gpui::SharedString;
 use rustide_platform::PathDestination;
@@ -16,6 +16,8 @@ const NO_NAME: &str = "unknown";
 pub(crate) struct OfferedCopy {
     /// Which one it is.
     pub(crate) id: LeftCopyId,
+    /// What tells it from others when copies are looked for again.
+    pub(crate) mark: String,
     /// What it is a copy of, or `None` when that cannot be read.
     pub(crate) document: Option<CopiedDocument>,
     /// Where the path of the file leads, which decides whether agents are told of it. It is looked up in the background.
@@ -48,10 +50,10 @@ pub(crate) enum CopyRemark {
 }
 
 impl OfferedCopy {
-    /// Describes `copy`, whose file is as `disk_state` says, or which has none. This asks the disk where the path leads.
+    /// Describes `copy`, whose file is as `disk_state` says, or which has none. Where its path leads is not known yet.
     pub(crate) fn of(copy: &LeftCopy, disk_state: Option<CopyDiskState>) -> Self {
         let document = copy.document().cloned();
-        let destination = document.as_ref().and_then(|copied| copied.path.as_deref()).map(PathDestination::of);
+
         let remark = match (copy.condition(), disk_state) {
             (CopyCondition::Damaged { .. }, _) => CopyRemark::Damaged,
             (CopyCondition::Newer, _) => CopyRemark::Newer,
@@ -61,7 +63,12 @@ impl OfferedCopy {
             (CopyCondition::Whole, Some(CopyDiskState::Unreadable { .. })) => CopyRemark::UnreadableFile,
             (CopyCondition::Whole, Some(CopyDiskState::Unchanged | CopyDiskState::SameAsCopy) | None) => CopyRemark::Nothing,
         };
-        Self { id: copy.id(), document, destination, written_at: copy.written_at(), remark, is_declined: copy.declined_at().is_some() }
+        Self { id: copy.id(), mark: copy.mark(), document, destination: None, written_at: copy.written_at(), remark, is_declined: copy.declined_at().is_some() }
+    }
+
+    /// Returns the path of its file, or `None` when it was never saved or nobody can read which document it is.
+    pub(crate) fn path(&self) -> Option<&Path> {
+        self.document.as_ref()?.path.as_deref()
     }
 
     /// Returns whether the user can have it back.

@@ -6,7 +6,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use rustide_automation::{AutomationRequest, AutomationResponse, RunOutcome, answer_request};
-use rustide_user_interface::{KEEP_UNSAVED_WORK, SettingsRegistry, exit_rustide};
+use rustide_user_interface::{KEEP_UNSAVED_WORK, SettingsRegistry, exit_rustide, exit_rustide_unasked};
 use rustide_workspace::{RecoveryStore, fixtures::SolutionOnDisk};
 use serde_json::Value;
 
@@ -241,4 +241,29 @@ fn answer_request_when_an_agent_names_a_copy_should_refuse_to_open_it() {
         assert!(is_refused, "copy: {copy:?}, response: {response:?}");
     }
     assert!(copies.len() > 1, "the copy and the locked file are there: {copies:?}");
+}
+
+/// Covers RECOVER-006 and EXITING-021: when nobody could be asked, the newest texts of what is unsaved stay, and nothing when all is saved.
+#[test]
+fn exit_rustide_unasked_when_something_is_unsaved_should_leave_the_newest_texts() {
+    for is_saved in [false, true] {
+        // Arrange
+        let files = SolutionOnDisk::new();
+        let path = files.write("a.txt", "end\n");
+        let shell = CrashShell::start(&files).expect("the desktop starts");
+        shell.open_and_type(&path, "1 ");
+        shell.pass(4);
+        shell.run("editor.insert-text", &[("text", "2 ")]);
+        if is_saved {
+            shell.run("file.save", &[]);
+        }
+
+        // Act
+        shell.context.update(exit_rustide_unasked);
+        shell.context.run_until_parked();
+
+        // Assert
+        let left = if is_saved { Vec::new() } else { expected(&[("a.txt", "1 2 end\n")]) };
+        assert_eq!(kept(&files), left, "saved: {is_saved}");
+    }
 }

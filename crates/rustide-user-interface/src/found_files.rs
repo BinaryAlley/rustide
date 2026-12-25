@@ -7,6 +7,8 @@ use std::{
 };
 
 use async_channel::Receiver;
+#[cfg(any(test, feature = "fixtures"))]
+use gpui::Global;
 use gpui::{App, AppContext as _, Task};
 use rustide_platform::PathDestination;
 use rustide_workspace::{FilePresence, RememberedDocument, SolutionStateFolder};
@@ -28,31 +30,9 @@ pub(crate) struct FoundDocument {
 /// Looks in the background for the files of `documents`, and returns with each whether it is there. The files inside the solution's folder, which was just
 /// read, are looked at one after the other. The others can be on a drive that does not answer: each drive is asked by itself, and only for a time.
 pub(crate) fn find_files(documents: Vec<RememberedDocument>, folder: &SolutionStateFolder, app: &App) -> Task<Vec<FoundDocument>> {
-    let mut inside = Vec::new();
-    let mut outside: HashMap<Option<PathBuf>, Vec<(usize, PathBuf)>> = HashMap::new();
-    for (index, document) in documents.iter().enumerate() {
-        let wanted = (index, document.path.clone());
-        if folder.is_beside(&document.path) {
-            inside.push(wanted);
-        } else {
-            outside.entry(document.path.ancestors().last().map(Path::to_path_buf)).or_default().push(wanted);
-        }
-    }
-    let (answers, answered) = async_channel::unbounded();
-    for wanted in outside.into_values() {
-        let told = answers.clone();
-        // It goes on until the drive answers, however long that takes, and then finds that nobody listens any more.
-        app.background_spawn(async move {
-            for (index, path) in wanted {
-                if told.try_send((index, look_for(&path))).is_err() {
-                    return;
-                }
-            }
-        })
-        .detach();
-    }
-    drop(answers);
-    let others = answers_in_time(answered, app);
+    let (inside, outside): (Vec<_>, Vec<_>) = documents.iter().map(|document| document.path.clone()).enumerate().partition(|(_, path)| folder.is_beside(path));
+    let wanted = outside.into_iter().map(|(index, path)| (path.clone(), (index, path))).collect();
+    let others = answers_in_time(ask_drives(wanted, |(index, path)| (index, look_for(&path)), app), app);
     let own = app.background_spawn(async move { inside.into_iter().map(|(index, path)| (index, look_for(&path))).collect::<Vec<_>>() });
     app.background_spawn(async move {
         let mut known: HashMap<usize, (FilePresence, Option<PathDestination>)> = own.await.into_iter().chain(others.await).collect();
@@ -64,6 +44,76 @@ pub(crate) fn find_files(documents: Vec<RememberedDocument>, folder: &SolutionSt
     })
 }
 
+/// Lets `look` do something in the background with each of `wanted`, which is about the file at the path with it, and returns where what comes of it arrives.
+/// Each drive is asked by itself, one file after the other, so one that does not answer holds up only its own files. When nobody listens any more, no further
+/// file is looked at.
+pub(crate) fn ask_drives<W, T>(wanted: Vec<(PathBuf, W)>, look: impl Fn(W) -> T + Copy + Send + 'static, app: &App) -> Receiver<T>
+where
+    W: Send + 'static,
+    T: Send + 'static,
+{
+    let mut drives: HashMap<Drive, Vec<W>> = HashMap::new();
+    for (path, about) in wanted {
+        drives.entry(Drive::of(&path, app)).or_default().push(about);
+    }
+    let (answers, answered) = async_channel::unbounded();
+    for (drive, asked) in drives {
+        let (told, silence) = (answers.clone(), app.background_executor().clone());
+        // It goes on until the drive answers, however long that takes, and then finds that nobody listens any more.
+        app.background_spawn(async move {
+            if drive.is_silent {
+                // A future that nothing can wake up would be dropped, and nobody would wait for this drive any more.
+                silence.timer(SILENCE).await;
+            }
+            for about in asked {
+                if told.try_send(look(about)).is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+    answered
+}
+
+/// How long a drive says nothing that stands in for one that never answers.
+const SILENCE: Duration = Duration::from_hours(24 * 365);
+
+/// What answers, or does not, for all files on it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct Drive {
+    /// Its root, or `None` for a path without one.
+    root: Option<PathBuf>,
+    /// Whether it stands in for one that never answers, in a test.
+    is_silent: bool,
+}
+
+impl Drive {
+    /// Returns the drive that the file at `path` is on.
+    #[cfg_attr(not(any(test, feature = "fixtures")), expect(unused_variables, reason = "only tests have drives that never answer"))]
+    fn of(path: &Path, app: &App) -> Self {
+        #[cfg(any(test, feature = "fixtures"))]
+        if let Some(silent) = app.try_global::<SilentDrive>().filter(|silent| path.starts_with(&silent.0)) {
+            return Self { root: Some(silent.0.clone()), is_silent: true };
+        }
+        Self { root: path.ancestors().last().map(Path::to_path_buf), is_silent: false }
+    }
+}
+
+/// The folder that is on a drive which never answers, in a test.
+#[cfg(any(test, feature = "fixtures"))]
+#[derive(Debug)]
+struct SilentDrive(PathBuf);
+
+#[cfg(any(test, feature = "fixtures"))]
+impl Global for SilentDrive {}
+
+/// Makes `folder` stand in for a drive that never answers when somebody asks how files are on it. This is for tests only.
+#[cfg(any(test, feature = "fixtures"))]
+pub fn silence_drive(app: &mut App, folder: impl Into<PathBuf>) {
+    app.set_global(SilentDrive(folder.into()));
+}
+
 /// Returns whether the file at `path` is there and, when it is gone, where the path leads. This asks the disk.
 fn look_for(path: &Path) -> (FilePresence, Option<PathDestination>) {
     let presence = FilePresence::of(path);
@@ -72,9 +122,14 @@ fn look_for(path: &Path) -> (FilePresence, Option<PathDestination>) {
 
 /// Returns what comes from `answered` until nothing more can come or the time is over.
 fn answers_in_time<T: Send + 'static>(answered: Receiver<T>, app: &App) -> Task<Vec<T>> {
+    answers_within(PATIENCE, answered, app)
+}
+
+/// Returns what comes from `answered` until nothing more can come or `patience` is over.
+pub(crate) fn answers_within<T: Send + 'static>(patience: Duration, answered: Receiver<T>, app: &App) -> Task<Vec<T>> {
     let (executor, waiting) = (app.background_executor().clone(), answered.clone());
     let limit = app.background_spawn(async move {
-        executor.timer(PATIENCE).await;
+        executor.timer(patience).await;
         waiting.close();
     });
     app.background_spawn(async move {

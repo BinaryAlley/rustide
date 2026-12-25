@@ -9,7 +9,7 @@ use std::{
 
 use rustide_platform::{HeldFolder, SaveRecovery, UnfinishedSave};
 
-use crate::{CopyDiskState, FileFingerprint, LeftCopy, LeftCopyId, RecoveryError};
+use crate::{CopyDiskState, FileComparison, FileFingerprint, LeftCopy, LeftCopyId, RecoveryError};
 
 /// What the name of a copy ends with that the user has not decided about.
 const COPY_END: &str = ".copy";
@@ -79,26 +79,29 @@ impl LeftCopies {
         self.copy(id)?.text()
     }
 
+    /// Returns the text of the copy `id`, which is read and checked again, with what its file is compared with, or `None` for a document that has no file. This
+    /// asks nothing of the drive of that file.
+    ///
+    /// # Errors
+    ///
+    /// Returns what [`Self::text`] returns.
+    pub fn read(&self, id: LeftCopyId) -> Result<(String, Option<FileComparison>), RecoveryError> {
+        let copy = self.copy(id)?;
+        let text = copy.text()?;
+        let comparison = copy.document().and_then(|document| {
+            let saved = document.encoding.try_encode(&text).ok().map(|bytes| FileFingerprint::of(&bytes));
+            document.path.clone().map(|path| FileComparison::new(path, saved, document.base))
+        });
+        Ok((text, comparison))
+    }
+
     /// Compares the copy `id` with the file on the disk, and returns `None` for a document that has no file (RECOVER-033).
     ///
     /// # Errors
     ///
     /// Returns what [`Self::text`] returns.
     pub fn disk_state(&self, id: LeftCopyId) -> Result<Option<CopyDiskState>, RecoveryError> {
-        let copy = self.copy(id)?;
-        let text = copy.text()?;
-        let Some((document, path)) = copy.document().and_then(|document| document.path.as_deref().map(|path| (document, path))) else {
-            return Ok(None);
-        };
-        let saved = document.encoding.try_encode(&text).ok().map(|bytes| FileFingerprint::of(&bytes));
-        Ok(Some(match fingerprint_if_as_long(path, [saved, document.base]) {
-            Ok(None) => CopyDiskState::Changed,
-            Ok(current) if current == saved => CopyDiskState::SameAsCopy,
-            Ok(current) if current == document.base => CopyDiskState::Unchanged,
-            Ok(Some(_)) => CopyDiskState::Changed,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => CopyDiskState::Missing,
-            Err(error) => CopyDiskState::Unreadable { reason: error.to_string() },
-        }))
+        Ok(self.read(id)?.1.map(|comparison| comparison.disk_state()))
     }
 
     /// Keeps the copy `id`, against which the user decided at `now`. It is still found, and says so ([`LeftCopy::declined_at`]), until its days are over.
@@ -276,22 +279,6 @@ fn read_name(name: &str) -> Option<Option<SystemTime>> {
 /// Returns whether `name` is a number as Rustide writes it for its folders and copies.
 fn is_number(name: &str) -> bool {
     name.len() == NUMBER_DIGITS && name.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
-}
-
-/// Returns the fingerprint of the file at `path`, or `None` when it is not as long as one of `expected`, because it need not be read then.
-///
-/// # Errors
-///
-/// Returns the error of the operating system when the file cannot be read.
-fn fingerprint_if_as_long(path: &Path, expected: [Option<FileFingerprint>; 2]) -> io::Result<Option<FileFingerprint>> {
-    let metadata = fs::metadata(path)?;
-    if !metadata.is_file() {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "this is not a file"));
-    }
-    if !expected.into_iter().flatten().any(|fingerprint| fingerprint.length() == metadata.len()) {
-        return Ok(None);
-    }
-    Ok(Some(FileFingerprint::of(&fs::read(path)?)))
 }
 
 /// Returns the error for copies that could not be read because of `error`.

@@ -1,25 +1,30 @@
 //! The [`RecoveryService`] type.
 
 use std::{
+    collections::HashSet,
     mem,
+    path::{Path, PathBuf},
     time::{Duration, Instant, SystemTime},
 };
 
 use futures_channel::oneshot::Canceled;
-use gpui::{App, AppContext as _, AsyncApp, Context, Entity, Global, Subscription, WeakEntity};
+use gpui::{App, AppContext as _, AsyncApp, Context, Entity, Global, Subscription, Task, WeakEntity};
 use jiff::Timestamp;
+use rustide_platform::PathDestination;
 use rustide_workspace::{LeftCopyId, RecoveryError};
 use serde_json::{Value, json};
 
 use crate::{
     DocumentWell, ExitProgress, FileAccess, ListRows as _, ModalDialog, SettingsRegistry, SolutionService, StatusMessage, UnsavedWork, WindowActivation,
     closing_solution::open_solution_beside_documents,
+    copies_on_disk::{FoundCopies, find_copies, list_copies},
     exit_progress,
+    file_sentences::FileSentences,
     offered_copy::{CopyRemark, OfferedCopy},
-    recovering_documents::recover_document,
+    recovering_documents::{OldCopy, read_copies, recover_document},
     recovery_choice::RecoveryChoice,
     recovery_dialog::RecoveryDialog,
-    recovery_keeper::{FoundCopies, KeptCopies},
+    recovery_keeper::HeldCopies,
     recovery_settings::DAYS_KEPT,
 };
 
@@ -53,6 +58,10 @@ pub struct RecoveryService {
     choice: RecoveryChoice,
     /// The dialog, when there is a window for it.
     dialog: Option<ModalDialog>,
+    /// What the status bar says of the documents that could not be recovered since the user chose.
+    failures: FileSentences,
+    /// The marks of the copies that were offered since Rustide started, which are not offered again by themselves (RECOVER-022).
+    offered: HashSet<String>,
     /// From when on it is worth looking again, when another Rustide seemed to run that can have just crashed.
     looks_again_from: Option<Instant>,
     /// Looks again when the main window becomes active.
@@ -97,6 +106,8 @@ impl RecoveryService {
             stage: RecoveryStage::Resting,
             choice: RecoveryChoice::new(Vec::new(), true),
             dialog: None,
+            failures: FileSentences::default(),
+            offered: HashSet::new(),
             looks_again_from: None,
             _subscription: WindowActivation::observe(context, Self::window_activated),
         });
@@ -199,7 +210,7 @@ impl RecoveryService {
     /// Returns that it is not open.
     pub(crate) fn close(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
         self.end_choosing(RecoveryStage::Resting, context)?;
-        drop(self.work.read(context).keeper().ask(KeptCopies::release_left));
+        drop(self.work.read(context).keeper().ask_left(HeldCopies::release));
         Ok(())
     }
 
@@ -209,8 +220,9 @@ impl RecoveryService {
     ///
     /// Returns that the dialog is not open.
     pub(crate) fn decline(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
-        let choice = self.end_choosing(RecoveryStage::Resting, context)?;
-        self.settle(to_decline(choice.rows.copies()), context);
+        let choice = self.end_choosing(RecoveryStage::Looking, context)?;
+        self.keep_for_days(to_decline(choice.rows.copies()), context);
+        self.settle(context);
         Ok(())
     }
 
@@ -226,34 +238,75 @@ impl RecoveryService {
         let (mut ticked, others): (Vec<OfferedCopy>, Vec<OfferedCopy>) = choice.rows.copies().iter().cloned().partition(|copy| choice.rows.is_ticked(copy.id));
         // The newest is opened last, so that it is the active one then.
         ticked.reverse();
-        let (documents, work, solution_service) = (self.documents.clone(), self.work.clone(), self.solution.clone());
+        self.failures = FileSentences::default();
+        self.keep_for_days(to_decline(&others), context);
+        if let Some(offered) = solution
+            && let Err(reason) = open_solution_beside_documents(&self.solution, offered.path.clone(), context)
+        {
+            self.tell_failure(format!("{} could not be opened: {reason}", offered.path.display()), Some(offered.path), None, context);
+        }
+        let (documents, work) = (self.documents.clone(), self.work.clone());
         context
             .spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
-                let mut failures = Vec::new();
-                if let Some(offered) = solution
-                    && let Err(reason) = task_context.update(|app| open_solution_beside_documents(&solution_service, offered.path.clone(), app))
-                {
-                    failures.push(format!("{} could not be opened: {reason}", offered.path.display()));
-                }
-                for copy in ticked {
-                    let name = copy.name();
-                    if let Err(reason) = recover_document(copy, &documents, &work, task_context).await {
-                        let reason = reason.trim_end_matches('.');
-                        failures.push(format!("{name} could not be recovered: {reason}. Its copy is kept."));
-                    }
-                }
-                let settled = service.update(task_context, |this, settle_context| {
-                    if !failures.is_empty() {
-                        StatusMessage::set(settle_context, failures.join(" "));
-                    }
-                    this.settle(to_decline(&others), settle_context);
+                let read = read_copies(&ticked, &work, task_context).await;
+                // All are opened at once, so that one whose file is slow holds up no other.
+                let opening = service.update(task_context, |_, open_context| {
+                    let open = |(copy, result): (OfferedCopy, _)| {
+                        let recovering = match result {
+                            Ok(read_copy) => recover_document(read_copy, &documents, &work, open_context),
+                            Err(reason) => Task::ready(Err(reason)),
+                        };
+                        open_context.spawn(async move |this: WeakEntity<Self>, end_context: &mut AsyncApp| {
+                            let ended = recovering.await;
+                            this.update(end_context, |ended_service, ended_context| ended_service.recovered(copy, ended, ended_context))
+                        })
+                    };
+                    ticked.into_iter().zip(read).map(open).collect::<Vec<_>>()
                 });
-                if settled.is_err() {
+                for recovering in opening.unwrap_or_default() {
+                    if recovering.await.is_err() {
+                        return;
+                    }
+                }
+                if service.update(task_context, Self::settle).is_err() {
                     tracing::debug!("Rustide ended while it recovered documents");
                 }
             })
             .detach();
         Ok(())
+    }
+
+    /// Takes in what became of the old copy of `copy`, or why its document could not get its text, which the status bar then says.
+    fn recovered(&mut self, copy: OfferedCopy, ended: Result<OldCopy, String>, context: &mut Context<'_, Self>) {
+        match ended {
+            Ok(OldCopy::Removed) => self.copies.retain(|left| left.id != copy.id),
+            Ok(OldCopy::Declined) => self.mark_declined(&[copy.id]),
+            Ok(OldCopy::Kept) => {}
+            Err(reason) => {
+                let message = format!("{} could not be recovered: {}. Its copy is kept.", copy.name(), reason.trim_end_matches('.'));
+                self.tell_failure(message, copy.path().map(Path::to_path_buf), copy.destination, context);
+            }
+        }
+        context.notify();
+    }
+
+    /// Adds `message` to what the status bar says of what could not be recovered. It names the file at `path`, which leads to `destination`.
+    fn tell_failure(&mut self, message: String, path: Option<PathBuf>, destination: Option<PathDestination>, context: &mut Context<'_, Self>) {
+        self.failures.add(message, path, destination);
+        StatusMessage::set_about_files(context, self.failures.clone());
+    }
+
+    /// Keeps the copies `declined` for some days, without offering them again at a start (RECOVER-043).
+    fn keep_for_days(&mut self, declined: Vec<LeftCopyId>, context: &Context<'_, Self>) {
+        self.mark_declined(&declined);
+        drop(self.work.read(context).keeper().ask_left(move |held| declined.into_iter().for_each(|id| held.decline(id))));
+    }
+
+    /// Takes in that the user has decided against the copies `declined`.
+    fn mark_declined(&mut self, declined: &[LeftCopyId]) {
+        for copy in self.copies.iter_mut().filter(|copy| declined.contains(&copy.id)) {
+            copy.is_declined = true;
+        }
     }
 
     /// Returns what agents and tests see: the copies that are left behind, and what the user has chosen (RECOVER-061). Whoever reads this is told only of files
@@ -264,16 +317,16 @@ impl RecoveryService {
         let access = FileAccess::now(app);
         let is_open = this.stage == RecoveryStage::Choosing;
         let copies = if is_open { this.choice.rows.copies() } else { &this.copies };
-        let path_of = |copy: &OfferedCopy| copy.document.as_ref().and_then(|document| document.path.clone());
-        let may_know = |copy: &OfferedCopy| match path_of(copy) {
-            Some(path) => access.check_told_file(&path, copy.destination.as_ref()).is_ok(),
+        let may_know = |copy: &OfferedCopy| match copy.path() {
+            Some(path) => access.check_told_file(path, copy.destination.as_ref()).is_ok(),
             None => access.is_unrestricted(),
         };
         let rows = copies.iter().zip(1_usize..).filter(|(copy, _)| may_know(copy)).map(|(copy, row)| {
             json!({
-                "row": row,
+                // Gaps between the numbers would tell of copies that are withheld.
+                "row": access.is_unrestricted().then_some(row),
                 "name": copy.name(),
-                "path": path_of(copy),
+                "path": copy.path(),
                 "time": copy.written_at.and_then(time_text),
                 "remark": copy.remark.text(),
                 "isTicked": is_open && this.choice.rows.is_ticked(copy.id),
@@ -285,7 +338,7 @@ impl RecoveryService {
         json!({
             "isOpen": is_open,
             "copies": rows.collect::<Vec<_>>(),
-            "withoutFile": copies.iter().filter(|copy| path_of(copy).is_none()).count(),
+            "withoutFile": copies.iter().filter(|copy| copy.path().is_none()).count(),
             "solution": solution.map(|solution| json!({ "path": solution.path, "isTicked": solution.is_ticked })),
         })
     }
@@ -310,12 +363,9 @@ impl RecoveryService {
         context
             .spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
                 settings_loaded.await;
-                let looking = service.update(task_context, |this, look_context| {
-                    let days = SettingsRegistry::get(look_context, &DAYS_KEPT).get();
-                    this.work.read(look_context).keeper().ask(move |copies| copies.find_left(days))
-                });
-                let Ok(found) = looking else { return };
-                let found = found.await;
+                let looking = service.update(task_context, |this, look_context| (this.work.clone(), SettingsRegistry::get(look_context, &DAYS_KEPT).get()));
+                let Ok((work, days)) = looking else { return };
+                let found = find_copies(days, &work, task_context).await;
                 if service.update(task_context, |this, found_context| this.found(found, reason, found_context)).is_err() {
                     tracing::debug!("Rustide ended while it looked for unsaved work");
                 }
@@ -340,7 +390,9 @@ impl RecoveryService {
         self.looks_again_from = found.is_another_running.then(|| context.background_executor().now() + TIME_BETWEEN_LOOKS);
         self.copies.clone_from(&found.copies);
         context.notify();
-        let offered: Vec<OfferedCopy> = found.copies.into_iter().filter(|copy| reason == LookReason::Asked || !copy.is_declined).collect();
+        let is_wanted = |copy: &OfferedCopy| reason == LookReason::Asked || !(copy.is_declined || self.offered.contains(&copy.mark));
+        let offered: Vec<OfferedCopy> = found.copies.into_iter().filter(is_wanted).collect();
+        self.offered.extend(offered.iter().map(|copy| copy.mark.clone()));
         if exit_progress(context) == ExitProgress::Running && offered.iter().any(OfferedCopy::can_be_recovered) {
             self.choice = RecoveryChoice::new(offered, self.has_solution(context));
             self.stage = RecoveryStage::Choosing;
@@ -350,7 +402,7 @@ impl RecoveryService {
             }
             return;
         }
-        drop(self.work.read(context).keeper().ask(KeptCopies::release_left));
+        drop(self.work.read(context).keeper().ask_left(HeldCopies::release));
         if !offered.is_empty() {
             StatusMessage::set(context, unusable_message(offered.len()));
         } else if reason == LookReason::Asked {
@@ -398,24 +450,18 @@ impl RecoveryService {
         Ok(mem::replace(&mut self.choice, RecoveryChoice::new(Vec::new(), true)))
     }
 
-    /// Keeps the copies `declined` for some days, lets others have all that are left, and takes in which those are.
-    fn settle(&mut self, declined: Vec<LeftCopyId>, context: &mut Context<'_, Self>) {
-        let settled = self.work.read(context).keeper().ask(move |copies| {
-            for id in declined {
-                copies.decline_left(id);
-            }
-            let left = copies.list_left();
-            copies.release_left();
-            left
-        });
+    /// Takes in which copies are left, and lets others have them.
+    fn settle(&mut self, context: &mut Context<'_, Self>) {
+        let work = self.work.clone();
         context
             .spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
-                let Ok(left) = settled.await else { return };
+                let left = list_copies(&work, task_context).await;
                 let taken = service.update(task_context, |this, left_context| {
-                    this.copies = left;
-                    if this.stage == RecoveryStage::Recovering {
-                        this.stage = RecoveryStage::Resting;
+                    drop(this.work.read(left_context).keeper().ask_left(HeldCopies::release));
+                    if let Ok(copies) = left {
+                        this.copies = copies;
                     }
+                    this.stage = RecoveryStage::Resting;
                     left_context.notify();
                 });
                 if taken.is_err() {

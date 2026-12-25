@@ -101,8 +101,8 @@ Rustide that wrote it runs no more.
 - **RECOVER-033** (stage 1) — **Has the file changed since?** Rustide compares the file on the disk with length and
   checksum in the copy: it is as it was, it has changed, it is gone, or it cannot be read. If it holds the text of the
   copy already, because the crash came right after a save, nothing is lost: such a copy is removed and not offered
-  (decision). It waits at most one second for the drives of these files, as SOLSTATE-033 says; what is not known then
-  counts as a file that cannot be read (decision, 2026-12-25).
+  (decision). It waits at most five seconds for the drives of these files, longer than SOLSTATE-033 because the files are
+  read in full; what is not known then counts as a file that cannot be read (decision, 2026-12-25).
 
 ### The offer
 

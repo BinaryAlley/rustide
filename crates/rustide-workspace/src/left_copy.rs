@@ -3,7 +3,7 @@
 use std::{
     fs::{self, File},
     io::{self, BufReader},
-    path::PathBuf,
+    path::{Path, PathBuf},
     time::{Duration, SystemTime},
 };
 
@@ -73,6 +73,14 @@ impl LeftCopy {
     /// Returns when the user decided against it, or `None` when the user has not (RECOVER-043).
     pub const fn declined_at(&self) -> Option<SystemTime> {
         self.declined_at
+    }
+
+    /// Returns what tells it from all others for as long as it is there, also when it is found again. It says nothing about the document.
+    pub fn mark(&self) -> String {
+        let name_of = |path: Option<&Path>| path.and_then(Path::file_name).unwrap_or_default().to_string_lossy().into_owned();
+        // What follows the first dot changes when the user decides against it.
+        let number = name_of(Some(&self.file)).split('.').next().unwrap_or_default().to_owned();
+        format!("{}/{number}", name_of(self.file.parent()))
     }
 
     /// Returns its file.

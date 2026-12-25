@@ -13,7 +13,9 @@ use gpui::{App, AppContext as _, FutureExt as _};
 use rustide::Workbench;
 use rustide_automation::{AutomationClient as _, AutomationEndpoint, TcpAutomationClient, start_automation};
 use rustide_git::GitServiceOptions;
-use rustide_user_interface::{AgentConnections, AgentPermissions, DocumentEntry, ExitWork, UnsavedWork, changed_files, exit_rustide, register_exit_work};
+use rustide_user_interface::{
+    AgentConnections, AgentPermissions, DocumentEntry, ExitWork, UnsavedWork, changed_files, exit_rustide_unasked, register_exit_work,
+};
 use rustide_workspace::HostLaunchOptions;
 
 use crate::{CliArguments, serve_mcp};
@@ -29,8 +31,8 @@ const SESSION_PATIENCE: Duration = Duration::from_secs(10);
 /// exits (EXITING-021). It also exits as soon as the settings have been read and MCP is off in them, or is switched off later, whoever does that
 /// (MCPOPTIONS-011, MCPOPTIONS-012). Unsaved changes are not written then; the standard error output names the files that had some.
 ///
-/// When `arguments` say so, copies of unsaved changes are kept while it runs. Those that others have left behind are for a Rustide with a window, because
-/// nobody could answer here (RECOVER-007).
+/// When `arguments` say so, copies of unsaved changes are kept while it runs, and stay when it ends with some, because nobody was asked. Those that others have
+/// left behind are for a Rustide with a window, because nobody could answer here (RECOVER-007).
 ///
 /// # Errors
 ///
@@ -80,7 +82,7 @@ pub fn start_headless_mcp(
             if let Err(error) = register_exit_work(exit_app, session_end(workbench)) {
                 tracing::warn!(%error, "a session ends without saying what is unsaved");
             }
-            exit_rustide(exit_app);
+            exit_rustide_unasked(exit_app);
         });
     })
     .detach();

@@ -30,9 +30,9 @@ use rustide_text::TextEncoding;
 use rustide_theme::Theme;
 use rustide_user_interface::{
     ActiveTheme, DockingService, DocumentWell, ExitProgress, FloatingHost, LanguageHost, MainWindow, ProgramIcon, RecoveryService, SolutionDocuments,
-    SolutionService, StatusMessage, SystemEncoding, UnsavedWork, WindowLayout, exit_progress, exit_rustide, install_key_bindings, program_window_options,
-    register_application_menu_entry, register_docking_commands, register_documents_page, register_environment_general_page, register_mcp,
-    register_recovery_page, register_shell_commands, register_shell_states, register_unfinished_saves,
+    SolutionService, StatusMessage, SystemEncoding, UnsavedWork, WindowLayout, exit_progress, exit_rustide, exit_rustide_unasked, install_key_bindings,
+    program_window_options, register_application_menu_entry, register_docking_commands, register_documents_page, register_environment_general_page,
+    register_mcp, register_recovery_page, register_shell_commands, register_shell_states, register_unfinished_saves,
 };
 use rustide_variables_window::register_variables_windows;
 use rustide_workspace::{HostLaunchOptions, LanguageHostClient, MemoryProfiler};
@@ -286,7 +286,8 @@ pub fn open_main_window(app: &mut App, workbench: &Workbench, bounds: WindowBoun
                 let main_window_id = main_window.window_id();
                 let exit_with_it = opened_app.on_window_closed(move |closed_app, window_id| {
                     if window_id == main_window_id {
-                        exit_rustide(closed_app);
+                        // Whoever was asked about unsaved changes has made Rustide exit already.
+                        exit_rustide_unasked(closed_app);
                     }
                 });
                 exit_with_it.detach();

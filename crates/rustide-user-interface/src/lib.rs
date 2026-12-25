@@ -40,6 +40,7 @@ mod comparison_selection;
 mod comparison_view;
 mod context_menu_key;
 mod contributed_groups;
+mod copies_on_disk;
 mod copy_schedule;
 mod corner_box;
 mod debug_phase;
@@ -102,6 +103,7 @@ mod expression_list;
 mod expression_target;
 mod file_access;
 mod file_searches;
+mod file_sentences;
 mod files_in_change;
 #[cfg(any(test, feature = "fixtures"))]
 #[path = "../tests/fixtures/fixtures.rs"]
@@ -442,7 +444,7 @@ pub use error_list_service::{ErrorListService, severity_name};
 pub use error_list_source::ErrorListSource;
 pub use exit_progress::ExitProgress;
 pub use exit_work::{ExitFinisher, ExitWork};
-pub use exiting::{exit_progress, exit_rustide, exit_works, register_exit_work};
+pub use exiting::{exit_progress, exit_rustide, exit_rustide_unasked, exit_works, register_exit_work};
 pub use expression_list::ExpressionList;
 pub use expression_target::{EXPRESSIONS_LABEL, Expression, ExpressionTarget};
 pub use file_access::{FileAccess, GIT_FOLDER_REFUSAL};
@@ -452,6 +454,8 @@ pub use floating_drag::FloatingMove;
 pub use floating_host::FloatingHost;
 pub use floating_tool_window::{FloatingToolWindow, floating_window_options};
 pub use folder_place::FolderPlace;
+#[cfg(any(test, feature = "fixtures"))]
+pub use found_files::silence_drive;
 pub use global_action::ChangedFile;
 pub use global_actions::GlobalActions;
 pub use group_place::GroupPlace;

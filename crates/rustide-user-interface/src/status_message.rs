@@ -8,7 +8,7 @@ use std::{
 use gpui::{App, Global, SharedString};
 use rustide_commands::{CommandId, Guarded, ReadingNeeds};
 
-use crate::{AgentPermissions, DebugService, FileAccess, lost_documents::LostDocuments};
+use crate::{AgentPermissions, DebugService, FileAccess, file_sentences::FileSentences, lost_documents::LostDocuments};
 
 /// The most messages that are kept for those who may not read the one that shows. Of more, the oldest but the one that everybody may read is forgotten.
 const EARLIER_LIMIT: usize = 16;
@@ -41,15 +41,27 @@ struct Message {
     command: Option<CommandId>,
     /// The file of the frame that the text is about, as the debugger writes its path, if it is about one.
     frame_file: Option<PathBuf>,
-    /// The documents that the text is about, if it is about some that did not come back with their solution.
-    lost_documents: LostDocuments,
+    /// The files that the text names, of which an agent is told only some.
+    files: NamedFiles,
+}
+
+/// The files that a message names although nobody has them open.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+enum NamedFiles {
+    /// There are none.
+    #[default]
+    None,
+    /// Documents that did not come back with their solution.
+    Lost(LostDocuments),
+    /// A file in each sentence.
+    Sentences(FileSentences),
 }
 
 impl Global for StatusMessage {}
 
 impl Default for Message {
     fn default() -> Self {
-        Self { text: StatusMessage::READY.into(), command: None, frame_file: None, lost_documents: LostDocuments::default() }
+        Self { text: StatusMessage::READY.into(), command: None, frame_file: None, files: NamedFiles::None }
     }
 }
 
@@ -61,8 +73,12 @@ impl Message {
 
     /// Returns what somebody with `access` is told of the message, or `None` when that is nothing.
     fn for_reader(&self, app: &App, access: &FileAccess) -> Option<Self> {
-        if !self.lost_documents.is_empty() {
-            let text = self.lost_documents.message_for(access)?;
+        let told = match &self.files {
+            NamedFiles::None => None,
+            NamedFiles::Lost(lost) => Some(lost.message_for(access)?),
+            NamedFiles::Sentences(sentences) => Some(sentences.message_for(access)?),
+        };
+        if let Some(text) = told {
             return Some(Self { text: text.into(), ..self.clone() });
         }
         let may_read = self.frame_file.as_ref().is_none_or(|file| DebugService::may_be_told_of_frame(app, file, access));
@@ -71,7 +87,7 @@ impl Message {
 
     /// Returns whether everybody is told all of the message, as far as it goes by files.
     fn is_for_everybody(&self) -> bool {
-        self.frame_file.is_none() && self.lost_documents.is_empty()
+        self.frame_file.is_none() && self.files == NamedFiles::None
     }
 
     /// Returns whether this is `text` without a command.
@@ -104,7 +120,16 @@ impl StatusMessage {
     /// Says which documents of a solution did not come back with it, or nothing when `lost` is empty (SOLSTATE-023).
     pub(crate) fn set_about_lost_documents(app: &mut App, lost: LostDocuments) {
         if let Some(text) = lost.message() {
-            Self::show(app, Guarded::open(Message { lost_documents: lost, ..Message::about(text, None) }));
+            let files = if lost.is_empty() { NamedFiles::None } else { NamedFiles::Lost(lost) };
+            Self::show(app, Guarded::open(Message { files, ..Message::about(text, None) }));
+        }
+    }
+
+    /// Shows `sentences`, or nothing when there are none. An agent reads only those about files that it may use, and the message before them when it may read
+    /// none (RECOVER-061).
+    pub(crate) fn set_about_files(app: &mut App, sentences: FileSentences) {
+        if let Some(text) = sentences.message() {
+            Self::show(app, Guarded::open(Message { files: NamedFiles::Sentences(sentences), ..Message::about(text, None) }));
         }
     }
 

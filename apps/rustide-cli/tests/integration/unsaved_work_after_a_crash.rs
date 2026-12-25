@@ -34,8 +34,8 @@ const PAUSE: Duration = Duration::from_millis(50);
 struct RunningProgram {
     /// The process.
     process: Child,
-    /// Where the agent writes.
-    input: ChildStdin,
+    /// Where the agent writes, until it ends its input.
+    input: Option<ChildStdin>,
     /// The answers, as another thread reads them.
     answers: mpsc::Receiver<Value>,
     /// The number of the next request.
@@ -71,8 +71,8 @@ impl RunningProgram {
                 }
             }
         });
-        let mut program = Self { process, input, answers, next_id: 2 };
-        writeln!(program.input, "{INITIALIZE}")?;
+        let mut program = Self { process, input: Some(input), answers, next_id: 2 };
+        program.send(INITIALIZE)?;
         program.answers.recv_timeout(PATIENCE)?;
         Ok(program)
     }
@@ -83,9 +83,36 @@ impl RunningProgram {
     ///
     /// Returns why there is none.
     fn call(&mut self, name: &str, arguments: &Value) -> Result<Value, Box<dyn Error>> {
-        writeln!(self.input, "{}", tool_call(self.next_id, name, arguments))?;
+        self.send(&tool_call(self.next_id, name, arguments).to_string())?;
         self.next_id += 1;
         Ok(self.answers.recv_timeout(PATIENCE)?)
+    }
+
+    /// Writes `message` to the program.
+    ///
+    /// # Errors
+    ///
+    /// Returns why it cannot be written.
+    fn send(&mut self, message: &str) -> Result<(), Box<dyn Error>> {
+        writeln!(self.input.as_mut().ok_or("the input has ended")?, "{message}")?;
+        Ok(())
+    }
+
+    /// Ends the input, as an agent does that goes away, and waits until the program has ended by itself.
+    ///
+    /// # Errors
+    ///
+    /// Returns that it goes on running.
+    fn end_input(mut self) -> Result<(), Box<dyn Error>> {
+        self.input = None;
+        let deadline = Instant::now() + PATIENCE;
+        while self.process.try_wait()?.is_none() {
+            if Instant::now() > deadline {
+                return Err("the program goes on without an agent".into());
+            }
+            thread::park_timeout(PAUSE);
+        }
+        Ok(())
     }
 
     /// Opens the file at `path` and types `text` in front of what it holds.
@@ -104,6 +131,29 @@ impl RunningProgram {
             }
             if Instant::now() > deadline {
                 return Err(answer.to_string().into());
+            }
+            thread::park_timeout(PAUSE);
+        }
+    }
+}
+
+impl RunningProgram {
+    /// Saves the active document and waits until nothing is unsaved.
+    ///
+    /// # Errors
+    ///
+    /// Returns what the documents are like when that does not happen.
+    fn save(&mut self) -> Result<(), Box<dyn Error>> {
+        self.call("command_file_save", &json!({}))?;
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            // The file is written in the background.
+            let documents = self.call("state_shell_documents", &json!({}))?.to_string().replace(['\\', ' '], "");
+            if documents.contains("\"isDirty\":false") && !documents.contains("\"isDirty\":true") {
+                return Ok(());
+            }
+            if Instant::now() > deadline {
+                return Err(documents.into());
             }
             thread::park_timeout(PAUSE);
         }
@@ -168,4 +218,33 @@ fn rustide_cli_when_the_flag_is_missing_should_write_no_copies() {
     // Assert
     assert!(unsaved_work.to_string().contains("isOpen"), "state: {unsaved_work}");
     assert!(!store.folder().exists(), "the folder of the copies is not even made");
+}
+
+/// Covers RECOVER-006, RECOVER-007 and EXITING-021: when the agent goes away, nobody was asked about what is unsaved, so its newest text is kept for the next
+/// start. What was saved leaves nothing behind, and neither does a session with nothing unsaved.
+#[test]
+fn rustide_cli_when_the_input_ends_should_keep_only_what_is_unsaved() {
+    for is_other_unsaved in [true, false] {
+        // Arrange
+        let home = tempfile::tempdir().expect("a temporary folder can be created");
+        let [saved, other] = ["saved.txt", "other.txt"].map(|name| home.path().join(name));
+        for file in [&saved, &other] {
+            fs::write(file, "one\n").expect("the file can be written");
+        }
+        let store = RecoveryStore::new(&home.path().join(RUSTIDE_FOLDER));
+        let mut program = RunningProgram::start(home.path(), &["--keep-unsaved-work"]).expect("the program can be started");
+        program.type_into(&saved, "typed ").expect("the program takes text");
+        program.save().expect("the file can be saved");
+        if is_other_unsaved {
+            program.type_into(&other, "newest ").expect("the program takes text");
+        }
+
+        // Act
+        program.end_input().expect("the program ends");
+
+        // Assert
+        let expected = if is_other_unsaved { vec!["newest one\n".to_owned()] } else { Vec::new() };
+        assert_eq!(left_texts(&store), expected, "is something unsaved: {is_other_unsaved}");
+        assert_eq!(fs::read_to_string(&other).ok().as_deref(), Some("one\n"), "nobody asked for that to be written");
+    }
 }

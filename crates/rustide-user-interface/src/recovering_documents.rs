@@ -1,22 +1,25 @@
-//! Opening a document with the text of a copy that a crash has left behind: [`recover_document`] (RECOVER-042).
+//! Opening documents with the texts of copies that a crash has left behind: [`read_copies`] and [`recover_document`] (RECOVER-042).
 
 use std::{
     path::{Path, PathBuf},
+    rc::Rc,
     sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
     },
 };
 
-use gpui::{App, AppContext as _, AsyncApp, Entity};
-use rustide_workspace::{CopiedDocument, CopyDiskState, FileFingerprint};
+use async_channel::Sender;
+use gpui::{App, AppContext as _, AsyncApp, Entity, Task};
+use rustide_workspace::{CopiedDocument, CopyDiskState, FileComparison, FileFingerprint, LeftCopyId, RecoveryError};
 
 use crate::{
     DocumentEntry, DocumentFocus, DocumentWell, RecoveredText, UnsavedWork,
+    copies_on_disk::{FileOfCopy, FileOnDisk, look_at_files},
     disk_state::DiskState,
     document_commands::{activating, open_or_activate},
     document_editors::new_document_opener,
-    loading_from_disk::{change_into, opened},
+    loading_from_disk::change_into,
     offered_copy::OfferedCopy,
 };
 
@@ -29,46 +32,150 @@ const NO_FILE_NAME: [char; 9] = ['/', '\\', ':', '*', '?', '"', '<', '>', '|'];
 /// How many documents without a file were opened, so that two with the same name are two documents.
 static NEW_COUNT: AtomicUsize = AtomicUsize::new(0);
 
-/// Opens the document of `copy`, which the keeper of `work` holds, in `documents` and puts the text of the copy in place as an unsaved change. The old copy
-/// goes only when there is a new one, or when nothing is unsaved any more.
+/// Why nothing more is recovered.
+const EXITING: &str = "Rustide is exiting";
+
+/// Why a document does not get its text.
+const CLOSED: &str = "it was closed";
+
+/// A copy that was read to be put into its document.
+#[derive(Debug)]
+pub(crate) struct ReadCopy {
+    /// The copy.
+    id: LeftCopyId,
+    /// What it is a copy of.
+    document: CopiedDocument,
+    /// Its text.
+    text: String,
+    /// How the file was when it was read, or `None` when there is none.
+    disk_state: Option<CopyDiskState>,
+}
+
+/// What became of the old copy of a document that was recovered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OldCopy {
+    /// It is gone, because there is a new one or nothing is unsaved any more.
+    Removed,
+    /// It is kept for some days, because the user wants no copies or has closed the document.
+    Declined,
+    /// It is as it was, because there is no new one yet.
+    Kept,
+}
+
+/// The text of a copy with what its file is compared with, or why it cannot be read.
+type CopyText = Result<(String, Option<FileComparison>), RecoveryError>;
+
+/// Reads `copies`, which the keeper of `work` holds, and how their files are. Of each it returns why that did not work, if it did not.
+pub(crate) async fn read_copies(copies: &[OfferedCopy], work: &Entity<UnsavedWork>, app: &mut AsyncApp) -> Vec<Result<ReadCopy, String>> {
+    let ids: Vec<LeftCopyId> = copies.iter().map(|copy| copy.id).collect();
+    let reading = app.update(|read_app| work.read(read_app).keeper().ask_left(move |held| ids.into_iter().map(|id| held.read(id)).collect::<Vec<_>>()));
+    let Ok(read) = reading.await else { return copies.iter().map(|_| Err(EXITING.to_owned())).collect() };
+    let comparison_of = |result: &CopyText| result.as_ref().ok().and_then(|(_, comparison)| comparison.clone());
+    let files =
+        copies.iter().zip(&read).map(|(copy, result)| copy.path().map(|path| FileOfCopy { path: path.to_path_buf(), comparison: comparison_of(result) }));
+    let looking = app.update(|look_app| look_at_files(files.collect(), look_app));
+    let found = looking.await;
+    copies.iter().zip(read).zip(found).map(|((copy, result), file)| put_together(copy, result, file)).collect()
+}
+
+/// Returns `copy` with its text from `result`, and with how its file is, as `file` says.
 ///
 /// # Errors
 ///
-/// Returns why the document could not get its text. The copy is still there then.
-pub(crate) async fn recover_document(
-    copy: OfferedCopy,
+/// Returns why there is no text, or nobody knows of which document.
+fn put_together(copy: &OfferedCopy, result: CopyText, file: Option<FileOnDisk>) -> Result<ReadCopy, String> {
+    let (text, _) = result.map_err(|error| error.to_string())?;
+    let document = copy.document.clone().ok_or("nobody can read which document it is")?;
+    Ok(ReadCopy { id: copy.id, document, text, disk_state: file.and_then(|on_disk| on_disk.state) })
+}
+
+/// Opens the document of `copy` in `documents` at once, and puts the text of the copy in place as an unsaved change when the file was read. The old copy goes
+/// only when the keeper of `work` has a new one, or when nothing is unsaved any more.
+///
+/// The returned task ends with what became of the old copy, or with why the document could not get its text. The copy is still there then.
+pub(crate) fn recover_document(copy: ReadCopy, documents: &Entity<DocumentWell>, work: &Entity<UnsavedWork>, app: &mut App) -> Task<Result<OldCopy, String>> {
+    let entry = match open(&copy.document, documents, app) {
+        Ok(entry) => entry,
+        Err(reason) => return Task::ready(Err(reason)),
+    };
+    if copy.disk_state == Some(CopyDiskState::SameAsCopy) {
+        let id = copy.id;
+        drop(work.read(app).keeper().ask_left(move |held| held.remove(id)));
+        return Task::ready(Ok(OldCopy::Removed));
+    }
+    let (well, unsaved_work) = (documents.clone(), work.clone());
+    app.spawn(async move |task_app| put_back(copy, &entry, &well, &unsaved_work, task_app).await)
+}
+
+/// Puts the text of `copy` into `entry` once its file was read, and lets the keeper of `work` make a new copy.
+///
+/// # Errors
+///
+/// Returns why the document could not get its text, also when it is closed before.
+async fn put_back(
+    copy: ReadCopy,
+    entry: &DocumentEntry,
     documents: &Entity<DocumentWell>,
     work: &Entity<UnsavedWork>,
     app: &mut AsyncApp,
-) -> Result<(), String> {
-    let id = copy.id;
-    let document = copy.document.ok_or("nobody can read which document it is")?;
-    let reading = app.update(|read_app| work.read(read_app).keeper().ask(move |copies| copies.read_left(id)));
-    let (text, disk_state) = reading.await.map_err(|_| "Rustide is exiting".to_owned())?.map_err(|error| error.to_string())?;
-    let entry = app.update(|open_app| open(&document, documents, open_app))?;
-    if disk_state == Some(CopyDiskState::SameAsCopy) {
-        app.update(|remove_app| drop(work.read(remove_app).keeper().ask(move |copies| copies.remove_left(id))));
-        return Ok(());
-    }
-    opened(&entry, app).await;
+) -> Result<OldCopy, String> {
+    let ReadCopy { id, document, text, disk_state } = copy;
+    read_while_open(entry, documents, app).await?;
     let base = document.base.unwrap_or_else(|| FileFingerprint::of(text.as_bytes()));
-    put_text(&entry, Arc::from(text), &document, app).await?;
+    put_text(entry, Arc::from(text), &document, app).await?;
     if let Some(compared) = disk_state {
-        app.update(|state_app| set_base(&entry, base, &compared, state_app));
+        app.update(|state_app| set_base(entry, base, &compared, state_app));
     }
     let view = entry.view().entity_id();
     let (is_keeping, copying) = app.update(|copy_app| work.update(copy_app, |service, context| (service.is_keeping(), service.copy(view, context))));
     let is_copied = copying.await;
-    app.update(|remove_app| {
-        let keeper = work.read(remove_app).keeper();
+    Ok(app.update(|end_app| {
+        let keeper = work.read(end_app).keeper();
         if is_copied {
-            drop(keeper.ask(move |copies| copies.remove_left(id)));
-        } else if !is_keeping {
-            // The user wants no copies, so this one stays only for some days.
-            drop(keeper.ask(move |copies| copies.decline_left(id)));
+            drop(keeper.ask_left(move |held| held.remove(id)));
+            OldCopy::Removed
+        } else if !is_keeping || !is_open(entry, documents, end_app) {
+            // The user wants no copies, or has decided against the recovered changes when closing the document, so this one stays only for some days.
+            drop(keeper.ask_left(move |held| held.decline(id)));
+            OldCopy::Declined
+        } else {
+            OldCopy::Kept
         }
+    }))
+}
+
+/// Waits until the file of `entry` was read.
+///
+/// # Errors
+///
+/// Returns that the document is not open in `documents` any more.
+async fn read_while_open(entry: &DocumentEntry, documents: &Entity<DocumentWell>, app: &mut AsyncApp) -> Result<(), String> {
+    let (sender, changes) = async_channel::unbounded();
+    let closing = sender.clone();
+    let tell = |channel: &Sender<()>| {
+        if channel.try_send(()).is_err() {
+            tracing::debug!("a document changed after it was recovered");
+        }
+    };
+    let _subscriptions = app.update(|observer_app| {
+        (entry.observe(observer_app, Rc::new(move |_: &mut App| tell(&sender))), observer_app.observe(documents, move |_, _| tell(&closing)))
     });
-    Ok(())
+    loop {
+        let (is_there, is_loading) = app.update(|read_app| (is_open(entry, documents, read_app), entry.is_loading(read_app)));
+        if !is_there {
+            return Err(CLOSED.to_owned());
+        }
+        if !is_loading {
+            return Ok(());
+        }
+        changes.recv().await.map_err(|_| EXITING.to_owned())?;
+    }
+}
+
+/// Returns whether `entry` is open in `documents`.
+fn is_open(entry: &DocumentEntry, documents: &Entity<DocumentWell>, app: &App) -> bool {
+    let view = entry.view().entity_id();
+    documents.read(app).documents().into_iter().any(|open| open.view().entity_id() == view)
 }
 
 /// Makes `base`, which the recovered changes were made to, what saving compares the file of `entry` with, so that it asks when the file holds something else
@@ -76,10 +183,10 @@ pub(crate) async fn recover_document(
 fn set_base(entry: &DocumentEntry, base: FileFingerprint, compared: &CopyDiskState, app: &mut App) {
     let is_read_differently = entry.unsaved_text(app).and_then(|unsaved| unsaved.disk_content).is_some_and(|read| read != base);
     entry.set_disk_content(base, app);
-    match compared {
-        CopyDiskState::Unchanged if !is_read_differently => {}
-        CopyDiskState::Missing if !is_read_differently => entry.set_disk_state(DiskState::Missing),
-        _ => entry.set_disk_state(DiskState::Differs),
+    if is_read_differently || !matches!(compared, CopyDiskState::Unchanged | CopyDiskState::Missing) {
+        entry.set_disk_state(DiskState::Differs);
+    } else if *compared == CopyDiskState::Missing {
+        entry.set_disk_state(DiskState::Missing);
     }
 }
 
@@ -91,7 +198,7 @@ fn set_base(entry: &DocumentEntry, base: FileFingerprint, compared: &CopyDiskSta
 fn open(document: &CopiedDocument, documents: &Entity<DocumentWell>, app: &mut App) -> Result<DocumentEntry, String> {
     let Some(path) = document.path.clone() else { return open_new(&document.name, documents, app) };
     activating(app, |open_app| open_or_activate(documents, path.clone(), DocumentFocus::Moves, open_app))?;
-    documents.read(app).find(&path).cloned().ok_or_else(|| "it was closed".to_owned())
+    documents.read(app).find(&path).cloned().ok_or_else(|| CLOSED.to_owned())
 }
 
 /// Opens a new document called `name`, which has no file.

@@ -9,9 +9,12 @@ use std::{
 
 use gpui::VisualTestContext;
 use rustide_automation::{AutomationRequest, AutomationResponse, RunOutcome, answer_request};
-use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
+use rustide_commands::{AgentConnectionId, CommandArguments, CommandId, CommandOrigin, CommandOutcome};
 use rustide_text::{LineEnding, TextEncoding};
-use rustide_user_interface::{CommandDispatcher, KEEP_UNSAVED_WORK, SettingsRegistry};
+use rustide_user_interface::{
+    AgentFolders, CommandDispatcher, ExitProgress, FolderPlace, KEEP_UNSAVED_WORK, SettingsRegistry, StateRegistry, StatusMessage, exit_progress, exit_rustide,
+    silence_drive,
+};
 use rustide_workspace::{CopiedDocument, FileFingerprint, RecoveryStore, fixtures::SolutionOnDisk};
 use serde_json::{Value, json};
 
@@ -654,4 +657,125 @@ fn answer_request_when_an_agent_asks_about_unsaved_work_should_tell_only_what_it
         assert!(is_refused, "outcome: {outcome:?}");
     }
     assert!(is_offering(&shell));
+}
+
+/// Damages every copy that was left behind in `files`.
+///
+/// # Panics
+///
+/// Panics when that is not possible, which makes the test fail.
+#[expect(clippy::expect_used, reason = "copies that cannot be damaged must fail the test that needs them")]
+fn damage_copies(files: &SolutionOnDisk) {
+    for folder in fs::read_dir(RecoveryStore::new(&files.key_folder()).folder()).expect("there are copies").filter_map(Result::ok) {
+        let entries = fs::read_dir(folder.path()).expect("the folder can be read").filter_map(Result::ok).map(|entry| entry.path());
+        for copy in entries.filter(|path| path.extension().is_some_and(|extension| extension == "copy")) {
+            fs::write(copy, "damaged").expect("the copy can be damaged");
+        }
+    }
+}
+
+/// Covers RECOVER-061 and MCPOPTIONS-059: an agent is told of the copies of files in its own folder, in the state and in the status bar, and nothing tells it
+/// that there are others: no name, and no number of a row that is missing before.
+#[test]
+fn read_when_an_agent_may_use_one_of_the_files_should_tell_only_of_that_one() {
+    // Arrange
+    let files = SolutionOnDisk::new();
+    let [own, other] = ["shared/own.txt", "private/other.txt"].map(|name| files.write(name, "a line\n"));
+    leave(&files, &[(changed_file(&own, "a line\n"), "mine\n"), (changed_file(&other, "a line\n"), "mine\n"), (new_document("My plans"), "mine\n")]);
+    let shell = CrashShell::start(&files).expect("the desktop starts");
+    let agent = AgentConnectionId::new(7);
+    let read = |state: &str| {
+        shell.context.update(|app| CommandDispatcher::run_for(app, CommandOrigin::Agent(Some(agent)), |agent_app| StateRegistry::read(agent_app, state)))
+    };
+    let own_folder = own.parent().expect("the file is in a folder").to_path_buf();
+    shell.context.update(|app| AgentFolders::give(app, agent, vec![FolderPlace::new(&own_folder)]));
+
+    // Act
+    let copies = read(STATE).and_then(|state| state.get("copies").cloned()).unwrap_or_default();
+    damage_copies(&files);
+    shell.run("recovery.recover", &[]);
+    settle(&shell);
+    let status = read("shell.status-bar").unwrap_or_default().to_string();
+
+    // Assert
+    let told = copies.as_array().cloned().unwrap_or_default();
+    assert_eq!(told.len(), 1, "copies: {copies}");
+    assert_eq!((told[0].get("name"), told[0].get("row")), (Some(&json!("own.txt")), Some(&Value::Null)));
+    assert!(status.contains("own.txt") && !status.contains("other.txt") && !status.contains("My plans"), "status: {status}");
+}
+
+/// Covers RECOVER-041 and RECOVER-022: what cannot be used is told once, also while Rustide goes on looking because another one runs.
+#[test]
+fn window_activation_when_the_copies_are_damaged_and_another_rustide_runs_should_say_so_only_once() {
+    // Arrange
+    let files = SolutionOnDisk::new();
+    let [left, theirs] = ["a.txt", "b.txt"].map(|name| files.write(name, "a line\n"));
+    leave(&files, &[(changed_file(&left, "a line\n"), "mine\n")]);
+    damage_copies(&files);
+    let running = run_with_copies(&files, &[(changed_file(&theirs, "a line\n"), "theirs\n")]);
+    let shell = CrashShell::start(&files).expect("the desktop starts");
+    let at_the_start = shell.context.read(|app| StatusMessage::text(app).to_string());
+    shell.context.update(|app| StatusMessage::set(app, "something else"));
+    let mut main_window = dialog_of(&shell).expect("the main window is open");
+    shell.pass(61);
+
+    // Act
+    main_window.deactivate_window();
+    main_window.update(|main, _| main.activate_window());
+    main_window.run_until_parked();
+    settle(&shell);
+
+    // Assert
+    assert!(at_the_start.contains("cannot be used"), "status: {at_the_start}");
+    assert_eq!(shell.context.read(|app| StatusMessage::text(app).to_string()), "something else");
+    drop(running);
+}
+
+/// Covers RECOVER-004 and RECOVER-033: while a drive that never answers is waited for, this Rustide goes on copying its own documents. Then the dialog opens
+/// and says that the file cannot be read, and nothing keeps Rustide from ending.
+#[test]
+fn recover_unsaved_work_when_the_drive_of_a_file_never_answers_should_offer_its_copy_and_go_on_copying() {
+    // Arrange
+    let files = SolutionOnDisk::new();
+    let [far, own] = ["far/away.txt", "own.txt"].map(|name| files.write(name, "a line\n"));
+    leave(&files, &[(changed_file(&far, "a line\n"), "theirs\n")]);
+    let shell = CrashShell::start(&files).expect("the desktop starts");
+    shell.run("recovery.decline", &[]);
+    settle(&shell);
+    shell.open_and_type(&own, "mine ");
+    shell.context.update(|app| silence_drive(app, files.path("far")));
+
+    // Act
+    shell.run("file.recover-unsaved-work", &[]);
+    shell.pass(4);
+    let is_waiting = !is_offering(&shell);
+    let kept: Vec<String> = after_a_crash(&files).expect("the copies can be read").into_iter().map(|(document, _)| document.name).collect();
+    shell.pass(4);
+
+    // Assert
+    assert!(is_waiting, "the drive gets a time to answer");
+    assert_eq!(kept, ["away.txt", "own.txt"], "the own copy is there while the drive is waited for");
+    assert_eq!((is_offering(&shell), offered(&shell)), (true, vec![("away.txt".to_owned(), true, "cannot be read on disk".to_owned())]));
+    shell.context.update(exit_rustide);
+    shell.context.run_until_parked();
+    assert_eq!(shell.context.read(exit_progress), ExitProgress::Ended);
+}
+
+/// Covers RECOVER-042 and RECOVER-033: a drive that stops answering while its document is recovered holds up no other document.
+#[test]
+fn recover_when_the_drive_of_one_file_stops_answering_should_recover_the_others() {
+    // Arrange
+    let files = SolutionOnDisk::new();
+    let [far, own] = ["far/away.txt", "own.txt"].map(|name| files.write(name, "a line\n"));
+    leave(&files, &[(changed_file(&far, "a line\n"), "theirs\n"), (changed_file(&own, "a line\n"), "mine\n")]);
+    let shell = CrashShell::start(&files).expect("the desktop starts");
+    settle(&shell);
+    shell.context.update(|app| silence_drive(app, files.path("far")));
+
+    // Act
+    shell.run("recovery.recover", &[]);
+    shell.pass(8);
+
+    // Assert
+    assert!(documents(&shell).contains(&("own.txt".to_owned(), "mine\n".to_owned(), true)), "{:?}", documents(&shell));
 }

@@ -1,7 +1,7 @@
 //! The [`RecoveryStore`] type.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs, io,
     path::{Path, PathBuf},
     time::SystemTime,
@@ -33,6 +33,8 @@ pub struct RecoveryStore {
     held: Option<HeldFolder>,
     /// The copies that are on the disk.
     copies: BTreeMap<CopyId, WrittenCopy>,
+    /// The copies in a folder that this Rustide has lost, which others could offer. Each goes when its document is copied again, saved or closed.
+    stranded: Vec<(CopyId, PathBuf)>,
     /// The number of the next copy.
     next_number: u64,
     /// Writes a file as a whole or not at all.
@@ -43,7 +45,7 @@ impl RecoveryStore {
     /// Names the folder in `local_folder`, the one for what belongs to this computer. Neither has to exist, and nothing is created.
     pub fn new(local_folder: &Path) -> Self {
         let folder = local_folder.join(FOLDER_NAME);
-        Self { folder, limits: RecoveryLimits::default(), held: None, copies: BTreeMap::new(), next_number: 0, write: write_whole_file }
+        Self { folder, limits: RecoveryLimits::default(), held: None, copies: BTreeMap::new(), stranded: Vec::new(), next_number: 0, write: write_whole_file }
     }
 
     /// Returns the same store, which keeps as much as `limits` say.
@@ -84,6 +86,9 @@ impl RecoveryStore {
         let bytes = bytes_of(document, text, now);
         (self.write)(&path, &bytes).map_err(|error| unwritable(&error))?;
         self.copies.insert(id, WrittenCopy { document: document.clone(), text: fingerprint, text_bytes: text.len(), file_bytes: bytes.len() as u64 });
+        if let Err(error) = self.remove_stranded(id) {
+            tracing::warn!(%error, "an earlier copy of unsaved changes is still in a folder that is not held any more");
+        }
         Ok(CopyOutcome::Written)
     }
 
@@ -97,7 +102,7 @@ impl RecoveryStore {
             remove_if_there(&folder.path().join(copy_name(id.get()))).map_err(|error| unwritable(&error))?;
             self.copies.remove(&id);
         }
-        Ok(())
+        self.remove_stranded(id).map_err(|error| unwritable(&error))
     }
 
     /// Removes all copies of this Rustide and its folder, because it ends normally or the user has switched the copies off. Those that others have left behind
@@ -107,7 +112,7 @@ impl RecoveryStore {
     ///
     /// Returns [`RecoveryError::Unwritable`] with the first reason when some could not be removed. These are still there then.
     pub fn remove_all(&mut self) -> Result<(), RecoveryError> {
-        let ids: Vec<CopyId> = self.copies.keys().copied().collect();
+        let ids: BTreeSet<CopyId> = self.copies.keys().copied().chain(self.stranded.iter().map(|(id, _)| *id)).collect();
         let mut result = Ok(());
         for id in ids {
             let removed = self.remove(id);
@@ -127,7 +132,22 @@ impl RecoveryStore {
     ///
     /// Returns [`RecoveryError::Unreadable`] when the folder cannot be read.
     pub fn find_left(&self) -> Result<LeftCopies, RecoveryError> {
-        LeftCopies::find(&self.folder, self.held.as_ref().map(HeldFolder::path))
+        self.left_finder()()
+    }
+
+    /// Returns what does the same as [`Self::find_left`], for somebody who is not to keep this from writing meanwhile. This does not block.
+    pub fn left_finder(&self) -> impl FnOnce() -> Result<LeftCopies, RecoveryError> + Send + use<> {
+        let (folder, own) = (self.folder.clone(), self.held.as_ref().map(|held| held.path().to_path_buf()));
+        move || LeftCopies::find(&folder, own.as_deref())
+    }
+
+    /// Checks that a text of `length` bytes is not too large for a copy, before it is put together.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RecoveryError::TooLarge`].
+    pub const fn check_length(&self, length: usize) -> Result<(), RecoveryError> {
+        if length > self.limits.document_bytes { Err(RecoveryError::TooLarge { limit: self.limits.document_bytes }) } else { Ok(()) }
     }
 
     /// Checks that a text of `length` bytes may be kept as the copy `id`.
@@ -136,10 +156,8 @@ impl RecoveryStore {
     ///
     /// Returns which limit it is over.
     fn check_limits(&self, id: CopyId, length: usize) -> Result<(), RecoveryError> {
-        let RecoveryLimits { document_bytes, total_bytes, copies } = self.limits;
-        if length > document_bytes {
-            return Err(RecoveryError::TooLarge { limit: document_bytes });
-        }
+        let RecoveryLimits { total_bytes, copies, .. } = self.limits;
+        self.check_length(length)?;
         if !self.copies.contains_key(&id) && self.copies.len() >= copies {
             return Err(RecoveryError::TooMany { limit: copies });
         }
@@ -158,7 +176,14 @@ impl RecoveryStore {
     fn hold_folder(&mut self) -> io::Result<PathBuf> {
         if let Some(folder) = self.held.take_if(|folder| !folder.is_in_place()) {
             // When only the locked file was deleted, the copies are still there.
-            self.held = HeldFolder::take(folder.path())?;
+            match HeldFolder::take(folder.path()) {
+                Ok(Some(held)) => self.held = Some(held),
+                Ok(None) => self.lose_folder(folder.path()),
+                Err(error) => {
+                    tracing::warn!(%error, "the folder with the copies of unsaved changes is lost, so there will be a new one");
+                    self.lose_folder(folder.path());
+                }
+            }
         }
         if let Some(folder) = &self.held {
             return Ok(folder.path().to_path_buf());
@@ -166,6 +191,29 @@ impl RecoveryStore {
         self.copies.clear();
         let folder = self.held.insert(HeldFolder::create_in(&self.folder)?);
         Ok(folder.path().to_path_buf())
+    }
+
+    /// Takes in that others can take the folder at `path` with the copies of this Rustide, which are written anew in another one.
+    fn lose_folder(&mut self, path: &Path) {
+        self.stranded.extend(self.copies.keys().map(|id| (*id, path.join(copy_name(id.get())))));
+    }
+
+    /// Removes the earlier files of the copy `id` from folders that were lost.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error of the operating system when one cannot be removed. It is still known then.
+    fn remove_stranded(&mut self, id: CopyId) -> io::Result<()> {
+        let mut result = Ok(());
+        self.stranded.retain(|(stranded, file)| {
+            let removed = if *stranded == id { remove_if_there(file) } else { return true };
+            let is_left = removed.is_err();
+            if is_left {
+                result = removed;
+            }
+            is_left
+        });
+        result
     }
 }
 

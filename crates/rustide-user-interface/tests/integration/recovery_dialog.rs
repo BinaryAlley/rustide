@@ -400,3 +400,37 @@ fn run_when_nothing_is_offered_should_fail_and_say_so() {
     assert_eq!(shell.status(), "There is no unsaved work to recover.");
     assert_eq!(rows(&shell), Vec::new());
 }
+
+/// Covers RECOVER-042: a document that is closed before it has the text of its copy loses nothing: the copy is kept, and the status bar says so.
+#[test]
+fn recover_when_the_document_is_closed_before_it_is_read_should_keep_the_copy_and_say_so() {
+    // Arrange
+    let files = SolutionOnDisk::new();
+    let waiting = files.write("a.waiting", "a line\n");
+    let shell = shell_after_a_crash(&files, &[(changed_file(&waiting, "a line\n"), "slow\n")]);
+    open_waiting_files_slowly(&shell);
+    shell.run("recovery.recover", &[]);
+    shell.settle();
+    let before = shell.status();
+
+    // Act
+    shell.context.update(|app| shell.documents.update(app, |documents, context| documents.close(&waiting, context))).expect("the document is open");
+    shell.settle();
+
+    // Assert
+    assert!(!before.contains("recovered"), "nothing is decided yet: {before}");
+    assert_eq!(shell.status(), "a.waiting could not be recovered: it was closed. Its copy is kept.");
+    assert_eq!(rows(&shell), [("a.waiting".to_owned(), false, false)]);
+}
+
+/// Lets files that end in `waiting` open in an editor of `shell` that never has read them.
+fn open_waiting_files_slowly(shell: &FileCommandShell) {
+    shell.context.update(|app| {
+        let open = Rc::new(|path: PathBuf, open_app: &mut App| {
+            let view = open_app.new(|context| WaitingView { path, focus_handle: context.focus_handle() });
+            DocumentEntry::new(&view, open_app)
+        });
+        let can_open = |path: &Path| path.extension().is_some_and(|extension| extension == "waiting");
+        register_document_editor(app, DocumentEditorFactory { id: "waiting", can_open, open });
+    });
+}

@@ -19,8 +19,8 @@ struct Exiting {
     works: Vec<ExitWork>,
     /// How far Rustide is.
     progress: ExitProgress,
-    /// Whether the operating system ends Rustide, so that nobody was asked about unsaved changes (EXITING-014).
-    is_ended_by_system: bool,
+    /// Whether nobody was asked about unsaved changes, because there was nobody to ask (EXITING-014, EXITING-021).
+    is_unasked: bool,
     /// Lets features finish when the operating system ends Rustide.
     system_subscription: Option<Subscription>,
 }
@@ -68,10 +68,19 @@ pub fn exit_progress(app: &App) -> ExitProgress {
     app.try_global::<Exiting>().map_or_default(|exiting| exiting.progress)
 }
 
-/// Returns whether the operating system ends Rustide, because the user signs out or shuts down. What features finish then can be another thing, since nobody
-/// was asked about unsaved changes (EXITING-014).
-pub(crate) fn is_ended_by_system(app: &App) -> bool {
-    app.try_global::<Exiting>().is_some_and(|exiting| exiting.is_ended_by_system)
+/// Returns whether Rustide ends without anybody having been asked about unsaved changes: the operating system ends it, or a session without a window is over.
+/// The copies of what is unsaved stay then (RECOVER-006).
+pub(crate) fn is_unasked(app: &App) -> bool {
+    app.try_global::<Exiting>().is_some_and(|exiting| exiting.is_unasked)
+}
+
+/// Exits Rustide as [`exit_rustide`] does, but says that nobody could be asked about what is unsaved, as when a session without a window is over
+/// (EXITING-021). When Rustide is exiting already, this changes nothing.
+pub fn exit_rustide_unasked(app: &mut App) {
+    if exit_progress(app) == ExitProgress::Running {
+        app.default_global::<Exiting>().is_unasked = true;
+        exit_rustide(app);
+    }
 }
 
 /// Exits Rustide, whatever is unsaved. This is the one way out: File > Exit, closing the main window, the answers to the question about unsaved changes, the
@@ -103,7 +112,7 @@ pub(crate) fn watch_system_exit(app: &mut App) {
     let subscription = app.on_app_quit(|quit_app| {
         let progress = exit_progress(quit_app);
         let begun = if progress == ExitProgress::Running {
-            quit_app.default_global::<Exiting>().is_ended_by_system = true;
+            quit_app.default_global::<Exiting>().is_unasked = true;
             start_exiting(quit_app);
             begin_works(quit_app)
         } else {

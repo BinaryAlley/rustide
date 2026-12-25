@@ -13,7 +13,7 @@ use rustide_workspace::{CopiedDocument, CopyOutcome, RecoveryError, RecoveryStor
 use crate::{
     DocumentEntry, DocumentWell, ExitWork, RecoveryService, SettingsRegistry, SolutionService, SolutionState, StatusMessage,
     copy_schedule::CopySchedule,
-    exiting::is_ended_by_system,
+    exiting::is_unasked,
     recovery_keeper::{KeptCopies, RecoveryKeeper},
     recovery_settings::{KEEP_UNSAVED_WORK, copy_interval},
     register_exit_work,
@@ -218,7 +218,7 @@ impl UnsavedWork {
         if let Some(followed) = self.followed.get_mut(&view) {
             followed.schedule.begin(now);
         }
-        let written = self.keeper.ask(move |copies| copies.write(view, &document, &text.to_text()));
+        let written = self.keeper.ask(move |copies| copies.write(view, &document, &text));
         context.spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
             let Ok(outcome) = written.await else { return false };
             let is_written = outcome.is_ok();
@@ -256,22 +256,23 @@ impl UnsavedWork {
         self.wake_up_at(due, context);
     }
 
-    /// Ends to keep copies. After a normal end there are none. When the operating system ends Rustide, nobody was asked about what is unsaved, so the copies
-    /// get the newest texts and stay (RECOVER-006).
+    /// Ends to keep copies. After a normal end there are none. When something is unsaved and nobody was asked about it, the copies get the newest texts and
+    /// stay (RECOVER-006).
     fn finish(&mut self, context: &mut Context<'_, Self>) -> Task<Result<(), String>> {
-        if is_ended_by_system(context) {
+        let mut is_left = false;
+        if is_unasked(context) {
             for (view, followed) in self.followed.iter().filter(|(_, followed)| followed.schedule.is_unsaved()) {
                 if let Some((document, text)) = self.what_to_copy(&followed.entry, context) {
+                    is_left = true;
                     let id = *view;
                     drop(self.keeper.ask(move |copies| {
-                        if let Err(error) = copies.write(id, &document, &text.to_text()) {
+                        if let Err(error) = copies.write(id, &document, &text) {
                             tracing::warn!(%error, "the last unsaved changes of a document are not kept");
                         }
                     }));
                 }
             }
         }
-        let is_left = is_ended_by_system(context);
         self.is_keeping = false;
         self.alarm = None;
         self.followed.clear();
