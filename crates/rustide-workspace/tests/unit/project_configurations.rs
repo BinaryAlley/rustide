@@ -88,6 +88,19 @@ fn read_when_file_names_a_configuration_should_read_it() {
     assert_eq!(configurations.configurations(), ["Debug", "Staging"]);
 }
 
+/// Covers BUILDCONFIG-023: "Any CPU" of a solution is the platform `AnyCPU` of a project, also when the project lists another one first.
+#[test]
+fn resolve_when_the_solution_says_any_cpu_should_find_the_platform_that_projects_call_otherwise() {
+    // Arrange
+    let configurations = ProjectConfigurations::new(vec!["Debug".to_owned()], vec!["x64".to_owned(), "AnyCPU".to_owned()]);
+
+    // Act
+    let resolved = configurations.resolve("Debug", "Any CPU");
+
+    // Assert
+    assert_eq!(resolved, ("Debug".to_owned(), "AnyCPU".to_owned()));
+}
+
 #[test]
 fn resolve_when_pair_is_missing_should_fall_back_to_matching_configuration_then_first() {
     // Arrange

@@ -117,7 +117,7 @@ impl ProjectConfigurations {
     pub fn resolve(&self, configuration: &str, platform: &str) -> (String, String) {
         let first_configuration = self.configurations.first().cloned().unwrap_or_else(|| "Debug".to_owned());
         let first_platform = self.platforms.first().cloned().unwrap_or_else(|| "AnyCPU".to_owned());
-        let exact_platform = self.platforms.iter().find(|known| known.eq_ignore_ascii_case(platform)).cloned();
+        let exact_platform = self.platforms.iter().find(|known| is_same_platform(known, platform)).cloned();
         let named_configuration = self.configurations.iter().find(|known| known.eq_ignore_ascii_case(configuration)).cloned();
         match (named_configuration, exact_platform) {
             (Some(matched_configuration), Some(matched_platform)) => (matched_configuration, matched_platform),
@@ -125,6 +125,12 @@ impl ProjectConfigurations {
             (None, _) => (first_configuration, first_platform),
         }
     }
+}
+
+/// Returns whether `first` and `second` name the same platform. Solutions write "Any CPU" for what projects call `AnyCPU`.
+fn is_same_platform(first: &str, second: &str) -> bool {
+    let is_any = |name: &str| name.eq_ignore_ascii_case("AnyCPU") || name.eq_ignore_ascii_case("Any CPU");
+    first.eq_ignore_ascii_case(second) || (is_any(first) && is_any(second))
 }
 
 /// Returns the property name of `element`, when it is one of the two properties that name the project's configurations or platforms.
