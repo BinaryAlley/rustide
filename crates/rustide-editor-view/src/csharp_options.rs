@@ -21,7 +21,7 @@ const ADVANCED_PAGE: OptionsEntry = OptionsEntry {
     name: "Advanced",
     parent: Some("text-editor.c-sharp"),
     place: Some(GroupPlace::new(400)),
-    search_words: &["highlight", "references", "remarks", "inheritance", "margin", "fading", "unnecessary", "regular expressions", "JSON"],
+    search_words: &["highlight", "references", "remarks", "inheritance", "margin", "fading", "unnecessary", "regular expressions", "JSON", "completion"],
 };
 
 /// A setting on the page.
@@ -54,7 +54,13 @@ const GROUPS: [OptionGroup; 6] = [
         ],
     },
     OptionGroup { heading: "Editor Help", items: &[(PageSetting::Own(&SHOW_REMARKS), "Show remarks in Quick Info")] },
-    OptionGroup { heading: "Regular Expressions", items: &[(PageSetting::OfLanguage("csharp.colorize-regular-expressions"), "Colorize regular expressions")] },
+    OptionGroup {
+        heading: "Regular Expressions",
+        items: &[
+            (PageSetting::OfLanguage("csharp.colorize-regular-expressions"), "Colorize regular expressions"),
+            (PageSetting::Planned, "Show completion list"),
+        ],
+    },
     OptionGroup { heading: "JSON strings", items: &[(PageSetting::OfLanguage("csharp.colorize-json-strings"), "Colorize JSON strings")] },
     OptionGroup {
         heading: "Inheritance Margin",

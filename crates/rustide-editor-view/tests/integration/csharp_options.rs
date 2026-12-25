@@ -35,5 +35,5 @@ fn options_page_when_there_is_no_csharp_language_service_should_show_its_setting
         .filter(|item| item.get("isImplemented") == Some(&json!(false)))
         .filter_map(|item| item.get("label")?.as_str())
         .collect();
-    assert_eq!(planned, ["Fade out unused members", "Colorize regular expressions", "Colorize JSON strings"]);
+    assert_eq!(planned, ["Fade out unused members", "Colorize regular expressions", "Show completion list", "Colorize JSON strings"], "COMPLETION-182");
 }
