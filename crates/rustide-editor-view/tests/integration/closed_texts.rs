@@ -218,10 +218,10 @@ fn copy_when_the_selected_place_is_in_a_closed_file_should_refuse_an_agent_and_l
 
     // Act
     let refused = shell.run_for(AGENT, "symbol-results.copy");
-
-    // Assert
     let after_the_agent = clipboard();
     let copied = shell.run_for(CommandOrigin::User, "symbol-results.copy");
+
+    // Assert
     assert!(matches!(refused, CommandOutcome::Failed { .. }), "{refused:?}");
     assert_eq!((after_the_agent.as_str(), copied), ("before", CommandOutcome::Completed));
     assert!(clipboard().contains(CLOSED_WORD));
