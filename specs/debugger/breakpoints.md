@@ -131,7 +131,8 @@ those of [running-and-stepping.md](running-and-stepping.md).
   height, stays below its line when lines are inserted or deleted above it, and follows its breakpoint to another line
   (decision). Opening it scrolls no further than it takes to show it (decision). Each document has at most one; opening one
   for another breakpoint of the document closes the first, and so does a peek view, as the box closes a peek view (decision;
-  PEEK-018). It closes when its breakpoint is removed or its document closes (decision).
+  PEEK-018). It closes when its breakpoint is removed or its document closes (decision). The button Close has the accent
+  color: fill #403582, no border, its text as in other buttons (operator's capture 2026-12-24-18-49-00).
 - **BREAKPOINT-091** (stage 2) — **Strip and tab** (operator's captures). Above the box is a strip in the color of the text's
   background, with the tab "Breakpoint Settings" and its cross at the right end, as the file's tab of a peek view (PEEK-009).
   The cross closes the box, with the tooltip "Close" (decision). A line in the blue of the peek view closes the box at the top

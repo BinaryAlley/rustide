@@ -322,7 +322,10 @@ All of these are decisions. DIAGTOOLS-149 is kept for this window and not used y
   bars and 10,000 events, each with up to 1,000 characters of its text. Beyond that, neighbors among the oldest three
   quarters of the values and marks are joined, so that about half of these stay, evenly over their time: a value keeps
   the lowest and the highest of them, and a mark the earliest time and the highest generation. The oldest bars and events
-  are left out, and a line above the list says how many events.
+  are left out, and a line above the list says how many events. A text that was cut has one more sign after its 1,000
+  characters, "…", which says so (decision, 2026-12-25). An event is one line: a line break, of which a carriage return
+  with a line feed is one, and every other control character in a text of the program is shown as a space (decision,
+  2026-12-25).
 - **DIAGTOOLS-136** (stage 1) — **The chosen tools are kept** in the settings `debug.diagnostic-tools-cpu-usage` and
   `debug.diagnostic-tools-memory-usage`, both on at first, and the arrangement of the columns of Events in
   `debug.diagnostic-events-columns`. Without memory there are no marks of collections either.
@@ -331,7 +334,8 @@ All of these are decisions. DIAGTOOLS-149 is kept for this window and not used y
 - **DIAGTOOLS-138** (stage 1) — **After the end**, Reset View shows the whole session, as the end itself does.
 - **DIAGTOOLS-139** (stage 1) — **An agent that may not read what the program writes** gets every event without the text of
   exceptions and output. While something is searched for it gets no events and no number of them, because what is found
-  tells what the text is.
+  tells what the text is. What is searched for is not told to it either, because a person types what the program wrote:
+  in the state of the window `search` is null then, and `withheld` names the permission (decision, 2026-12-25).
 - **DIAGTOOLS-140** (stage 1) — **When time runs**: it begins when the program begins to run, so while the debugger starts
   it is 0. It stands still from the moment the debugger tells of a pause, before the calls of the paused thread are
   known, and goes on when the program does. The place of a pause is added to its event when the debugger has told it. A
@@ -365,6 +369,7 @@ All of these are decisions. DIAGTOOLS-149 is kept for this window and not used y
   file, the line, the name of the code and anything that says that there is a source, as if the debugger had told no place. What is searched for is not looked for in them, neither in the list nor in its
   number. The same holds for the box beside the pointer in the state of the window, and `diagnostic-tools.go-to-source` refuses such an event in the words for one without a place. Where the path led when
   the program paused is kept with the event, links followed; until that is known, and when it could not be found out, the place counts as outside. A person sees everything.
+  An agent that was given no folder has none that it may use while no solution is open, so every place is outside for it (decision, 2026-12-25).
 
 ## Measurements
 
