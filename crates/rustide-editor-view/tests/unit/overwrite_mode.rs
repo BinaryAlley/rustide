@@ -3,7 +3,8 @@
 use std::fs;
 
 use gpui::{Context, Entity, EntityInputHandler as _, TestAppContext, Window};
-use rustide_editor::TypingMode;
+use rustide_editor::{Selection, TypingMode};
+use rustide_text::ByteOffset;
 use rustide_theme::Theme;
 use rustide_user_interface::{ActiveTheme, StatusMessage};
 use tempfile::TempDir;
@@ -95,5 +96,71 @@ fn text_input_when_overwriting_should_replace_only_with_the_finished_text() {
             (model.snapshot().to_text(), model.typing_mode())
         });
         assert_eq!((text.as_str(), mode_after), (expected, mode), "{case}");
+    }
+}
+
+/// Covers OVERWRITE-015: with several carets, what is composed can grow and be given up without a loss of the text around it.
+#[test]
+fn text_input_when_composing_at_several_carets_should_lose_nothing_of_the_text() {
+    for mode in [TypingMode::Inserting, TypingMode::Overwriting] {
+        // Arrange
+        let mut context = TestAppContext::single();
+        let (editor, _folder) = open(&context, "abcdef", mode).expect("the file opens");
+        context
+            .update(|app| {
+                editor.update(app, |view, _| {
+                    view.model_mut().map(|model| {
+                        model.set_selection(Selection::caret(ByteOffset::new(0)));
+                        model.add_selection(Selection::caret(ByteOffset::new(3)));
+                    })
+                })
+            })
+            .expect("the text is open");
+        let window = context.add_empty_window();
+
+        // Act
+        window.update(|window, app| {
+            editor.update(app, |view, view_context| {
+                view.replace_and_mark_text_in_range(None, "k", None, window, view_context);
+                view.replace_and_mark_text_in_range(None, "kk", None, window, view_context);
+            });
+        });
+
+        // Assert
+        let text = editor.read_with(window, |view, _| view.model().map(|model| model.snapshot().to_text())).unwrap_or_default();
+        assert_eq!(text.replace('k', ""), "abcdef", "{mode:?}: {text}");
+    }
+}
+
+/// Covers OVERWRITE-011, OVERWRITE-015 and EDITOR-131: on a new line, what is composed keeps the indentation at which the caret stands.
+#[test]
+fn text_input_when_composing_at_the_indentation_of_an_empty_line_should_keep_the_indentation() {
+    for mode in [TypingMode::Inserting, TypingMode::Overwriting] {
+        // Arrange
+        let mut context = TestAppContext::single();
+        let (editor, _folder) = open(&context, "    abc\n", mode).expect("the file opens");
+        context
+            .update(|app| {
+                editor.update(app, |view, _| {
+                    let model = view.model_mut()?;
+                    model.set_selection(Selection::caret(ByteOffset::new(7)));
+                    model.insert_newline().map_err(|error| error.to_string())
+                })
+            })
+            .expect("a new line begins");
+        let window = context.add_empty_window();
+
+        // Act
+        window.update(|window, app| {
+            editor.update(app, |view, view_context| {
+                view.replace_and_mark_text_in_range(None, "k", None, window, view_context);
+                view.replace_and_mark_text_in_range(None, "ka", None, window, view_context);
+                view.replace_text_in_range(None, "\u{304b}", window, view_context);
+            });
+        });
+
+        // Assert
+        let text = editor.read_with(window, |view, _| view.model().map(|model| model.snapshot().to_text())).unwrap_or_default();
+        assert_eq!(text, "    abc\n    \u{304b}\n", "{mode:?}");
     }
 }
