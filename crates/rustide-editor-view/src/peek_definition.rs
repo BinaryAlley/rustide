@@ -13,8 +13,8 @@ use rustide_language::{LanguageServiceError, SymbolLocation, SymbolLocations, Sy
 use rustide_text::{ByteOffset, LineIndex, TextVersion};
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, AgentConnections, CommandDispatcher, FileAccess, Setting, SettingsRegistry, StatusMessage, TooltipView, icon, main_document_well,
-    menu_rows_state, open_at_place, open_document, save_document, text_width, to_color, to_pixels,
+    ActiveTheme, AgentConnections, CommandDispatcher, FileAccess, Setting, SettingsRegistry, StatusMessage, TooltipView, main_document_well, menu_rows_state,
+    open_at_place, open_document, save_document, text_width, to_color,
 };
 use rustide_workspace::SourcePosition;
 use serde_json::{Value, json};
@@ -25,6 +25,7 @@ use crate::{
     editor_commands::{KEY_CONTEXT, document_editor, target_editor},
     editor_view::report,
     embedded_editor::{EmbeddedEditor, EmbeddedStrip},
+    embedded_tab::{EmbeddedTabButton, embedded_strip_row, embedded_tab},
     selection_count::with_selection_count,
     split_editor::{EditorSplit, SplitPane},
 };
@@ -546,6 +547,11 @@ impl EditorView {
         Ok(())
     }
 
+    /// Forgets the peek view, whose room something else took (PEEK-018).
+    pub(crate) fn forget_peek(&mut self) {
+        self.peek = None;
+    }
+
     /// Returns where the caret is, as a line counted from 1 and a column in UTF-16 code units counted from 1.
     fn caret_place(&self) -> Option<SourcePosition> {
         let model = self.model()?;
@@ -653,51 +659,18 @@ fn render_strip(shown: &PeekStrip, window: &mut Window, app: &mut App) -> AnyEle
         + f32::from(text_width(window, &theme, &shown.file))
         + 2.0 * (metrics.peek_tab_button_gap.get() + metrics.icon_size.get());
     let dots = (shown.dots.len() > 1).then(|| render_dots(shown, tab_width, &theme));
-    div()
-        .size_full()
-        .flex()
-        .items_center()
-        .justify_end()
-        .font_family(theme.fonts.user_interface_family)
-        .text_size(to_pixels(theme.fonts.user_interface_size))
-        .children(dots)
-        .child(render_file_tab(shown, &theme, window))
-        .into_any_element()
+    embedded_strip_row(&theme).children(dots).child(render_file_tab(shown, window, app)).into_any_element()
 }
 
 /// Draws the tab of the file in the strip: its name, the button that promotes and the button that closes (PEEK-009).
-fn render_file_tab(shown: &PeekStrip, theme: &Theme, window: &Window) -> AnyElement {
-    let (colors, metrics) = (&theme.colors, &theme.metrics);
-    let frame = px(metrics.embedded_editor_frame.get());
-    let button = |name: &'static str, icon_name: &'static str, tooltip: &'static str, command: CommandId| {
-        div()
-            .id(name)
-            .debug_selector(move || name.to_owned())
-            .flex_none()
-            .tooltip(TooltipView::builder(tooltip))
-            .child(icon(icon_name, window))
-            .on_click(move |_, _, click_app| run_in_strip(command, &CommandArguments::default(), click_app))
+fn render_file_tab(shown: &PeekStrip, window: &Window, app: &App) -> AnyElement {
+    let button = |name, icon, tooltip, command| {
+        EmbeddedTabButton::new(name, icon, tooltip, move |click_app| run_in_strip(command, &CommandArguments::default(), click_app))
     };
     let buttons = [button("peek-promote", "promote-to-document", "Promote to Document", PEEK_PROMOTE), button("peek-close", "close", "Close", PEEK_CLOSE)];
-    div()
-        .id("peek-file-tab")
-        .debug_selector(|| "peek-file-tab".to_owned())
-        .flex_none()
-        .h_full()
-        .flex()
-        .items_center()
-        .gap(px(metrics.peek_tab_button_gap.get()))
-        .px(px(metrics.peek_tab_text_inset.get()))
-        .bg(to_color(colors.peek_tab_fill))
-        .border_t(frame)
-        .border_l(frame)
-        .border_r(frame)
-        .border_color(to_color(colors.embedded_editor_frame))
-        .text_color(to_color(colors.peek_tab_text))
+    embedded_tab("peek-file-tab", shown.file.clone(), buttons, window, app)
         .tooltip(TooltipView::builder(shown.path.clone()))
         .on_mouse_down(MouseButton::Right, open_tab_menu)
-        .child(shown.file.clone())
-        .children(buttons)
         .into_any_element()
 }
 

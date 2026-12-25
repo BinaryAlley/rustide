@@ -14,6 +14,7 @@ mod editing_settings;
 mod editor_context_menu;
 mod editor_fixture;
 mod editor_options;
+mod embedded_box;
 mod failed_classification;
 mod file_encodings;
 mod followed_settings;

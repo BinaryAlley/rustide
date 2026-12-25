@@ -43,7 +43,17 @@ fn run_on(shell: &BreakpointsShell, id: &'static str, line: u32, pairs: &[(&str,
 
 /// Returns what the state tells of the settings of the breakpoint on `line`, without what it tells of every breakpoint.
 fn settings_on(shell: &BreakpointsShell, line: u32) -> Map<String, Value> {
-    let entry = shell.breakpoints().into_iter().find(|entry| entry.get("line") == Some(&json!(line)));
+    settings_of(shell, |entry| entry.get("line") == Some(&json!(line)))
+}
+
+/// Returns the same for the breakpoint that begins at `character` of line 5.
+fn settings_at(shell: &BreakpointsShell, character: u32) -> Map<String, Value> {
+    settings_of(shell, |entry| (entry.get("line"), entry.get("character")) == (Some(&json!(5)), Some(&json!(character))))
+}
+
+/// Returns the same for the first breakpoint whose entry `is_wanted`.
+fn settings_of(shell: &BreakpointsShell, is_wanted: impl Fn(&Value) -> bool) -> Map<String, Value> {
+    let entry = shell.breakpoints().into_iter().find(is_wanted);
     let mut fields = entry.as_ref().and_then(Value::as_object).cloned().unwrap_or_default();
     fields.retain(|name, _| !["file", "line", "character", "isEnabled", "binding", "hits"].contains(&name.as_str()));
     fields
@@ -226,6 +236,90 @@ fn state_when_the_awaited_breakpoint_is_in_another_folder_should_not_name_it_to_
     let (for_the_user, for_the_agent) = (read(CommandOrigin::User), read(AGENT));
     assert!(for_the_user.contains("waitsFor"), "state: {for_the_user}");
     assert!(for_the_agent.contains("Cart.cs") && !for_the_agent.contains("waitsFor") && !for_the_agent.contains("Till"), "state: {for_the_agent}");
+}
+
+/// Covers BREAKPOINT-105: with the character each command acts on the breakpoint that begins there alone, and without it on all of the line.
+#[test]
+fn commands_when_the_character_is_given_should_change_that_breakpoint_alone() {
+    // Arrange
+    let shell = shell_with_breakpoints().expect("the shell can be set up");
+    shell.set_on_part(5, 12, 14);
+    let cart = shell.cart().to_string_lossy().into_owned();
+    let cases: [Case<'_, ()>; 4] = [
+        (CONDITIONS, &[("expression", "isFull")], ()),
+        (ACTION, &[("message", "here")], ()),
+        (ONCE_HIT, &[("on", "true")], ()),
+        (DEPENDENCY, &[("awaitedFile", &cart), ("awaitedLine", "7")], ()),
+    ];
+    let are_plain = || (settings_at(&shell, 9).is_empty(), settings_at(&shell, 12).is_empty());
+
+    for (command, arguments, ()) in cases {
+        // Act
+        let outcome = run_on(&shell, command, 5, &[arguments, &[("character", "12")]].concat());
+        let after_one = are_plain();
+        run_on(&shell, command, 5, arguments);
+        let after_all = are_plain();
+        run_on(&shell, command, 5, &[]);
+
+        // Assert
+        assert_eq!(outcome, CommandOutcome::Completed, "{command}, status: {}", shell.status());
+        assert_eq!((after_one, after_all, are_plain()), ((true, false), (false, false), (true, true)), "{command}");
+    }
+}
+
+/// Covers BREAKPOINT-105: a character at which no breakpoint begins, or that is no number from one on, is refused, and nothing changes.
+#[test]
+fn commands_when_no_breakpoint_begins_at_the_character_should_refuse_it() {
+    // Arrange
+    let shell = shell_with_breakpoints().expect("the shell can be set up");
+
+    for character in ["10", "0", "somewhere"] {
+        // Act
+        let outcome = run_on(&shell, ONCE_HIT, 5, &[("on", "true"), ("character", character)]);
+
+        // Assert
+        assert!(matches!(&outcome, CommandOutcome::Failed { message } if message.contains("character")), "character {character}: {outcome:?}");
+        assert_eq!(settings_on(&shell, 5), Map::new(), "character {character}");
+    }
+}
+
+/// Covers BREAKPOINT-105: a character without a file and a line names nothing.
+#[test]
+fn commands_when_the_character_stands_alone_should_refuse_it() {
+    // Arrange
+    let shell = shell_with_breakpoints().expect("the shell can be set up");
+    shell.open_cart();
+    shell.put_caret("count");
+
+    // Act
+    let outcome = shell.run(ONCE_HIT, &[("on", "true"), ("character", "9")]);
+
+    // Assert
+    assert!(matches!(&outcome, CommandOutcome::Failed { message } if message.contains("character")), "outcome: {outcome:?}");
+    assert_eq!(settings_on(&shell, 5), Map::new());
+}
+
+/// Covers BREAKPOINT-105: the breakpoint that another one waits for can be named with its character. That it is this one and not the first of the line shows in
+/// that the first may wait for line 7 then, which would be a circle otherwise.
+#[test]
+fn set_dependency_when_the_awaited_character_is_given_should_wait_for_that_breakpoint() {
+    // Arrange
+    let shell = shell_with_breakpoints().expect("the shell can be set up");
+    shell.set_on_part(5, 12, 14);
+    let cart = shell.cart().to_string_lossy().into_owned();
+    let wait_for = |character| run_on(&shell, DEPENDENCY, 7, &[("awaitedFile", &cart), ("awaitedLine", "5"), ("awaitedCharacter", character)]);
+
+    // Act
+    let refused = wait_for("11");
+    let outcome = wait_for("12");
+    let first = run_on(&shell, DEPENDENCY, 5, &[("character", "9"), ("awaitedFile", &cart), ("awaitedLine", "7")]);
+    let alone = run_on(&shell, DEPENDENCY, 7, &[("awaitedCharacter", "12")]);
+
+    // Assert
+    assert!(matches!(refused, CommandOutcome::Failed { .. }), "outcome: {refused:?}");
+    assert_eq!((outcome, first), (CommandOutcome::Completed, CommandOutcome::Completed), "status: {}", shell.status());
+    assert!(matches!(alone, CommandOutcome::Failed { .. }), "outcome: {alone:?}");
+    assert!(settings_on(&shell, 7).contains_key("waitsFor") && settings_at(&shell, 9).contains_key("waitsFor"));
 }
 
 /// Runs the command `id` for `line` of the file of `shell` for an agent, to which the user has given exactly the permissions called `names_on`.

@@ -363,7 +363,7 @@ fn menu_when_rows_are_selected_should_have_the_rows_of_the_capture() {
         "Go To Source Code",
         "!Go To Disassembly",
         "-",
-        "!Settings...",
+        "Settings...",
         "Edit labels...",
         "-",
         "Export selected...",

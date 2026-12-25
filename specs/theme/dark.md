@@ -628,6 +628,19 @@ For the specs in [../debugger/](../debugger/running-and-stepping.md). Each is it
 - **THEMEDARK-661** — Search box of the Breakpoints window: 296 px, narrower when there is less room (observed).
 - **THEMEDARK-662** — The dialogs of the Breakpoints window (BREAKPOINT-067, BREAKPOINT-069): 790 px wide (observed for New Breakpoint Group),
   otherwise as the other dialogs with a text box (decision).
+- **THEMEDARK-680** — Breakpoint Settings, rows (operator's captures of 2026-12-24): 15 px above the first row and 21 px below the
+  button; rows of the location, of a condition, of the message and of Continue code execution 22 px, that of Add condition
+  24 px, those of the other check boxes 26 px, 5 px between the conditions and Actions, 10 px above the button.
+- **THEMEDARK-681** — Breakpoint Settings, columns (operator's captures): content 19 px from the left edge, the lists of a
+  condition 69 px; list of the kinds 176 px, of the comparisons 126 px, text box 503 px and narrower when there is less room,
+  list of the breakpoints 301 px, 5 px between two controls and 14 px before the last list.
+- **THEMEDARK-682** — Button Close (operator's captures): 75 × 23 px, in the look of the default button of a dialog
+  (THEMEDARK-185) while a text is edited or nothing was saved yet, otherwise in that of a plain one.
+- **THEMEDARK-683** — Strip and tab of Breakpoint Settings: as those of the peek view (THEMEDARK-401, THEMEDARK-402).
+- **THEMEDARK-684** — A list of Breakpoint Settings whose row is taken over has neither fill nor border; the text is in the color of
+  links (operator's capture 2026-12-24-18-59-10).
+- **THEMEDARK-685** — Wrong input in Breakpoint Settings (decision): border and reason in the color of a wrong field
+  (THEMEDARK-302).
 
 ### Code coverage
 

@@ -7,14 +7,14 @@ use std::rc::Rc;
 use gpui::{App, Context, Entity};
 use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandParameter, ParameterKind};
 use rustide_user_interface::{
-    ColumnSorting, CommandDispatcher, CommandHandler, DocumentWell, FileAccess, SelectionChange, SettingsRegistry, SortDirection, StatusMessage, open_at_place,
-    register_column_commands,
+    ColumnSorting, CommandDispatcher, CommandHandler, DocumentWell, SelectionChange, SettingsRegistry, SortDirection, register_column_commands,
 };
 
 use crate::{
     breakpoint_column::{BreakpointColumn, COLUMNS_SETTING, arranged_columns},
     breakpoint_commands::SWITCHES_ON,
     breakpoints_view::BreakpointsView,
+    checked_opening::open_source,
     open_menu::OpenMenu,
     row_argument::{CHARACTER_PARAMETER, FILE_PARAMETER, GROUP_PARAMETER, LINE_PARAMETER, RowArgument},
     words_dialog::open_words_dialog,
@@ -315,27 +315,7 @@ fn register_go_to_source(app: &mut App, view: &Entity<BreakpointsView>, document
         };
         let listed = id.and_then(|id| this.service().read(handler_app).get(id)).ok_or(NOTHING_SELECTED)?;
         let (path, start) = (listed.breakpoint.path.clone(), listed.breakpoint.statement.start);
-        let access = FileAccess::now(handler_app);
-        if access.is_unrestricted() {
-            return open_at_place(&opened_in, &path, Some(start..start), handler_app);
-        }
-        // Where the path leads now only the disk knows, and asking it takes time (BREAKPOINT-055).
-        let (origin, well) = (CommandDispatcher::origin(handler_app), opened_in.clone());
-        let checked = path.clone();
-        let check = handler_app.background_executor().spawn(async move { access.check_on_disk(&checked) });
-        handler_app
-            .spawn(async move |task_app| {
-                let outcome = check.await;
-                task_app.update(|open_app| {
-                    let opened = outcome
-                        .and_then(|()| CommandDispatcher::run_for(open_app, origin, |agent_app| open_at_place(&well, &path, Some(start..start), agent_app)));
-                    if let Err(reason) = opened {
-                        StatusMessage::set(open_app, reason);
-                    }
-                });
-            })
-            .detach();
-        Ok(())
+        open_source(&opened_in, &path, start, handler_app)
     });
     let command = in_window(GO_TO_SOURCE, "Go To Source Code", "Alt+F9, S").with_icon("go-to-source-code").with_parameters(PLACE_PARAMETERS);
     CommandDispatcher::register(app, command, Some(go))?;

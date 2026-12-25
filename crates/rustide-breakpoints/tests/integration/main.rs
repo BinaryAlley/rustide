@@ -13,3 +13,6 @@ mod breakpoints_window_view;
 mod changing_all;
 mod condition_commands;
 mod condition_limits;
+mod inserting_breakpoints;
+mod settings_box;
+mod settings_box_limits;

@@ -1,5 +1,4 @@
-//! The commands for the breakpoints of one line (BREAKPOINT-002, BREAKPOINT-020, BREAKPOINT-050, BREAKPOINT-053), and those for the later parts of a
-//! breakpoint, which do nothing yet.
+//! The commands for the breakpoints of one line (BREAKPOINT-002, BREAKPOINT-020, BREAKPOINT-050, BREAKPOINT-053).
 
 use std::rc::Rc;
 
@@ -10,7 +9,6 @@ use rustide_user_interface::{BreakpointId, BreakpointService, CommandDispatcher,
 use crate::{
     breakpoint_target::{BreakpointTarget, PLACE_PARAMETERS},
     statement_search::find_statement,
-    window_commands::BREAKPOINTS_KEY_CONTEXT,
 };
 
 /// Sets a breakpoint on a line, or removes the ones there.
@@ -25,11 +23,11 @@ const ENABLE: CommandId = CommandId::new("debug.enable-breakpoint");
 const DISABLE: CommandId = CommandId::new("debug.disable-breakpoint");
 /// Switches the breakpoints of a line off, or on when all of them are off.
 pub(crate) const SWITCH: CommandId = CommandId::new("debug.switch-breakpoint");
-/// Opens the settings of a breakpoint; it does nothing yet (BREAKPOINT-030).
+/// Opens the settings of a breakpoint (BREAKPOINT-102).
 pub(crate) const SETTINGS: CommandId = CommandId::new("debug.breakpoint-settings");
-/// Opens the conditions of a breakpoint; it does nothing yet (BREAKPOINT-030).
+/// Opens the settings of a breakpoint with a condition to edit (BREAKPOINT-102).
 pub(crate) const CONDITIONS: CommandId = CommandId::new("debug.breakpoint-conditions");
-/// Opens the actions of a breakpoint; it does nothing yet (BREAKPOINT-030).
+/// Opens the settings of a breakpoint with a message to edit (BREAKPOINT-102).
 pub(crate) const ACTIONS: CommandId = CommandId::new("debug.breakpoint-actions");
 /// Changes the labels of the breakpoints of a line (BREAKPOINT-069).
 pub(crate) const LABELS: CommandId = CommandId::new("debug.edit-breakpoint-labels");
@@ -39,13 +37,6 @@ pub(crate) const NEW_GROUP: CommandId = CommandId::new("debug.add-to-new-breakpo
 pub(crate) const ADD_TO_GROUP: CommandId = CommandId::new("debug.add-to-breakpoint-group");
 /// Writes the breakpoints of a line to a file (BREAKPOINT-071).
 pub(crate) const EXPORT: CommandId = CommandId::new("debug.export-breakpoint");
-
-/// The commands that do nothing yet.
-const LATER_COMMANDS: [Command; 3] = [
-    Command::new(SETTINGS, "Settings").with_shortcut("F2").with_shortcut_context(BREAKPOINTS_KEY_CONTEXT),
-    Command::new(CONDITIONS, "Conditions...").with_shortcut("Alt+F9, C"),
-    Command::new(ACTIONS, "Actions..."),
-];
 
 /// What an agent needs to switch a breakpoint on (BREAKPOINT-088).
 pub(crate) const SWITCHES_ON: AgentAccess =
@@ -168,9 +159,6 @@ pub(crate) fn register_breakpoint_commands(
     service: &Entity<BreakpointService>,
     documents: &Entity<DocumentWell>,
 ) -> Result<(), RegistrationError> {
-    for command in LATER_COMMANDS {
-        CommandDispatcher::register_placeholder(app, command)?;
-    }
     let commands = BreakpointCommands { service: service.clone(), documents: documents.clone() };
     let toggling = commands.clone();
     let toggle = Command::new(TOGGLE, "Toggle Breakpoint").with_shortcut("F9").with_parameters(PLACE_PARAMETERS);

@@ -1,7 +1,7 @@
 //! The editor view drawn with gpui, and the text document editor that opens files in it.
 //!
-//! A feature shows an editor between the lines of another one through the editor decoration [`EmbeddedEditor`], whose documentation is the contract of
-//! that extension point.
+//! A feature shows an editor between the lines of another one through the editor decoration [`EmbeddedEditor`], and controls of its own through the
+//! decoration [`EmbeddedBox`]. Their documentation is the contract of these extension points.
 
 mod bracket_colors;
 mod bracket_marks;
@@ -34,8 +34,11 @@ mod editor_render;
 mod editor_surface;
 mod editor_undo;
 mod editor_view;
+mod embedded_box;
 mod embedded_drag;
 mod embedded_editor;
+mod embedded_part;
+mod embedded_tab;
 mod failed_requests;
 mod focused_commands;
 mod followed_settings;
@@ -89,8 +92,10 @@ mod white_space_marks;
 mod whole_text_request;
 
 pub use editor_view::EditorView;
+pub use embedded_box::EmbeddedBox;
 pub use embedded_drag::EmbeddedResize;
 pub use embedded_editor::{EmbeddedEditor, EmbeddedStrip, EmbeddedStripContent};
+pub use embedded_tab::{EmbeddedTabButton, embedded_strip_row, embedded_tab};
 pub use language_support::{LanguageSupport, new_file_contents_for, register_language};
 pub use structure_providers::StructureProviders;
 pub use symbol_results_window::register_symbol_results_window;

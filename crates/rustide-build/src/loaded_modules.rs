@@ -7,10 +7,10 @@ use std::{
 
 use gpui::{App, AppContext as _, Context, Entity, Subscription};
 use rustide_platform::can_be_local_file;
-use rustide_user_interface::{DebugPhase, DebugService, DebuggedModule, SettingsRegistry};
+use rustide_user_interface::{DebugPhase, DebugService, DebuggedModule, REQUIRE_MATCHING_SOURCE, SettingsRegistry};
 
 use crate::{
-    debugger_options::{MY_CODE_ONLY, REQUIRE_MATCHING_SOURCE, WARN_WITHOUT_MY_CODE},
+    debugger_options::{MY_CODE_ONLY, WARN_WITHOUT_MY_CODE},
     source_comparison::SourceComparison,
 };
 

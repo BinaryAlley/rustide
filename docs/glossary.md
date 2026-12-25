@@ -46,6 +46,8 @@ this list (see `docs/technical/templates/RustConventions.md`).
 - **Embedded editor**: an editor that a feature puts into a row gap of another editor, its **host**, to show a file there (`EmbeddedEditor`). While its
   file is open in a document tab it **follows** that document's text; otherwise it reads the file itself. In a split editor it is in one pane, and
   the other pane shows the row gap as an **empty room**.
+- **Embedded box**: a view of a feature in such a row gap that is no editor (`EmbeddedBox`), such as a form about its line. An
+  editor has one embedded thing at a time.
 - **Peek view**: the embedded editor of Peek Definition with the strip above it. Each definition peeked in it is an **entry**, shown as a dot.
 - **Outlining**: collapsing and expanding regions. A **collapsed** region shows as its header row with a box standing
   for the hidden text.
@@ -445,6 +447,8 @@ this list (see `docs/technical/templates/RustConventions.md`).
 - **Label**, **breakpoint group**: words that the user gives a breakpoint to find it by, and a name under which the user puts
   several together, to switch them on and off at once. A group can be empty, and a breakpoint is in one group at most. The
   breakpoints of a solution with their groups are its **kept breakpoints** (`KeptBreakpoints`).
+- **Settings box**: the embedded box Breakpoint Settings of one breakpoint (`SettingsBox`). A condition or a message in it is
+  edited until its text is **taken over**, which means that the command for it has saved it.
 - **Shared breakpoints file**: a file with breakpoints that the user exports and somebody imports (`SharedBreakpointsFile`). Its
   paths go from the folder of the solution, and what is in it is not trusted.
 - **Pause place**: a place in a source text at which a program can pause, such as a statement or the brace of a block. The

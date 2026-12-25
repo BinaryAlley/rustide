@@ -1,4 +1,4 @@
-//! What the pointer does with breakpoints in the margin (BREAKPOINT-001, BREAKPOINT-015, BREAKPOINT-020, BREAKPOINT-068).
+//! What the pointer does with breakpoints in the margin (BREAKPOINT-001, BREAKPOINT-015, BREAKPOINT-020, BREAKPOINT-068, BREAKPOINT-100).
 
 use std::{path::Path, rc::Rc};
 
@@ -11,6 +11,7 @@ use crate::{
     breakpoint_commands::{ACTIONS, ADD_TO_GROUP, CONDITIONS, EXPORT, LABELS, NEW_GROUP, REMOVE, SWITCH, TOGGLE},
     breakpoint_target::{FILE, LINE, breakpoints_on},
     breakpoints_view::BreakpointsView,
+    inserting_breakpoints::inserting_menu,
     window_menus::{GROUP_MENU, group_menu},
 };
 
@@ -24,13 +25,13 @@ pub(crate) fn switch_word(there: &[&ListedBreakpoint]) -> &'static str {
     if there.iter().any(|listed| listed.breakpoint.is_enabled) { "Disable" } else { "Enable" }
 }
 
-/// Returns the rows of the menu of the dot beside `line` of the file at `path`, or none when no breakpoint begins there.
+/// Returns the rows of the menu of the margin beside `line` of the file at `path`: that of the dot, or that which sets a breakpoint when none begins there.
 fn menu_rows(view: &BreakpointsView, path: &Path, line: u32, app: &App) -> Vec<MenuItem> {
     let there = breakpoints_on(view.service().read(app), path, line);
-    if there.is_empty() {
-        return Vec::new();
-    }
     let row = |id: CommandId| MenuCommandRow::new(id).with_argument(FILE, &path.to_string_lossy()).with_argument(LINE, &line.to_string());
+    if there.is_empty() {
+        return inserting_menu(row);
+    }
     let switch = row(SWITCH).with_own_label(format!("{} Breakpoint", switch_word(&there)));
     let command = |id| MenuItem::CommandRow(row(id));
     let ids: Vec<BreakpointId> = there.iter().map(|listed| listed.id).collect();
