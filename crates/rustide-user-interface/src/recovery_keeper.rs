@@ -1,13 +1,20 @@
 //! The [`RecoveryKeeper`] type.
 
-use std::{collections::HashMap, time::SystemTime};
+use std::{
+    collections::HashMap,
+    mem,
+    time::{Duration, SystemTime},
+};
 
 use async_channel::{Receiver, Sender};
 use futures_channel::oneshot;
-use gpui::{App, AppContext as _, EntityId, Task};
+use gpui::{App, AppContext as _, BackgroundExecutor, EntityId, FutureExt as _, Task};
 use rustide_workspace::{CopiedDocument, CopyDiskState, CopyId, CopyOutcome, LeftCopies, LeftCopy, LeftCopyId, RecoveryError, RecoveryStore};
 
 use crate::offered_copy::OfferedCopy;
+
+/// How long it takes until a copy that could not be removed is tried again (RECOVER-006).
+const REMOVAL_PAUSE: Duration = Duration::from_secs(10);
 
 /// Something to do with the copies.
 type KeeperOrder = Box<dyn FnOnce(&mut KeptCopies) + Send>;
@@ -31,6 +38,8 @@ pub(crate) struct KeptCopies {
     pub(crate) store: RecoveryStore,
     /// Which copy belongs to the document in which view.
     ids: HashMap<EntityId, CopyId>,
+    /// The copies that belong to no document any more and could not be removed yet.
+    unremoved: Vec<CopyId>,
     /// The copies that others have left behind, while the user is asked about them or gets them back. Nobody else offers them meanwhile (RECOVER-021).
     left: LeftCopies,
 }
@@ -48,8 +57,8 @@ impl RecoveryKeeper {
     /// Starts the task, which keeps the copies in `store`.
     pub(crate) fn new(store: RecoveryStore, app: &App) -> Self {
         let (orders, ordered) = async_channel::unbounded();
-        let copies = KeptCopies { store, ids: HashMap::new(), left: LeftCopies::default() };
-        Self { _task: app.background_spawn(follow_orders(copies, ordered)), orders }
+        let copies = KeptCopies { store, ids: HashMap::new(), unremoved: Vec::new(), left: LeftCopies::default() };
+        Self { _task: app.background_spawn(follow_orders(copies, ordered, app.background_executor().clone())), orders }
     }
 
     /// Lets the task do `work` when everything before it is done, and returns what gives its result.
@@ -66,13 +75,12 @@ impl RecoveryKeeper {
         answered
     }
 
-    /// Removes the copy of the document in `view`, if there is one.
+    /// Removes the copy of the document in `view`, if there is one, as soon as that is possible (RECOVER-006).
     pub(crate) fn remove(&self, view: EntityId) {
         drop(self.ask(move |copies| {
-            if let Some(id) = copies.ids.remove(&view)
-                && let Err(error) = copies.store.remove(id)
-            {
-                tracing::warn!(%error, "a copy of changes that are saved or given up could not be removed");
+            if let Some(id) = copies.ids.remove(&view) {
+                copies.unremoved.push(id);
+                copies.remove_unneeded();
             }
         }));
     }
@@ -89,14 +97,30 @@ impl KeptCopies {
         self.store.write(id, document, text, SystemTime::now())
     }
 
-    /// Removes all copies of this Rustide.
+    /// Removes all copies of this Rustide. Those that cannot be removed now are tried again while this lives.
     ///
     /// # Errors
     ///
     /// Returns the error of [`RecoveryStore::remove_all`].
     pub(crate) fn remove_all(&mut self) -> Result<(), RecoveryError> {
-        self.ids.clear();
-        self.store.remove_all()
+        self.unremoved.extend(mem::take(&mut self.ids).into_values());
+        let removed = self.store.remove_all();
+        if removed.is_ok() {
+            self.unremoved.clear();
+        }
+        removed
+    }
+
+    /// Removes the copies that belong to no document any more. What another program has open stays until the next time.
+    fn remove_unneeded(&mut self) {
+        let store = &mut self.store;
+        self.unremoved.retain(|id| {
+            let removed = store.remove(*id);
+            if let Err(error) = &removed {
+                tracing::warn!(%error, "a copy of changes that are saved or given up cannot be removed yet");
+            }
+            removed.is_err()
+        });
     }
 
     /// Looks for the copies that others have left behind and holds them until [`Self::release_left`]. Those go that the user decided against more than `days`
@@ -153,9 +177,25 @@ impl KeptCopies {
     }
 }
 
-/// Does what is `ordered` with `copies`, one after the other.
-async fn follow_orders(mut copies: KeptCopies, ordered: Receiver<KeeperOrder>) {
-    while let Ok(order) = ordered.recv().await {
+/// Does what is `ordered` with `copies`, one after the other. While there are copies that could not be removed, it tries again whenever `executor` says that a
+/// while has passed, however many orders come meanwhile.
+async fn follow_orders(mut copies: KeptCopies, ordered: Receiver<KeeperOrder>, executor: BackgroundExecutor) {
+    let mut next_removal = None;
+    loop {
+        let order = if copies.unremoved.is_empty() {
+            next_removal = None;
+            ordered.recv().await
+        } else {
+            let now = executor.now();
+            let wait = next_removal.get_or_insert(now + REMOVAL_PAUSE).saturating_duration_since(now);
+            let Ok(order) = ordered.recv().with_timeout(wait, &executor).await else {
+                copies.remove_unneeded();
+                next_removal = None;
+                continue;
+            };
+            order
+        };
+        let Ok(order) = order else { return };
         order(&mut copies);
     }
 }
