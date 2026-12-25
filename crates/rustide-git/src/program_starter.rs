@@ -3,7 +3,7 @@
 use std::{fmt, io, path::Path};
 
 /// Starts the programs that the operating system uses to show a folder or open a terminal in it. [`SystemProgramStarter`] does it with the installed
-/// operating system's programs; tests give a stand-in.
+/// operating system's programs. It has to be asked for: without a starter of its own a service starts nothing.
 pub trait ProgramStarter: fmt::Debug + Send + Sync {
     /// Starts the system's file manager to show `folder`.
     ///
@@ -42,5 +42,30 @@ impl ProgramStarter for SystemProgramStarter {
 
     fn open_in_browser(&self, url: &str) -> io::Result<()> {
         rustide_platform::open_url(url)
+    }
+}
+
+/// Starts nothing, and says so. A service has it until it is given something else.
+#[derive(Debug, Default, Clone, Copy)]
+pub(crate) struct NoProgramStarter;
+
+impl NoProgramStarter {
+    /// Returns why no program is started.
+    fn refusal() -> io::Error {
+        io::Error::new(io::ErrorKind::Unsupported, "this Rustide starts no other programs")
+    }
+}
+
+impl ProgramStarter for NoProgramStarter {
+    fn open_in_file_manager(&self, _: &Path) -> io::Result<()> {
+        Err(Self::refusal())
+    }
+
+    fn open_in_terminal(&self, _: &Path) -> io::Result<()> {
+        Err(Self::refusal())
+    }
+
+    fn open_in_browser(&self, _: &str) -> io::Result<()> {
+        Err(Self::refusal())
     }
 }

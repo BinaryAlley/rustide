@@ -26,7 +26,7 @@ use crate::{
     ALLOW_FORCE_PUSH, ASK_BEFORE_USING_UNSAVED_FILES, COMMIT_ALL_INCLUDES_NEW_FILES, ChangeKind, ChangeSection, CommitFile, CommitScope,
     DOWNLOAD_AUTHOR_IMAGES, FailureReason, GitOperation, GitServiceOptions, OngoingOperationKind, OperationOutcome, OperationProgress, OperationReport,
     OperationRunner, RepositoryPath, RepositoryReader, RepositoryReading, RepositorySnapshot, ResetMode, SHOW_TOOLBAR_FETCH, SHOW_TOOLBAR_PULL,
-    SHOW_TOOLBAR_PUSH, SHOW_TOOLBAR_SYNC, Stash, StashKind, StashReapply, SwitchKind, SystemProgramStarter,
+    SHOW_TOOLBAR_PUSH, SHOW_TOOLBAR_SYNC, Stash, StashKind, StashReapply, SwitchKind,
     author_image_downloader::AuthorImageDownloader,
     author_picture_url::{PictureAddress, normalized_email},
     author_pictures::{AuthorPictureCommit, AuthorPictures, picture_from_bytes},
@@ -634,7 +634,6 @@ impl GitService {
     ) -> Result<Entity<Self>, CommandError> {
         let GitServiceOptions { reader, operation_runner, message_folder, folder_watch, program_starter, author_image_downloader } = options;
         let marks_reader = Arc::clone(&reader);
-        let program_starter: Arc<dyn ProgramStarter> = program_starter.unwrap_or_else(|| Arc::new(SystemProgramStarter));
         let output = OutputService::register(app, OUTPUT_NAME).ok();
         let setup = ServiceSetup { reader, operation_runner, message_folder, folder_watch, program_starter, output, author_image_downloader };
         let service = app.new(|context: &mut Context<'_, Self>| Self::new_service(setup, solution, documents, context));
