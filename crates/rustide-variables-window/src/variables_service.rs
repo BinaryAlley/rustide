@@ -297,7 +297,10 @@ impl VariablesService {
         if needs_debugger && !self.is_paused {
             return Err("What is inside can be fetched only while the program is paused.".to_owned());
         }
-        self.shown.forget_failure(id);
+        // Closing the row in one window asks for nothing, also when it is open in the other one (VARIABLES-062).
+        if is_expanded == Some(false) {
+            self.shown.forget_failure(id);
+        }
         let given = self.shown.list(Some(id)).map_or(0, |list| list.parts);
         let expanded = &mut self.view_mut(kind).expanded;
         match key {
@@ -646,3 +649,7 @@ impl VariablesService {
         }))
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/variables_service.rs"]
+mod tests;
