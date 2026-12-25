@@ -29,7 +29,12 @@ pub const READ_CONTAINER_CONTENTS: AgentPermission = AgentPermission {
 const ENTRIES: [AgentPermissionEntry; 3] = [
     entry(RUN_CONTAINERS, 100, "mcp.allow-run-containers", "start and stop containers, which run programs on this computer"),
     entry(REMOVE_CONTAINERS_AND_IMAGES, 200, "mcp.allow-remove-containers-and-images", "remove containers and images, with everything in them"),
-    entry(READ_CONTAINER_CONTENTS, 300, "mcp.allow-read-container-contents", "read the environment, labels, mounts, volumes, layers, logs and files of containers and images, such as a password"),
+    entry(
+        READ_CONTAINER_CONTENTS,
+        300,
+        "mcp.allow-read-container-contents",
+        "read the environment, labels, mounts, volumes, layers, logs and files of containers and images, such as a password",
+    ),
 ];
 
 /// What agents need for a command that starts or stops containers.

@@ -45,7 +45,8 @@ fn creation_and_renaming_when_an_argument_is_missing_or_unreadable_should_say_wh
     let renamed = |pairs: &[(&str, &str)]| NameChange::renaming(kind, &arguments(pairs)).err();
 
     // Act
-    let errors = [created(&[]), created(&[("name", "Staging"), ("createInProjects", "maybe")]), renamed(&[("name", "Staging")]), renamed(&[("oldName", "Debug")])];
+    let errors =
+        [created(&[]), created(&[("name", "Staging"), ("createInProjects", "maybe")]), renamed(&[("name", "Staging")]), renamed(&[("oldName", "Debug")])];
 
     // Assert
     let words = ["a name", "maybe", "old name", "new name"];

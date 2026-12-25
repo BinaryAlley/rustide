@@ -94,7 +94,9 @@ const LATER_COMMANDS: [Command; 38] = [
     Command::new(QUICK_WATCH, "Quick Watch...").with_icon("quick-watch").with_shortcut("Ctrl+D, Q").with_agent_access(RUNS_PROGRAMS),
     Command::new(CommandId::new("debug.toggle-breakpoint"), "Toggle Breakpoint").with_shortcut("F9"),
     Command::new(CommandId::new("debug.new-breakpoint-group"), "Breakpoint Group..."),
-    Command::new(CommandId::new("debug.new-function-breakpoint"), "Function Breakpoint...").with_shortcut("Ctrl+K, B").with_agent_access(AgentAccess::UNDECIDED),
+    Command::new(CommandId::new("debug.new-function-breakpoint"), "Function Breakpoint...")
+        .with_shortcut("Ctrl+K, B")
+        .with_agent_access(AgentAccess::UNDECIDED),
     Command::new(CommandId::new("debug.new-data-breakpoint"), "Data Breakpoint...").with_agent_access(AgentAccess::UNDECIDED),
     Command::new(CommandId::new("debug.delete-all-breakpoints"), "Delete All Breakpoints")
         .with_icon("delete-all-breakpoints")

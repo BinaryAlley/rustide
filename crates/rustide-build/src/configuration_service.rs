@@ -11,15 +11,17 @@ use std::{
 };
 
 use gpui::{App, AppContext as _, Bounds, Context, Entity, Global, Pixels, SharedString, Subscription, Task};
-use rustide_commands::{AgentAccess, Command, CommandArguments, CommandId, CommandOrigin, CommandParameter, MenuCommandRow, MenuItem, ParameterKind, PermissionNeed};
+use rustide_commands::{
+    AgentAccess, Command, CommandArguments, CommandId, CommandOrigin, CommandParameter, MenuCommandRow, MenuItem, ParameterKind, PermissionNeed,
+};
 use rustide_platform::{PathDestination, is_same_path};
 use rustide_text::{ByteOffset, TextEdit};
 use rustide_theme::LogicalPixels;
 use rustide_user_interface::{
-    ActiveTheme, AgentPermissions, ChangedFileLister, ChangedFileSaver, ChangedFilesHook, ColumnSorting, CommandDispatcher, CommandEnablement, CommandHandler, DELETE_FILES,
-    DebugService, DialogError, FileAccess, GroupPlace, ModalDialog, OPEN_SOLUTIONS, OpenSolutionSaves, Question, QuestionAnswer, QuestionItem, QuestionKind, QuestionService,
-    RegistrationError, SolutionService, SortValue, StatePart, StateRegistry, StatusMessage, ToolbarButton, ToolbarButtonBounds, ToolbarDropDownBox,
-    ToolbarGroup, ToolbarItem, permission_refusal, register_changed_files, register_toolbar_group,
+    ActiveTheme, AgentPermissions, ChangedFileLister, ChangedFileSaver, ChangedFilesHook, ColumnSorting, CommandDispatcher, CommandEnablement, CommandHandler,
+    DELETE_FILES, DebugService, DialogError, FileAccess, GroupPlace, ModalDialog, OPEN_SOLUTIONS, OpenSolutionSaves, Question, QuestionAnswer, QuestionItem,
+    QuestionKind, QuestionService, RegistrationError, SolutionService, SortValue, StatePart, StateRegistry, StatusMessage, ToolbarButton, ToolbarButtonBounds,
+    ToolbarDropDownBox, ToolbarGroup, ToolbarItem, permission_refusal, register_changed_files, register_toolbar_group,
 };
 use rustide_workspace::{
     FileChange, KnownText, ProjectConfigurations, ProjectState, RememberedConfiguration, RememberedConfigurationsFile, SolutionEntry, SolutionFile, TextFile,
@@ -81,8 +83,7 @@ const NO_STARTUP_ITEM: &str = "No Startup Item";
 /// The argument of `debug.select-startup-item` that names the project to choose.
 const STARTUP_PROJECT_ARGUMENT: &str = "project";
 /// What the agent explanation of a removal says.
-const REMOVE_EXPLANATION: &str =
-    "Removing a configuration or platform asks a question first and loses settings that used to belong to it, so an agent needs Delete Files. For the active one it needs Open Solutions as well, because the solution is loaded again then.";
+const REMOVE_EXPLANATION: &str = "Removing a configuration or platform asks a question first and loses settings that used to belong to it, so an agent needs Delete Files. For the active one it needs Open Solutions as well, because the solution is loaded again then.";
 /// What the agent explanation of creating or renaming a configuration or platform says.
 const CHANGE_NAMES_EXPLANATION: &str = "When another configuration or platform of the solution is active afterwards, the solution is loaded again, which can run what its files say, so an agent needs Open Solutions then.";
 /// What an agent needs to choose the active configuration or platform: the language host loads the solution again (BUILDCONFIG-062).
@@ -1768,9 +1769,8 @@ fn is_other_pair(current: &ConfigurationModel, changed: &ConfigurationModel) -> 
 ///
 /// Returns what an agent is told while Open Solutions is off (BUILDCONFIG-062).
 fn check_pair_change(current: &ConfigurationModel, changed: &ConfigurationModel, app: &App) -> Result<(), String> {
-    let is_refused = is_other_pair(current, changed)
-        && matches!(CommandDispatcher::origin(app), CommandOrigin::Agent(_))
-        && !AgentPermissions::is_on(app, &OPEN_SOLUTIONS);
+    let is_refused =
+        is_other_pair(current, changed) && matches!(CommandDispatcher::origin(app), CommandOrigin::Agent(_)) && !AgentPermissions::is_on(app, &OPEN_SOLUTIONS);
     if is_refused { Err(permission_refusal(&OPEN_SOLUTIONS)) } else { Ok(()) }
 }
 

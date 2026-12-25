@@ -41,7 +41,8 @@ impl NewProjectList {
 ///
 /// Returns [`CommandError::DuplicateId`] when one of the commands is already registered.
 pub(crate) fn register_new_project_commands(app: &mut App) -> Result<(), CommandError> {
-    let new_project = Command::new(NEW_PROJECT, "New Project...").with_shortcut("Ctrl+Shift+N").with_icon("new-project").with_agent_access(AgentAccess::UNDECIDED);
+    let new_project =
+        Command::new(NEW_PROJECT, "New Project...").with_shortcut("Ctrl+Shift+N").with_icon("new-project").with_agent_access(AgentAccess::UNDECIDED);
     CommandDispatcher::register_placeholder(app, new_project)?;
     let toggle: CommandHandler = Rc::new(|_, handler_app| {
         let is_open = !NewProjectList::is_open(handler_app);
