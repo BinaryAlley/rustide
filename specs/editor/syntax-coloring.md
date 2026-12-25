@@ -82,9 +82,9 @@ The product's own labels for these kinds in its options were not recorded.
   the state of the solution. What Rustide itself can color stays.
 - **SYNTAX-083** — **The colors by meaning follow what Rustide knows** (operator, 2026-12-19: files that were opened
   before the solution was loaded stayed without them until they were opened again). Whenever the language services know
-  more or something else than before, above all when the solution has been loaded, when a project was loaded again and
-  after packages were restored (RESTORE-012), every open document gets its new colors by itself: those on screen at
-  once, the others when they are shown. Until the new colors are there the old ones stay, so nothing flickers. Text,
+  more or something else than before, above all when the solution has been loaded, when a project was loaded again,
+  after packages were restored (RESTORE-012) and after Rustide changed files that are not open (DIAG-015),
+  every open document gets its new colors by itself: those on screen at once, the others when they are shown. Until the new colors are there the old ones stay, so nothing flickers. Text,
   carets, selections, scroll position and the steps of Undo do not change. A completion list that is open stays.
   A request that fails does not count as answered: the lines are asked for again, at the earliest one second later. For a
   document on screen Rustide does so by itself after that second, also when nothing else happens; a hidden one is asked

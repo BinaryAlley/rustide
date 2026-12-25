@@ -18,7 +18,7 @@ The work comes in stages:
 
 | Stage | What | Requirements |
 |---|---|---|
-| 1 | the lines in the text, the box, the setting and the state | DIAG-001 to DIAG-043 |
+| 1 | the lines in the text, the box, the setting and the state | DIAG-001 to DIAG-044 |
 | 2 | the same diagnostics in the Error List | DIAG-050 to DIAG-056 |
 | 3 | marks in the scroll bar | OPTEDITOR-008, "Show errors" |
 | 4 | the file health indicator | EDITOR-045 |
@@ -86,6 +86,48 @@ The work comes in stages:
   forward by the rule of DIAG-020 or dropped (AGENTS.md rule 25), and never takes the place of one for a newer version. Undo and Redo
   are edits like any other.
 
+### Files that change on the disk (stage 1)
+
+All of it is a decision of 2026-12-25.
+
+- **DIAG-015** — **A file that was changed counts as it is on the disk now**, for the diagnostics, colors, completion and references of all
+  documents, once the language host was told of it (DIAG-044). This is about files that belong to a project of the solution and are
+  not open.
+  - The file is read anew when it is needed, in every project and for every target framework that has it. Whatever is asked
+    after the message is answered from the new text. A request that is already running is answered from the old text or
+    from the new one, and does not fail because of it.
+  - A file that is gone declares nothing any more. Its projects still have it: when it is there again and the host is told,
+    it counts again.
+  - A file that is there but cannot be read keeps the last text that was read.
+  - An open document keeps the text of the editor. When it is closed, DIAG-008 holds.
+  - Files that no project of the solution has are ignored, also when a pattern of a project would take them: a project
+    gets files only when it is read again, or by the message for new files (FILEOP-192).
+  - When the host had read a file and it has another text now, or is gone, or is there again, the language services know something else
+    than before (SYNTAX-083). The host says so once for a message, however many files it names. When all named files have
+    the text that was read last, it says nothing.
+  - What is told while a solution is being loaded holds for the loaded solution too.
+- **DIAG-016** — **Rustide tells the host of the files that it wrote, made, replaced or deleted itself**, once that is done and never before:
+  - Replace in Files, and undoing and redoing it as a whole: the files that were really written. One that could not be
+    written is not named;
+  - Git operations: every file that the operation changed in the working folder, whichever command did it, also when it
+    stopped at conflicts or failed after a part of its work. An operation that changes no such file, such as staging or
+    committing, tells nothing;
+  - operations of the Solution Explorer: renaming and moving name the old path and the new one, deleting the path that is gone,
+    and pasting the files that were replaced or made. A new item of a project is told by the message of FILEOP-192, and needs
+    no other;
+  - the choice of a version of a file whose saving was interrupted, when it writes a file that is not open.
+
+  Documents that are open for the language host are left out, since it has their text from the editor: saving one tells
+  nothing. After Save As the document is open under its new path, and the host gets its text by being told that it was
+  opened, so a file that was replaced this way is not named either.
+  Files are named whatever their ending is, since only the host knows what belongs to a project. Telling never waits for the
+  host (AGENTS.md rule 24). Without a running host nothing is told and none is started. Nothing is kept for a host that
+  is started again: it reads all files anew.
+- **DIAG-017** — **Project files are not covered.** A project or solution file, `Directory.Build.props`, `Directory.Packages.props` or an
+  `.editorconfig` file may be named like any other, and the host ignores it: what it says counts once the solution or the
+  project is loaded again, as before. Changes that other programs make are not noticed either. A watcher of the
+  disk that comes later sends the same message.
+
 ### The lines (stage 1)
 
 - **DIAG-022** — **A wavy line** runs under the text of each diagnostic (documented). On a place of several lines it runs under each
@@ -151,6 +193,16 @@ They come with version 17 of the protocol (AGENTS.md rule 26).
 - **DIAG-043** — **Hostile answers** (AGENTS.md rule 26). The frontend leaves out a diagnostic whose place does not fit the text of its version, because
   it ends past the text or lies inside a character, and keeps the others; these do not count as omitted. A help address that does not
   start with `http://` or `https://` is `null`. An answer nobody asked for is ignored.
+- **DIAG-044** — **`sourceFilesChangedNotification`** (decision, 2026-12-25) has `paths`, the absolute paths of files that were changed, made,
+  replaced or deleted on the disk (DIAG-015). It comes with version 20 of the protocol and has no answer.
+  - A message has at most **1,000** paths. More go in several messages, in the same order. Each path is named once, and
+    for no path no message is sent. The frontend leaves out paths that are not absolute.
+  - The host ignores a message with more than 1,000 paths, a `null` among them or an unknown field, writes that to its diagnostic
+    output, and goes on. A message with no path does nothing.
+  - A path that is relative, empty, too long for the operating system, has characters that no path may have, or is outside the
+    solution is ignored, and the others of the message count. A path that is named twice counts once.
+  - The thread that reads the messages does not read the named files, so thousands of messages do not hold up
+    a request.
 
 ### The Error List (stage 2)
 
