@@ -116,8 +116,8 @@ pub(crate) fn render_group_frame(
     let is_active = ToolWindowInUse::current(app) == Some(shown);
     let active_docking = docking.clone();
     let content_focus = entry.focus_handle().clone();
-    let (right_docking, right_focus) = (docking.clone(), content_focus.clone());
-    let (pressed_docking, pressed_focus) = (docking.clone(), content_focus.clone());
+    let enter_after_left = entering_after_press(shown, docking, &content_focus);
+    let enter_by_right = entering_by_right(shown, docking, &content_focus);
     let border_width = px(theme.metrics.pane_border_width.get());
     let border_color = to_color(if place.is_floating() { colors.accent } else { colors.pane_border });
     // A floating window's accent border goes around its tab strip too; a docked pane's side borders end at the strip, which has no frame of its own.
@@ -136,11 +136,7 @@ pub(crate) fn render_group_frame(
                 .debug_selector(|| format!("tool-window-content-{shown}"))
                 .flex_1()
                 .min_h_0()
-                .capture_any_mouse_down(move |event, mouse_window, mouse_app| {
-                    if event.button == MouseButton::Left {
-                        enter_after_press(shown, &pressed_docking, &pressed_focus, mouse_window, mouse_app);
-                    }
-                })
+                .capture_any_mouse_down(enter_after_left)
                 .child(entry.view().clone()),
         );
     let frame = div()
@@ -159,11 +155,7 @@ pub(crate) fn render_group_frame(
             }
         })
         // The right button opens a menu, which gives the focus back to what had it before: the window has to have it first.
-        .capture_any_mouse_down(move |event, mouse_window, mouse_app| {
-            if event.button == MouseButton::Right {
-                enter(shown, &right_docking, &right_focus, mouse_window, mouse_app);
-            }
-        })
+        .capture_any_mouse_down(enter_by_right)
         // Otherwise the main window around the frame takes the focus from it at the same press.
         .on_mouse_down(MouseButton::Right, |_, mouse_window, _| mouse_window.prevent_default())
         .on_key_down(|event, _, key_app| press_key(event, key_app))
@@ -181,16 +173,32 @@ fn enter(id: ToolWindowId, docking: &Entity<DockingService>, focus: &FocusHandle
     }
 }
 
-/// Does what [`enter`] does once everything under the pointer has had the press, unless something there took the focus or said that the press moves it
-/// nowhere, as a button of a toolbar does, with [`Window::prevent_default`]. So it also works for a control that keeps the press to itself, such as the thumb
-/// of a scroll bar (DOCK-072).
-fn enter_after_press(id: ToolWindowId, docking: &Entity<DockingService>, focus: &FocusHandle, window: &Window, app: &mut App) {
+/// Returns what a press of the right button does: what [`enter`] does, before anything under the pointer hears of it.
+fn entering_by_right(id: ToolWindowId, docking: &Entity<DockingService>, focus: &FocusHandle) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + use<> {
     let (docking, focus) = (docking.clone(), focus.clone());
-    window.defer(app, move |later_window, later_app| {
-        if !later_window.default_prevented() {
-            enter(id, &docking, &focus, later_window, later_app);
+    move |event, window, app| {
+        if event.button == MouseButton::Right {
+            enter(id, &docking, &focus, window, app);
         }
-    });
+    }
+}
+
+/// Returns what a press of the left button does: what [`enter`] does once everything under the pointer has had the press, unless something there took the focus
+/// or said that the press moves it nowhere, as a button of a toolbar does, with [`Window::prevent_default`]. So it also works for a control that keeps the
+/// press to itself, such as the thumb of a scroll bar (DOCK-072).
+fn entering_after_press(id: ToolWindowId, docking: &Entity<DockingService>, focus: &FocusHandle) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + use<> {
+    let (docking, focus) = (docking.clone(), focus.clone());
+    move |event, window, app| {
+        if event.button != MouseButton::Left {
+            return;
+        }
+        let (later_docking, later_focus) = (docking.clone(), focus.clone());
+        window.defer(app, move |later_window, later_app| {
+            if !later_window.default_prevented() {
+                enter(id, &later_docking, &later_focus, later_window, later_app);
+            }
+        });
+    }
 }
 
 /// Makes the tool window `id` of `docking` the one that the user works in, because its frame or its content was pressed.
