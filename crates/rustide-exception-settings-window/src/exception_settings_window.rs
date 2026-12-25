@@ -21,6 +21,7 @@ use crate::{
     exception_settings_columns::{exception_settings_content, text},
     exception_settings_service::{ExceptionSettingsService, breaks_name},
     exception_settings_toolbar::toolbar_items,
+    exception_window::register_exception_window,
     window_commands::{
         ADD, ADD_EXCEPTION, EXCEPTION_SETTINGS_KEY_CONTEXT, SEARCH, SELECT_ROW, SET_BREAK, TOGGLE_GROUP, context_menu, register_commands, show_command,
     },
@@ -42,7 +43,8 @@ const EXCEPTIONS_STATE: &str = "debug.exception-settings";
 const WINDOW_STATE: &str = "exception-settings.window";
 
 /// Adds Exception Settings to `app`: its settings, its commands, the states `debug.exception-settings` and `exception-settings.window`, and the tool window in
-/// `docking`, which Debug > Windows > Exception Settings shows. From then on the debugger pauses at what the user chose there.
+/// `docking`, which Debug > Windows > Exception Settings shows. From then on the debugger pauses at what the user chose there. With it comes the window that
+/// shows the exception of a pause at its statement, with the state `debug.exception` (DEBUGRUN-061).
 ///
 /// # Errors
 ///
@@ -52,6 +54,7 @@ pub fn register_exception_settings_window(app: &mut App, docking: &Entity<Dockin
     SettingsRegistry::register(app, &COLUMNS_SETTING).map_err(|name| RegistrationError::DuplicateSetting { name })?;
     let service = app.new(ExceptionSettingsService::new);
     register_commands(app, &service)?;
+    register_exception_window(app, &service)?;
     let listed = service.clone();
     StateRegistry::register(
         app,

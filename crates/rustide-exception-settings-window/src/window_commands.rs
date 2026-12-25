@@ -15,7 +15,7 @@ use crate::{
 };
 
 /// Debug > Windows > Exception Settings: shows the window.
-const SHOW_EXCEPTION_SETTINGS: CommandId = CommandId::new("view.exception-settings");
+pub(crate) const SHOW_EXCEPTION_SETTINGS: CommandId = CommandId::new("view.exception-settings");
 /// Checks or unchecks a type or a group (DEBUGRUN-065).
 pub(crate) const SET_BREAK: CommandId = CommandId::new("debug.set-exception-break");
 /// Switches Continue When Unhandled in User Code for a type or a group (DEBUGRUN-067).
@@ -277,6 +277,6 @@ fn target(service: &ExceptionSettingsService, arguments: &CommandArguments) -> R
 /// # Errors
 ///
 /// Returns that it is missing.
-fn argument<'arguments>(arguments: &'arguments CommandArguments, name: &str) -> Result<&'arguments str, String> {
+pub(crate) fn argument<'arguments>(arguments: &'arguments CommandArguments, name: &str) -> Result<&'arguments str, String> {
     arguments.get(name).ok_or_else(|| format!("The argument {name} is missing."))
 }

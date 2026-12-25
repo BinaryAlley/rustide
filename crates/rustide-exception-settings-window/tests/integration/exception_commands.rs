@@ -185,7 +185,8 @@ fn commands_when_their_arguments_make_no_sense_should_say_why_and_change_nothing
     assert_eq!(shell.group(), before);
 }
 
-/// Covers DEBUGRUN-069: no command of the window needs a permission, and only Edit Conditions is not implemented (DEBUGRUN-065).
+/// Covers DEBUGRUN-069: no command of the window needs a permission, and only Edit Conditions is not implemented (DEBUGRUN-065). Those of the window at an
+/// exception (DEBUGRUN-127) are tested in `exception_window.rs`.
 #[test]
 fn commands_when_registered_should_need_no_permission_and_work_but_one() {
     // Arrange
@@ -193,7 +194,8 @@ fn commands_when_registered_should_need_no_permission_and_work_but_one() {
 
     // Act
     let commands: Vec<_> = shell.context.read(CommandDispatcher::commands);
-    let of_the_window: Vec<_> = commands.iter().filter(|command| command.id.as_str().contains("exception")).collect();
+    let is_of_the_window = |id: &str| id.contains("exception") && !id.starts_with("exception-window.");
+    let of_the_window: Vec<_> = commands.iter().filter(|command| is_of_the_window(command.id.as_str())).collect();
     let undone: Vec<&str> = shell
         .context
         .read(|app| of_the_window.iter().filter(|command| !CommandDispatcher::is_implemented(app, command.id)).map(|command| command.id.as_str()).collect());

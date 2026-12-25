@@ -1,6 +1,6 @@
 [package]
 name = "rustide-exception-settings-window"
-description = "The Exception Settings tool window: the exceptions at which a debugged program pauses, as a tree with check boxes, with its toolbar and context menu."
+description = "The Exception Settings tool window: the exceptions at which a debugged program pauses, as a tree with check boxes, with its toolbar and context menu, and the window that shows such an exception beside its statement."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

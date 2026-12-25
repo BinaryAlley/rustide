@@ -147,13 +147,23 @@ impl ExceptionSettingsService {
     /// Returns why it was not added: it is not the name of a type, or there are too many.
     pub(crate) fn add(&mut self, name: &str, context: &mut Context<'_, Self>) -> Result<(), String> {
         let type_name = TypeName::parse(name).map_err(|error| error.to_string())?;
+        self.add_type(type_name.clone(), context)?;
+        if type_name.is_generic() {
+            StatusMessage::set(context, format!("The debugger cannot pause at generic types, so it will not pause at {type_name}."));
+        }
+        Ok(())
+    }
+
+    /// Adds the type `type_name` as [`Self::add`] does, but says nothing of it.
+    ///
+    /// # Errors
+    ///
+    /// Returns that there are too many, without naming the type.
+    pub(crate) fn add_type(&mut self, type_name: TypeName, context: &mut Context<'_, Self>) -> Result<(), String> {
         let mut choices = self.choices.clone();
         choices.add(RUNTIME_GROUP, type_name.clone())?;
         self.filter.expanded.insert(RUNTIME_GROUP.id);
         self.set_choices(choices, context);
-        if type_name.is_generic() {
-            StatusMessage::set(context, format!("The debugger cannot pause at generic types, so it will not pause at {type_name}."));
-        }
         if let Some(key) = self.rows.key_of(&ExceptionTarget::Type(RUNTIME_GROUP, type_name)) {
             self.select(key, context);
         }
