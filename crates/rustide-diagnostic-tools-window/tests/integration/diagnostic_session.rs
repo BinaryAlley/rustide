@@ -452,6 +452,31 @@ fn add_exception_when_told_late_should_keep_its_time_and_the_order() {
     assert_eq!(shell.collected("/sessionMilliseconds"), 6_000);
 }
 
+/// Covers DIAGTOOLS-145, DIAGTOOLS-130: values that are taken later than the present was told have the time at which they were measured, and the present stays.
+#[test]
+fn add_memory_when_told_late_should_keep_its_time() {
+    // Arrange
+    let shell = DiagnosticShell::new().expect("the shell opens");
+    shell.collect(DiagnosticTools::begin_session);
+
+    // Act
+    shell.collect(|tools, context| {
+        tools.advance(Duration::from_secs(5), context);
+        for second in 1..=4 {
+            tools.add_memory(Duration::from_secs(second), 100 * 1024 * 1024, context);
+            tools.add_processor_share(Duration::from_secs(second), 25.0, context);
+        }
+    });
+
+    // Assert
+    for state in ["debug.diagnostic-memory", "debug.diagnostic-processor"] {
+        let values = shell.part(state, 0, 10);
+        let times: Vec<f64> = values.pointer("/values").and_then(Value::as_array).into_iter().flatten().map(|value| number(&value["milliseconds"])).collect();
+        assert_eq!(times, [1_000.0, 2_000.0, 3_000.0, 4_000.0], "{state}");
+    }
+    assert_eq!(shell.collected("/sessionMilliseconds"), 5_000);
+}
+
 /// Covers DIAGTOOLS-048: while the program is paused the time line stands still, so the pause takes no room and leaves no gap.
 #[test]
 fn go_on_when_the_program_was_paused_should_continue_the_time_line_without_a_gap() {

@@ -66,9 +66,9 @@ pub(crate) struct Measurement {
 /// What Diagnostic Tools has collected in the last debugging session, and which part of it is looked at. It works without a window.
 ///
 /// It does not know where the numbers come from. Whoever measures calls [`Self::begin_session`], then the other functions as things happen, each with the time
-/// that the program has run in this session, and [`Self::end_session`]. Outside a session they change nothing. Collections, exceptions and output may be told
-/// late, with the time at which they happened; in the order of the events, one that comes after a later one counts as that one (DIAGTOOLS-145). Each call costs
-/// the same however long the session is, so all of them can be made on the UI thread.
+/// that the program has run in this session, and [`Self::end_session`]. Outside a session they change nothing. Measured values, collections, exceptions and
+/// output may be told late, with the time at which they happened; one that comes after a later one of its kind counts as that one (DIAGTOOLS-145). Each call
+/// costs the same however long the session is, so all of them can be made on the UI thread.
 #[derive(Debug)]
 pub struct DiagnosticTools {
     /// How far the session has come.
@@ -204,20 +204,24 @@ impl DiagnosticTools {
 
     /// Adds that the process had `bytes` of private memory at `time` (DIAGTOOLS-041).
     pub fn add_memory(&mut self, time: Duration, bytes: u64, context: &mut Context<'_, Self>) {
-        let Some(now) = self.reach(time).filter(|_| self.memory.is_collected) else { return };
+        if self.reach(time).is_none() || !self.memory.is_collected {
+            return;
+        }
         // A value came after all.
         self.memory.problem = None;
         let kilobytes = u32::try_from(bytes / 1_024).unwrap_or(u32::MAX);
-        self.memory.values.push(now, f64::from(kilobytes) / MEGABYTE);
+        self.memory.values.push(time.into(), f64::from(kilobytes) / MEGABYTE);
         context.notify();
     }
 
     /// Adds that the program used `percent` of all processors together at `time` (DIAGTOOLS-045).
     pub fn add_processor_share(&mut self, time: Duration, percent: f64, context: &mut Context<'_, Self>) {
-        let Some(now) = self.reach(time).filter(|_| self.processor.is_collected) else { return };
+        if self.reach(time).is_none() || !self.processor.is_collected {
+            return;
+        }
         self.processor.problem = None;
         // Rounding of the measured times can give a little more than all.
-        self.processor.values.push(now, percent.min(FIRST_SCALE));
+        self.processor.values.push(time.into(), percent.min(FIRST_SCALE));
         context.notify();
     }
 
