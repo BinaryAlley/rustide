@@ -78,7 +78,7 @@ impl CopyContent {
             return damaged("its first part is damaged");
         }
         let Some(header) = CopyHeader::read(&header_bytes) else { return damaged("its first part makes no sense") };
-        let damaged_text = |header, reason| Ok(Self::Damaged { header: Some(header), reason });
+        let damaged_text = |known, reason| Ok(Self::Damaged { header: Some(known), reason });
         let expected_length = (PREFIX_LENGTH as u64).saturating_add(prefix.header_length.into()).saturating_add(prefix.text_length);
         if length != expected_length || prefix.text_length > LONGEST_TEXT {
             return damaged_text(header, "it is not as long as it was");

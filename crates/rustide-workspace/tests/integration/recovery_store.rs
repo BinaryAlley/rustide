@@ -82,7 +82,7 @@ fn find_left_when_another_process_has_a_copy_should_offer_it_only_after_that_has
     let left = store.find_left().expect("the folder can be read");
 
     // Assert
-    assert!(while_running.copies().is_empty());
+    assert_eq!(while_running.copies(), []);
     assert!(while_running.is_another_running());
     assert!(!left.is_another_running());
     let texts: Vec<_> = left.copies().iter().map(|copy| left.text(copy.id())).collect();
@@ -153,7 +153,7 @@ fn find_left_when_nothing_was_ever_written_should_return_nothing_and_make_nothin
     let left = store.find_left().expect("a missing folder is no error");
 
     // Assert
-    assert!(left.copies().is_empty());
+    assert_eq!(left.copies(), []);
     assert!(!left.is_another_running());
     assert!(!store.folder().exists());
 }
@@ -175,7 +175,7 @@ fn find_left_when_two_instances_run_should_offer_neither_ones_copies() {
         let left = store.find_left().expect("the folder can be read");
 
         // Assert
-        assert!(left.copies().is_empty());
+        assert_eq!(left.copies(), []);
         assert!(left.is_another_running());
         assert_eq!(copy_files(store).len(), 2);
     }
@@ -338,7 +338,7 @@ fn write_and_find_left_when_the_folder_is_a_link_should_leave_everything_behind_
     // Assert
     assert!(matches!(refused, Err(RecoveryError::Unwritable { .. })), "{refused:?}");
     let left = store.find_left().expect("a link is passed over");
-    assert!(left.copies().is_empty());
+    assert_eq!(left.copies(), []);
     assert_eq!(there.len(), 1);
     assert!(there[0].exists());
 }
@@ -354,7 +354,7 @@ fn find_left_when_there_are_links_in_the_folder_should_pass_over_them() {
     let file = copy_files(&crashed).remove(0);
     drop(crashed);
     let store = RecoveryStore::new(settings.path());
-    fs::create_dir(store.folder()).expect("the folder can be created");
+    fs::create_dir_all(store.folder()).expect("the folder can be created");
     let folder = file.parent().expect("the copy is in a folder");
     link_folder(folder, &store.folder().join("0123456789abcdef")).expect("the link can be made");
 
@@ -362,7 +362,7 @@ fn find_left_when_there_are_links_in_the_folder_should_pass_over_them() {
     let left = store.find_left().expect("the folder can be read");
 
     // Assert
-    assert!(left.copies().is_empty());
+    assert_eq!(left.copies(), []);
     assert!(file.exists());
 }
 
@@ -463,7 +463,7 @@ fn find_left_when_a_folder_holds_no_copy_should_remove_it() {
     let left = store.find_left().expect("the folder can be read");
 
     // Assert
-    assert!(left.copies().is_empty());
+    assert_eq!(left.copies(), []);
     assert_eq!(fs::read_dir(store.folder()).expect("the folder is there").count(), 0);
 }
 

@@ -4,7 +4,7 @@ use std::{
     env, fs, io,
     io::{BufRead as _, BufReader, Read as _},
     path::{Path, PathBuf},
-    process::{Child, ChildStdout, Command, Stdio},
+    process::{self, Child, ChildStdout, Command, Stdio},
 };
 
 use rustide_platform::HeldFolder;
@@ -121,7 +121,7 @@ fn create_in_when_the_parent_is_a_link_should_fail_and_leave_its_target_alone() 
     // Arrange
     let root = tempfile::tempdir().expect("a temporary folder can be created");
     let (target, link) = (root.path().join("target"), root.path().join("recovery"));
-    fs::create_dir(&target).expect("the folder can be created");
+    fs::create_dir_all(&target).expect("the folder can be created");
     link_folder(&target, &link).expect("the link can be made");
 
     // Act
@@ -189,8 +189,8 @@ fn take_when_the_lock_file_names_a_running_process_should_give_the_folder_all_th
     // Arrange
     let root = tempfile::tempdir().expect("a temporary folder can be created");
     let path = root.path().join("left");
-    fs::create_dir(&path).expect("the folder can be created");
-    fs::write(path.join(HeldFolder::LOCK_FILE_NAME), std::process::id().to_string()).expect("the file can be written");
+    fs::create_dir_all(&path).expect("the folder can be created");
+    fs::write(path.join(HeldFolder::LOCK_FILE_NAME), process::id().to_string()).expect("the file can be written");
 
     // Act
     let taken = HeldFolder::take(&path).expect("the folder can be taken");
@@ -205,7 +205,7 @@ fn take_when_there_is_no_folder_of_its_own_should_give_nothing_and_make_nothing(
     // Arrange
     let root = tempfile::tempdir().expect("a temporary folder can be created");
     let [target, link, file, missing] = ["target", "link", "file", "missing"].map(|name| root.path().join(name));
-    fs::create_dir(&target).expect("the folder can be created");
+    fs::create_dir_all(&target).expect("the folder can be created");
     link_folder(&target, &link).expect("the link can be made");
     fs::write(&file, "mine").expect("the file can be written");
 
@@ -224,7 +224,7 @@ fn take_when_there_is_no_folder_of_its_own_should_give_nothing_and_make_nothing(
 fn take_when_the_lock_file_is_a_folder_should_fail() {
     // Arrange
     let root = tempfile::tempdir().expect("a temporary folder can be created");
-    fs::create_dir(root.path().join(HeldFolder::LOCK_FILE_NAME)).expect("the folder can be created");
+    fs::create_dir_all(root.path().join(HeldFolder::LOCK_FILE_NAME)).expect("the folder can be created");
 
     // Act
     let refused = HeldFolder::take(root.path());

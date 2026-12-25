@@ -142,14 +142,14 @@ impl LeftCopies {
     /// stay, however old they are (RECOVER-050).
     pub fn remove_expired(&mut self, now: SystemTime, days: u32) -> usize {
         let expired: Vec<LeftCopyId> = self.copies.iter().filter(|copy| copy.is_expired(now, days)).map(LeftCopy::id).collect();
-        let removed = expired.into_iter().filter(|id| {
-            let result = self.remove(*id);
-            if let Err(error) = &result {
-                tracing::warn!(%error, "a copy of unsaved changes whose days are over could not be removed");
+        let mut count = 0;
+        for id in expired {
+            match self.remove(id) {
+                Ok(()) => count += 1,
+                Err(error) => tracing::warn!(%error, "a copy of unsaved changes whose days are over could not be removed"),
             }
-            result.is_ok()
-        });
-        removed.count()
+        }
+        count
     }
 
     /// Holds the folder at `path` when its Rustide runs no more, finishes what that was writing, and adds the copies in it to `found`.
@@ -246,7 +246,7 @@ fn copies_in(folder: &Path) -> io::Result<Vec<(PathBuf, Option<SystemTime>)>> {
     let mut copies = Vec::new();
     for entry in fs::read_dir(folder)? {
         let file = entry?;
-        if file.file_type()?.is_file()
+        if file.metadata()?.is_file()
             && let Some(declined_at) = file.file_name().to_str().and_then(read_name)
         {
             copies.push((file.path(), declined_at));

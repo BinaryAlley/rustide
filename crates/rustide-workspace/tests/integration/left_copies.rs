@@ -2,15 +2,15 @@
 
 use std::{
     fs,
-    path::{Path, PathBuf},
+    path::PathBuf,
     time::{Duration, SystemTime},
 };
 
 use rustide_testkit::Override;
 use rustide_text::TextEncoding;
 use rustide_workspace::{
-    CopyDiskState, FileFingerprint, LeftCopies, LeftCopyId, RecoveryError, RecoveryStore,
-    fixtures::{CopiedDocumentFixture, CopiedDocumentOverrides},
+    CopyDiskState, FileFingerprint, LeftCopies, LeftCopy, LeftCopyId, RecoveryError, RecoveryStore,
+    fixtures::{CopiedDocumentFixture, CopiedDocumentOverrides, RecoveryFolder},
 };
 
 /// The seconds of a day.
@@ -18,55 +18,35 @@ const DAY: u64 = 24 * 60 * 60;
 
 /// Returns a moment `seconds` after the one at which the copies in these tests are written.
 fn later(seconds: u64) -> SystemTime {
-    SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000 + seconds)
+    SystemTime::UNIX_EPOCH + Duration::from_secs(RecoveryFolder::WRITTEN_AT + seconds)
 }
 
-/// Leaves a copy of each of `texts` behind with the settings in `settings`, as a crash does, the first one as the newest.
-fn leave(settings: &Path, texts: &[&str]) {
-    let mut document_fixture = CopiedDocumentFixture::default();
-    let mut store = RecoveryStore::new(settings);
-    for (text, age) in texts.iter().zip(0_u64..) {
-        let id = store.open_copy();
-        store.write(id, &document_fixture.create(), text, later(0) - Duration::from_secs(age)).expect("the copy can be written");
-    }
-}
-
-/// Looks for the copies with the settings in `settings`.
-fn find(settings: &Path) -> LeftCopies {
-    RecoveryStore::new(settings).find_left().expect("the folder can be read")
-}
-
-/// Returns the texts of `left`, in its order.
+/// Returns the texts of `left`, in its order, with the error in the place of one that cannot be taken.
 fn texts_of(left: &LeftCopies) -> Vec<String> {
-    left.copies().iter().map(|copy| left.text(copy.id()).expect("the copy is whole")).collect()
+    left.copies().iter().map(|copy| left.text(copy.id()).unwrap_or_else(|error| error.to_string())).collect()
 }
 
 /// Returns the ids of `left`, in its order.
 fn ids_of(left: &LeftCopies) -> Vec<LeftCopyId> {
-    left.copies().iter().map(|copy| copy.id()).collect()
-}
-
-/// Returns the folders that are there for copies with the settings in `settings`.
-fn folders(settings: &Path) -> Vec<PathBuf> {
-    fs::read_dir(RecoveryStore::new(settings).folder()).expect("the folder can be read").flatten().map(|entry| entry.path()).collect()
+    left.copies().iter().map(LeftCopy::id).collect()
 }
 
 /// Covers RECOVER-021: one Rustide offers them, and once its dialog is closed another one can.
 #[test]
 fn drop_when_nothing_was_decided_should_let_another_one_offer_all_copies() {
     // Arrange
-    let settings = tempfile::tempdir().expect("a temporary folder can be created");
-    leave(settings.path(), &["one", "two"]);
-    let left = find(settings.path());
-    let meanwhile = find(settings.path());
+    let settings = RecoveryFolder::new();
+    settings.leave(&["one", "two"]);
+    let left = settings.find();
+    let meanwhile = settings.find();
 
     // Act
     drop(left);
 
     // Assert
-    assert!(meanwhile.copies().is_empty());
+    assert_eq!(meanwhile.copies(), []);
     assert!(meanwhile.is_another_running());
-    let again = find(settings.path());
+    let again = settings.find();
     assert_eq!(texts_of(&again), ["one", "two"]);
     assert!(again.copies().iter().all(|copy| copy.declined_at().is_none()));
 }
@@ -75,9 +55,9 @@ fn drop_when_nothing_was_decided_should_let_another_one_offer_all_copies() {
 #[test]
 fn remove_when_called_should_remove_that_copy_only_and_the_folder_with_the_last_one() {
     // Arrange
-    let settings = tempfile::tempdir().expect("a temporary folder can be created");
-    leave(settings.path(), &["one", "two"]);
-    let mut left = find(settings.path());
+    let settings = RecoveryFolder::new();
+    settings.leave(&["one", "two"]);
+    let mut left = settings.find();
     let ids = ids_of(&left);
 
     // Act
@@ -87,24 +67,24 @@ fn remove_when_called_should_remove_that_copy_only_and_the_folder_with_the_last_
     assert_eq!(texts_of(&left), ["two"]);
     assert_eq!(left.text(ids[0]), Err(RecoveryError::Gone));
     assert_eq!(left.remove(ids[0]), Err(RecoveryError::Gone));
-    assert_eq!(folders(settings.path()).len(), 1);
+    assert_eq!(settings.folders().len(), 1);
     left.remove(ids[1]).expect("the copy can be removed");
-    assert!(left.copies().is_empty());
-    assert_eq!(folders(settings.path()), Vec::<PathBuf>::new());
+    assert_eq!(left.copies(), []);
+    assert_eq!(settings.folders(), Vec::<PathBuf>::new());
 }
 
 /// Covers RECOVER-043 and RECOVER-050.
 #[test]
 fn remove_expired_when_the_days_are_over_should_remove_only_what_the_user_decided_against() {
     // Arrange
-    let settings = tempfile::tempdir().expect("a temporary folder can be created");
-    leave(settings.path(), &["undecided", "declined"]);
-    let mut left = find(settings.path());
+    let settings = RecoveryFolder::new();
+    settings.leave(&["undecided", "declined"]);
+    let mut left = settings.find();
     let ids = ids_of(&left);
     left.decline(ids[1], later(30 * DAY)).expect("the copy can be declined");
     drop(left);
-    let mut found = find(settings.path());
-    let declined: Vec<_> = found.copies().iter().map(|copy| copy.declined_at()).collect();
+    let mut found = settings.find();
+    let declined: Vec<_> = found.copies().iter().map(LeftCopy::declined_at).collect();
 
     // Act
     let too_early = found.remove_expired(later(37 * DAY - 1), 7);
@@ -121,9 +101,9 @@ fn remove_expired_when_the_days_are_over_should_remove_only_what_the_user_decide
 #[test]
 fn remove_expired_when_the_clock_was_put_back_should_remove_nothing() {
     // Arrange
-    let settings = tempfile::tempdir().expect("a temporary folder can be created");
-    leave(settings.path(), &["text"]);
-    let mut left = find(settings.path());
+    let settings = RecoveryFolder::new();
+    settings.leave(&["text"]);
+    let mut left = settings.find();
     let id = ids_of(&left)[0];
     left.decline(id, later(DAY)).expect("the copy can be declined");
 
@@ -138,9 +118,9 @@ fn remove_expired_when_the_clock_was_put_back_should_remove_nothing() {
 #[test]
 fn decline_when_the_copy_was_declined_before_should_count_from_now_and_keep_the_text() {
     // Arrange
-    let settings = tempfile::tempdir().expect("a temporary folder can be created");
-    leave(settings.path(), &["text"]);
-    let mut left = find(settings.path());
+    let settings = RecoveryFolder::new();
+    settings.leave(&["text"]);
+    let mut left = settings.find();
     let id = ids_of(&left)[0];
     left.decline(id, later(0)).expect("the copy can be declined");
 
@@ -150,7 +130,7 @@ fn decline_when_the_copy_was_declined_before_should_count_from_now_and_keep_the_
     // Assert
     assert_eq!(left.copies()[0].declined_at(), Some(later(DAY)));
     drop(left);
-    let found = find(settings.path());
+    let found = settings.find();
     assert_eq!(found.copies()[0].declined_at(), Some(later(DAY)));
     assert_eq!(texts_of(&found), ["text"]);
 }
@@ -159,14 +139,14 @@ fn decline_when_the_copy_was_declined_before_should_count_from_now_and_keep_the_
 #[test]
 fn decline_when_the_new_name_is_taken_should_keep_both_copies() {
     // Arrange
-    let settings = tempfile::tempdir().expect("a temporary folder can be created");
-    leave(settings.path(), &["one", "two"]);
-    let folder = folders(settings.path()).remove(0);
+    let settings = RecoveryFolder::new();
+    settings.leave(&["one", "two"]);
+    let folder = settings.folders().remove(0);
     let [first, second] = ["0000000000000000.copy", "0000000000000001.copy"].map(|name| folder.join(name));
-    let taken = folder.join(format!("0000000000000000.declined-{}", 1_700_000_000_u64));
+    let taken = folder.join(format!("0000000000000000.declined-{}", RecoveryFolder::WRITTEN_AT));
     fs::rename(second, &taken).expect("the copy can be renamed");
     assert!(first.exists());
-    let mut left = find(settings.path());
+    let mut left = settings.find();
     let undecided = left.copies().iter().find(|copy| copy.declined_at().is_none()).expect("one copy is undecided").id();
 
     // Act
@@ -174,7 +154,7 @@ fn decline_when_the_new_name_is_taken_should_keep_both_copies() {
 
     // Assert
     drop(left);
-    let found = find(settings.path());
+    let found = settings.find();
     assert_eq!(texts_of(&found), ["one", "two"]);
     assert!(found.copies().iter().all(|copy| copy.declined_at().is_some_and(|time| time >= later(0))));
 }
@@ -183,11 +163,11 @@ fn decline_when_the_new_name_is_taken_should_keep_both_copies() {
 #[test]
 fn text_when_the_copy_was_damaged_or_exchanged_since_should_refuse() {
     // Arrange
-    let settings = tempfile::tempdir().expect("a temporary folder can be created");
-    leave(settings.path(), &["one", "two"]);
-    let folder = folders(settings.path()).remove(0);
+    let settings = RecoveryFolder::new();
+    settings.leave(&["one", "two"]);
+    let folder = settings.folders().remove(0);
     let [first, second] = ["0000000000000000.copy", "0000000000000001.copy"].map(|name| folder.join(name));
-    let left = find(settings.path());
+    let left = settings.find();
     let ids = ids_of(&left);
     let whole = fs::read(&first).expect("the copy can be read");
     let zeros = vec![0; whole.len()];
@@ -240,7 +220,7 @@ fn disk_state_when_the_file_is_as_it_was_or_not_should_say_which() {
         let id = store.open_copy();
         store.write(id, &CopiedDocumentFixture::default().create_with(pinned), text, later(0)).expect("the copy can be written");
         drop(store);
-        let left = find(folder.path());
+        let left = RecoveryStore::new(folder.path()).find_left().expect("the folder can be read");
 
         // Act
         let state = left.disk_state(ids_of(&left)[0]);
@@ -257,7 +237,7 @@ fn disk_state_when_nothing_can_be_compared_should_not_claim_that_the_file_is_unc
     let folder = tempfile::tempdir().expect("a temporary folder can be created");
     let [file, inner] = ["Customer.cs", "Folder.cs"].map(|name| folder.path().join(name));
     fs::write(&file, "text on the disk").expect("the file can be written");
-    fs::create_dir(&inner).expect("the folder can be created");
+    fs::create_dir_all(&inner).expect("the folder can be created");
     let mut store = RecoveryStore::new(folder.path());
     for (path, age) in [(None, 0), (Some(file), 1), (Some(inner), 2)] {
         let pinned = CopiedDocumentOverrides { path: Override::Fixed(path), base: Override::Fixed(None), ..CopiedDocumentOverrides::default() };
@@ -266,7 +246,7 @@ fn disk_state_when_nothing_can_be_compared_should_not_claim_that_the_file_is_unc
         store.write(id, &CopiedDocumentFixture::default().create_with(pinned), "text", time).expect("the copy can be written");
     }
     drop(store);
-    let left = find(folder.path());
+    let left = RecoveryStore::new(folder.path()).find_left().expect("the folder can be read");
 
     // Act
     let states: Vec<_> = ids_of(&left).into_iter().map(|id| left.disk_state(id)).collect();
@@ -280,16 +260,16 @@ fn disk_state_when_nothing_can_be_compared_should_not_claim_that_the_file_is_unc
 #[test]
 fn remove_when_something_else_is_in_the_folder_should_leave_that() {
     // Arrange
-    let settings = tempfile::tempdir().expect("a temporary folder can be created");
-    leave(settings.path(), &["text"]);
-    let folder = folders(settings.path()).remove(0);
+    let settings = RecoveryFolder::new();
+    settings.leave(&["text"]);
+    let folder = settings.folders().remove(0);
     let names = ["notes.txt", "0000000000000000.COPY.bak", "1.copy", "000000000000000g.copy"];
     for name in names {
         fs::write(folder.join(name), "mine").expect("the file can be written");
     }
     let beside = RecoveryStore::new(settings.path()).folder().join("mine");
-    fs::create_dir(&beside).expect("the folder can be created");
-    let mut left = find(settings.path());
+    fs::create_dir_all(&beside).expect("the folder can be created");
+    let mut left = settings.find();
     assert_eq!(left.copies().len(), 1);
 
     // Act
@@ -311,14 +291,14 @@ fn copies_when_a_copy_cannot_be_read_should_say_so_and_keep_it() {
     use rustide_workspace::CopyCondition;
 
     // Arrange
-    let settings = tempfile::tempdir().expect("a temporary folder can be created");
-    leave(settings.path(), &["text"]);
-    let file = folders(settings.path()).remove(0).join("0000000000000000.copy");
+    let settings = RecoveryFolder::new();
+    settings.leave(&["text"]);
+    let file = settings.folders().remove(0).join("0000000000000000.copy");
     fs::set_permissions(&file, fs::Permissions::from_mode(0)).expect("the rights can be changed");
     let is_all_powerful = fs::read(&file).is_ok();
 
     // Act
-    let left = find(settings.path());
+    let left = settings.find();
 
     // Assert
     let is_unreadable = matches!(left.copies()[0].condition(), CopyCondition::Unreadable { .. });

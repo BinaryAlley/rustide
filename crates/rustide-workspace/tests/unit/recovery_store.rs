@@ -10,6 +10,9 @@ use rustide_platform::write_whole_file;
 
 use crate::{CopyOutcome, RecoveryError, RecoveryStore, fixtures::CopiedDocumentFixture};
 
+/// What writes the file of a copy.
+type Write = fn(&Path, &[u8]) -> io::Result<()>;
+
 /// Fails as a full drive does.
 fn write_to_full_drive(_path: &Path, _content: &[u8]) -> io::Result<()> {
     Err(io::ErrorKind::StorageFull.into())
@@ -24,8 +27,7 @@ fn write_without_rights(_path: &Path, _content: &[u8]) -> io::Result<()> {
 #[test]
 fn write_when_the_drive_is_full_or_rights_are_missing_should_say_why_and_keep_the_earlier_copy() {
     // Arrange
-    let refusals: [(fn(&Path, &[u8]) -> io::Result<()>, io::ErrorKind); 2] =
-        [(write_to_full_drive, io::ErrorKind::StorageFull), (write_without_rights, io::ErrorKind::PermissionDenied)];
+    let refusals: [(Write, io::ErrorKind); 2] = [(write_to_full_drive, io::ErrorKind::StorageFull), (write_without_rights, io::ErrorKind::PermissionDenied)];
     for (write, kind) in refusals {
         let settings = tempfile::tempdir().expect("a temporary folder can be created");
         let document = CopiedDocumentFixture::default().create();

@@ -1198,6 +1198,9 @@ fn read_when_a_remembered_place_makes_no_sense_should_keep_the_document_without_
     }
 }
 
+/// Makes something else of the bytes of a copy.
+type Damage<'case> = dyn Fn(&[u8]) -> Vec<u8> + 'case;
+
 /// Covers RECOVER-030 and RECOVER-031: whatever lies in the place of a copy, it is not offered as good, it stays as it is, and the copy beside it is offered.
 #[test]
 fn find_left_when_a_copy_is_hostile_should_offer_only_the_good_one_and_change_nothing() {
@@ -1207,7 +1210,7 @@ fn find_left_when_a_copy_is_hostile_should_offer_only_the_good_one_and_change_no
         changed[start..].fill(0);
         changed
     };
-    let cases: [(&str, &dyn Fn(&[u8]) -> Vec<u8>, bool); 9] = [
+    let cases: [(&str, &Damage<'_>, bool); 9] = [
         ("empty", &|_| Vec::new(), false),
         ("only zeros", &|bytes| zeros_from(bytes, 0), false),
         ("zeros after the first sector", &|bytes| zeros_from(bytes, bytes.len().min(512) - 1), false),

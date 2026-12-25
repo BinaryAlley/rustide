@@ -134,6 +134,11 @@ this list (see `docs/technical/templates/RustConventions.md`).
   (`DocumentPlace`).
 - **Reading turn**: when a document is read of those that are opened together, as when they come back with a solution
   (`ReadingTurns`).
+- **Copy** (of unsaved work): what Rustide keeps of a document with unsaved changes while it runs (`RecoveryStore`,
+  `CopiedDocument`). After a crash it is **left behind** (`LeftCopy`, `LeftCopies`) and offered at the next start, unless its
+  **condition** says that it is damaged (`CopyCondition`). A copy that the user has **declined** is kept for some days.
+- **Held folder**: a folder that one process has for itself until it ends, however that happens (`HeldFolder`).
+- **File fingerprint**: length and checksum of what a file held (`FileFingerprint`).
 - **Save prompt**: the question whether to save documents with unsaved changes before they close, Rustide exits, or Git
   reads their files.
 - **Exit work**: what a feature has to finish before Rustide ends, such as changing a repository or writing a file, with the

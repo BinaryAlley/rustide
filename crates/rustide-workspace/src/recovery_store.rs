@@ -110,7 +110,8 @@ impl RecoveryStore {
         let ids: Vec<CopyId> = self.copies.keys().copied().collect();
         let mut result = Ok(());
         for id in ids {
-            result = result.and(self.remove(id));
+            let removed = self.remove(id);
+            result = result.and(removed);
         }
         if self.copies.is_empty()
             && let Some(folder) = self.held.take()

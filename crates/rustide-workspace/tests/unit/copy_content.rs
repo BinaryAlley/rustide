@@ -2,7 +2,7 @@
 
 use std::time::{Duration, SystemTime};
 
-use proptest::prelude::*;
+use proptest::{collection::vec, prelude::*};
 
 use crate::{
     copy_content::{CURRENT_FORMAT, CopyContent, LONGEST_HEADER, PREFIX_LENGTH, bytes_of, bytes_with},
@@ -74,7 +74,7 @@ fn read_when_a_name_is_given_twice_should_take_the_last_value() {
     let content = read(&bytes_with(CURRENT_FORMAT, header, b""));
 
     // Assert
-    assert!(matches!(&content, CopyContent::Whole { header, .. } if header.document.name == "last.cs"), "{content:?}");
+    assert!(matches!(&content, CopyContent::Whole { header: known, .. } if known.document.name == "last.cs"), "{content:?}");
 }
 
 /// Covers RECOVER-031.
@@ -181,7 +181,7 @@ proptest! {
     }
 
     #[test]
-    fn read_when_the_bytes_are_anything_should_never_be_whole(bytes in proptest::collection::vec(any::<u8>(), 0..=4 * PREFIX_LENGTH)) {
+    fn read_when_the_bytes_are_anything_should_never_be_whole(bytes in vec(any::<u8>(), 0..=4 * PREFIX_LENGTH)) {
         // Act
         let content = read(&bytes);
 
