@@ -438,14 +438,14 @@ fn locals_when_several_rows_are_open_should_ask_for_the_members_of_one_after_the
     let is_first_asked = shell.wait_until(|_| parts_asked(&program, 2).len() == 2);
     // The debugger gets this request after everything that was asked together with the members of the first row.
     let marker = VariableSetId::from_reference(9).expect("nine names a set");
-    let marked = shell.context.update(|app| DebugService::global(app).update(app, |service, context| service.list_variables(marker, 0, 1, context)));
+    let outcome = shell.context.update(|app| DebugService::global(app).update(app, |service, context| service.list_variables(marker, 0, 1, context)));
     let is_marked = program.wait_for_request(|request| matches!(request, AdapterRequest::Variables { set, .. } if *set == marker)).is_some();
     let asked_meanwhile = parts_asked(&program, 3).len();
     program.answer_late();
     let is_settled = shell.wait_until(VariablesShell::is_settled);
 
     // Assert
-    assert_eq!((is_first_asked, marked, is_marked, is_settled), (true, Ok(()), true, true));
+    assert_eq!((is_first_asked, outcome, is_marked, is_settled), (true, Ok(()), true, true));
     assert_eq!((asked_meanwhile, parts_asked(&program, 3).len()), (1, 2));
     assert_eq!(shell.names(LOCALS), ["first", "a", "second", "b"]);
 }

@@ -34,7 +34,7 @@ fn toggle_when_a_refused_row_is_closed_in_one_window_should_not_ask_again() {
             this.names = StatementNames::Known(HashSet::from(["slow".to_owned()]));
             this.shown.add_frame(vec![slow], false, &mut this.numbers);
             this.rebuild(service_context);
-            let row = this.locals.rows.row(0).map(|first| first.key.to_text()).unwrap_or_default();
+            let row = this.locals.rows.row(0).map_or_default(|first| first.key.to_text());
             let mut toggle = |kind, toggle_context: &mut Context<'_, VariablesService>| {
                 this.toggle(kind, &row, toggle_context).expect("the row can be opened and closed");
                 let asked_now = this.asked.len();
