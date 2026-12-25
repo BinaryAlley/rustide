@@ -7,7 +7,9 @@ use std::{collections::BTreeSet, fs, path::Path};
 
 use gpui::App;
 use rustide_commands::{AgentConnectionId, CommandArguments, CommandId, CommandOrigin, CommandOutcome};
-use rustide_user_interface::{AgentFolders, CommandDispatcher, DELETE_FILES, FolderPlace, OPEN_SOLUTIONS, RUN_PROGRAMS, StatusMessage};
+use rustide_user_interface::{
+    AgentFolders, CommandDispatcher, DELETE_FILES, EXIT_RUSTIDE, ExitProgress, FolderPlace, OPEN_SOLUTIONS, RUN_PROGRAMS, StatusMessage, exit_progress,
+};
 use rustide_workspace::fixtures::SolutionOnDisk;
 use serde_json::{Value, json};
 
@@ -498,6 +500,61 @@ fn answer_question_when_a_person_answers_save_before_the_solution_closes_should_
     assert!(matches!(closing, CommandOutcome::Asked { .. }), "{closing:?}");
     assert!(is_closed, "the solution did not close, status: {}", status(&shell));
     assert!(text_of(&app).contains("Staging") && text_of(&tools).contains("Staging"), "app: {}\ntools: {}", text_of(&app), text_of(&tools));
+}
+
+/// Covers EXITING-005 and BUILDCONFIG-054 for the answer Save before Rustide exits: whoever wants to exit, an agent that answers Save gets the changed project
+/// file in its folders written and the one outside not. Rustide stays open with that change, and the status bar names the file and says why.
+#[test]
+fn answer_question_when_an_agent_answers_save_before_rustide_exits_should_write_only_the_file_in_its_folders_and_keep_rustide_open() {
+    for (case, is_wanted_by_the_agent) in [("a person exits", false), ("the agent exits", true)] {
+        // Arrange
+        let (files, shell) = shop_with_a_project_outside();
+        let [app, tools] = [APP, TOOLS].map(|project| files.path(project));
+        let tools_before = text_of(&tools);
+        let created = [&app, &tools].map(|project| add_staging_as_person(&shell, &project.to_string_lossy()));
+        let exiting =
+            if is_wanted_by_the_agent { run_as_agent(&shell, None, &[EXIT_RUSTIDE.name], "file.exit", &[]) } else { run_as_person(&shell, "file.exit", &[]) };
+        let number = question_number(&shell);
+
+        // Act
+        let answered = run_as_agent(&shell, None, &[EXIT_RUSTIDE.name], "window.answer-question", &[("question", &number), ("answer", "save")]);
+
+        // Assert
+        let has_ended =
+            shell.wait_until(|waiting| text_of(&app).contains("Staging") && (status(waiting).contains(OUTSIDE_REFUSAL) || text_of(&tools) != tools_before));
+        assert_eq!(created, [CommandOutcome::Completed, CommandOutcome::Completed], "{case}");
+        assert!(matches!(exiting, CommandOutcome::Asked { .. }), "{case}: {exiting:?}");
+        assert!(has_ended, "{case}: the save did not end: {answered:?}, status: {}, app: {}", status(&shell), text_of(&app));
+        assert_eq!(text_of(&tools), tools_before, "{case}: the project file outside the agent's folders was written");
+        assert!(status(&shell).contains("Tools.csproj") && !status(&shell).contains("App.csproj"), "{case}: status: {}", status(&shell));
+        assert_eq!(shell.context.read(exit_progress), ExitProgress::Running, "{case}: Rustide exited with a file that was not saved");
+        assert_eq!(has_unsaved_changes(&shell), json!(true), "{case}: the person's change still has to be saved");
+    }
+}
+
+/// Covers EXITING-005 and BUILDCONFIG-052, with the real files: a person who answers Save before Rustide exits gets the changed project files written wherever
+/// they lie, and Rustide exits after that. After Don't Save it exits and writes nothing.
+#[test]
+fn answer_question_when_a_person_exits_with_changed_project_files_should_write_them_only_after_save() {
+    for answer in ["save", "dont-save"] {
+        // Arrange
+        let (files, shell) = shop_with_a_project_outside();
+        let projects = [APP, TOOLS].map(|project| files.path(project));
+        for project in &projects {
+            add_staging_as_person(&shell, &project.to_string_lossy());
+        }
+        let exiting = run_as_person(&shell, "file.exit", &[]);
+        let number = question_number(&shell);
+
+        // Act
+        run_as_person(&shell, "window.answer-question", &[("question", &number), ("answer", answer)]);
+
+        // Assert
+        let has_exited = shell.wait_until(|waiting| waiting.context.read(exit_progress) == ExitProgress::Ended);
+        assert!(matches!(exiting, CommandOutcome::Asked { .. }), "{answer}: {exiting:?}");
+        assert!(has_exited, "{answer}: Rustide did not exit, status: {}", status(&shell));
+        assert_eq!(projects.each_ref().map(|project| text_of(project).contains("Staging")), [answer == "save"; 2], "{answer}");
+    }
 }
 
 /// Covers BUILDCONFIG-065 and MCPOPTIONS-059 for a link: a project whose folder in the solution's folder is a link that leads outside lies outside, so an

@@ -109,6 +109,34 @@ fn rustide_cli_when_its_input_ends_with_unsaved_changes_should_name_the_document
     assert_eq!(fs::read_to_string(saved).ok().as_deref(), Some("new one\n"), "what was asked to be written is");
 }
 
+/// Covers EXITING-021 with BUILDCONFIG-052: a changed solution file is not written either, and the error output names it.
+#[test]
+fn rustide_cli_when_its_input_ends_with_a_changed_solution_file_should_name_it_on_its_error_output() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let solution = folder.path().join("Shop.slnx");
+    fs::write(&solution, "<Solution />").expect("the file can be written");
+    let mut session = Session::start(folder.path(), &[OsStr::new("--solution"), solution.as_os_str()]).expect("the program starts");
+    let create = tool_call(1, "command_build_create-configuration", &json!({ "name": "Staging", "createInProjects": "false" }));
+    let deadline = Instant::now() + LOAD_LIMIT;
+    let mut response = session.request(&create).expect("the program answers");
+    while tool_result(Some(&response)).1 && Instant::now() < deadline {
+        response = session.request(&create).expect("the program answers");
+    }
+    let Session { process, input, output } = session;
+
+    // Act
+    drop((input, output));
+    let ended = process.wait_with_output().expect("the program ends");
+
+    // Assert
+    let errors = String::from_utf8_lossy(&ended.stderr);
+    assert!(!tool_result(Some(&response)).1, "{response}");
+    assert!(ended.status.success(), "{:?}", ended.status);
+    assert!(errors.contains(&solution.display().to_string()), "errors: {errors}");
+    assert_eq!(fs::read_to_string(&solution).ok().as_deref(), Some("<Solution />"), "what is unsaved is not written");
+}
+
 /// Covers DOCK-053: a Rustide without a window neither reads nor writes the layout of the user's windows, whatever its agent does.
 #[test]
 fn rustide_cli_when_its_agent_moves_a_tool_window_should_leave_the_layout_of_the_user_alone() {

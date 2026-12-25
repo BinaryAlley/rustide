@@ -94,8 +94,8 @@ pub struct MainWindow {
 
 impl MainWindow {
     /// Creates the main window's content, with the tool windows of `docking`. Closing the main window runs File >
-    /// Exit: Rustide quits, floating tool windows included, unless documents have unsaved changes, in which case a
-    /// question decides (EDITOR-121). While a question is open, it shows in a dialog, and every other window takes no
+    /// Exit: Rustide quits, floating tool windows included, unless something has unsaved changes, in which case a
+    /// question decides (EDITOR-121, EXITING-005). While a question is open, it shows in a dialog, and every other window takes no
     /// clicks and keys (QUESTION-035).
     pub fn new(
         solution: Entity<SolutionService>,

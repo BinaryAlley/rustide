@@ -1,5 +1,5 @@
 //! Closing a document or the solution and exiting without losing unsaved changes: the save prompt, as a question, and what follows its answers (EDITOR-081,
-//! EDITOR-121, RECENTSLN-009, QUESTION-022, QUESTION-023).
+//! EDITOR-121, EXITING-005, RECENTSLN-009, QUESTION-022, QUESTION-023).
 
 use std::{
     collections::{BTreeSet, HashMap},
@@ -32,7 +32,7 @@ pub(crate) const CANCEL: QuestionAnswer = QuestionAnswer { id: "cancel", permiss
 /// Whether documents are saved before they close.
 const SAVE_CHANGES: QuestionKind = QuestionKind {
     id: "documents.save-changes",
-    description: "Whether documents with unsaved changes are saved before they close.",
+    description: "Whether documents, and solution and project files, with unsaved changes are saved before they close.",
     answers: &[SAVE, DO_NOT_SAVE, CANCEL],
     user_only: None,
 };
@@ -57,7 +57,7 @@ const CHANGED_ON_DISK: QuestionKind = QuestionKind {
 /// Whether documents are saved before Rustide exits. What goes on from here exits, so for an agent that counts too (QUESTION-062).
 const SAVE_CHANGES_BEFORE_EXIT: QuestionKind = QuestionKind {
     id: "documents.save-changes-before-exit",
-    description: "Whether documents with unsaved changes are saved before Rustide exits.",
+    description: "Whether documents, and solution and project files, with unsaved changes are saved before Rustide exits.",
     answers: &[
         QuestionAnswer { permissions: &[&EXIT_RUSTIDE], ..SAVE },
         QuestionAnswer { permissions: &[&DISCARD_UNSAVED_WORK, &EXIT_RUSTIDE], ..DO_NOT_SAVE },
@@ -114,7 +114,7 @@ impl Unsaved {
     }
 
     /// Checks that whoever wants to go on now could save the documents. An agent cannot save what is closed to it, and what it starts must not lose the changes
-    /// either, so then nothing is done at all (GITBASE-098). The other files are left out when an agent saves, which keeps the solution open (BUILDCONFIG-054).
+    /// either, so then nothing is done at all (GITBASE-098). The other files are left out when an agent saves, which keeps all open (BUILDCONFIG-054).
     ///
     /// # Errors
     ///
@@ -172,8 +172,9 @@ fn changed_file_items(files: &[PathBuf]) -> Vec<QuestionItem> {
         .collect()
 }
 
-/// Exits Rustide when no document has unsaved changes; otherwise asks first whether to save those that have. File > Exit and closing the main window both
-/// come here. While a dialog waits for the user, nothing closes, and a user who wants to exit gets that dialog in front (OPTIONS-006).
+/// Exits Rustide when nothing has unsaved changes; otherwise asks first whether to save the documents and the solution and project files that have
+/// (EXITING-005). File > Exit and closing the main window both come here. While a dialog waits for the user, nothing closes, and a user who wants to exit gets
+/// that dialog in front (OPTIONS-006).
 ///
 /// # Errors
 ///
@@ -209,8 +210,8 @@ impl Leaving {
         self.documents.read(app).documents().into_iter().any(DocumentEntry::is_file_document)
     }
 
-    /// Returns what has unsaved changes that would be lost: in the document that closes, in any document when the solution closes or Rustide exits, and with
-    /// the solution also in its own files.
+    /// Returns what has unsaved changes that would be lost: in the document that closes, or, when the solution closes or Rustide exits, in any document and in
+    /// the solution and project files.
     fn unsaved(&self, app: &App) -> Unsaved {
         let is_left = |entry: &DocumentEntry| match &self.left {
             Left::Document(path) => entry.path() == path,
@@ -218,8 +219,8 @@ impl Leaving {
         };
         let documents = self.documents.read(app).documents().into_iter().filter(|entry| is_left(entry) && entry.is_dirty(app)).cloned().collect();
         let files = match &self.left {
-            Left::Solution(_) => changed_files(app),
-            Left::Document(_) | Left::Rustide => Vec::new(),
+            Left::Solution(_) | Left::Rustide => changed_files(app),
+            Left::Document(_) => Vec::new(),
         };
         Unsaved { documents, files }
     }
@@ -360,9 +361,25 @@ impl Leaving {
                     tracing::debug!(%error, "the document was closed already");
                 }
             }
-            Left::Solution(closing) => closing.leave(&self.documents, app)?,
+            Left::Solution(closing) => {
+                let (expected, leaving) = (self.unsaved(app).paths(), self.clone());
+                if !closing.look_first(move |found_app| leaving.leave_if_still(&expected, found_app), app) {
+                    closing.leave(&self.documents, app)?;
+                }
+            }
             Left::Rustide => exit_rustide(app),
         }
         Ok(())
+    }
+
+    /// Closes the solution when the files at `expected`, and no others, are still the ones whose changes are lost by that, and otherwise asks again
+    /// (QUESTION-022). For the time after a look at the disk.
+    fn leave_if_still(self, expected: &BTreeSet<PathBuf>, app: &mut App) {
+        let Left::Solution(closing) = &self.left else { return };
+        if self.unsaved(app).paths() != *expected {
+            self.leave_or_show_why_not(app);
+        } else if let Err(message) = closing.leave(&self.documents, app) {
+            StatusMessage::set(app, message);
+        }
     }
 }

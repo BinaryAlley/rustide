@@ -50,7 +50,7 @@ type DocumentStepTaker = Rc<dyn Fn(UndoDirection, usize, &mut App) -> Result<(),
 /// Reads which of the document's steps stand at a range of positions.
 type DocumentStepIdReader = Rc<dyn Fn(UndoDirection, Range<usize>, &App) -> Vec<StepId>>;
 
-/// The saves of all documents that are under way.
+/// The saves that are under way, of all documents and of the changed files of features.
 #[derive(Debug, Default)]
 struct DocumentSaves(WorkInProgress);
 
@@ -322,7 +322,8 @@ impl DocumentEntry {
         (self.set_disk_content)(fingerprint, app);
     }
 
-    /// Returns the saves of all documents, for whoever has to wait until those that are under way have ended.
+    /// Returns the saves of all documents and of the changed files of features ([`crate::ChangedFilesHook`]), for whoever has to wait until those that are
+    /// under way have ended.
     pub fn saves(app: &mut App) -> WorkInProgress {
         app.default_global::<DocumentSaves>().0.clone()
     }

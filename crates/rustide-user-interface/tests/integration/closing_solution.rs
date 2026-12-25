@@ -13,6 +13,7 @@ use rustide_commands::{AgentPermission, CommandArguments, CommandId, CommandOrig
 use rustide_user_interface::{
     ChangedFilesHook, CommandDispatcher, DISCARD_UNSAVED_WORK, DocumentEntry, OPEN_SOLUTIONS, SolutionService, register_changed_files,
 };
+use rustide_workspace::fixtures::SolutionOnDisk;
 use serde_json::{Value, json};
 
 use crate::{debug_service::DebuggedShell, fake_document_view::FakeDocumentView, file_command_shell::FileCommandShell};
@@ -489,6 +490,60 @@ fn answer_question_when_an_agent_would_open_the_other_solution_should_need_what_
         answer_with(&solutions.shell, answer);
         solutions.wait_for("Two");
     }
+}
+
+/// Covers RECENTSLN-012: a person wants to open a solution whose path only the disk shows to lead outside the agent's folders. The agent whose answer would
+/// open it is told so before anything closes, whether it saves or not.
+#[test]
+fn answer_question_when_only_the_disk_shows_that_the_other_solution_is_outside_should_close_nothing() {
+    for answer in ["save", "dont-save"] {
+        // Arrange
+        let solutions = Solutions::new().expect("the solutions can be written");
+        let files = SolutionOnDisk::new();
+        files.write("Outside/Sample.slnx", "<Solution />");
+        let document = files.write("Shop/a.txt", "");
+        files.link_folder("Shop/Linked", "Outside");
+        solutions.shell.open_solution_in(&files.path("Shop")).expect("the solution can be written");
+        solutions.shell.open(&document.to_string_lossy());
+        solutions.shell.change(&document);
+        solutions.shell.run(OPEN, &[("path", &files.path("Shop/Linked/Sample.slnx").to_string_lossy())]);
+        let was_asked = !number(&solutions.shell).is_empty();
+
+        // Act
+        let outcome = solutions.answer_as_agent(&[DISCARD_UNSAVED_WORK, OPEN_SOLUTIONS], answer);
+
+        // Assert
+        assert!(was_asked, "{answer}");
+        assert_eq!(outcome, CommandOutcome::Completed, "{answer}: its name shows nothing");
+        assert_eq!((solutions.open_name().as_deref(), tabs(&solutions.shell)), (Some("Shop"), vec!["a.txt".to_owned()]), "{answer}");
+        assert!(solutions.shell.status().contains("outside the folders"), "{answer}: {}", solutions.shell.status());
+        assert_eq!(solutions.shell.changes_and_saves(&document).map(|(is_changed, _)| is_changed), Some(answer != "save"), "{answer}");
+    }
+}
+
+/// Covers RECENTSLN-010 and QUESTION-022: what changes while Rustide looks at the disk for the agent that answered is asked about before anything closes.
+#[test]
+fn answer_question_when_a_document_is_changed_while_the_disk_is_asked_should_ask_again() {
+    // Arrange
+    let solutions = Solutions::new().expect("the solutions can be written");
+    fs::create_dir_all(solutions.folder.path().join("One/Inner")).expect("the folder can be made");
+    fs::write(solutions.path("One/Inner"), "<Solution />").expect("the solution can be written");
+    let [first, second] = ["One/a.txt", "One/b.txt"].map(|name| solutions.open_document(name));
+    solutions.shell.change(&first);
+    solutions.open_solution("One/Inner");
+    let names = [DISCARD_UNSAVED_WORK.name, OPEN_SOLUTIONS.name].into();
+    let arguments = CommandArguments::default().with("question", number(&solutions.shell)).with("answer", "dont-save");
+    let answer = |app: &mut gpui::App| CommandDispatcher::run(CommandId::new("window.answer-question"), &arguments, app);
+
+    // Act
+    let outcome = solutions.shell.context.update(|app| CommandDispatcher::run_with_permissions(app, AGENT, names, answer));
+    solutions.shell.change(&second);
+    solutions.shell.context.run_until_parked();
+
+    // Assert
+    assert_eq!(outcome, CommandOutcome::Completed);
+    assert_eq!(items(&solutions.shell), ["b.txt*", "a.txt*"]);
+    assert_eq!((solutions.open_name().as_deref(), tabs(&solutions.shell).len()), (Some("One"), 2), "nothing closes before the new answer");
 }
 
 /// Covers RECENTSLN-008 and RECENTSLN-012: an agent that may open solutions opens another one of the open solution's folder, whose documents close.

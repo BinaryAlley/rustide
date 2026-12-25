@@ -6,7 +6,8 @@
 //! - `save` starts writing them and returns a task for the writing, or `None` when there is nothing to save. With `None` as the scope it saves every changed
 //!   file; with a list of paths it saves only those there.
 //!
-//! Save All, Save Selected Items (for the files its selected items cover) and the saving before a build use the hook, and so does closing the solution.
+//! Save All, Save Selected Items (for the files its selected items cover) and the saving before a build use the hook, and so do closing the solution
+//! and exiting Rustide (EXITING-005). Rustide does not end while a task still writes, for as long as it waits for documents too (EXITING-011).
 //!
 //! `save` is called while the command runs that wants the files saved, or the answer that does, so [`crate::FileAccess::now`] is there the access of whoever
 //! saves. A feature writes no file for them that this access refuses: it leaves the file changed and ends its task with the file and the reason
@@ -16,6 +17,8 @@
 use std::{fmt, path::PathBuf, rc::Rc};
 
 use gpui::{App, Global, Task};
+
+use crate::DocumentEntry;
 
 /// Starts saving the changed files one feature holds, when they are in `only`, or all of them when it is `None`. Returns `None` when it has nothing to save.
 /// The task ends with the message for the status bar when something could not be saved, or with `Ok` when all was written.
@@ -48,14 +51,14 @@ pub(crate) struct ChangedFiles {
 
 impl Global for ChangedFiles {}
 
-/// Registers `hook`, which Save All, Save Selected Items, the saving before a build and closing the solution use for the files that are not documents
-/// (FILECMD-030, BUILD-020, BUILDCONFIG-052).
+/// Registers `hook`, which Save All, Save Selected Items, the saving before a build, closing the solution and exiting use for the files that are not documents
+/// (FILECMD-030, BUILD-020, BUILDCONFIG-052, EXITING-005).
 pub fn register_changed_files(app: &mut App, hook: ChangedFilesHook) {
     app.default_global::<ChangedFiles>().hooks.push(hook);
 }
 
 /// Returns the paths of all features' files that have unsaved changes, in the order they registered.
-pub(crate) fn changed_files(app: &App) -> Vec<PathBuf> {
+pub fn changed_files(app: &App) -> Vec<PathBuf> {
     let hooks: Vec<ChangedFilesHook> = app.try_global::<ChangedFiles>().map_or_default(|changed| changed.hooks.clone());
     hooks.iter().flat_map(|hook| (hook.changed_files)(app)).collect()
 }
@@ -70,13 +73,18 @@ pub(crate) fn save_changed_files_only(app: &mut App, paths: &[PathBuf]) -> Vec<T
     save_changed_files_in(app, Some(paths))
 }
 
-/// Starts saving the changed files of every feature that are in `only`, or all when it is `None`.
+/// Starts saving the changed files of every feature that are in `only`, or all when it is `None`. Exiting waits for them as for documents (EXITING-013).
 fn save_changed_files_in(app: &mut App, only: Option<&[PathBuf]>) -> Vec<Task<Result<(), String>>> {
     let hooks: Vec<ChangedFilesHook> = app.try_global::<ChangedFiles>().map_or_default(|changed| changed.hooks.clone());
     let mut tasks = Vec::new();
     for hook in hooks {
-        if let Some(task) = (hook.save)(app, only) {
-            tasks.push(task);
+        if let Some(saving) = (hook.save)(app, only) {
+            let under_way = DocumentEntry::saves(app).begin();
+            tasks.push(app.spawn(async move |_| {
+                let outcome = saving.await;
+                drop(under_way);
+                outcome
+            }));
         }
     }
     tasks

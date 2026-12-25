@@ -13,7 +13,7 @@ use gpui::{App, AppContext as _, FutureExt as _};
 use rustide::Workbench;
 use rustide_automation::{AutomationClient as _, AutomationEndpoint, TcpAutomationClient, start_automation};
 use rustide_git::GitServiceOptions;
-use rustide_user_interface::{AgentConnections, AgentPermissions, DocumentEntry, ExitWork, UnsavedWork, exit_rustide, register_exit_work};
+use rustide_user_interface::{AgentConnections, AgentPermissions, DocumentEntry, ExitWork, UnsavedWork, changed_files, exit_rustide, register_exit_work};
 use rustide_workspace::HostLaunchOptions;
 
 use crate::{CliArguments, serve_mcp};
@@ -27,7 +27,7 @@ const SESSION_PATIENCE: Duration = Duration::from_secs(10);
 /// Starts a headless Rustide in `app` and serves it over MCP on its own thread, reading `input` and writing `output`.
 /// Opens the solution `arguments` name first, whose Git repository is read as `git_options` say. When `input` ends and every request in it is answered, Rustide
 /// exits (EXITING-021). It also exits as soon as the settings have been read and MCP is off in them, or is switched off later, whoever does that
-/// (MCPOPTIONS-011, MCPOPTIONS-012). Unsaved changes are not written then; the standard error output names the documents that had some.
+/// (MCPOPTIONS-011, MCPOPTIONS-012). Unsaved changes are not written then; the standard error output names the files that had some.
 ///
 /// When `arguments` say so, copies of unsaved changes are kept while it runs. Those that others have left behind are for a Rustide with a window, because
 /// nobody could answer here (RECOVER-007).
@@ -112,7 +112,8 @@ fn end_session(ending: &Sender<()>) {
     }
 }
 
-/// Returns what the session of `workbench` does when its agent is gone: it names the documents with unsaved changes, since nobody is left to ask about them.
+/// Returns what the session of `workbench` does when its agent is gone: it names the documents, and the solution and project files, with unsaved changes, since
+/// nobody is left to ask about them.
 fn session_end(workbench: Workbench) -> ExitWork {
     let finish = Rc::new(move |app: &mut App| {
         let saved = DocumentEntry::saves(app).finished().with_timeout(SAVING_PATIENCE, app.background_executor());
@@ -120,10 +121,11 @@ fn session_end(workbench: Workbench) -> ExitWork {
         let Workbench { documents, .. } = workbench.clone();
         app.spawn(async move |task_app| {
             if saved.await.is_err() {
-                tracing::warn!("a document is still being saved, so it counts as unsaved");
+                tracing::warn!("a file is still being saved, so it counts as unsaved");
             }
             let unsaved: Vec<PathBuf> = task_app.read_entity(&documents, |well, read_app| {
-                well.documents().into_iter().filter(|entry| entry.is_dirty(read_app)).map(|entry| entry.path().to_path_buf()).collect()
+                let changed = well.documents().into_iter().filter(|entry| entry.is_dirty(read_app)).map(|entry| entry.path().to_path_buf());
+                changed.chain(changed_files(read_app)).collect()
             });
             report_unsaved(&unsaved, &mut io::stderr()).map_err(|error| error.to_string())
         })
@@ -131,7 +133,7 @@ fn session_end(workbench: Workbench) -> ExitWork {
     ExitWork { name: "Session", limit: SESSION_PATIENCE, finish }
 }
 
-/// Writes to `output` that the changes in the documents at `paths` are lost, unless there are none.
+/// Writes to `output` that the changes in the files at `paths` are lost, unless there are none.
 ///
 /// # Errors
 ///

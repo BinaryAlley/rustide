@@ -95,7 +95,17 @@ impl ClosingSolution {
         SavePurpose::before(move |app| closing.check_may_go_on(app))
     }
 
-    /// Remembers what is open in `documents`, closes it with the solution, and begins to open the next one (RECENTSLN-010).
+    /// Looks up on the disk, before anything closes, whether an agent that lets this go on may use the next solution, and returns whether it does
+    /// (RECENTSLN-012). When the agent may, `go_on` runs on its behalf; otherwise the status bar says why not. A person may use every file, so then nothing is
+    /// looked up.
+    pub(crate) fn look_first(&self, go_on: impl FnOnce(&mut App) + 'static, app: &mut App) -> bool {
+        let Some(path) = self.next.clone().filter(|_| !FileAccess::now(app).is_unrestricted()) else { return false };
+        self.solution.update(app, |service, context| service.look_before_opening(path, go_on, context));
+        true
+    }
+
+    /// Remembers what is open in `documents`, closes it with the solution, and begins to open the next one (RECENTSLN-010), which whoever this happens for may
+    /// use, as [`Self::look_first`] has found out.
     ///
     /// # Errors
     ///
@@ -106,9 +116,8 @@ impl ClosingSolution {
         }
         SolutionDocuments::solution_closes(app);
         documents.update(app, DocumentWell::close_files);
-        // Opening closes the open solution itself, and only then: an agent can owe its access to the next one to the folder of the open one.
         self.solution.update(app, |service, context| match &self.next {
-            Some(path) => service.open(path.clone(), context),
+            Some(path) => service.open_checked(path.clone(), context),
             None => service.close(context),
         });
         Ok(())

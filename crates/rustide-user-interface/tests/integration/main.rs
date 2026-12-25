@@ -44,6 +44,7 @@ mod escape_in_tool_windows;
 mod example_feature;
 mod exiting;
 mod exiting_windows;
+mod exiting_with_changed_files;
 mod expression_list;
 mod fake_document_view;
 mod feature_dialogs;

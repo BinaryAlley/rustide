@@ -39,7 +39,7 @@ pub const OPEN_PROJECT_SOLUTION: CommandId = CommandId::new("file.open-project-s
 /// File > Close Solution.
 const CLOSE_SOLUTION: CommandId = CommandId::new("file.close-solution");
 
-/// File > Exit: quits, asking first whether to save documents with unsaved changes (EDITOR-121).
+/// File > Exit: quits, asking first whether to save documents, and solution and project files, with unsaved changes (EDITOR-121, EXITING-005).
 pub(crate) const EXIT: CommandId = CommandId::new("file.exit");
 
 /// The inputs of File > Open > Project/Solution...: without a path it asks for one with the platform's dialog.

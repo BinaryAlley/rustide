@@ -238,6 +238,12 @@ impl SolutionService {
         context.notify();
     }
 
+    /// Closes the open solution, if any, and starts opening the solution at `path`, for whoever wants it now and was just found to be allowed to use it, as
+    /// [`Self::look_before_opening`] finds out.
+    pub(crate) fn open_checked(&mut self, path: PathBuf, context: &mut Context<'_, Self>) {
+        self.start(path, CommandDispatcher::origin(context), context);
+    }
+
     /// Returns a number that differs once the solution that is open or loads now is closed, or another one was opened where there was none.
     pub(crate) const fn closing_count(&self) -> u64 {
         self.closing_count

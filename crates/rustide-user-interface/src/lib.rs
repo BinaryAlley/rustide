@@ -360,7 +360,7 @@ pub use breakpoint_service::BreakpointService;
 pub use caret_blink::CaretBlink;
 pub use cell_tone::CellTone;
 pub use change_marks::{ChangeMarkKind, ChangeMarkProvider, ChangeMarks, ChangeMarksReading, LineChange, MAXIMUM_CHANGE_MARK_BYTES, line_changes};
-pub use changed_files::{ChangedFileLister, ChangedFileSaver, ChangedFilesHook, register_changed_files};
+pub use changed_files::{ChangedFileLister, ChangedFileSaver, ChangedFilesHook, changed_files, register_changed_files};
 pub use changed_on_disk::follow_changed_files;
 pub use check_box::{check_box, mixed_check_box, outlined_check_box, radio_button};
 pub use check_state::CheckState;
