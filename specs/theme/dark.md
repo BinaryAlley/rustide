@@ -771,6 +771,33 @@ controls named. THEMEDARK-483 to THEMEDARK-499 are kept for this feature and not
 - **THEMEDARK-701** (VARIABLES-006) — The value that changed keeps the color of THEMEDARK-311 in a selected row (decision).
 - **THEMEDARK-702** (VARIABLES-003) — Toolbar: search box 222 px, box of the search depth 40 px (observed).
 
+### Diagnostic Tools
+
+Measured by the observer on 2026-12-25; the table in `specs/debugger/diagnostic-tools.md` says how. THEMEDARK-741 to
+THEMEDARK-759 are kept for this window and not used yet.
+
+- **THEMEDARK-730** — Ruler (DIAGTOOLS-022): 24 px high, lines above and below #555555; marks #474747, the short ones
+  5 px high and the longer ones 9 px; a label 2 px at the right of its line.
+- **THEMEDARK-731** — Handles of the selection (DIAGTOOLS-030): 5 px wide, #F1F1F1.
+- **THEMEDARK-732** — Cover outside the selection (DIAGTOOLS-031): #C7C7C7 at 50% opacity.
+- **THEMEDARK-733** — Graphs of memory and processor (DIAGTOOLS-040): 70 px high with a border of 1 px #555555, 37 px of
+  room at each side for the numbers, headings 25 px high. Grid lines #333337, over the filled area #5E8295.
+- **THEMEDARK-734** — Filled area #577B8C, the line on it and its dots #70A4BD (DIAGTOOLS-041, DIAGTOOLS-047): the dot
+  under the pointer 7 px, that of the legend 12 px, that of a single value 5 px (decision).
+- **THEMEDARK-735** — Mark of a garbage collection (DIAGTOOLS-043): #FCCB58, 6 px wide at the top, narrower below, 10 px
+  high.
+- **THEMEDARK-736** — Track Events (DIAGTOOLS-050): 23 px high with its border, bars 14 px high, #717171.
+- **THEMEDARK-737** — Colored edge of a bar (DIAGTOOLS-051): 3 px, 5 px under the pointer; Break All #117AD1, a step
+  #FCB714, a breakpoint and an exception #BF3F00.
+- **THEMEDARK-738** — Line under the pointer (DIAGTOOLS-047): 1 px #707070. The box beside it has the colors of
+  THEMEDARK-340.
+- **THEMEDARK-739** — Splitter between the graphs and the tabs (DIAGTOOLS-011): 4 px, #424242, with a line of 1 px
+  #555555 above it.
+- **THEMEDARK-740** — Sizes of the window: information 28 px high, headings of Summary 23 px and its links 29 px
+  (DIAGTOOLS-016, DIAGTOOLS-060). Rows of Events 19 px. The graphs have half of the height that they share with the tabs
+  until the splitter is dragged (decision). Columns of Events: the mark 24 px, Event 180 px, Time 70 px, Duration 75 px, Thread
+  70 px; search box 200 px (decisions).
+
 ### Containers window
 
 Observed in the operator's captures of 2026-12-22 (CONTAINERS-003, CONTAINERS-004). THEMEDARK-508 to THEMEDARK-539 are
@@ -838,6 +865,7 @@ THEMEDARK-549 are kept for docking and not used yet.
 | Containers window, THEMEDARK-500 to THEMEDARK-503 | as listed | pixel runs along rows and columns and the brightest pixel of the glyphs, operator's capture of 2026-12-22 |
 | Containers window, THEMEDARK-504 to THEMEDARK-507 | as listed | not measured; decisions |
 | Exception Settings, THEMEDARK-640 to THEMEDARK-642 | as listed | pixel columns, operator's captures of 2026-12-24 |
+| Diagnostic Tools, THEMEDARK-730 to THEMEDARK-740 | as listed | pixel rows and columns of the observer's captures of 2026-12-25, but for what is marked as a decision |
 | Windows slid into view, THEMEDARK-540 and THEMEDARK-541 | as listed | pixel runs, the observer's captures of 2026-12-23; the opacities calculated |
 
 ## Edge cases

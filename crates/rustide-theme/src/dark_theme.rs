@@ -367,6 +367,21 @@ const fn dark_colors() -> ThemeColors {
         list_warning_text: ThemeColor::rgb(0xFF, 0xDE, 0x91),                   // THEMEDARK-421
         changed_value_text: ThemeColor::rgb(0xF7, 0xA1, 0xA1),                  // THEMEDARK-311
         tool_window_tab_frame: ThemeColor::rgb(0x99, 0x99, 0x99),               // THEMEDARK-501
+        diagnostic_line: ThemeColor::rgb(0x55, 0x55, 0x55),                     // THEMEDARK-730
+        diagnostic_ruler_mark: ThemeColor::rgb(0x47, 0x47, 0x47),               // THEMEDARK-730
+        diagnostic_handle: ThemeColor::rgb(0xF1, 0xF1, 0xF1),                   // THEMEDARK-731
+        diagnostic_cover: ThemeColor::rgba(0xC7, 0xC7, 0xC7, 0x80),             // THEMEDARK-732
+        diagnostic_grid: ThemeColor::rgb(0x33, 0x33, 0x37),                     // THEMEDARK-733
+        diagnostic_grid_over_area: ThemeColor::rgb(0x5E, 0x82, 0x95),           // THEMEDARK-733
+        diagnostic_area: ThemeColor::rgb(0x57, 0x7B, 0x8C),                     // THEMEDARK-734
+        diagnostic_graph: ThemeColor::rgb(0x70, 0xA4, 0xBD),                    // THEMEDARK-734
+        diagnostic_collection: ThemeColor::rgb(0xFC, 0xCB, 0x58),               // THEMEDARK-735
+        diagnostic_bar: ThemeColor::rgb(0x71, 0x71, 0x71),                      // THEMEDARK-736
+        diagnostic_break_all: ThemeColor::rgb(0x11, 0x7A, 0xD1),                // THEMEDARK-737
+        diagnostic_step: ThemeColor::rgb(0xFC, 0xB7, 0x14),                     // THEMEDARK-737
+        diagnostic_breakpoint: ThemeColor::rgb(0xBF, 0x3F, 0x00),               // THEMEDARK-737
+        diagnostic_pointer_line: ThemeColor::rgb(0x70, 0x70, 0x70),             // THEMEDARK-738
+        diagnostic_splitter: ThemeColor::rgb(0x42, 0x42, 0x42),                 // THEMEDARK-739
     }
 }
 
@@ -984,6 +999,35 @@ const fn dark_metrics() -> ThemeMetrics {
         containers_volume_permissions_column_width: LogicalPixels::new(100.0),
         containers_layer_number_column_width: LogicalPixels::new(40.0),
         containers_layer_size_column_width: LogicalPixels::new(80.0),
+        diagnostic_ruler_height: LogicalPixels::new(24.0),
+        diagnostic_ruler_short_mark: LogicalPixels::new(5.0),
+        diagnostic_ruler_long_mark: LogicalPixels::new(9.0),
+        diagnostic_ruler_label_gap: LogicalPixels::new(2.0),
+        diagnostic_handle_width: LogicalPixels::new(5.0),
+        diagnostic_graph_height: LogicalPixels::new(70.0),
+        diagnostic_graph_side: LogicalPixels::new(37.0),
+        diagnostic_graph_heading_height: LogicalPixels::new(25.0),
+        diagnostic_pointer_dot: LogicalPixels::new(7.0),
+        diagnostic_legend_dot: LogicalPixels::new(12.0),
+        diagnostic_value_dot: LogicalPixels::new(5.0),
+        diagnostic_collection_width: LogicalPixels::new(6.0),
+        diagnostic_collection_height: LogicalPixels::new(10.0),
+        diagnostic_track_height: LogicalPixels::new(23.0),
+        diagnostic_bar_height: LogicalPixels::new(14.0),
+        diagnostic_bar_edge: LogicalPixels::new(3.0),
+        diagnostic_bar_edge_pointed: LogicalPixels::new(5.0),
+        diagnostic_splitter_height: LogicalPixels::new(4.0),
+        diagnostic_information_height: LogicalPixels::new(28.0),
+        diagnostic_summary_heading_height: LogicalPixels::new(23.0),
+        diagnostic_summary_link_height: LogicalPixels::new(29.0),
+        diagnostic_mark_column_width: LogicalPixels::new(24.0),
+        diagnostic_event_column_width: LogicalPixels::new(180.0),
+        diagnostic_time_column_width: LogicalPixels::new(70.0),
+        diagnostic_duration_column_width: LogicalPixels::new(75.0),
+        diagnostic_thread_column_width: LogicalPixels::new(70.0),
+        diagnostic_search_box_width: LogicalPixels::new(200.0),
+        diagnostic_event_row_height: LogicalPixels::new(19.0),
+        diagnostic_graphs_fraction: 0.5,
         zoom_factor: 1.0,
     }
 }

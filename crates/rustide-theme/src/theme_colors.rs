@@ -687,4 +687,34 @@ pub struct ThemeColors {
     pub changed_value_text: ThemeColor,
     /// The frame around the selected tab of a tab strip inside a tool window (THEMEDARK-501).
     pub tool_window_tab_frame: ThemeColor,
+    /// The border of a graph and the lines around the ruler of Diagnostic Tools (THEMEDARK-730, THEMEDARK-733).
+    pub diagnostic_line: ThemeColor,
+    /// The marks of that ruler (THEMEDARK-730).
+    pub diagnostic_ruler_mark: ThemeColor,
+    /// The handles at the ends of the selected time (THEMEDARK-731).
+    pub diagnostic_handle: ThemeColor,
+    /// What covers the time that is not selected (THEMEDARK-732).
+    pub diagnostic_cover: ThemeColor,
+    /// A grid line of a graph (THEMEDARK-733).
+    pub diagnostic_grid: ThemeColor,
+    /// A grid line where it lies over the filled area of a graph (THEMEDARK-733).
+    pub diagnostic_grid_over_area: ThemeColor,
+    /// The filled area of a graph (THEMEDARK-734).
+    pub diagnostic_area: ThemeColor,
+    /// The line of a graph and its dots (THEMEDARK-734).
+    pub diagnostic_graph: ThemeColor,
+    /// The mark of a garbage collection (THEMEDARK-735).
+    pub diagnostic_collection: ThemeColor,
+    /// The bar of a stretch that the program ran (THEMEDARK-736).
+    pub diagnostic_bar: ThemeColor,
+    /// The edge of a bar that Break All ended (THEMEDARK-737).
+    pub diagnostic_break_all: ThemeColor,
+    /// The edge of a bar that a step ended (THEMEDARK-737).
+    pub diagnostic_step: ThemeColor,
+    /// The edge of a bar that a breakpoint or an exception ended (THEMEDARK-737).
+    pub diagnostic_breakpoint: ThemeColor,
+    /// The upright line under the pointer in a graph (THEMEDARK-738).
+    pub diagnostic_pointer_line: ThemeColor,
+    /// The splitter between the graphs and the tabs (THEMEDARK-739).
+    pub diagnostic_splitter: ThemeColor,
 }

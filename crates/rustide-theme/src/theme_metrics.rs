@@ -1231,6 +1231,64 @@ pub struct ThemeMetrics {
     pub containers_layer_number_column_width: LogicalPixels,
     /// How wide the column Size of the Containers window's Layers is (THEMEDARK-507).
     pub containers_layer_size_column_width: LogicalPixels,
+    /// The ruler of Diagnostic Tools with its lines above and below (THEMEDARK-730).
+    pub diagnostic_ruler_height: LogicalPixels,
+    /// A short mark of that ruler (THEMEDARK-730).
+    pub diagnostic_ruler_short_mark: LogicalPixels,
+    /// A longer mark of that ruler (THEMEDARK-730).
+    pub diagnostic_ruler_long_mark: LogicalPixels,
+    /// The space between a line of that ruler and its label (THEMEDARK-730).
+    pub diagnostic_ruler_label_gap: LogicalPixels,
+    /// A handle at an end of the selected time (THEMEDARK-731).
+    pub diagnostic_handle_width: LogicalPixels,
+    /// The graph of the memory or the processor with its border (THEMEDARK-733).
+    pub diagnostic_graph_height: LogicalPixels,
+    /// The room at each side of a graph for its numbers (THEMEDARK-733).
+    pub diagnostic_graph_side: LogicalPixels,
+    /// The heading of a graph (THEMEDARK-733).
+    pub diagnostic_graph_heading_height: LogicalPixels,
+    /// The dot on the line of a graph under the pointer (THEMEDARK-734).
+    pub diagnostic_pointer_dot: LogicalPixels,
+    /// The dot of the legend (THEMEDARK-734).
+    pub diagnostic_legend_dot: LogicalPixels,
+    /// The dot of a single value (THEMEDARK-734).
+    pub diagnostic_value_dot: LogicalPixels,
+    /// How wide the mark of a garbage collection is at the top (THEMEDARK-735).
+    pub diagnostic_collection_width: LogicalPixels,
+    /// How high that mark is (THEMEDARK-735).
+    pub diagnostic_collection_height: LogicalPixels,
+    /// The track Events with its border (THEMEDARK-736).
+    pub diagnostic_track_height: LogicalPixels,
+    /// A bar in that track (THEMEDARK-736).
+    pub diagnostic_bar_height: LogicalPixels,
+    /// The colored edge of a bar (THEMEDARK-737).
+    pub diagnostic_bar_edge: LogicalPixels,
+    /// That edge at the bar under the pointer (THEMEDARK-737).
+    pub diagnostic_bar_edge_pointed: LogicalPixels,
+    /// The splitter between the graphs and the tabs, without the line above it (THEMEDARK-739).
+    pub diagnostic_splitter_height: LogicalPixels,
+    /// The bar with information (THEMEDARK-740, as the ones below).
+    pub diagnostic_information_height: LogicalPixels,
+    /// A heading of the tab Summary.
+    pub diagnostic_summary_heading_height: LogicalPixels,
+    /// A link of that tab.
+    pub diagnostic_summary_link_height: LogicalPixels,
+    /// The column of the tab Events with the mark of the present pause.
+    pub diagnostic_mark_column_width: LogicalPixels,
+    /// Its column Event.
+    pub diagnostic_event_column_width: LogicalPixels,
+    /// Its column Time.
+    pub diagnostic_time_column_width: LogicalPixels,
+    /// Its column Duration.
+    pub diagnostic_duration_column_width: LogicalPixels,
+    /// Its column Thread.
+    pub diagnostic_thread_column_width: LogicalPixels,
+    /// The search box of that tab.
+    pub diagnostic_search_box_width: LogicalPixels,
+    /// A row of that tab (THEMEDARK-740).
+    pub diagnostic_event_row_height: LogicalPixels,
+    /// The graphs' part of the height that they share with the tabs, until the user drags the splitter (THEMEDARK-740).
+    pub diagnostic_graphs_fraction: f32,
     /// How many times as large as usual all this is, which is 1 but over a text that is zoomed ([`crate::Theme::over_text_at`]). For the few distances that
     /// are part of a drawing and no size of the theme.
     pub zoom_factor: f32,

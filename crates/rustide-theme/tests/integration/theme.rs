@@ -330,6 +330,26 @@ fn dark_when_called_should_color_and_size_the_variables_windows_as_measured() {
     assert!(metrics.variables_value_width > metrics.variables_name_width, "a value has more room than its name");
 }
 
+/// Covers THEMEDARK-730 to THEMEDARK-740: the parts of Diagnostic Tools have the measured colors and sizes, and what lies inside another part fits it.
+#[test]
+fn dark_when_called_should_draw_diagnostic_tools_as_measured() {
+    // Act
+    let theme = Theme::dark();
+
+    // Assert
+    let (colors, metrics) = (&theme.colors, &theme.metrics);
+    assert_eq!(colors.diagnostic_area, ThemeColor::rgb(0x57, 0x7B, 0x8C), "THEMEDARK-734");
+    assert_eq!(colors.diagnostic_collection, ThemeColor::rgb(0xFC, 0xCB, 0x58), "THEMEDARK-735");
+    assert_eq!(metrics.diagnostic_ruler_height, LogicalPixels::new(24.0), "THEMEDARK-730");
+    assert_eq!(metrics.diagnostic_graph_height, LogicalPixels::new(70.0), "THEMEDARK-733");
+    assert!(colors.diagnostic_graph.brightness() > colors.diagnostic_area.brightness(), "the line stands out from the area");
+    assert!(colors.diagnostic_grid_over_area.brightness() > colors.diagnostic_area.brightness(), "the grid can be seen over the area");
+    assert!(metrics.diagnostic_ruler_short_mark < metrics.diagnostic_ruler_long_mark);
+    assert!(metrics.diagnostic_ruler_long_mark < metrics.diagnostic_ruler_height);
+    assert!(metrics.diagnostic_bar_edge_pointed < metrics.diagnostic_bar_height && metrics.diagnostic_bar_height < metrics.diagnostic_track_height);
+    assert!(metrics.diagnostic_collection_height < metrics.diagnostic_graph_height);
+}
+
 /// Covers THEMEDARK-480: the boxes of the Task List's toolbar and its columns are as wide as measured, and the hidden columns have room for what they show.
 #[test]
 fn dark_when_called_should_size_the_task_list_as_measured() {
