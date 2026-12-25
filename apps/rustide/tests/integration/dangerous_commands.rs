@@ -30,6 +30,8 @@ const HARMLESS: &[&str] = &[
     "breakpoints.confirm-dialog",
     "breakpoints.delete",
     "breakpoints.edit-labels",
+    "breakpoints.export-selected",
+    "breakpoints.export-shown",
     "breakpoints.focus-search",
     "breakpoints.go-to-disassembly",
     "breakpoints.go-to-source",
@@ -101,6 +103,7 @@ const HARMLESS: &[&str] = &[
     "debug.delete-exception",
     "debug.disable-breakpoint",
     "debug.edit-breakpoint-labels",
+    "debug.export-breakpoint",
     "debug.linked-browsers-list",
     "debug.new-breakpoint-group",
     "debug.remove-breakpoint",
@@ -805,6 +808,8 @@ const DANGEROUS: &[(&str, &[PermissionNeed])] = &[
     ("debug.refresh-linked-browsers", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("debug.relaunch-performance-profiler", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("debug.restart", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
+    ("debug.set-breakpoint-action", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
+    ("debug.set-breakpoint-conditions", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("debug.set-next-statement", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("debug.start", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("debug.start-without-debugging", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
@@ -927,9 +932,12 @@ const DANGEROUS: &[(&str, &[PermissionNeed])] = &[
 /// The commands whose danger depends on the state Rustide is in. What they need each time is decided in [`QUESTIONS`].
 const DEPENDS_ON_STATE: &[&str] = &[
     // An expression or a message of the breakpoint runs code of the program (BREAKPOINT-088).
+    "breakpoints.import",
     "breakpoints.set-enabled",
     "breakpoints.switch-selected",
     "debug.enable-breakpoint",
+    "debug.set-breakpoint-dependency",
+    "debug.set-breakpoint-once-hit",
     "debug.switch-breakpoint",
     "build.edit-remove",
     "build.remove-configuration",
@@ -1018,16 +1026,7 @@ const QUESTIONS: &[(&str, DecidedAnswers)] = &[
 /// The commands that never run for an agent, whatever is turned on (ADR 0006, point 7): those of the options window and of its MCP section, once they exist,
 /// and what changes a choice that is the user's own (FINDFILES-061).
 const USER_ONLY: &[&str] = &[
-    "breakpoints.export-selected",
-    "breakpoints.export-shown",
-    "breakpoints.import",
-    "debug.export-breakpoint",
     "debug.options",
-    // Until a test author has written the tests of their limits (BREAKPOINT-088).
-    "debug.set-breakpoint-action",
-    "debug.set-breakpoint-conditions",
-    "debug.set-breakpoint-dependency",
-    "debug.set-breakpoint-once-hit",
     "edit.incremental-search",
     "edit.reverse-incremental-search",
     "find-in-files.choose-folders",

@@ -162,21 +162,6 @@ fn commands_when_a_breakpoint_is_gone_should_refuse_its_line_and_free_what_waits
     assert!(outcomes.iter().all(is_refused), "outcomes: {outcomes:?}");
 }
 
-/// Covers BREAKPOINT-088: until the limits of agents have their tests, no agent runs the four commands, whatever the user has switched on.
-#[test]
-fn commands_when_an_agent_runs_them_should_be_for_the_user_only() {
-    // Arrange
-    let shell = shell_with_breakpoints().expect("the shell can be set up");
-
-    for command in [CONDITIONS, ACTION, ONCE_HIT, DEPENDENCY] {
-        // Act
-        let outcome = run_as_agent(&shell, command, 5, &["Run Programs"]);
-
-        // Assert
-        assert!(matches!(&outcome, CommandOutcome::Failed { message } if message.contains("Only the user")), "{command}: {outcome:?}");
-    }
-}
-
 /// Covers BREAKPOINT-052 and BREAKPOINT-088: an agent needs Run Programs to switch a breakpoint on that evaluates or writes something, with either command,
 /// and nothing to switch it off or for one that does neither.
 #[test]

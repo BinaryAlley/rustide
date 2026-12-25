@@ -1,4 +1,4 @@
-//! Integration tests for what an agent finds and may do in the Breakpoints window (BREAKPOINT-076 to BREAKPOINT-078).
+//! Integration tests for what an agent finds and may do in the Breakpoints window (BREAKPOINT-076 and BREAKPOINT-077).
 
 use std::path::Path;
 
@@ -147,22 +147,4 @@ fn changing_shown_when_an_agent_has_the_permission_should_leave_other_files() {
     assert_eq!((disabled, enabled_left), (CommandOutcome::Completed, 1));
     assert!(said.contains("stay as they are"), "{said:?}");
     assert_eq!((while_asking, shell.lines().len()), (2, 1));
-}
-
-/// Covers BREAKPOINT-078: exporting and importing are for the user only, also with a permission, and write and read nothing for an agent.
-#[test]
-fn exchange_when_an_agent_wants_it_should_be_refused() {
-    // Arrange
-    let shell = shell_with_one_outside("Both").expect("the shell can be set up");
-    let path = shell.files.path("Shop/Kept.json");
-
-    for command in ["breakpoints.export-shown", "breakpoints.export-selected", "breakpoints.import", "debug.export-breakpoint"] {
-        // Act
-        let outcome = shell.run_for(AGENT, command, &[("path", &path.to_string_lossy())]);
-        let permitted = shell.run_permitted(AGENT, command);
-
-        // Assert
-        assert!(matches!((&outcome, &permitted), (CommandOutcome::Failed { .. }, CommandOutcome::Failed { .. })), "{command}: {outcome:?} {permitted:?}");
-        assert!(!path.exists(), "{command}");
-    }
 }
