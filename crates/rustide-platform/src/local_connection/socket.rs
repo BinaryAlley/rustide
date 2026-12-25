@@ -2,6 +2,7 @@
 
 use std::{
     io::{self, Read as _, Write as _},
+    net::Shutdown,
     os::unix::net::UnixStream,
     path::Path,
     time::{Duration, Instant},
@@ -37,6 +38,34 @@ impl Socket {
         connect(&socket, &address)?;
         ioctl_fionbio(&socket, false)?;
         Ok(Self { stream: UnixStream::from(socket) })
+    }
+
+    /// Returns the same socket a second time.
+    ///
+    /// # Errors
+    ///
+    /// Returns the operating system's error when it cannot share the socket.
+    pub(crate) fn try_clone(&self) -> io::Result<Self> {
+        self.stream.try_clone().map(|stream| Self { stream })
+    }
+
+    /// Ends the connection for both sides.
+    ///
+    /// # Errors
+    ///
+    /// Returns the operating system's error when it cannot end the connection.
+    pub(crate) fn end(&self) -> io::Result<()> {
+        self.stream.shutdown(Shutdown::Both)
+    }
+
+    /// Does not tell who has connected, because nothing listens on these systems.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error of the kind [`Unsupported`](io::ErrorKind::Unsupported), always.
+    #[expect(clippy::unused_self, reason = "the connection of Windows needs it, and both have the same functions")]
+    pub(crate) fn client_process_id(&self) -> io::Result<u32> {
+        Err(io::ErrorKind::Unsupported.into())
     }
 
     /// Reads what has arrived into `buffer`, as [`LocalConnection::read`](crate::LocalConnection::read) describes.

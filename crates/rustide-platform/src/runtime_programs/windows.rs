@@ -8,22 +8,20 @@ use std::{
     fs, io,
     os::windows::{
         ffi::OsStringExt as _,
-        io::{AsHandle as _, AsRawHandle as _, FromRawHandle as _, OwnedHandle},
+        io::{AsHandle as _, AsRawHandle as _, OwnedHandle},
     },
     path::PathBuf,
-    process, ptr, slice,
+    process,
     time::{Duration, SystemTime},
 };
 
-use windows_sys::Win32::{
-    Security::{GetLengthSid, GetTokenInformation, TOKEN_QUERY, TOKEN_USER, TokenUser},
-    System::Threading::{OpenProcessToken, PROCESS_NAME_WIN32, QueryFullProcessImageNameW},
-};
+use windows_sys::Win32::System::Threading::{PROCESS_NAME_WIN32, QueryFullProcessImageNameW};
 
 use crate::{
     RuntimeProgram,
     handle_wait::wait_for_handle,
     process_handle::{ProcessTimes, open_process},
+    process_user::user_of,
     runtime_program::shown_name,
     runtime_programs::diagnostics_name::process_of_pipe,
 };
@@ -36,9 +34,6 @@ const LONGEST_PATH: usize = 32_768;
 
 /// The time from the beginning of 1601, where Windows counts from, to that of 1970.
 const FROM_1601_TO_1970: Duration = Duration::from_hours(3_234_576);
-
-/// How many parts of 8 bytes hold the user of a process: 16 bytes for a pointer and flags, and at most 68 for the number of the user it points to.
-const USER_PARTS: usize = 11;
 
 /// Returns the running .NET programs of this user, as [`runtime_programs`](crate::runtime_programs) describes.
 ///
@@ -97,34 +92,6 @@ fn path_of(process: &OwnedHandle) -> io::Result<PathBuf> {
     }
     path.truncate(usize::try_from(length).map_err(io::Error::other)?);
     Ok(OsString::from_wide(&path).into())
-}
-
-/// Returns the number (`SID`) of the user that `process` runs for, as Windows writes it. Two of them are the same user when their bytes are the same.
-#[expect(unsafe_code, reason = "asking for the user of a process is a call into advapi32, which Rust can only make as unsafe code")]
-fn user_of(process: &OwnedHandle) -> io::Result<Vec<u8>> {
-    let mut token = ptr::null_mut();
-    // SAFETY: The process is open during the call, and `token` is writable.
-    let is_open = unsafe { OpenProcessToken(process.as_raw_handle(), TOKEN_QUERY, &raw mut token) };
-    if is_open == 0 {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: The handle was just opened, belongs to nobody else, and is closed with CloseHandle, as `OwnedHandle` does.
-    let token = unsafe { OwnedHandle::from_raw_handle(token) };
-    let mut buffer = [0_u64; USER_PARTS];
-    let size = u32::try_from(size_of_val(&buffer)).map_err(io::Error::other)?;
-    let mut needed = 0;
-    // SAFETY: The token is open during the call, and `buffer` is writable for `size` bytes.
-    let is_done = unsafe { GetTokenInformation(token.as_raw_handle(), TokenUser, (&raw mut buffer).cast(), size, &raw mut needed) };
-    if is_done == 0 {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: The call has written a `TOKEN_USER` to the beginning of `buffer`, which is longer than that and aligned to 8 bytes, as the pointer in it needs.
-    let user = unsafe { (&raw const buffer).cast::<TOKEN_USER>().read() }.User.Sid;
-    // SAFETY: The call has succeeded, so the pointer leads to a valid number of a user, which is in `buffer` too.
-    let length = unsafe { GetLengthSid(user) };
-    // SAFETY: The number has `length` bytes, all of them written by the call, and `buffer` lives and does not change until they are copied.
-    let bytes = unsafe { slice::from_raw_parts(user.cast::<u8>(), usize::try_from(length).map_err(io::Error::other)?) };
-    Ok(bytes.to_vec())
 }
 
 #[cfg(test)]

@@ -3,12 +3,12 @@
 use std::{io, path::Path, time::Duration};
 
 #[cfg(windows)]
-use crate::local_connection::named_pipe::NamedPipe as SystemConnection;
+pub(crate) use crate::local_connection::named_pipe::NamedPipe as SystemConnection;
 #[cfg(unix)]
-use crate::local_connection::socket::Socket as SystemConnection;
+pub(crate) use crate::local_connection::socket::Socket as SystemConnection;
 
 #[cfg(windows)]
-mod named_pipe;
+pub(crate) mod named_pipe;
 #[cfg(unix)]
 mod socket;
 
@@ -30,7 +30,16 @@ impl LocalConnection {
     /// Returns an error of the kind [`NotFound`](io::ErrorKind::NotFound) when there is nothing at `path`, and the operating system's error when it cannot
     /// connect.
     pub fn open(path: &Path) -> io::Result<Self> {
-        SystemConnection::open(path).map(|connection| Self { connection })
+        SystemConnection::open(path).map(Self::from_system)
+    }
+
+    /// Returns the same connection a second time, so that one thread can read while another one writes.
+    ///
+    /// # Errors
+    ///
+    /// Returns the operating system's error when it cannot share the connection.
+    pub fn try_clone(&self) -> io::Result<Self> {
+        self.connection.try_clone().map(Self::from_system)
     }
 
     /// Reads what has arrived into `buffer`, waits at most for `wait` until there is something, and returns how many bytes that were, or 0 when the other
@@ -52,6 +61,30 @@ impl LocalConnection {
     /// it cannot write. Some of the bytes may have been written then, so the connection is of no more use.
     pub fn write_all(&mut self, bytes: &[u8], wait: Duration) -> io::Result<()> {
         self.connection.write_all(bytes, wait)
+    }
+
+    /// Ends the connection for both sides and for every thread that uses it. What the other side has not read yet is lost. Only the side that listened can do
+    /// this on Windows.
+    ///
+    /// # Errors
+    ///
+    /// Returns the operating system's error when it cannot end the connection.
+    pub fn end(&self) -> io::Result<()> {
+        self.connection.end()
+    }
+
+    /// Returns the number of the process that has connected to the [`LocalListener`](crate::LocalListener) from which this connection comes.
+    ///
+    /// # Errors
+    ///
+    /// Returns the operating system's error when it does not tell, and an error of the kind [`Unsupported`](io::ErrorKind::Unsupported) on Linux and macOS.
+    pub fn client_process_id(&self) -> io::Result<u32> {
+        self.connection.client_process_id()
+    }
+
+    /// Returns the connection that the operating system has as `connection`.
+    pub(crate) const fn from_system(connection: SystemConnection) -> Self {
+        Self { connection }
     }
 
     /// Returns the number of the process that has made the other side of the connection.

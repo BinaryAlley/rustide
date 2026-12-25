@@ -10,7 +10,7 @@ autotests = false
 
 [features]
 # Saves that stop on their way, recycle bins in folders and something to connect to, for the tests of other crates.
-fixtures = ["dep:jiff", "windows-sys/Win32_Security_Authorization", "windows-sys/Win32_System_Pipes"]
+fixtures = ["dep:jiff"]
 
 [dependencies]
 async-channel.workspace = true
@@ -56,6 +56,7 @@ windows-sys = { workspace = true, features = [
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
     "Win32_Security",
+    "Win32_Security_Authorization",
     "Win32_Storage_FileSystem",
     "Win32_System_IO",
     "Win32_System_JobObjects",

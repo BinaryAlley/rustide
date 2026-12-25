@@ -16,6 +16,7 @@ mod free_space;
 mod held_folder;
 mod hidden_folder;
 mod local_connection;
+mod local_listener;
 mod local_state_folder;
 #[cfg(windows)]
 mod named_files;

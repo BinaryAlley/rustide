@@ -13,18 +13,18 @@ use std::{
 };
 
 use windows_sys::Win32::{
-    Foundation::{ERROR_BROKEN_PIPE, ERROR_IO_PENDING, ERROR_OPERATION_ABORTED, ERROR_PIPE_NOT_CONNECTED, HANDLE},
+    Foundation::{ERROR_BROKEN_PIPE, ERROR_IO_PENDING, ERROR_NO_DATA, ERROR_OPERATION_ABORTED, ERROR_PIPE_CONNECTED, ERROR_PIPE_NOT_CONNECTED, HANDLE},
     Storage::FileSystem::{FILE_FLAG_OVERLAPPED, ReadFile, SECURITY_IDENTIFICATION, WriteFile},
     System::{
         IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED},
-        Pipes::GetNamedPipeServerProcessId,
+        Pipes::{ConnectNamedPipe, DisconnectNamedPipe, GetNamedPipeClientProcessId, GetNamedPipeServerProcessId},
         Threading::CreateEventW,
     },
 };
 
 use crate::handle_wait::wait_for_handle;
 
-/// The client's side of a named pipe, opened so that reading and writing can be given up.
+/// One side of a named pipe, opened so that reading and writing can be given up.
 #[derive(Debug)]
 pub(crate) struct NamedPipe {
     /// The pipe.
@@ -43,6 +43,67 @@ impl NamedPipe {
         let finished = create_event()?;
         let pipe = OpenOptions::new().read(true).write(true).custom_flags(FILE_FLAG_OVERLAPPED).security_qos_flags(SECURITY_IDENTIFICATION).open(path)?;
         Ok(Self { pipe, finished })
+    }
+
+    /// Returns the server's side of a pipe that was created as `pipe`, so that operations on it can overlap.
+    ///
+    /// # Errors
+    ///
+    /// Returns the operating system's error when it gives no event.
+    pub(crate) fn from_server_end(pipe: OwnedHandle) -> io::Result<Self> {
+        Ok(Self { pipe: File::from(pipe), finished: create_event()? })
+    }
+
+    /// Returns the same side of the pipe a second time. Operations on the two do not wait for each other.
+    ///
+    /// # Errors
+    ///
+    /// Returns the operating system's error when it cannot share the pipe.
+    pub(crate) fn try_clone(&self) -> io::Result<Self> {
+        Ok(Self { pipe: self.pipe.try_clone()?, finished: create_event()? })
+    }
+
+    /// Waits at most for `wait` until a client has connected to this side, which is the server's. One that has gone again counts too, because what it wrote can
+    /// still be read.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error of the kind [`TimedOut`](io::ErrorKind::TimedOut) when nobody connected in time, and the operating system's error otherwise.
+    #[expect(unsafe_code, reason = "waiting for a client is a call into kernel32, which Rust can only make as unsafe code")]
+    pub(crate) fn wait_for_client(&mut self, wait: Duration) -> io::Result<()> {
+        let result = self.transfer(wait, |pipe, operation| {
+            // SAFETY: `transfer` returns only when the operation has finished, so the pipe and the operation live as long as it goes on.
+            unsafe { ConnectNamedPipe(pipe, operation) }
+        });
+        match result {
+            Err(error) if ![ERROR_PIPE_CONNECTED, ERROR_NO_DATA].into_iter().any(|code| is_code(&error, code)) => Err(error),
+            Ok(_) | Err(_) => Ok(()),
+        }
+    }
+
+    /// Ends the connection to the client. This side is the server's.
+    ///
+    /// # Errors
+    ///
+    /// Returns the operating system's error when it cannot end the connection.
+    #[expect(unsafe_code, reason = "ending a connection is a call into kernel32, which Rust can only make as unsafe code")]
+    pub(crate) fn end(&self) -> io::Result<()> {
+        // SAFETY: `self` owns the pipe, so it stays open during the call, which touches no memory of ours.
+        let is_done = unsafe { DisconnectNamedPipe(self.pipe.as_raw_handle()) };
+        if is_done == 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
+    }
+
+    /// Returns the number of the process that has connected to this side, which is the server's.
+    ///
+    /// # Errors
+    ///
+    /// Returns the operating system's error when it does not tell.
+    #[expect(unsafe_code, reason = "asking who has connected to a pipe is a call into kernel32, which Rust can only make as unsafe code")]
+    pub(crate) fn client_process_id(&self) -> io::Result<u32> {
+        let mut process_id = 0;
+        // SAFETY: `self` owns the pipe, so it stays open during the call, and `process_id` is writable.
+        let is_done = unsafe { GetNamedPipeClientProcessId(self.pipe.as_raw_handle(), &raw mut process_id) };
+        if is_done == 0 { Err(io::Error::last_os_error()) } else { Ok(process_id) }
     }
 
     /// Returns the number of the process that has made the pipe.
