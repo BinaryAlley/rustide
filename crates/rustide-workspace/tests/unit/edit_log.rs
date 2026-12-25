@@ -3,6 +3,7 @@
 use std::{ops::Range, path::Path, sync::Arc};
 
 use proptest::prelude::*;
+use rustide_platform::is_same_path;
 use rustide_text::{ByteOffset, TextChange, TextSnapshot, TextVersion};
 
 use crate::{SourcePosition, document_edit::DocumentEdit, edit_log::EditLog};
@@ -265,4 +266,32 @@ fn clone_when_one_document_is_edited_afterwards_should_go_on_sharing_the_others(
     assert_eq!([edited, other].map(is_shared), [Some(false), Some(true)]);
     let lines = [&before, &log].map(|of| of.map(edited, start_of(0), 0).line);
     assert_eq!(lines, [11, 12]);
+}
+
+/// Covers FINDREF-016, ERRORLIST-033 and OUTPUT-052: a project can write the path of a file with other capitals than the open document has. Where both mean the
+/// same file, a place follows the edits, and everything else that happened to the document counts for it too.
+#[test]
+fn map_when_the_path_is_written_with_other_capitals_should_follow_the_edits_of_the_same_file() {
+    // Arrange
+    let (opened, written) = (Path::new("/Shop/Customer.cs"), Path::new("/shop/CUSTOMER.cs"));
+    let place = SourcePosition { line: 5, column: None };
+    let is_same = is_same_path(opened, written);
+    let line_of = |log: &EditLog| log.map(written, place, 0).line;
+    let mut log = EditLog::default();
+
+    // Act
+    log.record(opened, &[lines_inserted(0, 1)]);
+    log.mark_saved(written, 0);
+    log.record(opened, &[lines_inserted(0, 10)]);
+    let edited = line_of(&log);
+    let first_unsaved = log.first_unsaved(written);
+    let mut discarded = log.clone();
+    discarded.take_back_unsaved(written);
+    let mut forgotten = log.clone();
+    forgotten.forget(written);
+
+    // Assert
+    assert_eq!((edited, first_unsaved), if is_same { (16, 1) } else { (5, 0) });
+    assert_eq!(line_of(&discarded), if is_same { 6 } else { 5 });
+    assert_eq!(forgotten.map(opened, place, 0).line, if is_same { 5 } else { 16 });
 }

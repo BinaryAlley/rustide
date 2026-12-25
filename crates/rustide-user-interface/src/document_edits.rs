@@ -1,13 +1,9 @@
 //! The [`DocumentEdits`] type.
 
-use std::{
-    collections::HashMap,
-    fmt,
-    path::{Path, PathBuf},
-    rc::Rc,
-};
+use std::{fmt, path::Path, rc::Rc};
 
 use gpui::{App, Global};
+use rustide_platform::PathMap;
 use rustide_text::TextSnapshot;
 use rustide_workspace::DocumentEdit;
 
@@ -27,8 +23,8 @@ use rustide_workspace::DocumentEdit;
 pub struct DocumentEdits {
     /// Who is told, in the order in which they asked.
     followers: Vec<DocumentEditsFollower>,
-    /// How many edits each document had so far.
-    edit_counts: HashMap<PathBuf, usize>,
+    /// How many edits each document had so far, however its path is spelled.
+    edit_counts: PathMap<usize>,
 }
 
 /// Something that happened to the text of a document.
@@ -85,7 +81,7 @@ impl DocumentEdits {
         match counts.get_mut(path) {
             Some(count) => *count = count.saturating_add(1),
             None => {
-                counts.insert(path.to_path_buf(), 1);
+                counts.insert(path, 1);
             }
         }
         Self::report(app, DocumentEditsEvent::Edited { path, edit, after });

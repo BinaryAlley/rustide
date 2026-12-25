@@ -3,7 +3,9 @@
 use std::{cell::RefCell, path::PathBuf, rc::Rc};
 
 use gpui::App;
-use rustide_user_interface::{DocumentEdits, DocumentEditsEvent};
+use rustide_platform::is_same_path;
+use rustide_text::{ByteOffset, TextChange, TextSnapshot, TextVersion};
+use rustide_user_interface::{DocumentEdits, DocumentEditsEvent, NavigationService};
 
 use crate::file_command_shell::FileCommandShell;
 
@@ -61,6 +63,30 @@ fn follow_when_documents_are_edited_and_closed_should_tell_every_follower() {
         assert_eq!(*first.borrow(), expected, "answer: {answer}");
         assert_eq!(*second.borrow(), expected, "answer: {answer}");
     }
+}
+
+/// Covers FINDREF-016 and FINDFILES-039: another spelling of the path means the same document where disks ignore capitals, so its edits count too.
+#[test]
+fn follow_when_an_edit_is_told_with_other_capitals_should_count_it_for_the_document() {
+    // Arrange
+    let shell = FileCommandShell::new().expect("the shell can be set up");
+    let path = shell.open("Cart.txt");
+    let other = path.with_file_name("CART.txt");
+    shell.change(&path);
+    let heard = follow(&shell);
+    let (before, after) = (TextSnapshot::new("Cart", TextVersion::new(1)), TextSnapshot::new("\nCart", TextVersion::new(2)));
+    let change = TextChange { start: ByteOffset::new(0), old_end: ByteOffset::new(0), new_end: ByteOffset::new(1) };
+
+    // Act
+    let gate = shell.hold_saving(&path);
+    shell.run("file.save", &[]);
+    shell.context.update(|app| NavigationService::report_edit(app, &other, &before, &after, change, after.position_of(ByteOffset::new(1))));
+    drop(gate);
+    shell.settle();
+
+    // Assert
+    let last = heard.borrow().last().map(|(_, note)| *note);
+    assert_eq!(last, Some(Note::Saved(usize::from(is_same_path(&path, &other)))));
 }
 
 /// Covers FINDFILES-039: edits made while the file is being written are not in it, and a save that failed saved nothing.

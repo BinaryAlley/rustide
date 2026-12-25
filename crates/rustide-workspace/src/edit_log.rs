@@ -1,17 +1,20 @@
 //! The [`EditLog`] type.
 
-use std::{collections::HashMap, ops::Range, path::Path, sync::Arc};
+use std::{ops::Range, path::Path, sync::Arc};
+
+use rustide_platform::PathMap;
 
 use crate::{DocumentEdit, SourcePosition};
 
 /// The edits made to documents, in order, for places that were reported before some of them and are asked for later.
 ///
 /// Taking note of an edit costs the same however many there are. Following them costs one step for each edit of the document that the place is in.
-/// A clone shares the edits of every document until one of the two changes them, and then only those of that document are copied.
+/// However the path of a document is spelled, it means the same document ([`PathMap`]). A clone shares the edits of every document until one of the two changes
+/// them, and then only those of that document are copied.
 #[derive(Debug, Clone, Default)]
 pub struct EditLog {
     /// The edits of each document.
-    documents: HashMap<Arc<Path>, Arc<EditedDocument>>,
+    documents: PathMap<Arc<EditedDocument>>,
     /// The number the next edit gets.
     next_number: u64,
 }
@@ -54,8 +57,8 @@ impl EditLog {
 
     /// Adds `edits` of the document at `path`.
     pub fn record(&mut self, path: &Path, edits: &[DocumentEdit]) {
-        if !self.documents.contains_key(path) {
-            self.documents.insert(Arc::from(path), Arc::default());
+        if !self.documents.contains(path) {
+            self.documents.insert(path, Arc::default());
         }
         let Some(document) = self.documents.get_mut(path).map(Arc::make_mut) else { return };
         for edit in edits {
