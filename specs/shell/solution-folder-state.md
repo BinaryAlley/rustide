@@ -46,6 +46,7 @@ project, 2026-12-19).
   solution it belongs to, as for `.git`. The text of a file in it stays closed to them also while the user has it open
   as a document, and the refusal says that they can neither read nor change it (decision, 2026-12-19). What an unfinished
   save holds is shown to them only in the state of its question, and only when they may read its file (FILECMD-043).
+  Which states and answers that concerns is in MCPOPTIONS-054.
 - **SOLSTATE-007** (stage 1) — **Where Rustide may not write**, for example on a read-only drive, nothing is remembered.
   There is no message; the log says it once (decision).
 - **SOLSTATE-009** (stage 1) — **Links are not followed.** A solution from somebody else could bring `.rt` as a link to
@@ -75,7 +76,10 @@ project, 2026-12-19).
   of the others is begun while the one chosen last is being read. Opening a solution takes no longer to the first usable document because forty others were open (decision).
 - **SOLSTATE-023** (stage 1) — **A file that is gone** is left out. The status bar says once "3 files that were open no
   longer exist." or "Customer.cs no longer exists." (decision). One that cannot be read at the moment, because a drive is
-  not there, is left out too, but remembered until the solution is closed with other documents.
+  not there, is left out too, but remembered until the solution is closed with other documents. **The message names files
+  to people only.** An agent that reads the status bar gets it for the files in its own folders (MCPOPTIONS-059), as if
+  no others had been open. When there are none, it gets nothing of it, not even a number: it reads the message before.
+  The same holds for files that can no longer be shown (decision, 2026-12-25).
 - **SOLSTATE-024** (stage 1) — **When it is remembered**: when the solution is closed, when Rustide exits, and within ten
   seconds after documents were opened, closed, moved or activated, so that a crash or a power cut loses little
   (decision). Scrolling and moving the caret alone are written with the next of these.
@@ -84,7 +88,12 @@ project, 2026-12-19).
 - **SOLSTATE-026** (stage 1) — **The user goes first.** A document that the user opens while the others come back stays the
   active one. Coming back is no jump of the navigation history, and no step of it (decision).
 - **SOLSTATE-027** (stage 1) — **Documents outside the solution's folder** come back as well. If an agent opened the
-  solution, only documents in the folders it may use do (MCPOPTIONS-059), because it could read the others. A Rustide
+  solution, only documents in the folders it may use do (MCPOPTIONS-059), because it could read the others. Those are the
+  folders that this agent has at the moment when it opens the solution, whatever another one has. Of a folder that is
+  closed to agents nothing comes back, such as `.git` or `.rt` (MCPOPTIONS-054, GITBASE-098). Of a document that does not
+  come back Rustide does not ask the disk or the network whether its file is there, and the agent is told nothing of it.
+  For a second agent, a document that came back this way is like any other that an agent has opened (decision,
+  2026-12-25). A Rustide
   without a window neither opens documents again nor changes what is remembered about them; records of builds it uses
   like any other (decision).
 - **SOLSTATE-028** (stage 1) — **The order of use comes back too**: closing the active document leads to the one that was
@@ -101,8 +110,11 @@ project, 2026-12-19).
   scroll position do not change. It is pinned if it is now or was then (decision, 2026-12-24).
 - **SOLSTATE-031** (stage 1) — **What did not come back is not forgotten by that.** If an agent opened the solution, or the
   solution is closed before its documents were there again, what is remembered stays as it was (decision, 2026-12-24).
+  When an agent opened it, nothing is remembered anew until it is closed, also not what a person opens or closes meanwhile
+  (decision, 2026-12-25).
 - **SOLSTATE-032** (stage 1) — **Limits**: at most 2,000 documents, the ones in front, and 100 carets in each; of a
-  document with more carets the main one is remembered. If what is remembered takes more than 16 MiB, it counts as not
+  document with more carets the main one is remembered. The 2,000 are counted after everything is left out that may not
+  come back (decision, 2026-12-25). If what is remembered takes more than 16 MiB, it counts as not
   there. In what is read, a document whose path makes no sense is left out, and one whose place makes no sense comes
   back at its start (decision, 2026-12-24).
 - **SOLSTATE-033** (stage 1) — **A place that does not answer holds nothing up.** Rustide waits at most one second to learn

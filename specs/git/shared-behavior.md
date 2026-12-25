@@ -430,7 +430,8 @@ All of this is a decision of 2026-12-18.
   Names such as `.gitignore`, `.gitattributes` and `.github` are ordinary. FILEOP-212 says the same for file operations.
   - **It holds for files, not only for paths in a command** (decision, 2026-12-19). What an agent starts opens no file of
     that folder in whatever way it is named: a node of the Solution Explorer, an entry of the Error List, a line of the
-    output, going back and forward. A document from it that the user has opened can be read by agents like any other, but
+    output, going back and forward. An agent can go to a document from it that the user has opened, but is not told its
+    text (MCPOPTIONS-054; decision, 2026-12-25), and
     what an agent starts does not edit it, undo in it or save it, also without naming it. Save All leaves such a
     document out when an agent started it, and the result names it; a build that an agent started does not begin, as when
     a file cannot be saved (BUILD-021); and when it would have been lost by going on, such as after an agent's answer to

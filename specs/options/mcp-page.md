@@ -244,11 +244,17 @@ Each requirement names its **stage** (the stages of options-window.md) and its s
   - an operation on a whole repository that could write there, such as a checkout, when the repository's folder contains
     it.
 
-  The same holds for the folder `.rt` beside a solution and for the secret that marks its files (SOLSTATE-006), and
-  there for reading too.
+  The same holds for the folder `.rt` beside a solution and for the secret that marks its files (SOLSTATE-006).
 
-  The result says "This did not run. AI agents cannot change Rustide's own settings files." Text of such a document that
-  the user has opened can be read like any other.
+  The result says "This did not run. AI agents cannot change Rustide's own settings files."
+
+  **The text of a file in a closed folder is told to no agent** (decision, 2026-12-25), also while the user has it open as
+  a document: here, in `.rt` and in Git's own data folder (GITBASE-098). An agent sees that the document is open, with
+  its path and its tab. In the place of what its editor shows, the state has only `path` and `withheld`, which says why.
+  The same goes for every other state with parts of that text: the navigation history names the document without its
+  line, the steps of Undo and Redo are withheld, a peek view on such a file is withheld, and lists with lines of files or
+  words about them, such as the Error List, the results of a search and the places of a symbol, have `withheld` in the
+  place of the text. An agent cannot copy from such a document either. People are not affected.
 - **MCPOPTIONS-055** (stage 1) — **This holds wherever an agent comes in:** with a window or without, through the
   command-line program or directly. The check is in the Rustide that carries the command out, at the one place that
   answers agents (ADR 0006, point 5), not in a program the agent starts itself (decision). What is in force can only come
@@ -261,8 +267,10 @@ Each requirement names its **stage** (the stages of options-window.md) and its s
   so it does not matter how the file was named: a path, a node of the Solution Explorer that links to a file elsewhere,
   an entry of the Error List, a line of the output, a search result. An agent that connects without saying anything may
   use the solution's folder only. The result says "This did not run. The file is outside the folders AI agents may use."
-  A document that the user has open is no secret from agents (AGENTS.md rule 61), so an agent may go to it, wherever its
-  file lies, but not change or save it.
+  A document that the user has open is no secret from agents (AGENTS.md rule 61), so an agent may go to it and read it,
+  wherever its file lies, but not change or save it. It does not matter whether the user opened it or whether it came back
+  when the user opened the solution (SOLSTATE-020). Closed folders are the exception: MCPOPTIONS-054 says what an agent
+  sees of a document from there (decision, 2026-12-25).
   When a folder given on the command line does not exist or cannot be followed to its end, the session does not start and
   says which folder it is. Whenever a session cannot start, the program ends with an exit code that says so, so that the
   agent's program notices.
