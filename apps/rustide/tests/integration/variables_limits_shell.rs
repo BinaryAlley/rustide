@@ -76,7 +76,7 @@ impl VariablesLimitsShell {
         self.shell.wait_until(|_| is_met(self))
     }
 
-    /// Returns the rows of the state `state` as the person has them, as many as a read gives that asks for no part.
+    /// Returns all rows of the state `state` as the person has them, in as many answers as they take (LONGSTATE-012).
     pub(crate) fn rows(&self, state: &str) -> Vec<Value> {
         rows_in(&self.shell.state(state))
     }
@@ -91,7 +91,7 @@ impl VariablesLimitsShell {
         text_in(&self.row(name), "id").to_owned()
     }
 
-    /// Returns how many rows Locals has, whichever of them a read gives.
+    /// Returns how many rows Locals says that it has.
     pub(crate) fn row_count(&self) -> u64 {
         self.shell.state(LOCALS).get("rowCount").and_then(Value::as_u64).unwrap_or(u64::MAX)
     }

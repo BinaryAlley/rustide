@@ -8,7 +8,7 @@ use rustide_automation::{AutomationRequest, answer_request};
 use rustide_commands::{AgentConnectionId, CommandOrigin, CommandOutcome};
 use rustide_testkit::link_folder;
 use rustide_user_interface::{
-    AgentConnections, AgentFolders, CommandDispatcher, DebugService, FolderPlace, READ_PROGRAM_OUTPUT, READ_THE_CLIPBOARD, RUN_PROGRAMS, StateRegistry,
+    AgentConnections, AgentFolders, CommandDispatcher, DebugService, FolderPlace, READ_PROGRAM_OUTPUT, READ_THE_CLIPBOARD, RUN_PROGRAMS,
 };
 use serde_json::{Value, json};
 
@@ -16,7 +16,7 @@ use crate::{
     call_stack_limits_shell::{
         COPY, CallStackLimitsShell, FRAMES, SELECT_ROW, SET_CURRENT, SWITCH, WINDOW, beginning, frame_at, frames_in, numbers, tells_of_a_hidden_frame,
     },
-    debug_limits_shell::{AGENT, MISSING, OUTSIDE, OUTSIDE_LINE, failure, whole_spellings},
+    debug_limits_shell::{AGENT, MISSING, OUTSIDE, OUTSIDE_LINE, failure, read_whole, whole_spellings},
 };
 
 /// What the clipboard holds before an agent does something.
@@ -210,7 +210,7 @@ fn frames_when_an_agent_reads_them_from_the_pause_on_should_never_tell_of_one_ou
     let _watching = paused.shell.context.update(|app| {
         let service = DebugService::global(app);
         app.observe(&service, move |_, app| {
-            let read = |agent_app: &mut gpui::App| [FRAMES, WINDOW].map(|state| StateRegistry::read(agent_app, state).unwrap_or_default());
+            let read = |agent_app: &mut gpui::App| [FRAMES, WINDOW].map(|state| read_whole(agent_app, state));
             kept.borrow_mut().extend(CommandDispatcher::run_for(app, AGENT, read));
         })
     });

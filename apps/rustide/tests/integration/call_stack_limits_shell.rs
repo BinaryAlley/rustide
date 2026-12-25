@@ -9,7 +9,7 @@ use rustide_debug_adapter::fixtures::FakeDebuggedProgram;
 use rustide_user_interface::{CommandDispatcher, StateRegistry};
 use serde_json::{Value, json};
 
-use crate::debug_limits_shell::{AGENT, DebugLimitsShell, OUTSIDE_LINE, holds_number};
+use crate::debug_limits_shell::{AGENT, DebugLimitsShell, OUTSIDE_LINE, holds_number, read_whole};
 
 /// The state with the frames.
 pub(crate) const FRAMES: &str = "debug.call-stack";
@@ -133,11 +133,7 @@ impl CallStackLimitsShell {
     /// Returns the value of the state `state` as `origin` reads it while exactly `permissions` are on.
     pub(crate) fn read_as(&self, origin: CommandOrigin, permissions: &[&'static str], state: &str) -> Value {
         let names_on: BTreeSet<&'static str> = permissions.iter().copied().collect();
-        let read = self
-            .shell
-            .context
-            .update(|app| CommandDispatcher::run_with_permissions(app, origin, names_on, |origin_app| StateRegistry::read(origin_app, state)));
-        read.unwrap_or_default()
+        self.shell.context.update(|app| CommandDispatcher::run_with_permissions(app, origin, names_on, |origin_app| read_whole(origin_app, state)))
     }
 
     /// Returns every registered state with its value as an agent reads it while exactly `permissions` are on.

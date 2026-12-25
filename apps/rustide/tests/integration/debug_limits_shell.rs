@@ -12,13 +12,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-use gpui::{TestAppContext, VisualTestContext};
+use gpui::{App, TestAppContext, VisualTestContext};
 use rustide::Workbench;
 use rustide_commands::{AgentAccess, CommandArguments, CommandId, CommandOrigin, CommandOutcome, PermissionNeed};
 use rustide_debug_adapter::fixtures::{FakeDebugAdapter, FakeDebuggedProgram};
 use rustide_host_protocol::StartTarget;
 use rustide_testkit::link_folder;
-use rustide_user_interface::{AgentPermissions, CommandDispatcher, RUN_PROGRAMS, StateRegistry, fixtures::expect_other_threads};
+use rustide_user_interface::{AgentPermissions, CommandDispatcher, RUN_PROGRAMS, StatePart, StateRegistry, fixtures::expect_other_threads};
 use rustide_workspace::{HostLaunchOptions, fixtures::FakeHostProgram};
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -57,6 +57,12 @@ pub(crate) const MISSING: &str = "Okapi.cs";
 
 /// The line of the one statement of the file outside, a number that no state holds for another reason.
 pub(crate) const OUTSIDE_LINE: u64 = 937;
+
+/// The states with a list that can be long in a debugging session, each with the name of its list.
+const LONG_LISTS: [(&str, &str); 4] = [("debug.autos", "rows"), ("debug.call-stack", "frames"), ("debug.locals", "rows"), ("output.text", "lines")];
+
+/// The most answers in which a long list is read. It only keeps a list that never comes to its end from hanging a test.
+const MOST_PARTS: usize = 100;
 
 /// A breakpoint as a state tells it: the name of its file, its line and whether it is enabled, when the state says so.
 pub(crate) type ListedBreakpoint = (String, u64, Option<bool>);
@@ -256,14 +262,14 @@ impl DebugLimitsShell {
         Some((command.agent_access, command.parameters.iter().map(|parameter| parameter.name).collect()))
     }
 
-    /// Returns the value of the state `state` as Rustide itself reads it for the person's window, or null when it is not registered.
+    /// Returns the value of the state `state` as Rustide itself reads it for the person's window, as [`read_whole`] does.
     pub(crate) fn state(&self, state: &str) -> Value {
-        self.context.read(|app| StateRegistry::read(app, state)).unwrap_or_default()
+        self.context.read(|app| read_whole(app, state))
     }
 
-    /// Returns the value of the state `state` as `origin` reads it, or null when it is not registered.
+    /// Returns the value of the state `state` as `origin` reads it, as [`read_whole`] does.
     pub(crate) fn state_for(&self, origin: CommandOrigin, state: &str) -> Value {
-        self.context.update(|app| CommandDispatcher::run_for(app, origin, |origin_app| StateRegistry::read(origin_app, state))).unwrap_or_default()
+        self.context.update(|app| CommandDispatcher::run_for(app, origin, |origin_app| read_whole(origin_app, state)))
     }
 
     /// Returns the registered states in which an agent reads `text` somewhere, whatever its capitals.
@@ -314,6 +320,25 @@ impl DebugLimitsShell {
     pub(crate) fn active_file(&self) -> String {
         self.state("shell.documents").get("active").and_then(Value::as_str).map_or_default(file_name)
     }
+}
+
+/// Returns the value of the state `state` as whoever `app` runs something for reads it, or null when it is not registered. One of [`LONG_LISTS`] has its whole
+/// list, read in as many parts as it takes: an answer can hold fewer items than were asked for, and each part begins where the one before ended
+/// (LONGSTATE-012). All parts belong to the same moment, and the other fields are those of the first.
+pub(crate) fn read_whole(app: &App, state: &str) -> Value {
+    let long_list = LONG_LISTS.iter().find(|(id, _)| *id == state && StateRegistry::is_long(app, state));
+    let Some((_, list)) = long_list else { return StateRegistry::read(app, state).unwrap_or_default() };
+    let read_from = |start| StateRegistry::read_part(app, state, StatePart::new(Some(start), Some(StatePart::MAXIMUM_COUNT))).unwrap_or_default();
+    let mut whole = read_from(0);
+    let Some(items) = whole.get_mut(list).and_then(Value::as_array_mut) else { return whole };
+    for _ in 1..MOST_PARTS {
+        let next = read_from(items.len()).get(list).and_then(Value::as_array).cloned().unwrap_or_default();
+        if next.is_empty() {
+            break;
+        }
+        items.extend(next);
+    }
+    whole
 }
 
 /// Creates the folders `work` and `elsewhere` with their files.
