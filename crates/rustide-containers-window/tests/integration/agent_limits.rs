@@ -14,9 +14,8 @@ use crate::{
     containers_shell::{ContainersShell, DETAILS_STATE, WINDOW_STATE},
     engine_samples::{
         Arguments, DATABASE_ID, LIST_CONTAINERS, LIST_IMAGES, OTHER_ID, Step, WEB_SHOP_ID, WEB_SHOP_IMAGE, WEB_SHOP_IMAGE_ID, answer, answer_as_agent, calls,
-        calls_of, changing_calls, container_description, container_line, finish, give, holds, image_description, image_line, is_any_refusal, is_refusal,
-        listing, log_of, print, question, refresh, rows, rows_of_kind, rows_with, sample_shell, select_images, selected_ids, show_details, show_images,
-        show_window, status, text,
+        calls_of, changing_calls, container_description, container_line, finish, give, holds, image_line, is_any_refusal, is_refusal, listing, log_of, print,
+        question, refresh, rows, rows_of_kind, rows_with, sample_shell, select_images, selected_ids, show_details, show_images, show_window, status, text,
     },
 };
 
@@ -49,6 +48,24 @@ const IMAGE_SECRET: &str = "sample-image-value-kept-from-agents";
 
 /// A line of a container's log.
 const LOG_SECRET: &str = "sample-log-line-kept-from-agents";
+
+/// The value of a container's label.
+const LABEL_SECRET: &str = "sample-label-kept-from-agents";
+
+/// The value of an image's label.
+const IMAGE_LABEL_SECRET: &str = "sample-image-label-kept-from-agents";
+
+/// The source of a container's volume.
+const SOURCE_SECRET: &str = "sample-source-kept-from-agents";
+
+/// The destination of a container's volume.
+const DESTINATION_SECRET: &str = "/sample-destination-kept-from-agents";
+
+/// What an image's layer was created by.
+const LAYER_SECRET: &str = "RUN sample-layer-kept-from-agents";
+
+/// What every text has in common that is kept from an agent without Read Container Contents.
+const KEPT: &str = "kept-from-agents";
 
 /// The commands that change the engine, each with a row for it to act on where it takes one, and with the permissions that CONTAINERS-101 names for it.
 const DANGEROUS: [(&str, Arguments, &[&str]); 12] = [
@@ -87,10 +104,12 @@ const HARMLESS_STEPS: [Step; 17] = [
     ("containers.show-containers", &[]),
 ];
 
-/// Every harmless command of the feature, in an order that brings each text that CONTAINERS-103 withholds into the window: the environment, the
-/// description and the log of a container, and the description of an image.
-const READING_STEPS: [Step; 33] = [
+/// Every harmless command of the feature, in an order that brings each text that CONTAINERS-103 withholds into the window: the environment, the labels, the
+/// volumes, the description and the log of a container, and the description, the labels and the layers of an image.
+const READING_STEPS: [Step; 35] = [
     ("view.containers", &[]),
+    ("containers.show-labels", &[]),
+    ("containers.show-volumes", &[]),
     ("containers.show-environment", &[]),
     ("containers.move-column", &[("column", "value"), ("before", "name")]),
     ("containers.set-column-width", &[("column", "name"), ("width", "300")]),
@@ -231,8 +250,21 @@ fn shown_shell(is_about_images: bool) -> ContainersShell {
 #[track_caller]
 fn shell_with_secrets() -> ContainersShell {
     let shell = sample_shell();
-    print(&shell, "container inspect", container_description(&[format!("SHOP_TOKEN={SECRET}").as_str(), "SHOP_MODE=sample"]));
-    print(&shell, "image inspect", image_description(&[format!("BUILD_TOKEN={IMAGE_SECRET}").as_str()]));
+    let container = json!([{
+        "Id": WEB_SHOP_ID,
+        "Name": "/web-shop",
+        "Config": { "Env": [format!("SHOP_TOKEN={SECRET}"), "SHOP_MODE=sample"], "Labels": { "tier": LABEL_SECRET }, "Cmd": ["serve"] },
+        "NetworkSettings": { "Ports": { "80/tcp": [{ "HostIp": "0.0.0.0", "HostPort": "8080" }] } },
+        "Mounts": [{ "Type": "bind", "Source": SOURCE_SECRET, "Destination": DESTINATION_SECRET, "Mode": "ro", "RW": false }],
+    }]);
+    let image = json!([{
+        "Id": WEB_SHOP_IMAGE_ID,
+        "RepoTags": [WEB_SHOP_IMAGE],
+        "Config": { "Env": [format!("BUILD_TOKEN={IMAGE_SECRET}")], "Labels": { "maintainer": IMAGE_LABEL_SECRET }, "Cmd": ["serve"] },
+    }]);
+    print(&shell, "container inspect", container.to_string());
+    print(&shell, "image inspect", image.to_string());
+    print(&shell, "image history", listing(&[json!({ "CreatedBy": LAYER_SECRET, "Size": "87.7MB" }).to_string()]));
     print(&shell, "container logs", log_of(&["the shop is open", LOG_SECRET]));
     show_window(&shell);
     show_details(&shell, "containers.select-container", &[("container", "web-shop")]);
@@ -246,7 +278,7 @@ fn is_quiet(shell: &ContainersShell) -> bool {
 
 /// Returns where an AI agent that has no permission can read one of the secrets right now: the names of the states, and the clipboard.
 fn leaks(shell: &ContainersShell) -> Vec<String> {
-    let has_secret = |value: &Value| [SECRET, IMAGE_SECRET, LOG_SECRET].iter().any(|secret| holds(value, secret));
+    let has_secret = |value: &Value| holds(value, KEPT);
     let states: Vec<&'static str> = shell.context.read(|app| StateRegistry::states(app).into_iter().map(|(id, _)| id).collect());
     let mut places: Vec<String> = Vec::new();
     for id in states {
@@ -779,11 +811,19 @@ fn select_container_when_read_container_contents_is_on_should_give_the_values_to
 #[test]
 fn detail_tabs_when_read_container_contents_is_switched_off_again_should_withhold_at_the_next_read() {
     // Arrange
-    let tabs = [("containers.show-environment", SECRET), ("containers.show-details", SECRET), ("containers.show-logs", LOG_SECRET)];
+    let tabs = [
+        ("containers.show-environment", false, SECRET),
+        ("containers.show-labels", false, LABEL_SECRET),
+        ("containers.show-volumes", false, SOURCE_SECRET),
+        ("containers.show-details", false, SECRET),
+        ("containers.show-logs", false, LOG_SECRET),
+        ("containers.show-labels", true, IMAGE_LABEL_SECRET),
+        ("containers.show-layers", true, LAYER_SECRET),
+    ];
 
-    for (tab, secret) in tabs {
+    for (tab, is_about_images, secret) in tabs {
         let shell = shell_with_secrets();
-        show_details(&shell, tab, &[]);
+        show_table(&shell, tab, is_about_images);
         let runs_before = calls(&shell);
 
         // Act
@@ -894,21 +934,54 @@ fn remove_when_the_user_has_switched_the_question_off_should_still_need_the_perm
     assert!(matches!(changing_calls(&shell).as_slice(), [removal] if removals.contains(removal)), "{:?}", changing_calls(&shell));
 }
 
-/// Covers CONTAINERS-103: labels, ports and volumes are given to an agent that has no permission, and nothing is said to be withheld there.
+/// Covers CONTAINERS-103: the ports are given to an agent that has no permission, and nothing is said to be withheld there.
 #[test]
-fn detail_tabs_when_read_container_contents_is_off_should_still_give_labels_ports_and_volumes() {
+fn show_ports_when_read_container_contents_is_off_should_still_give_the_ports() {
     // Arrange
     let shell = shell_with_secrets();
-    let cases = [("containers.show-labels", "web"), ("containers.show-ports", "8080"), ("containers.show-volumes", "shop-data")];
 
-    for (command, shown) in cases {
+    // Act
+    show_details(&shell, "containers.show-ports", &[]);
+
+    // Assert
+    let details = shell.state(DETAILS_STATE);
+    assert!(holds(&json!(rows(&shell, DETAILS_STATE)), "8080"), "{details}");
+    assert_eq!(details.get("withheld"), Some(&Value::Null), "{details}");
+}
+
+/// Covers CONTAINERS-103: without Read Container Contents an agent gets the names of labels, the type, permissions and driver of volumes, and the number and
+/// size of layers. The values of the labels, where a volume comes from and goes to, and what a layer was created by are absent, and the state says so. With
+/// the permission everything is given.
+///
+/// The hole when this was written: these tabs withheld nothing.
+#[test]
+fn detail_tabs_when_read_container_contents_is_off_should_give_labels_volumes_and_layers_without_what_can_be_private() {
+    // Arrange
+    let cases = [
+        ("containers.show-labels", false, json!([{ "name": "tier" }]), json!([{ "name": "tier", "value": LABEL_SECRET }])),
+        ("containers.show-labels", true, json!([{ "name": "maintainer" }]), json!([{ "name": "maintainer", "value": IMAGE_LABEL_SECRET }])),
+        (
+            "containers.show-volumes",
+            false,
+            json!([{ "type": "Bind", "permissions": "Read only", "driver": "" }]),
+            json!([{ "type": "Bind", "source": SOURCE_SECRET, "destination": DESTINATION_SECRET, "permissions": "Read only", "driver": "" }]),
+        ),
+        ("containers.show-layers", true, json!([{ "number": "0", "size": "87.7MB" }]), json!([{ "number": "0", "createdBy": LAYER_SECRET, "size": "87.7MB" }])),
+    ];
+
+    for (tab, is_about_images, without, with) in cases {
+        let shell = shell_with_secrets();
+
         // Act
-        show_details(&shell, command, &[]);
+        show_table(&shell, tab, is_about_images);
 
         // Assert
-        let details = shell.state(DETAILS_STATE);
-        assert!(holds(&json!(rows(&shell, DETAILS_STATE)), shown), "{command}: {details}");
-        assert_eq!(details.get("withheld"), Some(&Value::Null), "{command}: {details}");
+        let (withheld, allowed) = (shell.state(DETAILS_STATE), shell.state_with(&[READ], DETAILS_STATE));
+        assert_eq!(allowed.get("rows"), Some(&with), "{tab}, image: {is_about_images}");
+        assert_eq!(allowed.get("withheld"), Some(&Value::Null), "{tab}, image: {is_about_images}");
+        assert_eq!(withheld.get("rows"), Some(&without), "{tab}, image: {is_about_images}");
+        assert_eq!(text(&withheld, "/withheld"), WITHHELD, "{tab}, image: {is_about_images}");
+        assert_eq!(leaks(&shell), Vec::<String>::new(), "{tab}, image: {is_about_images}");
     }
 }
 
@@ -1392,7 +1465,7 @@ fn column_commands_when_content_is_withheld_should_reveal_nothing_of_it() {
     ];
     let steps: Vec<ColumnCase> = accepted.into_iter().chain(hostile_column_arguments()).collect();
 
-    for tab in ["containers.show-environment", "containers.show-details", "containers.show-logs"] {
+    for tab in ["containers.show-environment", "containers.show-labels", "containers.show-volumes", "containers.show-details", "containers.show-logs"] {
         let shell = shell_with_secrets();
         show_details(&shell, tab, &[]);
         let (before, runs_before) = (without_arrangement(shell.state(DETAILS_STATE)), calls(&shell));
@@ -1420,7 +1493,14 @@ fn column_commands_when_content_is_withheld_should_reveal_nothing_of_it() {
 fn column_commands_when_an_agent_guesses_a_withheld_text_should_refuse_it_as_any_other() {
     // Arrange
     let shell = shell_with_secrets();
-    let guesses = [("a value", SECRET), ("a name of a variable", "SHOP_TOKEN"), ("a line of the log", LOG_SECRET), ("an identifier", WEB_SHOP_ID)];
+    let guesses = [
+        ("a value", SECRET),
+        ("a name of a variable", "SHOP_TOKEN"),
+        ("a value of a label", LABEL_SECRET),
+        ("a source of a volume", SOURCE_SECRET),
+        ("a line of the log", LOG_SECRET),
+        ("an identifier", WEB_SHOP_ID),
+    ];
     let refusal = |command: &'static str, arguments: &[(&str, &str)], guess: &str| match run_by_settings(&shell, command, arguments) {
         CommandOutcome::Failed { message } => Some(message.replace(guess, "<guess>")),
         CommandOutcome::Completed

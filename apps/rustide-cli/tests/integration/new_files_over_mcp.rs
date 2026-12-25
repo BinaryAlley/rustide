@@ -10,10 +10,10 @@ use gpui::TestAppContext;
 use rustide::Workbench;
 use rustide_automation::{ChannelAutomationClient, start_automation};
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
-use rustide_user_interface::CommandDispatcher;
+use rustide_user_interface::{CommandDispatcher, LanguageHost, fixtures::expect_other_threads};
 use rustide_workspace::{
     HostLaunchOptions,
-    fixtures::{FakeHostProgram, SampleSolutionFolder},
+    fixtures::{FakeHostProgram, FakeLanguageHost, SampleSolutionFolder},
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -21,16 +21,16 @@ use tempfile::TempDir;
 use crate::workbench_over_mcp::{git_that_reads_nothing, mcp_session, open_solution_as_a_person, row_key, tool_call, tool_result};
 
 /// The tool that adds a file or opens the dialog for it.
-const ADD_NEW_ITEM: &str = "command_solution-explorer_add-new-item";
+pub(crate) const ADD_NEW_ITEM: &str = "command_solution-explorer_add-new-item";
 
 /// The tool that adds a folder.
-const ADD_NEW_FOLDER: &str = "command_solution-explorer_add-new-folder";
+pub(crate) const ADD_NEW_FOLDER: &str = "command_solution-explorer_add-new-folder";
 
 /// The tool that types in the dialog's name box.
 const SET_NEW_ITEM_NAME: &str = "command_solution-explorer_set-new-item-name";
 
 /// The tool of the dialog's Add button.
-const CONFIRM_NEW_ITEM: &str = "command_solution-explorer_confirm-new-item";
+pub(crate) const CONFIRM_NEW_ITEM: &str = "command_solution-explorer_confirm-new-item";
 
 /// The tool that stops the running operation.
 const STOP_FILE_OPERATION: &str = "command_solution-explorer_stop-file-operation";
@@ -45,11 +45,11 @@ const REFUSAL: &str = "This did not run. AI agents cannot use Git's own data fol
 const OUTSIDE: &str = "This did not run. The file is outside the folders AI agents may use.";
 
 /// A real workbench with a solution on disk, used by an agent through MCP and by a person.
-struct FilesSession {
+pub(crate) struct FilesSession {
     /// The application.
-    context: TestAppContext,
+    pub(crate) context: TestAppContext,
     /// The workbench. Dropping it would end its services.
-    workbench: Workbench,
+    pub(crate) workbench: Workbench,
     /// The agent's connection.
     client: ChannelAutomationClient,
 }
@@ -73,17 +73,45 @@ impl FilesSession {
     /// # Errors
     ///
     /// Returns why it could not be created.
-    fn with_files(files: &SampleSolutionFolder) -> Result<Self, String> {
-        let mut session = Self::new(HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll")))?;
-        let load = files.load();
-        session.workbench.solution.update(&mut session.context, |service, service_context| service.open_load(load, service_context));
-        files.finish_everything();
-        session.context.run_until_parked();
+    pub(crate) fn with_files(files: &SampleSolutionFolder) -> Result<Self, String> {
+        let mut session = Self::without_files()?;
+        session.open(files);
         Ok(session)
     }
 
+    /// Starts the workbench as [`Self::with_files`] does, with `host` for its language services.
+    ///
+    /// # Errors
+    ///
+    /// Returns why it could not be created.
+    pub(crate) fn with_host(files: &SampleSolutionFolder, host: &FakeLanguageHost) -> Result<Self, String> {
+        let mut session = Self::without_files()?;
+        expect_other_threads(&session.context);
+        let client = host.client();
+        session.context.update(|app| LanguageHost::set(app, client));
+        session.open(files);
+        Ok(session)
+    }
+
+    /// Starts the workbench without a solution and with a language host that cannot be started.
+    ///
+    /// # Errors
+    ///
+    /// Returns why it could not be created.
+    fn without_files() -> Result<Self, String> {
+        Self::new(HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll")))
+    }
+
+    /// Opens the solution `files` as a person does and loads it as it is on disk now.
+    fn open(&mut self, files: &SampleSolutionFolder) {
+        let load = files.load();
+        self.workbench.solution.update(&mut self.context, |service, service_context| service.open_load(load, service_context));
+        files.finish_everything();
+        self.context.run_until_parked();
+    }
+
     /// Calls the tool `name` with `arguments` as the agent, lets what it started finish, and returns the text of the result and whether it is an error.
-    fn call(&self, name: &str, arguments: &Value) -> (String, bool) {
+    pub(crate) fn call(&self, name: &str, arguments: &Value) -> (String, bool) {
         let responses = mcp_session(&self.context, &self.client, Vec::new(), &[tool_call(1, name, arguments)]);
         self.context.run_until_parked();
         let response = responses.first().cloned().unwrap_or_default();
@@ -102,7 +130,7 @@ impl FilesSession {
     }
 
     /// Runs the command `id` with the arguments `pairs` as a person does, and lets what it started finish.
-    fn run_as_a_person(&self, id: &'static str, pairs: &[(&str, &str)]) -> CommandOutcome {
+    pub(crate) fn run_as_a_person(&self, id: &'static str, pairs: &[(&str, &str)]) -> CommandOutcome {
         let arguments = pairs.iter().fold(CommandArguments::default(), |arguments, (name, value)| arguments.with(*name, *value));
         let outcome = self.context.update(|app| CommandDispatcher::run(CommandId::new(id), &arguments, app));
         self.context.run_until_parked();
@@ -111,7 +139,7 @@ impl FilesSession {
 }
 
 /// Returns the key of the node `below`, which begins with `/` or is empty, of the project `project` in the tree.
-fn node(files: &SampleSolutionFolder, project: &str, below: &str) -> String {
+pub(crate) fn node(files: &SampleSolutionFolder, project: &str, below: &str) -> String {
     format!("project|{}{below}", files.project_path(project).to_string_lossy())
 }
 

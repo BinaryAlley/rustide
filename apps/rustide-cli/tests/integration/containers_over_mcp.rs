@@ -169,7 +169,7 @@ fn serve_mcp_when_an_agent_uses_the_containers_window_should_let_it_read_the_lis
     assert_eq!(texts_of(&containers, "text"), ["shop", "sample/web-shop:1.0 (web-shop)", "Other Containers", "sample/build-tools:latest (builder)"]);
     assert_eq!((&labels["detailTab"], &labels["subject"]), (&json!("labels"), &json!(container_id('a'))), "labels: {labels}");
     assert_eq!(texts_of(&labels, "name"), ["com.docker.compose.project", "maintainer"]);
-    assert_eq!(texts_of(&labels, "value"), ["shop", "sample"]);
+    assert_eq!(texts_of(&labels, "value"), Vec::<&str>::new(), "the values are kept from an agent without the permission: {labels}");
     assert_eq!(texts_of(&closed, "text"), ["shop", "Other Containers", "sample/build-tools:latest (builder)"]);
     assert_eq!((&images["listTab"], texts_of(&images, "text")), (&json!("images"), vec!["docker.io", "sample/web-shop:1.0"]), "images: {images}");
 }
@@ -202,7 +202,7 @@ fn serve_mcp_when_the_user_has_allowed_it_should_let_an_agent_start_a_container(
 /// Covers CONTAINERS-100, CONTAINERS-103 and MCPOPTIONS-025: what a container holds is kept from an agent until the user has switched Read Container Contents
 /// on, and the page of the dangerous actions lets the user do that although no command needs the permission.
 #[test]
-fn serve_mcp_when_the_user_allows_reading_container_contents_should_give_an_agent_the_values_of_the_environment() {
+fn serve_mcp_when_the_user_allows_reading_container_contents_should_give_an_agent_the_values_of_the_environment_and_of_the_labels() {
     // Arrange
     let agent = Agent::new().expect("the workbench can be created");
     let showing = agent.call("command_view_containers", &json!({}));
@@ -213,15 +213,18 @@ fn serve_mcp_when_the_user_allows_reading_container_contents_should_give_an_agen
     // Act
     let was_allowed = agent.allow("mcp.allow-read-container-contents");
     let given = agent.read_when_read(READ_DETAILS);
+    let choosing_tab = agent.call("command_containers_show-labels", &json!({}));
+    let labels = agent.read_when_read(READ_DETAILS);
 
     // Assert
-    assert!(!showing.1 && !selecting.1 && listed != Value::Null, "showing: {showing:?}, selecting: {selecting:?}");
+    assert!(!showing.1 && !selecting.1 && !choosing_tab.1 && listed != Value::Null, "showing: {showing:?}, selecting: {selecting:?}");
     assert_eq!(texts_of(&kept, "name"), ["SHOP_NAME", "SHOP_KEY", "EMPTY"], "the names are always given: {kept}");
     assert_eq!(texts_of(&kept, "value"), Vec::<&str>::new(), "the values are kept: {kept}");
     assert!(kept["withheld"].as_str().is_some_and(|sentence| sentence.contains("Read Container Contents")), "kept: {kept}");
     assert!(was_allowed, "the user can switch the permission on");
     assert_eq!(texts_of(&given, "value"), ["Sample Shop", "sample-secret", ""], "given: {given}");
     assert_eq!(given["withheld"], Value::Null, "given: {given}");
+    assert_eq!(texts_of(&labels, "value"), ["shop", "sample"], "labels: {labels}");
 }
 
 /// Covers CONTAINERS-011 for every test of this program: a workbench that a test makes names no client of a container engine, and neither does a headless

@@ -2,6 +2,7 @@
 
 mod breakpoints_over_mcp;
 mod build_configurations_over_mcp;
+mod build_files_over_mcp;
 mod console_host;
 mod console_host_window;
 mod containers_limits_over_mcp;

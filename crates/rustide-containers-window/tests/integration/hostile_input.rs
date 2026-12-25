@@ -905,7 +905,7 @@ fn select_container_when_the_client_fails_should_say_so_in_place_of_the_details(
     show_details(&shell, "containers.show-labels", &[]);
 
     // Assert
-    let details = shell.state(DETAILS_STATE);
+    let details = shell.state_with(&[READ], DETAILS_STATE);
     assert_eq!(status(&shell, DETAILS_STATE), "failed");
     assert_eq!(message(&shell, DETAILS_STATE), NO_ANSWER);
     assert_eq!(rows(&shell, DETAILS_STATE), Vec::<Value>::new());

@@ -56,9 +56,6 @@ const HARMLESS: &[&str] = &[
     "build.close-platform-list",
     "build.configuration-list",
     "build.configuration-manager",
-    "build.create-configuration",
-    "build.create-platform",
-    "build.edit-apply-rename",
     "build.edit-cancel-rename",
     "build.edit-close",
     "build.edit-select",
@@ -67,8 +64,6 @@ const HARMLESS: &[&str] = &[
     "build.edit-start-rename",
     "build.manager-choose-project-configuration",
     "build.manager-choose-project-platform",
-    "build.manager-choose-solution-configuration",
-    "build.manager-choose-solution-platform",
     "build.manager-close-list",
     "build.manager-open-project-configuration-list",
     "build.manager-open-project-platform-list",
@@ -79,20 +74,14 @@ const HARMLESS: &[&str] = &[
     "build.manager-sort-column",
     "build.manager-toggle-build",
     "build.new-configuration-cancel",
-    "build.new-configuration-confirm",
     "build.new-configuration-set-copy-from",
     "build.new-configuration-set-create-project-configurations",
     "build.new-configuration-set-name",
     "build.new-platform-cancel",
-    "build.new-platform-confirm",
     "build.new-platform-set-copy-from",
     "build.new-platform-set-create-project-platforms",
     "build.new-platform-set-name",
     "build.platform-list",
-    "build.rename-configuration",
-    "build.rename-platform",
-    "build.set-configuration",
-    "build.set-platform",
     "build.set-project-context",
     "debug.add-exception",
     "debug.add-to-breakpoint-group",
@@ -599,8 +588,6 @@ const HARMLESS: &[&str] = &[
     "solution-explorer.add-editor-config",
     "solution-explorer.add-existing-item",
     "solution-explorer.add-existing-item-as-link",
-    "solution-explorer.add-new-folder",
-    "solution-explorer.add-new-item",
     "solution-explorer.add-solution-folder",
     "solution-explorer.back",
     "solution-explorer.cancel-new-item",
@@ -610,7 +597,6 @@ const HARMLESS: &[&str] = &[
     "solution-explorer.collapse-all-descendants",
     "solution-explorer.collapse-node",
     "solution-explorer.compare-with",
-    "solution-explorer.confirm-new-item",
     "solution-explorer.copy",
     "solution-explorer.copy-full-path",
     "solution-explorer.edit-project-file",
@@ -823,11 +809,15 @@ const DANGEROUS: &[(&str, &[PermissionNeed])] = &[
     ("build.build-solution", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("build.clean-project", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("build.clean-solution", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
+    ("build.manager-choose-solution-configuration", &[PermissionNeed::Always(&OPEN_SOLUTIONS)]),
+    ("build.manager-choose-solution-platform", &[PermissionNeed::Always(&OPEN_SOLUTIONS)]),
     ("build.pack", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("build.publish", &[PermissionNeed::Always(&RUN_PROGRAMS), PermissionNeed::Always(&PUSH)]),
     ("build.rebuild-project", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("build.rebuild-solution", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("build.run-code-analysis", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
+    ("build.set-configuration", &[PermissionNeed::Always(&OPEN_SOLUTIONS)]),
+    ("build.set-platform", &[PermissionNeed::Always(&OPEN_SOLUTIONS)]),
     ("call-stack.copy", &[PermissionNeed::Always(&READ_PROGRAM_OUTPUT)]),
     ("containers.attach-to-process", &[PermissionNeed::Always(&RUN_PROGRAMS), PermissionNeed::Always(&RUN_CONTAINERS)]),
     ("containers.open-terminal", &[PermissionNeed::Always(&RUN_PROGRAMS), PermissionNeed::Always(&RUN_CONTAINERS)]),
@@ -1020,6 +1010,14 @@ const DEPENDS_ON_STATE: &[&str] = &[
     "debug.set-breakpoint-dependency",
     "debug.set-breakpoint-once-hit",
     "debug.switch-breakpoint",
+    // Another active configuration or platform has the solution loaded again (BUILDCONFIG-062).
+    "build.create-configuration",
+    "build.create-platform",
+    "build.edit-apply-rename",
+    "build.new-configuration-confirm",
+    "build.new-platform-confirm",
+    "build.rename-configuration",
+    "build.rename-platform",
     "build.edit-remove",
     "build.remove-configuration",
     "build.remove-platform",
@@ -1040,6 +1038,10 @@ const DEPENDS_ON_STATE: &[&str] = &[
     "git.keep-current",
     "git.new-branch",
     "git.take-incoming",
+    // Adding evaluates the project, whose files an agent may have written (MCPOPTIONS-061).
+    "solution-explorer.add-new-folder",
+    "solution-explorer.add-new-item",
+    "solution-explorer.confirm-new-item",
     "window.answer-question",
 ];
 
@@ -1049,6 +1051,7 @@ type DecidedAnswers = Option<&'static [(&'static str, &'static [&'static AgentPe
 /// Every kind of question a feature can ask, with what its answers need from agents. A new kind fails until it is decided here.
 const QUESTIONS: &[(&str, DecidedAnswers)] = &[
     ("breakpoints.delete-shown", None),
+    ("build.remove-active-name", Some(&[("remove", &[&DELETE_FILES, &OPEN_SOLUTIONS]), ("cancel", &[])])),
     ("build.remove-name", Some(&[("remove", &[&DELETE_FILES]), ("cancel", &[])])),
     ("containers.prune-containers", Some(&[("remove", &[&REMOVE_CONTAINERS_AND_IMAGES]), ("cancel", &[])])),
     ("containers.prune-images", Some(&[("remove", &[&REMOVE_CONTAINERS_AND_IMAGES]), ("cancel", &[])])),
@@ -1154,8 +1157,8 @@ const USER_ONLY: &[&str] = &[
     "tools.show-in-application-menu",
 ];
 
-/// The commands that do nothing yet and whose danger cannot be decided before their spec says what they will do, with what makes it doubtful. A command leaves
-/// this list at the latest when it is implemented.
+/// The commands that do nothing yet and whose danger cannot be decided before their spec says what they will do, with what makes it doubtful. Until then they
+/// are for the user only (MCPOPTIONS-064). A command leaves this list at the latest when it is implemented.
 const UNDECIDED: &[(&str, &str)] = &[
     ("breakpoints.enable-group-after-breakpoint", "what a group waits for belongs to the settings of a breakpoint (BREAKPOINT-067)"),
     ("debug.clear-all-data-tips", "it removes the values the user pinned in the editor, and whether they can be brought back is open"),
@@ -1252,12 +1255,15 @@ fn difference(command: &Command) -> Option<String> {
     if USER_ONLY.contains(&id) {
         return (!matches!(access, AgentAccess::UserOnly { .. })).then(|| format!("{id} is registered as {access:?}, but is for the user only"));
     }
+    if UNDECIDED.iter().any(|(undecided, _)| *undecided == id) {
+        if command.availability == CommandAvailability::Available {
+            return Some(format!("{id} is implemented, but nobody has decided whether it is dangerous"));
+        }
+        return (!matches!(access, AgentAccess::UserOnly { .. }))
+            .then(|| format!("{id} is registered as {access:?}, but is for the user only until somebody decides"));
+    }
     if access != AgentAccess::Harmless {
         return Some(format!("{id} is registered as {access:?}, but is not in the list that this belongs to"));
-    }
-    if UNDECIDED.iter().any(|(undecided, _)| *undecided == id) {
-        return (command.availability == CommandAvailability::Available)
-            .then(|| format!("{id} is implemented, but nobody has decided whether it is dangerous"));
     }
     (!HARMLESS.contains(&id)).then(|| format!("{id} is in none of the lists: decide whether it is dangerous"))
 }
@@ -1378,21 +1384,25 @@ fn create_when_called_should_register_every_command_of_the_test_explorer_as_its_
     for id in needs_run_programs {
         assert_eq!(access_of(id), Some(AgentAccess::NeedsPermissions(RUN_PROGRAMS_ALONE)), "{id}");
     }
-    for id in harmless.into_iter().chain(TEST_COMMANDS_NOT_DECIDED) {
+    for id in harmless {
         assert_eq!(access_of(id), Some(AgentAccess::Harmless), "{id}");
     }
-    assert!(matches!(access_of("test.options"), Some(AgentAccess::UserOnly { .. })), "test.options: {:?}", access_of("test.options"));
+    for id in TEST_COMMANDS_NOT_DECIDED.into_iter().chain(["test.options"]) {
+        assert!(matches!(access_of(id), Some(AgentAccess::UserOnly { .. })), "{id}: {:?}", access_of(id));
+    }
 }
 
-/// Covers TESTEXP-113: a command that is not decided is registered as not implemented and does nothing for anyone, whatever an agent may do.
+/// Covers TESTEXP-113 and MCPOPTIONS-064: a command that is not decided is registered as not implemented and does nothing for anyone. An agent is told that
+/// only the user can run it, whatever is switched on.
 #[test]
 fn run_when_a_test_command_is_not_decided_should_do_nothing_for_a_person_and_for_an_agent() {
     // Act
     let outcomes = with_workbench(|app| {
+        let all: BTreeSet<&'static str> = CommandDispatcher::permissions(app).iter().map(|permission| permission.name).collect();
         TEST_COMMANDS_NOT_DECIDED.map(|name| {
             let id = CommandId::new(name);
             let for_a_person = CommandDispatcher::run(id, &CommandArguments::default(), app);
-            let for_an_agent = CommandDispatcher::run_with_permissions(app, CommandOrigin::Agent(None), BTreeSet::from([RUN_PROGRAMS.name]), |agent_app| {
+            let for_an_agent = CommandDispatcher::run_with_permissions(app, CommandOrigin::Agent(None), all.clone(), |agent_app| {
                 CommandDispatcher::run(id, &CommandArguments::default(), agent_app)
             });
             (name, CommandDispatcher::command(app, id).map(|command| command.availability), for_a_person, for_an_agent)
@@ -1404,7 +1414,8 @@ fn run_when_a_test_command_is_not_decided_should_do_nothing_for_a_person_and_for
     for (name, availability, for_a_person, for_an_agent) in outcomes {
         assert_eq!(availability, Some(CommandAvailability::NotImplemented), "{name}");
         assert!(matches!(for_a_person, CommandOutcome::NotImplemented { .. }), "{name} for a person: {for_a_person:?}");
-        assert!(matches!(for_an_agent, CommandOutcome::NotImplemented { .. }), "{name} for an agent: {for_an_agent:?}");
+        let is_for_the_user_only = matches!(&for_an_agent, CommandOutcome::Failed { message } if message.to_lowercase().contains("only the user"));
+        assert!(is_for_the_user_only, "{name} for an agent: {for_an_agent:?}");
     }
 }
 
