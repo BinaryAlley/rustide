@@ -249,9 +249,13 @@ fn answer(
         AdapterRequest::StackTrace { first_frame, frame_limit, .. } => list_frames(process, behavior, sequence, (*first_frame, *frame_limit), program),
         AdapterRequest::ExceptionInfo { .. } => describe_exception(process, behavior, sequence),
         AdapterRequest::Scopes { .. } => {
-            let count = behavior.lock().variables.get(&LOCALS_SET).map_or(0, Vec::len);
-            let locals = json!({"name": "Locals", "variablesReference": LOCALS_SET, "namedVariables": count, "expensive": false});
-            process.respond(sequence, command, &json!({"scopes": [locals]})).ok()
+            let scopes: Vec<Value> = {
+                let behavior = behavior.lock();
+                let count = |set: u32| behavior.variables.get(&set).map_or(0, Vec::len);
+                let scope = |set: &u32| json!({"name": "Locals", "variablesReference": set, "namedVariables": count(*set), "expensive": false});
+                behavior.scopes.as_deref().unwrap_or(&[LOCALS_SET]).iter().map(scope).collect()
+            };
+            process.respond(sequence, command, &json!({"scopes": scopes})).ok()
         }
         AdapterRequest::Variables { set, first, count } => list_variables(process, behavior, sequence, (set.get(), *first, *count), program),
         AdapterRequest::Evaluate { expression, .. } => evaluate(process, behavior, sequence, expression),

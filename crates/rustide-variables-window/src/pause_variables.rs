@@ -58,18 +58,27 @@ impl PauseVariables {
         list.failure = Some(reason);
     }
 
-    /// Adds the next `variables` of `owner`, whose numbers are in `numbers`. Those of a value come in parts, and no part has more than was asked for.
-    pub(crate) fn add(&mut self, owner: Option<NodeId>, mut variables: Vec<DebuggedVariable>, numbers: &mut NodeNumbers) {
+    /// Adds the next part of the members of `owner`, whose numbers are in `numbers`. No part has more than was asked for, and one without members is the last.
+    pub(crate) fn add_members(&mut self, owner: NodeId, mut members: Vec<DebuggedVariable>, numbers: &mut NodeNumbers) {
         let part = usize::try_from(PART).unwrap_or(usize::MAX);
-        let is_full = owner.is_some() && variables.len() >= part;
-        if owner.is_some() {
-            variables.truncate(part);
-        }
-        let total = owner.and_then(|id| self.node(id)).and_then(|node| node.named_count);
+        let (is_full, has_any) = (members.len() >= part, !members.is_empty());
+        members.truncate(part);
+        let total = self.node(owner).and_then(|node| node.named_count);
+        let list = self.add(Some(owner), members, numbers);
+        list.has_more = has_any && total.map_or(is_full, |count| u64::from(list.fetched()) < count);
+    }
+
+    /// Takes `variables` as those of the frame, whose numbers are in `numbers`. `has_more` says whether the frame has others that are not kept.
+    pub(crate) fn add_frame(&mut self, variables: Vec<DebuggedVariable>, has_more: bool, numbers: &mut NodeNumbers) {
+        self.add(None, variables, numbers).has_more = has_more;
+    }
+
+    /// Adds `variables` to those of `owner`, whose numbers are in `numbers`, and returns the list.
+    fn add(&mut self, owner: Option<NodeId>, variables: Vec<DebuggedVariable>, numbers: &mut NodeNumbers) -> &mut MemberList {
         let list = self.lists.entry(owner).or_default();
         list.is_asked = false;
         list.is_listed = true;
-        let has_any = !variables.is_empty();
+        list.parts = list.parts.saturating_add(1);
         for variable in variables {
             let count = list.names.entry(variable.name.clone()).or_default();
             let id = numbers.number(owner, &variable.name, *count);
@@ -77,6 +86,6 @@ impl PauseVariables {
             list.ids.push(id);
             self.nodes.insert(id, Arc::new(variable));
         }
-        list.has_more = owner.is_some() && has_any && total.map_or(is_full, |count| u64::from(list.fetched()) < count);
+        list
     }
 }

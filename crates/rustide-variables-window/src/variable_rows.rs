@@ -117,6 +117,10 @@ impl VariableRows {
     pub(crate) fn of(source: RowSource<'_>) -> (Self, Vec<NodeId>) {
         let mut builder = RowBuilder { source, rows: Vec::new(), missing: Vec::new() };
         builder.add_list(source.shown, None, 0, false);
+        if let Some(cut) = source.shown.list(None).filter(|list| list.has_more) {
+            let sentence = format!("There are more variables than the {} that Rustide lists for one call.", cut.fetched());
+            builder.rows.push(VariableRow { is_dimmed: !source.is_paused, ..VariableRow::sentence(VariableRowKey::FrameNote, 0, sentence) });
+        }
         (Self::placed(builder.rows, source.is_hexadecimal), builder.missing)
     }
 

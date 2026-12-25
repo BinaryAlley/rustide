@@ -65,6 +65,109 @@ fn toggle_row_when_a_value_has_many_members_should_fetch_them_in_parts() {
     assert_eq!(parts_asked(&program, 2).len(), 4, "a closed row is not fetched");
 }
 
+/// Covers VARIABLES-061: a part ends with the answer, also with fewer members than were asked for. The rest is asked for only when the last row is opened, at
+/// the next pause as many parts again, and an answer without members ends the list.
+#[test]
+fn toggle_row_when_an_answer_is_short_should_ask_for_the_rest_only_when_the_last_row_is_opened() {
+    // Arrange
+    let (shell, program) = VariablesShell::paused_with(vec![with_members("many", "List", 2, 250)]).expect("the program pauses");
+    let answer = |names: &[&str]| json!({"variables": names.iter().map(|name| plain(name, "0", "int")).collect::<Vec<Value>>()});
+    shell.fake_adapter.answer_set_with(2, answer(&["a", "b"]));
+    let open_more = || {
+        let last = shell.rows(LOCALS).last().map_or_default(|row| text_in(row, "id"));
+        shell.run("variables.toggle-row", &[("row", &last)]);
+        shell.wait_until(VariablesShell::is_settled);
+    };
+
+    // Act
+    shell.toggle("many");
+    let (opened, asked_first) = (shell.names(LOCALS), parts_asked(&program, 2));
+    open_more();
+    let (more, asked_more) = (shell.names(LOCALS), parts_asked(&program, 2));
+    shell.pause(&program).expect("the program pauses");
+    let (next_pause, asked_next) = (shell.names(LOCALS), parts_asked(&program, 2));
+    shell.fake_adapter.answer_set_with(2, answer(&[]));
+    open_more();
+
+    // Assert
+    assert!(matches!(opened.as_slice(), [_, _, _, last] if last.contains("2 of 250")), "{opened:?}");
+    assert_eq!(asked_first, [(0, 100)]);
+    assert!(matches!(more.as_slice(), [_, _, _, _, _, last] if last.contains("4 of 250")), "{more:?}");
+    assert_eq!(asked_more, [(0, 100), (2, 100)]);
+    assert_eq!((next_pause, asked_next.get(2..)), (more, Some([(0, 100), (2, 100)].as_slice())));
+    assert_eq!(shell.names(LOCALS), ["many", "a", "b", "a", "b"], "an empty answer ends the list");
+}
+
+/// Covers VARIABLES-061: at most 10,000 variables of a frame are kept. The last row says that there are more and cannot be opened.
+#[test]
+fn locals_when_a_frame_has_more_than_ten_thousand_variables_should_keep_the_first_of_them() {
+    for (count, expected_rows) in [(10_000, 10_000), (10_001, 10_001), (20_000, 10_001)] {
+        // Arrange
+        let variables: Vec<Value> = (0..count).map(|index| plain(&format!("v{index}"), "0", "int")).collect();
+        let shell = VariablesShell::new().expect("the shell can be set up");
+        shell.fake_adapter.set_frames(vec![frame(1, "Add")]);
+        shell.fake_adapter.answer_set_with(1, json!({"variables": variables}));
+        let program = shell.begin().expect("the program runs");
+
+        // Act
+        shell.pause(&program).expect("the program pauses");
+
+        // Assert
+        let state = shell.part(LOCALS, 9_999, 5);
+        let rows = state.get("rows").and_then(Value::as_array).cloned().unwrap_or_default();
+        assert_eq!((state.get("rowCount"), rows.first().map(|row| text_in(row, "name"))), (Some(&json!(expected_rows)), Some("v9999".to_owned())), "{count}");
+        if let Some(last) = rows.get(1) {
+            assert!(text_in(last, "name").contains("more") && last.get("isExpanded").is_none(), "{count}: {last}");
+            let refusal = shell.refusal("variables.toggle-row", &[("row", &text_in(last, "id"))]);
+            assert!(refusal.contains("nothing inside"), "{count}: {refusal}");
+        }
+    }
+}
+
+/// Covers VARIABLES-061: the variables of all groups of a frame are listed in the order of the groups, and those of a group that the debugger tells twice once.
+#[test]
+fn locals_when_a_frame_has_several_groups_should_list_each_group_once() {
+    // Arrange
+    let shell = VariablesShell::new().expect("the shell can be set up");
+    shell.fake_adapter.set_frames(vec![frame(1, "Add")]);
+    shell.fake_adapter.set_scopes(vec![5, 0, 6, 5, 6]);
+    shell.fake_adapter.set_variables(5, vec![plain("a", "1", "int")]);
+    shell.fake_adapter.set_variables(6, vec![plain("b", "2", "int")]);
+    let program = shell.begin().expect("the program runs");
+
+    // Act
+    shell.pause(&program).expect("the program pauses");
+
+    // Assert
+    assert_eq!(shell.names(LOCALS), ["a", "b"]);
+    assert_eq!([5, 6].map(|set| parts_asked(&program, set).len()), [1, 1]);
+}
+
+/// Covers VARIABLES-061: at most 100 groups of a frame are asked for, and none after the one with which there are too many variables. The last row says that
+/// there are more.
+#[test]
+fn locals_when_a_frame_has_very_many_groups_should_ask_for_a_hundred_at_most() {
+    for (variables_of_each, groups_asked, expected_rows) in [(1, 100, 101), (4_000, 3, 10_001)] {
+        // Arrange
+        let shell = VariablesShell::new().expect("the shell can be set up");
+        shell.fake_adapter.set_frames(vec![frame(1, "Add")]);
+        shell.fake_adapter.set_scopes((1..=150).collect());
+        for set in 1..=150 {
+            shell.fake_adapter.set_variables(set, (0..variables_of_each).map(|index| plain(&format!("v{set}-{index}"), "0", "int")).collect());
+        }
+        let program = shell.begin().expect("the program runs");
+
+        // Act
+        shell.pause(&program).expect("the program pauses");
+
+        // Assert
+        let asked = (1..=150).filter(|set| !parts_asked(&program, *set).is_empty()).count();
+        let last = shell.part(LOCALS, expected_rows - 1, 1).pointer("/rows/0").map_or_default(|row| text_in(row, "name"));
+        assert_eq!((asked, shell.state(LOCALS).get("rowCount")), (groups_asked, Some(&json!(expected_rows))));
+        assert!(last.contains("more"), "{last}");
+    }
+}
+
 /// Covers VARIABLES-006 and VARIABLES-063: only a value with another text than at the pause before has changed, also below an open row, and of two variables
 /// with one name each is compared with its own.
 #[test]

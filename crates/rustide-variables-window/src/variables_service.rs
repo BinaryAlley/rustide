@@ -1,7 +1,7 @@
 //! The [`VariablesService`] type.
 
 use std::{
-    collections::HashSet,
+    collections::{HashSet, VecDeque},
     mem,
     path::{Path, PathBuf},
 };
@@ -32,6 +32,12 @@ pub(crate) const HEXADECIMAL: Setting<bool> = Setting {
 
 /// The name of the variable that stands for the exception that the program is paused at, which Autos always lists.
 const EXCEPTION: &str = "$exception";
+
+/// The most variables of a frame that are kept (VARIABLES-061).
+const MAXIMUM_VARIABLE_COUNT: u32 = 10_000;
+
+/// The most groups of variables of a frame that are asked for (VARIABLES-061).
+const MAXIMUM_GROUP_COUNT: usize = 100;
 
 /// What Autos says while it does not know the statement.
 const NO_STATEMENT: &str = "The variables of the statement are listed when its file is open as code that Rustide can read.";
@@ -86,6 +92,51 @@ struct AskedMembers {
     owner: Option<NodeId>,
 }
 
+/// The variables of the frame while the debugger is asked for one group of them after the other. They are shown once all have come.
+#[derive(Debug, Default)]
+struct FrameVariables {
+    /// The groups that are still to be asked for.
+    groups: VecDeque<VariableSetId>,
+    /// The variables of the groups before: up to one more than are kept, which shows that there are more.
+    listed: Vec<DebuggedVariable>,
+    /// Whether there are groups that are not asked for.
+    has_more_groups: bool,
+}
+
+impl FrameVariables {
+    /// Creates what is still to be asked for of the groups `scopes`: each group once, and no more than [`MAXIMUM_GROUP_COUNT`].
+    fn of(scopes: Vec<VariableScope>) -> Self {
+        let mut known = HashSet::new();
+        let sets = scopes.into_iter().filter_map(|scope| scope.variables).filter(|set| known.insert(*set));
+        let mut groups: VecDeque<VariableSetId> = sets.take(MAXIMUM_GROUP_COUNT.saturating_add(1)).collect();
+        let has_more_groups = groups.len() > MAXIMUM_GROUP_COUNT;
+        groups.truncate(MAXIMUM_GROUP_COUNT);
+        Self { groups, listed: Vec::new(), has_more_groups }
+    }
+
+    /// Returns how many variables can still be listed, with the one that shows that there are more.
+    fn room(&self) -> u32 {
+        MAXIMUM_VARIABLE_COUNT.saturating_add(1).saturating_sub(u32::try_from(self.listed.len()).unwrap_or(u32::MAX))
+    }
+
+    /// Returns the next group to ask for, unless there are too many variables already.
+    fn next_group(&mut self) -> Option<VariableSetId> {
+        if self.room() == 0 { None } else { self.groups.pop_front() }
+    }
+
+    /// Adds `variables`, the answer about a group, as far as there is room.
+    fn add(&mut self, variables: Vec<DebuggedVariable>) {
+        self.listed.extend(variables.into_iter().take(usize::try_from(self.room()).unwrap_or(usize::MAX)));
+    }
+
+    /// Returns the variables that are kept, and whether there are more.
+    fn finish(mut self) -> (Vec<DebuggedVariable>, bool) {
+        let has_more = self.has_more_groups || self.room() == 0;
+        self.listed.truncate(usize::try_from(MAXIMUM_VARIABLE_COUNT).unwrap_or(usize::MAX));
+        (self.listed, has_more)
+    }
+}
+
 /// The variables of the current frame of the paused program with what each window shows of them. It follows the debugging session, asks the debugger for the
 /// variables at each pause and for members when a row is opened, and never waits for an answer (VARIABLES-060 to VARIABLES-064).
 #[derive(Debug)]
@@ -110,6 +161,8 @@ pub(crate) struct VariablesService {
     previous: PauseVariables,
     /// What the debugger is asked for.
     asked: Vec<AskedMembers>,
+    /// The variables of the frame until all of them have come.
+    coming: FrameVariables,
     /// Why there are no frames.
     refusal: Option<String>,
     /// What Autos lists.
@@ -159,6 +212,7 @@ impl VariablesService {
             shown: PauseVariables::default(),
             previous: PauseVariables::default(),
             asked: Vec::new(),
+            coming: FrameVariables::default(),
             refusal: None,
             names: StatementNames::default(),
             search: None,
@@ -236,7 +290,7 @@ impl VariablesService {
         let VariableRow { key, is_expanded, .. } = *self.view(kind).row_called(text)?;
         let id = match (key, is_expanded) {
             (VariableRowKey::Variable(id), Some(_)) | (VariableRowKey::More(id), _) => id,
-            (VariableRowKey::Variable(_) | VariableRowKey::Note(_), _) => return Err("This row has nothing inside.".to_owned()),
+            (VariableRowKey::Variable(_) | VariableRowKey::Note(_) | VariableRowKey::FrameNote, _) => return Err("This row has nothing inside.".to_owned()),
         };
         let is_known = self.shown.list(Some(id)).is_some_and(|list| list.is_listed);
         let needs_debugger = matches!(key, VariableRowKey::More(_)) || (is_expanded == Some(false) && !is_known);
@@ -244,13 +298,15 @@ impl VariablesService {
             return Err("What is inside can be fetched only while the program is paused.".to_owned());
         }
         self.shown.forget_failure(id);
+        let given = self.shown.list(Some(id)).map_or(0, |list| list.parts);
         let expanded = &mut self.view_mut(kind).expanded;
         match key {
             VariableRowKey::More(_) => {
                 let parts = expanded.entry(id).or_insert(1);
-                *parts = parts.saturating_add(1);
+                // The other window can have opened the row further already.
+                *parts = given.max(*parts).saturating_add(1);
             }
-            VariableRowKey::Variable(_) | VariableRowKey::Note(_) => {
+            VariableRowKey::Variable(_) | VariableRowKey::Note(_) | VariableRowKey::FrameNote => {
                 if expanded.remove(&id).is_none() {
                     expanded.insert(id, 1);
                 }
@@ -314,7 +370,7 @@ impl VariablesService {
             let was_awaiting = mem::replace(&mut self.awaits_frames, awaits_frames);
             if mem::take(&mut self.is_paused) || self.refusal.is_some() || was_awaiting != awaits_frames {
                 self.refusal = None;
-                self.asked.clear();
+                self.forget_asked();
                 self.rebuild(context);
             }
             return;
@@ -347,7 +403,7 @@ impl VariablesService {
         self.is_paused = false;
         self.awaits_frames = false;
         self.refusal = None;
-        self.asked.clear();
+        self.forget_asked();
         self.search = None;
         self.shown = PauseVariables::default();
         self.names = StatementNames::default();
@@ -358,6 +414,12 @@ impl VariablesService {
             view.message = None;
         }
         context.notify();
+    }
+
+    /// Forgets what the debugger was asked for, whose answers are dropped from now on, and the variables that wait for the rest of their frame.
+    fn forget_asked(&mut self) {
+        self.asked.clear();
+        self.coming = FrameVariables::default();
     }
 
     /// Closes all rows and forgets the variables before, because what comes now is of another method (VARIABLES-063).
@@ -394,7 +456,7 @@ impl VariablesService {
         self.frame = Some(frame);
         self.is_paused = true;
         self.refusal = None;
-        self.asked.clear();
+        self.forget_asked();
         self.shown.ask(None);
         self.find_names(context);
         if let Err(error) = self.debug.update(context, |debug, debug_context| debug.list_scopes(id, debug_context)) {
@@ -418,39 +480,73 @@ impl VariablesService {
             DebuggedVariables::Members { set, first, variables } => {
                 if let Some(position) = self.asked.iter().position(|asked| asked.set == set && asked.first == first) {
                     let AskedMembers { owner, .. } = self.asked.remove(position);
-                    self.take_members(owner, variables, context);
+                    match owner {
+                        Some(id) => self.take_members(id, variables, context),
+                        None => self.take_group(variables, context),
+                    }
                 }
             }
         }
     }
 
-    /// Asks for the variables of the first of `scopes`, which is that of the frame's variables.
+    /// Asks for the variables of the groups `scopes`, one group after the other, or takes why there are none.
     fn take_scopes(&mut self, scopes: Result<Vec<VariableScope>, String>, context: &mut Context<'_, Self>) {
-        match scopes.map(|listed| listed.first().and_then(|scope| scope.variables)) {
-            Ok(Some(set)) => self.ask(None, set, 0, context),
-            Ok(None) => self.take_members(None, Ok(Vec::new()), context),
-            Err(reason) => self.take_members(None, Err(reason), context),
+        match scopes {
+            Ok(listed) => {
+                self.coming = FrameVariables::of(listed);
+                self.ask_next_group(context);
+            }
+            Err(reason) => self.take_frame(Err(reason), context),
         }
     }
 
-    /// Asks the debugger for the next members of `owner`, which are in `set`, after the first `first`.
-    fn ask(&mut self, owner: Option<NodeId>, set: VariableSetId, first: u32, context: &mut Context<'_, Self>) {
+    /// Takes the variables of the group that was asked for, or why there are none.
+    fn take_group(&mut self, variables: Result<Vec<DebuggedVariable>, String>, context: &mut Context<'_, Self>) {
+        match variables {
+            Ok(listed) => {
+                self.coming.add(listed);
+                self.ask_next_group(context);
+            }
+            Err(reason) => self.take_frame(Err(reason), context),
+        }
+    }
+
+    /// Asks for the variables of the next group, or takes those of the frame when that was the last one or there are too many.
+    fn ask_next_group(&mut self, context: &mut Context<'_, Self>) {
+        if let Some(set) = self.coming.next_group() {
+            self.ask(None, set, (0, self.coming.room()), context);
+        } else {
+            let all = mem::take(&mut self.coming).finish();
+            self.take_frame(Ok(all), context);
+        }
+    }
+
+    /// Asks the debugger for members of `owner`, which are in `set`: after the first `first`, at most `count`.
+    fn ask(&mut self, owner: Option<NodeId>, set: VariableSetId, (first, count): (u32, u32), context: &mut Context<'_, Self>) {
         self.shown.ask(owner);
         self.asked.push(AskedMembers { set, first, owner });
-        let count = if owner.is_some() { PART } else { 0 };
         if let Err(error) = self.debug.update(context, |debug, debug_context| debug.list_variables(set, first, count, debug_context)) {
             tracing::debug!(%error, "the program ran on before its variables were asked for");
         }
     }
 
-    /// Takes the members of `owner` or why there are none, and shows them.
-    fn take_members(&mut self, owner: Option<NodeId>, variables: Result<Vec<DebuggedVariable>, String>, context: &mut Context<'_, Self>) {
-        if owner.is_none() && self.change == FrameChange::OtherMethod {
+    /// Takes the variables of the frame with whether it has more, or why there are none, and shows them.
+    fn take_frame(&mut self, variables: Result<(Vec<DebuggedVariable>, bool), String>, context: &mut Context<'_, Self>) {
+        if self.change == FrameChange::OtherMethod {
             self.begin_method(context);
         }
         match variables {
-            Ok(listed) => self.shown.add(owner, listed, &mut self.numbers),
-            Err(reason) => self.shown.fail(owner, reason),
+            Ok((listed, has_more)) => self.shown.add_frame(listed, has_more, &mut self.numbers),
+            Err(reason) => self.shown.fail(None, reason),
+        }
+        self.rebuild(context);
+    }
+
+    /// Takes the next part of the members of `owner` or why there are none, and shows them.
+    fn take_members(&mut self, owner: NodeId, members: Result<Vec<DebuggedVariable>, String>, context: &mut Context<'_, Self>) {
+        match members {
+            Ok(listed) => self.shown.add_members(owner, listed, &mut self.numbers),
+            Err(reason) => self.shown.fail(Some(owner), reason),
         }
         self.rebuild(context);
     }
@@ -467,7 +563,7 @@ impl VariablesService {
             // Both windows can have the same row open.
             if let Some(set) = set.filter(|_| list.is_none_or(|known| !known.is_asked)) {
                 let first = list.map_or(0, MemberList::fetched);
-                self.ask(Some(id), set, first, context);
+                self.ask(Some(id), set, (first, PART), context);
             }
         }
         context.notify();

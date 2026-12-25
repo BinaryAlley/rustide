@@ -83,6 +83,8 @@ pub(crate) struct FakeBehavior {
     pub(crate) variables: BTreeMap<u32, Vec<Value>>,
     /// The values that a debugger which answers by itself gives each expression, the next one first; the last one stays.
     pub(crate) values: HashMap<String, VecDeque<String>>,
+    /// The numbers of the sets that are the scopes of every frame of a debugger which answers by itself; `None` for the local variables alone.
+    pub(crate) scopes: Option<Vec<u32>>,
     /// The bodies with which a debugger that answers by itself answers every request about a set, by the set's number, whatever part was asked for.
     pub(crate) set_bodies: BTreeMap<u32, Value>,
     /// The bodies of the answers to the next request about a set, by the set's number, which come only when the test says so.
@@ -152,7 +154,8 @@ impl FakeDebugAdapter {
     }
 
     /// Makes the debuggers that answer by themselves list `variables` for the set with the number `set`, each as the protocol writes a variable. The
-    /// set with the number one is that of the local variables, the one scope such a debugger has. Until a test says so every set is empty.
+    /// set with the number one is that of the local variables, the one scope such a debugger has unless [`Self::set_scopes`] gives it others. Until a test
+    /// says so every set is empty.
     pub fn set_variables(&self, set: u32, variables: Vec<Value>) {
         self.behavior.lock().variables.insert(set, variables);
     }
@@ -161,6 +164,12 @@ impl FakeDebugAdapter {
     /// a test says so they refuse to evaluate it.
     pub fn set_values(&self, expression: &str, values: &[&str]) {
         self.behavior.lock().values.insert(expression.to_owned(), values.iter().map(|value| (*value).to_owned()).collect());
+    }
+
+    /// Makes the debuggers that answer by themselves tell a scope of every frame for each of `sets`, in that order, whose variables are the set with that
+    /// number. Zero stands for a scope without variables.
+    pub fn set_scopes(&self, sets: Vec<u32>) {
+        self.behavior.lock().scopes = Some(sets);
     }
 
     /// Makes the debuggers that answer by themselves answer every request about the set with the number `set` with `body` as it is, whatever part was

@@ -16,7 +16,12 @@ pub(crate) enum VariableRowKey {
     More(NodeId),
     /// The row below this value that says what is with its members.
     Note(NodeId),
+    /// The last row, which says that the frame has more variables than are listed.
+    FrameNote,
 }
+
+/// What commands and states call [`VariableRowKey::FrameNote`].
+const FRAME_NOTE: &str = "frame-note";
 
 /// What a row shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,6 +52,9 @@ pub(crate) struct VariableRow {
 impl VariableRowKey {
     /// Returns the row that a command calls `text`, as [`Self::to_text`] writes it.
     pub(crate) fn from_text(text: &str) -> Option<Self> {
+        if text == FRAME_NOTE {
+            return Some(Self::FrameNote);
+        }
         match text.split_once('-') {
             None => NodeId::from_text(text).map(Self::Variable),
             Some((id, "more")) => NodeId::from_text(id).map(Self::More),
@@ -61,6 +69,7 @@ impl VariableRowKey {
             Self::Variable(id) => id.to_text(),
             Self::More(id) => format!("{}-more", id.to_text()),
             Self::Note(id) => format!("{}-note", id.to_text()),
+            Self::FrameNote => FRAME_NOTE.to_owned(),
         }
     }
 }
