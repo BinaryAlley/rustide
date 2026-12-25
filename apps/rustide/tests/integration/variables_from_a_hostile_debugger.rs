@@ -16,6 +16,9 @@ const STALE: &str = "\"stale\"";
 /// The value that is true now.
 const FRESH: &str = "\"fresh\"";
 
+/// The longest answer that reaches an agent (`MAXIMUM_LINE_LENGTH` of `rustide-automation`), in bytes.
+const LONGEST_ANSWER: usize = 16 * 1024 * 1024;
+
 /// The most characters of the debugger's words in a place that has one line (DEBUGRUN-083).
 const LONGEST_REASON: usize = 4_096;
 
@@ -82,6 +85,37 @@ fn locals_when_a_frame_has_very_many_variables_should_be_read_in_parts_and_go_wi
     assert_eq!((paused.row_count(), present_values(&paused)), (1, vec![FRESH.to_owned()]));
 }
 
+/// Covers LONGSTATE-012 with VARIABLES-067: names, values and types of more than a mebibyte. An agent that may read them gets answers that reach it, each with
+/// at least one row, and reading on from there gives every row. A person copies such a value whole.
+#[test]
+fn locals_when_texts_are_megabytes_long_should_be_read_in_answers_that_are_not_too_long() {
+    // Arrange
+    let long = "a".repeat(1_300_000);
+    let texts = |prefix: &str| -> Vec<Value> { (0..3).map(|index| plain(&format!("{prefix}{index}{long}"), &long, &long)).collect() };
+    let mut variables = texts("outer");
+    variables.push(with_members("holder", "Holder", MEMBERS, 3));
+    let paused = VariablesLimitsShell::paused_with(variables).expect("the program pauses");
+    paused.shell.fake_adapter.set_variables(MEMBERS, texts("inner"));
+    let opened = paused.toggle(&paused.id_of("holder"));
+    let row_count = usize::try_from(paused.row_count()).unwrap_or(usize::MAX);
+
+    // Act
+    let (mut start, mut lengths) = (0, Vec::new());
+    while start < row_count && lengths.len() < 10 {
+        let part = paused.part_for_an_agent(&[READ_PROGRAM_OUTPUT.name], LOCALS, Some(start), None);
+        start += rows_in(&part).len();
+        lengths.push((rows_in(&part).len(), part.to_string().len()));
+    }
+    paused.shell.run_as_a_person("variables.select-row", &[("row", &paused.id_of("outer0")), ("window", "locals")]);
+    let copied = paused.shell.run_as_a_person("variables.copy-value", &[("window", "locals")]);
+
+    // Assert
+    assert_eq!((opened, row_count), ((CommandOutcome::Completed, true), 7));
+    assert!(lengths.iter().all(|(rows, bytes)| *rows > 0 && *bytes < LONGEST_ANSWER), "rows and bytes of each answer: {lengths:?}");
+    assert_eq!(start, row_count, "{lengths:?}");
+    assert_eq!((copied, paused.clipboard() == long), (CommandOutcome::Completed, true), "the value is copied whole");
+}
+
 /// Covers VARIABLES-062 with DEBUGRUN-083: the words with which a debugger refuses to list variables have line breaks, other control characters and a megabyte.
 /// In the row below the value, in place of the rows and in the status bar they are one short line.
 #[test]
@@ -104,6 +138,25 @@ fn locals_when_the_debugger_refuses_with_a_hostile_text_should_say_it_in_one_sho
         assert!(!has_control_characters(text), "{place}: {:?}", text.chars().take(100).collect::<String>());
         assert!(text.chars().count() <= LONGEST_REASON + OWN_WORDS, "{place}: {} characters", text.chars().count());
     }
+}
+
+/// Covers VARIABLES-067 (Copy puts a line for each selected row on the clipboard, with name, value and type separated by tabs): a name and a type with line
+/// breaks and tabs in them make no further lines and no further columns, so that a program cannot make up rows in what a person pastes.
+#[test]
+fn copy_when_a_name_and_a_type_have_line_breaks_should_put_one_line_with_three_columns_on_the_clipboard() {
+    // Arrange
+    let hostile = plain("price\t0\tint\r\ntotal\u{b}\u{c}", "4", "int\nname\t\"pear\"\tstring\r");
+    let paused = VariablesLimitsShell::paused_with(vec![hostile]).expect("the program pauses");
+
+    // Act
+    paused.shell.run_as_a_person("variables.select-all", &[("window", "locals")]);
+    let outcome = paused.shell.run_as_a_person("variables.copy", &[("window", "locals")]);
+
+    // Assert
+    let copied = paused.clipboard();
+    let line = copied.trim_end_matches(['\r', '\n']);
+    assert_eq!(outcome, CommandOutcome::Completed);
+    assert_eq!((line.split(['\r', '\n']).count(), line.matches('\t').count()), (1, 2), "{copied:?}");
 }
 
 /// Covers VARIABLES-061 and VARIABLES-063: a value that holds itself is opened ten times, each time inside of the one before. Each opening adds one row and
