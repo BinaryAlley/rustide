@@ -35,10 +35,10 @@ fn new_when_no_starter_is_given_should_start_no_program() {
     let (starter, nowhere) = (options.program_starter, Path::new("this-folder-does-not-exist-anywhere"));
 
     // Act
-    let started = [starter.open_in_file_manager(nowhere), starter.open_in_terminal(nowhere), starter.open_in_browser("https://example.invalid")];
+    let outcomes = [starter.open_in_file_manager(nowhere), starter.open_in_terminal(nowhere), starter.open_in_browser("https://example.invalid")];
 
     // Assert
-    assert!(started.iter().all(|outcome| outcome.as_ref().is_err_and(|error| error.kind() == io::ErrorKind::Unsupported)), "{started:?}");
+    assert!(outcomes.iter().all(|outcome| outcome.as_ref().is_err_and(|error| error.kind() == io::ErrorKind::Unsupported)), "{outcomes:?}");
 }
 
 #[test]
