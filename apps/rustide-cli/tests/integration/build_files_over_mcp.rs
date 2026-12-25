@@ -168,6 +168,8 @@ fn serve_mcp_when_an_agent_adds_a_file_the_build_reads_should_need_open_solution
     session.run_as_a_person("solution-explorer.add-new-item", &[("node", &key)]);
     session.run_as_a_person("solution-explorer.set-new-item-name", &[("name", "Dialog.props")]);
     let confirmed = session.call(CONFIRM_NEW_ITEM, &json!({}));
+    // While the dialog is open, nothing else can be added (FILEOP-032).
+    session.run_as_a_person("solution-explorer.cancel-new-item", &[]);
 
     // Assert
     let made = ["Extra.props", "Directory.Build.targets", "GLOBAL.JSON", "NuGet.Config", "Other.csproj", "Build", "Order.cs", "Extra.rsp", "Dialog.props"]
