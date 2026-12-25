@@ -588,6 +588,11 @@ impl ConfigurationModel {
         self.projects.iter().find(|project| project.path == path)
     }
 
+    /// Returns the solution's configurations, platforms and mappings as the solution file is to say them (BUILDCONFIG-050).
+    pub(crate) fn solution_configurations(&self) -> SolutionConfigurations {
+        SolutionConfigurations::new(self.configurations.clone(), self.platforms.clone(), self.mappings.clone())
+    }
+
     /// Returns whether any solution or project file has changes that are not saved.
     pub(crate) fn has_unsaved_changes(&self) -> bool {
         self.is_solution_dirty || self.projects.iter().any(ModelProject::is_dirty)

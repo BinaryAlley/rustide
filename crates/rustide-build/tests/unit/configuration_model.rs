@@ -49,6 +49,31 @@ fn standard_model(folder: &Path) -> (ConfigurationModel, PathBuf, PathBuf) {
     (ConfigurationModel::from_solution(&solution, &names, &own, &usable, None), app, lib)
 }
 
+/// Covers BUILDCONFIG-050: what the solution file is to say has every name of the model and what each project is built as.
+#[test]
+fn solution_configurations_when_the_model_changed_should_have_its_names_and_selections() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let (mut model, app, _) = standard_model(folder.path());
+    model.create_configuration("Staging", Some("Release"), false).expect("the name is allowed");
+    model.set_project_context(&app, "Debug", "x64", false).expect("the project has those names");
+
+    // Act
+    let configurations = model.solution_configurations();
+
+    // Assert
+    assert_eq!(configurations.configurations(), ["Debug", "Release", "Staging"]);
+    assert_eq!(configurations.platforms(), ["Any CPU", "x64"]);
+    for project in &model.projects {
+        for configuration in &model.configurations {
+            for platform in &model.platforms {
+                let selection = configurations.selection_for(&project.path, configuration, platform);
+                assert_eq!(selection, model.selection_for_pair(&project.path, configuration, platform), "{} in {configuration}|{platform}", project.name);
+            }
+        }
+    }
+}
+
 /// Covers BUILDCONFIG-020: Debug and Any CPU are chosen when present, otherwise the first names.
 #[test]
 fn from_solution_when_solution_has_several_pairs_should_pick_debug_and_any_cpu_or_first() {

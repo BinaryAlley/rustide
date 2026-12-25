@@ -21,12 +21,14 @@ use rustide_user_interface::{
     QuestionKind, QuestionService, RegistrationError, SolutionService, SortValue, StatePart, StateRegistry, StatusMessage, ToolbarButton, ToolbarButtonBounds,
     ToolbarDropDownBox, ToolbarGroup, ToolbarItem, register_changed_files, register_toolbar_group,
 };
-use rustide_workspace::{ProjectConfigurations, ProjectState, RememberedConfiguration, RememberedConfigurationsFile, SolutionEntry, SolutionFile, TextFile};
+use rustide_workspace::{
+    ProjectConfigurations, ProjectState, RememberedConfiguration, RememberedConfigurationsFile, SolutionEntry, SolutionFile, TextFile, edit_solution_file,
+};
 use serde_json::{Value, json};
 
 use crate::{
     BuildService, configuration_dialogs,
-    configuration_files::{edit_project_file, edit_solution_file},
+    configuration_files::edit_project_file,
     configuration_model::{ConfigurationModel, ModelProject, NameProblem, project_name},
     debug_commands::{
         CHOOSE_PROJECT_PARAMETERS, CLOSE_CONFIGURATION_LIST, CLOSE_CONFIGURATION_MANAGER, CLOSE_LINKED_BROWSERS_LIST, CLOSE_PLATFORM_LIST, CLOSE_START_LIST,
@@ -1814,7 +1816,8 @@ fn save_model_files(model: &ConfigurationModel, saves: &rustide_workspace::Solut
 fn save_solution_file(model: &ConfigurationModel, saves: &rustide_workspace::SolutionSaves) -> Result<(), String> {
     let path = &model.solution_path;
     let file = TextFile::read(path).map_err(|error| format!("{} could not be saved: {}", path.display(), error.reason()))?;
-    let edited = edit_solution_file(path, &file.text, model).map_err(|reason| format!("{} could not be saved: {reason}", path.display()))?;
+    let edited =
+        edit_solution_file(path, &file.text, &model.solution_configurations()).map_err(|reason| format!("{} could not be saved: {reason}", path.display()))?;
     if edited == file.text {
         return Ok(());
     }

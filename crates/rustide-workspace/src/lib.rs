@@ -151,6 +151,7 @@ mod snapshot_work;
 mod solution_configurations;
 mod solution_entry;
 mod solution_file;
+mod solution_file_edits;
 mod solution_load;
 mod solution_load_event;
 mod solution_node;
@@ -165,6 +166,7 @@ mod state_file_name;
 mod state_key;
 mod step_goal;
 mod text_file;
+mod text_lines;
 mod unfinished_output;
 mod unhandled_exception;
 mod window_layout_file;
@@ -206,7 +208,7 @@ pub(crate) use error::ConfigurationFileError;
 pub use error::{
     BreakpointSettingsError, BreakpointsFileError, DebugSessionError, FileOperationError, HostMessageError, MemoryQueryError, MemorySessionError,
     MemorySnapshotError, NewItemNameError, ProjectReferencesError, RecentSolutionsFileError, RecoveryError, RememberedConfigurationsFileError,
-    SettingsFileError, SharedBreakpointsFileError, SolutionStateError, TextFileError, WindowLayoutFileError, WorkspaceError,
+    SettingsFileError, SharedBreakpointsFileError, SolutionFileEditError, SolutionStateError, TextFileError, WindowLayoutFileError, WorkspaceError,
 };
 pub use error_list::ErrorList;
 pub use error_list_entry::ErrorListEntry;
@@ -293,6 +295,7 @@ pub use shared_error_list::SharedErrorList;
 pub use solution_configurations::{ProjectMapping, ProjectSelection, SolutionConfigurations};
 pub use solution_entry::SolutionEntry;
 pub use solution_file::SolutionFile;
+pub use solution_file_edits::edit_solution_file;
 pub use solution_load::SolutionLoad;
 pub use solution_load_event::SolutionLoadEvent;
 pub use solution_node::SolutionNode;
@@ -304,5 +307,6 @@ pub use solution_tree::SolutionTree;
 pub use source_position::SourcePosition;
 pub use state_file_name::StateFileName;
 pub use text_file::{FileChange, TextFile};
+pub use text_lines::{TextLines, attribute_of, escape_xml, indent_of};
 pub use unhandled_exception::UnhandledException;
 pub use window_layout_file::WindowLayoutFile;

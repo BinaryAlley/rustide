@@ -1,6 +1,7 @@
-//! The [`WorkspaceError`], [`HostMessageError`], [`TextFileError`], [`ConfigurationFileError`], [`SettingsFileError`], [`WindowLayoutFileError`],
-//! [`RecentSolutionsFileError`], [`BreakpointsFileError`], [`SharedBreakpointsFileError`], [`BreakpointSettingsError`], [`SolutionStateError`],
-//! [`NewItemNameError`], [`FileOperationError`], [`ProjectReferencesError`], [`DebugSessionError`], [`MemorySnapshotError`], [`MemorySessionError`] and
+//! The [`WorkspaceError`], [`SolutionFileEditError`], [`HostMessageError`], [`TextFileError`], [`ConfigurationFileError`], [`SettingsFileError`],
+//! [`WindowLayoutFileError`], [`RecentSolutionsFileError`], [`BreakpointsFileError`], [`SharedBreakpointsFileError`], [`BreakpointSettingsError`],
+//! [`SolutionStateError`], [`NewItemNameError`], [`FileOperationError`], [`ProjectReferencesError`], [`DebugSessionError`], [`MemorySnapshotError`],
+//! [`MemorySessionError`] and
 //! [`MemoryQueryError`] types.
 
 use std::{
@@ -59,6 +60,17 @@ impl From<HostMessageError> for WorkspaceError {
     fn from(error: HostMessageError) -> Self {
         Self::HostFailed { reason: error.to_string() }
     }
+}
+
+/// Why the text of a solution file cannot be changed. The texts continue a sentence that names the file.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum SolutionFileEditError {
+    /// A section of a `.sln` file does not end.
+    #[error("the section {header} has no end.")]
+    SectionWithoutEnd {
+        /// The name of the section.
+        header: &'static str,
+    },
 }
 
 /// Why there is no snapshot of the memory of a program, or a step on one gave no result. The messages can be shown to the user (MEMPROF-039).
