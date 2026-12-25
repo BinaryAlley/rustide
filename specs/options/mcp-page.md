@@ -289,7 +289,7 @@ Each requirement names its **stage** (the stages of options-window.md) and its s
   written such a file since a person last let the whole solution be evaluated:
   - **Which files.** Project and solution files (every ending that ends in `proj`, and `.sln`, `.slnx` and `.slnf`),
     `.props`, `.targets`, `.tasks`, `.rsp` and `.user` files, `global.json`, `NuGet.config`, and every file whose name
-    begins with `Directory.`. Letter case makes no difference on any system, and it does not matter under which spelling
+    begins with `Directory.` and does not end in `.cs`, `.txt` or `.md`. Letter case makes no difference on any system, and it does not matter under which spelling
     or through which link the file was reached: its own name counts as well as the one it was given. For a project, each
     file that its last evaluation read, or would have read if it had been there, counts too, whatever its name. When it is
     not known which files those were, every file counts for that project (decision, 2026-12-25).
@@ -309,13 +309,13 @@ Each requirement names its **stage** (the stages of options-window.md) and its s
     neither does what evaluates only some projects, such as a person adding an item, or closing a document.
   - **People are not affected.** What a person starts is loaded as always. An agent's change to a project file is like its
     change to code: it can be seen, and undone.
-- **MCPOPTIONS-065** (stage 1) â€” **What Rustide evaluates by itself** (decision, 2026-12-25). An evaluation or a load that
+- **MCPOPTIONS-065** (stage 1) — **What Rustide evaluates by itself** (decision, 2026-12-25). An evaluation or a load that
   nobody has asked for just then follows MCPOPTIONS-061 as an agent without Open Solutions does: reading a project again
   after its file changed, looking for tests, and loading the solution into a language host that was started again after it
   had stopped. While what an agent has written stands in the way it waits. The status bar says "Rustide has not read the
   projects again, because an AI agent changed files that they are built from. Build the solution or open it again to go on."
   It goes on by itself as soon as a person does anything that evaluates, which asks the person nothing.
-- **MCPOPTIONS-066** (stage 1) â€” **One place decides** (decision, 2026-12-25). Whether an evaluation, a load, a build with its
+- **MCPOPTIONS-066** (stage 1) — **One place decides** (decision, 2026-12-25). Whether an evaluation, a load, a build with its
   restore, a run of tests or a start may go on is decided in one place, by who has caused it: a person may always, an
   agent by its permissions at that moment and by MCPOPTIONS-061, and Rustide itself by MCPOPTIONS-065. It is asked right
   before the language host, or the program, is told to begin, also for what has waited meanwhile, such as a start behind
