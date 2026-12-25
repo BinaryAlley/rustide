@@ -44,6 +44,27 @@ fn export_and_import_when_the_breakpoints_were_deleted_should_bring_them_back() 
     assert_eq!((shell.lines().len(), labels), (3, 1));
 }
 
+/// Covers BREAKPOINT-072 and BREAKPOINT-086: an imported breakpoint waits for the one that stands where the file says, also when that one was there before.
+#[test]
+fn import_when_the_awaited_breakpoint_is_there_already_should_have_the_new_one_wait_for_it() {
+    // Arrange
+    let shell = shell_with_three().expect("the shell can be set up");
+    let (path, cart) = (shell.files.path("Kept.json"), shell.cart().to_string_lossy().into_owned());
+    let argument = [("path", &*path.to_string_lossy())];
+    shell.run("debug.set-breakpoint-dependency", &[("file", &cart), ("line", "7"), ("awaitedFile", &cart), ("awaitedLine", "5")]);
+    shell.run("breakpoints.export-shown", &argument);
+    shell.run_at("debug.remove-breakpoint", &shell.cart(), 7);
+
+    // Act
+    let outcome = shell.run("breakpoints.import", &argument);
+
+    // Assert
+    assert_eq!(outcome, CommandOutcome::Completed);
+    let waiting = shell.breakpoints().into_iter().find(|entry| entry.get("line").and_then(Value::as_u64) == Some(7));
+    let awaited = waiting.as_ref().and_then(|entry| entry.pointer("/waitsFor/line")).and_then(Value::as_u64);
+    assert_eq!(awaited, Some(5), "{waiting:?}");
+}
+
 /// Covers BREAKPOINT-071: a path given to the command never replaces a file, while the dialog has asked for that itself.
 #[test]
 fn export_when_the_file_exists_should_replace_it_only_from_the_dialog() {

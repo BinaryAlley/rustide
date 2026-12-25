@@ -48,7 +48,7 @@ const LATER_COMMANDS: [Command; 3] = [
 ];
 
 /// What an agent needs to switch a breakpoint on (BREAKPOINT-088).
-const SWITCHES_ON: AgentAccess =
+pub(crate) const SWITCHES_ON: AgentAccess =
     AgentAccess::DependsOnState { explanation: "It needs the permission Run Programs to enable a breakpoint that has an expression or a message." };
 
 /// What a command does with the breakpoints that begin on a line.
@@ -147,9 +147,15 @@ impl BreakpointCommands {
             Change::Enable => true,
             Change::Switch => !there.iter().any(|listed| listed.breakpoint.is_enabled),
         };
-        let runs_code = there.iter().any(|listed| !listed.breakpoint.is_enabled && listed.breakpoint.settings.runs_code());
-        if does_switch_on && runs_code { vec![&RUN_PROGRAMS] } else { Vec::new() }
+        if does_switch_on { needed_to_switch_on(there) } else { Vec::new() }
     }
+}
+
+/// Returns the permissions that an agent needs to switch `breakpoints` on: one of them that is off and has an expression or a message runs code of the program
+/// from then on (BREAKPOINT-088). Every command that switches some on for an agent asks here, unless it always needs the permission.
+pub(crate) fn needed_to_switch_on<'listed>(breakpoints: impl IntoIterator<Item = &'listed ListedBreakpoint>) -> Vec<&'static AgentPermission> {
+    let runs_code = breakpoints.into_iter().any(|listed| !listed.breakpoint.is_enabled && listed.breakpoint.settings.runs_code());
+    if runs_code { vec![&RUN_PROGRAMS] } else { Vec::new() }
 }
 
 /// Registers the commands for the breakpoints of `service`, which without arguments act at the caret of the active one of `documents`.

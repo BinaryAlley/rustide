@@ -67,6 +67,33 @@ fn rows_when_there_are_breakpoints_should_stand_by_file_and_place() {
     assert_eq!((field(&shell, "/rowCount"), field(&shell, "/message")), (json!(3), Value::Null));
 }
 
+/// Covers BREAKPOINT-060: the conditions of a breakpoint are said in words in their columns.
+#[test]
+fn rows_when_a_breakpoint_has_conditions_should_say_them() {
+    let cases: [(&[(&str, &str)], &str, &str); 5] = [
+        (&[("expression", "round == 3")], "when 'round == 3' is true", "break always"),
+        (&[("expression", "total"), ("when", "hasChanged")], "when 'total' has changed", "break always"),
+        (&[("hits", "equal"), ("count", "3")], "", "break at hit 3"),
+        (&[("hits", "multiple"), ("count", "4")], "", "break at every multiple of 4 hits"),
+        (&[("hits", "atLeast"), ("count", "5")], "", "break from hit 5 on"),
+    ];
+    for (given, condition, hit_count) in cases {
+        // Arrange
+        let shell = shell_with_three().expect("the shell can be set up");
+        let cart = shell.cart().to_string_lossy().into_owned();
+        let mut arguments = vec![("file", cart.as_str()), ("line", "5")];
+        arguments.extend_from_slice(given);
+
+        // Act
+        let outcome = shell.run("debug.set-breakpoint-conditions", &arguments);
+
+        // Assert
+        assert_eq!(outcome, CommandOutcome::Completed, "case: {given:?}");
+        let texts = field(&shell, "/rows/1/texts");
+        assert_eq!((texts.get("condition"), texts.get("hit-count")), (Some(&json!(condition)), Some(&json!(hit_count))), "case: {given:?}");
+    }
+}
+
 /// Covers BREAKPOINT-040: the window is a tool window that a command shows, and says so when there is no breakpoint.
 #[test]
 fn window_when_shown_without_breakpoints_should_say_that_there_are_none() {

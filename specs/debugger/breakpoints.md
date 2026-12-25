@@ -212,8 +212,10 @@ those of [running-and-stepping.md](running-and-stepping.md).
   or closes the group (decision). Del removes what is selected (inferred), Space switches the selected rows (BREAKPOINT-074),
   Right and Left open and close a group, and Ctrl+A selects all rows (decision).
 - **BREAKPOINT-060** (stage 1) — **Columns**, from left to right (operator's captures; the texts observed): Name; Labels,
-  with a comma between two; Condition, such as "when 'round == 3' is true", which is empty until conditions exist; and Hit
-  Count, "break always", during a session with the number of pauses there, as in "break always (currently 1)". File, with
+  with a comma between two; Condition, such as "when 'round == 3' is true" or "when 'total' has changed" (the second is a
+  decision), which is empty without an expression; and Hit Count, "break always" or, with a condition on it, "break at hit 3",
+  "break at every multiple of 3 hits" or "break from hit 3 on" (decision), during a session with the number of hits, as in
+  "break always (currently 1)". File, with
   the whole path, is hidden at first. The user arranges the columns as [../shell/list-columns.md](../shell/list-columns.md)
   says, except that Name is always shown and always first, because the tree is in it (decision).
 - **BREAKPOINT-061** (stage 1) — **Show Columns ▾** lists (operator's capture) Name with a check mark and dimmed,
@@ -278,7 +280,10 @@ those of [running-and-stepping.md](running-and-stepping.md).
   own (decision): one JSON object with `kind`, which is `rustide-breakpoints`, `format`, which is 1, `groups`, the names of
   the groups that these breakpoints are in, and `breakpoints`, each with `file`, the path from the folder of the solution
   with `/` between its parts, `line`, `column`, `endLine`, `endColumn`, `isEnabled`, and `labels` and `group` where it has
-  any. A breakpoint in a file outside the folder of the solution is left out, and the status bar says how many were. Without
+  any. Its settings (BREAKPOINT-080) are there too where it has any: `expression` with `when`, `hits` with `count`, `message`
+  with `continue`, `isDisabledOnceHit`, and `waitsFor`, the place in the list, counted from one, of the breakpoint that has to
+  be hit before; when that one is not exported, it waits for none. A breakpoint in a file outside the folder of the solution is
+  left out, and the status bar says how many were. Without
   a solution, or with nothing to write, nothing is written. The file is written as a whole or not at all.
 - **BREAKPOINT-072** (stage 1) — **Import** asks with that dialog for the file to read and adds its breakpoints to the ones
   there are. Where one stands already, that one stays as it is (decision). The status bar says how many were added and how
@@ -287,7 +292,8 @@ those of [running-and-stepping.md](running-and-stepping.md).
   background thread. It is refused as a whole, and nothing changes, when it is larger than 8 MiB, is not UTF-8 text with one
   JSON object, has another `kind`, or a `format` that this Rustide does not know. Of the rest only what makes sense is taken:
   at most 10,000 breakpoints and 1,000 groups, names and labels within the limits of BREAKPOINT-067 and BREAKPOINT-069, and
-  places whose end lies behind their start. A `file` has to lead down from the folder of the solution: one that is absolute,
+  places whose end lies behind their start. A setting that makes no sense is left out while its breakpoint stays, and where
+  some wait for each other in a circle, the first of them waits for none (BREAKPOINT-086). A `file` has to lead down from the folder of the solution: one that is absolute,
   names a drive, a server, a device, a stream or a pipe, or has a part `..` is left out, and so is one that leads out of the
   folder over a link. No file that is named there is opened. No message repeats a text of the file.
 
@@ -360,14 +366,16 @@ those of [running-and-stepping.md](running-and-stepping.md).
 - **BREAKPOINT-077** (stage 1) — **What an agent needs** (decision; ADR 0006). `breakpoints.delete-shown`,
   `breakpoints.disable-shown` and `breakpoints.enable-shown` are as the commands of BREAKPOINT-054: they need **Run
   Programs**, the first always asks the user, and the others say that breakpoints elsewhere stay as they are. The other
-  commands of the window are harmless: an agent can set and remove each of these breakpoints anyway (BREAKPOINT-052). Of a
+  commands of the window are harmless: an agent can set and remove each of these breakpoints anyway (BREAKPOINT-052). Only
+  switching one on can need **Run Programs**, as BREAKPOINT-088 says. Of a
   breakpoint or group that is deleted for an agent, nothing outside its folders is lost.
 - **BREAKPOINT-078** (stage 1) — **Export and import for agents** are not available: `breakpoints.export-shown`,
   `breakpoints.export-selected`, `breakpoints.import` and `debug.export-breakpoint` are for the user only. They will be
   available when a Test author has written the tests of these limits (AGENTS.md rule 48): an agent gives a `path`, never the
   dialog; it is written or read only in the folders that the agent may use, on the disk and not by its name alone; an existing
   file is never replaced; what is exported are only breakpoints that the agent is given; and both need **Run Programs** when
-  they touch breakpoints of files outside the folders of the agent.
+  they touch breakpoints of files outside the folders of the agent. Import needs it also when a breakpoint of the file has an
+  expression or a message, which runs code of the program (BREAKPOINT-088).
 - **BREAKPOINT-079** (stage 1) — **Setting** (decision). `breakpoints-window.columns` keeps the order, the widths and the
   hidden columns of the window (LISTCOL-010).
 

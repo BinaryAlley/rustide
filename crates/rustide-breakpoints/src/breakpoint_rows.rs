@@ -8,6 +8,7 @@ use std::{
 };
 
 use rustide_user_interface::{BreakpointId, CheckState, ColumnSorting, ListRows, ListedBreakpoint, SortDirection, SortValue};
+use rustide_workspace::{BreakpointExpression, ExpressionKind, HitComparison, HitCondition};
 
 use crate::{breakpoint_column::BreakpointColumn, breakpoint_target::file_name};
 
@@ -312,8 +313,30 @@ fn text_of(listed: &ListedBreakpoint, hits: Option<u64>, column: BreakpointColum
     match column {
         BreakpointColumn::Name => format!("{}, line {} character {}", file_name(&breakpoint.path), breakpoint.line(), breakpoint.column()),
         BreakpointColumn::Labels => breakpoint.labels.join(", "),
-        BreakpointColumn::Condition => String::new(),
-        BreakpointColumn::HitCount => hits.map_or_else(|| "break always".to_owned(), |count| format!("break always (currently {count})")),
+        BreakpointColumn::Condition => breakpoint.settings.expression.as_ref().map_or_default(expression_text),
+        BreakpointColumn::HitCount => {
+            let condition = breakpoint.settings.hit_condition.map_or_else(|| "break always".to_owned(), hit_condition_text);
+            hits.map_or_else(|| condition.clone(), |count| format!("{condition} (currently {count})"))
+        }
         BreakpointColumn::File => breakpoint.path.to_string_lossy().into_owned(),
+    }
+}
+
+/// Returns when `expression` lets the program pause, in words.
+fn expression_text(expression: &BreakpointExpression) -> String {
+    let text = expression.text();
+    match expression.kind() {
+        ExpressionKind::IsTrue => format!("when '{text}' is true"),
+        ExpressionKind::HasChanged => format!("when '{text}' has changed"),
+    }
+}
+
+/// Returns at which hits `condition` lets the program pause, in words.
+fn hit_condition_text(condition: HitCondition) -> String {
+    let count = condition.count();
+    match condition.comparison() {
+        HitComparison::Equal => format!("break at hit {count}"),
+        HitComparison::MultipleOf => format!("break at every multiple of {count} hits"),
+        HitComparison::AtLeast => format!("break from hit {count} on"),
     }
 }

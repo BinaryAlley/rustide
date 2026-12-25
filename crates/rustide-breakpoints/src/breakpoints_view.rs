@@ -8,7 +8,7 @@ use std::{
 };
 
 use gpui::{App, Context, Entity, Subscription};
-use rustide_commands::CommandOrigin;
+use rustide_commands::{AgentPermission, CommandOrigin};
 use rustide_user_interface::{
     BreakpointId, BreakpointService, ColumnSorting, CommandDispatcher, DebugService, FileAccess, ListRows as _, ListSelection, ListedBreakpoint,
     SelectionChange, SettingsRegistry, drop_in_background,
@@ -17,6 +17,7 @@ use rustide_workspace::{BreakpointBinding, has_label};
 
 use crate::{
     breakpoint_column::{BreakpointColumn, COLUMNS_SETTING},
+    breakpoint_commands::needed_to_switch_on,
     breakpoint_rows::{BreakpointRow, BreakpointRowKey, BreakpointRows, GroupNumbers, RowView, ShownBreakpoint},
     open_menu::OpenMenu,
     words_form::{WordsForm, WordsOutcome, WordsPurpose},
@@ -226,6 +227,12 @@ impl BreakpointsView {
     /// Returns the breakpoints that the search leaves and that are on, or those that are off.
     pub(crate) fn found_where(&self, is_enabled: bool, app: &App) -> Vec<BreakpointId> {
         self.rows(app).found().iter().filter(|(_, is_on)| *is_on == is_enabled).map(|(id, _)| *id).collect()
+    }
+
+    /// Returns the permissions that an agent needs to switch the breakpoints `ids` on (BREAKPOINT-088).
+    pub(crate) fn needed_to_switch_on(&self, ids: &[BreakpointId], app: &App) -> Vec<&'static AgentPermission> {
+        let service = self.service().read(app);
+        needed_to_switch_on(ids.iter().filter_map(|id| service.get(*id)))
     }
 
     /// Returns whether one of the breakpoints that the search leaves is on.

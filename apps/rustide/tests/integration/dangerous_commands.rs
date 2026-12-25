@@ -42,10 +42,8 @@ const HARMLESS: &[&str] = &[
     "breakpoints.select-row",
     "breakpoints.set-column-width",
     "breakpoints.set-dialog-text",
-    "breakpoints.set-enabled",
     "breakpoints.show-later-column",
     "breakpoints.sort",
-    "breakpoints.switch-selected",
     "breakpoints.toggle-column",
     "breakpoints.toggle-group",
     "breakpoints.undo",
@@ -929,6 +927,9 @@ const DANGEROUS: &[(&str, &[PermissionNeed])] = &[
 /// The commands whose danger depends on the state Rustide is in. What they need each time is decided in [`QUESTIONS`].
 const DEPENDS_ON_STATE: &[&str] = &[
     // An expression or a message of the breakpoint runs code of the program (BREAKPOINT-088).
+    "breakpoints.set-enabled",
+    "breakpoints.switch-selected",
+    "debug.enable-breakpoint",
     "debug.switch-breakpoint",
     "build.edit-remove",
     "build.remove-configuration",

@@ -7,7 +7,8 @@ use std::{
 
 use rustide_testkit::link_folder;
 use rustide_workspace::{
-    Breakpoint, KeptBreakpoints, SharedBreakpoints, SharedBreakpointsFile, SharedBreakpointsFileError, SourcePosition, shared_breakpoints_file_name,
+    Breakpoint, BreakpointExpression, BreakpointId, ExpressionKind, KeptBreakpoints, SharedBreakpoints, SharedBreakpointsFile, SharedBreakpointsFileError,
+    SourcePosition, shared_breakpoints_file_name,
 };
 use serde_json::{Value, json};
 
@@ -95,6 +96,60 @@ fn read_when_written_for_another_folder_should_return_the_breakpoints_there() {
     assert!(text.contains("\"Source/Cart.cs\"") && !text.contains("Elsewhere"), "{text}");
     let moved = Breakpoint { path: there.solution().join("Source").join("Cart.cs"), ..grouped };
     assert_eq!(read, Ok(SharedBreakpoints { kept: KeptBreakpoints { breakpoints: vec![moved], groups: kept.groups }, left_out: 0 }));
+}
+
+/// Covers BREAKPOINT-071 and BREAKPOINT-086: settings go along, and what a breakpoint waits for is still the same one when others are left out.
+#[test]
+fn read_when_breakpoints_wait_and_one_was_left_out_should_have_them_wait_for_the_same() {
+    // Arrange
+    let folder = SharedFolder::new().expect("the folders can be created");
+    let waiting_for = |name: &str, place: Option<u64>| {
+        let mut waiting = breakpoint(folder.solution().join(name));
+        waiting.settings.waits_for = place.map(BreakpointId::new);
+        waiting
+    };
+    let mut first = waiting_for("First.cs", None);
+    first.settings.expression = BreakpointExpression::new(ExpressionKind::HasChanged, "total".to_owned()).ok();
+    let outside = breakpoint(folder.root.path().join("Elsewhere.cs"));
+    let breakpoints = vec![outside, first.clone(), waiting_for("Second.cs", Some(2)), waiting_for("Third.cs", Some(1))];
+
+    // Act
+    let left_out = folder.file().write(&KeptBreakpoints { breakpoints, ..KeptBreakpoints::default() }, false);
+    let read = folder.file().read().map(|read| read.kept.breakpoints);
+
+    // Assert
+    assert_eq!(left_out, Ok(1));
+    assert_eq!(read, Ok(vec![first, waiting_for("Second.cs", Some(1)), waiting_for("Third.cs", None)]));
+}
+
+/// Covers BREAKPOINT-073 and BREAKPOINT-080: a setting that makes no sense is left out, and its breakpoint stays.
+#[test]
+fn read_when_settings_make_no_sense_should_keep_the_breakpoint_without_them() {
+    let cases = [
+        json!({ "expression": "total" }),
+        json!({ "expression": "a\nb", "when": "isTrue" }),
+        json!({ "hits": "equal", "count": 0 }),
+        json!({ "hits": "often", "count": 1 }),
+        json!({ "message": 5, "continue": "yes" }),
+        json!({ "isDisabledOnceHit": "yes" }),
+        json!({ "waitsFor": 1 }),
+        json!({ "waitsFor": 99 }),
+        json!({ "waitsFor": -1 }),
+    ];
+    for case in cases {
+        // Arrange
+        let folder = SharedFolder::new().expect("the folders can be created");
+        let mut hostile = entry("Cart.cs");
+        if let (Some(fields), Some(given)) = (hostile.as_object_mut(), case.as_object()) {
+            fields.extend(given.clone());
+        }
+
+        // Act
+        let read = folder.read(exported(&json!([hostile])).to_string()).map(|read| read.kept.breakpoints);
+
+        // Assert
+        assert_eq!(read, Ok(vec![breakpoint(folder.solution().join("Cart.cs"))]), "case: {case}");
+    }
 }
 
 /// Covers BREAKPOINT-071 and BREAKPOINT-074: a file is replaced only when that is allowed, and nothing is written when no breakpoint can be.

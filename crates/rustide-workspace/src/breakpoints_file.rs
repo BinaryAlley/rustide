@@ -1,9 +1,6 @@
 //! The [`BreakpointsFile`] type.
 
-use std::{
-    collections::BTreeMap,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 use rustide_platform::is_same_path;
 use serde_json::{Map, Value};
@@ -12,7 +9,6 @@ use crate::{
     BreakpointsFileError, KeptBreakpoints,
     breakpoint_entries::{EntryLimits, entries_in, put_entries},
     configuration_file::{ConfigurationFile, ConfigurationFileKind, FORMAT, take_newer_format},
-    would_wait_for_itself,
 };
 
 /// The format that this Rustide reads and writes.

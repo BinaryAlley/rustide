@@ -13,6 +13,7 @@ use rustide_user_interface::{
 
 use crate::{
     breakpoint_column::{BreakpointColumn, COLUMNS_SETTING, arranged_columns},
+    breakpoint_commands::SWITCHES_ON,
     breakpoints_view::BreakpointsView,
     open_menu::OpenMenu,
     row_argument::{CHARACTER_PARAMETER, FILE_PARAMETER, GROUP_PARAMETER, LINE_PARAMETER, RowArgument},
@@ -237,7 +238,17 @@ fn register_row_commands(app: &mut App, view: &Entity<BreakpointsView>) -> Resul
         this.service().clone().update(context, |service, service_context| service.set_enabled(&ids, is_on, service_context));
         Ok(())
     });
-    CommandDispatcher::register(app, Command::new(SET_ENABLED, "Enable or Disable Breakpoints").with_parameters(SWITCH_PARAMETERS), Some(set_enabled))
+    let command = Command::new(SET_ENABLED, "Enable or Disable Breakpoints").with_parameters(SWITCH_PARAMETERS).with_agent_access(SWITCHES_ON);
+    CommandDispatcher::register(app, command, Some(set_enabled))?;
+    let asked = view.clone();
+    let needs = move |arguments: &CommandArguments, asked_app: &App| {
+        let this = asked.read(asked_app);
+        // What the command refuses needs nothing.
+        let row = RowArgument::required(arguments, this, asked_app).ok().filter(|_| arguments.get("on") == Some("true"));
+        Ok(row.map_or_default(|row| this.needed_to_switch_on(&row.breakpoints(this, asked_app), asked_app)))
+    };
+    CommandDispatcher::set_agent_needs(app, SET_ENABLED, Rc::new(needs));
+    Ok(())
 }
 
 /// Registers the commands for the selected rows, which are disabled while none is selected.
@@ -256,7 +267,15 @@ fn register_selected_commands(app: &mut App, view: &Entity<BreakpointsView>) -> 
         });
         Ok(())
     });
-    CommandDispatcher::register(app, in_window(SWITCH_SELECTED, "Enable or Disable Selected Breakpoints", "Space"), Some(switch))?;
+    let switch_command = in_window(SWITCH_SELECTED, "Enable or Disable Selected Breakpoints", "Space").with_agent_access(SWITCHES_ON);
+    CommandDispatcher::register(app, switch_command, Some(switch))?;
+    let asked = view.clone();
+    // The command switches them off when all are on, and then none of them is off here.
+    let needs = move |_: &CommandArguments, asked_app: &App| {
+        let this = asked.read(asked_app);
+        Ok(this.needed_to_switch_on(&this.selected_with_members(asked_app), asked_app))
+    };
+    CommandDispatcher::set_agent_needs(app, SWITCH_SELECTED, Rc::new(needs));
     let add_to_group = acting(view, |this, arguments, context| {
         let ids = this.selected_with_members(context);
         if ids.is_empty() {
