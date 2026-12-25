@@ -2,7 +2,10 @@
 //! workbench of the tests of the Call Stack.
 
 use rustide_commands::CommandOutcome;
-use rustide_user_interface::{READ_PROGRAM_OUTPUT, RUN_PROGRAMS};
+use rustide_user_interface::{
+    READ_PROGRAM_OUTPUT, RUN_PROGRAMS,
+    fixtures::{switch_agent_permissions_on, switch_mcp},
+};
 use serde_json::{Value, json};
 
 use crate::{
@@ -143,22 +146,37 @@ pub(crate) fn beginning_of(text: &str) -> String {
     text.chars().take(400).collect()
 }
 
+/// Ends the session of `paused` that a person started, and switches MCP and Run Programs on, as the user does in the options window, so that they stay on when
+/// the program starts, which is after the command (MCPOPTIONS-066).
+///
+/// # Errors
+///
+/// Returns that the session does not end.
+pub(crate) fn stop_and_allow_agents(paused: &CallStackLimitsShell) -> Result<(), String> {
+    let stopping = paused.shell.run_as_a_person("debug.stop-debugging", &[]);
+    if !paused.wait_until(|waiting| waiting.shell.state("debug.session").get("state") == Some(&json!("stopped"))) {
+        return Err(format!("the session does not end: {stopping:?}"));
+    }
+    paused.shell.context.update(|app| {
+        switch_mcp(app, true);
+        switch_agent_permissions_on(app, &[RUN_PROGRAMS.name]);
+    });
+    Ok(())
+}
+
 /// Ends the session of `paused` that a person started, and lets an agent without folders of its own start the program again.
 ///
 /// # Errors
 ///
 /// Returns what did not happen.
 pub(crate) fn restart_as_an_agent(mut paused: CallStackLimitsShell) -> Result<CallStackLimitsShell, String> {
-    let state_of = |waiting: &CallStackLimitsShell| waiting.shell.state("debug.session").get("state").cloned().unwrap_or_default();
-    let stopping = paused.shell.run_as_a_person("debug.stop-debugging", &[]);
-    if !paused.wait_until(|waiting| state_of(waiting) == json!("stopped")) {
-        return Err(format!("the session does not end: {stopping:?}"));
-    }
+    stop_and_allow_agents(&paused)?;
     let starts = paused.shell.fake_adapter.start_count();
     let starting = paused.shell.run_as_an_agent(&[RUN_PROGRAMS.name], "debug.start", &[]);
     if !matches!(starting, CommandOutcome::Started { .. }) || !paused.wait_until(|waiting| waiting.shell.fake_adapter.start_count() > starts) {
         return Err(format!("the agent starts nothing: {starting:?}"));
     }
     paused.program = paused.shell.fake_adapter.next_program().ok_or("the debugger that was started has no program")?;
-    if paused.wait_until(|waiting| state_of(waiting) == json!("running")) { Ok(paused) } else { Err("the program does not run".to_owned()) }
+    let runs = paused.wait_until(|waiting| waiting.shell.state("debug.session").get("state") == Some(&json!("running")));
+    if runs { Ok(paused) } else { Err("the program does not run".to_owned()) }
 }

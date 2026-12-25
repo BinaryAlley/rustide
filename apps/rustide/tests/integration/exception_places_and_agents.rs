@@ -5,13 +5,16 @@
 use std::fs;
 
 use rustide_commands::CommandOutcome;
-use rustide_user_interface::{READ_PROGRAM_OUTPUT, RUN_PROGRAMS};
+use rustide_user_interface::{
+    READ_PROGRAM_OUTPUT, RUN_PROGRAMS,
+    fixtures::{switch_agent_permissions_off, switch_mcp},
+};
 use serde_json::{Value, json};
 
 use crate::{
     call_stack_limits_shell::{CallStackLimitsShell, FRAMES, WINDOW, frames_in, tells_of_a_hidden_frame},
     debug_limits_shell::{AGENT, OUTSIDE, OUTSIDE_LINE},
-    exception_limits_shell::{EXCEPTION, beginning_of, restart_as_an_agent, throw, thrown},
+    exception_limits_shell::{EXCEPTION, beginning_of, restart_as_an_agent, stop_and_allow_agents, throw, thrown},
 };
 
 /// The word in the text of the file in a folder that is closed to agents, which nothing else in the tests has.
@@ -107,6 +110,30 @@ fn pause_when_an_agent_started_the_program_should_open_and_name_no_file_that_is_
         assert_eq!(paused.read_as(AGENT, &[READ_PROGRAM_OUTPUT.name], EXCEPTION).get("type"), Some(&json!("Burrow.NumbatException")), "{place}");
     }
     assert!(wrong.is_empty(), "files that an agent may not use:\n{}", wrong.join("\n"));
+}
+
+/// Covers MCPOPTIONS-066 with MCPOPTIONS-041 and MCPOPTIONS-043: an agent runs Start while it may run programs, and the user switches that off, or MCP itself,
+/// before the program starts. No debugger starts, there is no session, and the status bar, which the agent reads, says why.
+#[test]
+fn start_when_running_programs_is_switched_off_before_the_program_starts_should_start_nothing_and_tell_the_agent() {
+    for (is_mcp, reason) in [(false, RUN_PROGRAMS.name), (true, "MCP was switched off meanwhile")] {
+        // Arrange
+        let paused = CallStackLimitsShell::new().expect("the program pauses");
+        stop_and_allow_agents(&paused).expect("the session ends");
+        let starts = paused.shell.fake_adapter.start_count();
+
+        // Act
+        let outcome = paused.shell.start_for(AGENT, &[RUN_PROGRAMS.name], "debug.start", &[]);
+        paused.shell.context.update(|app| if is_mcp { switch_mcp(app, false) } else { switch_agent_permissions_off(app, &[RUN_PROGRAMS.name]) });
+        let is_told = paused.wait_until(|waiting| waiting.status_for_an_agent().contains("This did not run."));
+        paused.shell.settle();
+
+        // Assert
+        assert!(matches!(outcome, CommandOutcome::Started { .. }), "{reason}: {outcome:?}");
+        assert_eq!(paused.shell.fake_adapter.start_count(), starts, "{reason}: a debugger was started");
+        assert_eq!(paused.shell.state("debug.session").get("state"), Some(&json!("stopped")), "{reason}");
+        assert!(is_told && paused.status_for_an_agent().contains(reason), "{reason}: {}", paused.status_for_an_agent());
+    }
 }
 
 /// Covers DEBUGRUN-126 and DEBUGRUN-081 with MCPOPTIONS-055: in the session that an agent started, the agent itself lets the program run on to the exception,
