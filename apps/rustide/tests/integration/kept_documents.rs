@@ -1,7 +1,7 @@
 //! Integration tests for the documents that come back with a solution in the real program (specs/shell/solution-folder-state.md), with the text editor and the
 //! page of the options window.
 
-use std::path::Path;
+use std::{fs, path::Path};
 
 use gpui::TestAppContext;
 use rustide::{Workbench, main_window_bounds, start_desktop};
@@ -29,10 +29,15 @@ fn start(context: &TestAppContext, folder: &Path, files: &SolutionOnDisk) -> Res
     });
     let workbench = started.map_err(|error| error.to_string())?;
     context.run_until_parked();
+    open_solution(context, &workbench, files);
+    Ok(workbench)
+}
+
+/// Opens the solution `files` in `workbench`, as a person does, and lets its documents come back.
+fn open_solution(context: &TestAppContext, workbench: &Workbench, files: &SolutionOnDisk) {
     let load = files.load();
     context.update(|app| workbench.solution.update(app, |service, solution_context| service.open_load(load, solution_context)));
     context.run_until_parked();
-    Ok(workbench)
 }
 
 /// Runs the command `id` with `arguments`, as a person, and lets what it started settle.
@@ -80,6 +85,52 @@ fn start_desktop_when_documents_were_open_with_the_solution_should_bring_them_ba
     assert_eq!((before.len(), is_active, caret.get("line")), (2, json!(true), Some(&json!(300))));
     assert!(first_line.as_u64().is_some_and(|line| line > 1), "the document was scrolled: {first_line}");
     assert_eq!(documents(&second), before);
+}
+
+/// Covers OUTSIDE-040 for documents that were open with a solution (SOLSTATE-020, SOLSTATE-030, RECENTSLN-004): one that stayed open with unsaved text while
+/// its solution was closed and opened again, and one that came back and was edited then. When another program has written the file meanwhile, saving asks and
+/// writes nothing, as for any other document.
+#[test]
+fn save_when_the_file_of_a_document_that_came_back_was_changed_by_others_should_ask_and_write_nothing() {
+    for is_exited in [false, true] {
+        // Arrange
+        let files = SolutionOnDisk::new();
+        let path = files.write("Shop/notes.txt", "a line\n");
+        let argument = path.to_string_lossy().into_owned();
+        let folder = tempfile::tempdir().expect("a temporary folder can be created");
+        let first = TestAppContext::single();
+        let workbench = start(&first, folder.path(), &files).expect("the desktop starts");
+        run(&first, "file.open-file", &[("path", &argument)]);
+        let second = TestAppContext::single();
+        let context = if is_exited {
+            first.update(exit_rustide);
+            first.run_until_parked();
+            start(&second, folder.path(), &files).expect("the desktop starts");
+            run(&second, "editor.insert-text", &[("text", "mine ")]);
+            files.write("Shop/notes.txt", "theirs\n");
+            &second
+        } else {
+            run(&first, "editor.insert-text", &[("text", "mine ")]);
+            run(&first, "file.close-solution", &[]);
+            files.write("Shop/notes.txt", "theirs\n");
+            open_solution(&first, &workbench, &files);
+            &first
+        };
+        let state = |name: &str| context.read(|app| StateRegistry::read(app, name)).unwrap_or_default();
+        let document = || ["/documents/0/state/text", "/documents/0/isDirty"].map(|place| state("shell.documents").pointer(place).cloned());
+        let unsaved = [Some(json!("mine a line\n")), Some(json!(true))];
+        assert_eq!(document(), unsaved, "exited: {is_exited}");
+
+        // Act
+        run(context, "file.save", &[]);
+
+        // Assert
+        let question = state("shell.question");
+        let kind = question.get("kind").and_then(Value::as_str).unwrap_or_default();
+        assert!(kind.starts_with("documents.save-over-changes"), "exited: {is_exited}: {question}");
+        assert!(question.to_string().contains("notes.txt"), "exited: {is_exited}: {question}");
+        assert_eq!((document(), fs::read_to_string(&path).ok()), (unsaved, Some("theirs\n".to_owned())), "exited: {is_exited}");
+    }
 }
 
 /// Covers SOLSTATE-050 and OPTPROJ-001: the check box is on the page where a user looks for it, on at first, and switches the setting off and on again.
