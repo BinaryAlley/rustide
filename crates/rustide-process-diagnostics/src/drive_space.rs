@@ -62,3 +62,7 @@ impl fmt::Debug for DriveSpace {
         formatter.debug_struct("DriveSpace").field("minimum", &self.minimum).field("unchecked", &self.unchecked).finish_non_exhaustive()
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/drive_space.rs"]
+mod tests;

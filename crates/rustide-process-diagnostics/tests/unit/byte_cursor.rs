@@ -62,6 +62,21 @@ fn text_when_called_should_return_what_stands_before_the_zero() {
     }
 }
 
+/// Covers MEMPROF-124: a count is checked against what is there before anything is done with it.
+#[test]
+fn entries_when_called_should_return_as_many_as_there_are_or_none() {
+    // Arrange
+    let cases = [(2, 2, Some(vec![vec![1, 2], vec![3, 4]])), (0, 2, Some(Vec::new())), (3, 2, None), (u32::MAX, 5, None), (u32::MAX, usize::MAX, None)];
+
+    for (count, entry_length, expected) in cases {
+        // Act
+        let entries = ByteCursor::new(&[1, 2, 3, 4, 5]).entries(count, entry_length).ok().map(|entries| entries.map(<[u8]>::to_vec).collect::<Vec<_>>());
+
+        // Assert
+        assert_eq!(entries, expected, "{count} entries of {entry_length} bytes");
+    }
+}
+
 #[test]
 fn bytes_when_there_are_fewer_should_return_unreadable_and_read_none() {
     // Arrange

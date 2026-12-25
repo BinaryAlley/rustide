@@ -542,6 +542,11 @@ this list (see `docs/technical/templates/RustConventions.md`).
 
 ## Memory Profiler
 
+- **Heap snapshot**: what was on the heap of a .NET program at one moment (`HeapSnapshotCapture` takes it). The runtime
+  of the program tells it during a garbage collection, for which the program stands still: the **standstill**.
+- **Told heap**: everything the runtime has told for a heap snapshot, in a file and in the order of the telling
+  (`ToldHeap`), as **blocks** (`HeapBlock`). It is not looked through yet, so nothing in it has an object number.
+- **Gap**: a part of the telling that never arrived, so that the heap snapshot is not complete (`HeapSnapshotGap`).
 - **Object number**: the place of an object in the order of the addresses of its snapshot (`ObjectNumber`). Everything
   about objects is in arrays by it.
 - **Root**: something outside of the heap that holds an object, such as a static field (`HeapRoot`, `RootKind`). An

@@ -71,7 +71,7 @@ pub(crate) struct TraceReader<Source> {
 
 impl<Source: FnMut(&mut [u8]) -> Result<usize, TraceEnd>> TraceReader<Source> {
     /// Creates a reader of the stream whose bytes come from `source`.
-    pub(crate) const fn new(source: Source) -> Self {
+    pub(crate) fn new(source: Source) -> Self {
         Self {
             objects: TraceObjectReader::new(source),
             clock: None,

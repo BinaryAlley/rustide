@@ -1,6 +1,6 @@
 [package]
 name = "rustide-process-diagnostics"
-description = "The numbers of a running .NET program over time: its memory, its use of the processors, its garbage collections and its exceptions."
+description = "The numbers of a running .NET program over time: its memory, its use of the processors, its garbage collections and its exceptions, and what is on its heap."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

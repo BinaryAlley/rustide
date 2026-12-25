@@ -1,4 +1,5 @@
-//! The numbers of a running .NET program over time: its memory, its use of the processors, its garbage collections and the exceptions that it throws.
+//! The numbers of a running .NET program over time: its memory, its use of the processors, its garbage collections and the exceptions
+//! that it throws. A heap snapshot of such a program ([`HeapSnapshotCapture`]) is told by the same runtime.
 
 mod address_length;
 mod byte_cursor;

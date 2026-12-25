@@ -37,11 +37,13 @@ const PIECE_LENGTH: usize = 64 * 1024;
 /// Takes the stream of events that a .NET runtime sends, in the documented format "nettrace", apart into its objects.
 ///
 /// The stream can come from any program, so nothing in it is believed: every length is checked before it is used, no more than one block is held in memory, and
-/// memory is only taken for bytes that have really arrived.
+/// more memory is only taken for bytes that have really arrived.
 #[derive(Debug)]
 pub(crate) struct TraceObjectReader<Source> {
     /// Fills a buffer with the next bytes and returns how many there were, or why there are none.
     source: Source,
+    /// The buffer that the source fills. It is kept, so that a program that sends a few bytes at a time does not cost a new one for each.
+    piece: Vec<u8>,
     /// What has arrived last.
     arrived: Vec<u8>,
     /// How many bytes at the start of that were read.
@@ -54,8 +56,8 @@ pub(crate) struct TraceObjectReader<Source> {
 
 impl<Source: FnMut(&mut [u8]) -> Result<usize, TraceEnd>> TraceObjectReader<Source> {
     /// Creates a reader of the stream whose bytes come from `source`.
-    pub(crate) const fn new(source: Source) -> Self {
-        Self { source, arrived: Vec::new(), read_length: 0, misalignment: 0, has_begun: false }
+    pub(crate) fn new(source: Source) -> Self {
+        Self { source, piece: vec![0; PIECE_LENGTH], arrived: Vec::new(), read_length: 0, misalignment: 0, has_begun: false }
     }
 
     /// Reads the next object of the stream. The first one is always a [`TraceObject::Beginning`], and no other one is.
@@ -151,11 +153,9 @@ impl<Source: FnMut(&mut [u8]) -> Result<usize, TraceEnd>> TraceObjectReader<Sour
     fn wait_for_more(&mut self) -> Result<(), TraceEnd> {
         self.arrived.drain(..self.read_length);
         self.read_length = 0;
-        let length = self.arrived.len();
-        self.arrived.resize(length + PIECE_LENGTH, 0);
-        let result = (self.source)(self.arrived.get_mut(length..).unwrap_or_default());
-        self.arrived.truncate(length + result.unwrap_or(0).min(PIECE_LENGTH));
-        result.map(|_| ())
+        let count = (self.source)(&mut self.piece)?;
+        self.arrived.extend(self.piece.iter().take(count));
+        Ok(())
     }
 }
 

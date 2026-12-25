@@ -93,3 +93,7 @@ fn count_of<Entry>(entries: &[Entry]) -> u64 {
 fn changed() -> HeapSnapshotError {
     HeapSnapshotError::FileFailed { reason: "it was changed after it was written".to_owned() }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/heap_blocks.rs"]
+mod tests;
