@@ -287,10 +287,11 @@ fn locals_when_the_answer_is_too_long_should_say_so_and_list_the_next_one() {
     let (shell, program) = VariablesShell::paused_with(variables).expect("the program pauses");
     let (too_long, session) = (shell.state(LOCALS), shell.state("debug.session"));
     shell.fake_adapter.set_variables(1, vec![plain("price", "5", "int")]);
-    let paused_again = shell.pause(&program);
+    let is_paused = session.get("state") == Some(&json!("paused"));
+    let paused_again = if is_paused { shell.pause(&program) } else { Err("the session has ended".to_owned()) };
 
     // Assert
-    assert_eq!(session.get("state"), Some(&json!("paused")), "{session}");
+    assert!(is_paused, "{session}");
     assert!(text_in(&too_long, "message").contains("too long"), "{too_long}");
     assert_eq!(too_long.get("rowCount"), Some(&json!(0)));
     assert_eq!((paused_again, shell.value_of("price")), (Ok(()), "5".to_owned()));

@@ -137,7 +137,7 @@ impl PausedProgram {
         self.driven.events.clear();
         let step = self.driven.session.list_variables(set, first, count).map_err(|error| error.to_string())?;
         self.driven.take(step);
-        self.driven.drive_until_happened(|event| matches!(event, DebugSessionEvent::VariablesListed { .. }));
+        self.driven.drive_until_happened(|event| matches!(event, DebugSessionEvent::VariablesListed { .. } | DebugSessionEvent::StateChanged));
         let listed_in =
             |event: &DebugSessionEvent| if let DebugSessionEvent::VariablesListed { variables, .. } = event { Some(variables.clone()) } else { None };
         let answer = self.driven.events.iter().find_map(listed_in);
