@@ -18,12 +18,14 @@ pub struct CompletionCommitResponse {
 pub enum CompletionCommitOutcome {
     /// The edits that commit the entry.
     Committed {
-        /// The edits, in order and not overlapping, in the offsets of the version the request named.
+        /// The edits, in order and not overlapping, in the offsets of the version the request named, which is the one the
+        /// list was asked for. The frontend carries them forward to the present text (COMPLETION-183).
         edits: Vec<DocumentChange>,
-        /// Where the caret goes, in the edited text, or `None` after the last edit's text.
+        /// Where the caret goes, in the text that the edits make of that version, or `None` after the last edit's text.
         caret: Option<Utf16Offset>,
     },
-    /// The request was cancelled, the host no longer has the version, or the entry is no longer in the latest list.
+    /// The request was cancelled, the document is not open, the entry is not in the document's latest list, or the version
+    /// is not the one that list was asked for.
     Cancelled,
     /// The edits could not be made.
     Failed {
