@@ -235,6 +235,33 @@ impl DiagnosticsShell {
         outcome
     }
 
+    /// Types `text` at the caret of the document `Use.cs`, also while a peek view has the keyboard.
+    pub(crate) fn type_into_document(&self, text: &str) -> CommandOutcome {
+        let path = self.shell.path_of("Use.cs").to_string_lossy().into_owned();
+        self.run_with("editor.insert-text", &[("path", &path), ("text", text)])
+    }
+
+    /// Peeks at the definition of the name at the byte `offset`, which the language host says is in the 1-based `columns` of the first line of the file `name`.
+    ///
+    /// # Errors
+    ///
+    /// Returns why no view was opened.
+    pub(crate) fn peek_at(&self, offset: usize, name: &str, columns: Range<u32>) -> Result<(), String> {
+        self.select(&(offset..offset));
+        let outcome = self.shell.run("edit.peek-definition");
+        if outcome != CommandOutcome::Completed {
+            return Err(format!("the definition cannot be peeked at: {outcome:?}"));
+        }
+        self.shell.wait_until(|_| !self.host.received("symbolLocationRequest").is_empty());
+        let request = self.host.received("symbolLocationRequest").pop().ok_or("the definition was not asked for")?;
+        let place = json!({ "path": self.shell.path_of(name), "startLine": 1, "startColumn": columns.start, "endLine": 1, "endColumn": columns.end, "code": [] });
+        let found = json!({ "kind": "completed", "symbol": "Peeked", "locations": [place] });
+        self.host.respond("symbolLocationResponse", &request, &found).map_err(|error| error.to_string())?;
+        let is_open = self.shell.wait_until(|shell| !shell.active_state("peekDefinition").is_null());
+        self.shell.settle();
+        if is_open { Ok(()) } else { Err("the view did not open".to_owned()) }
+    }
+
     /// Selects the bytes `place`.
     pub(crate) fn select(&self, place: &Range<usize>) {
         self.run_with("editor.set-selection", &[("anchor", &place.start.to_string()), ("head", &place.end.to_string())]);

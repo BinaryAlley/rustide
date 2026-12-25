@@ -8,16 +8,19 @@ use rustide_commands::CommandOutcome;
 use rustide_editor::TextMarks;
 use rustide_text::ByteOffset;
 use rustide_theme::{ThemeColor, ThemeColors};
-use rustide_user_interface::{DockingService, MainWindow, Setting, TextMarkKind, TextSurfaceHandle, to_color};
+use rustide_user_interface::{DockingService, MainWindow, Setting, SettingsRegistry, TextMarkKind, TextSurfaceHandle, to_color};
 use serde_json::{Value, json};
 
-use crate::diagnostics_shell::{Diagnostic, DiagnosticsShell, SHOW_ERROR_SQUIGGLES, outcome_of, place_of, state_of};
+use crate::diagnostics_shell::{Diagnostic, DiagnosticsShell, OTHER, SHOW_ERROR_SQUIGGLES, outcome_of, place_of, state_of};
 
 /// Marks with which the tests find out where text is. Nothing else has their color.
 static PROBE: TextMarkKind = TextMarkKind { id: "test.probe", order: 11, fill: probe_fill, border: None, scroll_bar: None, text: None, margin_icon: None };
 
 /// The setting that opens the box for the pointer (SYMINFO-030).
 const SHOW_ON_HOVER: Setting<bool> = Setting { name: "editor.show-symbol-information-on-hover", default: true, description: "" };
+
+/// The setting for how high the rows are (LINESPACE-001), as the settings hold it.
+const LINE_SPACING: Setting<Value> = Setting { name: "editor.line-spacing", default: Value::Null, description: "" };
 
 /// The debug selector of the box.
 const BOX: &str = "symbol-information";
@@ -345,6 +348,137 @@ fn peek_definition_when_the_file_has_an_error_should_draw_its_line_in_the_view()
     shell.diagnostics.choose(&SHOW_ERROR_SQUIGGLES, false);
     shell.draw();
     assert_eq!(shell.waves(), []);
+}
+
+/// Covers DIAG-022 and LINESPACE-003: the line stays directly under the text, whose place is the middle of the row, however high the row is.
+#[test]
+fn set_when_the_line_spacing_grows_should_keep_the_line_at_its_text() {
+    // Arrange
+    let mut shell = DrawnShell::new("one two\n", &[Diagnostic::new("error", 4..7)]).expect("the file opens");
+    let single = shell.place(4..5);
+    let distance = |waves: &[Wave], row: Bounds<ScaledPixels>| waves.first().map(|wave| wave.bounds.center().y.as_f32() - row.center().y.as_f32());
+    let expected = distance(&shell.waves(), single).expect("the line is drawn");
+
+    for spacing in ["1.15", "1.5", "2.0", "2.5", "3.0"] {
+        // Act
+        shell.diagnostics.shell.context.update(|app| SettingsRegistry::set(app, &LINE_SPACING, json!(spacing)));
+        shell.draw();
+
+        // Assert
+        let row = shell.place(4..5);
+        assert!(row.size.height > single.size.height, "the row is not higher at {spacing}");
+        let found = distance(&shell.waves(), row).expect("the line is drawn");
+        assert!((found - expected).abs() <= 1.0, "at {spacing} the line is {found} below the middle of the row, and {expected} at 1.0");
+    }
+}
+
+/// Covers DIAG-012, DIAG-026 and SYNTAX-087: a peek view on a file that is open shows what its document is told, and the language host is asked once.
+#[test]
+fn peek_definition_when_the_document_has_the_file_open_should_draw_its_lines_and_ask_once() {
+    // Arrange
+    let text = "class Use { Use again; }\n";
+    let mut shell = DrawnShell::new(text, &[Diagnostic::new("error", place_of(text, "again"))]).expect("the file opens");
+    let counts = |drawn: &DrawnShell| (drawn.diagnostics.requests().len(), drawn.diagnostics.host.received("unnecessaryCodeRequest").len());
+    let colors = |drawn: &mut DrawnShell| drawn.waves().iter().map(|wave| severity_of(wave.color)).collect::<Vec<char>>();
+
+    // Act
+    shell.diagnostics.peek_at(13, "Use.cs", 7..10).expect("the view opens");
+
+    // Assert
+    shell.draw();
+    assert_eq!(counts(&shell), (1, 1), "the view asked again for the diagnostics or the unnecessary code");
+    assert_eq!(colors(&mut shell), ['e', 'e'], "the document and the view do not have one line each");
+    assert_eq!(shell.diagnostics.type_into_document("x"), CommandOutcome::Completed);
+    let request = shell.diagnostics.request(2).expect("the edited text is asked about");
+    let edited = "class Use { Uxse again; }\n";
+    let found = [Diagnostic::new("message", place_of(edited, "Uxse"))];
+    shell.diagnostics.answer(&request, &outcome_of(edited, &found)).expect("the application reads");
+    shell.diagnostics.wait_for(&state_of(&found, true)).expect("the answer is taken");
+    shell.diagnostics.shell.settle();
+    shell.draw();
+    assert_eq!(colors(&mut shell), ['m', 'm'], "the view does not follow the answer");
+    assert_eq!(counts(&shell), (2, 2), "the edited text was asked about more than once");
+}
+
+/// Covers DIAG-011, DIAG-012 and DIAG-026: a document in a tab that is not shown is asked for while a peek view shows it, and no longer.
+#[test]
+fn peek_definition_when_the_file_is_open_in_a_hidden_tab_should_ask_for_that_document() {
+    // Arrange
+    let mut shell = DrawnShell::new("class Use { Other other; }\n", &[]).expect("the file opens");
+    shell.diagnostics.show("Other.cs").expect("the other file opens");
+    shell.draw();
+    let first = shell.diagnostics.request_about("Other.cs", 1).expect("the other file is asked about");
+    shell.diagnostics.answer(&first, &outcome_of(OTHER, &[])).expect("the application reads");
+    shell.diagnostics.shell.settle();
+    shell.diagnostics.show("Use.cs").expect("the file is shown again");
+    shell.draw();
+    shell.diagnostics.peek_at(13, "Other.cs", 7..12).expect("the view opens");
+    assert_eq!(shell.diagnostics.requests_about("Other.cs").len(), 1, "the view asked again for what its document knows");
+
+    // Act
+    assert_eq!(shell.diagnostics.type_into_document("x"), CommandOutcome::Completed);
+
+    // Assert
+    let second = shell.diagnostics.request_about("Other.cs", 2).expect("the document in the view is asked about again");
+    shell.diagnostics.answer(&second, &outcome_of(OTHER, &[Diagnostic::new("error", 6..11)])).expect("the application reads");
+    shell.diagnostics.shell.settle();
+    shell.draw();
+    let colors: Vec<char> = shell.waves().iter().map(|wave| severity_of(wave.color)).collect();
+    assert_eq!(colors, ['e'], "the view does not have the one line");
+    assert_eq!(shell.diagnostics.shell.run("editor.peek-close"), CommandOutcome::Completed);
+    let edited = shell.diagnostics.requests().len();
+    assert_eq!(shell.diagnostics.type_into_document("x"), CommandOutcome::Completed);
+    shell.diagnostics.request(edited + 1).expect("the edited document is asked about");
+    shell.diagnostics.shell.settle();
+    assert_eq!(shell.diagnostics.requests_about("Other.cs").len(), 2, "a document that nobody sees was asked for");
+}
+
+/// Covers DIAG-031: what is found while the pointer rests on its text already opens the box, also when the host has not said what the text means.
+#[test]
+fn answer_when_the_pointer_rests_there_already_should_open_the_box() {
+    // Arrange
+    let error = Diagnostic::new("error", place_of(SAMPLE, "Missing"));
+    let cases = [("no symbol", Some(json!({ "kind": "described", "description": null }))), ("no answer about the symbol", None)];
+
+    for (case, outcome) in cases {
+        let mut shell = DrawnShell::new(SAMPLE, &[]).unwrap_or_else(|reason| panic!("case: {case}: {reason}"));
+        shell.diagnostics.host.describe(outcome);
+        shell.rest_on(error.place.start + 2);
+        let is_asked = shell.diagnostics.shell.wait_until(|_| !shell.diagnostics.host.received("describeSymbolRequest").is_empty());
+        shell.diagnostics.shell.settle();
+        assert!(is_asked && shell.shown_box().is_null(), "case: {case}: {}", shell.shown_box());
+        shell.diagnostics.host.send(&json!({ "type": "languageKnowledgeChangedNotification", "body": {} })).expect("the application reads");
+        let request = shell.diagnostics.request(2).unwrap_or_else(|reason| panic!("case: {case}: {reason}"));
+
+        // Act
+        shell.diagnostics.answer(&request, &outcome_of(SAMPLE, slice::from_ref(&error))).expect("the application reads");
+
+        // Assert
+        assert!(shell.wait_for_box(&box_without_symbol(&error.place, slice::from_ref(&error))), "case: {case}: {}", shell.shown_box());
+    }
+}
+
+/// Covers DIAG-031: what is found opens no box when the pointer has left its text.
+#[test]
+fn answer_when_the_pointer_has_left_should_open_no_box() {
+    // Arrange
+    let error = Diagnostic::new("error", place_of(SAMPLE, "Missing"));
+    let mut shell = DrawnShell::new(SAMPLE, &[]).expect("the file opens");
+    shell.diagnostics.host.describe(Some(json!({ "kind": "described", "description": null })));
+    shell.rest_on(error.place.start + 2);
+    shell.diagnostics.shell.settle();
+    shell.rest_on(place_of(SAMPLE, "gone").start);
+    shell.diagnostics.shell.settle();
+    shell.diagnostics.host.send(&json!({ "type": "languageKnowledgeChangedNotification", "body": {} })).expect("the application reads");
+    let request = shell.diagnostics.request(2).expect("the document is asked about again");
+
+    // Act
+    shell.diagnostics.answer(&request, &outcome_of(SAMPLE, slice::from_ref(&error))).expect("the application reads");
+
+    // Assert
+    shell.diagnostics.wait_for(&state_of(slice::from_ref(&error), true)).expect("the answer is taken");
+    shell.diagnostics.shell.settle();
+    assert_eq!(shell.shown_box(), Value::Null);
 }
 
 /// Covers DIAG-030 and SYMINFO-032: the box of a symbol tells what is wrong with it, behind what it is.
