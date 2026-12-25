@@ -11,7 +11,7 @@ use rustide_testkit::link_folder;
 use rustide_text::{ByteOffset, EncodingDetection, TextEdit, TextEncoding};
 use tempfile::TempDir;
 
-use crate::{FileChange, KnownText, SolutionSaves, TextFileError};
+use crate::{FileChange, FileMark, FileSave, KnownText, SolutionSaves, TextFile, TextFileError};
 
 /// Returns a folder with the folder `Shop` for a solution, in which the file `notes.txt` holds "old", and the path of `Shop`.
 ///
@@ -174,4 +174,80 @@ fn change_when_the_file_is_in_the_code_page_should_keep_it_or_refuse() {
         assert_eq!(changed.map_err(|error| error.reason()), outcome.map_err(str::to_owned));
         assert_eq!(fs::read(&path).ok().as_deref(), Some(bytes));
     }
+}
+
+/// Covers OUTSIDE-040 and OUTSIDE-025: a file is written while it holds a content that is known, left alone when it holds another one, and not written when it
+/// holds the text already.
+#[test]
+fn save_when_the_file_is_there_should_write_over_a_known_content_only() {
+    let (base, decided, new) = (FileMark::of(b"old"), FileMark::of(b"theirs"), FileMark::of(b"new"));
+    for (case, present, known, outcome, after) in [
+        ("the base", "old", vec![base], FileSave::Saved(new), "new"),
+        ("another version", "theirs", vec![base], FileSave::Changed(decided), "theirs"),
+        ("the version that was decided about", "theirs", vec![base, decided], FileSave::Saved(new), "new"),
+        ("nothing is known", "old", Vec::new(), FileSave::Changed(base), "old"),
+        ("the text itself", "new", Vec::new(), FileSave::Saved(new), "new"),
+    ] {
+        // Arrange
+        let (_folder, shop) = folder_with_shop().expect("the files can be written");
+        let path = shop.join("notes.txt");
+        fs::write(&path, present).expect("the file can be written");
+
+        // Act
+        let saved = SolutionSaves::new(&shop.join("Shop.slnx")).save(&path, ("new", TextEncoding::Utf8), &known);
+
+        // Assert
+        assert_eq!(saved, Ok(outcome), "{case}");
+        assert_eq!(fs::read_to_string(&path).ok().as_deref(), Some(after), "{case}");
+    }
+}
+
+/// Covers OUTSIDE-031: a file that is gone is written again with its folders, whatever is known of it.
+#[test]
+fn save_when_the_file_is_gone_should_write_it_again_with_its_folders() {
+    // Arrange
+    let (_folder, shop) = folder_with_shop().expect("the files can be written");
+    let path = shop.join("docs").join("old").join("notes.txt");
+
+    // Act
+    let saved = SolutionSaves::new(&shop.join("Shop.slnx")).save(&path, ("new", TextEncoding::Utf8), &[]);
+
+    // Assert
+    assert_eq!(saved, Ok(FileSave::Saved(FileMark::of(b"new"))));
+    assert_eq!(fs::read_to_string(&path).ok().as_deref(), Some("new"));
+}
+
+/// Covers OUTSIDE-040: a folder in the place of the file cannot be read, so nothing is written, and an encoding that lacks a character writes nothing either.
+#[test]
+fn save_when_the_file_cannot_be_read_or_the_text_not_encoded_should_say_why_and_change_nothing() {
+    // Arrange
+    let (_folder, shop) = folder_with_shop().expect("the files can be written");
+    let in_the_way = shop.join("in-the-way.txt");
+    fs::create_dir_all(&in_the_way).expect("the folder can be created");
+    let saves = SolutionSaves::new(&shop.join("Shop.slnx"));
+
+    // Act
+    let unreadable = saves.save(&in_the_way, ("new", TextEncoding::Utf8), &[]);
+    let not_encoded = saves.save(&shop.join("notes.txt"), ("\u{4e2d}", TextEncoding::of_code_page(1252)), &[FileMark::of(b"old")]);
+
+    // Assert
+    assert!(matches!(&unreadable, Err(TextFileError::Unreadable { path, .. }) if *path == in_the_way), "{unreadable:?}");
+    assert!(in_the_way.is_dir());
+    assert!(matches!(not_encoded, Err(TextFileError::Unwritable { .. })), "{not_encoded:?}");
+    assert_eq!(fs::read_to_string(shop.join("notes.txt")).ok().as_deref(), Some("old"));
+}
+
+/// Covers OUTSIDE-040: what a file held when it was read is known by its mark when it is saved.
+#[test]
+fn read_marked_when_the_file_is_saved_afterwards_should_give_the_mark_that_it_is_known_by() {
+    // Arrange
+    let (_folder, shop) = folder_with_shop().expect("the files can be written");
+    let path = shop.join("notes.txt");
+
+    // Act
+    let (file, mark) = TextFile::read_marked(&path, EncodingDetection::default()).expect("the file can be read");
+    let saved = SolutionSaves::default().save(&path, ("new", file.encoding), &[mark]);
+
+    // Assert
+    assert_eq!((file.text.as_str(), saved), ("old", Ok(FileSave::Saved(FileMark::of(b"new")))));
 }

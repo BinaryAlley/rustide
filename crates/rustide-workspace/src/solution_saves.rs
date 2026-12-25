@@ -1,17 +1,26 @@
 //! The [`SolutionSaves`] type.
 
-use std::{io, path::Path};
+use std::{fs, io, path::Path};
 
 use rustide_platform::{SavesFolder, replace_whole_file, write_whole_file, write_whole_file_through};
 use rustide_text::{EncodingDetection, TextEncoding};
 
 use crate::{
-    FileChange, KnownText, TextFile, TextFileError,
+    FileChange, FileMark, KnownText, TextFile, TextFileError,
     hidden_folder::{hidden_folder_in, prepare_hidden_folder},
 };
 
 /// The name of the folder for the temporary files of saves in the hidden folder of a solution (SOLSTATE-010).
 const SAVES_FOLDER_NAME: &str = "saves";
+
+/// What became of a file that [`SolutionSaves::save`] was asked to write.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileSave {
+    /// The file holds the text now, with this mark.
+    Saved(FileMark),
+    /// The file is as it was, because another program has changed it: it holds something else, with this mark.
+    Changed(FileMark),
+}
 
 /// How files are saved while a solution is open: the temporary files of those in its folder are in `.rt/saves` beside the solution file, so that neither Git
 /// nor other programs that watch the solution get to see them (FILECMD-044). Without a solution, and for other files, they are beside the file.
@@ -55,10 +64,52 @@ impl SolutionSaves {
     /// Returns [`TextFileError::Unwritable`] when the file cannot be written, also because `encoding` lacks a character of `text` (ENCODING-011). Then it is as
     /// it was.
     pub fn write(&self, path: &Path, text: &str, encoding: TextEncoding) -> Result<(), TextFileError> {
+        self.write_content(path, &encoded(path, text, encoding)?)
+    }
+
+    /// Writes `text` to the file at `path` in `encoding`, as [`Self::write`] does it, unless another program has changed the file: it is written only while it
+    /// holds one of the contents with the marks `known` (OUTSIDE-040, OUTSIDE-042). A file that holds what would be written already is left alone and counts as
+    /// saved (OUTSIDE-025). One that is gone is written again, with its folders (OUTSIDE-031).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TextFileError::Unreadable`] when nobody can say what is there, such as when it is a folder or another program holds the file, and what
+    /// [`Self::write`] returns. Then it is as it was.
+    pub fn save(&self, path: &Path, (text, encoding): (&str, TextEncoding), known: &[FileMark]) -> Result<FileSave, TextFileError> {
         let content = encoded(path, text, encoding)?;
+        loop {
+            let present = match fs::read(path) {
+                Ok(present) => present,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    path.parent().map_or(Ok(()), fs::create_dir_all).map_err(|error| unwritable(path, &error))?;
+                    self.write_content(path, &content)?;
+                    return Ok(FileSave::Saved(FileMark::of(&content)));
+                }
+                Err(error) => return Err(TextFileError::Unreadable { path: path.to_path_buf(), reason: error.to_string() }),
+            };
+            let mark = FileMark::of(&present);
+            if present == content {
+                return Ok(FileSave::Saved(mark));
+            }
+            if !known.contains(&mark) {
+                return Ok(FileSave::Changed(mark));
+            }
+            if replace_whole_file(self.folder_for(path), path, (&present, &content)).map_err(|error| unwritable(path, &error))? {
+                return Ok(FileSave::Saved(FileMark::of(&content)));
+            }
+            // Another program has changed the file while the new text was on its way, so what is there now decides.
+        }
+    }
+
+    /// Gives the file at `path` the content `content`, or creates it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TextFileError::Unwritable`] when the file cannot be written.
+    fn write_content(&self, path: &Path, content: &[u8]) -> Result<(), TextFileError> {
         let written = match self.folder_for(path) {
-            Some(folder) => write_whole_file_through(folder, path, &content),
-            None => write_whole_file(path, &content),
+            Some(folder) => write_whole_file_through(folder, path, content),
+            None => write_whole_file(path, content),
         };
         written.map_err(|error| unwritable(path, &error))
     }
