@@ -55,7 +55,9 @@ Each requirement names its source: **observed** or **decision**.
   needs Discard Unsaved Work, whoever made them. When a document with unsaved changes is one that the agent may not use, nothing is asked or closed, and
   the command fails and names it, as before an exit (MCPOPTIONS-059, GITBASE-098). Changed project files outside its folders stay as BUILDCONFIG-054
   says. An agent that answers a person's question so that another solution is opened needs Open Solutions for that, and must be allowed to use the file
-  of that solution; otherwise its answer is refused and the question stays (QUESTION-062, QUESTION-070).
+  of that solution; otherwise its answer is refused and the question stays (QUESTION-062, QUESTION-070). Where the path of that file leads is looked up on
+  disk for the agent before anything closes. When only the disk shows that it leads outside the agent's folders, the documents and the solution stay open,
+  and the status bar says why.
 
 ## Out of scope
 

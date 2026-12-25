@@ -23,6 +23,13 @@ sees the window close at once.
 - **EXITING-003** — Once Rustide is exiting, it starts nothing new: commands do nothing and say "Rustide is exiting.",
   for people and agents. Choosing Exit again changes nothing.
 - **EXITING-004** — When nothing has to be finished, Rustide ends at once, without a pause that could be noticed.
+- **EXITING-005** — **One question for everything that is not saved** (decision, 2026-12-25), as before a solution closes
+  (RECENTSLN-009): the save prompt (EDITOR-121), of the kind `documents.save-changes-before-exit`. It lists the documents
+  with unsaved changes and after them the changed solution and project files (BUILDCONFIG-052), and it also comes when only
+  such files have changed. Save writes all of them, and Rustide exits only when they are written; when one could not be
+  written, and after Cancel, Rustide stays open with everything in it, and the status bar says what could not be saved.
+  Don't Save exits and writes none of them. It is asked anew as QUESTION-022 and QUESTION-023 say. For agents the same
+  holds: Don't Save needs Discard Unsaved Work, whoever made the changes, and Save leaves out what BUILDCONFIG-054 says.
 
 ### What is waited for
 
@@ -46,12 +53,13 @@ sees the window close at once.
   ends.
 - **EXITING-021** — Without a window, the same holds when the agent's input ends: open requests are answered, then
   everything above happens. Nobody is left to answer the question about unsaved changes then: they are not written, since
-  nobody asked for that, and the session says on its error output which documents had some.
+  nobody asked for that, and the session says on its error output which documents had some, and which solution and project
+  files (BUILDCONFIG-052; decision, 2026-12-25).
 
 ## Edge cases
 
-- A document whose saving is still running when Rustide is asked to exit counts as unsaved until it is written, so the
-  question or the waiting covers it.
+- A document, or a solution or project file, whose saving is still running when Rustide is asked to exit counts as unsaved
+  until it is written, so the question or the waiting covers it.
 - Work that a feature starts while it finishes, such as the second step of a commit, belongs to what is waited for.
 - A second Rustide with the same solution is not affected.
 

@@ -165,7 +165,8 @@ Positions are main window coordinates as in MAINWIN-003, recovered from the boxe
   with its order, comments and line endings (decision).
 - **BUILDCONFIG-052** (stage 4) — Changes count as unsaved changes of these files. They are written with Save All, with
   Save Selected Items (FILECMD-022), and before every build (BUILD-020); closing the solution asks as for documents
-  (EDITOR-121) (decision).
+  (EDITOR-121) (decision), and so does exiting Rustide, in the one question that also lists the documents (EXITING-005;
+  decision, 2026-12-25).
 - **BUILDCONFIG-053** (stage 4) — A file that another program changed meanwhile is read again before writing, and only
   the changed parts are replaced. If that is not possible nothing is written, and the status bar names the file
   (decision).
@@ -173,14 +174,15 @@ Positions are main window coordinates as in MAINWIN-003, recovered from the boxe
   MCPOPTIONS-059). A save that an agent starts writes the changed solution and project files that are in the folders
   the agent may use, and leaves the others unwritten and still changed, whoever changed them. This holds for Save All,
   for Save Selected Items, for the save before the agent's build (BUILD-024) and for the answer Save before the solution
-  closes.
+  closes or Rustide exits.
   - Where a file's path leads is looked up on disk right before the file is written, so a project that is reached
     through a link leading outside is left out too.
   - The result of Save All and of Save Selected Items is failed and names each file that its path shows to be outside,
     with the sentence of MCPOPTIONS-059, as for a document that is left out (MCPOPTIONS-054). A file that only the disk
     shows to be outside is named in the status bar once the save has ended (FILECMD-035).
   - A file that was written no longer counts as changed, also when another one was left out or could not be written.
-  - When a file was left out before the solution closes, the solution stays open and the status bar names the file.
+  - When a file was left out before the solution closes, the solution stays open and the status bar names the file. When
+    one was left out before Rustide exits, Rustide stays open in the same way (decision, 2026-12-25).
 
 ### Automation
 
