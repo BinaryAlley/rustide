@@ -38,10 +38,15 @@ fn current_when_the_user_works_in_different_places_should_go_by_the_tool_window_
     }
 }
 
-/// Covers MENUBAR-024 and MENUBAR-030: what the kinds mean for the rows of the menus while no document is active.
+/// Covers MENUBAR-024, MENUBAR-030 and REFS-020: what the kinds mean for the rows of the menus while no document is active.
 #[test]
 fn is_about_file_when_kinds_are_selected_should_hold_for_a_file_and_a_project_should_be_edited_as_one() {
-    let cases = [(SelectedKind::File, [true, false]), (SelectedKind::Project, [false, true]), (SelectedKind::Other, [false, false])];
+    let cases = [
+        (SelectedKind::File, [true, false]),
+        (SelectedKind::Project, [false, true]),
+        (SelectedKind::Reference, [false, true]),
+        (SelectedKind::Other, [false, false]),
+    ];
 
     for (kind, expected) in cases {
         // Arrange

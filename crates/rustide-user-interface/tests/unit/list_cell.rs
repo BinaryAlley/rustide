@@ -197,6 +197,17 @@ fn with_bold_beginning_when_the_length_does_not_fit_should_make_nothing_bold() {
     }
 }
 
+/// Covers REFS-009: a cell keeps why its row is as it is, and a plain cell has nothing to say.
+#[test]
+fn explained_when_called_should_keep_the_explanation() {
+    // Act
+    let cell = ListCell::text("Sample.Shop").explained("Another project needs it.");
+
+    // Assert
+    assert_eq!(cell.explanation().map(AsRef::as_ref), Some("Another project needs it."));
+    assert_eq!(ListCell::text("Sample.Shop").explanation(), None);
+}
+
 /// Covers GODEF-017: a cell says whether it stands for a group and whether it stands under one; a plain cell does neither.
 #[test]
 fn with_expansion_when_called_should_keep_the_expansion_and_leave_other_cells_without_one() {

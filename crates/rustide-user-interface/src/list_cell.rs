@@ -69,6 +69,8 @@ pub struct ListCell {
     tone: CellTone,
     /// What a click on the text is for.
     text_click: TextClick,
+    /// Why the row is as it is, if there is something to say about it.
+    explanation: Option<SharedString>,
 }
 
 impl ListCell {
@@ -92,6 +94,7 @@ impl ListCell {
             is_aligned_right: false,
             tone: CellTone::Usual,
             text_click: TextClick::Row,
+            explanation: None,
         }
     }
 
@@ -239,6 +242,18 @@ impl ListCell {
         self.text_click = TextClick::Link;
         self.tone = CellTone::Link;
         self
+    }
+
+    /// Returns the cell with `explanation` as the tooltip of its text, also when the text fits: why the row cannot be changed, for example (REFS-009).
+    #[must_use]
+    pub fn explained(mut self, explanation: impl Into<SharedString>) -> Self {
+        self.explanation = Some(explanation.into());
+        self
+    }
+
+    /// Returns why the row is as it is, if there is something to say about it.
+    pub(crate) const fn explanation(&self) -> Option<&SharedString> {
+        self.explanation.as_ref()
     }
 
     /// Returns whether the text is a link.

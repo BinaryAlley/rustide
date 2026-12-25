@@ -445,6 +445,26 @@ pub struct ThemeMetrics {
     pub go_to_line_dialog_width: LogicalPixels,
     /// The width of the dialog for a new item (FILEOP-021).
     pub new_item_dialog_width: LogicalPixels,
+    /// The width at which the dialog for references to projects opens (REFS-001).
+    pub reference_dialog_width: LogicalPixels,
+    /// The height at which that dialog opens.
+    pub reference_dialog_height: LogicalPixels,
+    /// The width down to which that dialog can be made narrower.
+    pub reference_dialog_minimum_width: LogicalPixels,
+    /// The height down to which that dialog can be made lower.
+    pub reference_dialog_minimum_height: LogicalPixels,
+    /// The width of the part of that dialog beside the table, with the search box (REFS-002).
+    pub reference_dialog_side_width: LogicalPixels,
+    /// The space around the parts of that dialog and between them.
+    pub reference_dialog_gap: LogicalPixels,
+    /// The width of the buttons of that dialog.
+    pub reference_dialog_button_width: LogicalPixels,
+    /// The height of the buttons of that dialog.
+    pub reference_dialog_button_height: LogicalPixels,
+    /// The width of the column with the names in that dialog, before the user changes it.
+    pub reference_name_width: LogicalPixels,
+    /// The height of a row in the table of that dialog.
+    pub reference_row_height: LogicalPixels,
     /// The width of the dialog that asks for the name and e-mail address of commits (GITBASE-043).
     pub identity_dialog_width: LogicalPixels,
     /// The width of the dialog that says a push was refused (GITREMOTE-042).

@@ -1270,8 +1270,8 @@ impl<R: ListRows> ColumnList<R> {
 
     /// Returns the text of `cell` of the row `key` at `position` in `column`, with a fill behind the parts that a search found and its code in the colors of
     /// the editor, cut off where it does not fit, with a tooltip that shows all of it then if the column has one. The tone of the cell can have another color
-    /// when the row `is_selected`. An open context menu is at the pointer, where the tooltip would cover it, so there is none then. A text at the right of its
-    /// column is neither cut off nor has it a tooltip.
+    /// when the row `is_selected`. A cell with an explanation has that as its tooltip instead. An open context menu is at the pointer, where the tooltip would
+    /// cover it, so there is none then. A text at the right of its column is neither cut off nor has it a tooltip.
     fn render_text(
         &self,
         entity: &Entity<Self>,
@@ -1297,6 +1297,9 @@ impl<R: ListRows> ColumnList<R> {
             return shown.flex().justify_end().child(div().debug_selector(selector).flex_none().child(styled)).into_any_element();
         }
         let shown = shown.debug_selector(selector).text_overflow(TextOverflow::Truncate(CUT_OFF_MARK.into()));
+        if let Some(explanation) = cell.explanation().filter(|_| !self.is_context_menu_open) {
+            return shown.child(styled).tooltip(TooltipView::builder(explanation.clone())).into_any_element();
+        }
         let has_tooltip = column.has_tooltip || cell.is_across_the_columns();
         if text.is_empty() || !has_tooltip || self.is_context_menu_open {
             return shown.child(styled).into_any_element();

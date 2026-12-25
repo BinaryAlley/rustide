@@ -13,7 +13,7 @@ use crate::{CommandDispatcher, SelectedKind, ToolWindowId};
 ///
 /// - A tool window is registered with pairs of an Edit menu command, such as `edit.select-all`, and its own command for it
 ///   ([`crate::RegisteredToolWindow::with_edit_commands`]). Cut, Copy, Paste, Duplicate, Delete and Select All ask for them. It can have others for while
-///   projects are selected in it ([`crate::RegisteredToolWindow::with_project_edit_commands`]).
+///   projects, or references to projects, are selected in it ([`crate::RegisteredToolWindow::with_project_edit_commands`]).
 /// - While the user works in the tool window, also while the menu is open, the row runs the tool window's command without arguments, and is enabled when that
 ///   command is implemented and enabled. A row that the tool window names no command for is disabled, and never changes the document behind it.
 /// - In a text field inside the tool window the rows act on the text, not on the tool window.
@@ -29,7 +29,7 @@ pub struct ToolWindowEditCommands {
 struct EditCommandsBySelection {
     /// The usual ones.
     usual: &'static [(CommandId, CommandId)],
-    /// Those for selected projects, unless they are the usual ones.
+    /// Those for selected projects and references to them, unless they are the usual ones.
     of_projects: Option<&'static [(CommandId, CommandId)]>,
 }
 
@@ -77,7 +77,7 @@ impl ToolWindowEditCommands {
     /// Returns the commands of the tool window `id` for what is selected in it now, which may be none.
     pub(crate) fn of_tool_window(app: &App, id: ToolWindowId) -> Self {
         let Some(registered) = app.try_global::<RegisteredEditCommands>().and_then(|all| all.0.get(&id).copied()) else { return Self { commands: &[] } };
-        let of_projects = registered.of_projects.filter(|_| SelectedKind::in_tool_window(app, id) == Some(SelectedKind::Project));
+        let of_projects = registered.of_projects.filter(|_| SelectedKind::in_tool_window(app, id).is_some_and(SelectedKind::is_like_a_project));
         Self { commands: of_projects.unwrap_or(registered.usual) }
     }
 }

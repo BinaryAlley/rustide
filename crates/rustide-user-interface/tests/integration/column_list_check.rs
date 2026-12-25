@@ -1,6 +1,6 @@
-//! Integration tests for a [`ColumnList`] whose cells have a check box (DEBUGRUN-064, THEMEDARK-641).
+//! Integration tests for a [`ColumnList`] whose cells have a check box or an explanation (DEBUGRUN-064, THEMEDARK-641, REFS-009).
 
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use gpui::{Modifiers, MouseButton, TestAppContext, px};
 use rustide_theme::Theme;
@@ -72,4 +72,29 @@ fn check_box_when_clicked_should_tell_only_that() {
 
     // Assert
     assert_eq!(told.take(), [ColumnListEvent::CheckClicked(1), ColumnListEvent::CheckClicked(1)]);
+}
+
+/// Covers REFS-009: a cell with an explanation shows it as its tooltip although its text fits, and one without has none.
+#[test]
+fn cell_when_it_is_explained_should_have_the_explanation_as_its_tooltip() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let (list, window) = open_with(&mut context, false, |list| list);
+    let cells: fn(&Lines, usize) -> Vec<ListCell> = |_, position| {
+        let cell = ListCell::text("Cart");
+        vec![if position == 0 { cell.explained("Another project needs it.") } else { cell }]
+    };
+    window.update(|_, app| list.update(app, |shown, list_context| shown.set_content(content(cells), ColumnListLook::Table, list_context)));
+    window.run_until_parked();
+
+    for (row, is_explained) in [("lines-row-0-name-text", true), ("lines-row-1-name-text", false)] {
+        // Act
+        let place = window.debug_bounds(row).expect("the text is drawn").center();
+        window.simulate_mouse_move(place, None, Modifiers::none());
+        window.executor().advance_clock(Duration::from_secs(1));
+        window.run_until_parked();
+
+        // Assert
+        assert_eq!(window.debug_bounds("tooltip").is_some(), is_explained, "case: {row}");
+    }
 }

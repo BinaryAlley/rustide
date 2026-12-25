@@ -22,12 +22,14 @@ const USUAL: &[(CommandId, CommandId)] = &[(COPY, CommandId::new("test.copy")), 
 /// The commands for projects.
 const OF_PROJECTS: &[(CommandId, CommandId)] = &[(DELETE, CommandId::new("test.remove"))];
 
-/// Covers MENUBAR-030: the commands for projects replace the usual ones while projects are selected, if the tool window has such commands.
+/// Covers MENUBAR-030 and REFS-020: the commands for projects, which are also those for references to projects, replace the usual ones while
+/// such are selected, if the tool window has such commands.
 #[test]
 fn of_tool_window_when_kinds_are_selected_should_have_the_commands_for_that_kind() {
     let usual = [Some("test.copy"), Some("test.delete")];
     let cases = [
         (Some(OF_PROJECTS), Some(SelectedKind::Project), [None, Some("test.remove")]),
+        (Some(OF_PROJECTS), Some(SelectedKind::Reference), [None, Some("test.remove")]),
         (Some(OF_PROJECTS), Some(SelectedKind::File), usual),
         (Some(OF_PROJECTS), Some(SelectedKind::Other), usual),
         (Some(OF_PROJECTS), None, usual),
