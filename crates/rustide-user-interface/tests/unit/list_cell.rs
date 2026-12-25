@@ -164,6 +164,31 @@ fn with_bold_beginning_when_called_should_make_only_the_beginning_bold() {
     assert_eq!(pieces(&cell.part(3..6)), [(0..1, Some(FontWeight::BOLD), fill), (1..3, None, fill)]);
 }
 
+/// Covers MEMPROF-050: the namespace behind the name of a type is dimmer, except in a selected row, and what a filter has found keeps its fill there.
+#[test]
+fn with_faded_ending_when_a_match_lies_over_its_start_should_fade_only_the_ending() {
+    // Arrange
+    let theme = Theme::dark();
+    let fill = Some(to_color(theme.colors.search_match_fill));
+    let faded = Some(to_color(theme.colors.list_faded_text));
+    let pieces = |cell: &ListCell, is_selected| {
+        let highlights = cell.highlights_in_row(is_selected, &theme);
+        highlights.into_iter().map(|(range, style)| (range, style.color, style.background_color)).collect::<Vec<_>>()
+    };
+
+    // Act
+    let cell = ListCell::text("Order Shop").with_faded_ending(5).with_matches(iter::once(3..8));
+
+    // Assert
+    assert_eq!(pieces(&cell, false), [(3..5, None, fill), (5..8, faded, fill), (8..10, faded, None)]);
+    assert_eq!(pieces(&cell, true), [(3..8, None, fill)]);
+    assert_eq!(pieces(&cell.part(4..7), false), [(0..1, None, fill), (1..3, faded, fill)]);
+    for start in [10, 99] {
+        assert_eq!(pieces(&ListCell::text("Order Shop").with_faded_ending(start), false), [], "from {start}");
+    }
+    assert_eq!(pieces(&ListCell::text("é").with_faded_ending(1), false), []);
+}
+
 /// Covers DIAGTOOLS-071: a beginning that ends behind the text or within a character makes nothing bold, and nothing fails.
 #[test]
 fn with_bold_beginning_when_the_length_does_not_fit_should_make_nothing_bold() {

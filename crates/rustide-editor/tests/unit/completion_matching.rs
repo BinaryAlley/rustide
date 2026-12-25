@@ -1,6 +1,21 @@
 //! Unit tests for matching a typed word with the names of completion items.
 
-use super::{MatchQuality, match_name};
+use super::{MatchQuality, match_name, matched_parts};
+
+/// Covers MEMPROF-062: other lists of names find what the completion list finds.
+#[test]
+fn matched_parts_when_a_word_matches_should_return_only_where() {
+    // Arrange
+    let cases = [("SB", Some(vec![0..1, 6..7])), ("string", Some(vec![0..6])), ("uil", Some(vec![7..10])), ("ui", None), ("", None)];
+
+    for (word, expected) in cases {
+        // Act
+        let parts = matched_parts(word, "StringBuilder");
+
+        // Assert
+        assert_eq!(parts, expected, "{word}");
+    }
+}
 
 /// Covers COMPLETION-040: the letters may be any of the starts, but trying every choice of them would take longer than anyone waits.
 #[test]

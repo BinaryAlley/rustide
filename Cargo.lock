@@ -5137,10 +5137,16 @@ version = "0.0.0"
 dependencies = [
  "gpui",
  "rustide-commands",
+ "rustide-debug-adapter",
+ "rustide-editor",
+ "rustide-heap-snapshot",
+ "rustide-platform",
+ "rustide-process-diagnostics",
  "rustide-theme",
  "rustide-user-interface",
  "rustide-workspace",
  "serde_json",
+ "tracing",
 ]
 
 [[package]]

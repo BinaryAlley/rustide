@@ -1097,6 +1097,12 @@ const fn dark_metrics() -> ThemeMetrics {
         diagnostic_search_box_width: LogicalPixels::new(200.0),
         diagnostic_event_row_height: LogicalPixels::new(19.0),
         diagnostic_graphs_fraction: 0.5,
+        // The Memory Profiler is laid out by ourselves (MEMPROF-001).
+        memory_profiler_snapshots_fraction: 0.25,
+        memory_profiler_number_column_width: LogicalPixels::new(120.0),
+        memory_profiler_time_column_width: LogicalPixels::new(150.0),
+        memory_profiler_bar_width: LogicalPixels::new(6.0),
+        memory_profiler_bar_height: LogicalPixels::new(56.0),
         zoom_factor: 1.0,
     }
 }

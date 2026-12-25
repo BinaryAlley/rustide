@@ -87,6 +87,7 @@ pub use classification_map::ClassificationMap;
 pub use classification_to_update::{ClassificationToUpdate, UpdatedClassification};
 pub use column_layout::ColumnLayout;
 pub use completion_history::CompletionHistory;
+pub use completion_matching::matched_parts;
 pub use completion_session::{
     COMPLETION_PAGE_ROWS, CompletionKey, CompletionMode, CompletionOpening, CompletionSelection, CompletionSession, KeyDecision, KindButton, ShownItem,
 };

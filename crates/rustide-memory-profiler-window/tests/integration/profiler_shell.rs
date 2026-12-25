@@ -1,17 +1,24 @@
 //! [`ProfilerShell`]: the shell with the Memory Profiler in it, for the tests of specs/debugger/memory-profiler.md.
 
-use std::path::PathBuf;
+use std::{
+    path::PathBuf,
+    thread,
+    time::{Duration, Instant},
+};
 
 use gpui::{AppContext as _, Entity, TestAppContext};
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
 use rustide_memory_profiler_window::register_memory_profiler;
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, CommandDispatcher, DocumentWell, SolutionService, StateRegistry, StatusMessage, fixtures::expect_other_threads, register_shell_commands,
-    register_shell_states,
+    ActiveTheme, CommandDispatcher, DebugService, DebuggedProgramEvent, DocumentWell, SolutionService, StatePart, StateRegistry, StatusMessage,
+    fixtures::expect_other_threads, register_shell_commands, register_shell_states,
 };
 use rustide_workspace::{HostLaunchOptions, fixtures::FakeMemoryProfiler};
 use serde_json::Value;
+
+/// How long a test waits for something that has to happen: longer than the slowest computer needs.
+const WAIT_LIMIT: Duration = Duration::from_secs(120);
 
 /// The shell with the feature, on a computer whose programs the test makes up.
 pub(crate) struct ProfilerShell {
@@ -59,6 +66,48 @@ impl ProfilerShell {
     pub(crate) fn state(&self, pointer: &str) -> Value {
         let state = self.context.read(|app| StateRegistry::read(app, "debug.memory-profiler")).unwrap_or_default();
         state.pointer(pointer).cloned().unwrap_or_default()
+    }
+
+    /// Returns `count` rows of the present table from the one at `start` on, with how many there are.
+    pub(crate) fn rows(&self, start: usize, count: usize) -> Value {
+        let part = StatePart::new(Some(start), Some(count));
+        self.context.read(|app| StateRegistry::read_part(app, "memory-profiler.rows", part)).unwrap_or_default()
+    }
+
+    /// Returns what the first rows of the present table have in the field `field`, up to a hundred.
+    pub(crate) fn column(&self, field: &str) -> Vec<Value> {
+        let rows = self.rows(0, 100);
+        let listed = rows.get("rows").and_then(Value::as_array).cloned().unwrap_or_default();
+        listed.iter().map(|row| row.get(field).cloned().unwrap_or_default()).collect()
+    }
+
+    /// Lets the application work until `is_met` holds, which depends on other threads.
+    ///
+    /// # Panics
+    ///
+    /// Panics when that takes too long, which makes the test fail.
+    pub(crate) fn wait_until(&self, is_met: impl Fn(&Self) -> bool) {
+        let deadline = Instant::now() + WAIT_LIMIT;
+        while !is_met(self) {
+            assert!(Instant::now() < deadline, "it did not happen: {} {}", self.state(""), self.rows(0, 10));
+            thread::park_timeout(Duration::from_millis(5));
+            self.context.executor().advance_clock(Duration::from_millis(250));
+            self.context.run_until_parked();
+        }
+    }
+
+    /// Opens the document and waits until its list has a program in each of `count` rows.
+    pub(crate) fn open_with_programs(&self, count: u64) {
+        self.run("debug.memory-profiler", &[]);
+        self.wait_until(|shell| shell.rows(0, 1).get("rowCount") == Some(&count.into()));
+    }
+
+    /// Tells what happens to a program that is debugged, as the debugger does.
+    pub(crate) fn debugger_tells(&self, events: impl IntoIterator<Item = DebuggedProgramEvent>) {
+        for event in events {
+            self.context.update(|app| DebugService::global(app).update(app, |_, service_context| service_context.emit(event)));
+            self.context.run_until_parked();
+        }
     }
 
     /// Returns the titles of the open documents, in tab order.

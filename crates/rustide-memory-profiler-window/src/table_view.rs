@@ -1,0 +1,251 @@
+//! The [`TableView`] type.
+
+use gpui::{
+    AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Point, Render,
+    Styled as _, Subscription, Window, div,
+};
+use rustide_commands::{CommandArguments, CommandId, MenuItem};
+use rustide_user_interface::{
+    ActiveTheme, ColumnList, ColumnListEvent, ColumnListLook, ColumnSorting, MenuPopup, MenuPopupEvent, SortDirection, TextField, TextFieldEvent,
+    ToolbarButton, ToolbarItem, ToolbarSearchBox, command_tooltip, dialog_text_field_style, tool_window_toolbar,
+};
+
+use crate::{
+    memory_analysis::MemoryAnalysis,
+    profiler_commands::{ATTACH, FILTER, REFRESH_PROGRAMS, SELECT_ROW, SORT, run_later},
+    shown_table::ShownTable,
+    table_cells::table_content,
+    table_kind::TableKind,
+    table_rows::{RowKey, TableRows},
+};
+
+/// The table of a document: the row with the filter and the list (MEMPROF-003). What it lists and what is selected belongs to the [`MemoryAnalysis`].
+pub(crate) struct TableView {
+    /// What the document shows.
+    analysis: Entity<MemoryAnalysis>,
+    /// The list control.
+    list: Entity<ColumnList<TableRows>>,
+    /// Which table the list has, the number of its rows and the text in place of them.
+    listed: Option<(TableKind, u64, Option<&'static str>)>,
+    /// The filter box.
+    filter_field: Entity<TextField>,
+    /// The open menu of a row and the subscription to its events.
+    row_menu: Option<(Entity<MenuPopup>, Subscription)>,
+    /// Where the menu was asked for by a right click. It is opened at the next render, where a window is at hand.
+    pending_row_menu: Option<Point<Pixels>>,
+    /// The focus handle of the table.
+    focus_handle: FocusHandle,
+    /// The subscriptions to the analysis, the list and the filter box.
+    _subscriptions: [Subscription; 3],
+}
+
+impl TableView {
+    /// Creates the view of the table of `analysis`.
+    pub(crate) fn new(analysis: &Entity<MemoryAnalysis>, context: &mut Context<'_, Self>) -> Self {
+        let focus_handle = context.focus_handle();
+        let columns = table_content(TableKind::Programs, &ActiveTheme::of(context).metrics);
+        let (selecting, list_focus) = (analysis.clone(), focus_handle.clone());
+        let list = context.new(|_| {
+            let list = ColumnList::new("memory-profiler-rows", columns, TableRows::none(), move |app| selecting.read(app).selection(), list_focus);
+            list.with_sortable_headings()
+        });
+        let style = dialog_text_field_style(context);
+        let filter_field = context.new(|field_context| TextField::new("", style, field_context).keeping_focus());
+        let subscriptions = [
+            context.observe(analysis, |this, _, observer_context| this.follow_filter(observer_context)),
+            context.subscribe(&list, |this, _, event: &ColumnListEvent<RowKey>, list_context| this.handle_list_event(*event, list_context)),
+            context.subscribe(&filter_field, |this, field, event: &TextFieldEvent, field_context| match event {
+                TextFieldEvent::Changed => this.filter(field.read(field_context).text().to_owned(), field_context),
+                // What is typed filters at once, and the table handles Esc itself.
+                TextFieldEvent::Submitted(_) | TextFieldEvent::Cancelled => {}
+            }),
+        ];
+        Self {
+            analysis: analysis.clone(),
+            list,
+            listed: None,
+            filter_field,
+            row_menu: None,
+            pending_row_menu: None,
+            focus_handle,
+            _subscriptions: subscriptions,
+        }
+    }
+
+    /// Shows in the box what the table in view is filtered by, when a command or another view changed it.
+    fn follow_filter(&self, context: &mut Context<'_, Self>) {
+        let text = self.analysis.read(context).table().map(|table| table.filter().to_owned()).unwrap_or_default();
+        self.filter_field.update(context, |field, field_context| {
+            if field.text() != text {
+                field.set_text(&text, field_context);
+            }
+        });
+        context.notify();
+    }
+
+    /// Filters the table by `text`, by the command for it.
+    fn filter(&self, text: String, context: &mut Context<'_, Self>) {
+        // The box is filled with what a command filters by, and that needs no command of the user.
+        if self.analysis.read(context).table().is_some_and(|table| table.filter() != text) {
+            run_later(FILTER, CommandArguments::default().with("text", text), context);
+        }
+    }
+
+    /// Gives the list the rows that there are now, if they are others than it has.
+    fn refresh_list(&mut self, context: &mut Context<'_, Self>) {
+        let Some(table) = self.analysis.read(context).table() else { return };
+        let (kind, sorting) = (table.kind(), Some(table.sorting()));
+        let listed = Some((kind, table.revision(), table.message()));
+        if self.listed == listed {
+            self.list.update(context, |list, list_context| list.set_sorting(sorting, list_context));
+            return;
+        }
+        let (rows, message) = (table.rows().clone(), table.message().map(Into::into));
+        let is_other_kind = self.listed.is_none_or(|(before, ..)| before != kind);
+        self.listed = listed;
+        let columns = is_other_kind.then(|| table_content(kind, &ActiveTheme::of(context).metrics));
+        self.list.update(context, |list, list_context| {
+            if let Some(content) = columns {
+                list.set_content(content, ColumnListLook::Table, list_context);
+            }
+            list.set_rows(rows, message, list_context);
+            list.set_sorting(sorting, list_context);
+            if is_other_kind {
+                list.scroll_to_top(list_context);
+            }
+        });
+    }
+
+    /// Reacts to the mouse and the keys in the list by running the commands that these stand for (AGENTS.md rule 22). They run after the current update.
+    fn handle_list_event(&mut self, event: ColumnListEvent<RowKey>, context: &mut Context<'_, Self>) {
+        match event {
+            ColumnListEvent::Selected { key, .. } => select_row(key, context),
+            ColumnListEvent::Activated(key) => {
+                select_row(key, context);
+                if let Some(command) = opening(key) {
+                    run_later(command, CommandArguments::default(), context);
+                }
+            }
+            ColumnListEvent::ContextMenuRequested { key, position } => {
+                if let Some(row) = key {
+                    select_row(row, context);
+                }
+                self.pending_row_menu = key.map(|_| position);
+                context.notify();
+            }
+            ColumnListEvent::HeadingClicked(column) => {
+                // The table always has an order, so that a third click begins anew.
+                let current = self.analysis.read(context).table().map(ShownTable::sorting);
+                let sorting = ColumnSorting::after_click(current, column).unwrap_or(ColumnSorting { column, direction: SortDirection::Up });
+                let arguments = CommandArguments::default().with("column", sorting.column).with("direction", sorting.direction.name());
+                run_later(SORT, arguments, context);
+            }
+            // Its rows have no check boxes, its headings no filters, and its columns no setting.
+            ColumnListEvent::CheckClicked(_) | ColumnListEvent::FilterRequested(_) | ColumnListEvent::WidthsChanged | ColumnListEvent::ColumnMoved => {}
+        }
+    }
+
+    /// Opens the menu of the selected row at `position` in the window.
+    fn open_row_menu(&mut self, position: Point<Pixels>, window: &mut Window, context: &mut Context<'_, Self>) {
+        let Some(kind) = self.analysis.read(context).table().map(ShownTable::kind) else { return };
+        let items = row_menu(kind);
+        let popup = context.new(|popup_context| MenuPopup::new(items, position, window, popup_context));
+        let subscription = context.subscribe(&popup, |this, _, event: &MenuPopupEvent, popup_context| match event {
+            MenuPopupEvent::Dismissed => {
+                this.row_menu = None;
+                this.list.update(popup_context, |list, list_context| list.set_context_menu_open(false, list_context));
+                popup_context.notify();
+            }
+        });
+        self.row_menu = Some((popup, subscription));
+        self.list.update(context, |list, list_context| list.set_context_menu_open(true, list_context));
+    }
+
+    /// Passes a key pressed in the table, but not in its filter box, on to the list.
+    fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, context: &mut Context<'_, Self>) {
+        if self.focus_handle.is_focused(window) && self.list.update(context, |list, list_context| list.key_down(event, list_context)) {
+            context.stop_propagation();
+        }
+    }
+
+    /// Handles Esc in the filter box before the box gets it: it empties the box, and goes back to the list when that is empty (MEMPROF-062).
+    fn filter_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, context: &mut Context<'_, Self>) {
+        let is_in_box = self.filter_field.focus_handle(context).is_focused(window);
+        if !is_in_box || event.keystroke.key != "escape" || event.keystroke.modifiers.modified() {
+            return;
+        }
+        if self.filter_field.read(context).text().is_empty() {
+            window.focus(&self.focus_handle, context);
+        } else {
+            self.filter(String::new(), context);
+        }
+        context.stop_propagation();
+    }
+}
+
+/// Returns the controls of the row above a table of `kind`; `place` puts the box for the filter in it.
+pub(crate) fn table_items(kind: TableKind, place: impl FnOnce(ToolbarSearchBox) -> ToolbarSearchBox, app: &gpui::App) -> Vec<ToolbarItem> {
+    let placeholder = match kind {
+        TableKind::Programs => "Filter Programs",
+        TableKind::Types | TableKind::Comparison => "Filter Types",
+        TableKind::Objects => "Filter Addresses",
+    };
+    let width = ActiveTheme::of(app).metrics.diagnostic_search_box_width;
+    let filter = ToolbarItem::SearchBox(place(ToolbarSearchBox::new(FILTER, placeholder, width).with_cross().in_its_place()));
+    if kind != TableKind::Programs {
+        return vec![filter];
+    }
+    let attach = ToolbarButton::new(ATTACH, "attach-to-process", command_tooltip(ATTACH, app)).with_text("Attach");
+    let refresh = ToolbarButton::new(REFRESH_PROGRAMS, "refresh", command_tooltip(REFRESH_PROGRAMS, app));
+    vec![ToolbarItem::Button(attach), ToolbarItem::Button(refresh), filter]
+}
+
+/// Returns the menu of a row of a table of `kind`.
+pub(crate) fn row_menu(kind: TableKind) -> Vec<MenuItem> {
+    match kind {
+        TableKind::Programs => vec![MenuItem::Command(ATTACH), MenuItem::Command(REFRESH_PROGRAMS)],
+        TableKind::Types | TableKind::Objects | TableKind::Comparison => Vec::new(),
+    }
+}
+
+/// Returns the command that a double-click on the row `key` runs.
+const fn opening(key: RowKey) -> Option<CommandId> {
+    match key {
+        RowKey::Program(_) => Some(ATTACH),
+        RowKey::Total | RowKey::Type(_) | RowKey::Object(_) | RowKey::Compared(_) => None,
+    }
+}
+
+/// Selects the row `key` by the command for it.
+fn select_row(key: RowKey, app: &mut gpui::App) {
+    run_later(SELECT_ROW, CommandArguments::default().with("row", key.text()), app);
+}
+
+impl Focusable for TableView {
+    fn focus_handle(&self, _app: &gpui::App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl Render for TableView {
+    fn render(&mut self, window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
+        self.refresh_list(context);
+        if let Some(position) = self.pending_row_menu.take() {
+            self.open_row_menu(position, window, context);
+        }
+        let field = self.filter_field.clone();
+        let kind = self.analysis.read(context).table().map(ShownTable::kind);
+        let items = kind.map(|known| table_items(known, |search_box| search_box.with_field(field), context)).unwrap_or_default();
+        div()
+            .id("memory-profiler-table")
+            .track_focus(&self.focus_handle)
+            .size_full()
+            .flex()
+            .flex_col()
+            .capture_key_down(context.listener(Self::filter_key_down))
+            .on_key_down(context.listener(Self::key_down))
+            .child(tool_window_toolbar(items, context))
+            .child(div().flex_1().min_h_0().child(self.list.clone()))
+            .children(self.row_menu.as_ref().map(|(popup, _)| popup.clone()))
+    }
+}

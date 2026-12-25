@@ -67,6 +67,13 @@ pub(crate) fn match_name(word: &str, name: &str) -> Option<(MatchQuality, Vec<Ra
         })
 }
 
+/// Returns the byte ranges of `name` that match `word` as in the completion list, in order: its beginning, the beginnings of its words as `SB` in
+/// `StringBuilder`, or three or more letters inside of it. Returns `None` when it does not match. An empty word matches nothing. For other lists of names
+/// with a filter, which keep their own order.
+pub fn matched_parts(word: &str, name: &str) -> Option<Vec<Range<usize>>> {
+    match_name(word, name).map(|(_, parts)| parts)
+}
+
 /// Returns whether two characters are the same ignoring case.
 fn same_ignoring_case(first: char, second: char) -> bool {
     first == second || first.to_lowercase().eq(second.to_lowercase())

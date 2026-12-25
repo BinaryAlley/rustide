@@ -11,13 +11,20 @@ autotests = false
 [dependencies]
 gpui.workspace = true
 rustide-commands.workspace = true
+rustide-editor.workspace = true
+rustide-heap-snapshot.workspace = true
+rustide-platform.workspace = true
+rustide-process-diagnostics.workspace = true
+rustide-theme.workspace = true
 rustide-user-interface.workspace = true
 rustide-workspace.workspace = true
 serde_json.workspace = true
+tracing.workspace = true
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
-rustide-theme.workspace = true
+rustide-debug-adapter.workspace = true
+rustide-process-diagnostics = { workspace = true, features = ["fixtures"] }
 rustide-user-interface = { workspace = true, features = ["fixtures"] }
 rustide-workspace = { workspace = true, features = ["fixtures"] }
 

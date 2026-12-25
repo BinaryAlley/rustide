@@ -8,14 +8,17 @@ use std::{
 };
 
 use gpui::{App, AppContext as _, Context, Entity};
-use rustide_user_interface::{DocumentEntry, DocumentWell, DocumentWellEvent, RegistrationError, StateRegistry};
-use rustide_workspace::MemoryProfiler;
+use rustide_process_diagnostics::SessionClock;
+use rustide_user_interface::{DebugService, DebuggedProgramEvent, DocumentEntry, DocumentWell, DocumentWellEvent, RegistrationError, StatePart, StateRegistry};
+use rustide_workspace::{MemoryProfiler, ProfiledProgram};
 use serde_json::{Value, json};
 
-use crate::{memory_analysis::MemoryAnalysis, profiler_commands::register_commands, profiler_document::ProfilerDocument};
+use crate::{memory_analysis::MemoryAnalysis, profiled_session::SessionOrigin, profiler_commands::register_commands, profiler_document::ProfilerDocument};
 
 /// The state of the document that the commands act on (MEMPROF-141).
 const PROFILER_STATE: &str = "debug.memory-profiler";
+/// The state with the rows of its table (MEMPROF-141).
+const ROWS_STATE: &str = "memory-profiler.rows";
 
 /// Starts the profiler.
 type StartProfiler = Box<dyn FnOnce() -> MemoryProfiler>;
@@ -30,9 +33,24 @@ pub struct MemoryProfilerService {
     analyses: Vec<Entity<MemoryAnalysis>>,
     /// The number of the document opened last.
     last_number: u64,
+    /// The program that is debugged.
+    debugged: Option<DebuggedProgram>,
+    /// Whether a snapshot was being worked on when that was looked at last.
+    was_busy: bool,
 }
 
-/// Adds the Memory Profiler to `app`: its commands with the row in the Debug menu, and its state. Its documents open in `documents`. `start` starts the
+/// The program of the debugging session (MEMPROF-010).
+#[derive(Debug)]
+struct DebuggedProgram {
+    /// The time that it runs, which stands still while it is paused.
+    clock: SessionClock,
+    /// The number of its process, once the debugger has told it.
+    process_id: Option<u32>,
+    /// What the document shows that is about it, once there is one.
+    analysis: Option<Entity<MemoryAnalysis>>,
+}
+
+/// Adds the Memory Profiler to `app`: its commands with the row in the Debug menu, and its states. Its documents open in `documents`. `start` starts the
 /// profiler when it is needed first, or when [`MemoryProfilerService::start`] is called.
 ///
 /// # Errors
@@ -49,8 +67,16 @@ pub fn register_memory_profiler(
     StateRegistry::register(
         app,
         PROFILER_STATE,
-        "The Memory Profiler, as its document that was in front last shows it: the identifier of the document, or null when none is open; the message in place of a session; the session; and the snapshots.",
+        "The Memory Profiler, as its document that was in front last shows it: the identifier of the document, or null when none is open; the message in place of a session; the list of running programs while there is no session, whose rows are in memory-profiler.rows; the session with its program and whether that can still be asked; whether a snapshot can be taken now and why not; the snapshots; which view is shown; and its table with the filter, the columns, what it is sorted by and the text in place of rows.",
         Rc::new(move |reader_app| read.read(reader_app).state(reader_app)),
+    )
+    .map_err(|id| RegistrationError::DuplicateState { id })?;
+    let listed = service.clone();
+    StateRegistry::register_long(
+        app,
+        ROWS_STATE,
+        "The rows of the table that the Memory Profiler shows, in the order and with the filter that the user chose: programs, types, objects or comparison. Each row has the name by which the commands call it and a value for each column; a number that is not known yet is null.",
+        Rc::new(move |reader_app, part| listed.read(reader_app).rows_state(part, reader_app)),
     )
     .map_err(|id| RegistrationError::DuplicateState { id })?;
     Ok(service)
@@ -60,7 +86,9 @@ impl MemoryProfilerService {
     /// Creates the service, whose documents open in `documents` and whose profiler is started by `start`.
     fn new(documents: Entity<DocumentWell>, start: StartProfiler, context: &mut Context<'_, Self>) -> Self {
         context.subscribe(&documents, |this, _, event: &DocumentWellEvent, event_context| this.follow(event, event_context)).detach();
-        Self { profiler: LazyCell::new(start), documents, analyses: Vec::new(), last_number: 0 }
+        let debugger = DebugService::global(context);
+        context.subscribe(&debugger, |this, _, event: &DebuggedProgramEvent, event_context| this.follow_debugger(event, event_context)).detach();
+        Self { profiler: LazyCell::new(start), documents, analyses: Vec::new(), last_number: 0, debugged: None, was_busy: false }
     }
 
     /// Starts the profiler if it was not needed yet. That deletes what a Rustide that crashed has left (MEMPROF-100).
@@ -68,14 +96,57 @@ impl MemoryProfilerService {
         LazyCell::force(&self.profiler);
     }
 
-    /// Shows the Memory Profiler: the document that was in front last, or a new one when none is open.
+    /// Shows the Memory Profiler (MEMPROF-004, MEMPROF-010): the document of the program that is debugged. When there is none, or it is in front already, that
+    /// is the document without a session, in which the user chooses a program. Its list is made anew.
     pub(crate) fn show(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
-        let last = self.current().map(|analysis| analysis.read(context).path().to_path_buf());
-        if let Some(path) = last {
-            return self.documents.update(context, |well, well_context| well.activate(&path, well_context)).map_err(|error| error.to_string());
+        let front = self.documents.read(context).active().map(|entry| entry.path().to_path_buf());
+        if let Some(debugged) = self.debugged_analysis(context).filter(|analysis| front.as_deref() != Some(analysis.read(context).path())) {
+            return self.bring_to_front(&debugged, context);
         }
-        self.open_document(context);
-        Ok(())
+        let Some(analysis) = self.without_session(context) else {
+            self.open_document(context);
+            return Ok(());
+        };
+        analysis.update(context, MemoryAnalysis::list_programs);
+        self.bring_to_front(&analysis, context)
+    }
+
+    /// Returns what the document of the debugged program shows, which is opened if it is not yet, or `None` while no process is debugged.
+    fn debugged_analysis(&mut self, context: &mut Context<'_, Self>) -> Option<Entity<MemoryAnalysis>> {
+        let process_id = self.debugged.as_ref()?.process_id?;
+        if let Some(open) = self.debugged.as_ref()?.analysis.clone().filter(|analysis| self.analyses.contains(analysis)) {
+            return Some(open);
+        }
+        let name = DebugService::global(context).read(context).program_name().map(str::to_owned);
+        // The debugger holds the process, so its number cannot go to another one.
+        let program = ProfiledProgram { process_id, name: name.unwrap_or_else(|| format!("Process {process_id}")), start: None };
+        let analysis = self.without_session(context).unwrap_or_else(|| self.open_document(context));
+        self.debug_in(&analysis, program, context);
+        Some(analysis)
+    }
+
+    /// Begins the session of the debugged `program` in `analysis`.
+    fn debug_in(&mut self, analysis: &Entity<MemoryAnalysis>, program: ProfiledProgram, context: &mut Context<'_, Self>) {
+        let Some(debugged) = &mut self.debugged else { return };
+        debugged.analysis = Some(analysis.clone());
+        let clock = debugged.clock.clone();
+        analysis.update(context, |this, analysis_context| this.begin_session(program, SessionOrigin::Debugged, &clock, analysis_context));
+    }
+
+    /// Begins a session with the listed program of the process `process_id`, or with the selected one, in the document that lists it (MEMPROF-011).
+    ///
+    /// # Errors
+    ///
+    /// Returns why there is no such program.
+    pub(crate) fn attach(&mut self, process_id: Option<u32>, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let analysis = self.without_session(context).ok_or("The list of the running programs is not open.")?;
+        let program = analysis.read(context).chosen_program(process_id)?;
+        if self.debugged.as_ref().is_some_and(|debugged| debugged.process_id == Some(program.process_id)) {
+            self.debug_in(&analysis, program, context);
+        } else {
+            analysis.update(context, |this, analysis_context| this.begin_session(program, SessionOrigin::Attached, &SessionClock::start(), analysis_context));
+        }
+        self.bring_to_front(&analysis, context)
     }
 
     /// Returns what the commands act on, if a document is open.
@@ -83,15 +154,76 @@ impl MemoryProfilerService {
         self.analyses.last()
     }
 
+    /// Returns what the document without a session shows that was in front last, if there is one.
+    fn without_session(&self, app: &App) -> Option<Entity<MemoryAnalysis>> {
+        self.analyses.iter().rev().find(|analysis| analysis.read(app).session().is_none()).cloned()
+    }
+
     /// Opens a document without a session.
-    fn open_document(&mut self, context: &mut Context<'_, Self>) {
+    fn open_document(&mut self, context: &mut Context<'_, Self>) -> Entity<MemoryAnalysis> {
         self.last_number = self.last_number.saturating_add(1);
         let path = PathBuf::from(format!("memory-profiler:{}", self.last_number));
-        let analysis = context.new(|_| MemoryAnalysis::new(path));
+        let profiler = LazyCell::force(&self.profiler).clone();
+        let analysis = context.new(|analysis_context| MemoryAnalysis::new(path, profiler, analysis_context));
+        context.observe(&analysis, |this, _, observer_context| this.tell_others_when_idle(observer_context)).detach();
         self.analyses.push(analysis.clone());
         let view = context.new(|view_context| ProfilerDocument::new(&analysis, view_context));
         let entry = DocumentEntry::new(&view, context);
         self.documents.update(context, |well, well_context| well.open(entry, well_context));
+        analysis
+    }
+
+    /// Puts the document that shows `analysis` in front.
+    fn bring_to_front(&self, analysis: &Entity<MemoryAnalysis>, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let path = analysis.read(context).path().to_path_buf();
+        self.documents.update(context, |well, well_context| well.activate(&path, well_context)).map_err(|error| error.to_string())
+    }
+
+    /// Lets every document show again whether a snapshot can be taken, when the work on one has begun or ended in any of them (MEMPROF-039).
+    fn tell_others_when_idle(&mut self, context: &mut Context<'_, Self>) {
+        let is_busy = self.profiler.is_busy();
+        if self.was_busy != is_busy {
+            self.was_busy = is_busy;
+            for analysis in &self.analyses {
+                analysis.update(context, |_, analysis_context| analysis_context.notify());
+            }
+        }
+        context.notify();
+    }
+
+    /// Follows what the debugger does with its program.
+    fn follow_debugger(&mut self, event: &DebuggedProgramEvent, context: &mut Context<'_, Self>) {
+        match event {
+            DebuggedProgramEvent::SessionBegan => {
+                let clock = SessionClock::start();
+                clock.pause();
+                self.debugged = Some(DebuggedProgram { clock, process_id: None, analysis: None });
+            }
+            DebuggedProgramEvent::ProcessKnown { process_id } => {
+                if let Some(debugged) = &mut self.debugged {
+                    debugged.process_id = Some(*process_id);
+                }
+            }
+            DebuggedProgramEvent::Ran { .. } => {
+                if let Some(debugged) = &self.debugged {
+                    debugged.clock.resume();
+                }
+            }
+            DebuggedProgramEvent::Paused { .. } => {
+                if let Some(debugged) = &self.debugged {
+                    debugged.clock.pause();
+                }
+            }
+            DebuggedProgramEvent::Wrote { .. } => return,
+            DebuggedProgramEvent::SessionEnded => {
+                if let Some(analysis) = self.debugged.take().and_then(|debugged| debugged.analysis) {
+                    analysis.update(context, MemoryAnalysis::end_program);
+                }
+            }
+        }
+        if let Some(analysis) = self.debugged.as_ref().and_then(|debugged| debugged.analysis.as_ref()) {
+            analysis.update(context, |_, analysis_context| analysis_context.notify());
+        }
     }
 
     /// Follows which document is in front, and forgets what a closed one has shown.
@@ -122,6 +254,11 @@ impl MemoryProfilerService {
     /// Returns what a person sees of the Memory Profiler (MEMPROF-141).
     fn state(&self, app: &App) -> Value {
         self.current().map_or_else(|| json!({ "document": null }), |analysis| analysis.read(app).state())
+    }
+
+    /// Returns `part` of the rows of its table (MEMPROF-141).
+    fn rows_state(&self, part: StatePart, app: &App) -> Value {
+        self.current().map_or(Value::Null, |analysis| analysis.read(app).rows_state(part))
     }
 }
 

@@ -3,8 +3,8 @@
 use std::sync::Arc;
 
 use rustide_heap_snapshot::{
-    AnalysisProgress, DominatorTreeBuffer, HeapObjectsBuffer, HeapRoot, HeapRoots, HeapSnapshotError, HoldingPaths, NumberGroupsBuffer, ObjectColumn,
-    ObjectNumber, ObjectSet, RootDistances, RootKind, SortDirection, TypeNumber, TypeTotal,
+    AnalysisProgress, DirectDominator, DominatorTreeBuffer, HeapObjectsBuffer, HeapRoot, HeapRoots, HeapSnapshotError, HoldingPaths, NumberGroupsBuffer,
+    ObjectColumn, ObjectNumber, ObjectSet, RootDistances, RootKind, SortDirection, TypeNumber, TypeTotal,
 };
 
 use crate::{HeapStaticField, HeapType, MemoryQueryError, snapshot_budget::SnapshotReservation};
@@ -65,6 +65,8 @@ pub(crate) struct KeptTree {
     tree: DominatorTreeBuffer,
     /// The retained size of each type.
     retained_by_type: Vec<u64>,
+    /// How many bytes have the objects that anything holds.
+    held_bytes: u64,
 }
 
 /// What a list of objects of a snapshot is sorted by (MEMPROF-055).
@@ -112,6 +114,11 @@ impl KeptHeap {
     /// Returns the retained size of each type by its number (MEMPROF-051), once it is known.
     pub fn type_retained_sizes(&self) -> Option<&[u64]> {
         self.tree.as_ref().map(|tree| tree.retained_by_type.as_slice())
+    }
+
+    /// Returns how many bytes the objects have that anything holds, which is what all types retain together (MEMPROF-050), once it is known.
+    pub fn held_bytes(&self) -> Option<u64> {
+        self.tree.as_ref().map(|tree| tree.held_bytes)
     }
 
     /// Returns how many objects there are and how many bytes they take.
@@ -225,7 +232,11 @@ impl KeptTree {
     ) -> Result<Self, HeapSnapshotError> {
         let tree = DominatorTreeBuffer::work_out(&references.as_groups(), &links.holders.as_groups(), &links.roots, &objects.objects.sizes(), progress)?;
         drop(references);
-        let retained_by_type = tree.as_tree().retained_by_type(&objects.objects.as_objects(), progress)?;
-        Ok(Self { tree, retained_by_type })
+        let (known, told) = (tree.as_tree(), objects.objects.as_objects());
+        let retained_by_type = known.retained_by_type(&told, progress)?;
+        // What nothing else holds alone retains itself and everything below it, so these sizes have each held object once.
+        let outermost = (0_u32..).take(told.object_count()).map(ObjectNumber::new).filter(|object| known.direct_dominator(*object) == DirectDominator::Roots);
+        let held_bytes = outermost.map(|object| known.retained_size(object)).fold(0, u64::saturating_add);
+        Ok(Self { tree, retained_by_type, held_bytes })
     }
 }

@@ -5,7 +5,18 @@
 
 mod memory_analysis;
 mod memory_profiler_service;
+mod name_filter;
+mod numbers;
+mod ordered_keys;
+mod profiled_session;
 mod profiler_commands;
 mod profiler_document;
+mod program_list;
+mod shown_table;
+mod table_cells;
+mod table_kind;
+mod table_rows;
+mod table_view;
+mod type_text;
 
 pub use memory_profiler_service::{MemoryProfilerService, register_memory_profiler};

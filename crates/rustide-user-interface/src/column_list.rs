@@ -1214,9 +1214,9 @@ impl<R: ListRows> ColumnList<R> {
             let contents = match letter_width.filter(|_| length >= LONG_LINE && has_equal_letters(cell.shown_text())) {
                 Some(width) => {
                     let part = self.letters_in_view(width, length, window);
-                    text.w(width * length).child(div().ml(width * part.start).child(styled_text(&cell.part(part), theme)))
+                    text.w(width * length).child(div().ml(width * part.start).child(styled_text(&cell.part(part), false, theme)))
                 }
-                None => text.child(styled_text(&cell, theme)),
+                None => text.child(styled_text(&cell, false, theme)),
             };
             place.child(contents).into_any_element()
         };
@@ -1281,7 +1281,7 @@ impl<R: ListRows> ColumnList<R> {
         theme: &Theme,
     ) -> AnyElement {
         let (name, id, text) = (self.name, column.id, cell.shown_text().clone());
-        let styled = styled_text(cell, theme);
+        let styled = styled_text(cell, is_selected, theme);
         let layout = styled.layout().clone();
         let selector = move || format!("{name}-row-{position}-{id}-text");
         let shown = div().id(id).flex_1().min_w_0().overflow_hidden().whitespace_nowrap();
@@ -1390,8 +1390,8 @@ fn has_equal_letters(text: &str) -> bool {
 }
 
 /// Returns the text of `cell` with a fill behind the parts that a search found and with its code in the colors of the editor.
-fn styled_text(cell: &ListCell, theme: &Theme) -> StyledText {
-    StyledText::new(cell.shown_text().clone()).with_highlights(cell.highlights(theme))
+fn styled_text(cell: &ListCell, is_selected: bool, theme: &Theme) -> StyledText {
+    StyledText::new(cell.shown_text().clone()).with_highlights(cell.highlights_in_row(is_selected, theme))
 }
 
 /// Returns the `state` of a row, without what stands in its column `kept` when `withheld` says why that is not told.

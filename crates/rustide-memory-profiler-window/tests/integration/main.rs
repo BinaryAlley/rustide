@@ -2,3 +2,4 @@
 
 mod memory_profiler_service;
 mod profiler_shell;
+mod programs;

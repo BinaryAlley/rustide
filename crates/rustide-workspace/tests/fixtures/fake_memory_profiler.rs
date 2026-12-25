@@ -189,7 +189,8 @@ impl FakeComputer {
     /// Returns the running programs.
     fn running_programs(&self) -> io::Result<Vec<RuntimeProgram>> {
         let content = self.content.lock();
-        content.listing_failure.map_or_else(|| Ok(content.programs.clone()), |kind| Err(kind.into()))
+        let running = || content.programs.iter().filter(|program| !content.ended.contains(&program.process_id)).cloned().collect();
+        content.listing_failure.map_or_else(|| Ok(running()), |kind| Err(kind.into()))
     }
 
     /// Returns how much memory is free, after it was allowed to.

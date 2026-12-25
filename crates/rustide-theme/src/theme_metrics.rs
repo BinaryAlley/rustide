@@ -1377,6 +1377,16 @@ pub struct ThemeMetrics {
     pub diagnostic_event_row_height: LogicalPixels,
     /// The graphs' part of the height that they share with the tabs, until the user drags the splitter (THEMEDARK-740).
     pub diagnostic_graphs_fraction: f32,
+    /// The snapshots' part of the width that they share with the view beside them in the Memory Profiler, until the user drags the splitter (MEMPROF-003).
+    pub memory_profiler_snapshots_fraction: f32,
+    /// A column with numbers in the Memory Profiler.
+    pub memory_profiler_number_column_width: LogicalPixels,
+    /// The column with the time at which a program was started.
+    pub memory_profiler_time_column_width: LogicalPixels,
+    /// How wide one of the upright bars of a snapshot is.
+    pub memory_profiler_bar_width: LogicalPixels,
+    /// How tall the bars of a snapshot are.
+    pub memory_profiler_bar_height: LogicalPixels,
     /// How many times as large as usual all this is, which is 1 but over a text that is zoomed ([`crate::Theme::over_text_at`]). For the few distances that
     /// are part of a drawing and no size of the theme.
     pub zoom_factor: f32,

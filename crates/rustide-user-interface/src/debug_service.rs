@@ -305,6 +305,11 @@ impl DebugService {
         }
     }
 
+    /// Returns the name of the project whose program is debugged; `None` without a session.
+    pub fn program_name(&self) -> Option<&str> {
+        self.shown_run().map(|run| run.name.as_str())
+    }
+
     /// Returns how long the program took to the pause that it is in, from the step or the Continue before it; `None` when there is no such time
     /// ([`DebugSession::elapsed_time`], DEBUGRUN-042).
     pub fn elapsed_time(&self) -> Option<Duration> {

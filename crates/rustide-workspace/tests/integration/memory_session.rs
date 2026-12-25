@@ -60,7 +60,7 @@ fn take_snapshot_when_the_heap_is_told_should_keep_its_types_with_all_sizes_and_
     assert_eq!((heap.total(), heap.heap_bytes()), (TypeTotal { object_count: 3, bytes: 200_056 }, 200_100));
     let totals: Vec<_> = heap.type_totals().iter().map(|total| (total.object_count, total.bytes)).collect();
     assert_eq!(totals, [(1, 32), (1, 24), (1, 200_000), (0, 0)]);
-    assert_eq!(heap.type_retained_sizes(), Some(&[200_056, 24, 200_000, 0][..]));
+    assert_eq!((heap.type_retained_sizes(), heap.held_bytes()), (Some(&[200_056, 24, 200_000, 0][..]), Some(200_056)));
     let array = heap.type_at(TypeNumber::new(2)).expect("the type is there");
     assert_eq!((array.name.as_deref(), array.is_array, heap.types().len()), (Some("Shop.Order[]"), true, 4));
     assert_eq!(fs::read_dir(computer.temporary_folder()).map(Iterator::count).ok(), Some(0));

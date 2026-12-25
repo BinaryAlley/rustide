@@ -90,6 +90,7 @@ const STATES: &[&str] = &[
     "git.tags",
     "mcp.connections",
     "mcp.permissions",
+    "memory-profiler.rows",
     "options.settings",
     "options.window",
     "output.text",

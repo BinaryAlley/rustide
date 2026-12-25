@@ -3,17 +3,67 @@
 
 use std::rc::Rc;
 
-use gpui::{App, Entity};
-use rustide_commands::{Command, CommandId, MenuItem};
-use rustide_user_interface::{CommandDispatcher, CommandHandler, GroupPlace, MenuGroup, RegistrationError, register_menu_group};
+use gpui::{App, Context, Entity};
+use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandParameter, MenuItem, ParameterKind};
+use rustide_user_interface::{CommandDispatcher, CommandHandler, GroupPlace, MenuGroup, RegistrationError, SortDirection, register_menu_group, share_argument};
 
-use crate::memory_profiler_service::MemoryProfilerService;
+use crate::{memory_analysis::MemoryAnalysis, memory_profiler_service::MemoryProfilerService};
 
 /// Debug > Memory Profiler: shows the document (MEMPROF-004).
 const SHOW_MEMORY_PROFILER: CommandId = CommandId::new("debug.memory-profiler");
+/// The list of programs: begins a session (MEMPROF-011).
+pub(crate) const ATTACH: CommandId = CommandId::new("memory-profiler.attach");
+/// The list of programs: lists them once more.
+pub(crate) const REFRESH_PROGRAMS: CommandId = CommandId::new("memory-profiler.refresh-programs");
+/// The bar of the session: Detach (MEMPROF-020).
+pub(crate) const DETACH: CommandId = CommandId::new("memory-profiler.detach");
+/// The box above a table (MEMPROF-062).
+pub(crate) const FILTER: CommandId = CommandId::new("memory-profiler.filter");
+/// Sorts the table.
+pub(crate) const SORT: CommandId = CommandId::new("memory-profiler.sort");
+/// Selects a row of the table.
+pub(crate) const SELECT_ROW: CommandId = CommandId::new("memory-profiler.select-row");
+
+/// Moves the border between the snapshots and the view beside them (MEMPROF-003).
+pub(crate) const MOVE_SPLITTER: CommandId = CommandId::new("memory-profiler.move-splitter");
 
 /// Where the row stands in the Debug menu: behind the group about starting and attaching.
 const MENU_PLACE: GroupPlace = GroupPlace::new(250);
+
+/// Who may act on a program. The descriptions of the permissions do not name the Memory Profiler yet, and a permission must not grow silently (MEMPROF-142,
+/// MCPOPTIONS-037), so for now that is the user alone.
+const ACTS_ON_PROGRAMS: AgentAccess =
+    AgentAccess::UserOnly { reason: "Only the user can let the Memory Profiler act on a running program, because no permission for AI agents covers it yet." };
+
+/// Returns an argument of a command.
+const fn parameter(name: &'static str, description: &'static str) -> CommandParameter {
+    CommandParameter { name, description, kind: ParameterKind::Text, is_required: false }
+}
+
+/// The input of [`ATTACH`].
+const PROCESS_PARAMETERS: &[CommandParameter] =
+    &[parameter("process", "The number of the program's process, as the rows of memory-profiler.rows have it. Without it, it is the selected program.")];
+
+/// The input of [`FILTER`].
+const TEXT_PARAMETERS: &[CommandParameter] = &[parameter(
+    "text",
+    "What the rows have in their names: parts of a name, the capitals of its words as SB for StringBuilder, or pieces with * between them for any text. An empty one shows all. It has to be given, also when it is empty.",
+)];
+
+/// The inputs of [`SORT`].
+const SORT_PARAMETERS: &[CommandParameter] = &[
+    parameter("column", "The id of the column, as the state debug.memory-profiler lists them for the table. It has to be given."),
+    parameter("direction", "up for the smallest first, or down. It has to be given."),
+];
+
+/// The input of [`SELECT_ROW`].
+const ROW_PARAMETERS: &[CommandParameter] = &[parameter("row", "The name of the row, as the state memory-profiler.rows has it. It has to be given.")];
+
+/// The input of [`MOVE_SPLITTER`].
+const SHARE_PARAMETERS: &[CommandParameter] = &[parameter("share", "The part of the width that the snapshots get, between 0.05 and 0.95. It has to be given.")];
+
+/// Tells whether a command can run now, by what the document in front shows, and why it cannot.
+type Check = fn(&MemoryAnalysis) -> Result<(), String>;
 
 /// Registers the commands, which act on `service`, and the row in the Debug menu.
 ///
@@ -24,6 +74,103 @@ pub(crate) fn register_commands(app: &mut App, service: &Entity<MemoryProfilerSe
     let shown = service.clone();
     let show: CommandHandler = Rc::new(move |_, handler_app| shown.update(handler_app, MemoryProfilerService::show));
     CommandDispatcher::register(app, Command::new(SHOW_MEMORY_PROFILER, "Memory Profiler").with_icon("diagnostic-analysis"), Some(show))?;
+    register_program_commands(app, service)?;
+    register_table_commands(app, service)?;
     let items = vec![MenuItem::Command(SHOW_MEMORY_PROFILER)];
     register_menu_group(app, MenuGroup { id: "memory-profiler.menu", menu: &["Debug"], place: MENU_PLACE, items })
+}
+
+/// Registers the commands for the list of programs and for the program of the session.
+fn register_program_commands(app: &mut App, service: &Entity<MemoryProfilerService>) -> Result<(), CommandError> {
+    let attached = service.clone();
+    let attach: CommandHandler = Rc::new(move |arguments, handler_app| {
+        let process = arguments.get("process").map(|text| text.parse().map_err(|_| "process must be the number of a process, in digits.".to_owned()));
+        let process = process.transpose()?;
+        attached.update(handler_app, |this, context| this.attach(process, context))
+    });
+    let command = Command::new(ATTACH, "Attach Memory Profiler").with_icon("attach-to-process").with_parameters(PROCESS_PARAMETERS);
+    CommandDispatcher::register(app, command.with_agent_access(ACTS_ON_PROGRAMS), Some(attach))?;
+    // With an argument it needs no selected row, so that this is no run check.
+    let selecting = service.clone();
+    let is_selected = move |enabled_app: &App| selecting.read(enabled_app).current().is_some_and(|this| this.read(enabled_app).chosen_program(None).is_ok());
+    CommandDispatcher::set_enablement(app, ATTACH, Rc::new(is_selected));
+    let refresh = acting(service, |this, _, context| {
+        this.list_programs(context);
+        Ok(())
+    });
+    CommandDispatcher::register(app, Command::new(REFRESH_PROGRAMS, "Refresh Running Programs").with_icon("refresh"), Some(refresh))?;
+    enable(app, REFRESH_PROGRAMS, service, |this| this.programs().map(drop).ok_or_else(|| "No list of running programs is shown.".to_owned()));
+    let detach = acting(service, |this, _, context| this.detach(context));
+    let command = Command::new(DETACH, "Detach Memory Profiler").with_icon("detach-all").with_agent_access(ACTS_ON_PROGRAMS);
+    CommandDispatcher::register(app, command, Some(detach))?;
+    enable(app, DETACH, service, MemoryAnalysis::check_can_detach);
+    Ok(())
+}
+
+/// Registers the commands for the table in view.
+fn register_table_commands(app: &mut App, service: &Entity<MemoryProfilerService>) -> Result<(), CommandError> {
+    let filter = acting(service, |this, arguments, context| this.filter(argument(arguments, "text")?, context));
+    CommandDispatcher::register(app, Command::new(FILTER, "Filter Memory Profiler").with_parameters(TEXT_PARAMETERS), Some(filter))?;
+    let sort = acting(service, |this, arguments, context| {
+        let direction = SortDirection::from_name(argument(arguments, "direction")?).ok_or("direction must be up or down.")?;
+        this.sort(argument(arguments, "column")?, direction, context)
+    });
+    CommandDispatcher::register(app, Command::new(SORT, "Sort Memory Profiler").with_parameters(SORT_PARAMETERS), Some(sort))?;
+    let select = acting(service, |this, arguments, context| this.select_row(argument(arguments, "row")?, context));
+    CommandDispatcher::register(app, Command::new(SELECT_ROW, "Select Row in Memory Profiler").with_parameters(ROW_PARAMETERS), Some(select))?;
+    let divide = acting(service, |this, arguments, context| {
+        this.set_snapshots_share(share_argument(arguments)?, context);
+        Ok(())
+    });
+    CommandDispatcher::register(app, Command::new(MOVE_SPLITTER, "Move Memory Profiler Splitter").with_parameters(SHARE_PARAMETERS), Some(divide))
+}
+
+/// Returns a handler that does `work` on what the document in front shows, with the arguments.
+fn acting(
+    service: &Entity<MemoryProfilerService>,
+    work: impl Fn(&mut MemoryAnalysis, &CommandArguments, &mut Context<'_, MemoryAnalysis>) -> Result<(), String> + 'static,
+) -> CommandHandler {
+    let acted_on = service.clone();
+    Rc::new(move |arguments, handler_app| {
+        let analysis = acted_on.read(handler_app).current().cloned().ok_or(NOT_OPEN)?;
+        analysis.update(handler_app, |this, context| work(this, arguments, context))
+    })
+}
+
+/// Why a command cannot act on anything.
+const NOT_OPEN: &str = "The Memory Profiler is not open.";
+
+/// Lets the command `id` run without arguments only while `check` allows it for what the document in front shows. Otherwise its controls are dimmed, and
+/// whoever runs it is told why.
+fn enable(app: &mut App, id: CommandId, service: &Entity<MemoryProfilerService>, check: Check) {
+    let (read, checked) = (service.clone(), service.clone());
+    CommandDispatcher::set_enablement(app, id, Rc::new(move |enabled_app| check_current(&read, check, enabled_app).is_ok()));
+    CommandDispatcher::set_run_check(app, id, Rc::new(move |run_app| check_current(&checked, check, run_app)));
+}
+
+/// Checks what the document in front shows with `check`.
+///
+/// # Errors
+///
+/// Returns what `check` does, or that no document is open.
+fn check_current(service: &Entity<MemoryProfilerService>, check: Check, app: &App) -> Result<(), String> {
+    let analysis = service.read(app).current().ok_or_else(|| NOT_OPEN.to_owned())?;
+    check(analysis.read(app))
+}
+
+/// Returns the value of the argument `name`.
+///
+/// # Errors
+///
+/// Returns that it is missing.
+fn argument<'arguments>(arguments: &'arguments CommandArguments, name: &str) -> Result<&'arguments str, String> {
+    arguments.get(name).ok_or_else(|| format!("The argument {name} is missing."))
+}
+
+/// Runs `command` with `arguments` after the current update, for something that the user did in the document.
+pub(crate) fn run_later(command: CommandId, arguments: CommandArguments, app: &mut App) {
+    app.defer(move |deferred_app| {
+        let outcome = CommandDispatcher::run(command, &arguments, deferred_app);
+        tracing::debug!(%command, ?outcome, "the Memory Profiler");
+    });
 }
