@@ -579,6 +579,7 @@ const HARMLESS: &[&str] = &[
     "memory-profiler.rename-snapshot",
     "memory-profiler.select-row",
     "memory-profiler.show-comparison",
+    "memory-profiler.show-left-out",
     "memory-profiler.show-objects",
     "memory-profiler.show-types",
     "memory-profiler.show-what-holds-it",
