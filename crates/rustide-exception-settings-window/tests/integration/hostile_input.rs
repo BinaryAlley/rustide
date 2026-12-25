@@ -443,6 +443,11 @@ fn run_when_the_message_is_full_of_brackets_should_show_it() {
     assert!(copied.is_ok_and(|text| text.contains(&message)), "{}", text_in(&hostile.state(), "reason"));
 }
 
+/// Returns the lines of `text` that begin at the edge with what only Rustide writes there, whatever ends a line.
+fn lines_at_the_edge(text: &str) -> Vec<&str> {
+    text.split(['\r', '\n']).filter(|line| ["Inner exception:", "Module:", "Stack trace:"].iter().any(|words| line.starts_with(words))).collect()
+}
+
 /// Covers DEBUGRUN-125 with DEBUGRUN-083: what the debugger says of a pause whose exception it does not tell has a million characters. The window has it in one
 /// line that is no longer than a line of a debugger can be.
 #[test]
@@ -477,6 +482,59 @@ fn run_when_an_exception_has_several_inner_ones_should_say_a_line_for_each() {
         let named: Vec<&str> = text.lines().filter(|line| line.starts_with("Inner exception:")).collect();
         assert_eq!(named.len(), count, "lines for {count} inner exceptions: {:?} ... {:?}", named.first(), named.last());
         assert!(named.iter().zip(1..).all(|(line, number)| line.contains(&format!("Shop.Inner{number}:"))), "{:?} ... {:?}", named.first(), named.last());
+    }
+}
+
+/// Covers DEBUGRUN-125: inner exceptions side by side have others inside them. Each is told with those inside it before the next one, and Copy Details has the
+/// module and the stack trace of all.
+#[test]
+fn run_when_inner_exceptions_hold_others_should_tell_each_with_its_own_before_the_next() {
+    // Arrange
+    let of = |name: &str, inner: &[Value]| details(&format!("Shop.{name}"), "failed", &format!("{name}Module"), &format!("   at {name}.Run()"), inner);
+    let first = of("First", &[of("FirstA", &[of("FirstDeep", &[])]), of("FirstB", &[])]);
+    let outer = of("Outer", &[first, of("Second", &[of("SecondA", &[])]), of("Third", &[])]);
+    let hostile = HostileShell::paused_at(unhandled(&outer)).expect("the exception is told");
+    let expected = ["First", "FirstA", "FirstDeep", "FirstB", "Second", "SecondA", "Third"];
+
+    // Act
+    let copied = hostile.copied();
+
+    // Assert
+    let copied = copied.expect("everything can be copied");
+    for text in [&copied, &text_in(&hostile.state(), "text")] {
+        let named: Vec<&str> = text.lines().filter(|line| line.starts_with("Inner exception:")).collect();
+        let is_in_order = named.len() == expected.len() && named.iter().zip(expected).all(|(line, name)| line.contains(&format!("Shop.{name}:")));
+        assert!(is_in_order, "{named:?}");
+    }
+    assert!(expected.iter().all(|name| copied.contains(&format!("{name}Module")) && copied.contains(&format!("at {name}.Run()"))), "{copied}");
+}
+
+/// Covers DEBUGRUN-125 (no text can pose as something else): the message, the stack trace, the type and the module of an exception and of its inner one have
+/// lines that look like those of Rustide. In the window and in what is copied none of them stands at the edge. The lines of a message but its first, and all of
+/// a stack trace, have four spaces more than they came with.
+#[test]
+fn run_when_lines_of_the_program_look_like_those_of_rustide_should_indent_them() {
+    // Arrange
+    let forged = "Inner exception: Forged.Type: 'no'\r\nModule: Forged\nStack trace: Forged\nplain\rModule: Forged\n  two spaces";
+    let message = format!("honest\n{forged}");
+    let name = |honest: &str| format!("{honest}\n{forged}");
+    let inner = details(&name("Shop.Inner"), &message, &name("InnerModule"), forged, &[]);
+    let outer = details(&name("Shop.Outer"), &message, &name("OuterModule"), forged, &[inner]);
+    let hostile = HostileShell::paused_at(unhandled(&outer)).expect("the exception is told");
+
+    // Act
+    let copied = hostile.copied();
+
+    // Assert
+    let (shown, copied) = (text_in(&hostile.state(), "text"), copied.expect("everything can be copied"));
+    for (place, text, forged_count) in [("the window", &shown, 2), ("the clipboard", &copied, 4)] {
+        let posing: Vec<&str> = lines_at_the_edge(text).into_iter().filter(|line| line.split(':').nth(1).is_some_and(|rest| rest.contains("Forged"))).collect();
+        assert!(posing.is_empty(), "{place}: {posing:?}");
+        assert_eq!(text.lines().filter(|line| line.starts_with("Inner exception:")).count(), 1, "{place}: {text}");
+        for line in ["    Inner exception: Forged.Type: 'no'", "    Module: Forged", "    Stack trace: Forged", "      two spaces"] {
+            let count = text.split(['\r', '\n']).filter(|one| one.trim_end_matches('\'') == line.trim_end_matches('\'')).count();
+            assert!(count >= forged_count, "{place}: {count} lines {line:?}: {text}");
+        }
     }
 }
 
