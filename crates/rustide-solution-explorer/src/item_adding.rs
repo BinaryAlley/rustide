@@ -13,8 +13,10 @@ use std::{
 use gpui::{App, AppContext as _, AsyncApp, Context, Entity, Task, WeakEntity};
 use rustide_commands::{AgentPermission, CommandArguments, CommandId, CommandOrigin};
 use rustide_editor_view::new_file_contents_for;
+use rustide_platform::PathDestination;
 use rustide_user_interface::{
-    CommandDispatcher, DialogError, Evaluations, FileAccess, OPEN_FILE, OPEN_SOLUTIONS, StatusMessage, SystemEncoding, ToolWindowInUse, active_document,
+    CommandDispatcher, DialogError, Evaluations, FileAccess, OPEN_FILE, OPEN_SOLUTIONS, SolutionEvent, StatusMessage, SystemEncoding, ToolWindowInUse,
+    active_document,
 };
 use rustide_workspace::{AgentChange, EvaluationWork, NewItem, NodeId, NodeKey, SolutionNode, SolutionTree};
 
@@ -394,13 +396,24 @@ impl SolutionExplorer {
         }
     }
 
-    /// Expands the folders of the new files and selects the item that was added last, if it was not selected yet and the tree has it now. While the results of
-    /// a search are shown, it waits until they are those of the new tree, and clears the search when they do not have it (FILEOP-190).
+    /// Selects and expands the project that `event` says was added to the solution, as soon as the tree has it (NEWPROJ-050).
+    pub(crate) fn follow_added_project(&mut self, event: &SolutionEvent) {
+        let SolutionEvent::ProjectAdded { path } = event;
+        let place = NodeKey::of_project(path);
+        self.new_selection = Some(NewSelection { folders_to_expand: BTreeSet::new(), place, folders: Vec::new(), file: None });
+    }
+
+    /// Expands the node that something was added to and the folders of the new files, and selects the item that was added last, if it was not selected yet and
+    /// the tree has it now. While the results of a search are shown, it waits until they are those of the new tree, and clears the search when they do not have
+    /// it (FILEOP-190).
     pub(crate) fn select_new_item(&mut self, context: &mut Context<'_, Self>) {
         let Some(key) = self.key_of_new_item() else { return };
         if let Some((selection, tree)) = self.new_selection.take().zip(self.full_tree.as_mut()) {
             let solution_tree = Arc::clone(tree.solution_tree());
             let place = solution_tree.find(&selection.place);
+            if let Some(node_id) = place {
+                tree.set_expanded(node_id, true);
+            }
             let folders = selection.folders_to_expand.iter().filter_map(|names| folders_below(&solution_tree, place?, names));
             folders.flatten().for_each(|folder| tree.set_expanded(folder, true));
         }

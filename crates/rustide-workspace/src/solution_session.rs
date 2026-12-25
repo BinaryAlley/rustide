@@ -190,7 +190,7 @@ impl SolutionSession {
 
     /// Adds the project `name` at `path` under `parent`, with its contents once it is loaded, or the row that says that it is not (SETREE-042).
     fn add_project(&self, tree: &mut SolutionTree, parent: NodeId, name: &str, path: &Path) {
-        let key = NodeKey::new(format!("project|{}", path.to_string_lossy()));
+        let key = NodeKey::of_project(path);
         let node = match self.project_states.get(path) {
             Some(ProjectState::Loaded(project)) => {
                 let node = tree.add_child(

@@ -1,6 +1,6 @@
 //! The [`NodeKey`] type.
 
-use std::{fmt, sync::Arc};
+use std::{fmt, path::Path, sync::Arc};
 
 /// Identifies a node across trees: the same file, folder or project has the same key in every tree built for the same
 /// solution, so state such as which nodes are expanded survives a rebuild.
@@ -11,6 +11,11 @@ impl NodeKey {
     /// Creates a key from its text.
     pub(crate) fn new(text: impl Into<Arc<str>>) -> Self {
         Self(text.into())
+    }
+
+    /// Returns the key of the project whose file is at `path`, spelled as the solution has it.
+    pub fn of_project(path: &Path) -> Self {
+        Self::new(format!("project|{}", path.to_string_lossy()))
     }
 
     /// Returns the key of the child named `segment` under this node.

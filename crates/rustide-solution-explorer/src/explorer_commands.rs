@@ -100,6 +100,10 @@ pub(crate) const BUILD_SOLUTION: CommandId = CommandId::new("build.build-solutio
 pub(crate) const SET_AS_STARTUP_PROJECT: CommandId = CommandId::new("solution-explorer.set-as-startup-project");
 /// Chooses the startup project (STARTBAR-044). The feature that starts projects brings it; [`SET_AS_STARTUP_PROJECT`] runs it with the project of its node.
 pub(crate) const SELECT_STARTUP_ITEM: CommandId = CommandId::new("debug.select-startup-item");
+/// The menus of the solution and of a solution folder: Add > Existing Project (NEWPROJ-050).
+pub(crate) const ADD_EXISTING_PROJECT: CommandId = CommandId::new("solution-explorer.add-existing-project");
+/// Adds a project to the solution. The feature that does it brings it; [`ADD_EXISTING_PROJECT`] runs it with the solution folder of its node.
+pub(crate) const ADD_PROJECT_TO_SOLUTION: CommandId = CommandId::new("file.add-existing-project");
 
 /// The input of the commands that act on one node.
 const NODE_PARAMETERS: &[CommandParameter] = &[CommandParameter {
@@ -227,7 +231,7 @@ const FOCUSED_SHORTCUTS: [&str; 10] = [
 ];
 
 /// Every command of the Solution Explorer that does nothing yet: identifier, label, shortcut text and icon.
-const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 69] = [
+const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 68] = [
     ("solution-explorer.navigate-to-project", "Navigate to Project", Some("F12"), None),
     ("solution-explorer.view-in-object-browser", "View in Object Browser", None, None),
     ("solution-explorer.switch-views", "Switch Views", None, Some("switch-views")),
@@ -283,7 +287,6 @@ const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 69] = [
     ("solution-explorer.add-solution-folder", "New Solution Folder", None, Some("new-folder")),
     ("solution-explorer.add-class", "Class...", Some("Shift+Alt+C"), None),
     ("solution-explorer.add-editor-config", "New EditorConfig", None, None),
-    ("solution-explorer.add-existing-project", "Existing Project...", None, None),
     ("solution-explorer.add-existing-web-site", "Existing Web Site...", None, None),
     ("solution-explorer.add-service-reference", "Service Reference...", None, None),
     ("solution-explorer.show-all-templates", "Show All Templates", None, None),
@@ -337,6 +340,7 @@ pub(crate) fn command_id(suffix: &str) -> CommandId {
         CONFIRM_REFERENCES,
         CANCEL_REFERENCES,
         REMOVE,
+        ADD_EXISTING_PROJECT,
     ]
     .into_iter()
     .chain(NOT_IMPLEMENTED.iter().map(|(id, ..)| CommandId::new(id)));
@@ -353,6 +357,10 @@ pub(crate) fn explorer_commands() -> Vec<Command> {
         Command::new(OPEN, "Open").with_icon("go-to").with_parameters(OPTIONAL_NODE_PARAMETERS),
         Command::new(EDIT_PROJECT_FILE, "Edit Project File").with_icon("go-to").with_parameters(OPTIONAL_NODE_PARAMETERS),
         Command::new(SET_AS_STARTUP_PROJECT, "Set as Startup Project").with_parameters(OPTIONAL_NODE_PARAMETERS),
+        Command::new(ADD_EXISTING_PROJECT, "Existing Project...")
+            .with_long_label("Add Existing Project...")
+            .with_parameters(OPTIONAL_NODE_PARAMETERS)
+            .with_agent_access(AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&OPEN_SOLUTIONS)])),
         Command::new(SELECT_NODE, "Select Node").with_parameters(NODE_PARAMETERS),
         Command::new(EXPAND_NODE, "Expand Node").with_parameters(NODE_PARAMETERS),
         Command::new(COLLAPSE_NODE, "Collapse Node").with_parameters(NODE_PARAMETERS),

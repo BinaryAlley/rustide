@@ -10,9 +10,9 @@ use rustide_commands::{AgentPermission, Command, CommandArguments, CommandError,
 use rustide_user_interface::{
     CommandDispatcher, CommandHandler, DockSide, DockingService, ExitWork, FileAccess, GroupPlace, ListSelection, MenuGroup, MenuPopup, MenuPopupEvent,
     NavigationService, OPEN_FILE, OptionsEntry, OptionsItem, OptionsPage, OptionsSetting, QuestionService, REOPEN_DOCUMENTS, RegistrationError, SelectedItems,
-    SelectedKind, Setting, SettingsRegistry, SolutionExplorerProviders, SolutionService, StatePart, StateRegistry, StatusMessage, ToolWindowEntry,
-    ToolWindowId, ToolWindowNavigation, ToolWindowSaving, ToolbarButton, ToolbarItem, TreeMenuNode, TreeRow, TreeStatus, TreeView, TreeViewEvent,
-    drop_in_background, menu_rows_state, moving_line, register_column_commands, register_exit_work, register_menu_group, register_options_page,
+    SelectedKind, Setting, SettingsRegistry, SolutionEvent, SolutionExplorerProviders, SolutionService, StatePart, StateRegistry, StatusMessage,
+    ToolWindowEntry, ToolWindowId, ToolWindowNavigation, ToolWindowSaving, ToolbarButton, ToolbarItem, TreeMenuNode, TreeRow, TreeStatus, TreeView,
+    TreeViewEvent, drop_in_background, menu_rows_state, moving_line, register_column_commands, register_exit_work, register_menu_group, register_options_page,
     register_tool_window, tool_window, tool_window_toolbar, toolbar_state,
 };
 use rustide_workspace::{NodeId, NodeKey, NodeKind, SolutionNode, SolutionTree};
@@ -22,12 +22,12 @@ use crate::{
     context_menu::context_menu,
     expansion::Expansion,
     explorer_commands::{
-        ADD_NEW_FOLDER, ADD_NEW_ITEM, ADD_PROJECT_REFERENCE, BACK, CANCEL_NEW_ITEM, CANCEL_REFERENCES, CLEAR_SEARCH, CLOSE_SEARCH_OPTIONS, COLLAPSE_ALL,
-        COLLAPSE_ALL_DESCENDANTS, COLLAPSE_NODE, CONFIRM_NEW_ITEM, CONFIRM_REFERENCES, COPY_FULL_PATH, DELETE, EDIT_PROJECT_FILE, EXPAND_ALL_DESCENDANTS,
-        EXPAND_NODE, FILE_NESTING, FORWARD, HOME, KEY_CONTEXT, OPEN, PENDING_CHANGES_FILTER, PREVIEW_SELECTED_ITEMS, PROPERTIES, REMOVE, SEARCH, SEARCH_FOR,
-        SEARCH_OPTIONS, SEARCH_REFERENCES, SEARCH_WITHIN_EXTERNAL_ITEMS, SELECT_NODE, SELECT_REFERENCE, SELECT_STARTUP_ITEM, SET_AS_STARTUP_PROJECT,
-        SET_NEW_ITEM_NAME, SHOW_ALL_FILES, STOP_FILE_OPERATION, SWITCH_VIEWS, SYNC_WITH_ACTIVE_DOCUMENT, TOGGLE_REFERENCE, build_solution_placeholder,
-        explorer_commands,
+        ADD_EXISTING_PROJECT, ADD_NEW_FOLDER, ADD_NEW_ITEM, ADD_PROJECT_REFERENCE, ADD_PROJECT_TO_SOLUTION, BACK, CANCEL_NEW_ITEM, CANCEL_REFERENCES,
+        CLEAR_SEARCH, CLOSE_SEARCH_OPTIONS, COLLAPSE_ALL, COLLAPSE_ALL_DESCENDANTS, COLLAPSE_NODE, CONFIRM_NEW_ITEM, CONFIRM_REFERENCES, COPY_FULL_PATH,
+        DELETE, EDIT_PROJECT_FILE, EXPAND_ALL_DESCENDANTS, EXPAND_NODE, FILE_NESTING, FORWARD, HOME, KEY_CONTEXT, OPEN, PENDING_CHANGES_FILTER,
+        PREVIEW_SELECTED_ITEMS, PROPERTIES, REMOVE, SEARCH, SEARCH_FOR, SEARCH_OPTIONS, SEARCH_REFERENCES, SEARCH_WITHIN_EXTERNAL_ITEMS, SELECT_NODE,
+        SELECT_REFERENCE, SELECT_STARTUP_ITEM, SET_AS_STARTUP_PROJECT, SET_NEW_ITEM_NAME, SHOW_ALL_FILES, STOP_FILE_OPERATION, SWITCH_VIEWS,
+        SYNC_WITH_ACTIVE_DOCUMENT, TOGGLE_REFERENCE, build_solution_placeholder, explorer_commands,
     },
     explorer_search::{ExplorerSearch, SEARCHES_EXTERNAL_ITEMS},
     explorer_tree::ExplorerTree,
@@ -132,6 +132,7 @@ impl SolutionExplorer {
                     this.show_tree(changed_solution.read(context).tree(), context);
                     this.follow_references(context);
                 }),
+                context.subscribe(solution, |this, _, event: &SolutionEvent, _| this.follow_added_project(event)),
                 context.subscribe(&tree_view, |this, _, event: &TreeViewEvent, context| this.handle_tree_event(*event, context)),
                 context.observe(&providers, |this, _, context| this.refresh_sources(context)),
             ];
@@ -253,7 +254,7 @@ impl SolutionExplorer {
     }
 
     /// Says when Back, Forward and Home can run and have something to do (SETOOL-017, SETOOL-020), when something can be added (FILEOP-004, FILEOP-011), and
-    /// when a startup project can be chosen (STARTBAR-013).
+    /// when a startup project can be chosen (STARTBAR-013) or a project added (NEWPROJ-065, NEWPROJ-066).
     fn limit_commands(explorer: &Entity<Self>, app: &mut App) {
         for (id, direction) in [(BACK, SearchHistoryDirection::Back), (FORWARD, SearchHistoryDirection::Forward)] {
             let enabled = explorer.clone();
@@ -275,9 +276,14 @@ impl SolutionExplorer {
             let needs = Rc::new(move |arguments: &CommandArguments, needs_app: &App| Ok(adding.read(needs_app).needs_to_add(id, arguments, needs_app)));
             CommandDispatcher::set_agent_needs(app, id, needs);
         }
-        let enablements: [(CommandId, ExplorerEnablement); 9] = [
+        let enablements: [(CommandId, ExplorerEnablement); 10] = [
             // Without the feature that starts projects there is nothing that a startup project could be chosen for.
             (SET_AS_STARTUP_PROJECT, |_this, enabled_app| CommandDispatcher::is_implemented(enabled_app, SELECT_STARTUP_ITEM)),
+            (ADD_EXISTING_PROJECT, |this, enabled_app| {
+                CommandDispatcher::is_implemented(enabled_app, ADD_PROJECT_TO_SOLUTION)
+                    && CommandDispatcher::is_enabled(enabled_app, ADD_PROJECT_TO_SOLUTION)
+                    && this.solution_folder_of(None).is_ok()
+            }),
             (ADD_NEW_ITEM, Self::can_add_item_here),
             (ADD_NEW_FOLDER, Self::can_add_folder_here),
             (CONFIRM_NEW_ITEM, |this, enabled_app| this.check_can_confirm(enabled_app).is_ok()),
@@ -757,6 +763,32 @@ impl SolutionExplorer {
         }
     }
 
+    /// Returns the solution folder that the node with the key `key`, or else the selected one, stands for: the names from the top with `/` between them, or
+    /// `None` for the solution itself (NEWPROJ-065).
+    ///
+    /// # Errors
+    ///
+    /// Returns that the node is neither the solution nor a solution folder.
+    fn solution_folder_of(&self, key: Option<&str>) -> Result<Option<String>, String> {
+        let shown = self.shown_tree().ok_or_else(no_solution)?;
+        let node_id = match key {
+            Some(key) => self.find_node(key)?,
+            None => shown.selected().ok_or_else(no_selection)?,
+        };
+        let tree = shown.solution_tree();
+        let node = tree.node(node_id).ok_or_else(no_selection)?;
+        if node.kind() == NodeKind::Solution {
+            return Ok(None);
+        }
+        if node.kind() != NodeKind::SolutionFolder {
+            return Err(format!("{} is not a solution folder, so no project can be added to it", node.text()));
+        }
+        let above = iter::successors(Some(node), |below| tree.node(below.parent()?)).take_while(|above| above.kind() == NodeKind::SolutionFolder);
+        let mut names: Vec<&str> = above.map(SolutionNode::text).collect();
+        names.reverse();
+        Ok(Some(names.join("/")))
+    }
+
     /// Copies the selected node's full path to the clipboard.
     fn copy_selected_path(&self, context: &mut Context<'_, Self>) -> Result<(), String> {
         let path = self.shown_tree().and_then(|tree| tree.node(tree.selected()?)).and_then(SolutionNode::path).cloned();
@@ -889,6 +921,19 @@ fn set_as_startup_project(explorer: &Entity<SolutionExplorer>, arguments: &Comma
     }
 }
 
+/// Adds a project to the solution or the solution folder of the node that `arguments` name, or of the selected one, in `explorer` (NEWPROJ-050). The feature
+/// that adds projects does it: this runs its command with the solution folder, and returns the number of the operation that the command started, if any.
+fn add_existing_project(explorer: &Entity<SolutionExplorer>, arguments: &CommandArguments, app: &mut App) -> Result<Option<u64>, String> {
+    let folder = explorer.read(app).solution_folder_of(arguments.get("node"))?;
+    let named = folder.map_or_else(CommandArguments::default, |names| CommandArguments::default().with("folder", names));
+    match CommandDispatcher::run(ADD_PROJECT_TO_SOLUTION, &named, app) {
+        CommandOutcome::Started { operation } => Ok(Some(operation)),
+        CommandOutcome::Completed | CommandOutcome::Asked { .. } => Ok(None),
+        CommandOutcome::NotImplemented { message } | CommandOutcome::Failed { message } => Err(message),
+        CommandOutcome::Unknown => Err("nothing is installed that adds projects".to_owned()),
+    }
+}
+
 /// Returns the toolbar's buttons and separators that are always there, in the order they are drawn (SETOOL-001 to SETOOL-005, GITLINK-024).
 fn usual_toolbar_items(is_pending_changes_filter_on: bool) -> [ToolbarItem; 11] {
     [
@@ -925,6 +970,9 @@ fn register_command(command: Command, explorer: &Entity<SolutionExplorer>, app: 
             command,
             Rc::new(move |arguments, run_app| adding.update(run_app, |this, context| this.add_new_item(arguments, context))),
         ),
+        ADD_EXISTING_PROJECT => {
+            CommandDispatcher::register_maybe_starting(app, command, Rc::new(move |arguments, run_app| add_existing_project(&adding, arguments, run_app)))
+        }
         ADD_NEW_FOLDER => CommandDispatcher::register_starting(
             app,
             command,
