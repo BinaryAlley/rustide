@@ -4,9 +4,9 @@
 use std::{cell::Cell, path::Path, rc::Rc, slice};
 
 use gpui::App;
-use rustide_commands::{CommandArguments, CommandId, CommandOrigin};
+use rustide_commands::{AgentConnectionId, CommandArguments, CommandId, CommandOrigin};
 use rustide_text::{Bias, ByteOffset, TextVersion};
-use rustide_user_interface::{ClosedFolder, ClosedFolders, CommandDispatcher, TextSurfaceHandle};
+use rustide_user_interface::{AgentFolders, ClosedFolder, ClosedFolders, CommandDispatcher, FolderPlace, TextSurfaceHandle};
 use serde_json::{Value, json};
 
 use crate::{
@@ -274,10 +274,16 @@ fn text_surface_when_the_document_is_closed_to_agents_should_refuse_an_agent_onl
     let mut shell = SurfaceShell::new("Closed.txt", "one two").expect("the document opens");
     let path = shell.fixture.active_path().expect("a document is open");
     let folder = Path::new(&path).parent().expect("the file is in a folder").to_path_buf();
-    shell.fixture.context.update(|app| ClosedFolders::close(app, ClosedFolder::new(folder, REFUSAL)));
+    // The agent may use what is around the folder, since of a place outside it is not told that it is closed (MCPOPTIONS-062).
+    let connection = AgentConnectionId::new(1);
+    let around = folder.parent().map(|parent| FolderPlace::new(parent).follow()).expect("the folder is in another one");
+    shell.fixture.context.update(|app| {
+        AgentFolders::give(app, connection, vec![around]);
+        ClosedFolders::close(app, ClosedFolder::new(folder, REFUSAL));
+    });
     let entry = shell.fixture.context.read(|app| shell.fixture.documents.read(app).active().cloned()).expect("a document is open");
 
-    for (origin, place, expected) in [(CommandOrigin::Agent(None), 4..7, Err(REFUSAL.to_owned())), (CommandOrigin::User, 0..3, Ok(true))] {
+    for (origin, place, expected) in [(CommandOrigin::Agent(Some(connection)), 4..7, Err(REFUSAL.to_owned())), (CommandOrigin::User, 0..3, Ok(true))] {
         // Act
         let (taken, selected) = shell.update(|surface, app| {
             CommandDispatcher::run_for(app, origin, |origin_app| {

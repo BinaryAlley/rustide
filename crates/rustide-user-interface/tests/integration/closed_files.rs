@@ -88,7 +88,7 @@ fn open_file_when_an_agent_names_a_roundabout_path_outside_should_refuse_it_at_o
     let shell = FileCommandShell::new().expect("the shell can be set up");
     let [folder, elsewhere] = [(); 2].map(|()| tempfile::tempdir().expect("a temporary folder can be created"));
     shell.open_solution_in(folder.path()).expect("the solution can be written");
-    fs::create_dir(elsewhere.path().join("there")).expect("the folder can be made");
+    fs::create_dir_all(elsewhere.path().join("there")).expect("the folder can be made");
 
     for name in ["there", "missing"] {
         let path = elsewhere.path().join(name).join("..").join("notes.txt");
