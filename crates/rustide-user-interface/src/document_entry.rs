@@ -71,6 +71,8 @@ pub struct DocumentEntry {
     title: DocumentReader<SharedString>,
     /// Reads whether there are unsaved changes.
     is_dirty: DocumentReader<bool>,
+    /// Reads what would be lost with the document.
+    loss_on_closing: DocumentReader<Option<SharedString>>,
     /// Reads the automation state.
     state: DocumentReader<Value>,
     /// Starts saving.
@@ -140,7 +142,6 @@ impl DocumentEntry {
     pub fn new<V: DocumentView>(view: &Entity<V>, app: &App) -> Self {
         let title_view = view.clone();
         let dirty_view = view.clone();
-        let state_view = view.clone();
         let save_view = view.clone();
         let followed_view = view.clone();
         let caret_view = view.clone();
@@ -160,7 +161,8 @@ impl DocumentEntry {
             focus_handle: view.read(app).focus_handle(app),
             title: Rc::new(move |reader_app| title_view.read(reader_app).title()),
             is_dirty: Rc::new(move |reader_app| dirty_view.read(reader_app).is_dirty()),
-            state: Rc::new(move |reader_app| state_view.read(reader_app).state(reader_app)),
+            loss_on_closing: reader_in_app(view, V::loss_on_closing),
+            state: reader_in_app(view, V::state),
             save: Rc::new(move |decided, save_app| save_view.update(save_app, |saved, context| saved.save_over(decided, context))),
             set_disk_content: setter(view, V::set_disk_content),
             set_visibility: setter(view, V::set_visibility),
@@ -246,6 +248,11 @@ impl DocumentEntry {
     /// Returns whether the document has unsaved changes.
     pub fn is_dirty(&self, app: &App) -> bool {
         (self.is_dirty)(app)
+    }
+
+    /// Returns what the document keeps nowhere else, or `None` when closing it loses nothing but unsaved changes ([`DocumentView::loss_on_closing`]).
+    pub(crate) fn loss_on_closing(&self, app: &App) -> Option<SharedString> {
+        (self.loss_on_closing)(app)
     }
 
     /// Returns the document's automation state. Of a document from a closed folder an agent gets only the path and that the rest is withheld (MCPOPTIONS-054),
@@ -545,6 +552,12 @@ impl DocumentEntry {
 fn reader<V: DocumentView, T: 'static>(view: &Entity<V>, read: fn(&V) -> T) -> DocumentReader<T> {
     let read_view = view.clone();
     Rc::new(move |app| read(read_view.read(app)))
+}
+
+/// Returns what [`reader`] does, for a function that also reads the application.
+fn reader_in_app<V: DocumentView, T: 'static>(view: &Entity<V>, read: fn(&V, &App) -> T) -> DocumentReader<T> {
+    let read_view = view.clone();
+    Rc::new(move |app| read(read_view.read(app), app))
 }
 
 /// Returns what gives the document of `view` a value by `set`, one of the functions of a [`DocumentView`], such as one that goes to a position.

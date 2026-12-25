@@ -11,7 +11,7 @@ use gpui::{AppContext as _, Context, Task};
 use rustide_heap_snapshot::TypeNumber;
 use rustide_platform::ProcessTree;
 use rustide_process_diagnostics::SessionClock;
-use rustide_user_interface::{ActiveTheme, BackgroundDrop, ColumnSorting, ListRows as _, ListSelection, SortDirection, StatePart, share_number};
+use rustide_user_interface::{ActiveTheme, BackgroundDrop, ColumnSorting, ListRows as _, ListSelection, SortDirection, StatePart, group_digits, share_number};
 use rustide_workspace::{
     KeptHeap, MemoryComparison, MemoryComparisonState, MemoryProfiler, MemorySession, MemorySessionError, MemorySessionNews, MemorySnapshot, MemorySnapshotId,
     ProfiledProgram, ProgramListingEvent,
@@ -247,6 +247,17 @@ impl MemoryAnalysis {
     /// Returns the snapshots in the order of time (MEMPROF-030).
     pub(crate) fn snapshots(&self) -> &[MemorySnapshot] {
         self.session.as_ref().map_or(&[], |session| session.memory.snapshots())
+    }
+
+    /// Returns how many snapshots there are that can be opened and how large they are, or `None` without any (MEMPROF-100).
+    pub(crate) fn kept_snapshots_text(&self) -> Option<String> {
+        let sizes: Vec<u64> = self.snapshots().iter().filter_map(MemorySnapshot::heap).map(|heap| heap.total().bytes).collect();
+        let bytes = group_digits(&sizes.iter().fold(0, |sum: u64, size| sum.saturating_add(*size)).to_string());
+        match sizes.len() {
+            0 => None,
+            1 => Some(format!("1 snapshot, {bytes} bytes of objects")),
+            count => Some(format!("{count} snapshots, {bytes} bytes of objects")),
+        }
     }
 
     /// Returns the snapshot `id`.

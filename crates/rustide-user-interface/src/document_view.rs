@@ -68,6 +68,12 @@ pub trait DocumentView: Render + Focusable {
     /// closing the document or quitting asks first, with the save prompt, whether to save it (EDITOR-121).
     fn is_dirty(&self) -> bool;
 
+    /// Returns what the document keeps nowhere else and [`Self::save`] does not write, in a few words such as "2 snapshots, 40 MB", or `None` when nothing
+    /// would be lost. Closing the document and exiting ask first then, and only the user can give it up (MEMPROF-100).
+    fn loss_on_closing(&self, _app: &App) -> Option<SharedString> {
+        None
+    }
+
     /// Starts saving the document, and returns the task that ends with the outcome, or why it failed.
     fn save(&mut self, context: &mut Context<'_, Self>) -> Task<Result<(), String>>;
 

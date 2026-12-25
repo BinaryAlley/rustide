@@ -91,6 +91,8 @@ flowchart TB
     memory_profiler_window --> theme
     memory_profiler_window --> process_diagnostics
     memory_profiler_window --> heap_snapshot
+    memory_profiler_window --> editor
+    memory_profiler_window --> platform
     rustide --> output_window
     output_window --> user_interface
     output_window --> workspace

@@ -154,6 +154,10 @@ impl DocumentView for ProfilerDocument {
         false
     }
 
+    fn loss_on_closing(&self, app: &App) -> Option<SharedString> {
+        self.analysis.read(app).kept_snapshots_text().map(SharedString::from)
+    }
+
     fn save(&mut self, _context: &mut Context<'_, Self>) -> Task<Result<(), String>> {
         Task::ready(Ok(()))
     }

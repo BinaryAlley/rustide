@@ -69,6 +69,7 @@ mod list_scroll_bar;
 mod loading_document_view;
 mod log_lines;
 mod long_lines;
+mod losing_by_closing;
 mod main_window;
 mod main_window_place;
 mod menu_groups;

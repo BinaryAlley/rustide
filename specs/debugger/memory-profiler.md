@@ -110,7 +110,10 @@ Each stage is useful by itself.
   snapshots (MEMPROF-030).
 - **MEMPROF-004** (stage 1) — **Three ways to open it** (decision): Debug > Memory Profiler (`debug.memory-profiler`); Take Snapshot
   and the numbers of a snapshot in Diagnostic Tools, which open this document on that snapshot; from stage 2 on, opening
-  a snapshot file as any other file. Without a session it says so and offers what MEMPROF-010 lists.
+  a snapshot file as any other file. Without a session it says so and offers the programs of MEMPROF-011. The command
+  shows the document of the program that is debugged. When that is in front already, or no program is debugged, it shows
+  the one document without a session, with the list made anew, so that another program can be chosen (decision). Take
+  Snapshot in Diagnostic Tools does the same once it is built there (DIAGTOOLS-081).
 - **MEMPROF-005** (stage 1) — **One table for DIAGTOOLS-083 and here** (decision). Where the two differ in the names of columns, those
   of MEMPROF-050 hold. The switch Show Just My Code of DIAGTOOLS-083 is the grouping and filter of MEMPROF-061 and 062.
 - **MEMPROF-006** (all stages) — **What is not built yet** is in the not-implemented red (AGENTS.md rule 30). Views that a snapshot cannot
@@ -119,7 +122,8 @@ Each stage is useful by itself.
 ### Choosing a program
 
 - **MEMPROF-010** (stage 1) — **The program of the debugging session** is used when there is one (decision). Its snapshots belong to the
-  session and stay after its end.
+  session and stay after its end. A program that is chosen from the list while it is debugged is that program too, so
+  Take Snapshot is dimmed at its pauses (decision).
 - **MEMPROF-011** (stage 1) — **Attach to a running program** (documented P17). A list shows the running .NET programs of the user: name,
   process number and start time (columns: decision). A program counts as one of .NET when its runtime offers the diagnostics connection
   (N5). A box above filters the list. Double-click or Attach begins the session (decision). A program that was started
@@ -169,6 +173,7 @@ Each stage is useful by itself.
   collection took more than 30% of the time; large objects grow fast; pinned objects in generation 0. The product does not
   say when growth is fast: Rustide takes it as twice the size within 10 seconds and at least 50 MB (decision).
 - **MEMPROF-028** (stage 1) — **After the end** of the program its snapshots stay and can be looked at (documented P1).
+  Whether a program that Rustide only attached to has ended is looked up every 2 seconds in the background (decision).
 
 ### Snapshots
 
@@ -201,7 +206,9 @@ Each stage is useful by itself.
   (DIAGTOOLS-114). Take Snapshot is dimmed and says that it works while the program runs. This limits DIAGTOOLS-081 until
   stage 4, in which a dump made from outside takes its place (decision; open question 2).
 - **MEMPROF-038** (stage 1) — **Delete** removes a snapshot with its files after a question (decision). A comparison
-  with it goes too (decision).
+  with it goes too (decision). A snapshot that has failed or is not ready to be opened goes without a question, because
+  nothing is lost with it (decision). Trying again after a failure takes a new snapshot, and the tile that says why the
+  first one failed stays until it is deleted (decision).
 - **MEMPROF-039** (stage 1) — **Only one at a time** for one program (decision). A runtime that does not begin within 30 seconds, as in
   DIAGTOOLS-114, or sends no more for 60 seconds, has failed: the tile says which. The time as a whole has no limit.
   All memory sessions together work on one snapshot at a time, from the request until its last step has ended, so that two
@@ -220,6 +227,7 @@ Each stage is useful by itself.
   when the runtime gives them the same number, unless it tells two names for it, because it can use a number again after a
   type was unloaded (decision). Comparing runs in the background, and a new comparison ends the one before (decision).
 - **MEMPROF-042** (stage 1) — **From there on**: a number of objects is a link that opens the objects of that type in that snapshot (documented P15).
+  Double-click or Enter on the row opens those of the newer snapshot, or of the older one when the newer has none (decision).
 - **MEMPROF-043** (stage 3) — **Comparing objects one by one**, for two snapshots of one session (documented P15; picture P2): Type, Surviving, New and Dead objects,
   their difference, and the same four in bytes. New are those that came after the older snapshot, dead those that are gone in the
   newer one, surviving those in both. The difference is new less dead. A click on a number asks in which snapshot to open the set, when
@@ -236,10 +244,12 @@ Each stage is useful by itself.
 
 - **MEMPROF-050** (stage 1) — **The columns** (documented P5): Type, with the namespace after the name in a dimmer color (picture P22); Objects; Bytes, the sum of their own sizes;
   Retained Bytes, what would at least be freed if all of them were gone. The first row sums up all. It is sorted by Retained Bytes at first (documented P1).
-  Objects that nothing holds any more count in Objects and Bytes, but retain nothing (decision).
+  Objects that nothing holds any more count in Objects and Bytes, but retain nothing (decision). A type without an object is
+  not listed. The first row stays first in every order and sums up all types, also those that the filter leaves out. While
+  the retained sizes are not known, the list is sorted by Bytes in their place (decision).
 - **MEMPROF-051** (stage 1) — **Retained Bytes of a type** counts each object once: the retained sizes of those of its objects that no other object of
   the type dominates (decision). It is a lower limit: what several objects of the type hold only together is not in it,
-  which the description of the column says. The product counts that in as well (worked example on a picture of P5), and so
+  which the line of text above the list says (MEMPROF-003). The product counts that in as well (worked example on a picture of P5), and so
   does Rustide where it is asked for one set: what the set retains (MEMPROF-063) is exact.
 - **MEMPROF-052** (stage 1) — **Double-click or Enter** opens the objects of the type (documented P5). Go to Source Code in its context menu opens the declaration of a
   type of the solution (documented P23).
@@ -293,7 +303,9 @@ Each stage is useful by itself.
   menu beside it leaves out or shows only arrays, generic types, value types, types with a finalizer and the types of the
   solution. The product has signs to type for that (documented P5); a menu can be found without a manual (decision). Clear
   or Esc empties it. For objects the filter finds an address too, and the text of a string, also by regular expression
-  (documented P8).
+  (documented P8). In stage 1 the objects of one type have nothing else to be found by, so their filter finds parts of
+  the address already; and when the name of a type does not match, its namespace is searched (decision). The list of
+  running programs is filtered by name or process number.
 - **MEMPROF-063** (stage 2) — **Open What It Retains** (documented P5 to P9), a button in the block of the present subject
   (picture P22) and in the context menu of a row, opens the set of everything that would be freed with it, as a list of
   types.
@@ -413,7 +425,9 @@ Each stage is useful by itself.
   files, which the user can move to a fast drive, never beside the solution, in a new folder that only the user can look
   into. File and folder are deleted as soon as the file was read, and also after a failure or a cancellation. What a Rustide
   that crashed has left goes at the next start: only folders and files with Rustide's names for them, and only when no
-  running Rustide uses them. Closing the document drops its snapshots, after a question that names their size. From stage 2
+  running Rustide uses them. Closing the document drops its snapshots, after a question that names their size. Exiting
+  Rustide asks the same, once it is settled what happens to unsaved changes; both questions do nothing by default, and
+  without a snapshot that can be opened nothing is asked (decision). From stage 2
   on snapshots are in files, in `Rustide/memory-snapshots` in the user's cache folder, because they can be larger than the
   memory (decision).
 - **MEMPROF-101** (stage 2) — **Kept for a while** (documented P21). Snapshots of closed sessions stay in that folder. The oldest
@@ -570,7 +584,8 @@ Each stage is useful by itself.
   and 62; decision): `debug.memory-profiler`, `memory-profiler.attach`, `memory-profiler.detach`,
   `memory-profiler.take-snapshot`, `memory-profiler.cancel-snapshot`, `memory-profiler.delete-snapshot`,
   `memory-profiler.rename-snapshot`, `memory-profiler.compare`, `memory-profiler.open-type`,
-  `memory-profiler.open-object`, and one for each view.
+  `memory-profiler.open-object`, and one for each view. Beside these there are commands for the smaller steps, such as
+  filtering, sorting, choosing a snapshot for a comparison and working out the retained sizes all the same.
 - **MEMPROF-141** (stage 1) — **State** (decision): the session, the snapshots with their progress and why one failed, the
   comparison, the subject and its view, and the rows of the present table in parts
   ([../shell/reading-long-state.md](../shell/reading-long-state.md)). Paths are told as lists of type, field and address
@@ -578,7 +593,9 @@ Each stage is useful by itself.
 - **MEMPROF-142** (stage 1) — **Run Programs** is needed by an agent to attach, start, detach, collect, take or cancel a
   snapshot, set a condition and end a program (DIAGTOOLS-147, DEBUGRUN-073; decision). Deleting a snapshot, closing a
   document whose snapshots go with it, and replacing a file need **Delete Files**. The descriptions in MCPOPTIONS-022 must
-  cover this before the commands name the permissions (MCPOPTIONS-037).
+  cover this before the commands name the permissions (MCPOPTIONS-037). Until they do, only the user can do these things,
+  and an agent is told so (decision). Working out retained sizes although too little memory is free (MEMPROF-125) is for
+  the user alone in any case, because it can slow down the whole computer (decision).
 - **MEMPROF-143** (stage 1) — **What an agent reads without a permission** (decision): names of types, methods and fields,
   numbers, sizes, addresses and paths. They come from the code of the program, not from its data.
 - **MEMPROF-144** (stage 4) — **Read Program Memory**, a new permission in the group Programs, off by default,

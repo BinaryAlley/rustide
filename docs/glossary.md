@@ -563,6 +563,13 @@ this list (see `docs/technical/templates/RustConventions.md`).
   (`MemorySnapshot`). Its **kept heap** (`KeptHeap`) is in memory.
 - **News** of a memory session: what a background thread has finished for it (`MemorySessionNews`).
 - **Leftover**: the folder of a heap snapshot that a Rustide has not deleted, because it crashed.
+- **Memory analysis**: what one document of the Memory Profiler is about (`MemoryAnalysis`): a memory session, or the
+  choice of a program for one.
+- **Table** of the Memory Profiler: the running programs, the types, the objects of a type or a comparison
+  (`TableKind`). Its rows are **arranged**, which is filtered and sorted, in the background (`TableRows`).
+- **Side** of a comparison: the older of its two snapshots or the newer one (`ComparisonSide`).
+- **Loss on closing**: what a document keeps nowhere else and saving does not write (`DocumentView::loss_on_closing`),
+  such as memory snapshots. It is given up only after a question.
 
 ## Tests
 

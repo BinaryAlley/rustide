@@ -1084,6 +1084,8 @@ const QUESTIONS: &[(&str, DecidedAnswers)] = &[
     ("git.squash-commits", Some(&[("squash", &[&COMMIT]), ("cancel", &[])])),
     ("git.stage-with-markers", Some(&[("stage-anyway", &[]), ("cancel", &[])])),
     ("git.undo-changes", Some(&[("undo", &[&DISCARD_UNSAVED_WORK]), ("cancel", &[])])),
+    ("documents.lose-contents", None),
+    ("documents.lose-contents-before-exit", None),
     ("mcp.enable-all-permissions", None),
     ("memory-profiler.delete-snapshot", None),
     ("solutions.remove-missing", Some(&[("remove", &[]), ("keep", &[])])),

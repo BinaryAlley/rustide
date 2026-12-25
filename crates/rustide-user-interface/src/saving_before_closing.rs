@@ -1,12 +1,12 @@
 //! Closing a document or the solution and exiting without losing unsaved changes: the save prompt, as a question, and what follows its answers (EDITOR-081,
-//! EDITOR-121, EXITING-005, RECENTSLN-009, QUESTION-022, QUESTION-023).
+//! EDITOR-121, EXITING-005, RECENTSLN-009, QUESTION-022, QUESTION-023). What a document keeps nowhere else is asked about after that (MEMPROF-100).
 
 use std::{
     collections::{BTreeSet, HashMap},
     path::{Path, PathBuf},
 };
 
-use gpui::{App, Entity};
+use gpui::{App, Entity, SharedString};
 use rustide_commands::{CommandError, CommandId, CommandOrigin};
 
 use crate::{
@@ -66,7 +66,32 @@ const SAVE_CHANGES_BEFORE_EXIT: QuestionKind = QuestionKind {
     user_only: None,
 };
 
-/// What closes, once nothing unsaved would be lost by it.
+/// The answer that goes on and loses what documents keep nowhere else.
+const LOSE_CONTENTS: QuestionAnswer = QuestionAnswer { id: "close", permissions: &[], is_default: false, is_way_out: false };
+
+/// The answer that keeps the documents, where it is the safe one.
+const KEEP_CONTENTS: QuestionAnswer = QuestionAnswer { is_default: true, ..CANCEL };
+
+/// Why an agent cannot give up what a document keeps: no permission covers it (MCPOPTIONS-037).
+const LOSES_CONTENTS: &str = "Only the user can give up what a document keeps nowhere else, because it cannot be brought back.";
+
+/// Whether a document closes with what it keeps nowhere else (MEMPROF-100).
+const LOSE_BEFORE_CLOSING: QuestionKind = QuestionKind {
+    id: "documents.lose-contents",
+    description: "Whether a document closes although it keeps something that is nowhere else, such as memory snapshots.",
+    answers: &[LOSE_CONTENTS, KEEP_CONTENTS],
+    user_only: Some(LOSES_CONTENTS),
+};
+
+/// Whether Rustide exits although documents keep something nowhere else (MEMPROF-100).
+const LOSE_BEFORE_EXIT: QuestionKind = QuestionKind {
+    id: "documents.lose-contents-before-exit",
+    description: "Whether Rustide exits although documents keep something that is nowhere else, such as memory snapshots.",
+    answers: &[QuestionAnswer { permissions: &[&EXIT_RUSTIDE], ..LOSE_CONTENTS }, KEEP_CONTENTS],
+    user_only: Some(LOSES_CONTENTS),
+};
+
+/// What closes, once nothing would be lost by it.
 #[derive(Debug, Clone)]
 enum Left {
     /// The document at this path.
@@ -132,7 +157,7 @@ impl Unsaved {
 ///
 /// Returns [`CommandError::DuplicateId`] when one of them is already registered.
 pub(crate) fn register_saving_questions(app: &mut App) -> Result<(), CommandError> {
-    [SAVE_CHANGES, SAVE_CHANGES_BEFORE_EXIT, CHANGED_ON_DISK, SAVE_OVER_CHANGES, SAVE_OVER_CHANGES_BEFORE_EXIT]
+    [SAVE_CHANGES, SAVE_CHANGES_BEFORE_EXIT, CHANGED_ON_DISK, SAVE_OVER_CHANGES, SAVE_OVER_CHANGES_BEFORE_EXIT, LOSE_BEFORE_CLOSING, LOSE_BEFORE_EXIT]
         .into_iter()
         .try_for_each(|kind| QuestionService::register(app, kind).map_err(|_| CommandError::DuplicateId { id: CommandId::new(kind.id) }))
 }
@@ -210,14 +235,24 @@ impl Leaving {
         self.documents.read(app).documents().into_iter().any(|entry| entry.closes_with_solution(app))
     }
 
+    /// Returns the documents that go, in tab order: the one that closes, those that close with the solution, or all when Rustide exits.
+    fn documents_that_go<'app>(&self, app: &'app App) -> impl Iterator<Item = &'app DocumentEntry> {
+        self.documents.read(app).documents().into_iter().filter(|entry| match &self.left {
+            Left::Document(path) => entry.path() == path,
+            Left::Solution(_) => entry.closes_with_solution(app),
+            Left::Rustide => true,
+        })
+    }
+
+    /// Returns the names of those of them that keep something nowhere else, each with what that is.
+    fn losses(&self, app: &App) -> Vec<(SharedString, SharedString)> {
+        self.documents_that_go(app).filter_map(|entry| Some((entry.title(app), entry.loss_on_closing(app)?))).collect()
+    }
+
     /// Returns what has unsaved changes that would be lost: in the document that closes, or, when the solution closes or Rustide exits, in any document and in
     /// the solution and project files.
     fn unsaved(&self, app: &App) -> Unsaved {
-        let is_left = |entry: &DocumentEntry| match &self.left {
-            Left::Document(path) => entry.path() == path,
-            Left::Solution(_) | Left::Rustide => true,
-        };
-        let documents = self.documents.read(app).documents().into_iter().filter(|entry| is_left(entry) && entry.is_dirty(app)).cloned().collect();
+        let documents = self.documents_that_go(app).filter(|entry| entry.is_dirty(app)).cloned().collect();
         let files = match &self.left {
             Left::Solution(_) | Left::Rustide => changed_files(app),
             Left::Document(_) => Vec::new(),
@@ -232,14 +267,14 @@ impl Leaving {
     /// Returns why it could not ask, or why an agent cannot go on.
     pub(crate) fn check_can_go_on(&self, app: &mut App) -> Result<(), String> {
         let unsaved = self.unsaved(app);
-        if unsaved.is_empty() {
+        if unsaved.is_empty() && self.losses(app).is_empty() {
             return Ok(());
         }
         QuestionService::check_can_ask(app).map_err(|error| error.to_string())?;
         unsaved.check_access(app)
     }
 
-    /// Closes what is left when nothing unsaved would be lost, and asks otherwise.
+    /// Closes what is left when nothing would be lost, and asks otherwise: first about unsaved changes, and then about what documents keep nowhere else.
     ///
     /// # Errors
     ///
@@ -247,7 +282,7 @@ impl Leaving {
     pub(crate) fn leave_or_ask(self, app: &mut App) -> Result<(), String> {
         let unsaved = self.unsaved(app);
         if unsaved.is_empty() {
-            return self.leave(app);
+            return self.leave_or_ask_about_losses(BTreeSet::new(), app);
         }
         QuestionService::check_can_ask(app).map_err(|error| error.to_string())?;
         unsaved.check_access(app)?;
@@ -303,9 +338,50 @@ impl Leaving {
             StatusMessage::set(app, message);
         } else if answer == SAVE.id {
             self.save_and_leave(unsaved, app);
-        } else if let Err(message) = self.leave(app) {
+        } else if let Err(message) = self.leave_or_ask_about_losses(asked.clone(), app) {
             StatusMessage::set(app, message);
         }
+    }
+
+    /// Closes what is left when nothing is lost that is nowhere else, and asks otherwise (MEMPROF-100). The unsaved changes of the files at `given_up` are given
+    /// up already.
+    ///
+    /// # Errors
+    ///
+    /// Returns why it could not ask, or why another solution cannot be opened now.
+    fn leave_or_ask_about_losses(self, given_up: BTreeSet<PathBuf>, app: &mut App) -> Result<(), String> {
+        let losses = self.losses(app);
+        if losses.is_empty() {
+            return self.leave(app);
+        }
+        let (kind, title, label) = match &self.left {
+            Left::Document(_) => (LOSE_BEFORE_CLOSING, "Close Document", "Close"),
+            Left::Solution(_) => (LOSE_BEFORE_CLOSING, "Close Solution", "Close"),
+            Left::Rustide => (LOSE_BEFORE_EXIT, "Exit Rustide", "Exit"),
+        };
+        let question = Question {
+            kind: kind.id,
+            origin: self.origin,
+            title: title.into(),
+            text: "What is listed here is kept in the memory of Rustide only and will be lost.".into(),
+            items: losses.iter().map(|(name, loss)| QuestionItem::new(name.clone()).with_detail(loss.clone())).collect(),
+            note: None,
+            labels: vec![(LOSE_CONTENTS.id, label.into()), (KEEP_CONTENTS.id, "Cancel".into())],
+        };
+        let checked = self.clone();
+        let check = move |_: &'static str, check_app: &mut App| checked.check_may_go_on(check_app);
+        let answered = move |answer: &'static str, answer_app: &mut App| {
+            if answer != LOSE_CONTENTS.id || !self.is_still_there(answer_app) {
+                return;
+            }
+            // Something else may be lost by now (QUESTION-022).
+            if self.losses(answer_app) != losses || self.unsaved(answer_app).paths() != given_up {
+                self.leave_or_show_why_not(answer_app);
+            } else if let Err(message) = self.leave(answer_app) {
+                StatusMessage::set(answer_app, message);
+            }
+        };
+        QuestionService::ask_with_check(app, question, check, answered).map(drop).map_err(|error| error.to_string())
     }
 
     /// Saves `unsaved`, then looks again: what was changed while the files were written is asked about, and nothing closes before (QUESTION-023). When a save
@@ -362,8 +438,8 @@ impl Leaving {
                 }
             }
             Left::Solution(closing) => {
-                let (expected, leaving) = (self.unsaved(app).paths(), self.clone());
-                if !closing.look_first(move |found_app| leaving.leave_if_still(&expected, found_app), app) {
+                let (expected, losses, leaving) = (self.unsaved(app).paths(), self.losses(app), self.clone());
+                if !closing.look_first(move |found_app| leaving.leave_if_still(&expected, &losses, found_app), app) {
                     closing.leave(&self.documents, app)?;
                 }
             }
@@ -372,11 +448,11 @@ impl Leaving {
         Ok(())
     }
 
-    /// Closes the solution when the files at `expected`, and no others, are still the ones whose changes are lost by that, and otherwise asks again
-    /// (QUESTION-022). For the time after a look at the disk.
-    fn leave_if_still(self, expected: &BTreeSet<PathBuf>, app: &mut App) {
+    /// Closes the solution when the files at `expected`, and no others, are still the ones whose changes are lost by that, and `losses` is still all else that
+    /// is lost, and otherwise asks again (QUESTION-022). For the time after a look at the disk.
+    fn leave_if_still(self, expected: &BTreeSet<PathBuf>, losses: &[(SharedString, SharedString)], app: &mut App) {
         let Left::Solution(closing) = &self.left else { return };
-        if self.unsaved(app).paths() != *expected {
+        if self.unsaved(app).paths() != *expected || self.losses(app) != losses {
             self.leave_or_show_why_not(app);
         } else if let Err(message) = closing.leave(&self.documents, app) {
             StatusMessage::set(app, message);

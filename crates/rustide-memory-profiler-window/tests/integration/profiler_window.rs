@@ -6,8 +6,9 @@ use gpui::{
     Context, Entity, IntoElement, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render, Styled as _,
     VisualTestContext, Window, div, point, px, size,
 };
+use rustide_commands::CommandOutcome;
 use rustide_process_diagnostics::fixtures::{FakeHeapRuntime, FakeHeapStep};
-use rustide_user_interface::DocumentWell;
+use rustide_user_interface::{DocumentWell, StateRegistry};
 use rustide_workspace::fixtures::FakeMemoryProfiler;
 use serde_json::{Value, json};
 
@@ -203,6 +204,39 @@ fn simulate_mouse_move_when_the_splitter_is_dragged_should_give_the_snapshots_mo
     // Assert
     let after = middle_of(&mut window, "memory-profiler-splitter");
     assert!(share() > before && after.x > from.x, "{before} {after:?}");
+}
+
+/// Covers MEMPROF-100: closing the document asks before the snapshots go with it, and names their size.
+#[test]
+fn close_document_when_there_are_snapshots_should_ask_first() {
+    // Arrange
+    let shell = profiling(&FakeHeapStep::small_heap());
+    shell.run("memory-profiler.take-snapshot", &[]);
+    shell.settle();
+
+    // Act
+    let outcome = shell.run("window.close-document", &[]);
+    let asked = shell.context.read(|app| StateRegistry::read(app, "shell.question")).unwrap_or_default();
+    shell.answer(&outcome, "close");
+    let left = shell.context.read(|app| shell.documents.read(app).documents().len());
+
+    // Assert
+    assert!(matches!(outcome, CommandOutcome::Asked { .. }), "{outcome:?}");
+    let loss = asked.pointer("/items/0/detail").and_then(Value::as_str).map(str::to_owned);
+    assert_eq!((loss.as_deref(), left), (Some("1 snapshot, 200,056 bytes of objects"), 0), "{asked}");
+}
+
+/// Covers MEMPROF-100: a document without a snapshot that could be opened closes at once.
+#[test]
+fn close_document_when_there_is_nothing_to_lose_should_ask_nothing() {
+    // Arrange
+    let shell = profiling(&FakeHeapStep::small_heap());
+
+    // Act
+    let outcome = shell.run("window.close-document", &[]);
+
+    // Assert
+    assert_eq!((outcome, shell.context.read(|app| shell.documents.read(app).documents().len())), (CommandOutcome::Completed, 0));
 }
 
 /// What Rustide could not do shows in the document too.

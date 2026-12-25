@@ -17,6 +17,8 @@ pub(crate) struct FakeDocumentView {
     pub(crate) is_file: bool,
     /// Whether it has unsaved changes.
     pub(crate) is_dirty: bool,
+    /// What would be lost with it when it closes.
+    pub(crate) loss_on_closing: Option<&'static str>,
     /// What saving returns.
     pub(crate) save_outcome: Result<(), String>,
     /// How many times it was saved.
@@ -40,6 +42,7 @@ impl FakeDocumentView {
             path: path.to_path_buf(),
             is_file: true,
             is_dirty: false,
+            loss_on_closing: None,
             save_outcome: Ok(()),
             saves: 0,
             disk_mark: None,
@@ -106,6 +109,10 @@ impl DocumentView for FakeDocumentView {
 
     fn state(&self, _app: &App) -> Value {
         json!({ "saves": self.saves })
+    }
+
+    fn loss_on_closing(&self, _app: &App) -> Option<SharedString> {
+        self.loss_on_closing.map(SharedString::from)
     }
 
     fn caret_position(&self) -> Option<TextPosition> {
