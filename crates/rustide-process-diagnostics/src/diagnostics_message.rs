@@ -1,14 +1,25 @@
 //! The [`DiagnosticsAnswer`] type and the messages of the diagnostics protocol of the .NET runtime that Rustide uses.
 
+use std::{
+    char::{REPLACEMENT_CHARACTER, decode_utf16},
+    slice::ChunksExact,
+};
+
 use crate::{byte_cursor::ByteCursor, described_event::RUNTIME_PROVIDER, trace_end::TraceEnd};
 
 /// What every message begins with: the name and version of the protocol.
 const MAGIC: &[u8; 14] = b"DOTNET_IPC_V1\0";
 /// The length of the header of a message.
 const HEADER_LENGTH: usize = 20;
+/// The length of what the answer about a process begins with: its number, and a number of 16 bytes that no other process has.
+const PROCESS_IDENTITY_LENGTH: usize = 24;
 
 /// The set of commands for streams of events.
 const EVENT_PIPE: u8 = 2;
+/// The set of commands for the process.
+const PROCESS: u8 = 4;
+/// The command that asks about the process, in the form that also tells the name of its entry assembly. A runtime knows it since .NET 6.
+const PROCESS_DETAILS: u8 = 4;
 /// The command that stops a stream.
 const STOP_TRACING: u8 = 1;
 /// The command that starts a stream and says whether the runtime should describe all its code at the end, which Rustide does not need.
@@ -89,7 +100,7 @@ pub(crate) fn snapshot_request() -> Vec<u8> {
     payload.extend(0_u32.to_le_bytes());
     // The program waits as long as there is no room.
     payload.extend(1_u32.to_le_bytes());
-    message(COLLECT_TRACING_WITH_WAITING, &payload)
+    message((EVENT_PIPE, COLLECT_TRACING_WITH_WAITING), &payload)
 }
 
 /// Returns the message that asks for the same as [`snapshot_request`] in the form that every runtime knows. Events that do not fit are lost.
@@ -109,7 +120,7 @@ fn collect_message(megabytes: u32, keywords: u64, level: u32) -> Vec<u8> {
     payload.extend(NETTRACE_FORMAT.to_le_bytes());
     payload.push(0);
     payload.extend(provider(keywords, level));
-    message(COLLECT_TRACING, &payload)
+    message((EVENT_PIPE, COLLECT_TRACING), &payload)
 }
 
 /// Returns the part of a request that names the runtime's own events with `keywords` up to `level`, and no others.
@@ -128,7 +139,33 @@ fn provider(keywords: u64, level: u32) -> Vec<u8> {
 
 /// Returns the message that asks the runtime to stop the stream `session`.
 pub(crate) fn stop_request(session: u64) -> Vec<u8> {
-    message(STOP_TRACING, &session.to_le_bytes())
+    message((EVENT_PIPE, STOP_TRACING), &session.to_le_bytes())
+}
+
+/// Returns the message that asks the runtime about its process.
+pub(crate) fn process_request() -> Vec<u8> {
+    message((PROCESS, PROCESS_DETAILS), &[])
+}
+
+/// Reads the runtime's answer to [`process_request`] and returns the name of the entry assembly, which is empty when there is none. `read` is as for
+/// [`parse_answer`]. The answer also has the command line of the program, which can hold secrets and is not kept (MEMPROF-145).
+///
+/// # Errors
+///
+/// Returns [`TraceEnd::Unreadable`] when the runtime does not know the command or its answer is not as the protocol describes it, and what `read` returns.
+pub(crate) fn parse_entry_assembly(read: impl FnMut(usize) -> Result<Vec<u8>, TraceEnd>) -> Result<String, TraceEnd> {
+    let (command, payload) = read_message(read)?;
+    if command != (SERVER, DONE) {
+        return Err(TraceEnd::Unreadable("its answer is none"));
+    }
+    let mut details = ByteCursor::new(&payload);
+    details.bytes(PROCESS_IDENTITY_LENGTH)?;
+    // The command line, the operating system and the kind of processor.
+    for _ in 0..3 {
+        let _skipped: ChunksExact<'_, u8> = counted_units(&mut details)?;
+    }
+    let units = counted_units(&mut details)?.map(|unit| u16::from_le_bytes(unit.try_into().unwrap_or_default()));
+    Ok(decode_utf16(units.take_while(|unit| *unit != 0)).map(|character| character.unwrap_or(REPLACEMENT_CHARACTER)).collect())
 }
 
 /// Reads the runtime's answer to the request for events. `read` returns as many bytes as it is asked for, and has read no more than that.
@@ -136,15 +173,8 @@ pub(crate) fn stop_request(session: u64) -> Vec<u8> {
 /// # Errors
 ///
 /// Returns [`TraceEnd::Unreadable`] when the answer is not as the protocol describes it, and what `read` returns.
-pub(crate) fn parse_answer(mut read: impl FnMut(usize) -> Result<Vec<u8>, TraceEnd>) -> Result<DiagnosticsAnswer, TraceEnd> {
-    let header = read(HEADER_LENGTH)?;
-    let mut fields = ByteCursor::new(&header);
-    if fields.bytes(MAGIC.len())? != MAGIC {
-        return Err(TraceEnd::Unreadable("its answer has another protocol"));
-    }
-    let size = usize::from(fields.short()?);
-    let command = (fields.byte()?, fields.byte()?);
-    let payload = read(size.checked_sub(HEADER_LENGTH).ok_or(TraceEnd::Unreadable("its answer has an impossible size"))?)?;
+pub(crate) fn parse_answer(read: impl FnMut(usize) -> Result<Vec<u8>, TraceEnd>) -> Result<DiagnosticsAnswer, TraceEnd> {
+    let (command, payload) = read_message(read)?;
     let mut details = ByteCursor::new(&payload);
     match command {
         (SERVER, DONE) => Ok(DiagnosticsAnswer::Collecting { session: details.long()? }),
@@ -156,10 +186,29 @@ pub(crate) fn parse_answer(mut read: impl FnMut(usize) -> Result<Vec<u8>, TraceE
     }
 }
 
-/// Returns the message with the command `command` for streams of events and with `payload`.
-fn message(command: u8, payload: &[u8]) -> Vec<u8> {
+/// Returns the message with `command`, which is a set of commands and the number in it, and with `payload`.
+fn message((set, number): (u8, u8), payload: &[u8]) -> Vec<u8> {
     let size = u16::try_from(HEADER_LENGTH + payload.len()).unwrap_or(u16::MAX);
-    [MAGIC.as_slice(), &size.to_le_bytes(), &[EVENT_PIPE, command, 0, 0], payload].concat()
+    [MAGIC.as_slice(), &size.to_le_bytes(), &[set, number, 0, 0], payload].concat()
+}
+
+/// Reads a message and returns its command and its payload.
+fn read_message(mut read: impl FnMut(usize) -> Result<Vec<u8>, TraceEnd>) -> Result<((u8, u8), Vec<u8>), TraceEnd> {
+    let header = read(HEADER_LENGTH)?;
+    let mut fields = ByteCursor::new(&header);
+    if fields.bytes(MAGIC.len())? != MAGIC {
+        return Err(TraceEnd::Unreadable("its answer has another protocol"));
+    }
+    let size = usize::from(fields.short()?);
+    let command = (fields.byte()?, fields.byte()?);
+    let payload = read(size.checked_sub(HEADER_LENGTH).ok_or(TraceEnd::Unreadable("its answer has an impossible size"))?)?;
+    Ok((command, payload))
+}
+
+/// Reads a text that begins with its length, and returns its units of UTF-16, of two bytes each.
+fn counted_units<'message>(fields: &mut ByteCursor<'message>) -> Result<ChunksExact<'message, u8>, TraceEnd> {
+    let count = fields.number()?;
+    fields.entries(count, 2)
 }
 
 #[cfg(test)]

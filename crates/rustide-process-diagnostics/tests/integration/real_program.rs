@@ -13,6 +13,7 @@ use std::{
 use rustide_process_diagnostics::{
     CollectedGeneration, DiagnosticSource, HeapBlock, HeapPart, HeapSnapshotCapture, ObjectAddress, ProcessDiagnostics, ProcessDiagnosticsError,
     ProcessDiagnosticsEvent, RuntimeTypeId, SessionClock, ToldGeneration, ToldHeap, ToldObject, ToldRoot, ToldRootKind, ToldType, UsageMeasurement,
+    entry_assembly_file,
     fixtures::{DrivenEvents, DrivenHeapSnapshot, FakeTrace, FakeTraceEvent},
 };
 
@@ -291,6 +292,28 @@ fn start_when_a_real_program_answers_for_its_runtime_should_go_on_with_memory_an
         assert_eq!(failure(DiagnosticSource::ProcessUsage), None, "case: {case}");
         assert!(goes_on && is_still_running && status.success(), "case: {case}, {status}");
     }
+}
+
+/// Covers MEMPROF-011 with a real runtime: a program that was started with `dotnet` is known by its own file as long as it runs.
+#[test]
+fn entry_assembly_file_when_a_real_program_was_started_with_dotnet_should_return_its_own_file() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a folder for the program can be made");
+    let assembly = build_program(folder.path(), PROGRAM).expect("the program is built");
+    let mut program = Command::new(dotnet()).arg(&assembly).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().expect("the program starts");
+    let mut input = program.stdin.take().expect("the input is piped");
+    let mut output = BufReader::new(program.stdout.take().expect("the output is piped"));
+    writeln!(input, "nothing").expect("the program reads its input");
+    output.read_line(&mut String::new()).expect("the program answers");
+
+    // Act
+    let while_it_runs = entry_assembly_file(program.id());
+    drop(input);
+    program.wait().expect("the program ends");
+    let after_its_end = entry_assembly_file(program.id());
+
+    // Assert
+    assert_eq!((while_it_runs.as_deref(), after_its_end), (Some("Measured.dll"), None));
 }
 
 /// The heap of a real program, as a snapshot tells it.

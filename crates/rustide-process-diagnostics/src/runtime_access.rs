@@ -113,7 +113,7 @@ impl<'watch> RuntimeAccess<'watch> {
     }
 
     /// Connects to the runtime, or returns `None` when it does not listen or has no room.
-    fn connect(self) -> Option<RuntimeStream<'watch>> {
+    pub(crate) fn connect(self) -> Option<RuntimeStream<'watch>> {
         match self.process.connect() {
             Ok(connection) => Some(RuntimeStream::new(connection, self)),
             Err(error) => {

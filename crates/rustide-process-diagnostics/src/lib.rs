@@ -8,6 +8,7 @@ mod described_event;
 mod diagnostic_source;
 mod diagnostics_message;
 mod drive_space;
+mod entry_assembly;
 mod error;
 mod event_block;
 mod event_numbers;
@@ -69,6 +70,7 @@ mod usage_watch;
 
 pub use collected_generation::CollectedGeneration;
 pub use diagnostic_source::DiagnosticSource;
+pub use entry_assembly::entry_assembly_file;
 pub use error::{HeapSnapshotError, ProcessDiagnosticsError};
 pub use garbage_collection::GarbageCollection;
 pub use heap_block::HeapBlock;
