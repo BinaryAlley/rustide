@@ -4,7 +4,7 @@ use std::ops::Range;
 
 use rustide_text::{ByteOffset, TextSnapshot};
 
-use crate::{DeclaredName, NavigationOutline, StructureRegion, TextBlock};
+use crate::{DeclaredName, NamedValue, NavigationOutline, StructureRegion, TextBlock};
 
 /// The extension point that finds the structure of a text: its collapsible regions, for the outlining glyphs and the structure guides, its declarations, to
 /// which a search can be limited, and its comments, in which the Task List looks for tasks. A language service contributes one for its languages. It runs on
@@ -49,6 +49,14 @@ pub trait StructureProvider: Send + Sync {
     /// others the place is its head alone. The provider may parse the whole text for this: it is asked on a background thread when the user sets a
     /// breakpoint, never while the user types.
     fn pause_places(&self, _snapshot: &TextSnapshot) -> Option<Vec<Range<ByteOffset>>> {
+        None
+    }
+
+    /// Returns the value that the name at `position` of `snapshot` stands for while a program is paused at the statement that begins at `statement`, or `None`
+    /// when nothing there names one, or when it is not certain that it is one of the function that the program is in (VARIABLES-101, VARIABLES-102). The
+    /// provider goes by the meaning of the code as far as the syntax tells it, and never by the letters alone. It may parse the whole text for this: it is
+    /// asked on a background thread, once each time the pointer has rested on a name during a pause.
+    fn named_value(&self, _snapshot: &TextSnapshot, _position: ByteOffset, _statement: ByteOffset) -> Option<NamedValue> {
         None
     }
 }
