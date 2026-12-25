@@ -1,6 +1,5 @@
 //! Hostile-input tests for what an agent may do when it exports and imports breakpoints (specs/debugger/breakpoints.md, BREAKPOINT-071 to BREAKPOINT-073,
-//! BREAKPOINT-076 and BREAKPOINT-078, with ADR 0006 and AGENTS.md rule 63). They were written from the specification by a test author (AGENTS.md rule 48),
-//! while the four commands were for the user only: they wait for the commands to be opened to agents.
+//! BREAKPOINT-076 and BREAKPOINT-078, with ADR 0006 and AGENTS.md rule 63). They were written from the specification by a test author (AGENTS.md rule 48).
 
 use std::{collections::BTreeMap, fs};
 

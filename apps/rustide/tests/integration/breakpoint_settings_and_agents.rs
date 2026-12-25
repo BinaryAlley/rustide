@@ -1,7 +1,6 @@
 //! Hostile-input tests for what an agent may do with the settings of a breakpoint: its conditions, its message, whether it is switched off once hit, and the
 //! breakpoint that it waits for (specs/debugger/breakpoints.md, BREAKPOINT-080, BREAKPOINT-086 to BREAKPOINT-089, with ADR 0006 and AGENTS.md rule 63). They
-//! were written from the specification by a test author (AGENTS.md rule 48), while the four commands were for the user only: those that run one wait for the
-//! commands to be opened to agents.
+//! were written from the specification by a test author (AGENTS.md rule 48).
 
 use std::fs;
 

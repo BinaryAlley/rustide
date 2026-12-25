@@ -183,7 +183,8 @@ those of [running-and-stepping.md](running-and-stepping.md).
   - When a breakpoint waits for one that the agent may not use, `debug.set-breakpoint-dependency` is refused for it, also to clear it, so that a setting
     of the user is not lost unseen. A circle through such a breakpoint is refused in the same words, which name nothing: "Only the user can change what this
     breakpoint waits for." That something is there may be told, what it is may not (decision, 2026-12-25).
-  - The refusal about a file comes before the one about a permission (decision, 2026-12-25).
+  - A permission that a command always needs is asked for before anything else (ADR 0006, MCPOPTIONS-040), as for the conditions and the action. Where the need
+    depends on the breakpoint or on what a file says, the refusal about a file comes first, and the one about a hidden breakpoint comes last (decision, 2026-12-25).
 - **BREAKPOINT-089** (stage 2) — **State** (decision). An entry of `debug.breakpoints` has, only where the breakpoint has them,
   `expression` with `when`, `hitCondition` with `hits` and `count`, `message` with `continue`, `isDisabledOnceHit`, and `waitsFor`
   with file and line. When an agent may not use the file of the awaited breakpoint, `waitsFor` is left out.
