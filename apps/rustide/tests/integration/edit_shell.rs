@@ -243,7 +243,7 @@ pub(crate) fn told_by(outcome: &CommandOutcome) -> String {
 /// # Errors
 ///
 /// Returns that there is no client of a language host, or that Rustide does not give up.
-fn wait_for_the_end_of_the_language_host(context: &TestAppContext, folder: &Path) -> Result<(), &'static str> {
+pub(crate) fn wait_for_the_end_of_the_language_host(context: &TestAppContext, folder: &Path) -> Result<(), &'static str> {
     let host = context.read(LanguageHost::client).ok_or("the workbench has no language host")?;
     let has_given_up = (0..MOST_STARTS).any(|_| {
         let answer = context.foreground_executor().block_test(host.evaluate_project(folder, &folder.join("Missing.csproj")));
