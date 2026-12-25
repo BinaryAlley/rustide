@@ -351,6 +351,7 @@ not captured.
   is no longer needed is cancelled: when the text has changed, when the document is closed, and when a newer request takes
   its place (AGENTS.md rule 26). A request that fails is repeated by the rules of SYNTAX-083 and changes no color. If the
   language host is slow, hangs or has ended, the document is colored and edited as usual, only without new fading.
+  When a peek view shows the document too, only the editor of the document asks, as DIAG-012 says (decision, 2026-12-25).
 - **SYNTAX-088** — **Fading moves with its text** (decision, 2026-12-24). An edit removes the fading of every piece that it
   touches, at once; the other pieces move along with their text. An edit touches a piece when it changes something inside it
   or directly at one of its ends. An answer for an older version is moved forward to the current one by the same rule, or

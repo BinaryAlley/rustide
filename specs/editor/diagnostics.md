@@ -65,7 +65,9 @@ The work comes in stages:
 - **DIAG-011** — An edit in **another open document** can change what is wrong in this one. A document on screen is therefore asked for again
   when another one was edited, after the quiet time, and a hidden one when it is shown (decision).
 - **DIAG-012** — A request whose answer is no longer needed is cancelled: when the text has changed, when the document is closed, and
-  when a newer request takes its place (AGENTS.md rule 26). There is at most one at a time for a document.
+  when a newer request takes its place (AGENTS.md rule 26). There is at most one at a time for a document, also when a peek view
+  shows the document too (PEEK-006): only the editor of the document asks, and the view takes over what that one is told.
+  A document that no tab shows is asked for as long as a peek view on screen shows it (decision, 2026-12-25).
 - **DIAG-013** — A request that fails is repeated by the rules of SYNTAX-083: three failures in a row are the last. What is shown stays.
 - **DIAG-014** — Nothing waits for diagnostics: not typing, colors, fading, completion or the box of a symbol, in the frontend or in the
   language host (AGENTS.md rule 24). The host finds them in the background, and gives way to requests that somebody waits for
@@ -87,7 +89,8 @@ The work comes in stages:
 ### The lines (stage 1)
 
 - **DIAG-022** — **A wavy line** runs under the text of each diagnostic (documented). On a place of several lines it runs under each
-  of them, from the first character of the line that is not white space to the last one (decision).
+  of them, from the first character of the line that is not white space to the last one (decision). It stays directly under the
+  text at every line spacing (LINESPACE-002), and does not go down with the bottom of the row (decision, 2026-12-25).
 - **DIAG-023** — **An empty place**, or one that holds only white space or a line break, is shown under the character before it on
   its line; at the beginning of a line under the one behind it; on an empty line under the width of one character (decision).
 - **DIAG-024** — **Colors** are tokens of our own: errors THEMEDARK-590, warnings THEMEDARK-591, messages THEMEDARK-592. Where several
@@ -104,7 +107,9 @@ The work comes in stages:
   such as `CS0103: …` (decision). The section's kind is `diagnostic`.
 - **DIAG-031** — Where there is no symbol, or the language host cannot tell about it, the box has the diagnostics alone. Its `kind` is `null`, and its `start`
   and `end` are those of the smallest place among them (decision). It opens after the same rest and does not wait for the host: the
-  symbol's sections come before those of the diagnostics when they arrive.
+  symbol's sections come before those of the diagnostics when they arrive. When the pointer has rested on the text already and no box is
+  open, because nothing was known of it, an answer that finds something there opens the box without a movement of the pointer; so it is
+  for `edit.quick-info` while it waits for the symbol (decision, 2026-12-25).
 - **DIAG-032** — What applies to the box of a symbol applies here: when it closes, its place and its look (SYMINFO-002, SYMINFO-003, SYMINFO-020 to
   SYMINFO-022). It also closes when a new answer changes the diagnostics there (decision). `edit.quick-info` opens it at the
   caret. The option of SYMINFO-030 switches it off for the pointer.

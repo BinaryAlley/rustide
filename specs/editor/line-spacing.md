@@ -20,7 +20,8 @@ values it has and what follows it. How high a row is without it says EDITOR-026.
 - **LINESPACE-003** — **What follows** (decision). Everything that is as high as a row or stands at a row follows: the margins with line numbers, change marks,
   outlining glyphs and icons, the carets, the selections, the box around the caret's line, the guide lines, marks on the text, the boxes of collapsed regions,
   the place that a press of the pointer hits, how many rows a page has, the scroll bar, and the popups that open below a row. A reference hint stays right
-  above the row of its line and keeps its own height, which follows the zoom only (REFHINT-003), because it is no row of text.
+  above the row of its line and keeps its own height, which follows the zoom only (REFHINT-003), because it is no row of text. The
+  wavy line of a diagnostic stays directly under the text, as an underline does (DIAG-022).
 - **LINESPACE-004** — **Peek view** (decision). The room of an editor between the lines keeps its height in pixels, as with the zoom (PEEK-004): it takes as
   many rows as hold that height, which are fewer the higher they are. The editor inside has the same spacing.
 - **LINESPACE-005** — **Taking effect** (decision). A change shows at once in every open editor, in both panes of a split editor and in the peek view, without
