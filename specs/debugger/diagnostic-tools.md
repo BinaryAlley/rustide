@@ -113,7 +113,8 @@ Requirements are marked **observed**, **public documentation** with the number o
   the newest data lies between two thirds and the whole of the width, and what is drawn does not move in between.
 - **DIAGTOOLS-025** (stage 1) — **The scroll bar** shows as soon as the session is longer than the view (observed).
   Moved away from the end, the view stands still, the session time goes on, and the graphs are still filled where they
-  are in view (observed). Moving it back to the end lets the view follow again (inferred).
+  are in view (observed). Moving it back to the end lets the view follow again (inferred). While the window shows no
+  session there is nothing to scroll: `diagnostic-tools.scroll-to` is refused and says so (decision, 2026-12-25).
 - **DIAGTOOLS-026** (stage 1) — **Zoom In** and **Zoom Out** halve and double the time in the view, around its middle
   (observed). Afterwards the view no longer follows after Zoom In (observed); after Zoom Out it does when the present is
   in it (inferred). The wheel does not zoom (observed without a modifier).

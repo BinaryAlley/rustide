@@ -396,9 +396,17 @@ impl DiagnosticTools {
     }
 
     /// Puts `time` at the left edge of the view (DIAGTOOLS-025).
-    pub(crate) fn scroll_to(&mut self, time: SessionTime, context: &mut Context<'_, Self>) {
+    ///
+    /// # Errors
+    ///
+    /// Returns that no session is shown.
+    pub(crate) fn scroll_to(&mut self, time: SessionTime, context: &mut Context<'_, Self>) -> Result<(), String> {
+        if !self.has_data() {
+            return Err("There is nothing to scroll, because no session is shown.".to_owned());
+        }
         self.view.scroll_to(time, self.now, self.selection.is_some());
         context.notify();
+        Ok(())
     }
 
     /// Folds `graph` away, or unfolds it (DIAGTOOLS-040).

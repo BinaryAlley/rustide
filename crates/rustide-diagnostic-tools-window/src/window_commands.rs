@@ -219,10 +219,7 @@ fn enable(app: &mut App, id: CommandId, tools: &Entity<DiagnosticTools>, is_enab
 fn register_graph_commands(app: &mut App, tools: &Entity<DiagnosticTools>) -> Result<(), CommandError> {
     let select = acting(tools, |this, arguments, context| this.select_time(TimeSpan::new(time(arguments, "start")?, time(arguments, "end")?), context));
     CommandDispatcher::register(app, Command::new(SELECT_TIME, "Select Time in Diagnostic Tools").with_parameters(STRETCH_PARAMETERS), Some(select))?;
-    let scroll = acting(tools, |this, arguments, context| {
-        this.scroll_to(time(arguments, "start")?, context);
-        Ok(())
-    });
+    let scroll = acting(tools, |this, arguments, context| this.scroll_to(time(arguments, "start")?, context));
     CommandDispatcher::register(app, Command::new(SCROLL_TO, "Scroll Diagnostic Tools").with_parameters(START_PARAMETERS), Some(scroll))?;
     let toggle = acting(tools, |this, arguments, context| {
         this.toggle_graph(GraphKind::named(argument(arguments, "graph")?)?, context);

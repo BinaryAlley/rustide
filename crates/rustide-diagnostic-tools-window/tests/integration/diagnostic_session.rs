@@ -160,6 +160,29 @@ fn scroll_to_when_run_should_stand_still_and_follow_again_at_the_end() {
     assert_eq!(shell.collected("/view/isFollowing"), true);
 }
 
+/// Covers DIAGTOOLS-025 (AGENTS.md rule 30): before the first session, and while the data of the last one is hidden, there is nothing to scroll, which the
+/// command says. After the end of a session it scrolls.
+#[test]
+fn scroll_to_when_there_is_no_session_should_refuse() {
+    // Arrange
+    let shell = DiagnosticShell::new().expect("the shell opens");
+    let scroll = || shell.run("diagnostic-tools.scroll-to", &[("start", "3000")]);
+
+    // Act
+    let before = scroll();
+    shell.run_session(100_000);
+    shell.collect(DiagnosticTools::end_session);
+    let after_the_end = scroll();
+    switch(&shell, false);
+    let while_hidden = scroll();
+
+    // Assert
+    for refused in [before, while_hidden] {
+        assert!(matches!(&refused, CommandOutcome::Failed { message } if message.contains("scroll")), "{refused:?}");
+    }
+    assert_eq!(after_the_end, CommandOutcome::Completed);
+}
+
 /// Covers DIAGTOOLS-033, DIAGTOOLS-133: a pause selects the time since the last Continue, steps move its end, and Continue drops it and follows again.
 #[test]
 fn pause_when_the_program_ran_should_select_what_it_ran() {
