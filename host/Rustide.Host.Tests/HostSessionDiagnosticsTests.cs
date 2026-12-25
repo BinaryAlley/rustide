@@ -79,6 +79,50 @@ public sealed class HostSessionDiagnosticsTests(DiagnosticsSolution solution) : 
         Assert.Empty(DiagnosticsSolution.DiagnosticsOf(after));
     }
 
+    /// <summary>
+    /// Covers DIAG-008 and DIAG-041: closing another document without saving it brings its file back, and a request about that
+    /// document, sent right before, is answered for the text it had.
+    /// </summary>
+    [Fact]
+    public async Task RunAsync_WhenAnotherDocumentIsClosedWithoutSaving_ShouldGoByItsFile()
+    {
+        // Arrange
+        solution.AssertRequestIsKnown();
+        string other = solution.PathOf("App/Twice.cs");
+        MarkedDiagnostics otherCode = MarkedDiagnostics.Parse("namespace App;\n\ninternal sealed class Twice;\n\ninternal sealed class Fresh { «error CS0246|Gone» gone; }\n");
+        MarkedDiagnostics code = MarkedDiagnostics.Parse(InClass("«error CS0246|Fresh» fresh;"));
+        ulong otherVersion = await solution.OpenAsync(other, otherCode.Text);
+        JsonNode before = await solution.FindInAsync(solution.UsePath, code.Text);
+
+        // Act
+        await solution.Host.SendAsync(DiagnosticsSolution.RequestLine(solution.NextNumber(), other, otherVersion) + "\n"
+            + JsonSerializer.Serialize(new { type = "documentClosedNotification", body = new { path = other } }));
+        JsonNode aboutOther = await solution.Host.ReceiveUntilAsync("diagnosticsResponse");
+        JsonNode after = await solution.FindInAsync(solution.UsePath, code.Text);
+
+        // Assert
+        Assert.Empty(DiagnosticsSolution.DiagnosticsOf(before));
+        JsonNode? outcome = aboutOther["outcome"];
+        Assert.NotNull(outcome);
+        Assert.Equal(otherCode.Expected, otherCode.Describe(DiagnosticsSolution.DiagnosticsOf(outcome)));
+        Assert.Equal(code.Expected, code.Describe(DiagnosticsSolution.DiagnosticsOf(after)));
+    }
+
+    /// <summary>Covers DIAG-008 and SYNTAX-083: the frontend hears that earlier answers may be different now.</summary>
+    [Fact]
+    public async Task RunAsync_WhenAChangedDocumentIsClosed_ShouldTellThatItKnowsSomethingElse()
+    {
+        // Arrange
+        string other = solution.PathOf("App/Twice.cs");
+        await solution.OpenAsync(other, "namespace App;\n\ninternal sealed class Another;\n");
+
+        // Act
+        await solution.Host.SendAsync(JsonSerializer.Serialize(new { type = "documentClosedNotification", body = new { path = other } }));
+
+        // Assert
+        await solution.Host.ReceiveUntilAsync("languageKnowledgeChangedNotification");
+    }
+
     /// <summary>Covers DIAG-004: the compiler's message comes unchanged and names what is wrong, and the address of the help is one that a browser opens.</summary>
     [Fact]
     public async Task RunAsync_WhenADiagnosticHasHelp_ShouldTellItsMessageAndAddress()

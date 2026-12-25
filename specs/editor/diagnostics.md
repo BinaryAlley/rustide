@@ -48,6 +48,10 @@ The work comes in stages:
   `System.Object`, is not known. A project that is loaded but lacks another project or package has the errors that this
   causes, as in a build. An answer says whether it is about syntax only, and so does the state, so that nobody takes the silence
   about the rest for a clean file (AGENTS.md rule 30).
+- **DIAG-008** — **A document that was closed counts with the text of its file again** (decision, 2026-12-25), in every project that has the
+  file: what was typed and not saved is gone for all other documents too, and so for their colors, completion and references. When the
+  file has another text than the document had, the language services know something else than before (SYNTAX-083), so the other
+  documents are asked for again. A file that is gone or cannot be read counts with the last text of the document.
 
 ### When it is asked for (stage 1)
 

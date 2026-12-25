@@ -34,6 +34,7 @@ internal sealed class LanguageWorkspace : IDisposable
     private Solution _looseSolution;
     private int _loadingSolutionCount;
     private readonly List<(string ProjectPath, string Path)> _addedWhileLoading = [];
+    private Task _comparisons = Task.CompletedTask;
 
     /// <summary>Creates a workspace with no solution and no open document.</summary>
     public LanguageWorkspace()
@@ -43,8 +44,8 @@ internal sealed class LanguageWorkspace : IDisposable
 
     /// <summary>
     /// Raised when the workspace knows more or something else than before, so that earlier answers may be different when
-    /// asked for again (SYNTAX-083): a solution was loaded or closed, or source files were added. Every open document is
-    /// where it belongs by then, and no lock is held.
+    /// asked for again (SYNTAX-083): a solution was loaded or closed, source files were added, or a document was closed whose
+    /// file has another text. Every open document is where it belongs by then, and no lock is held.
     /// </summary>
     public event Action? KnowledgeChanged;
 
@@ -243,7 +244,11 @@ internal sealed class LanguageWorkspace : IDisposable
         }
     }
 
-    /// <summary>Forgets the frontend's text for the document at <paramref name="path"/>.</summary>
+    /// <summary>
+    /// Forgets the frontend's text for the document at <paramref name="path"/>: in every project that has the file, the file
+    /// counts again (DIAG-008). It is read later, not by this call, and <see cref="KnowledgeChanged"/> is raised once it turns
+    /// out to have another text.
+    /// </summary>
     /// <param name="path">The absolute path of the document's file.</param>
     public void CloseDocument(string path)
     {
@@ -253,6 +258,17 @@ internal sealed class LanguageWorkspace : IDisposable
             {
                 RemoveLocked(path, document);
             }
+            ReturnToFileLocked(path, document?.Text);
+        }
+    }
+
+    /// <summary>Waits until the text of every document closed so far was compared with its file, and <see cref="KnowledgeChanged"/> raised if it is another.</summary>
+    /// <returns>A task that ends then.</returns>
+    public Task WaitForComparisonsAsync()
+    {
+        lock (_lock)
+        {
+            return _comparisons;
         }
     }
 
@@ -1005,6 +1021,53 @@ internal sealed class LanguageWorkspace : IDisposable
         {
             _looseSolution = _looseSolution.RemoveProject(document.Id.ProjectId);
         }
+    }
+
+    /// <summary>
+    /// Lets the file at <paramref name="path"/> count again in every project that has it, in place of <paramref name="lastText"/>,
+    /// and starts comparing the two. Without <paramref name="lastText"/> the document was not mirrored any more, because a
+    /// change did not fit, and the text that the solution still has takes its place.
+    /// </summary>
+    private void ReturnToFileLocked(string path, SourceText? lastText)
+    {
+        if (_solution is null)
+        {
+            return;
+        }
+        Document[] documents = [.. _solution.GetDocumentIdsWithFilePath(path).Select(_solution.GetDocument).OfType<Document>()];
+        // A text that was never loaded is not the frontend's.
+        if (documents.Length == 0 || (lastText is null && !documents[0].TryGetText(out lastText)))
+        {
+            return;
+        }
+        ClosedDocumentLoader loader = new(path, lastText);
+        foreach (Document document in documents)
+        {
+            _solution = _solution.WithDocumentTextLoader(document.Id, loader, PreservationMode.PreserveValue);
+        }
+        if (_solution.GetDocument(documents[0].Id) is { } closed)
+        {
+            _comparisons = Task.WhenAll(_comparisons, Task.Run(() => CompareWithFileAsync(closed, lastText)));
+        }
+    }
+
+    /// <summary>Raises <see cref="KnowledgeChanged"/> when <paramref name="document"/>, which goes by its file now, has another text than <paramref name="lastText"/>.</summary>
+    private async Task CompareWithFileAsync(Document document, SourceText lastText)
+    {
+        SourceText text = await document.GetTextAsync().ConfigureAwait(false);
+        if (text.ContentEquals(lastText))
+        {
+            return;
+        }
+        lock (_lock)
+        {
+            // Closing the solution has told it already.
+            if (_solution is null)
+            {
+                return;
+            }
+        }
+        KnowledgeChanged?.Invoke();
     }
 
     private void CloseSolutionLocked()

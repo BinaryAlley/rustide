@@ -37,6 +37,8 @@ internal sealed class HostSession(TextReader input, MessageWriter output, TextWr
             remainingTasks = [.. _requestTasks];
         }
         await Task.WhenAll(remainingTasks).ConfigureAwait(false);
+        // Nothing may be written once the session is over.
+        await _workspace.WaitForComparisonsAsync().ConfigureAwait(false);
         _workspace.Dispose();
     }
 
