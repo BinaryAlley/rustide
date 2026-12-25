@@ -64,12 +64,19 @@ pub(crate) struct EditorCompletion {
     description_task: Option<Task<()>>,
     /// The request for the edits that commit an item; it outlives the list, which closes as soon as the item commits.
     commit_task: Option<Task<()>>,
+    /// Whether that request has not been answered yet.
+    is_commit_waiting: bool,
 }
 
 impl EditorCompletion {
     /// Returns whether a list is open, for the key context of the list's commands.
     pub(crate) const fn is_open(&self) -> bool {
         self.open.is_some()
+    }
+
+    /// Returns whether an item was committed whose edits the language service still has to give.
+    pub(crate) const fn is_commit_waiting(&self) -> bool {
+        self.is_commit_waiting
     }
 }
 
@@ -244,6 +251,7 @@ impl EditorView {
             self.check_access(context)?;
         }
         let typed = typed_character(action, arguments);
+        let formats = self.note_formatting_trigger(action, typed);
         let previous = typed.and_then(|_| self.model()).and_then(|model| model.snapshot().character_before(model.selection().start()));
         if action == EditorAction::Edit(EditAction::InsertText) {
             match typed {
@@ -262,6 +270,9 @@ impl EditorView {
             | EditorAction::Edit(EditAction::DeleteBackward | EditAction::DeleteForward) => self.follow_word(context),
             EditorAction::View(_) | EditorAction::Outlining(_) => {}
             EditorAction::Caret(_) | EditorAction::Edit(_) => self.close_completion(context),
+        }
+        if let Some(noted) = formats {
+            self.format_after(noted, context);
         }
         Ok(())
     }
@@ -407,7 +418,7 @@ impl EditorView {
     /// Keeps the open list, or the list asked for, on the word at the caret: filters the open list by the word as it is
     /// now (COMPLETION-040, COMPLETION-044, COMPLETION-045), and closes the list or drops the request once the caret
     /// leaves the word.
-    fn follow_word(&mut self, context: &mut Context<'_, Self>) {
+    pub(crate) fn follow_word(&mut self, context: &mut Context<'_, Self>) {
         let Some(version) = self.model().map(EditorModel::version) else { return };
         if let Some(pending) = self.completion.pending.as_ref() {
             match self.word_range(pending.word) {
@@ -472,11 +483,16 @@ impl EditorView {
                 let Some(document) = self.language_document() else { return Ok(()) };
                 let request = document.commit_completion(&snapshot, item.id, character);
                 let origin = CommandDispatcher::origin(context);
+                self.completion.is_commit_waiting = true;
                 self.completion.commit_task = Some(context.spawn(async move |view, task_context| {
                     let answer = request.await;
                     let applied = task_context.update(|app| {
                         CommandDispatcher::run_for(app, origin, |origin_app| {
-                            view.update(origin_app, |this, view_context| this.apply_commit(answer, view_context))
+                            view.update(origin_app, |this, view_context| {
+                                this.completion.is_commit_waiting = false;
+                                this.apply_commit(answer, view_context);
+                                this.format_after_commit(view_context);
+                            })
                         })
                     });
                     if let Err(error) = applied {
@@ -562,8 +578,9 @@ impl EditorView {
     /// Closes the list, dropping the requests for a list and a description, which cancels them.
     pub(crate) fn close_completion(&mut self, context: &mut Context<'_, Self>) {
         let commit_task = self.completion.commit_task.take();
+        let is_commit_waiting = self.completion.is_commit_waiting;
         let was_open = self.completion.is_open();
-        self.completion = EditorCompletion { commit_task, ..EditorCompletion::default() };
+        self.completion = EditorCompletion { commit_task, is_commit_waiting, ..EditorCompletion::default() };
         if was_open {
             context.notify();
         }

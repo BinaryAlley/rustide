@@ -24,7 +24,7 @@ use rustide_editor::{
     PreparedChange, ReferenceHints, RegionIndex, Selection, SelectionMode, Selections, StepId, StructureProvider, TextToChange, TypingMode, VirtualSpace,
     ZoomLevel, offset_at_visual_column, visual_column,
 };
-use rustide_language::{LanguageDocument, LanguageService, LanguageServiceError};
+use rustide_language::{FormattingTrigger, LanguageDocument, LanguageService, LanguageServiceError};
 use rustide_platform::PathDestination;
 use rustide_syntax::{ClassificationUpdate, DocumentClassifier};
 use rustide_text::{Bias, ByteOffset, EncodingDetection, LineEnding, LineIndex, ReversibleEdits, TextEncoding, TextPosition, TextSnapshot, TextVersion};
@@ -39,6 +39,7 @@ use serde_json::{Value, json};
 use crate::{
     change_tracking::ChangeTracking,
     classified_ranges::ClassifiedRanges,
+    code_formatting::EditorFormatting,
     completion_list_view::{EditorCompletion, completion_mode_name},
     diagnostics::DiagnosticsRequests,
     editor_commands::{CaretAction, CaretTarget, EditAction, EditorAction, OutliningAction, ViewAction},
@@ -155,8 +156,9 @@ pub struct EditorView {
     /// Whether the document is on screen, as the active one, so that its answers are kept up to date without anyone asking (SYNTAX-083).
     visibility: DocumentVisibility,
     /// Follows what the language services know, the edits of other documents, and the settings of the hints, of the marks, of the box about a symbol, of the
-    /// inheritance margin and of the navigation bar, and those that the editor follows by itself.
-    _subscriptions: [Subscription; 9],
+    /// inheritance margin and of the navigation bar, and those that the editor follows by itself. The last one ends a command that formats when the
+    /// editor closes.
+    _subscriptions: [Subscription; 10],
     /// Loads the file.
     load_task: Option<Task<()>>,
     /// How the encoding of the file was found when it was opened, which goes on to count for this editor (ENCODING-006); `None` until then.
@@ -186,6 +188,8 @@ pub struct EditorView {
     pub(crate) wheel_zoom_notches: f32,
     /// The completion list and the requests behind it.
     pub(crate) completion: EditorCompletion,
+    /// The requests to format code.
+    pub(crate) formatting: EditorFormatting,
     /// The text and main caret the navigation history last heard about, to tell it what changed since
     /// (NAVHIST-020, NAVHIST-023); `None` until the file is open.
     pub(crate) navigation_point: Option<(TextSnapshot, TextPosition)>,
@@ -445,6 +449,7 @@ impl EditorView {
                 zoom_field: Self::new_zoom_field(context),
                 wheel_zoom_notches: 0.0,
                 completion: EditorCompletion::default(),
+                formatting: EditorFormatting::default(),
                 navigation_point: None,
                 is_following_pointer: false,
                 marks: EditorMarks::default(),
@@ -634,6 +639,7 @@ impl EditorView {
         document: Option<SharedLanguageDocument>,
         context: &mut Context<'_, Self>,
     ) {
+        self.stop_formatting(context);
         // First, so that the language service hears of the closed document before the one that is opened for the same file.
         self.semantics = None;
         self.unnecessary_code.reset();
@@ -713,7 +719,7 @@ impl EditorView {
     }
 
     /// Follows what changes outside the document, while the returned subscriptions are kept.
-    fn follow_surroundings(context: &mut Context<'_, Self>) -> [Subscription; 9] {
+    fn follow_surroundings(context: &mut Context<'_, Self>) -> [Subscription; 10] {
         [
             Self::follow_knowledge(context),
             Self::follow_hint_setting(context),
@@ -724,6 +730,7 @@ impl EditorView {
             Self::follow_other_documents(context),
             Self::follow_navigation_setting(context),
             Self::follow_editor_settings(context),
+            context.on_release(Self::stop_formatting),
         ]
     }
 
@@ -740,8 +747,9 @@ impl EditorView {
     /// text (SYNTAX-008): when the text changed, or the view shows text that is neither classified nor asked about,
     /// drops the request under way and asks for the lines in view after [`SEMANTIC_DELAY`]. When the language services
     /// know something else than for the last answers, it asks at once (SYNTAX-083). The counting of references, the marks of the symbol and the selected
-    /// text, the box about a symbol, the fading of unnecessary code, and the errors, warnings and messages follow too.
+    /// text, the box about a symbol, the fading of unnecessary code, and the errors, warnings and messages follow too, and a waiting command that formats.
     pub(crate) fn refresh_semantics(&mut self, context: &mut Context<'_, Self>) {
+        self.follow_formatting(context);
         self.request_semantics(SEMANTIC_DELAY, context);
         self.follow_counting(context);
         self.follow_highlights(context);
@@ -764,6 +772,16 @@ impl EditorView {
     /// Returns whether a language service's view of the document exists, which alone can answer questions about its meaning.
     pub(crate) fn has_language_document(&self) -> bool {
         self.semantics.is_some()
+    }
+
+    /// Returns whether the document's language has a formatter (FORMAT-012).
+    pub(crate) fn has_formatter(&self) -> bool {
+        self.semantics.as_ref().is_some_and(|semantics| semantics.document.has_formatter())
+    }
+
+    /// Returns whether the document's language formats code by itself after `trigger` (FORMAT-010).
+    pub(crate) fn formats_after(&self, trigger: FormattingTrigger) -> bool {
+        self.semantics.as_ref().is_some_and(|semantics| semantics.document.formats_after(trigger))
     }
 
     /// Returns whether the text in view, in either pane of a split editor, has the colors by meaning that it can get for now, of a language service that can be
@@ -1264,11 +1282,19 @@ impl EditorView {
         if let (Some(model), Some(geometry), Some(bounds)) = (self.model(), self.geometry, self.text_bounds.get()) {
             let row = self.offset_of_row(model.outlining().display_map().row_of_line(model.caret_line()));
             let shown_rows = to_float(geometry.rows_in(f32::from(bounds.size.height)));
-            if also_when_in_view || row < self.scroll_top + self.covered_height() || row + 1.0 > self.scroll_top + shown_rows {
+            if also_when_in_view || !self.is_caret_row_in_view() {
                 self.scroll_to((row - (shown_rows - 1.0) / 2.0).floor(), self.scroll_left);
             }
         }
         self.reveal_caret();
+    }
+
+    /// Returns whether the whole row of the main caret is in view, also before the text was drawn.
+    pub(crate) fn is_caret_row_in_view(&self) -> bool {
+        let (Some(model), Some(geometry), Some(bounds)) = (self.model(), self.geometry, self.text_bounds.get()) else { return true };
+        let row = self.offset_of_row(model.outlining().display_map().row_of_line(model.caret_line()));
+        let shown_rows = to_float(geometry.rows_in(f32::from(bounds.size.height)));
+        row >= self.scroll_top + self.covered_height() && row + 1.0 <= self.scroll_top + shown_rows
     }
 
     /// Scrolls so that the caret is inside the view.

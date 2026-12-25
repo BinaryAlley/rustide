@@ -213,11 +213,11 @@ fn format_when_owner_and_follower_ask_should_ask_the_document_for_the_owner_only
 
     // Act
     let owned = answer_now(document.format(&text, FormattingScope::Document, style));
-    let followed = answer_now(follower.format(&text, FormattingScope::Document, style));
+    let refused = answer_now(follower.format(&text, FormattingScope::Document, style));
 
     // Assert
     assert!(matches!(owned, Some(Ok(_))));
-    assert!(matches!(followed, Some(Err(LanguageServiceError::Outdated))));
+    assert!(matches!(refused, Some(Err(LanguageServiceError::Outdated))));
     assert_eq!(service.format_calls().len(), 1);
     assert_eq!((document.has_formatter(), follower.has_formatter()), (true, false));
     assert_eq!((document.formats_after(FormattingTrigger::Pasted), follower.formats_after(FormattingTrigger::Pasted)), (true, false));

@@ -1252,8 +1252,7 @@ captured item. Single-pixel samples as above.
   carets).
 - The option that makes Shift+Alt+arrows a box selection instead of column carets (EDITOR-103); word wrap, the scroll bar's
   map mode, bookmarks and breakpoints; Hide Selection and Stop Hiding Current (user-defined
-  regions); Format Document and Format Selection
-  (they need language services); next and previous highlighted reference.
+  regions); next and previous highlighted reference. Formatting code is in [formatting.md](formatting.md).
 - Converting a file to another encoding (how files are read and written is in [file-encodings.md](file-encodings.md)).
 - Rows higher than the text needs are in [line-spacing.md](line-spacing.md), overwriting and its item of the bottom bar in
   [overwrite-mode.md](overwrite-mode.md), and how much is selected in [selection-count.md](selection-count.md).

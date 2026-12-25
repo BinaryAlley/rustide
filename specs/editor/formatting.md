@@ -34,7 +34,8 @@ Each requirement names its source: **observed**, **documented** (public document
 - **FORMAT-004** — **Format Selection** (observed) changes only the selected lines, with the indentation the code around them asks
   for; the lines before and after stay as they are, however bad they are. In a line that is selected in part only the selected
   part changes. *With nothing selected* the product changed only the code directly at the caret (the space behind the `foreach`
-  on the next line, with the caret at a line's end). Rustide formats the line of the caret then (decision).
+  on the next line, with the caret at a line's end). Rustide formats the line of the caret then (decision). *With several
+  selections* the main one counts (decision).
 - **FORMAT-005** — **Only what differs is replaced** (decision; AGENTS.md rules 25 and 46): the change is a list of small edits, so
   marks, breakpoints and the positions of other results keep their places, and the change bar marks only lines that
   changed (the last observed).
@@ -115,7 +116,9 @@ Each requirement names its source: **observed**, **documented** (public document
   "Formatting...". When it fails, nothing changes and the status bar says why. A change of the text meanwhile cancels the
   request. An agent gets the same outcomes.
 - **FORMAT-017** — **Automation** (decision). The state of a document needs nothing new: agents read the text. Each command
-  answers with the number of lines that changed. The formatting while typing follows an agent's typed text as it does the
+  answers with the number of lines that changed: it returns the number of its operation at once, and the state
+  `editor.formatting` has the last ten operations, each with its `status` (`running`, `finished`, `cancelled` or `failed`), its
+  `changedLineCount` when it is finished and its `message` when it failed. The status bar says the same in words. The formatting while typing follows an agent's typed text as it does the
   user's, and not a text that an agent puts in as a whole: a single character is typed, a longer text is put in.
 - **FORMAT-018** — **Settings that come with this feature** (decision; AGENTS.md rule 57): the five of FORMAT-010 on the page
   Text Editor > C# > Code Style > Formatting > General. The pages Indentation, New Lines, Spacing and Wrapping
