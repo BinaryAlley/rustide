@@ -178,8 +178,12 @@ those of [running-and-stepping.md](running-and-stepping.md).
 - **BREAKPOINT-088** (stage 2) — **What agents may do** (decision; BREAKPOINT-052, ADR 0006). An agent needs **Run Programs** for
   the conditions and the action, also to clear them; for the other two commands when the breakpoint has an expression or a
   message; and to switch such a breakpoint on, with whatever command. Switching off and removing run nothing and need no
-  permission. An agent may use both breakpoints of a dependency only in files that it may use (BREAKPOINT-055). Until a Test
-  author has written the tests of these limits, the four commands are for the user only.
+  permission. An agent may use both breakpoints of a dependency only in files that it may use (BREAKPOINT-055).
+  - Only what a command really switches on counts: a breakpoint that is on already needs nothing, also in a group (decision, 2026-12-25).
+  - When a breakpoint waits for one that the agent may not use, `debug.set-breakpoint-dependency` is refused for it, also to clear it, so that a setting
+    of the user is not lost unseen. A circle through such a breakpoint is refused in the same words, which name nothing: "Only the user can change what this
+    breakpoint waits for." That something is there may be told, what it is may not (decision, 2026-12-25).
+  - The refusal about a file comes before the one about a permission (decision, 2026-12-25).
 - **BREAKPOINT-089** (stage 2) — **State** (decision). An entry of `debug.breakpoints` has, only where the breakpoint has them,
   `expression` with `when`, `hitCondition` with `hits` and `count`, `message` with `continue`, `isDisabledOnceHit`, and `waitsFor`
   with file and line. When an agent may not use the file of the awaited breakpoint, `waitsFor` is left out.
@@ -369,12 +373,13 @@ those of [running-and-stepping.md](running-and-stepping.md).
   commands of the window are harmless: an agent can set and remove each of these breakpoints anyway (BREAKPOINT-052). Only
   switching one on can need **Run Programs**, as BREAKPOINT-088 says. Of a
   breakpoint or group that is deleted for an agent, nothing outside its folders is lost.
-- **BREAKPOINT-078** (stage 1) — **Export and import for agents** are not available: `breakpoints.export-shown`,
-  `breakpoints.export-selected`, `breakpoints.import` and `debug.export-breakpoint` are for the user only. They will be
-  available when a Test author has written the tests of these limits (AGENTS.md rule 48): an agent gives a `path`, never the
+- **BREAKPOINT-078** (stage 1) — **Export and import for agents** (`breakpoints.export-shown`, `breakpoints.export-selected`,
+  `breakpoints.import` and `debug.export-breakpoint`): an agent gives a `path`, never the
   dialog; it is written or read only in the folders that the agent may use, on the disk and not by its name alone; an existing
-  file is never replaced; what is exported are only breakpoints that the agent is given; and both need **Run Programs** when
-  they touch breakpoints of files outside the folders of the agent. Import needs it also when a breakpoint of the file has an
+  file is never replaced; what is exported are only breakpoints that the agent is given; and import needs
+  **Run Programs** when any entry of the file has an expression or a message, whether or not that entry would be taken. An entry for a file that is closed to the
+  agent is left out as one outside of the solution's folder is. The file is read in the background, so a refusal that depends on what it says is told in the
+  status bar, and by the command's result where that still waits (decision, 2026-12-25). Import needs it also when a breakpoint of the file has an
   expression or a message, which runs code of the program (BREAKPOINT-088).
 - **BREAKPOINT-079** (stage 1) — **Setting** (decision). `breakpoints-window.columns` keeps the order, the widths and the
   hidden columns of the window (LISTCOL-010).
