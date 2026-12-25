@@ -20,9 +20,9 @@ use rustide_workspace::{
 use serde_json::{Map, Value, json};
 
 use crate::{
-    AgentPermissions, BreakpointService, CommandDispatcher, DebugPhase, DebugProgress, DebugServiceError, DebugStart, DebuggedModule, DebuggedProgramEvent,
-    DebuggedVariables, ExitFinisher, ExitWork, OutputService, READ_PROGRAM_OUTPUT, StateRegistry, StatusMessage, refresh_main_window_overlays,
-    register_exit_work, told_program::ToldProgram,
+    AgentPermissions, BreakpointService, ChosenFrame, CommandDispatcher, DebugPhase, DebugProgress, DebugServiceError, DebugStart, DebuggedModule,
+    DebuggedProgramEvent, DebuggedVariables, ExitFinisher, ExitWork, OutputService, READ_PROGRAM_OUTPUT, StateRegistry, StatusMessage,
+    refresh_main_window_overlays, register_exit_work, told_program::ToldProgram,
 };
 
 /// The name of the output that gets what the debugged program writes and what the debugger reports (DEBUGRUN-025).
@@ -67,7 +67,9 @@ impl Global for MainDebug {}
 /// - Whoever needs the modules that the program loads subscribes to the service, which emits a [`DebuggedModule`] for each. [`DebugService::warn`] tells the
 ///   user something about the session that did not go as wished, without stopping it.
 /// - One call of the paused thread is the current one, whose variables and statement features show: the newest, until a feature lets the user choose another
-///   one with [`DebugService::choose_frame`]. The observers are told, and read it with [`DebugService::current_frame`] (VARIABLES-060).
+///   one with [`DebugService::choose_frame`]. The observers are told, and read it with [`DebugService::current_frame`] (VARIABLES-060). Each choice is also
+///   emitted as a [`ChosenFrame`], for what brings the source of the call into view. The service does not know which files an agent may use: a command that
+///   chooses a call for somebody checks that first (DEBUGRUN-117).
 /// - [`DebugService::list_scopes`] and [`DebugService::list_variables`] ask the debugger for the variables of the paused program and return at once. The
 ///   answers are emitted as [`DebuggedVariables`], to every subscriber. An answer that comes when the program has run on is dropped (AGENTS.md rule 25).
 /// - A feature by which the user chooses the exceptions to pause at tells them with [`DebugService::set_exception_breaks`], when it is registered and on every
@@ -124,6 +126,8 @@ struct DebugRun {
     /// The place of the call that was chosen among those of the paused thread, with the number of the pause that it was chosen in (VARIABLES-060).
     chosen_frame: Option<(u64, usize)>,
 }
+
+impl EventEmitter<ChosenFrame> for DebugService {}
 
 impl EventEmitter<DebuggedModule> for DebugService {}
 
@@ -193,24 +197,37 @@ impl DebugService {
     /// Returns the current call of the paused thread: the one that was chosen in this pause, or else the newest; `None` while the program is not paused and
     /// until the debugger has listed the calls (VARIABLES-060).
     pub fn current_frame(&self) -> Option<&CallFrame> {
-        let (pause, PausedFrames::Listed { frames, .. }) = self.paused_frames()? else { return None };
-        let chosen = self.run.as_ref().and_then(|run| run.chosen_frame).filter(|(chosen_in, _)| *chosen_in == pause);
-        frames.get(chosen.map_or(0, |(_, index)| index))
+        self.placed_current_frame().map(|(_, frame)| frame)
     }
 
-    /// Makes the call at `index` of the paused thread, counted from zero for the newest, the current one until the program runs on (VARIABLES-060).
+    /// Returns the place of [`Self::current_frame`] among the calls of the paused thread, counted from zero for the newest (DEBUGRUN-112).
+    pub fn current_frame_index(&self) -> Option<usize> {
+        self.placed_current_frame().map(|(index, _)| index)
+    }
+
+    /// Makes the call at `index` of the paused thread, counted from zero for the newest, the current one until the program runs on (VARIABLES-060), and tells
+    /// the subscribers so, also when it is the current one already (DEBUGRUN-112).
     ///
     /// # Errors
     ///
-    /// Returns [`DebugServiceError::NoSuchFrame`] when the program is not paused or the debugger has listed no such call.
+    /// Returns [`DebugServiceError::NoSuchFrame`] when the program is not paused or the debugger has listed no such call, and
+    /// [`DebugServiceError::FrameWithoutSource`] when the debugger knows no source of the call. The current call stays what it was then.
     pub fn choose_frame(&mut self, index: usize, context: &mut Context<'_, Self>) -> Result<(), DebugServiceError> {
-        let listed = self.paused_frames().filter(|(_, frames)| matches!(frames, PausedFrames::Listed { frames, .. } if index < frames.len()));
-        let pause = listed.map(|(pause, _)| pause).ok_or(DebugServiceError::NoSuchFrame)?;
+        let Some((pause, PausedFrames::Listed { frames, .. })) = self.paused_frames() else { return Err(DebugServiceError::NoSuchFrame) };
+        if frames.get(index).ok_or(DebugServiceError::NoSuchFrame)?.source.is_none() {
+            return Err(DebugServiceError::FrameWithoutSource);
+        }
         if let Some(run) = &mut self.run {
             run.chosen_frame = Some((pause, index));
+            context.emit(ChosenFrame { index, chosen_for: CommandDispatcher::origin(context) });
             context.notify();
         }
         Ok(())
+    }
+
+    /// Returns the name of the module that the calls of the paused thread call `module_id` ([`DebugSession::module_name`], DEBUGRUN-050).
+    pub fn module_name(&self, module_id: &str) -> Option<&str> {
+        self.session()?.module_name(module_id)
     }
 
     /// Asks the debugger for the groups of variables that the call `frame_id` of the paused program can see (VARIABLES-010). The answer comes as
@@ -440,6 +457,14 @@ impl DebugService {
     /// Returns the debugger and the program of the session; `None` while there is no session.
     fn shown_run(&self) -> Option<&DebugRun> {
         self.run.as_ref().filter(|run| run.session.has_begun())
+    }
+
+    /// Returns the current call of the paused thread and its place among the calls.
+    fn placed_current_frame(&self) -> Option<(usize, &CallFrame)> {
+        let (pause, PausedFrames::Listed { frames, .. }) = self.paused_frames()? else { return None };
+        let chosen = self.run.as_ref().and_then(|run| run.chosen_frame).filter(|(chosen_in, _)| *chosen_in == pause);
+        let index = chosen.map_or(0, |(_, index)| index);
+        frames.get(index).map(|frame| (index, frame))
     }
 
     /// Tells the observers and the main window that the session changed.

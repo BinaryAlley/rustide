@@ -3,8 +3,10 @@
 
 use std::{cell::RefCell, rc::Rc};
 
+use gpui::App;
+use rustide_commands::CommandOrigin;
 use rustide_debug_adapter::{CallFrame, DebuggedVariable, VariableSetId};
-use rustide_user_interface::{DebugServiceError, DebuggedVariables};
+use rustide_user_interface::{ChosenFrame, CommandDispatcher, DebugService, DebugServiceError, DebuggedVariables};
 use serde_json::{Value, json};
 
 use crate::debug_service::DebuggedShell;
@@ -45,6 +47,56 @@ fn choose_frame_when_the_program_is_paused_should_hold_until_the_next_pause() {
     assert_eq!((at_first.as_deref(), chosen, after.as_deref()), (Some("Add"), Ok(()), Some("Main")));
     assert_eq!((missing, still.as_deref()), (Err(DebugServiceError::NoSuchFrame), Some("Main")));
     assert!(is_newest_again);
+}
+
+/// Covers DEBUGRUN-112: each choice is told with the place of the call and with the one it was made for, also when the current one is chosen again. A call
+/// without a source cannot be chosen, and nothing is told of it.
+#[test]
+fn choose_frame_when_a_call_is_chosen_should_tell_which_one_and_for_whom() {
+    // Arrange
+    let debugged = DebuggedShell::new().expect("the shell can be set up");
+    let without_source = json!({"id": 2, "name": "Program.Main()", "line": 0, "column": 0});
+    debugged.fake_adapter.set_frames(vec![frame(1, "Add"), without_source, frame(3, "Main")]);
+    let told: Rc<RefCell<Vec<ChosenFrame>>> = Rc::default();
+    let receiver = Rc::clone(&told);
+    let service = debugged.command(|_, context| context.entity());
+    let _subscription = debugged.shell.context.update(|app| app.subscribe(&service, move |_, chosen: &ChosenFrame, _| receiver.borrow_mut().push(*chosen)));
+    let program = debugged.begin_running(1).expect("the program runs");
+    program.pause("breakpoint");
+    assert!(debugged.wait_until(|waiting| current(waiting).is_some()), "the frames are not listed");
+    let choose = |origin: CommandOrigin, index: usize| {
+        let run = |app: &mut App| DebugService::global(app).update(app, |chosen_by, context| chosen_by.choose_frame(index, context));
+        debugged.shell.context.update(|app| CommandDispatcher::run_for(app, origin, run))
+    };
+    let place = || debugged.command(|chosen_by, _| chosen_by.current_frame_index());
+    let agent = CommandOrigin::Agent(None);
+
+    // Act
+    let at_first = place();
+    let outcomes = [choose(CommandOrigin::User, 2), choose(agent, 2), choose(CommandOrigin::User, 1)];
+
+    // Assert
+    assert_eq!(outcomes, [Ok(()), Ok(()), Err(DebugServiceError::FrameWithoutSource)]);
+    assert_eq!((at_first, place()), (Some(0), Some(2)));
+    assert_eq!(*told.borrow(), [ChosenFrame { index: 2, chosen_for: CommandOrigin::User }, ChosenFrame { index: 2, chosen_for: agent }]);
+}
+
+/// Covers DEBUGRUN-110: the service knows the modules of the session, and none without one.
+#[test]
+fn module_name_when_a_module_was_loaded_should_return_its_name_until_the_session_ends() {
+    // Arrange
+    let debugged = DebuggedShell::new().expect("the shell can be set up");
+    let name = |shell: &DebuggedShell| shell.command(|service, _| service.module_name("{5f1c}").map(str::to_owned));
+    let program = debugged.begin_running(1).expect("the program runs");
+
+    // Act
+    program.report("module", json!({"reason": "new", "module": {"id": "{5f1c}", "name": "Shop.App.dll", "path": "shop/Shop.App.dll"}}));
+    let is_known = debugged.wait_until(|waiting| name(waiting).as_deref() == Some("Shop.App.dll"));
+    program.exit(0);
+    let has_ended = debugged.wait_for_state("stopped");
+
+    // Assert
+    assert_eq!((is_known, has_ended, name(&debugged)), (true, true, None));
 }
 
 /// Covers VARIABLES-010 and VARIABLES-061: the scopes of a frame and a part of the variables of a set reach the subscribers, and so does what the debugger
