@@ -12,7 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use gpui::TestAppContext;
+use gpui::{TestAppContext, VisualTestContext};
 use rustide::Workbench;
 use rustide_commands::{AgentAccess, CommandArguments, CommandId, CommandOrigin, CommandOutcome, PermissionNeed};
 use rustide_debug_adapter::fixtures::{FakeDebugAdapter, FakeDebuggedProgram};
@@ -23,7 +23,7 @@ use rustide_workspace::{HostLaunchOptions, fixtures::FakeHostProgram};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
-use crate::workbench::{git_that_reads_nothing, open_solution_as_a_person, wait_until_loaded};
+use crate::workbench::{git_that_reads_nothing, open_solution_as_a_person, open_window, wait_until_loaded};
 
 /// How long a test waits for what other threads and programs do. It only keeps a broken test from hanging.
 const WAIT_LIMIT: Duration = Duration::from_secs(90);
@@ -68,7 +68,7 @@ pub(crate) struct DebugLimitsShell {
     /// The debugger of every session.
     pub(crate) fake_adapter: FakeDebugAdapter,
     /// What the application is made of.
-    _workbench: Workbench,
+    workbench: Workbench,
     /// The program that stands for the language host and for the process of a build, when a session is to be started.
     _host: Option<FakeHostProgram>,
     /// The folder that holds both folders; removed when the shell is dropped.
@@ -141,9 +141,14 @@ impl DebugLimitsShell {
             return Err(format!("the solution does not open: {opened:?}"));
         }
         wait_until_loaded(&context, &workbench);
-        let shell = Self { context, fake_adapter, _workbench: workbench, _host: host, root };
+        let shell = Self { context, fake_adapter, workbench, _host: host, root };
         shell.settle();
         Ok(shell)
+    }
+
+    /// Opens the main window, lets it draw and returns it, or `None` when it did not open.
+    pub(crate) fn open_window(&self) -> Option<VisualTestContext> {
+        open_window(&self.context, &self.workbench)
     }
 
     /// Returns the path of `name`, whose parts are separated by slashes, below the folder that holds the folders `work` and `elsewhere`.
