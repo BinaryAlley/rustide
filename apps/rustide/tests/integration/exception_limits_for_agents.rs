@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use crate::{
     call_stack_limits_shell::CallStackLimitsShell,
-    debug_limits_shell::{AGENT, REFUSED, failure},
+    debug_limits_shell::{AGENT, REFUSED, failure, without_session_times},
     edit_shell::told_by,
     exception_limits_shell::{
         COMMANDS, EXCEPTION, MARKED, REPEAT_COUNT, REPEATED, all_but, beginning_of, fields_too_many, long_exception, pause_at_an_exception, tells_a_secret,
@@ -30,26 +30,9 @@ type Arguments<'text> = &'text [(&'text str, &'text str)];
 /// next statement can have a time, and the language host reports in the status bar at any moment.
 const OF_EACH_PAUSE: [&str; 5] = ["debug.session", "debug.diagnostic-events", "diagnostic-tools.window", "debug.next-statement", "shell.status-bar"];
 
-/// The state of what Diagnostic Tools have collected.
-const COLLECTION: &str = "debug.diagnostic-tools";
-
-/// The fields of [`COLLECTION`] that tell the time of the session: how long the program has run, and the stretch between the last two pauses, which is
-/// selected.
-const SESSION_TIMES: [&str; 3] = ["/sessionMilliseconds", "/selection/startMilliseconds", "/selection/endMilliseconds"];
-
-/// Returns `states` as they are compared between pauses: without those [`OF_EACH_PAUSE`], and [`COLLECTION`] without the values of [`SESSION_TIMES`]. The clock
-/// of the session runs on while the program does, so it stands at another time at each pause, by as much as the machine happens to need, whatever was thrown.
-/// Everything else of that state stays, since it could tell something of the exception.
+/// Returns `states` as they are compared between pauses: without those [`OF_EACH_PAUSE`] and without the times of the session.
 fn comparable(states: Vec<(&'static str, Value)>) -> BTreeMap<&'static str, Value> {
-    let mut compared: BTreeMap<&'static str, Value> = states.into_iter().filter(|(id, _)| !OF_EACH_PAUSE.contains(id)).collect();
-    if let Some(collection) = compared.get_mut(COLLECTION) {
-        for field in SESSION_TIMES {
-            if let Some(time) = collection.pointer_mut(field) {
-                *time = json!("the time of the session");
-            }
-        }
-    }
-    compared
+    without_session_times(states).into_iter().filter(|(id, _)| !OF_EACH_PAUSE.contains(id)).collect()
 }
 
 /// The exceptions between which an agent without the permission cannot tell a difference: each with its name and what the debugger tells, or nothing when it

@@ -9,7 +9,7 @@ use rustide_user_interface::{READ_PROGRAM_OUTPUT, READ_THE_CLIPBOARD, RUN_PROGRA
 use serde_json::{Value, json};
 
 use crate::{
-    debug_limits_shell::{AGENT, DebugLimitsShell, failure, holds_number},
+    debug_limits_shell::{AGENT, DebugLimitsShell, failure, holds_number, without_session_times},
     variables_limits_shell::{AUTOS, FRAME_SET, LOCALS, VariablesLimitsShell, plain, rows_in, text_in, with_members},
 };
 
@@ -131,13 +131,14 @@ fn states_when_a_person_works_with_the_variables_should_tell_an_agent_nothing_of
 /// Covers VARIABLES-070 with DEBUGRUN-082 (nor its length): the program has three variables at one pause and 617 others at the next. What an agent without Read
 /// Program Output reads and is told of the commands is the same, but for the session, which counts its pauses, Diagnostic Tools, which have each pause as an
 /// event with a number and a time, and the status bar, where the language host reports at any moment; none of them tells anything of the variables.
+/// The times of the session in what Diagnostic Tools have collected are left out as well, and nothing else of that state.
 #[test]
 fn states_when_the_program_has_other_variables_should_be_the_same_for_an_agent() {
     // Arrange
     let paused = secret_shell().expect("the program pauses");
     let read = || {
         let commands = paused.shell.context.update(|app| answer_request(AutomationRequest::ListCommands, app));
-        (paused.states_for_an_agent(&[]), format!("{commands:?}"))
+        (without_session_times(paused.states_for_an_agent(&[])), format!("{commands:?}"))
     };
     let (few, commands_of_few) = read();
 

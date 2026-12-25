@@ -44,6 +44,13 @@ pub(crate) const OUTSIDE_REFUSAL: &str = "This did not run. The file is outside 
 /// How everything begins that an agent is told about a command that was refused to it (MCPOPTIONS-043, MCPOPTIONS-059).
 pub(crate) const REFUSED: &str = "This did not run.";
 
+/// The state of what Diagnostic Tools have collected.
+const COLLECTION: &str = "debug.diagnostic-tools";
+
+/// The fields of [`COLLECTION`] that tell the time of the session: how long the program has run, and the stretch between the last two pauses, which is
+/// selected.
+const SESSION_TIMES: [&str; 3] = ["/sessionMilliseconds", "/selection/startMilliseconds", "/selection/endMilliseconds"];
+
 /// The state with the breakpoints.
 pub(crate) const BREAKPOINTS: &str = "debug.breakpoints";
 
@@ -414,6 +421,20 @@ fn collect_breakpoints(value: &Value, found: &mut Vec<ListedBreakpoint>) {
     for inner in value.as_array().into_iter().flatten().chain(value.as_object().into_iter().flat_map(|fields| fields.values())) {
         collect_breakpoints(inner, found);
     }
+}
+
+/// Returns `states` with a fixed text for the values of [`SESSION_TIMES`] in [`COLLECTION`], so that they can be compared between pauses. The clock of the
+/// session runs on while the program does, so it stands at another time at each pause, by as much as the machine happens to need. Everything else of that state
+/// stays, since it could tell something of the program.
+pub(crate) fn without_session_times(mut states: Vec<(&'static str, Value)>) -> Vec<(&'static str, Value)> {
+    for (_, collection) in states.iter_mut().filter(|(id, _)| *id == COLLECTION) {
+        for field in SESSION_TIMES {
+            if let Some(time) = collection.pointer_mut(field) {
+                *time = json!("the time of the session");
+            }
+        }
+    }
+    states
 }
 
 /// Returns whether `value` holds the number `number` at any depth.
