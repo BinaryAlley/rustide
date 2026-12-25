@@ -110,7 +110,8 @@ All of it is a decision of 2026-12-25.
   - Replace in Files, and undoing and redoing it as a whole: the files that were really written. One that could not be
     written is not named;
   - Git operations: every file that the operation changed in the working folder, whichever command did it, also when it
-    stopped at conflicts or failed after a part of its work. An operation that changes no such file, such as staging or
+    stopped at conflicts or failed after a part of its work. The host is told at the latest when the state that is
+    read after the operation is there. An operation that changes no such file, such as staging or
     committing, tells nothing;
   - operations of the Solution Explorer: renaming and moving name the old path and the new one, deleting the path that is gone,
     and pasting the files that were replaced or made. A new item of a project is told by the message of FILEOP-192, and needs

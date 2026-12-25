@@ -67,5 +67,6 @@ mod stashes_operations;
 mod stashes_window;
 mod status_bar_items;
 mod temporary_files;
+mod told_of_changed_files;
 mod unsaved_files;
 mod untrusted_repository;
