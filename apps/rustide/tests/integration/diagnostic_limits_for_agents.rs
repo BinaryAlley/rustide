@@ -20,12 +20,11 @@ const WINDOW: &str = "diagnostic-tools.window";
 const SECRET: &str = "quokka";
 
 /// The commands of a later stage. The first two need the permission to run programs already (DIAGTOOLS-147).
-const LATER_COMMANDS: [&str; 8] = [
+const LATER_COMMANDS: [&str; 7] = [
     "diagnostic-tools.take-snapshot",
     "diagnostic-tools.record-cpu-profile",
     "diagnostic-tools.toggle-counters",
     "diagnostic-tools.settings",
-    "diagnostic-tools.show-output",
     "diagnostic-tools.show-counters",
     "diagnostic-tools.show-memory-usage",
     "diagnostic-tools.show-cpu-usage",
