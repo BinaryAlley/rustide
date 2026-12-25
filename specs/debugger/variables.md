@@ -127,12 +127,13 @@ Observed 2026-12-25 with a console program of our own; the captures named are ke
   arrangement and go away with it. In the next session of the same solution Watch 1 has the same expressions in the same
   order, those with errors too (2026-12-25-03-18-16.png). They are kept with the solution's state on this computer, not
   in a file of the project (decision; [../shell/solution-folder-state.md](../shell/solution-folder-state.md)).
-- **VARIABLES-091** — **Editing a value** (observed in Watch; the same list in Locals and Autos by VARIABLES-001). A double
+- **VARIABLES-091** — **Editing a value** (observed in Watch and Locals; Autos by VARIABLES-001). A double
   click on the value opens a text box with the whole value selected. Enter sets it: the row shows the new value in red as
   a changed one, and the other rows are evaluated again as VARIABLES-087 says. Esc leaves the old value. What is typed is
-  an expression, not only a literal: `0-1` and `abc` were taken as expressions (inferred from the message for `abc`).
+  an expression, not only a literal: `basket.Count + 1` set `total` to 4 (2026-12-25-03-39-29.png).
 - **VARIABLES-092** — **A value that is wrong** (observed). `abc` for an `int` was refused with a dialog that has the red
-  error mark, the compiler's message ("error CS0103: ...") and OK (2026-12-25-03-14-30.png). After OK the text box is
+  error mark, the compiler's message ("error CS0103: ...") and OK (2026-12-25-03-14-30.png), and so
+  was `12` for a `string` in Locals (2026-12-25-03-39-34.png). After OK the text box is
   open again, with the old value selected, and Esc closes it; the variable has kept its value. Rustide shows the message
   in the same way as a question dialog (decision).
 - **VARIABLES-093** — **A value that cannot be set** (observed). A double click on the value of a property without a setter
