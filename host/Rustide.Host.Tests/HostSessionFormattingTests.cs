@@ -35,7 +35,10 @@ public sealed class HostSessionFormattingTests(FormattingSolution solution) : IC
     [InlineData("a brace that ends a line", "if (first > 0) {\n            first--;\n        }", "if (first > 0)\n        {\n            first--;\n        }")]
     [InlineData("the brace of `else`", "if (first > 0)\n        {\n            first--;\n        }\n        else {\n            first++;\n        }", "if (first > 0)\n        {\n            first--;\n        }\n        else\n        {\n            first++;\n        }")]
     [InlineData("`case` sections", "switch (first)\n        {\n        case 1:\n        break;\n        default:\n        return;\n        }", "switch (first)\n        {\n            case 1:\n                break;\n            default:\n                return;\n        }")]
-    [InlineData("behind characters of several units", "/* é𝄞 */ first=1;", "/* é𝄞 */ first = 1;")]
+    [InlineData("behind characters of several units", "string text = \"é𝄞\"; first=1;", "string text = \"é𝄞\"; first = 1;")]
+    [InlineData("a comment of one line alone in its line", "first = 1;\n  /* about the next */\n        second = 2;", "first = 1;\n        /* about the next */\n        second = 2;")]
+    [InlineData("the first line of a comment over several lines", "first = 1;\n  /* one\n  two=2\n                three */\n        second = 2;", "first = 1;\n        /* one\n  two=2\n                three */\n        second = 2;")]
+    [InlineData("a statement behind a comment that begins the line", "/* é𝄞 */ first=1;", "/* é𝄞 */\n        first = 1;")]
     public Task RunAsync_WhenStatementsAreNotInStyle_ShouldFormatThem(string testCase, string before, string after) =>
         AssertFormattedAsync(testCase, InBody(before), InBody(after));
 
@@ -45,6 +48,7 @@ public sealed class HostSessionFormattingTests(FormattingSolution solution) : IC
     [InlineData("a property", "class Use\n{\n    public string Name{get;set;}=\"none\";\n}\n", "class Use\n{\n    public string Name { get; set; } = \"none\";\n}\n")]
     [InlineData("a type", "class Use {\n    int first;\n}\n", "class Use\n{\n    int first;\n}\n")]
     [InlineData("members at any place", "class Use\n{\n  int first;\n        int second;\n}\n", "class Use\n{\n    int first;\n    int second;\n}\n")]
+    [InlineData("the first line of a comment above a member", "class Use\n{\n  /* one\n  two=2\n         three */\n    int first;\n}\n", "class Use\n{\n    /* one\n  two=2\n         three */\n    int first;\n}\n")]
     public Task RunAsync_WhenDeclarationsAreNotInStyle_ShouldFormatThem(string testCase, string before, string after) => AssertFormattedAsync(testCase, before, after);
 
     /// <summary>Covers FORMAT-007: what formatting does not touch in statements.</summary>
@@ -55,6 +59,8 @@ public sealed class HostSessionFormattingTests(FormattingSolution solution) : IC
     [InlineData("a block in one line", "foreach (int i in new int[] { 1 }) { first += i; }")]
     [InlineData("an initializer over several lines", "int[] values = new int[] {\n  1,2,\n                3\n          };")]
     [InlineData("the later lines of a comment", "/* first\n  second=2\n                third */")]
+    [InlineData("a comment behind a statement", "first = 1; /* about it */")]
+    [InlineData("a comment inside a statement", "first = /* about it */ 1;")]
     [InlineData("a string over several lines", "string text = @\"a  =  b\n  c=d  \n\";")]
     [InlineData("a raw string over several lines", "string text = \"\"\"\n            a=b\n              c  =  d\n            \"\"\";")]
     [InlineData("a string in one line", "string text = \"a=b,c ;\";")]
@@ -108,6 +114,43 @@ public sealed class HostSessionFormattingTests(FormattingSolution solution) : IC
         // Assert
         Assert.True(outcome["kind"]?.GetValue<string>() == "formatted", $"{testCase}: {outcome.ToJsonString()}");
         FormattingSolution.EditsOf(text, outcome);
+    }
+
+    /// <summary>
+    /// Covers FORMAT-022: characters that are neither a space, a tab, a CR nor an LF stay, wherever they are and whatever else they count as in C#,
+    /// and the rest is formatted. Whether the line directly behind such a character is indented is left open, so one in style stands between.
+    /// </summary>
+    [Theory]
+    [InlineData("a space that does not break a line", '\u00A0')]
+    [InlineData("a wide space", '\u3000')]
+    [InlineData("a vertical tab", '\u000B')]
+    [InlineData("a form feed", '\u000C')]
+    [InlineData("a next line character", '\u0085')]
+    [InlineData("a line separator", '\u2028')]
+    [InlineData("a paragraph separator", '\u2029')]
+    public async Task RunAsync_WhenAnotherKindOfSpaceIsInTheWay_ShouldKeepItAndFormatTheRest(string testCase, char space)
+    {
+        // Arrange
+        (string Place, string Statement)[] places =
+        [
+            ("between words", $"int {space} other = 1;"),
+            ("in the indentation", $"first = 1;\n  {space}  first = 2;"),
+            ("at the end of a line", $"first = 1; {space} "),
+            ("in a blank line", $"first = 1;\n {space} "),
+        ];
+
+        foreach ((string place, string statement) in places)
+        {
+            string text = InBody($"{statement}\n        count = 1;\n  second=2;");
+
+            // Act
+            IReadOnlyList<FormattingEdit> edits = await solution.FormatAsync(solution.UsePath, text, FormattingSolution.WholeDocument);
+
+            // Assert
+            string formatted = FormattingSolution.Apply(text, edits);
+            Assert.True(formatted.Count(character => character == space) == 1, $"{testCase} {place}: {formatted}");
+            Assert.True(formatted.Contains("\n        second = 2;\n", StringComparison.Ordinal), $"{testCase} {place}: {formatted}");
+        }
     }
 
     /// <summary>Covers FORMAT-005: the edits are where the text differs, and nowhere else.</summary>
@@ -197,6 +240,47 @@ public sealed class HostSessionFormattingTests(FormattingSolution solution) : IC
         string withoutBlanks = string.Join('\n', formatted.Split('\n').Select(line => string.IsNullOrWhiteSpace(line) ? "" : line));
         AssertSame("Enter", InBody("int  a=1;\n        if (first > 1)\n        {\n\n        }\n        int  b=2;"), withoutBlanks);
     }
+
+    /// <summary>Covers FORMAT-019 and FORMAT-021: for Enter the place is behind the indentation of the new line, so the spaces and tabs there do not count.</summary>
+    [Theory]
+    [InlineData("spaces", "            ")]
+    [InlineData("tabs", "\t\t\t")]
+    [InlineData("both", " \t  \t")]
+    public async Task RunAsync_WhenEnterIsTypedAndTheLineIsIndented_ShouldPutTheBracesOnLinesOfTheirOwn(string testCase, string indentation)
+    {
+        // Act
+        string formatted = await FormatTypedAsync("\n", InBody($"int  a=1;\n        if (first > 1) {{\n{indentation}¦\n    }}\n        int  b=2;"));
+
+        // Assert
+        string withoutBlanks = string.Join('\n', formatted.Split('\n').Select(line => string.IsNullOrWhiteSpace(line) ? "" : line));
+        AssertSame(testCase, InBody("int  a=1;\n        if (first > 1)\n        {\n\n        }\n        int  b=2;"), withoutBlanks);
+    }
+
+    /// <summary>Covers FORMAT-021: when another character than the named one stands before the place, nothing is formatted, and that is no failure.</summary>
+    [Theory]
+    [InlineData("a semicolon that is behind the place", ";", "int  x=1¦;")]
+    [InlineData("a semicolon with a space behind it", ";", "int  x=1; ¦")]
+    [InlineData("a semicolon where a brace is", ";", "if(first>1){ first=2; }¦")]
+    [InlineData("a closing brace that is behind the place", "}", "if(first>1){ first=2; ¦}")]
+    [InlineData("a closing brace where a semicolon is", "}", "int  x=1;¦")]
+    [InlineData("an opening brace that is behind the place", "{", "if(first>1)¦{ }")]
+    [InlineData("an opening brace where the closing one is", "{", "if(first>1){ }¦")]
+    [InlineData("Enter without a new line", "\n", "if(first>1){ ¦ }")]
+    [InlineData("Enter with code behind the indentation", "\n", "if(first>1){\n            first=2;¦\n        }")]
+    public Task RunAsync_WhenAnotherCharacterIsBeforeThePlace_ShouldAnswerWithoutEdits(string testCase, string character, string marked)
+    {
+        string code = InBody(marked);
+        return AssertUntouchedAsync(testCase, WithoutCaret(code), FormattingSolution.Typed(character, code.IndexOf(Caret, StringComparison.Ordinal)));
+    }
+
+    /// <summary>Covers FORMAT-021: at the very beginning of a text no character stands before the place.</summary>
+    [Theory]
+    [InlineData(";")]
+    [InlineData("}")]
+    [InlineData("{")]
+    [InlineData("\n")]
+    public Task RunAsync_WhenNothingIsBeforeThePlace_ShouldAnswerWithoutEdits(string character) =>
+        AssertUntouchedAsync("the beginning", "class  Use{ }\n", FormattingSolution.Typed(character, 0));
 
     /// <summary>Covers FORMAT-011 and FORMAT-015: where a typed character formats nothing.</summary>
     [Theory]
@@ -324,6 +408,41 @@ public sealed class HostSessionFormattingTests(FormattingSolution solution) : IC
         Assert.Equal(["kind", "message"], outcome.AsObject().Select(property => property.Key));
         Assert.False(string.IsNullOrWhiteSpace(outcome["message"]?.GetValue<string>()), testCase);
         FormattingSolution.EditsOf(Text, await solution.AskAsync(solution.UsePath, version, FormattingSolution.WholeDocument));
+    }
+
+    /// <summary>Covers FORMAT-021: a line ending that is none of the three is answered as failed, whatever the scope is, and the host goes on.</summary>
+    [Theory]
+    [InlineData("nothing", "")]
+    [InlineData("the two characters the other way round", "\n\r")]
+    [InlineData("two line feeds", "\n\n")]
+    [InlineData("one of the three and a space", "\r\n ")]
+    [InlineData("a next line character", "\u0085")]
+    [InlineData("a line separator", "\u2028")]
+    [InlineData("code", "x")]
+    public async Task RunAsync_WhenTheLineEndingIsNoneOfTheThree_ShouldAnswerFailedAndGoOn(string testCase, string lineEnding)
+    {
+        // Arrange
+        const string Text = "class  Use{ };\n";
+        string[] scopes =
+        [
+            FormattingSolution.WholeDocument,
+            FormattingSolution.Range("range", 0, 5),
+            FormattingSolution.Range("pasted", 0, 5),
+            FormattingSolution.Typed(";", 14),
+        ];
+        ulong version = await solution.OpenAsync(solution.UsePath, Text);
+
+        foreach (string scope in scopes)
+        {
+            // Act
+            JsonNode outcome = await solution.AskAsync(solution.UsePath, version, scope, FormattingSolution.Style(lineEnding: lineEnding));
+
+            // Assert
+            Assert.True(outcome["kind"]?.GetValue<string>() == "failed", $"{testCase}, {scope}: {outcome.ToJsonString()}");
+            Assert.False(string.IsNullOrWhiteSpace(outcome["message"]?.GetValue<string>()), $"{testCase}, {scope}");
+        }
+
+        Assert.NotEmpty(FormattingSolution.EditsOf(Text, await solution.AskAsync(solution.UsePath, version, FormattingSolution.WholeDocument)));
     }
 
     /// <summary>Covers FORMAT-021: the last places that a scope may name are inside the text.</summary>
