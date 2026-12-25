@@ -1,14 +1,18 @@
 //! Unit tests for [`DebugAdapterEvent`].
 
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::{AdapterBreakpointId, BreakpointStatus, DebugAdapterError, DebugAdapterEvent, DebuggedThreadId, OutputCategory, PauseReason, SourceFile};
+
+/// Returns a module as a debugger tells it when it is loaded.
+fn loaded_module() -> Value {
+    json!({"id": "{0d7e1a}", "name": "Shop.App.dll", "path": "C:\\shop\\Shop.App.dll", "symbolStatus": "Symbols loaded."})
+}
 
 #[test]
 fn decode_when_the_event_is_one_rustide_uses_should_return_it() {
     // Arrange
     let thread_id = DebuggedThreadId::new(4242);
-    let module = json!({"id": "{0d7e1a}", "name": "Shop.App.dll", "path": "C:\\shop\\Shop.App.dll", "symbolStatus": "Symbols loaded."});
     let cases = [
         ("initialized", Some(json!({})), DebugAdapterEvent::Initialized),
         (
@@ -37,7 +41,7 @@ fn decode_when_the_event_is_one_rustide_uses_should_return_it() {
         ("thread", Some(json!({"reason": "exited", "threadId": 4242})), DebugAdapterEvent::ThreadExited { thread_id }),
         (
             "module",
-            Some(json!({"reason": "new", "module": module})),
+            Some(json!({"reason": "new", "module": loaded_module()})),
             DebugAdapterEvent::ModuleLoaded {
                 id: "{0d7e1a}".to_owned(),
                 name: "Shop.App.dll".to_owned(),

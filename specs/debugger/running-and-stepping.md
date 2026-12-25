@@ -373,7 +373,8 @@ The stages are shared by the three specs of this folder.
   - An arrow takes the place of the dot, and a breakpoint that is switched off has its hollow dot (decision, 2026-12-25).
     The breakpoint counts by the line that it has in the running program.
 - **DEBUGRUN-052** (stage 1) — **A double click** on a frame, or Enter, makes it the current one (observed for the
-  click): its source is shown, and Locals, Autos and Watch show its values (inferred).
+  click): its source is shown, and Locals, Autos and Watch show its values (inferred). The caret goes to the start of the
+  statement and the keyboard focus to the editor (observed, 2026-12-25).
 - **DEBUGRUN-053** (stage 1) — **Code without a source** is one row "[External Code]" for each run of such frames, in the
   white of the other rows (observed); the button Show External Code shows these frames in its place, in gray, and stays
   pressed (observed). A row "[External Code]" that holds the newest frame has no arrow (observed).

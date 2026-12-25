@@ -33,7 +33,7 @@ impl AgentShell {
         let root = tempfile::tempdir().map_err(|error| error.to_string())?;
         let (work, elsewhere) = (root.path().join("work"), root.path().join("elsewhere"));
         for folder in [&work, &elsewhere] {
-            fs::create_dir(folder).map_err(|error| error.to_string())?;
+            fs::create_dir_all(folder).map_err(|error| error.to_string())?;
             fs::write(folder.join("Pier.cs"), "class Pier;").map_err(|error| error.to_string())?;
         }
         let path = |folder: &Path| folder.join("Pier.cs").to_string_lossy().into_owned();

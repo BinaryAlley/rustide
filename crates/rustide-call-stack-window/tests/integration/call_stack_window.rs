@@ -1,6 +1,6 @@
 //! Integration tests for the Call Stack as a person uses it (DEBUGRUN-050 to DEBUGRUN-056, DEBUGRUN-110 to DEBUGRUN-116).
 
-use gpui::{MouseButton, ScrollDelta, ScrollWheelEvent, point, px};
+use gpui::{MouseButton, ScrollDelta, ScrollEvent, point, px};
 use rustide_commands::CommandOutcome;
 use serde_json::{Value, json};
 
@@ -183,7 +183,7 @@ fn rows_when_the_call_stack_is_deep_should_end_with_how_many_are_missing() {
     shell.run("call-stack.select-row", &[("frame", "1000")]);
     window.run_until_parked();
     let position = window.debug_bounds("call-stack-rows").expect("the list is drawn").center();
-    window.simulate_event(ScrollWheelEvent { position, delta: ScrollDelta::Pixels(point(px(0.0), px(-1_000.0))), ..ScrollWheelEvent::default() });
+    window.simulate_event(ScrollEvent { position, delta: ScrollDelta::Pixels(point(px(0.0), px(-1_000.0))), ..ScrollEvent::default() });
     window.run_until_parked();
     let names = shell.rows("name");
     window.simulate_keystrokes("down");

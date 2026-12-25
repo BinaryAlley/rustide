@@ -106,7 +106,7 @@ impl CurrentCallService {
                     CommandDispatcher::run_for(update_context, chosen.chosen_for, |app| open_at_place(&this.documents, call.path(), Some(start..start), app))
                 });
                 match opened {
-                    Ok(_) => this.mark(update_context),
+                    Ok(()) => this.mark(update_context),
                     Err(cause) => this.tell_obstacle(call.not_opened(&cause), update_context),
                 }
             });

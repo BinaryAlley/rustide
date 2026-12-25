@@ -4,6 +4,7 @@
 use rustide_automation::{AutomationRequest, AutomationResponse, RunOutcome};
 use rustide_commands::CommandOutcome;
 use rustide_debug_adapter::fixtures::FakeDebuggedProgram;
+use rustide_user_interface::{ToolWindowId, ToolWindowInUse};
 use serde_json::{Value, json};
 
 use crate::{
@@ -73,20 +74,26 @@ fn call_stack_when_an_agent_uses_it_should_keep_the_frames_outside_from_it() {
     assert_eq!((allowed, is_shown), (CommandOutcome::Completed, true));
 }
 
-/// Covers DEBUGRUN-041 and DEBUGRUN-112: a person can choose every frame, whose source comes to the front; what an agent reads then does not tell that the
-/// current frame is one that is left out.
+/// Covers DEBUGRUN-041, DEBUGRUN-052 and DEBUGRUN-112: a person can choose every frame, whose source comes to the front and takes the keyboard focus from the
+/// Call Stack; what an agent reads then does not tell that the current frame is one that is left out.
 #[test]
 fn set_current_frame_when_a_person_chooses_one_outside_should_show_its_source() {
     // Arrange
     let (shell, _program) = paused_shell().expect("the program pauses");
+    let in_use = |of: &DebugLimitsShell| of.context.read(ToolWindowInUse::current);
+    shell.run_as_a_person("view.call-stack", &[]);
+    let used_before = in_use(&shell);
 
     // Act
     let chosen = shell.run_as_a_person(SET_CURRENT, &[("frame", "2")]);
     let is_shown = shell.wait_until(|waiting| waiting.active_file() == "Zebra.cs");
+    shell.settle();
+    let used_after = in_use(&shell);
     let for_an_agent = shell.state_for(AGENT, FRAMES);
 
     // Assert
     assert_eq!((chosen, is_shown), (CommandOutcome::Completed, true));
+    assert_eq!((used_before, used_after), (Some(ToolWindowId::new("call-stack")), None));
     assert!(!for_an_agent.to_string().contains(r#""isCurrent":true"#), "{for_an_agent}");
 }
 

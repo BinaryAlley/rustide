@@ -14,7 +14,7 @@ fn frame(line: u32) -> CallFrame {
 /// Covers DEBUGRUN-051: an arrow takes the place of a dot, and the newest frame has its own arrow whichever is the current one.
 #[test]
 fn mark_when_several_would_fit_should_return_the_arrow() {
-    let call = |is_current, breakpoint| Call { is_current, breakpoint, ..Call::of(&frame(5), None) };
+    let call = |is_current, breakpoint| Call { breakpoint, is_current, ..Call::of(&frame(5), None) };
     for (index, is_current, breakpoint, expected) in [
         (0, true, Some(true), Some(CallMark::Newest)),
         (0, false, None, Some(CallMark::Newest)),

@@ -7,9 +7,7 @@ use std::{
 
 use gpui::{App, AppContext as _, Context, Entity, Subscription, Task};
 use rustide_platform::{PathDestination, can_be_local_file};
-use rustide_user_interface::{
-    BreakpointService, DebugService, DebugServiceError, FileAccess, ListRows as _, ListSelection, SelectionChange, Setting, SettingsRegistry,
-};
+use rustide_user_interface::{BreakpointService, DebugService, FileAccess, ListRows as _, ListSelection, SelectionChange, Setting, SettingsRegistry};
 use serde_json::{Map, Value, json};
 
 use crate::{
@@ -182,10 +180,8 @@ impl CallStackService {
     /// Returns, as a sentence for the user, that there is no such frame or that the debugger knows no source of it (DEBUGRUN-113).
     pub(crate) fn set_current(&self, number: &str, context: &mut Context<'_, Self>) -> Result<(), String> {
         let index = self.frame_index(number, context)?;
-        self.debug.update(context, |debug, debug_context| debug.choose_frame(index, debug_context)).map_err(|error| match error {
-            DebugServiceError::FrameWithoutSource => "This is external code: the debugger knows no source of it that could be shown.".to_owned(),
-            other => format!("The current frame did not change: {other}."),
-        })
+        let chosen = self.debug.update(context, |debug, debug_context| debug.choose_frame(index, debug_context));
+        chosen.map_err(|error| format!("The current frame did not change: {error}."))
     }
 
     /// Selects the row that shows the frame `number`, and no other.
