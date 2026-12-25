@@ -126,6 +126,30 @@ fn register_when_the_settings_have_choices_should_follow_them() {
     assert_eq!((at_first, shell.types_with("breaks")), (vec!["Shop.App.CartException".to_owned()], vec!["System.FormatException".to_owned()]));
 }
 
+/// Covers DEBUGRUN-068: names in the settings file that make no sense are left out, and the others stay, also when the user changes something then.
+#[test]
+fn register_when_one_name_in_the_settings_makes_no_sense_should_keep_the_others() {
+    // Arrange
+    let added = json!(["Shop.App.CartException", "Shop.App.Other Exception"]);
+    let breaking = json!(["Shop.App.CartException", "System.Exception System.IO.IOException", 7]);
+    let choices = json!({ "dotnet": { "added": added, "deleted": ["", "System.ArithmeticException"], "breaking": breaking, "breaksAtOthers": true } });
+    let shell = ExceptionShell::with_choices(Some(choices)).expect("the shell can be set up");
+
+    // Act
+    let at_first = shell.types_with("breaks");
+    shell.run(SET_BREAK, &[("type", "System.FormatException"), ("on", "true")]);
+
+    // Assert
+    assert_eq!(at_first, ["*", "Shop.App.CartException"]);
+    let kept = json!({
+        "added": ["Shop.App.CartException"],
+        "deleted": ["System.ArithmeticException"],
+        "breaking": ["Shop.App.CartException", "System.FormatException"],
+        "breaksAtOthers": true,
+    });
+    assert_eq!(shell.setting("debug.exceptions"), json!({ "dotnet": kept }));
+}
+
 /// Covers DEBUGRUN-069 and AGENTS.md rule 30: a command that cannot do what it is asked says why and changes nothing.
 #[test]
 fn commands_when_their_arguments_make_no_sense_should_say_why_and_change_nothing() {

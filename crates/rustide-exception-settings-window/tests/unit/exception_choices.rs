@@ -145,8 +145,8 @@ fn choose_when_given_the_others_should_leave_the_list_alone() {
     assert_eq!(names.len(), RUNTIME_GROUP.types.len());
 }
 
-/// Covers DEBUGRUN-068: a settings file with nonsense does no harm: a group that is not known and a type that is not in the list count for nothing, and a name
-/// that is none makes the whole setting unreadable, so that its default holds.
+/// Covers DEBUGRUN-068: a settings file with nonsense does no harm: a group that is not known and a type that is not in the list count for nothing, and what
+/// is no name is left out, while the others stay.
 #[test]
 fn listed_when_the_settings_file_has_nonsense_should_ignore_it() {
     // Arrange
@@ -158,13 +158,13 @@ fn listed_when_the_settings_file_has_nonsense_should_ignore_it() {
 
     // Act
     let listed = choices.listed(RUNTIME_GROUP);
-    let broken: Result<ExceptionChoices, _> = serde_json::from_value(json!({ "dotnet": { "breaking": ["System.Exception System.IO.IOException"] } }));
+    let broken = json!({ "dotnet": { "breaking": ["System.Exception System.IO.IOException", 7, "System.FormatException"] } });
+    let repaired: ExceptionChoices = serde_json::from_value(broken).expect("it can be read");
 
     // Assert
     assert_eq!(listed.types.len(), RUNTIME_GROUP.types.len() + 1, "no type is there twice");
     assert_eq!(listed.breaks().thrown, ExceptionSelection::Only(vec!["System.Exception".to_owned()]));
-    let reason = broken.expect_err("a name that is none is refused").to_string();
-    assert!(reason.contains("can only have"), "{reason}");
+    assert_eq!(repaired.listed(RUNTIME_GROUP).breaks().thrown, ExceptionSelection::Only(vec!["System.FormatException".to_owned()]));
 }
 
 proptest! {

@@ -3,7 +3,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use rustide_user_interface::Setting;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::Value;
 
 use crate::{
     exception_group::ExceptionGroup,
@@ -31,16 +32,16 @@ pub(crate) struct ExceptionChoices(BTreeMap<String, GroupChoices>);
 #[serde(rename_all = "camelCase", default)]
 struct GroupChoices {
     /// The types that the user added to the list.
-    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    #[serde(skip_serializing_if = "BTreeSet::is_empty", deserialize_with = "read_names")]
     added: BTreeSet<TypeName>,
     /// The types that the user deleted from it.
-    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    #[serde(skip_serializing_if = "BTreeSet::is_empty", deserialize_with = "read_names")]
     deleted: BTreeSet<TypeName>,
     /// The types at which the program pauses where they are thrown.
-    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    #[serde(skip_serializing_if = "BTreeSet::is_empty", deserialize_with = "read_names")]
     breaking: BTreeSet<TypeName>,
     /// The types at which it goes on when only other code than the user's handles them.
-    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    #[serde(skip_serializing_if = "BTreeSet::is_empty", deserialize_with = "read_names")]
     continuing: BTreeSet<TypeName>,
     /// Whether it pauses where a type is thrown that is not in the list.
     #[serde(skip_serializing_if = "is_off")]
@@ -143,6 +144,16 @@ impl ExceptionChoices {
             self.0.insert(group.id.to_owned(), choices);
         }
     }
+}
+
+/// Reads a list of types from the settings file and leaves out what is no name of a type, so that one wrong entry costs the user none of the others.
+///
+/// # Errors
+///
+/// Returns that there is no list.
+fn read_names<'text, D: Deserializer<'text>>(deserializer: D) -> Result<BTreeSet<TypeName>, D::Error> {
+    let entries: Vec<Value> = Vec::deserialize(deserializer)?;
+    Ok(entries.iter().filter_map(Value::as_str).filter_map(|name| TypeName::parse(name).ok()).collect())
 }
 
 /// Returns whether `is_on` is off, which the settings file does not say.
