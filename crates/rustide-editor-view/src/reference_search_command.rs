@@ -3,10 +3,10 @@
 use std::rc::Rc;
 
 use gpui::{App, Context};
-use rustide_commands::{Command, CommandArguments, CommandError, CommandId};
+use rustide_commands::{Command, CommandArguments, CommandError, CommandId, ReadingNeeds};
 use rustide_editor::EditorModel;
 use rustide_language::ReferenceSearch;
-use rustide_user_interface::{CommandDispatcher, CommandHandler};
+use rustide_user_interface::{CommandDispatcher, CommandHandler, FileAccess};
 
 use crate::{
     EditorView,
@@ -45,19 +45,21 @@ fn find_all_references(arguments: &CommandArguments, app: &mut App) -> Result<()
     let editor = target_editor(arguments.get("path"), app)?;
     // Without a window nothing is asked, and nothing that goes on is given up.
     let results = results_for_next_search(app).ok_or_else(not_available)?;
-    let search = editor.update(app, EditorView::search_references)?;
-    results.update(app, |found, context| found.start_search(search, context));
+    let (search, needs) = editor.update(app, EditorView::search_references)?;
+    results.update(app, |found, context| found.start_search(search, needs, context));
     show_window(app, &results, true)
 }
 
 impl EditorView {
-    /// Asks the language service for the uses of the symbol at the caret. Dropping the search cancels it; a change of the text does not (FINDREF-005).
-    fn search_references(&mut self, _: &mut Context<'_, Self>) -> Result<Box<dyn ReferenceSearch>, String> {
+    /// Asks the language service for the uses of the symbol at the caret. Dropping the search cancels it; a change of the text does not (FINDREF-005). What an
+    /// agent needs to read the name of the symbol is returned with the search (MCPOPTIONS-054).
+    fn search_references(&mut self, context: &mut Context<'_, Self>) -> Result<(Box<dyn ReferenceSearch>, ReadingNeeds), String> {
         self.model_mut()?;
         let position = self.model().map_or_default(|model| model.selection().head);
         let snapshot = self.model().map(EditorModel::snapshot).ok_or_else(|| format!("{} is still loading.", self.file_path().display()))?;
+        let needs = FileAccess::needs_of(context, self.file_path(), self.path_destination());
         match self.language_document() {
-            Some(document) => Ok(document.find_references(&snapshot, position)),
+            Some(document) => Ok((document.find_references(&snapshot, position), needs)),
             None => Err(format!("No language service finds symbols in {}.", self.file_path().display())),
         }
     }

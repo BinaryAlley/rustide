@@ -9,9 +9,9 @@ use gpui::{
 use rustide_commands::{CommandArguments, CommandId};
 use rustide_theme::ThemeMetrics;
 use rustide_user_interface::{
-    ActiveTheme, ColumnList, ColumnListContent, ColumnListEvent, ColumnListLook, ColumnListPointerEvent, CommandDispatcher, DockingService, FileAccess,
-    MenuChoice, MenuPopup, MenuPopupEvent, SelectionChange, StatePart, TextField, TextFieldEvent, TextFieldStyle, ToolWindowId, ToolbarButtonBounds,
-    follow_column_setting, menu_rows_state, progress_line, to_color, to_pixels, tool_window_toolbar, toolbar_state,
+    ActiveTheme, AgentPermissions, ColumnList, ColumnListContent, ColumnListEvent, ColumnListLook, ColumnListPointerEvent, CommandDispatcher, DockingService,
+    FileAccess, MenuChoice, MenuPopup, MenuPopupEvent, SelectionChange, StatePart, TextField, TextFieldEvent, TextFieldStyle, ToolWindowId,
+    ToolbarButtonBounds, follow_column_setting, menu_rows_state, progress_line, to_color, to_pixels, tool_window_toolbar, toolbar_state,
 };
 use serde_json::{Value, json};
 
@@ -399,17 +399,19 @@ impl SymbolResultsWindow {
         let titled = docking.tool_window(self.tool_window).map(|registered| &registered.entry);
         let toolbar = toolbar_items((results, self.tool_window), &ActiveTheme::of(app).metrics, |lists, search| (lists, search));
         let code_box = self.code_box.as_ref().filter(|shown| is_shown && told.is_code_told(shown.index));
+        // The name of a symbol from a closed file is withheld, and so is the message that names it (MCPOPTIONS-054).
+        let named = |text: String| AgentPermissions::check_needs(app, results.symbol_needs()).map_or_else(|refusal| refusal, |()| text);
         json!({
-            "title": titled.map(|shown| shown.title().as_ref()),
-            "tabTitle": titled.map(|shown| shown.tab_title().as_ref()),
+            "title": titled.map(|shown| shown.told_title().as_ref()),
+            "tabTitle": titled.map(|shown| shown.told_tab_title().as_ref()),
             "searched": results.searched().name(),
-            "symbol": results.symbol(),
+            "symbol": named(results.symbol().to_owned()),
             "isShown": is_shown,
             "status": if results.is_grouping() { "grouping" } else { "ready" },
             "isSearching": told.is_searching(),
             "hasMore": results.has_more(),
             "problem": results.problem(),
-            "message": results.message(told.count()),
+            "message": results.message(told.count()).map(named),
             "scope": results.scope().name(),
             "grouping": results.grouping().name(),
             "searchText": results.text(),

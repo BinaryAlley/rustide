@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use rustide_commands::ReadingNeeds;
 use rustide_language::SymbolLocations;
 use rustide_workspace::SolutionTree;
 
@@ -16,6 +17,8 @@ use crate::{
 pub(crate) struct GroupedResults {
     /// The short name of the symbol.
     pub(crate) symbol: String,
+    /// What an agent needs to read that name, which was taken from the file that the question was asked in (MCPOPTIONS-054).
+    pub(crate) symbol_needs: ReadingNeeds,
     /// All places, in group order.
     pub(crate) entries: Arc<[SymbolResultEntry]>,
     /// Their order and their groups.
@@ -23,9 +26,9 @@ pub(crate) struct GroupedResults {
 }
 
 impl GroupedResults {
-    /// Groups the places of `found` by the projects of `tree`, or all under [`MISCELLANEOUS_PROJECT`] without an open solution. It looks at every file of the
-    /// solution and at every place, so it is work for the background.
-    pub(crate) fn new(found: &SymbolLocations, tree: Option<&SolutionTree>) -> Self {
+    /// Groups the places of `found` by the projects of `tree`, or all under [`MISCELLANEOUS_PROJECT`] without an open solution. Whoever reads the name of the
+    /// symbol needs `symbol_needs`. It looks at every file of the solution and at every place, so it is work for the background.
+    pub(crate) fn new(found: &SymbolLocations, symbol_needs: ReadingNeeds, tree: Option<&SolutionTree>) -> Self {
         let index = tree.map(SolutionTree::project_index);
         let (entries, groups) = grouped_entries(&found.locations, |path| {
             let node_id = index.as_ref().and_then(|projects| projects.project_of(path));
@@ -33,6 +36,6 @@ impl GroupedResults {
             project.map_or_else(|| MISCELLANEOUS_PROJECT.to_owned(), |node| node.text().to_owned())
         });
         let arrangement = SymbolResultArrangement::in_groups(&entries, groups);
-        Self { symbol: found.symbol.clone(), entries: Arc::from(entries), arrangement }
+        Self { symbol: found.symbol.clone(), symbol_needs, entries: Arc::from(entries), arrangement }
     }
 }

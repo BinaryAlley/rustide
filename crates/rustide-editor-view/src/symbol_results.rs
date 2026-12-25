@@ -10,6 +10,7 @@ use std::{
 
 use gpui::{AppContext as _, Context, Subscription, Task};
 use parking_lot::Mutex;
+use rustide_commands::ReadingNeeds;
 use rustide_language::{FoundReferences, LanguageServiceError, ReferenceSearch, ReferenceSearchStep, SymbolLocation};
 use rustide_platform::PathDestination;
 use rustide_user_interface::{
@@ -93,6 +94,8 @@ pub(crate) enum RowDestination {
 pub(crate) struct SymbolResults {
     /// The short name of the symbol the results are for, empty while it is not known.
     symbol: String,
+    /// What an agent needs to read that name: the file that the question was asked in can be closed to agents (MCPOPTIONS-054).
+    symbol_needs: ReadingNeeds,
     /// What was looked for.
     searched: SearchedRelation,
     /// All places in the order in which they were found; those of implementations in group order.
@@ -158,8 +161,9 @@ impl SymbolResults {
     /// Replaces the results with `results`, with every group expanded and nothing selected.
     pub(crate) fn set_results(&mut self, results: GroupedResults, context: &mut Context<'_, Self>) {
         self.begin(SearchedRelation::Implementations, context);
-        let GroupedResults { symbol, entries, arrangement } = results;
+        let GroupedResults { symbol, symbol_needs, entries, arrangement } = results;
         self.symbol = symbol;
+        self.symbol_needs = symbol_needs;
         self.places.push(entries);
         self.show_arrangement(arrangement, context);
         if self.chosen_grouping != SymbolResultGrouping::ProjectOnly {
@@ -167,9 +171,10 @@ impl SymbolResults {
         }
     }
 
-    /// Replaces the results with what `search` finds, while it goes on (FINDREF-004, FINDREF-005).
-    pub(crate) fn start_search(&mut self, mut search: Box<dyn ReferenceSearch>, context: &mut Context<'_, Self>) {
+    /// Replaces the results with what `search` finds, while it goes on (FINDREF-004, FINDREF-005). Whoever reads the name of the symbol needs `symbol_needs`.
+    pub(crate) fn start_search(&mut self, mut search: Box<dyn ReferenceSearch>, symbol_needs: ReadingNeeds, context: &mut Context<'_, Self>) {
         self.begin(SearchedRelation::References, context);
+        self.symbol_needs = symbol_needs;
         self.progress = SearchProgress::Running;
         self.search = Some(context.spawn(async move |results, task_context| {
             loop {
@@ -618,6 +623,11 @@ impl SymbolResults {
     /// Returns the short name of the symbol the results are for.
     pub(crate) fn symbol(&self) -> &str {
         &self.symbol
+    }
+
+    /// Returns what an agent needs to read the name of the symbol, and whatever repeats it.
+    pub(crate) const fn symbol_needs(&self) -> &ReadingNeeds {
+        &self.symbol_needs
     }
 
     /// Returns what was looked for.

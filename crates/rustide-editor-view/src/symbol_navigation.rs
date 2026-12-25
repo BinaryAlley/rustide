@@ -9,7 +9,8 @@ use rustide_editor::EditorModel;
 use rustide_language::{LanguageServiceError, SymbolLocation, SymbolLocations, SymbolRelation};
 use rustide_text::{ByteOffset, TextVersion};
 use rustide_user_interface::{
-    AgentConnections, BackgroundDrop, CommandDispatcher, Setting, SettingsRegistry, SolutionService, StatusMessage, WorkGuard, main_document_well, open_at_name,
+    AgentConnections, BackgroundDrop, CommandDispatcher, FileAccess, Setting, SettingsRegistry, SolutionService, StatusMessage, WorkGuard, main_document_well,
+    open_at_name,
 };
 use rustide_workspace::SourcePosition;
 
@@ -202,7 +203,7 @@ impl EditorView {
             return None;
         }
         match answer {
-            Ok(found) if relation == SymbolRelation::Implementation && found.locations.len() > 1 => return Self::group_symbol_locations(found, context),
+            Ok(found) if relation == SymbolRelation::Implementation && found.locations.len() > 1 => return self.group_symbol_locations(found, context),
             Ok(SymbolLocations { locations, .. }) => match locations.into_iter().next() {
                 Some(location) => Self::go_to_symbol_location(location, origin, context),
                 None => report(context, no_destination_message(relation).to_owned()),
@@ -215,7 +216,7 @@ impl EditorView {
 
     /// Starts making the results that show the places of `found` in the background, by the projects of the solution as it is now (GODEF-020), or says in the
     /// status bar that there is no window for them.
-    fn group_symbol_locations(found: SymbolLocations, context: &mut Context<'_, Self>) -> Option<GroupingResults> {
+    fn group_symbol_locations(&self, found: SymbolLocations, context: &mut Context<'_, Self>) -> Option<GroupingResults> {
         let Some(shown_in) = results_for_next_search(context) else {
             report(context, not_available());
             return None;
@@ -223,7 +224,8 @@ impl EditorView {
         let guard = shown_in.read(context).begin_grouping();
         let tree = SolutionService::main(context).and_then(|solution| solution.read(context).tree());
         let executor = context.background_executor().clone();
-        let work = context.background_spawn(async move { BackgroundDrop::new(GroupedResults::new(&found, tree.as_deref()), executor) });
+        let needs = FileAccess::needs_of(context, self.file_path(), self.path_destination());
+        let work = context.background_spawn(async move { BackgroundDrop::new(GroupedResults::new(&found, needs, tree.as_deref()), executor) });
         Some(GroupingResults { shown_in, work, guard })
     }
 

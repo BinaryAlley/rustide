@@ -11,7 +11,7 @@ use std::{
 
 use gpui::{App, AppContext as _, Context, Entity, Global, Subscription, Task};
 use parking_lot::Mutex;
-use rustide_commands::{CommandId, CommandOrigin};
+use rustide_commands::{CommandId, CommandOrigin, Guarded, ReadingNeeds};
 use rustide_user_interface::{
     CommandDispatcher, DefaultPlace, DockingEvent, DockingService, DocumentEdits, DocumentEditsEvent, GroupPlace, ListUsedLast, RegistrationError,
     SettingsRegistry, SolutionService, StatePart, StateRegistry, StatusMessage, ToolWindowEntry, ToolWindowId, ToolWindowInUse, add_tool_window,
@@ -67,8 +67,8 @@ struct AddedWindow {
     set: Entity<SymbolResults>,
     /// What is in the window.
     view: Entity<SymbolResultsWindow>,
-    /// The texts of its tab and its title bar, once it has had results.
-    titles: Option<(String, String)>,
+    /// The texts of its tab and its title bar, once it has had results, and what an agent needs to read them.
+    titles: Option<(String, String, ReadingNeeds)>,
     /// Follows the results for the titles.
     _subscription: Subscription,
 }
@@ -285,7 +285,7 @@ impl SymbolResultsWindows {
     /// Gives the window of `set` the names of its results, once it has some (FINDREF-003).
     fn follow_titles(&mut self, set: &Entity<SymbolResults>, context: &mut Context<'_, Self>) {
         let results = set.read(context);
-        let titles = (results.tab_title(), results.title());
+        let titles = (results.tab_title(), results.title(), results.symbol_needs().clone());
         let has_results = results.generation() > 0;
         let Some(window) = self.windows.iter_mut().find(|window| window.set == *set).filter(|_| has_results) else { return };
         if window.titles.as_ref() == Some(&titles) {
@@ -293,9 +293,10 @@ impl SymbolResultsWindows {
         }
         window.titles = Some(titles.clone());
         let id = window.tool_window;
+        let (tab_title, title, needs) = titles;
         let named = self.docking.update(context, |service, docking_context| {
-            service.set_tab_title(id, titles.0, docking_context)?;
-            service.set_title(id, titles.1, docking_context)
+            service.set_guarded_tab_title(id, Guarded::new(tab_title.into(), &needs), docking_context)?;
+            service.set_guarded_title(id, Guarded::new(title.into(), &needs), docking_context)
         });
         if let Err(error) = named {
             tracing::warn!(?error, "the results window has no titles to set");
@@ -414,13 +415,15 @@ impl SymbolResultsWindows {
     /// Returns the windows that are there (FINDREF-018).
     fn state(&self, app: &App) -> Value {
         let used_last = self.used.last().copied();
+        let docking = self.docking.read(app);
         let of_window = |(index, window): (usize, &AddedWindow)| {
             let set = window.set.read(app);
+            let titled = docking.tool_window(window.tool_window).filter(|_| window.titles.is_some());
             set.is_open.then(|| {
                 json!({
                     "window": index.saturating_add(1),
                     "toolWindow": window.tool_window.as_str(),
-                    "title": window.titles.as_ref().map(|(_, title)| title),
+                    "title": titled.map(|registered| registered.entry.told_title().as_ref()),
                     "isKept": set.is_kept,
                     "isUsedLast": used_last == Some(index),
                 })

@@ -9,7 +9,7 @@ use std::{
 
 use gpui::{App, ClipboardItem};
 use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome};
-use rustide_language::{DescriptionPart, SymbolLocation, SymbolRelation, fixtures::FakeLanguageService};
+use rustide_language::{DescriptionPart, ReferenceSearchStep, SymbolLocation, SymbolRelation, fixtures::FakeLanguageService};
 use rustide_user_interface::{CommandDispatcher, StateRegistry};
 use serde_json::Value;
 use tempfile::TempDir;
@@ -18,6 +18,12 @@ use crate::editor_fixture::EditorFixture;
 
 /// The agent of these tests.
 const AGENT: CommandOrigin = CommandOrigin::Agent(None);
+
+/// Looks for the uses of the symbol at the caret.
+const FIND_REFERENCES: &str = "edit.find-all-references";
+
+/// Looks for the implementations of the symbol at the caret.
+const GO_TO_IMPLEMENTATION: &str = "edit.go-to-implementation";
 
 /// The text of the closed file. Its word is nowhere else.
 const CLOSED_TEXT: &str = "// garden-4417\nclass Garden { }\n";
@@ -199,6 +205,37 @@ fn symbol_results_when_a_place_is_in_a_closed_file_should_keep_its_code_from_an_
     assert_eq!(shell.states_with_the_text(AGENT), Vec::<&str>::new());
     assert_eq!(places(AGENT), [(false, false, true), (true, true, false)]);
     assert_eq!(places(CommandOrigin::User), [(true, true, false); 2]);
+}
+
+/// Covers MCPOPTIONS-054 with GODEF-014 and FINDREF-022: when the user asked for the uses or the implementations of a symbol in a closed file, no state tells
+/// an agent its name: the titles are those of the window, and the name and the message say that it is withheld. Asked for elsewhere it is told.
+#[test]
+fn symbol_results_when_asked_for_in_a_closed_file_should_keep_the_name_of_the_symbol_from_an_agent() {
+    for (command, is_closed) in [(FIND_REFERENCES, true), (GO_TO_IMPLEMENTATION, true), (FIND_REFERENCES, false), (GO_TO_IMPLEMENTATION, false)] {
+        // Arrange
+        let shell = ClosedTexts::new().expect("the shell can be set up");
+        let ordinary = shell.fixture.open("Use.cs", USE).expect("the file can be written");
+        if is_closed {
+            shell.open_closed_file();
+        }
+        let place = SymbolLocation { code: Vec::new(), ..place_in(&ordinary) };
+        shell.service.set_symbol_name(CLOSED_WORD);
+        shell.service.set_symbol_locations(SymbolRelation::Implementation, vec![place.clone(), SymbolLocation { start_line: 1, ..place }]);
+        shell.service.find_references_in(vec![Ok(ReferenceSearchStep::Finished { symbol: CLOSED_WORD.to_owned(), has_more: false })]);
+
+        // Act
+        shell.run_for(CommandOrigin::User, command);
+
+        // Assert
+        let [told, seen] = [AGENT, CommandOrigin::User].map(|origin| shell.state_for(origin, "symbol-results.window"));
+        assert_eq!(seen["symbol"], CLOSED_WORD, "{command}, closed: {is_closed}");
+        assert_eq!(shell.states_with_the_text(AGENT).is_empty(), is_closed, "{command}: {:?}", shell.states_with_the_text(AGENT));
+        let is_registered_name = |field: &str| told[field] == "Find Symbol Results";
+        assert_eq!((is_registered_name("title"), is_registered_name("tabTitle")), (is_closed, is_closed), "{command}: {told}");
+        let is_withheld = |field: &str| told[field].as_str().is_some_and(|words| words.contains("closed to AI agents"));
+        assert_eq!((is_withheld("symbol"), is_withheld("message")), (is_closed, is_closed && command == FIND_REFERENCES), "{command}: {told}");
+        assert_eq!(told["locationCount"], seen["locationCount"]);
+    }
 }
 
 /// Covers MCPOPTIONS-054 for copying a place of a symbol that is in a closed file: an agent is refused and the clipboard stays, and the user copies it.
