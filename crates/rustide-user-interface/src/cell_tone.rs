@@ -14,6 +14,8 @@ pub enum CellTone {
     Warning,
     /// The color of a value that has changed since it was shown last, as while a program is debugged (VARIABLES-006).
     Changed,
+    /// The color of a link, such as the one below a selected event (DIAGTOOLS-072).
+    Link,
 }
 
 impl CellTone {
@@ -24,6 +26,7 @@ impl CellTone {
             (Self::Faded, false) => Some(colors.list_faded_text),
             (Self::Warning, _) => Some(colors.list_warning_text),
             (Self::Changed, _) => Some(colors.changed_value_text),
+            (Self::Link, _) => Some(colors.link_text),
         }
     }
 }

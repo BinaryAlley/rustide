@@ -2,7 +2,7 @@
 
 use std::{iter, ops::Range};
 
-use gpui::HighlightStyle;
+use gpui::{FontWeight, HighlightStyle};
 use rustide_syntax::Classification;
 use rustide_theme::Theme;
 
@@ -145,6 +145,31 @@ fn part_when_classified_parts_reach_out_of_it_should_have_only_what_is_inside() 
     // Assert
     assert_eq!(part.shown_text().as_ref(), "ss Sh");
     assert_eq!(part.classifications(), [(0..2, Classification::KEYWORD), (3..5, Classification::TYPE_CLASS)]);
+}
+
+/// Covers DIAGTOOLS-071: the beginning of a text is bold, also where a match lies over its end, and a part of the text has what of it is in the part.
+#[test]
+fn with_bold_beginning_when_called_should_make_only_the_beginning_bold() {
+    // Arrange
+    let theme = Theme::dark();
+    let fill = Some(to_color(theme.colors.search_match_fill));
+    let pieces =
+        |cell: &ListCell| cell.highlights(&theme).into_iter().map(|(range, style)| (range, style.font_weight, style.background_color)).collect::<Vec<_>>();
+
+    // Act
+    let cell = ListCell::text("Step: Orders.cs").with_bold_beginning(4).with_matches(iter::once(2..8));
+
+    // Assert
+    assert_eq!(pieces(&cell), [(0..2, Some(FontWeight::BOLD), None), (2..4, Some(FontWeight::BOLD), fill), (4..8, None, fill)]);
+    assert_eq!(pieces(&cell.part(3..6)), [(0..1, Some(FontWeight::BOLD), fill), (1..3, None, fill)]);
+}
+
+/// Covers DIAGTOOLS-071: a beginning that ends behind the text or within a character makes nothing bold, and nothing fails.
+#[test]
+fn with_bold_beginning_when_the_length_does_not_fit_should_make_nothing_bold() {
+    for (text, length) in [("Step", 5), ("Ã©", 1), ("Step", 0)] {
+        assert_eq!(ListCell::text(text).with_bold_beginning(length).highlights(&Theme::dark()), [], "{text} {length}");
+    }
 }
 
 /// Covers GODEF-017: a cell says whether it stands for a group and whether it stands under one; a plain cell does neither.
