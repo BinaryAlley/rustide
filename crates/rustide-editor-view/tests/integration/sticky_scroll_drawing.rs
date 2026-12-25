@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 
 use crate::{
     editor_fixture::EditorFixture,
+    embedded_box::{EMBEDDED_BOX, embed},
     peek_definition::{location, peek, peeking_shell_on},
     sticky_scroll::{MAXIMUM, STICKY_SCROLL, code, number_at, put_caret_on, scroll_down, shell_with_code, shell_with_placeholders, sticky_numbers},
     text_surface_shell::{LOWER, SurfaceShell, line_range, lower_fill},
@@ -348,4 +349,28 @@ fn peek_view_when_its_text_is_scrolled_should_have_sticky_lines_of_its_own() {
     let (lines, view) = (bounds(&mut shell, STICKY_LINES), bounds(&mut shell, "editor-embedded"));
     assert!(lines.top() > view.top() && lines.bottom() < view.bottom(), "they are inside the view: {lines:?} in {view:?}");
     assert_eq!(sticky_numbers(&shell.fixture.state()), Some(Vec::new()), "the document around it is not scrolled");
+}
+
+/// Covers STICKY-010 and PEEK-018: a box that is scrolled under the sticky lines leaves them free, so that a click there goes to the line.
+#[test]
+fn sticky_line_when_an_embedded_box_is_scrolled_under_it_should_take_the_click() {
+    // Arrange
+    let mut shell = scrolled_shell(60).expect("the window can be set up");
+    embed(&mut shell, 70);
+    let mut rows = 0;
+    while bounds(&mut shell, EMBEDDED_BOX).top() >= bounds(&mut shell, STICKY_LINES).top() && rows < 100 {
+        let position = bounds(&mut shell, "editor-text-area").center();
+        turn_wheel(&mut shell, position, 1.0, Modifiers::none());
+        rows += 1;
+    }
+    let (covered, lines) = (bounds(&mut shell, EMBEDDED_BOX), bounds(&mut shell, STICKY_LINES));
+    let sticky = sticky_numbers(&shell.fixture.state()).expect("there are sticky lines");
+    let position = in_sticky_line(&mut shell, 1.0, 300.0);
+
+    // Act
+    click(&mut shell, position);
+
+    // Assert
+    assert!(covered.contains(&position) && lines.contains(&position), "the box reaches under the lines: {covered:?}, {lines:?}");
+    assert_eq!(Some(number_at(&shell.fixture, "/caret/line")), sticky.get(1).copied());
 }

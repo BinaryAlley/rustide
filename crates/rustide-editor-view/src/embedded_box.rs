@@ -7,7 +7,7 @@ use rustide_text::LineIndex;
 use rustide_theme::Theme;
 use rustide_user_interface::{ActiveTheme, to_color};
 
-use crate::{EditorView, EmbeddedStrip, editor_geometry::EditorGeometry, embedded_part::EmbeddedPart};
+use crate::{EditorView, EmbeddedStrip, editor_painter::EditorPaint, embedded_part::EmbeddedPart};
 
 /// A box that stands between the lines of an editor and holds what a feature draws: the editor decoration for a feature that shows controls there, and no
 /// other text (PEEK-018). A feature that shows another file there embeds an [`EmbeddedEditor`](crate::EmbeddedEditor), which this one shares its room with.
@@ -100,19 +100,20 @@ impl EditorView {
         context.notify();
     }
 
-    /// Returns the embedded box with its strip and the margins beside it, over the text area and cut off where that ends and, `covered` from its top, under
+    /// Returns the embedded box with its strip and the margins beside it, over the text area and cut off where that ends and under
     /// the sticky lines (STICKY-010). It is no part of the text, so that the keys that are bound for the text are not bound in it. The wheel passes to the
     /// text.
     pub(crate) fn render_embedded_box(
         &self,
-        geometry: &EditorGeometry,
-        covered: f32,
+        paint: &EditorPaint,
         scroll_bar_width: f32,
         theme: &Theme,
         window: &mut Window,
         context: &mut Context<'_, Self>,
     ) -> Option<AnyElement> {
         let embedded = self.embedded_box()?;
+        let geometry = &paint.geometry;
+        let covered = paint.sticky_lines.rows.last().map_or(0.0, |row| row.top + geometry.line_height);
         let pane = self.held_pane();
         if pane != self.embedded_pane() {
             return None;

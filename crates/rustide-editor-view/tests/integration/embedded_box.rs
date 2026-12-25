@@ -11,7 +11,7 @@ use rustide_editor_view::{EditorView, EmbeddedBox, EmbeddedStrip};
 use rustide_text::LineIndex;
 use rustide_theme::Theme;
 use rustide_user_interface::ScrollPlace;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::{
     peek_definition::{peek, peeking_shell_on},
@@ -20,7 +20,7 @@ use crate::{
 };
 
 /// The box with its strip, as the editor draws it.
-const EMBEDDED_BOX: &str = "editor-embedded-box";
+pub(crate) const EMBEDDED_BOX: &str = "editor-embedded-box";
 
 /// The strip of the box, which the feature draws.
 const STRIP: &str = "test-box-strip";
@@ -61,7 +61,7 @@ fn new_box(shell: &SurfaceShell, line: usize) -> EmbeddedBox {
 ///
 /// Panics when it cannot be embedded, which makes the test fail.
 #[expect(clippy::expect_used, reason = "a box that cannot be embedded must fail the test that needs it")]
-fn embed(shell: &mut SurfaceShell, line: usize) -> FocusHandle {
+pub(crate) fn embed(shell: &mut SurfaceShell, line: usize) -> FocusHandle {
     let embedded = new_box(shell, line);
     let focus_handle = embedded.focus_handle.clone();
     with_editor(shell, |view, context| view.embed_box(embedded, context)).expect("the document is open");
@@ -135,6 +135,27 @@ fn embedded_box_when_the_document_is_zoomed_should_keep_its_line_and_its_height(
     assert!(f32::from(zoomed.size.height) >= HEIGHT);
     assert!(f32::from(zoomed.size.height - before.size.height).abs() < 2.0 * row_height(), "{zoomed:?}, before {before:?}");
     assert_eq!(zoomed.size.width > px(0.0), before.size.width > px(0.0));
+}
+
+/// Covers BREAKPOINT-090: with wider rows the box is as high as before, in fewer of them, also when it is moved to another line meanwhile.
+#[test]
+fn embedded_box_when_the_line_spacing_changes_should_keep_its_height() {
+    // Arrange
+    let mut shell = SurfaceShell::new("Notes.txt", &numbered_lines(100)).expect("the window can be set up");
+    embed(&mut shell, 3);
+    let (_, rows_before) = place(&shell).expect("the box has room");
+
+    // Act
+    shell.fixture.choose_setting("editor.line-spacing", json!("2.0"));
+    shell.draw();
+
+    // Assert
+    let spaced = bounds(&mut shell, EMBEDDED_BOX);
+    let (line, rows) = place(&shell).expect("the box has room");
+    assert_eq!(line, 3);
+    assert!(rows < rows_before, "a row is twice as high: {rows} of {rows_before}");
+    let height = f32::from(spaced.size.height);
+    assert!(height >= HEIGHT && height - HEIGHT < 3.0 * row_height(), "{spaced:?}");
 }
 
 /// Covers BREAKPOINT-090: the box stays below its text when lines come above it.

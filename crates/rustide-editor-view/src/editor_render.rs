@@ -96,10 +96,8 @@ impl EditorView {
             focus_handle: self.focus_handle.clone(),
         };
         let paint = Rc::new(self.with_sticky_lines(paint, model, viewport, theme));
-        let elements = self.render_over_text(model, &paint, theme, window, context);
-        let covered = paint.sticky_lines.rows.last().map_or(0.0, |row| row.top + paint.geometry.line_height);
-        let embedded_box = self.render_embedded_box(&paint.geometry, covered, scroll_bar_width, theme, window, context);
-        let over_text = mark_tooltips.into_iter().chain(elements).collect();
+        let over_text = mark_tooltips.into_iter().chain(self.render_over_text(model, &paint, theme, window, context)).collect();
+        let embedded_box = self.render_embedded_box(&paint, scroll_bar_width, theme, window, context);
         self.render_text_container(paint, scroll_bar_width, over_text, embedded_box, context)
     }
 
