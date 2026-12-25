@@ -1,5 +1,6 @@
 //! The measurement harness behind `cargo xtask perf`: it measures the editor typing and scrolling budgets (AGENTS.md rule 46), typing while the Task List
-//! follows the document (TASKLIST-024) and the Git state budgets (GITBASE-021) in a headless Rustide, and prints what it measured as JSON.
+//! follows the document (TASKLIST-024), typing above many breakpoints (BREAKPOINT-070) and the Git state budgets (GITBASE-021) in a headless Rustide, and
+//! prints what it measured as JSON.
 //!
 //! Every mode runs the real views and services of Rustide in the test application context (a deterministic, headless platform), in a release build. What is
 //! timed in each mode is described in `perf/README.md`.
@@ -13,13 +14,16 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
+    thread,
     time::{Duration, Instant},
 };
 
 use anyhow::{Context as _, anyhow, bail};
-use gpui::{AnyWindowHandle, AppContext as _, Entity, Keystroke, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, px, size};
+use gpui::{AnyWindowHandle, App, AppContext as _, Entity, Keystroke, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, px, size};
+use rustide_breakpoints::register_breakpoints;
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
 use rustide_csharp::register_csharp;
+use rustide_debug_adapter::{LaunchRequest, fixtures::FakeDebugAdapter};
 use rustide_editor_view::{LanguageSupport, register_language, register_text_editor};
 use rustide_git::{
     ChangeKind, ChangeSection, ChangedFile, CommitFile, GitMessage, GitProgram, GitService, GitServiceOptions, RepositoryPath, RepositoryReader,
@@ -31,11 +35,15 @@ use rustide_platform::{FolderChangeReporter, FolderWatch, resident_memory_bytes}
 use rustide_task_list_window::register_task_list_window;
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, CommandDispatcher, DockingService, DocumentWell, MainWindow, Setting, SettingsRegistry, SolutionService, StatePart, StateRegistry,
-    StatusMessage, install_key_bindings, register_docking_commands, register_shell_commands, register_shell_states,
+    ActiveTheme, BreakpointService, CommandDispatcher, DebugProgress, DebugService, DebugStart, DockingService, DocumentWell, MainWindow, Setting,
+    SettingsRegistry, SolutionService, StatePart, StateRegistry, StatusMessage, fixtures::expect_other_threads, install_key_bindings,
+    register_docking_commands, register_shell_commands, register_shell_states,
 };
-use rustide_workspace::{HostLaunchOptions, SolutionFile, SolutionLoad, SolutionLoadEvent};
+use rustide_workspace::{
+    Breakpoint, BreakpointBinding, BreakpointGroups, HostLaunchOptions, KeptBreakpoints, SolutionFile, SolutionLoad, SolutionLoadEvent, SourcePosition,
+};
 use serde_json::{Value, json};
+use tempfile::TempDir;
 
 /// How many positions on the large reference file each typing measurement types at.
 const LARGE_TYPING_POSITIONS: usize = 120;
@@ -79,17 +87,27 @@ const TASK_TOKENS: Setting<Value> = Setting { name: "task-list.tokens", default:
 /// The word that the comment above each member of the large reference file begins with.
 const MEMBER_TOKEN: &str = "Member";
 
+/// How many open documents have breakpoints.
+const BREAKPOINT_DOCUMENTS: usize = 20;
+
+/// How many breakpoints each of them has, one on each statement. Together they are as many as BREAKPOINT-070 asks for.
+const BREAKPOINTS_IN_DOCUMENT: u32 = 500;
+
+/// How long the harness waits for the fake debugger.
+const DEBUGGER_PATIENCE: Duration = Duration::from_secs(600);
+
 fn main() -> anyhow::Result<()> {
     let arguments: Vec<String> = env::args().skip(1).collect();
-    let mode = arguments.first().ok_or_else(|| anyhow!("no harness mode given: editor, editor-host, task-list, git-real or git-state"))?;
+    let mode = arguments.first().ok_or_else(|| anyhow!("no harness mode given: editor, editor-host, task-list, breakpoints, git-real or git-state"))?;
     let options = Options::parse(arguments.get(1..).unwrap_or_default())?;
     let output = match mode.as_str() {
         "editor" => measure_editor(&options)?,
         "editor-host" => measure_editor_host(&options)?,
         "task-list" => measure_task_list(&options)?,
+        "breakpoints" => measure_breakpoints()?,
         "git-real" => measure_git_real(&options)?,
         "git-state" => measure_git_state(&options)?,
-        unknown => bail!("unknown harness mode `{unknown}`: editor, editor-host, task-list, git-real or git-state"),
+        unknown => bail!("unknown harness mode `{unknown}`: editor, editor-host, task-list, breakpoints, git-real or git-state"),
     };
     let value = serde_json::json!({ "measurements": &output.measurements, "not_measured": &output.not_measured });
     let text = serde_json::to_string(&value).context("writing the harness result as JSON")?;
@@ -176,10 +194,10 @@ struct EditorShell {
     window: VisualTestContext,
     /// The handle of the main window, for dispatching single keystrokes.
     window_handle: AnyWindowHandle,
-    /// The solution service the commands need, kept alive.
-    _solution: Entity<SolutionService>,
-    /// The docking service of the main window, kept alive.
-    _docking: Entity<DockingService>,
+    /// The solution service the commands need.
+    solution: Entity<SolutionService>,
+    /// The docking service of the main window.
+    docking: Entity<DockingService>,
     /// The open documents.
     documents: Entity<DocumentWell>,
 }
@@ -230,7 +248,7 @@ impl EditorShell {
         window.update(|activated, _| activated.activate_window());
         window.run_until_parked();
         let window_handle = first_window_handle(&context)?;
-        Ok(Self { context, window, window_handle, _solution: solution, _docking: docking, documents })
+        Ok(Self { context, window, window_handle, solution, docking, documents })
     }
 
     /// Runs the command `id` with `arguments` pairs of names and values, without running background tasks.
@@ -437,6 +455,94 @@ fn measure_task_list(options: &Options) -> anyhow::Result<MeasurementOutput> {
     Ok(output)
 }
 
+/// Measures typing above 10,000 breakpoints in 20 open documents, without a debugging session and during one (BREAKPOINT-070).
+fn measure_breakpoints() -> anyhow::Result<MeasurementOutput> {
+    let folder = TempDir::new().context("creating the folder of the documents")?;
+    let statements: String = (0..BREAKPOINTS_IN_DOCUMENT).map(|number| format!("        count({number});\n")).collect();
+    let text = format!("class Shop\n{{\n    void Count()\n    {{\n{statements}    }}\n}}\n");
+    let paths: Vec<PathBuf> = (0..BREAKPOINT_DOCUMENTS).map(|number| folder.path().join(format!("Shop{number:02}.cs"))).collect();
+    let mut output = MeasurementOutput::default();
+    for (measurement, has_session) in [("breakpoints.typing_p99_ms", false), ("breakpoints.typing_in_session_p99_ms", true)] {
+        let mut shell = EditorShell::new(None, false)?;
+        let service = shell.context.update(|app| {
+            register_breakpoints(app, &shell.solution, &shell.documents, &shell.docking, None)
+                .map_err(|error| anyhow!("registering the breakpoints: {error}"))?;
+            BreakpointService::main(app).ok_or_else(|| anyhow!("there is no breakpoint service"))
+        })?;
+        for path in &paths {
+            fs::write(path, &text).with_context(|| format!("writing {}", path.display()))?;
+            shell.open_file(path)?;
+        }
+        let fake_adapter = FakeDebugAdapter::answering();
+        if has_session {
+            begin_session(&shell, &fake_adapter)?;
+        }
+        set_breakpoints(&shell, &service, &paths, has_session)?;
+        shell.settle();
+        let path = paths.last().ok_or_else(|| anyhow!("no document is open"))?;
+        let samples = type_at_positions(&mut shell, path, &text, LARGE_TYPING_POSITIONS)?;
+        output.set(measurement, percentile_99(&samples)?);
+    }
+    Ok(output)
+}
+
+/// Sets a breakpoint on each statement of the documents at `paths`, and waits until the debugger has bound all of them if `has_session` says that there is one.
+fn set_breakpoints(shell: &EditorShell, service: &Entity<BreakpointService>, paths: &[PathBuf], has_session: bool) -> anyhow::Result<()> {
+    let place = |line: u32, column: u32| SourcePosition { line, column: Some(column) };
+    let of_file = |path: &PathBuf| {
+        let file = path.clone();
+        (0..BREAKPOINTS_IN_DOCUMENT).map(move |number| {
+            // The statements begin on the fifth line, behind eight spaces.
+            let line = number.saturating_add(5);
+            Breakpoint::new(file.clone(), place(line, 9)..place(line, 18))
+        })
+    };
+    let kept = KeptBreakpoints { breakpoints: paths.iter().flat_map(of_file).collect(), groups: BreakpointGroups::default() };
+    let wanted = kept.breakpoints.len();
+    let added = shell.context.update(|app| service.update(app, |this, context| this.import(kept, context)));
+    if added != wanted {
+        bail!("{added} of {wanted} breakpoints were set");
+    }
+    if !has_session {
+        return Ok(());
+    }
+    wait_for_debugger(shell, "binding the breakpoints", |app| {
+        let breakpoints = service.read(app);
+        breakpoints.all().iter().all(|listed| matches!(breakpoints.binding_of(listed, app), Some(BreakpointBinding::Bound { .. })))
+    })
+}
+
+/// Begins a debugging session with `fake_adapter` and waits until its program runs.
+fn begin_session(shell: &EditorShell, fake_adapter: &FakeDebugAdapter) -> anyhow::Result<()> {
+    expect_other_threads(&shell.context);
+    let launch = LaunchRequest {
+        program: "Shop.dll".to_owned(),
+        arguments: Vec::new(),
+        working_directory: "shop".to_owned(),
+        environment: BTreeMap::new(),
+        should_stop_at_entry: false,
+        is_limited_to_user_code: true,
+        should_step_over_properties: true,
+    };
+    let start = DebugStart { number: 1, project: PathBuf::from("Shop.csproj"), name: "Shop".to_owned(), launch, connect: Box::new(fake_adapter.connector()) };
+    let service = shell.context.update(|app| DebugService::global(app));
+    let begun = shell.context.update(|app| service.update(app, |debug, context| debug.begin(start, context)));
+    begun.map_err(|error| anyhow!("beginning the session: {error}"))?;
+    wait_for_debugger(shell, "starting the program", |app| matches!(service.read(app).progress_of(1), Some(DebugProgress::Running { process_id: Some(_) })))
+}
+
+/// Lets `shell` work until `is_done` holds, which the fake debugger's own thread brings about.
+fn wait_for_debugger(shell: &EditorShell, activity: &str, is_done: impl Fn(&App) -> bool) -> anyhow::Result<()> {
+    let deadline = Instant::now() + DEBUGGER_PATIENCE;
+    while !shell.context.read(&is_done) {
+        if Instant::now() > deadline {
+            bail!("{activity} with the fake debugger takes too long");
+        }
+        thread::park_timeout(Duration::from_millis(5));
+        shell.context.run_until_parked();
+    }
+    Ok(())
+}
 /// Reads the text of the file at `path`.
 fn read_text(path: &Path) -> anyhow::Result<String> {
     fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))

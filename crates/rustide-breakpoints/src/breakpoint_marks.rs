@@ -5,15 +5,16 @@ use std::{
     collections::HashMap,
     mem,
     ops::Range,
-    path::PathBuf,
+    path::{Path, PathBuf},
     rc::Rc,
     sync::{Arc, LazyLock},
 };
 
 use gpui::{App, AppContext as _, Context, Entity, EntityId, Global, Subscription};
 use rustide_editor::TextMarks;
+use rustide_platform::is_same_path;
 use rustide_text::{ByteOffset, TextSnapshot};
-use rustide_user_interface::{BreakpointService, DocumentWell, HIGHLIGHT_STATEMENTS, SettingsRegistry, TextMarkKind, TextSurfaceHandle};
+use rustide_user_interface::{BreakpointService, ChangedBreakpoints, DocumentWell, HIGHLIGHT_STATEMENTS, SettingsRegistry, TextMarkKind, TextSurfaceHandle};
 use rustide_workspace::SourcePosition;
 
 use crate::breakpoint_glyph::{BreakpointGlyph, GlyphState};
@@ -130,7 +131,10 @@ impl BreakpointMarks {
     /// Creates what marks the breakpoints of `service` in `documents`.
     fn new(service: &Entity<BreakpointService>, documents: &Entity<DocumentWell>, context: &mut Context<'_, Self>) -> Self {
         let subscriptions = vec![
-            context.observe(service, |this, _, observer_context| this.mark_all(observer_context)),
+            context.subscribe(service, |this, _, changed, subscriber_context| match changed {
+                ChangedBreakpoints::InFile(path) => this.mark_file(path, subscriber_context),
+                ChangedBreakpoints::All => this.mark_all(subscriber_context),
+            }),
             context.observe(documents, |this, _, observer_context| this.follow_documents(observer_context)),
             context.observe_global::<SettingsRegistry>(Self::mark_all),
         ];
@@ -177,6 +181,15 @@ impl BreakpointMarks {
     /// Makes the marks of every document again.
     fn mark_all(&mut self, context: &mut Context<'_, Self>) {
         let views: Vec<EntityId> = self.texts.keys().copied().collect();
+        for view in views {
+            self.mark(view, context);
+        }
+    }
+
+    /// Makes the marks of the documents that show the file at `path` again. This runs with every edit that moves a breakpoint.
+    fn mark_file(&mut self, path: &Path, context: &mut Context<'_, Self>) {
+        let is_of_file = |text: &MarkedText| text.path == path || is_same_path(&text.path, path);
+        let views: Vec<EntityId> = self.texts.iter().filter(|(_, text)| is_of_file(text)).map(|(view, _)| *view).collect();
         for view in views {
             self.mark(view, context);
         }

@@ -323,6 +323,25 @@ fn handle_event_when_a_breakpoint_is_disabled_once_hit_should_pause_once_until_i
     assert_eq!((is_spent_after, has_paused_again), (false, vec![true]));
 }
 
+/// Covers BREAKPOINT-070, BREAKPOINT-081 and BREAKPOINT-085: only the breakpoints that were hit are told with their count, and only those that are to be
+/// switched off for it as spent.
+#[test]
+fn hit_counts_and_spent_breakpoints_when_some_were_hit_should_tell_only_those() {
+    // Arrange
+    let once = BreakpointSettings { is_disabled_once_hit: true, ..BreakpointSettings::default() };
+    let breakpoints = vec![breakpoint(FIRST, once), breakpoint(SECOND, BreakpointSettings::default())];
+    let mut cart = DebuggedCart::start(breakpoints, |_| {}).expect("the program runs");
+    let before = (cart.driven.session.hit_counts().count(), cart.driven.session.spent_breakpoints().count());
+
+    // Act
+    let has_paused = cart.pass(2);
+
+    // Assert
+    assert_eq!((before, has_paused), ((0, 0), vec![true, true]));
+    assert_eq!(cart.driven.session.hit_counts().collect::<Vec<_>>(), [(FIRST, 1), (SECOND, 2)]);
+    assert_eq!(cart.driven.session.spent_breakpoints().collect::<Vec<_>>(), [FIRST]);
+}
+
 /// Covers BREAKPOINT-086: the debugger learns of a breakpoint that waits only once the other one has taken effect, and before the program runs on.
 #[test]
 fn handle_event_when_a_breakpoint_waits_for_another_should_tell_it_once_the_other_has_taken_effect() {

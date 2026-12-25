@@ -11,6 +11,7 @@ mod application_menu_entry;
 mod asked_question;
 mod asset_folder_source;
 mod background_drop;
+mod breakpoint_list;
 mod breakpoint_service;
 mod breakpoint_store;
 mod caret_blink;
@@ -363,7 +364,7 @@ pub use agent_permissions::{
 pub use application_menu_entry::{keep_application_menu_entry, register_application_menu_entry};
 pub use asset_folder_source::AssetFolderSource;
 pub use background_drop::{BackgroundDrop, drop_in_background};
-pub use breakpoint_service::BreakpointService;
+pub use breakpoint_service::{BreakpointService, ChangedBreakpoints};
 pub use caret_blink::CaretBlink;
 pub use cell_tone::CellTone;
 pub use change_marks::{ChangeMarkKind, ChangeMarkProvider, ChangeMarks, ChangeMarksReading, LineChange, MAXIMUM_CHANGE_MARK_BYTES, line_changes};

@@ -1,6 +1,10 @@
 //! The [`FileBreakpoints`] type.
 
-use std::{collections::BTreeMap, mem, path::Path};
+use std::{
+    collections::{BTreeMap, HashMap},
+    mem,
+    path::Path,
+};
 
 use rustide_debug_adapter::{AdapterBreakpointId, AdapterRequest, BreakpointLine, BreakpointStatus, SourceFile};
 use rustide_platform::is_same_path;
@@ -21,6 +25,10 @@ pub(crate) struct FileBreakpoints {
     all: Vec<LineBreakpoint>,
     /// What is known of each line that has any, in the same order.
     lines: Vec<SessionBreakpoint>,
+    /// Where each of these lines is among them.
+    places: HashMap<u32, usize>,
+    /// The number of the last change of what is known of them.
+    change: u64,
     /// The line of the file that the program is to run to, with what is known of it. It is no breakpoint of the user (DEBUGRUN-120).
     destination: Option<SessionBreakpoint>,
     /// Whether the breakpoints of the user do nothing for now, because the program runs to a place whatever is on the way (DEBUGRUN-121).
@@ -31,18 +39,34 @@ pub(crate) struct FileBreakpoints {
     told: Vec<BreakpointLine>,
     /// The debugger's identifier of each breakpoint that it was told, in the same order, once it has told them.
     ids: Vec<AdapterBreakpointId>,
+    /// The line of each of them.
+    lines_by_id: HashMap<AdapterBreakpointId, u32>,
 }
 
 impl FileBreakpoints {
     /// Creates the breakpoints `all` of `source`, which the debugger was not told yet.
     pub(crate) fn new(source: SourceFile, all: Vec<LineBreakpoint>) -> Self {
         let mut lines: Vec<SessionBreakpoint> = Vec::new();
+        let mut places = HashMap::new();
         for breakpoint in &all {
-            if !lines.iter().any(|known| known.line == breakpoint.line) {
+            places.entry(breakpoint.line).or_insert_with(|| {
                 lines.push(SessionBreakpoint { line: breakpoint.line, binding: BreakpointBinding::Unknown });
-            }
+                lines.len().saturating_sub(1)
+            });
         }
-        Self { source, all, lines, destination: None, is_muted: false, revision: 0, told: Vec::new(), ids: Vec::new() }
+        Self {
+            source,
+            all,
+            lines,
+            places,
+            change: 0,
+            destination: None,
+            is_muted: false,
+            revision: 0,
+            told: Vec::new(),
+            ids: Vec::new(),
+            lines_by_id: HashMap::new(),
+        }
     }
 
     /// Takes that the program is to run to `destination`, in this file or in another one, or to no place any more.
@@ -77,6 +101,21 @@ impl FileBreakpoints {
         &self.lines
     }
 
+    /// Returns what is known of the breakpoints of the user on `line`, or `None` when there is none.
+    pub(crate) fn on(&self, line: u32) -> Option<&SessionBreakpoint> {
+        self.lines.get(*self.places.get(&line)?)
+    }
+
+    /// Returns the number of the last change of what is known of the breakpoints.
+    pub(crate) const fn change(&self) -> u64 {
+        self.change
+    }
+
+    /// Takes that what is known of the breakpoints has changed, as the change `number` of the session.
+    pub(crate) const fn set_change(&mut self, number: u64) {
+        self.change = number;
+    }
+
     /// Returns which telling of breakpoints it was when the debugger was told these last.
     pub(crate) const fn revision(&self) -> u64 {
         self.revision
@@ -91,44 +130,47 @@ impl FileBreakpoints {
     pub(crate) fn tell(&mut self, revision: u64, progress: &ProgressByBreakpoint) -> AdapterRequest {
         self.revision = revision;
         self.told = self.lines_to_tell(progress);
-        self.ids.clear();
+        self.forget_ids();
         AdapterRequest::SetBreakpoints { source: self.source.clone(), breakpoints: self.told.clone() }
     }
 
     /// Takes what the debugger has answered in `statuses` to what it was told, or has said since in `early_bindings`, from which that is taken. When it does
     /// not answer for each breakpoint, none counts as bound (AGENTS.md rule 30).
-    pub(crate) fn take_statuses(&mut self, statuses: Vec<BreakpointStatus>, early_bindings: &mut Vec<(AdapterBreakpointId, BreakpointBinding)>) {
+    pub(crate) fn take_statuses(&mut self, statuses: Vec<BreakpointStatus>, early_bindings: &mut BTreeMap<AdapterBreakpointId, BreakpointBinding>) {
         if statuses.len() != self.told.len() {
             self.mark_not_bound(&format!("The debugger answered for {} of {} breakpoints.", statuses.len(), self.told.len()));
             return;
         }
-        self.ids = statuses.iter().map(|status| status.id).collect();
-        for (told, status) in self.told.iter().zip(statuses) {
-            let early = early_bindings.iter().position(|(id, _)| *id == status.id).map(|index| early_bindings.swap_remove(index).1);
-            let binding = early.unwrap_or_else(|| binding_of(status));
-            for known in self.lines.iter_mut().chain(&mut self.destination).filter(|known| known.line == told.line) {
+        self.forget_ids();
+        let told = mem::take(&mut self.told);
+        for (line, status) in told.iter().map(|told| told.line).zip(statuses) {
+            self.ids.push(status.id);
+            self.lines_by_id.entry(status.id).or_insert(line);
+            let binding = early_bindings.remove(&status.id).unwrap_or_else(|| binding_of(status));
+            for known in self.known_on(line) {
                 known.binding = binding.clone();
             }
         }
+        self.told = told;
     }
 
     /// Takes that none of the breakpoints that the debugger was told is bound, for `reason`.
     pub(crate) fn mark_not_bound(&mut self, reason: &str) {
-        self.ids.clear();
-        for known in self.lines.iter_mut().chain(&mut self.destination) {
-            if self.told.iter().any(|told| told.line == known.line) {
+        self.forget_ids();
+        let told = mem::take(&mut self.told);
+        for line in told.iter().map(|told| told.line) {
+            for known in self.known_on(line) {
                 known.binding = BreakpointBinding::NotBound { reason: reason.to_owned() };
             }
         }
+        self.told = told;
     }
 
     /// Keeps `binding` as what the debugger says now of the breakpoint that it knows as `id`, and returns the one before, or gives `binding` back when none
     /// of these is that one.
     pub(crate) fn rebind(&mut self, id: AdapterBreakpointId, binding: BreakpointBinding) -> Result<BreakpointBinding, BreakpointBinding> {
-        let told = self.ids.iter().position(|known| *known == id).and_then(|index| self.told.get(index));
-        let Some(line) = told.map(|told| told.line) else { return Err(binding) };
-        let known_there = self.lines.iter_mut().chain(&mut self.destination).filter(|known| known.line == line);
-        known_there.map(|known| mem::replace(&mut known.binding, binding.clone())).last().ok_or(binding)
+        let Some(line) = self.lines_by_id.get(&id).copied() else { return Err(binding) };
+        self.known_on(line).map(|known| mem::replace(&mut known.binding, binding.clone())).last().ok_or(binding)
     }
 
     /// Returns the breakpoints at which the program stands when it is on `line` of the file at `path`, whether or not they wait or are to be switched off.
@@ -151,9 +193,21 @@ impl FileBreakpoints {
         is_of_this.then(|| failure.map_or(Ok(()), Err))
     }
 
+    /// Returns what is known of `line`: of the breakpoints of the user there, and of the line that the program is to run to when it is that one.
+    fn known_on(&mut self, line: u32) -> impl Iterator<Item = &mut SessionBreakpoint> {
+        let of_user = self.places.get(&line).and_then(|place| self.lines.get_mut(*place));
+        of_user.into_iter().chain(self.destination.as_mut().filter(|destination| destination.line == line))
+    }
+
+    /// Forgets the debugger's identifiers.
+    fn forget_ids(&mut self) {
+        self.ids.clear();
+        self.lines_by_id.clear();
+    }
+
     /// Returns the line on which the program pauses at `breakpoint`; `None` when the debugger has not bound it.
     fn stop_line_of(&self, breakpoint: &LineBreakpoint) -> Option<u32> {
-        self.lines.iter().find(|known| known.line == breakpoint.line).and_then(stop_line)
+        self.on(breakpoint.line).and_then(stop_line)
     }
 
     /// Returns what the debugger has to know: each line with a breakpoint that does not wait after what `progress` says. The debugger evaluates the expression
@@ -162,12 +216,16 @@ impl FileBreakpoints {
     /// line is all it has to know.
     fn lines_to_tell(&self, progress: &ProgressByBreakpoint) -> Vec<BreakpointLine> {
         let is_free = |id: BreakpointId| progress.get(&id).is_some_and(|awaited| awaited.has_taken_effect);
+        // The first breakpoint of each line that does not wait, and whether there is another one.
+        let mut armed: HashMap<u32, (&LineBreakpoint, bool)> = HashMap::new();
+        for breakpoint in self.all.iter().filter(|breakpoint| breakpoint.settings.waits_for.is_none_or(is_free)) {
+            armed.entry(breakpoint.line).and_modify(|(_, has_others)| *has_others = true).or_insert((breakpoint, false));
+        }
         let mut told = Vec::new();
         let destination = self.destination.as_ref().map(|destination| destination.line);
         for known in self.lines.iter().filter(|known| !self.is_muted && Some(known.line) != destination) {
-            let mut armed = self.all.iter().filter(|breakpoint| breakpoint.line == known.line && breakpoint.settings.waits_for.is_none_or(is_free));
-            let Some(first) = armed.next() else { continue };
-            let expression = first.settings.expression.as_ref().filter(|expression| expression.kind() == ExpressionKind::IsTrue && armed.next().is_none());
+            let Some((first, has_others)) = armed.get(&known.line) else { continue };
+            let expression = first.settings.expression.as_ref().filter(|expression| expression.kind() == ExpressionKind::IsTrue && !has_others);
             told.push(BreakpointLine { line: known.line, condition: expression.map(|expression| expression.text().to_owned()) });
         }
         told.extend(destination.map(|line| BreakpointLine { line, condition: None }));

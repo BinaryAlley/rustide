@@ -60,6 +60,28 @@ unit = "ms"
 platforms = ["windows", "linux", "macos"]
 status = "measured"
 
+# --- BREAKPOINT-070: typing above many breakpoints ---
+
+[[budget]]
+id = "breakpoints.typing.keystroke_to_frame_p99"
+description = "Typing in one of 20 open documents that have 500 breakpoints each: time from a keystroke to the painted frame, at the 99th percentile, in a release build."
+source = "BREAKPOINT-070"
+measurement = "breakpoints.typing_p99_ms"
+target = 16
+unit = "ms"
+platforms = ["windows", "linux", "macos"]
+status = "measured"
+
+[[budget]]
+id = "breakpoints.typing.keystroke_to_frame_in_session_p99"
+description = "The same typing during a debugging session whose debugger has bound every breakpoint: time from a keystroke to the painted frame, at the 99th percentile, in a release build."
+source = "BREAKPOINT-070"
+measurement = "breakpoints.typing_in_session_p99_ms"
+target = 16
+unit = "ms"
+platforms = ["windows", "linux", "macos"]
+status = "measured"
+
 # --- GITBASE-021: targets on the reference repository of 100,000 files ---
 
 [[budget]]

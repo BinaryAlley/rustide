@@ -10,19 +10,20 @@ use std::{
     time::Duration,
 };
 
-use gpui::{App, AppContext as _, Context, Entity, Global, Subscription, Task};
+use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global, Subscription, Task};
 use rustide_debug_adapter::SourceFile;
 use rustide_platform::PathDestination;
 use rustide_workspace::{
-    Breakpoint, BreakpointBinding, BreakpointGroups, BreakpointId, BreakpointSettings, BreakpointSettingsError, DocumentEdit, EditLog, KeptBreakpoints,
-    LineBreakpoint, SourcePosition, add_label, has_label, would_wait_for_itself,
+    Breakpoint, BreakpointBinding, BreakpointGroups, BreakpointId, BreakpointSettings, BreakpointSettingsError, DebugSession, DocumentEdit, EditLog,
+    KeptBreakpoints, LineBreakpoint, SourcePosition, add_label, has_label, would_wait_for_itself,
 };
 
 use crate::{
     DebugService, DocumentEdits, DocumentEditsEvent, ExitWork, FileAccess, ListedBreakpoint, RegistrationError, RenamedFiles, SolutionService, StatusMessage,
+    breakpoint_list::{BreakpointList, BreakpointMovement},
     breakpoint_store::BreakpointStore,
     register_exit_work,
-    unsaved_breakpoints::{LeftBreakpoints, as_in_documents, as_in_files, have_unsaved_edits, is_in, move_breakpoints},
+    unsaved_breakpoints::{LeftBreakpoints, as_in_documents, as_in_files, have_unsaved_edits},
 };
 
 /// The longest time that an exiting Rustide waits for the file of the breakpoints.
@@ -59,6 +60,8 @@ impl Global for MainBreakpoints {}
 ///
 /// - Whoever shows breakpoints observes the entity. It notifies after every change of anything that it offers, once for all that happened together, and not
 ///   when nothing changed. So an edit of a text without breakpoints costs the observers nothing.
+/// - Whoever does something for the breakpoints of each file, as the marks in the documents do, subscribes to [`ChangedBreakpoints`] instead, which names the
+///   file when only what is in one file has changed. So an edit of one document costs nothing for the others (BREAKPOINT-070).
 /// - Breakpoints follow every edit of an open document by themselves, and go back when the document is closed without saving (BREAKPOINT-018). They follow a
 ///   file that is renamed in Rustide.
 /// - They belong to the open solution: they come with it and go with it, and the service keeps them in the user's own file (BREAKPOINT-017). While they are
@@ -82,7 +85,7 @@ impl Global for MainBreakpoints {}
 #[derive(Debug)]
 pub struct BreakpointService {
     /// The breakpoints, by file and place.
-    breakpoints: Vec<ListedBreakpoint>,
+    breakpoints: BreakpointList,
     /// The groups that they can be in.
     groups: BreakpointGroups,
     /// The number of the last breakpoint.
@@ -113,6 +116,17 @@ pub struct BreakpointService {
     _subscriptions: Vec<Subscription>,
 }
 
+impl EventEmitter<ChangedBreakpoints> for BreakpointService {}
+
+/// Which breakpoints have changed, or what is known of them. How often one was hit is not among it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChangedBreakpoints {
+    /// Those in the file at this path, whose breakpoints can have it written in another way.
+    InFile(PathBuf),
+    /// Any of them.
+    All,
+}
+
 /// The breakpoints as the debugged program has them, whose text stays as it was when the session began (BREAKPOINT-018).
 #[derive(Debug, Default)]
 struct SessionPlaces {
@@ -122,8 +136,10 @@ struct SessionPlaces {
     lines: HashMap<BreakpointId, u32>,
     /// The breakpoints of each file that the session was told.
     told: BTreeMap<PathBuf, Vec<LineBreakpoint>>,
-    /// How often each breakpoint was hit.
+    /// How often each breakpoint was hit that was hit at all.
     hit_counts: HashMap<BreakpointId, u64>,
+    /// What the debugger had said last of each file when the observers were told, as [`rustide_workspace::DebugSession::breakpoint_changes`] numbers it.
+    changes: BTreeMap<String, u64>,
 }
 
 impl BreakpointService {
@@ -147,7 +163,7 @@ impl BreakpointService {
                 context.observe(&debug, |this, _, observer_context| this.follow_session(observer_context)),
             ];
             Self {
-                breakpoints: Vec::new(),
+                breakpoints: BreakpointList::default(),
                 groups: BreakpointGroups::default(),
                 last_number: 0,
                 solution_path: None,
@@ -182,7 +198,7 @@ impl BreakpointService {
 
     /// Returns every breakpoint, by file and by place in it.
     pub fn all(&self) -> &[ListedBreakpoint] {
-        &self.breakpoints
+        self.breakpoints.all()
     }
 
     /// Returns the groups, also those that no breakpoint is in.
@@ -192,12 +208,12 @@ impl BreakpointService {
 
     /// Returns the breakpoints in the file at `path`, by place.
     pub fn in_file(&self, path: &Path) -> impl Iterator<Item = &ListedBreakpoint> {
-        self.breakpoints.iter().filter(move |listed| is_in(listed, path))
+        self.breakpoints.in_file(path)
     }
 
     /// Returns the breakpoint `id`, or `None` when it is gone.
     pub fn get(&self, id: BreakpointId) -> Option<&ListedBreakpoint> {
-        self.breakpoints.iter().find(|listed| listed.id == id)
+        self.breakpoints.get(id)
     }
 
     /// Returns whether the one with `access` may be told of `listed` and may change it. Where a path leads is only known a moment after its first breakpoint is
@@ -234,18 +250,16 @@ impl BreakpointService {
         }
         // Every way to write the path of a file means the same file, so all its breakpoints have the first one.
         let known = self.in_file(path).next().map_or_else(|| path.to_path_buf(), |listed| listed.breakpoint.path.clone());
-        let id = self.add(Breakpoint::new(known, statement));
-        self.sort();
+        let listed = self.numbered(Breakpoint::new(known, statement));
+        let id = listed.id;
+        self.breakpoints.add(vec![listed]);
         self.finish_change(context);
         id
     }
 
     /// Removes the breakpoints `ids`, as far as they are there.
     pub fn remove(&mut self, ids: &[BreakpointId], context: &mut Context<'_, Self>) {
-        let count = self.breakpoints.len();
-        let gone: HashSet<BreakpointId> = ids.iter().copied().collect();
-        self.breakpoints.retain(|listed| !gone.contains(&listed.id));
-        if self.breakpoints.len() != count {
+        if self.breakpoints.remove(&ids.iter().copied().collect()) {
             self.finish_change(context);
         }
     }
@@ -295,7 +309,7 @@ impl BreakpointService {
         if gone.is_empty() {
             return;
         }
-        for listed in &mut self.breakpoints {
+        for listed in self.breakpoints.iter_mut() {
             if listed.breakpoint.group.as_ref().is_some_and(|group| gone.contains(group)) {
                 listed.breakpoint.group = None;
             }
@@ -306,7 +320,7 @@ impl BreakpointService {
     /// Returns the breakpoints `ids`, as far as they are there, with the groups that they are in, for a file of their own (BREAKPOINT-071).
     pub fn kept(&self, ids: &[BreakpointId]) -> KeptBreakpoints {
         let wanted: HashSet<BreakpointId> = ids.iter().copied().collect();
-        let listed: Vec<&ListedBreakpoint> = self.breakpoints.iter().filter(|listed| wanted.contains(&listed.id)).collect();
+        let listed: Vec<&ListedBreakpoint> = self.all().iter().filter(|listed| wanted.contains(&listed.id)).collect();
         let mut kept = Self::as_kept(&listed);
         for group in listed.iter().filter_map(|one| one.breakpoint.group.as_ref()) {
             kept.groups.add(group);
@@ -332,7 +346,7 @@ impl BreakpointService {
     /// Returns [`BreakpointSettingsError::WaitsForItself`] when a breakpoint would wait for itself, also through others. Nothing changes then.
     pub fn set_settings(&mut self, changes: Vec<(BreakpointId, BreakpointSettings)>, context: &mut Context<'_, Self>) -> Result<(), BreakpointSettingsError> {
         let mut waits: HashMap<BreakpointId, BreakpointId> =
-            self.breakpoints.iter().filter_map(|listed| Some((listed.id, listed.breakpoint.settings.waits_for?))).collect();
+            self.all().iter().filter_map(|listed| Some((listed.id, listed.breakpoint.settings.waits_for?))).collect();
         for (id, settings) in &changes {
             waits.remove(id);
             waits.extend(settings.waits_for.map(|awaited| (*id, awaited)));
@@ -341,8 +355,9 @@ impl BreakpointService {
             return Err(BreakpointSettingsError::WaitsForItself);
         }
         let mut has_changed = false;
-        for (id, settings) in changes {
-            if let Some(listed) = self.breakpoints.iter_mut().find(|listed| listed.id == id && listed.breakpoint.settings != settings) {
+        let mut wanted: HashMap<BreakpointId, BreakpointSettings> = changes.into_iter().collect();
+        for listed in self.breakpoints.iter_mut() {
+            if let Some(settings) = wanted.remove(&listed.id).filter(|settings| listed.breakpoint.settings != *settings) {
                 listed.breakpoint.settings = settings;
                 has_changed = true;
             }
@@ -372,29 +387,26 @@ impl BreakpointService {
 }
 
 impl BreakpointService {
-    /// Adds `breakpoint` at the end of the list, which has to be sorted then.
-    fn add(&mut self, breakpoint: Breakpoint) -> BreakpointId {
+    /// Returns `breakpoint` with an identifier of its own. It is not in the list yet.
+    const fn numbered(&mut self, breakpoint: Breakpoint) -> ListedBreakpoint {
         self.last_number = self.last_number.saturating_add(1);
-        let id = BreakpointId::new(self.last_number);
-        self.breakpoints.push(ListedBreakpoint { id, breakpoint });
-        id
+        ListedBreakpoint { id: BreakpointId::new(self.last_number), breakpoint }
     }
 
     /// Adds those of `kept` that begin where none does yet, with the groups that they are in, and its groups. Returns how many breakpoints that were.
     fn add_all(&mut self, kept: KeptBreakpoints) -> usize {
-        let known: Vec<&ListedBreakpoint> = self.breakpoints.iter().collect();
+        let known: Vec<&ListedBreakpoint> = self.breakpoints.all().iter().collect();
         let mut ids: Vec<BreakpointId> = known.iter().map(|one| one.id).collect();
         let mut all = KeptBreakpoints { groups: mem::take(&mut self.groups), ..Self::as_kept(&known) };
         let added = all.add(kept);
         self.groups = all.groups;
-        let new = all.breakpoints.into_iter().skip(ids.len());
-        let first_new = self.breakpoints.len();
-        ids.extend(new.map(|breakpoint| self.add(breakpoint)));
+        let mut new: Vec<ListedBreakpoint> = all.breakpoints.into_iter().skip(ids.len()).map(|breakpoint| self.numbered(breakpoint)).collect();
+        ids.extend(new.iter().map(|listed| listed.id));
         let places: HashMap<BreakpointId, BreakpointId> = (1_u64..).map(BreakpointId::new).zip(ids).collect();
-        for listed in self.breakpoints.iter_mut().skip(first_new) {
+        for listed in &mut new {
             listed.breakpoint.settings.waits_for = listed.breakpoint.settings.waits_for.and_then(|place| places.get(&place).copied());
         }
-        self.sort();
+        self.breakpoints.add(new);
         added
     }
 
@@ -412,6 +424,9 @@ impl BreakpointService {
 
     /// Lets `change` change the breakpoints `ids`, as far as they are there, and tells of it when one is another one then.
     fn change_each(&mut self, ids: &[BreakpointId], change: impl Fn(&mut Breakpoint), context: &mut Context<'_, Self>) {
+        if ids.is_empty() {
+            return;
+        }
         let wanted: HashSet<BreakpointId> = ids.iter().copied().collect();
         let mut has_changed = false;
         for listed in self.breakpoints.iter_mut().filter(|listed| wanted.contains(&listed.id)) {
@@ -424,19 +439,11 @@ impl BreakpointService {
         }
     }
 
-    /// Puts the list in order again.
-    fn sort(&mut self) {
-        self.breakpoints.sort_by(|left, right| {
-            let place = |listed: &ListedBreakpoint| listed.breakpoint.statement.start;
-            left.breakpoint.path.cmp(&right.breakpoint.path).then_with(|| place(left).cmp(&place(right)))
-        });
-    }
-
     /// Finds out in the background where the paths lead that are new in the list.
     fn follow_paths(&mut self, context: &mut Context<'_, Self>) {
-        let wanted: BTreeSet<&PathBuf> = self.breakpoints.iter().map(|listed| &listed.breakpoint.path).collect();
-        self.destinations.retain(|path, _| wanted.contains(path));
-        let unknown: Vec<PathBuf> = wanted.into_iter().filter(|path| !self.destinations.contains_key(*path)).cloned().collect();
+        let wanted: HashSet<&Path> = self.breakpoints.files().collect();
+        self.destinations.retain(|path, _| wanted.contains(path.as_path()));
+        let unknown: Vec<PathBuf> = wanted.into_iter().filter(|path| !self.destinations.contains_key(*path)).map(Path::to_path_buf).collect();
         if unknown.is_empty() {
             return;
         }
@@ -461,13 +468,19 @@ impl BreakpointService {
         self.follow_paths(context);
         self.write();
         self.tell_debugger(context);
+        Self::tell(ChangedBreakpoints::All, context);
+    }
+
+    /// Tells the observers that something has changed, and the subscribers what.
+    fn tell(changed: ChangedBreakpoints, context: &mut Context<'_, Self>) {
+        context.emit(changed);
         context.notify();
     }
 
     /// Lets the breakpoints that wait for one that is gone wait no longer (BREAKPOINT-086).
     fn free_waiting(&mut self) {
-        let there: BTreeSet<BreakpointId> = self.breakpoints.iter().map(|listed| listed.id).collect();
-        for listed in &mut self.breakpoints {
+        let there: HashSet<BreakpointId> = self.all().iter().map(|listed| listed.id).collect();
+        for listed in self.breakpoints.iter_mut() {
             listed.breakpoint.settings.waits_for = listed.breakpoint.settings.waits_for.filter(|awaited| there.contains(awaited));
         }
     }
@@ -479,7 +492,7 @@ impl BreakpointService {
         if self.reading.is_none()
             && let (Some(store), Some(solution_path)) = (&self.store, &self.solution_path)
         {
-            store.write(solution_path.clone(), Self::to_keep(&self.breakpoints, &self.groups));
+            store.write(solution_path.clone(), Self::to_keep(self.all(), &self.groups));
         }
     }
 
@@ -495,7 +508,7 @@ impl BreakpointService {
     /// thrown away. While the kept breakpoints are not known, what was set is added to them.
     fn keep_at_end(&self) {
         let (Some(store), Some(solution_path)) = (&self.store, &self.solution_path) else { return };
-        let kept = || Self::to_keep(&as_in_files(&self.breakpoints, &self.edits), &self.groups);
+        let kept = || Self::to_keep(as_in_files(&self.breakpoints, &self.edits).all(), &self.groups);
         if self.reading.is_some() {
             if !(self.breakpoints.is_empty() && self.groups.is_empty()) {
                 store.add(solution_path.clone(), kept());
@@ -521,15 +534,15 @@ impl BreakpointService {
     /// Moves the breakpoints of closed solutions in the file at `path` as `edits` do.
     fn move_left(&mut self, path: &Path, edits: &[DocumentEdit]) {
         for left in &mut self.left {
-            move_breakpoints(&mut left.breakpoints, path, edits);
+            left.breakpoints.follow_edits(path, edits);
         }
     }
 
     /// Writes the breakpoints of the closed solutions that have some in the file at `path`, which was just saved.
     fn write_left(&self, path: &Path) {
         let Some(store) = &self.store else { return };
-        for left in self.left.iter().filter(|left| left.breakpoints.iter().any(|listed| is_in(listed, path))) {
-            store.write(left.solution_path.clone(), Self::to_keep(&as_in_files(&left.breakpoints, &self.edits), &left.groups));
+        for left in self.left.iter().filter(|left| left.breakpoints.in_file(path).next().is_some()) {
+            store.write(left.solution_path.clone(), Self::to_keep(as_in_files(&left.breakpoints, &self.edits).all(), &left.groups));
         }
     }
 
@@ -574,12 +587,12 @@ impl BreakpointService {
             // They are known better than from the file, which has them where they were saved.
             let LeftBreakpoints { breakpoints, groups, .. } = self.left.remove(index);
             self.reading = None;
-            self.take_kept(Self::to_keep(&breakpoints, &groups), context);
+            self.take_kept(Self::to_keep(breakpoints.all(), &groups), context);
             return;
         }
         self.reading = self.store.clone().zip(self.solution_path.clone()).map(|(store, solution_path)| Self::read(store, solution_path, context));
         self.tell_debugger(context);
-        context.notify();
+        Self::tell(ChangedBreakpoints::All, context);
     }
 
     /// Reads what `store` has for the solution at `solution_path`, again and again until that is known.
@@ -624,7 +637,7 @@ impl BreakpointService {
         // What waits for another one names it by its place, so the places are the identifiers here.
         let places = (1_u64..).map(BreakpointId::new);
         let listed: Vec<ListedBreakpoint> = places.zip(kept.breakpoints).map(|(id, breakpoint)| ListedBreakpoint { id, breakpoint }).collect();
-        Self::to_keep(&as_in_documents(&listed, &self.edits), &kept.groups)
+        Self::to_keep(as_in_documents(&BreakpointList::new(listed), &self.edits).all(), &kept.groups)
     }
 
     /// Takes `kept`, what is known of the open solution, beside what was set before that was known.
@@ -639,7 +652,7 @@ impl BreakpointService {
         self.has_moved |= have_unsaved_edits(&self.breakpoints, &self.edits);
         self.follow_paths(context);
         self.tell_debugger(context);
-        context.notify();
+        Self::tell(ChangedBreakpoints::All, context);
     }
 
     /// Follows what happened to the text of a document (BREAKPOINT-018).
@@ -674,31 +687,29 @@ impl BreakpointService {
         }
     }
 
-    /// Moves the breakpoints in the file at `path` as `edits` do, one after the other. Two that come together at one place become one.
+    /// Moves the breakpoints in the file at `path` as `edits` do, one after the other. Two that come together at one place become one. This runs with every key
+    /// that is typed, so it looks at the breakpoints of that file alone unless one is gone (BREAKPOINT-070).
     fn move_in(&mut self, path: &Path, edits: &[DocumentEdit], context: &mut Context<'_, Self>) {
-        if move_breakpoints(&mut self.breakpoints, path, edits) {
-            self.free_waiting();
-            self.has_moved = true;
-            // A breakpoint whose statement is gone is gone for the debugger too. The others keep their lines.
-            self.tell_debugger(context);
-            context.notify();
-        }
+        let changed = match self.breakpoints.follow_edits(path, edits) {
+            BreakpointMovement::Nothing => return,
+            BreakpointMovement::Moved => ChangedBreakpoints::InFile(path.to_path_buf()),
+            BreakpointMovement::SomeGone => {
+                // One that is gone is gone for those that wait for it, in any file, and for the debugger. The others keep their lines there.
+                self.free_waiting();
+                self.tell_debugger(context);
+                ChangedBreakpoints::All
+            }
+        };
+        self.has_moved = true;
+        Self::tell(changed, context);
     }
 
     /// Takes that the file or folder at `old` is called `new` now.
     fn follow_rename(&mut self, old: &Path, new: &Path, context: &mut Context<'_, Self>) {
-        let mut has_changed = false;
-        for listed in &mut self.breakpoints {
-            if is_in(listed, old) {
-                listed.breakpoint.path = new.to_path_buf();
-                has_changed = true;
-            }
-        }
-        if has_changed {
-            self.sort();
+        if self.breakpoints.rename(old, new) {
             self.write();
             self.follow_paths(context);
-            context.notify();
+            Self::tell(ChangedBreakpoints::All, context);
         }
     }
 
@@ -717,22 +728,35 @@ impl BreakpointService {
     }
 
     /// Follows the debugging session: takes over how often each breakpoint was hit, switches off those that are to be switched off once hit, and forgets the
-    /// session when it has ended.
+    /// session when it has ended. This runs with everything that happens in the session, so it tells only what is new (BREAKPOINT-070).
     fn follow_session(&mut self, context: &mut Context<'_, Self>) {
-        let Some(session) = &mut self.session else { return };
+        let Some(known) = &mut self.session else { return };
         if !DebugService::can_stop(context) {
             self.session = None;
             self.edits.forget_saved();
-            context.notify();
+            Self::tell(ChangedBreakpoints::All, context);
             return;
         }
         let debug = DebugService::global(context);
-        let service = debug.read(context);
-        session.hit_counts = self.breakpoints.iter().map(|listed| (listed.id, service.breakpoint_hit_count(listed.id))).collect();
-        let is_spent = |listed: &&ListedBreakpoint| listed.breakpoint.is_enabled && service.is_breakpoint_spent(listed.id);
-        let spent: Vec<BreakpointId> = self.breakpoints.iter().filter(is_spent).map(|listed| listed.id).collect();
+        // There is none for a moment while the program is started again. Nothing is known of the breakpoints then.
+        let session = debug.read(context).session_with_breakpoints();
+        let hit_counts: HashMap<BreakpointId, u64> = session.into_iter().flat_map(DebugSession::hit_counts).collect();
+        let numbers: BTreeMap<String, u64> =
+            session.into_iter().flat_map(DebugSession::breakpoint_changes).map(|(path, number)| (path.to_owned(), number)).collect();
+        let is_on = |id: &BreakpointId| self.breakpoints.get(*id).is_some_and(|listed| listed.breakpoint.is_enabled);
+        let spent: Vec<BreakpointId> = session.into_iter().flat_map(DebugSession::spent_breakpoints).filter(is_on).collect();
+        let is_changed = |path: &&String| known.changes.get(*path) != numbers.get(*path);
+        let changed: BTreeSet<PathBuf> = known.changes.keys().chain(numbers.keys()).filter(is_changed).map(PathBuf::from).collect();
+        let has_news = known.hit_counts != hit_counts || !changed.is_empty();
+        known.hit_counts = hit_counts;
+        known.changes = numbers;
         self.set_enabled(&spent, false, context);
-        context.notify();
+        for path in changed {
+            context.emit(ChangedBreakpoints::InFile(path));
+        }
+        if has_news {
+            context.notify();
+        }
     }
 
     /// Tells the session the files whose breakpoints have changed since it was told them.
@@ -754,7 +778,7 @@ impl BreakpointService {
         let Some(session) = &mut self.session else { return Vec::new() };
         let edits = &self.edits;
         let mut wanted: BTreeMap<PathBuf, Vec<LineBreakpoint>> = session.told.keys().map(|path| (path.clone(), Vec::new())).collect();
-        for ListedBreakpoint { id, breakpoint } in &self.breakpoints {
+        for ListedBreakpoint { id, breakpoint } in self.breakpoints.all() {
             let first_edit = session.first_edit;
             let line = *session.lines.entry(*id).or_insert_with(|| line_before(edits, &breakpoint.path, breakpoint.statement.start, first_edit));
             if breakpoint.is_enabled {

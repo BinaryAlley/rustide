@@ -27,11 +27,12 @@ impl HeldBreakpointError {
     ///
     /// Gives `event` back when it is anything else.
     pub(crate) fn of(event: DebugAdapterEvent, now: Instant) -> Result<Self, DebugAdapterEvent> {
-        match event {
-            DebugAdapterEvent::Output { category: OutputCategory::StandardError, text } if text.starts_with(BEGINNING) => {
-                Ok(Self { text, deadline: now + PATIENCE })
-            }
-            other => Err(other),
+        if let DebugAdapterEvent::Output { category: OutputCategory::StandardError, text } = &event
+            && text.starts_with(BEGINNING)
+        {
+            Ok(Self { text: text.clone(), deadline: now + PATIENCE })
+        } else {
+            Err(event)
         }
     }
 

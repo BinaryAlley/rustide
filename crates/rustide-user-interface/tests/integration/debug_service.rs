@@ -746,8 +746,8 @@ fn resume_when_the_debugger_refuses_after_it_said_that_it_runs_should_give_the_p
     let debugged = DebuggedShell::new().expect("the shell can be set up");
     let agent = CommandOrigin::Agent(None);
     let start = start(&debugged.fake_adapter, 1, true);
-    let begin = |app: &mut App| debugged.service.update(app, |service, context| service.begin(start, context));
-    let begun = debugged.shell.context.update(|app| CommandDispatcher::run_for(app, agent, begin));
+    let begin_it = |app: &mut App| debugged.service.update(app, |service, context| service.begin(start, context));
+    let begun = debugged.shell.context.update(|app| CommandDispatcher::run_for(app, agent, begin_it));
     let program = debugged.fake_adapter.next_program().expect("the debugger is started");
     assert!(debugged.wait_for_state("paused"), "session: {}", debugged.session());
     let session_before = debugged.session();

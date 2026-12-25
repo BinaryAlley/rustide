@@ -1,12 +1,18 @@
 //! Integration tests for [`BreakpointService`] (specs/debugger/breakpoints.md): the list, what edits do to it, what is kept, and what a debugging session is
 //! told of it and tells of it.
 
-use std::{cell::Cell, fs, ops::Range, path::Path, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    fs,
+    ops::Range,
+    path::Path,
+    rc::Rc,
+};
 
-use gpui::{Context, Entity, Subscription};
+use gpui::{App, Context, Entity, Subscription};
 use rustide_commands::CommandOrigin;
 use rustide_debug_adapter::{AdapterRequest, fixtures::FakeDebuggedProgram};
-use rustide_user_interface::{BreakpointId, BreakpointService, FileAccess, RenamedFiles};
+use rustide_user_interface::{BreakpointId, BreakpointService, ChangedBreakpoints, DebugService, FileAccess, RenamedFiles};
 use rustide_workspace::{
     Breakpoint, BreakpointAction, BreakpointBinding, BreakpointMessage, BreakpointSettings, BreakpointSettingsError, BreakpointsFile, HitComparison,
     HitCondition, KeptBreakpoints, SourcePosition,
@@ -438,6 +444,68 @@ fn hit_count_when_the_program_pauses_at_a_breakpoint_should_count_that_pause_onc
     assert_eq!(hits, (1, 0));
     assert!(has_ended, "the session goes on: {}", shell.debugged.session());
     assert_eq!((shell.binding(hit), shell.hits(hit)), (None, 0));
+}
+
+/// Covers BREAKPOINT-070: what happens in a session tells the observers of the breakpoints only what is new about breakpoints. A pause elsewhere is not, and
+/// the hit of one is.
+#[test]
+fn follow_session_when_nothing_has_changed_should_not_notify() {
+    // Arrange
+    let shell = BreakpointShell::new().expect("the shell can be set up");
+    let path = shell.settings.path().join("Cart.txt");
+    let hit = shell.set(&path, 4);
+    let program = shell.debugged.begin_running(1).expect("the program runs");
+    let is_bound = shell.debugged.wait_until(|_| shell.binding(hit) == Some(BreakpointBinding::Bound { line: 4 }));
+    let frame = |name: &str, line: u32| json!({"id": 1, "name": "Shop.Cart.Add()", "line": line, "column": 9, "source": {"name": name, "path": name}});
+    shell.debugged.fake_adapter.set_frames(vec![frame("Basket.txt", 90)]);
+    let (count, _subscription) = shell.count_notifications();
+
+    // Act
+    program.pause("pause");
+    let is_paused = shell.debugged.wait_for_state("paused");
+    let are_listed = shell.debugged.wait_until(|debugged| debugged.shell.context.update(|app| DebugService::global(app).read(app).current_frame().is_some()));
+    let count_elsewhere = count.get();
+    shell.debugged.fake_adapter.set_frames(vec![frame(&path.to_string_lossy(), 4)]);
+
+    program.pause("breakpoint");
+    let is_counted = shell.debugged.wait_until(|_| shell.hits(hit) == 1);
+
+    // Assert
+    assert_eq!((is_bound, is_paused, are_listed, is_counted), (true, true, true, true), "session: {}", shell.debugged.session());
+    assert_eq!(count_elsewhere, 0);
+    assert!(count.get() > 0, "the hit was told to nobody");
+}
+
+/// Covers BREAKPOINT-070: whoever marks breakpoints in documents is told the file whose breakpoints an edit has moved, the files of which the debugger has said
+/// something, and that all can have changed after any other change.
+#[test]
+fn subscribers_when_breakpoints_change_should_be_told_in_which_file() {
+    // Arrange
+    let shell = BreakpointShell::new().expect("the shell can be set up");
+    let (path, other) = (shell.shell().open("Cart.txt"), shell.settings.path().join("Basket.txt"));
+    let told = Rc::new(RefCell::new(Vec::new()));
+    let kept = Rc::clone(&told);
+    let keep = move |_: Entity<BreakpointService>, event: &ChangedBreakpoints, _: &mut App| kept.borrow_mut().push(event.clone());
+    let _subscription = shell.shell().context.update(|app| app.subscribe(&shell.service, keep));
+
+    // Act
+    let first = shell.set(&path, 4);
+    shell.set(&other, 4);
+    let when_set = told.take();
+    shell.shell().insert_lines(&path, 9, 1);
+    let below = told.take();
+    shell.shell().insert_lines(&path, 0, 2);
+    let moved = told.take();
+    shell.debugged.begin_running(1).expect("the program runs");
+    let is_bound = shell.debugged.wait_until(|_| shell.binding(first) == Some(BreakpointBinding::Bound { line: 6 }));
+    let bound = told.take();
+
+    // Assert
+    assert!(is_bound, "the breakpoint is not bound: {:?}", shell.binding(first));
+    assert_eq!(when_set, [ChangedBreakpoints::All, ChangedBreakpoints::All]);
+    assert_eq!((below, moved), (Vec::new(), vec![ChangedBreakpoints::InFile(path.clone())]));
+    assert!(bound.contains(&ChangedBreakpoints::InFile(path)) && bound.contains(&ChangedBreakpoints::InFile(other)), "told: {bound:?}");
+    assert!(!bound.contains(&ChangedBreakpoints::All), "told: {bound:?}");
 }
 
 /// Covers BREAKPOINT-055: an agent may use a breakpoint in the folder of the open solution once it is known where its path leads, and none elsewhere. The user

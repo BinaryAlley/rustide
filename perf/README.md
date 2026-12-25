@@ -102,6 +102,13 @@ does on the UI thread for an edit: noting the edit, by which its tasks stay on t
 through the document again happens in the background after a pause and is not part of a sample, as with classification. The 99th
 percentile is compared with 16 ms.
 
+### `breakpoints` — `breakpoints.typing_p99_ms`, `breakpoints.typing_in_session_p99_ms`
+
+Typing above 10,000 breakpoints (BREAKPOINT-070). The harness writes 20 C# files with 500 statements each into a temporary folder,
+opens all of them, and adds a breakpoint on each statement with one import. It then types 120 keystrokes in one of the documents the
+same way as the `editor` mode. For the second value it does the same in a debugging session with a fake debugger, once that has
+bound every breakpoint. Each sample includes moving the breakpoints and marking them again. The Breakpoints window is not open.
+Both 99th percentiles are compared with 16 ms.
 ### `git-real` — `git.first_state_ms`, `git.save_to_row_ms`
 
 A headless Rustide shell with the real `GitService`, the Git Changes window and the installed `GitProgram`, against

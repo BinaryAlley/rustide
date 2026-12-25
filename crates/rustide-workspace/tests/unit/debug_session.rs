@@ -1539,6 +1539,59 @@ fn handle_event_when_the_debugger_says_that_a_breakpoint_changed_should_follow_i
     assert_eq!(played.events.get(events_before..), Some([DebugSessionEvent::BreakpointsChanged, DebugSessionEvent::BreakpointsChanged].as_slice()));
 }
 
+/// Covers BREAKPOINT-070: a file has another number after its breakpoints were set and after everything the debugger said of them, and keeps it when the
+/// debugger speaks of another file or of a breakpoint that is not known.
+#[test]
+fn breakpoint_changes_when_the_debugger_tells_of_a_breakpoint_should_number_that_file_anew() {
+    // Arrange
+    let mut played = PlayedSession::start_running().expect("the program runs");
+    let basket = SourceFile { name: "Basket.cs".to_owned(), path: "shop/Basket.cs".to_owned() };
+    let numbers = |of: &PlayedSession| -> BTreeMap<String, u64> { of.session.breakpoint_changes().map(|(path, number)| (path.to_owned(), number)).collect() };
+    let status = |id: i64| BreakpointStatus { id: AdapterBreakpointId::new(id), line: 10, is_bound: true, message: None, end_line: None, source: None };
+    let changed = |before: &BTreeMap<String, u64>, after: &BTreeMap<String, u64>| -> Vec<String> {
+        after.iter().filter(|(path, number)| before.get(*path) != Some(*number)).map(|(path, _)| path.clone()).collect()
+    };
+
+    // Act
+    for (source, id) in [(cart(), 1), (basket, 2)] {
+        let set = played.session.set_breakpoints(source, plain_breakpoints([9]));
+        played.take(set);
+        played.answer_breakpoints(&json!([{"id": id, "line": 9, "verified": false, "message": "The code is not loaded."}])).expect("the debugger answers");
+    }
+    let both = numbers(&played);
+    played.report(DebugAdapterEvent::BreakpointChanged { status: status(1) });
+    let after_first = numbers(&played);
+    played.report(DebugAdapterEvent::BreakpointChanged { status: status(77) });
+    let after_unknown = numbers(&played);
+    let cleared = played.session.set_breakpoints(cart(), Vec::new());
+    played.take(cleared);
+
+    // Assert
+    assert_eq!(both.keys().collect::<Vec<_>>(), ["shop/Basket.cs", "shop/Cart.cs"]);
+    assert_eq!(changed(&both, &after_first), ["shop/Cart.cs"]);
+    assert_eq!(after_first, after_unknown);
+    assert_eq!(numbers(&played).keys().collect::<Vec<_>>(), ["shop/Basket.cs"]);
+}
+
+/// Covers BREAKPOINT-013: what is known of one line is that of its breakpoint, and nothing for a line or a file without one.
+#[test]
+fn breakpoint_on_when_a_line_has_a_breakpoint_should_return_what_is_known_of_it() {
+    // Arrange
+    let mut played = PlayedSession::start_running().expect("the program runs");
+    let set = played.session.set_breakpoints(cart(), plain_breakpoints([22, 9]));
+    played.take(set);
+    let said = json!([{"id": 1, "line": 22, "verified": false, "message": "The code is not loaded."}, {"id": 2, "line": 10, "verified": true}]);
+
+    // Act
+    played.answer_breakpoints(&said).expect("the debugger answers");
+
+    // Assert
+    let bound = SessionBreakpoint { line: 9, binding: BreakpointBinding::Bound { line: 10 } };
+    assert_eq!(played.session.breakpoint_on("shop/Cart.cs", 9), Some(&bound));
+    assert_eq!(played.session.breakpoint_on("shop/Cart.cs", 10), None);
+    assert_eq!(played.session.breakpoint_on("shop/Basket.cs", 9), None);
+}
+
 /// Covers BREAKPOINT-004: when the breakpoints of a file are set again before the debugger has answered, its answer to the earlier ones is dropped, and
 /// a file without breakpoints is forgotten once the debugger was told.
 #[test]
@@ -2579,7 +2632,7 @@ fn resume_when_the_debugger_refuses_after_it_said_that_it_runs_should_be_paused_
         let is_told = matches!(played.events.last(), Some(DebugSessionEvent::CommandRefused { reason }) if reason.contains("no pears"));
         assert!(is_told, "{command}, {case}: {:?}", played.events);
         // The place that the program was to run to is forgotten, which the debugger is told first.
-        let frames = receive_run(&mut played).map(|(_, request)| request);
+        let frames = receive_run(&mut played).map(|(_, next)| next);
         assert_eq!(frames, Some(AdapterRequest::StackTrace { thread_id: MAIN_THREAD, first_frame: 0, frame_limit: LISTED_FRAME_LIMIT }), "{command}, {case}");
         assert_eq!(played.run(DebugSession::resume), Ok(()), "{command}, {case}: the program can be let run again");
     }
@@ -2614,7 +2667,7 @@ fn resume_when_the_debugger_refuses_at_an_exception_should_know_the_exception_ag
         assert_eq!(known_exception(&played), before, "is known: {is_known}");
         let is_told_again = played.events.get(events_before..).unwrap_or_default().contains(&DebugSessionEvent::ExceptionChanged);
         assert!(!is_told_again, "events: {:?}", played.events);
-        let written: Vec<_> = (0..if is_known { 1 } else { 3 }).filter_map(|_| played.receive()).map(|(_, request)| request.command().to_owned()).collect();
+        let written: Vec<_> = (0..if is_known { 1 } else { 3 }).filter_map(|_| played.receive()).map(|(_, next)| next.command().to_owned()).collect();
         let expected: &[&str] = if is_known { &["stackTrace"] } else { &["cancel", "stackTrace", "exceptionInfo"] };
         assert_eq!(written, expected, "is known: {is_known}");
     }

@@ -389,7 +389,10 @@ those of [running-and-stepping.md](running-and-stepping.md).
   one of them the labels in the box and takes from it those that were taken out of the box; its other labels stay. A label
   is 1 to 100 characters without a comma or a line break; a breakpoint has at most 20, each once, whatever its capitals.
 - **BREAKPOINT-070** (stage 1) — **Many breakpoints** (decision). With 10,000 breakpoints the list scrolls as with ten:
-  only the rows in view are drawn, and every change of many at once costs one pass over them.
+  only the rows in view are drawn, and every change of many at once costs one pass over them. Typing in a document with
+  breakpoints marks the breakpoints of that document again and those of no other, during a debugging session as well as
+  without one, so that 20 open documents with 500 breakpoints each keep typing within 16 ms (AGENTS.md rule 46; decision,
+  2026-12-25).
 
 ### Export and import
 

@@ -1,7 +1,7 @@
 //! The [`DebugSession`] type.
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
     fmt, mem,
     ops::ControlFlow,
     time::{Duration, Instant},
@@ -99,7 +99,9 @@ pub struct DebugSession {
     awaited_breakpoint_answers: u32,
     /// What the debugger said about breakpoints that it has not named in an answer yet, while it owes such answers: an event may overtake the answer
     /// that tells the identifier it speaks of.
-    early_bindings: Vec<(AdapterBreakpointId, BreakpointBinding)>,
+    early_bindings: BTreeMap<AdapterBreakpointId, BreakpointBinding>,
+    /// How often something has changed that is known of the breakpoints of a file.
+    breakpoint_change_count: u64,
     /// What is remembered of the breakpoints that the program has come to.
     progress: ProgressByBreakpoint,
     /// Why the debugger could not evaluate the condition of a breakpoint, from when it says so until it pauses the program there.
@@ -168,7 +170,8 @@ impl DebugSession {
             destination: None,
             breakpoint_revision: 0,
             awaited_breakpoint_answers: 0,
-            early_bindings: Vec::new(),
+            early_bindings: BTreeMap::new(),
+            breakpoint_change_count: 0,
             progress: BTreeMap::new(),
             condition_failures: BTreeMap::new(),
             decision: None,
@@ -286,6 +289,17 @@ impl DebugSession {
         self.breakpoints.get(path).map_or(&[], FileBreakpoints::lines)
     }
 
+    /// Returns what is known of the breakpoints on `line` of the source file at `path`, or `None` when none was set there.
+    pub fn breakpoint_on(&self, path: &str, line: u32) -> Option<&SessionBreakpoint> {
+        self.breakpoints.get(path)?.on(line)
+    }
+
+    /// Returns the path of each source file that has breakpoints, with a number that is another one whenever its breakpoints were set or the debugger has said
+    /// something of them. So whoever shows them knows which files to look at again.
+    pub fn breakpoint_changes(&self) -> impl Iterator<Item = (&str, u64)> {
+        self.breakpoints.iter().filter(|(_, file)| !file.all().is_empty()).map(|(path, file)| (path.as_str(), file.change()))
+    }
+
     /// Sets the breakpoints of `source` that are on to `breakpoints`. They take the place of the file's earlier ones (BREAKPOINT-004), but what the session
     /// has counted of those that stay remains. The debugger is told at once, or as soon as it has taken the program, which is before the program starts. Until
     /// it has answered, nothing is known of whether they are bound (BREAKPOINT-013). Nothing happens once the session has ended.
@@ -296,13 +310,15 @@ impl DebugSession {
         }
         let path = source.path.clone();
         let mut file = FileBreakpoints::new(source, breakpoints);
+        file.set_change(self.next_breakpoint_change());
         file.follow_destination(self.destination.as_ref());
         if self.handover == Handover::Done {
             self.tell_breakpoints(&mut file, &mut step);
         }
         if let Some(before) = self.breakpoints.remove(&path) {
             // One that was switched off works again once it is switched on (BREAKPOINT-085).
-            for gone in before.all().iter().filter(|gone| !file.all().iter().any(|breakpoint| breakpoint.id == gone.id)) {
+            let there: HashSet<BreakpointId> = file.all().iter().map(|breakpoint| breakpoint.id).collect();
+            for gone in before.all().iter().filter(|gone| !there.contains(&gone.id)) {
                 self.progress.entry(gone.id).and_modify(|progress| progress.is_spent = false);
             }
         }
@@ -316,6 +332,16 @@ impl DebugSession {
     /// Returns how often the breakpoint `id` was hit in this session (BREAKPOINT-081).
     pub fn hit_count(&self, id: BreakpointId) -> u64 {
         self.progress.get(&id).map_or(0, |progress| progress.hits)
+    }
+
+    /// Returns the breakpoints that were hit in this session, each with how often that was. This takes no longer however many were set.
+    pub fn hit_counts(&self) -> impl Iterator<Item = (BreakpointId, u64)> {
+        self.progress.iter().filter(|(_, progress)| progress.hits > 0).map(|(id, progress)| (*id, progress.hits))
+    }
+
+    /// Returns the breakpoints of which [`Self::is_spent`] holds.
+    pub fn spent_breakpoints(&self) -> impl Iterator<Item = BreakpointId> {
+        self.progress.iter().filter(|(_, progress)| progress.is_spent).map(|(id, _)| *id)
     }
 
     /// Returns whether the breakpoint `id` has taken effect and is to be switched off for that (BREAKPOINT-085). It does nothing more until it was set without
@@ -739,12 +765,20 @@ impl DebugSession {
         self.breakpoints.values_mut().find(|file| file.revision() == revision)
     }
 
+    /// Returns the number of a change of what is known of the breakpoints of a file, which no other change has.
+    const fn next_breakpoint_change(&mut self) -> u64 {
+        self.breakpoint_change_count = self.breakpoint_change_count.saturating_add(1);
+        self.breakpoint_change_count
+    }
+
     /// Keeps what the debugger says in `statuses` about the breakpoints that it was told as `revision`. When it does not answer for each of them, none
     /// counts as bound (AGENTS.md rule 30).
     fn take_breakpoint_statuses(&mut self, revision: u64, statuses: Vec<BreakpointStatus>, step: &mut DebugSessionStep) {
         let mut early_bindings = mem::take(&mut self.early_bindings);
+        let change = self.next_breakpoint_change();
         if let Some(file) = self.answered_breakpoints(revision) {
             file.take_statuses(statuses, &mut early_bindings);
+            file.set_change(change);
             step.events.push(DebugSessionEvent::BreakpointsChanged);
         }
         if self.awaited_breakpoint_answers > 0 {
@@ -755,16 +789,19 @@ impl DebugSession {
     /// Keeps `binding` as what the debugger says now about the breakpoint that it knows as `id`. While the debugger owes an answer to breakpoints, the
     /// identifier may be one that this answer is about to tell, so it is kept for then.
     fn rebind(&mut self, id: AdapterBreakpointId, binding: BreakpointBinding, step: &mut DebugSessionStep) {
+        let change = self.next_breakpoint_change();
         let rebound = self.breakpoints.values_mut().try_fold(binding, |wanted, file| match file.rebind(id, wanted) {
-            Ok(before) => ControlFlow::Break(before),
+            Ok(before) => {
+                file.set_change(change);
+                ControlFlow::Break(before)
+            }
             Err(wanted) => ControlFlow::Continue(wanted),
         });
         match rebound {
             ControlFlow::Break(_) => step.events.push(DebugSessionEvent::BreakpointsChanged),
             ControlFlow::Continue(early) => {
                 if self.awaited_breakpoint_answers > 0 {
-                    self.early_bindings.retain(|(known, _)| *known != id);
-                    self.early_bindings.push((id, early));
+                    self.early_bindings.insert(id, early);
                 }
             }
         }
@@ -1027,7 +1064,9 @@ impl DebugSession {
                 }
             }
             AnswerPurpose::SettingBreakpoints { revision } => {
+                let change = self.next_breakpoint_change();
                 if let Some(file) = self.answered_breakpoints(revision) {
+                    file.set_change(change);
                     file.mark_not_bound(&format!("The debugger did not take the breakpoint: {message}"));
                     step.events.push(DebugSessionEvent::BreakpointsChanged);
                 }

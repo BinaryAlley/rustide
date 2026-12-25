@@ -91,6 +91,33 @@ fn needed_modes_when_the_task_list_budget_is_measured_should_run_the_task_list_m
     assert_eq!((report.failure_count, report.measured_count), (0, 1));
 }
 
+/// Covers BREAKPOINT-070: the budgets for typing above many breakpoints are measured by one mode of their own.
+#[test]
+fn needed_modes_when_the_breakpoint_budgets_are_measured_should_run_the_breakpoints_mode_once() {
+    // Arrange
+    let root = TempDir::new().expect("the temporary folder exists");
+    let measurements = ["breakpoints.typing_p99_ms", "breakpoints.typing_in_session_p99_ms"];
+    write_budgets(&root, &measurements.map(|measurement| measured_budget(measurement).replace("\"typing\"", &format!("\"{measurement}\""))).concat());
+    let sizes = small_sizes();
+    let calls = RefCell::new(Vec::<String>::new());
+    let run_mode = |mode: &str, _references: &References| {
+        calls.borrow_mut().push(mode.to_owned());
+        let mut results = MeasurementResults::new();
+        for measurement in measurements {
+            results.insert_value(measurement, 3.0).expect("the measurement is new");
+        }
+        Ok(results)
+    };
+
+    // Act
+    let report = run_perf_with(root.path(), &sizes, Platform::Windows, &run_mode).expect("the check runs");
+    let modes = calls.borrow().clone();
+
+    // Assert
+    assert_eq!(modes, ["breakpoints"]);
+    assert_eq!((report.failure_count, report.measured_count), (0, 2));
+}
+
 #[test]
 fn run_perf_with_when_budgets_need_no_harness_should_report_not_measured_without_generating_references() {
     // Arrange

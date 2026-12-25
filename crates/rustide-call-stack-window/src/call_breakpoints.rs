@@ -53,7 +53,7 @@ fn name_key(path: &Path) -> String {
 /// Returns the line of `listed` in the running program: that of the debugger, or the one where it was set while the debugger has said nothing of it, as of one
 /// that is switched off. One that belongs to no code has none.
 fn line_of(listed: &ListedBreakpoint, service: &BreakpointService, app: &App) -> Option<u32> {
-    match service.binding(listed.id, app) {
+    match service.binding_of(listed, app) {
         Some(BreakpointBinding::Bound { line }) => Some(line),
         Some(BreakpointBinding::NotBound { .. }) => None,
         Some(BreakpointBinding::Unknown) | None => Some(listed.breakpoint.statement.start.line),

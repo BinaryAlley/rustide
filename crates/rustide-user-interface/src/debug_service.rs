@@ -16,9 +16,8 @@ use rustide_debug_adapter::{
 };
 use rustide_platform::{PathDestination, can_be_local_file};
 use rustide_workspace::{
-    BreakpointBinding, BreakpointId, BreakpointPart, DebugAnswer, DebugSession, DebugSessionEnd, DebugSessionError, DebugSessionEvent, DebugSessionState,
-    DebugSessionStep, DebugStepKind, HELD_OUTPUT_PATIENCE, LineBreakpoint, OutputEntry, OutputLimits, OutputLineKind, OutputText, PausedFrames, RunDestination,
-    in_one_line,
+    BreakpointBinding, BreakpointPart, DebugAnswer, DebugSession, DebugSessionEnd, DebugSessionError, DebugSessionEvent, DebugSessionState, DebugSessionStep,
+    DebugStepKind, HELD_OUTPUT_PATIENCE, LineBreakpoint, OutputEntry, OutputLimits, OutputLineKind, OutputText, PausedFrames, RunDestination, in_one_line,
 };
 use serde_json::{Map, Value, json};
 
@@ -513,17 +512,12 @@ impl DebugService {
     /// Returns what the debugger says of the breakpoint that was set on `line` of the file at `path`; `None` when there is no debugger or none was set there.
     pub(crate) fn breakpoint_binding(app: &App, path: &Path, line: u32) -> Option<BreakpointBinding> {
         let run = app.try_global::<MainDebug>()?.0.read(app).run.as_ref()?;
-        run.session.breakpoints_of(&path.to_string_lossy()).iter().find(|breakpoint| breakpoint.line == line).map(|breakpoint| breakpoint.binding.clone())
+        run.session.breakpoint_on(&path.to_string_lossy(), line).map(|breakpoint| breakpoint.binding.clone())
     }
 
-    /// Returns how often the breakpoint `id` was hit in the session (BREAKPOINT-081).
-    pub(crate) fn breakpoint_hit_count(&self, id: BreakpointId) -> u64 {
-        self.run.as_ref().map_or(0, |run| run.session.hit_count(id))
-    }
-
-    /// Returns whether the breakpoint `id` has taken effect in the session and is to be switched off for that (BREAKPOINT-085).
-    pub(crate) fn is_breakpoint_spent(&self, id: BreakpointId) -> bool {
-        self.run.as_ref().is_some_and(|run| run.session.is_spent(id))
+    /// Returns the session that has the breakpoints, also while its debugger is being started, for what it knows of them.
+    pub(crate) fn session_with_breakpoints(&self) -> Option<&DebugSession> {
+        self.run.as_ref().map(|run| &run.session)
     }
 
     /// Ends the session, the debugger and the program at once and without a question (DEBUGRUN-022), or gives up the start whose debugger is still being
