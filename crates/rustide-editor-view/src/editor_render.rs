@@ -96,8 +96,11 @@ impl EditorView {
             focus_handle: self.focus_handle.clone(),
         };
         let paint = Rc::new(self.with_sticky_lines(paint, model, viewport, theme));
-        let over_text = self.render_over_text(model, &paint, theme, window, context);
-        self.render_text_container(paint, scroll_bar_width, mark_tooltips, over_text, context)
+        let elements = self.render_over_text(model, &paint, theme, window, context);
+        let covered = paint.sticky_lines.rows.last().map_or(0.0, |row| row.top + paint.geometry.line_height);
+        let embedded_box = self.render_embedded_box(&paint.geometry, covered, scroll_bar_width, theme, window, context);
+        let over_text = mark_tooltips.into_iter().chain(elements).collect();
+        self.render_text_container(paint, scroll_bar_width, over_text, embedded_box, context)
     }
 
     /// Returns the part of the text that the text area shows now, and how large that area is.
@@ -213,15 +216,16 @@ impl EditorView {
         (marks, scroll_bar, tooltips)
     }
 
-    /// Returns the text area with its change-mark tooltips and the corner box around it, painted with `paint` (EDITOR-133). Of a split editor, the pane
-    /// with the focus has the corner box, and the wheel scrolls or zooms the pane that the pointer is over (SPLIT-011, SPLIT-015, SPLIT-022). A press in the
-    /// text of either pane gives the editor the keyboard focus, and the keys are bound in the same contexts whichever pane the focus came through.
+    /// Returns the text area with what is `over_text`, the embedded box and the corner box around it, painted with `paint` (EDITOR-133, PEEK-018). Of a split
+    /// editor, the pane with the focus has the corner box, and the wheel scrolls or zooms the pane that the pointer is over (SPLIT-011, SPLIT-015, SPLIT-022).
+    /// A press in the text of either pane gives the editor the keyboard focus, and the keys are bound in the same contexts whichever pane the focus came
+    /// through.
     fn render_text_container(
         &mut self,
         paint: Rc<EditorPaint>,
         scroll_bar_width: f32,
-        mark_tooltips: Vec<AnyElement>,
-        icons: Vec<AnyElement>,
+        over_text: Vec<AnyElement>,
+        embedded_box: Option<AnyElement>,
         context: &mut Context<'_, Self>,
     ) -> AnyElement {
         self.geometry = Some(paint.geometry);
@@ -235,11 +239,11 @@ impl EditorView {
             .on_mouse_down(MouseButton::Left, context.listener(Self::pointer_down))
             .on_mouse_down(MouseButton::Right, context.listener(Self::pointer_down_secondary))
             .child(text_canvas(paint, recorded, scroll_bar_width))
-            .children(mark_tooltips)
-            .children(icons);
+            .children(over_text);
         let area = div().debug_selector(|| "editor-text-area".to_owned()).flex_1().min_h_0().relative();
         if !is_pane_with_focus {
-            return area.child(self.with_key_contexts(text.on_scroll(context.listener(Self::wheel_in_other_pane)))).into_any_element();
+            let text = self.with_key_contexts(text.on_scroll(context.listener(Self::wheel_in_other_pane)));
+            return area.child(text).children(embedded_box).into_any_element();
         }
         let text = self.with_key_contexts(text.on_scroll(context.listener(Self::wheel)));
         let shown = context.entity();
@@ -249,7 +253,7 @@ impl EditorView {
                 shown_context.notify();
             });
         });
-        area.child(text).children(corner).into_any_element()
+        area.child(text).children(embedded_box).children(corner).into_any_element()
     }
 
     /// Returns one pane of the editor: the text area and what is under it.

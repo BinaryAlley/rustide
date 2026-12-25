@@ -332,7 +332,7 @@ impl EditorView {
     fn is_in_embedded_room(&self, position: Point<Pixels>) -> bool {
         let (Some(geometry), Some(bounds)) = (self.geometry, self.text_bounds.get()) else { return false };
         let local_y = f32::from(position.y - bounds.origin.y);
-        self.embedded_room(&geometry).is_some_and(|(top, height)| local_y >= top && local_y < top + height)
+        self.drawn_room(&geometry).is_some_and(|room| local_y >= room.top && local_y < room.top + room.height)
     }
 
     /// Scrolls a row when `position` is near the upper or the lower edge of the text area or beyond it, and a column when it is near the left or the right

@@ -546,6 +546,11 @@ impl EditorView {
         Ok(())
     }
 
+    /// Forgets the peek view, whose room something else took (PEEK-018).
+    pub(crate) fn forget_peek(&mut self) {
+        self.peek = None;
+    }
+
     /// Returns where the caret is, as a line counted from 1 and a column in UTF-16 code units counted from 1.
     fn caret_place(&self) -> Option<SourcePosition> {
         let model = self.model()?;

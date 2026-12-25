@@ -66,6 +66,13 @@ pub(crate) struct StandInBox {
     focus_handle: FocusHandle,
 }
 
+impl StandInBox {
+    /// Creates the box.
+    pub(crate) fn new(context: &mut Context<'_, Self>) -> Self {
+        Self { focus_handle: context.focus_handle() }
+    }
+}
+
 impl Focusable for StandInBox {
     fn focus_handle(&self, _app: &App) -> FocusHandle {
         self.focus_handle.clone()
@@ -159,7 +166,7 @@ impl SurfaceShell {
     /// Puts a box over the text and returns its focus handle.
     pub(crate) fn put_box(&mut self) -> FocusHandle {
         self.update(|surface, app| {
-            let view = app.new(|context| StandInBox { focus_handle: context.focus_handle() });
+            let view = app.new(StandInBox::new);
             let focus_handle = view.read(app).focus_handle.clone();
             let corner_box = CornerBox { view: AnyView::from(view), focus_handle: focus_handle.clone(), key_context: BOX_CONTEXT };
             surface.set_corner_box(Some(corner_box), app);
