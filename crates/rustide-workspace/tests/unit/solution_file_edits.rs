@@ -7,6 +7,9 @@ use std::{
 
 use crate::{ProjectMapping, ProjectSelection, SolutionConfigurations, solution_file_edits::edit_solution_file};
 
+/// A project with what it is built as in some pairs of a configuration and a platform of the solution.
+type MappedProject<'name> = (PathBuf, Vec<(&'name str, &'name str, ProjectSelection)>);
+
 /// Returns `names` as a list of owned names.
 fn owned(names: &[&str]) -> Vec<String> {
     names.iter().map(|name| (*name).to_owned()).collect()
@@ -18,7 +21,7 @@ fn selection(configuration: &str, platform: &str, is_built: bool) -> ProjectSele
 }
 
 /// Returns `configurations` and `platforms` with the projects in `mapped`, each of which has a selection for some of the pairs.
-fn configurations_with(configurations: &[&str], platforms: &[&str], mapped: Vec<(PathBuf, Vec<(&str, &str, ProjectSelection)>)>) -> SolutionConfigurations {
+fn configurations_with(configurations: &[&str], platforms: &[&str], mapped: Vec<MappedProject<'_>>) -> SolutionConfigurations {
     let mappings: HashMap<PathBuf, ProjectMapping> = mapped
         .into_iter()
         .map(|(path, selections)| {
