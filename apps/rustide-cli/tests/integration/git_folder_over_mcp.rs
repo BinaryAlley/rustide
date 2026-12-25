@@ -134,8 +134,8 @@ fn serve_mcp_when_an_agent_writes_into_gits_folder_should_refuse_and_change_noth
     }
 }
 
-/// Covers GITBASE-098 for every command that takes a path, also those added later, with a file from Git's folder that the user has opened. Agents can still
-/// read that document.
+/// Covers GITBASE-098 for every command that takes a path, also those added later, with a file from Git's folder that the user has opened. Agents see that
+/// it is open, but not its text (MCPOPTIONS-054).
 #[test]
 fn serve_mcp_when_an_agent_names_a_path_in_gits_folder_should_refuse_every_command() {
     // Arrange
@@ -171,7 +171,10 @@ fn serve_mcp_when_an_agent_names_a_path_in_gits_folder_should_refuse_every_comma
     assert_eq!(opened, CommandOutcome::Completed, "a person can open it");
     assert!(calls.len() > 10 && results.len() == calls.len(), "{} results for {} commands", results.len(), calls.len());
     assert_eq!(accepted, Vec::<&str>::new(), "these commands took the path");
-    assert!(before.iter().all(|(text, is_error)| !is_error && text.contains("bare = false")), "agents can read it: {before:?}");
+    assert!(
+        before.iter().all(|(text, is_error)| !is_error && text.contains("config") && text.contains("withheld") && !text.contains("bare = false")),
+        "agents see that it is open, but not its text: {before:?}"
+    );
     assert_eq!(after, before, "the document is as it was");
     assert_eq!(session.git_files().expect("the folder can be read"), files);
 }
