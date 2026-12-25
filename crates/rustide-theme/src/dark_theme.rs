@@ -217,6 +217,7 @@ const fn dark_colors() -> ThemeColors {
         dialog_button_fill: ThemeColor::rgb(0x3D, 0x3D, 0x3D),                  // EDITOR-121
         dialog_default_button_fill: ThemeColor::rgb(0x33, 0x33, 0x33),          // EDITOR-121
         dialog_default_button_border: ThemeColor::rgb(0x99, 0x99, 0x99),        // EDITOR-121
+        dialog_accent_button_fill: ThemeColor::rgb(0x40, 0x35, 0x82),           // BREAKPOINT-090
         dialog_disabled_button_fill: ThemeColor::rgb(0x33, 0x33, 0x33),         // THEMEDARK-185
         dialog_disabled_button_border: ThemeColor::rgb(0x3D, 0x3D, 0x3D),       // THEMEDARK-185
         dialog_disabled_button_text: ThemeColor::rgb(0x5C, 0x5C, 0x5C),         // THEMEDARK-185

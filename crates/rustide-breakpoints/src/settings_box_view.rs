@@ -214,11 +214,11 @@ impl SettingsBox {
         check_row(drawing).gap(to_pixels(drawing.theme.metrics.breakpoint_box_awaited_gap)).child(check).children(list)
     }
 
-    /// Returns the button Close, with its shortcut in the tooltip.
+    /// Returns the button Close in the accent color (BREAKPOINT-090), with its shortcut in the tooltip.
     fn close_button(&self, drawing: &BoxDrawing<'_>, app: &App) -> Stateful<Div> {
         let metrics = &drawing.theme.metrics;
         let handle = self.focus.of(BoxControl::Close).clone();
-        let button = DialogButton::new("Close".into(), CLOSE, self.file_arguments(app), DialogButtonRole::Default, handle)
+        let button = DialogButton::new("Close".into(), CLOSE, self.file_arguments(app), DialogButtonRole::Accent, handle)
             .with_size(metrics.breakpoint_box_button_width, metrics.breakpoint_box_button_height)
             .with_selector(BoxControl::Close.selector());
         div()

@@ -458,6 +458,7 @@ fn dark_theme_when_called_should_set_the_dialog_text_and_default_button_apart_fr
     assert!(colors.dialog_default_button_border.brightness() > colors.dialog_button_fill.brightness(), "EDITOR-121: the light border of the default button");
     assert!(colors.dialog_button_fill.brightness() > colors.dialog_default_button_fill.brightness(), "EDITOR-121");
     assert!(colors.dialog_default_button_fill.brightness() > colors.dialog_fill.brightness(), "EDITOR-121: the buttons stand out from the body");
+    assert_eq!(colors.dialog_accent_button_fill, ThemeColor::rgb(0x40, 0x35, 0x82), "BREAKPOINT-090: a button in the accent color");
     assert!(colors.dialog_list_border.brightness() > colors.dialog_fill.brightness(), "EDITOR-121: the list box's border shows");
     assert_eq!(colors.focus_outline, ThemeColor::rgb(0x99, 0x99, 0x99), "THEMEDARK-245: the outline of the focused control");
     assert_eq!(colors.text_secondary, ThemeColor::rgb(0xD6, 0xD6, 0xD6), "THEMEDARK-243: the dimmer text");

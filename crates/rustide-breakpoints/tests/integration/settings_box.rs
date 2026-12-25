@@ -3,9 +3,10 @@
 
 use std::time::Duration;
 
-use gpui::{Bounds, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, VisualTestContext};
+use gpui::{Bounds, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, ScaledPixels, VisualTestContext};
 use rustide_commands::CommandOutcome;
 use rustide_theme::Theme;
+use rustide_user_interface::to_color;
 use serde_json::{Value, json};
 
 use crate::breakpoints_shell::{BreakpointsShell, draw, painted_count};
@@ -191,6 +192,29 @@ fn box_when_the_text_takes_the_keyboard_should_get_the_other_fill_and_stay_open(
 
     // Assert
     assert_eq!((before, after), ((true, json!(true)), (false, json!(false))));
+}
+
+/// Covers BREAKPOINT-090 and BREAKPOINT-031: the button Close has the fill of the accent color and no border.
+#[test]
+fn box_when_it_is_open_should_draw_close_in_the_accent_color_without_a_border() {
+    // Arrange
+    let mut open = OpenShell::new().expect("the shell can be set up");
+    open.open(SETTINGS, 5);
+    let close = open.bounds("breakpoint-box-close").expect("Close is drawn");
+
+    // Act
+    let (quads, scale) = open.window.update(|drawn, _| (drawn.painted_quads(), drawn.scale_factor()));
+
+    // Assert
+    let is_near = |drawn: f32, place: Pixels| (drawn - f32::from(place) * scale).abs() < 0.5;
+    let is_close = |bounds: &Bounds<ScaledPixels>| {
+        is_near(bounds.origin.x.0, close.left())
+            && is_near(bounds.origin.y.0, close.top())
+            && is_near(bounds.size.width.0, close.size.width)
+            && is_near(bounds.size.height.0, close.size.height)
+    };
+    let drawn: Vec<_> = quads.iter().filter(|quad| is_close(&quad.bounds)).map(|quad| (quad.background.as_solid(), quad.border_color.a)).collect();
+    assert_eq!(drawn, [(Some(to_color(Theme::dark().colors.dialog_accent_button_fill)), 0.0)]);
 }
 
 /// Covers BREAKPOINT-033, BREAKPOINT-092, BREAKPOINT-096 and BREAKPOINT-102: Conditions opens the box with a condition to edit, which has the keyboard, and

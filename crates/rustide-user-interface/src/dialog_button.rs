@@ -11,11 +11,13 @@ use rustide_theme::{LogicalPixels, Theme};
 
 use crate::{ActiveTheme, CommandDispatcher, text_measure::text_width, to_color, to_pixels};
 
-/// Whether a dialog button is the default one, which Enter presses.
+/// What a dialog button is among those beside it, which says how it is drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DialogButtonRole {
-    /// The default button, drawn with a light border.
+    /// The default button, which Enter presses, drawn with a light border.
     Default,
+    /// The button in the accent color, without a border, of a part of a window that is no dialog (BREAKPOINT-090).
+    Accent,
     /// Any other button.
     Plain,
 }
@@ -126,10 +128,11 @@ impl RenderOnce for DialogButton {
         let can_run = !is_implemented || press.is_some() || !arguments.is_empty() || CommandDispatcher::is_enabled(app, command);
         let is_enabled = self.is_enabled && can_run;
         let (fill, border) = match self.role {
-            DialogButtonRole::Default | DialogButtonRole::Plain if !is_enabled => {
+            DialogButtonRole::Default | DialogButtonRole::Accent | DialogButtonRole::Plain if !is_enabled => {
                 (colors.dialog_disabled_button_fill, to_color(colors.dialog_disabled_button_border))
             }
             DialogButtonRole::Default => (colors.dialog_default_button_fill, to_color(colors.dialog_default_button_border)),
+            DialogButtonRole::Accent => (colors.dialog_accent_button_fill, transparent_black()),
             DialogButtonRole::Plain => (colors.dialog_button_fill, transparent_black()),
         };
         let text = match (is_implemented, is_enabled) {

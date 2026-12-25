@@ -372,6 +372,8 @@ pub struct ThemeColors {
     pub dialog_default_button_fill: ThemeColor,
     /// The 1 px border of a dialog's default button (EDITOR-121).
     pub dialog_default_button_border: ThemeColor,
+    /// The fill of a button in the accent color, which has no border (BREAKPOINT-090).
+    pub dialog_accent_button_fill: ThemeColor,
     /// The fill of a dialog button that does nothing now (THEMEDARK-185).
     pub dialog_disabled_button_fill: ThemeColor,
     /// The 1 px border of a dialog button that does nothing now (THEMEDARK-185).
