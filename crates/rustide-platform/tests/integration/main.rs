@@ -20,6 +20,7 @@ mod new_file_bytes;
 mod process_meter;
 mod process_tree;
 mod recycle_bin;
+mod runtime_programs;
 mod system_code_page;
 mod taskbar_progress;
 mod unfinished_saves;
