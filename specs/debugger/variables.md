@@ -340,7 +340,7 @@ Sizes are screen pixels at 100%, measured on captures.
 ## Out of scope
 
 - Special views per type written by extensions.
-- The Immediate Window and the Command Window.
+- The Immediate window ([immediate.md](immediate.md)) and the Command Window.
 
 ## Open questions
 

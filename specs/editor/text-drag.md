@@ -1,7 +1,7 @@
 # Dragging selected text
 
-Observed in: not observed; see the open questions
-Observer: none
+Observed in: Visual Studio 2022 (17.14), only for the open questions; the requirements were written before
+Observer: agent session, 2026-12-25, for the open questions
 Sources: public documentation, as of December 2026: options-text-editor-general under
 https://learn.microsoft.com/en-us/visualstudio/ide/reference/ and
 https://learn.microsoft.com/en-us/visualstudio/ide/writing-code-in-the-code-and-text-editor
@@ -112,4 +112,14 @@ Each requirement names its source: **documented** or **decision**.
 
 1. Whether the pointer of the product changes over a selection before the press, and how its pointer looks while text is
    moved and copied. Decided here: it stays the I-beam (EDITOR-092), and TEXTDRAG-011.
+   **Observed 2026-12-25:** over a selection the pointer is the normal arrow before the press. While text is moved it is
+   an arrow with a small dotted box, with Ctrl held a plus is added to it, and a thin caret stands where the text would
+   go, while the selection stays as it is. Differs from EDITOR-092 and TEXTDRAG-011: the arrow before the press, and the
+   dotted box while moving. The drop selects the text at its new place, Esc changes nothing, and one undo takes a move
+   back and selects the text at its old place, as TEXTDRAG-014, TEXTDRAG-021 and TEXTDRAG-024 have it
+   (2026-12-25-23-51-59.png, 2026-12-25-23-52-10.png, 2026-12-25-23-52-51.png).
 2. Whether a rectangle that is dragged arrives as a rectangle. Decided here: it does not (TEXTDRAG-023).
+   **Observed 2026-12-25:** it does. Three rows of three characters, dropped behind the end of a line, stand below each
+   other from that column on, each in its row, and are selected as a rectangle (2026-12-25-23-52-41.png). Differs from
+   TEXTDRAG-023. Decision for a later stage: follow the product, since one who drags a column wants a column; the
+   operator may prefer to keep it as it is.
