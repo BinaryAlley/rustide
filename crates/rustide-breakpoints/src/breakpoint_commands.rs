@@ -10,6 +10,7 @@ use rustide_user_interface::{BreakpointId, BreakpointService, CommandDispatcher,
 use crate::{
     breakpoint_target::{BreakpointTarget, PLACE_PARAMETERS},
     statement_search::find_statement,
+    window_commands::BREAKPOINTS_KEY_CONTEXT,
 };
 
 /// Sets a breakpoint on a line, or removes the ones there.
@@ -30,21 +31,20 @@ pub(crate) const SETTINGS: CommandId = CommandId::new("debug.breakpoint-settings
 pub(crate) const CONDITIONS: CommandId = CommandId::new("debug.breakpoint-conditions");
 /// Opens the actions of a breakpoint; it does nothing yet (BREAKPOINT-030).
 pub(crate) const ACTIONS: CommandId = CommandId::new("debug.breakpoint-actions");
-/// Changes the labels of a breakpoint; it does nothing yet (BREAKPOINT-020).
+/// Changes the labels of the breakpoints of a line (BREAKPOINT-069).
 pub(crate) const LABELS: CommandId = CommandId::new("debug.edit-breakpoint-labels");
-/// Puts a breakpoint into a new group; it does nothing yet (BREAKPOINT-020).
+/// Puts the breakpoints of a line into a new group (BREAKPOINT-068).
 pub(crate) const NEW_GROUP: CommandId = CommandId::new("debug.add-to-new-breakpoint-group");
-/// Writes a breakpoint to a file; it does nothing yet (BREAKPOINT-020).
+/// Puts the breakpoints of a line into a group, or into none (BREAKPOINT-068).
+pub(crate) const ADD_TO_GROUP: CommandId = CommandId::new("debug.add-to-breakpoint-group");
+/// Writes the breakpoints of a line to a file (BREAKPOINT-071).
 pub(crate) const EXPORT: CommandId = CommandId::new("debug.export-breakpoint");
 
 /// The commands that do nothing yet.
-const LATER_COMMANDS: [Command; 6] = [
-    Command::new(SETTINGS, "Settings"),
+const LATER_COMMANDS: [Command; 3] = [
+    Command::new(SETTINGS, "Settings").with_shortcut("F2").with_shortcut_context(BREAKPOINTS_KEY_CONTEXT),
     Command::new(CONDITIONS, "Conditions...").with_shortcut("Alt+F9, C"),
     Command::new(ACTIONS, "Actions..."),
-    Command::new(LABELS, "Edit labels...").with_shortcut("Alt+F9, L"),
-    Command::new(NEW_GROUP, "New breakpoint group..."),
-    Command::new(EXPORT, "Export...").with_icon("export-breakpoint"),
 ];
 
 /// What a command does with the breakpoints that begin on a line.
@@ -121,11 +121,8 @@ impl BreakpointCommands {
     /// Returns why there is no such line, or that no breakpoint begins on it.
     fn change(&self, change: Change, arguments: &CommandArguments, app: &mut App) -> Result<(), String> {
         let target = BreakpointTarget::of(arguments, &self.documents, app)?;
+        let ids = target.required_breakpoints(self.service.read(app))?;
         let there = target.breakpoints(self.service.read(app));
-        if there.is_empty() {
-            return Err(format!("No breakpoint begins on line {}.", target.line));
-        }
-        let ids: Vec<BreakpointId> = there.iter().map(|listed| listed.id).collect();
         let is_any_enabled = there.iter().any(|listed| listed.breakpoint.is_enabled);
         self.service.update(app, |this, context| match change {
             Change::Remove => this.remove(&ids, context),

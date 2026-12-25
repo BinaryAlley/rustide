@@ -41,8 +41,8 @@ pub type ToolbarButtonBounds = Rc<Cell<Option<Bounds<Pixels>>>>;
 pub struct ToolbarButton {
     /// The command the button runs.
     command: CommandId,
-    /// The icon's name.
-    icon: &'static str,
+    /// The icon's name, or `None` for a button with only a text.
+    icon: Option<&'static str>,
     /// The icon's name while the command is disabled, if it has one of its own.
     disabled_icon: Option<&'static str>,
     /// The text after the icon.
@@ -80,7 +80,7 @@ impl ToolbarButton {
     pub fn new(command: CommandId, icon: &'static str, tooltip: impl Into<SharedString>) -> Self {
         Self {
             command,
-            icon,
+            icon: Some(icon),
             disabled_icon: None,
             text: None,
             text_maximum_width: None,
@@ -97,6 +97,12 @@ impl ToolbarButton {
             zoom: ZoomLevel::default(),
             left_margin: None,
         }
+    }
+
+    /// Creates a button that has only the text `text` and runs `command`, with the tooltip `tooltip`. Its drop-down arrow stands behind the text
+    /// (BREAKPOINT-041).
+    pub fn without_icon(command: CommandId, text: impl Into<SharedString>, tooltip: impl Into<SharedString>) -> Self {
+        Self { icon: None, ..Self::new(command, "", tooltip) }.with_text(text)
     }
 
     /// Returns the button with `text` after its icon, such as "2 Errors", which the toolbar's state shows as well. It is red while the command is not
@@ -271,15 +277,16 @@ impl ToolbarButton {
     /// Returns the icon, the disabled one or the dimmed one when `is_enabled` is false, under the not-implemented wash
     /// when the command is not implemented (NOTDONE-003).
     fn render_glyph(&self, is_enabled: bool, theme: &Theme, window: &Window, app: &App) -> Div {
-        let glyph = match (is_enabled, self.disabled_icon) {
-            (true, _) => icon_of_size(self.icon, theme.metrics.icon_size, window),
+        let glyph = self.icon.map(|name| match (is_enabled, self.disabled_icon) {
+            (true, _) => icon_of_size(name, theme.metrics.icon_size, window),
             (false, Some(disabled)) => icon_of_size(disabled, theme.metrics.icon_size, window),
-            (false, None) => icon_of_size(self.icon, theme.metrics.icon_size, window).opacity(DISABLED_ICON_OPACITY),
-        };
-        let mut content = div().relative().flex().flex_row().items_center().child(glyph);
+            (false, None) => icon_of_size(name, theme.metrics.icon_size, window).opacity(DISABLED_ICON_OPACITY),
+        });
+        let mut content = div().relative().flex().flex_row().items_center().children(glyph);
         if self.drop_down == DropDown::Arrow {
-            content = content
-                .child(div().w(px(DROP_DOWN_WIDTH)).h_full().flex().items_center().justify_center().overflow_hidden().child(icon("dropdown-arrow", window)));
+            let command = self.command;
+            let arrow = div().debug_selector(move || format!("{command}-arrow")).w(px(DROP_DOWN_WIDTH)).h_full();
+            content = content.child(arrow.flex().items_center().justify_center().overflow_hidden().child(icon("dropdown-arrow", window)));
         }
         self.with_not_implemented_wash(content, theme, app)
     }
@@ -292,7 +299,14 @@ impl ToolbarButton {
             (true, false) => theme.colors.text_disabled,
         };
         let text = self.text.clone()?;
-        let label = div().flex_none().pl(px(theme.metrics.toolbar_text_button_gap.get())).whitespace_nowrap().text_color(to_color(color)).child(text);
+        let command = self.command;
+        let label = div()
+            .debug_selector(move || format!("{command}-text"))
+            .flex_none()
+            .pl(px(theme.metrics.toolbar_text_button_gap.get()))
+            .whitespace_nowrap()
+            .text_color(to_color(color))
+            .child(text);
         let label = match self.text_maximum_width {
             Some(maximum_width) => label.min_w_0().max_w(to_pixels(maximum_width)).truncate(),
             None => label,
@@ -362,7 +376,12 @@ impl RenderOnce for ToolbarButton {
                 glyph_part.pl(px(theme.metrics.toolbar_text_button_start.get() - 1.0)).pr(px(theme.metrics.toolbar_text_button_end.get() - 1.0))
             }
         };
-        glyph_part = glyph_part.child(self.render_glyph(is_enabled, &theme, window, app)).children(self.render_text(is_enabled, &theme, app));
+        let (glyph, text) = (self.render_glyph(is_enabled, &theme, window, app), self.render_text(is_enabled, &theme, app));
+        glyph_part = if self.icon.is_some() {
+            glyph_part.child(glyph).children(text)
+        } else {
+            glyph_part.children(text).child(glyph.ml(px(theme.metrics.toolbar_text_button_gap.get())))
+        };
         if is_enabled && self.drop_down != DropDown::Menu {
             glyph_part = glyph_part.on_click(move |_, _, click_app| {
                 let outcome = CommandDispatcher::run(command, &CommandArguments::default(), click_app);
@@ -402,9 +421,9 @@ impl RenderOnce for ToolbarButton {
             button = button.bg(to_color(colors.menu_fill)).border_color(to_color(colors.highlight_border)).border_b_0();
         } else {
             // The tooltip would cover the open list, and a press takes it away (MAINWIN-042).
-            let (text, shape) =
+            let (tip, shape) =
                 (self.tooltip.clone(), TooltipShape { is_wrapped: false, zoom_factor: self.zoom.factor(), line_height: self.tooltip_line_height });
-            if let Some(tooltip) = memory.read(app).tooltip_from(move |_| text.clone(), shape) {
+            if let Some(tooltip) = memory.read(app).tooltip_from(move |_| tip.clone(), shape) {
                 button = button.tooltip(tooltip);
             }
             if is_enabled {

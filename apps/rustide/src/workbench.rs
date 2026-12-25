@@ -125,7 +125,7 @@ impl Workbench {
         let build_options =
             configure(BuildOptions::new(host_options.clone()).with_configuration_folder(configuration_folder.clone()).with_console_host(console_host()));
         register_build(app, &solution, &documents, &docking, build_options)?;
-        register_breakpoints(app, &solution, &documents, configuration_folder)?;
+        register_breakpoints(app, &solution, &documents, &docking, configuration_folder)?;
         register_exception_settings_window(app, &docking)?;
         register_test_explorer(app, &solution, &docking, TestExplorerOptions::new(host_options))?;
         let find_in_files = FindInFiles::create(&solution, &documents, app)?;

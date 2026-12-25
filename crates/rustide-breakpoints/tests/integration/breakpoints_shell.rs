@@ -55,7 +55,7 @@ impl BreakpointsShell {
             register_docking_commands(app, &docking).map_err(|error| error.to_string())?;
             register_text_editor(app).map_err(|error| error.to_string())?;
             register_csharp_stand_in(app);
-            register_breakpoints(app, &solution, &documents, None).map_err(|error| error.to_string())?;
+            register_breakpoints(app, &solution, &documents, &docking, None).map_err(|error| error.to_string())?;
             install_key_bindings(app);
             Ok::<_, String>((solution, documents, docking))
         })?;
@@ -90,6 +90,15 @@ impl BreakpointsShell {
         self.run_for(CommandOrigin::User, id, pairs)
     }
 
+    /// Runs the command `id` on behalf of `origin`, which has every permission.
+    pub(crate) fn run_permitted(&self, origin: CommandOrigin, id: &'static str) -> CommandOutcome {
+        let names_on = self.context.read(|app| CommandDispatcher::permissions(app).iter().map(|permission| permission.name).collect());
+        let run = |app: &mut App| CommandDispatcher::run(CommandId::new(id), &CommandArguments::default(), app);
+        let outcome = self.context.update(|app| CommandDispatcher::run_with_permissions(app, origin, names_on, run));
+        self.context.run_until_parked();
+        outcome
+    }
+
     /// Runs the command `id` for `line` of the file at `path`.
     pub(crate) fn run_at(&self, id: &'static str, path: &Path, line: u32) -> CommandOutcome {
         self.run(id, &[("file", &path.to_string_lossy()), ("line", &line.to_string())])
@@ -114,6 +123,21 @@ impl BreakpointsShell {
     /// Returns the breakpoints as the state lists them.
     pub(crate) fn breakpoints(&self) -> Vec<Value> {
         self.state("debug.breakpoints").get("breakpoints").and_then(Value::as_array).cloned().unwrap_or_default()
+    }
+
+    /// Returns what the rows of the Breakpoints window say in the column Name, with two spaces before those in a group.
+    pub(crate) fn rows(&self) -> Vec<String> {
+        let window = self.state("breakpoints.window");
+        let name = |row: &Value| row.pointer("/texts/name").and_then(Value::as_str).unwrap_or_default().to_owned();
+        let is_member = |row: &Value| row.get("level").and_then(Value::as_u64) == Some(1);
+        let line = |row: &Value| if is_member(row) { format!("  {}", name(row)) } else { name(row) };
+        window.get("rows").and_then(Value::as_array).into_iter().flatten().map(line).collect()
+    }
+
+    /// Returns the window that was opened last, which is that of a dialog when one is open.
+    pub(crate) fn newest_window(&self) -> Option<VisualTestContext> {
+        self.context.run_until_parked();
+        self.context.windows().last().map(|handle| VisualTestContext::from_window(*handle, &self.context))
     }
 
     /// Returns the line of each breakpoint and whether it is enabled.

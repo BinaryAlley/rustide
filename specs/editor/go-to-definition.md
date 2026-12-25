@@ -196,3 +196,25 @@ captures named are kept in `plan/inspiration/observer-2026-12-23/`.
    keyword stayed blue, the class name stayed #4EC9B0 and the member's name stayed #DCDCAA. Capture
    2026-12-23-17-29-36.png, row at y 697.
    *Differs from GODEF-018*, which draws the whole code of the selected row in the list's text color.
+10. What does Go To Implementation do on the other symbols that a day brings: a class nobody derives from, a method nobody
+    overrides, an abstract member, a type of a library, and a place without a symbol?
+    **Observed 2026-12-25:**
+
+    | The caret stands on | What happens |
+    |---|---|
+    | an interface (`ICrop`) | the window lists all types that implement it, also those that do so only through a base class, the abstract base class included (3 places) |
+    | an abstract class (`Crop`) | the window lists the classes derived from it, not the class itself (2 places) |
+    | an abstract property | the window lists the overriding ones, as `override int Carrot.Weight { get; }` |
+    | a call of a virtual method that one class overrides, `base.Water(...)` | it goes to the one override, although the call means the method of the base class |
+    | a class without derived classes, a method that is not virtual, a constructor, an interface or its member that nothing implements | **it goes to the declaration of the symbol itself**, as Go To Definition does: the caret goes before its name, no window opens, and nothing is said |
+    | the keyword `int` | it opens the definition of the library's type, in a preview tab with a padlock, as Go To Definition does |
+    | a brace or an empty line | the window opens with the title "Go To Implementation - Entire solution", a group "Not applicable (1)" and one row that says that there is nothing to go to; it has the keyboard focus |
+
+    Captures 2026-12-25-03-32-19.png, 2026-12-25-03-33-22.png and 2026-12-25-03-34-59.png (lists),
+    2026-12-25-03-36-09.png (one override), 2026-12-25-03-34-07.png and 2026-12-25-03-35-54.png (the symbol itself),
+    2026-12-25-03-35-18.png (the type of `int`), 2026-12-25-03-34-20.png (no symbol).
+    *Differs from GODEF-005*, in which the status bar says that no implementation was found, for a symbol without
+    implementations and for a place without a symbol. *Differs from GODEF-011* in the words of a member's row: `override`
+    and the accessors `{ get; }` are shown. **Decided 2026-12-25:** for a symbol declared in source that nothing implements,
+    overrides or derives from, Go To Implementation goes to its declaration and says nothing, which replaces GODEF-005 there; for a place
+    without a symbol the message in the status bar stays and no window opens.

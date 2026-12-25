@@ -19,7 +19,7 @@ fn state_of(service: &Entity<BreakpointService>, app: &App) -> Value {
 /// Returns the entry of `listed`, one of the breakpoints of `service`.
 fn entry_of(service: &BreakpointService, listed: &ListedBreakpoint, app: &App) -> Value {
     let breakpoint = &listed.breakpoint;
-    let (binding, reason) = match service.binding(listed.id, app) {
+    let (binding, reason) = match service.binding_of(listed, app) {
         None => ("none", None),
         Some(BreakpointBinding::Unknown) => ("pending", None),
         Some(BreakpointBinding::Bound { .. }) => ("bound", None),
@@ -33,8 +33,10 @@ fn entry_of(service: &BreakpointService, listed: &ListedBreakpoint, app: &App) -
         "binding": binding,
         "hits": service.hit_count(listed.id),
     });
-    if let (Some(fields), Some(reason)) = (entry.as_object_mut(), reason) {
-        fields.insert("reason".to_owned(), json!(reason));
+    if let Some(fields) = entry.as_object_mut() {
+        fields.extend(reason.map(|text| ("reason".to_owned(), json!(text))));
+        fields.extend((!breakpoint.labels.is_empty()).then(|| ("labels".to_owned(), json!(breakpoint.labels))));
+        fields.extend(breakpoint.group.as_ref().map(|group| ("group".to_owned(), json!(group))));
     }
     entry
 }
@@ -49,7 +51,7 @@ pub(crate) fn register_breakpoints_state(app: &mut App, service: &Entity<Breakpo
     StateRegistry::register(
         app,
         "debug.breakpoints",
-        "The breakpoints by file and place, each with its file, its line and character counted from one, whether it is enabled, its binding, which is none without a session, pending, bound or notBound with the reason, and how often the program has paused there in this session. An agent reads only those in files that it may use.",
+        "The breakpoints by file and place, each with its file, its line and character counted from one, whether it is enabled, its binding, which is none without a session, pending, bound or notBound with the reason, how often the program has paused there in this session, and its labels and its group where it has any. An agent reads only those in files that it may use.",
         Rc::new(move |reader_app| state_of(&read, reader_app)),
     )
     .map_err(|id| RegistrationError::DuplicateState { id })

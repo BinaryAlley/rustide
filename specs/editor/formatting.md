@@ -1,0 +1,149 @@
+# Formatting code
+
+Observed in: Visual Studio 2022 (version not recorded), Windows 10, with the formatting options of
+[../options/pages/text-editor-csharp.md](../options/pages/text-editor-csharp.md) (OPTCSHARP-006 to OPTCSHARP-010) as seen there
+Observer: agent session, 2026-12-25
+Sources: a sample solution of our own; public documentation
+(https://learn.microsoft.com/en-us/visualstudio/ide/code-styles-and-code-cleanup). The captures named are kept in
+`plan/inspiration/observer-2026-12-25/`
+
+## Summary
+
+Formatting puts spaces, indentation and braces of code where the chosen style wants them, without changing what the code
+does. The user asks for it with Format Document or Format Selection, and gets it without asking after `;`, `}` and `{` and
+after a paste.
+
+Each requirement names its source: **observed**, **documented** (public documentation), **inferred** or **decision**.
+
+## Requirements
+
+### The commands
+
+- **FORMAT-001** — **Commands** (observed for the keys and the effect; the rows are MENUBAR-031's). `edit.format-document`
+  "Format Document", Ctrl+E, D, formats the whole document; `edit.format-selection` "Format Selection", Ctrl+E, F, what is
+  selected. Both are rows of Edit > Advanced. They are enabled while the active document can be changed and its language has
+  a formatter (FORMAT-012), take the optional argument `path`, and need no permission for agents, since undo takes them back
+  (decision).
+- **FORMAT-002** — **Caret, selection and view** (observed). The caret stays at the same place in the code, before the same
+  character, also when that is on another line now (Ln 28, Ch 30 became Ln 31, Ch 30), and the first line on the screen stays
+  the first. A selection keeps the code it had. In a place that formatting changed, such as spaces that went away, the caret
+  goes to the nearest place that is left (inferred).
+- **FORMAT-003** — **Undo** (observed). One Undo takes back the whole formatting, and the caret is where it was. The document
+  is changed and not saved. When nothing has to change, there is no step, and the document does not count as changed
+  (decision).
+- **FORMAT-004** — **Format Selection** (observed) changes only the selected lines, with the indentation the code around them asks
+  for; the lines before and after stay as they are, however bad they are. In a line that is selected in part only the selected
+  part changes. *With nothing selected* the product changed only the code directly at the caret (the space behind the `foreach`
+  on the next line, with the caret at a line's end). Rustide formats the line of the caret then (decision).
+- **FORMAT-005** — **Only what differs is replaced** (decision; AGENTS.md rules 25 and 46): the change is a list of small edits, so
+  marks, breakpoints and the positions of other results keep their places, and the change bar marks only lines that
+  changed (the last observed).
+
+### What changes in C#
+
+- **FORMAT-006** — **Changed**, with the options as seen (observed):
+
+  | What | Before | After |
+  |---|---|---|
+  | Indentation of members, statements and `case` sections | any | 4 spaces for each level; `case` one level inside `switch`, its statements one more |
+  | Opening brace of a type, member or control block that ends a line | `public int Sum( int a,int b ){` | on a line of its own |
+  | `else` | `else {` | the brace on a line of its own |
+  | Spaces around operators and `=`, `=>` | `a+b`, `first=1` | `a + b`, `first = 1` |
+  | Several spaces between words, also those that line things up | `int   aligned   = 1` | `int aligned = 1` |
+  | After keywords | `if(`, `for(`, `foreach(`, `switch(` | `if (`, `for (`, `foreach (`, `switch (` |
+  | Inside parentheses | `Sum( int a )`, `act( )` | `Sum(int a)`, `act()` |
+  | After commas and the `;` of `for` | `int a,int b`, `i=0;i<3` | `int a, int b`, `i = 0; i < 3` |
+  | Before `;` | `return a+b ;` | `return a + b;` |
+  | Braces that open and close in one line | `Name{get;set;}="none"`, `new int[]{1,2,3}` | `Name { get; set; } = "none"`, `new int[] { 1, 2, 3 }` |
+  | Spaces at the end of a line of code | present | gone |
+  | A `//` comment alone in its line | anywhere | indented as the code below it |
+- **FORMAT-007** — **Left alone** (observed):
+  - blank lines, also several one after the other;
+  - line breaks inside a statement: no line is joined and none is broken for its length;
+  - two statements in one line, `int aligned = 1; int other = 2;`, and a block in one line, `{ first += i; }`;
+  - the indentation of a statement's or a parameter list's following lines (parameters that stood on lines of their own kept
+    their places);
+  - an initializer over several lines: the `{` stays at the end of the line, and its lines are neither moved nor spaced;
+  - the second and later lines of a `/* */` comment, and all text in strings, also over several lines;
+  - names, order of members and using directives, and braces that are missing. That is code cleanup, not formatting.
+- **FORMAT-008** — **Code with errors** (observed) is formatted as far as it is understood: in a file with a missing operand
+  and a missing `)`, all the rest was put in order, and only the line at the missing `)` got an odd indentation. No message
+  is shown and nothing asks. Code is never lost or added.
+- **FORMAT-009** — **The style** comes from, the first that says something counting (documented): the `.editorconfig` files
+  that apply to the file; the options OPTCSHARP-003 and OPTCSHARP-007 to OPTCSHARP-010; their defaults. Until those pages
+  exist Rustide uses the values listed there, which are the ones observed here (decision). Line ends of new lines are
+  those of the document (decision).
+
+### While typing
+
+- **FORMAT-010** — **What sets it off** (observed; the options are those of OPTCSHARP-006):
+
+  | Typed | What is formatted | Setting | Default |
+  |---|---|---|---|
+  | `;` | the statement that ends there, all its lines: `int  x=1+count ` and `;` give `int x = 1 + count;`; a statement over two lines gets its first line formatted too, and its second keeps its indentation. In the head of a `for` each `;` formats what stands before it | `csharp.format-statement-on-semicolon` | on |
+  | `}` | the whole block that ends there with the statement it belongs to | `csharp.format-block-on-closing-brace` | on |
+  | `{` | the head before it, at once: `if(count>1){` gives `if (count > 1) { }` with the caret between the braces | `csharp.format-when-typing` (inferred) | on |
+  | Enter between `{` and its `}` | both braces go on lines of their own below the head, the caret on an indented line between them | `csharp.format-on-return` (inferred) | on |
+  | paste | what was pasted: spaces, braces and indentation as Format Selection does; lines around it stay | `csharp.format-on-paste` | on |
+
+  `csharp.format-when-typing` is the box "Automatically format when typing"; while it is off, the ones for `;` and `}` are off and
+  disabled. The last two do not depend on it.
+- **FORMAT-011** — **Enter elsewhere formats nothing** (observed): the line the caret leaves stays as it is, even `if(count>5)`,
+  until a `;` or `}` ends the statement; the new line gets its indentation (EDITOR-129), one level deeper inside an
+  unfinished statement and below an `if` without a brace. Rustide's rule for Enter between braces that are on one line
+  already stays with EDITOR-124.
+- **FORMAT-013** — **Undo after typing** (observed). The formatting is a step of its own on top of what was typed: the first
+  Undo brings back `int  x=1+count ;` with the semicolon, the next ones take back the typing. The same after a paste: the
+  first Undo brings back the text as it was pasted, the second takes it out. After a paste the caret stands behind what was
+  pasted, with the indentation its line needs.
+- **FORMAT-014** — **Typing never waits** (decision; AGENTS.md rules 24 and 25). The typed character shows at once, and the
+  formatting follows when the language host answers. The answer is used only while the text it was made for is still the
+  text around it: when the user has typed on in the same statement, it is dropped; when they typed elsewhere, it is mapped
+  forward. It never moves the caret to another place in the code.
+- **FORMAT-015** — **Where typing formats nothing** (inferred): in comments, strings and code that a directive has switched off,
+  and with several carets. With a completion list open, `;` first takes the selected item (COMPLETION-066) and then formats.
+
+### Other files and agents
+
+- **FORMAT-012** — **Files that are not C#** (observed). A JSON file is formatted by Format Document: 2 spaces for each level,
+  one property a line, `"rows": [ 1, 2, 3 ]` and `"deep": { "a": true }` kept in one line. In a plain text file the
+  command does nothing and says nothing. In Rustide the rows are disabled for a language without a formatter, and at first
+  only C# has one (decision). A formatter is part of the language's service (AGENTS.md rule 57).
+- **FORMAT-016** — **While the host is not ready** (decision) the commands wait for it without blocking, and the status bar says
+  "Formatting...". When it fails, nothing changes and the status bar says why. A change of the text meanwhile cancels the
+  request. An agent gets the same outcomes.
+- **FORMAT-017** — **Automation** (decision). The state of a document needs nothing new: agents read the text. Each command
+  answers with the number of lines that changed. The formatting while typing follows an agent's typed text as it does the
+  user's, and not a text that an agent puts in as a whole.
+- **FORMAT-018** — **Settings that come with this feature** (decision; AGENTS.md rule 57): the five of FORMAT-010 on the page
+  Text Editor > C# > Code Style > Formatting > General. The pages Indentation, New Lines, Spacing and Wrapping
+  (OPTCSHARP-007 to OPTCSHARP-010) are a round of their own, and so is reading `.editorconfig` if the language host does not do it
+  by itself.
+
+## Measurements
+
+None: the feature draws nothing. Captures: 2026-12-25-02-49-39.png and 2026-12-25-02-49-44.png (Format Document before and
+after), 2026-12-25-02-50-04.png and 2026-12-25-02-50-07.png (Format Selection), 2026-12-25-02-50-32.png and
+2026-12-25-02-50-36.png (with errors), 2026-12-25-02-51-09.png (JSON), 2026-12-25-02-52-01.png to 2026-12-25-02-52-04.png (`;` and
+its undo), 2026-12-25-02-52-15.png and 2026-12-25-02-52-17.png (`{` and Enter), 2026-12-25-02-53-08.png to
+2026-12-25-02-53-18.png (paste and its undo).
+
+## Edge cases
+
+- An empty document or selection of blank lines: nothing changes.
+- A read-only document: the commands are disabled, as other commands that change text (inferred).
+- Tabs in a file that uses them: the indentation follows EDITOR-067.
+- A very long file: the commands may take a while, the editor stays usable (FORMAT-016).
+- Collapsed regions stay collapsed where their code is still there (inferred).
+
+## Out of scope
+
+- Code cleanup, its profiles and the broom button in the bottom bar; formatting on save.
+- Remove and Sort Usings.
+- Adding a missing using directive on paste (OPTCSHARP-004, off as seen).
+
+## Open questions
+
+1. What does "Automatically format on return" change beside the case in FORMAT-010? No difference was seen on Enter
+   elsewhere, and the options were not switched. Default: only that case.
+2. Does formatting while typing work with several carets? Not observed. Default: no.

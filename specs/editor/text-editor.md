@@ -598,6 +598,10 @@ given at 100% by dividing by 0.9, marked "about"; the fourth round's captures at
   Line/Col, Selections, Insert/Overwrite, Tab/Space and Line endings, which the user can turn off (options page, "Show
   editing context in the editor"). What clicking the indentation and line ending items does is open (question 11).
   *Answered (capture, fourth round):* clicking either item opens a small menu: EDITOR-118 and EDITOR-119.
+- **EDITOR-142** — **Box and several carets** (observed 2026-12-25, question 39). While the selection is a rectangle, also one that is no
+  character wide, the bar shows "BOX" between the caret position (EDITOR-046) and the indentation item (EDITOR-047), and with several
+  carets that are no rectangle "MULTI", as plain text without a border. The other items move to the left for it. The caret position is
+  that of the main caret. An agent reads which of the two it is in the state of the editor.
 - **EDITOR-118** — **Indentation menu**: clicking the indentation item ("SPC" or "TAB", EDITOR-047) opens a menu with
   two items, "Spaces" and "Tabs", with a check mark before the one the document uses (capture, fourth round: "Spaces"
   checked while the item reads "SPC"). Choosing the other item makes the document indent with it from then on: Tab
@@ -1386,3 +1390,21 @@ captured item. Single-pixel samples as above.
     2026-12-23-23-04-14.png (before), 2026-12-23-23-04-31.png (first row), 2026-12-23-23-04-43.png (the first seven),
     2026-12-23-23-04-47.png (the last), 2026-12-23-23-05-13.png and 2026-12-23-23-05-15.png (C#).
     EDITOR-065 says so since 2026-12-24; before, it had Ctrl+Delete delete to the end of the word.
+39. What does the bottom bar show when text is selected (EDITOR-046, and the item Selections named in EDITOR-048)?
+    **Observed 2026-12-25:** no count, neither of characters nor of lines or carets, and no tooltip that says one.
+
+    | State | What the bar shows |
+    |---|---|
+    | 5 characters selected; three lines selected; everything selected with Ctrl+A | only "Ln:" and "Ch:" of the end where the caret is |
+    | a rectangle made with Shift+Alt and the arrow keys, also when it is no character wide | the same, then "BOX" |
+    | several carets set by clicks with Ctrl+Alt, with and without selected text | "Ln:" and "Ch:" of the caret that was there first, then "MULTI" |
+
+    "BOX" and "MULTI" stand between "Ch:" and the indentation item, as plain text without a border, about 26 and 31 px wide;
+    the other items move to the left for them, and they go away with the rectangle or the carets. The position of a
+    rectangle is that of its moving corner, the line where the movement ended (compare question 34). Captures
+    2026-12-25-03-36-54.png (characters), 2026-12-25-03-36-58.png (lines), 2026-12-25-03-37-06.png (rectangle),
+    2026-12-25-03-37-24.png and 2026-12-25-03-37-28.png (carets).
+    The rectangle was one because the option for box selection of the advanced options seems to be on in the observed
+    settings; without it Shift+Alt and the arrow keys set carets (public documentation,
+    https://learn.microsoft.com/en-us/visualstudio/ide/finding-and-replacing-text), and "MULTI" is then to be expected
+    (inferred). EDITOR-142 says what Rustide shows.

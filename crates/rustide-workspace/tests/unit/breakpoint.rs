@@ -16,7 +16,7 @@ fn edit(replaced: Range<SourcePosition>, new_end: SourcePosition) -> DocumentEdi
 
 /// Returns a breakpoint at the statement from column 9 to column 20 of line 5.
 fn breakpoint() -> Breakpoint {
-    Breakpoint { path: PathBuf::from("Cart.cs"), statement: at(5, 9)..at(5, 20), is_enabled: true }
+    Breakpoint::new(PathBuf::from("Cart.cs"), at(5, 9)..at(5, 20))
 }
 
 /// Covers BREAKPOINT-004 and BREAKPOINT-018.

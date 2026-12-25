@@ -812,3 +812,23 @@ arrangement of windows during the session was the operator's. The captures named
     session, while DEBUGRUN-075 enabled it only while the program is paused; and the row of the debug properties, which
     was observed on 2026-12-19, is in neither capture. *Decided (2026-12-24):* Step Over follows the capture and starts
     debugging as Step Into does (DEBUGRUN-021, DEBUGRUN-075); the row of the debug properties stays.
+16. What does the Call Stack show and do beyond DEBUGRUN-050 to 053: a single click, Enter, the focus, the other windows, the
+    context menu, and the time while the program runs?
+    **Observed 2026-12-25**, paused at a breakpoint in a method that the main method had called:
+    - **A single click** on a frame only selects its row (2026-12-25-03-18-29.png). **Enter** on the selected row makes it
+      the current frame as the double click does (2026-12-25-03-18-31.png). Both confirm DEBUGRUN-052.
+    - **Then** the call has the green fill and the bent green arrow, in the editor's margin and at the frame's row; the
+      caret is at the start of that statement and **the keyboard focus goes to the editor**. The yellow fill and arrow stay
+      at the statement of the newest frame, and in the margin and in the list the yellow arrow stands on the red dot of
+      the breakpoint. *Not in DEBUGRUN-052:* the focus.
+    - **Locals and Watch** show the values of the chosen frame (2026-12-25-03-18-33.png, 2026-12-25-03-18-35.png), and so
+      does the box Stack Frame of the toolbar. This confirms what DEBUGRUN-052 only inferred.
+    - **While the program runs** the list is empty, its column headings and View all Threads are dimmed, Show External Code
+      and the search box are not (2026-12-25-03-19-00.png). This confirms DEBUGRUN-055.
+    - **Context menu** (2026-12-25-03-18-40.png; "—" marks a separator): Copy (Ctrl+C), Copy With Source Paths, Select All
+      (Ctrl+A) — Switch To Frame, Go To Source Code, Go To Disassembly (Ctrl+K, G), Go To Module, Run To Cursor (Ctrl+F10),
+      Force Run To Cursor, Unwind Exception to This Frame (the last three dimmed on the newest frame) — Breakpoint ▸ —
+      Hexadecimal Display, Show External Code, Show Frame Status, Include Calls To/From Other Threads (checked) — Show
+      Module Names, Show Parameter Types, Show Parameter Names (all checked), Show Parameter Values, Show Line Numbers
+      and Show Byte Offsets (both checked). **Decided 2026-12-25:** Rustide's menu has Copy, Select All, Switch To
+      Frame and Show External Code, with a separator before each of the last two; the others are left out.

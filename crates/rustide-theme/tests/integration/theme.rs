@@ -296,6 +296,24 @@ fn dark_when_called_should_size_exception_settings_as_measured() {
     assert!(metrics.list_check_box_gap < metrics.list_check_box_size, "the text belongs to its box");
 }
 
+/// Covers THEMEDARK-660 to THEMEDARK-662: the columns, the search box and the dialogs of the Breakpoints window are as wide as measured, and the hidden
+/// column has room for a path.
+#[test]
+fn dark_when_called_should_size_the_breakpoints_window_as_measured() {
+    // Act
+    let metrics = Theme::dark().metrics;
+
+    // Assert
+    assert_eq!(metrics.breakpoints_name_width, LogicalPixels::new(218.0));
+    assert_eq!(metrics.breakpoints_labels_width, LogicalPixels::new(204.0));
+    assert_eq!(metrics.breakpoints_condition_width, LogicalPixels::new(237.0));
+    assert_eq!(metrics.breakpoints_hit_count_width, LogicalPixels::new(79.0));
+    assert_eq!(metrics.breakpoints_search_box_width, LogicalPixels::new(296.0));
+    assert_eq!(metrics.breakpoints_dialog_width, LogicalPixels::new(790.0));
+    assert!(metrics.breakpoints_file_width > metrics.breakpoints_name_width, "a path is longer than the name at its end");
+    assert!(metrics.breakpoints_search_box_width > metrics.toolbar_search_box_minimum_width, "the box can still shrink");
+}
+
 /// Covers THEMEDARK-480: the boxes of the Task List's toolbar and its columns are as wide as measured, and the hidden columns have room for what they show.
 #[test]
 fn dark_when_called_should_size_the_task_list_as_measured() {

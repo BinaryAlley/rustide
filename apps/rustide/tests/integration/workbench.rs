@@ -36,6 +36,7 @@ use rustide_workspace::{
 
 /// Every state that the built-in features register, in the order in which the registry lists them.
 const STATES: &[&str] = &[
+    "breakpoints.window",
     "build.configuration-manager",
     "build.configurations",
     "build.projects",

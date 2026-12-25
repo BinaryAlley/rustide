@@ -623,6 +623,11 @@ For the specs in [../debugger/](../debugger/running-and-stepping.md). Each is it
 - **THEMEDARK-611** — A breakpoint in the scroll bar: the dot's color, #C3515C, darkened to #9B3B45 (decision; the
   observation says only "dark red"). The border of a statement at the caret #C3515C, of a disabled one #8A8A8A
   (decision).
+- **THEMEDARK-660** — Columns of the Breakpoints window (BREAKPOINT-060): Name 218 px, Labels 204 px, Condition 237 px and Hit Count 79 px
+  (observed); File 300 px (decision).
+- **THEMEDARK-661** — Search box of the Breakpoints window: 296 px, narrower when there is less room (observed).
+- **THEMEDARK-662** — The dialogs of the Breakpoints window (BREAKPOINT-067, BREAKPOINT-069): 790 px wide (observed for New Breakpoint Group),
+  otherwise as the other dialogs with a text box (decision).
 
 ### Code coverage
 

@@ -74,6 +74,33 @@ fn state_when_the_program_pauses_at_a_breakpoint_should_tell_the_binding_and_the
     assert_eq!(shell.breakpoints().first().and_then(|entry| entry.get("hits")), Some(&json!(0)));
 }
 
+/// Covers BREAKPOINT-060 and BREAKPOINT-063: in a session the Breakpoints window says how often the program paused at a breakpoint, and sorts by that number.
+#[test]
+fn rows_when_the_program_pauses_at_a_breakpoint_should_tell_and_sort_by_the_hits() {
+    // Arrange
+    let shell = BreakpointsShell::new().expect("the shell can be set up");
+    let cart = shell.cart();
+    for line in [5, 7] {
+        shell.run_at("debug.set-breakpoint", &cart, line);
+    }
+    let fake_adapter = FakeDebugAdapter::answering();
+    fake_adapter.set_frames(vec![json!({ "id": 1, "name": "Shop.Cart.Add()", "line": 5, "column": 9, "source": { "name": "Cart.cs", "path": cart } })]);
+
+    // Act
+    begin(&shell, &fake_adapter).expect("the session begins");
+    let is_bound = wait_for(&shell, "binding", &json!("bound"));
+    fake_adapter.next_program().expect("the debugger was started").pause("breakpoint");
+    let is_hit = wait_for(&shell, "hits", &json!(1));
+    shell.run("breakpoints.sort", &[("column", "hit-count"), ("direction", "down")]);
+    let rows = shell.state("breakpoints.window");
+
+    // Assert
+    assert_eq!((is_bound, is_hit), (true, true), "state: {:?}", shell.breakpoints());
+    let hits = |row: usize| rows.pointer(&format!("/rows/{row}/texts/hit-count")).and_then(Value::as_str).map(str::to_owned);
+    assert_eq!(hits(0).as_deref(), Some("break always (currently 1)"));
+    assert_eq!(hits(1).as_deref(), Some("break always (currently 0)"));
+}
+
 /// Covers BREAKPOINT-013: a breakpoint that the debugger does not bind says why, and its statement has no red fill.
 #[test]
 fn marks_when_the_debugger_does_not_bind_a_breakpoint_should_say_why_and_have_no_fill() {

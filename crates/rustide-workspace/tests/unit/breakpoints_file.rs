@@ -2,12 +2,17 @@
 
 use std::{fs, path::Path};
 
-use crate::{Breakpoint, BreakpointsFile, BreakpointsFileError, SourcePosition};
+use crate::{Breakpoint, BreakpointsFile, BreakpointsFileError, KeptBreakpoints, SourcePosition};
 
 /// Returns a breakpoint on `line` of the file named `name` in `folder`.
 fn breakpoint(folder: &Path, name: &str, line: u32, is_enabled: bool) -> Breakpoint {
     let at = |column| SourcePosition { line, column: Some(column) };
-    Breakpoint { path: folder.join(name), statement: at(9)..at(20), is_enabled }
+    Breakpoint { is_enabled, ..Breakpoint::new(folder.join(name), at(9)..at(20)) }
+}
+
+/// Returns `breakpoints` without a group.
+fn kept(breakpoints: &[Breakpoint]) -> KeptBreakpoints {
+    KeptBreakpoints { breakpoints: breakpoints.to_vec(), ..KeptBreakpoints::default() }
 }
 
 #[test]
@@ -20,7 +25,7 @@ fn read_when_file_does_not_exist_should_return_nothing() {
     let read = file.read(&folder.path().join("Shop.sln"));
 
     // Assert
-    assert_eq!(read, Ok(Vec::new()));
+    assert_eq!(read, Ok(KeptBreakpoints::default()));
 }
 
 /// Covers BREAKPOINT-004 and BREAKPOINT-017.
@@ -32,15 +37,15 @@ fn write_when_called_for_two_solutions_should_keep_the_breakpoints_of_each() {
     let (shop, warehouse) = (folder.path().join("Shop.sln"), folder.path().join("Warehouse.sln"));
     let of_shop = [breakpoint(folder.path(), "Cart.cs", 5, true), breakpoint(folder.path(), "Cart.cs", 9, false)];
     let of_warehouse = [breakpoint(folder.path(), "Shelf.cs", 3, true)];
-    file.write(&shop, &[breakpoint(folder.path(), "Old.cs", 1, true)]).expect("the file can be written");
+    file.write(&shop, &kept(&[breakpoint(folder.path(), "Old.cs", 1, true)])).expect("the file can be written");
 
     // Act
-    file.write(&warehouse, &of_warehouse).expect("the file can be written");
-    file.write(&shop, &of_shop).expect("the file can be written");
+    file.write(&warehouse, &kept(&of_warehouse)).expect("the file can be written");
+    file.write(&shop, &kept(&of_shop)).expect("the file can be written");
 
     // Assert
-    assert_eq!(file.read(&shop), Ok(of_shop.to_vec()));
-    assert_eq!(file.read(&warehouse), Ok(of_warehouse.to_vec()));
+    assert_eq!(file.read(&shop), Ok(kept(&of_shop)));
+    assert_eq!(file.read(&warehouse), Ok(kept(&of_warehouse)));
 }
 
 #[test]
@@ -49,10 +54,10 @@ fn write_when_there_are_no_breakpoints_should_forget_the_solution() {
     let folder = tempfile::tempdir().expect("a temporary folder can be created");
     let file = BreakpointsFile::new(folder.path());
     let shop = folder.path().join("Shop.sln");
-    file.write(&shop, &[breakpoint(folder.path(), "Cart.cs", 5, true)]).expect("the file can be written");
+    file.write(&shop, &kept(&[breakpoint(folder.path(), "Cart.cs", 5, true)])).expect("the file can be written");
 
     // Act
-    file.write(&shop, &[]).expect("the file can be written");
+    file.write(&shop, &KeptBreakpoints::default()).expect("the file can be written");
 
     // Assert
     let text = fs::read_to_string(file.path()).expect("the file can be read");
@@ -64,17 +69,17 @@ fn write_when_there_are_too_many_solutions_should_forget_the_oldest() {
     // Arrange
     let folder = tempfile::tempdir().expect("a temporary folder can be created");
     let file = BreakpointsFile::new(folder.path());
-    let kept = [breakpoint(folder.path(), "Cart.cs", 5, true)];
+    let one = kept(&[breakpoint(folder.path(), "Cart.cs", 5, true)]);
     let solution = |number: usize| folder.path().join(format!("Shop{number}.sln"));
 
     // Act
     for number in 0..=super::CAPACITY {
-        file.write(&solution(number), &kept).expect("the file can be written");
+        file.write(&solution(number), &one).expect("the file can be written");
     }
 
     // Assert
-    assert_eq!(file.read(&solution(0)), Ok(Vec::new()));
-    assert_eq!(file.read(&solution(1)), Ok(kept.to_vec()));
+    assert_eq!(file.read(&solution(0)), Ok(KeptBreakpoints::default()));
+    assert_eq!(file.read(&solution(1)), Ok(one));
 }
 
 #[test]
@@ -100,7 +105,7 @@ fn read_when_entries_make_no_sense_should_leave_them_out() {
     let read = file.read(&shop);
 
     // Assert
-    assert_eq!(read, Ok(vec![breakpoint(folder.path(), "Cart.cs", 5, true)]));
+    assert_eq!(read, Ok(kept(&[breakpoint(folder.path(), "Cart.cs", 5, true)])));
 }
 
 #[test]
@@ -114,7 +119,7 @@ fn read_and_write_when_a_newer_rustide_wrote_the_file_should_return_newer_and_le
 
     // Act
     let read = file.read(&shop);
-    let written = file.write(&shop, &[breakpoint(folder.path(), "Cart.cs", 5, true)]);
+    let written = file.write(&shop, &kept(&[breakpoint(folder.path(), "Cart.cs", 5, true)]));
 
     // Assert
     let newer = BreakpointsFileError::Newer { path: file.path().to_path_buf(), format: 99 };
@@ -135,4 +140,30 @@ fn read_when_file_makes_no_sense_should_keep_it_under_another_name() {
     // Assert
     assert!(matches!(read, Err(BreakpointsFileError::Unusable { .. })), "unexpected result: {read:?}");
     assert!(folder.path().join("breakpoints.broken.json").exists(), "the broken file is gone");
+}
+
+/// Covers BREAKPOINT-017 with BREAKPOINT-066 and BREAKPOINT-069: labels, groups and the group of each breakpoint are kept, also a group without a breakpoint.
+#[test]
+fn write_when_there_are_labels_and_groups_should_keep_them() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let file = BreakpointsFile::new(folder.path());
+    let shop = folder.path().join("Shop.sln");
+    let mut written = kept(&[breakpoint(folder.path(), "Cart.cs", 5, true), breakpoint(folder.path(), "Cart.cs", 9, false)]);
+    for name in ["Totals", "Empty"] {
+        written.groups.add(name).expect("the name can be used");
+    }
+    if let Some(first) = written.breakpoints.first_mut() {
+        first.labels = vec!["slow".to_owned(), "to check".to_owned()];
+        first.group = Some("Totals".to_owned());
+    }
+
+    // Act
+    file.write(&shop, &written).expect("the file can be written");
+    let read = file.read(&shop);
+    file.write(&shop, &KeptBreakpoints { breakpoints: Vec::new(), ..written.clone() }).expect("the file can be written");
+
+    // Assert
+    assert_eq!(read, Ok(written.clone()));
+    assert_eq!(file.read(&shop), Ok(KeptBreakpoints { breakpoints: Vec::new(), groups: written.groups }), "groups alone are kept too");
 }

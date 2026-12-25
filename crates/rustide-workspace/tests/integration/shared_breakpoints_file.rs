@@ -1,0 +1,257 @@
+//! Integration tests for exported breakpoints (specs/debugger/breakpoints.md, BREAKPOINT-071 to BREAKPOINT-073), with what a file from anybody can hold.
+
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+};
+
+use rustide_testkit::link_folder;
+use rustide_workspace::{
+    Breakpoint, KeptBreakpoints, SharedBreakpoints, SharedBreakpointsFile, SharedBreakpointsFileError, SourcePosition, shared_breakpoints_file_name,
+};
+use serde_json::{Value, json};
+
+/// The folder of a solution and a place for exported files beside it.
+struct SharedFolder {
+    /// Both of them.
+    root: tempfile::TempDir,
+}
+
+impl SharedFolder {
+    /// Creates the folders.
+    fn new() -> io::Result<Self> {
+        let root = tempfile::tempdir()?;
+        fs::create_dir_all(root.path().join("Shop/Source"))?;
+        Ok(Self { root })
+    }
+
+    /// Returns the folder of the solution.
+    fn solution(&self) -> PathBuf {
+        self.root.path().join("Shop")
+    }
+
+    /// Returns the exported file.
+    fn file(&self) -> SharedBreakpointsFile {
+        SharedBreakpointsFile::new(self.path(), self.solution())
+    }
+
+    /// Returns the path of the exported file.
+    fn path(&self) -> PathBuf {
+        self.root.path().join("shared.json")
+    }
+
+    /// Reads the file after `content` was written into it.
+    fn read(&self, content: impl AsRef<[u8]>) -> Result<SharedBreakpoints, SharedBreakpointsFileError> {
+        fs::write(self.path(), content).map_err(|error| SharedBreakpointsFileError::Unreadable { reason: error.to_string() })?;
+        self.file().read()
+    }
+
+    /// Reads the file with one breakpoint in each of `files`, and returns the paths that were taken and how many were left out.
+    fn read_files(&self, files: &[&str]) -> Result<(Vec<PathBuf>, usize), SharedBreakpointsFileError> {
+        let entries: Vec<Value> = files.iter().map(|file| entry(file)).collect();
+        let read = self.read(exported(&json!(entries)).to_string())?;
+        Ok((read.kept.breakpoints.into_iter().map(|breakpoint| breakpoint.path).collect(), read.left_out))
+    }
+}
+
+/// Returns a breakpoint in line 5 of the file at `path`.
+fn breakpoint(path: PathBuf) -> Breakpoint {
+    let at = |column| SourcePosition { line: 5, column: Some(column) };
+    Breakpoint::new(path, at(9)..at(20))
+}
+
+/// Returns the entry of a breakpoint in line 5 of `file`.
+fn entry(file: &str) -> Value {
+    json!({ "file": file, "line": 5, "column": 9, "endLine": 5, "endColumn": 20 })
+}
+
+/// Returns what a file with `breakpoints` holds.
+fn exported(breakpoints: &Value) -> Value {
+    json!({ "kind": "rustide-breakpoints", "format": 1, "breakpoints": breakpoints })
+}
+
+/// Covers BREAKPOINT-071: what was exported comes back in a solution that stands elsewhere, and what is outside of its folder is left out and counted.
+#[test]
+fn read_when_written_for_another_folder_should_return_the_breakpoints_there() {
+    // Arrange
+    let (here, there) = (SharedFolder::new().expect("the folders can be created"), SharedFolder::new().expect("the folders can be created"));
+    let mut kept = KeptBreakpoints::default();
+    kept.groups.add("Totals").expect("the name can be used");
+    let grouped = Breakpoint {
+        is_enabled: false,
+        labels: vec!["slow".to_owned()],
+        group: Some("Totals".to_owned()),
+        ..breakpoint(here.solution().join("Source").join("Cart.cs"))
+    };
+    kept.breakpoints = vec![grouped.clone(), breakpoint(here.root.path().join("Elsewhere.cs")), breakpoint(here.root.path().join("Shopping/Cart.cs"))];
+
+    // Act
+    let left_out = here.file().write(&kept, false);
+    let text = fs::read_to_string(here.path()).expect("the file was written");
+    let read = there.read(&text);
+
+    // Assert
+    assert_eq!(left_out, Ok(2));
+    assert!(text.contains("\"Source/Cart.cs\"") && !text.contains("Elsewhere"), "{text}");
+    let moved = Breakpoint { path: there.solution().join("Source").join("Cart.cs"), ..grouped };
+    assert_eq!(read, Ok(SharedBreakpoints { kept: KeptBreakpoints { breakpoints: vec![moved], groups: kept.groups }, left_out: 0 }));
+}
+
+/// Covers BREAKPOINT-071 and BREAKPOINT-074: a file is replaced only when that is allowed, and nothing is written when no breakpoint can be.
+#[test]
+fn write_when_it_may_not_replace_a_file_should_leave_it() {
+    // Arrange
+    let folder = SharedFolder::new().expect("the folders can be created");
+    let inside = KeptBreakpoints { breakpoints: vec![breakpoint(folder.solution().join("Cart.cs"))], ..KeptBreakpoints::default() };
+    let outside = KeptBreakpoints { breakpoints: vec![breakpoint(folder.root.path().join("Cart.cs"))], ..KeptBreakpoints::default() };
+
+    // Act
+    let nothing = (folder.file().write(&outside, true), folder.file().write(&KeptBreakpoints::default(), true));
+    let is_there = folder.path().exists();
+    fs::write(folder.path(), "mine").expect("the file can be written");
+    let refused = folder.file().write(&inside, false);
+    let content = fs::read_to_string(folder.path()).expect("the file can be read");
+    let replaced = folder.file().write(&inside, true);
+    let unwritable = SharedBreakpointsFile::new(folder.root.path().join("missing/shared.json"), folder.solution()).write(&inside, true);
+
+    // Assert
+    assert_eq!(nothing, (Err(SharedBreakpointsFileError::Nothing), Err(SharedBreakpointsFileError::Nothing)));
+    assert!(!is_there);
+    assert_eq!((refused, content.as_str(), replaced), (Err(SharedBreakpointsFileError::Exists), "mine", Ok(0)));
+    assert!(matches!(unwritable, Err(SharedBreakpointsFileError::Unwritable { .. })), "{unwritable:?}");
+}
+
+/// Covers BREAKPOINT-073: no spelling of a path leads out of the folder of the solution.
+#[test]
+fn read_when_a_file_leads_out_of_the_folder_should_leave_it_out() {
+    // Arrange
+    let folder = SharedFolder::new().expect("the folders can be created");
+    let absolute = folder.solution().join("Cart.cs").to_string_lossy().into_owned();
+    let too_long = "a/".repeat(4_000) + "Cart.cs";
+    let hostile = [
+        absolute.as_str(),
+        "../Cart.cs",
+        "Source/../../Cart.cs",
+        "Source/../Cart.cs",
+        "./Cart.cs",
+        "Source//Cart.cs",
+        "",
+        "/etc/passwd",
+        "//server/share/Cart.cs",
+        r"\\server\share\Cart.cs",
+        r"\\.\pipe\name",
+        r"..\Cart.cs",
+        r"Source\Cart.cs",
+        "C:Cart.cs",
+        "C:/Cart.cs",
+        "Cart.cs:stream",
+        "NUL",
+        "Source/con.cs",
+        ".. /Cart.cs",
+        "Cart.cs.",
+        "Cart\0.cs",
+        "Cart\n.cs",
+        too_long.as_str(),
+    ];
+
+    // Act
+    let (taken, left_out) = folder.read_files(&hostile).expect("the file can be read");
+    let (usual, _) = folder.read_files(&["Cart.cs", "Source/Deep/Cart file.cs"]).expect("the file can be read");
+
+    // Assert
+    assert_eq!((taken, left_out), (Vec::<PathBuf>::new(), hostile.len()));
+    assert_eq!(usual, [folder.solution().join("Cart.cs"), folder.solution().join("Source").join("Deep").join("Cart file.cs")]);
+}
+
+/// Covers BREAKPOINT-073: a link in the folder of the solution does not lead out of it either.
+#[test]
+fn read_when_a_link_leads_out_of_the_folder_should_leave_its_files_out() {
+    // Arrange
+    let folder = SharedFolder::new().expect("the folders can be created");
+    fs::create_dir_all(folder.root.path().join("elsewhere")).expect("the folder can be created");
+    link_folder(&folder.root.path().join("elsewhere"), &folder.solution().join("linked")).expect("the link can be created");
+
+    // Act
+    let (taken, left_out) = folder.read_files(&["linked/Cart.cs", "Source/Cart.cs"]).expect("the file can be read");
+
+    // Assert
+    assert_eq!((taken, left_out), (vec![folder.solution().join("Source").join("Cart.cs")], 1));
+}
+
+/// Covers BREAKPOINT-073: another kind of file, another format, a broken one and one that is too large are refused as a whole.
+#[test]
+fn read_when_it_is_no_file_with_breakpoints_should_refuse_it() {
+    // Arrange
+    let folder = SharedFolder::new().expect("the folders can be created");
+    let too_large = vec![b' '; 8 * 1024 * 1024 + 1];
+    let nested = "[".repeat(100_000);
+    let not_breakpoints: [&[u8]; 8] = [
+        b"",
+        b"not json",
+        b"[]",
+        b"{}",
+        b"\xff\xfe{\0}\0",
+        nested.as_bytes(),
+        br#"{"kind":"other","format":1}"#,
+        br#"{"kind":["rustide-breakpoints"],"format":1}"#,
+    ];
+
+    // Act
+    let refused = not_breakpoints.map(|content| folder.read(content));
+    let formats = ["2", "0", "-1", "\"1\"", "null"].map(|format| folder.read(format!(r#"{{"kind":"rustide-breakpoints","format":{format}}}"#)));
+    let large = folder.read(too_large);
+    let missing = SharedBreakpointsFile::new(folder.root.path().join("missing.json"), folder.solution()).read();
+    let is_folder = SharedBreakpointsFile::new(folder.solution(), folder.solution()).read();
+
+    // Assert
+    for outcome in refused {
+        assert_eq!(outcome, Err(SharedBreakpointsFileError::NotBreakpoints));
+    }
+    for outcome in formats {
+        assert_eq!(outcome, Err(SharedBreakpointsFileError::UnknownFormat));
+    }
+    assert_eq!(large, Err(SharedBreakpointsFileError::TooLarge));
+    for outcome in [missing, is_folder] {
+        assert!(matches!(outcome, Err(SharedBreakpointsFileError::Unreadable { .. })), "{outcome:?}");
+    }
+}
+
+/// Covers BREAKPOINT-073: entries that make no sense and those beyond the limits are left out, and the others are taken with the labels and the group that they
+/// can have.
+#[test]
+fn read_when_entries_make_no_sense_should_take_the_others() {
+    // Arrange
+    let folder = SharedFolder::new().expect("the folders can be created");
+    let mut labelled = entry("Cart.cs");
+    let fields = labelled.as_object_mut().expect("an entry is an object");
+    fields.insert("labels".to_owned(), json!(["slow", "SLOW", "one\ntwo", 5, "a,b", "x".repeat(101)]));
+    fields.insert("group".to_owned(), json!("two\nlines"));
+    let backwards = json!({ "file": "Cart.cs", "line": 5, "column": 20, "endLine": 5, "endColumn": 9 });
+    let huge = json!({ "file": "Cart.cs", "line": 99_999_999_999_u64, "column": 1, "endLine": 5, "endColumn": 9 });
+    let some = exported(&json!([labelled, backwards, huge, "nothing", null, { "file": 5 }]));
+    let mut many = exported(&json!(vec![entry("Cart.cs"); 10_001]));
+    many["groups"] = (0..1_001).map(|number| format!("group {number}")).collect();
+
+    // Act
+    let read = folder.read(format!("\u{feff}{some}")).expect("the file can be read");
+    let limited = folder.read(many.to_string()).expect("the file can be read");
+    let odd = folder.read(exported(&json!("all of them")).to_string()).expect("the file can be read");
+
+    // Assert
+    let expected = Breakpoint { labels: vec!["slow".to_owned()], ..breakpoint(folder.solution().join("Cart.cs")) };
+    assert_eq!((read.kept.breakpoints, read.left_out), (vec![expected], 5));
+    assert_eq!((limited.kept.breakpoints.len(), limited.kept.groups.count(), limited.left_out), (10_000, 1_000, 2));
+    assert!(odd.kept.is_empty());
+}
+
+#[test]
+fn shared_breakpoints_file_name_when_called_should_begin_with_the_name_of_the_solution() {
+    // Arrange
+    let solution = Path::new("folder").join("My.Shop.slnx");
+
+    // Act
+    let name = shared_breakpoints_file_name(&solution);
+
+    // Assert
+    assert_eq!(name, "My.Shop.breakpoints.json");
+}

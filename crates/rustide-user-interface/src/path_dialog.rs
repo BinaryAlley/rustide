@@ -1,7 +1,8 @@
 //! The [`PathDialog`] type.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
+use futures_channel::oneshot;
 use gpui::{App, Global, PathPromptOptions};
 
 use crate::{CommandDispatcher, StatusMessage, single_line};
@@ -35,28 +36,20 @@ impl PathDialog {
             Self::Folder(button) => (false, button),
         };
         let receiver = app.prompt_for_paths(PathPromptOptions { files, directories: !files, multiple: false, prompt: Some(button.into()) });
-        let origin = CommandDispatcher::origin(app);
-        app.default_global::<OpenPathDialogs>().0 += 1;
-        app.spawn(async move |task_app| {
-            let answer = receiver.await;
-            task_app.update(|answered_app| answered_app.default_global::<OpenPathDialogs>().0 -= 1);
-            let failure = match answer {
-                Ok(Ok(chosen)) => {
-                    let Some(path) = chosen.and_then(|mut paths| paths.pop()) else { return };
-                    task_app.update(|chosen_app| CommandDispatcher::run_for(chosen_app, origin, |origin_app| take(path, origin_app))).err()
-                }
-                Ok(Err(error)) => {
-                    tracing::warn!(%error, "a dialog for a path could not be opened");
-                    Some(self.failure(&format!("{error:#}")))
-                }
-                // The program ends.
-                Err(_) => None,
-            };
-            if let Some(message) = failure {
-                task_app.update(|failed_app| StatusMessage::set(failed_app, message));
-            }
-        })
-        .detach();
+        follow(app, receiver, |mut paths| paths.pop(), move |reason| self.failure(reason), take);
+    }
+
+    /// Opens the dialog of the operating system for a file that is written then, which starts in `folder` with the name `name`, and gives the path to `take` as
+    /// [`PathDialog::ask`] does. The dialog itself asks before an existing file is chosen (BREAKPOINT-071).
+    pub fn ask_for_new_file(app: &mut App, folder: &Path, name: &str, take: impl FnOnce(PathBuf, &mut App) -> Result<(), String> + 'static) {
+        let failure = |reason: &str| Self::File("").failure(reason);
+        #[cfg(any(test, feature = "fixtures"))]
+        if let Some(reason) = app.try_global::<FailingPathDialogs>().map(|failing| failing.0.clone()) {
+            StatusMessage::set(app, failure(&reason));
+            return;
+        }
+        let receiver = app.prompt_for_new_path(folder, Some(name));
+        follow(app, receiver, Some, failure, take);
     }
 
     /// Returns what the status bar says when the dialog cannot be opened because of `reason`.
@@ -67,6 +60,42 @@ impl PathDialog {
         };
         format!("The dialog for a {sought} could not be opened: {}", single_line(reason))
     }
+}
+
+/// What a dialog of the operating system answers: what was chosen, nothing, or why it could not be opened.
+type DialogAnswer<T> = oneshot::Receiver<gpui::Result<Option<T>>>;
+
+/// Waits for the answer of the open dialog and gives the path that `path_of` finds in it to `take`, on behalf of whoever is behind this now. The status bar
+/// says it when `take` fails, and what `failure` makes of the reason when the dialog could not be opened.
+fn follow<T: 'static>(
+    app: &mut App,
+    receiver: DialogAnswer<T>,
+    path_of: impl FnOnce(T) -> Option<PathBuf> + 'static,
+    failure: impl FnOnce(&str) -> String + 'static,
+    take: impl FnOnce(PathBuf, &mut App) -> Result<(), String> + 'static,
+) {
+    let origin = CommandDispatcher::origin(app);
+    app.default_global::<OpenPathDialogs>().0 += 1;
+    app.spawn(async move |task_app| {
+        let answer = receiver.await;
+        task_app.update(|answered_app| answered_app.default_global::<OpenPathDialogs>().0 -= 1);
+        let failure = match answer {
+            Ok(Ok(chosen)) => {
+                let Some(path) = chosen.and_then(path_of) else { return };
+                task_app.update(|chosen_app| CommandDispatcher::run_for(chosen_app, origin, |origin_app| take(path, origin_app))).err()
+            }
+            Ok(Err(error)) => {
+                tracing::warn!(%error, "a dialog for a path could not be opened");
+                Some(failure(&format!("{error:#}")))
+            }
+            // The program ends.
+            Err(_) => None,
+        };
+        if let Some(message) = failure {
+            task_app.update(|failed_app| StatusMessage::set(failed_app, message));
+        }
+    })
+    .detach();
 }
 
 /// How many of the dialogs are open.

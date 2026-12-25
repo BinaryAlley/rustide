@@ -439,6 +439,11 @@ this list (see `docs/technical/templates/RustConventions.md`).
 - **Breakpoint**: a place in a source file at which the user wants a debugged program to pause (`Breakpoint`): the file, the
   statement and whether it is on. The breakpoint service keeps all of them (`BreakpointService`), each as a listed
   breakpoint with an identifier (`ListedBreakpoint`, `BreakpointId`).
+- **Label**, **breakpoint group**: words that the user gives a breakpoint to find it by, and a name under which the user puts
+  several together, to switch them on and off at once. A group can be empty, and a breakpoint is in one group at most. The
+  breakpoints of a solution with their groups are its **kept breakpoints** (`KeptBreakpoints`).
+- **Shared breakpoints file**: a file with breakpoints that the user exports and somebody imports (`SharedBreakpointsFile`). Its
+  paths go from the folder of the solution, and what is in it is not trusted.
 - **Pause place**: a place in a source text at which a program can pause, such as a statement or the brace of a block. The
   structure provider of a language finds them, and a breakpoint stands at one.
 - **Indicator margin**: the strip at the left edge of the editor with the icons of marks, such as the dot of a breakpoint

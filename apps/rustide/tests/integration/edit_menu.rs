@@ -254,8 +254,13 @@ fn keys_of(command: &Command) -> Option<Vec<Vec<String>>> {
     shortcuts.map(|shortcut| shortcut_keystrokes(shortcut).map(|keys| keys.split(' ').map(str::to_owned).collect())).collect()
 }
 
-/// Returns whether the same key press can reach `first` and `second`: the place where the shortcuts of one work is inside that of the other.
+/// Returns whether the same key press can reach `first` and `second`: the place where the shortcuts of one work is inside that of the other, and
+/// it is not the case that one alone belongs to a window and has the first right to its keys there, as Ctrl+E goes to the search box of the Breakpoints window.
 fn can_meet(first: &Command, second: &Command) -> bool {
+    let belongs_to_a_window = |command: &Command| command.preferred_context.is_some() && command.preferred_context == command.shortcut_context;
+    if belongs_to_a_window(first) != belongs_to_a_window(second) {
+        return false;
+    }
     let [first, second] =
         [first, second].map(|command| -> BTreeSet<&str> { command.shortcut_context.iter().flat_map(|context| context.split(" && ")).collect() });
     first.is_subset(&second) || second.is_subset(&first)

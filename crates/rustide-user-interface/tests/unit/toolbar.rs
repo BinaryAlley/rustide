@@ -442,6 +442,32 @@ fn toolbar_state_when_a_button_with_an_arrow_opens_a_menu_should_list_the_rows_a
     assert_eq!(working_state.pointer("/0/dropDown/rows/2/command"), Some(&json!("test.registered-row")));
 }
 
+/// Covers BREAKPOINT-041: a button without an icon has its arrow behind its text, and its state gives the text and the rows.
+#[test]
+fn without_icon_when_the_button_opens_a_menu_should_draw_its_arrow_behind_its_text() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let command = CommandId::new("test.open-new");
+    context.update(|app| CommandDispatcher::register(app, Command::new(command, "New"), Some(Rc::new(|_, _| Ok(()))))).expect("the id is new");
+    let button = ToolbarButton::without_icon(command, "New", "Add something").with_drop_down_arrow_menu(vec![MenuItem::Command(command)]);
+    let state = context.read(|app| toolbar_state(&[ToolbarItem::Button(button.clone())], app));
+    let owner = ButtonOwner { button, press_count: Rc::new(Cell::new(0)) };
+
+    // Act
+    let (_view, window) = context.add_window_view(|_, _| owner);
+    let [whole, text, arrow] = ["button", "text", "arrow"].map(|part| match part {
+        "button" => window.debug_bounds("test.open-new-button"),
+        "text" => window.debug_bounds("test.open-new-text"),
+        _ => window.debug_bounds("test.open-new-arrow"),
+    });
+
+    // Assert
+    let (whole, text, arrow) = (whole.expect("the button is drawn"), text.expect("its text is drawn"), arrow.expect("its arrow is drawn"));
+    assert!(text.right() <= arrow.left(), "{text:?} before {arrow:?}");
+    assert!(whole.left() <= text.left() && arrow.right() <= whole.right(), "{whole:?}");
+    assert_eq!((state.pointer("/0/text"), state.pointer("/0/dropDown/rows/0/command")), (Some(&json!("New")), Some(&json!("test.open-new"))));
+}
+
 /// Covers TESTEXP-002: a button with an arrow whose command opens a menu runs that command when it is clicked, and has no drop-down part of its own.
 #[test]
 fn click_when_a_button_with_an_arrow_opens_a_menu_should_run_its_command() {

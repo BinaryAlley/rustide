@@ -1,17 +1,17 @@
-//! What the pointer does with breakpoints in the margin (BREAKPOINT-001, BREAKPOINT-015, BREAKPOINT-020).
+//! What the pointer does with breakpoints in the margin (BREAKPOINT-001, BREAKPOINT-015, BREAKPOINT-020, BREAKPOINT-068).
 
 use std::{path::Path, rc::Rc};
 
 use gpui::{AnyView, App, AppContext as _, Entity};
 use rustide_commands::{CommandArguments, CommandId, MenuCommandRow, MenuItem};
-use rustide_user_interface::{
-    BreakpointService, CommandDispatcher, DocumentWell, IndicatorMargin, ListedBreakpoint, RegistrationError, register_indicator_margin,
-};
+use rustide_user_interface::{BreakpointId, CommandDispatcher, DocumentWell, IndicatorMargin, ListedBreakpoint, RegistrationError, register_indicator_margin};
 
 use crate::{
     breakpoint_bar::BreakpointBar,
-    breakpoint_commands::{ACTIONS, CONDITIONS, EXPORT, LABELS, NEW_GROUP, REMOVE, SWITCH, TOGGLE},
+    breakpoint_commands::{ACTIONS, ADD_TO_GROUP, CONDITIONS, EXPORT, LABELS, NEW_GROUP, REMOVE, SWITCH, TOGGLE},
     breakpoint_target::{FILE, LINE, breakpoints_on},
+    breakpoints_view::BreakpointsView,
+    window_menus::{GROUP_MENU, group_menu},
 };
 
 /// Returns the arguments that name `line` of the file at `path`.
@@ -25,14 +25,15 @@ pub(crate) fn switch_word(there: &[&ListedBreakpoint]) -> &'static str {
 }
 
 /// Returns the rows of the menu of the dot beside `line` of the file at `path`, or none when no breakpoint begins there.
-fn menu_rows(service: &BreakpointService, path: &Path, line: u32) -> Vec<MenuItem> {
-    let there = breakpoints_on(service, path, line);
+fn menu_rows(view: &BreakpointsView, path: &Path, line: u32, app: &App) -> Vec<MenuItem> {
+    let there = breakpoints_on(view.service().read(app), path, line);
     if there.is_empty() {
         return Vec::new();
     }
     let row = |id: CommandId| MenuCommandRow::new(id).with_argument(FILE, &path.to_string_lossy()).with_argument(LINE, &line.to_string());
     let switch = row(SWITCH).with_own_label(format!("{} Breakpoint", switch_word(&there)));
     let command = |id| MenuItem::CommandRow(row(id));
+    let ids: Vec<BreakpointId> = there.iter().map(|listed| listed.id).collect();
     vec![
         command(REMOVE),
         MenuItem::CommandRow(switch),
@@ -41,30 +42,27 @@ fn menu_rows(service: &BreakpointService, path: &Path, line: u32) -> Vec<MenuIte
         command(ACTIONS),
         command(LABELS),
         MenuItem::Separator,
-        MenuItem::Submenu { label: "Add to Breakpoint Group", items: vec![command(NEW_GROUP)] },
+        MenuItem::Submenu { label: GROUP_MENU, items: group_menu(view, &ids, row, (NEW_GROUP, ADD_TO_GROUP), app) },
         MenuItem::Separator,
         command(EXPORT),
     ]
 }
 
-/// Makes the margin of the editors that of the breakpoints of `service`.
+/// Makes the margin of the editors that of the breakpoints of `view`.
 ///
 /// # Errors
 ///
 /// Returns [`RegistrationError::IndicatorMarginTaken`] when another feature has it.
-pub(crate) fn register_breakpoint_margin(
-    app: &mut App,
-    service: &Entity<BreakpointService>,
-    documents: &Entity<DocumentWell>,
-) -> Result<(), RegistrationError> {
-    let (listed, looked_at, shown, well) = (service.clone(), service.clone(), service.clone(), documents.clone());
+pub(crate) fn register_breakpoint_margin(app: &mut App, view: &Entity<BreakpointsView>, documents: &Entity<DocumentWell>) -> Result<(), RegistrationError> {
+    let service = view.read(app).service().clone();
+    let (listed, looked_at, shown, well) = (view.clone(), service.clone(), service, documents.clone());
     let margin = IndicatorMargin {
         pointed_icon: "breakpoint-pointed",
         press: Rc::new(|path, line, press_app| {
             let outcome = CommandDispatcher::run(TOGGLE, &arguments_for(path, line), press_app);
             tracing::debug!(?outcome, "the margin was pressed");
         }),
-        menu: Rc::new(move |path, line, menu_app| menu_rows(listed.read(menu_app), path, line)),
+        menu: Rc::new(move |path, line, menu_app| menu_rows(listed.read(menu_app), path, line, menu_app)),
         lines_with_box: Rc::new(move |path, asked_app| looked_at.read(asked_app).in_file(path).map(|there| there.breakpoint.line()).collect()),
         open_box: Rc::new(move |path, line, box_app| {
             let bar = box_app.new(|context| BreakpointBar::new(&shown, path, line, context));
