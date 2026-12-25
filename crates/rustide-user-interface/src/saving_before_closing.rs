@@ -93,6 +93,14 @@ const LOSE_BEFORE_CLOSING: QuestionKind = QuestionKind {
     user_only: None,
 };
 
+/// Whether the solution closes, or another one opens, with what its documents keep nowhere else, for which an agent needs Open Solutions too (RECENTSLN-012).
+const LOSE_BEFORE_CLOSING_SOLUTION: QuestionKind = QuestionKind {
+    id: "documents.lose-contents-before-closing-solution",
+    description: "Whether the solution closes although its documents keep something that is nowhere else, such as memory snapshots.",
+    answers: &[QuestionAnswer { permissions: &[&DELETE_FILES, &OPEN_SOLUTIONS], ..LOSE_CONTENTS }, KEEP_CONTENTS],
+    user_only: None,
+};
+
 /// Whether Rustide exits although documents keep something nowhere else (MEMPROF-100).
 const LOSE_BEFORE_EXIT: QuestionKind = QuestionKind {
     id: "documents.lose-contents-before-exit",
@@ -172,7 +180,7 @@ pub(crate) fn register_saving_questions(app: &mut App) -> Result<(), CommandErro
     of_unsaved_changes
         .into_iter()
         .chain(of_other_versions)
-        .chain([LOSE_BEFORE_CLOSING, LOSE_BEFORE_EXIT])
+        .chain([LOSE_BEFORE_CLOSING, LOSE_BEFORE_CLOSING_SOLUTION, LOSE_BEFORE_EXIT])
         .try_for_each(|kind| QuestionService::register(app, kind).map_err(|_| CommandError::DuplicateId { id: CommandId::new(kind.id) }))
 }
 
@@ -371,7 +379,7 @@ impl Leaving {
         }
         let (kind, title, label) = match &self.left {
             Left::Document(_) => (LOSE_BEFORE_CLOSING, "Close Document", "Close"),
-            Left::Solution(_) => (LOSE_BEFORE_CLOSING, "Close Solution", "Close"),
+            Left::Solution(_) => (LOSE_BEFORE_CLOSING_SOLUTION, "Close Solution", "Close"),
             Left::Rustide => (LOSE_BEFORE_EXIT, "Exit Rustide", "Exit"),
         };
         let question = Question {

@@ -4,8 +4,8 @@ use gpui::{App, Entity};
 use rustide_commands::{CommandError, CommandId};
 
 use crate::{
-    CommandDispatcher, DebugService, DocumentWell, EXIT_RUSTIDE, Question, QuestionAnswer, QuestionKind, QuestionService, RUN_PROGRAMS, SolutionService,
-    StatusMessage,
+    CommandDispatcher, DebugService, DocumentWell, EXIT_RUSTIDE, OPEN_SOLUTIONS, Question, QuestionAnswer, QuestionKind, QuestionService, RUN_PROGRAMS,
+    SolutionService, StatusMessage,
     closing_solution::close_solution_or_ask,
     saving_before_closing::{check_can_exit, exit_or_ask},
 };
@@ -16,11 +16,11 @@ const STOP: QuestionAnswer = QuestionAnswer { id: "stop", permissions: &[&RUN_PR
 /// The answer that leaves everything as it is.
 const CANCEL: QuestionAnswer = QuestionAnswer { id: "cancel", permissions: &[], is_default: false, is_way_out: true };
 
-/// Whether debugging is stopped before the solution closes.
+/// Whether debugging is stopped before the solution closes. What goes on from here closes it, so for an agent that counts too (DEBUGRUN-028, RECENTSLN-012).
 const STOP_BEFORE_CLOSING: QuestionKind = QuestionKind {
     id: "debug.stop-before-closing",
     description: "Whether the debugging session is ended, and its program with it, before the solution closes.",
-    answers: &[STOP, CANCEL],
+    answers: &[QuestionAnswer { permissions: &[&RUN_PROGRAMS, &OPEN_SOLUTIONS], ..STOP }, CANCEL],
     user_only: None,
 };
 
