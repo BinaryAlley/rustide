@@ -238,6 +238,25 @@ underscores around the caret (empty right after a `.` or a space). The *filter t
   - The frontend carries the edits forward to the text as it is now (AGENTS.md rule 25). The edit that covers the word
     reaches to the end of the word as it is now, so that no letter typed since is left over (COMPLETION-065); the others are
     mapped as usual.
+- **COMPLETION-184** — **Several carets** (EDITOR-100; decision, 2026-12-25). An item is committed at every caret whose word
+  is the same as the one at the main caret, in one undo step, and all the carets stay. An item whose edits the language
+  host makes puts its text in at each of them, and makes its other edits, such as a `using` directive, once. When the words
+  at the carets differ, or something is selected, no list opens and an open one closes.
+- **COMPLETION-185** — **While the edits of a committed item are awaited** the user can go on working (decision, 2026-12-25;
+  AGENTS.md rules 24 and 25). When the edits come:
+  - Nothing that was typed is lost. Text typed at the start of the word stays before the item. Text typed right behind the
+    word goes to the caret that the item asks for, such as the one between the parentheses of a snippet; with an item that
+    asks for none, or that a character has committed, it stays behind the item, with that character first.
+  - What the item puts in gets the line breaks of the document.
+  - If the word was changed or taken away meanwhile, nothing is put in and nothing is said. Undo and Redo drop every item
+    that is awaited.
+  - Further items can be committed meanwhile; each of them is put in. A `using` directive that two of them bring is added
+    once.
+  - While an input method composes text, the edits wait until it has finished.
+  - An item committed with a character opens the next list (COMPLETION-066) after its edits were made, since the language
+    does not know the shortened word, if the caret is still behind that character or in a name begun there.
+- **COMPLETION-186** — When the language cannot give a list that typing asked for, nothing is said, as with formatting
+  (FORMAT-022). Complete Word and List Members say why there is none (decision, 2026-12-25).
 
 ### Suggestion mode
 
