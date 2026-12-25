@@ -137,9 +137,14 @@ pub(crate) fn save_to_file(document: DocumentEntry, target: SaveTarget, app: &mu
     app.spawn(async move |task_app| {
         let (path, destination) = looking.await.ok_or_else(|| failed("its links lead to each other, or cannot be read"))?;
         if document.is_file_document() && is_same_path(document.path(), &path) {
-            let saving = task_app
-                .update(|save_app| CommandDispatcher::run_for(save_app, origin, |origin_app| save_documents(vec![document], SavePurpose::SAVING, origin_app)));
-            return saving.await.map(drop);
+            let started = task_app.update(|save_app| {
+                CommandDispatcher::run_for(save_app, origin, |origin_app| {
+                    // An agent has waited for the look at the disk.
+                    AgentPermissions::check_going_on(origin_app, &[])?;
+                    Ok(save_documents(vec![document], SavePurpose::SAVING, origin_app))
+                })
+            });
+            return started.map_err(|reason: String| failed(&reason))?.await.map(drop);
         }
         let started = task_app.update(|start_app| {
             CommandDispatcher::run_for(start_app, origin, |origin_app| {

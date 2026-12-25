@@ -446,6 +446,32 @@ fn save_as_when_an_agent_runs_it_should_stay_within_what_the_agent_may_do() {
     }
 }
 
+/// Covers FILECMD-052 for the document's own file, which is an ordinary save: when MCP is off by the time it begins, nothing is written and the status bar says
+/// why. A person's save goes on.
+#[test]
+fn save_as_when_the_own_file_is_chosen_and_mcp_is_switched_off_should_save_for_a_person_only() {
+    for (origin, is_saved) in [(CommandOrigin::Agent(Some(AGENT)), false), (CommandOrigin::User, true)] {
+        // Arrange
+        let (shell, folder, path) = shell_with_a_document().expect("the shell can be set up");
+        let arguments = CommandArguments::default().with("path", path.to_string_lossy());
+
+        // Act
+        let outcome = shell.context.update(|app| {
+            switch_mcp(app, true);
+            AgentFolders::give(app, AGENT, vec![FolderPlace::new(folder.path()).follow()]);
+            let given = CommandDispatcher::run_for(app, origin, |origin_app| CommandDispatcher::run(CommandId::new(SAVE_AS), &arguments, origin_app));
+            switch_mcp(app, false);
+            given
+        });
+        shell.context.run_until_parked();
+
+        // Assert
+        assert!(!matches!(outcome, CommandOutcome::Failed { .. }), "{origin:?}: {outcome:?}");
+        assert_eq!(shell.changes_and_saves(&path), Some((!is_saved, usize::from(is_saved))), "{origin:?}, shown: {}", shell.status());
+        assert_eq!(shell.status().contains("MCP was switched off"), !is_saved, "{origin:?}, shown: {}", shell.status());
+    }
+}
+
 /// Covers FILECMD-052: an agent cannot save the user's new document, whichever command it runs, and is told so without a dialog.
 #[test]
 fn save_when_an_agent_wants_a_document_without_a_file_should_leave_it_unsaved() {
