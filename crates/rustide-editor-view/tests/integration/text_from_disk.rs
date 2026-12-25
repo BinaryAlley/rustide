@@ -32,7 +32,7 @@ fn text_of_disk(fixture: &EditorFixture, editor: &Entity<EditorView>, text: &str
 /// # Errors
 ///
 /// Returns why the document did not take it.
-fn load(fixture: &EditorFixture, text: &str, encoding: TextEncoding) -> Result<(), String> {
+pub(crate) fn load(fixture: &EditorFixture, text: &str, encoding: TextEncoding) -> Result<(), String> {
     let editor = editor(fixture).ok_or("no document is open")?;
     let loaded = text_of_disk(fixture, &editor, text, encoding).ok_or("the edits do not fit")?;
     fixture.context.update(|app| editor.update(app, |view, context| view.take_from_disk(loaded, context)))

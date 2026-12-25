@@ -252,15 +252,22 @@ underscores around the caret (empty right after a `.` or a space). The *filter t
     asks for none, or that a character has committed, it stays behind the item, with that character first.
   - What the item puts in gets the line breaks of the document.
   - If the word was changed or taken away meanwhile, nothing is put in and nothing is said. Undo and Redo drop every item
-    that is awaited.
+    that is awaited, and so does another text of the document, such as one loaded from the disk, which also closes an open
+    list.
   - Further items can be committed meanwhile; each of them is put in. A `using` directive that two of them bring is added
-    once.
+    once. Directives that several of them bring to the same place stand in the order in which the language host puts
+    them, `System` first, one below the other. An alias or a `using static` that comes there is only put in: the code is
+    correct, but may not be sorted.
   - While an input method composes text, the edits wait until it has finished.
   - The next list that `.`, `(` or `[` opens when it commits an item (COMPLETION-066) is asked for after the edits were
     made, since the language does not know the shortened word, if the caret is still behind that character or in a name
     begun there and no other list has opened.
 - **COMPLETION-186** — When the language cannot give a list that typing asked for, nothing is said, as with formatting
   (FORMAT-022). Complete Word and List Members say why there is none (decision, 2026-12-25).
+- **COMPLETION-187** — **On an empty line whose caret stands at the indentation that the line needs** (EDITOR-130), committing
+  an item first writes that indentation as real white space, as typing a letter there does (EDITOR-131), in the same undo
+  step (decision, 2026-12-25). With an item whose edits the language host makes, the white space is there at once; if
+  something is typed before the edits come, that and the item are steps of their own.
 
 ### Suggestion mode
 

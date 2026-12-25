@@ -126,6 +126,34 @@ public sealed class LanguageWorkspaceCompletionCommitTests(CompletionSolution so
         AssertCaretAfter(Overridden, edited, committed);
     }
 
+    /// <summary>
+    /// Covers COMPLETION-065 and COMPLETION-183: the word of a preprocessor directive begins behind its <c>#</c>, which is
+    /// neither replaced nor put in again, by the edits and by the text that the frontend puts in itself.
+    /// </summary>
+    [Theory]
+    [InlineData("#$$", "#", "#if")]
+    [InlineData("#i$$", "i", "#if")]
+    [InlineData("#i$$", null, "#if")]
+    [InlineData("#if$$", null, "#if")]
+    [InlineData("# i$$", null, "# if")]
+    public async Task CommitCompletionAsync_WhenADirectiveWasBegun_ShouldCompleteItWithoutASecondSign(string begun, string? typed, string expected)
+    {
+        // Arrange (COMPLETION-183)
+        OpenedText opened = solution.Open(CompletionCode.InBody(begun));
+        CompletionTrigger trigger = typed is null ? Invoked : new CompletionTrigger.Typed(typed);
+        CompletionOutcome.Completed list = CompletionResults.Completed(await CompleteAsync(opened, trigger));
+        CompletionEntry entry = CompletionResults.EntryOf(list, "if", "keyword");
+
+        // Act
+        CompletionCommitOutcome outcome = await CommitAsync(opened.Version, entry);
+
+        // Assert
+        CompletionCommitOutcome.Committed committed = CommittedOf(outcome, "nothing");
+        DocumentChange own = new(list.Start, list.End, entry.InsertionText ?? "");
+        Assert.Equal(CompletionCode.InBody(expected), CompletionResults.Apply(opened.Text, committed.Edits));
+        Assert.Equal(CompletionCode.InBody(expected), CompletionResults.Apply(opened.Text, [own]));
+    }
+
     /// <summary>Covers COMPLETION-183: a list opens at the first letter, and each later one is a change of its own.</summary>
     [Fact]
     public async Task CommitCompletionAsync_WhenAWordWasTypedLetterByLetterSinceTheList_ShouldCommitForTheVersionOfTheList()

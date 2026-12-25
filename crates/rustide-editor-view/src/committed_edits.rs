@@ -7,7 +7,7 @@ use rustide_editor::EditorModel;
 use rustide_language::CompletionCommit;
 use rustide_text::{Bias, ByteOffset, LineEnding, TextEdit, TextSnapshot, TextVersion};
 
-use crate::completion_words::is_joined_before;
+use crate::{completion_words::is_joined_before, using_directives::place_among_directives};
 
 /// What a list was made for.
 #[derive(Debug, Clone)]
@@ -219,7 +219,8 @@ fn split_edits(commit: &CompletionCommit, origin: &ListOrigin, line_ending: Line
 }
 
 /// Returns `edits` of the text of `origin`, which are not at the word, as edits of the text of `model`, without those that only put in what was put in at the
-/// same place since, such as the directive of another item. Returns `None` when what one of them replaces is not there any more.
+/// same place since, such as the directive of another item. A directive that comes to where others were put in since is sorted among them (COMPLETION-185).
+/// Returns `None` when what one of them replaces is not there any more.
 fn moved_edits(edits: Vec<TextEdit>, origin: &ListOrigin, model: &EditorModel) -> Option<Vec<TextEdit>> {
     let snapshot = model.snapshot();
     let at = |offset: ByteOffset, bias: Bias| model.map_offset(offset, origin.text.version(), bias).ok();
@@ -227,7 +228,9 @@ fn moved_edits(edits: Vec<TextEdit>, origin: &ListOrigin, model: &EditorModel) -
     for edit in edits {
         let (before, behind) = (at(edit.range.start, Bias::Left)?, at(edit.range.start, Bias::Right)?);
         if edit.range.is_empty() {
-            if edit.text.is_empty() || !snapshot.text_in(before..behind).ok()?.contains(&edit.text) {
+            if let Some(directive) = place_among_directives(&snapshot, before..behind, &edit.text) {
+                moved.extend(directive.edit);
+            } else if edit.text.is_empty() || !snapshot.text_in(before..behind).ok()?.contains(&edit.text) {
                 moved.push(TextEdit::insert(before, edit.text));
             }
             continue;
@@ -240,6 +243,7 @@ fn moved_edits(edits: Vec<TextEdit>, origin: &ListOrigin, model: &EditorModel) -
     }
     Some(moved)
 }
+
 #[cfg(test)]
 #[path = "../tests/unit/committed_edits.rs"]
 mod tests;

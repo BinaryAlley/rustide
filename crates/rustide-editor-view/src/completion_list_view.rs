@@ -473,7 +473,7 @@ impl EditorView {
     ///
     /// Returns why nothing was committed: no list is open, nothing is selected, the caret left the word, or the document is closed to the agent that wants
     /// this.
-    fn commit_selected(&mut self, character: Option<char>, context: &mut Context<'_, Self>) -> Result<(), String> {
+    pub(crate) fn commit_selected(&mut self, character: Option<char>, context: &mut Context<'_, Self>) -> Result<(), String> {
         let open = self.completion.open.as_ref().ok_or_else(|| NO_LIST.to_owned())?;
         let item = open.session.selected_item().cloned().ok_or_else(|| "No item of the completion list is selected.".to_owned())?;
         let words = self.model().and_then(|model| CompletedWords::at_carets(model, open.word));

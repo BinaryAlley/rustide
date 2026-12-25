@@ -663,6 +663,8 @@ impl EditorView {
         context: &mut Context<'_, Self>,
     ) {
         self.stop_formatting(context);
+        self.close_completion(context);
+        self.drop_awaited_commits();
         // First, so that the language service hears of the closed document before the one that is opened for the same file.
         self.semantics = None;
         self.unnecessary_code.reset();

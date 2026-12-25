@@ -1,9 +1,9 @@
 //! Committing an item of the completion list, and waiting for the edits of one that the language has to make (COMPLETION-023, COMPLETION-183 to
-//! COMPLETION-185).
+//! COMPLETION-185, COMPLETION-187).
 
 use async_channel::{Receiver, Sender};
 use gpui::{Context, Subscription, Task};
-use rustide_editor::{CompletionOpening, Selection, Selections};
+use rustide_editor::{CompletionOpening, EditorModel, Selection, Selections};
 use rustide_language::{CompletionCommit, CompletionInsertion, CompletionItem, CompletionTrigger, LanguageServiceError};
 use rustide_text::{Bias, TextEdit};
 use rustide_user_interface::CommandDispatcher;
@@ -50,6 +50,8 @@ struct AwaitedCommit {
     origin: ListOrigin,
     /// The words that it replaces.
     words: CommittedWords,
+    /// Whether the blanks of an empty line were written for it, which are part of its step (COMPLETION-187).
+    has_blanks: bool,
     /// The character that has committed it, if one did.
     character: Option<char>,
     /// The place behind that character, where the list is asked for once the edits were made.
@@ -88,18 +90,16 @@ impl EditorView {
         context.default_global::<CompletionPreferences>().history.record_commit(&item);
         self.close_completion(context);
         let model = self.model_to_change(context)?;
+        let has_blanks = model.write_blanks_before_carets().map_err(|error| error.to_string())?;
+        let words = if has_blanks { words_at_carets(model).unwrap_or(words) } else { words };
         // What is typed next, such as the character that commits, comes behind the word.
         let behind_words = Selections::from_selections(words.ranges.iter().map(|word| Selection::caret(word.end)), model.selections().primary_index());
         match item.insertion {
             CompletionInsertion::Text(text) => {
-                let replaced = if words.ranges.len() == 1 {
-                    model.replace_text(vec![TextEdit::new(words.main, text)], None)
-                } else {
-                    model.set_selections(&behind_words);
-                    let edits: Vec<TextEdit> = words.ranges.into_iter().map(|word| TextEdit::new(word, text.clone())).collect();
-                    let moved = MovedPlaces::new(&edits);
-                    model.replace_text_around_carets(edits, |offset| moved.after(offset))
-                };
+                model.set_selections(&behind_words);
+                let edits: Vec<TextEdit> = words.ranges.into_iter().map(|word| TextEdit::new(word, text.clone())).collect();
+                let moved = MovedPlaces::new(&edits);
+                let replaced = model.replace_text_around_carets(edits, has_blanks, |offset| moved.after(offset));
                 self.text_replaced(context);
                 replaced.map_err(|error| error.to_string())
             }
@@ -108,15 +108,28 @@ impl EditorView {
                 let snapshot = model.snapshot();
                 let text = snapshot.text_in(words.main).map_err(|error| error.to_string())?.into_owned();
                 let words = CommittedWords { version: snapshot.version(), ranges: words.ranges, text };
-                self.await_commit(&item, words, origin, character, context);
+                if has_blanks {
+                    self.text_replaced(context);
+                }
+                if let Some(commit) = self.await_commit(&item, words, origin, character, context) {
+                    self.completion.commits.commits.push(AwaitedCommit { has_blanks, ..commit });
+                }
                 Ok(())
             }
         }
     }
 
-    /// Asks the language service for the edits of `item` of the list made for `origin`, which was committed over `words`, and waits for them.
-    fn await_commit(&mut self, item: &CompletionItem, words: CommittedWords, origin: ListOrigin, character: Option<char>, context: &mut Context<'_, Self>) {
-        let Some(document) = self.language_document() else { return };
+    /// Asks the language service for the edits of `item` of the list made for `origin`, which was committed over `words`, and returns what waits for them, or
+    /// `None` when there is no language service any more.
+    fn await_commit(
+        &mut self,
+        item: &CompletionItem,
+        words: CommittedWords,
+        origin: ListOrigin,
+        character: Option<char>,
+        context: &mut Context<'_, Self>,
+    ) -> Option<AwaitedCommit> {
+        let document = self.language_document()?;
         let request = document.commit_completion(&origin.text, item.id, character);
         let command_origin = CommandDispatcher::origin(context);
         let commits = &mut self.completion.commits;
@@ -141,7 +154,7 @@ impl EditorView {
                 }
             }
         });
-        self.completion.commits.commits.push(AwaitedCommit { number, origin, words, character, asks_at: None, _task: task });
+        Some(AwaitedCommit { number, origin, words, has_blanks: false, character, asks_at: None, _task: task })
     }
 
     /// Forgets the items that are awaited, which cancels their requests, with the character that waits to be formatted after them (COMPLETION-185).
@@ -225,9 +238,11 @@ impl EditorView {
             return;
         };
         let edits = change.take_edits();
-        let replaced = self
-            .model_to_change(context)
-            .and_then(|model| model.replace_text_around_carets(edits, |offset| change.place(offset)).map_err(|error| error.to_string()));
+        let replaced = self.model_to_change(context).and_then(|model| {
+            // When something was typed since, the step with the blanks is not the last one any more.
+            let continues_step = awaited.has_blanks && model.version() == awaited.words.version;
+            model.replace_text_around_carets(edits, continues_step, |offset| change.place(offset)).map_err(|error| error.to_string())
+        });
         match replaced {
             Ok(()) => {
                 self.text_replaced(context);
@@ -237,6 +252,12 @@ impl EditorView {
             Err(message) => report(context, format!("The language service's edits for the completion were not made: {message}")),
         }
     }
+}
+
+/// Returns the words at the carets of `model`, which are where the names there start.
+fn words_at_carets(model: &EditorModel) -> Option<CompletedWords> {
+    let word = WordStart { offset: word_start_before(&model.snapshot(), model.selection().head), version: model.version() };
+    CompletedWords::at_carets(model, word)
 }
 
 #[cfg(test)]

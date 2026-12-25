@@ -38,6 +38,9 @@ use crate::{
 /// keep does not depend on the number of edits, so that is not worth it for few.
 const EDITS_OF_A_LARGE_CHANGE: usize = 1_000;
 
+/// What the step is called that a completion makes.
+const COMPLETION_STEP: &str = "Completion";
+
 /// A document being edited, without drawing: its text, its carets and selections, undo, outlining and zoom. Every
 /// editing action is a method here, so the editor view, commands and tests all change a document the same way. With
 /// several carets, each action applies at every caret as one undo step (EDITOR-100).
@@ -1356,7 +1359,7 @@ impl EditorModel {
             removed_before = removed_before.saturating_add(edit.range.end.get().saturating_sub(edit.range.start.get()));
             inserted_before = inserted_before.saturating_add(edit.text.len());
         }
-        self.apply_edits(edits, EditRecord::step("Completion"), |buffer| {
+        self.apply_edits(edits, EditRecord::step(COMPLETION_STEP), |buffer| {
             let snapshot = buffer.snapshot();
             let is_position = |offset: ByteOffset| snapshot.text_in(offset..offset).is_ok();
             let head = caret.filter(|offset| is_position(*offset)).unwrap_or(after_last_edit);
@@ -1364,15 +1367,36 @@ impl EditorModel {
         })
     }
 
+    /// Writes the blanks between the end of the line and each caret that is past it, as typing a letter there does (EDITOR-131), as the first part of the step
+    /// that a completion makes. Returns whether there were any; there are none while something is selected.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EditorError::EditRejected`] when the buffer rejects the edit.
+    pub fn write_blanks_before_carets(&mut self) -> Result<bool, EditorError> {
+        let is_past_end = |caret: &Caret| caret.start_virtual_columns() > 0;
+        if !self.selections.carets().iter().any(is_past_end) || self.selections.all().any(|selection| !selection.is_empty()) {
+            return Ok(false);
+        }
+        self.type_at_carets(EditRecord::step(COMPLETION_STEP), |_| String::new())?;
+        Ok(true)
+    }
+
     /// Replaces the text as `edits` say, together as one undoable step, as [`Self::replace_text`] does, and keeps every caret and selection: `place` says for
     /// each end of them where it goes in the new text. An end for which that is no position goes to the end of the text, and a caret past the end of a line
-    /// that no edit is at stays as far past it.
+    /// that no edit is at stays as far past it. When `continues_step`, the step before this one, which [`Self::write_blanks_before_carets`] made, and this
+    /// one are one.
     ///
     /// # Errors
     ///
     /// Returns [`EditorError::EditRejected`] when a range is inverted, outside the text or inside a character, or when the edits overlap or are out of order;
     /// the text is then unchanged.
-    pub fn replace_text_around_carets(&mut self, edits: Vec<TextEdit>, place: impl Fn(ByteOffset) -> ByteOffset) -> Result<(), EditorError> {
+    pub fn replace_text_around_carets(
+        &mut self,
+        edits: Vec<TextEdit>,
+        continues_step: bool,
+        place: impl Fn(ByteOffset) -> ByteOffset,
+    ) -> Result<(), EditorError> {
         let is_edited = |offset: ByteOffset| {
             let first = edits.partition_point(|edit| edit.range.end < offset);
             edits.get(first).is_some_and(|edit| edit.range.start <= offset)
@@ -1392,7 +1416,8 @@ impl EditorModel {
             })
             .collect();
         let primary = self.selections.primary_index();
-        self.apply_edits(edits, EditRecord::step("Completion"), |buffer| {
+        let record = if continues_step { EditRecord::rest_of(COMPLETION_STEP) } else { EditRecord::step(COMPLETION_STEP) };
+        self.apply_edits(edits, record, |buffer| {
             let snapshot = buffer.snapshot();
             let at_position = |offset: ByteOffset| if snapshot.text_in(offset..offset).is_ok() { offset } else { snapshot.length() };
             let placed = |caret: Caret| Caret { selection: Selection::new(at_position(caret.selection.anchor), at_position(caret.selection.head)), ..caret };

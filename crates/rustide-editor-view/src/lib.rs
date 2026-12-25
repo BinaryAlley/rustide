@@ -93,6 +93,7 @@ mod text_editor;
 mod text_pieces;
 mod text_room;
 mod unnecessary_code;
+mod using_directives;
 mod white_space_marks;
 mod whole_text_request;
 

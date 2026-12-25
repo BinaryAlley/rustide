@@ -33,7 +33,7 @@ fn committed(edits: Vec<TextEdit>, caret: Option<usize>, version: Option<u64>, t
     let places = words.places_in(&model);
     let mut change = CommittedEdits::new(&commit, &ListOrigin { text: asked, span: word }, places, true, &model)?;
     let made = change.take_edits();
-    model.replace_text_around_carets(made, |offset| change.place(offset)).ok()?;
+    model.replace_text_around_carets(made, false, |offset| change.place(offset)).ok()?;
     let mut text = model.snapshot().to_text();
     text.insert(model.selection().head.get(), '¦');
     Some(text)

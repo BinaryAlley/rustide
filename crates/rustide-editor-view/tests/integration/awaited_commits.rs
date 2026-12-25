@@ -10,11 +10,11 @@ use rustide_language::{
     fixtures::{CompletionItemFixture, CompletionItemOverrides, FakeLanguageService},
 };
 use rustide_testkit::Override;
-use rustide_text::{ByteOffset, TextEdit};
+use rustide_text::{ByteOffset, TextEdit, TextEncoding};
 use rustide_user_interface::StatusMessage;
 use serde_json::Value;
 
-use crate::editor_fixture::EditorFixture;
+use crate::{editor_fixture::EditorFixture, text_from_disk::load};
 
 /// The directive that comes with items that are not imported.
 const USING: &str = "using A;\n";
@@ -303,6 +303,121 @@ fn commit_when_another_commit_is_awaited_should_make_both() {
         // Assert
         assert_eq!(calls, 2, "{order:?}");
         assert_eq!(fixture.marked_text(), format!("{USING}Plane,Quaternion;¦\n"), "{order:?}");
+    }
+}
+
+/// Covers COMPLETION-185: directives that two awaited items bring to the same place stand as the language sorts them, without an empty line between them, in
+/// whichever order the items were committed and their edits come. The language puts a directive before another one as edits that begin behind its `using `.
+#[test]
+fn commit_when_two_items_bring_directives_to_the_same_place_should_sort_them() {
+    let cases = [
+        ("none there", "", 0, ["using A;\n\n", "using B;\n\n"], "using A;\nusing B;\n\n"),
+        ("the language's own names first", "", 0, ["using System.Text;\n\n", "using A;\n\n"], "using System.Text;\nusing A;\n\n"),
+        ("a name that begins like another", "", 0, ["using A.B;\n\n", "using A.B.C;\n\n"], "using A.B;\nusing A.B.C;\n\n"),
+        ("before another", "using Z;\n\n", 6, ["A.B;\nusing ", "B;\nusing "], "using A.B;\nusing B;\nusing Z;\n\n"),
+        ("behind another", "using A;\n\n", 9, ["using C;\n", "using D;\n"], "using A;\nusing C;\nusing D;\n\n"),
+    ];
+    for (case, head, place, directives, expected) in cases {
+        for (is_turned, order) in [(false, [0, 1]), (false, [1, 0]), (true, [0, 1]), (true, [1, 0])] {
+            // Arrange
+            let mut item_fixture = CompletionItemFixture::default();
+            let plane = item(&mut item_fixture, "Plane", CompletionInsertion::Complex);
+            let quaternion = item(&mut item_fixture, "Quaternion", CompletionInsertion::Complex);
+            let fixture = CommitFixture::open(&format!("{head}¦\n"), vec![plane.clone(), quaternion.clone()]).expect("the file opens");
+            let [first, second] = if is_turned { [directives[1], directives[0]] } else { directives };
+            let directive = |text: &str| TextEdit::insert(ByteOffset::new(place), text);
+            let start = head.len();
+            fixture.service.commit_item(plane.id, vec![directive(first), TextEdit::new(range(start, start + 1), "Plane")], None);
+            fixture.service.commit_item(quaternion.id, vec![directive(second), TextEdit::insert(ByteOffset::new(start + 3), "Quaternion")], None);
+            fixture.editor.type_text("Pl,Qu;");
+
+            // Act
+            for call in order {
+                fixture.answer(call);
+            }
+
+            // Assert
+            assert_eq!(fixture.marked_text(), format!("{expected}Plane,Quaternion;¦\n"), "{case}, turned: {is_turned}, {order:?}");
+        }
+    }
+}
+
+/// Covers COMPLETION-185 and OUTSIDE-013: another text of the document drops the item that is awaited.
+#[test]
+fn take_from_disk_when_a_commit_is_awaited_should_drop_it() {
+    // Arrange
+    let fixture = open_with_plane("one\n¦;\n", 4).expect("the file opens");
+    fixture.editor.type_text("Pl");
+    fixture.editor.run("completion.commit", &[]);
+
+    // Act
+    let loaded = load(&fixture.editor, "two\nPl;\n", TextEncoding::Utf8);
+    fixture.answer(0);
+
+    // Assert
+    assert_eq!(loaded, Ok(()));
+    assert!(fixture.service.is_commit_cancelled(0));
+    assert_eq!(fixture.editor.text(), "two\nPl;\n");
+}
+
+/// Covers COMPLETION-187 and EDITOR-131: on an empty line whose caret stands at the indentation that the line needs, an item comes with that indentation, and
+/// one Undo takes both back.
+#[test]
+fn commit_when_the_caret_stands_at_the_indentation_of_an_empty_line_should_write_it() {
+    let text = CompletionInsertion::Text("Plane".to_owned());
+    for (insertion, directive) in [(text, ""), (CompletionInsertion::Complex, USING)] {
+        // Arrange
+        let plane = item(&mut CompletionItemFixture::default(), "Plane", insertion.clone());
+        let fixture = CommitFixture::open("{\n    a();¦\n}\n", vec![plane.clone()]).expect("the file opens");
+        fixture.service.commit_item(plane.id, vec![TextEdit::insert(ByteOffset::new(0), USING), TextEdit::insert(ByteOffset::new(11), "Plane")], None);
+        fixture.editor.run("editor.new-line", &[]);
+        fixture.editor.run("edit.list-members", &[]);
+
+        // Act
+        fixture.editor.run("completion.commit", &[]);
+        fixture.answer(0);
+        let committed = fixture.marked_text();
+        fixture.editor.run("edit.undo", &[]);
+
+        // Assert
+        assert_eq!(committed, format!("{directive}{{\n    a();\n    Plane¦\n}}\n"), "{insertion:?}");
+        assert_eq!(fixture.editor.text(), "{\n    a();\n\n}\n", "{insertion:?}: one step");
+    }
+}
+
+/// Covers COMPLETION-187 and COMPLETION-185: what is typed there while the edits are awaited stays behind the item.
+#[test]
+fn commit_when_text_is_typed_behind_an_item_at_the_indentation_should_keep_it_behind() {
+    // Arrange
+    let plane = item(&mut CompletionItemFixture::default(), "Plane", CompletionInsertion::Complex);
+    let fixture = CommitFixture::open("{\n    a();¦\n}\n", vec![plane.clone()]).expect("the file opens");
+    fixture.service.commit_item(plane.id, vec![TextEdit::insert(ByteOffset::new(11), "Plane")], None);
+    fixture.editor.run("editor.new-line", &[]);
+    fixture.editor.run("edit.list-members", &[]);
+    fixture.editor.run("completion.commit", &[]);
+
+    // Act
+    fixture.editor.type_text(" x");
+    fixture.answer(0);
+
+    // Assert
+    assert_eq!(fixture.marked_text(), "{\n    a();\n    Plane x¦\n}\n");
+}
+
+/// Covers COMPLETION-065: the word of a preprocessor directive begins behind its `#`, which stays as it was typed.
+#[test]
+fn commit_when_a_directive_was_begun_should_keep_its_sign_once() {
+    for typed in ["#", "#i", "#if"] {
+        // Arrange
+        let directive = item(&mut CompletionItemFixture::default(), "if", CompletionInsertion::Text("if".to_owned()));
+        let fixture = CommitFixture::open("¦\n", vec![directive]).expect("the file opens");
+        fixture.editor.type_text(typed);
+
+        // Act
+        let outcome = fixture.editor.run("completion.commit", &[]);
+
+        // Assert
+        assert_eq!((outcome, fixture.marked_text()), (CommandOutcome::Completed, "#if¦\n".to_owned()), "{typed}");
     }
 }
 

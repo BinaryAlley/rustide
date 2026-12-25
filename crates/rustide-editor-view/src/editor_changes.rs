@@ -99,6 +99,7 @@ impl EditorView {
         if let Some(id) = made {
             self.loadings.entry(id).or_insert(LoadedStep { before, after }).after = after;
             self.close_completion(context);
+            self.drop_awaited_commits();
             self.follow_action(version, NavigationReport::Nothing, anchor, context);
         } else {
             self.follow_change_tracking(context);

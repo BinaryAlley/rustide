@@ -2448,7 +2448,7 @@ fn replace_text_around_carets_when_there_are_several_should_keep_all_of_them() {
     let edits = [(0, 2), (3, 5)].map(|(start, end)| TextEdit::new(ByteOffset::new(start)..ByteOffset::new(end), "Plane")).to_vec();
 
     // Act
-    let replaced = editor.replace_text_around_carets(edits, |offset| ByteOffset::new(offset.get() + if offset.get() < 5 { 3 } else { 6 }));
+    let replaced = editor.replace_text_around_carets(edits, false, |offset| ByteOffset::new(offset.get() + if offset.get() < 5 { 3 } else { 6 }));
     let (text, selections) = (text_of(&editor), editor.selections().clone());
     editor.undo().expect("the undo applies");
 
@@ -2468,13 +2468,53 @@ fn replace_text_around_carets_when_a_caret_is_past_the_end_of_its_line_should_ke
     let place = |offset: ByteOffset| ByteOffset::new(offset.get() + 1);
 
     // Act
-    editor.replace_text_around_carets(vec![TextEdit::insert(ByteOffset::new(0), "x")], place).expect("the edit applies");
+    editor.replace_text_around_carets(vec![TextEdit::insert(ByteOffset::new(0), "x")], false, place).expect("the edit applies");
     let kept = (editor.selection(), virtual_heads_of(&editor));
-    editor.replace_text_around_carets(vec![TextEdit::insert(ByteOffset::new(0), "x")], |_| ByteOffset::new(99)).expect("the edit applies");
+    editor.replace_text_around_carets(vec![TextEdit::insert(ByteOffset::new(0), "x")], false, |_| ByteOffset::new(99)).expect("the edit applies");
 
     // Assert
     assert_eq!(kept, (caret(13), vec![4]));
     assert_eq!(editor.selection(), caret(14));
+}
+
+/// Covers COMPLETION-185 and EDITOR-131: the blanks and what a completion puts behind them are one step.
+#[test]
+fn write_blanks_before_carets_when_a_caret_is_past_the_end_of_its_line_should_write_them_in_the_step_of_the_completion() {
+    // Arrange
+    let mut editor = model("    call();");
+    editor.set_selection(caret(11));
+    editor.insert_newline().expect("the edit applies");
+    let before = text_of(&editor);
+
+    // Act
+    let is_written = editor.write_blanks_before_carets().expect("the edit applies");
+    let written = (text_of(&editor), editor.selection(), virtual_heads_of(&editor));
+    let edit = TextEdit::insert(ByteOffset::new(16), "Plane");
+    editor.replace_text_around_carets(vec![edit], true, |offset| ByteOffset::new(offset.get() + 5)).expect("the edit applies");
+    let replaced = text_of(&editor);
+    editor.undo().expect("the undo applies");
+
+    // Assert
+    assert!(is_written);
+    assert_eq!(written, ("    call();\n    ".to_owned(), caret(16), vec![0]));
+    assert_eq!(replaced, "    call();\n    Plane");
+    assert_eq!((text_of(&editor), virtual_heads_of(&editor)), (before, vec![4]), "one undo takes both back");
+}
+
+#[test]
+fn write_blanks_before_carets_when_no_caret_is_past_its_line_or_text_is_selected_should_change_nothing() {
+    for selection in [caret(2), Selection::new(ByteOffset::new(0), ByteOffset::new(2))] {
+        // Arrange
+        let mut editor = model("ab");
+        editor.set_selection(selection);
+
+        // Act
+        let is_written = editor.write_blanks_before_carets();
+
+        // Assert
+        assert_eq!((is_written, text_of(&editor), editor.selection()), (Ok(false), "ab".to_owned(), selection));
+        assert_eq!(editor.undo_step_count(), 0);
+    }
 }
 
 #[test]
@@ -2484,7 +2524,7 @@ fn replace_text_around_carets_when_the_edits_overlap_should_fail_and_leave_the_t
     let edits = vec![TextEdit::new(ByteOffset::new(0)..ByteOffset::new(3), "x"), TextEdit::new(ByteOffset::new(2)..ByteOffset::new(4), "y")];
 
     // Act
-    let replaced = editor.replace_text_around_carets(edits, |offset| offset);
+    let replaced = editor.replace_text_around_carets(edits, false, |offset| offset);
 
     // Assert
     assert_eq!(replaced, Err(crate::EditorError::EditRejected { source: TextError::OverlappingEdits { offset: ByteOffset::new(2) } }));
