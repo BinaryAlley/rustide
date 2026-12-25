@@ -13,7 +13,6 @@ use std::{
 use gpui::{App, AppContext as _, AsyncApp, Context, Entity, Task, WeakEntity};
 use rustide_commands::{AgentPermission, CommandArguments, CommandId, CommandOrigin};
 use rustide_editor_view::new_file_contents_for;
-use rustide_platform::PathDestination;
 use rustide_user_interface::{
     CommandDispatcher, DialogError, Evaluations, FileAccess, OPEN_FILE, OPEN_SOLUTIONS, StatusMessage, SystemEncoding, ToolWindowInUse, active_document,
 };
@@ -229,7 +228,7 @@ impl SolutionExplorer {
         let check = context.background_spawn(async move {
             // Where a link leads only shows here. Then nothing is said of what is there, and adding is refused later.
             let access = access.with_followed_folders();
-            let may_look = |path: &Path| access.is_unrestricted() || access.check(path, Some(&PathDestination::of(path))).is_ok();
+            let may_look = |path: &Path| access.is_unrestricted() || access.follow_in_folders(path).is_ok();
             first_taken(&folder, items.iter().filter(|item| may_look(&item.path_in(&folder))))
         });
         form.follow_disk_check(context.spawn(async move |explorer, task_context| {

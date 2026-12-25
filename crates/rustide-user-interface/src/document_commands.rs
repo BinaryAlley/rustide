@@ -9,7 +9,7 @@ use std::{
 
 use gpui::{App, AppContext as _, Entity, Task};
 use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandParameter, ParameterKind};
-use rustide_platform::{plain_path, plain_path_on_disk};
+use rustide_platform::{PathDestination, plain_path, plain_path_on_disk};
 
 use crate::{
     CommandDispatcher, CommandHandler, DocumentEntry, DocumentError, DocumentFocus, DocumentWell, ExitWork, FileAccess, MaybeStartingCommandHandler,
@@ -282,11 +282,12 @@ fn open_path(documents: &Entity<DocumentWell>, path: &Path, app: &mut App) -> Re
 /// saved under a path without `..`. A command that is given the path of a document comes here first.
 ///
 /// Where only the disk can tell what `..` means ([`plain_path`]), `action` runs once a background thread has looked, on behalf of whoever asked for it. The
-/// status bar then says why it failed, as its outcome comes too late for the command's.
+/// status bar then says why it failed, as its outcome comes too late for the command's. For an agent the disk is asked only about what its folders hold by name
+/// and about documents that are open (MCPOPTIONS-062).
 ///
 /// # Errors
 ///
-/// Returns why `action` failed, if it ran at once.
+/// Returns why `action` failed, if it ran at once, and why an agent may not use the path.
 pub(crate) fn with_plain_path(
     documents: &Entity<DocumentWell>,
     path: &Path,
@@ -295,6 +296,10 @@ pub(crate) fn with_plain_path(
 ) -> Result<(), String> {
     if let Some(plain) = plain_path(path) {
         return action(documents, &plain, app);
+    }
+    let is_open = PathDestination::by_name(path).path().is_some_and(|named| documents.read(app).find(named).is_some());
+    if !is_open {
+        FileAccess::now(app).check(path, None)?;
     }
     let well = documents.clone();
     ask_the_disk(path.to_path_buf(), app, move |plain, found_app| action(&well, plain, found_app));

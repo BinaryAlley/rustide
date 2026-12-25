@@ -20,7 +20,7 @@ pub const GIT_FOLDER_REFUSAL: &str = "This did not run. AI agents cannot use Git
 const UNKNOWN_PLACE_REFUSAL: &str = "This did not run. Rustide cannot find out where this path leads, so AI agents cannot use it.";
 
 /// What an agent is told about a file in none of the folders it may use (MCPOPTIONS-059).
-const OUTSIDE_REFUSAL: &str = "This did not run. The file is outside the folders AI agents may use.";
+pub const OUTSIDE_REFUSAL: &str = "This did not run. The file is outside the folders AI agents may use.";
 
 /// What an agent reads in place of the text of a file in a closed folder (MCPOPTIONS-054).
 const WITHHELD_TEXT: &str = "The text is not shown, because the file is in a folder that is closed to AI agents.";
@@ -65,8 +65,9 @@ impl FileAccess {
         self.limits.is_none()
     }
 
-    /// Checks whether the file at `path` may be used, without asking the disk. `destination` is where the path was found to lead before, if somebody looked;
-    /// then that decides whether the file is in a folder that the agent may use, and the name does otherwise.
+    /// Checks whether the file at `path` may be used, without asking the disk. `destination` is where the path was found to lead before, if somebody looked.
+    /// Both have to be in a folder that the agent may use. The name decides first, so that nothing is told of a place outside, not even that it is closed or
+    /// that nobody can say where it leads (MCPOPTIONS-059, MCPOPTIONS-062).
     ///
     /// # Errors
     ///
@@ -74,12 +75,11 @@ impl FileAccess {
     pub fn check(&self, path: &Path, destination: Option<&PathDestination>) -> Result<(), String> {
         let Some(limits) = &self.limits else { return Ok(()) };
         let named = PathDestination::by_name(path);
-        limits.check_not_closed(&named)?;
-        match destination {
-            Some(followed) => limits.check_followed(followed),
-            None if limits.usable_folders.iter().any(|folder| folder.may_hold(&named)) => Ok(()),
-            None => Err(OUTSIDE_REFUSAL.to_owned()),
+        if !limits.usable_folders.iter().any(|folder| folder.may_hold(&named)) {
+            return Err(OUTSIDE_REFUSAL.to_owned());
         }
+        limits.check_not_closed(&named)?;
+        destination.map_or(Ok(()), |followed| limits.check_followed(followed))
     }
 
     /// Checks whether somebody may be told of the file at `path`, which another program has named, without asking the disk. `known` is where the path was found
@@ -133,21 +133,33 @@ impl FileAccess {
     }
 
     /// Finds out where `path` leads, for everybody, and checks whether the file there may be used. Whoever opens a file keeps the result, so that
-    /// [`FileAccess::check`] can decide later about others who want to change it. This reads the disk, so it belongs on a background thread.
+    /// [`FileAccess::check`] can decide later about others who want to change it. The disk is asked about the path only when its name may be used, since
+    /// already the question reaches another computer when the path names one. This reads the disk, so it belongs on a background thread.
     ///
     /// # Errors
     ///
     /// Returns why the file may not be used, as the sentence that the agent gets.
     pub fn follow(&self, path: &Path) -> Result<PathDestination, String> {
-        let destination = PathDestination::of(path);
         // Links can have changed since the folders were closed or given.
-        self.with_followed_folders().check(path, Some(&destination))?;
+        self.with_followed_folders().follow_in_folders(path)
+    }
+
+    /// Does what [`FileAccess::follow`] does with folders that were followed already ([`FileAccess::with_followed_folders`]), for whoever asks for many files
+    /// at once. This reads the disk, so it belongs on a background thread.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the file may not be used, as the sentence that the agent gets.
+    pub fn follow_in_folders(&self, path: &Path) -> Result<PathDestination, String> {
+        self.check(path, None)?;
+        let destination = PathDestination::of(path);
+        self.check(path, Some(&destination))?;
         Ok(destination)
     }
 
     /// Returns the same access with its folders, the closed ones and those that an agent may use, also where their names lead now. Whoever asks for many files
-    /// at once, as a search does, follows the folders once with this and each file with [`PathDestination::of`], and lets [`FileAccess::check`] decide. This
-    /// reads the disk, so it belongs on a background thread.
+    /// at once, as a search does, follows the folders once with this and each file with [`FileAccess::follow_in_folders`]. This reads the disk, so it belongs
+    /// on a background thread.
     #[must_use]
     pub fn with_followed_folders(&self) -> Self {
         Self { limits: self.limits.as_ref().map(AgentLimits::follow) }
@@ -210,10 +222,15 @@ impl AgentLimits {
         refusal.map_or(Ok(()), |sentence| Err(sentence.to_owned()))
     }
 
-    /// Checks that `destination`, where a path was found to lead, may be used: it is in no closed folder and in a usable one.
+    /// Checks that `destination`, where a path in a usable folder was found to lead, may be used: it is in a usable folder and in no closed one.
     fn check_followed(&self, destination: &PathDestination) -> Result<(), String> {
-        self.check_not_closed(destination)?;
-        if self.usable_folders.iter().any(|folder| folder.holds(destination)) { Ok(()) } else { Err(OUTSIDE_REFUSAL.to_owned()) }
+        if destination.path().is_none() {
+            return Err(UNKNOWN_PLACE_REFUSAL.to_owned());
+        }
+        if !self.usable_folders.iter().any(|folder| folder.holds(destination)) {
+            return Err(OUTSIDE_REFUSAL.to_owned());
+        }
+        self.check_not_closed(destination)
     }
 }
 

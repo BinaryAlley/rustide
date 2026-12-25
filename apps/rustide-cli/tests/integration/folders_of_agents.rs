@@ -667,7 +667,8 @@ fn listen_for_automation_when_a_given_link_is_changed_later_should_keep_the_fold
 }
 
 /// Covers MCPOPTIONS-059 for a feature that reads many files for an agent in the background, such as a search: it takes along what the agent may use while its
-/// command runs, and asks on the other thread, also when the connection has ended meanwhile.
+/// command runs, and asks on the other thread, also when the connection has ended meanwhile. A path outside its folders is refused by its name, also when a
+/// link there leads into one of them (MCPOPTIONS-062).
 #[test]
 fn check_on_disk_when_the_access_was_taken_along_should_know_the_folders_of_the_agent() {
     // Arrange
@@ -695,7 +696,7 @@ fn check_on_disk_when_the_access_was_taken_along_should_know_the_folders_of_the_
 
     // Assert
     let allowed: Vec<Vec<bool>> = answers.iter().map(|all| all.iter().map(Result::is_ok).collect()).collect();
-    let expected = [[true, true, false, false, true], [true, false, true, true, false], [true, false, false, false, false], [true; 5]];
+    let expected = [[true, true, false, false, true], [true, false, true, false, false], [true, false, false, false, false], [true; 5]];
     assert_eq!(allowed, expected, "for agents with given, outside and no folder, and for a person; files: {names:?}");
     assert!(answers.iter().flatten().filter_map(|answer| answer.as_ref().err()).all(|message| message == REFUSAL), "{answers:?}");
 }

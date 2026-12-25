@@ -6,7 +6,6 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use rustide_platform::PathDestination;
 use rustide_user_interface::FileAccess;
 
 use crate::{ChangeKind, GitOperation, RepositoryPath, RepositorySnapshot, changes_questions::absolute_path};
@@ -132,7 +131,7 @@ pub(crate) fn refusal_by_name(access: &FileAccess, places: &BTreeSet<PathBuf>, s
 /// sentence that it gets, and after it the path as it was named. This reads the disk, so it belongs on a background thread.
 pub(crate) fn refusal_on_disk(access: &FileAccess, paths: &BTreeSet<PathBuf>) -> Option<String> {
     let access = access.with_followed_folders();
-    let refusal_of = |path: &Path| access.check(path, Some(&PathDestination::of(path))).err();
+    let refusal_of = |path: &Path| access.follow_in_folders(path).err();
     paths.iter().find_map(|path| refusal_of(path).map(|refusal| format!("{refusal} It is {}.", path.display())))
 }
 

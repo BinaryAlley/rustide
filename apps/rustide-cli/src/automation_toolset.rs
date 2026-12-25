@@ -7,7 +7,7 @@ use std::{
 };
 
 use rustide_automation::{AutomationClient, AutomationRequest, AutomationResponse, CommandDescription, ParameterType, StateDescription};
-use rustide_user_interface::{GIT_FOLDER_REFUSAL, WorkGuard};
+use rustide_user_interface::{GIT_FOLDER_REFUSAL, OUTSIDE_REFUSAL, WorkGuard};
 use serde_json::{Map, Value};
 
 use crate::{
@@ -124,7 +124,7 @@ impl<'client> AutomationToolset<'client> {
 
     /// Returns a failed result for the first path argument of `command` that the path policy refuses, which says why, or `None`
     /// when it allows them all. The open solution's folder is read only when an argument lies outside the allowed
-    /// folders.
+    /// folders. Every place outside gets the one sentence that the running Rustide has for it too (MCPOPTIONS-059, MCPOPTIONS-062).
     fn refuse_paths(&self, command: &CommandDescription, arguments: &BTreeMap<String, String>) -> Option<ToolResult> {
         let mut solution_folder: Option<Option<PathBuf>> = None;
         for parameter in &command.parameters {
@@ -136,18 +136,19 @@ impl<'client> AutomationToolset<'client> {
                 continue;
             };
             let path = Path::new(argument);
-            if PathPolicy::is_in_git_folder(path) {
-                return Some(ToolResult::failure(GIT_FOLDER_REFUSAL.to_owned()));
+            if !path.is_absolute() {
+                return Some(ToolResult::failure(format!("This did not run. {} has to be an absolute path.", parameter.name)));
             }
             if self.path_policy.allows(path, None) {
                 continue;
             }
-            let folder = solution_folder.get_or_insert_with(|| self.solution_folder());
-            if folder.as_deref().is_none_or(|folder| !self.path_policy.allows(path, Some(folder))) {
-                return Some(ToolResult::failure(format!(
-                    "refused the path {argument} for {}: agents may only use absolute paths inside the open solution's folder or a folder this server was given",
-                    parameter.name
-                )));
+            let folder =
+                if self.path_policy.leads_inside(path, None) { None } else { solution_folder.get_or_insert_with(|| self.solution_folder()).as_deref() };
+            if !self.path_policy.leads_inside(path, folder) {
+                return Some(ToolResult::failure(OUTSIDE_REFUSAL.to_owned()));
+            }
+            if PathPolicy::is_in_git_folder(path) {
+                return Some(ToolResult::failure(GIT_FOLDER_REFUSAL.to_owned()));
             }
         }
         None

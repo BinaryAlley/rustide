@@ -205,7 +205,7 @@ fn serve_mcp_when_an_agent_opens_a_file_outside_the_allowed_folders_should_refus
     // Assert
     assert!(tool_result(responses.get(1)).1, "a path outside the allowed folders is refused: {responses:?}");
     let refusal = responses.get(1).and_then(|response| response.pointer("/result/content/0/text")).and_then(Value::as_str).unwrap_or_default();
-    assert!(refusal.contains("refused the path") && refusal.contains(&path), "the refusal is about the folder: {refusal}");
+    assert_eq!(refusal, "This did not run. The file is outside the folders AI agents may use.");
     assert_eq!(tool_result(responses.get(2)).0.get("documents"), Some(&json!([])), "nothing opened: {responses:?}");
 }
 

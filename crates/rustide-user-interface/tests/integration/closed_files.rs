@@ -10,8 +10,8 @@ use std::{
 use gpui::{AppContext as _, TestAppContext};
 use rustide_commands::{AgentConnectionId, CommandArguments, CommandId, CommandOrigin, CommandOutcome};
 use rustide_user_interface::{
-    ANSWER_QUESTION, ClosedFolder, ClosedFolders, CommandDispatcher, DocumentEntry, OPEN_SOLUTIONS, Question, QuestionService, SolutionService, StatusMessage,
-    UndoDirection,
+    ANSWER_QUESTION, AgentFolders, ClosedFolder, ClosedFolders, CommandDispatcher, DocumentEntry, FolderPlace, OPEN_FILE, OPEN_SOLUTIONS, OUTSIDE_REFUSAL,
+    Question, QuestionService, SolutionService, StatusMessage, UndoDirection,
     fixtures::{switch_agent_permissions_on, switch_mcp},
 };
 use rustide_workspace::HostLaunchOptions;
@@ -32,9 +32,13 @@ const AGENT: CommandOrigin = CommandOrigin::Agent(Some(AgentConnectionId::new(4)
 /// A document in the closed folder `closed`, which need not exist.
 const CLOSED: &str = "closed/a.txt";
 
-/// Closes the folder `closed` among the files that [`FileCommandShell::open`] opens.
+/// Closes the folder `closed` among the files that [`FileCommandShell::open`] opens. The agent may use what is around it, since of a place outside its folders
+/// it is not told that it is closed (MCPOPTIONS-062).
 fn close_folder(context: &TestAppContext) {
-    context.update(|app| ClosedFolders::close(app, ClosedFolder::new(env::temp_dir().join("closed"), REFUSAL)));
+    context.update(|app| {
+        AgentFolders::give(app, AgentConnectionId::new(4), vec![FolderPlace::new(env::temp_dir()).follow()]);
+        ClosedFolders::close(app, ClosedFolder::new(env::temp_dir().join("closed"), REFUSAL));
+    });
 }
 
 /// Runs the command `id` with `arguments` for the agent, with all permissions on, and lets what it started settle.
@@ -73,6 +77,27 @@ fn check_access_when_an_agent_wants_a_closed_document_should_refuse_it_before_th
         assert_eq!(saved, expected, "case: {origin:?}");
         let state = context.read(|app| entry.state(app));
         assert_eq!(state, json!({ "saves": usize::from(expected.is_ok()) }), "case: {origin:?}");
+    }
+}
+
+/// Covers MCPOPTIONS-062 for a path that goes up again, of which on some systems only the disk knows where it leads: one outside the agent's folders is refused
+/// at once by its name, with the sentence for every such place, whether something is there or not.
+#[test]
+fn open_file_when_an_agent_names_a_roundabout_path_outside_should_refuse_it_at_once() {
+    // Arrange
+    let shell = FileCommandShell::new().expect("the shell can be set up");
+    let [folder, elsewhere] = [(); 2].map(|()| tempfile::tempdir().expect("a temporary folder can be created"));
+    shell.open_solution_in(folder.path()).expect("the solution can be written");
+    fs::create_dir(elsewhere.path().join("there")).expect("the folder can be made");
+
+    for name in ["there", "missing"] {
+        let path = elsewhere.path().join(name).join("..").join("notes.txt");
+
+        // Act
+        let outcome = run_as_an_agent(&shell.context, OPEN_FILE, &CommandArguments::default().with("path", path.to_string_lossy()));
+
+        // Assert
+        assert_eq!(outcome, CommandOutcome::Failed { message: OUTSIDE_REFUSAL.to_owned() }, "case: {name}");
     }
 }
 

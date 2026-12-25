@@ -12,7 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use rustide_platform::{PathDestination, PathSet};
+use rustide_platform::PathSet;
 use rustide_text::EncodingDetection;
 use rustide_user_interface::{FileAccess, WorkInProgress};
 use rustide_workspace::{FileOperationError, NewItem};
@@ -206,7 +206,7 @@ impl ItemCreation {
         let refused = |message: String| CreationFailure { item: item.name().to_owned(), reason: message.clone(), message };
         let path = item.path_in(&self.root);
         let access = self.followed_access.get_or_init(|| self.access.with_followed_folders());
-        access.check(&path, Some(&PathDestination::of(&path))).map_err(refused)
+        access.follow_in_folders(&path).map(drop).map_err(refused)
     }
 
     /// Makes `item`, whose file gets `contents`. A folder that came with an earlier item is there already.

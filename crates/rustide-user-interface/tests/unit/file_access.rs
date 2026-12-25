@@ -349,6 +349,30 @@ fn check_on_disk_when_only_a_link_outside_leads_inside_should_refuse_the_path_by
     assert_eq!(answers, [(); 2].map(|()| Err(OUTSIDE_REFUSAL.to_owned())));
 }
 
+/// Covers MCPOPTIONS-062 for whoever asks for many files at once: the answer is that of [`FileAccess::follow`], also where the path leads, and a path outside
+/// the folders is refused by its name although a link there leads inside.
+#[test]
+fn follow_in_folders_when_asked_should_answer_as_for_one_file() {
+    // Arrange
+    let shell = ClosedShell::new().expect("the folders can be made");
+    let elsewhere = tempfile::tempdir().expect("a temporary folder can be created");
+    let link = elsewhere.path().join("back");
+    link_folder(shell.folder.path(), &link).expect("the link can be made");
+    let access = shell.access_of(AGENT);
+    let followed = access.with_followed_folders();
+    let mut files = shell.files().to_vec();
+    files.push((link.join("notes.txt"), Err(OUTSIDE_REFUSAL.to_owned())));
+
+    for (path, expected) in files {
+        // Act
+        let answer = followed.follow_in_folders(&path);
+
+        // Assert
+        assert_eq!(answer, access.follow(&path), "case: {path:?}");
+        assert_eq!(answer, expected.map(|()| PathDestination::of(&path)), "case: {path:?}");
+    }
+}
+
 /// Covers GITBASE-098 for a folder that becomes known after an agent has begun something: whoever asks again gets the new answer.
 #[test]
 fn now_when_a_folder_is_closed_later_should_know_it_from_then_on() {
