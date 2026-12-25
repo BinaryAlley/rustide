@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use crate::{
     build_shell::BuildShell,
     debugging_shell::{DebuggingShell, START, STOP_DEBUGGING},
-    stand_in_windows::{ERROR_LIST, EXPLORER, OUTPUT, add_windows, is_in_sight, window_in_use},
+    stand_in_windows::{DIAGNOSTIC_TOOLS, ERROR_LIST, EXPLORER, OUTPUT, add_diagnostic_tools, add_windows, is_in_sight, window_in_use},
 };
 
 /// Returns the name of the arrangement in force, as agents read it.
@@ -76,6 +76,37 @@ fn arrangement_when_a_start_is_given_up_should_stay_the_usual_one() {
     assert_eq!(arrangement(&debugging.shell), Value::Null);
     assert_eq!((stopped, while_starting), (CommandOutcome::Completed, usual.clone()));
     assert_eq!(debugging.shell.state("shell.docking"), usual);
+}
+
+/// Covers DIAGTOOLS-001 and DIAGTOOLS-002 with DEBUGRUN-003: the first session opens Diagnostic Tools by itself and its end takes it away. Once the user has
+/// closed it in a session, no later one opens it, until the user shows it again.
+#[test]
+fn diagnostic_tools_when_sessions_begin_should_open_until_the_user_closes_it() {
+    // Arrange
+    let debugging = DebuggingShell::new().expect("the shell can be set up");
+    let shell = &debugging.shell;
+    add_windows(shell).expect("the windows can be added");
+    add_diagnostic_tools(shell).expect("the window can be added");
+    let close = || shell.run_with("window.close-tool-window", &CommandArguments::default().with("toolWindow", DIAGNOSTIC_TOOLS.as_str()));
+    let show = || shell.run("view.diagnostic-tools");
+    let keep = || CommandOutcome::Completed;
+    let changes: [(&str, &dyn Fn() -> CommandOutcome, bool); 4] =
+        [("first", &keep, true), ("second", &close, true), ("third", &show, false), ("fourth", &keep, true)];
+    for (session, change, expected) in changes {
+        let before = is_open(shell, DIAGNOSTIC_TOOLS);
+
+        // Act
+        let _program = debugging.start_running().expect("the program runs");
+        let during = is_open(shell, DIAGNOSTIC_TOOLS);
+        let changed = change();
+        shell.run(STOP_DEBUGGING);
+        let has_ended = debugging.wait_for_session("stopped");
+
+        // Assert
+        assert!(has_ended, "{session}: the session goes on: {}", debugging.session());
+        assert_eq!(changed, CommandOutcome::Completed, "{session}");
+        assert_eq!((before, during, is_open(shell, DIAGNOSTIC_TOOLS)), (false, expected, false), "{session}");
+    }
 }
 
 /// Covers DEBUGRUN-003: the first session has the windows that the user has open, and the Output window, which was closed, behind the tab in view. The user

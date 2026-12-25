@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use crate::{
     build_shell::{BUILD_SOLUTION, BuildShell, CANCEL},
     fake_starter::{FakeStarter, PROCESS_ID},
+    stand_in_windows::{DIAGNOSTIC_TOOLS, add_diagnostic_tools},
     startup_item::{path_text, projects},
 };
 
@@ -112,6 +113,21 @@ fn start_without_debugging_when_run_should_build_the_solution_first_and_return_t
     assert_eq!((start.get("processId"), start.get("exitCode"), start.get("reason")), (None, None, None));
     assert_eq!(is_starting(&shell), Some(true));
     assert!(starter.asked().is_empty(), "nothing is started before the build has ended");
+}
+
+/// Covers DIAGTOOLS-005: a program that runs without the debugger is no debugging session, so it opens no Diagnostic Tools and nothing would collect.
+#[test]
+fn start_without_debugging_when_the_program_runs_should_not_open_diagnostic_tools() {
+    // Arrange
+    let shell = shell_with(&FakeStarter::new()).expect("the shell can be set up");
+    add_diagnostic_tools(&shell).expect("the window can be added");
+
+    // Act
+    start_and_build(&shell).expect("the program runs");
+
+    // Assert
+    assert!(!shell.context.read(|app| shell.docking.read(app).layout().is_open(DIAGNOSTIC_TOOLS)));
+    assert_eq!(shell.state("debug.session")["state"], "stopped");
 }
 
 /// Covers STARTBAR-022, step 3, STARTBAR-015 and STARTBAR-043: when the build has succeeded, the program of the startup project is started with its start

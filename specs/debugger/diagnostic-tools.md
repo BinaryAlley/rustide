@@ -341,7 +341,7 @@ All of these are decisions. DIAGTOOLS-148 and DIAGTOOLS-149 are kept for this wi
   because the debugger did not tell which process the program is (DIAGTOOLS-008). If it names one later, collecting
   begins then.
 - **DIAGTOOLS-142** (stage 1) — **When the runtime does not tell**, memory and processor go on, so their graphs stay as they
-  are. That garbage collections and exceptions are missing, and why, is said in a bar with information that can be closed
+  are. That garbage collections or exceptions are missing, and why, is said in a bar with information that can be closed
   (as DIAGTOOLS-016), in the state as `runtimeProblem`, and in the output of the tools.
 - **DIAGTOOLS-143** (stage 1) — **Output as events**: each line that the program writes to its standard output or its error
   output is an event "Output" with the time at which it reached Rustide and without a thread, since the program does not

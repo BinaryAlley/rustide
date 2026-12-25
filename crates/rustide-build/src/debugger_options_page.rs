@@ -72,7 +72,7 @@ const ROWS: [Row; 35] = [
     Row::Planned("Redirect all Output window text to the Immediate window"),
     Row::Planned("Show raw structure of objects in variables windows"),
     Row::Planned("Warn when using custom debugger visualizers against potentially unsafe processes"),
-    Row::Planned("Enable Diagnostic Tools while debugging"),
+    Row::HarmlessOfOther("debug.diagnostic-tools", "Enable Diagnostic Tools while debugging"),
     Row::HarmlessOfOther("debug.show-elapsed-time", "Show elapsed time in the editor while debugging"),
     Row::Planned("Enable Hot Reload"),
     Row::Planned("Show Run To Click button while debugging"),

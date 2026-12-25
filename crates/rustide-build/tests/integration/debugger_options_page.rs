@@ -147,12 +147,14 @@ fn options_window_when_my_code_only_is_switched_off_should_disable_the_warning()
     assert_eq!((at_first, is_enabled()), (json!(true), json!(false)));
 }
 
-/// Covers OPTDEBUG-027 and AGENTS.md rule 30: the rows of the two settings that other features bring work as soon as these are registered.
+/// Covers OPTDEBUG-027, DIAGTOOLS-006, DIAGTOOLS-146 and AGENTS.md rule 30: the rows of the settings that other features bring work as soon as these are
+/// registered.
 #[test]
 fn options_window_when_another_feature_registers_its_setting_should_make_its_row_work() {
     let cases = [
         ("debug.confirm-delete-all-breakpoints", "Ask before deleting all breakpoints", true),
         ("debug.show-elapsed-time", "Show elapsed time in the editor while debugging", false),
+        ("debug.diagnostic-tools", "Enable Diagnostic Tools while debugging", false),
     ];
     for (name, label, is_for_user_only) in cases {
         // Arrange

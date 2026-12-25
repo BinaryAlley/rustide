@@ -13,6 +13,9 @@ pub(crate) const OUTPUT: ToolWindowId = ToolWindowId::new("output");
 /// The Error List.
 pub(crate) const ERROR_LIST: ToolWindowId = ToolWindowId::new("error-list");
 
+/// The window Diagnostic Tools.
+pub(crate) const DIAGNOSTIC_TOOLS: ToolWindowId = ToolWindowId::new("diagnostic-tools");
+
 /// A tool window that has nothing to do with building.
 pub(crate) const EXPLORER: ToolWindowId = ToolWindowId::new("explorer");
 
@@ -61,6 +64,21 @@ pub(crate) fn add_windows(shell: &BuildShell) -> Result<(), String> {
             }
             Ok(())
         })
+    })
+}
+
+/// Adds the window Diagnostic Tools to `shell`, which is closed at first and belongs at the right.
+///
+/// # Errors
+///
+/// Returns why the window could not be added.
+pub(crate) fn add_diagnostic_tools(shell: &BuildShell) -> Result<(), String> {
+    shell.context.update(|app| {
+        let view = app.new(|context| StandInWindow { focus_handle: context.focus_handle() });
+        let entry = ToolWindowEntry::new("Diagnostic Tools", &view, app);
+        let command = Command::new(CommandId::new("view.diagnostic-tools"), "Show Diagnostic Tools");
+        register_tool_window(app, &shell.docking, DIAGNOSTIC_TOOLS, tool_window(entry, DockSide::Right).closed_at_first(), command)
+            .map_err(|error| error.to_string())
     })
 }
 

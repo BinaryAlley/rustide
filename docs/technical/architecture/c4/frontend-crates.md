@@ -37,6 +37,7 @@ flowchart TB
         language["rustide-language<br/><i>language service contracts</i>"]
         host_protocol["rustide-host-protocol<br/><i>language host messages</i>"]
         debug_adapter["rustide-debug-adapter<br/><i>Debug Adapter Protocol client</i>"]
+        process_diagnostics["rustide-process-diagnostics<br/><i>numbers and exceptions of a running .NET program</i>"]
         platform["rustide-platform<br/><i>operating system calls</i>"]
     end
     subgraph layer_zero["L0"]
@@ -70,6 +71,9 @@ flowchart TB
     diagnostic_tools_window --> workspace
     diagnostic_tools_window --> commands
     diagnostic_tools_window --> theme
+    diagnostic_tools_window --> debug_adapter
+    diagnostic_tools_window --> process_diagnostics
+    diagnostic_tools_window --> platform
     rustide --> output_window
     output_window --> user_interface
     output_window --> workspace
@@ -97,6 +101,7 @@ flowchart TB
     workspace --> host_protocol
     workspace --> debug_adapter
     workspace --> platform
+    process_diagnostics --> platform
     editor --> syntax
     editor --> text
     syntax --> text

@@ -140,8 +140,9 @@ about application domains and partial trust, which only the old .NET Framework h
   counts at once, also while the program is paused (observed). The gray fill of the other calls stays, because nothing
   else shows them (decision).
 - **OPTDEBUG-027** (stage 1) — **Options of other features**: `debug.confirm-delete-all-breakpoints` belongs to the
-  breakpoints and `debug.show-elapsed-time` to the next statement; both are on by default. Their rows work as soon as
-  the feature has registered the setting, and are in the not-implemented red until then.
+  breakpoints, `debug.show-elapsed-time` to the next statement and `debug.diagnostic-tools` to Diagnostic Tools
+  (DIAGTOOLS-006); all are on by default. Their rows work as soon as the feature has registered the setting, and are in
+  the not-implemented red until then.
 - **OPTDEBUG-028** (stage 1) — **For the user only** (OPTIONS-081, decision): the question before all breakpoints are
   deleted, the warning about missing user code and the comparison of source files, because they protect the user. When
   they come: the option that runs commands of source servers without asking, the two that fetch sources from servers,
