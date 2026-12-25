@@ -4836,6 +4836,7 @@ dependencies = [
  "proptest",
  "rustide-commands",
  "rustide-debug-adapter",
+ "rustide-debug-console",
  "rustide-editor",
  "rustide-editor-view",
  "rustide-host-protocol",
@@ -4962,6 +4963,20 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "tracing",
+]
+
+[[package]]
+name = "rustide-debug-console"
+version = "0.0.0"
+dependencies = [
+ "async-channel",
+ "parking_lot",
+ "proptest",
+ "rustide-debug-console",
+ "rustide-platform",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

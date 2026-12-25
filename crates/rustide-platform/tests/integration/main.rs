@@ -20,6 +20,8 @@ mod local_state_folder;
 #[cfg(windows)]
 mod named_files;
 mod new_file_bytes;
+#[cfg(windows)]
+mod pipe_rights;
 mod private_file;
 mod private_folder;
 mod process_meter;

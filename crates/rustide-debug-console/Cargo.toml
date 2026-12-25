@@ -1,0 +1,33 @@
+[package]
+name = "rustide-debug-console"
+description = "The console window of a debugged program: what Rustide, the console host and the startup hook say to each other, and Rustide's end of it."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+autotests = false
+
+[features]
+# Exposes the `fixtures` module to other crates' tests.
+fixtures = ["dep:parking_lot"]
+
+[dependencies]
+async-channel.workspace = true
+parking_lot = { workspace = true, optional = true }
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+parking_lot.workspace = true
+proptest.workspace = true
+rustide-debug-console = { workspace = true, features = ["fixtures"] }
+rustide-platform = { workspace = true, features = ["fixtures"] }
+serde_json.workspace = true
+
+[[test]]
+name = "integration"
+path = "tests/integration/main.rs"
+
+[lints]
+workspace = true

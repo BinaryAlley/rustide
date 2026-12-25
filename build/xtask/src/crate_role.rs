@@ -9,6 +9,7 @@ const CRATE_ROLES: [(&str, CrateRole); 37] = [
     ("rustide-language", CrateRole::Layered(Layer::One)),
     ("rustide-host-protocol", CrateRole::Layered(Layer::One)),
     ("rustide-debug-adapter", CrateRole::Layered(Layer::One)),
+    ("rustide-debug-console", CrateRole::Layered(Layer::One)),
     ("rustide-platform", CrateRole::Layered(Layer::One)),
     ("rustide-process-diagnostics", CrateRole::Layered(Layer::One)),
     ("rustide-text-search", CrateRole::Layered(Layer::One)),
