@@ -21,6 +21,7 @@ mod error_list_window;
 mod escape_in_tool_windows;
 mod exception_settings_and_agents;
 mod exception_settings_over_mcp;
+mod exchanging_breakpoints_and_agents;
 mod exiting;
 mod files_of_tests_and_agents;
 mod floating_window_shortcuts;
