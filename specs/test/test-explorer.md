@@ -137,7 +137,7 @@ Each stage is useful alone, after the ones before it.
   building. A new one appears within a few seconds as not run, a deleted one goes away (observed for a new one). The
   option "Discover tests in real time from C# and Visual Basic .NET source files" (OPTTEST-001) switches it off.
 - **TESTEXP-013** (stage 1) — **No tests**: the list says so in one sentence and what to do: add a test project or build
-  (decision).
+  (decision). In a narrow window the sentence breaks into lines (LISTCOL-014).
 - **TESTEXP-014** (stage 1) — **No solution open**: the list is empty, the run buttons are disabled (inferred).
 
 ### The list

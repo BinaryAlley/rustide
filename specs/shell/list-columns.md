@@ -60,6 +60,8 @@ asked for by the operator, 2026-12-24.
   wide each shown column is, by its id, in whole pixels. The column that takes the rest has `null` for as long as it
   does: its width depends on how the window is drawn, so also on rows that an agent may not be given (TASKLIST-072).
 - **LISTCOL-013** — **Cost.** The order is worked out once for a frame, not for each row (AGENTS.md rule 24).
+- **LISTCOL-014** — **A sentence in place of rows** stands in the middle, near the top. In a list that is narrower than
+  the sentence it breaks into lines, so that neither its beginning nor its end is cut off (decision, 2026-12-25).
 
 ## Edge cases
 

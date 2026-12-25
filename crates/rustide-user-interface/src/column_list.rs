@@ -1299,12 +1299,14 @@ impl<R: ListRows> ColumnList<R> {
         shown.child(styled).tooltip(TooltipView::builder_for_cut_text(layout, text, full_text)).into_any_element()
     }
 
-    /// Returns the text in place of rows, centered at the top, if there is one.
+    /// Returns the text in place of rows, centered at the top, if there is one. In a narrow list it breaks into lines (LISTCOL-014).
     fn render_message(&self, theme: &Theme) -> Option<Div> {
         let (name, message) = (self.name, self.message()?.clone());
-        let text = div().debug_selector(move || format!("{name}-message")).child(message);
-        let top = px(theme.metrics.list_message_top.get());
-        Some(div().absolute().top(top).left_0().right_0().flex().justify_center().text_color(to_color(theme.colors.text_dim)).child(text))
+        // Without a smallest width of its own the text would stay as wide as on one line, and lose its beginning and its end.
+        let text = div().debug_selector(move || format!("{name}-message")).min_w_0().text_center().child(message);
+        let (top, side) = (px(theme.metrics.list_message_top.get()), px(theme.metrics.list_cell_inset.get()));
+        let line = div().absolute().top(top).left_0().right_0().px(side).flex().justify_center();
+        Some(line.text_color(to_color(theme.colors.text_dim)).child(text))
     }
 }
 
