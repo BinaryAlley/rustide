@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use crate::{
     call_stack_limits_shell::CallStackLimitsShell,
     debug_limits_shell::{AGENT, REFUSED, failure},
+    edit_shell::told_by,
     exception_limits_shell::{
         COMMANDS, EXCEPTION, MARKED, REPEAT_COUNT, REPEATED, all_but, beginning_of, fields_too_many, long_exception, pause_at_an_exception, tells_a_secret,
         throw, throwing_shell, thrown, what_tells,
@@ -156,6 +157,25 @@ fn commands_when_an_agent_may_not_read_should_answer_alike_whatever_was_thrown()
     }
     assert!(differing.is_empty(), "answers that differ:\n{}", differing.join("\n"));
     assert!(told.is_empty(), "what tells an agent something:\n{}", told.join("\n"));
+}
+
+/// Covers DEBUGRUN-127 with DEBUGRUN-082 and DEBUGRUN-128 (`areSettingsOpen` is withheld): whether the debugger told the type is nothing that an agent without
+/// Read Program Output learns from an answer. Each command of the window says the same to it at an exception that was told and at one that was not.
+#[test]
+fn commands_when_the_debugger_does_not_tell_the_exception_should_answer_an_agent_as_when_it_does() {
+    // Arrange
+    let paused = throwing_shell(thrown("unhandled", "a numbat", "")).expect("the program pauses");
+    let run = |(id, pairs)| (id, told_by(&paused.shell.run_as_an_agent(&[], id, pairs)));
+    let when_told = COMMANDS.map(run);
+
+    // Act
+    throw_or_refuse(&paused, None).expect("the person is told that the debugger did not tell");
+    let when_not_told = COMMANDS.map(run);
+
+    // Assert
+    let differing: Vec<String> =
+        when_told.iter().zip(&when_not_told).filter(|(one, other)| one != other).map(|(one, other)| format!("told: {one:?}\n  not told: {other:?}")).collect();
+    assert!(differing.is_empty(), "answers that say whether the debugger told the type:\n{}", differing.join("\n"));
 }
 
 /// Covers DEBUGRUN-127 with ADR 0006, points 2 and 3, and MCPOPTIONS-043: without Read Program Output each command with a mark is refused before anything else
