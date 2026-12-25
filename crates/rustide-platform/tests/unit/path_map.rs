@@ -30,7 +30,7 @@ fn get_when_paths_are_spelled_differently_should_agree_with_is_same_path() {
 fn get_when_drives_shares_and_separators_are_written_differently_should_agree_with_is_same_path() {
     let paths = [
         r"C:\work\Order.cs",
-        r"c:/work/Order.cs",
+        "c:/work/Order.cs",
         r"\\?\C:\work\Order.cs",
         r"D:\work\Order.cs",
         r"\\server\share\Order.cs",
