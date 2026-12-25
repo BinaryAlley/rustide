@@ -225,6 +225,19 @@ underscores around the caret (empty right after a `.` or a space). The *filter t
 - **COMPLETION-069** — **Esc** closes the list and keeps the typed text unchanged (observed).
 - **COMPLETION-070** — The list closes when the editor loses the keyboard focus (observed: a click in Solution
   Explorer) and when the caret leaves the word (COMPLETION-045).
+- **COMPLETION-183** — **An item is committed for the text its list was made for** (decision, 2026-12-25). It concerns the
+  items whose edits the language host makes, such as snippets, overrides and types that are not imported. What was typed
+  since the list was asked for does not keep them from being committed.
+  - `version` in `completionCommitRequest` is the version of the text that the list was asked for, not that of the text as
+    it is now. The host makes the change on the document that it keeps with the list. The edits of the answer are in the
+    offsets of that version, and the caret in the text that these edits make of it.
+  - The host answers as long as the document is open and the entry is in its latest list, whatever was typed since, also
+    when the frontend has given it the whole text anew meanwhile. It answers `cancelled` for any other version, for an entry
+    of a list that a newer one has replaced, and for every list from before the document was closed, even if it has been
+    opened again.
+  - The frontend carries the edits forward to the text as it is now (AGENTS.md rule 25). The edit that covers the word
+    reaches to the end of the word as it is now, so that no letter typed since is left over (COMPLETION-065); the others are
+    mapped as usual.
 
 ### Suggestion mode
 
