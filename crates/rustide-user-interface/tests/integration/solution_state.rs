@@ -5,11 +5,16 @@ use std::path::{Path, PathBuf};
 
 use gpui::{AppContext as _, Entity, TestAppContext};
 use rustide_commands::{AgentConnectionId, CommandOrigin};
-use rustide_user_interface::{AgentFolders, CommandDispatcher, FileAccess, FolderPlace, SolutionService, SolutionState, StatusMessage};
+use rustide_user_interface::{
+    AgentFolders, CommandDispatcher, FileAccess, FolderPlace, SolutionService, SolutionState, StatusMessage, fixtures::expect_other_threads,
+};
 use rustide_workspace::{HostLaunchOptions, SolutionStateFolder, StateFileName, fixtures::SolutionOnDisk};
 
 /// What an agent is told about the folders (MCPOPTIONS-054).
 const REFUSAL: &str = "This did not run. AI agents cannot change Rustide's own settings files.";
+
+/// What an agent is told about every place outside its folders, whatever is there (MCPOPTIONS-059, MCPOPTIONS-062).
+const OUTSIDE: &str = "This did not run. The file is outside the folders AI agents may use.";
 
 /// Returns an application that has a service for the open solution and remembers things with the key in `key_folder`.
 fn application(key_folder: Option<PathBuf>) -> (TestAppContext, Entity<SolutionService>) {
@@ -31,6 +36,23 @@ fn open(context: &mut TestAppContext, service: &Entity<SolutionService>, files: 
     context.run_until_parked();
 }
 
+/// Opens the solution at `path` as the application does, and waits until it is there.
+fn open_at(context: &mut TestAppContext, service: &Entity<SolutionService>, path: PathBuf) {
+    expect_other_threads(context);
+    let (signal, opened) = async_channel::bounded::<()>(1);
+    let _subscription = context.update(|app| {
+        app.observe(service, move |changed, observer_app| {
+            if changed.read(observer_app).session().is_some() {
+                signal.close();
+            }
+        })
+    });
+    service.update(context, |solution, update_context| solution.open(path, update_context));
+    context.executor().allow_parking();
+    let _closed = context.foreground_executor().block_test(opened.recv());
+    context.run_until_parked();
+}
+
 /// Returns where the folder of the open solution is, if there is one.
 fn folder_path(context: &TestAppContext) -> Option<PathBuf> {
     context.read(SolutionState::folder).as_ref().map(SolutionStateFolder::path).map(Path::to_path_buf)
@@ -45,6 +67,19 @@ fn answers(context: &TestAppContext, origin: CommandOrigin, path: &Path) -> [Res
 /// Returns the answer that refuses an agent one of the folders.
 fn refused() -> Result<(), String> {
     Err(REFUSAL.to_owned())
+}
+
+/// Returns the answer that refuses an agent a place outside its folders.
+fn outside() -> Result<(), String> {
+    Err(OUTSIDE.to_owned())
+}
+
+/// Returns an agent that was given the folder around each of `solutions`, which has the solution's folder and that of the key in it.
+fn agent_around(context: &TestAppContext, solutions: &[&SolutionOnDisk]) -> CommandOrigin {
+    let connection = AgentConnectionId::new(1);
+    let folders = solutions.iter().filter_map(|files| files.solution_folder().parent().map(FolderPlace::new)).collect();
+    context.update(|app| AgentFolders::give(app, connection, folders));
+    CommandOrigin::Agent(Some(connection))
 }
 
 /// Covers SOLSTATE-001 and SOLSTATE-004: the folder is that of the solution that is open now, and opening one creates nothing.
@@ -163,7 +198,8 @@ fn start_when_called_should_close_both_folders_to_agents_only() {
 }
 
 /// Covers SOLSTATE-006 for names that only the disk can tell about: a link with an ordinary name, and, on Windows, the one that names the folder as a stream
-/// and the short one that some disks give it.
+/// and the short one that some disks give it. An agent that may use only the solution's folder is told of the link that leads out of it what it is told of
+/// every other place outside (MCPOPTIONS-062).
 #[test]
 fn start_when_another_name_leads_to_the_folders_should_refuse_agents_there() {
     // Arrange
@@ -177,17 +213,22 @@ fn start_when_another_name_leads_to_the_folders_should_refuse_agents_there() {
     let links = ["Shop/Way/Shop.slnx/documents.json", "Shop/Key/Rustide/solution-folder.key"].map(|path| files.path(path));
     let others = ["Shop/.rt::$INDEX_ALLOCATION/Shop.slnx/documents.json", "Shop/RT~1/Shop.slnx/documents.json"].map(|path| files.path(path));
 
-    for path in links.into_iter().chain(others.into_iter().filter(|path| path.exists())) {
+    let given = agent_around(&context, &[&files]);
+
+    for path in links.iter().chain(others.iter().filter(|path| path.exists())) {
         // Act
-        let [_, on_disk] = answers(&context, CommandOrigin::Agent(None), &path);
+        let [with_folder, without] = [given, CommandOrigin::Agent(None)].map(|agent| answers(&context, agent, path)[1].clone());
 
         // Assert
-        assert_eq!(on_disk, refused(), "path: {}", path.display());
+        let leads_out = *path == links[1];
+        assert_eq!(with_folder, refused(), "path: {}", path.display());
+        assert_eq!(without, if leads_out { outside() } else { refused() }, "path: {}", path.display());
     }
 }
 
 /// Covers SOLSTATE-006 when Rustide itself knows both folders by a link, as when the user opens a solution through one: an agent that names the real folder is
-/// refused there too. Neither folder exists yet when Rustide closes it.
+/// refused there too. Neither folder exists yet when Rustide closes it. An agent that may use only the solution's folder is told that `.rt` is closed, under
+/// both names of that folder. The folder of the key is a place outside for it like every other, under both names too (MCPOPTIONS-062).
 #[test]
 fn open_when_the_folders_are_reached_through_links_should_refuse_agents_where_they_really_are() {
     // Arrange
@@ -199,23 +240,30 @@ fn open_when_the_folders_are_reached_through_links_should_refuse_agents_where_th
     let (mut context, service) = application(Some(files.path("KeyWay/Rustide")));
 
     // Act
-    service.update(&mut context, |solution, update_context| solution.open(files.path("Way/Shop.slnx"), update_context));
-    context.run_until_parked();
+    open_at(&mut context, &service, files.path("Way/Shop.slnx"));
 
     // Assert
     let name = StateFileName::try_new("documents.json").expect("the name stays in the folder");
     files.state_folder().write(&name, b"{}").expect("the folder is writable");
-    for path in ["Shop/.rt/Shop.slnx/documents.json", "Computer/Rustide/solution-folder.key"] {
+    let agents = [agent_around(&context, &[&files]), CommandOrigin::Agent(None)];
+    let cases = [
+        ("Way/.rt/Shop.slnx/documents.json", [refused(), refused()]),
+        ("Shop/.rt/Shop.slnx/documents.json", [refused(), refused()]),
+        ("KeyWay/Rustide/solution-folder.key", [refused(), outside()]),
+        ("Computer/Rustide/solution-folder.key", [refused(), outside()]),
+        ("Computer/notes.txt", [Ok(()), outside()]),
+    ];
+    for (path, expected) in cases {
         assert!(files.path(path).is_file(), "path: {path}");
-        assert_eq!(answers(&context, CommandOrigin::Agent(None), &files.path(path))[1], refused(), "path: {path}");
+        let told = agents.map(|agent| answers(&context, agent, &files.path(path))[1].clone());
+        assert_eq!(told, expected, "path: {path}, for an agent with the folder around both and for one without");
     }
-    let around = answers(&context, CommandOrigin::Agent(None), &files.path("Computer/notes.txt"));
-    assert_ne!(around[1], refused(), "the folder around the key is not closed for that reason");
 }
 
 /// Covers SOLSTATE-006 over time: every folder with the name `.rt` is closed to agents at every moment, whatever solution it belongs to: before a solution is
 /// opened, while it opens, with another one and without any. A Rustide that opens the solution later believes what is there. The folder of the key is closed
-/// from the start of the application on in the same way.
+/// from the start of the application on in the same way. An agent that may use the folders around them is told that they are closed. One that may use only the
+/// folder of the open solution is told so of the `.rt` in there, and of all others that they are outside (MCPOPTIONS-062).
 #[test]
 fn open_when_solutions_are_opened_and_closed_should_refuse_agents_in_both_folders_at_every_moment() {
     // Arrange
@@ -228,17 +276,30 @@ fn open_when_solutions_are_opened_and_closed_should_refuse_agents_in_both_folder
         first.key_folder().join("solution-folder.key"),
     ];
     drop(first.load());
-    let refusals = |current: &TestAppContext| paths.each_ref().map(|path| answers(current, CommandOrigin::Agent(None), path) == [refused(), refused()]);
-    let before = refusals(&context);
+    let given = agent_around(&context, &[&first, &second]);
+    let told = |current: &TestAppContext| [given, CommandOrigin::Agent(None)].map(|agent| paths.each_ref().map(|path| answers(current, agent, path)));
+    let before = told(&context);
 
     // Act
     service.update(&mut context, |solution, update_context| solution.open(first.solution_path(), update_context));
-    let while_it_opens = refusals(&context);
+    let while_it_opens = told(&context);
     open(&mut context, &service, &second);
-    let with_another = refusals(&context);
+    let with_another = told(&context);
     service.update(&mut context, SolutionService::close);
-    let without_any = refusals(&context);
+    let without_any = told(&context);
 
     // Assert
-    assert_eq!([before, while_it_opens, with_another, without_any], [[true; 4]; 4], "a row for each moment, in it an answer for each of {paths:?}");
+    let [closed, elsewhere] = [refused(), outside()].map(|answer| [answer.clone(), answer]);
+    let nothing_inside = || [(); 4].map(|()| elsewhere.clone());
+    let second_inside = [elsewhere.clone(), closed.clone(), elsewhere.clone(), elsewhere.clone()];
+    let moments = [
+        ("before", before, nothing_inside()),
+        ("while it opens", while_it_opens, nothing_inside()),
+        ("with another", with_another, second_inside),
+        ("without any", without_any, nothing_inside()),
+    ];
+    for (moment, [with_folders, without], expected) in moments {
+        assert_eq!(with_folders, [(); 4].map(|()| closed.clone()), "{moment}, with the folders around, an answer for each of {paths:?}");
+        assert_eq!(without, expected, "{moment}, without them, an answer for each of {paths:?}");
+    }
 }
