@@ -665,6 +665,22 @@ fn insert_text_when_the_item_takes_edits_of_the_language_should_ask_after_they_w
     assert_eq!(asked, [(text.to_owned(), FormattingScope::Typed { character: ';', end: ByteOffset::new(place_of(text, "Plane;") + 6) })]);
 }
 
+/// Covers FORMAT-014, FORMAT-015 and COMPLETION-066: after the item whose edits the language gave and the formatting, the caret is behind the typed `;`.
+#[test]
+fn insert_text_when_the_item_takes_edits_of_the_language_should_leave_the_caret_behind_the_character() {
+    // Arrange
+    let (fixture, item) = open_with_list(CompletionInsertion::Complex).expect("the file opens");
+    let word = "class Use\n{\n    ".len();
+    fixture.service.commit_item(item.id, vec![TextEdit::insert(ByteOffset::new(0), "using A;\n"), TextEdit::new(range(word, word + 2), "Plane")], None);
+    fixture.service.replace_when_formatting("    Pl", "  Pl");
+
+    // Act
+    fixture.type_character(';');
+
+    // Assert
+    assert_eq!(fixture.marked_text(), "using A;\nclass Use\n{\n  Plane;¦\n}\n");
+}
+
 /// Covers FORMAT-001, FORMAT-014 and FORMAT-016: an agent formats like the user, and not a document that is closed to it.
 #[test]
 fn format_document_when_an_agent_runs_it_should_follow_what_the_agent_may_change() {
