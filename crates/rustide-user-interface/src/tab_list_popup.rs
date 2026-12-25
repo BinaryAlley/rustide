@@ -9,10 +9,9 @@ use gpui::{
     point, prelude::FluentBuilder as _, px,
 };
 use rustide_theme::Theme;
-use rustide_workspace::FileKind;
 
 use crate::{
-    ActiveTheme, DocumentEntry, DocumentWell, file_icon, icon,
+    ActiveTheme, DocumentEntry, DocumentWell, icon,
     popup_layer::{PopupFocus, popup_backdrop},
     tab_color::TabColor,
     text_measure::text_width,
@@ -37,6 +36,8 @@ struct TabListRow {
     path: PathBuf,
     /// The name shown: the file name, with "*" when there are unsaved changes.
     name: SharedString,
+    /// The name of the document's icon.
+    icon_name: &'static str,
     /// The color of the document's tab, if it has one.
     color: Option<TabColor>,
     /// Whether the document is the active one.
@@ -83,6 +84,7 @@ impl TabListPopup {
             .map(|tab| TabListRow {
                 path: tab.entry.path().to_path_buf(),
                 name: tab.entry.drawn_label(app),
+                icon_name: tab.entry.icon_name(app),
                 color: tab.color,
                 is_active: active_path == Some(tab.entry.path()),
             })
@@ -182,7 +184,7 @@ impl TabListPopup {
             .when_some(fill, |filled, color| filled.bg(to_color(color)))
             .when(row.is_active && row.color.is_none(), |active| active.font_weight(FontWeight(theme.fonts.active_document_tab_weight)))
             .text_color(to_color(text_color))
-            .child(icon(file_icon(FileKind::of_path(&row.path)), window).ml(px(glyph_left)))
+            .child(icon(row.icon_name, window).ml(px(glyph_left)))
             .child(div().ml(px(name_gap - 1.0)).whitespace_nowrap().child(row.name.clone()))
             .children((is_marked && !row.is_active).then(|| Self::render_frame(theme)))
             .children(is_marked.then(|| Self::render_cross(row, theme, window, context)));

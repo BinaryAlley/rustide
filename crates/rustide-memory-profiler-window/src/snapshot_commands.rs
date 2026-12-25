@@ -21,6 +21,8 @@ use crate::{
 
 /// The bar of the session: Take Snapshot (MEMPROF-032).
 pub(crate) const TAKE_SNAPSHOT: CommandId = CommandId::new("memory-profiler.take-snapshot");
+/// The icon of Take Snapshot (MEMPROF-002).
+pub(crate) const TAKE_SNAPSHOT_ICON: &str = "take-snapshot";
 /// Ends the work on a snapshot (MEMPROF-035).
 pub(crate) const CANCEL_SNAPSHOT: CommandId = CommandId::new("memory-profiler.cancel-snapshot");
 /// Deletes a snapshot, after a question (MEMPROF-038).
@@ -161,7 +163,7 @@ fn register_taking(app: &mut App, service: &Entity<MemoryProfilerService>) -> Re
         Some(DEBUGGED) => taken.update(handler_app, MemoryProfilerService::take_snapshot_of_debugged),
         Some(_) => Err("program must be debugged, or left out.".to_owned()),
     });
-    let taking = Command::new(TAKE_SNAPSHOT, "Take Memory Snapshot").with_icon("performance-profiler").with_agent_access(ACTS_ON_PROGRAMS);
+    let taking = Command::new(TAKE_SNAPSHOT, "Take Memory Snapshot").with_icon(TAKE_SNAPSHOT_ICON).with_agent_access(ACTS_ON_PROGRAMS);
     CommandDispatcher::register(app, taking.with_parameters(PROGRAM_PARAMETERS), Some(take))?;
     enable(app, TAKE_SNAPSHOT, service, MemoryAnalysis::check_can_take);
     // A run check does not know the arguments, so one of the two programs is enough for it. The handler looks at the right one.

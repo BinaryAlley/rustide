@@ -7,11 +7,12 @@ use rustide_commands::Guarded;
 use rustide_editor::{PreparedChange, StepId, TextToChange};
 use rustide_platform::PathDestination;
 use rustide_text::{EncodingDetection, LineIndex, ReversibleEdits, TextPosition, TextSnapshot};
-use rustide_workspace::{DocumentPlace, FileFingerprint};
+use rustide_workspace::{DocumentPlace, FileFingerprint, FileKind};
 use serde_json::Value;
 
 use crate::{
     DocumentSave, DocumentSaveAs, DocumentVisibility, RecoveredText, SaveTarget, TextFromDisk, TextStep, TextSurfaceHandle, UndoDirection, UnsavedText,
+    file_icon,
 };
 
 /// The view of an open document, implemented by every document editor. The document well shows it under a tab.
@@ -71,6 +72,11 @@ pub trait DocumentView: Render + Focusable {
     /// color, whatever the setting says, and is kept apart from files by its identifier (DOCWELL-040).
     fn is_file_document(&self) -> bool {
         true
+    }
+
+    /// Returns the name of the icon that stands at the document in the list of open documents (DOCWELL-030). By default it is that of its kind of file.
+    fn icon_name(&self) -> &'static str {
+        file_icon(FileKind::of_path(self.path()))
     }
 
     /// Returns whether the document has changes that are not saved; the tab then shows the modified marker, and

@@ -1488,6 +1488,31 @@ fn render_when_the_tab_list_button_is_clicked_should_drop_the_list_under_it() {
     assert!(rows.iter().all(|row| panel.top() < row.top() && row.bottom() < panel.bottom()), "DOCWELL-029: the rows are inside the list");
 }
 
+/// Covers DOCWELL-030: a document can have a glyph of its own, and any other has that of its kind of file.
+#[test]
+fn render_when_a_document_has_an_icon_of_its_own_should_draw_it_in_its_row_of_the_list() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let (documents, created) = documents(&context).expect("the commands are new");
+    open_all(&context, &["chip.txt".to_owned(), "notes.txt".to_owned()]);
+    let special = view_named(&context, &created, "chip.txt").expect("the document is open");
+    context.update(|app| special.update(app, |view, _| view.own_icon = Some("memory-profiler")));
+    let mut window = open_window(&mut context, &documents);
+    let button = window.debug_bounds("document-tab-list").expect("the tab list button is drawn");
+
+    // Act
+    window.simulate_click(button.center(), Modifiers::none());
+    window.run_until_parked();
+
+    // Assert
+    let mut is_in_row = |icon: &'static str, row: &'static str| {
+        let (glyph, line) = (window.debug_bounds(icon), window.debug_bounds(row));
+        glyph.zip(line).is_some_and(|(inner, outer)| outer.contains(&inner.center()))
+    };
+    assert!(is_in_row("icon-memory-profiler", "document-tab-list-row-chip.txt"), "the icon of its own");
+    assert!(is_in_row("icon-file", "document-tab-list-row-notes.txt"), "the icon of the kind of file");
+}
+
 #[test]
 fn render_when_a_hidden_document_is_chosen_from_the_list_should_bring_its_tab_into_the_strip() {
     // Arrange

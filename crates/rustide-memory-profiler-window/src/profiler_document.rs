@@ -18,10 +18,10 @@ use crate::{
     holding_view::HoldingView,
     memory_analysis::{MemoryAnalysis, NO_SESSION, TITLE},
     profiled_session::{ProfiledSession, SessionConnection},
-    profiler_commands::{DETACH, MOVE_SPLITTER},
+    profiler_commands::{DETACH, MOVE_SPLITTER, PROFILER_ICON},
     profiler_view::ProfilerView,
     program_list::{NOT_LISTED, ProgramList},
-    snapshot_commands::{SHOW_COMPARISON, SHOW_OBJECTS, SHOW_TYPES, SHOW_WHAT_HOLDS_IT, TAKE_SNAPSHOT},
+    snapshot_commands::{SHOW_COMPARISON, SHOW_OBJECTS, SHOW_TYPES, SHOW_WHAT_HOLDS_IT, TAKE_SNAPSHOT, TAKE_SNAPSHOT_ICON},
     snapshot_list::SnapshotList,
     table_kind::TableKind,
     table_view::TableView,
@@ -175,7 +175,7 @@ const TAKE_SNAPSHOT_TOOLTIP: &str =
 fn session_items(session: &ProfiledSession, app: &App) -> Vec<ToolbarItem> {
     // Why it is dimmed takes the place of what it does (MEMPROF-037).
     let tooltip = session.take_refusal().unwrap_or_else(|| TAKE_SNAPSHOT_TOOLTIP.to_owned());
-    let take = ToolbarButton::new(TAKE_SNAPSHOT, "performance-profiler", tooltip).with_text("Take Snapshot");
+    let take = ToolbarButton::new(TAKE_SNAPSHOT, TAKE_SNAPSHOT_ICON, tooltip).with_text("Take Snapshot");
     let detach = session.can_detach().then(|| ToolbarButton::new(DETACH, "detach-all", command_tooltip(DETACH, app)).with_text("Detach"));
     [Some(take), detach].into_iter().flatten().map(ToolbarItem::Button).collect()
 }
@@ -217,6 +217,10 @@ impl DocumentView for ProfilerDocument {
 
     fn is_file_document(&self) -> bool {
         false
+    }
+
+    fn icon_name(&self) -> &'static str {
+        PROFILER_ICON
     }
 
     fn is_dirty(&self) -> bool {

@@ -76,6 +76,8 @@ pub struct DocumentEntry {
     title: DocumentReader<SharedString>,
     /// Reads the tab's name when it is kept from AI agents.
     guarded_title: DocumentReader<Option<Guarded<SharedString>>>,
+    /// Reads the name of the document's icon.
+    icon_name: DocumentReader<&'static str>,
     /// Reads whether there are unsaved changes.
     is_dirty: DocumentReader<bool>,
     /// Reads what would be lost with the document.
@@ -173,6 +175,7 @@ impl DocumentEntry {
             focus_handle: view.read(app).focus_handle(app),
             title: reader(view, V::title),
             guarded_title: reader(view, V::guarded_title),
+            icon_name: reader(view, V::icon_name),
             is_dirty: Rc::new(move |reader_app| dirty_view.read(reader_app).is_dirty()),
             loss_on_closing: reader_in_app(view, V::loss_on_closing),
             state: reader_in_app(view, V::state),
@@ -259,6 +262,11 @@ impl DocumentEntry {
     /// Returns the name shown on the tab, for drawing it, whoever is behind what happens right now.
     pub(crate) fn drawn_title(&self, app: &App) -> SharedString {
         (self.guarded_title)(app).map_or_else(|| (self.title)(app), |title| title.unguarded().clone())
+    }
+
+    /// Returns the name of the icon that stands at the document in the list of open documents (DOCWELL-030).
+    pub fn icon_name(&self, app: &App) -> &'static str {
+        (self.icon_name)(app)
     }
 
     /// Returns the name lists tell for the document: its title for whoever asks right now, followed by "*" when it has unsaved changes.

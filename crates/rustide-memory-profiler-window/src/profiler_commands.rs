@@ -14,6 +14,8 @@ use crate::{memory_analysis::MemoryAnalysis, memory_profiler_service::MemoryProf
 
 /// Debug > Memory Profiler: shows the document (MEMPROF-004).
 const SHOW_MEMORY_PROFILER: CommandId = CommandId::new("debug.memory-profiler");
+/// The icon of the command and of the document (MEMPROF-002).
+pub(crate) const PROFILER_ICON: &str = "memory-profiler";
 /// The list of programs: begins a session (MEMPROF-011).
 pub(crate) const ATTACH: CommandId = CommandId::new("memory-profiler.attach");
 /// The list of programs: lists them once more.
@@ -78,7 +80,7 @@ type Check = fn(&MemoryAnalysis) -> Result<(), String>;
 pub(crate) fn register_commands(app: &mut App, service: &Entity<MemoryProfilerService>) -> Result<(), RegistrationError> {
     let shown = service.clone();
     let show: CommandHandler = Rc::new(move |_, handler_app| shown.update(handler_app, MemoryProfilerService::show));
-    CommandDispatcher::register(app, Command::new(SHOW_MEMORY_PROFILER, "Memory Profiler").with_icon("diagnostic-analysis"), Some(show))?;
+    CommandDispatcher::register(app, Command::new(SHOW_MEMORY_PROFILER, "Memory Profiler").with_icon(PROFILER_ICON), Some(show))?;
     register_program_commands(app, service)?;
     register_table_commands(app, service)?;
     let items = vec![MenuItem::Command(SHOW_MEMORY_PROFILER)];

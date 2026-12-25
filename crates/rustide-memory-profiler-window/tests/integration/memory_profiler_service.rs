@@ -1,11 +1,11 @@
 //! Integration tests for [`rustide_memory_profiler_window::MemoryProfilerService`]: the command that opens the document, and what it tells without a session.
 
-use std::fs;
+use std::{fs, path::Path};
 
-use rustide_commands::CommandOutcome;
+use rustide_commands::{CommandId, CommandOutcome};
 use rustide_memory_profiler_window::register_memory_profiler;
 use rustide_process_diagnostics::fixtures::FakeHeapStep;
-use rustide_user_interface::{ExitProgress, exit_progress, exit_rustide};
+use rustide_user_interface::{CommandDispatcher, ExitProgress, exit_progress, exit_rustide};
 use rustide_workspace::fixtures::FakeMemoryProfiler;
 use serde_json::{Value, json};
 
@@ -47,6 +47,25 @@ fn run_when_the_document_was_closed_should_open_another() {
     assert_eq!(without, (0, Value::Null));
     assert_eq!(shell.titles().len(), 1);
     assert_ne!(shell.state("/document"), first);
+}
+
+/// Covers MEMPROF-002: the command and the document have the glyph of the Memory Profiler, Take Snapshot has the camera, and both are drawings of ours.
+#[test]
+fn run_when_the_document_is_open_should_have_the_icons_of_the_memory_profiler() {
+    // Arrange
+    let shell = ProfilerShell::new(FakeMemoryProfiler::new()).expect("the shell starts");
+    let sources = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/icons/source");
+    let icon_of = |id| shell.context.read(|app| CommandDispatcher::command(app, CommandId::new(id)).and_then(|command| command.icon));
+
+    // Act
+    shell.run("debug.memory-profiler", &[]);
+
+    // Assert
+    let documents = shell.context.read(|app| shell.documents.read(app).documents().iter().map(|entry| entry.icon_name(app)).collect::<Vec<_>>());
+    assert_eq!(documents, ["memory-profiler"]);
+    assert_eq!((icon_of("debug.memory-profiler"), icon_of("memory-profiler.take-snapshot")), (Some("memory-profiler"), Some("take-snapshot")));
+    let missing: Vec<&str> = ["memory-profiler", "take-snapshot"].into_iter().filter(|icon| !sources.join(format!("{icon}.pcraft")).is_file()).collect();
+    assert_eq!(missing, Vec::<&str>::new());
 }
 
 /// Covers MEMPROF-100 with EXITING-010: an exit is no crash, so Rustide ends only when the file of a snapshot that is being taken is gone (finding 3 of the

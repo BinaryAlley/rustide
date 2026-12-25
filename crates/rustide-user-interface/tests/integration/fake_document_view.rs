@@ -6,8 +6,8 @@ use futures_channel::oneshot;
 use gpui::{App, AppContext as _, Context, FocusHandle, Focusable, InteractiveElement as _, IntoElement, Render, SharedString, Styled as _, Task, Window, div};
 use rustide_commands::Guarded;
 use rustide_text::{ByteOffset, LineIndex, TextChange, TextPosition, TextSnapshot, TextVersion};
-use rustide_user_interface::{DocumentSave, DocumentSaveAs, DocumentView, NavigationService, READ_PROGRAM_OUTPUT, SaveTarget};
-use rustide_workspace::FileFingerprint;
+use rustide_user_interface::{DocumentSave, DocumentSaveAs, DocumentView, NavigationService, READ_PROGRAM_OUTPUT, SaveTarget, file_icon};
+use rustide_workspace::{FileFingerprint, FileKind};
 use serde_json::{Value, json};
 
 /// A document view whose dirty flag, save outcome, caret and lines a test sets, and which counts its saves.
@@ -16,6 +16,8 @@ pub(crate) struct FakeDocumentView {
     pub(crate) path: PathBuf,
     /// Whether the document shows a file (DOCWELL-040).
     pub(crate) is_file: bool,
+    /// The icon of its own that it names; without it, the icon is that of its kind of file.
+    pub(crate) own_icon: Option<&'static str>,
     /// Whether it has unsaved changes.
     pub(crate) is_dirty: bool,
     /// What would be lost with it when it closes.
@@ -46,6 +48,7 @@ impl FakeDocumentView {
         Self {
             path: path.to_path_buf(),
             is_file: true,
+            own_icon: None,
             is_dirty: false,
             loss_on_closing: None,
             guarded_title: None,
@@ -88,6 +91,10 @@ impl DocumentView for FakeDocumentView {
 
     fn is_file_document(&self) -> bool {
         self.is_file
+    }
+
+    fn icon_name(&self) -> &'static str {
+        self.own_icon.unwrap_or_else(|| file_icon(FileKind::of_path(&self.path)))
     }
 
     fn is_dirty(&self) -> bool {
