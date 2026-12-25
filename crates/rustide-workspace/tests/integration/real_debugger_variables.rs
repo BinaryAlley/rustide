@@ -2,7 +2,7 @@
 //! `real_debugger.rs` need.
 
 use rustide_debug_adapter::{DebugAdapterClient, DebugAdapterLaunchOptions, DebuggedVariable, SourceFile, VariableSetId, fixtures::FakeDebugAdapter};
-use rustide_workspace::{DebugSessionEvent, DebugSessionState, PausedFrames};
+use rustide_workspace::{DebugSessionEvent, DebugSessionState, PausedFrames, fixtures::plain_breakpoints};
 use tempfile::TempDir;
 
 use crate::{
@@ -62,7 +62,8 @@ impl PausedProgram {
         let (source, assembly) = build_program_of(PROGRAM, folder.path())?;
         let client = DebugAdapterClient::start(DebugAdapterLaunchOptions::from_environment());
         let mut driven = DrivenSession::start(FakeDebugAdapter::default(), client, launch_of(folder.path(), &assembly, &[]));
-        let set = driven.session.set_breakpoints(SourceFile { name: "Program.cs".to_owned(), path: source.to_string_lossy().into_owned() }, vec![PAUSE_LINE]);
+        let file = SourceFile { name: "Program.cs".to_owned(), path: source.to_string_lossy().into_owned() };
+        let set = driven.session.set_breakpoints(file, plain_breakpoints([PAUSE_LINE]));
         driven.take(set);
         let is_paused = driven.drive_until(|session| matches!(session.frames(), PausedFrames::Listed { .. }));
         if is_paused { Ok(Self { driven, _folder: folder }) } else { Err(format!("the program did not pause: {:?}", driven.session.state())) }
