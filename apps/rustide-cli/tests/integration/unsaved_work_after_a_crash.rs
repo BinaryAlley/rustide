@@ -4,7 +4,7 @@ use std::{
     error::Error,
     fs,
     io::{BufRead as _, BufReader, Write as _},
-    path::Path,
+    path::{Path, PathBuf},
     process::{Child, ChildStdin, ChildStdout, Stdio},
     sync::mpsc,
     thread,
@@ -105,7 +105,7 @@ impl RunningProgram {
             if Instant::now() > deadline {
                 return Err(answer.to_string().into());
             }
-            thread::sleep(PAUSE);
+            thread::park_timeout(PAUSE);
         }
     }
 }
@@ -119,7 +119,7 @@ fn left_texts(store: &RecoveryStore) -> Vec<String> {
 /// Returns whether there is a whole copy below `folder` whose file holds `text`, while the program that wrote it still runs.
 fn is_copied(folder: &Path, text: &str) -> bool {
     let entries = |parent: &Path| fs::read_dir(parent).map_or_else(|_| Vec::new(), |found| found.filter_map(|entry| Some(entry.ok()?.path())).collect());
-    let files: Vec<_> = entries(folder).iter().flat_map(|inner: &std::path::PathBuf| entries(inner)).collect();
+    let files: Vec<_> = entries(folder).iter().flat_map(|inner: &PathBuf| entries(inner)).collect();
     files.iter().any(|file| fs::read(file).is_ok_and(|bytes| bytes.windows(text.len()).any(|part| part == text.as_bytes())))
 }
 
@@ -136,7 +136,7 @@ fn rustide_cli_when_it_is_ended_in_the_middle_of_typing_should_leave_the_copy_be
     program.type_into(&file, "typed ").expect("the program takes text");
     let deadline = Instant::now() + PATIENCE;
     while !is_copied(store.folder(), "typed one") && Instant::now() < deadline {
-        thread::sleep(PAUSE);
+        thread::park_timeout(PAUSE);
     }
     let while_it_runs = left_texts(&store);
 
