@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use gpui::App;
-use rustide_user_interface::{RegistrationError, Setting, SettingsRegistry, register_statement_highlighting};
+use rustide_user_interface::{REQUIRE_MATCHING_SOURCE, RegistrationError, Setting, SettingsRegistry, register_statement_highlighting};
 
 /// Whether only the user's own code counts for steps (OPTDEBUG-021).
 pub(crate) const MY_CODE_ONLY: Setting<bool> = Setting {
@@ -38,13 +38,6 @@ pub(crate) const STEP_OVER_PROPERTIES: Setting<bool> = Setting {
     name: "debug.step-over-properties",
     default: true,
     description: "Whether Step Into goes over properties and operators instead of stopping in them. A change counts from the next start of the debugger on.",
-};
-
-/// Whether a source file must be the one that the program was built from (OPTDEBUG-025).
-pub(crate) const REQUIRE_MATCHING_SOURCE: Setting<bool> = Setting {
-    name: "debug.require-matching-source",
-    default: true,
-    description: "Whether the next statement is marked only in a source file that is the same as when the program was built. In a file that was changed since then the mark could stand at another statement. A change counts from the next pause on.",
 };
 
 /// Every setting of this file.

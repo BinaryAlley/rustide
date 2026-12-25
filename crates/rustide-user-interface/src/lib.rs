@@ -500,7 +500,7 @@ pub use solution_service::SolutionService;
 pub use splitter_share::{share_argument, share_number};
 pub use state_part::StatePart;
 pub use state_registry::{LongStateReader, StateReader, StateRegistry};
-pub use statement_highlighting::{HIGHLIGHT_STATEMENTS, register_statement_highlighting};
+pub use statement_highlighting::{HIGHLIGHT_STATEMENTS, REQUIRE_MATCHING_SOURCE, register_statement_highlighting};
 pub use status_bar_group::{StatusBarGroup, StatusBarItemsReader, StatusBarSide, register_status_bar_group};
 pub use status_bar_item::StatusBarItem;
 pub use status_message::StatusMessage;
