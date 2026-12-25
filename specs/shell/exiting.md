@@ -56,7 +56,9 @@ sees the window close at once.
 - **EXITING-021** — Without a window, the same holds when the agent's input ends: open requests are answered, then
   everything above happens. Nobody is left to answer the question about unsaved changes then: they are not written, since
   nobody asked for that, and the session says on its error output which documents had some, and which solution and project
-  files (BUILDCONFIG-052; decision, 2026-12-25).
+  files (BUILDCONFIG-052; decision, 2026-12-25). A session that keeps copies of unsaved work leaves those of these
+  documents, and the next Rustide with a window offers them (RECOVER-006, RECOVER-007; decision, 2026-12-25). The same
+  holds when the session ends because MCP is switched off.
 
 ## Edge cases
 

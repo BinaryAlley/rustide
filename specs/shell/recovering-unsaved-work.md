@@ -36,16 +36,22 @@ Rustide that wrote it runs no more.
   (decision). A copy that somebody has deleted meanwhile is.
 - **RECOVER-004** (stage 2) — Copying never slows typing down: it runs in the background, from a snapshot (AGENTS.md rule
   24). If a copy is still being written when the next is due, that one waits, and only the newest text is written then.
+  It never waits for copies that others have left behind or for the files these belong to, which can be on a computer that
+  does not answer (decision, 2026-12-25).
 - **RECOVER-005** (stage 1) — **What a copy holds**: the text, the full path of the file or, for a new one, the name of its
   tab, the encoding, the kind of line ends, the time, the solution that was open, and length and checksum of the file on
   the disk that the unsaved changes were made to (decision). A document whose path cannot be written as text is kept like a
   new one, under its name.
 - **RECOVER-006** (stage 2) — **When copies go**: when the document is saved, when it is closed with "Don't Save", when
-  Undo leads back to the saved text, and when Rustide ends normally (decision). A Rustide that the operating system ends,
-  because the user signs out or shuts down, leaves the copies of documents that nobody was asked about (EXITING-014).
+  Undo leads back to the saved text, and when Rustide ends normally (decision). A copy that cannot be removed then, for
+  example because another program has it open, is removed as soon as that is possible.
+  **At the end copies go only when the user was asked or nothing was unsaved** (decision, 2026-12-25). Otherwise the copies
+  of the documents with unsaved changes get the newest texts and stay for the next start: when the operating system ends
+  Rustide, because the user signs out or shuts down (EXITING-014), and when a session without a window ends (EXITING-021).
 - **RECOVER-007** (stage 2) — A Rustide without a window writes no copies and offers none, unless it is started with
   `--keep-unsaved-work` (decision). With it, it writes copies, and the next Rustide with a window offers them after a
-  crash; it still offers none itself, because nobody could answer (decision).
+  crash, and also after a session that ended with unsaved changes about which nobody was asked (RECOVER-006). It still
+  offers none itself, because nobody could answer (decision).
 
 ### Where and how
 
@@ -79,7 +85,8 @@ Rustide that wrote it runs no more.
   closed. Another one that starts meanwhile does not offer them (decision).
 - **RECOVER-022** (stage 2) — A crashed program can take a while to be gone. When another one seemed to run at the start,
   Rustide looks again when its main window becomes active, but at most once a minute, until there is no such folder or it
-  has offered it (decision).
+  has offered it (decision). Then it offers only copies that it has not offered since it was started, and says nothing
+  again about those that cannot be used: closing the dialog holds until the next start (RECOVER-044).
 
 ### Checking
 
@@ -94,7 +101,8 @@ Rustide that wrote it runs no more.
 - **RECOVER-033** (stage 1) — **Has the file changed since?** Rustide compares the file on the disk with length and
   checksum in the copy: it is as it was, it has changed, it is gone, or it cannot be read. If it holds the text of the
   copy already, because the crash came right after a save, nothing is lost: such a copy is removed and not offered
-  (decision).
+  (decision). It waits at most one second for the drives of these files, as SOLSTATE-033 says; what is not known then
+  counts as a file that cannot be read (decision, 2026-12-25).
 
 ### The offer
 
@@ -119,7 +127,9 @@ Rustide that wrote it runs no more.
   changed since, its versions differ and saving asks (OUTSIDE-022, OUTSIDE-040). A file that is gone is as OUTSIDE-030
   says; one never saved is a new document with its name. Its old copy goes only after this Rustide has written its own.
   Saving such a one asks for its place (FILECMD-051); while the user chooses none, it stays open and copied (decision).
-  A copy that cannot be opened stays as it is, and the status bar says which and why.
+  A copy that cannot be opened stays as it is, and the status bar says which and why; so does one whose document is closed
+  before it has its text. A file that is slow to open holds up no other one, and its copy stays until it is open. If a file
+  changes between that comparison and its opening, its versions differ too (decisions, 2026-12-25).
   When the solution is opened too (RECOVER-045), it opens beside the documents, as at the start of Rustide (SOLSTATE-029):
   nothing is asked, and every document stays open with its changes, the recovered ones and those that were open before
   (decision, 2026-12-25; RECENTSLN-008).
@@ -148,6 +158,8 @@ Rustide that wrote it runs no more.
   for names and limits). Switching it off removes this Rustide's copies at once; those left behind are still offered.
 - **RECOVER-061** (stage 2) — **Agents** read the list in the state `files.unsaved-work`: name, path, time and remark of
   each copy, without texts, and only of files that they may use (MCPOPTIONS-059). A copy without a path is only counted.
+  Nothing else tells an agent more: what the status bar says of a copy that could not be recovered names only such files,
+  and the state gives an agent no numbers of rows, since gaps would tell of others (decision, 2026-12-25).
 - **RECOVER-062** (stage 2) — The commands `file.recover-unsaved-work`, which opens the dialog, and those of its buttons are
   the user's alone, as are the settings (decision).
 
