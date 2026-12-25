@@ -4,6 +4,7 @@ use std::{
     collections::{HashSet, VecDeque},
     mem,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use gpui::{App, ClipboardItem, Context, Entity, Subscription, Task};
@@ -13,7 +14,7 @@ use rustide_workspace::{PausedFrames, SourcePosition};
 
 use crate::{
     member_list::{MemberList, PART},
-    node_numbers::{NodeId, NodeNumbers},
+    node_numbers::{MethodNumbers, NodeId, NodeNumbers},
     pause_variables::PauseVariables,
     statement_names::names_of_statements,
     variable_column::VariableColumn,
@@ -58,16 +59,34 @@ struct ShownFrame {
     path: Option<PathBuf>,
     /// Where the statement begins that the frame is at.
     statement: SourcePosition,
+    /// Whether it is the newest call of its thread, which is the current one of a pause until the user chooses another.
+    is_newest: bool,
+}
+
+impl ShownFrame {
+    /// Returns whether both frames are in the same method of the same file.
+    fn is_in_method_of(&self, other: &Self) -> bool {
+        self.method == other.method && self.path == other.path
+    }
+}
+
+/// The last newest call of a pause whose variables were listed. Those of the next pause are compared with them (VARIABLES-063).
+#[derive(Debug)]
+struct NewestCall {
+    /// The call.
+    frame: ShownFrame,
+    /// Its variables.
+    variables: Arc<PauseVariables>,
+    /// Their numbers, once another method is shown; until then they are among the present ones.
+    numbers: Option<MethodNumbers>,
 }
 
 /// How the frame that is shown came after the one before it, which decides whether their variables are the same ones (VARIABLES-063).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 enum FrameChange {
-    /// The program paused again in the same method.
+    /// Both are in the same method.
     #[default]
-    NextPause,
-    /// The user chose another call of the same method in the same pause, so no value has changed.
-    OtherCall,
+    SameMethod,
     /// The frame is in another method. All rows are closed as soon as its variables are there.
     OtherMethod,
 }
@@ -160,8 +179,12 @@ pub(crate) struct VariablesService {
     numbers: NodeNumbers,
     /// The variables of the frame.
     shown: PauseVariables,
-    /// The variables of the pause before.
-    previous: PauseVariables,
+    /// The variables that were shown before.
+    previous: Arc<PauseVariables>,
+    /// The newest call that was listed last before the frame that is shown.
+    newest: Option<NewestCall>,
+    /// The variables with which those of the frame are compared; `None` when nothing counts as changed.
+    compared: Option<Arc<PauseVariables>>,
     /// What the debugger is asked for.
     asked: Vec<AskedMembers>,
     /// The variables of the frame until all of them have come.
@@ -213,7 +236,9 @@ impl VariablesService {
             change: FrameChange::default(),
             numbers: NodeNumbers::default(),
             shown: PauseVariables::default(),
-            previous: PauseVariables::default(),
+            previous: Arc::default(),
+            newest: None,
+            compared: None,
             asked: Vec::new(),
             coming: FrameVariables::default(),
             refusal: None,
@@ -410,6 +435,7 @@ impl VariablesService {
             method: frame.name.clone(),
             path: frame.source.as_ref().map(|source| PathBuf::from(&source.path)),
             statement: SourcePosition { line: frame.line, column: (frame.column > 0).then_some(frame.column) },
+            is_newest: debug.current_frame_index() == Some(0),
         });
         let refusal = match frames {
             PausedFrames::Refused { reason } => Some(reason.clone()),
@@ -436,6 +462,8 @@ impl VariablesService {
         self.search = None;
         self.shown = PauseVariables::default();
         self.names = StatementNames::default();
+        self.newest = None;
+        self.compared = None;
         self.begin_method(context);
         for kind in VariablesWindowKind::ALL {
             let view = self.view_mut(kind);
@@ -451,11 +479,21 @@ impl VariablesService {
         self.coming = FrameVariables::default();
     }
 
-    /// Closes all rows and forgets the variables before, because what comes now is of another method (VARIABLES-063).
+    /// Closes all rows and forgets the variables before, because what comes now is of another method (VARIABLES-063). When it is the method of the newest call
+    /// that is kept, its variables have the numbers again that they had there.
     fn begin_method(&mut self, context: &mut Context<'_, Self>) {
         self.change = FrameChange::default();
-        self.previous = PauseVariables::default();
-        self.numbers.forget();
+        self.previous = Arc::default();
+        let left = self.numbers.forget();
+        if let Some(newest) = &mut self.newest {
+            // The first numbers that are forgotten after the call was left are its own.
+            let known = newest.numbers.take().unwrap_or(left);
+            if self.frame.as_ref().is_some_and(|frame| frame.is_in_method_of(&newest.frame)) {
+                self.numbers.restore(known);
+            } else {
+                newest.numbers = Some(known);
+            }
+        }
         for kind in VariablesWindowKind::ALL {
             let view = self.view_mut(kind);
             view.expanded.clear();
@@ -464,23 +502,32 @@ impl VariablesService {
         }
     }
 
+    /// Keeps the variables of the frame that is shown, because another one takes its place. When they were never listed, the rows are still those of the frame
+    /// before it, and so is what later ones are compared with, unless that was in another method.
+    fn leave_frame(&mut self) {
+        let left = mem::take(&mut self.shown);
+        let was_listed = left.has_answer();
+        if was_listed {
+            self.previous = Arc::new(left);
+        }
+        let Some(frame) = self.frame.as_ref().filter(|frame| frame.is_newest) else { return };
+        if was_listed {
+            self.newest = Some(NewestCall { frame: frame.clone(), variables: Arc::clone(&self.previous), numbers: None });
+        } else if self.newest.as_ref().is_some_and(|newest| !newest.frame.is_in_method_of(frame)) {
+            self.newest = None;
+        }
+    }
+
     /// Asks for the variables of `frame`, which is the current one now. The rows before stay, dimmed, until these are there (VARIABLES-062).
     fn show_frame(&mut self, frame: ShownFrame, context: &mut Context<'_, Self>) {
-        let is_same_method = self.frame.as_ref().is_some_and(|before| before.method == frame.method && before.path == frame.path);
-        let is_same_pause = self.frame.as_ref().is_some_and(|before| before.pause == frame.pause);
-        let before = mem::take(&mut self.shown);
-        // When the frame before was never listed, the rows are still those of the one before that, and so is what has changed since.
-        let was_listed = before.has_answer();
-        if was_listed {
-            self.previous = before;
+        self.leave_frame();
+        if !self.frame.as_ref().is_some_and(|before| before.is_in_method_of(&frame)) {
+            self.change = FrameChange::OtherMethod;
         }
-        self.change = match self.change {
-            _ if !is_same_method => FrameChange::OtherMethod,
-            FrameChange::OtherMethod => FrameChange::OtherMethod,
-            FrameChange::NextPause | FrameChange::OtherCall if is_same_pause => FrameChange::OtherCall,
-            FrameChange::NextPause | FrameChange::OtherCall if was_listed => FrameChange::NextPause,
-            FrameChange::NextPause | FrameChange::OtherCall => self.change,
-        };
+        // Choosing a call changes no value.
+        let is_first_of_pause = frame.is_newest && self.frame.as_ref().is_none_or(|before| before.pause != frame.pause);
+        let newest = self.newest.as_ref().filter(|newest| is_first_of_pause && newest.frame.is_in_method_of(&frame));
+        self.compared = newest.map(|newest| Arc::clone(&newest.variables));
         let id = frame.id;
         self.frame = Some(frame);
         self.is_paused = true;
@@ -618,7 +665,7 @@ impl VariablesService {
         let source = RowSource {
             shown: &self.shown,
             previous: &self.previous,
-            is_comparable: self.change == FrameChange::NextPause,
+            compared: self.compared.as_deref(),
             is_paused: self.is_paused,
             expanded: &self.view(kind).expanded,
             names,

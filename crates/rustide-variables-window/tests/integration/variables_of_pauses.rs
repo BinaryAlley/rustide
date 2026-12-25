@@ -324,6 +324,58 @@ fn autos_when_the_file_is_not_open_should_say_so() {
     assert_eq!(state.get("rowCount"), Some(&json!(0)));
 }
 
+/// Covers VARIABLES-006 and VARIABLES-063: at the next pause the values are compared with those of the newest call of the pause before, also when another call
+/// was chosen since, of the same method or of another one.
+#[test]
+fn locals_when_another_call_was_chosen_should_compare_with_the_newest_one_before() {
+    for chosen_method in ["Fact", "Main"] {
+        // Arrange
+        let shell = VariablesShell::new().expect("the shell can be set up");
+        shell.fake_adapter.set_frames(vec![frame(1, "Fact"), frame(2, chosen_method)]);
+        shell.fake_adapter.set_variables(1, vec![plain("n", "3", "int"), plain("total", "1", "int")]);
+        let program = shell.begin().expect("the program runs");
+        shell.pause(&program).expect("the program pauses");
+        shell.fake_adapter.set_variables(1, vec![plain("n", "4", "int"), plain("total", "2", "int")]);
+
+        // Act
+        let chosen = shell.choose_frame(1);
+        let has_come = shell.wait_until(|waiting| waiting.value_of("n") == "4");
+        let changed_by_choosing = shell.names_with("isChanged");
+        shell.fake_adapter.set_variables(1, vec![plain("n", "3", "int"), plain("total", "2", "int")]);
+        shell.pause(&program).expect("the program pauses");
+
+        // Assert
+        assert_eq!((chosen, has_come, changed_by_choosing), (Ok(()), true, Vec::new()), "{chosen_method}");
+        assert_eq!(shell.names_with("isChanged"), ["total"], "{chosen_method}");
+    }
+}
+
+/// Covers VARIABLES-063: when the newest call of the pause before was of another method, nothing has changed, also when a call of this method was chosen then.
+/// Its open rows stay open.
+#[test]
+fn locals_when_the_newest_call_before_was_of_another_method_should_mark_nothing_as_changed() {
+    // Arrange
+    let shell = VariablesShell::new().expect("the shell can be set up");
+    shell.fake_adapter.set_frames(vec![frame(1, "Fact"), frame(2, "Main")]);
+    shell.fake_adapter.set_variables(1, vec![plain("n", "3", "int")]);
+    shell.fake_adapter.set_variables(2, vec![plain("Count", "1", "int")]);
+    let program = shell.begin().expect("the program runs");
+    shell.pause(&program).expect("the program pauses");
+    shell.fake_adapter.set_variables(1, vec![plain("n", "4", "int"), with_members("cart", "Cart", 2, 1)]);
+    let chosen = shell.choose_frame(1);
+    let has_come = shell.wait_until(|waiting| waiting.value_of("n") == "4");
+    shell.toggle("cart");
+
+    // Act
+    shell.fake_adapter.set_frames(vec![frame(3, "Main")]);
+    shell.fake_adapter.set_variables(1, vec![plain("n", "5", "int"), with_members("cart", "Cart", 2, 1)]);
+    shell.pause(&program).expect("the program pauses");
+
+    // Assert
+    assert_eq!((chosen, has_come), (Ok(()), true));
+    assert_eq!((shell.names(LOCALS), shell.names_with("isChanged")), (["n", "cart", "Count"].map(str::to_owned).to_vec(), Vec::new()));
+}
+
 /// Covers VARIABLES-070: when the session ends before the debugger has listed the calls of its first pause, nothing is fetched any more.
 #[test]
 fn locals_when_the_session_ends_before_the_frames_came_should_fetch_nothing() {

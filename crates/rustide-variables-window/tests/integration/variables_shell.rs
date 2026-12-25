@@ -15,9 +15,9 @@ use rustide_debug_adapter::{
 };
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, CommandDispatcher, DebugService, DebugStart, DockingService, DocumentWell, MainWindow, Setting, SettingsRegistry, SolutionService, StatePart,
-    StateRegistry, StatusMessage, fixtures::expect_other_threads, install_key_bindings, register_docking_commands, register_shell_commands,
-    register_shell_states,
+    ActiveTheme, CommandDispatcher, DebugService, DebugServiceError, DebugStart, DockingService, DocumentWell, MainWindow, Setting, SettingsRegistry,
+    SolutionService, StatePart, StateRegistry, StatusMessage, fixtures::expect_other_threads, install_key_bindings, register_docking_commands,
+    register_shell_commands, register_shell_states,
 };
 use rustide_variables_window::register_variables_windows;
 use rustide_workspace::HostLaunchOptions;
@@ -122,6 +122,17 @@ impl VariablesShell {
         let before = count(self);
         program.pause("breakpoint");
         if self.wait_until(|waiting| count(waiting) > before) && self.wait_until(Self::is_settled) { Ok(()) } else { Err("no variables come".to_owned()) }
+    }
+
+    /// Makes the call at `index` of the paused thread, counted from zero for the newest, the current one, and lets everything that follows come to its end.
+    ///
+    /// # Errors
+    ///
+    /// Returns why it cannot be chosen.
+    pub(crate) fn choose_frame(&self, index: usize) -> Result<(), DebugServiceError> {
+        let chosen = self.context.update(|app| DebugService::global(app).update(app, |service, context| service.choose_frame(index, context)));
+        self.context.run_until_parked();
+        chosen
     }
 
     /// Returns whether no row of Locals is dimmed and none says that something is fetched, so that everything is answered.

@@ -34,10 +34,10 @@ pub(crate) struct VariableRows(Arc<PlacedRows>);
 pub(crate) struct RowSource<'source> {
     /// The variables that are shown.
     pub(crate) shown: &'source PauseVariables,
-    /// Those of the pause before, whose members stay until the new ones are there.
+    /// Those that were shown before, whose members stay until the new ones are there.
     pub(crate) previous: &'source PauseVariables,
-    /// Whether the variables of both can be compared (VARIABLES-063).
-    pub(crate) is_comparable: bool,
+    /// Those of the newest call of the pause before, with which the shown ones are compared; `None` when nothing counts as changed (VARIABLES-063).
+    pub(crate) compared: Option<&'source PauseVariables>,
     /// Whether the program is still in the pause that the shown ones are of.
     pub(crate) is_paused: bool,
     /// The rows that are open, with how many parts of their members are wanted.
@@ -69,7 +69,7 @@ impl RowBuilder<'_> {
                 continue;
             }
             let parts = self.source.expanded.get(id).copied();
-            let before = self.source.previous.node(*id).filter(|_| self.source.is_comparable && !is_old);
+            let before = self.source.compared.filter(|_| !is_old).and_then(|compared| compared.node(*id));
             self.rows.push(VariableRow {
                 key: VariableRowKey::Variable(*id),
                 level,
