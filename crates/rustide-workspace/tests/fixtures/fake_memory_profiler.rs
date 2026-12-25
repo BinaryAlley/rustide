@@ -124,9 +124,11 @@ impl FakeMemoryProfiler {
         }
     }
 
-    /// Gives the answer that was held back.
+    /// Gives the answer that is held back, or that would be: a question that comes only after this is answered at once.
     pub fn answer_memory_question(&self) {
-        self.computer.content.lock().is_holding = false;
+        let mut content = self.computer.content.lock();
+        (content.questions_until_hold, content.is_holding) = (None, false);
+        drop(content);
         self.computer.changed.notify_all();
     }
 
