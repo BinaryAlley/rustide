@@ -557,9 +557,9 @@ operations must look and work the same.
 
   | Command | Parameters | Enabled when | For an agent | Stage |
   |---|---|---|---|---|
-  | `solution-explorer.add-new-item` | `node`, `name`; with `name` no dialog opens, and the file is made as if the name had been typed | the node, or the folder it is in, takes files | harmless | 1 |
-  | `solution-explorer.set-new-item-name`, `solution-explorer.confirm-new-item`, `solution-explorer.cancel-new-item` | `name` for the first | the dialog is open; the second with a good name | harmless | 1 |
-  | `solution-explorer.add-new-folder` | `node`, `name` | as above | harmless | 1 |
+  | `solution-explorer.add-new-item` | `node`, `name`; with `name` no dialog opens, and the file is made as if the name had been typed | the node, or the folder it is in, takes files | harmless; Open Solutions in the cases of MCPOPTIONS-061 | 1 |
+  | `solution-explorer.set-new-item-name`, `solution-explorer.confirm-new-item`, `solution-explorer.cancel-new-item` | `name` for the first | the dialog is open; the second with a good name | harmless; the second Open Solutions in the cases of MCPOPTIONS-061 | 1 |
+  | `solution-explorer.add-new-folder` | `node`, `name` | as above | harmless; Open Solutions in the cases of MCPOPTIONS-061 | 1 |
   | `solution-explorer.delete` | `node`, `nodes` | FILEOP-007 | Delete Files | 2 |
   | `solution-explorer.rename` | `node`, `name`; with `name` no field opens | FILEOP-007 | Rename and Move Files | 3 |
   | `solution-explorer.set-rename-text`, `solution-explorer.confirm-rename`, `solution-explorer.cancel-rename` | `text` for the first | a name is being edited | the second Rename and Move Files, the others harmless | 3 |
@@ -576,7 +576,8 @@ operations must look and work the same.
 
   Remove needs its permission also for items that ask no question, so that one command has one rule (decision).
 - **FILEOP-211** (stage 1) — **Why these permissions** (ADR 0006; decision). Making something new is harmless: it
-  replaces nothing, and what was there stays. Renaming, moving and taking out of a project lose no contents, but Rustide
+  replaces nothing, and what was there stays. The exception is MCPOPTIONS-061: after an item was added its project is
+  evaluated again, which must not happen for an agent that has written what the build reads. Renaming, moving and taking out of a project lose no contents, but Rustide
   cannot undo them and other files may depend on the old name; in doubt they are dangerous. The description of Delete Files does not name them, so they have one of their own (MCPOPTIONS-037):
 
   | Group | Permission | Description | Setting |

@@ -196,10 +196,18 @@ Positions are main window coordinates as in MAINWIN-003, recovered from the boxe
   configuration, platform and Build check for the active pair; `build.create-configuration`,
   `build.rename-configuration`, `build.remove-configuration` and the same three for `platform` change the names of the
   solution, or of a project when its path is given.
-- **BUILDCONFIG-062** (stage 2) — **Permissions for agents**: choosing the active configuration and platform, changing
-  the mapping, creating and renaming are harmless. Removing a name asks first and loses settings, so it needs Delete
-  Files; without it an agent gets no question, and with it the question of BUILDCONFIG-046, which it can answer. It can
-  always answer Cancel (ADR 0006, BUILDBASE-055).
+- **BUILDCONFIG-062** (stage 2) — **Permissions for agents**: changing the mapping is harmless.
+  Choosing the active configuration or platform makes the language host load the solution again, and that can run what a
+  project file says, so it needs **Open Solutions** (decision, 2026-12-25; ADR 0006). Without it the active pair stays as
+  it is, and the language host is asked for nothing.
+  - This holds for every way to another active pair: the two commands of BUILDCONFIG-060, the boxes of the Configuration
+    Manager (`build.manager-choose-solution-configuration` and `build.manager-choose-solution-platform`), and creating,
+    renaming or removing a name when the active name of the solution would be another one afterwards. Such a command is
+    refused as a whole. Creating and renaming that leave the active pair alone are harmless.
+  - Removing a name asks first and loses settings, so it needs Delete Files; without it an agent gets no question, and
+    with it the question of BUILDCONFIG-046, which it can answer. Removing the active name needs Open Solutions as well,
+    also for the answer: that question is a kind of its own, `build.remove-active-name`, beside `build.remove-name`. An
+    agent can always answer Cancel (ADR 0006, BUILDBASE-055).
 - **BUILDCONFIG-063** (stage 4) — **Commands for the Configuration Manager's boxes and grid** (AGENTS.md rule 22):
   `build.manager-open-solution-configuration-list`, `build.manager-open-solution-platform-list`,
   `build.manager-open-project-configuration-list` and `build.manager-open-project-platform-list` (with `project`) open
@@ -207,7 +215,8 @@ Positions are main window coordinates as in MAINWIN-003, recovered from the boxe
   `build.manager-sort-column` with `column` (`project`, `configuration`, `platform`, `build` or `deploy`) sorts the
   grid by that column, the next use turning the direction around and then going back to alphabetical order.
   `build.manager-set-column-width` with `column` and `width` changes that column's width in logical pixels, but not
-  below the narrowest column width. All of them are harmless for agents.
+  below the narrowest column width. All of them are harmless for agents. Choosing a row of the lists for the solution is
+  not (BUILDCONFIG-062).
 - **BUILDCONFIG-064** (stage 2) — **What the states also say**: `build.configurations` also has
   `configurationListOpen`, `platformListOpen` and `hasUnsavedChanges`; the toolbar state gives each box its label
   ("Solution Configurations" and "Solution Platforms") and whether its list is open; and `build.configuration-manager`

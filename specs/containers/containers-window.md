@@ -439,16 +439,18 @@ stage; its controls are there and are drawn as not implemented (NOTDONE-005).
   shows: the selected tabs, the toolbars, the groups and rows of the selected list with names, images, identifiers and
   states, the selection, and the actions with their outcomes. The state `containers.details` gives what the selected
   detail tab shows of the selected container or image: the labels, the ports, the volumes and the layers. It gives the
-  following only while Read Container Contents is on: the values of the environment variables (their names are always
-  given), the text of Details, which repeats the environment and the command line, the lines of the log, and the names
-  and contents of files inside a container. While it is off, each of these is absent and the field `withheld` says so,
+  following only while Read Container Contents is on: the values of the environment variables and of the labels (their
+  names are always given), the source and the destination of a volume (its type, permissions and driver are always given),
+  what a layer was created by (its number and size are always given), which repeats commands and arguments of the build,
+  the text of Details, which repeats the environment and the command line, the lines of the log, and the names
+  and contents of files inside a container (decision, 2026-12-25, for labels, volumes and layers). While it is off, each of these is absent and the field `withheld` says so,
   with the sentence "Withheld from AI agents. The user can allow it with Read Container Contents in Tools > Options >
   MCP > Dangerous Actions." (operator, 2026-12-23; ADR 0006, point 6; open question 2). No command of the feature
   puts withheld text anywhere else an agent could read, such as the clipboard or a document.
 
   The permission counts at each read of the state, by what is in force at that moment, and no read of a state runs
   the client. `withheld` holds the sentence whenever a container or an image is selected and the selected tab is
-  Environment, Details, Logs or Files, whether its content was read, is being read or could not be read; in every
+  Environment, Labels, Volumes, Layers, Details, Logs or Files, whether its content was read, is being read or could not be read; in every
   other case it is null. On such a tab the field `clientError` is withheld too, because the client gives what a
   container wrote to its error output as error output of its own, so the error of a log that could not be read holds
   lines of the log; the sentence of CONTAINERS-016 that says how the read failed is still given (decision).
@@ -760,8 +762,9 @@ stage; its controls are there and are drawn as not implemented (NOTDONE-005).
      `podman`, which it then does not.
    - **Scripts as clients** (CONTAINERS-018). A `docker.cmd` or `docker.bat` on the path is not found, because only
      `.exe` files are found by name. Should Rustide look for those endings itself?
-2. **What an agent reads** (CONTAINERS-103). Built: names, images, states, ports, volumes and labels are given;
-   environment values, Details, logs and files need Read Container Contents. This is the first state that withholds
+2. **What an agent reads** (CONTAINERS-103). Names, images, states and ports are given;
+   the values of the environment and of labels, the paths of volumes, what a layer was created by, Details, logs and
+   files need Read Container Contents. This is the first state that withholds
    something, as MCPOPTIONS-060 does for the clipboard by having no state at all. Is a permission for reading wanted,
    or should these be withheld from agents always, or given always? *Answered (operator, 2026-12-23):* a permission.
    Whatever is sensitive is an option of the user for agents, off by default, and that holds for reading as it does
@@ -771,8 +774,9 @@ stage; its controls are there and are drawn as not implemented (NOTDONE-005).
    told what is withheld and which permission it needs, and the window on the screen shows the user everything all the
    same. So Read Container Contents stands as built (CONTAINERS-100, CONTAINERS-103), and so does the rule that the
    page of the dangerous actions counts a permission as needed when it guards what agents read, although no command
-   names it (MCPOPTIONS-025). The answer leaves three things open:
-   - Labels and volume paths can hold private text as well and are given. Do they count as sensitive content too?
+   names it (MCPOPTIONS-025). The answer left three things open:
+   - Labels and volume paths can hold private text as well. Do they count as sensitive content too? *Answered
+     (2026-12-25):* yes, and so does what a layer was created by (CONTAINERS-103).
    - A state is the same whoever reads it, so the user's own tools that read states get no more than an agent while
      the permission is off (CONTAINERS-103); the other way would be to tell readers apart, which automation does not
      do for states today. Is that wanted?

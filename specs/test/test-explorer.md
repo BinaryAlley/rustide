@@ -589,10 +589,11 @@ Each stage is useful alone, after the ones before it.
   | `test.go-to-test`, `test.go-to-stack-entry` | harmless; refused for a file an agent may not open (TESTEXP-115) |
   | `test.clear-all-filters`, `test.filter-by-state`, `test.sort`, `test.group-by`, `test.search`, `test.toggle-wrap-text`, `test.move-column`, `test.set-column-width` | harmless; they change only what the window shows |
   | `test.options` | never: it opens the options window (OPTIONS-080) |
-  | `test.toggle-auto-detect-run-settings`, `test.select-run-settings-file`, `test.toggle-run-after-build`, `test.toggle-run-in-parallel`, `test.set-processor-architecture-auto`, `test.set-processor-architecture-x86`, `test.set-processor-architecture-x64`, `test.set-processor-architecture-arm64` | not decided before stage 4: they decide what later runs do |
-  | `test.toggle-play-sound`, `test.open-playlist-file`, `test.add-to-playlist`, `test.open-test-log` | not decided before stage 4 |
+  | `test.toggle-auto-detect-run-settings`, `test.select-run-settings-file`, `test.toggle-run-after-build`, `test.toggle-run-in-parallel`, `test.set-processor-architecture-auto`, `test.set-processor-architecture-x86`, `test.set-processor-architecture-x64`, `test.set-processor-architecture-arm64` | user only until it is decided in stage 4: they decide what later runs do |
+  | `test.toggle-play-sound`, `test.open-playlist-file`, `test.add-to-playlist`, `test.open-test-log` | user only until it is decided in stage 4 |
 
-  A command that is not decided is registered as not implemented and does nothing for anyone until then.
+  A command that is not decided is registered as not implemented and as user only, so it does nothing for anyone until
+  then, and an agent is told that it is not for agents (MCPOPTIONS-064).
 - **TESTEXP-114** (stage 1) — **Finding tests by itself.** Finding tests loads the files that the test projects built,
   so code of the solution can run. Rustide does it by itself only as part of what was allowed already: after a solution
   is opened, which an agent may do only with **Open Solutions**, whose text says that a solution decides what runs when

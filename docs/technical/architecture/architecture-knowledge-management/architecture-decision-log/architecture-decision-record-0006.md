@@ -63,7 +63,7 @@ The first permissions. More come with the features that need them:
 | Change Closed Files | replacing text in files that are not open |
 | Commit | making, changing or removing commits: commit, amend, merge, rebase, revert, cherry-pick, pull, reset, deleting a branch |
 | Push | sending anything to a server: push, sync, force push, pushed tags, deleting a branch on a server |
-| Open Solutions | opening and closing a solution, project, folder or workspace, and loading projects, also again or with their dependencies, and unloading them |
+| Open Solutions | opening and closing a solution, project, folder or workspace, and loading projects, also again or with their dependencies, and unloading them. Choosing another configuration or platform loads the solution again, so it counts, and so does evaluating a project after an agent wrote a file that the build reads |
 | Run Programs | building, running, testing and debugging, restoring or installing packages, opening a terminal, opening a web address that a package or project chose |
 | Read the Clipboard | pasting, and every other way to learn what the user copied, also in other programs |
 

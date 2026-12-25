@@ -357,8 +357,11 @@ All of this is a decision of 2026-12-18.
   that a question is open and the operation has not started. The question is read as state, with its text, its list and
   its buttons, and answered by a command: `shell.question` and `window.answer-question` (QUESTION-060 to QUESTION-067). An
   agent can always answer Cancel; any answer that goes on needs the permission of the action (GITBASE-087), also when a
-  person started it, so a commit and staging ask with questions of different kinds. Going on without saving loses nothing
-  here, because the documents keep their changes, so it does not need Discard Unsaved Work (decision, 2026-12-19). A
+  person started it, so a commit and staging ask with questions of different kinds. This holds for every kind of question,
+  whether the answer saves or not (decision, 2026-12-25): the question before applying or popping a stash, checking out a
+  branch or making one needs Discard Unsaved Work for both answers that go on, and the one before undoing a branch change
+  needs Commit and is a kind of its own, `git.save-before-undo-branch-change`. Where a second question about the action
+  itself follows, that one asks for the permission, and the question about saving needs none. A
   command never takes an argument that skips the question. Rustide needs one such question for all features, not one
   for Git (AGENTS.md rule 58; UNDOREDO-065 needs it too) (decision).
 - **GITBASE-085** (stage 1) — **Folders an agent may use.** The repository's top folder can lie above the solution's
@@ -415,6 +418,23 @@ All of this is a decision of 2026-12-18.
   replacing a conflicted file that was edited, checking out over changed files, and dropping stashes. Under **Push**:
   push, sync, force push, pushing tags and deleting on a server. A command that does both, such as Commit All and
   Push, needs both. People are not affected.
+- **GITBASE-101** (stage 1) — **Hooks that an agent can change** (decision, 2026-12-25). Git runs a repository's hooks for
+  many operations, also for staging and checking out. When Git takes them from a folder that the agent may change, such
+  as one in the work tree that the repository's configuration names, a Git operation of that agent needs **Run Programs**
+  besides what it needs anyway.
+  - Without it, nothing is run: the operation ends as failed with the text of MCPOPTIONS-043, which names Run Programs,
+    in `git.repository`, the message bar and the status bar, as in GITBASE-085.
+  - Where the hooks lie, also behind a link, is looked up in the background before the operation starts, each time,
+    together with where its paths lead. It does not matter whether the folder exists or holds a hook yet.
+  - No hook is left out silently, for nobody. A folder outside the agent's folders and the one in Git's own data folder,
+    which is closed to agents (GITBASE-098), stand in the way of nothing.
+  - People are not affected.
+- **GITBASE-102** (stage 1) — **An agent's operation that waits is checked again** (decision, 2026-12-25; MCPOPTIONS-041).
+  When its turn comes, before a document is saved for it and before Git starts, everything is checked as if the agent ran
+  the command at that moment: whether MCP is on, the permissions it needs now, and the folders. This holds for one that
+  waits behind another operation (GITBASE-030), and for one that waited until it was known where its paths lead
+  (GITBASE-085). A checkout that was harmless when it was asked for needs Discard Unsaved Work when there are changes by
+  then. A refused one ends as failed with the text of MCPOPTIONS-043, and those behind it go on.
 - **GITBASE-099** (stage 1) — **Temporary files of a save stay out of Git** (decision, 2026-12-20). When a save was cut off,
   its temporary file can lie in the repository, where it could not be in `.rt` (FILECMD-044). It is not listed as a change, and no operation of Rustide
   takes it: Commit All does not commit it, and says that there is nothing to commit when it is the only new file; Stage
@@ -439,7 +459,8 @@ All of this is a decision of 2026-12-18.
     holds for Rustide's settings folder (MCPOPTIONS-054), with the one check in Rustide itself (MCPOPTIONS-055).
   - **Under another name.** When `.git` is a file or a link that names another folder, or the repository's data lies
     elsewhere, that folder is closed too as soon as the repository has been read. Folders that only hold hooks under an
-    ordinary name are ordinary files, like the code that a build runs.
+    ordinary name are ordinary files, like the code that a build runs; what an agent then needs to have Git run them is
+    in GITBASE-101.
   - **No repository without `.git`.** Git also takes a folder for a repository that holds `HEAD`, `objects`, `refs` and
     `config`. Rustide finds no such repository by itself, so that a few ordinary files cannot become one.
 - **GITBASE-086** (stage 1) — **Long lists** are long states

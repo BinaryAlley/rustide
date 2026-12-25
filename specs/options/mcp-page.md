@@ -47,7 +47,9 @@ Each requirement names its **stage** (the stages of options-window.md) and its s
   first** (operator). While it is off there is no MCP at all: Rustide opens no port, creates no token, publishes nothing
   about where it could be reached, and answers no agent. This holds for a Rustide with a window and for `rustide-cli
   mcp`, attached or headless, which ends at once with "MCP is switched off. Only the user can switch it on, in Tools >
-  Options > MCP." (decision for the command-line program, so that no second door stays open).
+  Options > MCP." (decision for the command-line program, so that no second door stays open). What counts is whether MCP is
+  on when a request is about to be answered: one that arrives while it is off, or before the settings have been read, runs
+  no command and gives no state, also when its connection is still open (decision, 2026-12-25).
 - **MCPOPTIONS-012** (stage 1) — **Switching it on** accepts agents as soon as the user chooses OK, without a restart.
   All dangerous actions are off at that moment (operator). **Switching it off** closes all connections and the port and
   removes what was published, in every running Rustide (ADR 0004, point 7). A command an agent has started by then goes
@@ -200,7 +202,9 @@ Each requirement names its **stage** (the stages of options-window.md) and its s
 - **MCPOPTIONS-041** (stage 1) — **Switched off while something runs.** What has started goes on: stopping a merge or
   deletion halfway could do more harm. The user stops it as if it were their own, for example with Build > Cancel. What
   has not started is checked again when its turn comes: an operation that waits behind another one, and the agent's
-  answer to a question that is still open (decision).
+  answer to a question that is still open (decision). It is checked for what it needs at that moment, which can be more
+  than when it was asked for, and one that is refused then ends as failed with the text of MCPOPTIONS-043 (decision,
+  2026-12-25).
 - **MCPOPTIONS-042** (stage 1) — **Switched on.** A command that was refused before does not run by itself later. The
   agent has to run it again (decision).
 - **MCPOPTIONS-043** (stage 1) — **The result of a refused command** names the permission and the way to it (ADR 0006),
@@ -280,6 +284,37 @@ Each requirement names its **stage** (the stages of options-window.md) and its s
   When a folder given on the command line does not exist or cannot be followed to its end, the session does not start and
   says which folder it is. Whenever a session cannot start, the program ends with an exit code that says so, so that the
   agent's program notices.
+- **MCPOPTIONS-061** (stage 1) — **A file that the build reads, written by an agent** (decision, 2026-12-25). Loading or
+  evaluating a project can run what its files say and can read files anywhere. So Rustide remembers when an agent has
+  written such a file since a person loaded the solution:
+  - **Which files.** Project and solution files (every ending that ends in `proj`, and `.sln`, `.slnx` and `.slnf`),
+    `.props`, `.targets`, `.tasks`, `.rsp` and `.user` files, `global.json`, `NuGet.config`, and every file whose name
+    begins with `Directory.`. Letter case makes no difference on any system, and it does not matter under which spelling
+    or through which link the file was reached: its own name counts as well as the one it was given.
+  - **What counts as writing.** Every way in which an agent decides what is in the file: saving a document or changed
+    configurations, replacing in closed files, and adding, renaming or copying a file to such a name. It counts from the
+    moment the writing begins. The entry that Rustide itself makes for a new item does not count.
+  - **What follows.** From then on, whatever an agent starts evaluates and loads nothing without Open Solutions. A
+    command that would is refused before it changes anything, with the text of MCPOPTIONS-043. Adding an item with such a
+    name needs Open Solutions from the start, since it writes and evaluates in one step.
+  - **When it ends.** When a person opens the solution, or loads it again as a whole. An agent's doing so with Open
+    Solutions does not end it, and neither does a person choosing another configuration or closing a document.
+  - **People are not affected.** What a person starts is loaded as always. An agent's change to a project file is like its
+    change to code: it can be seen, and undone.
+- **MCPOPTIONS-062** (stage 1) — **A refusal tells nothing about what is outside** (decision, 2026-12-25). For every place
+  outside the folders an agent may use, the answer is the same sentence of MCPOPTIONS-059: whether something is there or
+  not, whether it is a file, a folder, Git's data (GITBASE-098), Rustide's own (MCPOPTIONS-054) or a link that leads
+  nowhere. The sentences for closed folders are only for places inside the agent's folders. The name decides first: the
+  disk is asked about a path only when its name lies in one of those folders. So a path on another computer is refused
+  without that computer being contacted, unless one of the agent's folders is there.
+- **MCPOPTIONS-063** (stage 1) — **Only the user can read how to connect** (decision, 2026-12-25). The file with the port
+  and the token (ADR 0002) lies in a folder that only the user can open, and it is made anew each time, with rights for
+  the user alone from its first moment. A file or a link that is at its place already is replaced, never written into or
+  followed. Where the system names no such folder, Rustide uses one of its own that it makes with those rights. When that
+  is not possible, it publishes nothing and says why, as for a port that cannot be opened (MCPOPTIONS-016).
+- **MCPOPTIONS-064** (stage 1) — **What nobody has decided is for the user only** (decision, 2026-12-25). A command that is
+  not implemented yet, and whose danger is not decided, never runs for an agent, whatever is switched on. The result says
+  so. It gets its permission, or becomes harmless, when its spec says what it does.
 - **MCPOPTIONS-056** (stage 1) — **What agents can read:**
   - `mcp.permissions`: each permission with its name, group, description, whether it is in force, and whether any
     working command needs it (`isImplemented`). Boxes that are ticked but not confirmed are not in force and say so in

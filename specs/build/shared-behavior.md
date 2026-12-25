@@ -190,10 +190,11 @@ both R1 and R2.
   | `build.run-code-analysis`, `build.pack` | Run Programs |
   | `build.publish` | Run Programs and Push |
   | `build.cancel` | harmless |
-  | `build.set-configuration`, `build.set-platform` | harmless |
+  | `build.set-configuration`, `build.set-platform`, `build.manager-choose-solution-configuration`, `build.manager-choose-solution-platform`: the solution is loaded again, which runs what its project files say (BUILDCONFIG-062) | Open Solutions |
   | `build.batch-build`, `build.configuration-manager`, `build.project-dependencies`, `build.project-build-order`: they open a dialog | harmless |
-  | `build.set-project-dependency`, `build.set-project-context`, `build.create-configuration`, `build.rename-configuration`, `build.create-platform`, `build.rename-platform`: nothing is lost, and it can be set back | harmless |
-  | `build.remove-configuration`, `build.remove-platform`: they ask first, and settings are lost | Delete Files |
+  | `build.set-project-dependency`, `build.set-project-context`: nothing is lost, and it can be set back | harmless |
+  | `build.create-configuration`, `build.rename-configuration`, `build.create-platform`, `build.rename-platform`, and the same through the dialogs: nothing is lost, and it can be set back | Open Solutions when the active configuration or platform of the solution would be another one afterwards (BUILDCONFIG-062), harmless otherwise |
+  | `build.remove-configuration`, `build.remove-platform`: they ask first, and settings are lost | Delete Files, and Open Solutions as well when the active one is removed |
   | `view.output`, `view.error-list` | harmless |
   | `output.select-source`, `output.go-to-message`, `output.next-message`, `output.previous-message`, `output.toggle-word-wrap` | harmless |
   | `output.clear`: the text cannot be brought back | Discard Unsaved Work |
