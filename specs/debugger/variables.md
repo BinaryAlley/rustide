@@ -189,8 +189,8 @@ These say what the requirements above leave open, for Locals and Autos, and what
     cannot be opened (decision, 2026-12-25).
 - **VARIABLES-062** (stage 1) — **While something is fetched** (decision): the rows of the pause before stay in their
   place, dimmed, until the new ones are there, each opened value by itself. Without earlier rows there is one that says
-  "Loading...". When the debugger refuses, a row says why in its place; for all variables of the frame it is the text in
-  place of rows, in Autos too, whether or not the file of the statement is open.
+  "Loading...". When the debugger refuses, or its answer is too long (DEBUGRUN-026), a row says why in its place; for all
+  variables of the frame it is the text in place of rows, in Autos too, whether or not the file of the statement is open.
   - While the program is paused, a dimmed row, which is of the pause before because the present one has not come yet, can be neither opened nor closed: the
     command says that the variables are still being fetched (decision, 2026-12-25). While the program runs on after its variables were there, a row whose members are known
     can still be opened and closed.

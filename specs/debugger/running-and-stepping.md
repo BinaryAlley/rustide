@@ -216,8 +216,20 @@ The stages are shared by the three specs of this folder.
   the editor goes on working (decision). It broke down when its process ends, when it cannot be started, or when it
   sends something that is not a message of the Debug Adapter Protocol as Rustide knows it. It does not answer when one
   request stays without an answer for 20 seconds (decision: the pinned debugger gives up a request of its own accord
-  after 15 seconds and says so). The debugger's process, and the program if the debugger started it, are ended then. A
-  message is at most 16 MiB long; a longer one counts as breaking down, and is not read.
+  after 15 seconds and says so). The debugger's process, and the program if the debugger started it, are ended then.
+  - **A very long message** (decision, 2026-12-25): one of more than 16 MiB is not kept, but it is not breaking down
+    either, because one long text in a variable of the program is enough for it. Up to an announced length of 1 GiB
+    Rustide reads past it in pieces, so that it takes no more memory than a short one, and takes only `type`,
+    `request_seq` and `event` from it. They count at the top level of the message alone, wherever they stand there; text
+    inside of a string, or of something nested, is never one of them.
+    - An answer fails its request, with the reason that the answer was too long, and everything else goes on. Locals and
+      Autos give that reason in place of the rows (VARIABLES-062). An answer to a request that does not wait is dropped,
+      as a short one is.
+    - An event is left out, and the Output source "Debug" (DEBUGRUN-025) says once in a session that a message of the
+      debugger was too long and was left out.
+    - A message with a larger announced length, or one whose kind cannot be told, is the debugger breaking down.
+    - While its bytes arrive the debugger counts as answering, so the 20 seconds of the requests that wait run anew from
+      each piece. When the bytes stop before the message is whole, they run out as always.
   - **Where the user is told** (decision): in the status bar and in the Output source "Debug" (DEBUGRUN-025), with one
     line that names the project and gives the reason; in Output it is an error. An agent reads the same reason as the
     `reason` of `lastEnd` in `debug.session` (DEBUGRUN-076), or of the start in `debug.starts` when there was no session
@@ -446,8 +458,8 @@ The stages are shared by the three specs of this folder.
 - **DEBUGRUN-055** (stage 1) — While the program runs the window is empty (inferred).
 - **DEBUGRUN-056** (stage 1) — **A very deep call stack**: Rustide asks the debugger for the newest 1,000 frames of the
   thread that paused and for no more, and the Call Stack says below them how many it does not list (decision: a
-  message of the debugger is at most 16 MiB long, DEBUGRUN-026, and a program that calls itself without end pauses
-  with far more frames than fit into one). When the debugger refuses to list the frames, the Call Stack says so with
+  message of the debugger of more than 16 MiB is not kept, DEBUGRUN-026, and a program that calls itself without end
+  pauses with far more frames than fit into one). When the debugger refuses to list the frames, the Call Stack says so with
   the debugger's words instead of staying empty (decision; AGENTS.md rule 30).
   - **A debugger that lists what it was not asked for** (decision): of more than 1,000 frames Rustide keeps the newest
     1,000 and drops the rest, so that the bound holds whatever the debugger does. The total is the debugger's word, and
