@@ -42,6 +42,8 @@ internal static class MessageCodec
             UnnecessaryCodeResponse => ("unnecessaryCodeResponse", ProtocolJsonContext.Default.UnnecessaryCodeResponse),
             DiagnosticsResponse => ("diagnosticsResponse", ProtocolJsonContext.Default.DiagnosticsResponse),
             FormatResponse => ("formatResponse", ProtocolJsonContext.Default.FormatResponse),
+            ReferencesFoundNotification => ("referencesFoundNotification", ProtocolJsonContext.Default.ReferencesFoundNotification),
+            FindReferencesResponse => ("findReferencesResponse", ProtocolJsonContext.Default.FindReferencesResponse),
             BuildStartedNotification => ("buildStartedNotification", ProtocolJsonContext.Default.BuildStartedNotification),
             ProjectBuildStartedNotification => ("projectBuildStartedNotification", ProtocolJsonContext.Default.ProjectBuildStartedNotification),
             BuildOutputNotification => ("buildOutputNotification", ProtocolJsonContext.Default.BuildOutputNotification),
@@ -100,6 +102,8 @@ internal static class MessageCodec
                 "unnecessaryCodeRequest" => body.Deserialize(ProtocolJsonContext.Default.UnnecessaryCodeRequest),
                 "diagnosticsRequest" => body.Deserialize(ProtocolJsonContext.Default.DiagnosticsRequest),
                 "formatRequest" => body.Deserialize(ProtocolJsonContext.Default.FormatRequest),
+                "findReferencesRequest" => body.Deserialize(ProtocolJsonContext.Default.FindReferencesRequest),
+                "referencesTakenNotification" => body.Deserialize(ProtocolJsonContext.Default.ReferencesTakenNotification),
                 "buildSolutionRequest" => body.Deserialize(ProtocolJsonContext.Default.BuildSolutionRequest),
                 "buildOutputTakenNotification" => body.Deserialize(ProtocolJsonContext.Default.BuildOutputTakenNotification),
                 "discoverTestsRequest" => body.Deserialize(ProtocolJsonContext.Default.DiscoverTestsRequest),
@@ -131,7 +135,8 @@ internal static class MessageCodec
             {
                 throw new InvalidMessageException("the field `commitCharacter` is not one character");
             }
-            if (message is BuildSolutionRequest { MaximumParallelProjectCount: 0 } or BuildSolutionRequest { MaximumPendingBatchCount: 0 } or BuildOutputTakenNotification { BatchCount: 0 })
+            if (message is BuildSolutionRequest { MaximumParallelProjectCount: 0 } or BuildSolutionRequest { MaximumPendingBatchCount: 0 } or BuildOutputTakenNotification { BatchCount: 0 }
+                or ReferencesTakenNotification { BatchCount: 0 })
             {
                 throw new InvalidMessageException("a number that must be at least 1 is 0");
             }
