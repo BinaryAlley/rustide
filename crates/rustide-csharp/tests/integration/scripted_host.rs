@@ -78,6 +78,12 @@ impl ScriptedHost {
         serde_json::from_value::<MessageToHost>(json!({ "type": "formatRequest", "body": body })).is_ok()
     }
 
+    /// Returns whether this build's protocol has the request to find references. Where it does not, no test can wait for one.
+    pub(crate) fn is_find_references_request_known() -> bool {
+        let body = json!({ "requestId": 1, "path": "a.cs", "version": 1, "position": 0 });
+        serde_json::from_value::<MessageToHost>(json!({ "type": "findReferencesRequest", "body": body })).is_ok()
+    }
+
     /// Returns what starts this host. Each start says at once that the host is ready.
     pub(crate) fn connector(&self) -> impl Fn() -> Result<HostConnection, WorkspaceError> + Send + Sync + use<> + 'static {
         let state = Arc::clone(&self.state);

@@ -8,6 +8,8 @@ mod diagnostics_drawing;
 mod diagnostics_in_box;
 mod diagnostics_of_two_documents;
 mod diagnostics_shell;
+mod find_references;
+mod find_references_shell;
 mod formatting;
 mod formatting_settings;
 mod held_load;
