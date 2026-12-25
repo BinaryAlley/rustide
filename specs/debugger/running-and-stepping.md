@@ -230,6 +230,10 @@ The stages are shared by the three specs of this folder.
     - An answer fails its request, with the reason that the answer was too long, and everything else goes on. Locals and
       Autos give that reason in place of the rows (VARIABLES-062). An answer to a request that does not wait is dropped,
       as a short one is.
+  - **A message nested too deeply** (decision, 2026-12-25): one whose lists and objects lie more than 128 deep in each other
+    is not breaking down either, because exceptions of the program that hold each other are enough for it. It is read past
+    and taken as a very long one is, with the reason that the answer was nested too deeply. How deep it is, up to the
+    length of 16 MiB, costs no more than its length.
     - An event is left out, and the Output source "Debug" (DEBUGRUN-025) says once in a session that a message of the
       debugger was too long and was left out.
       That holds for an event without a name too.
@@ -605,16 +609,20 @@ The stages are shared by the three specs of this folder.
   - The part is not there as long as the debugger has not told the type (decision, 2026-12-25).
 - **DEBUGRUN-125** (stage 1) — **The text of an exception** (decision, 2026-12-25; no capture shows an exception with an inner
   one). The window says the full name of the type, a colon and the message. For each inner exception follows a line that
-  begins with "Inner exception:" and says the same, from the outermost to the innermost.
+  begins with "Inner exception:" and says the same. When an exception holds several, such as one that gathers what several
+  tasks threw, all of them are told in their order, each with those inside it before the next one.
   - Line breaks are kept. Other control characters are shown as spaces, and marks that change the direction of the text are
-    left out, so that no text can pose as something else (DEBUGRUN-083).
+    left out, so that no text can pose as something else (DEBUGRUN-083). For the same reason every line of a message but
+    its first begins with four spaces more, and so does every line of a stack trace, also in what is copied: only a line that
+    Rustide writes begins with "Inner exception:", "Module:" or "Stack trace:" at the edge.
   - A long text scrolls in its place. It is shown in parts of at most 4,096 characters: below it stand which part it is and
     links to the previous and the next one, so that all of it can be read, as far as the debugger told it.
   - **Copy Details** copies all of it, with the module and the stack trace of each exception, whatever part is shown.
   - **When the debugger did not tell**: the window says that the text of the exception is too long to show, when the answer was
     longer than what Rustide takes (DEBUGRUN-026), or that the debugger did not tell the exception, with its reason; and below
-    it what the debugger said of the pause, if anything, in one line. Output "Debug" says it too. Copy Details copies
-    what is shown then.
+    it what the debugger said of the pause, if anything, in one line, cut off as the reason is when it is long. An answer that
+    was nested too deeply (DEBUGRUN-026) has the sentence that too many exceptions are inside each other to show them.
+    Output "Debug" says it too. Copy Details copies what is shown then.
 - **DEBUGRUN-126** (stage 1) — **An exception that code without a source threw**, such as the framework's: the newest frame with
   a source becomes the current one at the pause, with the green fill and the bent green arrow at its call, and the red mark
   stands behind that line (observed). This happens once in each such pause. When the user makes another frame current, the
@@ -622,8 +630,9 @@ The stages are shared by the three specs of this folder.
   state and Output tell the exception (decisions, 2026-12-25). An agent that let the program run gets no file opened that it may not
   use (DEBUGRUN-081).
 - **DEBUGRUN-127** (stage 1) — **Commands** (decision, 2026-12-25). All work without a window. Those with a mark need Read
-  Program Output, because they give away what the program holds: the clipboard, how long the text is, or, for the check
-  box, the name of the type in `debug.exception-settings`.
+  Program Output, because they give away what the program holds: the clipboard, how long the text is, whether the debugger
+  told a type, which alone has settings, or, for the check box, the name of the type in `debug.exception-settings`. A type
+  that a person has switched on there is the person's own choice and is told to everybody (DEBUGRUN-069).
 
   | Id | Arguments | Permission | What it does |
   |---|---|---|---|
@@ -634,7 +643,7 @@ The stages are shared by the three specs of this folder.
   | `exception-window.copy-details` | | yes | Copy Details |
   | `exception-window.view-details` | | yes, and Run Programs | not implemented |
   | `exception-window.set-size` | `width`, `height` | | its size in pixels |
-  | `exception-window.toggle-settings` | | | folds or unfolds the part of DEBUGRUN-062 |
+  | `exception-window.toggle-settings` | | yes | folds or unfolds the part of DEBUGRUN-062 |
   | `exception-window.toggle-break-when-thrown` | | yes | switches the check box of the type |
   | `exception-window.toggle-module` | | | not implemented |
 
