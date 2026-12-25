@@ -326,3 +326,23 @@ fn for_an_agent_when_a_build_file_is_written_should_note_it_at_the_gate() {
     // Assert
     assert_eq!((changed, written, source), ((Ok(()), true), (Ok(()), true), (Ok(()), false)));
 }
+
+/// Covers REFS-008 and FILEOP-090: only a file that still holds the text gets the new one, and one that would not change is not written.
+#[test]
+fn replace_text_when_the_file_holds_the_text_should_write_the_new_one_and_otherwise_leave_it_alone() {
+    // Arrange
+    let (_folder, shop) = folder_with_shop().expect("the files can be written");
+    let saves = SolutionSaves::new(&shop.join("Shop.slnx"));
+    let path = shop.join("notes.txt");
+
+    // Act
+    let unchanged = saves.replace_text(&path, "old", "old");
+    let hidden_folder_after_nothing = shop.join(".rt").exists();
+    let changed = saves.replace_text(&path, "old", "new");
+    let refused = saves.replace_text(&path, "old", "newer");
+
+    // Assert
+    assert_eq!((unchanged, hidden_folder_after_nothing, changed), (Ok(()), false, Ok(())));
+    assert_eq!(refused, Err(TextFileError::Changed { path: path.clone() }));
+    assert_eq!(fs::read_to_string(&path).ok().as_deref(), Some("new"));
+}

@@ -2,6 +2,7 @@
 
 use std::{
     path::{Path, PathBuf},
+    slice,
     sync::Arc,
 };
 
@@ -561,4 +562,41 @@ fn build_tree_when_something_is_in_the_folder_of_remembered_things_should_not_sh
     assert!(is_known);
     assert_eq!(items, ["more.txt", "notes.txt"]);
     assert_eq!(shown, ["Dependencies", "Cart.cs"]);
+}
+
+/// Covers REFS-006: the tree shows the change before the language host has read the project again.
+#[test]
+fn change_references_when_the_project_is_loaded_should_show_the_change_in_the_next_tree() {
+    // Arrange
+    let mut session = SolutionSession::new(sample_solution());
+    let [maps, core] = ["River.Maps/River.Maps.csproj", "River.Core/River.Core.csproj"].map(|name| resolve_path(Path::new("/solutions"), name));
+    let project = EvaluatedProject { project_references: vec![core.to_string_lossy().into_owned()], ..project_of(&[]) };
+    session.apply_project_outcome(&library_path(), ProjectEvaluationOutcome::Evaluated { project: Box::new(project) });
+    let before = session.version();
+
+    // Act
+    let is_changed = session.change_references(&library_path(), slice::from_ref(&maps), slice::from_ref(&core));
+
+    // Assert
+    assert!(is_changed && session.version() > before);
+    let Some(ProjectState::Loaded(changed)) = session.project_state(&library_path()) else { panic!("the project was loaded") };
+    assert_eq!(changed.project_references, [maps.to_string_lossy()]);
+}
+
+/// Covers REFS-006.
+#[test]
+fn change_references_when_nothing_changes_should_keep_the_version() {
+    // Arrange
+    let mut session = SolutionSession::new(sample_solution());
+    let core = resolve_path(Path::new("/solutions"), "River.Core/River.Core.csproj");
+    let is_loading_changed = session.change_references(&library_path(), slice::from_ref(&core), &[]);
+    let project = EvaluatedProject { project_references: vec![core.to_string_lossy().into_owned()], ..project_of(&[]) };
+    session.apply_project_outcome(&library_path(), ProjectEvaluationOutcome::Evaluated { project: Box::new(project) });
+    let before = session.version();
+
+    // Act
+    let is_changed = session.change_references(&library_path(), slice::from_ref(&core), &[library_path()]);
+
+    // Assert
+    assert_eq!((is_loading_changed, is_changed, session.version()), (false, false, before));
 }

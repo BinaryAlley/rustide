@@ -32,6 +32,7 @@ mod debug_session_state;
 mod debug_session_step;
 mod debug_step_kind;
 mod debugger_words;
+mod dependent_projects;
 mod document_edit;
 mod document_place;
 mod earlier_entries;
@@ -118,8 +119,10 @@ mod project_change;
 mod project_configurations;
 mod project_index;
 mod project_kind;
+mod project_layout;
 mod project_model;
 mod project_patterns;
+mod project_references;
 mod project_tree_builder;
 mod recent_solution_change;
 mod recent_solutions_file;
@@ -192,6 +195,7 @@ pub use debug_session_state::DebugSessionState;
 pub use debug_session_step::DebugSessionStep;
 pub use debug_step_kind::DebugStepKind;
 pub use debugger_words::{characters_in_one_line, in_one_line};
+pub use dependent_projects::DependentProjects;
 pub use document_edit::DocumentEdit;
 pub use document_place::DocumentPlace;
 pub use earlier_entries::EarlierEntries;
@@ -201,8 +205,8 @@ pub use entry_project::EntryProject;
 pub(crate) use error::ConfigurationFileError;
 pub use error::{
     BreakpointSettingsError, BreakpointsFileError, DebugSessionError, FileOperationError, HostMessageError, MemoryQueryError, MemorySessionError,
-    MemorySnapshotError, NewItemNameError, RecentSolutionsFileError, RecoveryError, RememberedConfigurationsFileError, SettingsFileError,
-    SharedBreakpointsFileError, SolutionStateError, TextFileError, WindowLayoutFileError, WorkspaceError,
+    MemorySnapshotError, NewItemNameError, ProjectReferencesError, RecentSolutionsFileError, RecoveryError, RememberedConfigurationsFileError,
+    SettingsFileError, SharedBreakpointsFileError, SolutionStateError, TextFileError, WindowLayoutFileError, WorkspaceError,
 };
 pub use error_list::ErrorList;
 pub use error_list_entry::ErrorListEntry;
@@ -269,6 +273,7 @@ pub use project_configurations::ProjectConfigurations;
 pub use project_index::ProjectIndex;
 pub use project_kind::ProjectKind;
 pub use project_model::ProjectModel;
+pub use project_references::ProjectReferences;
 pub use recent_solution_change::RecentSolutionChange;
 pub use recent_solutions_file::RecentSolutionsFile;
 pub use recovered_save::RecoveredSave;

@@ -1,6 +1,7 @@
 //! The [`WorkspaceError`], [`HostMessageError`], [`TextFileError`], [`ConfigurationFileError`], [`SettingsFileError`], [`WindowLayoutFileError`],
 //! [`RecentSolutionsFileError`], [`BreakpointsFileError`], [`SharedBreakpointsFileError`], [`BreakpointSettingsError`], [`SolutionStateError`],
-//! [`NewItemNameError`], [`FileOperationError`], [`DebugSessionError`], [`MemorySnapshotError`], [`MemorySessionError`] and [`MemoryQueryError`] types.
+//! [`NewItemNameError`], [`FileOperationError`], [`ProjectReferencesError`], [`DebugSessionError`], [`MemorySnapshotError`], [`MemorySessionError`] and
+//! [`MemoryQueryError`] types.
 
 use std::{
     io::{self, ErrorKind},
@@ -682,6 +683,41 @@ impl FileOperationError {
             Self::Failed { path, reason: FailureReason::of(error), system_message: error.to_string() }
         }
     }
+}
+
+/// Why the references in a project file could not be read or changed (REFS-012, REFS-021). The texts are the ones the user sees.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ProjectReferencesError {
+    /// The text is not that of a project file.
+    #[error("{} cannot be read as a project file: {reason}.", name_of(path))]
+    NotAProject {
+        /// The project file.
+        path: PathBuf,
+        /// What is wrong with its text.
+        reason: String,
+    },
+    /// The file does not name the project.
+    #[error("{project} is not named in {} itself, but in a file that it imports or through another project. Change it there first.", name_of(path))]
+    NamedElsewhere {
+        /// The project file.
+        path: PathBuf,
+        /// The name of the project that it does not name.
+        project: String,
+    },
+    /// The file may name the project in a way that only MSBuild can tell.
+    #[error("{} names projects by properties or patterns, so {project} has to be taken out there by hand.", name_of(path))]
+    Unclear {
+        /// The project file.
+        path: PathBuf,
+        /// The name of the project that was to be taken out.
+        project: String,
+    },
+    /// The path of a project has characters that a project file cannot hold.
+    #[error("The path of {project} cannot be written in a project file.")]
+    PathNotText {
+        /// The name of that project.
+        project: String,
+    },
 }
 
 /// Returns the name of the file or folder at `path`.

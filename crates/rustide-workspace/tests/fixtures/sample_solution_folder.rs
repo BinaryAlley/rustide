@@ -10,7 +10,7 @@ use rustide_host_protocol::{EvaluatedProject, ProjectEvaluationOutcome, ProjectI
 use rustide_platform::SaveRecovery;
 use tempfile::TempDir;
 
-use crate::{SolutionFile, SolutionLoad, SolutionLoadEvent, fixtures::fake_host_program::project_of};
+use crate::{ProjectReferences, SolutionFile, SolutionLoad, SolutionLoadEvent, fixtures::fake_host_program::project_of};
 
 /// The folders that an SDK-style project leaves out, beside those whose name begins with a dot.
 const LEFT_OUT_FOLDERS: [&str; 2] = ["bin", "obj"];
@@ -141,7 +141,7 @@ impl SampleSolutionFolder {
         self.send(SolutionLoadEvent::Finished);
     }
 
-    /// Returns what evaluating `project` gives now, with the files and empty folders that are on disk at this moment.
+    /// Returns what evaluating `project` gives now, with the files, empty folders and project references that are on disk at this moment.
     pub fn evaluation(&self, project: &str) -> ProjectEvaluationOutcome {
         let project_folder = self.path(project);
         let evaluated = if project == "Sample.Listing" {
@@ -153,7 +153,19 @@ impl SampleSolutionFolder {
             let language_version = Some(if project == "Sample.Standard" { "7.3" } else { "14.0" }.to_owned());
             EvaluatedProject { items, language_version, ..project_of(&[]) }
         };
-        ProjectEvaluationOutcome::Evaluated { project: Box::new(EvaluatedProject { root_namespace: Some(project.to_owned()), ..evaluated }) }
+        let project_references = self.references(project);
+        let root_namespace = Some(project.to_owned());
+        ProjectEvaluationOutcome::Evaluated { project: Box::new(EvaluatedProject { root_namespace, project_references, ..evaluated }) }
+    }
+
+    /// Returns the paths of the projects of the solution that the project file of `project` names, in the order of the solution. A project that exists only in
+    /// the solution file names none.
+    fn references(&self, project: &str) -> Vec<String> {
+        let path = self.project_path(project);
+        let text = fs::read_to_string(&path).unwrap_or_default();
+        let Ok(references) = ProjectReferences::parse(&path, &text) else { return Vec::new() };
+        let projects = self.projects.iter().map(|name| self.project_path(name));
+        projects.filter(|referenced| references.names(referenced)).map(|referenced| referenced.to_string_lossy().into_owned()).collect()
     }
 
     /// Sends `event` to the load.

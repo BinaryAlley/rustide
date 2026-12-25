@@ -58,3 +58,24 @@ fn finish_everything_when_called_should_report_the_solution_then_each_project_th
     assert_eq!(events.iter().filter(|event| matches!(event, SolutionLoadEvent::ProjectEvaluated { .. })).count(), 4);
     assert!(matches!(events.last(), Some(SolutionLoadEvent::Finished)), "{events:?}");
 }
+
+#[test]
+fn evaluation_when_a_project_file_names_projects_of_the_solution_should_report_their_paths() {
+    // Arrange
+    let solution = SampleSolutionFolder::new(1).expect("the files can be written");
+    let text = r#"<Project><ItemGroup>
+  <ProjectReference Include="..\Further0000\Further0000.csproj" />
+  <ProjectReference Include="..\Elsewhere\Elsewhere.csproj" />
+</ItemGroup></Project>"#;
+    fs::write(solution.project_path("Sample.Library"), text).expect("the file can be written");
+
+    // Act
+    let [library, listing] = ["Sample.Library", "Sample.Listing"].map(|project| match solution.evaluation(project) {
+        ProjectEvaluationOutcome::Evaluated { project } => project.project_references,
+        ProjectEvaluationOutcome::Failed { message } => vec![message],
+    });
+
+    // Assert
+    assert_eq!(library, [solution.project_path("Further0000").to_string_lossy()]);
+    assert!(listing.is_empty(), "{listing:?}");
+}

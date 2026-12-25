@@ -7,7 +7,6 @@ use std::{
     iter, mem,
     path::{Path, PathBuf},
     rc::Rc,
-    slice,
 };
 
 use gpui::{App, AppContext as _, Bounds, Context, Entity, Global, Pixels, SharedString, Subscription, Task};
@@ -15,7 +14,6 @@ use rustide_commands::{
     AgentAccess, Command, CommandArguments, CommandId, CommandOrigin, CommandParameter, MenuCommandRow, MenuItem, ParameterKind, PermissionNeed,
 };
 use rustide_platform::{PathDestination, is_same_path};
-use rustide_text::{ByteOffset, TextEdit};
 use rustide_theme::LogicalPixels;
 use rustide_user_interface::{
     ActiveTheme, AgentPermissions, ChangedFileLister, ChangedFileSaver, ChangedFilesHook, ColumnSorting, CommandDispatcher, CommandEnablement, CommandHandler,
@@ -23,9 +21,7 @@ use rustide_user_interface::{
     QuestionKind, QuestionService, RegistrationError, SolutionService, SortValue, StatePart, StateRegistry, StatusMessage, ToolbarButton, ToolbarButtonBounds,
     ToolbarDropDownBox, ToolbarGroup, ToolbarItem, register_changed_files, register_toolbar_group,
 };
-use rustide_workspace::{
-    FileChange, KnownText, ProjectConfigurations, ProjectState, RememberedConfiguration, RememberedConfigurationsFile, SolutionEntry, SolutionFile, TextFile,
-};
+use rustide_workspace::{ProjectConfigurations, ProjectState, RememberedConfiguration, RememberedConfigurationsFile, SolutionEntry, SolutionFile, TextFile};
 use serde_json::{Value, json};
 
 use crate::{
@@ -1838,11 +1834,7 @@ fn save_project_file(project: &ModelProject, saves: &rustide_workspace::Solution
 
 /// Replaces the whole text of `path` with `edited`, provided it still holds `before` (BUILDCONFIG-053).
 fn write_changed_text(saves: &rustide_workspace::SolutionSaves, path: &Path, before: &str, edited: &str) -> Result<(), String> {
-    let expected = KnownText::of(before);
-    let edit = TextEdit::new(ByteOffset::new(0)..ByteOffset::new(before.len()), edited);
-    saves
-        .change(path, &[FileChange { expected: &expected, edits: slice::from_ref(&edit) }])
-        .map_err(|error| format!("{} could not be saved: {}", path.display(), error.reason()))
+    saves.replace_text(path, before, edited).map_err(|error| format!("{} could not be saved: {}", path.display(), error.reason()))
 }
 
 /// Refreshes the main window so that it draws the debug toolbar and its lists anew.

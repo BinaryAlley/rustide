@@ -1,11 +1,11 @@
 //! The [`SolutionSaves`] type.
 
-use std::{fs, io, path::Path};
+use std::{fs, io, path::Path, slice};
 
 use rustide_platform::{
     CheckedSave, ExpectedFile, PathDestination, SavesFolder, replace_whole_file, write_whole_file, write_whole_file_if_allowed, write_whole_file_through,
 };
-use rustide_text::{EncodingDetection, TextEncoding};
+use rustide_text::{ByteOffset, EncodingDetection, TextEdit, TextEncoding};
 
 use crate::{
     AgentChange, AgentWriting, EvaluationGate, FileChange, FileFingerprint, KnownText, TextFile, TextFileError,
@@ -167,6 +167,20 @@ impl SolutionSaves {
             Ok(false) => Err(TextFileError::Changed { path: path.to_path_buf() }),
             Err(error) => Err(unwritable(path, &error)),
         }
+    }
+
+    /// Gives the file at `path` the text `edited`, as [`Self::change`] does it, provided that it holds the text `before`. When both are the same, the file is
+    /// not touched.
+    ///
+    /// # Errors
+    ///
+    /// Returns what [`Self::change`] returns.
+    pub fn replace_text(&self, path: &Path, before: &str, edited: &str) -> Result<(), TextFileError> {
+        if before == edited {
+            return Ok(());
+        }
+        let edit = TextEdit::new(ByteOffset::new(0)..ByteOffset::new(before.len()), edited);
+        self.change(path, &[FileChange { expected: &KnownText::of(before), edits: slice::from_ref(&edit) }])
     }
 
     /// Checks that the file at `path` holds the text `expected`, whichever choice about detecting UTF-8 it was read with (ENCODING-022).

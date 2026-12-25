@@ -105,6 +105,16 @@ impl SolutionSession {
         changed
     }
 
+    /// Records that the project at `project_path`, if it is loaded, references the projects `added` too and those of `removed` no more, so that the next tree
+    /// shows it before the project has been evaluated again (REFS-006). Returns whether that changes anything.
+    pub fn change_references(&mut self, project_path: &Path, added: &[PathBuf], removed: &[PathBuf]) -> bool {
+        let Some(ProjectState::Loaded(project)) = self.project_states.get_mut(project_path) else { return false };
+        let Some(changed) = project.with_references(added, removed) else { return false };
+        *project = Arc::new(changed);
+        self.version = self.version.saturating_add(1);
+        true
+    }
+
     /// Marks every project still loading as failed with `message`, for when the language host stops before reporting
     /// them.
     pub fn fail_loading_projects(&mut self, message: &str) {

@@ -4,11 +4,12 @@ use std::{
     cell::LazyCell,
     ops::Deref,
     path::{Path, PathBuf},
+    slice,
     sync::OnceLock,
 };
 
 use rustide_host_protocol::{EvaluatedProject, ProjectItem};
-use rustide_platform::PathSet;
+use rustide_platform::{PathSet, is_same_path, normalize_lexically};
 
 use crate::{
     ProjectChange, ProjectModel, project_patterns::ProjectPatterns, project_tree_builder::project_files, solution_file::file_stem_text,
@@ -66,6 +67,19 @@ impl LoadedProject {
         let mut project = self.project.clone();
         project.items.extend(new_items);
         Some(Self::new(self.path.clone(), project))
+    }
+
+    /// Returns the project with references to the projects `added` and without those to `removed`, or `None` when that changes nothing.
+    pub(crate) fn with_references(&self, added: &[PathBuf], removed: &[PathBuf]) -> Option<Self> {
+        let has = |projects: &[PathBuf], reference: &str| projects.iter().any(|project| is_same_path(&normalize_lexically(Path::new(reference)), project));
+        let mut project = self.project.clone();
+        project.project_references.retain(|reference| !has(removed, reference));
+        for path in added {
+            if !project.project_references.iter().any(|reference| has(slice::from_ref(path), reference)) {
+                project.project_references.push(path.to_string_lossy().into_owned());
+            }
+        }
+        (project.project_references != self.project.project_references).then(|| Self::new(self.path.clone(), project))
     }
 }
 
