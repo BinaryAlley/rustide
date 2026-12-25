@@ -515,7 +515,7 @@ fn options_settings_when_two_pages_show_a_setting_should_call_it_harmless_only_w
 /// Covers MCPOPTIONS-051: nothing but Rustide's own section MCP can register or change a setting that decides what agents may do, or open one to them.
 #[test]
 fn options_settings_when_a_feature_uses_a_setting_of_mcp_should_refuse_it() {
-    for name in ["mcp.enabled", "mcp.allow-run-programs", "mcp.allow-everything", "mcp."] {
+    for name in ["mcp.enabled", "mcp.allow-run-and-profile-programs", "mcp.allow-everything", "mcp."] {
         // Arrange
         let everything: Setting<bool> = Setting { name, default: false, description: "Whether agents may do everything." };
         let shell = OptionsShell::new().expect("the shell can be set up");
@@ -592,7 +592,7 @@ fn check_box_named_when_the_setting_is_not_registered_should_be_refused() {
 /// changed there.
 #[test]
 fn check_box_named_when_the_setting_decides_about_agents_should_stay_out() {
-    for name in ["mcp.enabled", "mcp.allow-run-programs", "mcp."] {
+    for name in ["mcp.enabled", "mcp.allow-run-and-profile-programs", "mcp."] {
         // Arrange
         let everything: Setting<bool> = Setting { name, default: false, description: "Whether agents may do everything." };
         let shell = OptionsShell::new().expect("the shell can be set up");

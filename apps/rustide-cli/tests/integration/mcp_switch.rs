@@ -143,7 +143,7 @@ impl Program {
 /// why, attached and headless, and answers nothing. Attached, it does not even connect to the Rustide that is published.
 #[test]
 fn rustide_cli_when_mcp_is_off_should_end_at_once_and_say_who_can_switch_it_on() {
-    let off = json!({ "mcp.enabled": false, "mcp.allow-run-programs": true });
+    let off = json!({ "mcp.enabled": false, "mcp.allow-run-and-profile-programs": true });
     let settings = [None, Some(off), Some(json!({ "mcp.enabled": "true" })), Some(json!([{ "mcp.enabled": true }]))];
     for written in settings {
         for arguments in [&[][..], &["--attach"][..]] {

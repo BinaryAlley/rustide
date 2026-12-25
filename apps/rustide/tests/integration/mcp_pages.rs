@@ -281,7 +281,7 @@ fn options_window_when_a_permission_is_ticked_should_allow_it_only_with_ok() {
     for (close, is_kept) in [("options.cancel", false), ("options.accept", true)] {
         // Act
         shell.open_at(DANGEROUS_ACTIONS);
-        let chosen = shell.choose("mcp.allow-run-programs", true);
+        let chosen = shell.choose("mcp.allow-run-and-profile-programs", true);
         let ticked = shell.ticked();
         let while_open = (shell.permissions_on(), shell.state("shell.question").get("id").cloned());
         shell.run(close, &[]);
@@ -292,7 +292,7 @@ fn options_window_when_a_permission_is_ticked_should_allow_it_only_with_ok() {
         assert_eq!(while_open, (vec!["Exit Rustide".to_owned()], Some(Value::Null)), "{close}: ticked is not allowed, and nothing is asked");
         let expected: &[&str] = if is_kept { &["Run Programs", "Exit Rustide"] } else { &["Exit Rustide"] };
         assert_eq!(shell.permissions_on(), expected, "{close}");
-        assert_eq!(shell.home.on_disk().get("mcp.allow-run-programs"), Some(&json!(is_kept)), "{close}");
+        assert_eq!(shell.home.on_disk().get("mcp.allow-run-and-profile-programs"), Some(&json!(is_kept)), "{close}");
     }
 }
 
@@ -339,7 +339,7 @@ fn options_window_when_the_switch_is_unticked_should_untick_and_disable_every_pe
     // Act
     tick(false);
     let unticked = look();
-    let refused = shell.choose("mcp.allow-run-programs", true);
+    let refused = shell.choose("mcp.allow-run-and-profile-programs", true);
     let in_force = shell.permissions_on();
     tick(true);
     let ticked_again = look();
@@ -469,7 +469,7 @@ fn enable_all_when_confirmed_should_tick_the_boxes_and_wait_for_ok() {
     let answered = answer(&shell, "Enable All");
     let (ticked, in_force) = (shell.ticked(), shell.permissions_on());
     let buttons = ["Enable All", "Disable All"].map(|label| is_enabled(&shell, label));
-    shell.choose("mcp.allow-run-programs", false);
+    shell.choose("mcp.allow-run-and-profile-programs", false);
     shell.run("options.accept", &[]);
     shell.settle();
 
@@ -500,7 +500,7 @@ fn disable_all_when_run_should_untick_everything_without_asking() {
     assert_eq!((outcome, shell.state("shell.question").get("id")), (CommandOutcome::Completed, Some(&Value::Null)));
     assert_eq!(while_open, (Vec::new(), 2, Some(false), Some(true)));
     assert!(matches!(again, CommandOutcome::Failed { .. }), "{again:?}");
-    assert_eq!((shell.permissions_on(), shell.home.on_disk().get("mcp.allow-run-programs")), (Vec::new(), Some(&json!(false))));
+    assert_eq!((shell.permissions_on(), shell.home.on_disk().get("mcp.allow-run-and-profile-programs")), (Vec::new(), Some(&json!(false))));
 }
 
 /// Covers MCPOPTIONS-032 and AGENTS.md rule 30: without the window, or while MCP is off in it, the two commands do nothing and say so.
@@ -509,7 +509,7 @@ fn enable_all_when_there_is_nothing_to_tick_should_fail_and_ask_nothing() {
     for (is_on, is_open) in [(true, false), (false, true), (false, false)] {
         for id in ["mcp.enable-all-permissions", "mcp.disable-all-permissions"] {
             // Arrange
-            let shell = McpShell::new(&json!({ ENABLED: is_on, "mcp.allow-run-programs": true })).expect("the app starts");
+            let shell = McpShell::new(&json!({ ENABLED: is_on, "mcp.allow-run-and-profile-programs": true })).expect("the app starts");
             if is_open {
                 shell.open_at(DANGEROUS_ACTIONS);
             }
@@ -533,7 +533,7 @@ fn enable_all_when_there_is_nothing_to_tick_should_fail_and_ask_nothing() {
 #[test]
 fn options_window_when_a_permission_is_not_in_the_file_should_show_it_as_new_until_ok() {
     // Arrange
-    let settings = without(settings_with(&PERMISSIONS.map(|permission| permission.name)), "mcp.allow-run-programs");
+    let settings = without(settings_with(&PERMISSIONS.map(|permission| permission.name)), "mcp.allow-run-and-profile-programs");
     let shell = McpShell::new(&settings).expect("the app starts");
     let new = || -> Vec<String> {
         let is_new = |item: &&Value| item.get("isNew") == Some(&json!(true));
@@ -545,7 +545,7 @@ fn options_window_when_a_permission_is_not_in_the_file_should_show_it_as_new_unt
     shell.open_at(GENERAL);
     shell.run("options.accept", &[]);
     shell.settle();
-    let after_the_other_page = shell.home.on_disk().get("mcp.allow-run-programs").cloned();
+    let after_the_other_page = shell.home.on_disk().get("mcp.allow-run-and-profile-programs").cloned();
     shell.open_at(DANGEROUS_ACTIONS);
     let at_first = new();
     shell.run("options.cancel", &[]);
@@ -559,7 +559,7 @@ fn options_window_when_a_permission_is_not_in_the_file_should_show_it_as_new_unt
     assert!(!at_start.is_empty() && !at_start.contains(&"Run Programs".to_owned()), "Enable All of before does not cover it: {at_start:?}");
     assert_eq!(after_the_other_page, None, "only who has seen the page has seen the permission");
     assert_eq!((at_first, after_cancel, new()), (vec!["Run Programs".to_owned()], vec!["Run Programs".to_owned()], Vec::new()));
-    assert_eq!(shell.home.on_disk().get("mcp.allow-run-programs"), Some(&json!(false)), "seen and left off");
+    assert_eq!(shell.home.on_disk().get("mcp.allow-run-and-profile-programs"), Some(&json!(false)), "seen and left off");
 }
 
 /// Covers MCPOPTIONS-033 and MCPOPTIONS-034 for the very first visit: nothing is called new, and OK writes the values of all permissions that can be switched
@@ -689,7 +689,7 @@ fn status_bar_when_nothing_can_be_published_should_show_no_icon_and_say_so() {
 #[test]
 fn options_window_when_the_settings_are_not_read_yet_should_show_that_it_loads() {
     let settings = settings_with(&["Run Programs"]).to_string();
-    for (page, setting) in [(GENERAL, ENABLED), (DANGEROUS_ACTIONS, "mcp.allow-run-programs")] {
+    for (page, setting) in [(GENERAL, ENABLED), (DANGEROUS_ACTIONS, "mcp.allow-run-and-profile-programs")] {
         // Arrange
         let home = Home::new(Some(settings.as_bytes())).expect("the folders can be created");
         let shell = McpShell::unread(home, "first").expect("the app starts");
@@ -781,7 +781,7 @@ fn mcp_permissions_when_the_file_does_not_say_exactly_true_should_be_off() {
 #[test]
 fn open_when_dangerous_actions_is_drawn_should_place_what_belongs_together_side_by_side() {
     // Arrange
-    let shell = McpShell::new(&without(settings_with(&[]), "mcp.allow-run-programs")).expect("the app starts");
+    let shell = McpShell::new(&without(settings_with(&[]), "mcp.allow-run-and-profile-programs")).expect("the app starts");
     shell.open_at(DANGEROUS_ACTIONS);
     let mut window = shell.newest_window().expect("a window is open");
 
@@ -794,8 +794,8 @@ fn open_when_dangerous_actions_is_drawn_should_place_what_belongs_together_side_
     let [enable, disable] = buttons;
     assert_eq!(enable.top(), disable.top());
     assert!(enable.right() < disable.left(), "{enable:?}, {disable:?}");
-    let mark = window.debug_bounds("options-new-mark-mcp.allow-run-programs").expect("the word New is drawn");
-    let check_box = window.debug_bounds("options-check-box-mcp.allow-run-programs").expect("the box is drawn");
+    let mark = window.debug_bounds("options-new-mark-mcp.allow-run-and-profile-programs").expect("the word New is drawn");
+    let check_box = window.debug_bounds("options-check-box-mcp.allow-run-and-profile-programs").expect("the box is drawn");
     assert!(mark.left() > check_box.right(), "{mark:?}, {check_box:?}");
     assert!(mark.top() < check_box.bottom() && mark.bottom() > check_box.top(), "{mark:?}, {check_box:?}");
     assert!(window.debug_bounds("options-new-mark-mcp.allow-exit-rustide").is_none(), "only what is new has the word");

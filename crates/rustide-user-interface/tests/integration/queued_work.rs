@@ -183,7 +183,7 @@ fn with_protected_behind(queue: Queue) -> (TestAppContext, Runs) {
 /// [`QUEUEING`] leaves, in the way `queue` says, work that runs [`PUSHING`] and then [`DELETING`]. With it come the runs of the two.
 #[expect(clippy::expect_used, reason = "a test setup that fails must fail the test")]
 fn with_dangerous_behind(queue: Queue, is_push_on: bool) -> (OptionsShell, [Runs; 2]) {
-    let settings = json!({ "mcp.enabled": true, "mcp.allow-push": is_push_on, "mcp.allow-delete-files": false });
+    let settings = json!({ "mcp.enabled": true, "mcp.allow-push": is_push_on, "mcp.allow-delete-files-and-snapshots": false });
     let shell = OptionsShell::with_settings(&settings).expect("the shell can be set up");
     let runs = shell.shell.context.update(|app| {
         let work: LaterWork = Rc::new(|by, later_app| {

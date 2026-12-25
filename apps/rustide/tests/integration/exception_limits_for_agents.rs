@@ -428,7 +428,7 @@ fn read_state_when_the_permission_is_switched_off_during_the_pause_should_give_a
     let thrower = throwing_shell(long_exception("unhandled")).expect("the program pauses");
     let paused = VariablesLimitsShell { shell: thrower.shell, program: thrower.program };
     let client = paused.connect();
-    let switch = |is_on| paused.switch("mcp.dangerous-actions", "mcp.allow-read-program-output", is_on);
+    let switch = |is_on| paused.switch("mcp.dangerous-actions", "mcp.allow-read-program-contents", is_on);
     paused.switch("mcp.general", "mcp.enabled", true).and_then(|()| switch(true)).expect("the user switches both on");
     let read = |state: &str| {
         let request = AutomationRequest::ReadState { state: state.to_owned(), start: None, count: None };
@@ -470,7 +470,7 @@ fn copy_details_when_the_permission_is_switched_off_meanwhile_should_not_copy_af
     let thrower = throwing_shell(long_exception("unhandled")).expect("the program pauses");
     let paused = VariablesLimitsShell { shell: thrower.shell, program: thrower.program };
     let client = paused.connect();
-    let switch = |is_on| paused.switch("mcp.dangerous-actions", "mcp.allow-read-program-output", is_on);
+    let switch = |is_on| paused.switch("mcp.dangerous-actions", "mcp.allow-read-program-contents", is_on);
     paused.switch("mcp.general", "mcp.enabled", true).and_then(|()| switch(true)).expect("the user switches both on");
     paused.copy_elsewhere(COPIED_BEFORE);
     let (sender, answer) = async_channel::bounded(1);

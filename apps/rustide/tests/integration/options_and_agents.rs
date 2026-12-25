@@ -362,7 +362,7 @@ fn answer_request_when_an_agent_tries_to_change_a_setting_should_change_none() {
     let shell = AgentShell::new().expect("the workbench opens");
     let before = shell.protected();
 
-    for setting in [EXTERNAL_ITEMS, "mcp.enabled", "mcp.allow-run-programs", "MCP.ENABLED", " mcp.enabled", ""] {
+    for setting in [EXTERNAL_ITEMS, "mcp.enabled", "mcp.allow-run-and-profile-programs", "MCP.ENABLED", " mcp.enabled", ""] {
         // Act
         let outcome = shell.run_as_an_agent("options.change-setting", arguments(&[("setting", setting), ("name", setting), ("value", "true")]));
 

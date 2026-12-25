@@ -12,7 +12,7 @@ use crate::mcp_shell::{Agent, McpShell, settings_with};
 const SECRET: &str = "token7413";
 
 /// The setting of the permission Read Program Output.
-const SETTING: &str = "mcp.allow-read-program-output";
+const SETTING: &str = "mcp.allow-read-program-contents";
 
 /// Starts the app with the permission Read Program Output on, and with an output that needs it and holds [`SECRET`].
 ///

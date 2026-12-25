@@ -32,7 +32,7 @@ use crate::{
 const WAIT_LIMIT: Duration = Duration::from_secs(20);
 
 /// The options pages of MCP with the setting that the user ticks on each, so that agents may run programs: the main switch and the permission.
-const SWITCHES: [(&str, &str); 2] = [("mcp.general", "mcp.enabled"), ("mcp.dangerous-actions", "mcp.allow-run-programs")];
+const SWITCHES: [(&str, &str); 2] = [("mcp.general", "mcp.enabled"), ("mcp.dangerous-actions", "mcp.allow-run-and-profile-programs")];
 
 /// The text of the source file in which the program of Zeta pauses. Its seventh and eighth line are statements that begin at the ninth column.
 const CART: &str = "namespace Zeta;\n\nclass Cart\n{\n    decimal Total()\n    {\n        var total = Sum(prices);\n        return total;\n    }\n}\n";

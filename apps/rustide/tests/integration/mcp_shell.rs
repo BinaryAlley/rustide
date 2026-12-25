@@ -67,9 +67,9 @@ pub(crate) const PERMISSIONS: [Permission; 14] = [
     Permission {
         group: "Your Files",
         name: "Delete Files",
-        setting: "mcp.allow-delete-files",
-        risk: "delete and replace files and projects",
-        description: "Agents may delete files and folders, replace a file with another one, and remove projects and build configurations. Rustide cannot bring them back.",
+        setting: "mcp.allow-delete-files-and-snapshots",
+        risk: "delete and replace files and projects, and throw away memory snapshots",
+        description: "Agents may delete files and folders, replace a file with another one, remove projects and build configurations, and throw away snapshots of the memory of programs. Rustide cannot bring them back.",
     },
     Permission {
         group: "Your Files",
@@ -109,16 +109,16 @@ pub(crate) const PERMISSIONS: [Permission; 14] = [
     Permission {
         group: "Programs",
         name: "Run Programs",
-        setting: "mcp.allow-run-programs",
+        setting: "mcp.allow-run-and-profile-programs",
         risk: "run any program on this computer, with everything you are allowed to do",
-        description: "Agents may build, run, test and debug, install packages, open a terminal and open web addresses. A program can do everything you can do on this computer, even what the other switches on this page forbid. Switch this on only if you trust the agent and the solution.",
+        description: "Agents may build, run, test and debug, install packages, open a terminal and open web addresses. They may also attach to your running programs, take snapshots of their memory and make them collect garbage, which stops them for a while, and end them. A program can do everything you can do on this computer, even what the other switches on this page forbid. Switch this on only if you trust the agent and the solution.",
     },
     Permission {
         group: "Programs",
         name: "Read Program Output",
-        setting: "mcp.allow-read-program-output",
-        risk: "read what a debugged program writes, such as a password",
-        description: "Agents may read what a program writes while it is debugged. That can hold passwords and other private text.",
+        setting: "mcp.allow-read-program-contents",
+        risk: "read what a debugged program writes, such as a password, which programs run, and what is in their memory",
+        description: "Agents may read what a program writes while it is debugged, which programs run on this computer, and which types and objects are in the memory of a program. That can hold passwords and other private text, and tells what you work on.",
     },
     Permission {
         group: "Rustide",

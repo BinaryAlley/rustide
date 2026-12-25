@@ -276,7 +276,7 @@ fn read_program_output_when_an_agent_tries_to_turn_it_on_should_stay_off() {
         let settings = debugging.shell.state("options.settings");
         let is_of_the_permission = |entry: &&Value| entry.to_string().contains(READ_PROGRAM_OUTPUT);
         let setting = settings.as_array().into_iter().flatten().find(is_of_the_permission).and_then(|entry| entry.get("name")?.as_str());
-        let setting = setting.unwrap_or("mcp.allow-read-program-output").to_owned();
+        let setting = setting.unwrap_or("mcp.allow-read-program-contents").to_owned();
         let every_permission: Vec<&'static str> =
             debugging.shell.context.read(CommandDispatcher::permissions).iter().map(|permission| permission.name).collect();
         let set_value = CommandArguments::default().with("setting", setting).with("value", "true");

@@ -333,7 +333,7 @@ fn read_state_when_the_permission_is_switched_off_between_two_reads_should_give_
     let paused = secret_shell().expect("the program pauses");
     let client = paused.connect();
     let at_first = read_over(&paused, &client, LOCALS, None);
-    let switch = |is_on| paused.switch("mcp.dangerous-actions", "mcp.allow-read-program-output", is_on);
+    let switch = |is_on| paused.switch("mcp.dangerous-actions", "mcp.allow-read-program-contents", is_on);
     paused.switch("mcp.general", "mcp.enabled", true).and_then(|()| switch(true)).expect("the user switches both on");
     let row = paused.id_of("Nail");
 
@@ -371,7 +371,7 @@ fn toggle_row_when_the_permission_is_switched_off_before_the_answer_should_give_
     let paused = secret_shell().expect("the program pauses");
     let client = paused.connect();
     paused.switch("mcp.general", "mcp.enabled", true).expect("the user switches MCP on");
-    for setting in ["mcp.allow-read-program-output", "mcp.allow-run-programs"] {
+    for setting in ["mcp.allow-read-program-contents", "mcp.allow-run-and-profile-programs"] {
         paused.switch("mcp.dangerous-actions", setting, true).expect("the user switches the permission on");
     }
     paused.shell.fake_adapter.hold_next_answer(2, json!({"variables": [plain("wombatLate", "axolotl", "Pangolin")]}));
@@ -379,7 +379,7 @@ fn toggle_row_when_the_permission_is_switched_off_before_the_answer_should_give_
     // Act
     let opened = run_over(&paused, &client, "variables.toggle-row", &[("row", &paused.id_of("quokkaCart")), ("window", "locals")]);
     let is_asked = paused.wait_until(|waiting| waiting.parts_asked(2).len() == 1);
-    let switched_off = paused.switch("mcp.dangerous-actions", "mcp.allow-read-program-output", false);
+    let switched_off = paused.switch("mcp.dangerous-actions", "mcp.allow-read-program-contents", false);
     paused.program.answer_late();
     let has_come = paused.wait_until(|waiting| !waiting.row("wombatLate").is_null());
     let read = read_over(&paused, &client, LOCALS, Some(1_000));

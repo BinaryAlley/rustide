@@ -311,7 +311,7 @@ fn run_command_when_an_agents_command_leaves_a_dangerous_one_for_later_should_ne
             shell.run("test.later", &[]) == CommandOutcome::Completed
         };
         if is_switched_off {
-            shell.switch("mcp.allow-delete-files", false);
+            shell.switch("mcp.allow-delete-files-and-snapshots", false);
         }
         let early = shell.ran.borrow().len();
         drop(gate);
