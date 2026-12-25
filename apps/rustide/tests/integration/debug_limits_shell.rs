@@ -15,11 +15,15 @@ use std::{
 use gpui::{App, TestAppContext, VisualTestContext};
 use rustide::Workbench;
 use rustide_commands::{AgentAccess, CommandArguments, CommandId, CommandOrigin, CommandOutcome, PermissionNeed};
+use rustide_csharp::register_csharp;
 use rustide_debug_adapter::fixtures::{FakeDebugAdapter, FakeDebuggedProgram};
 use rustide_host_protocol::StartTarget;
 use rustide_testkit::link_folder;
-use rustide_user_interface::{AgentPermissions, CommandDispatcher, RUN_PROGRAMS, StatePart, StateRegistry, fixtures::expect_other_threads};
-use rustide_workspace::{HostLaunchOptions, fixtures::FakeHostProgram};
+use rustide_user_interface::{AgentPermissions, CommandDispatcher, LanguageHost, RUN_PROGRAMS, StatePart, StateRegistry, fixtures::expect_other_threads};
+use rustide_workspace::{
+    HostLaunchOptions,
+    fixtures::{FakeHostProgram, FakeLanguageHost},
+};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -75,8 +79,10 @@ pub(crate) struct DebugLimitsShell {
     pub(crate) fake_adapter: FakeDebugAdapter,
     /// What the application is made of.
     workbench: Workbench,
-    /// The program that stands for the language host and for the process of a build, when a session is to be started.
+    /// The program that reads the projects and stands for the process of a build, when a session is to be started.
     _host: Option<FakeHostProgram>,
+    /// The host of the language services, which answers nothing and never ends by itself.
+    _language_host: FakeLanguageHost,
     /// The folder that holds both folders; removed when the shell is dropped.
     root: TempDir,
 }
@@ -126,7 +132,9 @@ impl DebugLimitsShell {
         Ok((shell, program))
     }
 
-    /// Opens the solution in the folder `work` of `root`, with `host` as the language host, or one that cannot be started.
+    /// Opens the solution in the folder `work` of `root`, with `host` as the program that reads the projects, or one that cannot be started. The language
+    /// services have a host of their own that lives as long as the shell: `host` ends by itself, and the message about it would take the place of the one that
+    /// a test waits for in the status bar.
     ///
     /// # Errors
     ///
@@ -142,12 +150,20 @@ impl DebugLimitsShell {
         let workbench = context
             .update(|app| Workbench::create_with_debugger(app, options, git_that_reads_nothing(), fake_adapter.connector()))
             .map_err(|error| error.to_string())?;
+        let language_host = FakeLanguageHost::default();
+        context
+            .update(|app| {
+                LanguageHost::set(app, language_host.client());
+                // C# keeps the host that there was when it was registered.
+                register_csharp(app)
+            })
+            .map_err(|error| error.to_string())?;
         let opened = open_solution_as_a_person(&context, &root.path().join("work").join("Harbor.slnx"));
         if opened != CommandOutcome::Completed {
             return Err(format!("the solution does not open: {opened:?}"));
         }
         wait_until_loaded(&context, &workbench);
-        let shell = Self { context, fake_adapter, workbench, _host: host, root };
+        let shell = Self { context, fake_adapter, workbench, _host: host, _language_host: language_host, root };
         shell.settle();
         Ok(shell)
     }
