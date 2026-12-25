@@ -37,6 +37,8 @@ mod path_from_bytes;
 mod path_set;
 mod path_spelling;
 mod private_folder;
+#[cfg(windows)]
+mod process_handle;
 mod process_meter;
 mod process_tree;
 mod process_usage;
