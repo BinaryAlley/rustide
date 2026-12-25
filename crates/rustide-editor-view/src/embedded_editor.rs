@@ -126,10 +126,14 @@ struct InsideHost {
 
 /// The document whose text an embedded editor shows, or the embedded editor that read the file first.
 struct FollowedSource {
+    /// The editor of the document, or the embedded one.
+    source: WeakEntity<EditorView>,
     /// The version of that text which the embedded editor shows.
     version: TextVersion,
     /// Whether it is a document, and not an embedded editor that read the file.
     is_document: bool,
+    /// How many of the answers about the whole text that the editor had by then the embedded one has taken over (DIAG-012).
+    taken_answers: u64,
     /// Follow the document's changes and its closing.
     _subscriptions: [Subscription; 2],
 }
@@ -496,7 +500,10 @@ impl EditorView {
         let refusal = self.embedding.access().and_then(|access| access.check(self.file_path(), text.destination.as_ref()).err());
         let subscriptions = text.source.upgrade().map(|source| {
             [
-                context.observe(&source, |this, changed, observe_context| this.follow_source_change(&changed, observe_context)),
+                context.observe(&source, |this, changed, observe_context| {
+                    this.follow_source_change(&changed, observe_context);
+                    this.take_over_answers(&changed, observe_context);
+                }),
                 context.observe_release(&source, |this, _, release_context| this.read_file_again(release_context)),
             ]
         });
@@ -513,9 +520,22 @@ impl EditorView {
         let mut model = EditorModel::of_snapshot(text.snapshot.clone(), text.written_as.1, text.settings);
         let marked_block = kept.and_then(|place| place.put(&mut model));
         self.set_marked_block(marked_block);
-        self.set_followed(Some(FollowedSource { version: text.snapshot.version(), is_document: text.is_document, _subscriptions: subscriptions }));
+        self.set_followed(Some(FollowedSource {
+            source: text.source.clone(),
+            version: text.snapshot.version(),
+            is_document: text.is_document,
+            taken_answers: 0,
+            _subscriptions: subscriptions,
+        }));
         self.set_path_destination(text.destination, false);
         self.show_opened_text(Ok((model, text.written_as.0)), text.language_document, context);
+        // The document may be the one that opens this editor right now, and can be read when that is done.
+        let view = context.weak_entity();
+        context.defer(move |app| {
+            if let Some((editor, source)) = view.upgrade().zip(text.source.upgrade()) {
+                editor.update(app, |this, answers_context| this.take_over_answers(&source, answers_context));
+            }
+        });
     }
 
     /// Takes over which document's text this embedded editor shows.
@@ -553,6 +573,44 @@ impl EditorView {
             followed.version = version;
         }
         self.follow_text_change(before, top, context);
+    }
+
+    /// Takes over the unnecessary code and the diagnostics that the document `source` was told, when there was an answer since the last time (DIAG-012).
+    fn take_over_answers(&mut self, source: &Entity<Self>, context: &mut Context<'_, Self>) {
+        let Some(followed) = self.embedding.inside.as_mut().and_then(|inside| inside.followed.as_mut()) else { return };
+        let owner = source.read(context);
+        let Some(told) = owner.model().filter(|model| model.version() == followed.version && owner.whole_text_answers != followed.taken_answers) else {
+            return;
+        };
+        followed.taken_answers = owner.whole_text_answers;
+        let (unnecessary_code, diagnostics) = (told.unnecessary_code().to_vec(), told.diagnostics().cloned());
+        let Ok(model) = self.model_mut() else { return };
+        let version = model.version();
+        model.set_unnecessary_code(unnecessary_code, version);
+        if let Some(found) = diagnostics {
+            model.set_diagnostics(found, version);
+        }
+        self.follow_diagnostics_in_box(context);
+        context.notify();
+    }
+
+    /// Lets the editor whose text this one shows ask about the whole text with `follow`, when this one is on screen and has its colors, and returns whether
+    /// there is such an editor. The answer comes with a change of that editor (DIAG-012, SYNTAX-087).
+    pub(crate) fn let_owner_ask(&mut self, follow: fn(&mut Self, &mut Context<'_, Self>), context: &mut Context<'_, Self>) -> bool {
+        let is_waiting = self.visibility() == DocumentVisibility::Shown && self.has_colors_in_view();
+        if !self.wait_for_owner(is_waiting) {
+            return false;
+        }
+        let source = self.embedding.inside.as_ref().and_then(|inside| inside.followed.as_ref()).map(|followed| followed.source.clone());
+        if let Some(source) = source.filter(|_| is_waiting) {
+            // That editor may be the one that is changing this one right now.
+            context.defer(move |app| {
+                if let Err(error) = source.update(app, follow) {
+                    tracing::debug!(%error, "a document closed before it was asked about for a peek view");
+                }
+            });
+        }
+        true
     }
 
     /// Takes the whole text of the document `source` over anew.

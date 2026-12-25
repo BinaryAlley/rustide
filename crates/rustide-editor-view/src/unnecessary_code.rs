@@ -118,9 +118,12 @@ impl EditorView {
         })
     }
 
-    /// Asks the language service for the unnecessary code of the current text, as [`Self::follow_whole_text`] does. The fading that is there stays until the
-    /// answer.
+    /// Asks the language service for the unnecessary code of the current text, as [`Self::follow_whole_text`] does, or lets the editor of the document do it.
+    /// The fading that is there stays until the answer.
     pub(crate) fn follow_unnecessary_code(&mut self, context: &mut Context<'_, Self>) {
+        if self.let_owner_ask(Self::follow_unnecessary_code, context) {
+            return;
+        }
         let Some(version) = self.model().map(EditorModel::version) else { return };
         let about = AskedAbout { version, knowledge: LanguageKnowledge::change_count(context), edits_elsewhere: 0 };
         self.follow_whole_text::<UnnecessaryCodeQuestion>(about, context);

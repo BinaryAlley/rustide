@@ -69,6 +69,33 @@ fn update_when_a_follower_is_told_about_a_text_should_tell_the_document_nothing(
     assert!(follower.follower().is_follower(), "a follower of a follower follows the same owner");
 }
 
+/// Covers DIAG-012: the owner knows of a follower that waits until that one says otherwise or is gone.
+#[test]
+fn set_waiting_when_followers_wait_should_tell_the_owner_until_none_does() {
+    // Arrange
+    let service = FakeLanguageService::default();
+    let mut document = owner(&service);
+    let mut first = document.follower();
+    let mut second = first.follower();
+    let mut found = vec![document.has_waiting_followers()];
+
+    // Act
+    first.set_waiting(true);
+    second.set_waiting(true);
+    second.set_waiting(true);
+    found.push(document.has_waiting_followers());
+    first.set_waiting(false);
+    found.push(document.has_waiting_followers());
+    drop(second);
+    found.push(document.has_waiting_followers());
+    document.set_waiting(true);
+    found.push(document.has_waiting_followers());
+
+    // Assert
+    assert_eq!(found, [false, true, true, false, false]);
+    assert!(!first.has_waiting_followers(), "a follower asks for nobody");
+}
+
 #[test]
 fn find_symbol_locations_when_a_follower_asks_should_ask_about_the_text_the_owner_gave_last() {
     // Arrange

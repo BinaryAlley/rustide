@@ -30,7 +30,12 @@ enum DocumentRole {
     /// The one that keeps the document open and tells it about the text.
     Owner(Arc<Mutex<GivenDocument>>),
     /// One that asks about the text that the owner gave.
-    Follower(Weak<Mutex<GivenDocument>>),
+    Follower {
+        /// The document.
+        document: Weak<Mutex<GivenDocument>>,
+        /// A clone of the document's `waiting` while this follower waits for what only the owner asks.
+        waiting: Option<Arc<()>>,
+    },
 }
 
 /// A language document with the text that it was given last.
@@ -39,26 +44,43 @@ struct GivenDocument {
     document: Box<dyn LanguageDocument>,
     /// The text that it was given last.
     given: TextSnapshot,
+    /// Counts the followers that wait for what only the owner asks: each of them has a clone, which goes with it.
+    waiting: Arc<()>,
 }
 
 impl SharedLanguageDocument {
     /// Returns the owner of `document`, which was opened with the text `given`.
     pub(crate) fn owning(document: Box<dyn LanguageDocument>, given: TextSnapshot) -> Self {
-        Self { role: DocumentRole::Owner(Arc::new(Mutex::new(GivenDocument { document, given }))) }
+        Self { role: DocumentRole::Owner(Arc::new(Mutex::new(GivenDocument { document, given, waiting: Arc::default() }))) }
     }
 
     /// Returns a follower of the same document.
     pub(crate) fn follower(&self) -> Self {
         let document = match &self.role {
             DocumentRole::Owner(document) => Arc::downgrade(document),
-            DocumentRole::Follower(document) => Weak::clone(document),
+            DocumentRole::Follower { document, .. } => Weak::clone(document),
         };
-        Self { role: DocumentRole::Follower(document) }
+        Self { role: DocumentRole::Follower { document, waiting: None } }
     }
 
     /// Returns whether this one asks through the document of another editor.
     pub(crate) const fn is_follower(&self) -> bool {
-        matches!(self.role, DocumentRole::Follower(_))
+        matches!(self.role, DocumentRole::Follower { .. })
+    }
+
+    /// Notes whether this follower waits for what only the owner asks, about the whole text (DIAG-012). An owner waits for nobody.
+    pub(crate) fn set_waiting(&mut self, is_waiting: bool) {
+        if let DocumentRole::Follower { document, waiting } = &mut self.role {
+            *waiting = document.upgrade().filter(|_| is_waiting).map(|shared| Arc::clone(&shared.lock().waiting));
+        }
+    }
+
+    /// Returns whether a follower waits for what only this owner asks.
+    pub(crate) fn has_waiting_followers(&self) -> bool {
+        match &self.role {
+            DocumentRole::Owner(shared) => Arc::strong_count(&shared.lock().waiting) > 1,
+            DocumentRole::Follower { .. } => false,
+        }
     }
 
     /// Asks the document with `ask`, about `snapshot` as the owner and about the text that the owner gave last as a follower, or returns `None` for a follower
@@ -66,7 +88,7 @@ impl SharedLanguageDocument {
     fn ask<T>(&self, snapshot: &TextSnapshot, ask: impl FnOnce(&mut dyn LanguageDocument, &TextSnapshot) -> T) -> Option<T> {
         match &self.role {
             DocumentRole::Owner(shared) => Some(ask(shared.lock().document.as_mut(), snapshot)),
-            DocumentRole::Follower(shared) => {
+            DocumentRole::Follower { document: shared, .. } => {
                 let shared = shared.upgrade()?;
                 let mut shared = shared.lock();
                 let given = shared.given.clone();
@@ -92,7 +114,7 @@ impl LanguageDocument for SharedLanguageDocument {
     fn service_run(&self) -> u64 {
         match &self.role {
             DocumentRole::Owner(shared) => shared.lock().document.service_run(),
-            DocumentRole::Follower(shared) => shared.upgrade().map_or(0, |shared| shared.lock().document.service_run()),
+            DocumentRole::Follower { document: shared, .. } => shared.upgrade().map_or(0, |shared| shared.lock().document.service_run()),
         }
     }
 
@@ -100,7 +122,7 @@ impl LanguageDocument for SharedLanguageDocument {
         match &self.role {
             DocumentRole::Owner(shared) => shared.lock().document.complete(snapshot, caret, trigger),
             // The list belongs to the owner's text and caret, and a follower changes no text.
-            DocumentRole::Follower(_) => Box::pin(ready(Ok(None))),
+            DocumentRole::Follower { .. } => Box::pin(ready(Ok(None))),
         }
     }
 
@@ -144,28 +166,28 @@ impl LanguageDocument for SharedLanguageDocument {
         match &self.role {
             DocumentRole::Owner(shared) => shared.lock().document.has_formatter(),
             // A follower changes no text.
-            DocumentRole::Follower(_) => false,
+            DocumentRole::Follower { .. } => false,
         }
     }
 
     fn formats_after(&self, trigger: FormattingTrigger) -> bool {
         match &self.role {
             DocumentRole::Owner(shared) => shared.lock().document.formats_after(trigger),
-            DocumentRole::Follower(_) => false,
+            DocumentRole::Follower { .. } => false,
         }
     }
 
     fn format(&mut self, snapshot: &TextSnapshot, scope: FormattingScope, style: FormattingStyle) -> PendingFormatting {
         match &self.role {
             DocumentRole::Owner(shared) => shared.lock().document.format(snapshot, scope, style),
-            DocumentRole::Follower(_) => Box::pin(ready(Err(LanguageServiceError::Outdated))),
+            DocumentRole::Follower { .. } => Box::pin(ready(Err(LanguageServiceError::Outdated))),
         }
     }
 
     fn describe_completion(&mut self, item: rustide_language::CompletionItemId) -> rustide_language::PendingDescription {
         match &self.role {
             DocumentRole::Owner(shared) => shared.lock().document.describe_completion(item),
-            DocumentRole::Follower(_) => Box::pin(ready(Err(LanguageServiceError::Outdated))),
+            DocumentRole::Follower { .. } => Box::pin(ready(Err(LanguageServiceError::Outdated))),
         }
     }
 
@@ -177,7 +199,7 @@ impl LanguageDocument for SharedLanguageDocument {
     ) -> rustide_language::PendingCommit {
         match &self.role {
             DocumentRole::Owner(shared) => shared.lock().document.commit_completion(snapshot, item, commit_character),
-            DocumentRole::Follower(_) => Box::pin(ready(Err(LanguageServiceError::Outdated))),
+            DocumentRole::Follower { .. } => Box::pin(ready(Err(LanguageServiceError::Outdated))),
         }
     }
 }

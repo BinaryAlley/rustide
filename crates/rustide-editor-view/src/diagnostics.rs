@@ -77,9 +77,13 @@ impl EditorView {
         })
     }
 
-    /// Asks the language service for the diagnostics of the current text, as [`Self::follow_whole_text`] does. Those that are there stay until the answer.
+    /// Asks the language service for the diagnostics of the current text, as [`Self::follow_whole_text`] does, or lets the editor of the document do it. Those
+    /// that are there stay until the answer.
     pub(crate) fn follow_diagnostics(&mut self, context: &mut Context<'_, Self>) {
         self.count_edits(context);
+        if self.let_owner_ask(Self::follow_diagnostics, context) {
+            return;
+        }
         if let Some(about) = self.diagnostics_asked_about(context) {
             self.follow_whole_text::<DiagnosticsQuestion>(about, context);
         }

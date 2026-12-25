@@ -80,14 +80,15 @@ pub(crate) trait WholeTextQuestion: 'static {
 
 impl EditorView {
     /// Asks the language service a question about the current text once for each `about`: when the document is on screen, has its colors, and what was edited
-    /// has stayed still for [`QUIET_TIME`] (SYNTAX-087). Something newer cancels the request under way. What was answered before stays until the answer. Does
-    /// nothing for a file that no language service serves.
+    /// has stayed still for [`QUIET_TIME`] (SYNTAX-087), or when a peek view that shows the document is so (DIAG-012). Something newer cancels the request
+    /// under way. What was answered before stays until the answer. Does nothing for a file that no language service serves.
     pub(crate) fn follow_whole_text<Question: WholeTextQuestion>(&mut self, about: AskedAbout, context: &mut Context<'_, Self>) {
         if !self.has_language_document() {
             return;
         }
         self.note_what_is_asked_about::<Question>(about, context);
-        if Question::request_of(self).progress != RequestProgress::Due || self.visibility() != DocumentVisibility::Shown || !self.has_colors_in_view() {
+        let can_ask = (self.visibility() == DocumentVisibility::Shown && self.has_colors_in_view()) || self.has_waiting_followers();
+        if Question::request_of(self).progress != RequestProgress::Due || !can_ask {
             return;
         }
         let service_run = self.service_run();
@@ -101,7 +102,7 @@ impl EditorView {
             }
             let asked = view.update(task_context, |this, _| {
                 // What waited to be repeated can wait until the document is shown.
-                if this.visibility() != DocumentVisibility::Shown {
+                if this.visibility() != DocumentVisibility::Shown && !this.has_waiting_followers() {
                     Question::request_of(this).progress = RequestProgress::Due;
                     return None;
                 }
@@ -169,6 +170,7 @@ impl EditorView {
                 request.progress = RequestProgress::Answered;
                 request.failed = FailedRequests::default();
                 Question::take(self, found, about.version, context);
+                self.whole_text_answers = self.whole_text_answers.saturating_add(1);
                 context.notify();
             }
             Err(error) => {

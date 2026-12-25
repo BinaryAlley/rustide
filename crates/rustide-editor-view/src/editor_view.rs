@@ -224,6 +224,8 @@ pub struct EditorView {
     pub(crate) unnecessary_code: UnnecessaryCodeRequests,
     /// The request for the errors, warnings and messages.
     pub(crate) diagnostics: DiagnosticsRequests,
+    /// How many questions about the whole text were answered, so that a peek view that shows it sees when there is something new (DIAG-012).
+    pub(crate) whole_text_answers: u64,
     /// The dialog that asks for a line number, while it is open.
     pub(crate) go_to_line: Option<GoToLineForm>,
     /// How often the user has clicked into the text.
@@ -505,6 +507,7 @@ impl EditorView {
                 inheritance_menu: None,
                 unnecessary_code: UnnecessaryCodeRequests::new(context),
                 diagnostics: DiagnosticsRequests::default(),
+                whole_text_answers: 0,
                 go_to_line: None,
                 click_count: 0,
                 navigation: NavigationBarState::new(context),
@@ -839,6 +842,18 @@ impl EditorView {
     /// Returns whether the language service's view of the document is this editor's own.
     pub(crate) fn owns_language_document(&self) -> bool {
         self.semantics.as_ref().is_some_and(|semantics| !semantics.document.is_follower())
+    }
+
+    /// Notes whether this editor waits for what only the owner of the language document asks, and returns whether another editor is the owner.
+    pub(crate) fn wait_for_owner(&mut self, is_waiting: bool) -> bool {
+        let Some(semantics) = self.semantics.as_mut().filter(|semantics| semantics.document.is_follower()) else { return false };
+        semantics.document.set_waiting(is_waiting);
+        true
+    }
+
+    /// Returns whether an editor that shows this document's text elsewhere waits for what only this one asks.
+    pub(crate) fn has_waiting_followers(&self) -> bool {
+        self.semantics.as_ref().is_some_and(|semantics| semantics.document.has_waiting_followers())
     }
 
     /// Returns where the path was found to lead when the file was read.
@@ -2163,6 +2178,7 @@ impl rustide_user_interface::DocumentView for EditorView {
                 self.pause_inheritance();
                 self.pause_symbol();
                 self.close_information(context);
+                self.wait_for_owner(false);
                 // A request that waits to be repeated after a failure can wait until the document is shown.
                 if let Some(semantics) = self.semantics.as_mut().filter(|semantics| !semantics.is_sent && semantics.failed.are_there()) {
                     semantics.drop_request();
