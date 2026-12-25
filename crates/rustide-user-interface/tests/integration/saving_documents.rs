@@ -4,7 +4,9 @@
 use std::{cell::RefCell, path::PathBuf, rc::Rc};
 
 use rustide_commands::{AgentConnectionId, CommandArguments, CommandId, CommandOrigin, CommandOutcome};
-use rustide_user_interface::{CommandDispatcher, DELETE_FILES, EXIT_RUSTIDE, SaveProblem, SavePurpose, SavedDocuments, StatusMessage, save_documents};
+use rustide_user_interface::{
+    CommandDispatcher, DELETE_FILES, DISCARD_UNSAVED_WORK, EXIT_RUSTIDE, SaveProblem, SavePurpose, SavedDocuments, StatusMessage, save_documents,
+};
 use serde_json::Value;
 
 use crate::file_command_shell::{FileCommandShell, UNTOUCHED};
@@ -136,7 +138,7 @@ fn save_documents_when_the_purpose_refuses_an_answer_should_keep_the_question_op
     let ended = save_all(&shell, purpose);
 
     // Act
-    let refused = answer_as(&shell, AGENT, &[DELETE_FILES.name], "save-mine");
+    let refused = answer_as(&shell, AGENT, &[DISCARD_UNSAVED_WORK.name], "load");
     let after_refusal = (ended.borrow().is_none(), shell.changes_and_saves(&first));
     let cancelled = answer_as(&shell, AGENT, &[], "cancel");
 

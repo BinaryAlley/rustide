@@ -81,7 +81,7 @@ impl SolutionSaves {
             let present = match fs::read(path) {
                 Ok(present) => present,
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                    path.parent().map_or(Ok(()), fs::create_dir_all).map_err(|error| unwritable(path, &error))?;
+                    path.parent().map_or(Ok(()), fs::create_dir_all).map_err(|cause| unwritable(path, &cause))?;
                     self.write_content(path, &content)?;
                     return Ok(FileSave::Saved(FileMark::of(&content)));
                 }
