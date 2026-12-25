@@ -181,6 +181,10 @@ These say what the requirements above leave open, for Locals and Autos, and what
   next pause for a row that is still open. They come 100 at a time. While there are more, the last row below the value
   says how many of them are shown, and opening it fetches the next 100. A row that was opened so far is fetched so far
   again at the next pause. Nothing waits for an answer.
+  - A part ends with the debugger's answer, also when that holds fewer members than were asked for: the rest is asked for when the user opens the
+    last row, because each request can run code of the program (decision, 2026-12-25). An answer without members ends the list.
+  - Of the variables of a frame at most 10,000 are kept, and at most 100 groups of them, each group once. The last row says that there are more, and it
+    cannot be opened (decision, 2026-12-25).
 - **VARIABLES-062** (stage 1) — **While something is fetched** (decision): the rows of the pause before stay in their
   place, dimmed, until the new ones are there, each opened value by itself. Without earlier rows there is one that says
   "Loading...". When the debugger refuses, a row says why in its place; for all variables of the frame it is the text in
@@ -209,7 +213,10 @@ These say what the requirements above leave open, for Locals and Autos, and what
 - **VARIABLES-067** (stage 1) — **Keys and mouse** (decision, as in other trees of Rustide): a click selects, with Ctrl and
   Shift several; a click on the triangle, a double click, Enter, Right and Left open and close a row. **Copy** puts a line
   for each selected row on the clipboard, in the order of the list, with name, value and type separated by tabs; **Copy
-  Value** the values alone. Values are copied whole, also where the row cuts them off. **Collapse Parent** closes the row
+  Value** the values alone. Values are copied whole, also where the row cuts them off. In what Copy gives, a line break, a tab or another
+  control character inside of a name, a value or a type is a space, so that a row is one line with three columns; Copy Value gives a single value as it is,
+  and of several values each in one line (decision, 2026-12-25). Rows and states show such characters as spaces too, and marks that turn the direction of
+  writing are left out of names and types there. **Collapse Parent** closes the row
   that the selected one is below, and selects it.
 - **VARIABLES-068** (stage 1) — **What is kept** (decision): the columns of all variables windows as one setting,
   `debug.variables-columns`. Open rows and what is selected are not kept over a session. Both windows are closed at

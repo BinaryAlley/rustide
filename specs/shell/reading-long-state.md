@@ -28,7 +28,8 @@ over 16 MiB are refused. An agent has to be able to read any row a human can scr
 - **LONGSTATE-012** — An answer never holds more than 1,000 items. A larger `count` is answered with 1,000 items and is
   not an error, because the answer says how many it holds. A `count` of 0 returns no items and the other fields.
   When long items would make the answer too large to send, it holds fewer, but at least one, so that reading on from
-  there gives every item (decision, 2026-12-19).
+  there gives every item (decision, 2026-12-19). Too large is a list of more than 4 MiB as text; an item that is larger by itself is given with its long
+  texts cut off at 1 MiB in all, and says so with `isCutOff` (decision, 2026-12-25). This holds for every long state, by the one mechanism.
 - **LONGSTATE-013** — A `start` at or past the end returns no items and is not an error: the list may have become
   shorter since the last read.
 - **LONGSTATE-014** — A `start` or `count` that is not a whole number of 0 or more is refused with a message that names
