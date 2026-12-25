@@ -116,3 +116,7 @@ fn send(events: &Sender<ProgramListingEvent>, event: ProgramListingEvent) {
         tracing::debug!("nobody waits for the list of programs any more");
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/program_listing.rs"]
+mod tests;
