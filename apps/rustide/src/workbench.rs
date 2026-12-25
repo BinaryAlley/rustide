@@ -194,9 +194,15 @@ const CONSOLE_HOOK: &str = "Rustide.ConsoleHook.dll";
 /// this executable, and the startup hook stands beside the language host. Only the two executables call this, before anything else is set up, so that no test
 /// opens a window.
 pub fn use_real_console_windows(app: &mut App) {
-    let Some(host) = console_host().filter(|_| can_show_console_window()) else { return };
-    let hook = HostLaunchOptions::from_environment().host_assembly_path().with_file_name(CONSOLE_HOOK);
-    use_console_windows(app, ConsoleWindowOpener::new(host, hook, show_console_window));
+    if let Some((host, hook)) = console_window_files().filter(|_| can_show_console_window()) {
+        use_console_windows(app, ConsoleWindowOpener::new(host, hook, show_console_window));
+    }
+}
+
+/// Returns where the console host and the startup hook stand, as the scripts in `build/` put them; `None` when the system does not tell where this executable
+/// is.
+fn console_window_files() -> Option<(PathBuf, PathBuf)> {
+    Some((console_host()?, HostLaunchOptions::from_environment().host_assembly_path().with_file_name(CONSOLE_HOOK)))
 }
 
 /// Starts the desktop Rustide in `app`: creates the workbench, listens for agents attaching while the user has MCP on (publishing where in `endpoint_file`),
@@ -324,3 +330,7 @@ pub fn assets_folder() -> PathBuf {
         PathBuf::from,
     )
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/workbench.rs"]
+mod tests;

@@ -52,6 +52,7 @@ const STATES: &[&str] = &[
     "debug.breakpoint-settings",
     "debug.breakpoints",
     "debug.call-stack",
+    "debug.console",
     "debug.diagnostic-events",
     "debug.diagnostic-memory",
     "debug.diagnostic-processor",

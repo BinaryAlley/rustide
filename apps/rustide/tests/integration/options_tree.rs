@@ -58,9 +58,13 @@ const EDITOR_SETTINGS: [&str; 39] = [
     "editor.view-zero-width-characters",
 ];
 
+/// The setting that closes the console window of a debugged program, which there is on Windows alone (OPTDEBUG-033).
+const CLOSE_CONSOLE: &str = "debug.close-console-when-stopped";
+
 /// The settings of the debugger that work, in the order of their names (OPTDEBUG-001).
-const DEBUGGER_SETTINGS: [&str; 14] = [
+const DEBUGGER_SETTINGS: [&str; 15] = [
     "debug.bring-to-front-on-pause",
+    CLOSE_CONSOLE,
     "debug.confirm-delete-all-breakpoints",
     "debug.diagnostic-tools",
     "debug.highlight-statements",
@@ -732,7 +736,7 @@ fn options_settings_when_read_should_name_the_page_only_of_the_settings_that_are
         "csharp.format-when-typing",
     ]
     .into_iter()
-    .chain(DEBUGGER_SETTINGS)
+    .chain(DEBUGGER_SETTINGS.into_iter().filter(|name| cfg!(windows) || *name != CLOSE_CONSOLE))
     .chain(["docking.close-button-affects-active-tool-window-only", "documents.reopen-with-solution", ASK_BEFORE_GLOBAL_UNDO])
     .chain(EDITOR_SETTINGS)
     .chain([
