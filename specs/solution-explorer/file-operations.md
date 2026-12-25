@@ -360,7 +360,7 @@ operations must look and work the same.
   entry lies in a file that the project imports, which other projects may use too, nothing happens, and the status bar
   names that file: "Customer.cs is named in Directory.Build.props. Change it there first." (decision).
 - **FILEOP-093** (stage 4) — Paths are written the way the file does already, with `\` or `/`, and with `\` where there
-  is no example (decision).
+  is no example (decision). In a `.slnx` file it is `/` where there is no example, as the SDK writes it (decision, 2026-12-26).
 - **FILEOP-094** (stage 4) — **The project file is open with unsaved edits.** Rustide asks before anything happens:
   "Sample.Library.csproj has unsaved edits, and this operation changes the file." with the buttons "Save and Continue"
   and "Cancel", the default (decision). Without unsaved edits the open document follows as OUTSIDE-011 says. If the

@@ -221,12 +221,34 @@ of this project). Labels in quotes are the observed ones. The examples use a sol
   relative path to it (observed). The solution file is written as NEWPROJ-044 says.
 - **NEWPROJ-051** (stage 1) — A project that is in the solution already is refused with a message that names it; the picker stays open for another choice
   (observed).
+- **NEWPROJ-063** (stage 1) — **The picker** (decision, 2026-12-26) has "Add" on its button. The program's toolkit gives a picker neither a title nor a
+  filter, so every file can be chosen there, and Rustide says no afterwards. Projects are files with the endings `.csproj`, `.vbproj`, `.fsproj`,
+  `.vcxproj`, `.esproj`, `.sqlproj` and `.shproj`, in any letter case. The solution gets the first four as projects that a build of the solution
+  builds; the others are only in it, as the .NET SDK adds them (tried with 11.0.101).
+- **NEWPROJ-064** (stage 1) — **What is refused** (decision, 2026-12-26): a file that is none of those, one that is not there, a project that is in the
+  solution already, however its path is written, and one with the name of another project of the solution. The status bar says which and why, and for a
+  person the picker opens again. Nothing was written then, and nobody was asked anything.
+- **NEWPROJ-065** (stage 1) — **Where it goes** (decision, 2026-12-26). File > Add and the menu of the solution add to the solution itself, the menu of a solution
+  folder to that folder. A solution folder that is gone by then is a reason to refuse.
+- **NEWPROJ-066** (stage 1) — **When it can be done** (decision, 2026-12-26): while a solution is open, and neither a build runs, nor a program is being debugged,
+  nor another project is being added. Otherwise the rows are disabled. No build starts while a project is being added. If the solution is closed meanwhile,
+  nothing more is written.
+- **NEWPROJ-067** (stage 1) — **Afterwards** (decision, 2026-12-26). The tree shows the project as loading at once, and as one that could not be loaded when that
+  fails: it is in the solution all the same. Its configurations are in the Configuration Manager; what else is unsaved there stays so. The status
+  bar says that the project was added. Until packages are restored by themselves (RESTORE-041), it adds that the next build
+  restores its packages.
 
 ### Agents
 
 - **NEWPROJ-055** (stage 1) — **Commands** (AGENTS.md rules 22, 61 and 63; decision): `file.new-project` and `file.add-new-project` open the dialog without parameters, and
   create without it when they are given the kind, the name, the location and the options. They check the same rules and give the reason
   when one is broken. `file.add-existing-project` takes a path. The kinds with their options are a state that can be read.
+- **NEWPROJ-068** (stage 1) — **Adding an existing project by command** (decision, 2026-12-26). `file.add-existing-project` takes `path`, which counts from the
+  solution's folder when it is not absolute, and `folder`, the names of the solution folders from the top with `/` between them. Without
+  `path` the picker opens, which only a person can answer, so an agent gets an error. The command returns the number of the
+  addition. The state `new-project.additions` has the last ones with their numbers: the project, whether it is running, succeeded, was cancelled or
+  failed, and what the status bar says about it. An agent needs Open Solutions, because loading a project runs what is in its file (ADR 0006), and both
+  the project and the solution file have to be in its folders: by their names, and by where the names lead on the disk (NEWPROJ-056).
 - **NEWPROJ-056** (stage 1) — **Limits for agents** (rule 63; decision). A new solution closes the open one and so needs Open Solutions, as opening one does
   (RECENTSLN-007). A project is added only inside the folder of the solution or a folder that was passed on the command line. A kind of
   project that would run a program of its own after it was created is created without running it, for people and agents alike, and the
