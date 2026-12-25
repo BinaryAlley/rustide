@@ -74,6 +74,8 @@ pub(crate) struct InformationBox {
     shown: Option<SymbolInformation>,
     /// The diagnostics that the box shows behind that, or alone (DIAG-030, DIAG-031).
     pub(crate) diagnostics: Option<SymbolInformation>,
+    /// Whether diagnostics that are found at the place asked about open the box: the pointer has rested there, and the name has no value (DIAG-031).
+    pub(crate) waits_for_diagnostics: bool,
     /// The value that the box shows in place of all that (VARIABLES-100).
     pub(crate) value: Option<PointedValue>,
     /// Waits for the pointer to rest and then for the answer. Dropping it cancels the request.
@@ -251,6 +253,7 @@ impl EditorView {
         let was_open = self.information.is_open();
         self.information.shown = None;
         self.information.diagnostics = None;
+        self.information.waits_for_diagnostics = false;
         self.information.value = None;
         if was_open {
             context.notify();
@@ -466,6 +469,7 @@ impl EditorView {
                 if !this.is_symbol_wanted(asked_context) {
                     return None;
                 }
+                this.information.waits_for_diagnostics = true;
                 this.show_diagnostics_in_box(asked_context);
                 this.request_information()
             });

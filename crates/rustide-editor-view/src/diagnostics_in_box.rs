@@ -24,10 +24,16 @@ impl EditorView {
         }
     }
 
-    /// Takes the box away when an answer has changed the diagnostics at its place (DIAG-032).
+    /// Takes the box away when an answer has changed the diagnostics at its place (DIAG-032), and opens it when none is open where the pointer has rested or
+    /// the command has asked, and the answer has found some there (DIAG-031).
     pub(crate) fn follow_diagnostics_in_box(&mut self, context: &mut Context<'_, Self>) {
-        if self.information.is_open() && self.information.value.is_none() && self.information.diagnostics != self.diagnostics_asked_for() {
-            self.close_information(context);
+        if self.information.is_open() {
+            if self.information.value.is_none() && self.information.diagnostics != self.diagnostics_asked_for() {
+                self.close_information(context);
+            }
+        } else if self.information.waits_for_diagnostics {
+            self.follow_information(context);
+            self.show_diagnostics_in_box(context);
         }
     }
 
