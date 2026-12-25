@@ -4,6 +4,9 @@ use std::ops::Range;
 
 use quick_xml::{Reader, events::Event};
 
+/// The character that some programs write at the beginning of a file to tell its encoding.
+const BYTE_ORDER_MARK: char = '\u{feff}';
+
 /// Where the parts of a project file stand in its text that matter for its project references. All places are ranges of bytes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ProjectLayout {
@@ -63,13 +66,16 @@ impl ProjectLayout {
     ///
     /// Returns why `text` is no project file.
     pub(crate) fn of(text: &str) -> Result<Self, String> {
-        let mut reader = Reader::from_str(text);
+        // The reader leaves a mark at the beginning out without counting it, so it does not get one.
+        let source = text.trim_start_matches(BYTE_ORDER_MARK);
+        let mark_length = text.len() - source.len();
+        let mut reader = Reader::from_str(source);
         let mut layout = Self { root: 0..0, root_content: None, children: Vec::new(), first_grandchild: None, groups: Vec::new() };
         let mut open: Vec<OpenElement> = Vec::new();
         loop {
-            let start = position(&reader);
+            let start = mark_length + position(&reader);
             let event = reader.read_event().map_err(|error| format!("at byte {}: {error}", reader.error_position()))?;
-            let place = start..position(&reader);
+            let place = start..mark_length + position(&reader);
             match event {
                 Event::Start(element) => layout.open(text, place, element.name().as_ref(), &mut open)?,
                 Event::Empty(element) => {

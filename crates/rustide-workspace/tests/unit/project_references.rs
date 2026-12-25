@@ -355,3 +355,22 @@ fn parse_when_the_text_is_no_project_should_say_which_file_is_wrong() {
 fn system_break() -> &'static str {
     rustide_text::LineEnding::of_system().as_str()
 }
+
+/// Covers REFS-007: a byte order mark that was left at the beginning of the text moves nothing.
+#[test]
+fn with_change_when_the_text_begins_with_a_byte_order_mark_should_change_it_as_without_one() {
+    // Arrange
+    let folder = Path::new("water");
+    let text = "<Project>\n  <ItemGroup>\n    <ProjectReference Include=\"../b/b.csproj\" />\n  </ItemGroup>\n</Project>\n";
+    let changed = |text: &str| {
+        let references = ProjectReferences::parse(&folder.join("a").join("a.csproj"), text)?;
+        references.with_change(&[folder.join("c").join("c.csproj")], &[folder.join("b").join("b.csproj")])
+    };
+
+    // Act
+    let (without_mark, with_mark) = (changed(text), changed(&format!("\u{feff}{text}")));
+
+    // Assert
+    assert!(without_mark.as_ref().is_ok_and(|written| written.contains("c.csproj")), "{without_mark:?}");
+    assert_eq!(with_mark.ok(), without_mark.ok().map(|written| format!("\u{feff}{written}")));
+}
