@@ -23,6 +23,7 @@ mod exception_selection;
 #[cfg(any(test, feature = "fixtures"))]
 #[path = "../tests/fixtures/fixtures.rs"]
 pub mod fixtures;
+mod held_breakpoint_error;
 mod incoming_message;
 mod launch_request;
 mod left_out_event;

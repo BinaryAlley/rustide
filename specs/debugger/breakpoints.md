@@ -263,7 +263,8 @@ those of [running-and-stepping.md](running-and-stepping.md).
   one after a few seconds, so none holds the program up for ever. One that fails, is given up, or is to be true and is
   neither true nor false pauses the program (documentation, for a condition that is not valid). The status bar then says
   that a condition or a message could not be evaluated and that the output "Debug" tells why, without the expression, and the
-  output "Debug" has the reason of the debugger.
+  output "Debug" has the reason of the debugger, once: what the debugger writes about it on the error stream besides is left out. A program that writes
+  such words itself keeps its text (decision, 2026-12-25).
 - **BREAKPOINT-084** (stage 2) — **What a message holds** (documentation for the names and the braces; decision for the
   rest). `{expression}` becomes the value as the debugger writes it; `{{` and `}}` are a brace. `$FUNCTION` is the function,
   `$CALLER` the one that called it, `$CALLSTACK` the functions from the newest on, with " < " between them, `$TID` and `$TNAME`

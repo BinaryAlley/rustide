@@ -2,6 +2,7 @@
 
 use std::{
     io::{self, BufReader, Read, Write},
+    iter,
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::{
@@ -15,11 +16,11 @@ use std::{
 
 use async_channel::TryRecvError;
 use rustide_platform::ProcessTree;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::{
     ANSWER_TIME_LIMIT, AdapterConnection, AdapterRequest, AdapterResponse, DebugAdapterClient, DebugAdapterError, DebugAdapterEvent, DebugAdapterLaunchOptions,
-    DebuggedThread, DebuggedThreadId, LeftOutEvent, MAXIMUM_MESSAGE_LENGTH, PauseReason, START_TIME_LIMIT,
+    DebuggedThread, DebuggedThreadId, LeftOutEvent, MAXIMUM_MESSAGE_LENGTH, OutputCategory, PauseReason, START_TIME_LIMIT,
     adapter_connection::end_adapter,
     fixtures::{FakeDebugAdapter, ReceivedMessage},
 };
@@ -795,6 +796,92 @@ fn is_debugger_gone_when_the_debugger_is_no_process_should_say_gone_once_it_stop
     assert!(process.is_some(), "the client starts the debugger");
     assert!(!is_gone_while_it_runs, "a debugger that runs is not gone");
     assert!(is_gone);
+}
+
+/// The words with which the debugger tells a second time, as text on the error stream, why it could not evaluate a condition.
+const TOLD_TWICE: &str = "Breakpoint error: error CS0103: The name 'missing' does not exist - shop/Cart.cs:22\n";
+
+/// Returns what the debugger says of a breakpoint when it could not evaluate its condition for the reason `message`.
+fn failed_condition(message: &str) -> Value {
+    json!({"reason": "changed", "breakpoint": {"id": 1, "line": 22, "verified": true, "message": message}})
+}
+
+/// Returns the events that a client reports for `sent`, the events of the debugger with their bodies, and for one more that ends the list.
+fn events_for(sent: &[(&str, Value)]) -> Vec<DebugAdapterEvent> {
+    let fake_adapter = FakeDebugAdapter::default();
+    let client = fake_adapter.client();
+    let events = client.events();
+    let mut process = fake_adapter.next_start().expect("the client starts the debugger");
+    for (name, body) in sent {
+        process.send_event(name, body).expect("the client reads");
+    }
+    process.send_event("thread", &json!({"reason": "started", "threadId": 99})).expect("the client reads");
+    let last = DebugAdapterEvent::ThreadStarted { thread_id: DebuggedThreadId::new(99) };
+    iter::from_fn(|| fake_adapter.next_event(&events)).take_while(|event| *event != last).collect()
+}
+
+/// Covers BREAKPOINT-083: why a condition could not be evaluated is reported once, although the debugger writes it as text, too.
+#[test]
+fn events_when_the_debugger_writes_the_error_of_a_condition_should_tell_it_once() {
+    // Act
+    let reported = events_for(&[
+        ("output", json!({"category": "stderr", "output": TOLD_TWICE})),
+        ("breakpoint", failed_condition("error CS0103: The name 'missing' does not exist")),
+    ]);
+
+    // Assert
+    assert!(matches!(reported.as_slice(), [DebugAdapterEvent::BreakpointChanged { .. }]), "reported: {reported:?}");
+}
+
+/// Covers BREAKPOINT-083: text that only looks like such an error is the program's own and stays, in its place among the other events: when something else
+/// follows it, when it is not on the error stream, and when it does not begin so.
+#[test]
+fn events_when_a_program_writes_what_looks_like_such_an_error_should_keep_it() {
+    let reason = "error CS0103: The name 'missing' does not exist";
+    let paused = ("stopped", json!({"reason": "step", "threadId": 1, "allThreadsStopped": true}));
+    let cases = [
+        ("a pause follows", "stderr", TOLD_TWICE.to_owned(), paused),
+        ("another error follows", "stderr", TOLD_TWICE.to_owned(), ("breakpoint", failed_condition("error CS1002: ; expected"))),
+        ("an empty message follows", "stderr", TOLD_TWICE.to_owned(), ("breakpoint", failed_condition(""))),
+        ("the same text follows", "stderr", TOLD_TWICE.to_owned(), ("output", json!({"category": "stderr", "output": "more"}))),
+        ("it is no error stream", "stdout", TOLD_TWICE.to_owned(), ("breakpoint", failed_condition(reason))),
+        ("it begins otherwise", "stderr", format!("Shop: {TOLD_TWICE}"), ("breakpoint", failed_condition(reason))),
+    ];
+    for (case, category, text, next) in cases {
+        // Act
+        let reported = events_for(&[("output", json!({"category": category, "output": text})), next]);
+
+        // Assert
+        let [DebugAdapterEvent::Output { text: kept, .. }, _] = reported.as_slice() else { panic!("{case}: {reported:?}") };
+        assert_eq!(*kept, text, "{case}");
+    }
+}
+
+/// Covers BREAKPOINT-083: such text of a program is reported also when nothing follows it, and when the debugger is gone after it, before that is reported.
+#[test]
+fn events_when_nothing_follows_what_looks_like_such_an_error_should_report_it() {
+    for is_gone in [false, true] {
+        // Arrange
+        let fake_adapter = FakeDebugAdapter::default();
+        let client = fake_adapter.client();
+        let events = client.events();
+        let mut process = fake_adapter.next_start().expect("the client starts the debugger");
+
+        // Act
+        process.send_event("output", &json!({"category": "stderr", "output": TOLD_TWICE})).expect("the client reads");
+        let kept_process = if is_gone {
+            process.exit();
+            None
+        } else {
+            Some(process)
+        };
+        let reported = fake_adapter.next_event(&events);
+
+        // Assert
+        let expected = DebugAdapterEvent::Output { category: OutputCategory::StandardError, text: TOLD_TWICE.to_owned() };
+        assert_eq!(reported, Some(expected), "is gone: {is_gone}");
+        assert_eq!(kept_process.is_none(), is_gone);
+    }
 }
 
 /// Covers DEBUGRUN-029: nothing is left of a debugger that could not be started.

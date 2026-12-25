@@ -20,6 +20,7 @@ use crate::{
     MessageFromAdapter, PendingAdapterResponse,
     adapter_connection::end_adapter,
     encode_refusal, encode_request,
+    held_breakpoint_error::HeldBreakpointError,
     incoming_message::IncomingMessage,
     long_message::LongMessage,
     message_codec::{decode_shallow_message, read_incoming_message},
@@ -57,6 +58,9 @@ pub const START_TIME_LIMIT: Duration = Duration::from_mins(1);
 /// fails its request with [`DebugAdapterError::MessageTooLarge`], and an event is sent as [`DebugAdapterEvent::MessageLeftOut`].
 /// While such a message arrives, the time of every request that waits counts anew from each piece. A message whose lists and objects lie more than 128 deep in
 /// each other is taken in the same way, with [`DebugAdapterError::MessageNestedTooDeeply`] and [`DebugAdapterEvent::DeepMessageLeftOut`].
+///
+/// What the debugger could not evaluate of a breakpoint it tells twice, as text on the error stream and as a change of the breakpoint; only the second is
+/// reported (BREAKPOINT-083). A program that writes such text itself keeps it: it is reported with the next event, or after a moment without one.
 #[derive(Debug, Clone)]
 pub struct DebugAdapterClient {
     /// The queue of messages to write, which the writer thread empties; the thread ends when every clone is dropped.
@@ -90,6 +94,8 @@ struct ClientState {
     answer_time_limit: Duration,
     /// Where the client's events go.
     events: Sender<DebugAdapterEvent>,
+    /// Text that is reported only when the next event does not tell the same.
+    held_error: Option<HeldBreakpointError>,
     /// Wakes the thread that watches the time limits, when a time begins to count or the debugger stops.
     time_limit_watch: mpsc::Sender<()>,
     /// The queue of the writer thread, to tell it that the debugger stopped.
@@ -100,7 +106,39 @@ impl ClientState {
     /// Returns when the first of the times that count now is over; `None` while none does.
     fn earliest_deadline(&self) -> Option<Instant> {
         let writer_deadline = self.writer_step.as_ref().map(|step| step.deadline);
-        self.waiting.values().filter_map(|waiting| waiting.deadline).chain(writer_deadline).min()
+        let held_deadline = self.held_error.as_ref().map(HeldBreakpointError::deadline);
+        self.waiting.values().filter_map(|waiting| waiting.deadline).chain(writer_deadline).chain(held_deadline).min()
+    }
+
+    /// Reports `event` to the listeners, after the text that was held for it when that says something else.
+    fn report(&mut self, event: DebugAdapterEvent) {
+        if let Some(held) = self.held_error.take_if(|held| !held.is_told_by(&event)) {
+            self.send(held.into_event());
+        }
+        match HeldBreakpointError::of(event, Instant::now()) {
+            Ok(held) => {
+                self.held_error = Some(held);
+                self.wake_time_limit_watch();
+            }
+            Err(other) => {
+                self.held_error = None;
+                self.send(other);
+            }
+        }
+    }
+
+    /// Reports the text that is held when it has waited long enough at `now` for an event that tells the same.
+    fn report_waited(&mut self, now: Instant) {
+        if let Some(held) = self.held_error.take_if(|held| held.deadline() <= now) {
+            self.send(held.into_event());
+        }
+    }
+
+    /// Sends `event` to the listeners.
+    fn send(&self, event: DebugAdapterEvent) {
+        if self.events.try_send(event).is_err() {
+            tracing::debug!("nobody listens to the debugger's events");
+        }
     }
 
     /// Returns what the debugger did not do in time, as the reason to give it up; `None` when no time is over at `now`.
@@ -226,6 +264,7 @@ impl DebugAdapterClient {
             start_time_limit: START_TIME_LIMIT,
             answer_time_limit,
             events: event_sender,
+            held_error: None,
             time_limit_watch,
             outgoing: outgoing.downgrade(),
         }));
@@ -470,7 +509,7 @@ fn handle_message(message: MessageFromAdapter, state: &Mutex<ClientState>) -> Re
         }
         MessageFromAdapter::Event { event, body, .. } => {
             if let Some(event) = DebugAdapterEvent::decode(&event, body)? {
-                report(event, state);
+                state.lock().report(event);
             }
         }
         MessageFromAdapter::Request { seq, command, .. } => {
@@ -504,20 +543,13 @@ fn handle_unread_message(
         LongMessage::Event { name } => {
             let event = LeftOutEvent::named(name.as_deref());
             tracing::warn!(name = name.unwrap_or_default(), %failure, "an event of the debugger was not read and was left out");
-            report(left_out(event), state);
+            state.lock().report(left_out(event));
         }
     }
 }
 
-/// Sends `event` to the listeners.
-fn report(event: DebugAdapterEvent, state: &Mutex<ClientState>) {
-    if state.lock().events.try_send(event).is_err() {
-        tracing::debug!("nobody listens to the debugger's events");
-    }
-}
-
 /// The thread that watches the time limits: stops the debugger when it took too long to start, to take a message or to
-/// answer a request. It ends when the debugger stopped or nothing is left of the client.
+/// answer a request, and reports text that was held long enough. It ends when the debugger stopped or nothing is left of the client.
 fn watch_time_limit(state: &Weak<Mutex<ClientState>>, woken: &mpsc::Receiver<()>) {
     loop {
         let earliest_deadline = {
@@ -537,7 +569,12 @@ fn watch_time_limit(state: &Weak<Mutex<ClientState>>, woken: &mpsc::Receiver<()>
             Err(RecvTimeoutError::Disconnected) => return,
             Err(RecvTimeoutError::Timeout) => {
                 let Some(state) = state.upgrade() else { return };
-                let overdue = state.lock().overdue(Instant::now());
+                let now = Instant::now();
+                let overdue = {
+                    let mut current = state.lock();
+                    current.report_waited(now);
+                    current.overdue(now)
+                };
                 if let Some(reason) = overdue {
                     stopped(&state, &reason);
                     return;
@@ -558,9 +595,7 @@ fn stopped(state: &Mutex<ClientState>, reason: &str) {
     end_adapter(current.process.as_ref());
     tracing::info!(reason, "the debugger stopped");
     // The event goes first, so that whoever sees a request fail can already see why.
-    if current.events.try_send(DebugAdapterEvent::AdapterStopped { reason: reason.to_owned() }).is_err() {
-        tracing::debug!("nobody listens to the debugger's events");
-    }
+    current.report(DebugAdapterEvent::AdapterStopped { reason: reason.to_owned() });
     for (_, waiting) in current.waiting.drain() {
         waiting.sender.fail(DebugAdapterError::AdapterStopped { reason: reason.to_owned() });
     }

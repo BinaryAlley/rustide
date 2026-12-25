@@ -212,6 +212,28 @@ fn real_debugger_when_an_expression_cannot_be_evaluated_should_pause_and_say_why
     }
 }
 
+/// Covers BREAKPOINT-083 with the debugger that Rustide ships: why a condition that the debugger evaluates itself could not be evaluated is told once, although
+/// the debugger writes it on the error stream, too.
+#[test]
+fn real_debugger_when_a_condition_cannot_be_evaluated_should_tell_it_once() {
+    // Arrange
+    let program = BuiltProgram::new().expect("the program is built");
+    let settings = BreakpointSettings { expression: expression(ExpressionKind::IsTrue, "missing == 1"), ..BreakpointSettings::default() };
+    let mut driven = program.start(vec![LineBreakpoint { id: FIRST, line: LOOP_LINE, settings }]);
+
+    // Act
+    let has_paused = driven.drive_until(|session| matches!(session.state(), DebugSessionState::Paused { .. } | DebugSessionState::Ended(_)));
+    let stopped = driven.session.stop();
+    driven.take(stopped);
+    let is_gone = driven.wait_until_debugger_is_gone();
+
+    // Assert
+    assert_eq!((has_paused, is_gone), (true, true), "events: {:?}", driven.events);
+    let failures = driven.events.iter().filter(|event| matches!(event, DebugSessionEvent::BreakpointFailed { .. })).count();
+    let echoes: Vec<_> = driven.events.iter().filter(|event| matches!(event, DebugSessionEvent::Output { text, .. } if text.contains("missing"))).collect();
+    assert_eq!((failures, echoes), (1, Vec::new()), "events: {:?}", driven.events);
+}
+
 /// Covers BREAKPOINT-082 with the debugger that Rustide ships: a step over a call in which a breakpoint only writes a message ends behind the call.
 #[test]
 fn real_debugger_when_a_step_passes_a_breakpoint_that_goes_on_should_end_where_the_step_ends() {
