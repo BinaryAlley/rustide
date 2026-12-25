@@ -223,9 +223,10 @@ Each stage is useful by itself.
 
 - **MEMPROF-050** (stage 1) — **The columns** (documented P5): Type, with the namespace after the name in a dimmer color (picture P22); Objects; Bytes, the sum of their own sizes;
   Retained Bytes, what would at least be freed if all of them were gone. The first row sums up all. It is sorted by Retained Bytes at first (documented P1).
-- **MEMPROF-051** (stage 1) — **Retained Bytes of a set** counts each object once: the retained sizes of those of its objects that no other object of the
-  set dominates (worked example on a picture of P5: "at least", since objects that several of the set hold together are not in it).
-  So it is never more than the whole heap (decision).
+- **MEMPROF-051** (stage 1) — **Retained Bytes of a type** counts each object once: the retained sizes of those of its objects that no other object of
+  the type dominates (decision). It is a lower limit: what several objects of the type hold only together is not in it,
+  which the description of the column says. The product counts that in as well (worked example on a picture of P5), and so
+  does Rustide where it is asked for one set: what the set retains (MEMPROF-063) is exact.
 - **MEMPROF-052** (stage 1) — **Double-click or Enter** opens the objects of the type (documented P5). Go to Source Code in its context menu opens the declaration of a
   type of the solution (documented P23).
 - **MEMPROF-053** (stage 1) — **Names of types** are written as in C#: `List<string>`, `Order[]`, `Outer.Inner` (decision). A type whose name the
@@ -251,3 +252,431 @@ Each stage is useful by itself.
 - **MEMPROF-059** (stage 1) — **A box is a link**: a click selects it and shows its address and sizes, a double-click opens that object (documented P13). The wheel
   scrolls the drawing up and down, with Shift sideways (documented P13). In stage 1 the names of the fields along the
   arrows are missing, except for static fields, because the runtime does not tell them (MEMPROF-112); a line below the drawing says so.
+
+### Moving through a snapshot
+
+- **MEMPROF-060** (stage 2) — **The trail** (documented P1, P22; pictures P2, P22) is the area at the left: one block below the
+  other, from the session over the snapshot or comparison to the present subject, which is highlighted. Each block says how
+  the user came to it, such as the grouping and the type, and how many objects of what size it has; one object shows its
+  retained size instead. A click on a block goes back to it with the view it had. The blocks below it stay, dimmed, until
+  another subject is opened from there, which takes their place (picture P23 for the dimmed block). Back and Forward go
+  through the views as in an editor (documented P23).
+- **MEMPROF-061** (stage 2) — **Grouping of types** (documented P5; pictures P2, P18): the heading of the column Type holds
+  Plain List, Namespace, Assembly and Interface. The groups are rows of a tree with the sums of what is below them. With
+  Interface a type is below each interface that it has. This needs the assemblies of the program: where they are not
+  found, Interface is dimmed (decision).
+- **MEMPROF-062** (stage 1; menu and addresses stage 2, texts stage 4) — **The filter** above each list (documented P5) finds
+  parts of names and their capitals, as `SB` finds `StringBuilder`, with `*` for any text, and marks what it has found. A
+  menu beside it leaves out or shows only arrays, generic types, value types, types with a finalizer and the types of the
+  solution. The product has signs to type for that (documented P5); a menu can be found without a manual (decision). Clear
+  or Esc empties it. For objects the filter finds an address too, and the text of a string, also by regular expression
+  (documented P8).
+- **MEMPROF-063** (stage 2) — **Open What It Retains** (documented P5 to P9), a button in the block of the present subject
+  (picture P22) and in the context menu of a row, opens the set of everything that would be freed with it, as a list of
+  types.
+- **MEMPROF-064** (stage 2) — **The views of a set** (documented P5; pictures P1, P22): Types, Dominators, Similar Retention,
+  Objects, Generations, and from stage 5 on Call Tree and Callers. A set with one object opens that object (decision; the
+  product shows Similar Retention, P23).
+
+### Overview
+
+- **MEMPROF-065** (stage 2) — **Overview** is the first view of a snapshot (documented P3; picture P1). From top to bottom:
+  two rings beside each other; the findings; how full the heap is.
+- **MEMPROF-066** (stage 2) — **The rings** (picture P1, documented P3). Largest Types: the five types with the most bytes.
+  Largest Retained: the five dominators, or groups of dominators of one type, that keep the most. The whole size stands in
+  the middle, the parts are arcs of a ring, and beside it is a list of size and name, in which a name is a link: to the
+  objects of the type, or to Dominators with that one selected.
+- **MEMPROF-067** (stage 4; the finding about finalizers stage 2) — **Findings** (documented P3; pictures P1, P2). Each has a
+  heading, a sentence of ours that says why it matters, how much memory it is about and a link with the number of objects
+  that opens them as a set. Beside it are its five largest objects or groups; a double-click opens one. A finding without
+  a result says so in one dim line.
+
+  | Finding | What it finds | Needs |
+  |---|---|---|
+  | Equal strings | strings with the same text; wasted is the size of all but one of each (decision) | texts |
+  | Nearly empty arrays | arrays of at least 1 KB of which at least three quarters are zero; wasted is the empty part (decision) | values |
+  | Event handlers that hold objects | an object that would be free if the delegates that point to it did not; its size is what it retains (documented P3 for the idea; the rule is a decision) | names of fields |
+  | Waiting for a finalizer | objects that only the queue of finalizers still holds (documented P3) | the kind of the root |
+  | Bindings of WPF | objects held by the lists of bindings, watched properties and names that WPF keeps, four kinds in the product (documented P3) | names of fields |
+
+- **MEMPROF-068** (stage 2) — **How full the heap is** (documented P4; pictures P1, P4). One row each for generation 1,
+  generation 2, large, pinned and frozen objects: how many stretches it has, total size, pinned, used and free, and below
+  it a bar of that length in which each piece is drawn at its place in one of three colors. The heading opens Generations
+  for all objects. The links Pinned Objects and, for a dump, Objects That Nothing Holds open those sets (documented P4).
+  From events, pinned means held by a pinning handle or a pinned local variable (N3).
+
+### Dominators
+
+- **MEMPROF-070** (stage 2) — **The view** (documented P6; picture P23): a chart at the left, a tree at the right. The tree has
+  Type, with the number of objects of a group, Retained Bytes and Retained Objects. Dominators of one type below the same
+  parent are one row, such as "String × 37,000" (picture P23). The first row is the whole set.
+- **MEMPROF-071** (stage 2) — **The chart** is made of rings around the size of the whole: each ring is one level of the tree,
+  the angle of an arc is the size that it retains (documented P6). Buttons above it change it into bars below each other
+  with the same meaning (documented P6, P23). Arcs below half a degree are drawn together as one gray arc (decision). The
+  colors come from the theme, and the tree shows the same color at the row (picture P23).
+- **MEMPROF-072** (stage 2) — **Chart and tree go together** (documented P6): a click on an arc selects its row in the tree,
+  opened down to it, and the reverse. Only This Path leaves the rows from the top to the selected one. Double-click makes
+  an arc or a row the middle of the chart; a click on the middle goes one level back.
+- **MEMPROF-073** (stage 2) — **What several hold together** has no single dominator and is directly below the first row
+  (documented P6). A line above the tree says so when more than half of the memory is of that kind, with a link to Similar
+  Retention (decision).
+- **MEMPROF-074** (stage 2) — **Dominators of a set**: the tree has only the branches that lead to objects of the set, and the
+  numbers count only these (decision).
+
+### Similar retention and generations
+
+- **MEMPROF-075** (stage 2) — **Similar Retention** (documented P7; pictures P7, P22): a list of groups with Type, Objects and
+  Bytes at the left, and at the right, for the selected group, the two shortest paths that differ most, drawn as in
+  MEMPROF-056. It answers why many objects of one type are kept that have no common dominator. A double-click on a row
+  opens the group.
+- **MEMPROF-076** (stage 2) — **Which objects are similar** (decision; the product does not say how it finds out). Two objects
+  of one type are in one group when the types along their shortest path are the same, where a row of the same type one
+  after another, as in a linked list, counts once and only the 32 types nearest to the object count.
+- **MEMPROF-077** (stage 2) — **Generations** (documented P9): Generation, Total Bytes, Share Used, Objects, Used Bytes; for the
+  set of all objects also how far the free memory is split. Its rows are generation 0, 1 and 2, large, pinned and frozen
+  objects; a double-click opens one. An object outside of every stretch that the runtime told is in a row Other (decision).
+  After the full collection of MEMPROF-032 few objects are left in generation 0, which the text of the view says
+  (decision).
+
+### One object, further views
+
+- **MEMPROF-080** (stage 2) — **Views of one object** (documented P11; picture P2): What Holds It, Refers To, Referred To By,
+  Paths, and from stage 5 on Created At.
+- **MEMPROF-081** (stage 2; names and values stage 4) — **Refers To** (documented P12): the objects that it points to, with
+  Field, Type, Address, References, Bytes and Retained Bytes; above them its simple fields with their values, which can be
+  copied. Rows can be opened like a tree (decision). An array shows its elements in groups of 1,000 (decision).
+- **MEMPROF-082** (stage 2) — **Referred To By** (documented P12): the objects that point to it, with the same columns. More
+  than 10,000 are cut off, with a line that says how many there are (decision).
+- **MEMPROF-083** (stage 2) — **Paths** has two forms (documented P13). One by One shows the shortest path from one root at a
+  time as a list with Field and Type, with arrows to the next root. Merged is a tree that begins at the object and goes
+  towards the roots, with Type, how many roots are reached through the row, and Bytes.
+- **MEMPROF-084** (stage 4) — **Values** are those at the moment of the snapshot (documented P12). Strings show their first
+  1,000 characters, and more on demand (decision).
+
+### Allocations
+
+- **MEMPROF-090** (stage 5) — **Opening it** (documented P18): dragging over the graph selects a stretch, over which a link says
+  how much was allocated in it; or for all that was allocated up to a snapshot, or between two that are compared. It needs
+  no snapshot and works while the program runs.
+- **MEMPROF-091** (stage 5) — **The numbers are estimates from samples**, and the view says so with "about" (decision). The
+  runtime tells about one allocation in each 100 KB (N2). The runtime of .NET 10 can choose them at random (N3 in its
+  version for .NET 10), so that sums can be worked out with a known error (N11). A number from fewer than 10 samples gets
+  a sign that it is rough, since its error is about half of it (N11). The product shows no number of objects for samples
+  (documented P18), nor does Rustide.
+- **MEMPROF-092** (stage 5) — **Four views** (documented and pictures P18):
+  - Types: a table with Type and Bytes; at the right, for the selected type, the callers as a tree that begins with the
+    method that allocated.
+  - Methods: a table with Method and Bytes; at the right a ring of the five types it allocated most, and below it its
+    callers.
+  - Call Tree: from the start of each thread downwards, with total and own bytes and the allocated types below the calls;
+    also as a chart of bars (documented P10), in which a double-click makes a call the whole width.
+  - Parts: the same by type, namespace or assembly of the methods, with rings of the five largest types and methods and a
+    merged tree. Del takes a part out of the numbers and puts it back.
+- **MEMPROF-093** (stage 5) — **A method** goes to its source with a double-click in a list, when it is of the solution
+  (decision), and by its context menu to the same method in the other views (documented P18).
+- **MEMPROF-094** (stage 5) — **Which code created an object**: Call Tree and Callers of a set and Created At of an object
+  (documented P10) know only objects that were samples and were followed since (MEMPROF-044). The others are counted in a
+  row "Not recorded" (decision); the product has such rows for what came before the session and for what it skipped
+  (documented P10).
+- **MEMPROF-095** (stage 5) — **Allocated and collected between two snapshots** by type, with the callers below (documented and
+  picture P18). Collected is what was allocated less the new objects of MEMPROF-043 (decision).
+- **MEMPROF-096** (no stage) — **Exact numbers of all allocations** (documented P18) are left out: they need a native component
+  inside of the program from its start, and slow it down a lot (documented P18 for the cost). See open question 1.
+
+### Files
+
+- **MEMPROF-100** (stage 1) — **Where snapshots are**: from the start on in files, in `Rustide/memory-snapshots` in the user's
+  cache folder, because they can be larger than the memory. In stage 1 closing the document deletes them, after a question
+  that names their size (decision).
+- **MEMPROF-101** (stage 2) — **Kept for a while** (documented P21). Snapshots of closed sessions stay in that folder. The oldest
+  go first when all together are larger than `memory-profiler.storage-limit` (at first 20 GB; 0 keeps none), and those
+  that were not opened for `memory-profiler.storage-days` (at first 30) go too. `memory-profiler.storage-folder` moves the
+  folder. The document without a session lists them, with program, date and size (decision).
+- **MEMPROF-107** (stage 1) — **Free space**: before a snapshot Rustide checks the drive, and refuses when less than 1 GB is
+  free. While events arrive it stops when less than that is left (decision).
+- **MEMPROF-102** (stage 2) — **Save As** writes one snapshot to one file with the ending `.rtsnapshot`, which Rustide opens like
+  any file, also on another computer or system (documented P21 for giving it to others). It holds the names of types and
+  fields, and values when they were taken, which the dialog says (decision).
+- **MEMPROF-103** (stage 2) — **`.gcdump` files** open as a snapshot (N1, N6). They can lack generations, and their roots are
+  groups with names (N6); the views that need more are dimmed. Files of versions before 8 are refused with a line that says
+  so (N6 for the versions; decision).
+- **MEMPROF-104** (stage 4) — **Dumps** of a process open as a snapshot (documented P19): from Windows, Linux and, from .NET 5
+  on, macOS (N8). Rustide makes a file of its own from it, once, and then no longer needs the dump. A dump that holds no
+  heap is refused (N8, "Mini" and "Triage").
+- **MEMPROF-105** (stage 4) — **In a dump nothing was collected before**, so it has objects that nothing holds. They are left out
+  of all numbers and are a set of their own (documented P4, P19; the numbers are a decision).
+- **MEMPROF-106** (stage 4) — **Take Snapshot with Contents**, below an arrow at Take Snapshot, makes a dump of the program with
+  its heap, turns it into a snapshot and deletes the dump (decision). Its description says that the texts and values of the
+  program are in the file.
+
+### What the runtime tells and what it does not
+
+- **MEMPROF-110** (stage 1) — **The snapshot comes over the diagnostics connection** that `rustide-process-diagnostics` speaks
+  (decision). Asked for the keywords of collections, types, heap dump, collection now and names of types, together
+  0x1980001 (N3; the public tool asks for the same group, N6), the runtime runs one full collection that is not in the
+  background and tells in it (N3, N4):
+
+  | Event | What it has |
+  |---|---|
+  | types | number, name, module, whether it is an array or a delegate or has a finalizer |
+  | objects | address, size, type, how many references |
+  | references | the address of the target, in the order of the objects |
+  | roots | the object, its kind (local variable, finalizer, handle, other), whether it pins, is weak, points inside of an object or is counted; for a local variable the method |
+  | static fields | type, name of the field, the object, whether it belongs to a thread |
+  | pairs of a weak table | key and value |
+  | generations | stretches of addresses with their generation |
+
+- **MEMPROF-111** (stage 1) — **Objects and references belong together only by their order** (N4). One lost block makes
+  everything behind it wrong, which is why MEMPROF-036 is strict. A runtime of .NET 11 or later can be asked to wait
+  instead of dropping events (N5: the sixth form of the request). Rustide asks for that first and for the older form when
+  it is refused, as the public tool does (N6). The buffer lies in the program itself, with 1,024 MB as its limit as in the
+  public tool (N6).
+- **MEMPROF-112** (all stages) — **What is not told**: names of the fields through which objects refer to each other (their place
+  in the event is always 0, N4), values, texts of strings, lengths of arrays, stacks of creation. They need a dump (stage
+  4) or samples (stage 5).
+- **MEMPROF-113** (stage 4) — **Dumps are read in a separate .NET process** with ClrMD (MIT, N10), which gives fields with names
+  and values, strings, arrays, delegates, the kinds of roots and the generations. It is a mode of the program in `host/`,
+  like the ones for builds and tests, never the language host itself, so that a broken dump harms nothing else. It sends
+  what MEMPROF-120 needs; texts and values are asked for by object (decision).
+- **MEMPROF-114** (stage 4) — **Reading a dump needs a part of the runtime that made it**, and a reader of the same processor
+  architecture (N10). Rustide looks for that part beside the runtimes installed on this computer. Only on Windows can it be
+  loaded from Microsoft's server (N10), and Rustide asks before it does. Otherwise it names the version that is missing
+  (decision).
+- **MEMPROF-115** (all stages) — **Where it works**:
+
+  | Program | Events (stage 1) | Dump (stage 4) |
+  |---|---|---|
+  | .NET 5 and later on Windows, Linux, macOS | yes (N7) | yes (N8) |
+  | .NET Core 3.1 | yes (N1) | Windows and Linux (N8) |
+  | .NET Framework 4.5 and later | no: it has no such connection | Windows only (documented P19) |
+  | compiled ahead of time | no (N12) | no (N12) |
+  | in a container | not from outside | its file only (decision) |
+
+  On Linux and macOS the program must have the same folder for temporary files as Rustide (N1), and a dump can need the
+  right to trace a process (N8).
+- **MEMPROF-116** (all stages) — **How long the program stands still** cannot be promised (N1). For events it is the time to
+  collect and to tell every object, so it grows with the number of objects and with how fast Rustide takes them. Therefore
+  Rustide only checks and writes the arriving bytes to a file while the program stands still, and works on them afterwards
+  (decision). For a dump it is the time to write the memory of the program to the drive.
+
+### Data and limits
+
+- **MEMPROF-120** (stage 1) — **Objects are numbers.** Each object has a number of 32 bits in the order of the addresses.
+  Everything about objects is in plain arrays by that number, in files that are read as if they were memory (decision).
+  Only `rustide-platform` maps files (AGENTS.md rule 28). For 50 million objects with 125 million references, where 2.5 for
+  each object is an assumption:
+
+  | Array | Bytes each | Together |
+  |---|---|---|
+  | address | 8 | 400 MB |
+  | type | 4 | 200 MB |
+  | size, larger ones in a list of their own | 4 | 200 MB |
+  | references, with the start of each object's | 4 + 4 | 700 MB |
+  | the same backwards | 4 + 4 | 700 MB |
+  | direct dominator | 4 | 200 MB |
+  | retained size | 8 | 400 MB |
+  | order and end in the tree of dominators | 4 + 4 | 400 MB |
+  | next object on the shortest path to a root | 4 | 200 MB |
+
+  Together 3.4 GB on the drive. The arriving events need about 3.1 GB more until they are worked on (32 bytes for an object
+  and 12 for a reference, N3).
+- **MEMPROF-121** (stage 1) — **Sets are ranges or lists.** The objects of a type and what an object retains are ranges of an
+  ordered array. Other sets are a list of numbers or, when they have more than a thirty-second of all objects, one bit for
+  each object (decision).
+- **MEMPROF-122** (stage 1) — **Dominators** are worked out with the simple form of the algorithm of Lengauer and Tarjan, which
+  was among the steadiest on large graphs (N14), without recursion, because a linked list can be millions of objects deep.
+  All roots hang below one that is made up, and an object that two of them hold is directly below it (decision).
+- **MEMPROF-123** (stage 2) — **The file** begins with a name, a version and a table of its parts, each with its place, length,
+  number of entries and a checksum. An unknown version is refused; an unknown part is skipped (decision).
+- **MEMPROF-124** (stage 1 for the stream, stage 2 for files) — **Nothing that arrives is believed**, neither from a program nor
+  from a file (decision; as `rustide-process-diagnostics` does). Every place and length is checked against the size of the
+  file before it is used, every number of an object or a type against how many there are; the starts of references must
+  rise, and the tree of dominators must have no circle. Limits: 1,000 million objects, 4,000 million references, 1 million
+  types, 4,096 characters for a name, 4 MB for one block of events. Beyond them the file is refused, or the snapshot ends,
+  with a line that says which limit it was. Memory is taken only for bytes that are there.
+- **MEMPROF-125** (stage 1) — **Too little memory**: before the dominators Rustide compares what they need with what is free. If
+  it is not enough, the snapshot opens without retained sizes and says so, with a button that tries it all the same
+  (decision).
+
+### Speed
+
+- **MEMPROF-130** (stage 1) — **The window never waits** (AGENTS.md rule 24): lists ask for the rows in view only. Sorting and
+  filtering run in the background, and a new one cancels the one before (decision).
+- **MEMPROF-131** (stage 1) — **Budgets** (decision). They are targets, not results: nothing was measured yet.
+
+  | What | 1 million objects | 10 million | 50 million |
+  |---|---|---|---|
+  | from the end of the events to the list of types | 0.5 s | 4 s | 20 s |
+  | to all retained sizes | 2 s | 25 s | 150 s |
+  | most memory of Rustide while it works | 150 MB | 700 MB | 3 GB |
+  | memory for an open snapshot | 50 MB | 200 MB | 800 MB |
+  | opening a finished file | 0.1 s | 0.1 s | 0.3 s |
+  | What Holds It for one object | 0.1 s | 0.3 s | 1 s |
+  | objects of a type, sorted | 0.1 s | 0.5 s | 2 s |
+
+- **MEMPROF-132** (stage 3) — **What following costs the program** is measured before MEMPROF-044 or the samples are on at
+  first (decision). Without them, and while no snapshot is taken, the program sends only the few events of its collections.
+
+### Automation
+
+- **MEMPROF-140** (stage 1) — **Commands** for everything a person can do, also headless and through MCP (AGENTS.md rules 22, 61
+  and 62; decision): `debug.memory-profiler`, `memory-profiler.attach`, `memory-profiler.detach`,
+  `memory-profiler.take-snapshot`, `memory-profiler.cancel-snapshot`, `memory-profiler.delete-snapshot`,
+  `memory-profiler.rename-snapshot`, `memory-profiler.compare`, `memory-profiler.open-type`,
+  `memory-profiler.open-object`, and one for each view.
+- **MEMPROF-141** (stage 1) — **State** (decision): the session, the snapshots with their progress and why one failed, the
+  comparison, the subject and its view, and the rows of the present table in parts
+  ([../shell/reading-long-state.md](../shell/reading-long-state.md)). Paths are told as lists of type, field and address
+  with the root at the end, so that an agent can find a leak without a picture.
+- **MEMPROF-142** (stage 1) — **Run Programs** is needed by an agent to attach, start, detach, collect, take or cancel a
+  snapshot, set a condition and end a program (DIAGTOOLS-147, DEBUGRUN-073; decision). Deleting a snapshot, closing a
+  document whose snapshots go with it, and replacing a file need **Delete Files**. The descriptions in MCPOPTIONS-022 must
+  cover this before the commands name the permissions (MCPOPTIONS-037).
+- **MEMPROF-143** (stage 1) — **What an agent reads without a permission** (decision): names of types, methods and fields,
+  numbers, sizes, addresses and paths. They come from the code of the program, not from its data.
+- **MEMPROF-144** (stage 4) — **Read Program Memory**, a new permission in the group Programs, off by default,
+  `mcp.allow-read-program-memory`: values of fields, texts of strings, elements of arrays, and everything worked out from
+  them, such as the texts in Equal strings or how many objects a filter by text finds (ADR 0006, point 6; decision). The
+  memory of a program can hold passwords and the data of people. Without it an agent is told that this is withheld and by
+  which permission.
+- **MEMPROF-145** (stage 1) — **Running programs that an agent sees**: name, number and start time, never the command line, which
+  can hold secrets (decision). MEMPROF-011 shows none to a person either.
+- **MEMPROF-146** (stage 2) — **Files of an agent** are only in the folders it may use, for opening and saving (AGENTS.md rule
+  63). The folder of MEMPROF-101 is closed to it as a folder; it reaches those snapshots through the commands (decision).
+
+### Extras
+
+- **MEMPROF-150** (stage 6) — **Marks** (documented P11): an object gets one of ten numbered marks or one with a name and color
+  of its own, and is found by it in every view and, with MEMPROF-044, in the other snapshots of the session. The tile of a
+  snapshot links to its marked objects (documented P16).
+- **MEMPROF-151** (stage 6) — **Export** writes the present table as CSV or JSON (decision), and an object or set with what it
+  refers to, up to a chosen depth, as JSON (documented P5, P11).
+- **MEMPROF-152** (stage 6) — **Snapshots from the command line** (documented P20): `rustide-cli` takes one of a process by its
+  number, now, after a time or when memory passes a limit, and writes the file of MEMPROF-102, for use on a server or in a
+  build.
+
+## Measurements
+
+None were taken: the pictures on the pages are scaled, and nothing was operated. Sizes are those of Rustide's documents,
+tables and tool windows. Taken from pictures, as proportions only:
+
+| Item | Value | How measured |
+|---|---|---|
+| Trail | about a quarter of the width | picture P22, by eye |
+| Chart and tree of Dominators | about three fifths and two fifths | picture P23, by eye |
+| Types and callers of allocations | two halves | picture P18, by eye |
+| Legend of the graph | at the right, about a quarter of the width | picture P1, by eye |
+
+## Edge cases
+
+- **The program ends while it tells its objects**: the snapshot is incomplete (MEMPROF-036), and the session ends as in
+  MEMPROF-028.
+- **The program gets no memory for the events**: some are lost even when it waits (N1); the same.
+- **Another tool takes a snapshot at the same time**: names of types can be missing, because the runtime tells each only the
+  first time (N4). Rustide first opens and closes a short stream of its own, as the public tool does (N6); types that still
+  have no name are those of MEMPROF-053.
+- **A type that is in only one of two compared snapshots**: a row with 0 at the other side, which is no link.
+- **Objects that hold each other in a circle** without a root are not in a snapshot, since it follows a collection.
+- **A path through thousands of objects**, such as a linked list: What Holds It shows the first 20 and the last 20 boxes with
+  a row between them that says how many are left out and opens them (decision).
+- **A 32-bit program**: addresses are shorter; everything else is the same for events. A dump needs a reader of 32 bits
+  (N10).
+- **The drive is full while events arrive**: the snapshot fails with that reason, its files are deleted, and the program goes
+  on (MEMPROF-107).
+
+## Out of scope
+
+- Native memory by what allocated it. The graph shows only how much is not managed.
+- What the product offers and Rustide leaves out: see the next section.
+
+## All features that were found
+
+The stage of each feature, or why it is left out.
+
+| Feature | Source | Stage or reason |
+|---|---|---|
+| Profile a program that is debugged | decision | 1 (MEMPROF-010) |
+| Attach to a running program | P17 | 1 (MEMPROF-011) |
+| Attach by dragging a sign onto a window | P23 | left out: the list does the same on every system |
+| Show the programs of other users with more rights | P17 | left out: Rustide does not raise its rights (MEMPROF-012) |
+| Start a project or an executable file | P17 | 3 (MEMPROF-013, 016) |
+| Saved run configurations, wizard | P17 | left out: launch profiles do it |
+| Programs started by the program | P17 | 3 (MEMPROF-015) |
+| Filters for processes by pattern | P17 | left out: a choice from the list instead |
+| Wait for a program that starts later | P17 | left out: it can be started with the profiler or attached to |
+| Start under IIS or IIS Express, as a Windows service, WCF or WinRT | P17 | left out: only on Windows and tied to Microsoft's servers; attaching works for .NET 5 and later |
+| Start MAUI programs and app bundles of macOS | P23 | left out as kinds of start; attaching works where the runtime has the connection |
+| .NET Framework | P23 | 4, by dump |
+| Programs in containers | P17 | left out: the connection is inside of the container; its dump files open in 4 |
+| Live graph by generation, large and pinned objects | P16 | 3 (MEMPROF-021) |
+| Frozen objects | P4, P9, P23 | 2 in snapshots (MEMPROF-077); not in the graph (MEMPROF-023) |
+| Unmanaged memory, switched on and off | P16 | 3 (MEMPROF-022) |
+| Collections shown with the graph | P23 | 3 (MEMPROF-024) |
+| Numbers at a point of the graph | P16 | 3 (MEMPROF-022) |
+| Findings while it runs: pressure, pinned, growth | P16 | 3 (MEMPROF-027) |
+| Collect garbage by button | P16 | 3 (MEMPROF-024) |
+| Take a snapshot by button | P16 | 1 (MEMPROF-032) |
+| Snapshot on a condition, limit of their number | P16 | 3 (MEMPROF-026) |
+| Detach, end the program | P16 | 1 and 3 (MEMPROF-020) |
+| List of snapshots with sizes, names, links | P16 | 1 (MEMPROF-030) |
+| Work on snapshots only when they are opened | P23 | left out: it runs in the background at once (MEMPROF-034) |
+| Compare two snapshots by type | P15 | 1 (MEMPROF-041) |
+| New, dead, surviving objects | P15 | 3 (MEMPROF-043) |
+| Group and filter a comparison | P15 | filter 1, groups 2 (MEMPROF-061, 062) |
+| Compare with a snapshot of another session | P15 | 2 (MEMPROF-045) |
+| Overview with rings | P3 | 2 (MEMPROF-066) |
+| Finding: equal strings | P3 | 4 (MEMPROF-067) |
+| Finding: sparse arrays | P3 | 4 (MEMPROF-067) |
+| Finding: objects with finalizers | P3 | 2 (MEMPROF-067) |
+| Finding: event handlers | P3 | 4 (MEMPROF-067) |
+| Findings: four kinds for WPF | P3 | 4 (MEMPROF-067); open question 3 |
+| How full the heap is, pinned objects | P4 | 2 (MEMPROF-068) |
+| Objects that nothing holds | P4, P19 | 4 (MEMPROF-105) |
+| Sets of objects and the trail | P22 | 2 (MEMPROF-060) |
+| Several analyses of one session side by side | P22 | left out: a saved snapshot can be opened beside it |
+| Back and forward | P23 | 2 (MEMPROF-060) |
+| List of types | P5 | 1 (MEMPROF-050) |
+| Group by namespace, assembly, interface | P5 | 2 (MEMPROF-061) |
+| Filter by parts of names; signs for arrays and others | P5 | 1; a menu in 2 (MEMPROF-062) |
+| Find objects by address, strings by text | P8 | 2 and 4 (MEMPROF-062) |
+| What a set retains | P5 | 2 (MEMPROF-063) |
+| Dominators as a tree | P6 | 2 (MEMPROF-070) |
+| Dominators as rings and as bars | P6 | 2 (MEMPROF-071) |
+| Similar retention | P7 | 2 (MEMPROF-075) |
+| Shortest path of a set to the nearest root | picture P22 | left out: Similar Retention shows it for each group |
+| Generations of a set | P9 | 2 (MEMPROF-077) |
+| List of objects | P8 | 1 (MEMPROF-055) |
+| Main paths that keep an object | P13 | 1; names of fields 4 (MEMPROF-056) |
+| Kinds of roots | P14 | 1; those that only a dump tells 4 (MEMPROF-058) |
+| Objects that it refers to | P12 | 2 (MEMPROF-081) |
+| Values of its fields | P12 | 4 (MEMPROF-084) |
+| Objects that refer to it | P12 | 2 (MEMPROF-082) |
+| Shortest path from each root, merged paths | P13 | 2 (MEMPROF-083) |
+| Which calls created an object or a set | P10 | 5, for samples (MEMPROF-094) |
+| Allocations over a stretch of time by type, method, call tree, part | P18 | 5 (MEMPROF-092) |
+| Samples of allocations | P18 | 5 (MEMPROF-091), on all systems |
+| All allocations, exact | P18 | left out (MEMPROF-096); open question 1 |
+| Allocated and collected between snapshots | P18 | 5 (MEMPROF-095) |
+| Go to the declaration of a type | P23 | 1 (MEMPROF-052) |
+| Paste a stack and go to its code | P23 | left out: it has nothing to do with memory |
+| Keep sessions, limits of size and age | P21 | 2 (MEMPROF-101) |
+| Save, give to others, open | P21 | 2 (MEMPROF-102) |
+| Read the files of the product | P21 | left out: a private format, which nobody may look into |
+| Open dumps of Windows and Linux | P19 | 4 (MEMPROF-104), of macOS too |
+| Open `.gcdump` | N1 | 2 (MEMPROF-103); not found among the features of the product |
+| Marks on objects | P11 | 6 (MEMPROF-150) |
+| Export of objects | P5, P11 | 6 (MEMPROF-151); not in the binary forms |
+| Command line | P20 | 6 (MEMPROF-152) |
+| Control from the code of the program, a program that profiles itself | P20 | left out: needs a package of ours in other programs |
+| Checks of memory in unit tests | P24 | left out: a library for tests, not a part of the IDE |
+| Use inside of the IDE | P23 | all of it |
+
+## Open questions
+
+1. **Exact allocations**: is a native component wanted that Rustide loads into the user's program at its start? Only that
+   gives every allocation with its stack. It would be a new kind of part, with unsafe code for each system. Default: no,
+   samples are enough.
+2. **A snapshot at a pause of the debugger** was seen to work in Visual Studio (DIAGTOOLS-081), and with events it cannot. Is
+   it good enough that the button says so until stage 4? Default: yes.
+3. **Findings for WPF** are four of the eight findings of the product, for one toolkit of Microsoft. Are they wanted? Default:
+   yes, last in stage 4.
