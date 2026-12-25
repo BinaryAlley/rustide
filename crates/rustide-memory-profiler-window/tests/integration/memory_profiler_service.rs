@@ -1,11 +1,15 @@
 //! Integration tests for [`rustide_memory_profiler_window::MemoryProfilerService`]: the command that opens the document, and what it tells without a session.
 
+use std::fs;
+
 use rustide_commands::CommandOutcome;
 use rustide_memory_profiler_window::register_memory_profiler;
+use rustide_process_diagnostics::fixtures::FakeHeapStep;
+use rustide_user_interface::{ExitProgress, exit_progress, exit_rustide};
 use rustide_workspace::fixtures::FakeMemoryProfiler;
 use serde_json::{Value, json};
 
-use crate::profiler_shell::ProfilerShell;
+use crate::profiler_shell::{ProfilerShell, profiling};
 
 /// Covers MEMPROF-002 and MEMPROF-004.
 #[test]
@@ -43,6 +47,24 @@ fn run_when_the_document_was_closed_should_open_another() {
     assert_eq!(without, (0, Value::Null));
     assert_eq!(shell.titles().len(), 1);
     assert_ne!(shell.state("/document"), first);
+}
+
+/// Covers MEMPROF-100 with EXITING-010: an exit is no crash, so Rustide ends only when the file of a snapshot that is being taken is gone (finding 3 of the
+/// sweep of the Memory Profiler).
+#[test]
+fn exit_rustide_when_a_snapshot_is_being_taken_should_leave_no_file() {
+    // Arrange
+    let shell = profiling(&FakeHeapStep::unfinished_small_heap());
+    shell.run("memory-profiler.take-snapshot", &[]);
+    let folder_count = |of: &ProfilerShell| fs::read_dir(of.computer.temporary_folder()).map(Iterator::count).ok();
+    shell.wait_until(|waiting| folder_count(waiting) == Some(1));
+
+    // Act
+    shell.context.update(exit_rustide);
+
+    // Assert
+    shell.wait_until(|waiting| waiting.context.read(exit_progress) == ExitProgress::Ended);
+    assert_eq!(folder_count(&shell), Some(0));
 }
 
 /// The registration says so when something is registered already, as with any feature.

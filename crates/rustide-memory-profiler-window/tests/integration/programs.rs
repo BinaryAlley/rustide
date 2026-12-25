@@ -1,6 +1,6 @@
 //! Integration tests for choosing a program: the list of the running ones, attaching to one, detaching, and the program of a debugging session.
 
-use std::io::ErrorKind;
+use std::{io::ErrorKind, thread, time::Duration};
 
 use rustide_commands::CommandOutcome;
 use rustide_debug_adapter::PauseReason;
@@ -9,7 +9,7 @@ use rustide_user_interface::DebuggedProgramEvent;
 use rustide_workspace::fixtures::FakeMemoryProfiler;
 use serde_json::{Value, json};
 
-use crate::profiler_shell::ProfilerShell;
+use crate::profiler_shell::{ProfilerShell, two_programs};
 
 /// Returns the shell on a computer with three programs, one of which was started with `dotnet`.
 #[expect(clippy::expect_used, reason = "A test cannot go on without it.")]
@@ -21,6 +21,31 @@ fn shell_with_programs() -> ProfilerShell {
     computer.add_program(100, "Bank", runtime());
     computer.set_entry_assembly(20, "/srv/apps/Mail.dll");
     ProfilerShell::new(computer).expect("the shell starts")
+}
+
+/// Returns the shell with the programs 30 and 31, on a computer that keeps the three objects of one snapshot, but not those of two.
+#[expect(clippy::expect_used, reason = "A test cannot go on without it.")]
+fn shell_with_room_for_one_snapshot() -> ProfilerShell {
+    let computer = two_programs();
+    computer.set_maximum(5, 100);
+    ProfilerShell::new(computer).expect("the shell starts")
+}
+
+/// Takes a snapshot with the arguments `pairs`, and returns the state in which that has ended.
+fn end_of_snapshot(shell: &ProfilerShell, pairs: &[(&str, &str)]) -> Value {
+    shell.run("memory-profiler.take-snapshot", pairs);
+    shell.settle();
+    let snapshots = shell.state("/snapshots");
+    snapshots.as_array().and_then(|listed| listed.last()).and_then(|last| last.get("state")).cloned().unwrap_or_default()
+}
+
+/// Takes snapshots with the arguments `pairs` until one is complete, and returns whether one was. What a closed document has shown is freed on another thread,
+/// so that the first ones can come too early.
+fn is_there_room_again(shell: &ProfilerShell, pairs: &[(&str, &str)]) -> bool {
+    (0..60).any(|_| {
+        thread::park_timeout(Duration::from_millis(20));
+        end_of_snapshot(shell, pairs) == "complete"
+    })
 }
 
 /// Covers MEMPROF-004, MEMPROF-010 to MEMPROF-012 and MEMPROF-145.
@@ -266,6 +291,71 @@ fn take_snapshot_when_no_debugged_program_runs_should_open_nothing_and_say_why()
         assert!(matches!(outcome, CommandOutcome::Failed { .. }), "{outcome:?}");
     }
     assert_eq!(shell.titles(), Vec::<String>::new());
+}
+
+/// Covers MEMPROF-100 and MEMPROF-124: closing the document of an attached program drops its snapshots, which count no more against the limits.
+#[test]
+fn close_document_when_it_has_a_snapshot_of_an_attached_program_should_free_it() {
+    // Arrange
+    let shell = shell_with_room_for_one_snapshot();
+    shell.open_with_programs(2);
+    shell.run("memory-profiler.attach", &[("process", "30")]);
+    let ends = [end_of_snapshot(&shell, &[]), end_of_snapshot(&shell, &[])];
+
+    // Act
+    shell.answer(&shell.run("window.close-document", &[]), "close");
+
+    // Assert
+    assert_eq!((ends, shell.titles().len()), ([json!("complete"), json!("failed")], 0));
+    shell.open_with_programs(2);
+    shell.run("memory-profiler.attach", &[("process", "30")]);
+    assert!(is_there_room_again(&shell, &[]), "{}", shell.state("/snapshots/0/problem"));
+}
+
+/// Covers MEMPROF-100 and MEMPROF-124: closing the document of the program that is debugged drops its snapshots too, while the debugging goes on (finding 1 of
+/// the sweep of the Memory Profiler).
+#[test]
+fn close_document_when_it_has_a_snapshot_of_the_debugged_program_should_free_it() {
+    // Arrange
+    let shell = shell_with_room_for_one_snapshot();
+    shell.debugger_tells([DebuggedProgramEvent::SessionBegan, DebuggedProgramEvent::ProcessKnown { process_id: 30 }, DebuggedProgramEvent::Ran { step: None }]);
+    let debugged = [("program", "debugged")];
+    let first = end_of_snapshot(&shell, &debugged);
+    // The document with the list of the programs stays open, because another one for the debugged program would take the place of the closed one.
+    shell.open_with_programs(2);
+    let second = end_of_snapshot(&shell, &debugged);
+
+    // Act
+    shell.answer(&shell.run("window.close-document", &[]), "close");
+
+    // Assert
+    assert_eq!(([first, second], shell.titles()), ([json!("complete"), json!("failed")], vec!["Memory Profiler".to_owned()]));
+    shell.run("memory-profiler.attach", &[("process", "31")]);
+    assert!(is_there_room_again(&shell, &[]), "{}", shell.state("/snapshots/0/problem"));
+}
+
+/// Covers MEMPROF-028, MEMPROF-039 and MEMPROF-124: also when the program that is debugged was chosen in the list while its document was open, no document says
+/// after its end that it can still be asked (finding 2 of the sweep of the Memory Profiler).
+#[test]
+fn attach_when_the_debugged_program_has_a_document_already_should_leave_none_that_misses_its_end() {
+    // Arrange
+    let shell = shell_with_programs();
+    shell.debugger_tells([DebuggedProgramEvent::SessionBegan, DebuggedProgramEvent::ProcessKnown { process_id: 30 }, DebuggedProgramEvent::Ran { step: None }]);
+    shell.run("debug.memory-profiler", &[]);
+    shell.open_with_programs(3);
+
+    // Act
+    shell.run("memory-profiler.attach", &[("process", "30")]);
+    shell.computer.end_program(30);
+    shell.debugger_tells([DebuggedProgramEvent::SessionEnded]);
+
+    // Assert
+    let mut connections = Vec::new();
+    for _ in 0..shell.titles().len() {
+        connections.push(shell.state("/session/connection"));
+        shell.run("window.close-document", &[]);
+    }
+    assert!(connections.contains(&json!("ended")) && !connections.contains(&json!("attached")), "{connections:?}");
 }
 
 /// Covers MEMPROF-010, MEMPROF-020, MEMPROF-028 and MEMPROF-037.
