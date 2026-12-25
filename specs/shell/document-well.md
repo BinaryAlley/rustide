@@ -738,3 +738,28 @@ x 8 in the member capture, x 4 in the closed-bar capture and x 4 or 227 in the t
     - **"Close All Tabs"** was chosen once, with 19 saved documents open, two of them pinned and one floating in a
       window of its own: all of them closed, the pinned and the floating one too, nothing was asked, and the well
       was left empty as in answer 8 (2026-12-23-19-40-57.png).
+18. In a C# file that begins with top-level statements and has types below them, what do the type box and the member box
+    (DOCWELL-042) show with the caret in a statement, on an empty line between the statements and the first type, and
+    inside a type, and what do their lists hold?
+    **Observed 2026-12-25** (Visual Studio 2022, 100% display scale, dark theme; a sample of our own whose
+    `Program.cs` has five statements, a local function `Twice`, three empty lines, the class `Crane` with the field
+    `reach`, the property `Reach` and the method `Lift`, and the class `Winch` with the method `Pull`; captures in
+    `plan/inspiration/observer-2026-12-25/`): **the nearest type, as DOCWELL-042 says; nothing stands for the statements.**
+
+    | Caret | Type box | Member box |
+    |---|---|---|
+    | in a statement, or on the empty line among them | `Crane` | `reach` |
+    | inside the local function | `Crane` | `reach` |
+    | on an empty line between the statements and `Crane` | `Crane` | `reach` |
+    | inside `Lift` | `Crane` | `Lift(int load)` |
+    | on the empty line between the two classes | `Winch` | `Pull()` |
+
+    - **The lists.** The type list holds `Crane` and `Winch`, the member list the members of the type shown: `Lift(int
+      load)`, `reach`, `Reach`. Both are the same with the caret in a statement and on the empty line, and the item that
+      the box shows is highlighted. Neither has a row for a generated program class, its entry method or the local
+      function. Captures 2026-12-25-23-14-57.png, 2026-12-25-23-14-59.png, 2026-12-25-23-15-23.png and
+      2026-12-25-23-15-26.png.
+    - **The look** of the nearest item is that of one that holds the caret, not dimmed.
+    - **A file with statements only** leaves both boxes empty, though the program has a class at runtime: as DOCWELL-042
+      says for a document that declares no type. Capture 2026-12-25-23-14-39.png. A click on the empty type
+      box still opens a list: an empty box about 96 px tall, without a row. Capture 2026-12-25-23-15-43.png.
