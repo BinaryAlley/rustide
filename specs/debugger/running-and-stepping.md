@@ -48,8 +48,8 @@ The stages are shared by the three specs of this folder.
 - **DEBUGRUN-003** (stage 1) — **Arrangement of the windows.** A session has an arrangement of tool windows of its own.
   It comes when a session starts and goes when it ends, and what the user changes in it is kept for the next session
   (observed: both arrangements; the keeping is inferred). Documents stay as they are (observed). By default the bottom
-  holds Autos, Locals and Watch 1, and Call Stack, Breakpoints, Exception Settings and Output (inferred: the observed
-  arrangement was the operator's).
+  holds Autos, Locals and Watch 1, and Call Stack, Breakpoints, Exception Settings and Output, and the right side
+  Diagnostic Tools (DIAGTOOLS-001) (inferred: the observed arrangement was the operator's).
   - The first session begins with the arrangement that the user has at that moment, and with those of the windows named
     above that exist open in it: one that was closed opens at its place, behind the tab in view there. Every later
     session begins with what the last one left (decision, 2026-12-24).

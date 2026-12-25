@@ -468,6 +468,9 @@ questions.
     and the toolbars are no part of it and stay as they are.
   - The first time, an arrangement begins as a copy of the one in force, with the windows open that the feature names.
     What the user changes while it is in force changes no other one, and it is there again the next time.
+  - A window that the feature names and that a kept arrangement has never known, because it came with a newer version of
+    Rustide, opens at its place, too, behind the tab in view there, instead of what DOCK-050 says. One that the user closed
+    in it is known and stays closed (decision, 2026-12-25).
   - Reset Window Layout (DOCK-036) puts back only the arrangement in force. One of a feature then has the default layout
     with the windows open that the feature names.
   - The focus, and the text field in use, stay in a tool window that is open in both arrangements. It comes into view if
