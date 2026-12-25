@@ -1,12 +1,13 @@
 //! Integration tests for the copies of unsaved changes that the real program keeps while it runs (specs/shell/recovering-unsaved-work.md, RECOVER-001 to
 //! RECOVER-015).
 
-use std::fs;
+use std::{fs, path::Path};
 #[cfg(windows)]
 use std::path::PathBuf;
 
 use rustide_automation::{AutomationRequest, AutomationResponse, RunOutcome, answer_request};
-use rustide_user_interface::{KEEP_UNSAVED_WORK, SettingsRegistry, exit_rustide, exit_rustide_unasked};
+use rustide_commands::{AgentConnectionId, CommandArguments, CommandId, CommandOrigin, CommandOutcome};
+use rustide_user_interface::{AgentFolders, CommandDispatcher, FolderPlace, KEEP_UNSAVED_WORK, SettingsRegistry, exit_rustide, exit_rustide_unasked};
 use rustide_workspace::{RecoveryStore, fixtures::SolutionOnDisk};
 use serde_json::Value;
 
@@ -215,7 +216,8 @@ fn keeping_when_the_copy_cannot_be_written_should_say_so_in_the_status_bar() {
     assert!(shown.contains("Unsaved changes in a.txt cannot be kept for a crash: "), "shown: {shown}");
 }
 
-/// Covers RECOVER-011: an agent cannot open a copy.
+/// Covers RECOVER-011: an agent cannot open a copy. One that was given the folder around is told that the copies are closed, and one that was not is told of
+/// them what it is told of every place outside its folders (MCPOPTIONS-062).
 #[test]
 fn answer_request_when_an_agent_names_a_copy_should_refuse_to_open_it() {
     // Arrange
@@ -228,17 +230,27 @@ fn answer_request_when_an_agent_names_a_copy_should_refuse_to_open_it() {
     let held = fs::read_dir(folder).expect("there is a copy").filter_map(Result::ok).map(|entry| entry.path()).next().expect("there is a folder");
     let copies: Vec<_> = fs::read_dir(held).expect("the folder can be read").filter_map(Result::ok).map(|entry| entry.path()).collect();
 
+    let connection = AgentConnectionId::new(1);
+    shell.context.update(|app| AgentFolders::give(app, connection, vec![FolderPlace::new(files.key_folder())]));
+    let given = CommandOrigin::Agent(Some(connection));
+    let open = CommandId::new("file.open-file");
+    let by_path = |path: &Path| CommandArguments::default().with("path", path.to_string_lossy());
+
     for copy in &copies {
         // Act
         let arguments = [("path".to_owned(), copy.to_string_lossy().into_owned())].into_iter().collect();
         let request = AutomationRequest::RunCommand { command: "file.open-file".to_owned(), arguments };
         let response = shell.context.update(|app| answer_request(request, app));
+        let with_the_folder =
+            shell.context.update(|app| CommandDispatcher::run_for(app, given, |agent_app| CommandDispatcher::run(open, &by_path(copy), agent_app)));
         shell.context.run_until_parked();
 
         // Assert
-        let refusal = "This did not run. AI agents cannot change Rustide's own settings files.";
-        let is_refused = matches!(&response, AutomationResponse::CommandRun { outcome: RunOutcome::Failed { message } } if message.contains(refusal));
+        let closed = "This did not run. AI agents cannot change Rustide's own settings files.";
+        let outside = "This did not run. The file is outside the folders AI agents may use.";
+        let is_refused = matches!(&response, AutomationResponse::CommandRun { outcome: RunOutcome::Failed { message } } if message.contains(outside));
         assert!(is_refused, "copy: {copy:?}, response: {response:?}");
+        assert!(matches!(&with_the_folder, CommandOutcome::Failed { message } if message.contains(closed)), "copy: {copy:?}: {with_the_folder:?}");
     }
     assert!(copies.len() > 1, "the copy and the locked file are there: {copies:?}");
 }
