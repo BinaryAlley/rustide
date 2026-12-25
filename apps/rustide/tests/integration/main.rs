@@ -80,6 +80,8 @@ mod tests_from_an_untrusted_host;
 mod undecided_versions;
 mod undo_redo;
 mod unfinished_saves;
+mod variables_and_agents;
+mod variables_limits_shell;
 mod variables_of_paused_programs;
 mod view_submenus;
 mod visible_build;
