@@ -4,7 +4,7 @@
 use std::rc::Rc;
 
 use gpui::{App, AppContext as _, Context, Entity, Global, Modifiers, Task, WeakEntity};
-use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandOrigin};
+use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandOrigin, Guarded};
 use rustide_editor::EditorModel;
 use rustide_language::{LanguageServiceError, SymbolLocation, SymbolLocations, SymbolRelation};
 use rustide_text::{ByteOffset, TextVersion};
@@ -206,12 +206,19 @@ impl EditorView {
             Ok(found) if relation == SymbolRelation::Implementation && found.locations.len() > 1 => return self.group_symbol_locations(found, context),
             Ok(SymbolLocations { locations, .. }) => match locations.into_iter().next() {
                 Some(location) => Self::go_to_symbol_location(location, origin, context),
-                None => report(context, no_destination_message(relation).to_owned()),
+                None => self.report_symbol_answer(no_destination_message(relation).to_owned(), context),
             },
             Err(LanguageServiceError::Outdated) => {}
-            Err(error) => report(context, format!("{} failed: {error}", command_label(relation))),
+            Err(error) => self.report_symbol_answer(format!("{} failed: {error}", command_label(relation)), context),
         }
         None
+    }
+
+    /// Says `message` in the status bar, which tells what came of a question about a symbol of this text. It can name the symbol and the file, so an agent
+    /// reads it only when it may read the text (MCPOPTIONS-054).
+    pub(crate) fn report_symbol_answer(&self, message: String, context: &mut Context<'_, Self>) {
+        let needs = FileAccess::needs_of(context, self.file_path(), self.path_destination());
+        StatusMessage::set_guarded(context, Guarded::new(message, needs));
     }
 
     /// Starts making the results that show the places of `found` in the background, by the projects of the solution as it is now (GODEF-020), or says in the

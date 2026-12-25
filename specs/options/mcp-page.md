@@ -275,6 +275,9 @@ Each requirement names its **stage** (the stages of options-window.md) and its s
     in DEBUGRUN-082;
   - the name of the symbol over results that were asked for there (FINDREF-022, GODEF-014), in the title and on the tab of
     their window as well: an agent reads the name that the window has without results;
+  - why a search for references or implementations, Go To Definition, Go To Base or Peek Definition that was asked for
+    there found nothing or failed, because the reason can name the symbol and the file (FINDREF-022, PEEK-015): the
+    window says only that the search failed, and in the status bar an agent reads the message before it;
   - the name of a global action that has changed such a file (UNDOREDO-063), wherever it stands.
 - **MCPOPTIONS-055** (stage 1) — **This holds wherever an agent comes in:** with a window or without, through the
   command-line program or directly. The check is in the Rustide that carries the command out, at the one place that

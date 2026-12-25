@@ -10,7 +10,7 @@ use std::{
 
 use gpui::{AppContext as _, Context, Subscription, Task};
 use parking_lot::Mutex;
-use rustide_commands::ReadingNeeds;
+use rustide_commands::{Guarded, ReadingNeeds};
 use rustide_language::{FoundReferences, LanguageServiceError, ReferenceSearch, ReferenceSearchStep, SymbolLocation};
 use rustide_platform::PathDestination;
 use rustide_user_interface::{
@@ -33,6 +33,9 @@ use crate::{
 
 /// The most places that are arranged at once on the thread of the user interface. More are arranged in the background.
 const MOST_ARRANGED_AT_ONCE: usize = 2_000;
+
+/// What the reason of a search that failed begins with.
+pub(crate) const SEARCH_FAILED: &str = "Finding references failed";
 
 /// The names of the windows for references while no symbol is known (FINDREF-012).
 const NO_SYMBOL_TITLE: &str = "Find References";
@@ -67,8 +70,8 @@ enum SearchProgress {
     Running,
     /// It has finished, and there are more places than it told.
     Limited,
-    /// It failed or was ended, for this reason.
-    Unfinished(String),
+    /// It failed or was ended, for this reason. When it failed, the reason can name the symbol and the file, so it is as guarded as they are (MCPOPTIONS-054).
+    Unfinished(Guarded<String>),
 }
 
 /// The work that arranges many places in the background.
@@ -214,7 +217,7 @@ impl SymbolResults {
     pub(crate) fn stop_search(&mut self, context: &mut Context<'_, Self>) {
         if self.is_searching() {
             self.search = None;
-            self.progress = SearchProgress::Unfinished("The search was stopped before it had finished.".to_owned());
+            self.progress = SearchProgress::Unfinished("The search was stopped before it had finished.".into());
             context.notify();
         }
     }
@@ -232,12 +235,12 @@ impl SymbolResults {
                 if has_more { SearchProgress::Limited } else { SearchProgress::Complete }
             }
             Err(LanguageServiceError::Failed { message }) => {
-                let problem = format!("Finding references failed: {message}");
-                StatusMessage::set(context, problem.clone());
+                let problem = Guarded::new(format!("{SEARCH_FAILED}: {message}"), &self.symbol_needs);
+                StatusMessage::set_guarded(context, problem.clone());
                 SearchProgress::Unfinished(problem)
             }
             Err(LanguageServiceError::Outdated | LanguageServiceError::Unavailable { .. }) => {
-                SearchProgress::Unfinished("The search did not finish, because the language service has stopped answering.".to_owned())
+                SearchProgress::Unfinished("The search did not finish, because the language service has stopped answering.".into())
             }
         };
         context.notify();
@@ -662,7 +665,7 @@ impl SymbolResults {
     }
 
     /// Returns why the search has not found everything, or `None` when it runs or has finished.
-    pub(crate) fn problem(&self) -> Option<&str> {
+    pub(crate) const fn problem(&self) -> Option<&Guarded<String>> {
         match &self.progress {
             SearchProgress::Unfinished(problem) => Some(problem),
             SearchProgress::Complete | SearchProgress::Running | SearchProgress::Limited => None,

@@ -20,7 +20,7 @@ use crate::{
     symbol_result_arrangement::SymbolResultGroup,
     symbol_result_grouping::SymbolResultGrouping,
     symbol_result_scope::SymbolResultScope,
-    symbol_results::{SearchedRelation, SymbolResults},
+    symbol_results::{SEARCH_FAILED, SearchedRelation, SymbolResults},
     symbol_results_columns::{CODE, COLUMNS_SETTING, TEXT, reference_content, symbol_results_content, text_content},
     symbol_results_commands::{GROUP_BY, GROUP_BY_OTHER_PARTS, OPEN_RESULT, RESULTS_KEY_CONTEXT, SCOPE, SEARCH, SELECT_RESULT, TOGGLE_GROUP},
     symbol_results_rows::{SymbolResultKey, SymbolResultsRows},
@@ -380,7 +380,7 @@ impl SymbolResultsWindow {
     /// Returns the line below the results that says why they are not all there, or `None` when they are.
     fn render_note(&self, context: &Context<'_, Self>) -> Option<Div> {
         let results = self.results.read(context);
-        let note = results.problem().map(str::to_owned).or_else(|| results.has_more().then(|| HAS_MORE.to_owned()))?;
+        let note = results.problem().map(|problem| problem.unguarded().clone()).or_else(|| results.has_more().then(|| HAS_MORE.to_owned()))?;
         let theme = ActiveTheme::of(context);
         let line = div().debug_selector(|| "symbol-results-note".to_owned()).flex_none().h(to_pixels(theme.metrics.list_row_height));
         Some(line.px(to_pixels(theme.metrics.list_cell_inset)).truncate().text_color(to_color(theme.colors.text_secondary)).child(note))
@@ -401,6 +401,8 @@ impl SymbolResultsWindow {
         let code_box = self.code_box.as_ref().filter(|shown| is_shown && told.is_code_told(shown.index));
         // The name of a symbol from a closed file is withheld, and so is the message that names it (MCPOPTIONS-054).
         let named = |text: String| AgentPermissions::check_needs(app, results.symbol_needs()).map_or_else(|refusal| refusal, |()| text);
+        // That the search failed is told, but not why.
+        let told_problem = |problem| AgentPermissions::read(app, problem).cloned().unwrap_or_else(|refusal| format!("{SEARCH_FAILED}. {refusal}"));
         json!({
             "title": titled.map(|shown| shown.told_title().as_ref()),
             "tabTitle": titled.map(|shown| shown.told_tab_title().as_ref()),
@@ -410,7 +412,7 @@ impl SymbolResultsWindow {
             "status": if results.is_grouping() { "grouping" } else { "ready" },
             "isSearching": told.is_searching(),
             "hasMore": results.has_more(),
-            "problem": results.problem(),
+            "problem": results.problem().map(told_problem),
             "message": results.message(told.count()).map(named),
             "scope": results.scope().name(),
             "grouping": results.grouping().name(),

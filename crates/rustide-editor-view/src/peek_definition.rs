@@ -404,11 +404,14 @@ impl EditorView {
                         host.update(app, |view, host_context| view.add_peek_entry(symbol, location, from_document, access, host_context));
                     });
                 }
-                None if symbol.is_empty() => report(context, NO_DEFINITION.to_owned()),
-                None => report(context, format!("The definition of '{symbol}' is not in source. Peeking at definitions from metadata is not supported yet.")),
+                None if symbol.is_empty() => self.report_symbol_answer(NO_DEFINITION.to_owned(), context),
+                None => {
+                    let message = format!("The definition of '{symbol}' is not in source. Peeking at definitions from metadata is not supported yet.");
+                    self.report_symbol_answer(message, context);
+                }
             },
             Err(LanguageServiceError::Outdated) => {}
-            Err(error) => report(context, format!("Peek Definition failed: {error}")),
+            Err(error) => self.report_symbol_answer(format!("Peek Definition failed: {error}"), context),
         }
     }
 

@@ -9,7 +9,9 @@ use std::{
 
 use gpui::{App, ClipboardItem};
 use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome};
-use rustide_language::{DescriptionPart, LanguageServiceError, ReferenceSearchStep, SymbolLocation, SymbolRelation, fixtures::FakeLanguageService};
+use rustide_language::{
+    DescriptionPart, LanguageServiceError, ReferenceSearchStep, SymbolLocation, SymbolLocations, SymbolRelation, fixtures::FakeLanguageService,
+};
 use rustide_user_interface::{CommandDispatcher, StateRegistry};
 use serde_json::Value;
 use tempfile::TempDir;
@@ -268,6 +270,43 @@ fn find_all_references_when_a_search_in_a_closed_file_fails_should_keep_the_reas
         assert_eq!(shell.states_with_the_text(AGENT).is_empty(), is_closed, "closed: {is_closed}: {:?}", shell.states_with_the_text(AGENT));
         assert_eq!(states_with_the_path.is_empty(), is_closed, "closed: {is_closed}: {states_with_the_path:?}");
         assert!(told["problem"].is_string(), "closed: {is_closed}: the agent is told that the search failed: {told}");
+    }
+}
+
+/// Covers MCPOPTIONS-054 with GODEF-005 and PEEK-015: the user asks in a closed file where a symbol leads, and the status bar says that it failed or that there
+/// is no such place, which can name the symbol. An agent reads the message before it. Asked elsewhere, the agent reads it too.
+#[test]
+fn symbol_questions_when_asked_in_a_closed_file_should_keep_from_an_agent_what_came_of_them() {
+    let failed = || Err(LanguageServiceError::Failed { message: format!("{CLOSED_WORD} is not compiled") });
+    let not_in_source = || Ok(SymbolLocations { symbol: CLOSED_WORD.to_owned(), locations: Vec::new() });
+    let cases = [
+        (GO_TO_IMPLEMENTATION, failed(), "Go To Implementation failed"),
+        ("edit.go-to-definition", failed(), "Go To Definition failed"),
+        ("edit.go-to-definition", not_in_source(), "No definition found"),
+        ("edit.peek-definition", failed(), "Peek Definition failed"),
+        ("edit.peek-definition", not_in_source(), "is not in source"),
+    ];
+    for (command, answer, expected) in cases {
+        for is_closed in [true, false] {
+            // Arrange
+            let shell = ClosedTexts::new().expect("the shell can be set up");
+            shell.fixture.open("Use.cs", USE).expect("the file can be written");
+            if is_closed {
+                shell.fixture.run("file.open-file", &[("path", &shell.closed.to_string_lossy())]);
+            }
+            shell.service.hold_symbol_locations();
+            shell.run_for(CommandOrigin::User, command);
+
+            // Act
+            shell.service.answer_symbol_locations_with(0, answer.clone());
+            shell.fixture.settle();
+
+            // Assert
+            let [told, seen] = [AGENT, CommandOrigin::User].map(|origin| shell.state_for(origin, "shell.status-bar").to_string());
+            assert!(seen.contains(expected), "{command}, closed: {is_closed}: {seen}");
+            assert_eq!(told.contains(expected), !is_closed, "{command}, closed: {is_closed}: {told}");
+            assert!(!is_closed || shell.states_with_the_text(AGENT).is_empty(), "{command}: {:?}", shell.states_with_the_text(AGENT));
+        }
     }
 }
 
