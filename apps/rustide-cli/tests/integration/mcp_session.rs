@@ -54,7 +54,8 @@ fn start_headless_mcp_when_input_ends_should_have_answered_and_quit() {
     let (context, _settings) = context_with_mcp_on().expect("the settings can be read");
     let mut solution_fixture = SolutionFileFixture::default();
     let solution_file = solution_fixture.create();
-    let arguments = CliArguments { solution: Some(solution_file.path().to_path_buf()), allowed_folders: Vec::new(), is_attaching: false };
+    let arguments =
+        CliArguments { solution: Some(solution_file.path().to_path_buf()), allowed_folders: Vec::new(), is_attaching: false, is_keeping_unsaved_work: false };
     let (output_reader, output_writer) = io::pipe().expect("a pipe can be created");
     let (sender, receiver) = async_channel::bounded(1);
     let reader = thread::spawn(move || {
@@ -82,7 +83,8 @@ fn start_headless_mcp_when_the_session_goes_on_should_still_show_the_repository(
     let (context, _settings) = context_with_mcp_on().expect("the settings can be read");
     let mut solution_fixture = SolutionFileFixture::default();
     let solution_file = solution_fixture.create();
-    let arguments = CliArguments { solution: Some(solution_file.path().to_path_buf()), allowed_folders: Vec::new(), is_attaching: false };
+    let arguments =
+        CliArguments { solution: Some(solution_file.path().to_path_buf()), allowed_folders: Vec::new(), is_attaching: false, is_keeping_unsaved_work: false };
     let reader = FakeRepositoryReader::default();
     let (watch, events, _) = FolderWatch::with_reporter();
     let git_options = GitServiceOptions::new(Arc::new(reader.clone())).with_folder_watch(watch, events);
@@ -153,7 +155,7 @@ fn start_headless_mcp_when_input_ends_should_keep_the_services_until_every_featu
     // Arrange
     let (context, _settings) = context_with_mcp_on().expect("the settings can be read");
     let (input_reader, input_writer) = io::pipe().expect("a pipe can be created");
-    let arguments = CliArguments { solution: None, allowed_folders: Vec::new(), is_attaching: false };
+    let arguments = CliArguments { solution: None, allowed_folders: Vec::new(), is_attaching: false, is_keeping_unsaved_work: false };
     let started = context.update(|app| start_headless_mcp(app, arguments, git_that_reads_nothing(), BufReader::new(input_reader), io::sink()));
     let (was_asked, gate) = finishing_feature(&context);
     let at_first = context.read(|app| StateRegistry::read(app, "git.repository")).unwrap_or_default();
@@ -184,7 +186,7 @@ fn start_headless_mcp_when_input_ends_with_unsaved_changes_should_not_wait_for_a
     let file = folder.path().join("notes.txt");
     fs::write(&file, "one\n").expect("the file can be written");
     let (input_reader, input_writer) = io::pipe().expect("a pipe can be created");
-    let arguments = CliArguments { solution: None, allowed_folders: Vec::new(), is_attaching: false };
+    let arguments = CliArguments { solution: None, allowed_folders: Vec::new(), is_attaching: false, is_keeping_unsaved_work: false };
     let started = context.update(|app| start_headless_mcp(app, arguments, git_that_reads_nothing(), BufReader::new(input_reader), io::sink()));
     let (was_asked, gate) = finishing_feature(&context);
     drop(gate);
@@ -284,7 +286,7 @@ fn serve_attached_mcp_when_a_rustide_listens_should_serve_it_and_otherwise_fail(
 
 /// Returns the arguments that allow the folder `usable` and then `refused`.
 fn allowing(usable: &Path, refused: &Path) -> CliArguments {
-    CliArguments { solution: None, allowed_folders: vec![usable.to_path_buf(), refused.to_path_buf()], is_attaching: false }
+    CliArguments { solution: None, allowed_folders: vec![usable.to_path_buf(), refused.to_path_buf()], is_attaching: false, is_keeping_unsaved_work: false }
 }
 
 /// Creates the folder `usable` and the link `broken` to a folder that does not exist in `root`. Returns the usable folder, and the ones that keep a session
@@ -375,7 +377,7 @@ fn start_headless_mcp_when_a_solution_is_named_should_have_it_open_without_a_per
     let (solution_file, other_solution) = (solution_fixture.create(), solution_fixture.create());
     let path = solution_file.path().display().to_string();
     let allowed_folders = vec![other_solution.folder().to_path_buf()];
-    let arguments = CliArguments { solution: Some(solution_file.path().to_path_buf()), allowed_folders, is_attaching: false };
+    let arguments = CliArguments { solution: Some(solution_file.path().to_path_buf()), allowed_folders, is_attaching: false, is_keeping_unsaved_work: false };
     let (input_reader, mut input_writer) = io::pipe().expect("a pipe can be created");
     let (output_reader, output_writer) = io::pipe().expect("a pipe can be created");
     let (opened_sender, opened) = async_channel::bounded::<()>(1);

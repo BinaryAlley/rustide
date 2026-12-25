@@ -44,7 +44,8 @@ Rustide that wrote it runs no more.
   Undo leads back to the saved text, and when Rustide ends normally (decision). A Rustide that the operating system ends,
   because the user signs out or shuts down, leaves the copies of documents that nobody was asked about (EXITING-014).
 - **RECOVER-007** (stage 2) — A Rustide without a window writes no copies and offers none, unless it is started with
-  `--keep-unsaved-work` (decision).
+  `--keep-unsaved-work` (decision). With it, it writes copies, and the next Rustide with a window offers them after a
+  crash; it still offers none itself, because nobody could answer (decision).
 
 ### Where and how
 

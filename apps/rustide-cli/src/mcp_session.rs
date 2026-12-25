@@ -13,7 +13,7 @@ use gpui::{App, AppContext as _, FutureExt as _};
 use rustide::Workbench;
 use rustide_automation::{AutomationClient as _, AutomationEndpoint, TcpAutomationClient, start_automation};
 use rustide_git::GitServiceOptions;
-use rustide_user_interface::{AgentConnections, AgentPermissions, DocumentEntry, ExitWork, exit_rustide, register_exit_work};
+use rustide_user_interface::{AgentConnections, AgentPermissions, DocumentEntry, ExitWork, UnsavedWork, exit_rustide, register_exit_work};
 use rustide_workspace::HostLaunchOptions;
 
 use crate::{CliArguments, serve_mcp};
@@ -28,6 +28,9 @@ const SESSION_PATIENCE: Duration = Duration::from_secs(10);
 /// Opens the solution `arguments` name first, whose Git repository is read as `git_options` say. When `input` ends and every request in it is answered, Rustide
 /// exits (EXITING-021). It also exits as soon as the settings have been read and MCP is off in them, or is switched off later, whoever does that
 /// (MCPOPTIONS-011, MCPOPTIONS-012). Unsaved changes are not written then; the standard error output names the documents that had some.
+///
+/// When `arguments` say so, copies of unsaved changes are kept while it runs. Those that others have left behind are for a Rustide with a window, because
+/// nobody could answer here (RECOVER-007).
 ///
 /// # Errors
 ///
@@ -45,6 +48,9 @@ pub fn start_headless_mcp(
     // This looks at the disk, before there is anything that could wait for it.
     client.announce_folders(&allowed_folders).map_err(|error| error.to_string())?;
     let workbench = Workbench::create_with_git(app, HostLaunchOptions::from_environment(), git_options).map_err(|error| error.to_string())?;
+    if arguments.is_keeping_unsaved_work {
+        UnsavedWork::start(app, &workbench.solution, &workbench.documents);
+    }
     if let Some(path) = arguments.solution {
         workbench.solution.update(app, |service, context| service.open(path, context));
     }

@@ -233,7 +233,7 @@ fn create_and_start_headless_mcp_when_a_test_calls_them_should_name_no_container
     let workbench_context = TestAppContext::single();
     let (session_context, _settings) = context_with_mcp_on().expect("the settings can be read");
     let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
-    let arguments = CliArguments { solution: None, allowed_folders: Vec::new(), is_attaching: false };
+    let arguments = CliArguments { solution: None, allowed_folders: Vec::new(), is_attaching: false, is_keeping_unsaved_work: false };
     let (input_reader, input_writer) = io::pipe().expect("a pipe can be created");
 
     // Act

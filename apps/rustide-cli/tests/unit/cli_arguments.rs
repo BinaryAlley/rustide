@@ -20,11 +20,13 @@ fn parse_when_arguments_are_valid_should_read_them() {
                 solution: Some(PathBuf::from("/work/App.slnx")),
                 allowed_folders: vec![PathBuf::from("/work"), PathBuf::from("/data")],
                 is_attaching: false,
+                is_keeping_unsaved_work: false,
             },
         ),
+        (arguments(&["mcp", "--keep-unsaved-work"]), CliArguments { is_keeping_unsaved_work: true, ..CliArguments::default() }),
         (
             arguments(&["mcp", "--attach", "--allow", "/work"]),
-            CliArguments { solution: None, allowed_folders: vec![PathBuf::from("/work")], is_attaching: true },
+            CliArguments { solution: None, allowed_folders: vec![PathBuf::from("/work")], is_attaching: true, is_keeping_unsaved_work: false },
         ),
     ];
 
@@ -47,6 +49,7 @@ fn parse_when_arguments_are_invalid_should_say_why() {
         (arguments(&["mcp", "--allow"]), "--allow"),
         (arguments(&["mcp", "--verbose"]), "--verbose"),
         (arguments(&["mcp", "--attach", "--solution", "/a.sln"]), "--attach"),
+        (arguments(&["mcp", "--attach", "--keep-unsaved-work"]), "--keep-unsaved-work"),
     ];
 
     for (given, named) in cases {
