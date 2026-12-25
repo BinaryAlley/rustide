@@ -524,23 +524,7 @@ impl ConfigurationService {
             (solution.path().to_path_buf(), solution, states, startable)
         });
         let Some((path, solution, states, startable)) = session_info else {
-            if self.model.take().is_some() || self.manager.is_some() {
-                self.has_chosen_pair = false;
-                self.startup_candidates = Vec::new();
-                self.chosen_startup_project = None;
-                self.has_chosen_startup_project = false;
-                self.open_list = None;
-                self.manager = None;
-                self.new_configuration = None;
-                self.new_platform = None;
-                self.edit = None;
-                self.project_destinations = HashMap::new();
-                self.project_configurations_task = None;
-                self.projects_being_read = HashSet::new();
-                self.close_all_dialogs(context);
-                refresh_window_overlays(context);
-                context.notify();
-            }
+            self.forget_solution(context);
             return;
         };
         if self.model.as_ref().is_some_and(|model| model.solution_path == path) {
@@ -570,6 +554,28 @@ impl ConfigurationService {
         self.projects_being_read = HashSet::new();
         self.spawn_project_configuration_reads(project_paths, context);
         self.apply_pair_to_solution(&configuration, &platform, context);
+        refresh_window_overlays(context);
+        context.notify();
+    }
+
+    /// Forgets everything about the solution that was closed.
+    fn forget_solution(&mut self, context: &mut Context<'_, Self>) {
+        if self.model.take().is_none() && self.manager.is_none() {
+            return;
+        }
+        self.has_chosen_pair = false;
+        self.startup_candidates = Vec::new();
+        self.chosen_startup_project = None;
+        self.has_chosen_startup_project = false;
+        self.open_list = None;
+        self.manager = None;
+        self.new_configuration = None;
+        self.new_platform = None;
+        self.edit = None;
+        self.project_destinations = HashMap::new();
+        self.project_configurations_task = None;
+        self.projects_being_read = HashSet::new();
+        self.close_all_dialogs(context);
         refresh_window_overlays(context);
         context.notify();
     }

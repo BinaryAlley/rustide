@@ -102,7 +102,7 @@ fn add_existing_project_when_things_change_while_the_question_is_open_should_go_
     for is_closed in [false, true] {
         // Arrange
         let shell = NewProjectShell::new().expect("the shell can be set up");
-        let changed: &'static str = "<Solution>\n  <Project Path=\"App/App.csproj\" />\n</Solution>\n";
+        let changed = "<Solution>\n  <Project Path=\"App/App.csproj\" />\n</Solution>\n";
         shell.change_solution_file(Ok(changed));
         shell.run(ADD_EXISTING, &[("path", "Library/Library.csproj")]);
 

@@ -56,12 +56,12 @@ impl AdditionRun {
             self.save(app).await?;
         }
         // Rustide waits for the file when it exits, as for one that is saved.
-        let (access, saves, under_way) = app.update(|write_app| {
+        let (writing_access, saves, under_way) = app.update(|write_app| {
             let under_way = DocumentEntry::saves(write_app).begin();
             (FileAccess::of(write_app, self.origin), OpenSolutionSaves::now(write_app), under_way)
         });
-        let wanted = self.wanted.clone();
-        let solution = app.background_executor().spawn(async move { wanted.write(&added, &access, &saves) }).await?;
+        let written = self.wanted.clone();
+        let solution = app.background_executor().spawn(async move { written.write(&added, &writing_access, &saves) }).await?;
         drop(under_way);
         app.update(|taking_app| {
             if self.is_solution_open(taking_app) {
@@ -101,7 +101,7 @@ impl AdditionRun {
     ///
     /// Returns that they are not, or why nothing can be asked now.
     async fn ask(&mut self, app: &mut AsyncApp) -> Result<(), AdditionProblem> {
-        let (sender, answer) = async_channel::bounded(1);
+        let (sender, answers) = async_channel::bounded(1);
         let answered = move |answer: &'static str, answer_app: &mut App| {
             let origin = (answer == SAVE_AND_CONTINUE.id).then(|| CommandDispatcher::origin(answer_app));
             if sender.try_send(origin).is_err() {
@@ -115,7 +115,7 @@ impl AdditionRun {
             CommandDispatcher::run_for(ask_app, self.origin, |origin_app| QuestionService::ask_with_check(origin_app, question, check, answered))
         })
         .map_err(|error| AdditionProblem::Failed(format!("{} was not added: {error}", self.wanted.name())))?;
-        let Ok(Some(origin)) = answer.recv().await else {
+        let Ok(Some(origin)) = answers.recv().await else {
             return Err(AdditionProblem::Cancelled(format!("{} was not added to the solution.", self.wanted.name())));
         };
         self.origin = origin;

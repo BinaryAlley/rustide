@@ -1,9 +1,6 @@
 //! Behavior tests for what the configurations and the startup item make of a project that is added to the open solution (NEWPROJ-050, NEWPROJ-067).
 
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
+use std::{fs, path::Path};
 
 use gpui::{App, Entity};
 use rustide_commands::CommandArguments;
@@ -69,7 +66,7 @@ fn follow_solution_when_a_project_was_added_should_keep_the_startup_project() {
     let shell = BuildShell::with_programs(STARTUP_SOLUTION, &projects(), |options| options).expect("the shell can be set up");
     let before = shell.state("debug.startup-items").get("startupProject").cloned();
     let text = "<Solution>\n  <Project Path=\"Alpha/Alpha.csproj\" />\n  <Project Path=\"Zeta/Zeta.csproj\" />\n  <Project Path=\"Lib/Lib.csproj\" />\n  <Project Path=\"Added/Added.csproj\" />\n</Solution>\n";
-    let path: PathBuf = shell.path_of("Shop.slnx");
+    let path = shell.path_of("Shop.slnx");
 
     // Act
     shell.context.update(|app| take_solution(app, &shell.solution, &path, text));

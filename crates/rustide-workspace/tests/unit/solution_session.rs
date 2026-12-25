@@ -621,7 +621,7 @@ fn replace_solution_when_a_project_was_added_should_keep_the_known_projects_and_
     let tools = resolve_path(Path::new("/solutions"), "Tools/Tools.csproj");
     let tree = session.build_tree();
     let source_folder = tree.node(tree.root()).and_then(|root| root.children().first().copied()).expect("the src folder exists");
-    assert_eq!(added, [tools.clone()]);
+    assert_eq!(added, vec![tools.clone()]);
     assert_eq!(session.project_state(&tools), Some(&ProjectState::Loading));
     assert_eq!(session.project_state(&library_path()), Some(&ProjectState::Failed { message: "broken".to_owned() }));
     assert!(session.version() > before);

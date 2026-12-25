@@ -118,7 +118,7 @@ impl ProjectAdditions {
         let this = additions.read(app);
         this.check_can_add(app)?;
         let service = this.solution.clone();
-        let solution = service.read(app).session().map(|session| session.solution().path().to_path_buf()).unwrap_or_default();
+        let solution = service.read(app).session().map_or_default(|session| session.solution().path().to_path_buf());
         let wanted = WantedProject::new(path, folder, &solution)?;
         wanted.check_names(&FileAccess::now(app))?;
         let message = format!("Adding {} to the solution...", wanted.name());

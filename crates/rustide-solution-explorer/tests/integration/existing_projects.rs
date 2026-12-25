@@ -25,7 +25,7 @@ const PARAMETERS: &[CommandParameter] =
 
 /// Registers a stand-in for the command that adds a project, which ends as `result` says and is enabled as `is_enabled` says, and returns the solution folders
 /// that it was run with.
-fn register_adding(shell: &SearchShell, result: Result<Option<u64>, String>, is_enabled: bool) -> Rc<RefCell<Vec<Option<String>>>> {
+fn register_adding(shell: &SearchShell, result: &Result<Option<u64>, String>, is_enabled: bool) -> Rc<RefCell<Vec<Option<String>>>> {
     let folders: Rc<RefCell<Vec<Option<String>>>> = Rc::default();
     let recorded = Rc::clone(&folders);
     let id = CommandId::new(ADD_PROJECT);
@@ -57,7 +57,7 @@ fn add_existing_project_when_run_on_the_solution_or_a_solution_folder_should_add
     for (text, folder) in [(SOLUTION_ROW, None), ("docs", Some("docs".to_owned()))] {
         // Arrange
         let shell = SearchShell::with_solution().expect("the shell can be set up");
-        let folders = register_adding(&shell, Ok(Some(7)), true);
+        let folders = register_adding(&shell, &Ok(Some(7)), true);
 
         // Act
         let is_enabled = is_enabled_on(&shell, text);
@@ -76,7 +76,7 @@ fn add_existing_project_when_run_on_the_solution_or_a_solution_folder_should_add
 fn add_existing_project_when_run_on_a_folder_in_a_folder_should_name_both() {
     // Arrange
     let shell = SearchShell::with_solution().expect("the shell can be set up");
-    let folders = register_adding(&shell, Ok(None), true);
+    let folders = register_adding(&shell, &Ok(None), true);
     take_solution(&shell, "<Solution><Folder Name=\"/docs/\" /><Folder Name=\"/docs/Inner parts/\" /></Solution>");
     let docs = shell.key("docs");
     shell.run("solution-explorer.expand-node", &[("node", &docs)]);
@@ -95,9 +95,9 @@ fn add_existing_project_when_nothing_can_be_added_should_be_disabled_and_fail() 
     // Arrange
     let without = SearchShell::with_solution().expect("the shell can be set up");
     let busy = SearchShell::with_solution().expect("the shell can be set up");
-    register_adding(&busy, Err("A build runs.".to_owned()), false);
+    register_adding(&busy, &Err("A build runs.".to_owned()), false);
     let ready = SearchShell::with_solution().expect("the shell can be set up");
-    let folders = register_adding(&ready, Ok(None), true);
+    let folders = register_adding(&ready, &Ok(None), true);
 
     for (shell, text, expected) in [(&without, SOLUTION_ROW, "adds projects"), (&busy, SOLUTION_ROW, "A build runs."), (&ready, "Sample.App", "Sample.App")] {
         // Act

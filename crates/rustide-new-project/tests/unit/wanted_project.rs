@@ -21,7 +21,7 @@ fn new_when_the_path_is_relative_should_count_from_the_folder_of_the_solution() 
         assert_eq!((&wanted.path, wanted.name().as_str()), (&absolute, "My Library"), "case: {path}");
         assert_eq!((wanted.solution_folder.as_slice(), &wanted.solution), (["Tools".to_owned()].as_slice(), &solution));
     }
-    assert!(WantedProject::new(" ", None, Path::new("Shop.slnx")).is_err());
+    assert_eq!(WantedProject::new(" ", None, Path::new("Shop.slnx")), Err("The path of the project file is missing.".to_owned()));
 }
 
 /// Covers NEWPROJ-068: the names of the folders have slashes between them, and nothing between two slashes is no folder.
