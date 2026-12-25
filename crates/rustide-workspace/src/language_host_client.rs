@@ -417,6 +417,7 @@ fn read_messages(mut reader: Box<dyn BufRead + Send>, state: &Mutex<ClientState>
             MessageFromHost::DescribeSymbolResponse(response) => response.request_id,
             MessageFromHost::InheritanceMarginResponse(response) => response.request_id,
             MessageFromHost::SymbolLocationResponse(response) => response.request_id,
+            MessageFromHost::FindReferencesResponse(response) => response.request_id,
             MessageFromHost::UnnecessaryCodeResponse(response) => response.request_id,
             MessageFromHost::DiagnosticsResponse(response) => response.request_id,
             MessageFromHost::FormatResponse(response) => response.request_id,
@@ -431,6 +432,7 @@ fn read_messages(mut reader: Box<dyn BufRead + Send>, state: &Mutex<ClientState>
                 continue;
             }
             MessageFromHost::HostReadyNotification(_)
+            | MessageFromHost::ReferencesFoundNotification(_)
             | MessageFromHost::BuildStartedNotification(_)
             | MessageFromHost::ProjectBuildStartedNotification(_)
             | MessageFromHost::BuildOutputNotification(_)
@@ -490,6 +492,7 @@ fn fail_request(state: &Mutex<ClientState>, message: &MessageToHost, error: impl
         MessageToHost::DescribeSymbolRequest(request) => request.request_id,
         MessageToHost::InheritanceMarginRequest(request) => request.request_id,
         MessageToHost::SymbolLocationRequest(request) => request.request_id,
+        MessageToHost::FindReferencesRequest(request) => request.request_id,
         MessageToHost::UnnecessaryCodeRequest(request) => request.request_id,
         MessageToHost::DiagnosticsRequest(request) => request.request_id,
         MessageToHost::FormatRequest(request) => request.request_id,
@@ -502,6 +505,7 @@ fn fail_request(state: &Mutex<ClientState>, message: &MessageToHost, error: impl
         | MessageToHost::DocumentClosedNotification(_)
         | MessageToHost::WorkspaceClosedNotification(_)
         | MessageToHost::SourceFilesAddedNotification(_)
+        | MessageToHost::ReferencesTakenNotification(_)
         | MessageToHost::BuildOutputTakenNotification(_) => return,
     };
     let sender = state.lock().pending.remove(&request_id);
