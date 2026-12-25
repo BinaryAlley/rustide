@@ -62,18 +62,21 @@ fn of_frame_when_the_frame_has_a_source_should_take_what_the_debugger_told_of_th
     }
 }
 
-/// Covers DEBUGRUN-044: a frame without a source file, or without a line in it, has no statement to show, and the reason names what the debugger told.
+/// Covers DEBUGRUN-044 and DEBUGRUN-110: a frame without a source file, without a line in it or with a path that is not known has no statement to show, and the
+/// reason names what the debugger told.
 #[test]
 fn of_frame_when_the_debugger_knows_no_place_should_say_why() {
     // Arrange
     let without_source = frame_at(None, [0, 0, 0, 0]);
     let without_line = frame_at(Some(CART), [0, 0, 0, 0]);
+    let without_path = frame_at(Some(""), [22, 9, 22, 30]);
 
     // Act
-    let reasons = [&without_source, &without_line].map(|frame| NextStatement::of_frame(frame).err().unwrap_or_default());
+    let reasons = [&without_source, &without_line, &without_path].map(|frame| NextStatement::of_frame(frame).err().unwrap_or_default());
 
     // Assert
-    let [no_source, no_line] = reasons;
+    let [no_source, no_line, no_path] = reasons;
+    assert!(no_path.contains("did not tell a path"), "{no_path}");
     assert!(no_source.contains("Shop.Cart.Total()") && no_source.contains("no source file"), "{no_source}");
     assert!(no_line.contains("Cart.cs") && no_line.contains("line"), "{no_line}");
 }

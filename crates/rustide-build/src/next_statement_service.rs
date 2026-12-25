@@ -1,6 +1,13 @@
 //! The [`NextStatementService`] type: showing where a paused program is (DEBUGRUN-040 to DEBUGRUN-047).
 
-use std::{fs, path::Path, ptr, rc::Rc, sync::Arc, time::Duration};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    ptr,
+    rc::Rc,
+    sync::Arc,
+    time::Duration,
+};
 
 use gpui::{App, AppContext as _, Context, Entity, EntityId, Subscription, Task};
 use rustide_commands::{Command, CommandOrigin};
@@ -18,7 +25,7 @@ use serde_json::{Map, Value, json};
 use crate::{
     debug_commands::SHOW_NEXT_STATEMENT,
     loaded_modules::{LoadedModules, SourceState},
-    next_statement::NextStatement,
+    next_statement::{NextStatement, frame_file},
     other_calls::OtherCalls,
     source_comparison::SourceComparison,
 };
@@ -117,10 +124,10 @@ impl NextStatementService {
         if self.shown.as_ref().is_some_and(|shown| shown.number == number) {
             return;
         }
-        let told = statement_of(frames).map(|statement| (statement, OtherCalls::of(frames)));
+        let told = statement_of(frames).map(|statement| (statement, newest_file(frames), OtherCalls::of(frames)));
         self.forget(context);
-        if let Some((statement, other_calls)) = told {
-            self.show(number, statement, other_calls, context);
+        if let Some((statement, file, other_calls)) = told {
+            self.show(number, statement, file, other_calls, context);
         }
     }
 
@@ -137,8 +144,9 @@ impl NextStatementService {
     }
 
     /// Shows `statement` of the pause `number`: brings its document to the front with the caret where the statement begins and marks it there, or says
-    /// in the status bar why nothing is marked (DEBUGRUN-040, DEBUGRUN-044). The `other_calls` of the pause are marked in the documents that are open.
-    fn show(&mut self, number: u64, statement: Result<NextStatement, String>, other_calls: OtherCalls, context: &mut Context<'_, Self>) {
+    /// in the status bar why nothing is marked (DEBUGRUN-040, DEBUGRUN-044). The `file` is the source of the newest frame, if it has one. The `other_calls` of
+    /// the pause are marked in the documents that are open.
+    fn show(&mut self, number: u64, statement: Result<NextStatement, String>, file: Option<PathBuf>, other_calls: OtherCalls, context: &mut Context<'_, Self>) {
         let origin = self.debug.read(context).pauses_for();
         let looking = statement.as_ref().ok().map(|told| self.look_at_file(told, origin, context));
         let (opening, obstacle) = match looking {
@@ -149,26 +157,40 @@ impl NextStatementService {
         let elapsed_milliseconds = self.debug.read(context).elapsed_time().map(in_milliseconds);
         // Nothing is marked before the file was compared, because a mark at a wrong statement must not even flash up.
         let source = if opening.is_some() { SourceCheck::Comparing } else { SourceCheck::Matching };
-        let shown = ShownPause { number, statement, elapsed_milliseconds, source, looked_at: None, marked: None, obstacle, other_calls, opening };
+        let shown = ShownPause { number, statement, file, elapsed_milliseconds, source, looked_at: None, marked: None, obstacle, other_calls, opening };
         if let Some(reason) = shown.reason() {
-            StatusMessage::set(context, reason.to_owned());
+            StatusMessage::set_about_frame(context, reason.to_owned(), shown.file.as_deref());
         }
         self.shown = Some(shown);
         self.mark(context);
     }
 
     /// Brings the next statement into view for whoever runs the command (DEBUGRUN-046): where its mark is now, or, when it has none, where the debugger told
-    /// it, in its file, which is opened by the rules of [`Self::look_at_file`]. An agent is refused a file that it may not use, also an open one. What only the
-    /// disk tells of the file comes after this has returned, in the status bar and in the state.
+    /// it, in its file, which is opened by the rules of [`Self::look_at_file`]. An agent is refused a file that it may not use, also an open one, and one of
+    /// which nobody has found out yet where its path leads. What only the disk tells of the file comes after this has returned, in the status bar and in the
+    /// state.
     ///
     /// # Errors
     ///
     /// Returns, as a sentence for the user, why there is no statement to show or its file is not opened.
     pub(crate) fn show_statement(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
         let shown = self.shown.as_ref().ok_or_else(|| "The debugger has not told yet where the program has paused.".to_owned())?;
+        let file = shown.file.clone();
+        if let Some(path) = &file {
+            // An agent is refused in the same words whether the file is open or not, and before it is told why nothing can be shown.
+            self.debug.read(context).check_frame_file(path, &FileAccess::now(context))?;
+        }
+        self.show_told_statement(context).map_err(|reason| CommandDispatcher::reason_about_frame(context, reason, file.as_deref()))
+    }
+
+    /// Does what [`Self::show_statement`] does, for somebody who may be told where the statement is.
+    ///
+    /// # Errors
+    ///
+    /// Returns, as a sentence for the user, why there is no statement to show or its file is not opened.
+    fn show_told_statement(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let Some(shown) = &self.shown else { return Ok(()) };
         let statement = shown.statement.clone()?;
-        // An agent is refused in the same words whether the file is open or not.
-        FileAccess::now(context).check(statement.path(), None)?;
         if let Some(marked) = shown.marked.clone().filter(|marked| marked.surface.is_open()) {
             let now = marked.surface.map_offset(marked.start, marked.version, Bias::Right, context);
             open_at_place(&self.documents, statement.path(), None, context)?;
@@ -246,7 +268,7 @@ impl NextStatementService {
     /// Keeps `obstacle` as why the statement of the pause has no mark, and says so in the status bar.
     fn tell_obstacle(&mut self, obstacle: String, context: &mut Context<'_, Self>) {
         let Some(shown) = &mut self.shown else { return };
-        StatusMessage::set(context, obstacle.clone());
+        StatusMessage::set_about_frame(context, obstacle.clone(), shown.file.as_deref());
         shown.obstacle = Some(obstacle);
     }
 
@@ -301,17 +323,23 @@ impl NextStatementService {
         marked.surface.set_mark_words(&NEXT_STATEMENT, Some(MarkWords { after_line, icon_tooltip: Some(ARROW_TOOLTIP.into()) }), context);
     }
 
-    /// Returns the state `debug.next-statement` (DEBUGRUN-045).
-    fn state(&self) -> Value {
+    /// Returns the state `debug.next-statement` for whoever reads it now (DEBUGRUN-045). An agent that is not told of the newest frame gets at most the time of
+    /// the last step (DEBUGRUN-117).
+    fn state(&self, app: &App) -> Value {
         let mut state = Map::new();
-        if let Some(shown) = &self.shown {
+        let debug = self.debug.read(app);
+        let pause = debug.paused_frames().map(|(number, _)| number);
+        // What is shown of the pause before says nothing of one whose frames are not listed yet.
+        let Some(shown) = self.shown.as_ref().filter(|shown| Some(shown.number) == pause) else { return Value::Object(state) };
+        let access = FileAccess::now(app);
+        if shown.file.as_ref().is_none_or(|file| debug.check_frame_file(file, &access).is_ok()) {
             if let Ok(statement) = &shown.statement {
                 state.extend(statement.to_json());
                 state.insert("isMarked".to_owned(), json!(shown.marked.is_some()));
             }
             state.extend(shown.reason().map(|reason| ("reason".to_owned(), json!(reason))));
-            state.extend(shown.elapsed_milliseconds.map(|milliseconds| ("elapsedMilliseconds".to_owned(), json!(milliseconds))));
         }
+        state.extend(shown.elapsed_milliseconds.map(|milliseconds| ("elapsedMilliseconds".to_owned(), json!(milliseconds))));
         Value::Object(state)
     }
 }
@@ -346,6 +374,8 @@ struct ShownPause {
     number: u64,
     /// The next statement, or why the debugger told none.
     statement: Result<NextStatement, String>,
+    /// The source of the newest frame, also when the debugger told no line in it; `None` for external code and without a frame.
+    file: Option<PathBuf>,
     /// How many milliseconds the step or the Continue before the pause took at most; `None` when none came before it (DEBUGRUN-042).
     elapsed_milliseconds: Option<u64>,
     /// Whether the statement's file is the one that the program was built from.
@@ -387,6 +417,14 @@ fn statement_of(frames: &PausedFrames) -> Option<Result<NextStatement, String>> 
             Some(frames.first().map_or_else(no_frame, NextStatement::of_frame))
         }
         PausedFrames::Refused { reason } => Some(Err(reason.clone())),
+    }
+}
+
+/// Returns the source of the newest of `frames`, if there is one and it has a source.
+fn newest_file(frames: &PausedFrames) -> Option<PathBuf> {
+    match frames {
+        PausedFrames::Listed { frames: listed, .. } => listed.first().and_then(frame_file),
+        PausedFrames::Unknown | PausedFrames::Refused { .. } => None,
     }
 }
 
@@ -486,8 +524,8 @@ pub(crate) fn register_next_statement(app: &mut App, documents: &Entity<Document
     StateRegistry::register(
         app,
         "debug.next-statement",
-        "The statement that the paused program runs next. While the program is paused and the debugger has told the place: the path of the file, the line, the column when the debugger told it, and the line and the column of the end when it told them, all counted from one as the debugger counts, the columns in UTF-16 code units; and whether an open document shows the mark. After a step or Continue also elapsedMilliseconds: how long it took at most until the program had paused, in whole milliseconds, rounded up. While the program is paused and nothing can be marked: the reason. No fields while no program is paused, and until the debugger has told where the program is.",
-        Rc::new(move |reader_app| service.read(reader_app).state()),
+        "The statement that the paused program runs next. While the program is paused and the debugger has told the place: the path of the file, the line, the column when the debugger told it, and the line and the column of the end when it told them, all counted from one as the debugger counts, the columns in UTF-16 code units; and whether an open document shows the mark. After a step or Continue also elapsedMilliseconds: how long it took at most until the program had paused, in whole milliseconds, rounded up. While the program is paused and nothing can be marked: the reason. No fields while no program is paused, and until the debugger has told where the program is. An AI agent gets at most elapsedMilliseconds while the place lies outside the folders that it may use.",
+        Rc::new(move |reader_app| service.read(reader_app).state(reader_app)),
     )
     .map_err(|id| RegistrationError::DuplicateState { id })?;
     Ok(registered)

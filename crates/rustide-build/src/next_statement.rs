@@ -28,11 +28,15 @@ impl NextStatement {
     ///
     /// # Errors
     ///
-    /// Returns why there is no statement to show, as a sentence for the user: the debugger knows no source file of the frame, or no line in it.
+    /// Returns why there is no statement to show, as a sentence for the user: the debugger knows no source file of the frame, or no line in it, or its path is
+    /// none that a file can have (DEBUGRUN-110).
     pub(crate) fn of_frame(frame: &CallFrame) -> Result<Self, String> {
         let Some(source) = &frame.source else {
             return Err(format!("The next statement is in {}, for which the debugger knows no source file.", in_one_line(&frame.name)));
         };
+        if source.path.is_empty() {
+            return Err("The debugger did not tell a path that a file can have, so it is not known where the next statement is.".to_owned());
+        }
         if frame.line == 0 {
             return Err(format!("The debugger did not tell the line of the next statement in {}.", in_one_line(&source.name)));
         }
@@ -90,6 +94,11 @@ impl NextStatement {
         }
         fields
     }
+}
+
+/// Returns the path of the source of `frame`, as the debugger told it; `None` for external code. What is told of the frame is about this file (DEBUGRUN-117).
+pub(crate) fn frame_file(frame: &CallFrame) -> Option<PathBuf> {
+    frame.source.as_ref().map(|source| PathBuf::from(&source.path))
 }
 
 /// Returns the index of the line that the debugger counts as `number`.

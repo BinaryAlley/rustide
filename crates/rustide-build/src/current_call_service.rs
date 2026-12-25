@@ -9,7 +9,7 @@ use rustide_user_interface::{ChosenFrame, CommandDispatcher, DebugService, Docum
 use rustide_workspace::PausedFrames;
 
 use crate::{
-    next_statement::NextStatement,
+    next_statement::{NextStatement, frame_file},
     next_statement_service::{NextStatementService, look_up_file},
 };
 
@@ -62,20 +62,21 @@ impl CurrentCallService {
     /// Shows the source of the frame that `chosen` names, for whoever chose it.
     fn show(&mut self, chosen: ChosenFrame, context: &mut Context<'_, Self>) {
         self.forget(context);
+        // The program can have run on since the choice.
+        let Some((pause, PausedFrames::Listed { frames, .. })) = self.debug.read(context).paused_frames() else { return };
+        let Some(frame) = frames.get(chosen.index) else { return };
+        let (file, call) = (frame_file(frame), Call::of_frame(frame));
         if chosen.index == 0 {
             let showing = CommandDispatcher::run_for(context, chosen.chosen_for, |app| self.next_statement.update(app, NextStatementService::show_statement));
             if let Err(refusal) = showing {
-                StatusMessage::set(context, refusal);
+                StatusMessage::set_about_frame(context, refusal, file.as_deref());
             }
             return;
         }
-        // The program can have run on since the choice.
-        let Some((pause, PausedFrames::Listed { frames, .. })) = self.debug.read(context).paused_frames() else { return };
-        let Some(call) = frames.get(chosen.index).map(Call::of_frame) else { return };
         let call = match call {
             Ok(call) => call,
             Err(refusal) => {
-                StatusMessage::set(context, refusal);
+                StatusMessage::set_about_frame(context, refusal, file.as_deref());
                 return;
             }
         };
@@ -119,7 +120,7 @@ impl CurrentCallService {
     /// Keeps `obstacle` as why the call is not shown or not marked, and says so in the status bar.
     fn tell_obstacle(&mut self, obstacle: String, context: &mut Context<'_, Self>) {
         let Some(shown) = &mut self.shown else { return };
-        StatusMessage::set(context, obstacle.clone());
+        StatusMessage::set_about_frame(context, obstacle.clone(), Some(shown.call.path()));
         shown.obstacle = Some(obstacle);
     }
 

@@ -3,7 +3,8 @@
 use std::{fs, path::Path, time::Duration};
 
 use gpui::Modifiers;
-use rustide_commands::{CommandArguments, CommandOutcome};
+use rustide_commands::{CommandArguments, CommandOrigin, CommandOutcome};
+use rustide_user_interface::{CommandDispatcher, StateRegistry, StatusMessage};
 use serde_json::{Value, json};
 
 use crate::{
@@ -205,6 +206,58 @@ fn show_next_statement_when_an_agent_runs_it_for_an_open_file_outside_its_folder
     assert!(was_shown && before.1.is_some(), "{before:?}");
     assert!(told_by(&refused).contains("outside the folders"), "{}", told_by(&refused));
     assert_eq!((shell.statement(), shell.caret()), before);
+}
+
+/// Returns the state `state` as an agent without a permission reads it.
+fn read_as_agent(shell: &StatementShell, state: &str) -> Value {
+    let read = |app: &mut gpui::App| StateRegistry::read(app, state).unwrap_or_default();
+    shell.debugging.shell.context.update(|app| CommandDispatcher::run_for(app, CommandOrigin::Agent(None), read))
+}
+
+/// Covers DEBUGRUN-117 with DEBUGRUN-046: a person runs the command and it fails with a reason that names the file, whose path is that of no ordinary file and
+/// so lies outside for an agent. The status bar tells the person, and an agent the text that stood there before.
+#[test]
+fn show_next_statement_when_it_fails_for_a_person_should_not_name_the_file_to_an_agent() {
+    // Arrange
+    let shell = StatementShell::new().expect("the shell can be set up");
+    shell.debugging.fake_adapter.set_frames(vec![frame_at(Some(Path::new("Vault.cs")), SEVENTH)]);
+    shell.debugging.start_paused().expect("the program pauses");
+    let reason = shell.wait_for_reason();
+    shell.debugging.shell.context.update(|app| StatusMessage::set(app, "said before"));
+
+    // Act
+    let outcome = shell.debugging.shell.run(SHOW_NEXT_STATEMENT);
+
+    // Assert
+    assert!(reason.contains("Vault.cs"), "{reason}");
+    assert_eq!((outcome, shell.debugging.shell.status_bar()), (CommandOutcome::Failed { message: reason.clone() }, reason));
+    assert_eq!(read_as_agent(&shell, "shell.status-bar").get("text"), Some(&json!("said before")));
+}
+
+/// Covers DEBUGRUN-117 with DEBUGRUN-044 and DEBUGRUN-046: the debugger tells no line of a newest frame outside the folders of an agent. The reason names the
+/// file, so the agent is not told it, neither by the state, nor by the status bar, nor by the command, which says only that the place lies outside.
+#[test]
+fn next_statement_when_a_frame_outside_has_no_line_should_not_tell_an_agent_the_reason() {
+    // Arrange
+    let elsewhere = tempfile::tempdir().expect("a folder can be made");
+    let secret = elsewhere.path().join("Vault.cs");
+    fs::write(&secret, "class Vault;\n").expect("the file can be written");
+    let shell = StatementShell::new().expect("the shell can be set up");
+    let frame = frame_at(Some(&secret), [0, 0, 0, 0]);
+    let name = frame["source"]["name"].as_str().unwrap_or_default().to_owned();
+    shell.debugging.fake_adapter.set_frames(vec![frame]);
+    shell.debugging.start_paused().expect("the program pauses");
+    let reason = shell.wait_for_reason();
+
+    // Act
+    let refused = shell.debugging.run_as_agent(SHOW_NEXT_STATEMENT);
+    let read = ["debug.next-statement", "shell.status-bar"].map(|state| read_as_agent(&shell, state));
+
+    // Assert
+    assert!(!name.is_empty() && reason.contains(&name), "{reason}");
+    assert!(told_by(&refused).contains("outside the folders"), "{}", told_by(&refused));
+    assert_eq!(read[0], json!({}));
+    assert!(!read[1].to_string().contains(&name), "{}", read[1]);
 }
 
 /// Covers DEBUGRUN-047: the pointer over the arrow shows a tooltip, which is gone with the arrow when the session has ended.
