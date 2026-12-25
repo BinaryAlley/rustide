@@ -1,7 +1,7 @@
 //! Integration tests for what Locals and Autos show from pause to pause (VARIABLES-005 to VARIABLES-011, VARIABLES-060 to VARIABLES-064).
 
 use rustide_commands::CommandOutcome;
-use rustide_debug_adapter::AdapterRequest;
+use rustide_debug_adapter::{AdapterRequest, VariableSetId, fixtures::ReceivedMessage};
 use rustide_user_interface::DebugService;
 use serde_json::{Value, json};
 
@@ -394,6 +394,89 @@ fn locals_when_the_session_ends_before_the_frames_came_should_fetch_nothing() {
     // Assert
     assert_eq!((has_fetched, has_ended), (true, true));
     assert_eq!(is_fetching(&shell), [false, false]);
+}
+
+/// Covers DEBUGRUN-027: what was asked about the variables of a call that is left is cancelled at the debugger, by the number of its request.
+#[test]
+fn choosing_a_frame_when_variables_are_asked_for_should_cancel_them() {
+    // Arrange
+    let (shell, program) = VariablesShell::paused_with(vec![with_members("slow", "Slow", 2, 1)]).expect("the program pauses");
+    shell.fake_adapter.hold_next_answer(2, json!({"variables": []}));
+    shell.run("variables.toggle-row", &[("row", &shell.id_of("slow"))]);
+    let is_members = |request: &AdapterRequest| matches!(request, AdapterRequest::Variables { set, .. } if set.get() == 2);
+    let is_asked = program.wait_for_request(is_members).is_some();
+
+    // Act
+    let chosen = shell.choose_frame(1);
+    let cancelled = program.wait_for_request(|request| matches!(request, AdapterRequest::Cancel { .. }));
+
+    // Assert
+    assert_eq!((is_asked, chosen), (true, Ok(())));
+    let process = program.take_over().expect("the debugger is still there");
+    let number = process.received().iter().find_map(|message| match message {
+        ReceivedMessage::Request { sequence, request } if is_members(request) => Some(*sequence),
+        ReceivedMessage::Request { .. } | ReceivedMessage::Refusal { .. } => None,
+    });
+    assert_eq!(cancelled, number.map(|request_id| AdapterRequest::Cancel { request_id }));
+}
+
+/// Covers DEBUGRUN-027 and VARIABLES-061: the members of open rows are asked for one row after the other, so that no more than one request holds up what the
+/// user does next.
+#[test]
+fn locals_when_several_rows_are_open_should_ask_for_the_members_of_one_after_the_other() {
+    // Arrange
+    let (shell, program) =
+        VariablesShell::paused_with(vec![with_members("first", "Slow", 2, 1), with_members("second", "Slow", 3, 1)]).expect("the program pauses");
+    shell.fake_adapter.set_variables(2, vec![plain("a", "1", "int")]);
+    shell.fake_adapter.set_variables(3, vec![plain("b", "1", "int")]);
+    shell.toggle("first");
+    shell.toggle("second");
+    shell.fake_adapter.hold_next_answer(2, json!({"variables": [plain("a", "2", "int")]}));
+
+    // Act
+    program.pause("breakpoint");
+    let is_first_asked = shell.wait_until(|_| parts_asked(&program, 2).len() == 2);
+    // The debugger gets this request after everything that was asked together with the members of the first row.
+    let marker = VariableSetId::from_reference(9).expect("nine names a set");
+    let marked = shell.context.update(|app| DebugService::global(app).update(app, |service, context| service.list_variables(marker, 0, 1, context)));
+    let is_marked = program.wait_for_request(|request| matches!(request, AdapterRequest::Variables { set, .. } if *set == marker)).is_some();
+    let asked_meanwhile = parts_asked(&program, 3).len();
+    program.answer_late();
+    let is_settled = shell.wait_until(VariablesShell::is_settled);
+
+    // Assert
+    assert_eq!((is_first_asked, marked, is_marked, is_settled), (true, Ok(()), true, true));
+    assert_eq!((asked_meanwhile, parts_asked(&program, 3).len()), (1, 2));
+    assert_eq!(shell.names(LOCALS), ["first", "a", "second", "b"]);
+}
+
+/// Covers DEBUGRUN-027 with VARIABLES-062: before Continue what was asked about variables is cancelled. When the debugger refuses to let the program run on,
+/// the program is still paused, so what is still wanted is asked for again.
+#[test]
+fn locals_when_the_debugger_refuses_to_run_on_should_ask_again_for_what_was_cancelled() {
+    for set in [1, 2] {
+        // Arrange
+        let (shell, program) = VariablesShell::paused_with(vec![with_members("cart", "Cart", 2, 1)]).expect("the program pauses");
+        shell.fake_adapter.set_variables(2, vec![plain("Count", "1", "int")]);
+        shell.toggle("cart");
+        shell.fake_adapter.refuse("continue", "no pears");
+        shell.fake_adapter.hold_next_answer(set, json!({"variables": []}));
+        let asked_before = parts_asked(&program, set).len();
+        program.pause("breakpoint");
+        let is_asked = shell.wait_until(|_| parts_asked(&program, set).len() > asked_before);
+
+        // Act
+        let resumed = shell.context.update(|app| DebugService::global(app).update(app, DebugService::resume));
+        let is_settled = shell.wait_until(VariablesShell::is_settled);
+
+        // Assert
+        let position = |is_wanted: fn(&AdapterRequest) -> bool| program.requests().iter().position(is_wanted);
+        let cancelled = position(|request| matches!(request, AdapterRequest::Cancel { .. }));
+        let continued = position(|request| matches!(request, AdapterRequest::Resume { .. }));
+        assert_eq!((is_asked, resumed, is_settled), (true, Ok(()), true), "set {set}");
+        assert!(cancelled.is_some() && cancelled < continued, "set {set}: {cancelled:?}, {continued:?}");
+        assert_eq!(shell.names(LOCALS), ["cart", "Count"], "set {set}");
+    }
 }
 
 /// Covers VARIABLES-062: a debugger that lists no call at all for the paused thread leaves both windows without variables, and they say so.

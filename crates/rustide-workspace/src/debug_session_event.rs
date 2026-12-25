@@ -41,6 +41,9 @@ pub enum DebugSessionEvent {
         /// The variables, or why the debugger did not list them.
         variables: Result<Vec<DebuggedVariable>, String>,
     },
+    /// The debugger refused to let the program run on or take a step, for which what was asked about scopes and variables had been cancelled. The program is
+    /// still in the same pause, so whoever still wants an answer asks again (DEBUGRUN-027).
+    VariablesCancelled,
     /// The program or the debugger wrote `text`: whole lines, and at the end perhaps a line that has not ended yet, which the next text of the category goes on
     /// with (DEBUGRUN-006).
     Output {

@@ -81,6 +81,10 @@ impl Global for MainDebug {}
 ///   [`StatusMessage::set_about_frame`], and the reason of a command that failed is returned with [`CommandDispatcher::reason_about_frame`]; both ask it.
 /// - [`DebugService::list_scopes`] and [`DebugService::list_variables`] ask the debugger for the variables of the paused program and return at once. The
 ///   answers are emitted as [`DebuggedVariables`], to every subscriber. An answer that comes when the program has run on is dropped (AGENTS.md rule 25).
+/// - What was asked that way is cancelled at the debugger before Continue and a step, so that these do not wait behind it. When the debugger refuses them, the
+///   subscribers get [`DebuggedVariables::Cancelled`] and ask again for what they still need. A feature that needs nothing of what was asked any more, because
+///   another call is the current one, says so with [`DebugService::cancel_variables`]; that ends the requests of every feature, so each asks anew for the call
+///   that is current then (DEBUGRUN-027).
 /// - A feature by which the user chooses the exceptions to pause at tells them with [`DebugService::set_exception_breaks`], when it is registered and on every
 ///   change. The service keeps them, for a session that goes on and for every later one. Without such a feature a program pauses only at exceptions that
 ///   nothing handles (DEBUGRUN-063, DEBUGRUN-065).
@@ -286,6 +290,14 @@ impl DebugService {
     /// Returns [`DebugServiceError::NoSession`] without a session, and what [`DebugSession::list_variables`] returns when the program is not paused.
     pub fn list_variables(&mut self, set: VariableSetId, first: u32, count: u32, context: &mut Context<'_, Self>) -> Result<(), DebugServiceError> {
         self.command(|session| session.list_variables(set, first, count), context)
+    }
+
+    /// Cancels what was asked with [`Self::list_scopes`] and [`Self::list_variables`] and has no answer yet: none comes then (DEBUGRUN-027). Nothing happens
+    /// without a session.
+    pub fn cancel_variables(&mut self) {
+        if let Some(run) = &mut self.run {
+            run.session.cancel_variables();
+        }
     }
 
     /// Returns how long the program took to the pause that it is in, from the step or the Continue before it; `None` when there is no such time
@@ -696,6 +708,7 @@ impl DebugService {
             }
             DebugSessionEvent::ScopesListed { frame_id, scopes } => context.emit(DebuggedVariables::Scopes { frame_id, scopes }),
             DebugSessionEvent::VariablesListed { set, first, variables } => context.emit(DebuggedVariables::Members { set, first, variables }),
+            DebugSessionEvent::VariablesCancelled => context.emit(DebuggedVariables::Cancelled),
         }
         false
     }

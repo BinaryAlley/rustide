@@ -244,6 +244,16 @@ impl DebugAdapterClient {
         pending
     }
 
+    /// Cancels the request that was sent as `sequence`, if it still waits: its pending response fails with [`DebugAdapterError::RequestCancelled`], and the
+    /// debugger is told before anything that is sent after this call (DEBUGRUN-027). Returns whether it still waited.
+    ///
+    /// Dropping the pending response cancels the request as well, but only when whoever waits for it comes to that.
+    pub fn cancel(&self, sequence: u64) -> bool {
+        let Some(withdrawn) = withdraw(&self.state, &self.outgoing, sequence) else { return false };
+        withdrawn.sender.fail(DebugAdapterError::RequestCancelled);
+        true
+    }
+
     /// Lets each request wait `answer_time_limit` for its answer from now on. A request that is written already, and a message that is being written, gets
     /// that long from this moment.
     ///
@@ -296,20 +306,25 @@ impl DebugAdapterClient {
         let outgoing = self.outgoing.downgrade();
         let state = Arc::downgrade(&self.state);
         Box::new(move || {
-            let Some(state) = state.upgrade() else { return };
-            let cancellation_sequence = {
-                let mut current = state.lock();
-                if current.waiting.remove(&sequence).is_none() {
-                    return;
-                }
-                take_sequence(&mut current)
-            };
-            let cancellation = Outgoing::Request(cancellation_sequence, AdapterRequest::Cancel { request_id: sequence });
-            if outgoing.upgrade().is_some_and(|outgoing| outgoing.try_send(cancellation).is_err()) {
-                tracing::debug!("a cancellation was dropped because the client is stopping");
+            if let (Some(state), Some(outgoing)) = (state.upgrade(), outgoing.upgrade()) {
+                withdraw(&state, &outgoing, sequence);
             }
         })
     }
+}
+
+/// Lets the request that was sent as `sequence` wait no longer, tells the debugger so through `outgoing`, and returns the request; `None` when it did not wait
+/// any more, and then the debugger is told nothing.
+fn withdraw(state: &Mutex<ClientState>, outgoing: &Sender<Outgoing>, sequence: u64) -> Option<WaitingRequest> {
+    let (withdrawn, cancellation_sequence) = {
+        let mut current = state.lock();
+        let withdrawn = current.waiting.remove(&sequence)?;
+        (withdrawn, take_sequence(&mut current))
+    };
+    if outgoing.try_send(Outgoing::Request(cancellation_sequence, AdapterRequest::Cancel { request_id: sequence })).is_err() {
+        tracing::debug!("a cancellation was dropped because the client is stopping");
+    }
+    Some(withdrawn)
 }
 
 /// Returns the sequence number of the next message, and counts on.

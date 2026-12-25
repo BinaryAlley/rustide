@@ -72,6 +72,10 @@ pub struct DebugSession {
     pause_count: u64,
     /// Tells the answers that were asked for about the present pause when it is over (DEBUGRUN-027).
     pause_watch: PauseWatch,
+    /// The numbers of the requests for scopes and variables of the present pause that were not cancelled. Some can have their answer already.
+    variable_requests: Vec<u64>,
+    /// Whether a request for scopes or variables was cancelled so that the debugger lets the program run, which it has neither done nor refused yet.
+    has_cancelled_to_run: bool,
     /// What is known of the frames of the thread that paused.
     frames: PausedFrames,
     /// The exception that the program paused at, once the debugger has told of it.
@@ -132,6 +136,8 @@ impl DebugSession {
             module_names: BTreeMap::new(),
             pause_count: 0,
             pause_watch: PauseWatch::new(),
+            variable_requests: Vec::new(),
+            has_cancelled_to_run: false,
             frames: PausedFrames::Unknown,
             exception: None,
             unhandled_exception: None,
@@ -303,25 +309,32 @@ impl DebugSession {
     }
 
     /// Asks the debugger for the scopes of the frame `frame_id` of the paused program (VARIABLES-010). Its answer comes as
-    /// [`DebugSessionEvent::ScopesListed`], unless the program has run on by then.
+    /// [`DebugSessionEvent::ScopesListed`], unless the program has run on by then or it was cancelled ([`Self::cancel_variables`]).
     ///
     /// # Errors
     ///
     /// Returns [`DebugSessionError::NotPaused`] when the program is not paused: the debugger's names for frames hold only while it is.
-    pub fn list_scopes(&self, frame_id: CallFrameId) -> Result<DebugSessionStep, DebugSessionError> {
-        self.ask_while_paused(AdapterRequest::Scopes { frame_id }, AnswerPurpose::ListingScopes { pause_count: self.pause_count, frame_id })
+    pub fn list_scopes(&mut self, frame_id: CallFrameId) -> Result<DebugSessionStep, DebugSessionError> {
+        self.ask_for_variables(AdapterRequest::Scopes { frame_id }, AnswerPurpose::ListingScopes { pause_count: self.pause_count, frame_id })
     }
 
     /// Asks the debugger for variables of `set`: those of a scope, or the members of a value (VARIABLES-004). The first `first` are left out, and at
     /// most `count` are listed, or all for zero (VARIABLES-051). Its answer comes as [`DebugSessionEvent::VariablesListed`], unless the program has
-    /// run on by then.
+    /// run on by then or it was cancelled ([`Self::cancel_variables`]).
     ///
     /// # Errors
     ///
     /// Returns [`DebugSessionError::NotPaused`] when the program is not paused: the debugger's names for sets hold only while it is.
-    pub fn list_variables(&self, set: VariableSetId, first: u32, count: u32) -> Result<DebugSessionStep, DebugSessionError> {
+    pub fn list_variables(&mut self, set: VariableSetId, first: u32, count: u32) -> Result<DebugSessionStep, DebugSessionError> {
         let purpose = AnswerPurpose::ListingVariables { pause_count: self.pause_count, set, first };
-        self.ask_while_paused(AdapterRequest::Variables { set, first, count }, purpose)
+        self.ask_for_variables(AdapterRequest::Variables { set, first, count }, purpose)
+    }
+
+    /// Cancels everything that was asked with [`Self::list_scopes`] and [`Self::list_variables`] and has no answer yet, because it is not wanted any more, and
+    /// returns whether there was anything. No event tells of it. The debugger learns of it before it gets any later request (DEBUGRUN-027).
+    pub fn cancel_variables(&mut self) -> bool {
+        // Every one is cancelled, also after the first that still waited.
+        mem::take(&mut self.variable_requests).into_iter().fold(false, |has_cancelled, sequence| self.client.cancel(sequence) || has_cancelled)
     }
 
     /// Takes `event`, which the debugger reported, and returns what follows from it. Nothing follows once the session has ended. What the debugger reports of a
@@ -411,7 +424,8 @@ impl DebugSession {
         step
     }
 
-    /// Asks the debugger to let the paused program run on (DEBUGRUN-075). The session stays paused until the debugger says that the program runs.
+    /// Asks the debugger to let the paused program run on (DEBUGRUN-075). The session stays paused until the debugger says that the program runs. What was
+    /// asked about scopes and variables is cancelled first; when the debugger refuses, [`DebugSessionEvent::VariablesCancelled`] tells so (DEBUGRUN-027).
     ///
     /// # Errors
     ///
@@ -420,6 +434,7 @@ impl DebugSession {
     pub fn resume(&mut self) -> Result<DebugSessionStep, DebugSessionError> {
         let thread_id = self.thread_to_run_by()?;
         let mut step = DebugSessionStep::default();
+        self.has_cancelled_to_run = self.cancel_variables();
         self.step_goal = None;
         self.ask(AdapterRequest::Resume { thread_id }, AnswerPurpose::Resuming { pause_count: self.pause_count }, &mut step);
         self.is_resuming = true;
@@ -461,7 +476,8 @@ impl DebugSession {
     }
 
     /// Asks the debugger to let the paused program take a step of `kind` (DEBUGRUN-030, DEBUGRUN-075). The session stays paused until the debugger says
-    /// that the program runs, and is paused again once the debugger says that the step has ended, or that something else paused the program before.
+    /// that the program runs, and is paused again once the debugger says that the step has ended, or that something else paused the program before. What was
+    /// asked about scopes and variables is cancelled as by [`Self::resume`].
     ///
     /// # Errors
     ///
@@ -469,6 +485,7 @@ impl DebugSession {
     pub fn step(&mut self, kind: DebugStepKind) -> Result<DebugSessionStep, DebugSessionError> {
         let thread_id = self.thread_to_run_by()?;
         let mut step = DebugSessionStep::default();
+        self.has_cancelled_to_run = self.cancel_variables();
         let call_count = if let PausedFrames::Listed { total_count, .. } = &self.frames { *total_count } else { None };
         if call_count.is_none() && self.has_settings() {
             let request = AdapterRequest::StackTrace { thread_id, first_frame: 0, frame_limit: 1 };
@@ -546,18 +563,20 @@ impl DebugSession {
         step.pending.push(PendingDebugAnswer::about_pause(purpose, self.client.request(request), self.pause_watch.clone()));
     }
 
-    /// Sends `request`, which asks about the pause that the program is in, to the debugger when the program is paused, and returns the step that waits for
-    /// its answer, which is for `purpose`.
+    /// Sends `request`, which asks for scopes or variables, to the debugger when the program is paused, keeps its number so that it can be cancelled, and
+    /// returns the step that waits for its answer, which is for `purpose`.
     ///
     /// # Errors
     ///
     /// Returns [`DebugSessionError::NotPaused`] when the program is not paused.
-    fn ask_while_paused(&self, request: AdapterRequest, purpose: AnswerPurpose) -> Result<DebugSessionStep, DebugSessionError> {
+    fn ask_for_variables(&mut self, request: AdapterRequest, purpose: AnswerPurpose) -> Result<DebugSessionStep, DebugSessionError> {
         if !matches!(self.state, DebugSessionState::Paused { .. }) {
             return Err(DebugSessionError::NotPaused { state: self.state.clone() });
         }
+        let response = self.client.request(request);
+        self.variable_requests.push(response.sequence());
         let mut step = DebugSessionStep::default();
-        self.ask_about_pause(request, purpose, &mut step);
+        step.pending.push(PendingDebugAnswer::about_pause(purpose, response, self.pause_watch.clone()));
         Ok(step)
     }
 
@@ -766,6 +785,8 @@ impl DebugSession {
     /// (DEBUGRUN-027), and what was known of it is forgotten. A session that ends does not come here: its debugger ends with it, so nothing is cancelled.
     fn leave_pause(&mut self, step: &mut DebugSessionStep) {
         mem::replace(&mut self.pause_watch, PauseWatch::new()).end();
+        self.variable_requests.clear();
+        self.has_cancelled_to_run = false;
         self.should_look_around = false;
         self.drop_decision(step);
         self.forget_pause(step);
@@ -826,17 +847,13 @@ impl DebugSession {
             }
             AnswerPurpose::Resuming { pause_count } => {
                 if pause_count == self.pause_count {
-                    self.is_resuming = false;
-                    self.asked_to_run_at = None;
                     self.forget_destination(step);
                 }
+                self.stay_paused(pause_count, step);
                 step.events.push(DebugSessionEvent::CommandRefused { reason: format!("The program could not run on: {message}") });
             }
             AnswerPurpose::Stepping { pause_count } => {
-                if pause_count == self.pause_count {
-                    self.is_resuming = false;
-                    self.asked_to_run_at = None;
-                }
+                self.stay_paused(pause_count, step);
                 step.events.push(DebugSessionEvent::CommandRefused { reason: format!("The step could not be taken: {message}") });
             }
             AnswerPurpose::Pausing | AnswerPurpose::FindingThreadToPause => {
@@ -870,6 +887,18 @@ impl DebugSession {
             }
             AnswerPurpose::SettingExceptionBreaks => {
                 step.events.push(DebugSessionEvent::CommandRefused { reason: format!("The debugger did not take the exceptions to pause at: {message}") });
+            }
+        }
+    }
+
+    /// Takes that the debugger refused to let the program run from the pause `pause_count`. If that is the present one, the program stays in it, and what was
+    /// cancelled for that can be asked again (DEBUGRUN-027).
+    fn stay_paused(&mut self, pause_count: u64, step: &mut DebugSessionStep) {
+        if pause_count == self.pause_count {
+            self.is_resuming = false;
+            self.asked_to_run_at = None;
+            if mem::take(&mut self.has_cancelled_to_run) {
+                step.events.push(DebugSessionEvent::VariablesCancelled);
             }
         }
     }

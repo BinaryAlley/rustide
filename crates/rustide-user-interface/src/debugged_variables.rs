@@ -24,4 +24,7 @@ pub enum DebuggedVariables {
         /// The variables, or why the debugger did not list them, as a sentence.
         variables: Result<Vec<DebuggedVariable>, String>,
     },
+    /// What was asked was cancelled for a Continue or a step that the debugger then refused, so no answer comes although the program is still in the same
+    /// pause. Whoever still wants one asks again (DEBUGRUN-027).
+    Cancelled,
 }

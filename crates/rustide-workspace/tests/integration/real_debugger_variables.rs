@@ -2,7 +2,7 @@
 //! `real_debugger.rs` need.
 
 use rustide_debug_adapter::{DebugAdapterClient, DebugAdapterLaunchOptions, DebuggedVariable, SourceFile, VariableSetId, fixtures::FakeDebugAdapter};
-use rustide_workspace::{DebugSessionEvent, DebugSessionState, PausedFrames, fixtures::plain_breakpoints};
+use rustide_workspace::{DebugSessionEnd, DebugSessionEvent, DebugSessionState, PausedFrames, fixtures::plain_breakpoints};
 use tempfile::TempDir;
 
 use crate::{
@@ -137,4 +137,49 @@ fn list_variables_when_properties_take_too_long_should_keep_the_session() {
     assert!(matches!(state, DebugSessionState::Paused { .. }), "{state:?}, {members:?}");
     assert!(members.as_ref().is_err_and(|reason| reason.contains("timed out")), "{members:?}");
     assert_eq!(after.map(|variables| variables.len()), Ok(locals.len()));
+}
+
+/// Covers DEBUGRUN-027 with the debugger that Rustide ships: while it runs properties that take very long, other variables are asked for and the user goes on.
+/// What was asked is cancelled, and the program runs on to its end.
+#[test]
+fn resume_when_properties_are_still_run_should_let_the_program_run_to_its_end() {
+    // Arrange
+    let mut paused = PausedProgram::new().expect("the program pauses");
+    let locals = paused.locals().expect("the debugger lists the variables");
+    let members = |name: &str| locals.iter().find(|variable| variable.name == name).and_then(|variable| variable.members).expect("it has members");
+    for set in [members("slow"), members("many")] {
+        let step = paused.driven.session.list_variables(set, 0, 100).expect("the program is paused");
+        paused.driven.take(step);
+    }
+    paused.driven.events.clear();
+
+    // Act
+    let step = paused.driven.session.resume().expect("the program is paused");
+    paused.driven.take(step);
+    let has_ended = paused.driven.drive_until(|session| matches!(session.state(), DebugSessionState::Ended(_)));
+
+    // Assert
+    assert!(has_ended, "{:?}", paused.driven.session.state());
+    assert_eq!(paused.driven.session.state(), &DebugSessionState::Ended(DebugSessionEnd::Exited { exit_code: Some(3) }));
+    let is_listing = |event: &DebugSessionEvent| matches!(event, DebugSessionEvent::VariablesListed { .. });
+    assert!(!paused.driven.events.iter().any(is_listing), "{:?}", paused.driven.events);
+}
+
+/// Covers DEBUGRUN-027 with the debugger that Rustide ships: when a frame is left while its variables are asked for, those of the next one still come.
+#[test]
+fn cancel_variables_when_properties_are_still_run_should_leave_the_debugger_usable() {
+    // Arrange
+    let mut paused = PausedProgram::new().expect("the program pauses");
+    let locals = paused.locals().expect("the debugger lists the variables");
+    let slow = locals.iter().find(|variable| variable.name == "slow").and_then(|variable| variable.members).expect("the object has members");
+    let step = paused.driven.session.list_variables(slow, 0, 100).expect("the program is paused");
+    paused.driven.take(step);
+
+    // Act
+    paused.driven.session.cancel_variables();
+    paused.driven.events.clear();
+    let after = paused.locals();
+
+    // Assert
+    assert_eq!(after.map(|variables| variables.len()), Ok(locals.len()), "{:?}", paused.driven.session.state());
 }

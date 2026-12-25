@@ -222,6 +222,32 @@ fn request_when_its_answer_is_dropped_should_cancel_it_and_drop_the_late_answer(
     assert_eq!(events.try_recv(), Err(TryRecvError::Empty));
 }
 
+/// Covers DEBUGRUN-027: a request that still waits is cancelled at once, before anything that is sent later, and whoever waits for it learns so. One that does
+/// not wait any more is left alone, and its answer that comes all the same is dropped.
+#[test]
+fn cancel_when_the_request_still_waits_should_tell_the_debugger_before_what_is_sent_later() {
+    // Arrange
+    let fake_adapter = FakeDebugAdapter::default();
+    let client = fake_adapter.client();
+    let pending = client.request(AdapterRequest::Threads);
+    let mut process = fake_adapter.next_start().expect("the client starts the debugger");
+    let (sequence, _) = process.receive_request().expect("the client writes the request");
+
+    // Act
+    let has_cancelled = [client.cancel(sequence), client.cancel(sequence)];
+    let next = client.request(AdapterRequest::ConfigurationDone);
+
+    // Assert
+    assert_eq!(has_cancelled, [true, false]);
+    assert_eq!(fake_adapter.wait_for(pending), Some(Err(DebugAdapterError::RequestCancelled)));
+    assert_eq!(process.receive_request().map(|(_, request)| request), Some(AdapterRequest::Cancel { request_id: sequence }));
+    let (next_sequence, next_request) = process.receive_request().expect("the client writes the next request");
+    assert_eq!((next_sequence, next_request), (next.sequence(), AdapterRequest::ConfigurationDone));
+    process.respond(sequence, "threads", &json!({"threads": []})).expect("the client reads");
+    process.respond(next_sequence, "configurationDone", &json!({})).expect("the client reads");
+    assert_eq!(fake_adapter.wait_for(next), Some(Ok(AdapterResponse::Done)));
+}
+
 /// Covers DEBUGRUN-026. The request is the only one and is never answered, so nothing has to be faster than the limit.
 #[test]
 fn request_when_no_answer_comes_in_time_should_stop_the_debugger_and_say_which_request() {

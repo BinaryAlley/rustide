@@ -44,6 +44,13 @@ impl PauseVariables {
         self.lists.entry(owner).or_default().is_asked = true;
     }
 
+    /// Notes that the debugger is asked for nothing any more.
+    pub(crate) fn forget_asked(&mut self) {
+        for list in self.lists.values_mut() {
+            list.is_asked = false;
+        }
+    }
+
     /// Forgets the members of `owner` if the debugger refused to list them, so that it is asked again.
     pub(crate) fn forget_failure(&mut self, owner: NodeId) {
         if self.list(Some(owner)).is_some_and(|list| list.failure.is_some()) {

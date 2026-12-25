@@ -1679,6 +1679,58 @@ fn handle_event_when_the_pause_is_over_should_keep_waiting_for_a_command_and_for
     assert_eq!((paused_again, written_next), (Ok(()), Some(AdapterRequest::Pause { thread_id: MAIN_THREAD })), "nothing was cancelled");
 }
 
+/// Covers DEBUGRUN-027: before the program is let run, what was asked about variables is cancelled at the debugger, so that Continue or a step does not wait
+/// behind it. When the debugger refuses the command, the program is still paused, and the session says that what was cancelled does not come any more.
+#[test]
+fn resume_and_step_when_variables_are_asked_for_should_cancel_them_first() {
+    let commands: [(&str, SessionCommand); 2] = [("continue", DebugSession::resume), ("next", |session| session.step(DebugStepKind::Over))];
+    for (command, let_run) in commands {
+        // Arrange
+        let mut played = PlayedSession::start_paused().expect("the program is paused");
+        played.run(|session| session.list_scopes(CallFrameId::new(10))).expect("the program is paused");
+        played.run(|session| session.list_variables(variable_set(7), 0, 0)).expect("the program is paused");
+        let asked: Vec<u64> = (0..2).filter_map(|_| played.receive()).map(|(sequence, _)| sequence).collect();
+        let events_before = played.events.len();
+
+        // Act
+        let outcome = played.run(let_run);
+
+        // Assert
+        let written: Vec<(u64, AdapterRequest)> = (0..3).filter_map(|_| played.receive()).collect();
+        let [(_, first), (_, second), (sequence, last)] = written.as_slice() else { panic!("{command}: {written:?}") };
+        let cancelled = [first, second].map(|request| if let AdapterRequest::Cancel { request_id } = request { Some(*request_id) } else { None });
+        assert_eq!((outcome, asked.len(), last.command()), (Ok(()), 2, command));
+        assert_eq!(cancelled.into_iter().flatten().collect::<Vec<u64>>(), asked, "{command}: {written:?}");
+        played.process.refuse(*sequence, command, "no pears").expect("the client reads");
+        let are_delivered = (0..3).all(|_| played.deliver().is_some());
+        assert!(are_delivered, "{command}: what was cancelled is still waited for");
+        let told = played.events.get(events_before..).unwrap_or_default();
+        assert!(matches!(told, [DebugSessionEvent::VariablesCancelled, DebugSessionEvent::CommandRefused { .. }]), "{command}: {told:?}");
+    }
+}
+
+/// Covers DEBUGRUN-027: what was asked about variables is cancelled when it is not wanted any more, for example because another frame was chosen. Nothing
+/// follows from it, and what is asked afterwards is answered.
+#[test]
+fn cancel_variables_when_variables_are_asked_for_should_cancel_only_what_was_asked_so_far() {
+    // Arrange
+    let mut played = PlayedSession::start_paused().expect("the program is paused");
+    played.run(|session| session.list_variables(variable_set(7), 0, 0)).expect("the program is paused");
+    let (cancelled_sequence, _) = played.receive().expect("the session asks for the variables");
+    let events_before = played.events.len();
+
+    // Act
+    played.session.cancel_variables();
+
+    // Assert
+    assert_eq!(played.receive().map(|(_, request)| request), Some(AdapterRequest::Cancel { request_id: cancelled_sequence }));
+    assert_eq!((played.deliver(), played.events.len()), (Some(()), events_before));
+    played.run(|session| session.list_variables(variable_set(8), 0, 0)).expect("the program is paused");
+    let (sequence, request) = played.receive().expect("the session asks for the variables");
+    played.answer(sequence, &request, &json!({"variables": []})).expect("the answer comes");
+    assert_eq!(played.events.last(), Some(&DebugSessionEvent::VariablesListed { set: variable_set(8), first: 0, variables: Ok(Vec::new()) }));
+}
+
 /// Covers DEBUGRUN-056 and AGENTS.md rule 30: a debugger that lists no call at all has told as little as one that refuses, so the session keeps why there are
 /// none in place of the frames, and stays paused.
 #[test]

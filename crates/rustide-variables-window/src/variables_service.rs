@@ -424,7 +424,7 @@ impl VariablesService {
             let was_awaiting = mem::replace(&mut self.awaits_frames, awaits_frames);
             if mem::take(&mut self.is_paused) || self.refusal.is_some() || was_awaiting != awaits_frames {
                 self.refusal = None;
-                self.forget_asked();
+                self.forget_asked(context);
                 self.rebuild(context);
             }
             return;
@@ -458,7 +458,7 @@ impl VariablesService {
         self.is_paused = false;
         self.awaits_frames = false;
         self.refusal = None;
-        self.forget_asked();
+        self.forget_asked(context);
         self.search = None;
         self.shown = PauseVariables::default();
         self.names = StatementNames::default();
@@ -473,8 +473,9 @@ impl VariablesService {
         context.notify();
     }
 
-    /// Forgets what the debugger was asked for, whose answers are dropped from now on, and the variables that wait for the rest of their frame.
-    fn forget_asked(&mut self) {
+    /// Cancels and forgets what the debugger was asked for (DEBUGRUN-027), and forgets the variables that wait for the rest of their frame.
+    fn forget_asked(&mut self, context: &mut Context<'_, Self>) {
+        self.debug.update(context, |debug, _| debug.cancel_variables());
         self.asked.clear();
         self.coming = FrameVariables::default();
     }
@@ -528,15 +529,31 @@ impl VariablesService {
         let is_first_of_pause = frame.is_newest && self.frame.as_ref().is_none_or(|before| before.pause != frame.pause);
         let newest = self.newest.as_ref().filter(|newest| is_first_of_pause && newest.frame.is_in_method_of(&frame));
         self.compared = newest.map(|newest| Arc::clone(&newest.variables));
-        let id = frame.id;
         self.frame = Some(frame);
         self.is_paused = true;
         self.refusal = None;
-        self.forget_asked();
-        self.shown.ask(None);
+        self.forget_asked(context);
         self.find_names(context);
+        self.ask_for_frame(context);
+        self.rebuild(context);
+    }
+
+    /// Asks the debugger for the groups of the variables of the frame.
+    fn ask_for_frame(&mut self, context: &mut Context<'_, Self>) {
+        let Some(id) = self.frame.as_ref().map(|frame| frame.id) else { return };
+        self.shown.ask(None);
         if let Err(error) = self.debug.update(context, |debug, debug_context| debug.list_scopes(id, debug_context)) {
             tracing::debug!(%error, "the program ran on before its variables were asked for");
+        }
+    }
+
+    /// Asks again for what is still missing, because the debugger has let go of what it was asked for and the program is still in the same pause
+    /// (DEBUGRUN-027).
+    fn ask_again(&mut self, context: &mut Context<'_, Self>) {
+        self.forget_asked(context);
+        self.shown.forget_asked();
+        if !self.shown.has_answer() {
+            self.ask_for_frame(context);
         }
         self.rebuild(context);
     }
@@ -562,6 +579,7 @@ impl VariablesService {
                     }
                 }
             }
+            DebuggedVariables::Cancelled => self.ask_again(context),
         }
     }
 
@@ -627,20 +645,17 @@ impl VariablesService {
         self.rebuild(context);
     }
 
-    /// Makes the rows of both windows anew, and asks for the members that open rows still need.
+    /// Makes the rows of both windows anew, and asks for the members that an open row still needs, unless an answer is awaited: one row comes after the other,
+    /// so that no more than one request holds up what the user does next (DEBUGRUN-027). Each answer comes here again.
     fn rebuild(&mut self, context: &mut Context<'_, Self>) {
         let mut missing = Vec::new();
         for kind in VariablesWindowKind::ALL {
             missing.extend(self.rebuild_view(kind));
         }
-        for id in missing {
-            let set = self.shown.node(id).and_then(|variable| variable.members);
-            let list = self.shown.list(Some(id));
-            // Both windows can have the same row open.
-            if let Some(set) = set.filter(|_| list.is_none_or(|known| !known.is_asked)) {
-                let first = list.map_or(0, MemberList::fetched);
-                self.ask(Some(id), set, (first, PART), context);
-            }
+        let next = missing.into_iter().find_map(|id| self.shown.node(id).and_then(|variable| variable.members).map(|set| (id, set)));
+        if let Some((id, set)) = next.filter(|_| self.asked.is_empty()) {
+            let first = self.shown.list(Some(id)).map_or(0, MemberList::fetched);
+            self.ask(Some(id), set, (first, PART), context);
         }
         context.notify();
     }
