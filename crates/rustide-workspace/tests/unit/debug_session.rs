@@ -2550,6 +2550,96 @@ fn resume_when_the_pause_is_over_before_the_frames_are_there_should_be_forgotten
     assert_eq!(written, ["stackTrace", "stackTrace", "cancel"], "the debugger is not asked to let the program run");
 }
 
+/// Covers DEBUGRUN-076 and AGENTS.md rule 30: a debugger that says that the program runs and then refuses to let it run leaves it in the pause that it was in,
+/// whose frames are asked for anew.
+#[test]
+fn resume_when_the_debugger_refuses_after_it_said_that_it_runs_should_be_paused_again() {
+    let events = [("the event", DebugAdapterEvent::Resumed { thread_id: Some(MAIN_THREAD) }), ("one left out", left_out(LeftOutEvent::Resumed))];
+    for ((command, let_run), (case, event)) in run_commands().into_iter().zip(events.into_iter().cycle()) {
+        // Arrange
+        let mut played = PlayedSession::start_paused().expect("the program is paused");
+        played.run(|session| session.step(DebugStepKind::Over)).expect("a paused program can take a step");
+        played.answer_next().expect("the debugger takes the step");
+        played.report(paused(PauseReason::Step, Some(MAIN_THREAD)));
+        played.list_frames(&calls(22, 1)).expect("the debugger lists the frames");
+        let (pauses, time) = (played.session.pause_count(), played.session.elapsed_time());
+
+        // Act
+        played.run(let_run).expect("a paused program can run on");
+        let (sequence, request) = receive_run(&mut played).expect("the debugger is asked to let the program run");
+        played.report(event);
+        let while_running = played.session.state().clone();
+        played.process.refuse(sequence, request.command(), "no pears").expect("the client reads");
+        played.deliver().expect("the refusal comes");
+
+        // Assert
+        assert_eq!(while_running, DebugSessionState::Running, "{command}, {case}");
+        assert_eq!(played.session.state(), &paused_state(PauseReason::Step, Some(MAIN_THREAD)), "{command}, {case}");
+        assert_eq!((played.session.pause_count(), played.session.elapsed_time()), (pauses, time), "{command}, {case}");
+        let is_told = matches!(played.events.last(), Some(DebugSessionEvent::CommandRefused { reason }) if reason.contains("no pears"));
+        assert!(is_told, "{command}, {case}: {:?}", played.events);
+        // The place that the program was to run to is forgotten, which the debugger is told first.
+        let frames = receive_run(&mut played).map(|(_, request)| request);
+        assert_eq!(frames, Some(AdapterRequest::StackTrace { thread_id: MAIN_THREAD, first_frame: 0, frame_limit: LISTED_FRAME_LIMIT }), "{command}, {case}");
+        assert_eq!(played.run(DebugSession::resume), Ok(()), "{command}, {case}: the program can be let run again");
+    }
+}
+
+/// Covers DEBUGRUN-076 and DEBUGRUN-060: a pause at an exception that comes back has its exception again, which is not told a second time.
+#[test]
+fn resume_when_the_debugger_refuses_at_an_exception_should_know_the_exception_again() {
+    for is_known in [true, false] {
+        // Arrange
+        let mut played = PlayedSession::start_running().expect("the program runs");
+        played.report(paused(PauseReason::Exception, Some(MAIN_THREAD)));
+        played.list_frames(&calls(22, 1)).expect("the debugger lists the frames");
+        let (exception_sequence, exception_request) = played.receive().expect("the session asks for the exception");
+        if is_known {
+            played.answer(exception_sequence, &exception_request, &thrown("the cart is empty")).expect("the debugger tells the exception");
+        }
+        let before = known_exception(&played);
+
+        // Act
+        played.run(DebugSession::resume).expect("a paused program can run on");
+        let (sequence, request) = played.receive().expect("the debugger is asked");
+        played.report(DebugAdapterEvent::Resumed { thread_id: Some(MAIN_THREAD) });
+        let events_before = played.events.len();
+        played.process.refuse(sequence, request.command(), "no pears").expect("the client reads");
+        while !played.pending.is_empty() && matches!(played.session.state(), DebugSessionState::Running) {
+            played.deliver().expect("the answer comes");
+        }
+
+        // Assert
+        assert_eq!(before.is_some(), is_known);
+        assert_eq!(known_exception(&played), before, "is known: {is_known}");
+        let is_told_again = played.events.get(events_before..).unwrap_or_default().contains(&DebugSessionEvent::ExceptionChanged);
+        assert!(!is_told_again, "events: {:?}", played.events);
+        let written: Vec<_> = (0..if is_known { 1 } else { 3 }).filter_map(|_| played.receive()).map(|(_, request)| request.command().to_owned()).collect();
+        let expected: &[&str] = if is_known { &["stackTrace"] } else { &["cancel", "stackTrace", "exceptionInfo"] };
+        assert_eq!(written, expected, "is known: {is_known}");
+    }
+}
+
+/// Covers DEBUGRUN-076: a refusal that comes when the program has paused anew by then changes nothing of that pause.
+#[test]
+fn resume_when_the_debugger_refuses_after_the_program_has_paused_anew_should_keep_that_pause() {
+    // Arrange
+    let mut played = PlayedSession::start_paused().expect("the program is paused");
+    played.run(DebugSession::resume).expect("a paused program can run on");
+    let (sequence, request) = played.receive().expect("the debugger is asked");
+    played.report(DebugAdapterEvent::Resumed { thread_id: Some(MAIN_THREAD) });
+    played.report(paused(PauseReason::Requested, Some(OTHER_THREAD)));
+    let pauses = played.session.pause_count();
+
+    // Act
+    played.process.refuse(sequence, request.command(), "no pears").expect("the client reads");
+    played.deliver().expect("the refusal comes");
+
+    // Assert
+    assert_eq!(played.session.state(), &paused_state(PauseReason::Requested, Some(OTHER_THREAD)));
+    assert_eq!(played.session.pause_count(), pauses);
+}
+
 /// Covers DEBUGRUN-050 and DEBUGRUN-110: the session knows the name of each module by the identifier that the frames have, in one line, and none for an
 /// identifier that the debugger has not told.
 #[test]

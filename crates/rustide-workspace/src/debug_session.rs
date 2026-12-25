@@ -20,6 +20,7 @@ use crate::{
     debugger_words::in_one_line,
     file_breakpoints::{FileBreakpoints, binding_of},
     held_run::{HeldRun, RunWish},
+    left_pause::LeftPause,
     open_decision::{DebuggerStop, DecisionStage, OpenDecision},
     pause_watch::PauseWatch,
     pending_debug_answer::{AnswerPurpose, DebugAnswer},
@@ -111,6 +112,8 @@ pub struct DebugSession {
     should_look_around: bool,
     /// How the program is to be let run once the breakpoints at the place of the present pause were looked at (BREAKPOINT-081).
     held_run: Option<HeldRun>,
+    /// The pause that the program has left because the debugger said that it runs, until the debugger has answered the command that let it run.
+    left_pause: Option<LeftPause>,
     /// The step that the user has asked for, until it has ended or something has paused the program for good.
     step_goal: Option<StepGoal>,
     /// Whether the user wants the program to pause, so that it does not go on from a breakpoint.
@@ -172,6 +175,7 @@ impl DebugSession {
             decision_count: 0,
             should_look_around: false,
             held_run: None,
+            left_pause: None,
             step_goal: None,
             is_pause_wanted: false,
             exception_breaks: None,
@@ -385,7 +389,7 @@ impl DebugSession {
             DebugAdapterEvent::Paused { reason, thread_id, text, .. } => {
                 self.take_stop(DebuggerStop { reason, thread_id, text }, &mut step);
             }
-            DebugAdapterEvent::Resumed { .. } => self.run_on(&mut step),
+            DebugAdapterEvent::Resumed { .. } => self.take_running(&mut step),
             DebugAdapterEvent::ThreadStarted { thread_id } => {
                 self.threads.insert(thread_id);
                 if self.pause_without_thread.take().is_some_and(|pause_count| self.is_of_this_pause(pause_count)) {
@@ -782,6 +786,33 @@ impl DebugSession {
         }
     }
 
+    /// Takes that the debugger says that the paused program runs. While it still owes the answer to the command for that, the pause is kept, because it can
+    /// refuse the command all the same (DEBUGRUN-076).
+    fn take_running(&mut self, step: &mut DebugSessionStep) {
+        if let DebugSessionState::Paused { reason, thread_id, text } = &self.state
+            && self.is_resuming
+        {
+            let stopped = DebuggerStop { reason: *reason, thread_id: *thread_id, text: text.clone() };
+            self.left_pause = Some(LeftPause { stopped, elapsed_time: self.elapsed_time, exception: self.exception.clone() });
+        }
+        self.run_on(step);
+    }
+
+    /// Takes that the program is in the pause `left` again, which it had left only in the words of the debugger, and asks anew for what the session no longer
+    /// knows of it (DEBUGRUN-076).
+    fn return_to(&mut self, left: LeftPause, step: &mut DebugSessionStep) {
+        let LeftPause { stopped: DebuggerStop { reason, thread_id, text }, elapsed_time, exception } = left;
+        self.state = DebugSessionState::Paused { reason, thread_id, text };
+        self.elapsed_time = elapsed_time;
+        let is_told = exception.is_some();
+        self.exception = exception;
+        step.events.push(DebugSessionEvent::StateChanged);
+        self.ask_for_frames_of_pause(thread_id, step);
+        if reason == PauseReason::Exception && !is_told {
+            self.ask_for_exception(thread_id, step);
+        }
+    }
+
     /// Takes that the paused program runs again, as the debugger said.
     fn run_on(&mut self, step: &mut DebugSessionStep) {
         if matches!(self.state, DebugSessionState::Paused { .. }) {
@@ -807,6 +838,7 @@ impl DebugSession {
             AnswerPurpose::Pausing | AnswerPurpose::SettingExceptionBreaks => {}
             AnswerPurpose::Resuming { pause_count, .. } | AnswerPurpose::Stepping { pause_count, .. } => {
                 if pause_count == self.pause_count {
+                    self.left_pause = None;
                     self.run_on(step);
                 }
             }
@@ -911,6 +943,7 @@ impl DebugSession {
         self.process_id = None;
         self.threads.clear();
         self.pause_count = 0;
+        self.left_pause = None;
         self.program_exit = None;
         self.last_pause_reason = None;
         self.unhandled_exception = None;
@@ -1013,13 +1046,16 @@ impl DebugSession {
         }
     }
 
-    /// Takes that the debugger refused to let the program run from the pause `pause_count`. If that is the present one, the program stays in it, and when
-    /// requests were cancelled for that, as `has_cancelled` says, what they asked can be asked again (DEBUGRUN-027).
+    /// Takes that the debugger refused to let the program run from the pause `pause_count`. If that is the last one, the program stays in it, or is in it again
+    /// when the debugger had said that it runs. When requests were cancelled for that, as `has_cancelled` says, what they asked can be asked again
+    /// (DEBUGRUN-027).
     fn stay_paused(&mut self, pause_count: u64, has_cancelled: bool, step: &mut DebugSessionStep) {
         if pause_count == self.pause_count {
             self.is_resuming = false;
             self.asked_to_run_at = None;
-            if has_cancelled {
+            if let Some(left) = self.left_pause.take() {
+                self.return_to(left, step);
+            } else if has_cancelled {
                 step.events.push(DebugSessionEvent::VariablesCancelled);
             }
         }
@@ -1041,7 +1077,7 @@ impl DebugSession {
         }
         match event {
             LeftOutEvent::Paused => self.take_stop(DebuggerStop { reason: PauseReason::Unknown, thread_id: None, text: None }, step),
-            LeftOutEvent::Resumed => self.run_on(step),
+            LeftOutEvent::Resumed => self.take_running(step),
             LeftOutEvent::Exited => self.program_exit = Some(ProgramExit { code: None }),
             LeftOutEvent::Terminated => self.end(self.exited(), step),
             LeftOutEvent::Other => {}
@@ -1083,6 +1119,7 @@ impl DebugSession {
         self.is_resuming = false;
         self.decision = None;
         self.held_run = None;
+        self.left_pause = None;
         self.state = DebugSessionState::Ended(end);
         step.events.push(DebugSessionEvent::StateChanged);
         self.forget_pause(step);
@@ -1116,6 +1153,7 @@ impl DebugSession {
     /// Takes that the debugger has paused the program. The session tells of it at once, unless the program may go on from there.
     fn take_stop(&mut self, stopped: DebuggerStop, step: &mut DebugSessionStep) {
         self.threads.extend(stopped.thread_id);
+        self.left_pause = None;
         self.drop_decision(step);
         let is_undecided = match stopped.reason {
             PauseReason::Breakpoint => self.can_go_on_by_itself(),
@@ -1145,26 +1183,34 @@ impl DebugSession {
         if !self.should_look_around {
             self.step_goal = None;
         }
-        if let Some(listed_thread) = thread_id.or_else(|| self.threads.first().copied()) {
+        self.ask_for_frames_of_pause(thread_id, step);
+        if reason == PauseReason::Exception {
+            self.unhandled_exception = Some(UnhandledException::default());
+            self.ask_for_exception(thread_id, step);
+        }
+    }
+
+    /// Asks the debugger for the newest frames of `paused_thread`, the thread that it named for the present pause, or else of one that it told before. Without
+    /// one the frames have the reason in their place (DEBUGRUN-056).
+    fn ask_for_frames_of_pause(&mut self, paused_thread: Option<DebuggedThreadId>, step: &mut DebugSessionStep) {
+        if let Some(listed_thread) = paused_thread.or_else(|| self.threads.first().copied()) {
             self.ask_for_frames(listed_thread, step);
         } else {
             self.pause_without_thread = Some(self.pause_count);
             self.frames = PausedFrames::Refused { reason: "The debugger did not say which thread paused.".to_owned() };
             step.events.push(DebugSessionEvent::FramesChanged);
         }
-        if reason == PauseReason::Exception {
-            self.unhandled_exception = Some(UnhandledException::default());
-        }
-        match (reason, thread_id) {
-            (PauseReason::Exception, Some(throwing_thread)) => {
-                let purpose = AnswerPurpose::DescribingException { pause_count: self.pause_count };
-                self.ask_about_pause(AdapterRequest::ExceptionInfo { thread_id: throwing_thread }, purpose, step);
-            }
-            (PauseReason::Exception, None) => {
-                let cause = "The debugger did not say which thread paused, so the exception is not known.".to_owned();
-                self.leave_exception_untold(self.pause_count, cause, step);
-            }
-            (PauseReason::Step | PauseReason::Breakpoint | PauseReason::Requested | PauseReason::Entry | PauseReason::Unknown, _) => {}
+    }
+
+    /// Asks the debugger for the exception at which `throwing_thread` has paused, or keeps why it is not known when the debugger named no thread
+    /// (DEBUGRUN-125).
+    fn ask_for_exception(&mut self, throwing_thread: Option<DebuggedThreadId>, step: &mut DebugSessionStep) {
+        if let Some(thread_id) = throwing_thread {
+            let purpose = AnswerPurpose::DescribingException { pause_count: self.pause_count };
+            self.ask_about_pause(AdapterRequest::ExceptionInfo { thread_id }, purpose, step);
+        } else {
+            let cause = "The debugger did not say which thread paused, so the exception is not known.".to_owned();
+            self.leave_exception_untold(self.pause_count, cause, step);
         }
     }
 

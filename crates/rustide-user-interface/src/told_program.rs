@@ -50,7 +50,9 @@ impl ToldProgram {
                 if self.pause_count != session.pause_count() {
                     self.pause_count = session.pause_count();
                     news.extend(self.run());
-                    self.is_running = false;
+                }
+                // The debugger can take back that the program runs, and then it is in the pause of before (DEBUGRUN-076).
+                if mem::take(&mut self.is_running) {
                     news.push(DebuggedProgramEvent::Paused { reason: *reason, thread_id: *thread_id });
                 }
             }

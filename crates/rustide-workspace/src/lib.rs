@@ -68,6 +68,7 @@ mod language_host_client;
 mod language_host_event;
 mod left_copies;
 mod left_copy;
+mod left_pause;
 mod line_breakpoint;
 mod loaded_project;
 mod memory_comparison;

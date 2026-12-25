@@ -738,6 +738,45 @@ fn step_when_the_debugger_refuses_should_tell_the_subscribers_nothing() {
     assert_eq!(*told.borrow(), [DebuggedProgramEvent::Ran { step: None }]);
 }
 
+/// Covers DEBUGRUN-076, DEBUGRUN-081 and DIAGTOOLS-140: a debugger that says that the program runs and then refuses the command leaves the program in the pause
+/// of before. The subscribers are told so, and the pause is again for the one it was for.
+#[test]
+fn resume_when_the_debugger_refuses_after_it_said_that_it_runs_should_give_the_pause_back() {
+    // Arrange
+    let debugged = DebuggedShell::new().expect("the shell can be set up");
+    let agent = CommandOrigin::Agent(None);
+    let start = start(&debugged.fake_adapter, 1, true);
+    let begin = |app: &mut App| debugged.service.update(app, |service, context| service.begin(start, context));
+    let begun = debugged.shell.context.update(|app| CommandDispatcher::run_for(app, agent, begin));
+    let program = debugged.fake_adapter.next_program().expect("the debugger is started");
+    assert!(debugged.wait_for_state("paused"), "session: {}", debugged.session());
+    let session_before = debugged.session();
+    let told = follow_program(&debugged);
+    let mut process = program.take_over().expect("the debugger is there");
+
+    // Act
+    let resume = |app: &mut App| debugged.service.update(app, DebugService::resume);
+    let resuming = debugged.shell.context.update(|app| CommandDispatcher::run_for(app, CommandOrigin::User, resume));
+    let sequence = loop {
+        let (sequence, request) = process.receive_request().expect("the debugger is asked to let the program run on");
+        if matches!(request, AdapterRequest::Resume { .. }) {
+            break sequence;
+        }
+    };
+    process.send_event("continued", &json!({"threadId": 1, "allThreadsContinued": true})).expect("the client reads");
+    let has_run = debugged.wait_for_state("running");
+    let runs_for = debugged.shell.context.read(|app| debugged.service.read(app).pauses_for());
+    process.refuse(sequence, "continue", "the program cannot run now").expect("the client reads");
+    let is_refused = debugged.wait_until(|waiting| waiting.shell.status().contains("the program cannot run now"));
+
+    // Assert
+    assert_eq!((begun, resuming, has_run, is_refused), (Ok(()), Ok(()), true, true));
+    assert_eq!(debugged.session(), session_before);
+    let pauses_for = debugged.shell.context.read(|app| debugged.service.read(app).pauses_for());
+    assert_eq!((runs_for, pauses_for), (CommandOrigin::User, agent));
+    let paused = DebuggedProgramEvent::Paused { reason: PauseReason::Entry, thread_id: Some(DebuggedThreadId::new(1)) };
+    assert_eq!(*told.borrow(), [DebuggedProgramEvent::Ran { step: None }, paused]);
+}
 /// Covers DIAGTOOLS-140: a program that pauses at its first statement has run before, and a stop ends the session for the subscribers, too.
 #[test]
 fn begin_when_the_program_pauses_at_its_entry_should_tell_the_subscribers_that_it_ran_before() {

@@ -890,14 +890,16 @@ impl fmt::Debug for DebugService {
 
 impl DebugRun {
     /// Lets it stand for whom the program was let run, when the debugger has done what it was asked for. When it has refused, the program is still in the
-    /// pause that it was in, and it is again for whom it was before (DEBUGRUN-081).
+    /// pause that it was in, and it is again for whom it was before (DEBUGRUN-081). A debugger can say that the program runs before it refuses, so nothing is
+    /// settled until the program has paused anew (DEBUGRUN-076).
     fn settle_who_let_it_run(&mut self) {
-        if self.session.is_resuming() {
+        let Some((before, pause_count)) = self.let_run_before else { return };
+        let is_of_that_pause = self.session.pause_count() == pause_count;
+        if self.session.is_resuming() || (is_of_that_pause && *self.session.state() == DebugSessionState::Running) {
             return;
         }
-        let Some((before, pause_count)) = self.let_run_before.take() else { return };
-        let is_in_the_same_pause = matches!(self.session.state(), DebugSessionState::Paused { .. }) && self.session.pause_count() == pause_count;
-        if is_in_the_same_pause {
+        self.let_run_before = None;
+        if is_of_that_pause && matches!(self.session.state(), DebugSessionState::Paused { .. }) {
             self.let_run_for = before;
         }
     }

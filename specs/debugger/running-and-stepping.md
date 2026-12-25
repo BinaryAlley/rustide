@@ -829,7 +829,10 @@ The stages are shared by the three specs of this folder.
   one of `exited` (the program ended by itself), `stopped` (Stop Debugging, in whatever state the session was) and
   `debuggerFailed` (DEBUGRUN-026); the `exitCode` only for `exited`, when the debugger told it; and the `reason`, as a
   sentence, only for `debuggerFailed`. No state says `running` or `paused` before the debugger said so (AGENTS.md
-  rule 30): when the debugger refuses what a command asked, the state stays as it was. The debugger tells the exit code
+  rule 30): when the debugger refuses what a command asked, the state stays as it was. A debugger can say that the program runs and refuse the command
+  all the same: the state is then the pause of before again, with the same `pauseReason`, `pausedThread` and `pauseCount`, and the calls are asked for
+  anew. The refusal is told as any other, and the pause belongs again to the one it belonged to (DEBUGRUN-081). When the program has paused anew by
+  then, that pause stays (decision, 2026-12-25). The debugger tells the exit code
   in its event that the program has exited. When it says that debugging is over without that event, the session ended
   as `exited` without an `exitCode`. An event that the program has exited which holds no exit code is no message of
   the protocol, which requires the code there (decision; DEBUGRUN-026).
