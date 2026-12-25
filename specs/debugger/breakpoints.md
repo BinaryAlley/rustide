@@ -210,7 +210,8 @@ those of [running-and-stepping.md](running-and-stepping.md).
   breakpoint is in a file that the agent may not use, and such breakpoints are neither listed nor counted. Opening a box and
   the commands of BREAKPOINT-100 need no permission. `debug.choose-breakpoint-condition` always needs **Run Programs**. The text boxes
   are changed by the user alone, so no command of an agent puts text there that the user would then save. Closing takes over
-  what the user has typed on behalf of whoever closes: without **Run Programs** an agent cannot close a box with such a text.
+  what the user has typed on behalf of whoever closes: without **Run Programs** an agent cannot close a box with such a text. When an agent takes the focus out of the
+  box, by opening a file for example, the text of the user is taken over on behalf of the user (decision, 2026-12-25): it is what the user wrote, and would be at any other loss of the focus.
 - **BREAKPOINT-105** (stage 2) — **One of several on a line** (decision). The commands of BREAKPOINT-087 and those that open the box
   also take `character`, the place in the line at which the breakpoint begins, as BREAKPOINT-074 has it. With it they act on
   that breakpoint alone. Without it those of BREAKPOINT-087 act on all that begin on the line, as before, and those that open the box on
