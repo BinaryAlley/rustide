@@ -1,0 +1,271 @@
+//! Integration tests for the dialog that offers unsaved work after a crash as the mouse uses it, and for editors that cannot take a text back
+//! (specs/shell/recovering-unsaved-work.md, RECOVER-040 to RECOVER-045).
+
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    rc::Rc,
+    time::SystemTime,
+};
+
+use gpui::{
+    App, AppContext as _, Context, FocusHandle, Focusable, InteractiveElement as _, IntoElement, Modifiers, Pixels, Point, Render, SharedString, Task,
+    VisualTestContext, Window, div,
+};
+use rustide_commands::CommandOutcome;
+use rustide_editor::{EditorModel, EditorSettings, PreparedChange, TextToChange};
+use rustide_text::{LineEnding, TextEncoding};
+use rustide_user_interface::{
+    DocumentEditorFactory, DocumentEntry, DocumentView, RecoveredText, RecoveryService, SolutionState, UnsavedText, UnsavedWork, register_document_editor,
+    register_new_document_opener,
+};
+use rustide_workspace::{CopiedDocument, FileFingerprint, RecoveryStore, fixtures::SolutionOnDisk};
+use serde_json::{Value, json};
+
+use crate::{file_command_shell::FileCommandShell, options_shell::click};
+
+/// The state with the copies.
+const STATE: &str = "files.unsaved-work";
+
+/// A document with a text, for files that end in `note`.
+struct NoteView {
+    /// Its file, or its identifier.
+    path: PathBuf,
+    /// Its name when it has no file.
+    new_name: Option<SharedString>,
+    /// Its text.
+    model: EditorModel,
+    /// Its focus handle.
+    focus_handle: FocusHandle,
+}
+
+impl NoteView {
+    /// Creates the view of the file at `path`, or of a new document called `new_name`.
+    fn new(path: PathBuf, new_name: Option<SharedString>, context: &Context<'_, Self>) -> Self {
+        let text = fs::read_to_string(&path).unwrap_or_default();
+        Self { path, new_name, model: EditorModel::new(&text, LineEnding::LineFeed, EditorSettings::default()), focus_handle: context.focus_handle() }
+    }
+}
+
+impl Focusable for NoteView {
+    fn focus_handle(&self, _app: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl Render for NoteView {
+    fn render(&mut self, _window: &mut Window, _context: &mut Context<'_, Self>) -> impl IntoElement {
+        div().track_focus(&self.focus_handle)
+    }
+}
+
+impl DocumentView for NoteView {
+    fn title(&self) -> SharedString {
+        self.new_name.clone().unwrap_or_else(|| self.path.file_name().unwrap_or_default().to_string_lossy().into_owned().into())
+    }
+
+    fn path(&self) -> &Path {
+        &self.path
+    }
+
+    fn is_file_document(&self) -> bool {
+        self.new_name.is_none()
+    }
+
+    fn is_dirty(&self) -> bool {
+        self.model.is_modified()
+    }
+
+    fn save(&mut self, _context: &mut Context<'_, Self>) -> Task<Result<(), String>> {
+        Task::ready(Ok(()))
+    }
+
+    fn state(&self, _app: &App) -> Value {
+        json!({ "text": self.model.snapshot().to_text() })
+    }
+
+    fn text_to_change(&self) -> Option<TextToChange> {
+        Some(self.model.text_to_change())
+    }
+
+    fn takes_change(&self, change: &PreparedChange) -> bool {
+        self.model.takes(change)
+    }
+
+    fn unsaved_text(&self) -> Option<UnsavedText> {
+        let text = self.model.snapshot();
+        Some(UnsavedText { text, encoding: TextEncoding::Utf8, line_ending: Some(LineEnding::LineFeed), disk_content: None })
+    }
+
+    fn recover_text(&mut self, text: RecoveredText, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let change = text.change.ok_or("no change was worked out")?;
+        self.model.put_loaded_text(change, LineEnding::LineFeed, "Recover").map_err(|error| error.to_string())?;
+        self.model.mark_modified();
+        context.notify();
+        Ok(())
+    }
+}
+
+/// Returns a document at `path` whose changes were made to a file that held `base`.
+fn changed_file(path: &Path, base: &str) -> CopiedDocument {
+    CopiedDocument {
+        path: Some(path.to_path_buf()),
+        name: path.file_name().unwrap_or_default().to_string_lossy().into_owned(),
+        encoding: TextEncoding::Utf8,
+        line_ending: Some(LineEnding::LineFeed),
+        base: Some(FileFingerprint::of(base.as_bytes())),
+        solution: None,
+    }
+}
+
+/// Leaves a copy of each of `documents` with its text behind, as a crash does, and starts a shell with a main window that offers them. Files that end in `note`
+/// open in an editor with a text, and those that end in `txt` in one without.
+///
+/// # Panics
+///
+/// Panics when a copy cannot be written or the shell cannot be set up, which makes the test fail.
+#[expect(clippy::expect_used, reason = "a test setup that fails must fail the test")]
+fn shell_after_a_crash(files: &SolutionOnDisk, documents: &[(CopiedDocument, &str)]) -> FileCommandShell {
+    let mut store = RecoveryStore::new(&files.key_folder());
+    for (document, text) in documents {
+        let id = store.open_copy();
+        store.write(id, document, text, SystemTime::now()).expect("the copy is written");
+    }
+    drop(store);
+    let mut shell = FileCommandShell::new().expect("the shell can be set up");
+    let (solution, well) = (shell.solution.clone(), shell.documents.clone());
+    shell.context.update(|app| {
+        let open = Rc::new(|path: PathBuf, open_app: &mut App| {
+            let view = open_app.new(|context| NoteView::new(path, None, context));
+            DocumentEntry::new(&view, open_app)
+        });
+        let can_open = |path: &Path| path.extension().is_some_and(|extension| extension == "note");
+        register_document_editor(app, DocumentEditorFactory { id: "note", can_open, open });
+        let open_new = Rc::new(|identifier: PathBuf, name: SharedString, open_app: &mut App| {
+            let view = open_app.new(|context| NoteView::new(identifier, Some(name), context));
+            DocumentEntry::new(&view, open_app)
+        });
+        register_new_document_opener(app, open_new);
+        SolutionState::start(app, Some(files.key_folder()));
+        UnsavedWork::start(app, &solution, &well);
+    });
+    let mut main_window = shell.open_window();
+    main_window.update(|window, _| window.activate_window());
+    shell.context.update(RecoveryService::offer);
+    shell.settle();
+    shell
+}
+
+/// Returns the window of the dialog of `shell`.
+///
+/// # Panics
+///
+/// Panics when no window is open, which makes the test fail.
+#[expect(clippy::expect_used, reason = "a dialog that does not open must fail the test that works in it")]
+fn dialog_of(shell: &FileCommandShell) -> VisualTestContext {
+    let window = *shell.context.windows().last().expect("a window is open");
+    let dialog = VisualTestContext::from_window(window, &shell.context);
+    dialog.run_until_parked();
+    dialog
+}
+
+/// Returns the names of the copies that `shell` shows, each with whether it is ticked and whether it is selected.
+fn rows(shell: &FileCommandShell) -> Vec<(String, bool, bool)> {
+    let copies = shell.state(STATE).get("copies").and_then(Value::as_array).cloned().unwrap_or_default();
+    let is = |copy: &Value, name: &str| copy.get(name) == Some(&json!(true));
+    copies.iter().map(|copy| (copy.get("name").and_then(Value::as_str).unwrap_or_default().to_owned(), is(copy, "isTicked"), is(copy, "isSelected"))).collect()
+}
+
+/// Returns the texts of the open documents of `shell`.
+fn texts(shell: &FileCommandShell) -> Vec<String> {
+    let documents = shell.state("shell.documents").get("documents").and_then(Value::as_array).cloned().unwrap_or_default();
+    documents.iter().map(|document| document.pointer("/state/text").and_then(Value::as_str).unwrap_or_default().to_owned()).collect()
+}
+
+/// Covers RECOVER-040, RECOVER-041 and RECOVER-045 with the mouse: a click on a row selects it, one on its box takes the tick away, one on the solution's box
+/// does that there, and the button opens what is still ticked.
+#[test]
+fn simulate_click_when_the_dialog_is_open_should_choose_and_recover() {
+    // Arrange
+    let files = SolutionOnDisk::new();
+    let [one, other] = ["a.note", "b.note"].map(|name| files.write(name, "a line\n"));
+    let with_solution = CopiedDocument { solution: Some(files.solution_path()), ..changed_file(&one, "a line\n") };
+    let shell = shell_after_a_crash(&files, &[(with_solution, "mine\n"), (changed_file(&other, "a line\n"), "too\n")]);
+    let mut dialog = dialog_of(&shell);
+    let at_first = rows(&shell);
+
+    // Act
+    click(&mut dialog, "recovery-row-1-folder");
+    let after_the_row = rows(&shell);
+    click(&mut dialog, "recovery-row-0-check");
+    let after_the_box = rows(&shell);
+    click(&mut dialog, "recovery-solution");
+    let solution = shell.state(STATE).pointer("/solution/isTicked").cloned();
+    let recover = dialog_button(&mut dialog, "dialog-button-Recover");
+    dialog.simulate_click(recover, Modifiers::none());
+    shell.settle();
+
+    // Assert
+    let named = |ticks: [bool; 2], selected: usize| vec![("b.note".to_owned(), ticks[0], selected == 0), ("a.note".to_owned(), ticks[1], selected == 1)];
+    assert_eq!((at_first, after_the_row, after_the_box), (named([true, true], 0), named([true, true], 1), named([false, true], 0)));
+    assert_eq!(solution, Some(json!(false)));
+    assert_eq!((texts(&shell), shell.context.windows().len()), (vec!["mine\n".to_owned()], 1));
+    assert_eq!(rows(&shell), [("b.note".to_owned(), false, false)], "what was not ticked is kept");
+}
+
+/// Returns the middle of the button with the debug selector `selector`.
+///
+/// # Panics
+///
+/// Panics when it is not drawn, which makes the test fail.
+#[expect(clippy::expect_used, reason = "a button that is not drawn must fail the test that presses it")]
+fn dialog_button(dialog: &mut VisualTestContext, selector: &'static str) -> Point<Pixels> {
+    dialog.debug_bounds(selector).expect("the button is drawn").center()
+}
+
+/// Covers RECOVER-042: a copy whose text the editor does not take stays, and the status bar says which one it is and why. The others are opened all the same.
+#[test]
+fn recover_when_an_editor_cannot_take_the_text_should_keep_the_copy_and_say_why() {
+    // Arrange
+    let files = SolutionOnDisk::new();
+    let [good, bad] = ["a.note", "b.txt"].map(|name| files.write(name, "a line\n"));
+    let new = CopiedDocument { path: None, name: "New 1".to_owned(), base: None, ..changed_file(&good, "") };
+    let shell = shell_after_a_crash(&files, &[(changed_file(&good, "a line\n"), "mine\n"), (changed_file(&bad, "a line\n"), "too\n"), (new, "new\n")]);
+
+    // Act
+    shell.run("recovery.recover", &[]);
+    shell.settle();
+
+    // Assert
+    let mut open = texts(&shell);
+    open.sort();
+    assert_eq!(open, [String::new(), "mine\n".to_owned(), "new\n".to_owned()]);
+    assert_eq!(shell.status(), "b.txt could not be recovered: This document has no text that can be changed. Its copy is kept.");
+    assert_eq!(rows(&shell), [("b.txt".to_owned(), false, false)]);
+}
+
+/// Covers RECOVER-043, RECOVER-044 and RECOVER-062: the commands of the dialog say so when it is not open, and when what they name is not there.
+#[test]
+fn run_when_nothing_is_offered_should_fail_and_say_so() {
+    // Arrange
+    let files = SolutionOnDisk::new();
+    let path = files.write("a.note", "a line\n");
+    let shell = shell_after_a_crash(&files, &[(changed_file(&path, "a line\n"), "mine\n")]);
+
+    // Act
+    let wrong = [("recovery.select-copy", "0"), ("recovery.toggle-copy", "2"), ("recovery.toggle-copy", "one")].map(|(id, row)| shell.run(id, &[("row", row)]));
+    let no_solution = shell.run("recovery.toggle-solution", &[]);
+    shell.run("recovery.close", &[]);
+    let closed = ["recovery.close", "recovery.decline", "recovery.recover", "recovery.toggle-solution"].map(|id| shell.run(id, &[]));
+    fs::remove_dir_all(RecoveryStore::new(&files.key_folder()).folder()).expect("the copies can be deleted");
+    shell.run("file.recover-unsaved-work", &[]);
+    shell.settle();
+
+    // Assert
+    let failed = |message: &str| CommandOutcome::Failed { message: message.to_owned() };
+    assert_eq!(wrong, ["There is no row 0.", "There is no row 2.", "one is not the number of a row."].map(failed));
+    assert_eq!(no_solution, failed("No solution is offered."));
+    assert_eq!(closed, [(); 4].map(|()| failed("No unsaved work is offered now.")));
+    assert_eq!(shell.status(), "There is no unsaved work to recover.");
+    assert_eq!(rows(&shell), Vec::new());
+}

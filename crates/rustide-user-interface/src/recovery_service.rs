@@ -238,6 +238,7 @@ impl RecoveryService {
                 for copy in ticked {
                     let name = copy.name();
                     if let Err(reason) = recover_document(copy, &documents, &work, task_context).await {
+                        let reason = reason.trim_end_matches('.');
                         failures.push(format!("{name} could not be recovered: {reason}. Its copy is kept."));
                     }
                 }
