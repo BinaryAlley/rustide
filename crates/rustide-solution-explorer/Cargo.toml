@@ -14,6 +14,7 @@ rustide-commands.workspace = true
 rustide-editor-view.workspace = true
 rustide-language.workspace = true
 rustide-platform.workspace = true
+rustide-text.workspace = true
 rustide-theme.workspace = true
 rustide-user-interface.workspace = true
 rustide-workspace.workspace = true

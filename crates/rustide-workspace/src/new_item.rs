@@ -8,7 +8,7 @@ use std::{
 };
 
 use rustide_platform::is_device_name;
-use rustide_text::LineEnding;
+use rustide_text::{EncodingDetection, LineEnding};
 
 use crate::{CreatedItem, FileOperationError, NewItemNameError};
 
@@ -105,18 +105,27 @@ impl NewItem {
         self.folders.iter().chain(&self.file_name).fold(folder.to_path_buf(), |path, name| path.join(name))
     }
 
-    /// Makes the item in `root`, with the folders that are missing, and returns what was made. A file gets `contents`, whose lines end with `\n`, as UTF-8
-    /// without a byte order mark and with the line endings of the system (FILEOP-026). This waits for the disk, so it must not be called on the user interface
-    /// thread.
+    /// Makes the item in `root`, as [`Self::create_as`] does it on a system where every file is read as UTF-8.
+    ///
+    /// # Errors
+    ///
+    /// Returns what [`Self::create_as`] returns.
+    pub fn create(&self, root: &Path, contents: &str) -> Result<CreatedItem, FileOperationError> {
+        self.create_as(root, contents, EncodingDetection::default())
+    }
+
+    /// Makes the item in `root`, with the folders that are missing, and returns what was made. A file gets `contents`, whose lines end with `\n`, as UTF-8 and
+    /// with the line endings of the system (FILEOP-026). It gets a byte order mark only when `detection` would read it as something else without one
+    /// (ENCODING-023). This waits for the disk, so it must not be called on the user interface thread.
     ///
     /// # Errors
     ///
     /// Returns [`FileOperationError::AlreadyExists`] when something has the item's name, however late it appeared: nothing is ever replaced (FILEOP-003).
     /// Returns [`FileOperationError::Failed`] when it cannot be made for another reason, among them that `root` is gone. Whatever was made until then is taken
     /// back (FILEOP-002).
-    pub fn create(&self, root: &Path, contents: &str) -> Result<CreatedItem, FileOperationError> {
+    pub fn create_as(&self, root: &Path, contents: &str, detection: EncodingDetection) -> Result<CreatedItem, FileOperationError> {
         let mut folders = Vec::new();
-        match self.create_below(root, contents, &mut folders) {
+        match self.create_below(root, (contents, detection), &mut folders) {
             Ok(file) => Ok(CreatedItem { folders, file }),
             Err(error) => {
                 for folder in folders.iter().rev() {
@@ -129,8 +138,9 @@ impl NewItem {
         }
     }
 
-    /// Makes the item in `root`, adding each folder it makes to `made`, and returns the file, if it has one.
-    fn create_below(&self, root: &Path, contents: &str, made: &mut Vec<PathBuf>) -> Result<Option<PathBuf>, FileOperationError> {
+    /// Makes the item in `root` with `contents` for its file and the detection that will read it, adding each folder it makes to `made`, and returns the file,
+    /// if it has one.
+    fn create_below(&self, root: &Path, contents: (&str, EncodingDetection), made: &mut Vec<PathBuf>) -> Result<Option<PathBuf>, FileOperationError> {
         let path = self.path_in(root);
         if fs::symlink_metadata(&path).is_ok() {
             return Err(FileOperationError::AlreadyExists { path });
@@ -152,11 +162,12 @@ impl NewItem {
     }
 }
 
-/// Writes `contents` with the system's line endings into a file at `path` that does not exist yet, or takes back what it wrote.
-fn write_new_file(path: &Path, contents: &str) -> io::Result<()> {
+/// Writes `contents` with the system's line endings into a file at `path` that does not exist yet and that `detection` will read, or takes back what it wrote.
+fn write_new_file(path: &Path, (contents, detection): (&str, EncodingDetection)) -> io::Result<()> {
     let mut file = OpenOptions::new().write(true).create_new(true).open(path)?;
     let text = contents.replace('\n', LineEnding::of_system().as_str());
-    let written = file.write_all(text.as_bytes());
+    let encoding = detection.for_file(path, text.as_bytes()).encoding_of_new_file(&text);
+    let written = file.write_all(&encoding.encode(&text));
     drop(file);
     if written.is_err()
         && let Err(error) = fs::remove_file(path)

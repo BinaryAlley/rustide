@@ -6,8 +6,9 @@ use std::{
 };
 
 use proptest::prelude::*;
+use rustide_text::{EncodingDetection, TextEncoding};
 
-use crate::{FailureReason, FileOperationError, NewItem, NewItemNameError};
+use crate::{FailureReason, FileOperationError, NewItem, NewItemNameError, TextFile};
 
 /// The line break new files get on this system.
 const LINE_BREAK: &str = if cfg!(windows) { "\r\n" } else { "\n" };
@@ -363,5 +364,28 @@ fn reason_when_an_item_could_not_be_made_should_be_in_the_message_with_its_name(
         assert_eq!(name, "Order.cs");
         assert!(!reason.is_empty() && message.contains(&name) && message.contains(&reason), "{message}: {reason}");
         assert!(!message.contains("112"), "the system's own words go to the log only: {message}");
+    }
+}
+
+/// Covers ENCODING-023: what a new file holds is read as it was written, also while UTF-8 is not detected; JSON is UTF-8 by its format and needs no signature.
+#[test]
+fn create_as_when_utf8_is_not_detected_should_sign_other_characters() {
+    let system = TextEncoding::of_code_page(1252);
+    for (name, contents, detects_utf8, expected) in [
+        ("Caf\u{e9}.cs", "class Caf\u{e9};", false, TextEncoding::Utf8WithByteOrderMark),
+        ("Cafe.cs", "class Cafe;", false, system),
+        ("Caf\u{e9}.cs", "class Caf\u{e9};", true, TextEncoding::Utf8),
+        ("Caf\u{e9}.json", "\"\u{e9}\"", false, TextEncoding::Utf8),
+    ] {
+        // Arrange
+        let root = tempfile::tempdir().expect("a temporary folder can be created");
+        let detection = EncodingDetection::new(system, detects_utf8);
+
+        // Act
+        let created = item(name).create_as(root.path(), contents, detection).expect("the file can be made");
+
+        // Assert
+        let read = created.file.and_then(|path| TextFile::read_as(&path, detection).ok()).expect("the file is text");
+        assert_eq!((read.text.as_str(), read.encoding), (contents, expected), "{name}, detects UTF-8: {detects_utf8}");
     }
 }

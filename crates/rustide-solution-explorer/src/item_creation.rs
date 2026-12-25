@@ -13,6 +13,7 @@ use std::{
 };
 
 use rustide_platform::{PathDestination, PathSet};
+use rustide_text::EncodingDetection;
 use rustide_user_interface::{FileAccess, WorkInProgress};
 use rustide_workspace::{FileOperationError, NewItem};
 
@@ -55,6 +56,8 @@ pub(crate) struct ItemCreation {
     checked_count: usize,
     /// The folders that items were looked for in, and whether each is there, so that the disk is asked once about a folder that many items go into.
     looked_in: HashMap<PathBuf, bool>,
+    /// How the encoding of files is found, as the new ones will be read (ENCODING-023).
+    detection: EncodingDetection,
     /// Which files the one may make on whose behalf this happens.
     access: FileAccess,
     /// The same once it was found out where its folders lead, which is done once for all items.
@@ -113,6 +116,7 @@ impl ItemCreation {
             wants_first_free_folder,
             checked_count: 0,
             looked_in: HashMap::new(),
+            detection: EncodingDetection::default(),
             access,
             followed_access: OnceCell::new(),
             stop,
@@ -120,6 +124,11 @@ impl ItemCreation {
             made: Vec::new(),
             made_folders: PathSet::default(),
         }
+    }
+
+    /// Returns the creation with `detection` in the place of the default one.
+    pub(crate) fn with_detection(self, detection: EncodingDetection) -> Self {
+        Self { detection, ..self }
     }
 
     /// Returns the folder the items are made in.
@@ -196,7 +205,7 @@ impl ItemCreation {
         // A link can have changed since the names were checked.
         self.check_access(&item)?;
         if item.file_name().is_some() || !self.made_folders.contains(&item.path_in(&self.root)) {
-            self.made_folders.extend(item.create(&self.root, contents)?.folders);
+            self.made_folders.extend(item.create_as(&self.root, contents, self.detection)?.folders);
         }
         self.made.push(item);
         Ok(())

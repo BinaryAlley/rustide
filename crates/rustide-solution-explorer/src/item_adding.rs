@@ -14,7 +14,7 @@ use gpui::{App, AppContext as _, AsyncApp, Context, Entity, Task, WeakEntity};
 use rustide_commands::{CommandArguments, CommandOrigin};
 use rustide_editor_view::new_file_contents_for;
 use rustide_platform::PathDestination;
-use rustide_user_interface::{CommandDispatcher, DialogError, FileAccess, OPEN_FILE, StatusMessage, ToolWindowInUse, active_document};
+use rustide_user_interface::{CommandDispatcher, DialogError, FileAccess, OPEN_FILE, StatusMessage, SystemEncoding, ToolWindowInUse, active_document};
 use rustide_workspace::{NewItem, NodeId, NodeKey, SolutionNode, SolutionTree};
 
 use crate::{
@@ -281,7 +281,8 @@ impl SolutionExplorer {
         let stop = Arc::new(AtomicBool::new(false));
         let total = wanted.count();
         let creation =
-            ItemCreation::new(place.folder().to_path_buf(), wanted, FileAccess::now(context), Arc::clone(&stop), self.operations.under_way().clone());
+            ItemCreation::new(place.folder().to_path_buf(), wanted, FileAccess::now(context), Arc::clone(&stop), self.operations.under_way().clone())
+                .with_detection(SystemEncoding::detection(context));
         let (origin, node) = (CommandDispatcher::origin(context), place.node().clone());
         let timer = context.background_executor().timer(PROGRESS_DELAY);
         let delay = context.spawn(async move |explorer, task_context| {

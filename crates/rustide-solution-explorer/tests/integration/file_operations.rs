@@ -5,7 +5,7 @@ use std::fs;
 
 use gpui::App;
 use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome};
-use rustide_user_interface::{CommandDispatcher, GIT_FOLDER_REFUSAL};
+use rustide_user_interface::{CommandDispatcher, DETECT_UTF8, GIT_FOLDER_REFUSAL, SettingsRegistry};
 use serde_json::{Value, json};
 
 use crate::file_shell::{ADD_NEW_FOLDER, ADD_NEW_ITEM, CONFIRM_NEW_ITEM, FileShell, SET_NEW_ITEM_NAME};
@@ -576,4 +576,22 @@ fn set_new_item_name_when_an_agent_names_a_closed_folder_should_refuse_and_say_n
     assert_eq!(of_the_agent.0.as_deref(), Some("Customer.cs already exists here."));
     assert_eq!(by_a_person, CommandOutcome::Completed);
     assert_eq!(files.dialog().get("name"), Some(&json!(".git/hooks/post-commit")));
+}
+
+/// Covers ENCODING-023: while UTF-8 is not detected, a new file with a character outside of ASCII says with a signature that it is UTF-8.
+#[test]
+fn add_new_item_when_utf8_is_not_detected_should_sign_a_file_with_other_characters() {
+    for (detects_utf8, name, is_signed) in [(false, "Gr\u{f6}\u{df}e.cs", true), (false, "Order.cs", false), (true, "Gr\u{f6}\u{df}e.cs", false)] {
+        // Arrange
+        let files = FileShell::new().expect("the shell can be set up");
+        files.shell.context.update(|app| SettingsRegistry::set(app, &DETECT_UTF8, detects_utf8));
+
+        // Act
+        files.add("Sample.Library", name);
+
+        // Assert
+        let text = files.text(&format!("Sample.Library/{name}")).unwrap_or_default();
+        assert!(text.contains(name), "{name}: {text:?}");
+        assert_eq!(text.starts_with('\u{feff}'), is_signed, "{name}, detects UTF-8: {detects_utf8}");
+    }
 }

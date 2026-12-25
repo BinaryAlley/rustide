@@ -5210,6 +5210,7 @@ dependencies = [
  "rustide-language",
  "rustide-platform",
  "rustide-testkit",
+ "rustide-text",
  "rustide-theme",
  "rustide-user-interface",
  "rustide-workspace",
