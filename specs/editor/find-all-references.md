@@ -32,6 +32,9 @@ Each requirement names its source: **observed**, **documented** (public document
   - Symbols of libraries can be searched too: `List` gives its uses in the solution.
   - For a member that overrides or implements another one also the uses of the members that belong together, each under its
     own heading (inferred).
+  - Settled on 2026-12-25 (decision): `new()` without a type is a use of the constructor, marked at `new`; so are `this(...)` and `base(...)`, marked at the keyword. A symbol with several
+    declarations has its heading's place at the first by path, then line. A related definition is told only when something uses it. Code made by a generator is searched only when
+    it is a file on the disk. A project with several target frameworks has the framework behind its name, such as `Orchard.App (net11.0)`, and each gives its results.
 - **FINDREF-003** — **The window** (observed). It opens at once, before anything is found, takes the keyboard focus into its
   list and selects nothing. The first Down selects the first heading. It is named `'Basket' references` on its tab and
   `'Basket' references - Entire solution` in its title bar, after the scope box. It opens where the results window of
@@ -68,8 +71,8 @@ Each requirement names its source: **observed**, **documented** (public document
   | Text | When |
   |---|---|
   | Read | the value of a variable, field or property is read; also every call of a method |
-  | Write | it is set, also where it is declared with a value (the last inferred) |
-  | Read, Write | both at once, such as `count++` (inferred) |
+  | Write | it is set, also as an `out` argument; a declaration with a value is no result (FINDREF-002; decision, 2026-12-25) |
+  | Read, Write | both at once, such as `count++` (inferred) and a `ref` argument (decision, 2026-12-25) |
   | Constructor | the type is created (the column cut the word off in the capture) |
   | Name | inside `nameof` |
   | (empty) | any other use, such as a type of a parameter, field or variable |
@@ -82,7 +85,7 @@ Each requirement names its source: **observed**, **documented** (public document
   it, with an information icon and folded away, "Symbols without references (1)", and in that a row that names the symbol. For a
   caret on no symbol the window opens as well, named "Find References", with a row that says so. Rustide opens the window with
   one line in place of the list, not folded away (decision): "No references to 'Run' were found." or "There is no symbol at the
-  caret."; the window's names are then `'Run' references` and "Find References".
+  caret."; the window's names are then `'Run' references` and "Find References". That second name is also the one until the symbol is known (decision, 2026-12-25).
 
 ### Going to a result
 
@@ -135,12 +138,20 @@ Each requirement names its source: **observed**, **documented** (public document
   (`references` or `implementations`), whether a search runs, the definitions with their numbers, and for each place its
   definition, its kind, and where in the code the found name begins and ends. It stays a long state read in parts. The commands
   of the toolbar are those of GODEF-016.
+  - The names of the new fields (decision, 2026-12-25): `searched`, `isSearching`, `hasMore`, `problem` (the sentence when the search failed or did not finish) and `definitions` with
+    `number`, `code`, `codeParts`, `locationCount` and, with a place, `path`, `line` and `column`; a place gets `definition`, `kind`, `codeStart` and `codeEnd`. When there is more, the window says in a line
+    below the results that only the first 100,000 are shown.
+  - **What an agent reads of a search**, also of a person's (decision, 2026-12-25): places outside the folders that it may read are left out, and every number counts only what this agent is told. A definition
+    whose file is outside is told without `path`, `line` and `column`, and only when a place of it is told; when it is the one that was searched and nothing of it is told, only the name of the symbol is.
 - **FINDREF-023** — **Other ways here** (decision). A click on a reference hint keeps its own list (REFHINT-050).
 
 ### Messages of the language host
 
 All of this is a decision (2026-12-25; AGENTS.md rules 25, 26, 46 and 48). Places in a request are UTF-16 offsets; lines and columns in an answer are counted
 from 1, columns in UTF-16 code units, as in GODEF-010. All messages refuse fields that they do not know.
+
+
+On the wire the names of the two notifications end like those of all others: `referencesFoundNotification` and `referencesTakenNotification`.
 
 - **FINDREF-024** — `findReferencesRequest` has `requestId`, `path`, `version` and `position`, as `symbolLocationRequest` has. The host searches the solution as it is
   when the request comes, with the texts that it was sent, and goes on when a text changes afterwards (FINDREF-005). A cancellation ends the search at once.
@@ -151,18 +162,19 @@ from 1, columns in UTF-16 code units, as in GODEF-010. All messages refuse field
   - A place has `definition` (the number), `project` (the name), `path`, `startLine`, `startColumn`, `endLine`, `endColumn`, `kind`, `code`, `codeStart` and
     `codeEnd`. `kind` is `read`, `write`, `readWrite`, `constructor`, `name` or `other` (FINDREF-010; open question 1: `name`). `code` is the line without the
     white space at its beginning, in parts, and `codeStart` and `codeEnd` are where the name stands in it, in UTF-16 code units.
-  - A line of more than 1,000 code units is told as the 1,000 around the name.
+  - A line of more than 1,000 code units is told as the 1,000 around the name. That counts after the white space at its beginning is gone, and never cuts a character in two (decision, 2026-12-25).
 - **FINDREF-026** — **Batches.** One holds at most 200 places, and is sent when it is full or 200 ms after its first place. At most 4 may be under way: the frontend says with
   `referencesTaken` (`requestId` and `batchCount`, as `buildOutputTaken` has them) how many it has taken, and until then the host holds back and does not search on. No batch
   comes after the response.
 - **FINDREF-027** — `findReferencesResponse` has `requestId` and an `outcome`, whose `kind` is `completed` with `symbol` (its short name, empty where no symbol is at the
-  position) and `hasMore`, `cancelled`, or `failed` with a `message`. After 100,000 places the host stops and says `hasMore`. A version that the host does not have or a
+  position) and `hasMore`, `cancelled`, or `failed` with a `message`. After 100,000 places the host stops and says `hasMore`, which is false when there are exactly that many. A version that the host does not have or a
   document that is not open is `cancelled`; a position outside the text or inside a character is `failed`.
 - **FINDREF-028** — **What the frontend refuses.** A place whose definition was not told, one that ends before it starts, a mark outside its code, a number that was told
   already and a place after the limit are left out, and the log says so; the rest is shown. A batch or a response that nobody waits for is ignored. When the host stops
-  before the response, what was found stays, and the window says that the search did not finish.
+  before the response, what was found stays, and the window says that the search did not finish. A place with a line or column 0, or with a mark that ends before it begins, is left out too; of a definition with only some of `path`, `line` and
+  `column` none counts; a batch of more than 200 is taken as any other (decision, 2026-12-25).
 - **FINDREF-029** — **Mapping.** Each place belongs to the text that its file had when the search began. The frontend maps it forward through the changes since, as for
-  other results, and leaves out one whose name was changed (FINDREF-016). For a file that is not open the place is taken as it is.
+  other results, and leaves out one whose name was changed (FINDREF-016). For a file that is not open the place is taken as it is. That goes for one that was closed during the search too.
 
 ## Measurements
 
