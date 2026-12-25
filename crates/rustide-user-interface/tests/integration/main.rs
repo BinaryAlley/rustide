@@ -135,6 +135,7 @@ mod solution_during_session;
 mod solution_explorer_provider;
 mod solution_service;
 mod solution_service_added_items;
+mod solution_service_changed_references;
 mod solution_state;
 mod stage2_sweep;
 mod standstill;

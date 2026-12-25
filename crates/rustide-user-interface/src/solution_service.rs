@@ -40,7 +40,7 @@ impl Global for MainSolution {}
 /// again starts the next one. So the tree may be older than the session while the solution loads, and it is complete once
 /// [`Self::is_loading`] returns `false`.
 ///
-/// What Rustide itself does to the solution's files goes in the same way, through [`Self::add_items`].
+/// What Rustide itself does to the solution's files goes in the same way, through [`Self::add_items`] and [`Self::change_references`].
 #[derive(Debug)]
 pub struct SolutionService {
     /// How to start the language host.
@@ -182,14 +182,7 @@ impl SolutionService {
         };
         self.is_load_put_off = false;
         self.put_off_projects.clear();
-        let opened = client.open_workspace(&path, clearance.clone());
-        self.workspace_task = Some(context.spawn(async move |_, task_context: &mut AsyncApp| {
-            match opened.await {
-                Ok(response) => tracing::debug!(?response, "the language host loaded the solution again"),
-                Err(error) => tracing::warn!(%error, "the language host could not load the solution again"),
-            }
-            task_context.update(|app| LanguageKnowledge::set_loading(app, false));
-        }));
+        self.load_workspace(&path, client, clearance.clone(), context);
         self.readings.clear();
         for project in &project_paths {
             self.evaluate(project, client, clearance.clone(), context);
@@ -329,7 +322,12 @@ impl SolutionService {
         if let (Some(configuration), Some(platform)) = (&self.configuration, &self.platform) {
             client.set_configuration(configuration, platform);
         }
-        let opened = client.open_workspace(&path, clearance);
+        self.load_workspace(&path, &client, clearance, context);
+    }
+
+    /// Has the language host behind `client` load the solution at `path` for its language services, in the place of what it has loaded, as `clearance` allows.
+    fn load_workspace(&mut self, path: &Path, client: &LanguageHostClient, clearance: EvaluationClearance, context: &mut Context<'_, Self>) {
+        let opened = client.open_workspace(path, clearance);
         self.workspace_task = Some(context.spawn(async move |_, task_context: &mut AsyncApp| {
             match opened.await {
                 Ok(response) => tracing::debug!(?response, "the language host loaded the solution"),
@@ -418,6 +416,25 @@ impl SolutionService {
         context.notify();
     }
 
+    /// Takes in that the file of the project at `project` was just changed to reference the projects `added` too and those of `removed` no more, all given as
+    /// absolute paths. The project has the change at once, and the tree follows (REFS-006). Then the language host reads that project, and no other one, again,
+    /// and loads the solution again for its language services, so that they know the names of the referenced projects (REFS-011). When
+    /// whoever is behind it may not have that done, it is put off until a person goes on (MCPOPTIONS-065).
+    pub fn change_references(&mut self, project: &Path, added: &[PathBuf], removed: &[PathBuf], context: &mut Context<'_, Self>) {
+        let Some(session) = &mut self.session else { return };
+        session.change_references(project, added, removed);
+        let path = session.solution().path().to_path_buf();
+        if let Some(client) = LanguageHost::client(context) {
+            self.read_again(project, &client, context);
+            match Evaluations::clear(context, EvaluationWork::Load) {
+                Ok(clearance) => self.load_workspace(&path, &client, clearance, context),
+                Err(_) => self.put_off_load(context),
+            }
+        }
+        self.catch_up(context);
+        context.notify();
+    }
+
     /// Returns those of `files`, which were just added, that the project at `project` compiles.
     fn new_sources(&self, project: &Path, files: &[PathBuf]) -> Vec<PathBuf> {
         let Some(ProjectState::Loaded(loaded)) = self.session.as_ref().and_then(|session| session.project_state(project)) else { return Vec::new() };
@@ -476,9 +493,9 @@ impl SolutionService {
                     context.notify();
                 }
             }
-            Ok(ProjectEvaluationOutcome::Failed { message }) => tracing::warn!(?project, message, "a project with new files could not be read again"),
+            Ok(ProjectEvaluationOutcome::Failed { message }) => tracing::warn!(?project, message, "a changed project could not be read again"),
             Err(WorkspaceError::NotCleared(_)) => self.put_off_reading(project, context),
-            Err(error) => tracing::warn!(?project, %error, "a project with new files could not be read again"),
+            Err(error) => tracing::warn!(?project, %error, "a changed project could not be read again"),
         }
     }
 
