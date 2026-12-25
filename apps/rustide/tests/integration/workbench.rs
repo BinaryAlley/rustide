@@ -51,6 +51,7 @@ const STATES: &[&str] = &[
     "debug.session",
     "debug.starts",
     "debug.startup-items",
+    "editor.formatting",
     "error-list.entries",
     "error-list.window",
     "exception-settings.window",

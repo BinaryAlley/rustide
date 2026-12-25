@@ -93,3 +93,7 @@ impl FormattingOperations {
         json!({ "operations": entries })
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/formatting_operations.rs"]
+mod tests;
