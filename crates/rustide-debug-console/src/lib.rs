@@ -12,6 +12,7 @@ mod console_screen;
 mod console_secret;
 mod console_server;
 mod console_window;
+mod console_window_opener;
 mod error;
 mod expected_secrets;
 #[cfg(any(test, feature = "fixtures"))]
@@ -30,6 +31,7 @@ pub use console_screen::ConsoleScreen;
 pub use console_secret::ConsoleSecret;
 pub use console_server::ConsoleServer;
 pub use console_window::ConsoleWindow;
+pub use console_window_opener::{CONSOLE_COMMAND, ConsoleWindowOpener, DEBUGGED_FLAG};
 pub use error::ConsoleError;
 pub use hook_environment::{CONSOLE_PIPE_VARIABLE, CONSOLE_PROCESS_VARIABLE, CONSOLE_SECRET_VARIABLE, STARTUP_HOOKS_VARIABLE, hook_environment};
 pub use hook_step::HookStep;

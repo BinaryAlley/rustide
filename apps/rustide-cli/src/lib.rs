@@ -4,6 +4,7 @@
 mod automation_toolset;
 mod cli_arguments;
 mod console_host;
+mod debugged_console_host;
 mod error;
 #[cfg(any(test, feature = "fixtures"))]
 #[path = "../tests/fixtures/fixtures.rs"]
@@ -17,7 +18,7 @@ mod tool_name;
 mod tool_result;
 
 pub use cli_arguments::{CliArguments, USAGE};
-pub use console_host::{CONSOLE_COMMAND, host_console_program, run_console_host};
+pub use console_host::{host_console_program, run_console_host};
 pub use error::McpServerError;
 pub use mcp_server::serve_mcp;
 pub use mcp_session::{serve_attached_mcp, start_headless_mcp};

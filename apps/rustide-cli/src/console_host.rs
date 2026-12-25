@@ -8,10 +8,10 @@ use std::{
     process::{Command, Stdio},
 };
 
+use rustide_debug_console::DEBUGGED_FLAG;
 use rustide_platform::open_console;
 
-/// The first argument that makes `rustide-cli` a console host.
-pub const CONSOLE_COMMAND: &str = "console";
+use crate::debugged_console_host::run_debugged_console_host;
 
 /// What separates the console host's own arguments from the program and its arguments.
 const SEPARATOR: &str = "--";
@@ -28,8 +28,20 @@ const OTHER_EXIT_CODE: u8 = u8::MAX;
 
 /// Runs the console host with `arguments`, those after `console`: `[--window] -- <program> [<argument>]...`. With `--window` it works in the console of
 /// its window, and otherwise, or when that console cannot be opened, with its standard streams. Returns the exit code of [`host_console_program`].
+///
+/// With `--debugged` alone it starts no program, but keeps its window for one that the debugger starts (DEBUGRUN-140). Then the exit code is 0, or 2 when that
+/// was not possible.
 pub fn run_console_host(arguments: impl IntoIterator<Item = OsString>) -> u8 {
     let mut arguments = arguments.into_iter().peekable();
+    if arguments.next_if(|argument| argument == DEBUGGED_FLAG).is_some() {
+        return run_debugged_console_host().map_or_else(
+            |error| {
+                tracing::warn!(%error, "the console window of a debugged program is given up");
+                NOT_RUN
+            },
+            |()| 0,
+        );
+    }
     if arguments.next_if(|argument| argument == WINDOW_FLAG).is_some() {
         match open_console_streams() {
             Ok((input, output, program_streams)) => return host_console_program(arguments, BufReader::new(input), output, Some(program_streams)),
@@ -79,12 +91,17 @@ pub fn host_console_program(
     };
     let mut answer = String::new();
     // A console that is gone already has nobody left to tell or to wait for.
-    if writeln!(output, "\n{ending}\nPress Enter to close this window.").and_then(|()| output.flush()).is_ok()
+    if output.write_all(last_words(&ending).as_bytes()).and_then(|()| output.flush()).is_ok()
         && let Err(error) = input.read_line(&mut answer)
     {
         tracing::debug!(%error, "the console host could not wait for Enter");
     }
     exit_code
+}
+
+/// Returns what the window says below what the program wrote, once the program has ended as `ending` says (STARTBAR-023, DEBUGRUN-142).
+pub(crate) fn last_words(ending: &str) -> String {
+    format!("\n{ending}\nPress Enter to close this window.\n")
 }
 
 #[cfg(test)]
