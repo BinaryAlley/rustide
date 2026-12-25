@@ -310,10 +310,13 @@ Each requirement names its **stage** (the stages of options-window.md) and its s
   - **What counts as writing.** Every way in which an agent decides what is in the file: saving a document or changed
     configurations, replacing in files, undoing that, choosing a version of a file whose save was cut off, exporting to it,
     and adding, renaming or copying a file to such a name. Text that an agent has put into a document counts when the
-    document is saved, whoever saves it. So does each operation of Git that an agent starts and that changes files of the
-    work tree, such as a checkout, a pull, a stash or undoing changes; where it is not known beforehand which files that
-    will be, every file counts as written. It counts from the moment the writing begins. The entry that Rustide itself
-    makes for a new item does not count (decision, 2026-12-25).
+    document is saved, whoever saves it. Saving under a new name (FILECMD-048) writes the new file, so it counts for that
+    one when an agent saves, and when a person saves a document that an agent has put text into since it was opened, also
+    when that text was saved under the old name before. The text moves with the document: later saves of the new file count
+    as those of any document, and the old file does not count for them (decision, 2026-12-25). Each operation of Git that
+    an agent starts and that changes files of the work tree counts too, such as a checkout, a pull, a stash or undoing
+    changes; where it is not known beforehand which files that will be, every file counts as written. It counts from the
+    moment the writing begins. The entry that Rustide itself makes for a new item does not count (decision, 2026-12-25).
   - **What follows.** From then on, whatever an agent starts evaluates and loads nothing without Open Solutions. A
     command that would is refused before it changes anything, with the text of MCPOPTIONS-043. This holds for building,
     running tests and starting too, which need Open Solutions beside Run Programs then. Adding an item with such a

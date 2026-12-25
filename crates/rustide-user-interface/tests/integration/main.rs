@@ -118,6 +118,7 @@ mod remembering_document_view;
 mod reopening_shell;
 mod running_to_a_place;
 mod saving_as;
+mod saving_as_written_by_agents;
 mod saving_before_closing;
 mod saving_documents;
 mod selecting_document_view;

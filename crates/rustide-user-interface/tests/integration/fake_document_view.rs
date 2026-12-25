@@ -139,7 +139,13 @@ impl DocumentView for FakeDocumentView {
                 taken_context.notify();
             });
         };
-        Task::ready(self.save_outcome.clone().map(|()| DocumentSaveAs::Written(Box::new(taken))))
+        let outcome = self.save_outcome.clone().map(|()| DocumentSaveAs::Written(Box::new(taken)));
+        let Some(gate) = self.save_gate.take() else { return Task::ready(outcome) };
+        context.spawn(async move |_, _| {
+            // A gate that was dropped is open too.
+            let _opened = gate.await;
+            outcome
+        })
     }
 
     fn text_snapshot(&self) -> Option<TextSnapshot> {
