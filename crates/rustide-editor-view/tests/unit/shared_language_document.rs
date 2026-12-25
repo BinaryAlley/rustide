@@ -8,10 +8,10 @@ use std::{
 };
 
 use rustide_language::{
-    CompletionItemId, CompletionTrigger, GlobalImports, LanguageDocument as _, LanguageService as _, LanguageServiceError, SymbolRelation,
-    fixtures::FakeLanguageService,
+    CompletionItemId, CompletionTrigger, FormattingScope, FormattingStyle, FormattingTrigger, GlobalImports, LanguageDocument as _, LanguageService as _,
+    LanguageServiceError, SymbolRelation, fixtures::FakeLanguageService,
 };
-use rustide_text::{ByteOffset, TextSnapshot, TextVersion};
+use rustide_text::{ByteOffset, LineEnding, TextSnapshot, TextVersion};
 
 use crate::shared_language_document::SharedLanguageDocument;
 
@@ -198,6 +198,29 @@ fn complete_when_the_owner_asks_should_ask_the_document() {
     // Assert
     assert!(list.is_some() && description.is_some() && commit.is_some());
     assert_eq!((service.complete_calls().len(), service.describe_calls().len(), service.commit_calls().len()), (1, 1, 1));
+}
+
+/// Covers PEEK-007 for FORMAT-001: only the editor that owns the document formats it, since a follower changes no text.
+#[test]
+fn format_when_owner_and_follower_ask_should_ask_the_document_for_the_owner_only() {
+    // Arrange
+    let service = FakeLanguageService::default();
+    service.format_after(vec![FormattingTrigger::Pasted]);
+    let mut document = owner(&service);
+    let mut follower = document.follower();
+    let text = snapshot(TEXT, 1);
+    let style = FormattingStyle { indent_size: 4, tab_size: 4, uses_tabs: false, line_ending: LineEnding::LineFeed };
+
+    // Act
+    let owned = answer_now(document.format(&text, FormattingScope::Document, style));
+    let followed = answer_now(follower.format(&text, FormattingScope::Document, style));
+
+    // Assert
+    assert!(matches!(owned, Some(Ok(_))));
+    assert!(matches!(followed, Some(Err(LanguageServiceError::Outdated))));
+    assert_eq!(service.format_calls().len(), 1);
+    assert_eq!((document.has_formatter(), follower.has_formatter()), (true, false));
+    assert_eq!((document.formats_after(FormattingTrigger::Pasted), follower.formats_after(FormattingTrigger::Pasted)), (true, false));
 }
 
 #[test]

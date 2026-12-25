@@ -4,10 +4,10 @@
 use std::task::{Context, Poll, Waker};
 
 use rustide_language::{
-    CompletionItemId, CompletionTrigger, DocumentDiagnostics, GlobalImports, LanguageDocument, LanguageServiceError, SymbolLocations, SymbolRelation,
-    fixtures::FakeLanguageDocumentWithoutCompletion,
+    CompletionItemId, CompletionTrigger, DocumentDiagnostics, FormattingScope, FormattingStyle, FormattingTrigger, GlobalImports, LanguageDocument,
+    LanguageServiceError, SymbolLocations, SymbolRelation, fixtures::FakeLanguageDocumentWithoutCompletion,
 };
-use rustide_text::{ByteOffset, TextSnapshot, TextVersion};
+use rustide_text::{ByteOffset, LineEnding, TextSnapshot, TextVersion};
 
 #[test]
 fn complete_when_the_language_offers_no_completion_should_answer_at_once_that_no_list_opens() {
@@ -164,4 +164,24 @@ fn find_diagnostics_when_the_language_finds_nothing_should_answer_none_at_once()
     // Assert
     let answer = pending.as_mut().poll(&mut Context::from_waker(Waker::noop()));
     assert_eq!(answer, Poll::Ready(Ok(DocumentDiagnostics::default())));
+}
+
+/// Covers FORMAT-012: a language without a formatter says so, formats nothing by itself, and fails at once when it is asked all the same.
+#[test]
+fn format_when_the_language_has_no_formatter_should_fail_at_once_as_unavailable() {
+    // Arrange
+    let mut document = FakeLanguageDocumentWithoutCompletion;
+    let snapshot = TextSnapshot::new("class Garden\n", TextVersion::new(1));
+    let style = FormattingStyle { indent_size: 4, tab_size: 4, uses_tabs: false, line_ending: LineEnding::LineFeed };
+
+    // Act
+    let mut pending = document.format(&snapshot, FormattingScope::Document, style);
+
+    // Assert
+    let answer = pending.as_mut().poll(&mut Context::from_waker(Waker::noop()));
+    assert!(matches!(answer, Poll::Ready(Err(LanguageServiceError::Unavailable { .. }))), "unexpected answer: {answer:?}");
+    assert!(!document.has_formatter());
+    for trigger in [FormattingTrigger::Typed(';'), FormattingTrigger::NewLineBetweenBraces, FormattingTrigger::Pasted] {
+        assert!(!document.formats_after(trigger), "{trigger:?}");
+    }
 }

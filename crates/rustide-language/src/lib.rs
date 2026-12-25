@@ -1,7 +1,8 @@
 //! The extension points of a language's services that understand the code: a language contributes a
 //! [`LanguageService`], the editor opens a [`LanguageDocument`] for each document of the language, keeps it told of
-//! every version, and asks it what the code means: the classifications of the second pass of coloring, and the completion list. A [`NewFilePlace`] tells a
-//! language what it needs to write the contents of a new file.
+//! every version, and asks it what the code means: the classifications of the second pass of coloring, the completion
+//! list, and the edits that format it. A [`NewFilePlace`] tells a language what it needs to write the contents of a new
+//! file.
 
 mod completion_commit;
 mod completion_description;
@@ -12,6 +13,10 @@ mod diagnostic;
 #[cfg(any(test, feature = "fixtures"))]
 #[path = "../tests/fixtures/fixtures.rs"]
 pub mod fixtures;
+mod formatted_code;
+mod formatting_scope;
+mod formatting_style;
+mod formatting_trigger;
 mod global_imports;
 mod inheritance_margin_item;
 mod inheritance_place;
@@ -34,13 +39,17 @@ pub use completion_item::{Accessibility, CompletionInsertion, CompletionItem, Co
 pub use completion_list::CompletionList;
 pub use completion_trigger::CompletionTrigger;
 pub use diagnostic::{Diagnostic, DiagnosticSeverity, DocumentDiagnostics};
+pub use formatted_code::FormattedCode;
+pub use formatting_scope::FormattingScope;
+pub use formatting_style::FormattingStyle;
+pub use formatting_trigger::FormattingTrigger;
 pub use global_imports::GlobalImports;
 pub use inheritance_margin_item::InheritanceMarginItem;
 pub use inheritance_place::InheritancePlace;
 pub use inheritance_relationship::InheritanceRelationship;
 pub use inheritance_target::InheritanceTarget;
 pub use language_document::{
-    LanguageDocument, PendingCommit, PendingCompletion, PendingDescription, PendingDiagnostics, PendingHighlights, PendingInformation,
+    LanguageDocument, PendingCommit, PendingCompletion, PendingDescription, PendingDiagnostics, PendingFormatting, PendingHighlights, PendingInformation,
     PendingInheritanceMargin, PendingReferenceCount, PendingSymbolLocations, PendingUnnecessaryCode, SemanticClassification,
 };
 pub use language_service::LanguageService;
