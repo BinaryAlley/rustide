@@ -217,6 +217,28 @@ fn split_editor_when_rows_are_spaced_and_lines_are_sticky_should_keep_the_caret_
     }
 }
 
+/// Covers INVISCHAR-040 and EDITOR-103: switching placeholders on while a rectangle is selected leaves the selection where it is in the text, and extending the
+/// rectangle goes on from the same character.
+#[test]
+fn column_selection_when_placeholders_are_switched_on_meanwhile_should_go_on_from_the_same_character() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    fixture.open("Text.txt", "a\u{200b}bcdefghijkl\nabcdefghijklmnopqrstuvw\n").expect("the file opens");
+    fixture.run("editor.set-selection", &[("anchor", "5"), ("head", "5")]);
+    fixture.run("editor.column-extend-right", &[]);
+    let before = fixture.state()["selections"].clone();
+
+    // Act
+    fixture.choose_setting("editor.view-zero-width-characters", json!(true));
+    let switched = fixture.state()["selections"].clone();
+    let extended = fixture.run("editor.column-extend-right", &[]);
+
+    // Assert
+    assert_eq!((extended, &switched), (CommandOutcome::Completed, &before));
+    let first = fixture.state()["selections"][0].clone();
+    assert_eq!((first["anchor"].as_u64(), first["head"].as_u64()), (Some(5), Some(7)), "{first}");
+}
+
 /// Covers STICKY-010 and LINESPACE-003 with the zoom (EDITOR-043): sticky lines are as high as the rows below them, whatever is chosen in which order.
 #[test]
 fn sticky_lines_when_spacing_and_zoom_change_together_should_be_as_high_as_the_rows() {
