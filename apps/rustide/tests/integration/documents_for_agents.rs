@@ -286,13 +286,15 @@ fn told_to_an_agent(forbidden: Forbidden) -> Result<Vec<(String, String)>, Box<d
         let outcome = shell.run_as(&agent, id, pairs);
         told.push((format!("{id} {}", told.len()), format!("{outcome:?}")));
     };
-    wait_for_tabs(&shell, &tab_names(&ALLOWED));
+    let are_back = wait_for_tabs(&shell, &tab_names(&ALLOWED));
     let after_opening = everything_read_by(&shell, &agent)?;
     // Closing and opening again tells more than the first time: Rustide knows the documents by now.
     run("file.close-solution", &[]);
     run("file.open-project-solution", &at(&files.solution_path().to_string_lossy()));
     wait_for_the_solution(&shell.context, &shell.workbench)?;
-    wait_for_tabs(&shell, &tab_names(&ALLOWED));
+    if are_back {
+        wait_for_tabs(&shell, &tab_names(&ALLOWED));
+    }
     for id in ["view.navigate-backward", "view.navigate-forward", "window.close-document", "window.close-document", "file.save-all"] {
         run(id, &[]);
     }
@@ -345,28 +347,43 @@ fn open_project_solution_when_another_agent_has_more_folders_should_use_those_of
     assert!(shell.ask(&other, AutomationRequest::ListStates).is_ok(), "the other agent is still connected");
 }
 
-/// Covers SOLSTATE-027, "because it could read the others": in no state and no answer does an agent find a trace of documents outside its folders. Everything
-/// it is told is the same whether they exist, are gone or were never open, also the message about files that are gone (SOLSTATE-023), which counts only its
-/// own.
-#[test]
-fn open_project_solution_when_an_agent_opens_it_should_tell_nothing_about_other_documents() {
-    // Arrange
-    let expected = told_to_an_agent(Forbidden::NeverOpen).expect("the agent is answered");
-
-    for forbidden in [Forbidden::Existing, Forbidden::Missing] {
-        // Act
-        let told = told_to_an_agent(forbidden).expect("the agent is answered");
-
-        // Assert
-        assert_eq!(leaks_in(&told), Vec::new(), "the forbidden files: {forbidden:?}");
-        assert_eq!(told.len(), expected.len(), "the forbidden files: {forbidden:?}");
-        let differences: Vec<_> = told.iter().zip(&expected).filter(|(one, other)| one != other).collect();
-        assert!(differences.is_empty(), "the forbidden files: {forbidden:?}, told and expected: {differences:#?}");
-    }
-    let documents = expected.iter().find(|(name, _)| name == "shell.documents").map_or("", |(_, value)| value.as_str());
+/// Checks that `told`, what an agent was told, holds no trace of the files in [`FORBIDDEN`] and is what an agent is told when they were never open, and that
+/// the documents of the agent came back, without which that would mean little.
+fn assert_nothing_is_told(told: &[(String, String)], when_never_open: &[(String, String)]) {
+    assert_eq!(leaks_in(told), Vec::new());
+    assert_eq!(told.len(), when_never_open.len());
+    let differences: Vec<_> = told.iter().zip(when_never_open).filter(|(one, other)| one != other).collect();
+    assert!(differences.is_empty(), "told, and told when the files were never open: {differences:#?}");
+    let documents = told.iter().find(|(name, _)| name == "shell.documents").map_or("", |(_, value)| value.as_str());
     assert!(documents.contains("given.txt"), "the documents that the agent may use came back: {documents}");
 }
 
+/// Covers SOLSTATE-027, "because it could read the others": in no state and no answer does an agent find a trace of documents outside its folders. Everything
+/// it is told is the same as if they had never been open.
+#[test]
+fn open_project_solution_when_other_documents_exist_should_tell_an_agent_nothing_about_them() {
+    // Arrange
+    let when_never_open = told_to_an_agent(Forbidden::NeverOpen).expect("the agent is answered");
+
+    // Act
+    let told = told_to_an_agent(Forbidden::Existing).expect("the agent is answered");
+
+    // Assert
+    assert_nothing_is_told(&told, &when_never_open);
+}
+
+/// Covers SOLSTATE-027 and SOLSTATE-023 for files outside the agent's folders that are gone: the message about files that are gone counts only its own.
+#[test]
+fn open_project_solution_when_other_documents_are_gone_should_tell_an_agent_nothing_about_them() {
+    // Arrange
+    let when_never_open = told_to_an_agent(Forbidden::NeverOpen).expect("the agent is answered");
+
+    // Act
+    let told = told_to_an_agent(Forbidden::Missing).expect("the agent is answered");
+
+    // Assert
+    assert_nothing_is_told(&told, &when_never_open);
+}
 /// Opens the solution for an agent where the forbidden files are as `forbidden` says, and returns how many requests the agent sends until its documents are
 /// back when Rustide does one piece of work between two of them, or `None` when they come back only after some time has passed, or never.
 ///
