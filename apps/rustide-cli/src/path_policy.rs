@@ -36,10 +36,10 @@ impl PathPolicy {
         if !path.is_absolute() {
             return false;
         }
-        let names: Vec<&Path> = self.allowed_folders.iter().map(PathBuf::as_path).chain(solution_folder).collect();
-        let resolved_folders: Vec<PathBuf> = names.iter().filter_map(|folder| ordinary_destination(folder)).collect();
+        let folders: Vec<&Path> = self.allowed_folders.iter().map(PathBuf::as_path).chain(solution_folder).collect();
+        let resolved_folders: Vec<PathBuf> = folders.iter().filter_map(|folder| ordinary_destination(folder)).collect();
         let named = PathDestination::by_name(path);
-        if !names.into_iter().chain(resolved_folders.iter().map(PathBuf::as_path)).any(|folder| named.lies_in(folder)) {
+        if !folders.into_iter().chain(resolved_folders.iter().map(PathBuf::as_path)).any(|folder| named.lies_in(folder)) {
             return false;
         }
         let destination = PathDestination::of(path);
