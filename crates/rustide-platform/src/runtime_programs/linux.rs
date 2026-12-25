@@ -50,8 +50,8 @@ fn program_of((process_id, start_ticks): (u32, u64), boot: SystemTime) -> Option
     }
     let path = fs::read_link(folder.join("exe")).ok();
     // The process was there when its socket was listed. When it is there now, what was read in between is about it and not about another one with its number.
-    let stat = parse_stat(&fs::read(folder.join("stat")).ok()?).filter(|stat| !stat.has_ended && stat.start_ticks == start_ticks)?;
-    let nanoseconds = u128::from(stat.start_ticks) * 1_000_000_000 / u128::from(clock_ticks_per_second().max(1));
+    parse_stat(&fs::read(folder.join("stat")).ok()?).filter(|known| !known.has_ended && known.start_ticks == start_ticks)?;
+    let nanoseconds = u128::from(start_ticks) * 1_000_000_000 / u128::from(clock_ticks_per_second().max(1));
     let start = boot.checked_add(Duration::from_nanos(u64::try_from(nanoseconds).ok()?))?;
     let name = shown_name(name_of(&path?)?);
     Some(RuntimeProgram { process_id, name, start })

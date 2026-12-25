@@ -79,7 +79,7 @@ impl FileBytes {
     pub(crate) fn from_opened(opened: OpenedFile) -> io::Result<Self> {
         let length = usize::try_from(opened.file.metadata()?.len()).map_err(|_| io::ErrorKind::OutOfMemory)?;
         // No system maps an empty file.
-        if opened.is_unchanging && length > 0 { Self::map(opened, length) } else { Self::read(opened.file, length) }
+        if opened.is_unchanging && length > 0 { Self::map(opened.file, length) } else { Self::read(opened.file, length) }
     }
 
     /// Reads the first `length` bytes of `file` into memory.
@@ -98,27 +98,30 @@ impl FileBytes {
         Ok(Self { content: Content::Read { numbers, length } })
     }
 
-    /// Maps the first `length` bytes of `opened`, which must be unchanging.
+    /// Maps the first `length` bytes of `file`, which must be unchanging as [`OpenedFile`] says it.
     ///
     /// # Errors
     ///
     /// Returns the error of the operating system when that is not possible.
     #[expect(unsafe_code, reason = "a mapped file is memory that other programs could change, so Rust can only map it as unsafe code")]
-    fn map(opened: OpenedFile, length: usize) -> io::Result<Self> {
+    fn map(file: File, length: usize) -> io::Result<Self> {
         let mut options = MmapOptions::new();
         // Without looking for more rights the map is made for reading only.
         options.len(length).no_probe_handle();
         // SAFETY: The bytes must neither change nor vanish while the map lives. `from_opened` comes here only with `is_unchanging`, which only the modules of
         // the systems set. It says that nobody else can write or shorten the file, now or later, and each of them says why. In this program nobody can either:
-        // `opened` is the only owner of the file, and it is not written from here on. The file has `length` bytes, or the system refuses to map it (Windows) or
+        // `file` is its only owner, and it is not written from here on. The file has `length` bytes, or the system refuses to map it (Windows) or
         // nobody has shortened it since it was asked for its length (Linux). On Windows the promise holds as long as the file is open, and `Content` keeps it
         // open for longer than the map.
-        let bytes = unsafe { options.map(&opened.file) }?;
+        let bytes = unsafe { options.map(&file) }?;
+        // The map keeps the bytes, and nobody needs a way to the file any more.
+        #[cfg(unix)]
+        drop(file);
         Ok(Self {
             content: Content::Mapped {
                 bytes,
                 #[cfg(windows)]
-                _file: opened.file,
+                _file: file,
             },
         })
     }

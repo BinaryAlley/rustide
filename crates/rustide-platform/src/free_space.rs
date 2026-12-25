@@ -28,6 +28,8 @@ pub fn free_space(folder: &Path) -> io::Result<u64> {
 /// Returns the error of the operating system when it does not tell.
 #[cfg(unix)]
 pub fn free_space(folder: &Path) -> io::Result<u64> {
-    let drive = rustix::fs::statvfs(folder)?;
+    use rustix::fs::statvfs;
+
+    let drive = statvfs(folder)?;
     Ok(drive.f_bavail.saturating_mul(drive.f_frsize))
 }
