@@ -149,7 +149,10 @@ Stages 1 and 2 are what stage 2 of the Git specs waits for (GITBASE-052). Stage 
   lost for good: the step before holds them, and Undo brings them back (decision; observed in the product too). It is
   the only answer that takes edits out of the document. Given while documents are being closed or Rustide exits, it loads
   them, and closing goes on, since nothing is unsaved then; if one cannot be loaded (OUTSIDE-017), closing stops
-  (decision, 2026-12-19).
+  (decision, 2026-12-19). A build, a start or a Git command that waits for the answer goes on in the same way: its files
+  are on disk, as the other program wrote them. The newest version is loaded, also when the file changed again while the
+  question was open, because the version on disk is what was asked for. A file that was deleted meanwhile cannot be
+  loaded: the document keeps its edits, the status bar says so, and nothing that waited goes on (decisions, 2026-12-25).
 - **OUTSIDE-025** (stage 1) — **The same text on both sides.** If the document's text, unsaved edits included, equals
   the new content of the file, nobody is asked: the document counts as saved and loses its "*" (decision).
 - **OUTSIDE-026** (stage 1) — If the user types while the new text is being read, the document has unsaved edits and is
@@ -163,7 +166,8 @@ Stages 1 and 2 are what stage 2 of the Git specs waits for (GITBASE-052). Stage 
   does not open it again when the file comes back (observed in an SDK-style project). Rustide does not copy that.
   The status bar says "Customer.cs no longer exists on disk. Save it to write it again." (decision). No question is
   asked. In stage 1 the document keeps its text and its `diskState`, and saving writes the file again without asking.
-- **OUTSIDE-031** (stage 2) — **Saving** such a document writes the file again, with its folders if they are gone too.
+- **OUTSIDE-031** (stage 1) — **Saving** such a document writes the file again, with its folders if they are gone too, and
+  asks nothing, because nothing is replaced.
   Closing it shows the save prompt like any changed document, so that the text is not lost by accident (decision).
 - **OUTSIDE-032** (stage 2) — **The file comes back.** With the content of the base, the document is what it was before,
   as after switching to another branch and back. With another content it is an ordinary outside change: the document
@@ -189,12 +193,26 @@ Stages 1 and 2 are what stage 2 of the Git specs waits for (GITBASE-052). Stage 
   | List | the files, each with its folder |
   | Buttons | "Save My Version", "Load from Disk" (OUTSIDE-024) and "Cancel", the default and the way out |
 
+  Every way of saving looks and asks like this: the save commands, closing, exiting, building, starting and Git commands.
+  What decides is what the file holds, not when it was written. Other line breaks, another signature at its start or
+  another encoding are another version, although the text reads the same, because saving would undo them; a file that was
+  written again with the same content is still the base. A file that holds exactly what saving would write is not
+  written, and the document counts as saved (OUTSIDE-025). A changed file that cannot be read, or a folder in its place,
+  is no reason to ask: nothing is written, whatever saved first does not go on, the edits stay, and the status bar names
+  the file and the reason (decisions, 2026-12-25).
 - **OUTSIDE-041** (stage 1) — **Several files at once**, as with Save All: the files without this conflict are saved
   first, then one question covers the others (decision). When saving was part of closing or exiting, Cancel also stops
   that, and the documents stay open. It is the same when a build or a Git command saves the documents first: it starts
-  only after the question was answered, and Cancel means that it does not start (decision, 2026-12-19).
+  only after the question was answered, and Cancel means that it does not start (decision, 2026-12-19). Until the answer
+  nothing of it has begun. After Cancel a build has the state of one that could not begin (BUILD-070) (decision,
+  2026-12-25).
 - **OUTSIDE-042** (stage 1) — The check and the write follow each other directly, and the new file takes the old one's
   place in one step. A change in the instant between them cannot be ruled out (decision).
+- **OUTSIDE-046** (stage 1) — **"Save My Version" is an answer about the versions that were on disk when Rustide asked.**
+  A file that changed again before the answer is not replaced, and Rustide asks again, about the files that changed again
+  only; the others are saved. A file that was deleted meanwhile is written again (OUTSIDE-031). While the question is
+  open, another command that would save such a file writes nothing over it and leaves the question as it is (decisions,
+  2026-12-25).
 - **OUTSIDE-043** (stage 2) — **Write-protected files can be edited**, and the user is told when saving (capture: "Allow
   editing of read-only files; warn when attempting to save" is on). The first edit says in the status bar "Customer.cs
   is write-protected on disk." (decision). Saving asks (decision; the product opens Save As at once, observed):
@@ -321,7 +339,11 @@ Stages 1 and 2 are what stage 2 of the Git specs waits for (GITBASE-052). Stage 
   | "Load from Disk" (`load`), in every question | Discard Unsaved Work |
   | "Save My Version" (`save-mine`) | Delete Files: a file that exists is replaced by another |
   | "Remove Protection and Save" (`remove-protection`) | Delete Files |
+  | "Save My Version" and "Load from Disk" in the question that comes before exiting | Exit Rustide too, because Rustide exits after them, whoever wanted to exit (QUESTION-062) |
 
+  "Save My Version" to a question that lists a file which the agent may not change is refused as a whole, and the question
+  stays open for the user (QUESTION-070, MCPOPTIONS-059) (decision, 2026-12-25). "Load from Disk" writes no file and does
+  what OUTSIDE-105 says; what waited for the answer goes on only when every file was loaded.
 - **OUTSIDE-105** (stage 1, wherever a question has the answer "Load from Disk") — **An agent's "Load from Disk" reaches
   only what the agent may change** (MCPOPTIONS-054, MCPOPTIONS-055, MCPOPTIONS-059; decision, 2026-12-23). The text is
   replaced on behalf of whoever gave the answer, also where that happens after the answer has returned. A document that
@@ -333,8 +355,9 @@ Stages 1 and 2 are what stage 2 of the Git specs waits for (GITBASE-052). Stage 
   separated by "; ". For the documents left alone the answer decides nothing, as an agent's "Keep My Edits"
   (OUTSIDE-023): the question is closed, their versions go on differing (OUTSIDE-100), saving asks (OUTSIDE-040), and
   the user decides.
-- **OUTSIDE-103** (stage 1) — The kinds of question are `documents.changed-on-disk`, `documents.save-over-changes` and
-  `documents.save-write-protected` (QUESTION-050). Without a window Rustide never asks the first by itself
+- **OUTSIDE-103** (stage 1) — The kinds of question are `documents.changed-on-disk`, `documents.save-over-changes`, the
+  same question before exiting as `documents.save-over-changes-before-exit`, because its answers need more of an agent
+  (OUTSIDE-102), and `documents.save-write-protected` (QUESTION-050). Without a window Rustide never asks the first by itself
   (QUESTION-043): an agent reads `diskState` and runs `file.load-from-disk` or saves.
 - **OUTSIDE-104** (stage 1) — An agent's other programs, which edit files next to Rustide, are outside programs like any
   other. The folders an agent may use (AGENTS.md rule 63) do not limit what Rustide itself watches and reads for the

@@ -134,7 +134,10 @@ build specs are in [shared-behavior.md](shared-behavior.md).
 - **BUILD-021** (stage 1) — When a file cannot be saved, the build does not start. The status bar names the file and the
   reason (FILECMD-035), and nothing that is shown of the last build is removed (decision). The number the command has
   returned is not lost: `build.status` shows it as not started, with the reason. Cancelling while the files are being
-  saved ends it as cancelled, and files that are saved by then stay saved (decision, 2026-12-18).
+  saved ends it as cancelled, and files that are saved by then stay saved (decision, 2026-12-18). This holds for the build
+  of a start too: the status bar goes on naming the file, and not only that nothing was started. When another program
+  changed one of the files, Rustide asks first (OUTSIDE-040 of [changes-outside.md](../shell/changes-outside.md)), and
+  after Cancel the build did not start either (decisions, 2026-12-25).
 - **BUILD-024** (stage 1) — **An agent's build and files outside its folders** (decision, 2026-12-23; BUILDBASE-053,
   MCPOPTIONS-059). The save before a build is done for whoever builds. A changed solution or project file outside the
   folders an agent may use is not written for it (BUILDCONFIG-054), so it counts as a file that cannot be saved, and the
@@ -314,7 +317,9 @@ build specs are in [shared-behavior.md](shared-behavior.md).
   succeeded, failed, up to date and skipped, numbers of errors and warnings, and the project started last. It also holds
   number, kind, state and duration of the last 20 builds (AGENTS.md rule 61). OUTCOLOR-091 adds whether a build was
   stopped after a failure. A build that could not begin (BUILD-021) has the state `notStarted` and a `reason`, and is in
-  the list of the last 20 too (decision, 2026-12-19).
+  the list of the last 20 too (decision, 2026-12-19). While changed files are saved first (BUILD-020), and
+  while Rustide asks about them (OUTSIDE-041), the state is `waiting`: a build runs, but nothing is built yet, and it can
+  be cancelled (decision, 2026-12-25).
 - **BUILD-071** (stage 1) — **State `build.projects`**, a long state (LONGSTATE-001): the projects of the running or
   last build in the order of their numbers, each with number, name, path, configuration, platform, result and duration.
 - **BUILD-072** (stage 2) — `build.build-project`, `build.rebuild-project` and `build.clean-project` take one or more

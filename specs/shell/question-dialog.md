@@ -183,9 +183,10 @@ The contract for features, an extension point (AGENTS.md rule 57). All of it is 
   out never needs one. An answer that does something dangerous needs the permission of that, such as Discard Unsaved
   Work for "Don't Save". Other answers, such as "Save", need none. What
   follows from the answer counts too: in the save prompt that comes before exiting, "Save" needs Exit Rustide, and "Don't
-  Save" needs both, so the prompt before exiting is a kind of its own, `documents.save-changes-before-exit`. The check
-  comes first, at the place ADR 0006 names,
-  and a refused answer leaves the question open.
+  Save" needs both, so the prompt before exiting is a kind of its own, `documents.save-changes-before-exit`. So is the
+  question before saving over another program's version when it comes before exiting (OUTSIDE-103): an agent that answers
+  it so that exiting goes on needs Exit Rustide, also when the user wanted to exit. The check comes first, at the place
+  ADR 0006 names, and a refused answer leaves the question open.
 - **QUESTION-070** (stage 1) — **An answer that cannot be carried out leaves the question open** (decision, 2026-12-23).
   Whoever answers, the feature that asked can refuse the answer before the question closes, for example because an agent's
   answer would change a file outside the folders it may use (MCPOPTIONS-059). Then `window.answer-question` fails with the
