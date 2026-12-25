@@ -13,6 +13,8 @@ use gpui::{App, AppContext as _, Task};
 use rustide_platform::PathDestination;
 use rustide_workspace::{FilePresence, RememberedDocument, SolutionStateFolder};
 
+use crate::document_editors::editor_for;
+
 /// How long the files outside the solution's folder are waited for (SOLSTATE-033).
 const PATIENCE: Duration = Duration::from_secs(1);
 
@@ -23,17 +25,28 @@ pub(crate) struct FoundDocument {
     pub(crate) document: RememberedDocument,
     /// Whether its file is there.
     pub(crate) presence: FilePresence,
-    /// Where the path of a file that is gone leads, which decides who is told that it is gone; `None` for every other file.
+    /// Where the path leads of a file that is gone, or that no editor shows any more. That decides who is told that it did not come back. `None` for every
+    /// other file.
     pub(crate) destination: Option<PathDestination>,
+}
+
+/// A file to look for.
+#[derive(Debug)]
+struct WantedFile {
+    /// Its path.
+    path: PathBuf,
+    /// Whether there is an editor that shows such a file.
+    has_editor: bool,
 }
 
 /// Looks in the background for the files of `documents`, and returns with each whether it is there. The files inside the solution's folder, which was just
 /// read, are looked at one after the other. The others can be on a drive that does not answer: each drive is asked by itself, and only for a time.
 pub(crate) fn find_files(documents: Vec<RememberedDocument>, folder: &SolutionStateFolder, app: &App) -> Task<Vec<FoundDocument>> {
-    let (inside, outside): (Vec<_>, Vec<_>) = documents.iter().map(|document| document.path.clone()).enumerate().partition(|(_, path)| folder.is_beside(path));
-    let wanted = outside.into_iter().map(|(index, path)| (path.clone(), (index, path))).collect();
-    let others = answers_in_time(ask_drives(wanted, |(index, path)| (index, look_for(&path)), app), app);
-    let own = app.background_spawn(async move { inside.into_iter().map(|(index, path)| (index, look_for(&path))).collect::<Vec<_>>() });
+    let wanted_of = |document: &RememberedDocument| WantedFile { path: document.path.clone(), has_editor: editor_for(app, &document.path).is_some() };
+    let (inside, outside): (Vec<_>, Vec<_>) = documents.iter().map(wanted_of).enumerate().partition(|(_, file)| folder.is_beside(&file.path));
+    let wanted = outside.into_iter().map(|(index, file)| (file.path.clone(), (index, file))).collect();
+    let others = answers_in_time(ask_drives(wanted, |(index, file)| (index, look_for(&file)), app), app);
+    let own = app.background_spawn(async move { inside.into_iter().map(|(index, file)| (index, look_for(&file))).collect::<Vec<_>>() });
     app.background_spawn(async move {
         let mut known: HashMap<usize, (FilePresence, Option<PathDestination>)> = own.await.into_iter().chain(others.await).collect();
         let with_file = |(index, document): (usize, RememberedDocument)| {
@@ -114,10 +127,15 @@ pub fn silence_drive(app: &mut App, folder: impl Into<PathBuf>) {
     app.set_global(SilentDrive(folder.into()));
 }
 
-/// Returns whether the file at `path` is there and, when it is gone, where the path leads. This asks the disk.
-fn look_for(path: &Path) -> (FilePresence, Option<PathDestination>) {
-    let presence = FilePresence::of(path);
-    (presence, (presence == FilePresence::Gone).then(|| PathDestination::of(path)))
+/// Returns whether `file` is there and, when it is gone or nothing shows it any more, where its path leads. This asks the disk.
+fn look_for(file: &WantedFile) -> (FilePresence, Option<PathDestination>) {
+    let presence = FilePresence::of(&file.path);
+    let is_lost = match presence {
+        FilePresence::Present => !file.has_editor,
+        FilePresence::Gone => true,
+        FilePresence::Unreachable => false,
+    };
+    (presence, is_lost.then(|| PathDestination::of(&file.path)))
 }
 
 /// Returns what comes from `answered` until nothing more can come or the time is over.

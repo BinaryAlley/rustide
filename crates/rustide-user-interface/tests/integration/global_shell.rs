@@ -116,6 +116,14 @@ impl DocumentView for TextDocument {
         taken.map(drop).map_err(|error| error.to_string())
     }
 
+    fn step_names(&self, direction: UndoDirection, range: Range<usize>) -> Vec<SharedString> {
+        let names = match direction {
+            UndoDirection::Undo => self.model.undo_step_names(range),
+            UndoDirection::Redo => self.model.redo_step_names(range),
+        };
+        names.into_iter().map(SharedString::from).collect()
+    }
+
     fn step_ids(&self, direction: UndoDirection, range: Range<usize>) -> Vec<StepId> {
         match direction {
             UndoDirection::Undo => self.model.undo_step_ids(range),
@@ -154,7 +162,8 @@ impl GlobalShell {
     pub(crate) fn new(files: &[(&str, &str)]) -> Result<Self, String> {
         let folder = tempfile::tempdir().map_err(|error| error.to_string())?;
         for (name, text) in files {
-            fs::write(folder.path().join(name), text).map_err(|error| error.to_string())?;
+            let path = folder.path().join(name);
+            path.parent().map_or(Ok(()), fs::create_dir_all).and_then(|()| fs::write(&path, text)).map_err(|error| error.to_string())?;
         }
         let context = TestAppContext::single();
         let created: Rc<RefCell<Vec<Entity<TextDocument>>>> = Rc::default();

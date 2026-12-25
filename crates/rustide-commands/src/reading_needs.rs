@@ -2,19 +2,32 @@
 
 use crate::AgentPermission;
 
-/// The permissions that an AI agent needs, all of them, before it is given something to read. Without any, everybody may read it.
+/// What an AI agent needs before it is given something to read: permissions, all of them. What was taken from a file in a folder that is closed to agents no
+/// permission opens (MCPOPTIONS-054). Without either, everybody may read it.
 ///
-/// What is made of several things that are kept from agents needs the permissions of them all ([`Self::and`]).
+/// What is made of several things that are kept from agents needs what all of them do ([`Self::and`]).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ReadingNeeds {
     /// The permissions, sorted by their names, each once.
     permissions: Vec<&'static AgentPermission>,
+    /// Whether some of it was taken from a file in a folder that is closed to agents.
+    is_of_closed_file: bool,
 }
 
 impl ReadingNeeds {
+    /// Returns the needs of what was taken from a file in a folder that is closed to agents: no agent may read it, whatever is switched on.
+    pub const fn of_closed_file() -> Self {
+        Self { permissions: Vec::new(), is_of_closed_file: true }
+    }
+
     /// Returns whether everybody may read it.
     pub const fn is_empty(&self) -> bool {
-        self.permissions.is_empty()
+        self.permissions.is_empty() && !self.is_of_closed_file
+    }
+
+    /// Returns whether some of it was taken from a file in a folder that is closed to agents, so that no agent may read it.
+    pub const fn is_of_closed_file(&self) -> bool {
+        self.is_of_closed_file
     }
 
     /// Returns the permissions, sorted by their names.
@@ -25,7 +38,9 @@ impl ReadingNeeds {
     /// Returns these needs and `others` together.
     #[must_use]
     pub fn and(mut self, others: impl Into<Self>) -> Self {
-        self.permissions.extend(others.into().permissions);
+        let added = others.into();
+        self.is_of_closed_file |= added.is_of_closed_file;
+        self.permissions.extend(added.permissions);
         self.permissions.sort_by_key(|permission| permission.name);
         self.permissions.dedup();
         self
@@ -34,7 +49,7 @@ impl ReadingNeeds {
 
 impl From<Option<&'static AgentPermission>> for ReadingNeeds {
     fn from(permission: Option<&'static AgentPermission>) -> Self {
-        Self { permissions: permission.into_iter().collect() }
+        Self { permissions: permission.into_iter().collect(), is_of_closed_file: false }
     }
 }
 

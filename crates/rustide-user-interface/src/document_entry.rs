@@ -9,7 +9,7 @@ use std::{
 };
 
 use gpui::{AnyView, App, AppContext as _, Context, Entity, FocusHandle, Global, SharedString, Subscription, Task};
-use rustide_commands::{CommandOrigin, Guarded};
+use rustide_commands::{CommandOrigin, Guarded, ReadingNeeds};
 use rustide_editor::{PreparedChange, StepId, TextToChange};
 use rustide_platform::PathDestination;
 use rustide_text::{EncodingDetection, LineIndex, ReversibleEdits, TextPosition, TextSnapshot};
@@ -322,6 +322,11 @@ impl DocumentEntry {
     /// Returns where the document's path was found to lead when its file was read, or `None` when nobody looked.
     pub fn destination(&self, app: &App) -> Option<PathDestination> {
         (self.destination)(app)
+    }
+
+    /// Returns what an agent needs to read words that are taken from the document now ([`FileAccess::needs_of`]).
+    pub fn reading_needs(&self, app: &App) -> ReadingNeeds {
+        FileAccess::needs_of(app, &self.path, self.destination(app).as_ref())
     }
 
     /// Checks whether the one on whose behalf something happens right now may change and save the document (GITBASE-098, MCPOPTIONS-054).

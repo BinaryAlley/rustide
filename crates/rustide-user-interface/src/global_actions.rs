@@ -1,6 +1,11 @@
 //! The [`GlobalActions`] type.
 
-use std::{collections::HashSet, mem, path::Path, rc::Rc};
+use std::{
+    collections::{HashMap, HashSet},
+    mem,
+    path::Path,
+    rc::Rc,
+};
 
 use gpui::{App, EntityId, Global, SharedString};
 use rustide_commands::{AgentPermission, CommandError};
@@ -8,7 +13,7 @@ use rustide_editor::StepId;
 use serde_json::{Value, json};
 
 use crate::{
-    CHANGE_CLOSED_FILES, ChangedFile, DocumentEdits, DocumentEditsEvent, DocumentEntry, UndoDirection,
+    CHANGE_CLOSED_FILES, ChangedFile, DocumentEdits, DocumentEditsEvent, DocumentEntry, FileAccess, UndoDirection,
     document_editors::open_documents,
     drop_in_background,
     files_in_change::FileKey,
@@ -83,10 +88,32 @@ impl GlobalActions {
         drop_in_background(dropped, app);
     }
 
-    /// Returns the last action that `direction` can go through, by its description (UNDOREDO-055), or `None` when there is none or files are being written.
-    pub(crate) fn last(direction: UndoDirection, app: &App) -> Option<SharedString> {
-        let actions = app.try_global::<Self>().filter(|actions| !actions.is_running())?;
-        actions.list(direction).last().map(|action| action.description.clone())
+    /// Returns whether there is an action that `direction` can go through now: not while files are being written (UNDOREDO-055).
+    pub(crate) fn has_last(direction: UndoDirection, app: &App) -> bool {
+        Self::last(direction, app).is_some()
+    }
+
+    /// Returns what the last action that `direction` can go through is called (UNDOREDO-055), or `None` when there is none now. An agent that may not read the
+    /// name gets the words that say so (UNDOREDO-063).
+    pub(crate) fn last_name(direction: UndoDirection, app: &App) -> Option<Result<SharedString, String>> {
+        Self::last(direction, app).map(|action| action.check_told(app).map(|()| action.description.clone()))
+    }
+
+    /// Returns the last action that `direction` can go through, or `None` when there is none or files are being written.
+    fn last(direction: UndoDirection, app: &App) -> Option<&GlobalAction> {
+        app.try_global::<Self>().filter(|actions| !actions.is_running())?.list(direction).last()
+    }
+
+    /// Returns the steps in the document with the view `view` whose names are kept from whoever asks right now, because they belong to actions that `direction`
+    /// goes through and that changed a file in a closed folder too, each with the words that stand in the place of the name (UNDOREDO-063).
+    pub(crate) fn withheld_steps(direction: UndoDirection, view: EntityId, app: &App) -> HashMap<StepId, String> {
+        if FileAccess::now(app).is_unrestricted() {
+            return HashMap::new();
+        }
+        let actions = app.try_global::<Self>().map_or_default(|known| known.list(direction));
+        let in_document = actions.iter().filter(|action| action.steps_in(view).next().is_some());
+        let withheld = in_document.filter_map(|action| action.check_told(app).err().map(|words| (action, words)));
+        withheld.flat_map(|(action, words)| action.steps_in(view).map(move |step| (step, words.clone()))).collect()
     }
 
     /// Takes the last global action back, or makes the one that was taken back last again. Returns the number of the operation when files on disk are written,
@@ -116,7 +143,7 @@ impl GlobalActions {
     /// Returns the permissions that an agent needs to take `steps` in `direction`: one when files on disk are written (FINDFILES-059).
     pub(crate) fn agent_needs(direction: UndoDirection, steps: &Steps, app: &App) -> Vec<&'static AgentPermission> {
         let is_relevant = match steps {
-            Steps::LastAction => Self::last(direction, app).is_some(),
+            Steps::LastAction => Self::has_last(direction, app),
             Steps::Of { entry, .. } => Self::has_steps_in(direction, entry.view().entity_id(), app),
         };
         let writes_files = is_relevant && GlobalActionPlan::new(direction, steps, app).is_ok_and(|plan| plan.writes_files());

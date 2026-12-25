@@ -3,6 +3,7 @@
 use std::fmt;
 
 use gpui::App;
+use rustide_commands::ReadingNeeds;
 
 use crate::{
     Question, VersionComparison,
@@ -19,12 +20,21 @@ pub struct PreparedQuestion {
     pub(crate) check: Option<AnswerCheck>,
     /// The two versions of a file that it is about.
     pub(crate) comparison: Option<VersionComparison>,
+    /// What an agent needs to read the text of the question.
+    pub(crate) text_needs: ReadingNeeds,
 }
 
 impl PreparedQuestion {
     /// Creates one that asks `question`; `answered` gets the identifier of the answer, as with [`crate::QuestionService::ask`].
     pub fn new(question: Question, answered: impl FnOnce(&'static str, &mut App) + 'static) -> Self {
-        Self { question, answered: Box::new(answered), check: None, comparison: None }
+        Self { question, answered: Box::new(answered), check: None, comparison: None, text_needs: ReadingNeeds::default() }
+    }
+
+    /// Returns it with `needs` as what an agent needs to read the text of the question, for a text that repeats something which is kept from agents. An agent
+    /// without them reads that instead, and all the rest of the question.
+    #[must_use]
+    pub fn with_text_needs(self, needs: ReadingNeeds) -> Self {
+        Self { text_needs: needs, ..self }
     }
 
     /// Returns it with `comparison` in place of the list of items, for a question about two versions of one file (QUESTION-010).

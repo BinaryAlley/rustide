@@ -7,8 +7,10 @@ use std::{
 };
 
 use gpui::AppContext as _;
+use rustide_commands::{AgentConnectionId, CommandOrigin};
 use rustide_user_interface::{
-    ANSWER_QUESTION, ChangedFilesHook, DocumentEntry, NavigationService, REOPEN_DOCUMENTS, Setting, SolutionState, exit_rustide, register_changed_files,
+    ANSWER_QUESTION, ChangedFilesHook, CommandDispatcher, DocumentEntry, NavigationService, REOPEN_DOCUMENTS, Setting, SolutionState, StatusMessage,
+    exit_rustide, register_changed_files,
 };
 use rustide_workspace::{RememberedDocuments, fixtures::SolutionOnDisk};
 use serde_json::{Value, json};
@@ -211,6 +213,35 @@ fn open_when_a_file_cannot_be_shown_should_close_it_and_say_so() {
         assert_eq!(shell.status(), message);
         shell.close_solution();
         assert_eq!(remembered(&files).len(), 3 - no_text.len());
+    }
+}
+
+/// Covers SOLSTATE-023 and SOLSTATE-028 for a file that no editor shows any more: it is left out and told to people, and to an agent only when it lies in one
+/// of its folders, also by where its path leads.
+#[test]
+fn open_when_no_editor_shows_a_file_any_more_should_tell_an_agent_of_those_in_its_folders() {
+    for (is_link, is_told) in [(false, true), (true, false)] {
+        // Arrange
+        let (files, [first]) = shop(["A.cs"]);
+        files.write("Outside/Plan.unshown", "one\n");
+        let lost = if is_link {
+            files.link_folder("Shop/Linked", "Outside");
+            files.path("Shop/Linked/Plan.unshown")
+        } else {
+            files.write("Shop/Plan.unshown", "one\n")
+        };
+        remember(&files, &[&first, &lost]);
+        let shell = ReopeningShell::new(&files);
+
+        // Act
+        shell.open_solution(&files);
+
+        // Assert
+        let agent = CommandOrigin::Agent(Some(AgentConnectionId::new(1)));
+        let told = shell.context.update(|app| CommandDispatcher::run_for(app, agent, |reader| StatusMessage::text_for_reader(reader).to_string()));
+        assert_eq!(shell.tabs().0, names(&["A.cs"]), "link: {is_link}");
+        assert_eq!(shell.status(), "Plan.unshown can no longer be shown.");
+        assert_eq!(told.contains("Plan.unshown"), is_told, "link: {is_link}, told: {told}");
     }
 }
 

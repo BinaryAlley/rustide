@@ -440,7 +440,7 @@ pub fn register_tool_window(
 /// with what is in it, such as the results of a search (FINDFILES-034). The feature shows it itself.
 pub fn add_tool_window(app: &mut App, docking: &Entity<DockingService>, id: ToolWindowId, tool_window: RegisteredToolWindow) {
     if let Some(navigation) = tool_window.navigation.clone() {
-        NavigationService::add_tool_window(app, id, tool_window.entry.tab_title().clone(), navigation);
+        NavigationService::add_tool_window(app, id, tool_window.entry.told_tab_title().clone(), navigation);
     }
     SaveService::add_tool_window(app, id, &tool_window);
     ToolWindowEditCommands::add_tool_window(app, id, tool_window.edit_commands, tool_window.project_edit_commands);

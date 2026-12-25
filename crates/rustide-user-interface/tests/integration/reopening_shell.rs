@@ -62,7 +62,9 @@ impl ReopeningShell {
                 let view = open_app.new(|view_context| RememberingDocumentView::new(path, &read, view_context));
                 DocumentEntry::new(&view, open_app)
             });
-            register_document_editor(app, DocumentEditorFactory { id: "remembering", can_open: |_| true, open });
+            // Every file but one with this ending, which stands for one whose editor is gone.
+            let can_open = |path: &Path| path.extension().is_none_or(|ending| ending != "unshown");
+            register_document_editor(app, DocumentEditorFactory { id: "remembering", can_open, open });
             SolutionState::start(app, Some(files.key_folder()));
             (documents, solution)
         });

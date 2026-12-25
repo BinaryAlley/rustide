@@ -186,10 +186,11 @@ fn register_direction(app: &mut App, service: &Entity<UndoService>, commands: Di
 /// UNDOREDO-055).
 fn register_global(app: &mut App, direction: UndoDirection, command: Command) -> Result<(), CommandError> {
     let (id, plain_label) = (command.id, command.label);
-    CommandDispatcher::set_enablement(app, id, Rc::new(move |enabled_app| GlobalActions::last(direction, enabled_app).is_some()));
-    let label = move |label_app: &App| match GlobalActions::last(direction, label_app) {
-        Some(description) => format!("Global {} {description}", direction.word()).into(),
-        None => plain_label.into(),
+    CommandDispatcher::set_enablement(app, id, Rc::new(move |enabled_app| GlobalActions::has_last(direction, enabled_app)));
+    // An agent that may not read the name gets the label without one (UNDOREDO-063).
+    let label = move |label_app: &App| match GlobalActions::last_name(direction, label_app) {
+        Some(Ok(description)) => format!("Global {} {description}", direction.word()).into(),
+        Some(Err(_)) | None => plain_label.into(),
     };
     CommandDispatcher::set_label(app, id, Rc::new(label));
     CommandDispatcher::set_agent_needs(app, id, Rc::new(move |_, needs_app| Ok(GlobalActions::agent_needs(direction, &Steps::LastAction, needs_app))));

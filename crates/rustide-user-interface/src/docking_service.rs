@@ -377,8 +377,18 @@ impl DockingService {
     ///
     /// Returns [`DockingError::UnknownToolWindow`] when no such tool window is registered.
     pub fn set_tab_title(&mut self, id: ToolWindowId, title: impl Into<SharedString>, context: &mut Context<'_, Self>) -> Result<(), DockingError> {
+        self.set_guarded_tab_title(id, Guarded::open(title.into()), context)
+    }
+
+    /// Does what [`Self::set_tab_title`] does with a title that can name something which is kept from AI agents, such as a symbol of a file in a closed folder.
+    /// The state has the title that the window was registered with in place of one that not everybody may read.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DockingError::UnknownToolWindow`] when no such tool window is registered.
+    pub fn set_guarded_tab_title(&mut self, id: ToolWindowId, title: Guarded<SharedString>, context: &mut Context<'_, Self>) -> Result<(), DockingError> {
         let registered = self.tool_windows.get_mut(&id).ok_or_else(|| DockingError::UnknownToolWindow { id: id.to_string() })?;
-        if registered.entry.set_tab_title(title.into()) {
+        if registered.entry.set_tab_title(title) {
             context.notify();
         }
         Ok(())
@@ -963,7 +973,7 @@ impl DockingService {
 
     /// Returns the docking state automation shows: the name of the arrangement in force, if it is that of a feature, the layout, the registered windows, the
     /// active and slid-out ones, the size that the slid-out one was resized to, and what floating ones are in, all and each. A title that not everybody may
-    /// read is replaced by the short one, whoever reads.
+    /// read is replaced by the short one, whoever reads, and such a short one by the first.
     pub fn to_json(&self) -> Value {
         json!({
             "arrangement": self.arrangement().map(|arrangement| arrangement.name),
@@ -971,7 +981,7 @@ impl DockingService {
             "toolWindows": self.tool_windows.iter().map(|(id, tool_window)| json!({
                 "id": id.as_str(),
                 "title": tool_window.entry.told_title().as_ref(),
-                "tabTitle": tool_window.entry.tab_title().as_ref(),
+                "tabTitle": tool_window.entry.told_tab_title().as_ref(),
                 "isOpen": self.layout.is_open(*id),
             })).collect::<Vec<_>>(),
             "active": self.active.map(ToolWindowId::as_str),

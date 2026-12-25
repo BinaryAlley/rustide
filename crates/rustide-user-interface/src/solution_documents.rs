@@ -10,6 +10,7 @@ use std::{
 
 use gpui::{App, AppContext as _, AsyncApp, Context, Entity, Global, Subscription, Task, WeakEntity};
 use rustide_commands::{CommandError, CommandId, CommandOrigin};
+use rustide_platform::PathDestination;
 use rustide_workspace::{FilePresence, RememberedDocument, RememberedDocuments, SolutionStateFolder};
 
 use crate::{
@@ -202,11 +203,16 @@ impl SolutionDocuments {
         // An agent whose connection has ended meanwhile has fewer folders now.
         let access = FileAccess::of(context, opener);
         let mut present = Vec::new();
+        // Where the files lead that no editor shows any more.
+        let mut destinations = HashMap::new();
         let mut before = None;
         for FoundDocument { document, presence, destination } in found.into_iter().filter(|found| access.check(&found.document.path, None).is_ok()) {
             let path = document.path.clone();
             match presence {
-                FilePresence::Present => present.push(document),
+                FilePresence::Present => {
+                    destinations.extend(destination.map(|followed| (path.clone(), followed)));
+                    present.push(document);
+                }
                 FilePresence::Gone => {
                     self.report.lost.add_gone(path, destination);
                     continue;
@@ -216,15 +222,21 @@ impl SolutionDocuments {
             before = Some(path);
         }
         if !present.is_empty() {
-            self.open(present, opener, context);
+            self.open((present, destinations), opener, context);
         }
         // What the user opened, closed or moved until now is remembered too.
         self.documents_changed(context);
         self.tell(context);
     }
 
-    /// Opens the documents `present` beside those that are open already.
-    fn open(&mut self, present: Vec<RememberedDocument>, opener: CommandOrigin, context: &mut Context<'_, Self>) {
+    /// Opens the documents `present` beside those that are open already. `destinations` says where those lead that no editor shows any more, which decides
+    /// whether an agent is told of them (SOLSTATE-023).
+    fn open(
+        &mut self,
+        (present, mut destinations): (Vec<RememberedDocument>, HashMap<PathBuf, PathDestination>),
+        opener: CommandOrigin,
+        context: &mut Context<'_, Self>,
+    ) {
         let documents = self.documents.clone();
         // Whoever opened the solution opens them, whoever runs a command at the moment. What Rustide does by itself it does for the person.
         let on_behalf_of = if matches!(opener, CommandOrigin::Agent(_)) { opener } else { CommandOrigin::User };
@@ -233,7 +245,8 @@ impl SolutionDocuments {
         });
         self.brought_back = returning.iter().map(|document| document.path.clone()).collect();
         for path in without_editor {
-            self.report.lost.add_not_showable(path, None);
+            let destination = destinations.remove(&path);
+            self.report.lost.add_not_showable(path, destination);
         }
         for document in &returning {
             let Some(entry) = document.entry.as_ref().filter(|entry| entry.is_loading(context)) else { continue };

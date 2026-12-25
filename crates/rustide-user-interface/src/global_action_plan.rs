@@ -7,6 +7,7 @@ use std::{
 };
 
 use gpui::{App, EntityId, SharedString};
+use rustide_commands::{Guarded, ReadingNeeds};
 use rustide_editor::StepId;
 use rustide_text::TextSnapshot;
 
@@ -40,6 +41,8 @@ pub(crate) struct GlobalActionPlan {
     pub(crate) wanted: Vec<u64>,
     /// What the actions are called.
     pub(crate) description: SharedString,
+    /// What an agent needs to read that ([`GlobalAction::reading_needs`]).
+    pub(crate) needs: ReadingNeeds,
     /// The documents that have steps of the actions.
     pub(crate) documents: Vec<DocumentSteps>,
     /// The documents whose files were changed before they were opened.
@@ -119,8 +122,15 @@ impl GlobalActionPlan {
         let chosen: Vec<&GlobalAction> = reach.chosen.iter().rev().filter_map(|place| list.get(*place)).collect();
         let (opened, files) = files_of(&chosen, &open_files, app)?;
         let ids = |places: &BTreeSet<usize>| places.iter().rev().filter_map(|place| list.get(*place)).map(|action| action.id).collect();
-        let description = describe(&wanted.iter().rev().filter_map(|place| list.get(*place)).collect::<Vec<_>>());
-        Ok(Self { direction, actions: ids(&reach.chosen), wanted: ids(&wanted), description, documents, opened, files: files.into(), edited })
+        let named: Vec<&GlobalAction> = wanted.iter().rev().filter_map(|place| list.get(*place)).collect();
+        let needs = named.iter().fold(ReadingNeeds::default(), |known, action| known.and(action.reading_needs(app)));
+        let (description, files) = (describe(&named), files.into());
+        Ok(Self { direction, actions: ids(&reach.chosen), wanted: ids(&wanted), description, needs, documents, opened, files, edited })
+    }
+
+    /// Returns `message`, which names the actions, with what an agent needs to read it.
+    pub(crate) fn guarded(&self, message: String) -> Guarded<String> {
+        Guarded::new(message, &self.needs)
     }
 
     /// Checks that whoever wants it may change every file.

@@ -11,6 +11,7 @@ mod changed_on_disk;
 mod checked_question;
 mod chosen_settings;
 mod close_button;
+mod closed_actions;
 mod closed_files;
 mod closing_solution;
 mod column_commands;

@@ -3,7 +3,7 @@
 use std::{collections::BTreeSet, fs, rc::Rc};
 
 use gpui::TestAppContext;
-use rustide_commands::{AgentAccess, AgentPermission, Command, CommandError, CommandId, CommandOrigin, Guarded, PermissionNeed};
+use rustide_commands::{AgentAccess, AgentPermission, Command, CommandError, CommandId, CommandOrigin, Guarded, PermissionNeed, ReadingNeeds};
 use rustide_platform::fixtures::{SaveStep, start_whole_file};
 use serde_json::Value;
 
@@ -207,6 +207,26 @@ fn read_when_a_value_is_guarded_should_give_it_only_to_those_who_may_read_it() {
         if let Err(words) = read {
             assert!(words.contains(READ_PROGRAM_OUTPUT.name) && !words.contains("token7413"), "{words}");
         }
+    }
+}
+
+/// Covers MCPOPTIONS-054: no permission opens what was taken from a file in a closed folder. A person reads it.
+#[test]
+fn check_needs_when_something_is_from_a_closed_file_should_refuse_every_agent() {
+    for (origin, expected) in [(CommandOrigin::User, true), (CommandOrigin::Rustide, true), (CommandOrigin::Agent(None), false)] {
+        // Arrange
+        let context = TestAppContext::single();
+        let needs = ReadingNeeds::of_closed_file().and(Some(&READ_PROGRAM_OUTPUT));
+
+        // Act
+        let checked = context.update(|app| {
+            let names_on = BTreeSet::from([READ_PROGRAM_OUTPUT.name]);
+            CommandDispatcher::run_with_permissions(app, origin, names_on, |asked| AgentPermissions::check_needs(asked, &needs))
+        });
+
+        // Assert
+        assert_eq!(checked.is_ok(), expected, "{origin:?}");
+        assert!(checked.err().is_none_or(|words| words.contains("closed to AI agents")), "{origin:?}");
     }
 }
 

@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 
 use crate::{
     AgentPermissionEntry, CommandDispatcher, GroupPlace, QuestionService, Setting, SettingsRegistry, agent_refusal, command_dispatcher::check_permissions,
+    file_access::WITHHELD_TEXT,
 };
 
 /// The main switch: whether AI agents can work in Rustide at all (MCPOPTIONS-011).
@@ -216,8 +217,12 @@ impl AgentPermissions {
     ///
     /// # Errors
     ///
-    /// Returns what an agent gets in place of it. It names a permission that is off.
+    /// Returns what an agent gets in place of it. It names a permission that is off, unless the thing comes from a file in a folder that is closed to agents,
+    /// which no permission opens (MCPOPTIONS-054).
     pub fn check_needs(app: &App, needs: &ReadingNeeds) -> Result<(), String> {
+        if needs.is_of_closed_file() && matches!(CommandDispatcher::origin(app), CommandOrigin::Agent(_)) {
+            return Err(WITHHELD_TEXT.to_owned());
+        }
         needs.permissions().try_for_each(|permission| Self::check_reading(app, permission))
     }
 

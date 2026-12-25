@@ -6,7 +6,7 @@ use std::{
 };
 
 use gpui::App;
-use rustide_commands::CommandOrigin;
+use rustide_commands::{CommandOrigin, ReadingNeeds};
 use rustide_platform::PathDestination;
 
 use crate::{
@@ -23,7 +23,7 @@ const UNKNOWN_PLACE_REFUSAL: &str = "This did not run. Rustide cannot find out w
 pub const OUTSIDE_REFUSAL: &str = "This did not run. The file is outside the folders AI agents may use.";
 
 /// What an agent reads in place of the text of a file in a closed folder (MCPOPTIONS-054).
-const WITHHELD_TEXT: &str = "The text is not shown, because the file is in a folder that is closed to AI agents.";
+pub(crate) const WITHHELD_TEXT: &str = "The text is not shown, because the file is in a folder that is closed to AI agents.";
 
 /// Which files somebody may open, change and save: the one place that decides it (MCPOPTIONS-055). People and Rustide itself may use every file. An agent may
 /// use what is in the folders it was given or in the open solution's ([`AgentFolders`]), except in a closed folder ([`ClosedFolders`]) or in one named `.git`
@@ -117,6 +117,14 @@ impl FileAccess {
     /// Returns what stands in the place of the text.
     pub fn check_text(&self, path: &Path, destination: Option<&PathDestination>) -> Result<(), String> {
         self.check_not_closed(path, destination).map_err(|_| WITHHELD_TEXT.to_owned())
+    }
+
+    /// Returns what an agent needs to read words that were taken from the file at `path`, wherever they are kept afterwards (MCPOPTIONS-054): no agent may read
+    /// them when the file is in a folder that is closed to agents now. `destination` is where the path was found to lead, if somebody looked. The answer does
+    /// not depend on who asks.
+    pub fn needs_of(app: &App, path: &Path, destination: Option<&PathDestination>) -> ReadingNeeds {
+        let is_closed = Self::of(app, CommandOrigin::Agent(None)).check_not_closed(path, destination).is_err();
+        if is_closed { ReadingNeeds::of_closed_file() } else { ReadingNeeds::default() }
     }
 
     /// Does what [`FileAccess::check_text`] does for a file of which nobody knows where its path leads, unless it is open as a document.

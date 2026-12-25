@@ -8,7 +8,7 @@
 use std::{cell::RefCell, rc::Rc};
 
 use gpui::{AppContext as _, Entity, SharedString, TestAppContext, VisualTestContext, px, size};
-use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandOutcome, Guarded};
+use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandOutcome, Guarded, ReadingNeeds};
 use rustide_theme::Theme;
 use rustide_user_interface::{
     AUTO_HIDE, ActiveTheme, CLOSE_TOOL_WINDOW, CommandDispatcher, DefaultPlace, DockArea, DockSide, DockingError, DockingService, DocumentWell, FLOAT,
@@ -158,6 +158,30 @@ fn set_tab_title_when_called_should_change_the_tab_and_not_the_title_bar() {
     assert_eq!(titles(&context, CHANGES), json!(["'Shop' changes - All", "'Shop' changes"]));
     assert_eq!(titles(&context, EXPLORER), json!(["Explorer", "Explorer"]));
     assert_eq!(notified_once, 1, "what is drawn already is not drawn again");
+}
+
+/// Covers MCPOPTIONS-054 with DOCK-047: a name on the tab that not everybody may read is drawn, and the state has the one that the window was registered with
+/// instead, also in the place of a title that not everybody may read.
+#[test]
+fn set_guarded_tab_title_when_the_name_is_from_a_closed_file_should_keep_it_out_of_the_state() {
+    // Arrange
+    let context = TestAppContext::single();
+    let docking = docking_with(&context, &[EXPLORER, CHANGES]).expect("the commands are new");
+    let guarded = |text: &'static str| Guarded::new(SharedString::from(text), ReadingNeeds::of_closed_file());
+
+    // Act
+    let outcome = context.update(|app| {
+        docking.update(app, |service, docking_context| {
+            service.set_guarded_tab_title(CHANGES, guarded("'Garden' changes"), docking_context)?;
+            service.set_guarded_title(CHANGES, guarded("'Garden' changes - All"), docking_context)
+        })
+    });
+
+    // Assert
+    let drawn = context.read(|app| docking.read(app).tool_window(CHANGES).map(|registered| registered.entry.tab_title().clone()));
+    assert_eq!(outcome, Ok(()));
+    assert_eq!(titles(&context, CHANGES), json!(["Changes", "Changes"]));
+    assert_eq!(drawn.as_deref(), Some("'Garden' changes"));
 }
 
 /// Covers DOCK-047: a tab's name for a window that is not there is an error, as everywhere in the docking service.

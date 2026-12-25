@@ -11,7 +11,8 @@ use rustide_workspace::{FileChange, SolutionSaves, TextFileError};
 
 use crate::{
     CHANGE_CLOSED_FILES, CommandDispatcher, DocumentEdits, DocumentEntry, FileAccess, FileHold, FilesInChange, GlobalActions, OpenFiles, OpenSolutionSaves,
-    Question, QuestionAnswer, QuestionItem, QuestionKind, QuestionService, Setting, SettingsRegistry, StatusMessage, TextStep, UndoDirection, WorkGuard,
+    PreparedQuestion, Question, QuestionAnswer, QuestionItem, QuestionKind, QuestionService, Setting, SettingsRegistry, StatusMessage, TextStep, UndoDirection,
+    WorkGuard,
     files_in_change::FileKey,
     global_action::{ChangePlace, ChangedDocument},
     global_action_plan::{FileOnDisk, GlobalActionPlan, OpenedDocument, PlannedChange, Steps, name_of},
@@ -105,15 +106,15 @@ fn ask(plan: GlobalActionPlan, steps: Steps, app: &mut App) -> Result<(), String
         note: None,
         labels,
     };
-    QuestionService::ask(app, question, move |answer, answer_app| {
+    let needs = plan.needs.clone();
+    let prepared = PreparedQuestion::new(question, move |answer, answer_app| {
         if answer != CANCEL.id
             && let Err(message) = answered(&plan, steps, answer == ALL_FILES.id, answer_app)
         {
-            StatusMessage::set(answer_app, message);
+            StatusMessage::set_guarded(answer_app, plan.guarded(message));
         }
-    })
-    .map(drop)
-    .map_err(|error| error.to_string())
+    });
+    QuestionService::ask_prepared(app, prepared.with_text_needs(needs)).map(drop).map_err(|error| error.to_string())
 }
 
 /// Carries out the answer to the question about `asked`, which was made for `steps`: in all files, or in the one document. When something has changed since,
@@ -159,7 +160,7 @@ fn carry_out(plan: GlobalActionPlan, app: &mut App) -> Result<Option<u64>, Strin
         UndoDirection::Undo => "Undoing",
         UndoDirection::Redo => "Redoing",
     };
-    StatusMessage::set(app, format!("{going} {}...", plan.description));
+    StatusMessage::set_guarded(app, plan.guarded(format!("{going} {}...", plan.description)));
     // Rustide does not end in the middle of it.
     let under_way = DocumentEntry::saves(app).begin();
     let origin = CommandDispatcher::origin(app);
@@ -216,7 +217,7 @@ fn finish(plan: &GlobalActionPlan, outcome: Result<(), String>, (hold, under_way
         Ok(()) => format!("{}: {done} in every file", plan.description),
         Err(reason) => format!("{} was not {done}. {reason}", plan.description),
     };
-    StatusMessage::set(app, message);
+    StatusMessage::set_guarded(app, plan.guarded(message));
     GlobalActions::end(app, outcome);
 }
 

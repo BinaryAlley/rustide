@@ -137,6 +137,28 @@ fn check_text_when_an_agent_reads_should_withhold_only_what_is_in_a_closed_folde
     assert_eq!(agent.check_not_closed(&closed, None), Err(REFUSAL.to_owned()));
 }
 
+/// Covers MCPOPTIONS-054 for words that were taken from a file: no agent may read those from a closed folder, by the name or by where that leads, and
+/// everybody those from elsewhere, also outside the folders of agents. The answer is the same whoever asks.
+#[test]
+fn needs_of_when_a_file_is_in_a_closed_folder_should_keep_its_words_from_agents() {
+    // Arrange
+    let shell = ClosedShell::new().expect("the folders can be made");
+    let [ordinary, closed, in_git] = shell.files().map(|(path, _)| path);
+    let outside = PathBuf::from(if cfg!(windows) { "C:/elsewhere/notes.txt" } else { "/elsewhere/notes.txt" });
+    let cases = [(&ordinary, None, false), (&closed, None, true), (&in_git, None, true), (&outside, None, false), (&ordinary, Some(&closed), true)];
+
+    for (path, leads_to, is_kept) in cases {
+        let destination = leads_to.map(|target| PathDestination::by_name(target));
+        for origin in [CommandOrigin::User, AGENT] {
+            // Act
+            let needs = shell.context.update(|app| CommandDispatcher::run_for(app, origin, |asked| FileAccess::needs_of(asked, path, destination.as_ref())));
+
+            // Assert
+            assert_eq!((needs.is_of_closed_file(), needs.is_empty()), (is_kept, !is_kept), "case: {path:?}, {leads_to:?}, {origin:?}");
+        }
+    }
+}
+
 /// Covers MCPOPTIONS-059 and GITBASE-098 for writing: an agent writes to the place that was checked, spelled as the disk has it, and a person to the name.
 #[test]
 fn place_to_write_when_somebody_saves_should_be_what_was_checked() {

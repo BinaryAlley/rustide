@@ -6,13 +6,14 @@ use std::{
 };
 
 use gpui::{App, EntityId, SharedString};
+use rustide_commands::{CommandOrigin, ReadingNeeds};
 use rustide_editor::StepId;
 use rustide_platform::PathDestination;
 use rustide_text::{ReversibleEdits, TextSnapshot};
 use rustide_workspace::{FileChange, KnownText};
 
 use crate::{
-    DocumentEdits, DocumentEntry, UndoDirection,
+    AgentPermissions, DocumentEdits, DocumentEntry, FileAccess, UndoDirection,
     files_in_change::{FileKey, file_key},
 };
 
@@ -177,6 +178,23 @@ pub(crate) struct GlobalAction {
 }
 
 impl GlobalAction {
+    /// Returns what an agent needs to read what the action is called: no agent may when it has changed a file in a folder that is closed to agents, because the
+    /// name can repeat some of its text (MCPOPTIONS-054, UNDOREDO-063). This looks at every file, so it is for when an agent reads or a message is made.
+    pub(crate) fn reading_needs(&self, app: &App) -> ReadingNeeds {
+        let agents = FileAccess::of(app, CommandOrigin::Agent(None));
+        let is_closed = |file: &ChangedFile| agents.check_not_closed(file.path(), Some(file.destination())).is_err();
+        if self.files.iter().any(is_closed) { ReadingNeeds::of_closed_file() } else { ReadingNeeds::default() }
+    }
+
+    /// Checks whether whoever asks right now may read what the action is called.
+    ///
+    /// # Errors
+    ///
+    /// Returns what stands in the place of the name.
+    pub(crate) fn check_told(&self, app: &App) -> Result<(), String> {
+        if FileAccess::now(app).is_unrestricted() { Ok(()) } else { AgentPermissions::check_needs(app, &self.reading_needs(app)) }
+    }
+
     /// Returns the steps that it has in the document with the view `view`.
     pub(crate) fn steps_in(&self, view: EntityId) -> impl Iterator<Item = StepId> + '_ {
         self.files.iter().filter_map(ChangedFile::document).filter(move |document| document.view == view).map(|document| document.step)

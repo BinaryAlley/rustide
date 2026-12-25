@@ -3,11 +3,12 @@
 use std::{fmt, rc::Rc};
 
 use gpui::{App, Global};
-use rustide_commands::{AgentPermission, CommandArguments, CommandOrigin};
+use rustide_commands::{AgentPermission, CommandArguments, CommandOrigin, ReadingNeeds};
 use serde_json::{Value, json};
 
 use crate::{
-    AgentConnections, CommandDispatcher, ExitProgress, PreparedQuestion, Question, QuestionAnswer, QuestionError, QuestionId, QuestionKind, StatePart,
+    AgentConnections, AgentPermissions, CommandDispatcher, ExitProgress, PreparedQuestion, Question, QuestionAnswer, QuestionError, QuestionId, QuestionKind,
+    StatePart,
     asked_question::AskedQuestion,
     exiting::{exit_progress, watch_system_exit},
     open_comparison::{ComparedLines, OpenComparison},
@@ -157,6 +158,8 @@ struct OpenQuestion {
     check: Option<AnswerCheck>,
     /// The two versions of a file that it is about.
     comparison: Option<OpenComparison>,
+    /// What an agent needs to read its text.
+    text_needs: ReadingNeeds,
 }
 
 impl fmt::Debug for QuestionService {
@@ -235,8 +238,8 @@ impl QuestionService {
     /// # Errors
     ///
     /// Returns what [`Self::ask`] returns.
-    fn ask_prepared(app: &mut App, prepared: PreparedQuestion) -> Result<QuestionId, QuestionError> {
-        let PreparedQuestion { question, answered, check, comparison } = prepared;
+    pub(crate) fn ask_prepared(app: &mut App, prepared: PreparedQuestion) -> Result<QuestionId, QuestionError> {
+        let PreparedQuestion { question, answered, check, comparison, text_needs } = prepared;
         let is_abandoned = AgentConnections::has_ended(app, question.origin);
         // Without this, the feature would get no answer when the operating system ends Rustide.
         watch_system_exit(app);
@@ -265,7 +268,7 @@ impl QuestionService {
             let comparison = comparison.map(|versions| OpenComparison::new(versions, app));
             let opening = app.default_global::<Self>();
             opening.is_window_waiting = is_window_waiting;
-            opening.open = Some(OpenQuestion { asked: Rc::new(asked), answered, check, comparison });
+            opening.open = Some(OpenQuestion { asked: Rc::new(asked), answered, check, comparison, text_needs });
             if is_window_waiting {
                 QuietMoment::want(app);
             }
@@ -467,7 +470,7 @@ impl QuestionService {
     }
 
     /// Returns the value of the state `shell.question`, with the part `part` of the question's items; every field is null or empty while none is open
-    /// (QUESTION-060). `is_on` says whether a permission is on.
+    /// (QUESTION-060). `is_on` says whether a permission is on. In the place of a text that is kept from the agent that reads are the words that say so.
     pub(crate) fn state(app: &App, part: StatePart, is_on: &dyn Fn(&AgentPermission) -> bool) -> Value {
         Self::open(app).map_or_else(
             || {
@@ -478,9 +481,25 @@ impl QuestionService {
             },
             |question| {
                 let comparison = Self::comparison(app).map_or(Value::Null, |open| open.to_json(part, app));
-                question.to_json(part, &comparison, is_on, app)
+                let mut told = question.to_json(part, &comparison, is_on, app);
+                if let Err(withheld) = Self::check_text(app)
+                    && let Some(text) = told.get_mut("question")
+                {
+                    *text = withheld.into();
+                }
+                told
             },
         )
+    }
+
+    /// Checks whether whoever reads right now may have the text of the open question.
+    ///
+    /// # Errors
+    ///
+    /// Returns what stands in its place.
+    fn check_text(app: &App) -> Result<(), String> {
+        let open = app.try_global::<Self>().and_then(|service| service.open.as_ref());
+        open.map_or(Ok(()), |question| AgentPermissions::check_needs(app, &question.text_needs))
     }
 
     /// Returns the answer `answer` of the open question if its number is `question`.

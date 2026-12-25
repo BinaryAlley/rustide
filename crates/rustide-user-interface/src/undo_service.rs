@@ -161,17 +161,18 @@ impl UndoService {
     /// reads there are only the words that say so (DEBUGRUN-082, MCPOPTIONS-054).
     pub(crate) fn to_json(&self, direction: UndoDirection, part: StatePart, app: &App) -> Value {
         let target = EditTarget::with_history(app);
+        let global_action = GlobalActions::last_name(direction, app).map(|told| told.map_or_else(|withheld| withheld, |name| name.to_string()));
         if let Some((kept, withheld)) = target.as_ref().and_then(|owner| Some((owner, owner.check_told_steps(app).err()?))) {
             return json!({
                 "history": kept.to_json(),
                 "withheld": withheld,
-                "globalAction": GlobalActions::last(direction, app).map(|name| name.to_string()),
+                "globalAction": global_action,
                 "lastGlobalOperation": GlobalActions::last_operation(app),
             });
         }
         let step_count = target.as_ref().map_or(0, |owner| owner.step_count(direction, app));
         let range = part.start()..part.start().saturating_add(part.count()).min(step_count);
-        let names = target.as_ref().filter(|_| !range.is_empty()).map_or_else(Vec::new, |owner| owner.step_names(direction, range.clone(), app));
+        let names = target.as_ref().filter(|_| !range.is_empty()).map_or_else(Vec::new, |owner| told_names(owner, direction, range.clone(), app));
         json!({
             "history": target.map(|owner| owner.to_json()),
             "stepCount": step_count,
@@ -180,7 +181,7 @@ impl UndoService {
             "isListOpen": self.is_list_open(direction),
             "selectedCount": self.selected_count(direction),
             "countLine": self.count_line(direction),
-            "globalAction": GlobalActions::last(direction, app).map(|name| name.to_string()),
+            "globalAction": global_action,
             "lastGlobalOperation": GlobalActions::last_operation(app),
         })
     }
@@ -258,6 +259,22 @@ impl HistoryState {
     fn is_same(&self, other: &Self) -> bool {
         self.target.is_same(&other.target) && (self.undo_count, self.redo_count, self.version) == (other.undo_count, other.redo_count, other.version)
     }
+}
+
+/// Returns the names of the steps of `target` at the positions `range` for whoever reads now. Those of global actions that changed a file in a closed folder
+/// too are kept from agents, in every document (UNDOREDO-063).
+fn told_names(target: &EditTarget, direction: UndoDirection, range: Range<usize>, app: &App) -> Vec<SharedString> {
+    let mut names = target.step_names(direction, range.clone(), app);
+    let EditTarget::Document(entry) = target else { return names };
+    let withheld = GlobalActions::withheld_steps(direction, entry.view().entity_id(), app);
+    if !withheld.is_empty() {
+        for (name, step) in names.iter_mut().zip(entry.step_ids(direction, range, app)) {
+            if let Some(words) = withheld.get(&step) {
+                *name = words.clone().into();
+            }
+        }
+    }
+    names
 }
 
 /// Returns why no step can be taken in `direction`: there is none.

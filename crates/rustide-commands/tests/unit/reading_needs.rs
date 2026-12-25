@@ -22,6 +22,21 @@ fn and_when_several_needs_come_together_should_name_each_permission_once() {
     assert_eq!(both.permissions().map(|permission| permission.name).collect::<Vec<_>>(), ["First", "Second"]);
 }
 
+/// Covers MCPOPTIONS-054: what comes from a closed file stays that, whatever is added to it and to whatever it is added.
+#[test]
+fn and_when_one_part_comes_from_a_closed_file_should_keep_that() {
+    // Arrange
+    let (closed, first) = (ReadingNeeds::of_closed_file(), ReadingNeeds::from(Some(&FIRST)));
+
+    // Act
+    let mixed = [closed.clone().and(&first), first.clone().and(&closed)];
+
+    // Assert
+    assert_eq!(mixed.each_ref().map(ReadingNeeds::is_of_closed_file), [true; 2]);
+    assert_eq!(mixed.each_ref().map(|needs| needs.permissions().count()), [1; 2]);
+    assert_eq!((closed.is_empty(), first.is_of_closed_file()), (false, false));
+}
+
 #[test]
 fn is_empty_when_no_permission_is_needed_should_say_so() {
     // Arrange
