@@ -41,6 +41,7 @@ rustide-test-explorer.workspace = true
 rustide-text.workspace = true
 rustide-theme.workspace = true
 rustide-user-interface.workspace = true
+rustide-variables-window.workspace = true
 rustide-workspace.workspace = true
 tracing.workspace = true
 

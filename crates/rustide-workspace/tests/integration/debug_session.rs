@@ -70,7 +70,7 @@ impl DrivenSession {
 
     /// Brings the session the answers it waits for and the debugger's events until something happened in it that `is_wanted` holds for, and returns
     /// whether that came before the debugger had nothing more to say.
-    fn drive_until_happened(&mut self, is_wanted: impl Fn(&DebugSessionEvent) -> bool) -> bool {
+    pub(crate) fn drive_until_happened(&mut self, is_wanted: impl Fn(&DebugSessionEvent) -> bool) -> bool {
         self.drive(|driven| driven.events.iter().any(&is_wanted))
     }
 

@@ -1,0 +1,222 @@
+//! Integration tests for what Locals and Autos show from pause to pause (VARIABLES-005 to VARIABLES-011, VARIABLES-060 to VARIABLES-064).
+
+use rustide_commands::CommandOutcome;
+use rustide_debug_adapter::AdapterRequest;
+use rustide_user_interface::DebugService;
+use serde_json::{Value, json};
+
+use crate::variables_shell::{AUTOS, LOCALS, VariablesShell, frame, parts_asked, plain, text_in, with_members};
+
+/// Covers VARIABLES-005, VARIABLES-007 and VARIABLES-010: the variables are listed as the debugger tells them and in its order, stay dimmed while the program
+/// runs, and go with the session.
+#[test]
+fn locals_when_a_program_is_paused_runs_and_ends_should_follow_it() {
+    // Arrange
+    let variables = vec![plain("$exception", "{Shop.CartException}", "Shop.CartException"), plain("name", "\"pear\"", "string"), plain("price", "4", "int")];
+    let without_a_session = VariablesShell::new().expect("the shell can be set up").rows(LOCALS);
+
+    // Act
+    let (shell, program) = VariablesShell::paused_with(variables).expect("the program pauses");
+    let paused: Vec<[String; 3]> = shell.rows(LOCALS).iter().map(|row| ["name", "value", "type"].map(|field| text_in(row, field))).collect();
+    let dimmed_while_paused = shell.names_with("isDimmed");
+    program.report("continued", json!({"threadId": 1, "allThreadsContinued": true}));
+    let is_dimmed = shell.wait_until(|waiting| waiting.names_with("isDimmed").len() == 3);
+    program.exit(0);
+    let is_empty = shell.wait_until(|waiting| waiting.rows(LOCALS).is_empty());
+
+    // Assert
+    assert_eq!(without_a_session, Vec::<Value>::new());
+    let expected = [["$exception", "{Shop.CartException}", "Shop.CartException"], ["name", "\"pear\"", "string"], ["price", "4", "int"]];
+    assert_eq!(paused, expected.map(|row| row.map(str::to_owned)));
+    assert_eq!((dimmed_while_paused, is_dimmed, is_empty), (Vec::new(), true, true));
+}
+
+/// Covers VARIABLES-004, VARIABLES-008 and VARIABLES-061: members are fetched only when their row is opened, a hundred at a time, and at the next pause as many
+/// again. What is closed is not fetched any more.
+#[test]
+fn toggle_row_when_a_value_has_many_members_should_fetch_them_in_parts() {
+    // Arrange
+    let (shell, program) = VariablesShell::paused_with(vec![with_members("many", "int[250]", 2, 250)]).expect("the program pauses");
+    shell.fake_adapter.set_variables(2, (0..250).map(|index| plain(&format!("[{index}]"), "0", "int")).collect());
+    let before = parts_asked(&program, 2);
+
+    // Act
+    let opened = shell.toggle("many");
+    let after_opening = shell.state(LOCALS);
+    let more = shell.part(LOCALS, 101, 5).pointer("/rows/0").cloned().unwrap_or_default();
+    let fetched = shell.run("variables.toggle-row", &[("row", &text_in(&more, "id"))]);
+    shell.wait_until(VariablesShell::is_settled);
+    let after_more = shell.state(LOCALS).get("rowCount").cloned();
+    let asked_once = parts_asked(&program, 2);
+    shell.pause(&program).expect("the program pauses");
+    let next_pause = shell.state(LOCALS).get("rowCount").cloned();
+    let asked_twice = parts_asked(&program, 2);
+    shell.toggle("many");
+    let closed = shell.names(LOCALS);
+    shell.pause(&program).expect("the program pauses");
+
+    // Assert
+    assert_eq!((before, opened, fetched), (Vec::new(), CommandOutcome::Completed, CommandOutcome::Completed));
+    assert_eq!(after_opening.get("rowCount"), Some(&json!(102)), "the value, a hundred members and the row for more");
+    assert!(text_in(&more, "name").contains("100 of 250"), "{more}");
+    assert_eq!((after_more, next_pause), (Some(json!(202)), Some(json!(202))));
+    assert_eq!((asked_once.as_slice(), asked_twice.len()), ([(0, 100), (100, 100)].as_slice(), 4));
+    assert_eq!(closed, ["many"]);
+    assert_eq!(parts_asked(&program, 2).len(), 4, "a closed row is not fetched");
+}
+
+/// Covers VARIABLES-006 and VARIABLES-063: only a value with another text than at the pause before has changed, also below an open row, and of two variables
+/// with one name each is compared with its own.
+#[test]
+fn locals_when_a_value_is_another_one_at_the_next_pause_should_say_that_it_changed() {
+    // Arrange
+    let locals = |total: &str, second: &str| {
+        vec![plain("total", total, "int"), plain("step", "1", "int"), plain("step", second, "int"), with_members("cart", "Cart", 2, 1)]
+    };
+    let (shell, program) = VariablesShell::paused_with(locals("0", "2")).expect("the program pauses");
+    shell.fake_adapter.set_variables(2, vec![plain("Count", "1", "int")]);
+    shell.toggle("cart");
+    let at_first = shell.names_with("isChanged");
+
+    // Act
+    let mut next = locals("12", "3");
+    next.push(plain("fresh", "1", "int"));
+    shell.fake_adapter.set_variables(1, next);
+    shell.fake_adapter.set_variables(2, vec![plain("Count", "2", "int")]);
+    shell.pause(&program).expect("the program pauses");
+    let changed: Vec<String> = shell
+        .rows(LOCALS)
+        .iter()
+        .filter(|row| row.get("isChanged") == Some(&json!(true)))
+        .map(|row| text_in(row, "name") + "=" + &text_in(row, "value"))
+        .collect();
+    shell.pause(&program).expect("the program pauses");
+
+    // Assert
+    assert_eq!(at_first, Vec::<String>::new());
+    assert_eq!(changed, ["total=12", "step=3", "Count=2"]);
+    assert_eq!(shell.names_with("isChanged"), Vec::<String>::new(), "nothing has changed since the last pause");
+}
+
+/// Covers VARIABLES-008, VARIABLES-060 and VARIABLES-063: in another method all rows are closed and nothing has changed, also when the user chooses the frame.
+#[test]
+fn locals_when_the_current_frame_is_in_another_method_should_begin_anew() {
+    // Arrange
+    let (shell, program) = VariablesShell::paused_with(vec![with_members("cart", "Cart", 2, 1)]).expect("the program pauses");
+    shell.fake_adapter.set_variables(2, vec![plain("Count", "1", "int")]);
+    shell.toggle("cart");
+    let opened = shell.names(LOCALS);
+    shell.fake_adapter.set_variables(1, vec![with_members("cart", "Other", 2, 1)]);
+
+    // Act
+    let chosen = shell.context.update(|app| DebugService::global(app).update(app, |service, context| service.choose_frame(1, context)));
+    let has_come = shell.wait_until(|waiting| waiting.value_of("cart") == "{Other}");
+    let (of_frame, changed) = (shell.names(LOCALS), shell.names_with("isChanged"));
+    let asked_for = |request| if let AdapterRequest::Scopes { frame_id } = request { serde_json::to_value(frame_id).ok()?.as_i64() } else { None };
+    let frames_asked: Vec<i64> = program.requests().into_iter().filter_map(asked_for).collect();
+    shell.toggle("cart");
+    shell.fake_adapter.set_frames(vec![frame(3, "Remove")]);
+    shell.pause(&program).expect("the program pauses");
+
+    // Assert
+    assert_eq!((opened, chosen, has_come), (vec!["cart".to_owned(), "Count".to_owned()], Ok(()), true));
+    assert_eq!((of_frame, changed), (vec!["cart".to_owned()], Vec::new()));
+    assert_eq!(frames_asked, [1, 2]);
+    assert_eq!(shell.names(LOCALS), ["cart"], "another method begins with closed rows");
+}
+
+/// Covers VARIABLES-060 with AGENTS.md rule 25: a call that is left and chosen again before the debugger has answered lists its variables once, and none of the
+/// other call.
+#[test]
+fn locals_when_calls_are_chosen_faster_than_the_debugger_answers_should_list_each_variable_once() {
+    // Arrange
+    let (shell, _program) = VariablesShell::paused_with(vec![with_members("cart", "Cart", 2, 1)]).expect("the program pauses");
+    shell.fake_adapter.set_variables(2, vec![plain("Count", "1", "int")]);
+    let choose = |index| shell.context.update(|app| DebugService::global(app).update(app, |service, context| service.choose_frame(index, context)));
+
+    // Act
+    let chosen = [1, 0, 1, 0].map(choose);
+    let is_settled = shell.wait_until(VariablesShell::is_settled);
+    // Its answer comes after all others.
+    shell.toggle("cart");
+
+    // Assert
+    assert_eq!((chosen, is_settled), ([Ok(()), Ok(()), Ok(()), Ok(())], true));
+    assert_eq!(shell.names(LOCALS), ["cart", "Count"]);
+}
+
+/// Covers VARIABLES-062: what the debugger refuses is said in place of the rows, for the members of a value below it, and the debugger is asked again when the
+/// row is opened again.
+#[test]
+fn locals_when_the_debugger_refuses_should_say_why() {
+    // Arrange
+    let (shell, program) = VariablesShell::paused_with(vec![with_members("slow", "Slow", 2, 6)]).expect("the program pauses");
+    shell.fake_adapter.refuse("variables", "it timed out");
+
+    // Act
+    shell.toggle("slow");
+    let refused = shell.names(LOCALS);
+    shell.toggle("slow");
+    shell.toggle("slow");
+    let asked = parts_asked(&program, 2).len();
+    shell.pause(&program).expect("the program pauses");
+    let at_the_next = shell.state(LOCALS);
+
+    // Assert
+    assert!(matches!(refused.as_slice(), [_, note] if note.contains("it timed out")), "{refused:?}");
+    assert_eq!(asked, 2);
+    assert!(text_in(&at_the_next, "message").contains("it timed out"), "{at_the_next}");
+    assert_eq!(at_the_next.get("rowCount"), Some(&json!(0)));
+}
+
+/// Covers VARIABLES-062: when the debugger lists no frames, the windows say so.
+#[test]
+fn locals_when_the_debugger_lists_no_frames_should_say_why() {
+    // Arrange
+    let shell = VariablesShell::new().expect("the shell can be set up");
+    shell.fake_adapter.refuse("stackTrace", "no pears");
+    let program = shell.begin().expect("the program runs");
+
+    // Act
+    program.pause("breakpoint");
+    let has_said = shell.wait_until(|waiting| text_in(&waiting.state(LOCALS), "message").contains("no pears"));
+
+    // Assert
+    assert!(has_said, "{}", shell.state(LOCALS));
+}
+
+/// Covers AGENTS.md rule 25 with VARIABLES-061: nothing can be fetched while the program runs, and a debugger that tells more than it was asked for, or a value
+/// that holds itself, does no harm.
+#[test]
+fn toggle_row_when_the_debugger_or_the_moment_is_unusual_should_stay_correct() {
+    // Arrange
+    let (shell, program) =
+        VariablesShell::paused_with(vec![with_members("ring", "Ring", 1, 2), with_members("other", "Ring", 1, 2)]).expect("the program pauses");
+
+    // Act
+    shell.toggle("ring");
+    let inside = shell.names(LOCALS);
+    program.report("continued", json!({"threadId": 1, "allThreadsContinued": true}));
+    shell.wait_until(|waiting| waiting.names_with("isDimmed").len() == 4);
+    let last = shell.rows(LOCALS).last().map_or_default(|row| text_in(row, "id"));
+    let while_running = shell.refusal("variables.toggle-row", &[("row", &last)]);
+
+    // Assert
+    assert_eq!(inside, ["ring", "ring", "other", "other"]);
+    assert!(while_running.contains("paused"), "{while_running}");
+    assert_eq!(shell.names(LOCALS).len(), 4);
+}
+
+/// Covers VARIABLES-064: while the file of the statement is not open, Autos says so and lists nothing.
+#[test]
+fn autos_when_the_file_is_not_open_should_say_so() {
+    // Arrange
+    let (shell, _program) = VariablesShell::paused_with(vec![plain("price", "4", "int")]).expect("the program pauses");
+
+    // Act
+    let state = shell.state(AUTOS);
+
+    // Assert
+    assert!(text_in(&state, "message").contains("open"), "{state}");
+    assert_eq!(state.get("rowCount"), Some(&json!(0)));
+}

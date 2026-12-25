@@ -23,6 +23,9 @@ pub enum DebugServiceError {
     /// The debugger of a debugging session is being started, and there is one session at a time.
     #[error("the debugger of a debugging session is being started")]
     DebuggerStarting,
+    /// The program is not paused, or the paused thread has no such call among those that the debugger listed.
+    #[error("there is no such call: only a paused program has calls to choose from")]
+    NoSuchFrame,
     /// The session is not in a state in which it does what was asked.
     #[error(transparent)]
     Session(#[from] DebugSessionError),

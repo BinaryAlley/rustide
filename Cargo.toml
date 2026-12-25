@@ -32,6 +32,7 @@ members = [
     "crates/rustide-text-search",
     "crates/rustide-theme",
     "crates/rustide-user-interface",
+    "crates/rustide-variables-window",
     "crates/rustide-workspace",
 ]
 
@@ -103,6 +104,7 @@ rustide-text = { path = "crates/rustide-text" }
 rustide-text-search = { path = "crates/rustide-text-search" }
 rustide-theme = { path = "crates/rustide-theme" }
 rustide-user-interface = { path = "crates/rustide-user-interface" }
+rustide-variables-window = { path = "crates/rustide-variables-window" }
 rustide-workspace = { path = "crates/rustide-workspace" }
 rustix = { version = "1.1", default-features = false, features = ["std"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }

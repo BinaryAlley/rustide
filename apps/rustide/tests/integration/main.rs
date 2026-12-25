@@ -70,6 +70,7 @@ mod tests_from_an_untrusted_host;
 mod undecided_versions;
 mod undo_redo;
 mod unfinished_saves;
+mod variables_of_paused_programs;
 mod view_submenus;
 mod visible_build;
 mod window_menu;

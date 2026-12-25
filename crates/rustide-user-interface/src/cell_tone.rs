@@ -12,6 +12,8 @@ pub enum CellTone {
     Faded,
     /// The color of a warning, such as that of the duration of a slow test.
     Warning,
+    /// The color of a value that has changed since it was shown last, as while a program is debugged (VARIABLES-006).
+    Changed,
 }
 
 impl CellTone {
@@ -21,6 +23,7 @@ impl CellTone {
             (Self::Usual, _) | (Self::Faded, true) => None,
             (Self::Faded, false) => Some(colors.list_faded_text),
             (Self::Warning, _) => Some(colors.list_warning_text),
+            (Self::Changed, _) => Some(colors.changed_value_text),
         }
     }
 }

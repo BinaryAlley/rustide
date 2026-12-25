@@ -4775,6 +4775,7 @@ dependencies = [
  "rustide-text",
  "rustide-theme",
  "rustide-user-interface",
+ "rustide-variables-window",
  "rustide-workspace",
  "serde_json",
  "tempfile",
@@ -5285,6 +5286,21 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
+name = "rustide-variables-window"
+version = "0.0.0"
+dependencies = [
+ "gpui",
+ "rustide-commands",
+ "rustide-debug-adapter",
+ "rustide-text",
+ "rustide-theme",
+ "rustide-user-interface",
+ "rustide-workspace",
+ "serde_json",
  "tracing",
 ]
 

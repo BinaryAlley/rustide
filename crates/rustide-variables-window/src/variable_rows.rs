@@ -1,0 +1,175 @@
+//! The [`VariableRows`] type: the rows of a window with variables (VARIABLES-004).
+
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
+
+use rustide_user_interface::ListRows;
+
+use crate::{
+    member_list::PART,
+    node_numbers::NodeId,
+    pause_variables::PauseVariables,
+    variable_row::{RowContent, VariableRow, VariableRowKey},
+};
+
+/// The rows with their places.
+#[derive(Debug, Default)]
+struct PlacedRows {
+    /// The rows, top down.
+    rows: Vec<VariableRow>,
+    /// Where each row is.
+    positions: HashMap<VariableRowKey, usize>,
+    /// Whether whole numbers are shown in hexadecimal.
+    is_hexadecimal: bool,
+}
+
+/// The rows that are shown at one moment.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct VariableRows(Arc<PlacedRows>);
+
+/// What the rows are made of.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct RowSource<'source> {
+    /// The variables that are shown.
+    pub(crate) shown: &'source PauseVariables,
+    /// Those of the pause before, whose members stay until the new ones are there.
+    pub(crate) previous: &'source PauseVariables,
+    /// Whether the variables of both can be compared (VARIABLES-063).
+    pub(crate) is_comparable: bool,
+    /// Whether the program is still in the pause that the shown ones are of.
+    pub(crate) is_paused: bool,
+    /// The rows that are open, with how many parts of their members are wanted.
+    pub(crate) expanded: &'source HashMap<NodeId, u32>,
+    /// The names of the variables of the frame that are listed; all of them for `None`.
+    pub(crate) names: Option<&'source HashSet<String>>,
+    /// Whether whole numbers are shown in hexadecimal.
+    pub(crate) is_hexadecimal: bool,
+}
+
+/// The rows while they are put together.
+struct RowBuilder<'source> {
+    /// What they are made of.
+    source: RowSource<'source>,
+    /// The rows so far.
+    rows: Vec<VariableRow>,
+    /// The open values of which members have to be fetched.
+    missing: Vec<NodeId>,
+}
+
+impl RowBuilder<'_> {
+    /// Adds the rows of the members of `owner` in `variables`, or of the variables of the frame, and of what is open below them. With `is_old` they are those
+    /// of the pause before.
+    fn add_list(&mut self, variables: &PauseVariables, owner: Option<NodeId>, level: usize, is_old: bool) {
+        let Some(list) = variables.list(owner) else { return };
+        for id in &list.ids {
+            let Some(variable) = variables.node(*id) else { continue };
+            if owner.is_none() && self.source.names.is_some_and(|names| !names.contains(&variable.name)) {
+                continue;
+            }
+            let parts = self.source.expanded.get(id).copied();
+            let before = self.source.previous.node(*id).filter(|_| self.source.is_comparable && !is_old);
+            self.rows.push(VariableRow {
+                key: VariableRowKey::Variable(*id),
+                level,
+                content: RowContent::Variable(Arc::clone(variable)),
+                is_changed: before.is_some_and(|known| known.value != variable.value),
+                is_dimmed: is_old || !self.source.is_paused,
+                is_expanded: variable.members.map(|_| parts.is_some()),
+            });
+            if let Some(wanted) = parts.filter(|_| variable.members.is_some()) {
+                self.add_members(variables, *id, wanted, (level.saturating_add(1), is_old));
+            }
+        }
+    }
+
+    /// Adds what stands below the open value `id` of `variables`, of whose members `parts` parts are wanted, at the level `level`.
+    fn add_members(&mut self, variables: &PauseVariables, id: NodeId, parts: u32, (level, is_old): (usize, bool)) {
+        let list = variables.list(Some(id));
+        if self.source.is_paused && !is_old && list.is_none_or(|known| known.needs_more(parts)) {
+            self.missing.push(id);
+        }
+        let has_answer = list.is_some_and(|known| known.is_listed || known.failure.is_some());
+        if !has_answer && !is_old {
+            let previous = self.source.previous;
+            if previous.list(Some(id)).is_some_and(|known| known.is_listed) {
+                self.add_list(previous, Some(id), level, true);
+            } else if self.source.is_paused {
+                self.rows.push(VariableRow::sentence(VariableRowKey::Note(id), level, "Loading...".to_owned()));
+            }
+            return;
+        }
+        self.add_list(variables, Some(id), level, is_old);
+        let Some(known) = list else { return };
+        if let Some(reason) = &known.failure {
+            self.rows.push(VariableRow::sentence(VariableRowKey::Note(id), level, reason.clone()));
+        } else if known.has_more {
+            let total = variables.node(id).and_then(|node| node.named_count).map_or_default(|count| format!(" of {count}"));
+            let sentence = format!("{}{total} members are shown. Open this row for the next {PART}.", known.fetched());
+            self.rows.push(VariableRow { is_dimmed: is_old || !self.source.is_paused, ..VariableRow::sentence(VariableRowKey::More(id), level, sentence) });
+        }
+    }
+}
+
+impl VariableRows {
+    /// Returns the rows of `source`, and the open values among them of which members have to be fetched.
+    pub(crate) fn of(source: RowSource<'_>) -> (Self, Vec<NodeId>) {
+        let mut builder = RowBuilder { source, rows: Vec::new(), missing: Vec::new() };
+        builder.add_list(source.shown, None, 0, false);
+        (Self::placed(builder.rows, source.is_hexadecimal), builder.missing)
+    }
+
+    /// Returns the same rows, all of them dimmed.
+    pub(crate) fn dimmed(&self) -> Self {
+        if self.0.rows.iter().all(|row| row.is_dimmed) {
+            return self.clone();
+        }
+        let rows = self.0.rows.iter().map(|row| VariableRow { is_dimmed: true, ..row.clone() });
+        Self::placed(rows.collect(), self.0.is_hexadecimal)
+    }
+
+    /// Returns `rows` with their places.
+    fn placed(rows: Vec<VariableRow>, is_hexadecimal: bool) -> Self {
+        let positions = rows.iter().enumerate().map(|(position, row)| (row.key, position)).collect();
+        Self(Arc::new(PlacedRows { rows, positions, is_hexadecimal }))
+    }
+
+    /// Returns whether whole numbers are shown in hexadecimal.
+    pub(crate) fn is_hexadecimal(&self) -> bool {
+        self.0.is_hexadecimal
+    }
+
+    /// Returns the row at `position`.
+    pub(crate) fn row(&self, position: usize) -> Option<&VariableRow> {
+        self.0.rows.get(position)
+    }
+
+    /// Returns the row `key`, when it is shown.
+    pub(crate) fn row_of(&self, key: VariableRowKey) -> Option<&VariableRow> {
+        self.row(self.position(key)?)
+    }
+
+    /// Returns the row that the row `key` is inside of.
+    pub(crate) fn parent_of(&self, key: VariableRowKey) -> Option<&VariableRow> {
+        let position = self.position(key)?;
+        let level = self.row(position)?.level;
+        self.0.rows.get(..position)?.iter().rev().find(|row| row.level < level)
+    }
+}
+
+impl ListRows for VariableRows {
+    type Key = VariableRowKey;
+
+    fn row_count(&self) -> usize {
+        self.0.rows.len()
+    }
+
+    fn key_at(&self, position: usize) -> Option<VariableRowKey> {
+        self.0.rows.get(position).map(|row| row.key)
+    }
+
+    fn position(&self, key: VariableRowKey) -> Option<usize> {
+        self.0.positions.get(&key).copied()
+    }
+}

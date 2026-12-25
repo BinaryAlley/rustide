@@ -31,6 +31,7 @@ use rustide_user_interface::{
     register_docking_commands, register_documents_page, register_environment_general_page, register_mcp, register_shell_commands, register_shell_states,
     register_unfinished_saves,
 };
+use rustide_variables_window::register_variables_windows;
 use rustide_workspace::{HostLaunchOptions, LanguageHostClient};
 
 use crate::{agent_access::follow_mcp_switch, announced_options::announce_options, taskbar_connection::connect_taskbar_button};
@@ -127,6 +128,7 @@ impl Workbench {
         register_build(app, &solution, &documents, &docking, build_options)?;
         register_breakpoints(app, &solution, &documents, &docking, configuration_folder)?;
         register_exception_settings_window(app, &docking)?;
+        register_variables_windows(app, &documents, &docking)?;
         register_test_explorer(app, &solution, &docking, TestExplorerOptions::new(host_options))?;
         let find_in_files = FindInFiles::create(&solution, &documents, app)?;
         register_find_windows(&find_in_files, &docking, app)?;
