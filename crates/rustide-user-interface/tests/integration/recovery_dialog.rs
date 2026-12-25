@@ -244,6 +244,78 @@ fn recover_when_an_editor_cannot_take_the_text_should_keep_the_copy_and_say_why(
     assert_eq!(rows(&shell), [("b.txt".to_owned(), false, false)]);
 }
 
+/// A document whose file is never read to its end, as one on a computer that does not answer.
+struct WaitingView {
+    /// Its file.
+    path: PathBuf,
+    /// Its focus handle.
+    focus_handle: FocusHandle,
+}
+
+impl Focusable for WaitingView {
+    fn focus_handle(&self, _app: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl Render for WaitingView {
+    fn render(&mut self, _window: &mut Window, _context: &mut Context<'_, Self>) -> impl IntoElement {
+        div().track_focus(&self.focus_handle)
+    }
+}
+
+impl DocumentView for WaitingView {
+    fn title(&self) -> SharedString {
+        "waiting".into()
+    }
+
+    fn path(&self) -> &Path {
+        &self.path
+    }
+
+    fn is_dirty(&self) -> bool {
+        false
+    }
+
+    fn save(&mut self, _context: &mut Context<'_, Self>) -> Task<Result<(), String>> {
+        Task::ready(Ok(()))
+    }
+
+    fn state(&self, _app: &App) -> Value {
+        json!({ "text": "waiting" })
+    }
+
+    fn is_loading(&self) -> bool {
+        true
+    }
+}
+
+/// Covers RECOVER-042: a file that takes long to open keeps no other document from coming back.
+#[test]
+fn recover_when_one_file_does_not_load_should_open_the_others() {
+    // Arrange
+    let files = SolutionOnDisk::new();
+    let [waiting, good] = ["a.waiting", "b.note"].map(|name| files.write(name, "a line\n"));
+    let shell = shell_after_a_crash(&files, &[(changed_file(&waiting, "a line\n"), "slow\n"), (changed_file(&good, "a line\n"), "mine\n")]);
+    shell.context.update(|app| {
+        let open = Rc::new(|path: PathBuf, open_app: &mut App| {
+            let view = open_app.new(|context| WaitingView { path, focus_handle: context.focus_handle() });
+            DocumentEntry::new(&view, open_app)
+        });
+        let can_open = |path: &Path| path.extension().is_some_and(|extension| extension == "waiting");
+        register_document_editor(app, DocumentEditorFactory { id: "waiting", can_open, open });
+    });
+
+    // Act
+    shell.run("recovery.recover", &[]);
+    shell.settle();
+
+    // Assert
+    let mut open = texts(&shell);
+    open.sort();
+    assert_eq!(open, ["mine\n", "waiting"], "the document whose file was read is not there");
+}
+
 /// Covers RECOVER-042 and RECENTSLN-008: the solution that is recovered opens beside every document, whether one was open before or not and whether that one
 /// has changes. Nothing is asked, and nothing closes.
 #[test]

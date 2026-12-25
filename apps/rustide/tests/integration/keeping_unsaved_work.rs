@@ -2,6 +2,8 @@
 //! RECOVER-015).
 
 use std::fs;
+#[cfg(windows)]
+use std::path::PathBuf;
 
 use rustide_automation::{AutomationRequest, AutomationResponse, RunOutcome, answer_request};
 use rustide_user_interface::{KEEP_UNSAVED_WORK, SettingsRegistry, exit_rustide};
@@ -100,6 +102,41 @@ fn keeping_when_nothing_is_unsaved_any_more_should_remove_the_copy() {
         // Assert
         assert_eq!((before, kept(&files)), (1, Vec::new()), "case: {case}");
     }
+}
+
+/// Covers RECOVER-006: a copy that another program holds while its document is saved goes once it is free again, so that a later crash does not bring an old
+/// text back. Only Windows lets a program keep a file from being removed like that.
+#[cfg(windows)]
+#[test]
+fn keeping_when_another_program_holds_the_copy_of_a_saved_document_should_remove_it_later() {
+    use std::os::windows::fs::OpenOptionsExt as _;
+
+    // Arrange
+    let files = SolutionOnDisk::new();
+    let path = files.write("a.txt", "a line\n");
+    let shell = CrashShell::start(&files).expect("the desktop starts");
+    shell.open_and_type(&path, "mine ");
+    shell.pass(4);
+    let folder = RecoveryStore::new(&files.key_folder()).folder().to_path_buf();
+    let own = fs::read_dir(folder).expect("there is a copy").filter_map(Result::ok).map(|entry| entry.path()).next().expect("there is a folder");
+    let is_copy = |file: &PathBuf| file.extension().is_some_and(|extension| extension == "copy");
+    let copy = fs::read_dir(own).expect("the folder can be read").filter_map(Result::ok).map(|entry| entry.path()).find(is_copy).expect("the copy is there");
+    let share_reading_and_writing = 3;
+    let holder = fs::File::options().read(true).share_mode(share_reading_and_writing).open(&copy).expect("the copy can be opened");
+    // The copy has an older text than the file gets, so the next start could not tell that it is of no use.
+    shell.run("editor.insert-text", &[("text", "more ")]);
+
+    // Act
+    shell.run("file.save", &[]);
+    shell.pass(1);
+    let while_held = copy.exists();
+    drop(holder);
+    shell.pass(120);
+
+    // Assert
+    assert_eq!(fs::read_to_string(&path).ok().as_deref(), Some("mine more a line\n"), "the document is saved");
+    assert!(while_held, "nobody can remove the copy while it is held");
+    assert_eq!(kept(&files), Vec::new(), "a crash would offer the text of a saved document");
 }
 
 /// Covers RECOVER-006 and EXITING-014: a normal end leaves nothing, whatever was unsaved. The end of the session, before which nobody was asked, leaves the

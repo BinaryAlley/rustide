@@ -9,7 +9,7 @@ use std::{
 
 use gpui::VisualTestContext;
 use rustide_automation::{AutomationRequest, AutomationResponse, RunOutcome, answer_request};
-use rustide_commands::{CommandId, CommandOutcome};
+use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
 use rustide_text::{LineEnding, TextEncoding};
 use rustide_user_interface::{CommandDispatcher, KEEP_UNSAVED_WORK, SettingsRegistry};
 use rustide_workspace::{CopiedDocument, FileFingerprint, RecoveryStore, fixtures::SolutionOnDisk};
@@ -480,6 +480,91 @@ fn window_activation_when_the_other_rustide_is_gone_should_offer_its_copies() {
     // Assert
     assert_eq!((at_the_start, too_early, without_activation), (false, false, false));
     assert_eq!((is_offering(&shell), offered(&shell).len()), (true, 1));
+}
+
+/// Covers RECOVER-022 and RECOVER-044: what was offered already is not offered again before the next start, also while another Rustide runs, for which this one
+/// goes on looking.
+#[test]
+fn window_activation_when_the_offer_was_closed_and_another_rustide_runs_should_not_offer_again() {
+    // Arrange
+    let files = SolutionOnDisk::new();
+    let [left, theirs] = ["a.txt", "b.txt"].map(|name| files.write(name, "a line\n"));
+    leave(&files, &[(changed_file(&left, "a line\n"), "mine\n")]);
+    let running = run_with_copies(&files, &[(changed_file(&theirs, "a line\n"), "theirs\n")]);
+    let shell = CrashShell::start(&files).expect("the desktop starts");
+    let at_the_start = is_offering(&shell);
+    shell.run("recovery.close", &[]);
+    let after_closing = is_offering(&shell);
+    let mut main_window = dialog_of(&shell).expect("the main window is open");
+    shell.pass(61);
+
+    // Act
+    main_window.deactivate_window();
+    main_window.update(|main, _| main.activate_window());
+    main_window.run_until_parked();
+    settle(&shell);
+
+    // Assert
+    assert_eq!((at_the_start, after_closing), (true, false));
+    assert!(!is_offering(&shell), "the user has closed the dialog, and it is there again: {:?}", offered(&shell));
+    drop(running);
+}
+
+/// Covers RECOVER-042 and OUTSIDE-040: another program changes the file after Rustide has compared it with the copy and before the editor has read it. Saving
+/// asks all the same, because the unsaved changes were made to what the file held before.
+#[test]
+fn recover_when_the_file_changes_before_it_is_read_should_ask_before_it_is_saved() {
+    // Arrange
+    let files = SolutionOnDisk::new();
+    let path = files.write("a.txt", "a line\n");
+    leave(&files, &[(changed_file(&path, "a line\n"), "mine\n")]);
+    let shell = CrashShell::start(&files).expect("the desktop starts");
+    shell.context.update(|app| CommandDispatcher::run(CommandId::new("recovery.recover"), &CommandArguments::default(), app));
+    while documents(&shell).is_empty() && shell.context.executor().tick() {}
+    let when_it_opens = documents(&shell);
+
+    // Act
+    fs::write(&path, "theirs\n").expect("the file can be written");
+    settle(&shell);
+    let recovered = documents(&shell);
+    shell.run("file.save", &[]);
+    settle(&shell);
+
+    // Assert
+    assert_eq!(when_it_opens, [("a.txt".to_owned(), String::new(), false)], "the file is not read yet");
+    assert_eq!(recovered, [("a.txt".to_owned(), "mine\n".to_owned(), true)]);
+    assert_eq!(fs::read_to_string(&path).ok().as_deref(), Some("theirs\n"), "the other program's version was replaced without a question");
+}
+
+/// Covers RECOVER-061 with MCPOPTIONS-059: what the status bar says about copies that could not be recovered tells an agent no name that the state of the
+/// copies withholds.
+#[test]
+fn answer_request_when_copies_could_not_be_recovered_should_not_name_them_to_an_agent() {
+    // Arrange
+    let files = SolutionOnDisk::new();
+    let path = files.write("private-notes.txt", "a line\n");
+    leave(&files, &[(changed_file(&path, "a line\n"), "mine\n"), (new_document("My plans"), "mine\n")]);
+    let shell = CrashShell::start(&files).expect("the desktop starts");
+    for folder in fs::read_dir(RecoveryStore::new(&files.key_folder()).folder()).expect("there are copies").filter_map(Result::ok) {
+        for file in fs::read_dir(folder.path()).expect("the folder can be read").filter_map(Result::ok) {
+            if file.path().extension().is_some_and(|extension| extension == "copy") {
+                fs::write(file.path(), "damaged").expect("the copy can be damaged");
+            }
+        }
+    }
+    shell.run("recovery.recover", &[]);
+    settle(&shell);
+    let shown = shell.state("shell.status-bar").to_string();
+
+    // Act
+    let request = AutomationRequest::ReadState { state: "shell.status-bar".to_owned(), start: None, count: None };
+    let told = format!("{:?}", shell.context.update(|app| answer_request(request, app)));
+
+    // Assert
+    for name in ["private-notes.txt", "My plans"] {
+        assert!(shown.contains(name), "the user is told of {name}: {shown}");
+        assert!(!told.contains(name), "an agent is told of {name}: {told}");
+    }
 }
 
 /// Covers RECOVER-041: copies that are all damaged open no dialog, and the status bar says how many there are.

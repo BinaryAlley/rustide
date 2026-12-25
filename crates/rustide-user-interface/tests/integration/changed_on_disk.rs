@@ -412,6 +412,45 @@ fn follow_changed_files_when_the_document_has_unsaved_edits_should_ask_and_keep_
     assert!(is_modified_after_undo, "the restored edits are unsaved");
 }
 
+/// Covers OUTSIDE-020, OUTSIDE-022 and OUTSIDE-026: whenever the user types while the changed file is read, the document has unsaved edits and is treated so:
+/// it keeps them, its versions differ, and the question comes. Only when the text of the disk was there before the typing is there nothing to ask.
+#[test]
+fn follow_changed_files_when_the_user_types_while_the_file_is_read_should_ask() {
+    let mut early = 0;
+    let mut wrong = Vec::new();
+    for steps in 0..20 {
+        // Arrange
+        let mut shell = QuietShell::new();
+        let path = shell.folder.path().join("typed.txt");
+        fs::write(&path, "one\nthree\n").expect("the file is written");
+        let view = shell.open(&path, "one\ntwo\n");
+        shell.shell.context.update(|app| follow_changed_files(&shell.shell.documents, slice::from_ref(&path), app));
+        for _ in 0..steps {
+            shell.shell.context.executor().tick();
+        }
+
+        // Act
+        let was_loaded = shell.state_of(&view).0.contains("three");
+        shell.edit(&view, "typed ");
+        shell.settle();
+        shell.pass_quiet();
+
+        let (text, is_modified, _) = shell.state_of(&view);
+        assert!(is_modified && text.starts_with("typed ") && text.contains("three") == was_loaded, "after {steps} steps: {text:?}");
+        if !was_loaded {
+            early += 1;
+            let seen = (disk_state(&shell.shell.context, &path), shell.question().get("kind").cloned());
+            if seen != (Some("differs".to_owned()), Some(json!("documents.changed-on-disk"))) {
+                wrong.push(format!("typed after {steps} steps: {seen:?}"));
+            }
+        }
+    }
+
+    // Assert
+    assert!(early > 1, "the user never typed while the file was read");
+    assert!(wrong.is_empty(), "nobody is asked about the other version:\n{}", wrong.join("\n"));
+}
+
 /// Covers OUTSIDE-025: a document with unsaved edits whose text is what the disk holds counts as saved without a question.
 #[test]
 fn follow_changed_files_when_the_dirty_text_equals_the_disk_should_mark_it_saved_without_asking() {
