@@ -1,14 +1,14 @@
 //! Integration tests for [`rustide_git::GitService`]: the question about documents with unsaved changes before an operation reads files (GITBASE-050), and the
 //! setting that replaces it (GITBASE-053).
 
-use gpui::Entity;
-use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
+use gpui::{App, Entity};
+use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome};
 use rustide_git::{
-    ASK_BEFORE_USING_UNSAVED_FILES, ChangeKind, ChangeSection, GitOperation, OperationOutcome, RepositorySnapshot,
+    ASK_BEFORE_USING_UNSAVED_FILES, COMMIT, ChangeKind, ChangeSection, GitOperation, OperationOutcome, RepositorySnapshot,
     fixtures::{RepositorySnapshotFixture, RepositorySnapshotOverrides},
 };
 use rustide_testkit::Override;
-use rustide_user_interface::{CommandDispatcher, SettingsRegistry, StateRegistry, StatusMessage};
+use rustide_user_interface::{CommandDispatcher, DELETE_FILES, DISCARD_UNSAVED_WORK, SettingsRegistry, StateRegistry, StatusMessage};
 use serde_json::{Value, json};
 
 use crate::git_shell::{FakeDocumentView, GitShell, changed, field, work_folder, work_path};
@@ -245,6 +245,36 @@ fn commands_when_asking_is_switched_off_and_saving_fails_should_start_nothing() 
     assert!(shown_texts(&shell).contains("the disk is full"), "{}", shown_texts(&shell));
     assert_eq!(shell.commit_message(), "the message");
     assert_eq!(field(&shell.repository(), "/runningOperation"), Some(Value::Null));
+}
+
+/// Covers OUTSIDE-041, OUTSIDE-102 and GITBASE-098: an operation that a person started waits for the question which version of a file is kept. An agent cannot
+/// let it go on, whatever permissions it has, but it can give Cancel, and a person can give every answer.
+#[test]
+fn answer_when_a_started_operation_waits_for_a_changed_file_should_let_only_a_person_go_on() {
+    for by_person in [true, false] {
+        // Arrange
+        let (mut shell, document) = shell_with_changed_document(false).expect("the repository is read");
+        document.update(&mut shell.context, |view, _| view.change_on_disk("theirs"));
+        shell.context.update(|app| SettingsRegistry::set(app, &ASK_BEFORE_USING_UNSAVED_FILES, false));
+        shell.run("git.stage-all", &[]);
+        let number = Question::number(&shell).map_or_default(|shown| shown.to_string());
+        let arguments = CommandArguments::default().with("question", &number).with("answer", "load");
+        let answer = |app: &mut App| CommandDispatcher::run(CommandId::new("window.answer-question"), &arguments, app);
+
+        // Act
+        let permissions = [DELETE_FILES.name, DISCARD_UNSAVED_WORK.name, COMMIT.name].into();
+        let refused = shell.context.update(|app| CommandDispatcher::run_with_permissions(app, CommandOrigin::Agent(None), permissions, answer));
+        shell.context.run_until_parked();
+        let is_still_open = Question::number(&shell).is_some();
+        let has_begun = shell.next_operation().is_some();
+        Question::answer(&mut shell, if by_person { "save-mine" } else { Question::CANCEL });
+
+        // Assert
+        assert!(matches!(&refused, CommandOutcome::Failed { message } if message.contains("only the user")), "{refused:?}");
+        assert_eq!((is_still_open, has_begun), (true, false));
+        assert_eq!(shell.next_operation().is_some(), by_person);
+        assert_eq!(has_unsaved_changes(&shell, &document), !by_person);
+    }
 }
 
 /// Covers GITBASE-015, GITBASE-050 and QUESTION-051: the question closes by itself when another repository is shown, and an answer that comes then must change

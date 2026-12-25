@@ -17,10 +17,10 @@ use rustide_git::{
 };
 use rustide_platform::{FolderChangeReporter, FolderWatch, FolderWatchEvents};
 use rustide_user_interface::{
-    CommandDispatcher, DocumentEditorFactory, DocumentEntry, DocumentOpener, DocumentView, DocumentWell, SolutionService, StatePart, StateRegistry,
-    StatusMessage, register_document_editor, register_shell_commands,
+    CommandDispatcher, DocumentEditorFactory, DocumentEntry, DocumentOpener, DocumentSave, DocumentView, DocumentWell, SolutionService, StatePart,
+    StateRegistry, StatusMessage, register_document_editor, register_shell_commands,
 };
-use rustide_workspace::{HostLaunchOptions, SolutionFile, SolutionLoad, SolutionLoadEvent};
+use rustide_workspace::{FileMark, HostLaunchOptions, SolutionFile, SolutionLoad, SolutionLoadEvent};
 use serde_json::Value;
 
 /// The parts that only some tests of a shell give it.
@@ -61,6 +61,8 @@ pub(crate) struct FakeDocumentView {
     is_dirty: bool,
     /// What saving returns.
     save_outcome: Result<(), String>,
+    /// The mark of what another program has written into its file, over which it is only saved when that was decided.
+    disk_mark: Option<FileMark>,
     /// Its focus handle.
     focus_handle: FocusHandle,
 }
@@ -80,6 +82,11 @@ impl FakeDocumentView {
     /// Makes saving fail with `reason` from now on.
     pub(crate) fn refuse_saving(&mut self, reason: &str) {
         self.save_outcome = Err(reason.to_owned());
+    }
+
+    /// Lets another program write `content` into the file, as the document finds out when it is saved.
+    pub(crate) fn change_on_disk(&mut self, content: &str) {
+        self.disk_mark = Some(FileMark::of(content.as_bytes()));
     }
 }
 
@@ -113,6 +120,14 @@ impl DocumentView for FakeDocumentView {
             self.set_dirty(false, context);
         }
         Task::ready(self.save_outcome.clone())
+    }
+
+    fn save_over(&mut self, decided: Option<FileMark>, context: &mut Context<'_, Self>) -> Task<Result<DocumentSave, String>> {
+        if let Some(mark) = self.disk_mark.filter(|mark| Some(*mark) != decided) {
+            return Task::ready(Ok(DocumentSave::ChangedOnDisk(mark)));
+        }
+        let saving = self.save(context);
+        context.background_spawn(async move { saving.await.map(|()| DocumentSave::Saved) })
     }
 
     fn state(&self, _app: &App) -> Value {
@@ -287,7 +302,8 @@ impl GitShell {
     /// Adds an editor that opens any file, and shows nothing of it.
     pub(crate) fn add_editor(&self) {
         let open: DocumentOpener = Rc::new(|path, app| {
-            let view = app.new(|context| FakeDocumentView { path, is_dirty: false, save_outcome: Ok(()), focus_handle: context.focus_handle() });
+            let view =
+                app.new(|context| FakeDocumentView { path, is_dirty: false, save_outcome: Ok(()), disk_mark: None, focus_handle: context.focus_handle() });
             DocumentEntry::new(&view, app)
         });
         self.context.update(|app| register_document_editor(app, DocumentEditorFactory { id: "sample", can_open: |_| true, open }));
@@ -304,6 +320,7 @@ impl GitShell {
             path: path.to_owned(),
             is_dirty: false,
             save_outcome: Ok(()),
+            disk_mark: None,
             focus_handle: view_context.focus_handle(),
         });
         let entry = self.context.read(|app| DocumentEntry::new(&view, app));

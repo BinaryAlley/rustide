@@ -16,8 +16,8 @@ use rustide_platform::{FolderDepth, FolderWatch, FolderWatchEvents};
 use rustide_user_interface::{
     AgentPermissions, BackgroundDrop, CHANGE_CLOSED_FILES, ClosedFolder, ClosedFolders, CommandAgentNeeds, CommandDispatcher, CommandHandler, CommandRunCheck,
     DocumentEntry, DocumentWell, ExitWork, FileAccess, GIT_FOLDER_REFUSAL, MaybeStartingCommandHandler, OutputService, Question, QuestionId, QuestionService,
-    RUN_PROGRAMS, RecentSolutions, RenamedFiles, Setting, SettingsRegistry, SolutionService, StatePart, StateRegistry, StatusMessage, ToolbarButtonBounds,
-    drop_in_background, follow_changed_files, refresh_main_window_overlays, register_exit_work,
+    RUN_PROGRAMS, RecentSolutions, RenamedFiles, SaveProblem, SavePurpose, Setting, SettingsRegistry, SolutionService, StatePart, StateRegistry, StatusMessage,
+    ToolbarButtonBounds, agent_refusal, drop_in_background, follow_changed_files, refresh_main_window_overlays, register_exit_work, save_documents,
 };
 use rustide_workspace::{OutputEntry, OutputText};
 use serde_json::{Value, json};
@@ -2845,25 +2845,23 @@ impl GitService {
         }
     }
 
-    /// Saves `unsaved` one after another and then looks again: what was changed while the files were written is asked about (QUESTION-023). When a save fails,
-    /// nothing starts, and the message bar says why. The files are saved on behalf of whoever is responsible, so that an agent that answered a person's
-    /// question saves none that it may not use.
-    fn save_and_go_on(&mut self, number: Option<u64>, wanted: WantedOperation, unsaved: Vec<DocumentEntry>, context: &Context<'_, Self>) {
+    /// Saves `unsaved` and then looks again: what was changed while the files were written is asked about (QUESTION-023). When a save fails, or another program
+    /// has changed a file and the user chooses Cancel (OUTSIDE-041), nothing starts, and the message bar says why. The files are saved on behalf of whoever is
+    /// responsible, so that an agent that answered a person's question saves none that it may not use.
+    fn save_and_go_on(&mut self, number: Option<u64>, wanted: WantedOperation, unsaved: Vec<DocumentEntry>, context: &mut Context<'_, Self>) {
         let origin = responsible_origin(&wanted, context);
         self.prepared_count = self.prepared_count.saturating_add(1);
+        // The documents themselves are checked by who saves them.
+        let check = Self::answer_check(&wanted, |_| false, context);
+        let purpose = SavePurpose::before(move |check_app| check(SAVE.id, check_app));
+        let saving = CommandDispatcher::run_for(context, origin, |origin_app| save_documents(unsaved, purpose, origin_app));
         context
             .spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
-                let mut problem = None;
-                for entry in unsaved {
-                    let saving = task_context.update(|save_app| CommandDispatcher::run_for(save_app, origin, |origin_app| entry.save(origin_app)));
-                    if let Err(reason) = saving.await {
-                        problem = Some(save_problem(&entry, &reason));
-                        break;
-                    }
-                }
+                let saved = saving.await;
+                let origin = saved.as_ref().map_or(origin, |documents| documents.origin);
                 let go_on = |this: &mut Self, update_context: &mut Context<'_, Self>| {
                     this.prepared_count = this.prepared_count.saturating_sub(1);
-                    if let Some(problem) = problem {
+                    if let Err(problem) = saved.map_err(SaveProblem::into_message) {
                         let message = BarMessage::failure(wanted.command.kind(), &problem);
                         if let Some(number) = number {
                             this.operations.record(number, None, Some(message.text().to_owned()));
@@ -3009,21 +3007,10 @@ impl GitService {
         let kind = OperationKind::of(&operation);
         self.name_after_pause(number, kind, context);
         self.name_bar_after_pause(number, kind, context);
-        let saved: Vec<(DocumentEntry, Task<Result<(), String>>)> = documents
-            .into_iter()
-            .map(|entry| {
-                let saving = CommandDispatcher::run_for(context, origin, |save_app| entry.save(save_app));
-                (entry, saving)
-            })
-            .collect();
+        let purpose = SavePurpose::before(move |check_app| check_may_let_go_on(origin, check_app));
+        let saving = CommandDispatcher::run_for(context, origin, |save_app| save_documents(documents, purpose, save_app));
         self.operation_task = Some(context.spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
-            let mut problem = None;
-            for (entry, saving) in saved {
-                if let Err(reason) = saving.await {
-                    problem.get_or_insert_with(|| save_problem(&entry, &reason));
-                }
-            }
-            if let Some(problem) = problem {
+            if let Err(problem) = saving.await.map_err(SaveProblem::into_message) {
                 if service.update(task_context, |this, update_context| this.refuse_operation(number, &problem, update_context)).is_err() {
                     tracing::debug!("a document could not be saved after the Git service was gone");
                 }
@@ -4180,9 +4167,15 @@ pub(crate) fn set_check(app: &mut App, id: CommandId, service: &Entity<GitServic
     CommandDispatcher::set_run_check(app, id, check);
 }
 
-/// Returns why an operation does not start, as a sentence: `entry` could not be saved because of `reason`.
-fn save_problem(entry: &DocumentEntry, reason: &str) -> String {
-    format!("{} could not be saved: {reason}", entry.path().display())
+/// Checks that the one who answers now may let an operation go on that `origin` started and that only waits for its documents. It is past the point at which it
+/// could be checked as an agent's own, so an agent cannot let a person's go on (GITBASE-098).
+fn check_may_let_go_on(origin: CommandOrigin, app: &App) -> Result<(), String> {
+    match (origin, CommandDispatcher::origin(app)) {
+        (CommandOrigin::User | CommandOrigin::Rustide, CommandOrigin::Agent(_)) => {
+            Err(agent_refusal("A person started the Git operation that would go on after this answer, so only the user can give it."))
+        }
+        (CommandOrigin::User | CommandOrigin::Rustide | CommandOrigin::Agent(_), _) => Ok(()),
+    }
 }
 
 /// Returns on whose behalf what `wanted` says goes on now: that of whoever asked for it, or that of the agent that answers a person's question about it now, so
