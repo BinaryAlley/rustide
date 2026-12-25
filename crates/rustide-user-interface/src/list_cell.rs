@@ -32,6 +32,8 @@ pub struct ListCell {
     icon: Option<&'static str>,
     /// The parts of the text that a search found, in bytes.
     matches: Vec<Range<usize>>,
+    /// Whether these parts are the name of a symbol, which has a fill of its own.
+    is_match_a_name: bool,
     /// The parts of the text that are code of a kind, in bytes and in their order, each with its classification.
     classifications: Vec<(Range<usize>, Classification)>,
     /// Whether the row stands for a group of the rows under it, and whether these are shown: the cell has an expander then.
@@ -63,6 +65,7 @@ impl ListCell {
             text: single_line(text),
             icon: None,
             matches: Vec::new(),
+            is_match_a_name: false,
             classifications: Vec::new(),
             expansion: RowExpansion::None,
             place: CellPlace::InColumn,
@@ -110,6 +113,13 @@ impl ListCell {
         let is_in_text = |found: &Range<usize>| !found.is_empty() && self.text.get(found.clone()).is_some();
         self.matches = matches.into_iter().filter(is_in_text).collect();
         self
+    }
+
+    /// Returns the cell with the part `name` of its text filled as the name of a symbol whose uses were searched (FINDREF-008). A part that is not in the text
+    /// is left out.
+    #[must_use]
+    pub fn with_found_name(self, name: Range<usize>) -> Self {
+        Self { is_match_a_name: true, ..self.with_matches([name]) }
     }
 
     /// Returns the cell with its text indented by `level` steps.
@@ -227,7 +237,8 @@ impl ListCell {
 
     /// Returns what [`Self::highlights`] does without the bold beginning.
     fn colored_parts(&self, theme: &Theme) -> Vec<(Range<usize>, HighlightStyle)> {
-        let fill = HighlightStyle { background_color: Some(to_color(theme.colors.search_match_fill)), ..HighlightStyle::default() };
+        let fill_color = if self.is_match_a_name { theme.colors.found_name_fill } else { theme.colors.search_match_fill };
+        let fill = HighlightStyle { background_color: Some(to_color(fill_color)), ..HighlightStyle::default() };
         let filled = self.matches().iter().map(|found| (found.clone(), fill));
         if self.classifications().is_empty() {
             return filled.collect();

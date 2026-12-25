@@ -6,13 +6,13 @@ use gpui::{App, Entity};
 use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandParameter, ParameterKind};
 use rustide_text_search::SearchedParts;
 use rustide_user_interface::{
-    CHANGE_CLOSED_FILES, CommandAgentNeeds, CommandDispatcher, CommandHandler, DocumentFocus, NewText, SelectionChange, SharedSearch, StartingCommandHandler,
-    ToolWindowCommandEnablement,
+    CHANGE_CLOSED_FILES, CommandAgentNeeds, CommandDispatcher, CommandHandler, DocumentFocus, ListUsedLast, NewText, SelectionChange, SharedSearch,
+    StartingCommandHandler, ToolWindowCommandEnablement,
 };
 
 use crate::{
-    FindInFiles, chosen_part::ChosenPart, file_types::FileTypes, find_step::StepDirection, look_in::LookIn, refusal::Refusal, result_set::ResultSet,
-    results_windows::results_in, search_choices::SearchChoices, search_request::SearchRequest,
+    FindInFiles, chosen_part::ChosenPart, file_types::FileTypes, find_in_files::RESULTS_LIST, find_step::StepDirection, look_in::LookIn, refusal::Refusal,
+    result_set::ResultSet, results_windows::results_in, search_choices::SearchChoices, search_request::SearchRequest,
 };
 
 /// Lists every match (FINDFILES-020).
@@ -260,6 +260,7 @@ pub(crate) fn register_find_commands(app: &mut App, service: &Entity<FindInFiles
         });
         CommandDispatcher::register(app, Command::new(id, label).with_shortcut(shortcut), Some(go_to_neighbor))?;
         enable_while_told(app, id, service, ResultSet::has_results);
+        ListUsedLast::share_keys(app, RESULTS_LIST, [id]);
     }
     Ok(())
 }

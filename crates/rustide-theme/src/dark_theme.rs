@@ -51,6 +51,7 @@ const fn dark_colors() -> ThemeColors {
         search_box_caret: ThemeColor::rgb(0xFA, 0xFA, 0xFA),
         search_box_selection_fill: ThemeColor::rgb(0x00, 0x6C, 0xBE),
         search_match_fill: ThemeColor::rgb(0x00, 0x6C, 0xBE),
+        found_name_fill: ThemeColor::rgb(0x0E, 0x45, 0x83), // FINDREF-008
         search_option_heading: ThemeColor::rgb(0xD6, 0xD6, 0xD6),
         search_option_text: ThemeColor::rgb(0xFA, 0xFA, 0xFA),
         check_box_fill: ThemeColor::rgb(0xFF, 0xFF, 0xFF),
@@ -825,6 +826,8 @@ const fn dark_metrics() -> ThemeMetrics {
         find_results_extension_width: LogicalPixels::new(60.0),
         symbol_results_search_box_width: LogicalPixels::new(196.0),
         symbol_results_project_width: LogicalPixels::new(150.0),
+        symbol_results_kind_width: LogicalPixels::new(75.0),
+        symbol_results_box_gap: LogicalPixels::new(20.0),
         find_box_width: LogicalPixels::new(280.0),
         find_box_gap: LogicalPixels::new(4.0),
         find_box_line_height: LogicalPixels::new(4.0),

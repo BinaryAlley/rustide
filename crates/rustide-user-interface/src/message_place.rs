@@ -75,7 +75,17 @@ pub fn open_main_at_place(path: &Path, place: Option<Range<SourcePosition>>, app
 ///
 /// Returns why nothing was opened: the path is not absolute, or no editor can open it.
 pub fn open_at_name(documents: &Entity<DocumentWell>, path: &Path, name: Range<SourcePosition>, app: &mut App) -> Result<(), String> {
-    go_to(documents, path, Some(Destination::Name(name.start)), DocumentFocus::Moves, app)
+    go_to_name(documents, path, name.start, DocumentFocus::Moves, app)
+}
+
+/// Opens the file at `path` as [`open_at_name`] does, with the caret before the name that begins at `start` and the focus as `focus` says: it can stay in the
+/// list in which the user goes from one name to the next (FINDREF-013).
+///
+/// # Errors
+///
+/// Returns why nothing was opened: the path is not absolute, or no editor can open it.
+pub fn go_to_name(documents: &Entity<DocumentWell>, path: &Path, start: SourcePosition, focus: DocumentFocus, app: &mut App) -> Result<(), String> {
+    go_to(documents, path, Some(Destination::Name(start)), focus, app)
 }
 
 /// Opens the file at `path` at `place` as [`open_at_place`] does, with the focus as `focus` says: it can stay in the list in which the user goes from one place

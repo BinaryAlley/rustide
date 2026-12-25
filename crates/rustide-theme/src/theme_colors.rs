@@ -53,6 +53,8 @@ pub struct ThemeColors {
     pub search_box_selection_fill: ThemeColor,
     /// The fill behind the part of a name that a search found (THEMEDARK-118).
     pub search_match_fill: ThemeColor,
+    /// The fill behind the name of a symbol in the lines of code that use it (FINDREF-008).
+    pub found_name_fill: ThemeColor,
     /// The heading of a search box's option list (THEMEDARK-119).
     pub search_option_heading: ThemeColor,
     /// An option's label in a search box's option list (THEMEDARK-119).

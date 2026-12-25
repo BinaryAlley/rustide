@@ -244,6 +244,7 @@ fn dark_when_called_should_place_the_groups_and_the_guide_of_a_list_as_measured(
     // Assert
     let metrics = &theme.metrics;
     assert_eq!(theme.colors.list_guide, ThemeColor::rgb(0x66, 0x66, 0x66), "THEMEDARK-337");
+    assert_eq!(theme.colors.found_name_fill, ThemeColor::rgb(0x0E, 0x45, 0x83), "FINDREF-008");
     assert_eq!(metrics.list_group_indent, LogicalPixels::new(62.0), "THEMEDARK-336");
     assert_eq!(metrics.list_expander_left, LogicalPixels::new(6.0), "THEMEDARK-336");
     assert_eq!(metrics.list_guide_left, LogicalPixels::new(49.0), "THEMEDARK-337");
@@ -277,6 +278,8 @@ fn dark_when_called_should_size_the_results_of_go_to_implementation_as_measured(
     assert_eq!(metrics.symbol_results_project_width, LogicalPixels::new(150.0));
     assert!(metrics.symbol_results_search_box_width > metrics.toolbar_search_box_minimum_width, "the box can still shrink");
     assert!(metrics.symbol_results_project_width > metrics.find_results_number_width);
+    assert!(metrics.symbol_results_kind_width > metrics.find_results_number_width, "FINDREF-010: the longest kind has room");
+    assert!(metrics.symbol_results_box_gap > LogicalPixels::new(0.0), "FINDREF-011: the box stands below the pointer");
 }
 
 /// Covers THEMEDARK-721: the column for the marks of the Call Stack is as wide as measured and holds one icon, and Language is narrower than what Name gets.

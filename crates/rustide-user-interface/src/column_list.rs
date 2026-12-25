@@ -13,8 +13,8 @@ use rustide_theme::{LogicalPixels, Theme};
 use serde_json::{Map, Value, json};
 
 use crate::{
-    ActiveTheme, CheckState, ColumnArrangement, ColumnSorting, ColumnWidth, CommandDispatcher, HeadingTone, ListCell, ListColumn, ListRows, ListSelection,
-    RowExpansion, SelectionChange, SortDirection, TooltipView,
+    ActiveTheme, CheckState, ColumnArrangement, ColumnListPointerEvent, ColumnSorting, ColumnWidth, CommandDispatcher, HeadingTone, ListCell, ListColumn,
+    ListRows, ListSelection, RowExpansion, SelectionChange, SortDirection, TooltipView,
     check_box::{mixed_check_box, outlined_check_box},
     dotted_line::dotted_outline,
     drop_in_background, editor_font, icon,
@@ -176,6 +176,8 @@ struct FrameColumns {
 /// - Its rows can stand in groups inside each other: the owner gives it the rows that are shown, with a cell across all columns for each group
 ///   ([`ListCell::across_the_columns`]), and says how many levels there are ([`Self::set_group_levels`]), for which the columns make room. The owner collapses
 ///   and expands a group when its row is activated.
+/// - Its groups can also have a strip at the left with their expanders ([`Self::with_groups`]), for one level or several ([`Self::set_group_depth`]). A click
+///   on such an expander is a [`ColumnListPointerEvent`] of its own, as is the row that the pointer is on ([`Self::with_hovered_rows`]).
 /// - What a person sees can be read: [`Self::columns_state`], [`Self::rows_state`] and [`Self::message`] are for the owner's state.
 pub struct ColumnList<R: ListRows> {
     /// What the list is called in element ids and debug selectors, such as `error-list`.
@@ -224,6 +226,12 @@ pub struct ColumnList<R: ListRows> {
     own_row_height: Option<LogicalPixels>,
     /// Whether its rows stand in groups, so that the first heading begins behind the strip of the groups.
     has_groups: bool,
+    /// How many levels of groups that strip has room for.
+    group_depth: usize,
+    /// Whether the owner is told which row the pointer is on.
+    tells_hovered_rows: bool,
+    /// The row that the pointer is on, as far as the owner was told.
+    hovered_row: Option<R::Key>,
     /// How many levels of groups stand inside each other, with their names before the columns.
     group_levels: usize,
     /// Whether a context menu of the list is open, which has the focus then.
@@ -243,6 +251,8 @@ impl<R: ListRows> fmt::Debug for ColumnListContent<R> {
 }
 
 impl<R: ListRows> EventEmitter<ColumnListEvent<R::Key>> for ColumnList<R> {}
+
+impl<R: ListRows> EventEmitter<ColumnListPointerEvent<R::Key>> for ColumnList<R> {}
 
 impl<R: ListRows> fmt::Debug for ColumnList<R> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -289,6 +299,9 @@ impl<R: ListRows> ColumnList<R> {
             message: None,
             own_row_height: None,
             has_groups: false,
+            group_depth: 1,
+            tells_hovered_rows: false,
+            hovered_row: None,
             group_levels: 0,
             is_context_menu_open: false,
             scroll: UniformListScrollHandle::new(),
@@ -311,6 +324,13 @@ impl<R: ListRows> ColumnList<R> {
     #[must_use]
     pub const fn with_groups(mut self) -> Self {
         self.has_groups = true;
+        self
+    }
+
+    /// Returns the list as one that tells its owner which row the pointer is on ([`ColumnListPointerEvent::RowHovered`]).
+    #[must_use]
+    pub const fn with_hovered_rows(mut self) -> Self {
+        self.tells_hovered_rows = true;
         self
     }
 
@@ -376,6 +396,15 @@ impl<R: ListRows> ColumnList<R> {
     pub fn set_group_levels(&mut self, levels: usize, context: &mut Context<'_, Self>) {
         if self.group_levels != levels {
             self.group_levels = levels;
+            context.notify();
+        }
+    }
+
+    /// Makes the strip of a list with groups ([`Self::with_groups`]) wide enough for `depth` levels of them inside each other, or takes it away with 0, for
+    /// rows that stand in no groups for now. The cells say the level of their row themselves ([`ListCell::at_level`]).
+    pub fn set_group_depth(&mut self, depth: usize, context: &mut Context<'_, Self>) {
+        if self.group_depth != depth {
+            self.group_depth = depth;
             context.notify();
         }
     }
@@ -534,20 +563,23 @@ impl<R: ListRows> ColumnList<R> {
     /// Returns the rows as [`Self::rows_state`] does, but without what stands in the column `kept` in those rows for which `withheld`, given the rows and a
     /// position, returns why whoever reads the state is not told of it. There the column is null, and the row has the reason as `withheld` (MCPOPTIONS-054).
     pub fn rows_state_without(&self, kept: &str, withheld: impl Fn(&R, usize) -> Option<String>, app: &App) -> Value {
-        let shown = self.shown_positions();
-        let row_state = |position: usize| -> Value {
-            let cells = (self.content.cells)(&self.rows, position);
-            let fields = self.with_cells(&shown, &cells).map(|(column, cell)| (column.id.to_owned(), json!(cell.shown_text().as_ref())));
-            let mut state = fields.collect::<Map<String, Value>>();
-            if let Some(words) = withheld(&self.rows, position) {
-                if let Some(text) = state.get_mut(kept) {
-                    *text = Value::Null;
-                }
-                state.insert("withheld".to_owned(), words.into());
-            }
-            Value::Object(state)
-        };
+        let row_state = |position: usize| without(self.row_state(&self.rows, position), kept, withheld(&self.rows, position));
         self.rows_on_screen(app).map(row_state).collect()
+    }
+
+    /// Returns the rows of `told` that are on the screen as state, as [`Self::rows_state_without`] has them, for an owner that may not tell all of its rows to
+    /// whoever reads the state: `told` are those that it may, as they look then.
+    pub fn rows_state_of(&self, told: &R, kept: &str, withheld: impl Fn(&R, usize) -> Option<String>, app: &App) -> Value {
+        let positions = self.rows_on_screen(app).filter_map(|position| told.position(self.rows.key_at(position)?));
+        positions.map(|position| without(self.row_state(told, position), kept, withheld(told, position))).collect()
+    }
+
+    /// Returns the row at `position` of `rows` as state: the text of each column that is shown.
+    fn row_state(&self, rows: &R, position: usize) -> Map<String, Value> {
+        let cells = (self.content.cells)(rows, position);
+        let shown = self.shown_positions();
+        let fields = self.with_cells(&shown, &cells).map(|(column, cell)| (column.id.to_owned(), json!(cell.shown_text().as_ref())));
+        fields.collect()
     }
 
     /// Returns the positions of the rows on the screen, as [`Self::rows_state`] has them, for an owner that says more about its rows than the text of each
@@ -655,6 +687,12 @@ impl<R: ListRows> ColumnList<R> {
     fn room_for_levels(&self, theme: &Theme) -> Pixels {
         let after_the_first = |levels: usize| px(theme.metrics.list_nested_columns_left.get()) + px(theme.metrics.list_level_indent.get()) * levels;
         self.group_levels.checked_sub(1).map_or(Pixels::ZERO, after_the_first)
+    }
+
+    /// Returns how wide the strip for the marks of the groups is, whose levels stand inside each other.
+    fn strip_width(&self, theme: &Theme) -> Pixels {
+        let inside_the_first = |levels: usize| px(theme.metrics.list_group_indent.get()) + px(theme.metrics.list_level_indent.get()) * levels;
+        self.group_depth.checked_sub(1).map_or(Pixels::ZERO, inside_the_first)
     }
 
     /// Returns the empty room before the first column for the names of the groups that stand inside each other, if there are any.
@@ -964,8 +1002,8 @@ impl<R: ListRows> ColumnList<R> {
         let headings = columns.iter().enumerate().map(|(index, column)| {
             let before = index.checked_sub(1).and_then(|position| columns.get(position)).copied();
             let heading = self.render_heading(column, before, focused == Some(column.id), theme, context);
-            let heading = heading.when(self.has_groups && index == 0, |first| {
-                let strip = px(metrics.list_group_indent.get());
+            let heading = heading.when(self.has_groups && self.group_depth > 0 && index == 0, |first| {
+                let strip = self.strip_width(theme);
                 first.pl(strip + px(metrics.list_cell_inset.get())).child(Self::render_group_strip(self.name, theme).w(strip))
             });
             let ends = (index == 0, index.saturating_add(1) == columns.len());
@@ -1058,12 +1096,10 @@ impl<R: ListRows> ColumnList<R> {
                 None => self.render_text(entity, (position, key, is_selected), column, cell, theme),
             };
             // The expander of a group stands where the cell begins, and the guide of the rows under it over the whole height of the row.
-            let expander = cell
-                .expansion()
-                .icon_name()
-                .map(|icon_name| div().flex_none().ml(px(metrics.list_expander_left.get() - metrics.list_cell_inset.get())).child(icon(icon_name, window)));
+            let expander = cell.expansion().icon_name().map(|icon_name| Self::render_expander(entity, key, icon_name, theme, window));
             let guide = cell.is_under_group().then(|| {
-                let (left, width) = (px(metrics.list_guide_left.get()), px(metrics.list_guide_width.get()));
+                let left = px(metrics.list_guide_left.get()) + px(metrics.list_level_indent.get()) * cell.level();
+                let width = px(metrics.list_guide_width.get());
                 div().absolute().top_0().left(left).w(width).h_full().bg(to_color(theme.colors.list_guide))
             });
             // In a tree the arrow, the icon and the text of a row move in together; elsewhere only the text does.
@@ -1079,6 +1115,29 @@ impl<R: ListRows> ColumnList<R> {
             place.relative().children(guide).child(contents).into_any_element()
         });
         self.render_room_for_levels(theme).into_iter().chain(cells).collect()
+    }
+
+    /// Returns the expander `icon_name` in the strip of the groups, before the name of the group with the row `key`. A click on it tells the owner, and the row
+    /// around it does not hear of it.
+    fn render_expander(entity: &Entity<Self>, key: R::Key, icon_name: &'static str, theme: &Theme, window: &Window) -> Div {
+        let (metrics, clicked) = (&theme.metrics, entity.clone());
+        let place = div().flex_none().ml(px(metrics.list_expander_left.get() - metrics.list_cell_inset.get()));
+        place.child(icon(icon_name, window)).on_mouse_down(MouseButton::Left, move |_, _, app| {
+            app.stop_propagation();
+            clicked.update(app, |list, context| {
+                list.focus_heading(None, context);
+                context.emit(ColumnListPointerEvent::ExpanderClicked(key));
+            });
+        })
+    }
+
+    /// Takes note of whether the pointer `is_inside` the row `key`, and tells the owner when it is on another row than before, or on none.
+    fn hover_row(&mut self, key: R::Key, is_inside: bool, context: &mut Context<'_, Self>) {
+        let hovered = if is_inside { Some(key) } else { self.hovered_row.filter(|other| *other != key) };
+        if self.hovered_row != hovered {
+            self.hovered_row = hovered;
+            context.emit(ColumnListPointerEvent::RowHovered(hovered));
+        }
     }
 
     /// Returns the only cell of the row `key` at `position`, `cell` of `column`, drawn across all columns with its expander before it. `is_selected` says
@@ -1171,7 +1230,7 @@ impl<R: ListRows> ColumnList<R> {
 
     /// Returns the empty row `key` at `position`, which tells the owner what the mouse does on it. Its height is up to the caller.
     fn render_row(&self, entity: &Entity<Self>, (position, key): (usize, R::Key)) -> Stateful<Div> {
-        let (name, clicked, menu) = (self.name, entity.clone(), entity.clone());
+        let (name, clicked, menu, hovered) = (self.name, entity.clone(), entity.clone(), entity.clone());
         let can_be_selected = self.rows.can_be_selected(key);
         div()
             .id(ElementId::Integer(u64::try_from(position).unwrap_or(u64::MAX)))
@@ -1180,6 +1239,9 @@ impl<R: ListRows> ColumnList<R> {
             .flex()
             .flex_row()
             .overflow_hidden()
+            .when(self.tells_hovered_rows, |row| {
+                row.on_hover(move |is_inside, _, app| hovered.update(app, |list, context| list.hover_row(key, *is_inside, context)))
+            })
             .on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, _, app| {
                 if !can_be_selected {
                     return;
@@ -1324,4 +1386,15 @@ fn has_equal_letters(text: &str) -> bool {
 /// Returns the text of `cell` with a fill behind the parts that a search found and with its code in the colors of the editor.
 fn styled_text(cell: &ListCell, theme: &Theme) -> StyledText {
     StyledText::new(cell.shown_text().clone()).with_highlights(cell.highlights(theme))
+}
+
+/// Returns the `state` of a row, without what stands in its column `kept` when `withheld` says why that is not told.
+fn without(mut state: Map<String, Value>, kept: &str, withheld: Option<String>) -> Value {
+    if let Some(words) = withheld {
+        if let Some(text) = state.get_mut(kept) {
+            *text = Value::Null;
+        }
+        state.insert("withheld".to_owned(), words.into());
+    }
+    Value::Object(state)
 }

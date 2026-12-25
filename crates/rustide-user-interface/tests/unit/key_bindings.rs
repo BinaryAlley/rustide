@@ -5,7 +5,7 @@ use std::{cell::Cell, rc::Rc};
 use gpui::{Context, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _, TestAppContext, Window, div};
 use rustide_commands::{Command, CommandArguments, CommandId};
 
-use crate::{CommandDispatcher, CommandHandler, RunCommandAction, install_key_bindings, key_bindings::run_shortcut};
+use crate::{CommandDispatcher, CommandHandler, ListUsedLast, RunCommandAction, install_key_bindings, key_bindings::run_shortcut};
 
 /// A view that runs [`RunCommandAction`] like the main window, with an inner element in the `Inner` key context.
 struct KeyTarget {
@@ -219,4 +219,45 @@ fn run_shortcut_when_commands_share_keys_should_run_the_one_for_the_focus_that_i
             assert_eq!([calls[0].get(), calls[1].get(), key_count.get()], expected, "{case}, registered first: {is_owner_first}");
         }
     }
+}
+
+/// Covers FINDREF-015: a shortcut that the commands of two lists have runs the one whose list was used last, whichever was registered first.
+#[test]
+fn run_shortcut_when_lists_share_keys_should_run_the_command_of_the_list_used_last() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let calls = [Rc::new(Cell::new(0)), Rc::new(Cell::new(0))];
+    let lists = [("first", CommandId::new("test.a")), ("second", CommandId::new("test.b"))];
+    context.update(|app| {
+        for ((list, id), count) in lists.into_iter().zip(&calls) {
+            let handler_calls = Rc::clone(count);
+            let handler: CommandHandler = Rc::new(move |_, _| {
+                handler_calls.set(handler_calls.get() + 1);
+                Ok(())
+            });
+            CommandDispatcher::register(app, Command::new(id, "Counted").with_shortcut("F4"), Some(handler)).expect("the id is new");
+            ListUsedLast::share_keys(app, list, [id]);
+        }
+        install_key_bindings(app);
+    });
+    let (owner, window) = context.add_window_view(|_, view_context| OwnerWindow {
+        owned_focus: view_context.focus_handle(),
+        other_focus: view_context.focus_handle(),
+        key_count: Rc::default(),
+    });
+    window.update(|drawn, app| {
+        let handle = owner.read(app).other_focus.clone();
+        drawn.focus(&handle, app);
+    });
+    let mut counts = Vec::new();
+
+    for list in ["first", "second", "first"] {
+        // Act
+        window.update(|_, app| ListUsedLast::use_list(app, list));
+        window.simulate_keystrokes("f4");
+        counts.push((calls[0].get(), calls[1].get()));
+    }
+
+    // Assert
+    assert_eq!(counts, [(1, 0), (1, 1), (2, 1)]);
 }

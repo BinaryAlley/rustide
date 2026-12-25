@@ -5,7 +5,7 @@ use std::rc::Rc;
 use gpui::{Action, App, KeyBinding, KeyBindingContextPredicate, Window};
 use rustide_commands::{Command, CommandArguments, CommandId, shortcut_keystrokes};
 
-use crate::CommandDispatcher;
+use crate::{CommandDispatcher, ListUsedLast};
 
 /// A key context that no view has, so that "not in it" holds everywhere.
 const NO_CONTEXT: &str = "RustideNoContext";
@@ -27,6 +27,8 @@ pub struct RunCommandAction {
 /// 2. The one whose context ([`Command::shortcut_context`]) has more terms joined by `&&`, so that a key can mean something else while, say, a list is open in
 ///    the editor.
 /// 3. The one that belongs to views which do not hold the focus.
+///
+/// Commands of lists that share their keys are passed over too, unless theirs is the list that was used last ([ListUsedLast]).
 ///
 /// When all are disabled, the key does nothing here and goes on to the view that has the focus.
 pub fn install_key_bindings(app: &mut App) -> usize {
@@ -73,9 +75,10 @@ fn key_places(command: &Command) -> impl Iterator<Item = (KeyRank, Option<Rc<Key
     [(general, command.shortcut_context.and_then(parsed))].into_iter().chain(preferred)
 }
 
-/// Runs the command of `action`, whose shortcut was pressed in a window. While it is disabled, the next command with the same keys has its turn.
+/// Runs the command of `action`, whose shortcut was pressed in a window. While it is disabled or its keys belong to another list, the next
+/// command with the same keys has its turn.
 pub(crate) fn run_shortcut(action: &RunCommandAction, _: &mut Window, app: &mut App) {
-    if !CommandDispatcher::is_enabled(app, action.command) {
+    if !CommandDispatcher::is_enabled(app, action.command) || !ListUsedLast::takes_keys(app, action.command) {
         app.propagate();
         return;
     }

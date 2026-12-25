@@ -1,12 +1,18 @@
 //! Integration tests for what a [`ColumnList`] with groups needs: rows of another height, indented and bold texts, and filled matches (FINDFILES-033), and
 //! the expanders of the groups, the guide of the rows under them and the heading behind their strip (GODEF-017).
 
-use std::sync::Arc;
+use std::{cell::RefCell, rc::Rc, sync::Arc};
 
-use gpui::{AppContext as _, Bounds, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _, TestAppContext, Window, div, point, px};
+use gpui::{
+    AppContext as _, Bounds, Context, Entity, IntoElement, Modifiers, MouseButton, ParentElement as _, Render, Styled as _, Subscription, TestAppContext,
+    VisualTestContext, Window, div, point, px,
+};
 use rustide_syntax::Classification;
 use rustide_theme::{LogicalPixels, Theme};
-use rustide_user_interface::{ActiveTheme, ColumnList, ColumnListContent, ColumnWidth, ListCell, ListColumn, ListRows, ListSelection, RowExpansion, to_color};
+use rustide_user_interface::{
+    ActiveTheme, ColumnList, ColumnListContent, ColumnListEvent, ColumnListPointerEvent, ColumnWidth, ListCell, ListColumn, ListRows, ListSelection,
+    RowExpansion, to_color,
+};
 use serde_json::json;
 
 /// The rows of a group and of what is in it.
@@ -191,4 +197,127 @@ fn render_when_the_list_has_no_groups_should_draw_no_strip_and_no_guide() {
     assert_eq!(strip, None);
     assert_eq!(starts.map(|start| start.map(|left| left - starts[0].unwrap_or_default())), [Some(px(0.0)), Some(inset), Some(inset)]);
     assert!(quads.iter().all(|quad| quad.background.as_solid() != Some(to_color(theme.colors.list_guide))), "no row has a guide");
+}
+
+/// What the list told about the pointer and whether it told of a selected row.
+type Told = Rc<RefCell<(Vec<ColumnListPointerEvent<usize>>, usize)>>;
+
+/// Returns the rows of a project, a class in it, and two uses of the class, one with the name marked.
+fn nested_content() -> ColumnListContent<Lines> {
+    ColumnListContent {
+        columns: vec![ListColumn { id: "code", heading: "Code", width: ColumnWidth::Rest, has_tooltip: false }],
+        cells: |rows: &Lines, position| {
+            let cell = ListCell::text(rows.0.get(position).copied().unwrap_or_default());
+            vec![match position {
+                0 => cell.bold().with_expansion(RowExpansion::Expanded),
+                1 => cell.bold().with_expansion(RowExpansion::Expanded).at_level(1).with_leading_icon("copy"),
+                2 => cell.under_group().at_level(1).with_found_name(0..5),
+                _ => cell.under_group().at_level(1),
+            }]
+        },
+        full_text: |_, _, _| None,
+    }
+}
+
+/// Opens a window with nested groups whose list has a strip for `depth` levels, and returns the list with what it tells.
+fn nested_window(context: &mut TestAppContext, depth: usize) -> (Entity<ListWindow>, Told, [Subscription; 2], &mut VisualTestContext) {
+    context.update(|app| app.set_global(ActiveTheme(Theme::dark())));
+    let (list_window, window) = context.add_window_view(|_, view_context| {
+        let selection = view_context.new(|_| ListSelection::default());
+        let (selected, focus_handle) = (selection.clone(), view_context.focus_handle());
+        let rows = Lines(Arc::new(["Orchard (2)", "class Shelf (2)", "Shelf first;", "Shelf second;"]));
+        let list = view_context.new(|list_context| {
+            let mut list = ColumnList::new("lines", nested_content(), rows, move |app| selected.read(app), focus_handle).with_groups().with_hovered_rows();
+            list.set_group_depth(depth, list_context);
+            list
+        });
+        ListWindow { list, _selection: selection }
+    });
+    let told = Told::default();
+    let (pointed, selected) = (Rc::clone(&told), Rc::clone(&told));
+    let subscriptions = window.update(|_, app| {
+        let list = list_window.read(app).list.clone();
+        [
+            app.subscribe(&list, move |_, event: &ColumnListPointerEvent<usize>, _| pointed.borrow_mut().0.push(*event)),
+            app.subscribe(&list, move |_, _: &ColumnListEvent<usize>, _| selected.borrow_mut().1 += 1),
+        ]
+    });
+    window.run_until_parked();
+    (list_window, told, subscriptions, window)
+}
+
+/// Covers FINDREF-007, FINDREF-008 and its measurements: a second level of groups moves its expander, its icon, the guide and the code of its rows in by a
+/// step, the heading begins where the code does, and the found name has a fill of its own.
+#[test]
+fn set_group_depth_when_groups_stand_inside_each_other_should_move_all_of_the_inner_level_in() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let theme = Theme::dark();
+    let metrics = &theme.metrics;
+
+    // Act
+    let (_list_window, _told, _subscriptions, window) = nested_window(&mut context, 2);
+
+    // Assert
+    let mut bounds = |name: &'static str| window.debug_bounds(name).unwrap_or_else(|| panic!("{name} is drawn"));
+    let rows = ["lines-row-0", "lines-row-1", "lines-row-2"].map(&mut bounds);
+    let left = |place: Bounds<gpui::Pixels>| f32::from(place.left() - rows[0].left());
+    let step = metrics.list_level_indent.get();
+    let code_left = metrics.list_group_indent.get() + metrics.list_cell_inset.get() + step;
+    let icon = bounds("lines-row-1-code-icon");
+    let texts = ["lines-heading-code-text", "lines-row-2-code-text", "lines-row-3-code-text"].map(&mut bounds);
+    assert_eq!(texts.map(left), [code_left; 3]);
+    assert_eq!(f32::from(bounds("lines-heading-strip").size.width), metrics.list_group_indent.get() + step);
+    assert!(left(icon) > metrics.list_expander_left.get() + step, "the icon stands behind the expander, which is moved in");
+    assert!(left(bounds("lines-row-1-code-text")) < code_left, "the text of a heading begins before the code under it");
+    let (quads, scale) = window.update(|drawn, _| (drawn.painted_quads(), drawn.scale_factor()));
+    let with_color = |color| quads.iter().filter(|quad| quad.background.as_solid() == Some(to_color(color))).map(|quad| quad.bounds).collect::<Vec<_>>();
+    let guide_left = rows[2].left() + px(metrics.list_guide_left.get() + step);
+    assert!(with_color(theme.colors.list_guide).iter().all(|guide| guide.left() == guide_left.scale(scale)), "the guide is moved in");
+    let fills = with_color(theme.colors.found_name_fill);
+    assert_eq!((fills.len(), with_color(theme.colors.search_match_fill).len()), (1, 0));
+    assert!(fills.iter().all(|fill| rows[2].scale(scale).contains(&fill.center())));
+}
+
+/// Covers FINDREF-017: a list whose rows stand in no groups for now has no strip, and its heading begins at the edge.
+#[test]
+fn set_group_depth_when_there_are_no_groups_should_take_the_strip_away() {
+    // Arrange
+    let mut context = TestAppContext::single();
+
+    // Act
+    let (_list_window, _told, _subscriptions, window) = nested_window(&mut context, 0);
+
+    // Assert
+    let (strip, row, heading) =
+        (window.debug_bounds("lines-heading-strip"), window.debug_bounds("lines-row-0"), window.debug_bounds("lines-heading-code-text"));
+    assert_eq!(strip, None);
+    let inset = px(Theme::dark().metrics.list_cell_inset.get());
+    assert_eq!(heading.zip(row).map(|(text, first)| text.left() - first.left()), Some(inset));
+}
+
+/// Covers FINDREF-011 and FINDREF-014: a click on the expander of a group is told as such and selects nothing, a click beside it selects, and the list tells
+/// which row the pointer is on, and when it leaves.
+#[test]
+fn simulate_click_when_an_expander_is_clicked_should_tell_that_and_select_nothing() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let (_list_window, told, _subscriptions, window) = nested_window(&mut context, 2);
+    let expander = window.debug_bounds("icon-chevron-expanded").expect("an expander is drawn").center();
+    let rows = ["lines-row-0", "lines-row-1", "lines-row-2"].map(|name| window.debug_bounds(name).expect("the row is drawn"));
+    let clicked = rows.iter().position(|row| row.contains(&expander)).expect("the expander is in a row");
+
+    // Act
+    window.simulate_mouse_move(rows[2].center(), None, Modifiers::none());
+    window.simulate_mouse_move(point(px(390.0), px(195.0)), None, Modifiers::none());
+    let hovered = std::mem::take(&mut told.borrow_mut().0);
+    window.simulate_mouse_down(expander, MouseButton::Left, Modifiers::none());
+    window.simulate_mouse_up(expander, MouseButton::Left, Modifiers::none());
+    let after_the_expander = told.borrow().clone();
+    window.simulate_click(rows[2].center(), Modifiers::none());
+
+    // Assert
+    assert_eq!(hovered, [ColumnListPointerEvent::RowHovered(Some(2)), ColumnListPointerEvent::RowHovered(None)]);
+    assert!(after_the_expander.0.contains(&ColumnListPointerEvent::ExpanderClicked(clicked)), "{after_the_expander:?}");
+    assert_eq!((after_the_expander.1, told.borrow().1), (0, 1), "only the click beside the expander selects");
 }

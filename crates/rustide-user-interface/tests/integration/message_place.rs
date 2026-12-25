@@ -12,8 +12,8 @@ use std::{
 use gpui::{App, AppContext as _, Entity};
 use rustide_text::{ByteOffset, LineIndex, TextPosition};
 use rustide_user_interface::{
-    DocumentEditorFactory, DocumentEntry, DocumentFocus, DocumentView as _, ErrorListService, OutputService, go_to_place, open_at_name, open_at_place,
-    register_document_editor,
+    DocumentEditorFactory, DocumentEntry, DocumentFocus, DocumentView as _, ErrorListService, OutputService, go_to_name, go_to_place, open_at_name,
+    open_at_place, register_document_editor,
 };
 use rustide_workspace::{EntryPlace, ErrorListEntry, FilePlace, OutputEntry, OutputMessage, Severity, SourcePosition};
 use serde_json::json;
@@ -267,6 +267,23 @@ fn open_at_name_when_the_document_opens_should_put_the_caret_before_the_name_and
     assert_eq!(shell.tabs(), (vec![path.clone()], Some(path)), "the file is open once, and in front");
     assert_eq!(at_name, Some((Some(selected.start..selected.start), Some(selected.start))));
     assert_eq!(at_place, Some((Some(selected.clone()), Some(selected.end))), "a place that is no name keeps the caret at its end");
+}
+
+/// Covers FINDREF-013: going to a name with the focus staying where it is brings its file to the front with the caret before the name, as opening it does.
+#[test]
+fn go_to_name_when_the_focus_stays_should_put_the_caret_before_the_name() {
+    // Arrange
+    let (shell, _) = shell_that_selects(false).expect("the shell can be set up");
+    let path = env::temp_dir().join("Shelf.named");
+    let (name, selected) = shelf_name();
+
+    // Act
+    let outcome = shell.context.update(|app| go_to_name(&shell.documents, &path, name.start, DocumentFocus::Stays, app));
+
+    // Assert
+    assert_eq!(outcome, Ok(()));
+    assert_eq!(shell.tabs(), (vec![path.clone()], Some(path.clone())));
+    assert_eq!(reached_in(&shell, &path), Some((Some(selected.start..selected.start), Some(selected.start))));
 }
 
 /// Covers GODEF-002: a name without a length is a place for the caret, and nothing is selected there.

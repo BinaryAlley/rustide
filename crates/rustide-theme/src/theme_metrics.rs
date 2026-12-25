@@ -838,6 +838,10 @@ pub struct ThemeMetrics {
     pub symbol_results_search_box_width: LogicalPixels,
     /// The column Project of those results (THEMEDARK-339).
     pub symbol_results_project_width: LogicalPixels,
+    /// The width of the Kind column in the Find Symbol Results window (FINDREF-009).
+    pub symbol_results_kind_width: LogicalPixels,
+    /// How far below the pointer the box with the code around a result stands (FINDREF-011).
+    pub symbol_results_box_gap: LogicalPixels,
     /// The box over the editor that finds text, with its borders: as narrow as it can be, which it is at first (specs/search/quick-find.md, as the ones
     /// below).
     pub find_box_width: LogicalPixels,

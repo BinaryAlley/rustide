@@ -8,8 +8,8 @@ use rustide_commands::{CommandError, CommandId, CommandOrigin, Guarded};
 use rustide_text::{TextEdit, TextVersion};
 use rustide_text_search::{TextPattern, quoted};
 use rustide_user_interface::{
-    AgentPermissions, CommandDispatcher, DocumentEdits, DocumentEditsEvent, DocumentFocus, DocumentWell, FileSearchOutcome, FileSearches, NewText, Setting,
-    SettingsRegistry, SharedSearch, SolutionService, StatePart, StateRegistry, TextStep, go_to_place, place_in_document,
+    AgentPermissions, CommandDispatcher, DocumentEdits, DocumentEditsEvent, DocumentFocus, DocumentWell, FileSearchOutcome, FileSearches, ListUsedLast,
+    NewText, Setting, SettingsRegistry, SharedSearch, SolutionService, StatePart, StateRegistry, TextStep, go_to_place, place_in_document,
 };
 use rustide_workspace::EditLog;
 use serde_json::{Value, json};
@@ -38,6 +38,9 @@ use crate::{
     search_round::{RoundStand, SearchRound},
     selected_match::SelectedMatch,
 };
+
+/// What the results are called among the lists whose places F8 goes through (FINDFILES-035).
+pub(crate) const RESULTS_LIST: &str = "find-in-files";
 
 /// How many windows can keep their results at the same time (FINDFILES-037).
 const MOST_KEPT_WINDOWS: usize = 5;
@@ -209,6 +212,7 @@ impl FindInFiles {
                 set_context.notify();
             });
         }
+        ListUsedLast::use_list(context, RESULTS_LIST);
         self.set_used_last(set, context);
     }
 
@@ -231,6 +235,9 @@ impl FindInFiles {
             && let Some(other) = self.used_before.iter().rev().find(|used| used.read(context).is_open).cloned()
         {
             self.set_used_last(&other, context);
+        }
+        if self.open_sets(context).is_empty() {
+            ListUsedLast::leave(context, RESULTS_LIST);
         }
         context.notify();
     }
@@ -633,6 +640,7 @@ impl FindInFiles {
             shown.is_open = true;
             shown.is_kept |= is_kept;
         });
+        ListUsedLast::use_list(context, RESULTS_LIST);
         self.set_used_last(set, context);
         context.notify();
     }
