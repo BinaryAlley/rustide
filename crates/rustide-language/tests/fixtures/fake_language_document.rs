@@ -12,12 +12,12 @@ use parking_lot::Mutex;
 use rustide_text::{ByteOffset, TextChange, TextSnapshot};
 
 use crate::{
-    CompletionItemId, CompletionTrigger, GlobalImports, LanguageDocument, LanguageServiceError, PendingCommit, PendingCompletion, PendingDescription,
-    PendingDiagnostics, PendingHighlights, PendingInformation, PendingInheritanceMargin, PendingReferenceCount, PendingSymbolLocations, SemanticClassification,
-    SymbolRelation,
+    CompletionItemId, CompletionTrigger, FormattingScope, FormattingStyle, FormattingTrigger, GlobalImports, LanguageDocument, LanguageServiceError,
+    PendingCommit, PendingCompletion, PendingDescription, PendingDiagnostics, PendingFormatting, PendingHighlights, PendingInformation,
+    PendingInheritanceMargin, PendingReferenceCount, PendingSymbolLocations, SemanticClassification, SymbolRelation,
     fixtures::fake_language_service::{
-        FakeCall, FakeCallKind, FakeClassifyRequest, FakeCommitRequest, FakeCompleteRequest, FakeCountRequest, FakeHighlightRequest, FakeInformationRequest,
-        FakeInheritanceRequest, FakeLanguageServiceShared, FakeSymbolLocationRequest,
+        FakeCall, FakeCallKind, FakeClassifyRequest, FakeCommitRequest, FakeCompleteRequest, FakeCountRequest, FakeFormatRequest, FakeHighlightRequest,
+        FakeInformationRequest, FakeInheritanceRequest, FakeLanguageServiceShared, FakeSymbolLocationRequest,
     },
 };
 
@@ -101,6 +101,22 @@ impl LanguageDocument for FakeLanguageDocument {
         let mut found = self.shared.lock().diagnostics.clone();
         found.diagnostics.retain(|diagnostic| diagnostic.range.end <= snapshot.length());
         Box::pin(ready(Ok(found)))
+    }
+
+    fn has_formatter(&self) -> bool {
+        self.shared.lock().triggers.is_some()
+    }
+
+    fn formats_after(&self, trigger: FormattingTrigger) -> bool {
+        self.shared.lock().triggers.as_ref().is_some_and(|triggers| triggers.contains(&trigger))
+    }
+
+    fn format(&mut self, snapshot: &TextSnapshot, scope: FormattingScope, style: FormattingStyle) -> PendingFormatting {
+        let mut shared = self.shared.lock();
+        let answer = (!shared.is_held(FakeCallKind::Format)).then(|| Ok(shared.formatted(snapshot)));
+        let call = shared.format_calls.len();
+        shared.format_calls.push(FakeCall::new(self.document, FakeFormatRequest { snapshot: snapshot.clone(), scope, style }, answer));
+        Box::pin(FakeAnswer { shared: Arc::clone(&self.shared), calls: FakeLanguageServiceShared::format_calls_mut, call })
     }
 
     fn find_symbol_locations(&mut self, snapshot: &TextSnapshot, position: ByteOffset, relation: SymbolRelation) -> PendingSymbolLocations {

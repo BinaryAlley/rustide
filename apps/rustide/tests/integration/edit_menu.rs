@@ -88,8 +88,8 @@ const SUBMENU_ROWS: [(&str, &[Row]); 8] = [
     (
         "Advanced",
         &[
-            Row::Red("edit.format-document", "Format Document", Some("Ctrl+E, D"), None),
-            Row::Red("edit.format-selection", "Format Selection", Some("Ctrl+E, F"), None),
+            Row::Runs("edit.format-document", "Format Document", Some("Ctrl+E, D"), None),
+            Row::Runs("edit.format-selection", "Format Selection", Some("Ctrl+E, F"), None),
             Row::Red("edit.tabify-selected-lines", "Tabify Selected Lines", None, None),
             Row::Red("edit.untabify-selected-lines", "Untabify Selected Lines", None, None),
             Row::Runs("edit.make-uppercase", "Make Uppercase", Some("Ctrl+Shift+U"), None),

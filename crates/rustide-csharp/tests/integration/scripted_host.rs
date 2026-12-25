@@ -71,6 +71,13 @@ impl ScriptedHost {
         serde_json::from_value::<MessageToHost>(json!({ "type": "diagnosticsRequest", "body": { "requestId": 1, "path": "a.cs", "version": 1 } })).is_ok()
     }
 
+    /// Returns whether this build's protocol has the request to format. Where it does not, no test can wait for one.
+    pub(crate) fn is_format_request_known() -> bool {
+        let style = json!({ "indentSize": 4, "tabSize": 4, "usesTabs": false, "lineEnding": "\n" });
+        let body = json!({ "requestId": 1, "path": "a.cs", "version": 1, "scope": { "kind": "document" }, "style": style });
+        serde_json::from_value::<MessageToHost>(json!({ "type": "formatRequest", "body": body })).is_ok()
+    }
+
     /// Returns what starts this host. Each start says at once that the host is ready.
     pub(crate) fn connector(&self) -> impl Fn() -> Result<HostConnection, WorkspaceError> + Send + Sync + use<> + 'static {
         let state = Arc::clone(&self.state);

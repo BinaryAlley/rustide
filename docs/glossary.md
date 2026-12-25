@@ -74,6 +74,9 @@ this list (see `docs/technical/templates/RustConventions.md`).
   must not see, such as preprocessor directives and inactive code, and finer spans inside the query's spans.
 - **Diagnostic**: an error, a warning or a message of the compiler about a place in a text (`Diagnostic`), drawn as a wavy
   line. It moves along with edits until the language service has looked at the text again.
+- **Formatting** code: putting its white space where the style wants it. The **formatting scope** (`FormattingScope`) is what
+  is to be formatted, the **formatting style** (`FormattingStyle`) how white space is written, and a **formatting trigger**
+  (`FormattingTrigger`) something typed or pasted after which code is formatted without being asked.
 - **Inactive code**: code that conditional compilation leaves out, shown dimmed.
 - **Display row**: a row the editor shows, counted from 0 (`DisplayRow`). Rows differ from lines where collapsed
   regions hide lines; the **display map** turns one into the other.

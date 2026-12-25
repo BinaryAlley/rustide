@@ -5,6 +5,7 @@ mod change_tracking;
 mod changed_knowledge;
 mod changes_put_in_place;
 mod closed_documents;
+mod code_formatting;
 mod completion_list_view;
 mod corner_box;
 mod csharp_options;

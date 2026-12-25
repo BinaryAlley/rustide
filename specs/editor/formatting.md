@@ -34,7 +34,8 @@ Each requirement names its source: **observed**, **documented** (public document
 - **FORMAT-004** — **Format Selection** (observed) changes only the selected lines, with the indentation the code around them asks
   for; the lines before and after stay as they are, however bad they are. In a line that is selected in part only the selected
   part changes. *With nothing selected* the product changed only the code directly at the caret (the space behind the `foreach`
-  on the next line, with the caret at a line's end). Rustide formats the line of the caret then (decision).
+  on the next line, with the caret at a line's end). Rustide formats the line of the caret then (decision). *With several
+  selections* the main one counts (decision).
 - **FORMAT-005** — **Only what differs is replaced** (decision; AGENTS.md rules 25 and 46): the change is a list of small edits, so
   marks, breakpoints and the positions of other results keep their places, and the change bar marks only lines that
   changed (the last observed).
@@ -60,11 +61,13 @@ Each requirement names its source: **observed**, **documented** (public document
 - **FORMAT-007** — **Left alone** (observed):
   - blank lines, also several one after the other;
   - line breaks inside a statement: no line is joined and none is broken for its length;
+  - one exception comes from Roslyn and is passed on as it is: a statement behind a `/* */` comment that begins the line goes to a line of its own, though not when a `;` formats the statement while it is typed (decision, 2026-12-25);
   - two statements in one line, `int aligned = 1; int other = 2;`, and a block in one line, `{ first += i; }`;
   - the indentation of a statement's or a parameter list's following lines (parameters that stood on lines of their own kept
     their places);
   - an initializer over several lines: the `{` stays at the end of the line, and its lines are neither moved nor spaced;
-  - the second and later lines of a `/* */` comment, and all text in strings, also over several lines;
+  - the second and later lines of a `/* */` comment, and all text in strings, also over several lines; the comment's first
+    line is indented as code is;
   - names, order of members and using directives, and braces that are missing. That is code cleanup, not formatting.
 - **FORMAT-008** — **Code with errors** (observed) is formatted as far as it is understood: in a file with a missing operand
   and a missing `)`, all the rest was put in order, and only the line at the missing `)` got an odd indentation. No message
@@ -72,7 +75,8 @@ Each requirement names its source: **observed**, **documented** (public document
 - **FORMAT-009** — **The style** comes from, the first that says something counting (documented): the `.editorconfig` files
   that apply to the file; the options OPTCSHARP-003 and OPTCSHARP-007 to OPTCSHARP-010; their defaults. Until those pages
   exist Rustide uses the values listed there, which are the ones observed here (decision). Line ends of new lines are
-  those of the document (decision).
+  those of the document (decision). The frontend follows an `.editorconfig` for the indentation itself, so the sizes that it sends are the ones
+  that count (FORMAT-019); the host takes everything else from the files, and nothing about line ends.
 
 ### While typing
 
@@ -113,12 +117,49 @@ Each requirement names its source: **observed**, **documented** (public document
   "Formatting...". When it fails, nothing changes and the status bar says why. A change of the text meanwhile cancels the
   request. An agent gets the same outcomes.
 - **FORMAT-017** — **Automation** (decision). The state of a document needs nothing new: agents read the text. Each command
-  answers with the number of lines that changed. The formatting while typing follows an agent's typed text as it does the
-  user's, and not a text that an agent puts in as a whole.
+  answers with the number of lines that changed: it returns the number of its operation at once, and the state
+  `editor.formatting` has the last ten operations, each with its `status` (`running`, `finished`, `cancelled` or `failed`), its
+  `changedLineCount` when it is finished and its `message` when it failed. The status bar says the same in words. The formatting while typing follows an agent's typed text as it does the
+  user's, and not a text that an agent puts in as a whole: a single character is typed, a longer text is put in.
 - **FORMAT-018** — **Settings that come with this feature** (decision; AGENTS.md rule 57): the five of FORMAT-010 on the page
   Text Editor > C# > Code Style > Formatting > General. The pages Indentation, New Lines, Spacing and Wrapping
   (OPTCSHARP-007 to OPTCSHARP-010) are a round of their own, and so is reading `.editorconfig` if the language host does not do it
   by itself.
+
+### Messages of the language host
+
+All of this is a decision (AGENTS.md rules 25, 26 and 48). Places are UTF-16 offsets, as everywhere in the protocol.
+
+- **FORMAT-019** — `formatRequest` asks for the edits that format code of an open document. It has `requestId`, `path`, `version`,
+  - `scope`, whose `kind` is one of
+    - `document`: the whole text;
+    - `range`, with `start` and `end`: the selection of FORMAT-004. For an empty selection the frontend sends the line of the caret,
+      without its line break;
+    - `pasted`, with `start` and `end`: the text that was pasted, as it stands in this version;
+    - `typed`, with `character` and `end`: the character typed last, one of `;`, `}`, `{` and a line feed for Enter, and the offset
+      directly behind it. For Enter that is the caret's place, behind the new line's indentation. The host decides which code belongs to it (FORMAT-010) and answers without
+      edits where nothing is formatted (FORMAT-011, FORMAT-015);
+  - `style`, with `indentSize` and `tabSize`, both from 1 to 64, `usesTabs`, and `lineEnding`, one of `\n`, `\r\n` and `\r`. They are what the
+    editor uses for this document (EDITOR-030, EDITOR-067). What an `.editorconfig` says about other things is the host's to find.
+- **FORMAT-020** — `formatResponse` has `requestId` and an `outcome`, whose `kind` is one of:
+  - `formatted`, with `edits`, in order and not overlapping, in the offsets of the version that the request named. None means that nothing
+    has to change;
+  - `cancelled`, also for a version that the host does not have and for a document that is not open;
+  - `failed`, with a `message`.
+- **FORMAT-021** — **Requests that make no sense**: a scope that ends before it starts, that is not inside the text or lies inside a
+  character, a `character` other than the four, a size out of its limits or a line ending that is none of the three is answered with
+  `failed`. The host goes on. When another character than the named one stands before `end` (for Enter: before the spaces and tabs there), the
+  answer is `formatted` without edits.
+- **FORMAT-022** — **Only white space changes**, which here is spaces, tabs, CR and LF and nothing else. The host leaves out an edit that would change
+  another character, such as a space that does not break a line, so that the rest can be formatted. The frontend applies an answer as a whole or not at all. It refuses one with an edit that does not fit
+  the text of its version, that overlaps another or is out of order, that lies inside a character, or that changes anything but white space: leaving
+  spaces, tabs and line breaks aside, the replaced text and the new one must be the same. The text stays as it is then, and the
+  status bar says that the code could not be formatted. While typing nothing is said; the log has the reason.
+  - An edit is left out whole, so the indentation of the next line can be left out with it. For Enter any of the three line endings stands before the indentation
+    (decision, 2026-12-25).
+- **FORMAT-023** — **When the answer comes late.** The answer for a command is dropped when the text has changed since (FORMAT-016). One for typing or
+  pasting is mapped forward when all changes since lie outside the lines that it edits, and dropped otherwise (FORMAT-014). There is at most
+  one request for typing under way in a document: a new one cancels it. An answer nobody asked for is ignored.
 
 ## Measurements
 
