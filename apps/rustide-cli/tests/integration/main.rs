@@ -28,6 +28,7 @@ mod later_work_over_mcp;
 mod mcp_server;
 mod mcp_session;
 mod mcp_switch;
+mod memory_profiler_over_mcp;
 mod new_files_over_mcp;
 mod output_over_mcp;
 mod peek_definition_limits_over_mcp;

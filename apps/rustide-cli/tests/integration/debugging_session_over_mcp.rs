@@ -3,7 +3,7 @@
 //! is a fake. What an agent may not do while the permission is off is tested beside this file (`debugging_over_mcp.rs`).
 
 use std::{
-    fs,
+    fs, iter,
     path::{Path, PathBuf},
     thread,
     time::{Duration, Instant},
@@ -19,7 +19,7 @@ use rustide_debug_adapter::{
 };
 use rustide_host_protocol::StartTarget;
 use rustide_user_interface::{CommandDispatcher, fixtures::expect_other_threads};
-use rustide_workspace::fixtures::FakeHostProgram;
+use rustide_workspace::fixtures::{FakeHostProgram, FakeMemoryProfiler};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -31,8 +31,8 @@ use crate::{
 /// How long a test waits for what other threads and programs do: the language host, the process of the build and the debugger.
 const WAIT_LIMIT: Duration = Duration::from_secs(20);
 
-/// The options pages of MCP with the setting that the user ticks on each, so that agents may run programs: the main switch and the permission.
-const SWITCHES: [(&str, &str); 2] = [("mcp.general", "mcp.enabled"), ("mcp.dangerous-actions", "mcp.allow-run-and-profile-programs")];
+/// The setting of the permission Run Programs.
+pub(crate) const RUN_PROGRAMS_SETTING: &str = "mcp.allow-run-and-profile-programs";
 
 /// The text of the source file in which the program of Zeta pauses. Its seventh and eighth line are statements that begin at the ninth column.
 const CART: &str = "namespace Zeta;\n\nclass Cart\n{\n    decimal Total()\n    {\n        var total = Sum(prices);\n        return total;\n    }\n}\n";
@@ -44,8 +44,8 @@ const SEVENTH: [u32; 4] = [7, 9, 7, 33];
 const EIGHTH: [u32; 4] = [8, 9, 8, 22];
 
 /// A real workbench with the solution of the program Zeta open, whose builds succeed and whose debugger is a fake, and an agent that reaches it through MCP
-/// after the user has turned MCP and Run Programs on by hand.
-struct DebuggingAgent {
+/// after the user has turned MCP and permissions on by hand.
+pub(crate) struct DebuggingAgent {
     /// The folder of the solution, which lives as long as this value.
     _folder: TempDir,
     /// The program that stands for the language host and for the process of a build.
@@ -60,15 +60,27 @@ struct DebuggingAgent {
     client: ChannelAutomationClient,
     /// The debugger of every session.
     fake_adapter: FakeDebugAdapter,
+    /// The computer whose programs the Memory Profiler reaches: none, until a test adds some.
+    pub(crate) computer: FakeMemoryProfiler,
 }
 
 impl DebuggingAgent {
-    /// Sets everything up, and turns MCP and Run Programs on as the user does: in the options window, on the page of each, and with OK.
+    /// Sets everything up, and turns MCP and Run Programs on as [`Self::with_permissions_on`] does.
     ///
     /// # Errors
     ///
     /// Returns what could not be set up, or that the user could not turn the permission on.
     fn with_run_programs_on() -> Result<Self, String> {
+        Self::with_permissions_on(&[RUN_PROGRAMS_SETTING])
+    }
+
+    /// Sets everything up, and turns MCP and the permissions with the settings `permissions` on as the user does: in the options window, on the page of each,
+    /// and with OK.
+    ///
+    /// # Errors
+    ///
+    /// Returns what could not be set up, or that the user could not turn a permission on.
+    pub(crate) fn with_permissions_on(permissions: &[&str]) -> Result<Self, String> {
         let folder = tempfile::tempdir().map_err(|error| error.to_string())?;
         let (solution, project) = (folder.path().join("Shop.slnx"), folder.path().join("Zeta").join("Zeta.csproj"));
         fs::create_dir_all(folder.path().join("Zeta")).map_err(|error| error.to_string())?;
@@ -81,17 +93,21 @@ impl DebuggingAgent {
         let fake_adapter = FakeDebugAdapter::answering();
         let context = TestAppContext::single();
         expect_other_threads(&context);
+        let computer = FakeMemoryProfiler::new();
+        let profiler = computer.start();
+        let (options, connector) = (host.launch_options(), fake_adapter.connector());
         let workbench = context
-            .update(|app| Workbench::create_with_debugger(app, host.launch_options(), git_that_reads_nothing(), fake_adapter.connector()))
+            .update(|app| Workbench::create_with_debugger_and_profiler(app, options, git_that_reads_nothing(), connector, move || profiler))
             .map_err(|error| error.to_string())?;
         open_solution_as_a_person(&context, &workbench, &solution).map_err(|outcome| format!("the solution does not open: {outcome:?}"))?;
         let (client, answering) = context.update(start_automation);
         answering.detach();
-        let agent = Self { _folder: folder, _host: host, project, context, _workbench: workbench, client, fake_adapter };
+        let agent = Self { _folder: folder, _host: host, project, context, _workbench: workbench, client, fake_adapter, computer };
         if !agent.wait_until(|waiting| waiting.call("state_debug_startup-items").0.get("itemCount") == Some(&json!(1))) {
             return Err("the solution has no program that can be started".to_owned());
         }
-        for (page, setting) in SWITCHES {
+        let switches = permissions.iter().map(|setting| ("mcp.dangerous-actions", *setting));
+        for (page, setting) in iter::once(("mcp.general", "mcp.enabled")).chain(switches) {
             let steps =
                 [("tools.options", vec![("page", page)]), ("options.set-value", vec![("setting", setting), ("value", "true")]), ("options.accept", vec![])];
             for (id, pairs) in steps {
@@ -113,12 +129,12 @@ impl DebuggingAgent {
     }
 
     /// Calls the MCP tool `name` as the agent, and returns its result and whether it is an error.
-    fn call(&self, name: &str) -> (Value, bool) {
+    pub(crate) fn call(&self, name: &str) -> (Value, bool) {
         self.call_with(name, &json!({}))
     }
 
     /// Calls the MCP tool `name` with `arguments` as the agent, and returns its result and whether it is an error.
-    fn call_with(&self, name: &str, arguments: &Value) -> (Value, bool) {
+    pub(crate) fn call_with(&self, name: &str, arguments: &Value) -> (Value, bool) {
         let responses = mcp_session(&self.context, &self.client, Vec::new(), &[tool_call(1, name, arguments)]);
         self.context.run_until_parked();
         tool_result(responses.first())
@@ -137,7 +153,7 @@ impl DebuggingAgent {
     }
 
     /// Returns the state `debug.session` as the agent reads it.
-    fn session(&self) -> Value {
+    pub(crate) fn session(&self) -> Value {
         self.call("state_debug_session").0
     }
 
@@ -152,7 +168,7 @@ impl DebuggingAgent {
     }
 
     /// Lets what waits happen and time pass until `is_done` holds, which depends on other threads and programs, and returns whether it ever does.
-    fn wait_until(&self, is_done: impl Fn(&Self) -> bool) -> bool {
+    pub(crate) fn wait_until(&self, is_done: impl Fn(&Self) -> bool) -> bool {
         let deadline = Instant::now() + WAIT_LIMIT;
         loop {
             self.context.run_until_parked();
@@ -181,7 +197,7 @@ impl DebuggingAgent {
     /// # Errors
     ///
     /// Returns what did not happen.
-    fn start_debugging(&self) -> Result<((Value, bool), FakeDebuggedProgram), String> {
+    pub(crate) fn start_debugging(&self) -> Result<((Value, bool), FakeDebuggedProgram), String> {
         let starting = self.call("command_debug_start");
         if !self.wait_until(|waiting| waiting.fake_adapter.start_count() > 0) {
             return Err(format!("no debugger was started: {starting:?}, {}", self.newest_start()));

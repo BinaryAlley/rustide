@@ -4883,6 +4883,7 @@ dependencies = [
  "rustide-host-protocol",
  "rustide-language",
  "rustide-platform",
+ "rustide-process-diagnostics",
  "rustide-testkit",
  "rustide-text",
  "rustide-user-interface",

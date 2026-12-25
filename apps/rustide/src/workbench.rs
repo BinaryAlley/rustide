@@ -72,12 +72,15 @@ impl Workbench {
     /// Returns an error when a command or state is registered twice, which means this was called twice, or when the C#
     /// grammar and its highlight query do not load together.
     pub fn create_with_git(app: &mut App, host_options: HostLaunchOptions, git_options: GitServiceOptions) -> anyhow::Result<Self> {
-        Self::create_with_build_options(app, host_options, git_options, convert::identity)
+        Self::create_with_build_options(app, host_options, git_options, convert::identity, real_profiler)
     }
 
     /// Sets up the services as [`Workbench::create_with_git`] does, with the debugger of each debugging session reached over the connection that `connect`
     /// returns, instead of the debugger that stands beside Rustide: for tests that start no real debugger. `connect` is called on a background thread, once
     /// for each session.
+    ///
+    /// Such a debugger makes up the numbers of its processes, and the Memory Profiler here reaches real ones. A test that takes snapshots uses
+    /// [`Workbench::create_with_debugger_and_profiler`].
     ///
     /// # Errors
     ///
@@ -88,16 +91,33 @@ impl Workbench {
         git_options: GitServiceOptions,
         connect: impl Fn() -> Result<AdapterConnection, DebugAdapterError> + Send + Sync + 'static,
     ) -> anyhow::Result<Self> {
-        Self::create_with_build_options(app, host_options, git_options, |build_options| build_options.with_debugger_connection(connect))
+        Self::create_with_build_options(app, host_options, git_options, |build_options| build_options.with_debugger_connection(connect), real_profiler)
+    }
+
+    /// Sets up the services as [`Workbench::create_with_debugger`] does, with the profiler that `start_profiler` returns in place of the one that reaches the
+    /// programs of this computer, so that no made-up number of a process leads to a real one. It is called when the Memory Profiler is first needed.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error of [`Workbench::create_with_git`].
+    pub fn create_with_debugger_and_profiler(
+        app: &mut App,
+        host_options: HostLaunchOptions,
+        git_options: GitServiceOptions,
+        connect: impl Fn() -> Result<AdapterConnection, DebugAdapterError> + Send + Sync + 'static,
+        start_profiler: impl FnOnce() -> MemoryProfiler + 'static,
+    ) -> anyhow::Result<Self> {
+        Self::create_with_build_options(app, host_options, git_options, |build_options| build_options.with_debugger_connection(connect), start_profiler)
     }
 
     /// Sets up the services as [`Workbench::create_with_git`] says, with builds, starts and debugging sessions run as `configure` makes of the options
-    /// that this workbench would use.
+    /// that this workbench would use, and with the profiler that `start_profiler` returns.
     fn create_with_build_options(
         app: &mut App,
         host_options: HostLaunchOptions,
         git_options: GitServiceOptions,
         configure: impl FnOnce(BuildOptions) -> BuildOptions,
+        start_profiler: impl FnOnce() -> MemoryProfiler + 'static,
     ) -> anyhow::Result<Self> {
         app.set_global(ActiveTheme(Theme::dark()));
         app.set_global(StatusMessage::default());
@@ -138,7 +158,7 @@ impl Workbench {
         register_variables_windows(app, &documents, &docking)?;
         // It follows the debugging sessions by itself.
         register_diagnostic_tools_window(app, &docking)?;
-        let memory_profiler = register_memory_profiler(app, &solution, &documents, || MemoryProfiler::start(env::temp_dir()))?;
+        let memory_profiler = register_memory_profiler(app, &solution, &documents, start_profiler)?;
         register_test_explorer(app, &solution, &docking, TestExplorerOptions::new(host_options))?;
         let find_in_files = FindInFiles::create(&solution, &documents, app)?;
         register_find_windows(&find_in_files, &docking, app)?;
@@ -152,6 +172,11 @@ impl Workbench {
         tracing::debug!(bound, "key bindings installed");
         Ok(Self { solution, explorer, docking, documents, git, memory_profiler })
     }
+}
+
+/// Starts the profiler that reaches the programs of this computer.
+fn real_profiler() -> MemoryProfiler {
+    MemoryProfiler::start(env::temp_dir())
 }
 
 /// Returns where Rustide's console host stands, under which the console programs that it starts run: `rustide-cli` beside this executable, which may be
