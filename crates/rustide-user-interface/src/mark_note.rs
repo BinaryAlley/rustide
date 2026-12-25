@@ -16,14 +16,14 @@ use rustide_commands::CommandId;
 /// # What it gets
 ///
 /// - The icon behind the end of the line, before the words of [`crate::MarkWords`]. It moves with the text, and a collapsed line shows none.
-/// - The window below the line, or above it without room below, over the pane that has the focus, with a tip that leads to the icon. It goes out of view with the
-///   line, unless it is pinned. It takes the pointer from the text beneath it.
+/// - The window below the line, or above it without room below, over the pane that has the focus, with a tip that leads to the icon. It goes out of view with
+///   the line, unless it is pinned. It takes the pointer from the text beneath it.
 /// - A key context in the text while the window is open, for the key that closes it. It is the outermost: what else is open in the text takes its keys first.
 ///
 /// # What it may rely on
 ///
 /// The keyboard focus stays in the text. Taking the marks away takes the note away.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MarkNote {
     /// The name of the icon.
     pub icon: &'static str,
@@ -36,7 +36,7 @@ pub struct MarkNote {
 }
 
 /// The open window of a [`MarkNote`].
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NoteWindow {
     /// What draws the window. It redraws itself when what it shows changes.
     pub view: AnyView,

@@ -11,8 +11,8 @@ use std::{
 use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global, Subscription, Task};
 use rustide_commands::{CommandOrigin, Guarded};
 use rustide_debug_adapter::{
-    ANSWER_TIME_LIMIT, CallFrame, CallFrameId, DebugAdapterClient, DebugAdapterEvent, ExceptionBreaks, OutputCategory, PauseReason, SourceFile, ThrownException,
-    VariableSetId, has_symbols,
+    ANSWER_TIME_LIMIT, CallFrame, CallFrameId, DebugAdapterClient, DebugAdapterEvent, ExceptionBreaks, OutputCategory, PauseReason, SourceFile,
+    ThrownException, VariableSetId, has_symbols,
 };
 use rustide_platform::{PathDestination, can_be_local_file};
 use rustide_workspace::{
@@ -89,8 +89,8 @@ impl Global for MainDebug {}
 ///   change. The service keeps them, for a session that goes on and for every later one. Without such a feature a program pauses only at exceptions that
 ///   nothing handles (DEBUGRUN-063, DEBUGRUN-065).
 /// - [`DebugService::thrown_exception`] tells the exception that the program is paused at, or why the debugger did not tell it, and the observers hear of it. A
-///   feature that has something to tell at the statement of the pause gives it with [`DebugService::set_pause_note`]. Whoever marks that statement puts the note
-///   there. It belongs to the pause and is gone with it (DEBUGRUN-060).
+///   feature that has something to tell at the statement of the pause gives it with [`DebugService::set_pause_note`]. Whoever marks that statement puts the
+///   note there. It belongs to the pause and is gone with it (DEBUGRUN-060).
 ///
 /// The service registers no command. The commands of a session belong to the feature that starts programs, which runs them through this service
 /// (DEBUGRUN-075).
@@ -319,8 +319,8 @@ impl DebugService {
         session.exception().map(Ok).or_else(|| session.untold_exception().map(Err))
     }
 
-    /// Returns what the debugger said of the pause that the program is in, if anything. It can hold the message of an exception, so an agent needs the permission
-    /// [`READ_PROGRAM_OUTPUT`] for it (DEBUGRUN-082).
+    /// Returns what the debugger said of the pause that the program is in, if anything. It can hold the message of an exception, so an agent needs the
+    /// permission [`READ_PROGRAM_OUTPUT`] for it (DEBUGRUN-082).
     pub fn pause_text(&self) -> Option<&str> {
         if let DebugSessionState::Paused { text, .. } = self.session()?.state() { text.as_deref() } else { None }
     }

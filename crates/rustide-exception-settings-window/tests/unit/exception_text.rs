@@ -51,7 +51,8 @@ fn of_exception_when_there_are_inner_ones_should_tell_them_from_the_outermost_to
     let text = ExceptionText::of_exception(&thrown(ExceptionBreakMode::Unhandled, outermost));
 
     // Assert
-    let expected = "Shop.App.CartException: 'the cart is broken'\nInner exception: Shop.App.PriceException: 'no price'\nInner exception: System.FormatException";
+    let expected =
+        "Shop.App.CartException: 'the cart is broken'\nInner exception: Shop.App.PriceException: 'no price'\nInner exception: System.FormatException";
     assert_eq!(text.parts, [expected]);
     assert_eq!(text.parts.first().and_then(|part| part.get(..text.bold_length)), Some("Shop.App.CartException:"));
     assert_eq!((text.type_name.as_deref(), text.module.as_deref()), (Some("Shop.App.CartException"), Some("Shop.App")));
@@ -114,5 +115,6 @@ fn of_reason_when_the_debugger_did_not_tell_should_say_why_and_what_it_said_of_t
         // Assert
         assert_eq!((text.heading, text.parts.concat().as_str(), text.details.as_str()), ("Exception Thrown", expected, expected));
         assert_eq!((text.type_name, text.module, text.listed_as, text.is_type_checked), (None, None, None, false));
+        assert_eq!(text.reason.as_deref(), Some("It is too long."));
     }
 }

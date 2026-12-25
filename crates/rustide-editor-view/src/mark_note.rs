@@ -69,8 +69,8 @@ impl EditorView {
         Some(area.child(drawn).into_any_element())
     }
 
-    /// Returns the open window of the note with its tip, below the line or above it when there is no room below, or `None` while none is open or its line is out
-    /// of view and it is not pinned.
+    /// Returns the open window of the note with its tip, below the line or above it when there is no room below, or `None` while none is open or its line is
+    /// out of view and it is not pinned.
     pub(crate) fn render_note_window(&self, theme: &Theme, window: &Window) -> Option<AnyElement> {
         let model = self.model()?;
         let (note, place) = self.placed_window(model, theme)?;

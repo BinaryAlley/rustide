@@ -22,6 +22,8 @@ pub(crate) struct ExceptionText {
     pub(crate) heading: &'static str,
     /// The text, in parts of at most [`PART_LENGTH`] characters. There is at least one.
     pub(crate) parts: Vec<SharedString>,
+    /// Why the debugger did not tell the exception, or `None` when it did.
+    pub(crate) reason: Option<SharedString>,
     /// How many bytes at the beginning of the first part are the type with its colon.
     pub(crate) bold_length: usize,
     /// The full name of the type, cut off when it is long; `None` when the debugger did not tell it.
@@ -51,6 +53,7 @@ impl ExceptionText {
                 ExceptionBreakMode::UserUnhandled => "Exception Unhandled in User Code",
                 ExceptionBreakMode::Always | ExceptionBreakMode::Never => THROWN,
             },
+            reason: None,
             bold_length: parts.first().map_or(0, |first| bold_length.min(first.len())),
             parts,
             listed_as: TypeName::parse(&thrown.details.full_type_name).ok(),
@@ -63,10 +66,12 @@ impl ExceptionText {
 
     /// Returns what the window says when the debugger did not tell the exception because of `reason`, with `pause_text`, what it said of the pause.
     pub(crate) fn of_reason(reason: &str, pause_text: Option<&str>) -> Self {
-        let said = pause_text.map(|text| format!("\n{}", one_line(text))).unwrap_or_default();
-        let details = format!("{}{said}", clean(reason));
+        let said = pause_text.map_or_default(|text| format!("\n{}", one_line(text)));
+        let why = one_line(reason);
+        let details = format!("{why}{said}");
         Self {
             heading: THROWN,
+            reason: told(&why),
             parts: parts_of(&details),
             bold_length: 0,
             type_name: None,

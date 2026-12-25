@@ -1,8 +1,11 @@
 //! How the [`ExceptionWindow`] is drawn (DEBUGRUN-061, DEBUGRUN-062, THEMEDARK-760, THEMEDARK-762).
 
+use std::rc::Rc;
+
 use gpui::{
     AnyElement, App, Bounds, Context, Div, FontWeight, HighlightStyle, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, ParentElement as _,
-    Render, SharedString, Stateful, StatefulInteractiveElement as _, Styled, StyledText, Window, canvas, div, fill, point, prelude::FluentBuilder as _, px, size,
+    Render, SharedString, Stateful, StatefulInteractiveElement as _, Styled, StyledText, Window, canvas, div, fill, point, prelude::FluentBuilder as _, px,
+    size,
 };
 use rustide_commands::{CommandArguments, CommandId};
 use rustide_theme::Theme;
@@ -10,9 +13,7 @@ use rustide_user_interface::{ActiveTheme, CommandDispatcher, ToolbarButton, outl
 
 use crate::{
     exception_window::{ExceptionWindow, ShownException},
-    exception_window_commands::{
-        CLOSE_WINDOW, COPY_DETAILS, SET_SIZE, SHOW_PART, TOGGLE_BREAK, TOGGLE_MODULE, TOGGLE_PIN, TOGGLE_SETTINGS, VIEW_DETAILS,
-    },
+    exception_window_commands::{CLOSE_WINDOW, COPY_DETAILS, SET_SIZE, SHOW_PART, TOGGLE_BREAK, TOGGLE_MODULE, TOGGLE_PIN, TOGGLE_SETTINGS, VIEW_DETAILS},
     window_commands::{EDIT_CONDITIONS, SHOW_EXCEPTION_SETTINGS},
 };
 
@@ -28,7 +29,7 @@ impl Render for ExceptionWindow {
         let (colors, metrics) = (&theme.colors, &theme.metrics);
         let inset = to_pixels(metrics.exception_window_inset);
         let room = window.viewport_size();
-        let bounds = self.bounds.clone();
+        let bounds = Rc::clone(&self.bounds);
         // The border, which belongs to the size, is around the recorder.
         let recorder = canvas(move |area, _, _| bounds.set(Some(area.dilate(px(1.0)))), |_, (), _, _| {}).absolute().inset_0();
         let whole = div()
@@ -146,7 +147,11 @@ fn settings_part(shown: &ShownException, breaks: bool, theme: &Theme, app: &App)
     let is_open = shown.are_settings_open;
     let arrow = triangle(
         move |area: Bounds<_>| {
-            if is_open { [area.top_right(), area.bottom_right(), area.bottom_left()] } else { [area.origin, point(area.right(), area.center().y), area.bottom_left()] }
+            if is_open {
+                [area.top_right(), area.bottom_right(), area.bottom_left()]
+            } else {
+                [area.origin, point(area.right(), area.center().y), area.bottom_left()]
+            }
         },
         to_color(theme.colors.text_primary),
     );
@@ -162,9 +167,11 @@ fn settings_part(shown: &ShownException, breaks: bool, theme: &Theme, app: &App)
         .child(div().flex_none().size(inset).child(arrow.size_full()))
         .child("Exception Settings");
     let contents = is_open.then(|| {
-        let module = shown.text.module.as_ref().map(|module| {
-            div().pl(inset + inset).child("Except when thrown from:").child(check_row(TOGGLE_MODULE, false, module.clone(), theme, app))
-        });
+        let module = shown
+            .text
+            .module
+            .as_ref()
+            .map(|module| div().pl(inset + inset).child("Except when thrown from:").child(check_row(TOGGLE_MODULE, false, module.clone(), theme, app)));
         div()
             .pl(inset + inset)
             .child(check_row(TOGGLE_BREAK, breaks, "Break when this exception type is thrown".into(), theme, app))
@@ -180,7 +187,8 @@ fn check_row(command: CommandId, is_checked: bool, label: SharedString, theme: &
     let side = theme.metrics.exception_window_check_box;
     let is_implemented = CommandDispatcher::is_implemented(app, command);
     let red = colors.not_implemented_text;
-    let (outline, mark, text) = if is_implemented { (colors.dialog_check_box_outline, colors.dialog_check_box_mark, colors.text_primary) } else { (red, red, red) };
+    let (outline, mark, text) =
+        if is_implemented { (colors.dialog_check_box_outline, colors.dialog_check_box_mark, colors.text_primary) } else { (red, red, red) };
     let name = || format!("{command}-box");
     div()
         .id(SharedString::from(name()))

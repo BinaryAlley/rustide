@@ -258,8 +258,7 @@ fn newest_with_source(frames: &[CallFrame]) -> Option<usize> {
 /// Lets the call of each frame that is made the current one show in `documents`, and the next statement with `next_statement` when it is the newest frame.
 pub(crate) fn follow_current_frame(app: &mut App, documents: &Entity<DocumentWell>, next_statement: Entity<NextStatementService>) {
     let debug = DebugService::global(app);
-    let service =
-        app.new(|_| CurrentCallService { documents: documents.clone(), debug: debug.clone(), next_statement, shown: None, looked_for_in: None });
+    let service = app.new(|_| CurrentCallService { documents: documents.clone(), debug: debug.clone(), next_statement, shown: None, looked_for_in: None });
     let (choosing, following) = (service.clone(), service.clone());
     app.subscribe(&debug, move |_, chosen: &ChosenFrame, chosen_app| choosing.update(chosen_app, |this, context| this.show(*chosen, context))).detach();
     app.observe(&debug, move |_, observer_app| following.update(observer_app, CurrentCallService::follow_session)).detach();

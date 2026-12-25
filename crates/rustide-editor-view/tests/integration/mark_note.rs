@@ -1,5 +1,5 @@
-//! Integration tests for the note that a feature puts behind the line of its mark, and for the window that points at it (specs/debugger/running-and-stepping.md,
-//! DEBUGRUN-060 and DEBUGRUN-061). Sizes and places are only compared with each other.
+//! Integration tests for the note that a feature puts behind the line of its mark, and for the window that points at it
+//! (specs/debugger/running-and-stepping.md, DEBUGRUN-060 and DEBUGRUN-061). Sizes and places are only compared with each other.
 
 use std::{cell::Cell, rc::Rc, slice};
 
@@ -7,7 +7,7 @@ use gpui::{
     AnyView, AppContext as _, Bounds, Context, InteractiveElement as _, IntoElement, Modifiers, Pixels, Render, SharedString, Styled as _, Window, div, px,
 };
 use rustide_commands::{Command, CommandId};
-use rustide_user_interface::{CommandDispatcher, MarkNote, MarkWords, NoteWindow, install_key_bindings};
+use rustide_user_interface::{CommandDispatcher, MarkNote, MarkWords, NoteWindow, TextSurfaceHandle, install_key_bindings};
 
 use crate::text_surface_shell::{LOWER, SurfaceShell, WITH_ICON, line_range, lower_fill, numbered_lines, offsets};
 
@@ -97,14 +97,14 @@ fn set_mark_note_when_a_mark_is_in_view_should_draw_the_icon_behind_its_line_and
     noted.shell.mark(&LOWER, slice::from_ref(&place));
     let scale = noted.shell.window.update(|window, _| window.scale_factor());
     let line = noted.shell.painted(lower_fill).first().map(|quad| quad.bounds).expect("the line is painted");
-    let caret = noted.shell.read(|surface, app| surface.selected_range(app));
+    let caret = noted.shell.read(TextSurfaceHandle::selected_range);
 
     // Act
     let icon = noted.bounds("editor-mark-note").expect("the icon is drawn");
     let after_line = noted.bounds("editor-line-note-3").expect("the words are drawn");
     noted.shell.window.simulate_click(icon.center(), Modifiers::none());
     noted.shell.draw();
-    let caret_after = noted.shell.read(|surface, app| surface.selected_range(app));
+    let caret_after = noted.shell.read(TextSurfaceHandle::selected_range);
     noted.shell.run("editor.set-selection", &[("anchor", &place.end.to_string())]);
     noted.shell.run("editor.insert-text", &[("text", " and more")]);
     let moved = noted.bounds("editor-mark-note").expect("the icon is drawn");

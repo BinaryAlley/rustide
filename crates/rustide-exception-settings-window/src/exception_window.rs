@@ -33,8 +33,8 @@ const MARK_TOOLTIP: &str = "An exception was thrown here. Click to see it.";
 /// What the commands that need the window say while it is closed.
 const NOT_OPEN: &str = "The exception window is not open.";
 
-/// The window at the statement that threw the exception at which the program is paused. It follows the debugging session, gives each such pause its red mark and
-/// is what the text editor draws at it. It works without a window of Rustide.
+/// The window at the statement that threw the exception at which the program is paused. It follows the debugging session, gives each such pause its red mark
+/// and is what the text editor draws at it. It works without a window of Rustide.
 pub(crate) struct ExceptionWindow {
     /// The exceptions at which programs pause, for the check box of the type.
     settings: Entity<ExceptionSettingsService>,
@@ -62,8 +62,7 @@ pub(crate) struct ShownException {
     pause: u64,
     /// What the window says.
     pub(crate) text: Rc<ExceptionText>,
-    /// Whether the debugger did not tell the exception, so that the text is the reason.
-    is_untold: bool,
+
     /// Whether the window is open.
     is_open: bool,
     /// Whether it stays in view when its line does not.
@@ -105,8 +104,8 @@ impl ExceptionWindow {
         self.size
     }
 
-    /// Returns whether the program breaks where the type of the exception is thrown: what is chosen for it, or for all types that are not in the list when it is
-    /// not there. It is `None` when the type is not known (DEBUGRUN-062).
+    /// Returns whether the program breaks where the type of the exception is thrown: what is chosen for it, or for all types that are not in the list when it
+    /// is not there. It is `None` when the type is not known (DEBUGRUN-062).
     pub(crate) fn breaks_when_thrown(&self, app: &App) -> Option<bool> {
         let text = &self.shown.as_ref()?.text;
         text.type_name.as_ref()?;
@@ -274,9 +273,7 @@ impl ExceptionWindow {
         state.insert("text".to_owned(), json!(text.parts.get(shown.part)));
         state.insert("part".to_owned(), json!(shown.part.saturating_add(1)));
         state.insert("partCount".to_owned(), json!(text.parts.len()));
-        if shown.is_untold {
-            state.insert("reason".to_owned(), json!(text.parts.first().and_then(|first| first.lines().next())));
-        }
+        state.extend(text.reason.as_ref().map(|reason| ("reason".to_owned(), json!(reason))));
         state.extend(text.type_name.as_ref().map(|name| ("type".to_owned(), json!(name))));
         state.extend(text.module.as_ref().map(|module| ("module".to_owned(), json!(module))));
         if let Some(breaks) = self.breaks_when_thrown(app) {
@@ -311,7 +308,6 @@ impl ExceptionWindow {
         if is_taken {
             return;
         }
-        let is_untold = thrown.is_err();
         let making = match thrown {
             Ok(exception) => {
                 let told = exception.clone();
@@ -324,7 +320,7 @@ impl ExceptionWindow {
         };
         let taking = context.spawn(async move |this, task_context| {
             let text = making.await;
-            if this.update(task_context, |window, update_context| window.take(pause, text, is_untold, update_context)).is_err() {
+            if this.update(task_context, |window, update_context| window.take(pause, text, update_context)).is_err() {
                 tracing::debug!("the text of an exception was made after Rustide had let go of its window");
             }
         });
@@ -332,13 +328,12 @@ impl ExceptionWindow {
     }
 
     /// Shows `text` as the exception of the pause `pause`, in the open window unless the setting is off.
-    fn take(&mut self, pause: u64, text: ExceptionText, is_untold: bool, context: &mut Context<'_, Self>) {
+    fn take(&mut self, pause: u64, text: ExceptionText, context: &mut Context<'_, Self>) {
         self.composing = None;
         self.shown = Some(ShownException {
             pause,
             are_settings_open: text.is_type_checked,
             text: Rc::new(text),
-            is_untold,
             is_open: SettingsRegistry::get(context, &OPENS_BY_ITSELF),
             is_pinned: false,
             part: 0,

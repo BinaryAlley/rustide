@@ -597,7 +597,7 @@ fn dark_theme_when_called_should_draw_the_box_breakpoint_settings_with_its_measu
 #[test]
 fn dark_theme_when_called_should_mark_a_debugging_session_with_its_measured_values() {
     // Arrange
-    let cases: [(&str, ColorToken, ThemeColor); 7] = [
+    let cases: [(&str, ColorToken, ThemeColor); 9] = [
         ("THEMEDARK-620 time after the next statement", |colors| colors.line_note_text, ThemeColor::rgb(0x96, 0x96, 0x96)),
         ("THEMEDARK-760 fill of the exception window", |colors| colors.note_window_fill, ThemeColor::rgb(0x1F, 0x1F, 0x1F)),
         ("THEMEDARK-760 border of the exception window", |colors| colors.note_window_border, ThemeColor::rgb(0x70, 0x70, 0x70)),
@@ -619,6 +619,9 @@ fn dark_theme_when_called_should_mark_a_debugging_session_with_its_measured_valu
     assert_ne!(theme.colors.status_bar_debugging_fill, theme.colors.status_bar_fill, "DEBUGRUN-002: a session shows in the status bar");
     assert!(theme.fonts.line_note_size < theme.fonts.editor_size, "THEMEDARK-620: the time is smaller than code");
     assert!(theme.metrics.editor_line_note_gap.get() > 0.0, "THEMEDARK-620: the time does not touch the code");
+    let metrics = &theme.metrics;
+    assert!(metrics.mark_note_gap.get() > 0.0 && metrics.mark_note_tip_height.get() > 0.0, "THEMEDARK-761: the round mark touches neither code nor window");
+    assert!(metrics.exception_window_width > metrics.exception_window_minimum_width, "THEMEDARK-760: the window can be made smaller");
 }
 
 /// Covers CONTAINERS-003, CONTAINERS-004 and CONTAINERS-046.

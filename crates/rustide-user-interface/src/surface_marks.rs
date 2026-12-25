@@ -219,8 +219,8 @@ impl SurfaceMarks {
         kinds.filter_map(|(kind, places)| Some(ColoredMarks { color: kind.scroll_bar?(colors), border: None, places })).collect()
     }
 
-    /// Returns what `of_kind` has for each of `lines` of `text` in which a mark of a kind with some ends, with what tells the line. While it has nothing for any
-    /// kind with marks, `lines` are not looked at.
+    /// Returns what `of_kind` has for each of `lines` of `text` in which a mark of a kind with some ends, with what tells the line. While it has nothing for
+    /// any kind with marks, `lines` are not looked at.
     fn after_lines<Row: Copy, Told: Clone>(
         &self,
         text: &impl MarkedText,

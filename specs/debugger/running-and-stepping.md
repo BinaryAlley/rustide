@@ -630,7 +630,7 @@ The stages are shared by the three specs of this folder.
   | `exception-window.show` | | | opens the window: the red mark |
   | `exception-window.close` | | | closes it: Esc and the cross |
   | `exception-window.toggle-pin` | | | pins it, or no longer |
-  | `exception-window.show-part` | `part` | yes | shows this part of the text; the first is 1 |
+  | `exception-window.show-part` | `part` | yes | shows this part of the text in the open window; the first is 1 |
   | `exception-window.copy-details` | | yes | Copy Details |
   | `exception-window.view-details` | | yes, and Run Programs | not implemented |
   | `exception-window.set-size` | `width`, `height` | | its size in pixels |

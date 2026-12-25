@@ -547,17 +547,17 @@ const fn dark_metrics() -> ThemeMetrics {
         editor_caret_line_border: LogicalPixels::new(2.0),
         editor_line_height: LogicalPixels::new(17.0),
         editor_reference_hint_height: LogicalPixels::new(12.75),
-        editor_line_note_gap: LogicalPixels::new(18.0), // THEMEDARK-620
-        mark_note_gap: LogicalPixels::new(14.0),                    // THEMEDARK-761
-        mark_note_tip_height: LogicalPixels::new(12.0),             // THEMEDARK-761
-        mark_note_window_offset: LogicalPixels::new(11.0),          // THEMEDARK-761
-        exception_window_width: LogicalPixels::new(414.0),          // THEMEDARK-760
-        exception_window_minimum_width: LogicalPixels::new(240.0),  // THEMEDARK-760
-        exception_window_minimum_height: LogicalPixels::new(80.0),  // THEMEDARK-760
-        exception_window_inset: LogicalPixels::new(9.0),            // THEMEDARK-760
-        exception_window_text_height: LogicalPixels::new(160.0),    // THEMEDARK-762
-        exception_window_corner: LogicalPixels::new(12.0),          // THEMEDARK-762
-        exception_window_check_box: LogicalPixels::new(12.0),       // THEMEDARK-762
+        editor_line_note_gap: LogicalPixels::new(18.0),            // THEMEDARK-620
+        mark_note_gap: LogicalPixels::new(14.0),                   // THEMEDARK-761
+        mark_note_tip_height: LogicalPixels::new(12.0),            // THEMEDARK-761
+        mark_note_window_offset: LogicalPixels::new(11.0),         // THEMEDARK-761
+        exception_window_width: LogicalPixels::new(414.0),         // THEMEDARK-760
+        exception_window_minimum_width: LogicalPixels::new(240.0), // THEMEDARK-760
+        exception_window_minimum_height: LogicalPixels::new(80.0), // THEMEDARK-760
+        exception_window_inset: LogicalPixels::new(9.0),           // THEMEDARK-760
+        exception_window_text_height: LogicalPixels::new(160.0),   // THEMEDARK-762
+        exception_window_corner: LogicalPixels::new(12.0),         // THEMEDARK-762
+        exception_window_check_box: LogicalPixels::new(12.0),      // THEMEDARK-762
         editor_line_number_leading: LogicalPixels::new(27.0),
         editor_scroll_bar_width: LogicalPixels::new(20.0),
         editor_scroll_thumb_width: LogicalPixels::new(11.0),

@@ -1,5 +1,6 @@
 //! Integration tests for where a pause at an exception is shown: the note of the pause at the next statement, or at the newest call with a source when code
-//! without one threw (DEBUGRUN-060, DEBUGRUN-126), in the shell of the tests of the next statement. What the note holds is tested with the feature that gives it.
+//! without one threw (DEBUGRUN-060, DEBUGRUN-126), in the shell of the tests of the next statement. What the note holds is tested with the feature that gives
+//! it.
 
 use std::{fs, path::Path};
 
@@ -81,7 +82,8 @@ fn pause_at_an_exception_when_the_newest_calls_have_no_source_should_choose_the_
     shell.debugging.fake_adapter.set_frames(frames);
     let program = shell.debugging.start_running().expect("the program runs");
     let choose = |waiting: &StatementShell, index: usize| {
-        let chosen = waiting.debugging.shell.context.update(|app| DebugService::global(app).update(app, |service, context| service.choose_frame(index, context)));
+        let chosen =
+            waiting.debugging.shell.context.update(|app| DebugService::global(app).update(app, |service, context| service.choose_frame(index, context)));
         waiting.debugging.shell.settle();
         chosen
     };

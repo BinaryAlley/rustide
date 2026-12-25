@@ -3,12 +3,10 @@
 use std::{cell::Cell, ops::Range, path::Path, rc::Rc, sync::Arc};
 
 use gpui::{AnyView, App, AppContext as _, Context, FocusHandle, Focusable, IntoElement, Render, TestAppContext, Window, div};
+use rustide_commands::CommandId;
 use rustide_editor::TextMarks;
 use rustide_text::{Bias, ByteOffset, TextSnapshot, TextVersion};
-use rustide_commands::CommandId;
-use rustide_user_interface::{
-    CornerBox, DocumentEntry, MarkNote, MarkWords, ScrollPlace, TextMarkKind, TextSurface, TextSurfaceFocus, TextSurfaceHandle,
-};
+use rustide_user_interface::{CornerBox, DocumentEntry, MarkNote, MarkWords, ScrollPlace, TextMarkKind, TextSurface, TextSurfaceFocus, TextSurfaceHandle};
 
 use crate::fake_document_view::FakeDocumentView;
 

@@ -38,7 +38,8 @@ fn note(command: &'static str) -> MarkNote {
 #[test]
 fn thrown_exception_when_the_debugger_tells_it_or_not_should_be_told_to_the_observers_until_the_program_runs_on() {
     let refused = "The debugger did not tell the exception: the thread is not paused at an exception";
-    let cases = [(Some(exception("the cart is empty")), Ok(Some("the cart is empty".to_owned())), "the cart is empty"), (None, Err(refused.to_owned()), refused)];
+    let cases =
+        [(Some(exception("the cart is empty")), Ok(Some("the cart is empty".to_owned())), "the cart is empty"), (None, Err(refused.to_owned()), refused)];
     for (answer, expected, line) in cases {
         // Arrange
         let debugged = DebuggedShell::new().expect("the shell can be set up");
@@ -70,8 +71,8 @@ fn thrown_exception_when_the_debugger_tells_it_or_not_should_be_told_to_the_obse
     }
 }
 
-/// Covers DEBUGRUN-060: a feature gives the pause a note, which the observers are told when it changes and not when it is the same. It belongs to that pause and
-/// is gone with it, and none is taken while the program is not paused.
+/// Covers DEBUGRUN-060: a feature gives the pause a note, which the observers are told when it changes and not when it is the same. It belongs to that pause
+/// and is gone with it, and none is taken while the program is not paused.
 #[test]
 fn set_pause_note_when_the_program_is_paused_should_keep_it_until_the_pause_is_over() {
     // Arrange

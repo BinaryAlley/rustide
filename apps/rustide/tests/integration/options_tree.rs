@@ -59,7 +59,7 @@ const EDITOR_SETTINGS: [&str; 39] = [
 ];
 
 /// The settings of the debugger that work, in the order of their names (OPTDEBUG-001).
-const DEBUGGER_SETTINGS: [&str; 12] = [
+const DEBUGGER_SETTINGS: [&str; 13] = [
     "debug.bring-to-front-on-pause",
     "debug.confirm-delete-all-breakpoints",
     "debug.diagnostic-tools",
@@ -68,6 +68,7 @@ const DEBUGGER_SETTINGS: [&str; 12] = [
     "debug.prevent-precompiled-code",
     "debug.require-matching-source",
     "debug.show-elapsed-time",
+    "debug.show-exception-window",
     "debug.show-run-to-click",
     "debug.step-over-properties",
     "debug.suppress-optimization",

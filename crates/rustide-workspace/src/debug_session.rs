@@ -1079,8 +1079,8 @@ impl DebugSession {
                 self.ask_about_pause(AdapterRequest::ExceptionInfo { thread_id: throwing_thread }, purpose, step);
             }
             (PauseReason::Exception, None) => {
-                let reason = "The debugger did not say which thread paused, so the exception is not known.".to_owned();
-                self.leave_exception_untold(self.pause_count, reason, step);
+                let cause = "The debugger did not say which thread paused, so the exception is not known.".to_owned();
+                self.leave_exception_untold(self.pause_count, cause, step);
             }
             (PauseReason::Step | PauseReason::Breakpoint | PauseReason::Requested | PauseReason::Entry | PauseReason::Unknown, _) => {}
         }

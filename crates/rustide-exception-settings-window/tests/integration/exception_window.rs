@@ -192,8 +192,8 @@ fn pause_at_an_exception_when_the_debugger_tells_it_should_open_the_window_until
     assert!(!throwing.shell.status().contains("cart"), "{}", throwing.shell.status());
 }
 
-/// Covers DEBUGRUN-061 and DEBUGRUN-127: closing leaves the mark, which opens the window again; a pin and the unfolded part hold for one pause, and a size until
-/// Rustide ends.
+/// Covers DEBUGRUN-061 and DEBUGRUN-127: closing leaves the mark, which opens the window again; a pin and the unfolded part hold for one pause, and a size
+/// until Rustide ends.
 #[test]
 fn commands_when_the_window_is_closed_pinned_and_sized_should_keep_only_the_size_for_the_next_pause() {
     // Arrange
@@ -270,7 +270,7 @@ fn show_part_when_the_text_is_long_should_show_it_and_copy_details_should_copy_e
     // Assert
     let expected = format!("{CART}: '{message}'");
     assert_eq!((count, all.as_deref()), (json!(3), Some(expected.as_str())));
-    assert!(refusals.iter().all(|message| message.contains("1 to 3")), "{refusals:?}");
+    assert!(refusals.iter().all(|refusal| refusal.contains("1 to 3")), "{refusals:?}");
     assert_eq!(copying, CommandOutcome::Completed);
     let copied = throwing.clipboard();
     assert!(copied.contains(&expected) && copied.contains("Shop.App.Program.Main()"), "{} characters", copied.len());
@@ -373,8 +373,8 @@ fn toggle_break_when_the_type_is_not_listed_should_add_it_or_say_why_not() {
     assert!(!unlisted.is_empty() && !unlisted.contains("Cart"), "{unlisted}");
 }
 
-/// Covers DEBUGRUN-061, DEBUGRUN-062 and DEBUGRUN-127: what is not implemented says so, without a pause at an exception no command is enabled, and exactly those
-/// that tell something of the program need a permission.
+/// Covers DEBUGRUN-061, DEBUGRUN-062 and DEBUGRUN-127: what is not implemented says so, without a pause at an exception no command is enabled, and exactly
+/// those that tell something of the program need a permission.
 #[test]
 fn commands_when_they_are_not_implemented_or_nothing_was_thrown_should_say_so() {
     // Arrange
@@ -413,13 +413,12 @@ fn state_when_an_agent_reads_it_should_withhold_what_the_program_holds_without_t
     // Act
     let withheld = throwing.as_agent(false, read);
     let permitted = throwing.as_agent(true, read);
-    let refused = TELLING.map(|id| {
-        throwing.as_agent(false, |app| CommandDispatcher::run(CommandId::new(id), &CommandArguments::default().with("part", "7"), app))
-    });
+    let refused =
+        TELLING.map(|id| throwing.as_agent(false, |app| CommandDispatcher::run(CommandId::new(id), &CommandArguments::default().with("part", "7"), app)));
     let hiding = throwing.as_agent(false, |app| CommandDispatcher::run(CommandId::new("exception-window.close"), &CommandArguments::default(), app));
 
     // Assert
-    let mut fields: Vec<String> = withheld.as_object().map(|state| state.keys().cloned().collect()).unwrap_or_default();
+    let mut fields: Vec<String> = withheld.as_object().map_or_default(|state| state.keys().cloned().collect());
     fields.sort_unstable();
     assert_eq!(fields, ["isPinned", "isWindowOpen", "withheld"]);
     assert_eq!(permitted, of_person);
