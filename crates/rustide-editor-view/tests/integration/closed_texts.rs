@@ -9,7 +9,7 @@ use std::{
 
 use gpui::{App, ClipboardItem};
 use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome};
-use rustide_language::{DescriptionPart, ReferenceSearchStep, SymbolLocation, SymbolRelation, fixtures::FakeLanguageService};
+use rustide_language::{DescriptionPart, LanguageServiceError, ReferenceSearchStep, SymbolLocation, SymbolRelation, fixtures::FakeLanguageService};
 use rustide_user_interface::{CommandDispatcher, StateRegistry};
 use serde_json::Value;
 use tempfile::TempDir;
@@ -235,6 +235,39 @@ fn symbol_results_when_asked_for_in_a_closed_file_should_keep_the_name_of_the_sy
         let is_withheld = |field: &str| told[field].as_str().is_some_and(|words| words.contains("closed to AI agents"));
         assert_eq!((is_withheld("symbol"), is_withheld("message")), (is_closed, is_closed && command == FIND_REFERENCES), "{command}: {told}");
         assert_eq!(told["locationCount"], seen["locationCount"]);
+    }
+}
+
+/// Covers MCPOPTIONS-054 with FINDREF-022: a search that the user asked for in a closed file fails, and the reason names the symbol and the file. No state
+/// tells an agent the name or the path in what it says of the failure, neither the window nor the status bar, but that the search failed. The user reads the
+/// reason. Asked for elsewhere, the agent reads it too.
+#[test]
+fn find_all_references_when_a_search_in_a_closed_file_fails_should_keep_the_reason_from_an_agent() {
+    for is_closed in [true, false] {
+        // Arrange
+        let shell = ClosedTexts::new().expect("the shell can be set up");
+        shell.fixture.open("Use.cs", USE).expect("the file can be written");
+        if is_closed {
+            shell.fixture.run("file.open-file", &[("path", &shell.closed.to_string_lossy())]);
+        }
+        shell.service.set_symbol_name(CLOSED_WORD);
+        let message = format!("the symbol {CLOSED_WORD} of {} is not guarded", shell.closed.display());
+        shell.service.find_references_in(vec![Err(LanguageServiceError::Failed { message: message.clone() })]);
+
+        // Act
+        shell.run_for(CommandOrigin::User, FIND_REFERENCES);
+
+        // Assert
+        let [told, seen] = [AGENT, CommandOrigin::User].map(|origin| shell.state_for(origin, "symbol-results.window"));
+        let closed_path = Value::from(shell.closed.to_string_lossy().as_ref()).to_string();
+        let states_with_the_path: Vec<&str> = ["symbol-results.window", "shell.status-bar"]
+            .into_iter()
+            .filter(|state| shell.state_for(AGENT, state).to_string().contains(closed_path.trim_matches('"')))
+            .collect();
+        assert_eq!(seen["problem"], format!("Finding references failed: {message}"), "closed: {is_closed}");
+        assert_eq!(shell.states_with_the_text(AGENT).is_empty(), is_closed, "closed: {is_closed}: {:?}", shell.states_with_the_text(AGENT));
+        assert_eq!(states_with_the_path.is_empty(), is_closed, "closed: {is_closed}: {states_with_the_path:?}");
+        assert!(told["problem"].is_string(), "closed: {is_closed}: the agent is told that the search failed: {told}");
     }
 }
 
