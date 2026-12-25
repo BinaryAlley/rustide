@@ -11,7 +11,7 @@ use gpui::{ClipboardItem, TestAppContext};
 use rustide::Workbench;
 use rustide_automation::{ChannelAutomationClient, start_automation};
 use rustide_commands::{AgentConnectionId, CommandArguments, CommandId, CommandOrigin, CommandOutcome};
-use rustide_user_interface::{AgentFolders, CommandDispatcher, FolderPlace, StateRegistry};
+use rustide_user_interface::{AgentFolders, CommandDispatcher, FolderPlace, StateRegistry, fixtures::with_mcp_on};
 use rustide_workspace::{HostLaunchOptions, fixtures::SolutionFileFixture};
 use serde_json::{Value, json};
 
@@ -53,7 +53,7 @@ impl AgentSession {
         fs::write(&file, "first line\n").map_err(|error| error.to_string())?;
         let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
         let workbench = context.update(|app| Workbench::create_with_git(app, options, git_that_reads_nothing())).map_err(|error| error.to_string())?;
-        let (client, answering) = context.update(start_automation);
+        let (client, answering) = context.update(with_mcp_on(start_automation));
         answering.detach();
         let session = Self { context, workbench, client, folder, file };
         let path = session.file.display().to_string();

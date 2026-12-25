@@ -1,9 +1,14 @@
 //! Integration tests for what the save prompt does when documents are saved or changed while it is open or while its files are written (QUESTION-022 and
 //! QUESTION-023).
 
-use std::{cell::RefCell, path::PathBuf, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    path::PathBuf,
+    rc::Rc,
+};
 
-use gpui::Task;
+use async_channel::Sender;
+use gpui::{App, Task};
 use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome};
 use rustide_user_interface::{ChangedFilesHook, CommandDispatcher, EXIT_RUSTIDE, register_changed_files};
 use serde_json::{Value, json};
@@ -183,7 +188,7 @@ fn answer_question_when_the_question_of_an_agent_is_shown_again_should_still_nam
         shell.open_solution_in(folder.path()).expect("the solution can be written");
         let [first, second] = ["a.txt", "b.txt"].map(|name| shell.open(&folder.path().join(name).to_string_lossy()));
         shell.change(&first);
-        let exit = |app: &mut gpui::App| CommandDispatcher::run(CommandId::new(EXIT), &CommandArguments::default(), app);
+        let exit = |app: &mut App| CommandDispatcher::run(CommandId::new(EXIT), &CommandArguments::default(), app);
         shell.context.update(|app| CommandDispatcher::run_with_permissions(app, CommandOrigin::Agent(None), [EXIT_RUSTIDE.name].into(), exit));
         let number = question_number(&shell);
         let gate = shell.hold_saving(&first);
@@ -304,4 +309,104 @@ fn close_solution_when_configuration_files_are_unsaved_should_ask_and_act_on_the
     // Assert
     assert_eq!(closed_directly, CommandOutcome::Completed);
     assert!(quiet_shell.state("workspace.solution").is_null());
+}
+
+/// A solution that is open, with changed project files.
+struct ChangedSolution {
+    /// The shell.
+    shell: FileCommandShell,
+    /// The files with unsaved changes now.
+    changed: Rc<RefCell<Vec<PathBuf>>>,
+    /// How often they were saved.
+    save_count: Rc<Cell<usize>>,
+    /// Saving ends when this is dropped.
+    gate: Sender<()>,
+}
+
+impl ChangedSolution {
+    /// Opens the solution with unsaved changes in the file `One.csproj`.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the shell could not be set up.
+    fn open() -> Result<Self, String> {
+        let mut shell = FileCommandShell::new()?;
+        shell.open_solution()?;
+        let changed = Rc::new(RefCell::new(vec![project("One.csproj")]));
+        let save_count = Rc::new(Cell::new(0));
+        let (gate, is_written) = async_channel::bounded::<()>(1);
+        let (listed, written, counted) = (Rc::clone(&changed), Rc::clone(&changed), Rc::clone(&save_count));
+        shell.context.update(|app| {
+            let save = move |save_app: &mut App, _: Option<&[PathBuf]>| {
+                counted.set(counted.get() + 1);
+                written.borrow_mut().clear();
+                let ended = is_written.clone();
+                Some(save_app.spawn(async move |_| {
+                    let _ended = ended.recv().await;
+                    Ok(())
+                }))
+            };
+            register_changed_files(app, ChangedFilesHook { changed_files: Rc::new(move |_| listed.borrow().clone()), save: Rc::new(save) });
+        });
+        Ok(Self { shell, changed, save_count, gate })
+    }
+
+    /// Returns whether the solution is open.
+    fn is_open(&self) -> bool {
+        !self.shell.state("workspace.solution").is_null()
+    }
+}
+
+/// Returns the path of the project file `name`.
+fn project(name: &str) -> PathBuf {
+    PathBuf::from("C:/work").join(name)
+}
+
+/// Covers QUESTION-022 for closing a solution: when another file was changed while the question was open, no answer that goes on closes, saves or throws
+/// anything away, and the question comes again with both files.
+#[test]
+fn close_solution_when_another_file_changes_while_the_question_is_open_should_ask_again() {
+    for answer in ["save", "dont-save"] {
+        // Arrange
+        let solution = ChangedSolution::open().expect("the solution opens");
+        solution.shell.run("file.close-solution", &[]);
+        let number = question_number(&solution.shell);
+        solution.changed.borrow_mut().push(project("Two.csproj"));
+
+        // Act
+        answer_with(&solution.shell, answer);
+        solution.shell.context.run_until_parked();
+
+        // Assert
+        assert!(solution.is_open(), "{answer}: it closed over a change that nobody was asked about");
+        assert_eq!(items(&solution.shell), ["One.csproj", "Two.csproj"], "{answer}");
+        assert!(question_number(&solution.shell) > number && number.is_some(), "{answer}: it is a new question");
+        assert_eq!((solution.save_count.get(), solution.changed.borrow().len()), (0, 2), "{answer}: nothing was saved yet");
+        answer_with(&solution.shell, "dont-save");
+        assert!(!solution.is_open(), "{answer}: the second question named everything");
+    }
+}
+
+/// Covers QUESTION-023 for closing a solution: when a file is changed while the files are written, another one or one that was just written, the solution stays
+/// open and the question comes again with what is unsaved now.
+#[test]
+fn close_solution_when_a_file_changes_while_the_files_are_written_should_ask_again() {
+    for name in ["One.csproj", "Two.csproj"] {
+        // Arrange
+        let solution = ChangedSolution::open().expect("the solution opens");
+        solution.shell.run("file.close-solution", &[]);
+        let number = question_number(&solution.shell);
+        answer_with(&solution.shell, "save");
+        solution.changed.borrow_mut().push(project(name));
+
+        // Act
+        solution.gate.close();
+        solution.shell.context.run_until_parked();
+
+        // Assert
+        assert_eq!(solution.save_count.get(), 1, "{name}");
+        assert!(solution.is_open(), "{name}: it closed over a change that nobody was asked about");
+        assert_eq!(items(&solution.shell), [name]);
+        assert!(question_number(&solution.shell) > number && number.is_some(), "{name}: it is a new question");
+    }
 }

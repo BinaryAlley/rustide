@@ -1,6 +1,6 @@
 //! Unit tests for [`AutomationToolset`].
 
-use std::{collections::BTreeMap, slice};
+use std::{collections::BTreeMap, fs, slice};
 
 use rustide_automation::{
     AgentAccessDescription, AutomationError, AutomationRequest, AutomationResponse, CommandDescription, ParameterDescription, ParameterType,
@@ -771,4 +771,47 @@ fn call_when_count_has_another_form_or_is_too_large_should_refuse_it_by_name_wit
         assert!(matches!(&result, Err(JsonRpcError::InvalidParams { reason }) if reason.contains("count")), "{arguments:?}: {result:?}");
     }
     assert_eq!(client.requests(), Vec::<AutomationRequest>::new());
+}
+
+/// Covers MCPOPTIONS-062: the refusal of a path outside the folders is the same whatever is there, except for the path that the agent gave itself.
+#[test]
+fn call_when_paths_are_outside_should_refuse_them_all_with_the_same_words() {
+    // Arrange
+    let outside_folder = TempDir::new().expect("a temporary folder can be created");
+    fs::create_dir_all(outside_folder.path().join(".git")).expect("the folder can be made");
+    fs::write(outside_folder.path().join("notes.txt"), "text").expect("the file can be written");
+    let mut texts = Vec::new();
+
+    for name in ["notes.txt", "missing.txt", ".git", ".git/config"] {
+        let path = outside_folder.path().join(name).to_string_lossy().into_owned();
+        let client = FakeAutomationClient::default();
+        client.push_response(Ok(AutomationResponse::Commands {
+            commands: vec![CommandDescription {
+                id: "file.open".to_owned(),
+                label: "Open File...".to_owned(),
+                shortcut: None,
+                is_implemented: true,
+                parameters: vec![ParameterDescription {
+                    name: "path".to_owned(),
+                    description: "The file to open.".to_owned(),
+                    parameter_type: ParameterType::Path,
+                    is_required: true,
+                }],
+                agent_access: AgentAccessDescription::Harmless,
+            }],
+        }));
+        client.push_response(Ok(AutomationResponse::State { state: "workspace.solution".to_owned(), value: Value::Null }));
+        let toolset = AutomationToolset::new(&client, &[]);
+
+        // Act
+        let result = toolset.call("command_file_open", &Map::from_iter([("path".to_owned(), json!(path))])).expect("the tool exists").to_json();
+
+        assert_eq!(result["isError"], true, "case: {name}");
+        texts.push((name, result.pointer("/content/0/text").and_then(Value::as_str).unwrap_or_default().replace(&path, "the path")));
+    }
+
+    // Assert
+    let first = texts.first().map_or_default(|(_, text)| text.clone());
+    assert_ne!(first, "");
+    assert_eq!(texts.iter().filter(|(_, text)| *text != first).collect::<Vec<_>>(), Vec::<&(&str, String)>::new(), "all say: {first}");
 }

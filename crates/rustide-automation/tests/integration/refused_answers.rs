@@ -7,7 +7,7 @@ use rustide_automation::{AutomationClient, AutomationRequest, AutomationResponse
 use rustide_commands::{Command, CommandArguments, CommandId, CommandOrigin, CommandOutcome};
 use rustide_user_interface::{
     ANSWER_QUESTION, CommandDispatcher, CommandHandler, Question, QuestionAnswer, QuestionError, QuestionKind, QuestionService, RegistrationError,
-    register_question_commands,
+    fixtures::with_mcp_on, register_question_commands,
 };
 use serde_json::{Value, json};
 
@@ -61,7 +61,7 @@ impl RefusingRustide {
             CommandDispatcher::register(app, Command::new(ASKING, "Ask"), Some(handler))?;
             Ok(())
         })?;
-        let (client, answering) = context.update(start_automation);
+        let (client, answering) = context.update(with_mcp_on(start_automation));
         answering.detach();
         Ok(Self { context, client, checks, answers })
     }

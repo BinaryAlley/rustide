@@ -40,6 +40,7 @@ tracing.workspace = true
 gpui = { workspace = true, features = ["test-support"] }
 rustide-debug-adapter = { workspace = true, features = ["fixtures"] }
 rustide-platform = { workspace = true, features = ["fixtures"] }
+rustide-testkit.workspace = true
 rustide-user-interface = { path = ".", features = ["fixtures"] }
 rustide-workspace = { workspace = true, features = ["fixtures"] }
 tempfile.workspace = true

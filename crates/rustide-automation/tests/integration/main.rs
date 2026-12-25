@@ -4,6 +4,7 @@ mod announcing_folders;
 mod exiting;
 mod fake_automation_client;
 mod later_work;
+mod mcp_switched_off;
 mod questions;
 mod refused_answers;
 mod remote_clients;

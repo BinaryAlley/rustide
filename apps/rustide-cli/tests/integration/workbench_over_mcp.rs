@@ -28,7 +28,7 @@ use rustide_platform::FolderWatch;
 use rustide_testkit::Override;
 use rustide_user_interface::{
     CommandDispatcher, GroupPlace, MenuGroup, RegistrationError, SolutionService, StateRegistry, StatusBarGroup, StatusBarItem, StatusBarSide, StatusMessage,
-    ToolbarButton, ToolbarGroup, ToolbarItem, register_menu_group, register_status_bar_group, register_toolbar_group,
+    ToolbarButton, ToolbarGroup, ToolbarItem, fixtures::with_mcp_on, register_menu_group, register_status_bar_group, register_toolbar_group,
 };
 use rustide_workspace::{
     HostLaunchOptions, SolutionFile,
@@ -130,7 +130,7 @@ fn serve_mcp_when_a_person_opened_a_solution_should_let_an_agent_read_and_drive_
     });
     let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
     let workbench = context.update(|app| Workbench::create_with_git(app, options, git_that_reads_nothing())).expect("the workbench is created once");
-    let (client, answering) = context.update(start_automation);
+    let (client, answering) = context.update(with_mcp_on(start_automation));
     answering.detach();
     let allowed = vec![solution_file.folder().to_path_buf()];
     let initialize = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "test", "version": "1" } } });
@@ -188,7 +188,7 @@ fn serve_mcp_when_an_agent_opens_a_file_outside_the_allowed_folders_should_refus
     let solution_file = solution_fixture.create();
     let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
     let workbench = context.update(|app| Workbench::create_with_git(app, options, git_that_reads_nothing())).expect("the workbench is created once");
-    let (client, answering) = context.update(start_automation);
+    let (client, answering) = context.update(with_mcp_on(start_automation));
     answering.detach();
     open_solution_as_a_person(&context, &workbench, solution_file.path()).expect("the solution opens");
     let outside_folder = tempfile::tempdir().expect("a temporary folder can be made");
@@ -236,7 +236,7 @@ fn serve_mcp_when_an_agent_searches_the_solution_explorer_should_let_it_read_ope
     fs::write(&notes, "notes\n").expect("the file can be written");
     let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
     let workbench = context.update(|app| Workbench::create_with_git(app, options, git_that_reads_nothing())).expect("the workbench is created once");
-    let (client, answering) = context.update(start_automation);
+    let (client, answering) = context.update(with_mcp_on(start_automation));
     answering.detach();
     let session = |messages: &[Value]| {
         let initialize = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "test", "version": "1" } } });
@@ -286,7 +286,7 @@ fn serve_mcp_when_an_agent_goes_back_forward_and_home_should_let_it_read_where_i
     let solution_file = solution_fixture.create_with(SolutionFileOverrides { solution_folders: Override::Fixed(folders), ..SolutionFileOverrides::default() });
     let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
     let workbench = context.update(|app| Workbench::create_with_git(app, options, git_that_reads_nothing())).expect("the workbench is created once");
-    let (client, answering) = context.update(start_automation);
+    let (client, answering) = context.update(with_mcp_on(start_automation));
     answering.detach();
     let call = |name: &str, arguments: &Value| {
         let initialize = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "test", "version": "1" } } });
@@ -338,7 +338,7 @@ fn serve_mcp_when_an_agent_edits_a_project_file_should_open_it_and_let_it_read_t
     fs::write(&solution, "<Solution><Project Path=\"App.csproj\" /></Solution>").expect("the solution file can be written");
     let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
     let workbench = context.update(|app| Workbench::create_with_git(app, options, git_that_reads_nothing())).expect("the workbench is created once");
-    let (client, answering) = context.update(start_automation);
+    let (client, answering) = context.update(with_mcp_on(start_automation));
     answering.detach();
     let call = |name: &str, arguments: &Value| {
         let initialize = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "test", "version": "1" } } });
@@ -373,7 +373,7 @@ fn serve_mcp_when_an_agent_expands_all_descendants_should_let_it_read_everything
     let solution_file = solution_fixture.create_with(SolutionFileOverrides { solution_folders: Override::Fixed(folders), ..SolutionFileOverrides::default() });
     let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
     let workbench = context.update(|app| Workbench::create_with_git(app, options, git_that_reads_nothing())).expect("the workbench is created once");
-    let (client, answering) = context.update(start_automation);
+    let (client, answering) = context.update(with_mcp_on(start_automation));
     answering.detach();
     let call = |name: &str, arguments: &Value| {
         let initialize = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "test", "version": "1" } } });
@@ -459,7 +459,7 @@ fn serve_mcp_when_an_agent_types_in_a_csharp_file_should_let_it_read_and_commit_
     let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
     let _workbench = context.update(|app| Workbench::create_with_git(app, options, git_that_reads_nothing())).expect("the workbench is created once");
     offer_locals_in_csharp(&context, &["plot", "plots", "Plant"]);
-    let (client, answering) = context.update(start_automation);
+    let (client, answering) = context.update(with_mcp_on(start_automation));
     answering.detach();
     let allowed = vec![folder.path().to_path_buf()];
     let initialize = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "test", "version": "1" } } });
@@ -517,7 +517,7 @@ fn serve_mcp_when_an_agent_closes_a_changed_document_should_let_it_read_and_answ
     fs::write(&file, "first line\n").expect("the file can be written");
     let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
     let _workbench = context.update(|app| Workbench::create_with_git(app, options, git_that_reads_nothing())).expect("the workbench is created once");
-    let (client, answering) = context.update(start_automation);
+    let (client, answering) = context.update(with_mcp_on(start_automation));
     answering.detach();
     let allowed = vec![folder.path().to_path_buf()];
     let initialize = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "test", "version": "1" } } });
@@ -580,7 +580,7 @@ fn serve_mcp_when_an_agent_opens_two_files_should_let_it_navigate_backward_and_r
     fs::write(&second, "second file\n").expect("the file can be written");
     let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
     let _workbench = context.update(|app| Workbench::create_with_git(app, options, git_that_reads_nothing())).expect("the workbench is created once");
-    let (client, answering) = context.update(start_automation);
+    let (client, answering) = context.update(with_mcp_on(start_automation));
     answering.detach();
     let allowed = vec![folder.path().to_path_buf()];
     let initialize = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "test", "version": "1" } } });
@@ -658,7 +658,7 @@ fn serve_mcp_when_an_agent_changes_a_file_should_let_it_read_that_save_is_enable
     fs::write(&file, "first line\n").expect("the file can be written");
     let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
     let _workbench = context.update(|app| Workbench::create_with_git(app, options, git_that_reads_nothing())).expect("the workbench is created once");
-    let (client, answering) = context.update(start_automation);
+    let (client, answering) = context.update(with_mcp_on(start_automation));
     answering.detach();
     let allowed = vec![folder.path().to_path_buf()];
     let initialize = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "test", "version": "1" } } });
@@ -729,7 +729,7 @@ fn serve_mcp_when_nothing_is_open_should_let_an_agent_read_the_rows_that_are_lef
     let context = TestAppContext::single();
     let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
     let _workbench = context.update(|app| Workbench::create_with_git(app, options, git_that_reads_nothing())).expect("the workbench is created once");
-    let (client, answering) = context.update(start_automation);
+    let (client, answering) = context.update(with_mcp_on(start_automation));
     answering.detach();
     let seen = context.read(|app| StateRegistry::read(app, "shell.menus")).unwrap_or_default();
     let empty = json!({});
@@ -792,7 +792,7 @@ impl LongSolution {
         let solution_file = solution_fixture.create_with(overrides);
         let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
         let workbench = context.update(|app| Workbench::create_with_git(app, options, git_that_reads_nothing())).map_err(|error| error.to_string())?;
-        let (client, answering) = context.update(start_automation);
+        let (client, answering) = context.update(with_mcp_on(start_automation));
         answering.detach();
         let long_solution = Self { context, client, solution_file, _solution_fixture: solution_fixture };
         let opened = open_solution_as_a_person(&long_solution.context, &workbench, long_solution.solution_file.path());
@@ -971,7 +971,7 @@ fn serve_mcp_when_a_feature_contributes_to_the_shell_should_let_an_agent_read_an
     let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
     let _workbench = context.update(|app| Workbench::create_with_git(app, options, git_that_reads_nothing())).expect("the workbench is created once");
     context.update(register_greeting).expect("the feature is new");
-    let (client, answering) = context.update(start_automation);
+    let (client, answering) = context.update(with_mcp_on(start_automation));
     answering.detach();
     let messages = [
         json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "test", "version": "1" } } }),
@@ -1015,7 +1015,7 @@ fn serve_mcp_when_a_person_has_built_should_let_an_agent_read_what_the_person_se
     let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
     let workbench = context.update(|app| Workbench::create_with_git(app, options, git_that_reads_nothing())).expect("the workbench is created once");
     open_solution_as_a_person(&context, &workbench, solution_file.path()).expect("the solution opens");
-    let (client, answering) = context.update(start_automation);
+    let (client, answering) = context.update(with_mcp_on(start_automation));
     answering.detach();
     let initialize = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "test", "version": "1" } } });
     let initialized = json!({ "jsonrpc": "2.0", "method": "notifications/initialized" });
@@ -1055,7 +1055,7 @@ fn serve_mcp_when_a_person_uses_the_options_window_should_let_an_agent_read_it_o
     let context = TestAppContext::single();
     let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
     let _workbench = context.update(|app| Workbench::create_with_git(app, options, git_that_reads_nothing())).expect("the workbench is created once");
-    let (client, answering) = context.update(start_automation);
+    let (client, answering) = context.update(with_mcp_on(start_automation));
     answering.detach();
     let initialize = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "test", "version": "1" } } });
     let initialized = json!({ "jsonrpc": "2.0", "method": "notifications/initialized" });
@@ -1095,7 +1095,7 @@ fn serve_mcp_when_an_agent_uses_the_navigation_bar_should_read_its_boxes_and_cho
     fs::write(&file, text).expect("the file can be written");
     let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
     let _workbench = context.update(|app| Workbench::create_with_git(app, options, git_that_reads_nothing())).expect("the workbench is created once");
-    let (client, answering) = context.update(start_automation);
+    let (client, answering) = context.update(with_mcp_on(start_automation));
     answering.detach();
     let allowed = vec![folder.path().to_path_buf()];
     let initialize = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "test", "version": "1" } } });

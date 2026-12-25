@@ -9,7 +9,7 @@ use rustide_automation::{ChannelAutomationClient, start_automation};
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
 use rustide_git::{GitServiceOptions, fixtures::TestRepository};
 use rustide_platform::FolderWatch;
-use rustide_user_interface::{CommandDispatcher, StateRegistry};
+use rustide_user_interface::{CommandDispatcher, StateRegistry, fixtures::with_mcp_on};
 use rustide_workspace::HostLaunchOptions;
 use serde_json::{Value, json};
 
@@ -47,7 +47,7 @@ impl AgentSession {
         let (watch, events, _) = FolderWatch::with_reporter();
         let git = GitServiceOptions::new(Arc::new(repository.program())).with_operation_runner(Arc::new(repository.program())).with_folder_watch(watch, events);
         let workbench = context.update(|app| Workbench::create_with_git(app, host, git)).map_err(io::Error::other)?;
-        let (client, answering) = context.update(start_automation);
+        let (client, answering) = context.update(with_mcp_on(start_automation));
         answering.detach();
         open_solution_as_a_person(&context, &workbench, &repository.path("app/Shop.slnx")).map_err(|outcome| io::Error::other(format!("{outcome:?}")))?;
         let session = Self { context, workbench, client, repository };

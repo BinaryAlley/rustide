@@ -12,7 +12,7 @@ use rustide_automation::{
     AutomationClient as _, AutomationEndpoint, AutomationError, AutomationListener, AutomationRequest, AutomationResponse, TcpAutomationClient,
     listen_for_automation, start_automation,
 };
-use rustide_user_interface::{StatePart, StateRegistry};
+use rustide_user_interface::{StatePart, StateRegistry, fixtures::with_mcp_on};
 use serde_json::json;
 
 /// Runs `work` on another thread while `context` answers automation requests, and returns what `work` returned.
@@ -33,7 +33,7 @@ fn send_when_clients_ask_from_other_threads_should_get_answers_from_the_user_int
     // Arrange
     let context = TestAppContext::single();
     context.update(|app| StateRegistry::register(app, "test.state", "A state.", Rc::new(|_| json!("value")))).expect("the id is new");
-    let (client, task) = context.update(start_automation);
+    let (client, task) = context.update(with_mcp_on(start_automation));
     task.detach();
     let tcp_endpoint = listen_for_automation(client.clone()).expect("a loopback port can be opened");
 
@@ -55,7 +55,7 @@ fn send_when_clients_ask_from_other_threads_should_get_answers_from_the_user_int
 fn listen_for_automation_when_a_client_is_hostile_should_refuse_it() {
     // Arrange
     let context = TestAppContext::single();
-    let (client, task) = context.update(start_automation);
+    let (client, task) = context.update(with_mcp_on(start_automation));
     task.detach();
     let endpoint = listen_for_automation(client).expect("a loopback port can be opened");
     let wrong_token = AutomationEndpoint { port: endpoint.port, token: "wrong".to_owned() };
@@ -81,7 +81,7 @@ fn listen_for_automation_when_a_client_is_hostile_should_refuse_it() {
 fn send_when_rustide_has_stopped_should_fail() {
     // Arrange
     let context = TestAppContext::single();
-    let (client, task) = context.update(start_automation);
+    let (client, task) = context.update(with_mcp_on(start_automation));
     drop(task);
     context.run_until_parked();
 
@@ -141,7 +141,7 @@ fn send_when_the_server_misbehaves_should_fail_without_hanging() {
 fn listen_for_automation_when_rustide_has_stopped_should_answer_with_an_error() {
     // Arrange
     let context = TestAppContext::single();
-    let (client, answering) = context.update(start_automation);
+    let (client, answering) = context.update(with_mcp_on(start_automation));
     drop(answering);
     context.run_until_parked();
     let endpoint = listen_for_automation(client).expect("a loopback port can be opened");
@@ -164,7 +164,7 @@ fn send_when_a_long_state_is_too_large_for_one_answer_should_return_the_part_ask
         json!({ "items": items, "itemCount": item_count, "firstItem": part.start() })
     });
     context.update(|app| StateRegistry::register_long(app, "test.long", "A long state.", reader)).expect("the id is new");
-    let (client, task) = context.update(start_automation);
+    let (client, task) = context.update(with_mcp_on(start_automation));
     task.detach();
     let endpoint = listen_for_automation(client).expect("a loopback port can be opened");
     let parts = [(None, None), (Some(19_500), Some(1_000)), (Some(10_000), Some(20_000))];
@@ -192,7 +192,7 @@ fn close_when_an_agent_is_connected_should_end_its_connection_and_the_port() {
     for has_agent in [true, false] {
         // Arrange
         let context = TestAppContext::single();
-        let (client, task) = context.update(start_automation);
+        let (client, task) = context.update(with_mcp_on(start_automation));
         task.detach();
         let listener = AutomationListener::start(client).expect("a loopback port can be opened");
         let endpoint = listener.endpoint().clone();

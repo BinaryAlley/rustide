@@ -17,7 +17,7 @@ use rustide_automation::{
     start_automation,
 };
 use rustide_commands::{Command, CommandId, CommandOrigin};
-use rustide_user_interface::{CommandDispatcher, CommandHandler, FileAccess};
+use rustide_user_interface::{CommandDispatcher, CommandHandler, FileAccess, fixtures::with_mcp_on};
 
 use crate::remote_clients::on_another_thread;
 
@@ -31,7 +31,7 @@ fn announce_folders_when_called_again_should_accept_only_what_was_named_before()
     let context = TestAppContext::single();
     let folder = tempfile::tempdir().expect("a temporary folder can be created");
     let (first, second, missing) = (folder.path().to_path_buf(), folder.path().join(".."), folder.path().join("missing"));
-    let (client, _answering) = context.update(start_automation);
+    let (client, _answering) = context.update(with_mcp_on(start_automation));
     let late_client = client.new_connection();
 
     // Act
@@ -54,7 +54,7 @@ fn announce_folders_when_one_is_no_folder_should_name_it() {
     let folder = tempfile::tempdir().expect("a temporary folder can be created");
     let file = folder.path().join("file.txt");
     fs::write(&file, "text").expect("the file can be written");
-    let (client, _answering) = context.update(start_automation);
+    let (client, _answering) = context.update(with_mcp_on(start_automation));
 
     for refused in [PathBuf::from("relative"), PathBuf::new(), file] {
         // Act
@@ -74,7 +74,7 @@ fn announce_folders_when_sent_over_tcp_should_be_accepted_only_as_the_first_line
     let context = TestAppContext::single();
     let folder = tempfile::tempdir().expect("a temporary folder can be created");
     let folders = vec![folder.path().to_path_buf()];
-    let (client, task) = context.update(start_automation);
+    let (client, task) = context.update(with_mcp_on(start_automation));
     task.detach();
     let endpoint = listen_for_automation(client).expect("a loopback port can be opened");
 
@@ -125,7 +125,7 @@ fn announce_folders_when_the_server_misbehaves_should_fail_without_hanging() {
 fn announce_folders_when_rustide_has_stopped_should_fail() {
     // Arrange
     let context = TestAppContext::single();
-    let (client, answering) = context.update(start_automation);
+    let (client, answering) = context.update(with_mcp_on(start_automation));
     drop(answering);
     context.run_until_parked();
 
@@ -165,7 +165,7 @@ fn announce_folders_when_a_connection_ends_should_end_with_it() {
         Ok(())
     });
     context.update(|app| CommandDispatcher::register(app, Command::new(ASKING, "Ask"), Some(ask))).expect("the id is new");
-    let (client, task) = context.update(start_automation);
+    let (client, task) = context.update(with_mcp_on(start_automation));
     task.detach();
     let [first, second, later] = [(); 3].map(|()| client.new_connection());
     let folders = vec![folder.path().to_path_buf()];

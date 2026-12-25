@@ -6,7 +6,7 @@ use std::{cell::RefCell, collections::BTreeMap, rc::Rc, thread};
 use gpui::{App, AppContext as _, TestAppContext};
 use rustide_automation::{AutomationClient as _, AutomationRequest, AutomationResponse, ChannelAutomationClient, RunOutcome, start_automation};
 use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandOrigin, CommandOutcome};
-use rustide_user_interface::{CommandDispatcher, CommandHandler};
+use rustide_user_interface::{CommandDispatcher, CommandHandler, fixtures::with_mcp_on};
 
 /// A command that agents may run. It leaves work for the end of the update that runs [`PROTECTED`] and leaves such work again, [`STEPS`] times.
 const LEAVING: CommandId = CommandId::new("test.leaving");
@@ -105,7 +105,7 @@ fn send_when_the_command_leaves_work_many_steps_deep_should_refuse_what_is_for_t
     // Arrange
     let context = TestAppContext::single();
     let runs = context.update(register_commands).expect("the ids are new");
-    let (client, answering) = context.update(start_automation);
+    let (client, answering) = context.update(with_mcp_on(start_automation));
     answering.detach();
 
     // Act
@@ -123,7 +123,7 @@ fn send_when_something_that_the_command_dropped_is_released_should_do_that_for_t
     // Arrange
     let context = TestAppContext::single();
     let releases = context.update(register_dropping).expect("the id is new");
-    let (client, answering) = context.update(start_automation);
+    let (client, answering) = context.update(with_mcp_on(start_automation));
     answering.detach();
 
     // Act
@@ -141,7 +141,7 @@ fn send_when_the_command_drops_something_made_before_its_update_should_release_i
     // Arrange
     let context = TestAppContext::single();
     let releases = context.update(register_dropping_what_was_there).expect("the id is new");
-    let (client, answering) = context.update(start_automation);
+    let (client, answering) = context.update(with_mcp_on(start_automation));
     answering.detach();
 
     // Act
@@ -159,7 +159,7 @@ fn send_when_the_request_has_been_answered_should_leave_the_next_update_to_the_u
     // Arrange
     let context = TestAppContext::single();
     let runs = context.update(register_commands).expect("the ids are new");
-    let (client, answering) = context.update(start_automation);
+    let (client, answering) = context.update(with_mcp_on(start_automation));
     answering.detach();
 
     // Act

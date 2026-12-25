@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use gpui::TestAppContext;
 use rustide_automation::{AutomationClient, fixtures::FakeAutomationClient, start_automation};
-use rustide_user_interface::{ExitProgress, exit_progress, exit_rustide, exit_works};
+use rustide_user_interface::{ExitProgress, exit_progress, exit_rustide, exit_works, fixtures::with_mcp_on};
 
 /// Exits Rustide and returns how far that is once everything has settled. No time passes.
 fn exit(context: &TestAppContext) -> ExitProgress {
@@ -18,7 +18,7 @@ fn exit(context: &TestAppContext) -> ExitProgress {
 fn begin_exchange_when_rustide_exits_should_keep_it_until_every_answer_is_passed_on() {
     // Arrange
     let context = TestAppContext::single();
-    let (client, _answering) = context.update(start_automation);
+    let (client, _answering) = context.update(with_mcp_on(start_automation));
     let other_client = client.new_connection();
     let exchanges = [client.begin_exchange(), other_client.begin_exchange()];
 
@@ -41,7 +41,7 @@ fn begin_exchange_when_the_answer_never_gets_out_should_not_keep_rustide_for_lon
     for is_stuck in [false, true] {
         // Arrange
         let context = TestAppContext::single();
-        let (client, _answering) = context.update(start_automation);
+        let (client, _answering) = context.update(with_mcp_on(start_automation));
         drop(client.begin_exchange());
         let _stuck = is_stuck.then(|| client.begin_exchange());
 
@@ -61,8 +61,8 @@ fn begin_exchange_when_the_answer_never_gets_out_should_not_keep_rustide_for_lon
 fn start_automation_when_called_again_should_register_what_it_finishes_once() {
     // Arrange
     let context = TestAppContext::single();
-    let (_first, _first_answering) = context.update(start_automation);
-    let (second, _second_answering) = context.update(start_automation);
+    let (_first, _first_answering) = context.update(with_mcp_on(start_automation));
+    let (second, _second_answering) = context.update(with_mcp_on(start_automation));
     let exchange = second.begin_exchange();
 
     // Act

@@ -6,7 +6,7 @@ use std::{fs, path::PathBuf, time::Duration};
 use gpui::TestAppContext;
 use rustide::Workbench;
 use rustide_automation::{ChannelAutomationClient, start_automation};
-use rustide_user_interface::OutputService;
+use rustide_user_interface::{OutputService, fixtures::with_mcp_on};
 use rustide_workspace::{FilePlace, HostLaunchOptions, OutputEntry, OutputMessage, OutputText, Severity};
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -40,7 +40,7 @@ impl Agent {
         let context = TestAppContext::single();
         let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
         let workbench = context.update(|app| Workbench::create_with_git(app, options, git_that_reads_nothing())).map_err(|error| error.to_string())?;
-        let (client, answering) = context.update(start_automation);
+        let (client, answering) = context.update(with_mcp_on(start_automation));
         answering.detach();
         let folder = tempfile::tempdir().map_err(|error| error.to_string())?;
         let (builds, tests) = context.update(|app| Ok::<_, String>((OutputService::register(app, "Example")?, OutputService::register(app, "Tests")?)))?;

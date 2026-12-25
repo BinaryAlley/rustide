@@ -12,6 +12,7 @@ use gpui::TestAppContext;
 use rustide::Workbench;
 use rustide_automation::start_automation;
 use rustide_host_protocol::StartTarget;
+use rustide_user_interface::fixtures::with_mcp_on;
 use rustide_workspace::fixtures::FakeHostProgram;
 use serde_json::{Value, json};
 
@@ -53,7 +54,7 @@ fn serve_mcp_when_an_agent_works_with_the_startup_item_should_do_what_a_person_c
     let workbench =
         context.update(|app| Workbench::create_with_git(app, host.launch_options(), git_that_reads_nothing())).expect("the workbench is created once");
     open_solution_as_a_person(&context, &workbench, &solution).expect("the solution opens");
-    let (client, answering) = context.update(start_automation);
+    let (client, answering) = context.update(with_mcp_on(start_automation));
     answering.detach();
     let call = |name: &str, arguments: Value| {
         let responses = mcp_session(&context, &client, Vec::new(), &[tool_call(1, name, &arguments)]);

@@ -7,7 +7,7 @@ use gpui::ClipboardItem;
 use rustide_automation::{AutomationClient as _, AutomationRequest, AutomationResponse, ChannelAutomationClient, start_automation};
 use rustide_commands::CommandOutcome;
 use rustide_debug_adapter::{AdapterRequest, fixtures::FakeDebuggedProgram};
-use rustide_user_interface::{CommandDispatcher, StatePart, StateRegistry};
+use rustide_user_interface::{CommandDispatcher, StatePart, StateRegistry, fixtures::with_mcp_on};
 use serde_json::{Value, json};
 
 use crate::debug_limits_shell::{AGENT, DebugLimitsShell};
@@ -160,7 +160,7 @@ impl VariablesLimitsShell {
 
     /// Connects an agent.
     pub(crate) fn connect(&self) -> ChannelAutomationClient {
-        let (client, answering) = self.shell.context.update(start_automation);
+        let (client, answering) = self.shell.context.update(with_mcp_on(start_automation));
         answering.detach();
         client
     }

@@ -27,7 +27,8 @@ use rustide_platform::FolderWatch;
 use rustide_testkit::Override;
 use rustide_user_interface::{
     CommandDispatcher, ExitProgress, LanguageHost, SettingsRegistry, SolutionService, StateRegistry, StatusMessage, ToolWindowId, exit_progress, exit_rustide,
-    exit_works, fixtures::expect_other_threads,
+    exit_works,
+    fixtures::{expect_other_threads, with_mcp_on},
 };
 use rustide_workspace::{
     HostLaunchOptions,
@@ -420,7 +421,7 @@ pub(crate) fn open_solution_in(context: &TestAppContext, workbench: &Workbench, 
 ///
 /// Returns why the connection failed.
 fn open_file_as_an_agent_with(context: &TestAppContext, folder: &Path, path: &Path) -> Result<AutomationResponse, Box<dyn Error>> {
-    let (client, answering) = context.update(start_automation);
+    let (client, answering) = context.update(with_mcp_on(start_automation));
     answering.detach();
     let endpoint = listen_for_automation(client)?;
     let (port, token) = (endpoint.port, endpoint.token);

@@ -13,7 +13,7 @@ use gpui::TestAppContext;
 use rustide::Workbench;
 use rustide_automation::{ChannelAutomationClient, start_automation};
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
-use rustide_user_interface::CommandDispatcher;
+use rustide_user_interface::{CommandDispatcher, fixtures::with_mcp_on};
 use rustide_workspace::fixtures::FakeTestHostProgram;
 use serde_json::{Value, json};
 
@@ -89,7 +89,7 @@ impl TestsSession {
         let context = TestAppContext::single();
         let workbench = context.update(|app| Workbench::create_with_git(app, host.launch_options(), git_that_reads_nothing()))?;
         open_solution_as_a_person(&context, &workbench, &solution).map_err(|outcome| format!("the solution did not open: {outcome:?}"))?;
-        let (client, answering) = context.update(start_automation);
+        let (client, answering) = context.update(with_mcp_on(start_automation));
         answering.detach();
         let session = Self { context, client, host, _workbench: workbench, folder, outside };
         if !session.wait_until(|waiting| waiting.call("state_test-explorer_tests", &json!({})).0.to_string().contains(TEST_NAME)) {

@@ -8,7 +8,8 @@ use rustide_automation::{
 };
 use rustide_commands::{Command, CommandArguments, CommandId, CommandOrigin};
 use rustide_user_interface::{
-    CommandDispatcher, CommandHandler, Question, QuestionAnswer, QuestionError, QuestionKind, QuestionService, RegistrationError, register_question_commands,
+    CommandDispatcher, CommandHandler, Question, QuestionAnswer, QuestionError, QuestionKind, QuestionService, RegistrationError, fixtures::with_mcp_on,
+    register_question_commands,
 };
 
 /// The command of these tests that asks a question.
@@ -59,7 +60,7 @@ impl AskingRustide {
             CommandDispatcher::register(app, Command::new(ASKING, "Ask"), Some(handler))?;
             Ok(())
         })?;
-        let (client, answering) = context.update(start_automation);
+        let (client, answering) = context.update(with_mcp_on(start_automation));
         answering.detach();
         Ok(Self { context, client, answers, origins })
     }

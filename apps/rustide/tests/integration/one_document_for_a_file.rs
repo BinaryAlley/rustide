@@ -13,7 +13,10 @@ use gpui::TestAppContext;
 use rustide::Workbench;
 use rustide_automation::{AutomationClient as _, AutomationRequest, AutomationResponse, RunOutcome, start_automation};
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
-use rustide_user_interface::{CommandDispatcher, ErrorListService, LanguageHost, OutputService, StatusMessage, fixtures::expect_other_threads};
+use rustide_user_interface::{
+    CommandDispatcher, ErrorListService, LanguageHost, OutputService, StatusMessage,
+    fixtures::{expect_other_threads, with_mcp_on},
+};
 use rustide_workspace::{
     EntryPlace, ErrorListEntry, FilePlace, OutputEntry, OutputMessage, Severity,
     fixtures::{FakeHostProgram, FakeLanguageHost},
@@ -231,7 +234,7 @@ impl LinkedFiles {
                 arguments: [(name.to_owned(), value.to_owned())].into_iter().collect(),
             })
             .collect();
-        let (client, answering) = self.context.update(start_automation);
+        let (client, answering) = self.context.update(with_mcp_on(start_automation));
         answering.detach();
         let (sender, receiver) = async_channel::bounded(1);
         let agent = thread::spawn(move || {

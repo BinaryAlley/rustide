@@ -10,7 +10,10 @@ use gpui::TestAppContext;
 use rustide::Workbench;
 use rustide_automation::{ChannelAutomationClient, start_automation};
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
-use rustide_user_interface::{CommandDispatcher, LanguageHost, fixtures::expect_other_threads};
+use rustide_user_interface::{
+    CommandDispatcher, LanguageHost,
+    fixtures::{expect_other_threads, with_mcp_on},
+};
 use rustide_workspace::{
     HostLaunchOptions,
     fixtures::{FakeHostProgram, FakeLanguageHost, SampleSolutionFolder},
@@ -63,7 +66,7 @@ impl FilesSession {
     fn new(options: HostLaunchOptions) -> Result<Self, String> {
         let context = TestAppContext::single();
         let workbench = context.update(|app| Workbench::create_with_git(app, options, git_that_reads_nothing())).map_err(|error| error.to_string())?;
-        let (client, answering) = context.update(start_automation);
+        let (client, answering) = context.update(with_mcp_on(start_automation));
         answering.detach();
         Ok(Self { context, workbench, client })
     }

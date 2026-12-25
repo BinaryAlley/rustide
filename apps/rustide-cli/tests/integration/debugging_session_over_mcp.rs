@@ -18,7 +18,10 @@ use rustide_debug_adapter::{
     fixtures::{FakeDebugAdapter, FakeDebuggedProgram},
 };
 use rustide_host_protocol::StartTarget;
-use rustide_user_interface::{CommandDispatcher, fixtures::expect_other_threads};
+use rustide_user_interface::{
+    CommandDispatcher,
+    fixtures::{expect_other_threads, with_mcp_on},
+};
 use rustide_workspace::fixtures::{FakeHostProgram, FakeMemoryProfiler};
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -100,7 +103,7 @@ impl DebuggingAgent {
             .update(|app| Workbench::create_with_debugger_and_profiler(app, options, git_that_reads_nothing(), connector, move || profiler))
             .map_err(|error| error.to_string())?;
         open_solution_as_a_person(&context, &workbench, &solution).map_err(|outcome| format!("the solution does not open: {outcome:?}"))?;
-        let (client, answering) = context.update(start_automation);
+        let (client, answering) = context.update(with_mcp_on(start_automation));
         answering.detach();
         let agent = Self { _folder: folder, _host: host, project, context, _workbench: workbench, client, fake_adapter, computer };
         if !agent.wait_until(|waiting| waiting.call("state_debug_startup-items").0.get("itemCount") == Some(&json!(1))) {

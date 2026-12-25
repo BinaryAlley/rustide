@@ -6,7 +6,7 @@ use std::{fs, path::PathBuf};
 use gpui::TestAppContext;
 use rustide::Workbench;
 use rustide_automation::start_automation;
-use rustide_user_interface::ErrorListService;
+use rustide_user_interface::{ErrorListService, fixtures::with_mcp_on};
 use rustide_workspace::{EntryPlace, ErrorListEntry, HostLaunchOptions, Severity, SourcePosition};
 use serde_json::{Value, json};
 
@@ -42,7 +42,7 @@ fn serve_mcp_when_an_agent_works_with_the_error_list_should_do_what_a_person_can
         source.add(entry(severity, description, file.clone()));
     }
     source.publish();
-    let (client, answering) = context.update(start_automation);
+    let (client, answering) = context.update(with_mcp_on(start_automation));
     answering.detach();
     let start = [
         json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "test", "version": "1" } } }),

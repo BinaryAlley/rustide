@@ -19,7 +19,7 @@ use rustide_containers_window::{
     fixtures::{FakeEngineAnswer, FakeEngineProgram, container_description, container_id, container_line, image_id, image_line},
     use_container_engine_clients,
 };
-use rustide_user_interface::CommandDispatcher;
+use rustide_user_interface::{CommandDispatcher, fixtures::with_mcp_on};
 use rustide_workspace::HostLaunchOptions;
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -78,7 +78,7 @@ impl Agent {
         }
         let engine_client = engine.client();
         context.update(|app| use_container_engine_clients(app, vec![engine_client], EngineLimits::default()));
-        let (client, answering) = context.update(start_automation);
+        let (client, answering) = context.update(with_mcp_on(start_automation));
         answering.detach();
         let folder = tempfile::tempdir().map_err(|error| error.to_string())?;
         Ok(Self { context, client, folder, engine, _workbench: workbench })

@@ -7,7 +7,7 @@ use gpui::TestAppContext;
 use rustide::Workbench;
 use rustide_automation::{ChannelAutomationClient, start_automation};
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome, ParameterKind};
-use rustide_user_interface::CommandDispatcher;
+use rustide_user_interface::{CommandDispatcher, fixtures::with_mcp_on};
 use rustide_workspace::HostLaunchOptions;
 use serde_json::{Map, Value, json};
 use tempfile::TempDir;
@@ -56,7 +56,7 @@ impl AgentSession {
         let context = TestAppContext::single();
         let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
         let workbench = context.update(|app| Workbench::create_with_git(app, options, git_that_reads_nothing())).map_err(io::Error::other)?;
-        let (client, answering) = context.update(start_automation);
+        let (client, answering) = context.update(with_mcp_on(start_automation));
         answering.detach();
         open_solution_as_a_person(&context, &workbench, &folder.path().join("Shop.slnx")).map_err(|outcome| io::Error::other(format!("{outcome:?}")))?;
         Ok(Self { context, _workbench: workbench, client, folder })

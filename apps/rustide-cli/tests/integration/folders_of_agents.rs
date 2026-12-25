@@ -22,7 +22,8 @@ use rustide_automation::{
 use rustide_commands::{Command, CommandArguments, CommandId, CommandOutcome, ParameterKind};
 use rustide_testkit::link_folder;
 use rustide_user_interface::{
-    CommandDispatcher, CommandHandler, ErrorListService, FileAccess, OutputService, SolutionService, StateRegistry, follow_changed_files,
+    CommandDispatcher, CommandHandler, ErrorListService, FileAccess, OutputService, SolutionService, StateRegistry, fixtures::with_mcp_on,
+    follow_changed_files,
 };
 use rustide_workspace::{EntryPlace, ErrorListEntry, FilePlace, HostLaunchOptions, OutputEntry, OutputMessage, Severity, SourcePosition};
 use serde_json::{Value, json};
@@ -110,7 +111,7 @@ impl FolderShell {
         let context = TestAppContext::single();
         let host = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
         let workbench = context.update(|app| Workbench::create_with_git(app, host, git_that_reads_nothing()))?;
-        let (client, answering) = context.update(start_automation);
+        let (client, answering) = context.update(with_mcp_on(start_automation));
         answering.detach();
         let shell = Self { context, workbench, client, root };
         shell.open_solution("solution/Shop.slnx")?;

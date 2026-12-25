@@ -5370,6 +5370,7 @@ dependencies = [
  "rustide-host-protocol",
  "rustide-platform",
  "rustide-syntax",
+ "rustide-testkit",
  "rustide-text",
  "rustide-text-search",
  "rustide-theme",

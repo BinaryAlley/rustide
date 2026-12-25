@@ -2,19 +2,22 @@
 
 use std::{
     error::Error,
-    fs,
+    fs, io,
     path::{Path, PathBuf},
 };
 
 use gpui::{AppContext as _, TestAppContext};
 use rustide_commands::{AgentConnectionId, CommandOrigin};
 use rustide_platform::PathDestination;
+use rustide_testkit::link_folder;
 use rustide_workspace::HostLaunchOptions;
 use tempfile::TempDir;
 
 use crate::{
     AgentFolders, ClosedFolder, ClosedFolders, CommandDispatcher, DocumentWell, FileAccess, FolderPlace, GIT_FOLDER_REFUSAL, SolutionService, StatusMessage,
-    file_access::UNKNOWN_PLACE_REFUSAL, register_shell_commands, settings_registry::SETTINGS_FOLDER_REFUSAL,
+    file_access::{OUTSIDE_REFUSAL, UNKNOWN_PLACE_REFUSAL},
+    register_shell_commands,
+    settings_registry::SETTINGS_FOLDER_REFUSAL,
 };
 
 /// What an agent is told about the closed folder of these tests.
@@ -78,6 +81,16 @@ impl ClosedShell {
             (path(".git").join("config"), Err(GIT_FOLDER_REFUSAL.to_owned())),
         ]
     }
+}
+
+/// Makes the links `first` and `second` in `folder`, which lead to each other.
+///
+/// # Errors
+///
+/// Returns why one of them could not be made.
+fn link_in_a_ring(folder: &Path) -> io::Result<()> {
+    link_folder(&folder.join("second"), &folder.join("first"))?;
+    link_folder(&folder.join("first"), &folder.join("second"))
 }
 
 /// Covers GITBASE-098 and MCPOPTIONS-054: the answer is the same on the user interface thread, by the name, and in the background, with the disk.
@@ -253,17 +266,87 @@ fn check_when_the_path_was_followed_before_should_decide_by_where_it_leads() {
     assert_eq!(by_destination, Err(REFUSAL.to_owned()));
 }
 
+/// Covers MCPOPTIONS-062: a path in the agent's folder that leads nobody knows where is refused with a sentence of its own, and one without a name, which is in
+/// none of the agent's folders, like every other place outside.
 #[test]
 fn check_when_nobody_can_say_where_a_path_leads_should_refuse_it_to_agents() {
     // Arrange
     let shell = ClosedShell::new().expect("the folders can be made");
     let access = shell.access_of(AGENT);
+    link_in_a_ring(shell.folder.path()).expect("the links can be made");
 
     // Act
-    let answer = access.check(&PathBuf::new(), None);
+    let inside = access.check_on_disk(&shell.folder.path().join("first").join("notes.txt"));
+    let nameless = access.check(&PathBuf::new(), None);
 
     // Assert
-    assert_eq!(answer, Err(UNKNOWN_PLACE_REFUSAL.to_owned()));
+    assert_eq!(inside, Err(UNKNOWN_PLACE_REFUSAL.to_owned()));
+    assert_eq!(nameless, Err(OUTSIDE_REFUSAL.to_owned()));
+}
+
+/// Covers MCPOPTIONS-062: for every place outside the agent's folders the sentence is the same, by the name and with the disk, whatever is there, so an agent
+/// cannot find out what is.
+#[test]
+fn check_when_the_path_is_outside_should_say_the_same_for_every_place() {
+    // Arrange
+    let shell = ClosedShell::new().expect("the folders can be made");
+    let elsewhere = tempfile::tempdir().expect("a temporary folder can be created");
+    let path = |name: &str| elsewhere.path().join(name);
+    for folder in [".git", ".rt", "closed", "folder"] {
+        fs::create_dir_all(path(folder)).expect("the folder can be made");
+        fs::write(path(folder).join("config"), "text").expect("the file can be written");
+    }
+    link_in_a_ring(elsewhere.path()).expect("the links can be made");
+    shell.context.update(|app| ClosedFolders::close(app, ClosedFolder::new(path("closed"), REFUSAL)));
+    let access = shell.access_of(AGENT);
+
+    for name in ["folder", "folder/config", "missing/notes.txt", ".git", ".git/config", ".rt/config", "closed/config", "first/notes.txt"] {
+        // Act
+        let answers = [access.check(&path(name), None), access.check_on_disk(&path(name)), access.follow(&path(name)).map(drop)];
+
+        // Assert
+        assert_eq!(answers, [(); 3].map(|()| Err(OUTSIDE_REFUSAL.to_owned())), "case: {name}");
+    }
+}
+
+/// Covers MCPOPTIONS-062 for links in the agent's folder that lead outside: the refusal does not tell what they lead to.
+#[test]
+fn check_on_disk_when_a_link_leads_outside_should_not_tell_what_is_there() {
+    // Arrange
+    let shell = ClosedShell::new().expect("the folders can be made");
+    let elsewhere = tempfile::tempdir().expect("a temporary folder can be created");
+    let access = shell.access_of(AGENT);
+
+    for (name, link) in [(".git", "history"), (".rt", "kept"), ("folder", "ordinary"), ("missing", "gone")] {
+        if name != "missing" {
+            fs::create_dir_all(elsewhere.path().join(name)).expect("the folder can be made");
+        }
+        link_folder(&elsewhere.path().join(name), &shell.folder.path().join(link)).expect("the link can be made");
+
+        // Act
+        let answer = access.check_on_disk(&shell.folder.path().join(link).join("config"));
+
+        // Assert
+        assert_eq!(answer, Err(OUTSIDE_REFUSAL.to_owned()), "case: {name}");
+    }
+}
+
+/// Covers MCPOPTIONS-062, "The name decides first: the disk is asked about a path only when its name lies in one of those folders". A path outside whose link
+/// leads into the agent's folder can only be allowed by somebody who has asked the disk, and for a path on another computer that would contact it.
+#[test]
+fn check_on_disk_when_only_a_link_outside_leads_inside_should_refuse_the_path_by_its_name() {
+    // Arrange
+    let shell = ClosedShell::new().expect("the folders can be made");
+    let elsewhere = tempfile::tempdir().expect("a temporary folder can be created");
+    let link = elsewhere.path().join("back");
+    link_folder(shell.folder.path(), &link).expect("the link can be made");
+    let access = shell.access_of(AGENT);
+
+    // Act
+    let answers = [access.check_on_disk(&link.join("notes.txt")), access.follow(&link.join("notes.txt")).map(drop)];
+
+    // Assert
+    assert_eq!(answers, [(); 2].map(|()| Err(OUTSIDE_REFUSAL.to_owned())));
 }
 
 /// Covers GITBASE-098 for a folder that becomes known after an agent has begun something: whoever asks again gets the new answer.

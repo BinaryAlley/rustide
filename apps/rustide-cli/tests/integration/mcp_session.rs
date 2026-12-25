@@ -22,7 +22,9 @@ use rustide_commands::{CommandArguments, CommandId};
 use rustide_git::{GitServiceOptions, RepositoryReading, fixtures::FakeRepositoryReader};
 use rustide_platform::FolderWatch;
 use rustide_testkit::{Override, link_folder};
-use rustide_user_interface::{CommandDispatcher, ExitProgress, ExitWork, StateRegistry, StatusMessage, exit_progress, register_exit_work};
+use rustide_user_interface::{
+    CommandDispatcher, ExitProgress, ExitWork, StateRegistry, StatusMessage, exit_progress, fixtures::with_mcp_on, register_exit_work,
+};
 use rustide_workspace::{
     HostLaunchOptions,
     fixtures::{SolutionFileFixture, SolutionFileOverrides},
@@ -258,7 +260,7 @@ fn files_below(folder: &Path) -> Vec<PathBuf> {
 fn serve_attached_mcp_when_a_rustide_listens_should_serve_it_and_otherwise_fail() {
     // Arrange
     let context = TestAppContext::single();
-    let (client, answering) = context.update(start_automation);
+    let (client, answering) = context.update(with_mcp_on(start_automation));
     answering.detach();
     let endpoint = listen_for_automation(client).expect("a loopback port can be opened");
     let folder = tempfile::tempdir().expect("a temporary folder can be created");
@@ -329,7 +331,7 @@ fn serve_attached_mcp_when_an_allowed_folder_leads_nowhere_should_not_start_and_
     let root = tempfile::tempdir().expect("a temporary folder can be created");
     let (usable, refused_folders) = usable_and_refused_folders(root.path()).expect("the folders can be made");
     let context = TestAppContext::single();
-    let (client, answering) = context.update(start_automation);
+    let (client, answering) = context.update(with_mcp_on(start_automation));
     answering.detach();
     let endpoint = listen_for_automation(client).expect("a loopback port can be opened");
     let endpoint_file = root.path().join("endpoint.json");
@@ -447,7 +449,7 @@ fn serve_attached_mcp_when_a_person_opened_a_solution_should_let_the_agent_work_
     let readme = solution_file.folder().join("readme.md").display().to_string();
     let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
     let workbench = context.update(|app| Workbench::create_with_git(app, options, git_that_reads_nothing())).expect("the workbench is created once");
-    let (client, answering) = context.update(start_automation);
+    let (client, answering) = context.update(with_mcp_on(start_automation));
     answering.detach();
     let folder = tempfile::tempdir().expect("a temporary folder can be created");
     let endpoint_file = folder.path().join("endpoint.json");

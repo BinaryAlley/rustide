@@ -553,3 +553,21 @@ fn is_in_git_folder_when_path_leads_there_should_return_true_for_no_other_path()
     }
     assert!(!PathPolicy::is_in_git_folder(Path::new(".git/config")), "a relative path is refused for being one");
 }
+
+/// Covers MCPOPTIONS-062, "The name decides first: the disk is asked about a path only when its name lies in one of those folders". A path outside whose link
+/// leads into an allowed folder can only be allowed by somebody who has asked the disk, and for a path on another computer that would contact it, with the
+/// user's name.
+#[test]
+fn allows_when_only_a_link_outside_leads_inside_should_refuse_the_path_by_its_name() {
+    // Arrange
+    let allowed_folder = TempDir::new().expect("a temporary folder can be created");
+    let elsewhere = TempDir::new().expect("a temporary folder can be created");
+    let link = elsewhere.path().join("back");
+    link_folder(allowed_folder.path(), &link).expect("the folder can be linked");
+
+    // Act
+    let usable = usable(allowed_folder.path(), &[link.join("Program.cs")]);
+
+    // Assert
+    assert_eq!(usable, Vec::<PathBuf>::new());
+}

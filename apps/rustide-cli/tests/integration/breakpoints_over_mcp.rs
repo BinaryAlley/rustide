@@ -7,7 +7,7 @@ use gpui::TestAppContext;
 use rustide::Workbench;
 use rustide_automation::start_automation;
 use rustide_debug_adapter::fixtures::FakeDebugAdapter;
-use rustide_user_interface::fixtures::expect_other_threads;
+use rustide_user_interface::fixtures::{expect_other_threads, with_mcp_on};
 use rustide_workspace::fixtures::FakeHostProgram;
 use serde_json::{Value, json};
 
@@ -36,7 +36,7 @@ fn serve_mcp_when_an_agent_sets_and_changes_a_breakpoint_should_follow_and_list_
         .update(|app| Workbench::create_with_debugger(app, host.launch_options(), git_that_reads_nothing(), debugger.connector()))
         .expect("the workbench is created once");
     open_solution_as_a_person(&context, &workbench, &solution).expect("the solution opens");
-    let (client, answering) = context.update(start_automation);
+    let (client, answering) = context.update(with_mcp_on(start_automation));
     answering.detach();
     let call = |name: &str, arguments: &Value| {
         let responses = mcp_session(&context, &client, Vec::new(), &[tool_call(1, name, arguments)]);

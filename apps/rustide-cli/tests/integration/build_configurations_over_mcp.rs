@@ -12,7 +12,7 @@ use gpui::TestAppContext;
 use rustide::Workbench;
 use rustide_automation::start_automation;
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
-use rustide_user_interface::CommandDispatcher;
+use rustide_user_interface::{CommandDispatcher, fixtures::with_mcp_on};
 use rustide_workspace::fixtures::FakeHostProgram;
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -78,7 +78,7 @@ fn serve_mcp_when_an_agent_saves_all_with_a_changed_project_file_outside_its_fol
     let context = TestAppContext::single();
     let workbench =
         context.update(|app| Workbench::create_with_git(app, host.launch_options(), git_that_reads_nothing())).expect("the workbench is created once");
-    let (client, answering) = context.update(start_automation);
+    let (client, answering) = context.update(with_mcp_on(start_automation));
     answering.detach();
     open_solution_as_a_person(&context, &workbench, &solution).expect("the solution opens");
     context.run_until_parked();
