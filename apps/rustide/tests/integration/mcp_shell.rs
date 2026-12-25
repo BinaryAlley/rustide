@@ -19,7 +19,7 @@ use rustide_automation::{
 use rustide_commands::{AgentAccess, Command, CommandArguments, CommandId, CommandOutcome, PermissionNeed};
 use rustide_git::COMMIT;
 use rustide_user_interface::{
-    CommandDispatcher, CommandHandler, DELETE_FILES, DISCARD_UNSAVED_WORK, PUSH, SettingsRegistry, StateRegistry, fixtures::expect_other_threads,
+    CommandDispatcher, CommandHandler, DELETE_FILES, DISCARD_UNSAVED_WORK, PUSH, SettingsRegistry, SolutionState, StateRegistry, fixtures::expect_other_threads,
 };
 use serde_json::{Map, Value, json};
 use tempfile::TempDir;
@@ -277,7 +277,7 @@ pub(crate) struct McpShell {
     /// The application.
     pub(crate) context: TestAppContext,
     /// What it shows.
-    workbench: Workbench,
+    pub(crate) workbench: Workbench,
     /// Its folders.
     pub(crate) home: Home,
     /// Where it publishes how agents reach it.
@@ -305,6 +305,27 @@ impl McpShell {
     ///
     /// Returns why the app could not be started.
     pub(crate) fn unread(home: Home, name: &str) -> Result<Self, String> {
+        Self::start(home, name, None)
+    }
+
+    /// Starts an app with settings that hold `settings`, which are read, and that remembers things about solutions with the key in `key_folder`, as the program
+    /// does (SOLSTATE-005).
+    ///
+    /// # Errors
+    ///
+    /// Returns why the app could not be started.
+    pub(crate) fn remembering(settings: &Value, key_folder: PathBuf) -> Result<Self, String> {
+        let shell = Self::start(Home::new(Some(settings.to_string().as_bytes()))?, "first", Some(key_folder))?;
+        shell.settle();
+        Ok(shell)
+    }
+
+    /// Starts an app in `home`, which publishes its endpoint under `name`, and which remembers things about solutions if there is a `key_folder`.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the app could not be started.
+    fn start(home: Home, name: &str, key_folder: Option<PathBuf>) -> Result<Self, String> {
         let context = TestAppContext::single();
         expect_other_threads(&context);
         let endpoint_file = home.root.path().join("endpoints").join(name);
@@ -312,6 +333,9 @@ impl McpShell {
         let workbench = context
             .update(|app| {
                 SettingsRegistry::start(app, folder);
+                if key_folder.is_some() {
+                    SolutionState::start(app, key_folder);
+                }
                 let bounds = main_window_bounds(app, false);
                 start_desktop(app, None, &endpoint_file, bounds, git_that_reads_nothing())
             })
@@ -485,6 +509,22 @@ impl McpShell {
     pub(crate) fn attach(&self) -> Result<Agent, AutomationError> {
         let file = self.endpoint_file.clone();
         self.attach_to(move || AutomationEndpoint::read(&file))
+    }
+
+    /// Attaches an agent that was given `folders` when its program was started (MCPOPTIONS-059), and waits until it is answered.
+    ///
+    /// # Errors
+    ///
+    /// Returns why it cannot be attached, such as because a folder does not exist.
+    pub(crate) fn attach_with(&self, folders: Vec<PathBuf>) -> Result<Agent, AutomationError> {
+        let file = self.endpoint_file.clone();
+        let attached = self.on_another_thread(move || {
+            let client = TcpAutomationClient::connect(&AutomationEndpoint::read(&file)?)?;
+            client.announce_folders(&folders)?;
+            client.send(AutomationRequest::ListStates)?;
+            Ok(Agent { client: Arc::new(client) })
+        });
+        attached.unwrap_or_else(|| Err(AutomationError::Disconnected { reason: "nobody answered".to_owned() }))
     }
 
     /// Attaches an agent to the endpoint that `find` returns, and waits until it is answered.

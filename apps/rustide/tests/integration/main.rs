@@ -22,6 +22,7 @@ mod diagnostic_places_and_agents;
 mod diagnostic_tools_and_agents;
 mod diagnostic_tools_over_mcp;
 mod dialogs_that_fail;
+mod documents_for_agents;
 mod edit_menu;
 mod edit_shell;
 mod editor_context_menu;
