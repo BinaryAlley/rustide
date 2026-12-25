@@ -723,7 +723,11 @@ each dialog and menu:
 13. Drag Customer.cs to `Services`, then into the other project, each with no key, Ctrl, Shift and Ctrl+Shift: which of
     move, copy and link does the pointer show? How does the target row look? Is the namespace changed? *Answered in part
     (observed, 2026-12-19):* the pointer and the row inside one project, and drops without a key (FILEOP-152,
-    FILEOP-128, THEMEDARK-281). Drops with a key are still open.
+    FILEOP-128, THEMEDARK-281).
+    **Observed 2026-12-25**, drops with a key, all without a question: Ctrl copies, inside the same project too (`Class1.cs` dropped on its own
+    project makes `Class1 - Copy.cs`); Shift moves a file into the other project; Ctrl+Shift does nothing, also between two
+    projects, and the pointer shows that. Differs from FILEOP-152: there is no link by Ctrl+Shift, so the link there is a choice of
+    Rustide's own.
 14. Select two files, then a file and a folder, then a file and a project: capture the rows and each context menu.
     *Answered (observed, 2026-12-19):* SECTX-023 and SECTX-024.
 15. In a project that lists its files: add, rename and delete a file, and compare the project file before and after. In
@@ -736,3 +740,11 @@ For the operator to decide:
 16. Should "Class..." (Shift+Alt+C), in the Add submenu and on the Project menu, open the dialog of FILEOP-021 with a C#
     file's name, as New Item... does? Default: yes, since that dialog already makes classes and interfaces; the row is
     red until it is built.
+
+Observed 2026-12-25 beside the questions above:
+
+17. What does Add > Existing Item... do in a program and a library of ours? **Observed 2026-12-25:** a file from elsewhere is
+    copied into the project's folder without a question, as FILEOP-035 infers, and is not opened. Differs from FILEOP-035: the
+    project stays selected in the tree, not the new file. When the target has a file of this name that is open in an editor, a
+    message with OK alone refuses to add it. The file dialog shows C# files only at first and has a list at its Add button.
+    Default: keep FILEOP-035, since a selected new file is easier to find.
