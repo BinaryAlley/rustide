@@ -184,6 +184,53 @@ fn simulate_click_when_two_boxes_are_checked_should_compare_and_open_the_objects
     assert_eq!(shell.column("address"), ["0x3000"]);
 }
 
+/// Covers MEMPROF-052: Enter opens the objects of the selected type.
+#[test]
+fn simulate_keystrokes_when_enter_is_pressed_on_a_type_should_open_its_objects() {
+    // Arrange
+    let shell = profiling(&FakeHeapStep::small_heap());
+    shell.run("memory-profiler.take-snapshot", &[]);
+    shell.settle();
+    shell.open_snapshot(0);
+    let mut window = open_window(&shell);
+    click(&mut window, "memory-profiler-rows-row-2-name-text", MouseButton::Left, 1);
+    let selected = shell.rows(0, 1).get("selectedRow").cloned();
+
+    // Act
+    window.simulate_keystrokes("enter");
+
+    // Assert
+    shell.settle();
+    assert_eq!((selected, shell.state("/view"), shell.column("address")), (Some(json!("type-2")), json!("objects"), vec![json!("0x3000")]));
+}
+
+/// Covers MEMPROF-042: Enter on a row of the comparison opens the objects of the newer snapshot.
+#[test]
+fn simulate_keystrokes_when_enter_is_pressed_in_a_comparison_should_open_the_objects_of_the_newer_snapshot() {
+    // Arrange
+    let shell = profiling(&FakeHeapStep::small_heap());
+    shell.run("memory-profiler.take-snapshot", &[]);
+    shell.settle();
+    shell.computer.add_program(30, "Shop", FakeHeapRuntime::telling(&grown_heap()));
+    shell.run("memory-profiler.take-snapshot", &[]);
+    shell.settle();
+    for place in 0..2 {
+        shell.run("memory-profiler.choose-snapshot", &[("snapshot", &shell.snapshot_id(place))]);
+    }
+    shell.run("memory-profiler.compare", &[]);
+    shell.wait_until(|waiting| waiting.rows(0, 1).get("rowCount") == Some(&json!(4)));
+    let mut window = open_window(&shell);
+    click(&mut window, "memory-profiler-rows-row-1-name-text", MouseButton::Left, 1);
+
+    // Act
+    window.simulate_keystrokes("enter");
+
+    // Assert
+    shell.settle();
+    assert_eq!((shell.state("/view"), shell.state("/subject/snapshot")), (json!("objects"), shell.state("/snapshots/1/snapshot")));
+    assert_eq!(shell.rows(0, 0).get("rowCount"), Some(&json!(2)));
+}
+
 /// Covers MEMPROF-003: the border between the snapshots and the view can be dragged.
 #[test]
 fn simulate_mouse_move_when_the_splitter_is_dragged_should_give_the_snapshots_more_room() {

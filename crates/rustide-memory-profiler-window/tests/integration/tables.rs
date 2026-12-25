@@ -1,7 +1,10 @@
 //! Integration tests for what the tables show of the snapshots: the types, the objects of a type, and how two snapshots differ.
 
 use rustide_commands::CommandOutcome;
-use rustide_process_diagnostics::fixtures::{FakeHeapRuntime, FakeHeapStep};
+use rustide_process_diagnostics::{
+    ObjectAddress, RuntimeTypeId, ToldObject,
+    fixtures::{FakeHeapRuntime, FakeHeapStep},
+};
 use serde_json::{Value, json};
 
 use crate::profiler_shell::{ProfilerShell, grown_heap, profiling};
@@ -163,6 +166,34 @@ fn run_when_a_number_of_a_comparison_is_opened_should_list_the_objects_of_that_s
     let snapshots = [0, 1].map(|place| shell.state(&format!("/snapshots/{place}/snapshot")));
     assert_eq!(counts, [(snapshots[0].clone(), json!(1)), (snapshots[1].clone(), json!(2))]);
     assert!(matches!(wrong, CommandOutcome::Failed { .. }), "{wrong:?}");
+}
+
+/// Covers MEMPROF-042: when the newer snapshot has no objects of the type, its row opens those of the older one.
+#[test]
+fn run_when_the_newer_snapshot_has_none_of_a_type_should_open_those_of_the_older_one() {
+    // Arrange
+    let gone = ToldObject { address: ObjectAddress::new(0x60_000), size: 64, type_id: RuntimeTypeId::new(0x13), reference_count: 0 };
+    let shell = profiling(&FakeHeapStep::small_heap_with(&[FakeHeapStep::Objects(2, vec![gone])], FakeHeapStep::is_collection_end));
+    shell.run("memory-profiler.take-snapshot", &[]);
+    shell.settle();
+    shell.computer.add_program(30, "Shop", FakeHeapRuntime::telling(&FakeHeapStep::small_heap()));
+    shell.run("memory-profiler.take-snapshot", &[]);
+    shell.settle();
+    for place in 0..2 {
+        shell.run("memory-profiler.choose-snapshot", &[("snapshot", &shell.snapshot_id(place))]);
+    }
+    shell.run("memory-profiler.compare", &[]);
+    shell.wait_until(|waiting| waiting.rows(0, 1).get("rowCount") == Some(&json!(5)));
+    // The largest growth is on top, so the only type that has shrunk is the last one.
+    let row = shell.column("row").last().and_then(Value::as_str).unwrap_or_default().to_owned();
+
+    // Act
+    let outcome = shell.run("memory-profiler.open-type", &[("row", &row)]);
+
+    // Assert
+    shell.settle();
+    assert_eq!((outcome, shell.state("/subject/snapshot")), (CommandOutcome::Completed, shell.state("/snapshots/0/snapshot")));
+    assert_eq!(shell.column("address"), ["0x60000"]);
 }
 
 /// Covers MEMPROF-038: with a snapshot its comparison goes too.

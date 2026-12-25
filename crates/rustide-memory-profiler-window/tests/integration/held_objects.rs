@@ -1,6 +1,6 @@
 //! Integration tests for What Holds It, the view of one object: what the state tells of it, and what the mouse does in the drawing.
 
-use gpui::{Bounds, MouseButton, Pixels, ScrollDelta, ScrollEvent, point, px};
+use gpui::{Bounds, MouseButton, Pixels, ScrollDelta, ScrollEvent, VisualTestContext, point, px, size};
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
 use rustide_process_diagnostics::{ObjectAddress, RuntimeTypeId, ToldObject, ToldRoot, ToldRootKind, ToldStaticField, fixtures::FakeHeapStep};
 use rustide_user_interface::CommandDispatcher;
@@ -307,6 +307,28 @@ fn simulate_click_when_a_box_is_used_should_select_and_open_its_object() {
     assert!(is_above(array, list) && is_above(list, root), "{array:?} {list:?} {root:?}");
     assert!(list.zip(action).is_some_and(|(one, other)| one.right() < other.left()), "{list:?} {action:?}");
     assert_eq!(shell.state("/subject/address"), "0x2020");
+}
+
+/// Covers MEMPROF-059: a drawing that is wider than its room is scrolled sideways, which is what the wheel with Shift asks for on every system.
+#[test]
+fn simulate_event_when_the_wheel_turns_sideways_should_move_the_ways() {
+    // Arrange
+    let shell = with_held_array();
+    let mut window = open_window(&shell);
+    window.simulate_resize(size(px(500.0), px(900.0)));
+    draw(&mut window);
+    let position = middle_of(&mut window, "holding-shared-0");
+    let left = |shown: &mut VisualTestContext| shown.debug_bounds("holding-way-1-0").map(|bounds| bounds.left());
+    let before = left(&mut window);
+
+    // Act
+    let delta = ScrollDelta::Pixels(point(px(-40.0), px(0.0)));
+    window.simulate_event(ScrollEvent { position, delta, ..ScrollEvent::default() });
+    draw(&mut window);
+
+    // Assert
+    let after = left(&mut window);
+    assert!(before.zip(after).is_some_and(|(old, new)| new < old), "{before:?} {after:?}");
 }
 
 /// Covers MEMPROF-059 and the edge case of a path through thousands of objects: the wheel scrolls the drawing, only the boxes in sight are drawn, and the row
