@@ -181,7 +181,8 @@ pub(crate) fn diagnostics_at(model: &EditorModel, offset: ByteOffset, is_end_inc
     there
 }
 
-/// Paints the lines of `paint`, each at the bottom of its row, where `at` says a place of the text area is in the window. They take no room (DIAG-025).
+/// Paints the lines of `paint`, each directly under its text, which is in the middle of the row, however high that is (DIAG-022). `at` says where a place of
+/// the text area is in the window. They take no room (DIAG-025).
 pub(crate) fn paint_diagnostic_lines(paint: &EditorPaint, at: &impl Fn(f32, f32) -> gpui::Point<Pixels>, window: &mut Window) {
     let geometry = &paint.geometry;
     let thickness = paint.diagnostic_line_thickness;
@@ -190,7 +191,7 @@ pub(crate) fn paint_diagnostic_lines(paint: &EditorPaint, at: &impl Fn(f32, f32)
         while rows.next_if(|row| row.number < line.number).is_some() {}
         let Some(row) = rows.peek() else { return };
         let left = row.text_left + to_float(line.columns.start.saturating_sub(row.first_column)) * geometry.character_width;
-        let top = row.top + geometry.line_height - thickness * WAVE_HEIGHT;
+        let top = row.top + f32::midpoint(geometry.line_height, geometry.text_height) - thickness * WAVE_HEIGHT;
         let style = UnderlineStyle { thickness: px(thickness), color: Some(to_color(color_of(line.severity, &paint.colors))), wavy: true };
         window.paint_underline(at(left, top), px(to_float(line.columns.len()) * geometry.character_width), &style);
     }

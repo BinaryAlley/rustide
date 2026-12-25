@@ -11,6 +11,8 @@ pub(crate) use rustide_user_interface::{to_count, to_float};
 pub(crate) struct EditorGeometry {
     /// The height of a row.
     pub(crate) line_height: f32,
+    /// The height of the part in the middle of a row that the text needs: all of it at the spacing 1.0 (LINESPACE-002).
+    pub(crate) text_height: f32,
     /// The height of a reference hint between two rows (REFHINT-003).
     pub(crate) hint_height: f32,
     /// The width of a character cell.
@@ -96,6 +98,7 @@ impl EditorGeometry {
         let (line_height, hint_height) = heights(metrics, RowSize::new(zoom, settings.line_spacing));
         Self {
             line_height,
+            text_height: heights(metrics, zoom.into()).0,
             hint_height,
             character_width: character_width.max(1.0),
             indicator_right,
