@@ -120,6 +120,35 @@ Each requirement names its source: **observed**, **documented** (public document
   (OPTCSHARP-007 to OPTCSHARP-010) are a round of their own, and so is reading `.editorconfig` if the language host does not do it
   by itself.
 
+### Messages of the language host
+
+All of this is a decision (AGENTS.md rules 25, 26 and 48). Places are UTF-16 offsets, as everywhere in the protocol.
+
+- **FORMAT-019** — `formatRequest` asks for the edits that format code of an open document. It has `requestId`, `path`, `version`,
+  - `scope`, whose `kind` is one of
+    - `document`: the whole text;
+    - `range`, with `start` and `end`: the selection of FORMAT-004. For an empty selection the frontend sends the line of the caret;
+    - `pasted`, with `start` and `end`: the text that was pasted, as it stands in this version;
+    - `typed`, with `character` and `end`: the character typed last, one of `;`, `}`, `{` and a line feed for Enter, and the offset
+      directly behind it. For Enter that is the caret's place. The host decides which code belongs to it (FORMAT-010) and answers without
+      edits where nothing is formatted (FORMAT-011, FORMAT-015);
+  - `style`, with `indentSize` and `tabSize`, both from 1 to 64, `usesTabs`, and `lineEnding`, one of `\n`, `\r\n` and `\r`. They are what the
+    editor uses for this document (EDITOR-030, EDITOR-067). What an `.editorconfig` says about other things is the host's to find.
+- **FORMAT-020** — `formatResponse` has `requestId` and an `outcome`, whose `kind` is one of:
+  - `formatted`, with `edits`, in order and not overlapping, in the offsets of the version that the request named. None means that nothing
+    has to change;
+  - `cancelled`, also for a version that the host does not have and for a document that is not open;
+  - `failed`, with a `message`.
+- **FORMAT-021** — **Requests that make no sense**: a scope that ends before it starts, that is not inside the text or lies inside a
+  character, a `character` other than the four, or a size out of its limits is answered with `failed`. The host goes on.
+- **FORMAT-022** — **Only white space changes.** The frontend applies an answer as a whole or not at all. It refuses one with an edit that does not fit
+  the text of its version, that overlaps another or is out of order, that lies inside a character, or that changes anything but white space: leaving
+  spaces, tabs and line breaks aside, the replaced text and the new one must be the same. The text stays as it is then, and the
+  status bar says that the code could not be formatted. While typing nothing is said; the log has the reason.
+- **FORMAT-023** — **When the answer comes late.** The answer for a command is dropped when the text has changed since (FORMAT-016). One for typing or
+  pasting is mapped forward when all changes since lie outside the lines that it edits, and dropped otherwise (FORMAT-014). There is at most
+  one request for typing under way in a document: a new one cancels it. An answer nobody asked for is ignored.
+
 ## Measurements
 
 None: the feature draws nothing. Captures: 2026-12-25-02-49-39.png and 2026-12-25-02-49-44.png (Format Document before and
