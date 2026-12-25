@@ -1,5 +1,7 @@
 //! The [`ColumnLayout`] type.
 
+use rustide_text::turns_direction;
+
 use crate::{InvisibleCharacters, Placeholder};
 
 /// How many columns each character of a line takes: how far a tab reaches, and which characters have a placeholder in their place. Everything that is drawn or
@@ -47,11 +49,6 @@ impl From<usize> for ColumnLayout {
     fn from(tab_size: usize) -> Self {
         Self::new(tab_size, InvisibleCharacters::default())
     }
-}
-
-/// Returns whether `character` turns the direction of the text around it (INVISCHAR-010).
-const fn turns_direction(character: char) -> bool {
-    matches!(character, '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 }
 
 /// Returns whether `character` takes no room of its own and does not turn the direction of text (INVISCHAR-020).

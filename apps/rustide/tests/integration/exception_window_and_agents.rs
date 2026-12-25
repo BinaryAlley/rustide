@@ -71,8 +71,9 @@ fn states_when_an_agent_may_not_read_the_program_should_hold_no_word_of_the_exce
 
     // Act
     let while_open = shell.states_telling_an_agent("walrus");
-    let refused = ["exception-window.copy-details", "exception-window.toggle-break-when-thrown"].map(|id| shell.run_as_an_agent(&[], id, &[]));
-    let hiding = ["exception-window.toggle-settings", "exception-window.toggle-pin", "exception-window.close"].map(|id| shell.run_as_an_agent(&[], id, &[]));
+    let refused = ["exception-window.copy-details", "exception-window.toggle-settings", "exception-window.toggle-break-when-thrown"]
+        .map(|id| shell.run_as_an_agent(&[], id, &[]));
+    let hiding = ["exception-window.toggle-pin", "exception-window.close"].map(|id| shell.run_as_an_agent(&[], id, &[]));
     let while_closed = shell.states_telling_an_agent("walrus");
     let withheld = shell.state_for(AGENT, EXCEPTION);
     let copying = shell.run_as_an_agent(&[READ_PROGRAM_OUTPUT.name], "exception-window.copy-details", &[]);
@@ -81,7 +82,7 @@ fn states_when_an_agent_may_not_read_the_program_should_hold_no_word_of_the_exce
     // Assert
     assert_eq!((while_open, while_closed), (Vec::<&str>::new(), Vec::<&str>::new()));
     assert!(refused.iter().all(|outcome| matches!(outcome, CommandOutcome::Failed { message } if !message.contains("alrus"))), "{refused:?}");
-    assert_eq!(hiding, [const { CommandOutcome::Completed }; 3]);
+    assert_eq!(hiding, [const { CommandOutcome::Completed }; 2]);
     assert!(withheld.get("withheld").is_some() && withheld.get("areSettingsOpen").is_none(), "{withheld}");
     assert_eq!((copying, copied.contains("Walrus.Main()")), (CommandOutcome::Completed, true), "{copied}");
 }

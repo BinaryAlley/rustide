@@ -5043,6 +5043,7 @@ dependencies = [
  "rustide-commands",
  "rustide-debug-adapter",
  "rustide-testkit",
+ "rustide-text",
  "rustide-theme",
  "rustide-user-interface",
  "rustide-workspace",

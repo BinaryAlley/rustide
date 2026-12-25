@@ -3,6 +3,7 @@
 use std::{borrow::Cow, sync::Arc};
 
 use rustide_debug_adapter::DebuggedVariable;
+use rustide_text::turns_direction;
 use rustide_workspace::characters_in_one_line;
 
 use crate::{hexadecimal::in_hexadecimal, node_numbers::NodeId, variable_column::VariableColumn};
@@ -101,9 +102,4 @@ impl VariableRow {
             (RowContent::Sentence(_), VariableColumn::Value | VariableColumn::Type) => Cow::Borrowed(""),
         }
     }
-}
-
-/// Returns whether `character` turns the direction of the writing around it.
-const fn turns_direction(character: char) -> bool {
-    matches!(character, '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 }

@@ -77,7 +77,11 @@ pub(crate) fn register_window_commands(app: &mut App, window: &Entity<ExceptionW
             Command::new(SET_SIZE, "Resize Exception Window").with_parameters(SIZE_PARAMETERS),
             Some(|this, arguments, context| this.set_size(argument(arguments, "width")?, argument(arguments, "height")?, context)),
         ),
-        (Command::new(TOGGLE_SETTINGS, "Show or Hide Settings of Exception"), Some(|this, _, context| this.toggle_settings(context))),
+        (
+            // Only an exception with a type has settings, so whether this works tells whether the debugger told the type.
+            Command::new(TOGGLE_SETTINGS, "Show or Hide Settings of Exception").with_agent_access(READS_PROGRAM),
+            Some(|this, _, context| this.toggle_settings(context)),
+        ),
         (
             Command::new(TOGGLE_BREAK, "Break When This Exception Type Is Thrown").with_agent_access(READS_PROGRAM),
             Some(|this, _, context| this.toggle_break_when_thrown(context)),

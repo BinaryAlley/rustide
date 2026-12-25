@@ -35,8 +35,13 @@ const FOR_THE_OPEN_WINDOW: [(&str, &[(&str, &str)]); 5] = [
 ];
 
 /// The commands that tell something of the program.
-const TELLING: [&str; 4] =
-    ["exception-window.show-part", "exception-window.copy-details", "exception-window.view-details", "exception-window.toggle-break-when-thrown"];
+const TELLING: [&str; 5] = [
+    "exception-window.show-part",
+    "exception-window.copy-details",
+    "exception-window.view-details",
+    "exception-window.toggle-settings",
+    "exception-window.toggle-break-when-thrown",
+];
 
 /// Returns what the debugger tells of an exception of the type `full_type_name` with the text `message`, at which it paused because of `break_mode`.
 fn exception(break_mode: &str, full_type_name: &str, message: &str) -> Value {
