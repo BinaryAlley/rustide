@@ -379,9 +379,8 @@ those of [running-and-stepping.md](running-and-stepping.md).
   dialog; it is written or read only in the folders that the agent may use, on the disk and not by its name alone; an existing
   file is never replaced; what is exported are only breakpoints that the agent is given; and import needs
   **Run Programs** when any entry of the file has an expression or a message, whether or not that entry would be taken. An entry for a file that is closed to the
-  agent is left out as one outside of the solution's folder is. The file is read in the background, so a refusal that depends on what it says is told in the
-  status bar, and by the command's result where that still waits (decision, 2026-12-25). Import needs it also when a breakpoint of the file has an
-  expression or a message, which runs code of the program (BREAKPOINT-088).
+  agent is left out as one outside of the solution's folder is. The file is read in the background, so a refusal that depends on what it says comes after the
+  command has answered, and is told in the status bar (decision, 2026-12-25).
 - **BREAKPOINT-079** (stage 1) — **Setting** (decision). `breakpoints-window.columns` keeps the order, the widths and the
   hidden columns of the window (LISTCOL-010).
 
