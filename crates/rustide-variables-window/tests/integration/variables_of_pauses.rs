@@ -343,3 +343,20 @@ fn locals_when_the_session_ends_before_the_frames_came_should_fetch_nothing() {
     assert_eq!((has_fetched, has_ended), (true, true));
     assert_eq!(is_fetching(&shell), [false, false]);
 }
+
+/// Covers VARIABLES-062: when the debugger refuses to list the variables, Autos gives its reason too, also while the file of the statement is not open.
+#[test]
+fn autos_when_the_debugger_refuses_should_say_why() {
+    // Arrange
+    let shell = VariablesShell::new().expect("the shell can be set up");
+    shell.fake_adapter.set_frames(vec![frame(1, "Add")]);
+    shell.fake_adapter.refuse("variables", "no pears");
+    let program = shell.begin().expect("the program runs");
+
+    // Act
+    shell.pause(&program).expect("the program pauses");
+
+    // Assert
+    let messages = [LOCALS, AUTOS].map(|state| text_in(&shell.state(state), "message"));
+    assert!(messages.iter().all(|message| message.contains("no pears")), "{messages:?}");
+}

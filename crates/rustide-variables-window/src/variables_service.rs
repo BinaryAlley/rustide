@@ -571,21 +571,21 @@ impl VariablesService {
 
     /// Makes the rows of the window `kind` anew, and returns the open values of which members have to be fetched.
     fn rebuild_view(&mut self, kind: VariablesWindowKind) -> Vec<NodeId> {
+        let failure = self.refusal.clone().or_else(|| self.shown.list(None).and_then(|list| list.failure.clone()));
         let names = match (kind, &self.names) {
             (VariablesWindowKind::Locals, _) => None,
             (VariablesWindowKind::Autos, StatementNames::Known(names)) => Some(names),
             (VariablesWindowKind::Autos, StatementNames::Unknown) => {
                 self.autos.rows = VariableRows::default();
-                self.autos.message = self.refusal.clone().or_else(|| self.frame.as_ref().map(|_| NO_STATEMENT.to_owned()));
+                self.autos.message = failure.or_else(|| self.frame.as_ref().map(|_| NO_STATEMENT.to_owned()));
                 return Vec::new();
             }
             (VariablesWindowKind::Autos, StatementNames::Searching) => {
                 self.autos.rows = self.autos.rows.dimmed();
-                self.autos.message.clone_from(&self.refusal);
+                self.autos.message = failure;
                 return Vec::new();
             }
         };
-        let failure = self.refusal.clone().or_else(|| self.shown.list(None).and_then(|list| list.failure.clone()));
         let source = RowSource {
             shown: &self.shown,
             previous: &self.previous,
