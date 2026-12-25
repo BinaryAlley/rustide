@@ -154,7 +154,8 @@ Observed 2026-12-25 with a console program of our own; the captures named are ke
   (observed). It starts with the selected expression or the one at the caret (inferred).
 - **VARIABLES-041** (stage 1) — **With the pointer on a name** in the editor, while paused, a small box shows the row of
   this spec for it: triangle, icon, name and value (observed). The triangle opens the members below it (inferred). It
-  takes the place of the usual tooltip (observed). Keeping it open with a pin is stage 3.
+  takes the place of the usual tooltip (observed). Keeping it open with a pin is stage 3. VARIABLES-100 to
+  VARIABLES-107 have the details.
 - **VARIABLES-042** (stage 3) — Values behind the lines of the code are an option (OPTDEBUG-001). It was on in the
   observed settings, but no values were seen (open question 1).
 
@@ -257,6 +258,52 @@ These say what the requirements above leave open, for Locals and Autos, and what
   That is why an agent needs Run Programs for it, next to the permission to read. The debugger has no switch for it, so
   the options for property evaluation and string conversion of OPTDEBUG-001 stay unavailable (tried).
 
+### The value at the pointer
+
+These say what VARIABLES-041 leaves open. All of it is decided (2026-12-25) where no source is named.
+
+- **VARIABLES-100** (stage 1) — **When the box opens.** While the program is paused and the pointer has rested on a name
+  as long as SYMINFO-001 says, the box with its value opens at the place of SYMINFO-020. The value comes first: only when
+  there is none does the box about the symbol open (SYMINFO-001), and never both. The option of SYMINFO-030 is about the
+  box of the symbol; the value shows also while it is off. SYMINFO-003 holds here too. Escape closes only the box.
+- **VARIABLES-101** (stage 1) — **Which names have a value.** The syntax tree of the text decides, not the letters at the
+  pointer:
+  - the name of a variable or a parameter, where it is declared and where it is used, and `this`;
+  - the name of a member behind a dot or `?.`, together with all that stands before it: on `Label` in `basket.Label` it
+    is `basket.Label`, on `basket` it is `basket` (VARIABLES-081). What stands before it has to be made of names, `this`,
+    brackets around them and `!` alone; a call or an index has no value here;
+  - a name that no variable or parameter around it has is that of a member of `this`.
+
+  The names of types, namespaces, methods, attributes, labels and arguments, the members that an initializer or a pattern
+  names, and names that a query declares have none, nor has text in comments and strings.
+- **VARIABLES-102** (stage 1) — **Where they have a value.** Only in the file of the current frame, and in the method,
+  accessor, local function or lambda that its statement is in. A name in a function inside of that one counts too, unless
+  that inner function declares it itself. Elsewhere the same letters can mean another variable. When the frame has several
+  variables of that name, such as those of blocks beside each other, there is no value, because the debugger does not say
+  which one it is. A statement moves with the edits made since the pause.
+- **VARIABLES-103** (stage 1) — **Resting the pointer asks the debugger for nothing**, so it runs no code of the program. The
+  box shows what Rustide has fetched for the current frame: every variable, and a member once the row that it is in was
+  opened in this pause, in any window. A member that was not fetched has no value for the pointer. When the variables of
+  the pause are still coming, the box waits for them. The command **Show Value** (`debug.show-value`) opens the box for the
+  name at the caret, as `edit.quick-info` does for the symbol, and fetches the members on the way to it, which can run
+  properties (VARIABLES-071). As it was asked for, its box always opens when there is a name, and says why when
+  there is no value.
+- **VARIABLES-104** (stage 1) — **What the box shows.** The row of the value with the triangle, the icon, the whole
+  expression as its name, and the value, in the colors of Locals: red when it has changed, whole numbers in hexadecimal while
+  that is on (VARIABLES-066). There are no headings and no column for the type. The triangle and a double click open and
+  close a row, which has the rows below it that it has in Locals, with their parts of 100, "Loading..." and reasons
+  (VARIABLES-061, VARIABLES-062). Which rows are open belongs to the box and is forgotten with it. The box is as wide as
+  what it shows, at most as SYMINFO-022 says. When its rows need more height than there is below the name, or above it where
+  there is more room, they scroll. Clicks select nothing, and there is no context menu.
+- **VARIABLES-105** (stage 1) — **When it closes.** As SYMINFO-002 says, but a click in the box does not close it. It also
+  closes when the program runs on or ends and when another frame becomes the current one. While OPTDEBUG-032 is on and a
+  row in it is open, moving the pointer away does not close it; a click elsewhere, typing, scrolling and Escape do.
+- **VARIABLES-106** (stage 1) — **Commands.** `debug.show-value` has the argument `path` as `edit.quick-info` has it, and an
+  agent needs Read Program Output and Run Programs for it. `variables.toggle-row` (VARIABLES-069) takes `value` as its
+  `window` for a row of the box. The commands that select and copy do not. `edit.close-quick-info` closes the box.
+- **VARIABLES-107** (stage 1) — **State** `debug.value-at-pointer`, a long one: `isShown`, `rows`, `rowCount`, `firstRow`,
+  `message` and `isFetching` as in VARIABLES-070. An agent without Read Program Output gets only `withheld`, because
+  whether a name has a value is something that the program holds. `symbolInformation` (SYMINFO-032) stays `null` while the box shows a value.
 ## Measurements
 
 Sizes are screen pixels at 100%, measured on captures.

@@ -86,7 +86,7 @@ about application domains and partial trust, which only the old .NET Framework h
   | General | Bring Rustide to the foreground when breaking in the debugger | check box in a list (new) | on | — | — | `debug.bring-to-front-on-pause` (DEBUGRUN-004) |
   | General | Enable fast expression evaluation (Managed only) | check box in a list (new) | on | — | works out simple properties without running them in the program | planned: Rustide evaluates no expressions |
   | General | Enable the External Sources node in Solution Explorer | check box in a list (new) | off | — | shows decompiled code there | planned: there is no such node |
-  | General | Keep expanded data tips open until clicked away | check box in a list (new) | off | — | — | planned: there are no data tips |
+  | General | Keep expanded data tips open until clicked away | check box in a list (new) | off | — | — | `debug.keep-expanded-values-open` (OPTDEBUG-032) |
   | General | Automatically decompile to source when needed (Managed only) | check box in a list (new) | on | — | when stepping into code without sources | planned: Rustide decompiles nothing |
   | General | Highlight current statement and statements with breakpoints | check box in a list (new) | on | — | — | `debug.highlight-statements` (OPTDEBUG-026) |
   | General | Show variable values inline in editor while debugging | check box in a list (new) | on | — | — | planned: Rustide shows no values |
@@ -158,6 +158,9 @@ about application domains and partial trust, which only the old .NET Framework h
   seen). Off, the window of DEBUGRUN-061 does not open by itself at a pause; the round red mark is there all the same and
   opens it (decision, 2026-12-25: Rustide has no older window that could come in its place). A change counts from the next
   pause on. Agents may change it.
+- **OPTDEBUG-032** (stage 1) — **Keep expanded data tips open until clicked away**, `debug.keep-expanded-values-open`,
+  off by default (observed). On, the box with the value at the pointer stays while a row in it is open, until the user
+  clicks elsewhere (VARIABLES-105). A change counts at once. Agents may change it (decision, 2026-12-25).
 
 ### Debugging > .NET / C++ Hot Reload
 
