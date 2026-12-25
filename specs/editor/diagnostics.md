@@ -52,6 +52,9 @@ The work comes in stages:
   file: what was typed and not saved is gone for all other documents too, and so for their colors, completion and references. When the
   file has another text than the document had, the language services know something else than before (SYNTAX-083), so the other
   documents are asked for again. A file that is gone or cannot be read counts with the last text of the document.
+- **DIAG-009** — **A C# script is read as one** (decision, 2026-12-25): a file outside a project whose name ends in `.csx`, in small or capital
+  letters. What only a script may have, such as `#r`, `#load` and a last expression without `;`, is no error there. It has only errors of
+  syntax, as DIAG-007 says, so nobody checks whether what `#r` and `#load` name exists.
 
 ### When it is asked for (stage 1)
 

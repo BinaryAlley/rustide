@@ -185,6 +185,50 @@ public sealed class HostSessionDiagnosticsTests(DiagnosticsSolution solution) : 
         "using Missing.Library;\n\nclass Use\n{\n    Missing gone;\n    void Read(int late) { int unused; Missing(); late = 1 «error CS1002|}»\n}\n",
         isSyntaxOnly: true);
 
+    /// <summary>Covers DIAG-009: what only a script may have is no error in one, and what is wrong in a script is.</summary>
+    [Theory]
+    [InlineData("directives and a value at the end", "Run.csx", "#r \"nuget: Sample, 1.0\"\n#load \"Other.csx\"\nusing System;\n\n1 + 1")]
+    [InlineData("a line that names the program to run it", "Run.csx", "#!/usr/bin/env dotnet-script\nint late = 1;\nlate + 1\n")]
+    [InlineData("an ending in other letters", "Run.CSX", "#r \"Sample.dll\"\n1 + 1")]
+    [InlineData("members between statements", "Run.csx", "int Twice(int value) => value * 2;\nclass Shelf { }\nTwice(2);\npublic int count = 1;\ncount")]
+    [InlineData("a statement without its end", "Run.csx", "#r \"Sample.dll\"\nint late = 1«error CS1002|»\nlate++;\n1 + 1")]
+    [InlineData("a directive behind code", "Run.csx", "int late = 1;\n#«error CS7009|r» \"Sample.dll\"\n")]
+    public Task RunAsync_WhenTheFileIsAScript_ShouldReadItAsOne(string testCase, string name, string marked) =>
+        AssertFoundAsync(testCase, Path.Combine(Path.GetDirectoryName(SampleCode.LoosePath)!, name), marked, isSyntaxOnly: true);
+
+    /// <summary>Covers DIAG-009: a script stays one while it is edited.</summary>
+    [Fact]
+    public async Task RunAsync_WhenAScriptWasChanged_ShouldStillReadItAsOne()
+    {
+        // Arrange
+        string path = Path.ChangeExtension(SampleCode.LoosePath, ".csx");
+        await solution.OpenAsync(path, "1 + 1");
+        ulong version = solution.NextNumber();
+
+        // Act
+        await solution.Host.SendAsync(JsonSerializer.Serialize(new
+        {
+            type = "documentChangedNotification",
+            body = new { path, version, changes = new[] { new { start = 0, end = 0, text = "#r \"Sample.dll\"\n" } } },
+        }));
+
+        // Assert
+        Assert.Empty(DiagnosticsSolution.DiagnosticsOf(await solution.AskAsync(path, version)));
+    }
+
+    /// <summary>Covers DIAG-009: a file that is no script does not get the rules of one.</summary>
+    [Fact]
+    public async Task RunAsync_WhenTheFileIsNoScript_ShouldTellWhatOnlyAScriptMayHave()
+    {
+        // Act
+        JsonNode outcome = await solution.FindInAsync(SampleCode.LoosePath, "#r \"Sample.dll\"\n1 + 1");
+
+        // Assert
+        IReadOnlyList<FoundDiagnostic> found = DiagnosticsSolution.DiagnosticsOf(outcome);
+        Assert.Contains(found, each => each.Start < 15);
+        Assert.Contains(found, each => each.Start > 15);
+    }
+
     /// <summary>Covers DIAG-007: without a core library every word would be an error, which would be told of a project that was only not restored.</summary>
     [Fact]
     public Task RunAsync_WhenTheProjectHasNoCoreLibrary_ShouldTellErrorsOfSyntaxOnly() =>

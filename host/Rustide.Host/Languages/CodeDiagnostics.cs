@@ -17,6 +17,12 @@ internal static class CodeDiagnostics
     /// <summary>The largest length of a message, in UTF-16 code units, with the character that says that it was cut.</summary>
     private const int MaximumMessageLength = 10_000;
 
+    /// <summary>
+    /// What the compiler says about each <c>#load</c> of a script, together with the errors of syntax, when it is not told how to
+    /// find other scripts. A loose file is analyzed without that, so it says nothing about the script (DIAG-009).
+    /// </summary>
+    private const string LoadNotSupported = "CS8099";
+
     /// <summary>Finds the diagnostics of <paramref name="document"/>.</summary>
     /// <param name="document">The document.</param>
     /// <param name="isLoose">Whether it is in no project, so that only its syntax can be wrong (DIAG-007).</param>
@@ -49,6 +55,10 @@ internal static class CodeDiagnostics
         foreach (Diagnostic diagnostic in diagnostics)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (!hasMeaning && diagnostic.Id == LoadNotSupported)
+            {
+                continue;
+            }
             if (!diagnostic.IsSuppressed && SeverityOf(diagnostic) is { } severity && diagnostic.Location.SourceTree == model.SyntaxTree)
             {
                 // The span is that of the text itself: a `#line` directive changes only the mapped one (DIAG-003).

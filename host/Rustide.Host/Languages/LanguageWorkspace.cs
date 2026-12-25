@@ -990,6 +990,11 @@ internal sealed class LanguageWorkspace : IDisposable
         ProjectInfo project = ProjectInfo.Create(projectId, VersionStamp.Create(), Path.GetFileNameWithoutExtension(path), Path.GetFileNameWithoutExtension(path), LanguageNames.CSharp,
             parseOptions: new CSharpParseOptions(LanguageVersion.Preview));
         _looseSolution = _looseSolution.AddProject(project).AddDocument(documentId, Path.GetFileName(path), text, filePath: path);
+        if (Path.GetExtension(path).Equals(".csx", StringComparison.OrdinalIgnoreCase))
+        {
+            // The syntax of a script is another one (DIAG-009).
+            _looseSolution = _looseSolution.WithDocumentSourceCodeKind(documentId, SourceCodeKind.Script);
+        }
         return new MirroredDocument(version, text, documentId, IsLoose: true);
     }
 

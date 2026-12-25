@@ -46,6 +46,22 @@ public sealed class LanguageWorkspaceDocumentTests : IDisposable
         Assert.Equal("comment", ClassificationOf(outcome, Text, "// é𝄞 𝄞𝄞", "// é𝄞 𝄞𝄞"));
     }
 
+    /// <summary>Covers DIAG-009: the other services go on working in a script.</summary>
+    [Fact]
+    public async Task ClassifyAsync_WhenTheDocumentIsAScript_ShouldClassifyItsNames()
+    {
+        // Arrange
+        const string Text = "#r \"Sample.dll\"\nclass Shelf { }\nShelf stored = new Shelf();\nstored";
+        string path = Path.ChangeExtension(DocumentPath, ".csx");
+        _workspace.OpenDocument(path, 1, Text);
+
+        // Act
+        ClassifyOutcome outcome = await _workspace.ClassifyAsync(path, 1, 0, (uint)Text.Length, true, true, TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.Equal("type.class", ClassificationOf(outcome, Text, "Shelf stored", "Shelf"));
+    }
+
     [Fact]
     public async Task OpenDocument_WhenTheDocumentIsAlreadyOpen_ShouldReplaceItsTextAndVersion()
     {
