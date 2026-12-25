@@ -328,6 +328,43 @@ fn run_when_an_agent_switches_on_what_runs_nothing_should_need_nothing() {
     }
 }
 
+/// Covers BREAKPOINT-088, "a breakpoint that is on already needs nothing, also in a group": where what runs code is on already, an agent without any permission
+/// switches it on without an effect, and switches on the other breakpoint of its group, which runs nothing.
+#[test]
+fn run_when_what_runs_code_is_on_already_should_need_nothing() {
+    for setting in [EXPRESSION, MESSAGE] {
+        // Arrange
+        let shell = BreakpointLimitsShell::new().expect("the workbench opens");
+        shell.put(PIER, 5, &[setting]).expect("a person sets the breakpoint that runs code");
+        shell.put(PIER, 6, &[]).expect("a person sets the other breakpoint");
+        for line in [5, 6] {
+            shell.put_into_group(PIER, line, GROUP).expect("a person makes the group");
+        }
+        let of_the_group = [
+            Way::new(SET_ENABLED, &[("group", GROUP), ("on", "true")], Selected::AsBefore),
+            Way::new(SWITCH_SELECTED, &[], Selected::Group),
+            Way::new(SWITCH_SELECTED, &[], Selected::ClosedGroup),
+        ];
+
+        // The other commands switch off what is on.
+        for way in ways_for_one(&shell, "true").into_iter().filter(|way| [ENABLE, SET_ENABLED].contains(&way.id)) {
+            // Act
+            let (outcome, is_as_before) = way.run(&shell, &[]).expect("a person selects");
+
+            // Assert
+            assert!(is_done(&outcome), "{setting:?}, {way:?}: {}", told_by(&outcome));
+            assert!(is_as_before, "{setting:?}, {way:?}: something changed");
+        }
+        for way in of_the_group {
+            shell.prepare_at("debug.disable-breakpoint", PIER, 6, &[]).expect("a person switches the other one off");
+            let (outcome, _) = way.run(&shell, &[]).expect("a person selects");
+            assert!(is_done(&outcome), "{setting:?}, {way:?}: {}", told_by(&outcome));
+            assert_eq!([5, 6].map(|line| shell.is_on(PIER, line)), [Some(true); 2], "{setting:?}, {way:?}");
+            assert!(shell.entry(PIER, 5).to_string().contains(SECRET), "{setting:?}, {way:?}: {}", shell.entry(PIER, 5));
+        }
+    }
+}
+
 /// Covers BREAKPOINT-053 and BREAKPOINT-088: setting a breakpoint where one is that is off and runs code changes nothing, and one that an agent removes and
 /// sets again has neither the expression nor the message.
 #[test]

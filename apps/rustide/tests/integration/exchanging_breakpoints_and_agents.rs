@@ -12,7 +12,9 @@ use serde_json::{Value, json};
 use crate::{
     breakpoint_limits_shell::{BreakpointLimitsShell, EXPRESSION, MESSAGE, PIER, RUNS_CODE, RUNS_NOTHING, SECRET, ZEBRA},
     breakpoints_and_agents::{NO_FILES_OF_THIS_COMPUTER, RELATIVE_WAYS_OUT},
-    debug_limits_shell::{AGENT, INSIDE_TEXT, OUTSIDE, OUTSIDE_LINE, OUTSIDE_REFUSAL, REFUSED, failure, holds_number, is_done, whole_spellings},
+    debug_limits_shell::{
+        AGENT, BREAKPOINTS, INSIDE, INSIDE_TEXT, OUTSIDE, OUTSIDE_LINE, OUTSIDE_REFUSAL, REFUSED, breakpoint, failure, holds_number, is_done, whole_spellings,
+    },
     edit_shell::told_by,
 };
 
@@ -528,6 +530,64 @@ fn run_when_an_agent_imports_what_runs_code_should_need_run_programs() {
             assert_eq!((shell.is_on(PIER, 5), shell.is_on(PIER, 6)), (Some(true), Some(is_on)), "{setting:?}");
             assert!(shell.entry(PIER, 6).to_string().contains(SECRET), "{setting:?}, on: {is_on}: {}", shell.entry(PIER, 6));
         }
+    }
+}
+
+/// Covers BREAKPOINT-078, "whether or not that entry would be taken": an agent needs Run Programs for a file in which only an entry has an expression or a
+/// message that would be left out, because its file is outside or closed to agents, its end lies before its start or a breakpoint is there already. The command
+/// has answered by then, so the status bar tells it, and nothing changes. With Run Programs the rest is taken and that entry is left out.
+#[test]
+fn run_when_only_an_entry_that_would_be_left_out_runs_code_should_need_run_programs() {
+    let settings = [[("expression", json!("walrusCount")), ("when", json!("isTrue"))], [("message", json!("a walrus")), ("continue", json!(true))]];
+    let entries = [("../elsewhere/Zebra.cs", OUTSIDE_LINE, OUTSIDE_LINE), (".git/Dock.cs", 5, 5), (".rt/Dock.cs", 5, 5), ("Pier.cs", 7, 5), ("Pier.cs", 6, 6)];
+    for (setting, (file, line, end_line)) in settings.iter().flat_map(|setting| entries.map(|entry| (setting, entry))) {
+        // Arrange
+        let shell = BreakpointLimitsShell::new().expect("the workbench opens");
+        for folder in [".git", ".rt"] {
+            shell.write(&format!("work/{folder}/Dock.cs"), INSIDE_TEXT.as_bytes()).expect("the file can be written");
+        }
+        let mut hostile = with_another(&file_with(&shell, &[]).expect("a person can export"), file, line);
+        let fields = hostile.pointer_mut("/breakpoints/1").and_then(Value::as_object_mut).expect("the file has a second entry");
+        fields.extend(setting.iter().cloned().chain([("endLine", json!(end_line))]).map(|(name, value)| (name.to_owned(), value)));
+        shell.write("work/Kept.json", hostile.to_string().as_bytes()).expect("the file can be written");
+        shell.put(PIER, 6, &[]).expect("a person sets a breakpoint");
+        let (path, before) = (shell.argument("work/Kept.json"), shell.kept());
+
+        // Act
+        let outcome = shell.run_as_an_agent(&shell.every_other_permission(), IMPORT, &[("path", &path)]);
+
+        // Assert
+        let status = || shell.state_for(AGENT, "shell.status-bar").get("text").and_then(Value::as_str).unwrap_or_default().to_owned();
+        assert!(is_done(&outcome), "{setting:?} in {file}, line {line}: {}", told_by(&outcome));
+        assert!(shell.wait_until(|_| status().contains("needs the permission Run Programs")), "{setting:?} in {file}, line {line}: {}", status());
+        assert!(![SECRET, OUTSIDE, "Dock"].iter().any(|word| status().contains(word)), "{setting:?} in {file}, line {line}: {}", status());
+        assert_eq!(shell.kept(), before, "{setting:?} in {file}, line {line}: something changed");
+        let permitted = shell.run_as_an_agent(&[RUN_PROGRAMS.name], IMPORT, &[("path", &path)]);
+        assert!(shell.wait_until(|_| shell.entry(PIER, 5).is_object()), "{setting:?} in {file}, line {line}: {}", shell.said(&permitted));
+        assert_eq!(shell.breakpoints(), [5, 6].map(|there| breakpoint(INSIDE, there, true)), "{setting:?} in {file}, line {line}");
+        assert!(!shell.state(BREAKPOINTS).to_string().contains(SECRET), "{setting:?} in {file}, line {line}: {}", shell.state(BREAKPOINTS));
+    }
+}
+
+/// Covers BREAKPOINT-078 and BREAKPOINT-088, "The refusal about a file comes before the one about a permission": an agent without Run Programs that imports a
+/// file outside its folders is told of the file, and not that a breakpoint in it has an expression.
+#[test]
+fn run_when_an_agent_imports_what_runs_code_from_outside_should_refuse_it_for_the_file() {
+    // Arrange
+    let shell = BreakpointLimitsShell::new().expect("the workbench opens");
+    let exported = file_with(&shell, &[EXPRESSION]).expect("a person can export");
+    shell.write("elsewhere/Kept.json", exported.to_string().as_bytes()).expect("the file can be written");
+    let before = shell.kept();
+
+    for permissions in [Vec::new(), shell.every_other_permission()] {
+        // Act
+        let outcome = shell.run_as_an_agent(&permissions, IMPORT, &[("path", &shell.argument("elsewhere/Kept.json"))]);
+
+        // Assert
+        let said = shell.said(&outcome);
+        assert_eq!(failure(&outcome), OUTSIDE_REFUSAL, "with {permissions:?}: {said}");
+        assert!(!said.contains(RUN_PROGRAMS.name), "with {permissions:?}: {said}");
+        assert_eq!(shell.kept(), before, "with {permissions:?}: something changed");
     }
 }
 

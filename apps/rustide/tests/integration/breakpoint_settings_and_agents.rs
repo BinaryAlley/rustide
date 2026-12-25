@@ -32,6 +32,9 @@ const PERMITTED: &[&str] = &[RUN_PROGRAMS.name];
 /// The greatest number of characters of an expression and of a message (BREAKPOINT-080).
 const MOST_CHARACTERS: usize = 4_096;
 
+/// What an agent is told when what a breakpoint waits for depends on a breakpoint that the agent may not use (BREAKPOINT-088).
+const ONLY_THE_USER: &str = "Only the user can change what this breakpoint waits for.";
+
 /// Texts that hold the secret word and a character that ends a line or controls something.
 const CONTROLLING: [&str; 11] = [
     "walrus\nCount",
@@ -489,7 +492,7 @@ fn run_when_an_agent_would_make_breakpoints_wait_in_a_circle_should_refuse_it() 
 }
 
 /// Covers BREAKPOINT-086, BREAKPOINT-087 and BREAKPOINT-088: a circle that goes through a breakpoint outside the folders of an agent is none that it can make
-/// either, and what it is told names neither that breakpoint nor its file.
+/// either. It is told so in the words of the specification, which name neither that breakpoint nor its file, and nothing changes.
 #[test]
 fn run_when_a_circle_would_go_through_a_breakpoint_outside_should_refuse_it_without_naming_that() {
     // Arrange
@@ -506,9 +509,74 @@ fn run_when_a_circle_would_go_through_a_breakpoint_outside_should_refuse_it_with
 
     // Assert
     let said = shell.said(&outcome);
-    assert!(!failure(&outcome).is_empty() && !said.contains("Only the user"), "{said}");
+    assert_eq!(failure(&outcome), ONLY_THE_USER, "{said}");
     assert!(!said.contains(OUTSIDE) && !said.contains("937") && !said.contains("elsewhere"), "{said}");
     assert_eq!(shell.kept(), before, "something changed");
+}
+
+/// Covers BREAKPOINT-086, BREAKPOINT-087 and BREAKPOINT-088: when a breakpoint waits for one outside the folders of an agent, the agent neither clears that nor
+/// lets it wait for another one, whatever it may do. It is told so in the same words as for a circle, which name nothing, and nothing changes. Once the user
+/// has cleared it, the agent may let the breakpoint wait.
+#[test]
+fn run_when_a_breakpoint_waits_for_one_outside_should_refuse_an_agent_to_clear_or_change_that() {
+    // Arrange
+    let shell = BreakpointLimitsShell::new().expect("the workbench opens");
+    for line in [5, 6] {
+        shell.put(PIER, line, &[]).expect("a person sets the breakpoint");
+    }
+    shell.put(ZEBRA, OUTSIDE_LINE, &[EXPRESSION, MESSAGE]).expect("a person sets the breakpoint outside");
+    shell.let_wait((PIER, 5), (ZEBRA, OUTSIDE_LINE)).expect("a person lets one wait for the other");
+    let (inside, every_permission) = (shell.inside(), shell.every_permission());
+    let waiting = [("awaitedFile", inside.as_str()), ("awaitedLine", "6")];
+    let before = shell.kept();
+
+    for pairs in [&[][..], &waiting] {
+        for permissions in [&[][..], &every_permission] {
+            // Act
+            let outcome = shell.run_at_as_an_agent(permissions, DEPENDENCY, (PIER, 5), pairs);
+
+            // Assert
+            let said = shell.said(&outcome);
+            assert_eq!(failure(&outcome), ONLY_THE_USER, "{pairs:?} with {permissions:?}: {said}");
+            assert!(![OUTSIDE, "937", "elsewhere", SECRET].iter().any(|word| said.contains(word)), "{pairs:?} with {permissions:?}: {said}");
+            assert_eq!(shell.kept(), before, "{pairs:?} with {permissions:?}: something changed");
+        }
+    }
+    shell.prepare_at(DEPENDENCY, PIER, 5, &[]).expect("a person clears it");
+    let afterwards = shell.run_at_as_an_agent(&[], DEPENDENCY, (PIER, 5), &waiting);
+    assert!(is_done(&afterwards), "{}", told_by(&afterwards));
+}
+
+/// Covers BREAKPOINT-055 and BREAKPOINT-088, "The refusal about a file comes before the one about a permission": without Run Programs an agent is told of a
+/// file outside its folders, and not that it needs the permission, by the two commands that need it only for some breakpoints, also for the breakpoint
+/// that is waited for. Nothing changes.
+#[test]
+fn run_when_a_breakpoint_outside_would_need_run_programs_should_refuse_an_agent_for_the_file() {
+    // Arrange
+    let shell = BreakpointLimitsShell::new().expect("the workbench opens");
+    shell.put(PIER, 5, &[EXPRESSION]).expect("a person sets the breakpoint");
+    shell.put(ZEBRA, OUTSIDE_LINE, &[EXPRESSION, MESSAGE]).expect("a person sets the breakpoint outside");
+    let (inside, others) = (shell.inside(), shell.every_other_permission());
+    let waiting = [("awaitedFile", inside.as_str()), ("awaitedLine", "5")];
+    let changes = [(ONCE_HIT, &[("on", "true")][..]), (ONCE_HIT, &[]), (DEPENDENCY, &[]), (DEPENDENCY, &waiting)];
+    let before = shell.kept();
+
+    for permissions in [&[][..], &others] {
+        for place in [ZEBRA, OKAPI] {
+            for (id, pairs) in changes {
+                // Act
+                let outcome = shell.run_at_as_an_agent(permissions, id, (place, OUTSIDE_LINE), pairs);
+
+                // Assert
+                assert_eq!(told_by(&outcome), told_of_a_file_outside(), "{id} {pairs:?} at {place} with {permissions:?}");
+                assert_eq!(shell.kept(), before, "{id} {pairs:?} at {place} with {permissions:?}: something changed");
+            }
+            let awaited = shell.argument(place);
+            let outcome = shell.run_at_as_an_agent(permissions, DEPENDENCY, (PIER, 5), &[("awaitedFile", &awaited), ("awaitedLine", "937")]);
+            assert_eq!(told_by(&outcome), told_of_a_file_outside(), "awaiting {place} with {permissions:?}");
+            assert_eq!(shell.kept(), before, "awaiting {place} with {permissions:?}: something changed");
+        }
+    }
 }
 
 /// Covers BREAKPOINT-053, BREAKPOINT-087 and BREAKPOINT-088: a line without a breakpoint is refused to an agent, as the one that is changed and as the one that
