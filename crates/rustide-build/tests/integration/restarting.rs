@@ -111,6 +111,40 @@ fn restart_when_the_build_fails_should_leave_the_program_ended_and_say_so() {
     assert_eq!(debugging.shell.status_bar(), "Zeta was not started, because the build failed.");
 }
 
+/// Covers DEBUGRUN-124, BUILD-021 and OUTSIDE-041: when another program has changed a file with unsaved changes, Restart asks before it saves, as every start
+/// does, and nothing is built before the answer. After Cancel nothing is saved and nothing starts, and what is said about the start names the file.
+#[test]
+fn restart_when_another_program_has_changed_a_file_should_build_only_after_the_answer() {
+    for answer in ["save-mine", "cancel"] {
+        // Arrange
+        let (debugging, _program) = DebuggingShell::in_state("running").expect("the program runs");
+        debugging.shell.open_document_changed_by_others("Customer.cs");
+
+        // Act
+        let outcome = debugging.shell.run(RESTART);
+        let question = debugging.shell.state("shell.question");
+        let is_built_unasked = debugging.shell.host.try_next_start().is_some();
+        let before = debugging.newest_start();
+        let answered = debugging.shell.answer(answer);
+
+        // Assert
+        let is_asked = question.get("kind").and_then(|kind| kind.as_str()).is_some_and(|kind| kind.starts_with("documents.save-over-changes"));
+        assert!(is_asked && !is_built_unasked, "{answer}: {question}");
+        assert_eq!((outcome.clone(), before.get("state")), (CommandOutcome::Started { operation: 2 }, Some(&json!("building"))), "{answer}");
+        assert_eq!(answered, CommandOutcome::Completed, "{answer}");
+        if answer == "save-mine" {
+            let _next_program = debugging.finish_start(&outcome).expect("the start goes on");
+            assert!(debugging.wait_for_session("running"), "{}", debugging.session());
+            assert_eq!(debugging.shell.is_dirty(), Some(false));
+        } else {
+            assert!(debugging.wait_for_start("notStarted"), "{}", debugging.newest_start());
+            assert!(debugging.newest_start().to_string().contains("Customer.cs"), "{}", debugging.newest_start());
+            assert_eq!((debugging.shell.is_dirty(), debugging.fake_adapter.start_count()), (Some(true), 1));
+            assert!(debugging.shell.host.try_next_start().is_none(), "a build was started");
+        }
+    }
+}
+
 /// Covers DEBUGRUN-124: pressed again before the new session is there, it is not enabled, fails, and starts nothing more.
 #[test]
 fn restart_when_it_is_pressed_twice_should_start_once() {

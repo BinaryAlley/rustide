@@ -1,5 +1,6 @@
 //! Integration tests for starting the startup item so that its program runs to a place (specs/debugger/running-and-stepping.md, DEBUGRUN-120, DEBUGRUN-121).
 
+use rustide_commands::CommandOutcome;
 use rustide_debug_adapter::{AdapterRequest, fixtures::FakeDebuggedProgram};
 use rustide_host_protocol::BuildOutcome;
 use rustide_text::{ByteOffset, TextChange, TextSnapshot, TextVersion};
@@ -152,4 +153,24 @@ fn start_to_a_place_when_a_program_is_debugged_should_be_refused() {
     // Assert
     assert!(!asked.0 && asked.1.contains("being debugged"), "{asked:?}");
     assert_eq!((started, debugging.look()), (Err(asked.1), before));
+}
+
+/// Covers DEBUGRUN-120, BUILD-021 and OUTSIDE-041: a start for Run To Cursor saves as every start does, so it asks before it writes over what another program
+/// has written, and builds only after the answer.
+#[test]
+fn start_when_another_program_has_changed_a_file_should_build_only_after_the_answer() {
+    // Arrange
+    let debugging = DebuggingShell::new().expect("the shell can be set up");
+    debugging.shell.open_document_changed_by_others("Customer.cs");
+
+    // Act
+    let started = start_to_line(&debugging);
+    let is_built_unasked = debugging.shell.host.try_next_start().is_some();
+    let answered = debugging.shell.answer("save-mine");
+    let build = debugging.shell.take_started_build();
+
+    // Assert
+    assert_eq!((started, is_built_unasked), (Ok(1), false));
+    assert_eq!((answered, debugging.shell.is_dirty()), (CommandOutcome::Completed, Some(false)));
+    assert!(build.is_ok(), "nothing was built after the answer: {:?}", build.err());
 }

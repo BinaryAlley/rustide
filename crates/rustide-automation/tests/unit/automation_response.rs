@@ -7,6 +7,7 @@ use crate::{
 #[test]
 fn serialize_when_called_should_write_the_documented_wire_format() {
     // Arrange
+    let permission = PermissionDescription { name: "Run Programs".to_owned(), description: "d".to_owned(), is_on: false, for_argument: None };
     let cases = [
         (
             AutomationResponse::CommandRun { outcome: RunOutcome::Completed { status_message: "Ready".to_owned() } },
@@ -49,14 +50,7 @@ fn serialize_when_called_should_write_the_documented_wire_format() {
                         parameter_type: ParameterType::Path,
                         is_required: false,
                     }],
-                    agent_access: AgentAccessDescription::NeedsPermissions {
-                        permissions: vec![PermissionDescription {
-                            name: "Run Programs".to_owned(),
-                            description: "d".to_owned(),
-                            is_on: false,
-                            for_argument: None,
-                        }],
-                    },
+                    agent_access: AgentAccessDescription::NeedsPermissions { permissions: vec![permission] },
                     result_note: None,
                 }],
             },

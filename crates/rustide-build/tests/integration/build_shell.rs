@@ -23,11 +23,12 @@ use rustide_host_protocol::{
 };
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, CommandDispatcher, DockingService, DocumentEditorFactory, DocumentEntry, DocumentView, DocumentWell, MainWindow, SolutionService, StatePart,
-    StateRegistry, StatusMessage, install_key_bindings, register_docking_commands, register_document_editor, register_shell_commands, register_shell_states,
+    ActiveTheme, CommandDispatcher, DockingService, DocumentEditorFactory, DocumentEntry, DocumentSave, DocumentView, DocumentWell, MainWindow,
+    SolutionService, StatePart, StateRegistry, StatusMessage, install_key_bindings, register_docking_commands, register_document_editor,
+    register_shell_commands, register_shell_states,
 };
 use rustide_workspace::{
-    HostLaunchOptions,
+    FileMark, HostLaunchOptions,
     fixtures::{FakeHostProcess, FakeHostProgram, FakeLanguageHost},
 };
 use serde_json::{Value, json};
@@ -56,6 +57,8 @@ pub(crate) struct FakeDocument {
     is_dirty: bool,
     /// How saving ends, as soon as the test sends it.
     save_outcomes: Option<Receiver<Result<(), String>>>,
+    /// The mark of what another program has written into its file, over which it is only saved when that was decided, or `None` when nobody has.
+    disk_mark: Option<FileMark>,
     /// Its focus handle.
     focus_handle: FocusHandle,
 }
@@ -94,6 +97,14 @@ impl DocumentView for FakeDocument {
             }
             outcome
         })
+    }
+
+    fn save_over(&mut self, decided: Option<FileMark>, context: &mut Context<'_, Self>) -> Task<Result<DocumentSave, String>> {
+        if let Some(mark) = self.disk_mark.filter(|mark| Some(*mark) != decided) {
+            return Task::ready(Ok(DocumentSave::ChangedOnDisk(mark)));
+        }
+        let saving = self.save(context);
+        context.background_spawn(async move { saving.await.map(|()| DocumentSave::Saved) })
     }
 
     fn state(&self, _app: &App) -> Value {
@@ -226,8 +237,13 @@ impl BuildShell {
                     id: "fake",
                     can_open: |_| true,
                     open: Rc::new(move |path, open_app| {
-                        let view =
-                            open_app.new(|view_context| FakeDocument { path, is_dirty: false, save_outcomes: None, focus_handle: view_context.focus_handle() });
+                        let view = open_app.new(|view_context| FakeDocument {
+                            path,
+                            is_dirty: false,
+                            save_outcomes: None,
+                            disk_mark: None,
+                            focus_handle: view_context.focus_handle(),
+                        });
                         factory_opened.borrow_mut().push(view.clone());
                         DocumentEntry::new(&view, open_app)
                     }),
@@ -293,6 +309,23 @@ impl BuildShell {
             });
         }
         (path, sender)
+    }
+
+    /// Opens a document with unsaved changes whose file another program has changed, as the document finds out when it is saved. Once the user has decided to
+    /// save it all the same, saving it succeeds.
+    pub(crate) fn open_document_changed_by_others(&self, name: &str) {
+        let (_path, saved) = self.open_changed_document(name);
+        let document = self.opened.borrow().last().cloned();
+        if let Some(document) = document {
+            self.context.update(|app| document.update(app, |changed, _| changed.disk_mark = Some(FileMark::of(b"written by another program"))));
+        }
+        assert!(saved.try_send(Ok(())).is_ok(), "the document {name} is not open");
+    }
+
+    /// Gives `answer` to the open question, as a person does, and lets what goes on after it settle.
+    pub(crate) fn answer(&self, answer: &str) -> CommandOutcome {
+        let number = self.state("shell.question").get("id").map_or_default(Value::to_string);
+        self.run_with("window.answer-question", &CommandArguments::default().with("question", number).with("answer", answer))
     }
 
     /// Returns whether the document opened last has unsaved changes.
