@@ -369,7 +369,7 @@ impl SymbolResultsWindow {
         });
         let items = toolbar_items((self.results.read(context), self.tool_window), &theme.metrics, |[scope_box, group_box], search_box| {
             let boxes = [scope_box.opening(scope.0, scope.1), group_box.opening(grouping.0, grouping.1)];
-            (boxes, search_box.with_field(self.search_field.clone()))
+            (boxes, search_box.with_field(self.search_field.clone()).with_cross())
         });
         div().flex_none().capture_key_down(context.listener(Self::toolbar_key_down)).child(tool_window_toolbar(items, context))
     }

@@ -25,6 +25,8 @@ pub struct ToolbarSearchBox {
     width: LogicalPixels,
     /// The text.
     field: Option<Entity<TextField>>,
+    /// Whether a cross that empties the box stands in place of the magnifier while there is a text.
+    has_cross: bool,
     /// Whether the box stands where it is among the controls, and not at the right end.
     is_in_its_place: bool,
     /// The tool window whose toolbar it is in, if its command acts on that one of several.
@@ -34,13 +36,21 @@ pub struct ToolbarSearchBox {
 impl ToolbarSearchBox {
     /// Creates a box up to `width` wide that says `placeholder` and runs `command`.
     pub fn new(command: CommandId, placeholder: impl Into<SharedString>, width: LogicalPixels) -> Self {
-        Self { command, placeholder: placeholder.into(), width, field: None, is_in_its_place: false, tool_window: None }
+        Self { command, placeholder: placeholder.into(), width, field: None, has_cross: false, is_in_its_place: false, tool_window: None }
     }
 
     /// Returns the box as one that the user types into: with the text of `field`, which belongs to the window and tells it what is typed.
     #[must_use]
     pub fn with_field(mut self, field: Entity<TextField>) -> Self {
         self.field = Some(field);
+        self
+    }
+
+    /// Returns the box as one with a cross in place of the magnifier while there is a text (FINDREF-019). A click on it runs the command with an empty `text`,
+    /// and the focus is in the box then.
+    #[must_use]
+    pub const fn with_cross(mut self) -> Self {
+        self.has_cross = true;
         self
     }
 
@@ -81,12 +91,13 @@ impl RenderOnce for ToolbarSearchBox {
             Some((false, true)) | None => (colors.search_box_fill, colors.search_box_border),
         };
         let placeholder = matches!(state, Some((false, true)) | None).then_some(self.placeholder);
-        let magnifier = div()
-            .relative()
-            .flex_none()
-            .w(px(metrics.search_box_button_width.get()))
-            .child(icon("search", window))
-            .when(!is_implemented, |glyph| glyph.child(div().absolute().inset_0().bg(wash)));
+        let button_width = px(metrics.search_box_button_width.get());
+        let end = if self.has_cross && matches!(state, Some((_, false))) {
+            cross(command, window).w(button_width).into_any_element()
+        } else {
+            let magnifier = div().relative().flex_none().w(button_width).child(icon("search", window));
+            magnifier.when(!is_implemented, |glyph| glyph.child(div().absolute().inset_0().bg(wash))).into_any_element()
+        };
         div()
             .id(ElementId::Name(format!("{command}-button").into()))
             .debug_selector(move || format!("{command}-button"))
@@ -110,7 +121,7 @@ impl RenderOnce for ToolbarSearchBox {
                     .child(div().flex_1().min_w_0().truncate().children(placeholder)),
             })
             .when(is_enabled, |enabled| enabled.hover(move |style| style.bg(hover_fill)))
-            .child(magnifier)
+            .child(end)
     }
 }
 
@@ -132,6 +143,19 @@ fn with_text(search_box: Stateful<Div>, field: Entity<TextField>, placeholder: O
         }
     };
     search_box.on_mouse_down(MouseButton::Left, pressed).child(text)
+}
+
+/// Returns the cross that empties the box of `command`. The press before the click gives the box the focus.
+fn cross(command: CommandId, window: &mut Window) -> Stateful<Div> {
+    div()
+        .id(ElementId::Name(format!("{command}-clear").into()))
+        .debug_selector(move || format!("{command}-clear"))
+        .flex_none()
+        .child(icon("close", window))
+        .on_click(move |_, _, app| {
+            let outcome = CommandDispatcher::run(command, &CommandArguments::default().with("text", ""), app);
+            tracing::debug!(%command, ?outcome, "cross of a toolbar search box clicked");
+        })
 }
 
 /// Runs `command`, for a box that nobody types into.

@@ -6,14 +6,14 @@ use std::{
     time::Duration,
 };
 
-use gpui::{App, Modifiers, VisualTestContext, point, px};
+use gpui::{App, Modifiers, VisualTestContext, point, px, size};
 use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome};
 use rustide_language::{
     CompletionItemKind, DeclarationPlace, DescriptionPart, FoundReferences, LanguageServiceError, ReferenceDefinition, ReferenceKind, ReferencePlace,
     ReferenceSearchStep, SymbolLocation, SymbolRelation, fixtures::FakeLanguageService,
 };
 use rustide_text::ByteOffset;
-use rustide_user_interface::{CommandDispatcher, StateRegistry, StatusMessage, ToolWindowId};
+use rustide_user_interface::{CommandDispatcher, MainWindow, SolutionService, StateRegistry, StatusMessage, ToolWindowId, install_key_bindings};
 use serde_json::{Value, json};
 
 use crate::editor_fixture::EditorFixture;
@@ -559,12 +559,27 @@ fn code_box_when_the_pointer_rests_on_a_row_should_show_the_lines_around_the_res
     assert_eq!(shown, [(of_document, true), (of_file, true), (Value::Null, false)]);
 }
 
+/// Opens the main window of `shell`, which runs the commands of the shortcuts.
+fn open_main_window(shell: &mut ReferencesShell) -> VisualTestContext {
+    let (docking, documents) = (shell.editor.docking.clone(), shell.editor.documents.clone());
+    let solution = shell.editor.context.read(SolutionService::main).expect("the shell set its solution");
+    shell.editor.context.update(install_key_bindings);
+    let (_, window) = shell.editor.context.add_window_view(move |window, context| MainWindow::new(solution, docking, documents, window, context));
+    window.simulate_resize(size(px(1_600.0), px(1_000.0)));
+    window.update(|activated, _| activated.activate_window());
+    window.run_until_parked();
+    window.clone()
+}
+
 /// Covers FINDREF-003, FINDREF-013 to FINDREF-015 and FINDREF-019 with the keyboard: the focus is in the list, the first Down selects the first heading, Enter
 /// folds a project, F8 works from the document too, and Ctrl+C copies.
 #[test]
 fn keys_when_the_window_has_opened_should_work_in_the_list() {
     // Arrange
-    let (shell, mut window) = drawn_shell();
+    let mut shell = ReferencesShell::new().expect("the shell can be set up");
+    let mut window = open_main_window(&mut shell);
+    shell.search(0).expect("the search runs");
+    window.run_until_parked();
     let is_collapsed = || shell.state().pointer("/groups/0/isCollapsed").cloned();
 
     // Act
@@ -577,8 +592,69 @@ fn keys_when_the_window_has_opened_should_work_in_the_list() {
     window.simulate_keystrokes("down enter");
     window.run_until_parked();
     let opened = shell.caret().0;
+    window.simulate_keystrokes("shift-f8");
+    let previous = (shell.field("selectedRow"), shell.caret());
+    window.simulate_keystrokes("f8");
+    let next = shell.field("selectedRow");
+    shell.editor.run("symbol-results.show-window", &[("window", "1")]);
+    window.run_until_parked();
+    window.simulate_keystrokes("ctrl-c");
+    let copied = shell.editor.context.read_from_clipboard().and_then(|item| item.text()).unwrap_or_default();
 
     // Assert
     assert_eq!((first, folded, is_collapsed()), (Some(json!(true)), Some(json!(true)), Some(json!(false))));
     assert_eq!((caret, opened.as_deref()), ((Some("Basket.cs".to_owned()), 29), Some("Shelf.cs")));
+    assert_eq!((previous, next), ((json!(0), (Some("Basket.cs".to_owned()), 29)), json!(1)));
+    assert!(copied.ends_with("(4):Basket Make() => new Basket();"), "{copied}");
+}
+
+/// Covers FINDREF-005 and FINDREF-019 with the keyboard: Esc in the list ends the search under way, and typing in the search box filters while the focus stays
+/// in it.
+#[test]
+fn keys_when_a_search_runs_should_end_it_and_filter_the_results() {
+    // Arrange
+    let mut shell = ReferencesShell::new().expect("the shell can be set up");
+    let mut window = open_main_window(&mut shell);
+    shell.editor.run("edit.find-all-references", &[]);
+    shell.service.tell_references(0, Ok(shell.found()));
+    window.run_until_parked();
+    let has_progress = window.debug_bounds("symbol-results-progress").is_some();
+
+    // Act
+    window.simulate_keystrokes("escape");
+    let stopped = (shell.service.is_reference_search_cancelled(0), shell.field("isSearching"), shell.field("problem") != Value::Null);
+    let search_box = window.debug_bounds("symbol-results.search-button").expect("the search box is drawn");
+    window.simulate_click(search_box.center(), Modifiers::none());
+    window.simulate_input("make");
+    let filtered = shell.shown();
+    window.simulate_keystrokes("escape");
+
+    // Assert
+    assert_eq!((has_progress, stopped), (true, (true, json!(false), true)));
+    assert_eq!((filtered, shell.shown()), (vec![false, true, true], vec![true; 3]));
+    assert!(window.debug_bounds("symbol-results-note").is_some(), "the window says that the search did not finish");
+}
+
+/// Covers FINDREF-019: the cross stands in the search box only while there is a text. It empties the box, and the focus stays in it.
+#[test]
+fn search_box_when_its_cross_is_clicked_should_be_empty_and_keep_the_focus() {
+    // Arrange
+    let (shell, mut window) = drawn_shell();
+    let has_cross_when_empty = window.debug_bounds("symbol-results.search-clear").is_some();
+    let search_box = window.debug_bounds("symbol-results.search-button").expect("the search box is drawn");
+    window.simulate_click(search_box.center(), Modifiers::none());
+    window.simulate_input("make");
+    let filtered = shell.shown();
+
+    // Act
+    let cross = window.debug_bounds("symbol-results.search-clear").expect("the cross is drawn while there is a text");
+    window.simulate_click(cross.center(), Modifiers::none());
+    let (emptied, text) = (shell.shown(), shell.field("searchText"));
+    let has_cross_afterwards = window.debug_bounds("symbol-results.search-clear").is_some();
+    window.simulate_input("make");
+
+    // Assert
+    assert_eq!((has_cross_when_empty, has_cross_afterwards), (false, false));
+    assert_eq!((filtered.clone(), emptied, text), (vec![false, true, true], vec![true; 3], json!("")));
+    assert_eq!(shell.shown(), filtered, "what is typed next goes into the box");
 }
