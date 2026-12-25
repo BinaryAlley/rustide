@@ -1,0 +1,33 @@
+[package]
+name = "rustide-call-stack-window"
+description = "The tool window with the call stack of a paused program: its frames with their marks, and the command that makes one of them the current frame."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+autotests = false
+
+[dependencies]
+gpui.workspace = true
+rustide-commands.workspace = true
+rustide-debug-adapter.workspace = true
+rustide-platform.workspace = true
+rustide-theme.workspace = true
+rustide-user-interface.workspace = true
+rustide-workspace.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+rustide-debug-adapter = { workspace = true, features = ["fixtures"] }
+rustide-user-interface = { workspace = true, features = ["fixtures"] }
+tempfile.workspace = true
+
+[[test]]
+name = "integration"
+path = "tests/integration/main.rs"
+
+[lints]
+workspace = true

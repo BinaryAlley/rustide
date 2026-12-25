@@ -8,6 +8,7 @@ members = [
     "build/xtask",
     "crates/rustide-breakpoints",
     "crates/rustide-build",
+    "crates/rustide-call-stack-window",
     "crates/rustide-commands",
     "crates/rustide-containers-window",
     "crates/rustide-csharp",
@@ -83,6 +84,7 @@ rustide = { path = "apps/rustide" }
 rustide-automation = { path = "crates/rustide-automation" }
 rustide-breakpoints = { path = "crates/rustide-breakpoints" }
 rustide-build = { path = "crates/rustide-build" }
+rustide-call-stack-window = { path = "crates/rustide-call-stack-window" }
 rustide-commands = { path = "crates/rustide-commands" }
 rustide-containers-window = { path = "crates/rustide-containers-window" }
 rustide-csharp = { path = "crates/rustide-csharp" }

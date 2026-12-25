@@ -4753,6 +4753,7 @@ dependencies = [
  "rustide-automation",
  "rustide-breakpoints",
  "rustide-build",
+ "rustide-call-stack-window",
  "rustide-commands",
  "rustide-containers-window",
  "rustide-csharp",
@@ -4841,6 +4842,22 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "tempfile",
+ "tracing",
+]
+
+[[package]]
+name = "rustide-call-stack-window"
+version = "0.0.0"
+dependencies = [
+ "gpui",
+ "rustide-commands",
+ "rustide-debug-adapter",
+ "rustide-platform",
+ "rustide-theme",
+ "rustide-user-interface",
+ "rustide-workspace",
+ "serde_json",
  "tempfile",
  "tracing",
 ]

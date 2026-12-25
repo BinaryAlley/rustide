@@ -13,6 +13,7 @@ flowchart TB
     subgraph features["Features"]
         solution_explorer["rustide-solution-explorer<br/><i>Solution Explorer tool window</i>"]
         error_list_window["rustide-error-list-window<br/><i>Error List tool window</i>"]
+        call_stack_window["rustide-call-stack-window<br/><i>Call Stack tool window</i>"]
         exception_settings_window["rustide-exception-settings-window<br/><i>Exception Settings tool window</i>"]
         variables_window["rustide-variables-window<br/><i>Locals and Autos tool windows</i>"]
         diagnostic_tools_window["rustide-diagnostic-tools-window<br/><i>Diagnostic Tools tool window</i>"]
@@ -54,6 +55,13 @@ flowchart TB
     error_list_window --> workspace
     error_list_window --> commands
     error_list_window --> theme
+    rustide --> call_stack_window
+    call_stack_window --> user_interface
+    call_stack_window --> workspace
+    call_stack_window --> commands
+    call_stack_window --> theme
+    call_stack_window --> debug_adapter
+    call_stack_window --> platform
     rustide --> exception_settings_window
     exception_settings_window --> user_interface
     exception_settings_window --> commands
