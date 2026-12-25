@@ -3,7 +3,8 @@
 Observed in: Visual Studio 2022 (version not recorded), Windows 10, dark theme, 100% scale, editor zoom 90%
 Observer: agent session, 2026-12-25
 Sources: a sample solution of our own with two projects; public documentation
-(https://learn.microsoft.com/en-us/visualstudio/ide/quick-actions). The captures named are kept in
+(https://learn.microsoft.com/en-us/visualstudio/ide/quick-actions); for the messages, the public interface and the MIT-licensed
+source of Roslyn 5.12.0 (https://github.com/dotnet/roslyn). The captures named are kept in
 `plan/inspiration/observer-2026-12-25/`
 
 ## Summary
@@ -129,10 +130,82 @@ Each requirement names its source: **observed**, **documented** (public document
 - **QUICKACT-018** — **Automation** (decision). An agent reads the actions at a place as state: title, group, kind (error,
   warning, suggestion, refactoring), id of the diagnostic, submenu rows and whether Fix all is possible; asks for the preview of
   one as a list of changes by file; and applies it by `edit.apply-quick-action` with the same outcomes and undo. No
-  permission is needed, since undo takes it back and nothing is saved.
+  permission is needed, since undo takes it back and nothing is saved; QUICKACT-030 has the exceptions.
 - **QUICKACT-019** — **Settings** (decision). "Show preview for rename tracking" (OPTCSHARP-004, on as seen) shows the preview of
   QUICKACT-015's row; its stage is with this feature. No other setting of `specs/options/` belongs to the glyph or the menu.
 - **QUICKACT-020** — **Files without a language service** have no glyph, and the command is disabled (decision).
+
+### Stages
+
+- **QUICKACT-021** — **What comes when** (decision, 2026-12-25). What a stage does not have yet is not drawn and not listed for agents (AGENTS.md rule 30).
+
+  | Stage | What |
+  |---|---|
+  | 1 | the glyph and the menu with submenus; fixes for errors and warnings of the compiler, "Remove unnecessary usings", and refactorings without a dialog, all as far as they only change the text of C# files (QUICKACT-027); applying in one undo step; automation |
+  | 2 | the preview beside the row (QUICKACT-010) and the dialog (QUICKACT-011), which rename uses too (RENAME-025); glyph and link at the pointer (QUICKACT-005); the box for a new name after an action that makes one, such as Extract Method |
+  | 3 | fixes for suggestions of analyzers, such as "Add readonly modifier", with the stage of [diagnostics.md](diagnostics.md) that runs analyzers; Fix all (QUICKACT-013) |
+  | 4 | a name typed over (QUICKACT-015), after stage 1 of [rename.md](rename.md) |
+  | 5 | actions that make, move or rename files: a generated type in a file of its own, moving a type to its file |
+
+  From the table of QUICKACT-014, stage 1 has every row but the last two, and "Generate type" without its variant for a new file. An agent that asks for a preview gets the list of changes from stage 1 on.
+
+### Messages of the language host
+
+All of this is a decision (2026-12-25; AGENTS.md rules 25, 26, 46 and 48). Places are offsets in UTF-16 code units. Unknown fields are refused, and every
+request is answered exactly once, a cancelled one too.
+
+- **QUICKACT-022** — `quickActionsRequest` asks what is offered. It has `requestId`, `path`, `version`, and `start` and `end`: the selection, or twice the place of the caret or the
+  pointer. The host finds the line for the fixes itself: that of `end` (QUICKACT-008).
+- **QUICKACT-023** — `quickActionsResponse` has `requestId` and an `outcome`, whose `kind` is `cancelled`, also for a version that the host does not have and for a document that is not open;
+  `failed` with a `message`, for a place outside the text, inside a character or with its end before its start; or `listed`, with
+  - `list`: a number that the host has not used before since it started;
+  - `actions`, in the order of the menu (QUICKACT-007), none when nothing is offered. An action has `action`, its number in the list; `title`, as Roslyn gives it; `group`, a number that is the same for neighbors without a line between them; `kind`: `error`,
+    `warning`, `suggestion` or `refactoring`; `diagnostic`, with `id`, `message`, `start` and `end`, or `null` for a refactoring; `fixAllScopes`, any of `document`, `project`, `solution`,
+    `containingMember` and `containingType`; and `children`, actions of the same form. One with children only opens its submenu and cannot be applied.
+
+  A list has at most 200 actions, children counted, in three levels; a title at most 1,000 and a message 10,000 code units. The host leaves out or cuts what is beyond, and logs it. The glyph
+  follows from the kinds (QUICKACT-001), so nothing else is asked for it.
+- **QUICKACT-024** — **A list lives** in the host until the next `quickActionsRequest` for the same document, or until that document changes or closes. So it is not kept
+  for longer than the menu can use it.
+- **QUICKACT-025** — `quickActionChangesRequest` asks what an action changes, for the preview and for applying. It has `requestId`, `path`, `version`, `list`, `action` and `fixAll`: `null` or one of the action's scopes.
+  `quickActionChangesResponse` has `requestId` and an `outcome`, whose `kind` is one of:
+  - `changes`, with `files` (`path`, `version`, `textHash` and `edits`, as RENAME-029 and RENAME-030 have them), `warnings`: at most 20 sentences that Roslyn attaches to the change, such as that it
+    may change what the code means, and `newName`: `null`, or `path` and `position`, in the text after the change, of a name for which the box of rename opens;
+  - `nothing`: the code stays as it is;
+  - `notPossible`, with `reason`: `files` (it would make, remove or rename files), `project` (it would change a project, its references or a file that is not C#), `other` (it does something besides changing the solution) or
+    `tooMany` (more than 100,000 edits or 10,000 files);
+  - `expired`: the list or the action is not known, or the solution has changed since the list was made. The frontend then asks for the list again and takes the action with the same title, kind and diagnostic id, once; if there is none, or more than one, the
+    status bar says "This action does not fit the code any more." (QUICKACT-012);
+  - `cancelled` or `failed`, as above.
+- **QUICKACT-026** — **Cancelling and order.** At most one `quickActionsRequest` and one `quickActionChangesRequest` are under way in the window; a new one cancels the one before it. Moving the caret,
+  changing the text and Esc cancel both. Enter on a row uses the answer of its preview if it is there. The host works on them in the background and gives way to
+  completion, classification and diagnostics. When the host stops, glyph and menu go.
+- **QUICKACT-027** — **How the host does it**, with the public interface of Roslyn 5.12 and nothing of an IDE above it:
+  - Roslyn's fixes and refactorings are not public classes, but they are exported as the public `CodeFixProvider` and `CodeRefactoringProvider`. The host builds one container of
+    `System.Composition` from `MefHostServices.DefaultAssemblies`, gives it to its workspaces through `MefHostServices.Create`, and takes the providers for C# source files from it with the
+    public data of their export attributes. No reflection into Roslyn is needed.
+  - It gives a fix provider the diagnostics of the line whose ids it names in `FixableDiagnosticIds`, through `CodeFixContext`, and a refactoring provider the selection, through `CodeRefactoringContext`. The compiler's own
+    diagnostics are enough for stage 1. For unneeded using directives the compiler reports CS8019; the host tells the provider that removes them of a diagnostic with the id which that provider names. An error, a warning or anything weaker gives the `kind`; CS8019
+    counts as a suggestion.
+  - The changes come from `CodeAction.GetOperationsAsync`, which also simplifies and formats. Only one `ApplyChangesOperation` is taken, compared with the solution before by `Solution.GetChanges`. `OpenDocumentOperation` is
+    ignored; any other operation makes the action `notPossible`.
+  - **Left out of the list**: every `CodeActionWithOptions`, since it needs a dialog (Extract Interface, Change Signature, Pull Members Up and others); whatever suppresses or configures; and the actions of the providers known to make, move or rename files, unless their changes, worked out before they are listed, only
+    touch texts. The host has the names of those providers, as exported, in one place. A `notPossible` that is met all the same is a gap to close there; the row then says so and stays disabled in this menu.
+  - Installing packages and adding references are not offered: they need services that the public packages do not have.
+  - A provider that throws is left out for this request, with a line in the log; the others go on.
+  - A file in several projects is handled as in RENAME-031.
+- **QUICKACT-028** — **Applying** uses the mechanism of RENAME-032, with one difference: a file that is not open is first read and opened in the background, compared with its `textHash`, and then changed as an open document, unsaved (QUICKACT-012). So
+  nothing is written on disk. When it does not go through, no document is changed, those opened for it are closed again, and the status bar names the file and the reason.
+  - An action that would open more than 100 files is not applied: "This would open 140 files. Choose a smaller scope." (decision; open question 3).
+  - The step is called after the action's title.
+  - The caret stays at its place in the code (QUICKACT-012). With `newName` the box of rename opens there afterwards; its rename is a step of its own.
+  - The frontend refuses an answer as RENAME-033 says. In a list it refuses a number that comes twice, an unknown `kind` or scope, a place outside the text and what is beyond the limits; there is then no glyph, and the log has the reason.
+- **QUICKACT-029** — **A name typed over** (stage 4). The frontend remembers the old name when a name in a declaration is changed by typing. `renameTypedRequest` has `requestId`, `path`, `version`, `start` and `end` of the
+  name as it stands now, and `oldName`. The host puts the old name back in a copy of the solution and renames there. `renameTypedResponse` has the outcomes of RENAME-029, with all edits in the offsets of the version that was sent and
+  none for the typed name itself. It is asked for with the other actions of the place, and the row is shown for `renamed` with at least one edit.
+- **QUICKACT-030** — **Agents** (decision, 2026-12-25). `edit.apply-quick-action` needs no permission (QUICKACT-018), since every change is unsaved in an open document. It is refused as a whole, before a file is opened or changed, when one lies outside the agent's
+  folders, links resolved first, or is closed to agents (FINDFILES-064); so is the preview, which would show its text. The answer names no such file. An action of stage 5 needs **Rename and Move Files** when it moves or renames a file; making a new one is
+  harmless (FILEOP-211). A name typed over writes closed files as a rename does and needs what RENAME-034 says.
 
 ## Measurements
 
@@ -179,3 +252,5 @@ changed), 2026-12-25-02-59-52.png (interface implemented), 2026-12-25-03-00-07.p
 1. How do several namespaces with the same type name show? Not observed. Default: a row for each, sorted, those of the solution's
    own projects first.
 2. Why did the glyph not come after some mouse clicks in the product? Default: QUICKACT-003, always.
+3. What should a Fix all do that changes hundreds of files that are not open? QUICKACT-012 opens each one, unsaved. Default: refuse above 100
+   (QUICKACT-028). The alternative is to write them on disk at once, as rename and Replace in Files do, with the permission Change Closed Files for agents.
