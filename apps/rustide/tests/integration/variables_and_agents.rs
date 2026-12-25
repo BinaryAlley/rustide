@@ -129,8 +129,8 @@ fn states_when_a_person_works_with_the_variables_should_tell_an_agent_nothing_of
 }
 
 /// Covers VARIABLES-070 with DEBUGRUN-082 (nor its length): the program has three variables at one pause and 617 others at the next. What an agent without Read
-/// Program Output reads and is told of the commands is the same, but for the session, which counts its pauses, and the status bar, where the language host
-/// reports at any moment; neither tells anything of them.
+/// Program Output reads and is told of the commands is the same, but for the session, which counts its pauses, Diagnostic Tools, which have each pause as an
+/// event with a number and a time, and the status bar, where the language host reports at any moment; none of them tells anything of the variables.
 #[test]
 fn states_when_the_program_has_other_variables_should_be_the_same_for_an_agent() {
     // Arrange
@@ -149,8 +149,8 @@ fn states_when_the_program_has_other_variables_should_be_the_same_for_an_agent()
     // Assert
     assert_eq!(paused.shell.state(LOCALS).get("rowCount"), Some(&json!(SECRET_COUNT)), "{}", paused.told(LOCALS));
     let differing = few.iter().zip(&many).filter(|(one, other)| one != other);
-    let unexpected: Vec<String> =
-        differing.filter(|((id, _), _)| !["debug.session", "shell.status-bar"].contains(id)).map(|(one, other)| format!("{one:?}\n  {other:?}")).collect();
+    let of_each_pause = ["debug.session", "debug.diagnostic-events", "diagnostic-tools.window", "shell.status-bar"];
+    let unexpected: Vec<String> = differing.filter(|((id, _), _)| !of_each_pause.contains(id)).map(|(one, other)| format!("{one:?}\n  {other:?}")).collect();
     assert!(unexpected.is_empty(), "states that differ:\n{}", unexpected.join("\n"));
     let counting: Vec<&str> = many.iter().filter(|(_, state)| tells_the_count(state) || tells_a_secret(&state.to_string())).map(|(id, _)| *id).collect();
     assert_eq!(counting, Vec::<&str>::new(), "states that tell of the variables or how many there are");
