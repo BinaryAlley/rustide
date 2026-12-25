@@ -90,6 +90,7 @@ internal static class MessageCodec
                 "documentChangedNotification" => body.Deserialize(ProtocolJsonContext.Default.DocumentChangedNotification),
                 "documentClosedNotification" => body.Deserialize(ProtocolJsonContext.Default.DocumentClosedNotification),
                 "sourceFilesAddedNotification" => body.Deserialize(ProtocolJsonContext.Default.SourceFilesAddedNotification),
+                "sourceFilesChangedNotification" => body.Deserialize(ProtocolJsonContext.Default.SourceFilesChangedNotification),
                 "classifyRequest" => body.Deserialize(ProtocolJsonContext.Default.ClassifyRequest),
                 "completionRequest" => body.Deserialize(ProtocolJsonContext.Default.CompletionRequest),
                 "completionDescriptionRequest" => body.Deserialize(ProtocolJsonContext.Default.CompletionDescriptionRequest),
@@ -118,6 +119,17 @@ internal static class MessageCodec
             if (message is SourceFilesAddedNotification { Paths: var addedPaths } && addedPaths.Any(addedPath => addedPath is null))
             {
                 throw new InvalidMessageException("the field `paths` holds a null");
+            }
+            if (message is SourceFilesChangedNotification { Paths: var changedPaths })
+            {
+                if (changedPaths.Count > SourceFilesChangedNotification.MaximumPathCount)
+                {
+                    throw new InvalidMessageException($"the field `paths` holds {changedPaths.Count} paths, more than {SourceFilesChangedNotification.MaximumPathCount}");
+                }
+                if (changedPaths.Any(changedPath => changedPath is null))
+                {
+                    throw new InvalidMessageException("the field `paths` holds a null");
+                }
             }
             if (message is DocumentChangedNotification { Changes: var changes } && changes.Any(change => change is null))
             {

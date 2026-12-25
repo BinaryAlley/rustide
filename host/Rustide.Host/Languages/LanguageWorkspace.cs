@@ -34,6 +34,11 @@ internal sealed class LanguageWorkspace : IDisposable
     private Solution _looseSolution;
     private int _loadingSolutionCount;
     private readonly List<(string ProjectPath, string Path)> _addedWhileLoading = [];
+    // The text each document had last whose file is to be read anew, for a file that cannot be read.
+    private readonly Dictionary<DocumentId, SourceText> _lastTexts = [];
+    // The documents whose file is still to be compared with the text that earlier answers go by.
+    private readonly Dictionary<DocumentId, AwaitedComparison> _awaitedComparisons = [];
+    private bool _isComparing;
     private Task _comparisons = Task.CompletedTask;
 
     /// <summary>Creates a workspace with no solution and no open document.</summary>
@@ -44,8 +49,8 @@ internal sealed class LanguageWorkspace : IDisposable
 
     /// <summary>
     /// Raised when the workspace knows more or something else than before, so that earlier answers may be different when
-    /// asked for again (SYNTAX-083): a solution was loaded or closed, source files were added, or a document was closed whose
-    /// file has another text. Every open document is where it belongs by then, and no lock is held.
+    /// asked for again (SYNTAX-083): a solution was loaded or closed, source files were added, or a file turned out to have
+    /// another text after its document was closed or it was changed on disk. Every open document is where it belongs by then, and no lock is held.
     /// </summary>
     public event Action? KnowledgeChanged;
 
@@ -182,6 +187,31 @@ internal sealed class LanguageWorkspace : IDisposable
     /// <param name="paths">The paths of the files.</param>
     public void ChangeSourceFiles(IReadOnlyList<string> paths)
     {
+        lock (_lock)
+        {
+            // A solution that is being loaded needs nothing: its files are read when they are needed, once it is loaded.
+            if (_solution is null)
+            {
+                return;
+            }
+            HashSet<DocumentId> open = [.. _documents.Values.Where(document => !document.IsLoose).Select(document => document.Id)];
+            foreach (string path in paths)
+            {
+                DocumentId[] holders = [.. _solution.GetDocumentIdsWithFilePath(path)];
+                if (holders.Any(open.Contains))
+                {
+                    continue;
+                }
+                foreach (DocumentId holder in holders)
+                {
+                    // Project files and the like are among the holders, but are no documents (DIAG-017).
+                    if (_solution.GetDocument(holder) is { } document)
+                    {
+                        GoByFileLocked(document, ReadTextOf(document), declaresNothingWhenGone: true);
+                    }
+                }
+            }
+        }
     }
 
     /// <summary>Unloads the open solution, if any: every open document becomes a loose file.</summary>
@@ -274,7 +304,10 @@ internal sealed class LanguageWorkspace : IDisposable
         }
     }
 
-    /// <summary>Waits until the text of every document closed so far was compared with its file, and <see cref="KnowledgeChanged"/> raised if it is another.</summary>
+    /// <summary>
+    /// Waits until every file that counts again so far, because its document was closed or it was changed on disk, was compared
+    /// with the text known before, and <see cref="KnowledgeChanged"/> raised if it has another.
+    /// </summary>
     /// <returns>A task that ends then.</returns>
     public Task WaitForComparisonsAsync()
     {
@@ -1065,34 +1098,99 @@ internal sealed class LanguageWorkspace : IDisposable
         {
             return;
         }
-        ClosedDocumentLoader loader = new(path, lastText);
         foreach (Document document in documents)
         {
-            _solution = _solution.WithDocumentTextLoader(document.Id, loader, PreservationMode.PreserveValue);
-        }
-        if (_solution.GetDocument(documents[0].Id) is { } closed)
-        {
-            _comparisons = Task.WhenAll(_comparisons, Task.Run(() => CompareWithFileAsync(closed, lastText)));
+            GoByFileLocked(document, lastText, declaresNothingWhenGone: false);
         }
     }
 
-    /// <summary>Raises <see cref="KnowledgeChanged"/> when <paramref name="document"/>, which goes by its file now, has another text than <paramref name="lastText"/>.</summary>
-    private async Task CompareWithFileAsync(Document document, SourceText lastText)
+    /// <summary>
+    /// Lets <paramref name="document"/> of the solution go by its file, which is read anew when it is needed, and has it compared
+    /// with <paramref name="knownText"/>, the text that earlier answers went by. Without one no answer did.
+    /// </summary>
+    private void GoByFileLocked(Document document, SourceText? knownText, bool declaresNothingWhenGone)
     {
-        SourceText text = await document.GetTextAsync().ConfigureAwait(false);
-        if (text.ContentEquals(lastText))
+        if (_solution is null || document.FilePath is not { } path)
         {
             return;
         }
-        lock (_lock)
+        if (knownText is not null)
         {
-            // Closing the solution has told it already.
-            if (_solution is null)
+            _lastTexts[document.Id] = knownText;
+        }
+        ClosedDocumentLoader loader = new(path, _lastTexts.GetValueOrDefault(document.Id), declaresNothingWhenGone);
+        _solution = _solution.WithDocumentTextLoader(document.Id, loader, PreservationMode.PreserveValue);
+        // While a comparison waits, answers may still go by the text it was asked for with. Another object tells that the file has to be read once more.
+        SourceText? answeredText = _awaitedComparisons.TryGetValue(document.Id, out AwaitedComparison? awaited) ? awaited.AnsweredText : knownText;
+        if (answeredText is null)
+        {
+            return;
+        }
+        _awaitedComparisons[document.Id] = new AwaitedComparison(answeredText);
+        if (!_isComparing)
+        {
+            _isComparing = true;
+            _comparisons = Task.WhenAll(_comparisons, Task.Run(CompareWithFilesAsync));
+        }
+    }
+
+    /// <summary>
+    /// Compares the documents that wait for it with their files, one after another, and raises <see cref="KnowledgeChanged"/> at
+    /// the first that has another text than answers went by. That covers all that wait by then: every one goes by its file
+    /// already, so whatever is asked afterwards is answered from the new texts.
+    /// </summary>
+    private async Task CompareWithFilesAsync()
+    {
+        while (true)
+        {
+            DocumentId documentId;
+            AwaitedComparison awaited;
+            Document? document;
+            lock (_lock)
             {
-                return;
+                if (_awaitedComparisons.Count == 0)
+                {
+                    _isComparing = false;
+                    return;
+                }
+                (documentId, awaited) = _awaitedComparisons.First();
+                document = _solution?.GetDocument(documentId);
+                if (document is null)
+                {
+                    _awaitedComparisons.Remove(documentId);
+                    continue;
+                }
+            }
+            SourceText text = await document.GetTextAsync().ConfigureAwait(false);
+            bool isAnother = !text.ContentEquals(awaited.AnsweredText);
+            lock (_lock)
+            {
+                // It was asked for once more, or closing the solution has told it already.
+                if (!_awaitedComparisons.TryGetValue(documentId, out AwaitedComparison? current) || current != awaited)
+                {
+                    continue;
+                }
+                if (isAnother)
+                {
+                    _awaitedComparisons.Clear();
+                }
+                else
+                {
+                    _awaitedComparisons.Remove(documentId);
+                }
+            }
+            if (isAnother)
+            {
+                KnowledgeChanged?.Invoke();
             }
         }
-        KnowledgeChanged?.Invoke();
+    }
+
+    /// <summary>Returns the text of <paramref name="document"/> if anything has read it, without reading it now.</summary>
+    private static SourceText? ReadTextOf(Document document)
+    {
+        // Roslyn may have given up the text of a file while the syntax tree made of it, which has the text too, is still in use.
+        return document.TryGetText(out SourceText? text) || (document.TryGetSyntaxTree(out SyntaxTree? tree) && tree.TryGetText(out text)) ? text : null;
     }
 
     private void CloseSolutionLocked()
@@ -1104,6 +1202,8 @@ internal sealed class LanguageWorkspace : IDisposable
         _solutionWorkspace?.Dispose();
         _solutionWorkspace = null;
         _solution = null;
+        _lastTexts.Clear();
+        _awaitedComparisons.Clear();
     }
 
     /// <summary>
@@ -1239,6 +1339,12 @@ internal sealed class LanguageWorkspace : IDisposable
 
     // A document's latest completion list: the version and document it was made for, the span it replaces, and its items by entry id.
     private sealed record LatestCompletionList(ulong Version, Document Document, TextSpan Span, Dictionary<uint, CompletionItem> Items);
+
+    // A comparison of a document with its file that is still to be made: the text that earlier answers went by. Each request for one is an object of its own.
+    private sealed class AwaitedComparison(SourceText answeredText)
+    {
+        public SourceText AnsweredText { get; } = answeredText;
+    }
 
     // An open document. `Opening` stays the same until it is closed, also when its whole text is given anew.
     private sealed record MirroredDocument(ulong Version, SourceText Text, DocumentId Id, bool IsLoose, ulong Opening);

@@ -180,6 +180,49 @@ public sealed class LanguageWorkspaceClosedDocumentTests : IDisposable
         Assert.Equal(["CS0246"], await IdsOfAsync("App/Use.cs", UseOfShelf));
     }
 
+    /// <summary>Covers DIAG-008 and DIAG-015: a closed document whose file is gone keeps its text only until the host is told that the file is gone.</summary>
+    [Fact]
+    public async Task ChangeSourceFiles_WhenTheFileOfAClosedDocumentIsGone_ShouldForgetItsText()
+    {
+        // Arrange
+        await OpenSolutionAsync();
+        _workspace.OpenDocument(ShelfPath, 1, CrateText);
+        File.Delete(ShelfPath);
+        _workspace.CloseDocument(ShelfPath);
+        Assert.Empty(await IdsOfAsync("App/Use.cs", UseOfCrate));
+        await AssertToldAsync(0);
+
+        // Act
+        _workspace.ChangeSourceFiles([ShelfPath]);
+
+        // Assert
+        // The namespace is gone with its only file, so the using directive has an error too, in both projects.
+        Assert.Equal(["CS0246", "CS0246"], await IdsOfAsync("App/Use.cs", UseOfCrate));
+        Assert.Equal(["CS0246", "CS0246"], await IdsOfAsync("Second/Use.cs", UseOfCrate));
+        await AssertToldAsync(1);
+        await File.WriteAllTextAsync(ShelfPath, CrateText, TestContext.Current.CancellationToken);
+        _workspace.ChangeSourceFiles([ShelfPath]);
+        Assert.Empty(await IdsOfAsync("App/Use.cs", UseOfCrate));
+        Assert.Empty(await IdsOfAsync("Second/Use.cs", UseOfCrate));
+        await AssertToldAsync(2);
+    }
+
+    /// <summary>Covers DIAG-015: an open document keeps the editor's text, also when its file is named with other capitals, as another program may do.</summary>
+    [Fact]
+    public async Task ChangeSourceFiles_WhenAnOpenDocumentIsNamedWithOtherCapitals_ShouldKeepTheTextOfTheEditor()
+    {
+        // Arrange
+        await OpenSolutionAsync();
+        _workspace.OpenDocument(ShelfPath, 1, CrateText);
+
+        // Act
+        _workspace.ChangeSourceFiles([_solution.PathOf("Models/SHELF.cs")]);
+
+        // Assert
+        Assert.Empty(await IdsOfAsync("App/Use.cs", UseOfCrate));
+        await AssertToldAsync(0);
+    }
+
     private async Task OpenSolutionAsync()
     {
         Assert.IsType<EvaluationCompletion.Completed>(await _workspace.OpenSolutionAsync(_solution.SolutionPath, TestContext.Current.CancellationToken));

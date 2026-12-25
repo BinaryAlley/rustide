@@ -145,6 +145,9 @@ internal sealed class HostSession(TextReader input, MessageWriter output, TextWr
             case SourceFilesAddedNotification added:
                 _workspace.AddSourceFiles(added.ProjectPath, added.Paths);
                 break;
+            case SourceFilesChangedNotification changedFiles:
+                _workspace.ChangeSourceFiles(changedFiles.Paths);
+                break;
             case CancelRequestNotification cancellation:
                 CancelRequest(cancellation.RequestId);
                 break;
