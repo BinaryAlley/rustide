@@ -15,7 +15,7 @@ use rustide_workspace::FileFingerprint;
 use crate::{
     CommandDispatcher, DocumentEntry, DocumentWell, PreparedQuestion, Question, QuestionItem, QuestionService, StatusMessage,
     disk_state::DiskState,
-    loading_from_disk::{DiskText, load_from_disk, load_from_disk_replacing, read_for},
+    loading_from_disk::{DiskText, OtherVersion, load_from_disk, load_from_disk_replacing, opened, read_for},
     saving_before_closing::CHANGED_ON_DISK_KIND,
 };
 
@@ -61,16 +61,23 @@ pub fn follow_changed_files(documents: &Entity<DocumentWell>, paths: &[PathBuf],
         return;
     }
     let well = documents.clone();
-    app.spawn(async move |task_app| {
-        let mut differing: Vec<ChangedFile> = Vec::new();
-        for document in found {
-            examine(&document, &mut differing, task_app).await;
-        }
-        if !differing.is_empty() {
-            task_app.update(|update_app| remember(&well, differing, update_app));
-        }
-    })
-    .detach();
+    let (loading, read): (Vec<_>, Vec<_>) = found.into_iter().partition(|document| document.is_loading(app));
+    // What a document that is being opened reads can be older than the change, so it is looked at when it is open. That can take long, so no other waits for
+    // it.
+    for documents_to_examine in loading.into_iter().map(|document| vec![document]).chain([read]) {
+        let task_well = well.clone();
+        app.spawn(async move |task_app| {
+            let mut differing: Vec<ChangedFile> = Vec::new();
+            for document in documents_to_examine {
+                opened(&document, task_app).await;
+                examine(&document, &mut differing, task_app).await;
+            }
+            if !differing.is_empty() {
+                task_app.update(|update_app| remember(&task_well, differing, update_app));
+            }
+        })
+        .detach();
+    }
 }
 
 /// Examines `document`: applies the text on disk or marks the file missing, or adds the document to `differing` when it has unsaved edits that differ from
@@ -82,7 +89,7 @@ async fn examine(document: &DocumentEntry, differing: &mut Vec<ChangedFile>, app
     };
     let version = text.snapshot().version();
     let path = document.path().to_path_buf();
-    let (is_dirty, detection) = app.update(|read_app| (document.is_dirty(read_app), document.encoding_detection(read_app)));
+    let detection = app.update(|read_app| document.encoding_detection(read_app));
     let read = app
         .background_spawn(async move {
             if is_missing(&path) {
@@ -98,17 +105,15 @@ async fn examine(document: &DocumentEntry, differing: &mut Vec<ChangedFile>, app
         }
         Some(Err(problem)) => report_unreadable(document, &problem, app),
         Some(Ok(DiskText { from_disk, contents, fingerprint })) => {
-            if !is_dirty || from_disk.change.is_empty() {
-                app.update(|update_app| forget_waiting(document, update_app));
-                load_and_report(document.clone(), app).await;
-            } else if app.update(|read_app| document.is_dirty(read_app)) {
+            // Edits that were typed while the file was read count too (OUTSIDE-026).
+            if !from_disk.change.is_empty() && app.update(|read_app| document.is_dirty(read_app)) {
                 let current_version = app.update(|read_app| document.text_to_change(read_app).map(|current| current.snapshot().version()));
                 let differing_version = (current_version == Some(version)).then_some(version);
                 document.set_disk_state(DiskState::Differs);
                 differing.push(ChangedFile { document: document.clone(), disk_text: contents, disk_fingerprint: fingerprint, differing_version });
             } else {
                 app.update(|update_app| forget_waiting(document, update_app));
-                load_and_report(document.clone(), app).await;
+                differing.extend(load_and_report(document.clone(), app).await);
             }
         }
     }
@@ -129,12 +134,23 @@ fn mark_missing(document: &DocumentEntry, app: &mut AsyncApp) {
     });
 }
 
-/// Loads `document` from the disk, and says in the status bar when it cannot be shown (OUTSIDE-017).
-async fn load_and_report(document: DocumentEntry, app: &mut AsyncApp) {
+/// Loads `document` from the disk, and says in the status bar when it cannot be shown (OUTSIDE-017). When the user typed meanwhile, the document keeps that,
+/// and this returns what there is to ask about (OUTSIDE-026).
+async fn load_and_report(document: DocumentEntry, app: &mut AsyncApp) -> Option<ChangedFile> {
     let loading = app.update(|update_app| load_from_disk(document.clone(), update_app));
     match loading.await {
-        Ok(()) => document.set_disk_state(DiskState::Same),
-        Err(problem) => report_unreadable(&document, &problem, app),
+        Ok(None) => {
+            document.set_disk_state(DiskState::Same);
+            None
+        }
+        Ok(Some(OtherVersion { contents, fingerprint })) => {
+            document.set_disk_state(DiskState::Differs);
+            Some(ChangedFile { document, disk_text: contents, disk_fingerprint: fingerprint, differing_version: None })
+        }
+        Err(problem) => {
+            report_unreadable(&document, &problem, app);
+            None
+        }
     }
 }
 
@@ -189,7 +205,13 @@ fn prepare_question(documents: &Entity<DocumentWell>, app: &mut App) -> Option<P
         }
     }
     for document in matched {
-        app.spawn(async move |task_app| load_and_report(document, task_app).await).detach();
+        let well = documents.clone();
+        app.spawn(async move |task_app| {
+            if let Some(differing) = load_and_report(document, task_app).await {
+                task_app.update(|update_app| remember(&well, vec![differing], update_app));
+            }
+        })
+        .detach();
     }
     if asking.is_empty() {
         return None;

@@ -32,8 +32,19 @@ pub(crate) struct LineChange {
 enum LoadingStep {
     /// The text of the disk was put in place, or there is nothing to do.
     Done,
+    /// The document keeps its unsaved edits, and what the file holds is another version.
+    Kept(OtherVersion),
     /// The document was edited or changed in another way meanwhile, so the text has to be compared again.
     Again,
+}
+
+/// What the file of a document holds that keeps its unsaved edits.
+#[derive(Debug)]
+pub(crate) struct OtherVersion {
+    /// The text of the file, with its line breaks as they are on the disk.
+    pub(crate) contents: Arc<str>,
+    /// The fingerprint of the content of the file.
+    pub(crate) fingerprint: FileFingerprint,
 }
 
 /// Whether unsaved edits keep the document's text when its file changes on disk.
@@ -52,11 +63,12 @@ enum UnsavedEdits {
 /// A document with unsaved edits keeps them, also those typed while the file is read (OUTSIDE-026), unless its text is the one of the disk: then it counts as
 /// saved (OUTSIDE-025). A document that is just being opened is loaded first.
 ///
-/// The returned task ends when that is done, or with why the file could not be read or shown. The document is as it was then.
+/// The returned task ends when that is done, with what the file holds when the document keeps its edits, or with why the file could not be read or shown. The
+/// document is as it was then.
 ///
 /// The text is put in place later than this returns, and still on behalf of whoever wanted it when this was called ([`CommandDispatcher::origin`]). When the
 /// document is closed to that one then, it stays as it is, and the task ends with the sentence that says why (MCPOPTIONS-055, OUTSIDE-105).
-pub(crate) fn load_from_disk(document: DocumentEntry, app: &mut App) -> Task<Result<(), String>> {
+pub(crate) fn load_from_disk(document: DocumentEntry, app: &mut App) -> Task<Result<Option<OtherVersion>, String>> {
     load(document, UnsavedEdits::Keep, app)
 }
 
@@ -64,17 +76,18 @@ pub(crate) fn load_from_disk(document: DocumentEntry, app: &mut App) -> Task<Res
 /// Undo takes back (OUTSIDE-024). The document counts as saved afterwards. It is done on behalf of whoever wanted it when this was called, as
 /// [`load_from_disk`] says.
 pub(crate) fn load_from_disk_replacing(document: DocumentEntry, app: &mut App) -> Task<Result<(), String>> {
-    load(document, UnsavedEdits::Replace, app)
+    let loading = load(document, UnsavedEdits::Replace, app);
+    app.spawn(async move |_| loading.await.map(drop))
 }
 
 /// Loads the disk's text into `document`, with what `unsaved` says about unsaved edits, on behalf of whoever wants it now.
-fn load(document: DocumentEntry, unsaved: UnsavedEdits, app: &mut App) -> Task<Result<(), String>> {
+fn load(document: DocumentEntry, unsaved: UnsavedEdits, app: &mut App) -> Task<Result<Option<OtherVersion>, String>> {
     // The task below knows nothing of it any more, and what it does would count as done by Rustide, which may change every document.
     let origin = CommandDispatcher::origin(app);
     app.spawn(async move |task_app| {
         opened(&document, task_app).await;
         loop {
-            let Some(text) = task_app.update(|read_app| document.text_to_change(read_app)) else { return Ok(()) };
+            let Some(text) = task_app.update(|read_app| document.text_to_change(read_app)) else { return Ok(None) };
             let path = document.path().to_path_buf();
             let (files, detection) = task_app.update(|read_app| (FilesInChange::of(read_app), document.encoding_detection(read_app)));
             let read = task_app.background_spawn(async move {
@@ -83,8 +96,10 @@ fn load(document: DocumentEntry, unsaved: UnsavedEdits, app: &mut App) -> Task<R
             });
             let read = read.await?;
             let take_text = |origin_app: &mut App| take(&document, read, unsaved, origin_app);
-            if matches!(task_app.update(|update_app| CommandDispatcher::run_for(update_app, origin, take_text))?, LoadingStep::Done) {
-                return Ok(());
+            match task_app.update(|update_app| CommandDispatcher::run_for(update_app, origin, take_text))? {
+                LoadingStep::Done => return Ok(None),
+                LoadingStep::Kept(version) => return Ok(Some(version)),
+                LoadingStep::Again => {}
             }
         }
     })
@@ -145,13 +160,14 @@ pub(crate) fn change_into(text: TextToChange, wanted: &str) -> Result<LineChange
 ///
 /// Returns why the document does not take it, also when it is closed to whoever this is done for ([`DocumentEntry::check_access`]).
 fn take(document: &DocumentEntry, text: DiskText, unsaved: UnsavedEdits, app: &mut App) -> Result<LoadingStep, String> {
-    let DiskText { from_disk, fingerprint, .. } = text;
+    let DiskText { from_disk, contents, fingerprint } = text;
     if !document.takes_change(&from_disk.change, app) {
         return Ok(LoadingStep::Again);
     }
     if unsaved == UnsavedEdits::Replace || !document.is_dirty(app) || from_disk.change.is_empty() {
         document.take_from_disk(from_disk, app)?;
         document.set_disk_content(fingerprint, app);
+        return Ok(LoadingStep::Done);
     }
-    Ok(LoadingStep::Done)
+    Ok(LoadingStep::Kept(OtherVersion { contents, fingerprint }))
 }
