@@ -323,3 +323,23 @@ fn autos_when_the_file_is_not_open_should_say_so() {
     assert!(text_in(&state, "message").contains("open"), "{state}");
     assert_eq!(state.get("rowCount"), Some(&json!(0)));
 }
+
+/// Covers VARIABLES-070: when the session ends before the debugger has listed the calls of its first pause, nothing is fetched any more.
+#[test]
+fn locals_when_the_session_ends_before_the_frames_came_should_fetch_nothing() {
+    // Arrange
+    let shell = VariablesShell::new().expect("the shell can be set up");
+    shell.fake_adapter.hold_next_frames(json!({"stackFrames": [frame(1, "Add")], "totalFrames": 1}));
+    let program = shell.begin().expect("the program runs");
+    let is_fetching = |of: &VariablesShell| [LOCALS, AUTOS].map(|state| of.state(state).get("isFetching") == Some(&json!(true)));
+    program.pause("breakpoint");
+    let has_fetched = shell.wait_until(|waiting| is_fetching(waiting) == [true, true]);
+
+    // Act
+    program.exit(0);
+    let has_ended = shell.wait_until(|waiting| waiting.state("debug.session").get("state") == Some(&json!("stopped")));
+
+    // Assert
+    assert_eq!((has_fetched, has_ended), (true, true));
+    assert_eq!(is_fetching(&shell), [false, false]);
+}

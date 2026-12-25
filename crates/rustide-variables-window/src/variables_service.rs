@@ -358,7 +358,7 @@ impl VariablesService {
     /// with the session (VARIABLES-007).
     fn follow_session(&mut self, context: &mut Context<'_, Self>) {
         if DebugService::phase(context) == DebugPhase::Stopped {
-            if self.frame.is_some() || self.refusal.is_some() {
+            if self.frame.is_some() || self.refusal.is_some() || self.awaits_frames {
                 self.forget_everything(context);
             }
             return;
