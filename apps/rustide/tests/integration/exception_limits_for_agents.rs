@@ -208,7 +208,7 @@ fn marked_commands_when_an_agent_may_not_read_should_be_refused_and_change_nothi
 }
 
 /// Covers DEBUGRUN-127 with DEBUGRUN-125: with Read Program Output alone each command with a mark that is implemented does for an agent what it does for a
-/// person: the other part of the text is shown, everything is copied, and the type is checked.
+/// person: the other part of the text is shown, everything is copied, the settings are unfolded, and the type is checked.
 #[test]
 fn marked_commands_when_an_agent_may_read_should_work() {
     // Arrange
@@ -222,11 +222,14 @@ fn marked_commands_when_an_agent_may_read_should_work() {
     let second = read();
     let copying = paused.shell.run_as_an_agent(&reading, "exception-window.copy-details", &[]);
     let copied = paused.clipboard();
+    let unfolding = paused.shell.run_as_an_agent(&reading, "exception-window.toggle-settings", &[]);
+    let unfolded = read();
     let toggling = paused.shell.run_as_an_agent(&reading, "exception-window.toggle-break-when-thrown", &[]);
     let checked = (read().get("breaksWhenThrown").cloned(), paused.shell.state("debug.exception-settings").to_string().contains("Burrow.NumbatException"));
 
     // Assert
-    assert_eq!((showing, copying, toggling), (CommandOutcome::Completed, CommandOutcome::Completed, CommandOutcome::Completed));
+    assert_eq!([showing, copying, unfolding, toggling], [const { CommandOutcome::Completed }; 4]);
+    assert_eq!((first.get("areSettingsOpen"), unfolded.get("areSettingsOpen")), (Some(&json!(false)), Some(&json!(true))));
     assert_eq!((first.get("part"), second.get("part")), (Some(&json!(1)), Some(&json!(2))));
     assert!(tells_a_secret(&first.to_string()) && first.get("text") != second.get("text"), "{}", beginning_of(&second.to_string()));
     assert_eq!(copied.matches(REPEATED).count(), REPEAT_COUNT, "{} characters were copied", copied.len());
@@ -272,17 +275,13 @@ fn unmarked_commands_when_an_agent_has_no_permission_should_change_the_window() 
     let paused = throwing_shell(long_exception("unhandled")).expect("the program pauses");
     let look = || {
         let state = paused.shell.state(EXCEPTION);
-        ["isWindowOpen", "isPinned", "areSettingsOpen", "size"].map(|field| state.get(field).cloned().unwrap_or_default())
+        ["isWindowOpen", "isPinned", "size"].map(|field| state.get(field).cloned().unwrap_or_default())
     };
     let at_first = look();
     let run = |id, pairs| paused.shell.run_as_an_agent(&[], id, pairs);
 
     // Act
-    let changing = [
-        run("exception-window.toggle-pin", &[]),
-        run("exception-window.toggle-settings", &[]),
-        run("exception-window.set-size", &[("width", "640"), ("height", "320")]),
-    ];
+    let changing = [run("exception-window.toggle-pin", &[]), run("exception-window.set-size", &[("width", "640"), ("height", "320")])];
     let changed = look();
     let closing = run("exception-window.close", &[]);
     let [is_open_after_closing, ..] = look();
@@ -290,9 +289,9 @@ fn unmarked_commands_when_an_agent_has_no_permission_should_change_the_window() 
     let [is_open_after_showing, ..] = look();
 
     // Assert
-    assert_eq!(at_first, [json!(true), json!(false), json!(false), Value::Null]);
-    assert_eq!(changing, [const { CommandOutcome::Completed }; 3]);
-    assert_eq!(changed, [json!(true), json!(true), json!(true), json!({"width": 640.0, "height": 320.0})]);
+    assert_eq!(at_first, [json!(true), json!(false), Value::Null]);
+    assert_eq!(changing, [const { CommandOutcome::Completed }; 2]);
+    assert_eq!(changed, [json!(true), json!(true), json!({"width": 640.0, "height": 320.0})]);
     assert_eq!((closing, is_open_after_closing), (CommandOutcome::Completed, json!(false)));
     assert_eq!((showing, is_open_after_showing), (CommandOutcome::Completed, json!(true)));
 }

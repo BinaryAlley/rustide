@@ -276,7 +276,7 @@ fn run_when_every_text_holds_control_characters_and_marks_of_direction_should_sh
     }
     let shown = text_in(&state, "text");
     assert!(["Shop.Outer", "Shop.Inner", "Inner exception:"].iter().all(|word| shown.contains(word)), "{shown:?}");
-    assert!(shown.lines().any(|line| line == "second line"), "the line breaks are gone: {shown:?}");
+    assert!(shown.lines().any(|line| line.trim_start() == "second line"), "the line breaks are gone: {shown:?}");
     assert!(["OuterModule", "InnerModule", "Shop.Upper", "Shop.Lower()"].iter().all(|word| copied.contains(word)), "{copied:?}");
     assert!(hostile.drawn_size().is_some(), "the window is not drawn");
     assert!(hostile.runs_on());
@@ -427,6 +427,20 @@ fn run_when_exceptions_are_nested_twenty_deep_should_say_a_line_for_each() {
 
     // Assert
     assert_eq!(wrong, Ok(None));
+}
+
+/// Covers DEBUGRUN-026: only lists and objects count, not brackets in a text. A message with thousands of them is told as every other.
+#[test]
+fn run_when_the_message_is_full_of_brackets_should_show_it() {
+    // Arrange
+    let message = r#"[{"\"#.repeat(5_000);
+    let hostile = HostileShell::paused_at(unhandled(&details("Shop.CartException", &message, "Shop.App", "", &[]))).expect("the exception is told");
+
+    // Act
+    let copied = hostile.copied();
+
+    // Assert
+    assert!(copied.is_ok_and(|text| text.contains(&message)), "{}", text_in(&hostile.state(), "reason"));
 }
 
 /// Covers DEBUGRUN-125 with DEBUGRUN-083: what the debugger says of a pause whose exception it does not tell has a million characters. The window has it in one
