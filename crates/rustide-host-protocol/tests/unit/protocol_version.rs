@@ -2,12 +2,12 @@
 
 use crate::PROTOCOL_VERSION;
 
-/// Covers FORMAT-019 and FORMAT-020: version 18 adds the messages that format code.
+/// Covers FINDREF-024 to FINDREF-027: version 19 adds the messages that find references.
 #[test]
-fn protocol_version_when_read_should_be_the_version_that_formats_code() {
+fn protocol_version_when_read_should_be_the_version_that_finds_references() {
     // Act
     let version = PROTOCOL_VERSION;
 
     // Assert
-    assert_eq!(version, 18);
+    assert_eq!(version, 19);
 }
