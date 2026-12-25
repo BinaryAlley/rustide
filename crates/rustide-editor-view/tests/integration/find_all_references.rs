@@ -6,14 +6,15 @@ use std::{
     time::Duration,
 };
 
-use gpui::{App, Modifiers, VisualTestContext, point, px, size};
-use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome};
+use gpui::{App, Modifiers, MouseButton, VisualTestContext, point, px, size};
+use rustide_commands::{CommandArguments, CommandAvailability, CommandId, CommandOrigin, CommandOutcome};
 use rustide_language::{
     CompletionItemKind, DeclarationPlace, DescriptionPart, FoundReferences, LanguageServiceError, ReferenceDefinition, ReferenceKind, ReferencePlace,
     ReferenceSearchStep, SymbolLocation, SymbolRelation, fixtures::FakeLanguageService,
 };
 use rustide_text::ByteOffset;
 use rustide_user_interface::{CommandDispatcher, MainWindow, SolutionService, StateRegistry, StatusMessage, ToolWindowId, install_key_bindings};
+use rustide_workspace::fixtures::SolutionOnDisk;
 use serde_json::{Value, json};
 
 use crate::editor_fixture::EditorFixture;
@@ -380,6 +381,102 @@ fn scope_when_a_document_opens_should_show_its_places() {
     assert_eq!((before, shell.shown()), (vec![true, false, false], vec![true; 3]));
 }
 
+/// Covers FINDREF-017: the scope of changed documents holds those with changes that are not saved, and follows them.
+#[test]
+fn scope_when_a_document_changes_should_show_the_places_of_changed_documents() {
+    // Arrange
+    let shell = ReferencesShell::with_results().expect("the search ran");
+    shell.editor.run("symbol-results.scope", &[("scope", "changed-documents")]);
+    let before = shell.shown();
+
+    // Act
+    shell.editor.run("editor.insert-text", &[("text", "x")]);
+    shell.editor.settle();
+
+    // Assert
+    assert_eq!((before, shell.shown()), (vec![false; 3], vec![true, false, false]));
+}
+
+/// Covers FINDREF-017: the scope of the current project is that of the active document, and the title names it.
+#[test]
+fn scope_when_it_is_the_current_project_should_show_the_places_of_that_project() {
+    for (project, expected) in [(PROJECT, vec![true; 3]), ("Another", vec![false; 3])] {
+        // Arrange
+        let shell = ReferencesShell::new().expect("the shell can be set up");
+        let mut files = SolutionOnDisk::new();
+        files.add_project(project, &[&shell.basket.to_string_lossy()]);
+        let solution = shell.editor.context.read(SolutionService::main).expect("the shell has a solution");
+        let load = files.load();
+        shell.editor.context.update(|app| solution.update(app, |service, context| service.open_load(load, context)));
+        shell.editor.settle();
+        shell.editor.run("file.open-file", &[("path", &shell.basket.to_string_lossy())]);
+        shell.search(0).expect("the search runs");
+
+        // Act
+        shell.editor.run("symbol-results.scope", &[("scope", "current-project")]);
+
+        // Assert
+        assert_eq!((shell.shown(), shell.field("title")), (expected, json!(format!("'Basket' references - Current Project ({project})"))), "{project}");
+    }
+}
+
+/// Covers FINDREF-004 and AGENTS.md rule 24: many places are put in order in the background. What was there stays usable meanwhile, and what is selected stays
+/// selected.
+#[test]
+fn references_found_when_there_are_many_should_be_arranged_in_the_background_and_keep_the_selection() {
+    // Arrange
+    let shell = ReferencesShell::new().expect("the shell can be set up");
+    shell.editor.run("edit.find-all-references", &[]);
+    shell.service.tell_references(0, Ok(shell.found()));
+    shell.editor.settle();
+    shell.editor.run("symbol-results.select", &[("row", "1")]);
+    let many = || {
+        let places = (1..=3_000).map(|line| place(&shell.shelf, (line, 1), "Basket more;", (0, ReferenceKind::Other, 0))).collect();
+        ReferenceSearchStep::Found(FoundReferences { definitions: Vec::new(), places })
+    };
+
+    // Act
+    shell.service.tell_references(0, Ok(many()));
+    shell.service.tell_references(0, Ok(many()));
+    shell.editor.settle();
+    shell.finish(0, "Basket");
+
+    // Assert
+    assert_eq!((shell.field("locationCount"), shell.field("status")), (json!(6_003), json!("ready")));
+    assert_eq!(shell.groups().first(), Some(&(PROJECT.to_owned(), 6_003)), "what came while the first were arranged is there too");
+    assert_eq!(shell.field("selectedRow"), json!(1));
+}
+
+/// Covers FINDREF-020 and FINDREF-021: a column is hidden and shown again, the widths are locked, and the setting of the columns keeps both. The list view has
+/// no columns to change.
+#[test]
+fn column_commands_when_run_should_change_the_columns_and_their_menu() {
+    // Arrange
+    let shell = ReferencesShell::with_results().expect("the search ran");
+    let headings = || {
+        let columns = shell.field("columns").as_array().cloned().unwrap_or_default();
+        columns.iter().filter_map(|column| Some(column.get("heading")?.as_str()?.to_owned())).collect::<Vec<_>>()
+    };
+    let is_kind_checked = || shell.state().pointer("/contextMenu/0/rows/5/isChecked").cloned();
+    let before = (headings().contains(&"Kind".to_owned()), is_kind_checked());
+
+    // Act
+    shell.editor.run("symbol-results.toggle-column", &[("column", "kind")]);
+    let hidden = (headings().contains(&"Kind".to_owned()), is_kind_checked());
+    shell.editor.run("symbol-results.toggle-column", &[("column", "kind")]);
+    let locked = shell.editor.run("symbol-results.lock-column-widths", &[]);
+    let is_locked = shell.state().pointer("/contextMenu/2/isChecked").cloned();
+    let unknown = shell.editor.run("symbol-results.toggle-column", &[("column", "nowhere")]);
+    shell.editor.run("symbol-results.list-view", &[]);
+    let is_enabled_in_list_view = shell.editor.context.read(|app| CommandDispatcher::is_enabled(app, CommandId::new("symbol-results.toggle-column")));
+
+    // Assert
+    assert_eq!((before, hidden), ((true, Some(json!(true))), (false, Some(json!(false)))));
+    assert_eq!((locked, is_locked), (CommandOutcome::Completed, Some(json!(true))));
+    assert!(matches!(unknown, CommandOutcome::Failed { .. }), "{unknown:?}");
+    assert!(!is_enabled_in_list_view);
+}
+
 /// Covers FINDREF-017: Copy writes the selected results as the list view does, without the headings, and is disabled while no result is selected. Group by and
 /// the columns are disabled in the list view.
 #[test]
@@ -561,6 +658,61 @@ fn code_box_when_the_pointer_rests_on_a_row_should_show_the_lines_around_the_res
     let of_document = json!(["class Basket { }", "class Use { Basket first; }", "class Rest { }", ""]);
     let of_file = json!(["class Shelf { }", "    class More", "    {", "        Basket Make() => new Basket();", "    }", ""]);
     assert_eq!(shown, [(of_document, true), (of_file, true), (Value::Null, false)]);
+}
+
+/// Covers FINDREF-017: the boxes for the scope and the grouping open their lists, and a choice there runs the command. Esc closes a list. The choices that do
+/// nothing yet belong to a placeholder.
+#[test]
+fn toolbar_boxes_when_clicked_should_open_their_lists_and_run_what_is_chosen() {
+    // Arrange
+    let (shell, mut window) = drawn_shell().expect("the search runs");
+    let mut click = |selector: &'static str| {
+        let drawn = window.debug_bounds(selector).expect("the element is drawn");
+        window.simulate_click(drawn.center(), Modifiers::none());
+        window.run_until_parked();
+        shell.field("openList")
+    };
+
+    // Act
+    let opened_scope = click("symbol-results.scope-button");
+    let after_scope = click("menu-choice-2");
+    let scope = shell.field("scope");
+    let opened_grouping = click("symbol-results-group-by");
+    let after_grouping = click("menu-choice-1");
+    let grouping = shell.field("grouping");
+    let opened_again = click("symbol-results-group-by");
+    window.simulate_keystrokes("escape");
+
+    // Assert
+    assert_eq!((opened_scope, after_scope, scope), (json!("scope"), Value::Null, json!("current-document")));
+    assert_eq!((opened_grouping, after_grouping, grouping), (json!("grouping"), Value::Null, json!("definition-only")));
+    assert_eq!((opened_again, shell.field("openList")), (json!("grouping"), Value::Null));
+    let commands = shell.editor.context.read(CommandDispatcher::commands);
+    let other = commands.iter().find(|command| command.id.as_str() == "symbol-results.group-by-other-parts").map(|command| command.availability);
+    assert_eq!(other, Some(CommandAvailability::NotImplemented));
+}
+
+/// Covers FINDREF-020: a right click on a row selects it and opens the menu, which hides the box with the code. Esc closes the menu.
+#[test]
+fn context_menu_when_a_row_is_right_clicked_should_open_for_that_row() {
+    // Arrange
+    let (shell, mut window) = drawn_shell().expect("the search runs");
+    let caret = shell.caret();
+    let row = window.debug_bounds("symbol-results-row-3").expect("the row is drawn");
+    let position = row.origin + point(px(150.0), row.size.height / 2.0);
+
+    // Act
+    window.simulate_mouse_down(position, MouseButton::Right, Modifiers::none());
+    window.simulate_mouse_up(position, MouseButton::Right, Modifiers::none());
+    window.run_until_parked();
+    let opened = (shell.field("isContextMenuOpen"), shell.field("selectedRow"), shell.field("codeBox"));
+    let is_drawn = window.debug_bounds("menu-0").is_some();
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+
+    // Assert
+    assert_eq!((opened, is_drawn), ((json!(true), json!(1), Value::Null), true));
+    assert_eq!((shell.field("isContextMenuOpen"), shell.caret()), (json!(false), caret), "the menu goes to no place");
 }
 
 /// Opens the main window of `shell`, which runs the commands of the shortcuts.
