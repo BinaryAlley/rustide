@@ -1,0 +1,236 @@
+//! [`NewProjectShell`]: the shell with the text editor and what adds projects, whose picker is the test's own (specs/shell/new-project.md).
+
+use std::{cell::RefCell, collections::BTreeSet, fs, path::PathBuf, rc::Rc};
+
+use gpui::{App, AppContext as _, Entity, TestAppContext};
+use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome};
+use rustide_editor_view::register_text_editor;
+use rustide_new_project::{ProjectTaker, register_new_project};
+use rustide_theme::Theme;
+use rustide_user_interface::{
+    ActiveTheme, ChangedFilesHook, CommandDispatcher, DocumentWell, LanguageHost, SolutionService, StateRegistry, StatusMessage, register_changed_files,
+    register_shell_commands, register_shell_states,
+};
+use rustide_workspace::{HostLaunchOptions, LanguageHostClient, fixtures::SolutionOnDisk};
+use serde_json::{Value, json};
+
+/// Adds a project that is on the disk already.
+pub(crate) const ADD_EXISTING: &str = "file.add-existing-project";
+
+/// The solution file as it is before a test adds something.
+pub(crate) const SOLUTION: &str = "<Solution>\n  <!-- kept -->\n  <Folder Name=\"/Tools/\" />\n  <Project Path=\"App/App.csproj\" />\n</Solution>\n";
+
+/// The solution file with `Library` in the solution itself.
+pub(crate) const WITH_LIBRARY: &str = "<Solution>\n  <!-- kept -->\n  <Folder Name=\"/Tools/\" />\n  <Project Path=\"App/App.csproj\" />\n  <Project Path=\"Library/Library.csproj\" />\n</Solution>\n";
+
+/// The shell with what adds projects, and the solution [`SOLUTION`] open in it. Beside its project `App` there are the projects `Library`, in the folder of the
+/// solution, and `Shared`, outside of it, which it does not have.
+pub(crate) struct NewProjectShell {
+    /// The application.
+    pub(crate) context: TestAppContext,
+    /// The open solution.
+    pub(crate) solution: Entity<SolutionService>,
+    /// The files.
+    pub(crate) files: SolutionOnDisk,
+    /// What waits for the choice in each picker that was opened, in that order.
+    pickers: Rc<RefCell<Vec<ProjectTaker>>>,
+}
+
+impl NewProjectShell {
+    /// Sets up the shell with the solution open.
+    ///
+    /// # Errors
+    ///
+    /// Returns why that was not possible.
+    pub(crate) fn new() -> Result<Self, String> {
+        let shell = Self::with_nothing_open()?;
+        let load = shell.files.load();
+        fs::write(shell.files.solution_path(), SOLUTION).map_err(|error| error.to_string())?;
+        shell.context.update(|app| shell.solution.update(app, |service, context| service.open_load(load, context)));
+        shell.context.run_until_parked();
+        Ok(shell)
+    }
+
+    /// Sets up the shell with no solution open.
+    ///
+    /// # Errors
+    ///
+    /// Returns why that was not possible.
+    pub(crate) fn with_nothing_open() -> Result<Self, String> {
+        Self::create(HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll")), false)
+    }
+
+    /// Sets up the shell with no solution open and the language host that `options` start.
+    ///
+    /// # Errors
+    ///
+    /// Returns why that was not possible.
+    pub(crate) fn with_host(options: HostLaunchOptions) -> Result<Self, String> {
+        Self::create(options, true)
+    }
+
+    /// Sets up the shell with no solution open. Its solutions are read by the host that `options` start, which also has the language services if
+    /// `has_language_host` says so.
+    fn create(options: HostLaunchOptions, has_language_host: bool) -> Result<Self, String> {
+        let mut files = SolutionOnDisk::new();
+        files.add_project("App", &[]);
+        files.write("Shop/Library/Library.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\" />");
+        files.write("Outside/Shared/Shared.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\" />");
+        let context = TestAppContext::single();
+        let pickers: Rc<RefCell<Vec<ProjectTaker>>> = Rc::default();
+        let opened = Rc::clone(&pickers);
+        let solution = context.update(|app| {
+            app.set_global(ActiveTheme(Theme::dark()));
+            app.set_global(StatusMessage::default());
+            if has_language_host {
+                LanguageHost::set(app, LanguageHostClient::start(options.clone()));
+            }
+            let solution = app.new(|_| SolutionService::new(options));
+            let documents = app.new(|_| DocumentWell::new());
+            register_shell_commands(app, &solution, &documents).map_err(|error| error.to_string())?;
+            register_shell_states(app, &solution).map_err(str::to_owned)?;
+            register_text_editor(app).map_err(|error| error.to_string())?;
+            let picker = Rc::new(move |_: &mut App, take: ProjectTaker| opened.borrow_mut().push(take));
+            register_new_project(app, &solution, picker).map_err(|error| error.to_string())?;
+            Ok::<_, String>(solution)
+        })?;
+        context.run_until_parked();
+        Ok(Self { context, solution, files, pickers })
+    }
+
+    /// Runs the command `id` with the arguments `pairs` of names and values for a person. What it starts in the background has not run yet.
+    pub(crate) fn start(&self, id: &'static str, pairs: &[(&str, &str)]) -> CommandOutcome {
+        self.context.update(|app| CommandDispatcher::run(CommandId::new(id), &arguments_of(pairs), app))
+    }
+
+    /// Runs the command `id` as [`Self::start`] does, and lets everything it started come to its end.
+    pub(crate) fn run(&self, id: &'static str, pairs: &[(&str, &str)]) -> CommandOutcome {
+        let outcome = self.start(id, pairs);
+        self.context.run_until_parked();
+        outcome
+    }
+
+    /// Runs the command `id` for `agent`, with every permission on, and lets everything it started come to its end.
+    pub(crate) fn run_for(&self, agent: CommandOrigin, id: &'static str, pairs: &[(&str, &str)]) -> CommandOutcome {
+        let outcome = self.context.update(|app| {
+            let all: BTreeSet<&'static str> = CommandDispatcher::permissions(app).iter().map(|permission| permission.name).collect();
+            CommandDispatcher::run_with_permissions(app, agent, all, |agent_app| CommandDispatcher::run(CommandId::new(id), &arguments_of(pairs), agent_app))
+        });
+        self.context.run_until_parked();
+        outcome
+    }
+
+    /// Returns how many pickers were opened that were not answered yet.
+    pub(crate) fn open_picker_count(&self) -> usize {
+        self.pickers.borrow().len()
+    }
+
+    /// Chooses the file `relative` in the picker that was opened last, and lets everything that follows come to its end. Returns what the picker is told.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the file is not taken.
+    pub(crate) fn choose(&self, relative: &str) -> Result<(), String> {
+        let take = self.pickers.borrow_mut().pop().ok_or("no picker is open")?;
+        let path = self.files.path(relative);
+        let taken = self.context.update(|app| CommandDispatcher::run_for(app, CommandOrigin::User, |user_app| take(path, user_app)));
+        self.context.run_until_parked();
+        taken
+    }
+
+    /// Returns the text of the solution file.
+    pub(crate) fn solution_text(&self) -> String {
+        fs::read_to_string(self.files.solution_path()).unwrap_or_default()
+    }
+
+    /// Returns the names of the projects of the open solution, in their order.
+    pub(crate) fn projects(&self) -> Vec<String> {
+        self.context.read(|app| {
+            let paths = self.solution.read(app).session().map_or_else(Vec::new, |session| session.solution().project_paths());
+            paths.iter().filter_map(|path| Some(path.file_stem()?.to_string_lossy().into_owned())).collect()
+        })
+    }
+
+    /// Returns the value of the state `state`, or null when it is not registered.
+    pub(crate) fn state(&self, state: &str) -> Value {
+        self.context.read(|app| StateRegistry::read(app, state)).unwrap_or_default()
+    }
+
+    /// Returns the field `field` of the last addition, or null.
+    pub(crate) fn last_addition(&self, field: &str) -> Value {
+        let state = self.state("new-project.additions");
+        state.get("additions").and_then(Value::as_array).and_then(|all| all.last()?.get(field).cloned()).unwrap_or_default()
+    }
+
+    /// Returns the text of the status bar.
+    pub(crate) fn status(&self) -> String {
+        self.context.read(|app| StatusMessage::text(app).to_string())
+    }
+
+    /// Returns whether the command that adds a project is enabled.
+    pub(crate) fn can_add(&self) -> bool {
+        self.context.read(|app| CommandDispatcher::is_enabled(app, CommandId::new(ADD_EXISTING)))
+    }
+
+    /// Returns the number of the open question and what kind it is of, or `None` when none is open.
+    pub(crate) fn question(&self) -> Option<(String, String)> {
+        let question = self.state("shell.question");
+        Some((question.get("id")?.to_string(), question.get("kind")?.as_str()?.to_owned()))
+    }
+
+    /// Gives `answer` to the open question for `origin`.
+    pub(crate) fn answer(&self, origin: CommandOrigin, answer: &str) -> CommandOutcome {
+        let number = self.question().map_or_else(String::new, |(number, _)| number);
+        let pairs = [("question", number.as_str()), ("answer", answer)];
+        match origin {
+            CommandOrigin::Agent(_) => self.run_for(origin, "window.answer-question", &pairs),
+            CommandOrigin::User | CommandOrigin::Rustide => {
+                self.context.update(|app| {
+                    CommandDispatcher::run_for(app, origin, |user_app| {
+                        CommandDispatcher::run(CommandId::new("window.answer-question"), &arguments_of(&pairs), user_app)
+                    })
+                });
+                self.context.run_until_parked();
+                CommandOutcome::Completed
+            }
+        }
+    }
+
+    /// Lets the solution file have unsaved changes of a feature, as those of the Configuration Manager. Saving them writes `saved` into it, or fails with the
+    /// reason. Returns what counts the saves.
+    pub(crate) fn change_solution_file(&self, saved: Result<&'static str, &'static str>) -> Rc<RefCell<usize>> {
+        let path = self.files.solution_path();
+        let save_count: Rc<RefCell<usize>> = Rc::default();
+        let (counted, counting, listed) = (Rc::clone(&save_count), Rc::clone(&save_count), path.clone());
+        let hook = ChangedFilesHook {
+            changed_files: Rc::new(move |_| if *counted.borrow() == 0 { vec![listed.clone()] } else { Vec::new() }),
+            save: Rc::new(move |app, only| {
+                let is_wanted = *counting.borrow() == 0 && only.is_none_or(|paths| paths.contains(&path));
+                is_wanted.then(|| {
+                    let written = saved.map_err(str::to_owned).and_then(|text| fs::write(&path, text).map_err(|error| error.to_string()));
+                    if written.is_ok() {
+                        *counting.borrow_mut() += 1;
+                    }
+                    app.background_spawn(async move { written })
+                })
+            }),
+        };
+        self.context.update(|app| register_changed_files(app, hook));
+        save_count
+    }
+}
+
+/// Returns the arguments `pairs` of names and values.
+fn arguments_of(pairs: &[(&str, &str)]) -> CommandArguments {
+    pairs.iter().fold(CommandArguments::default(), |arguments, (name, value)| arguments.with(*name, *value))
+}
+
+/// Returns the reason why `outcome` failed, or an empty text when it did not.
+pub(crate) fn failure(outcome: &CommandOutcome) -> &str {
+    if let CommandOutcome::Failed { message } = outcome { message } else { "" }
+}
+
+/// The result of an addition that has done what it was asked to.
+pub(crate) fn succeeded() -> Value {
+    json!("succeeded")
+}

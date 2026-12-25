@@ -19,6 +19,7 @@ flowchart TB
         immediate_window["rustide-immediate-window<br/><i>Immediate tool window</i>"]
         diagnostic_tools_window["rustide-diagnostic-tools-window<br/><i>Diagnostic Tools tool window</i>"]
         memory_profiler_window["rustide-memory-profiler-window<br/><i>Memory Profiler document</i>"]
+        new_project["rustide-new-project<br/><i>getting projects into the solution</i>"]
         output_window["rustide-output-window<br/><i>Output tool window</i>"]
         csharp["rustide-csharp<br/><i>C# language: grammar, coloring, language service</i>"]
     end
@@ -101,6 +102,12 @@ flowchart TB
     memory_profiler_window --> heap_snapshot
     memory_profiler_window --> editor
     memory_profiler_window --> platform
+    rustide --> new_project
+    new_project --> user_interface
+    new_project --> workspace
+    new_project --> commands
+    new_project --> platform
+    new_project --> text
     rustide --> output_window
     output_window --> user_interface
     output_window --> workspace

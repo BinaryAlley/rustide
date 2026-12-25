@@ -3,6 +3,7 @@
 use std::{
     convert, env,
     path::{Path, PathBuf},
+    rc::Rc,
 };
 
 use gpui::{App, AppContext as _, Bounds, Context, Entity, Focusable as _, QuitMode, Task, WindowBounds, WindowOptions, px, size};
@@ -22,6 +23,7 @@ use rustide_find_in_files::{FindInFiles, register_find_windows};
 use rustide_git::{GitService, GitServiceOptions, register_git_changes_window, register_git_repository_window};
 use rustide_immediate_window::register_immediate_window;
 use rustide_memory_profiler_window::{MemoryProfilerService, register_memory_profiler};
+use rustide_new_project::register_new_project;
 use rustide_output_window::OutputWindow;
 use rustide_platform::{can_show_console_window, show_console_window, system_code_page, windows_bring_an_icon};
 use rustide_quick_find::{register_quick_find, register_quick_find_options};
@@ -31,10 +33,10 @@ use rustide_test_explorer::{TestExplorerOptions, register_test_explorer};
 use rustide_text::TextEncoding;
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, DockingService, DocumentWell, ExitProgress, FloatingHost, LanguageHost, MainWindow, ProgramIcon, RecoveryService, SolutionDocuments,
-    SolutionService, StatusMessage, SystemEncoding, UnsavedWork, WindowLayout, exit_progress, exit_rustide, exit_rustide_unasked, install_key_bindings,
-    program_window_options, register_application_menu_entry, register_docking_commands, register_documents_page, register_environment_general_page,
-    register_mcp, register_recovery_page, register_shell_commands, register_shell_states, register_unfinished_saves,
+    ActiveTheme, DockingService, DocumentWell, ExitProgress, FloatingHost, LanguageHost, MainWindow, PathDialog, ProgramIcon, RecoveryService,
+    SolutionDocuments, SolutionService, StatusMessage, SystemEncoding, UnsavedWork, WindowLayout, exit_progress, exit_rustide, exit_rustide_unasked,
+    install_key_bindings, program_window_options, register_application_menu_entry, register_docking_commands, register_documents_page,
+    register_environment_general_page, register_mcp, register_recovery_page, register_shell_commands, register_shell_states, register_unfinished_saves,
 };
 use rustide_variables_window::register_variables_windows;
 use rustide_workspace::{HostLaunchOptions, LanguageHostClient, MemoryProfiler};
@@ -148,6 +150,7 @@ impl Workbench {
         register_csharp(app)?;
         register_error_list_window(app, &solution, &docking)?;
         register_task_list_window(app, &solution, &documents, &docking)?;
+        register_new_project(app, &solution, Rc::new(|picker_app, take| PathDialog::File("Add").ask(picker_app, take)))?;
         let output_window = OutputWindow::create(app)?;
         OutputWindow::register_tool_window(&output_window, &docking, app)?;
         let configuration_folder = rustide_user_interface::configuration_folder(app);

@@ -1,0 +1,169 @@
+//! The [`AdditionRun`] type.
+
+use gpui::{App, AsyncApp, Entity};
+use rustide_commands::CommandOrigin;
+use rustide_platform::is_same_path;
+use rustide_user_interface::{
+    CommandDispatcher, DebugService, DocumentEntry, FileAccess, OPEN_SOLUTIONS, OpenSolutionSaves, Question, QuestionAnswer, QuestionKind, QuestionService,
+    SaveProblem, SavePurpose, SolutionService, changed_files, open_document, save_changed_files_only, save_documents,
+};
+
+use crate::{error::AdditionProblem, wanted_project::WantedProject};
+
+/// The answer that saves the solution file and adds the project then.
+const SAVE_AND_CONTINUE: QuestionAnswer = QuestionAnswer { id: "save", permissions: &[&OPEN_SOLUTIONS], is_default: false, is_way_out: false };
+
+/// The answer that leaves everything as it is.
+const CANCEL: QuestionAnswer = QuestionAnswer { id: "cancel", permissions: &[], is_default: true, is_way_out: true };
+
+/// Whether the unsaved edits of the solution file are saved so that a project can be added to it (FILEOP-094, FILEOP-162).
+pub(crate) const SAVE_SOLUTION_FILE: QuestionKind = QuestionKind {
+    id: "new-project.save-solution-file",
+    description: "Whether the unsaved edits of the solution file are saved, so that a project can be added to it.",
+    answers: &[SAVE_AND_CONTINUE, CANCEL],
+    user_only: None,
+};
+
+/// Why no project is added while a program is being debugged (NEWPROJ-066).
+pub(crate) const DEBUGGING: &str = "A program is being debugged, so no project can be added until the debugging session has ended.";
+
+/// The adding of one project from its beginning to its end.
+#[derive(Debug)]
+pub(crate) struct AdditionRun {
+    /// The service with the open solution.
+    pub service: Entity<SolutionService>,
+    /// What [`SolutionService::closing_count`] was at the beginning, which tells whether the solution is still open.
+    pub closing_count: u64,
+    /// The project.
+    pub wanted: WantedProject,
+    /// On whose behalf it goes on: whoever began it, or the agent that answered a person's question.
+    pub origin: CommandOrigin,
+}
+
+impl AdditionRun {
+    /// Adds the project and returns what the status bar says then. The disk is only used on background threads.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the project was not added. The solution file is as it was then, or has only the edits that somebody wanted saved.
+    pub(crate) async fn carry_out(&mut self, app: &mut AsyncApp) -> Result<String, AdditionProblem> {
+        let (access, detection) = app.update(|access_app| (FileAccess::of(access_app, self.origin), OpenSolutionSaves::now(access_app).detection()));
+        let wanted = self.wanted.clone();
+        let added = app.background_executor().spawn(async move { wanted.examine(&access, detection) }).await?;
+        while app.update(|check_app| self.check_may_go_on(check_app).map(|()| self.is_unsaved(check_app)))? {
+            self.ask(app).await?;
+            app.update(|check_app| self.check_may_go_on(check_app))?;
+            self.save(app).await?;
+        }
+        // Rustide waits for the file when it exits, as for one that is saved.
+        let (access, saves, under_way) = app.update(|write_app| {
+            let under_way = DocumentEntry::saves(write_app).begin();
+            (FileAccess::of(write_app, self.origin), OpenSolutionSaves::now(write_app), under_way)
+        });
+        let wanted = self.wanted.clone();
+        let solution = app.background_executor().spawn(async move { wanted.write(&added, &access, &saves) }).await?;
+        drop(under_way);
+        app.update(|taking_app| {
+            if self.is_solution_open(taking_app) {
+                self.service.update(taking_app, |service, context| service.take_changed_solution(solution, context));
+            }
+        });
+        // Until packages are restored by themselves (RESTORE-041), the next build does it (NEWPROJ-067).
+        Ok(format!("{} was added to the solution. The next build restores its packages.", self.wanted.name()))
+    }
+
+    /// Returns whether the solution is still the one that was open at the beginning.
+    pub(crate) fn is_solution_open(&self, app: &App) -> bool {
+        self.service.read(app).closing_count() == self.closing_count
+    }
+
+    /// Checks that nothing has begun that the project must not be added in.
+    ///
+    /// # Errors
+    ///
+    /// Returns that the solution was closed or that a program is being debugged.
+    fn check_may_go_on(&self, app: &App) -> Result<(), AdditionProblem> {
+        if !self.is_solution_open(app) {
+            return Err(AdditionProblem::Cancelled(format!("The solution was closed before {} was added.", self.wanted.name())));
+        }
+        if DebugService::can_stop(app) { Err(AdditionProblem::Failed(DEBUGGING.to_owned())) } else { Ok(()) }
+    }
+
+    /// Returns whether the solution file has unsaved edits, in an editor or in a feature such as the Configuration Manager.
+    fn is_unsaved(&self, app: &App) -> bool {
+        open_document(app, &self.wanted.solution).is_some_and(|document| document.is_dirty(app))
+            || changed_files(app).iter().any(|path| is_same_path(path, &self.wanted.solution))
+    }
+
+    /// Asks whether the unsaved edits of the solution file are saved. From then on everything is done on behalf of whoever counts as answering.
+    ///
+    /// # Errors
+    ///
+    /// Returns that they are not, or why nothing can be asked now.
+    async fn ask(&mut self, app: &mut AsyncApp) -> Result<(), AdditionProblem> {
+        let (sender, answer) = async_channel::bounded(1);
+        let answered = move |answer: &'static str, answer_app: &mut App| {
+            let origin = (answer == SAVE_AND_CONTINUE.id).then(|| CommandDispatcher::origin(answer_app));
+            if sender.try_send(origin).is_err() {
+                tracing::debug!("a question about the solution file was answered after nobody waited for it any more");
+            }
+        };
+        let wanted = self.wanted.clone();
+        let check = move |_: &'static str, check_app: &mut App| wanted.check_names(&FileAccess::now(check_app));
+        let question = self.question();
+        app.update(|ask_app| {
+            CommandDispatcher::run_for(ask_app, self.origin, |origin_app| QuestionService::ask_with_check(origin_app, question, check, answered))
+        })
+        .map_err(|error| AdditionProblem::Failed(format!("{} was not added: {error}", self.wanted.name())))?;
+        let Ok(Some(origin)) = answer.recv().await else {
+            return Err(AdditionProblem::Cancelled(format!("{} was not added to the solution.", self.wanted.name())));
+        };
+        self.origin = origin;
+        Ok(())
+    }
+
+    /// Returns the question.
+    fn question(&self) -> Question {
+        let file = self.wanted.solution.file_name().unwrap_or(self.wanted.solution.as_os_str()).to_string_lossy();
+        Question {
+            kind: SAVE_SOLUTION_FILE.id,
+            origin: self.origin,
+            title: "Add Existing Project".into(),
+            text: format!("{file} has unsaved edits, and this operation changes the file.").into(),
+            items: Vec::new(),
+            note: None,
+            labels: vec![(SAVE_AND_CONTINUE.id, "Save and Continue".into()), (CANCEL.id, "Cancel".into())],
+        }
+    }
+
+    /// Saves the solution file wherever it has unsaved edits.
+    ///
+    /// # Errors
+    ///
+    /// Returns why not all of them are saved.
+    async fn save(&mut self, app: &mut AsyncApp) -> Result<(), AdditionProblem> {
+        let wanted = self.wanted.clone();
+        let purpose = SavePurpose::before(move |check_app| wanted.check_names(&FileAccess::now(check_app)));
+        let saving = app.update(|save_app| {
+            let document = open_document(save_app, &self.wanted.solution).filter(|document| document.is_dirty(save_app))?;
+            Some(CommandDispatcher::run_for(save_app, self.origin, |origin_app| save_documents(vec![document], purpose, origin_app)))
+        });
+        if let Some(saving) = saving {
+            self.origin = saving.await.map_err(problem_of_saving)?.origin;
+        }
+        let files = [self.wanted.solution.clone()];
+        let others = app.update(|save_app| CommandDispatcher::run_for(save_app, self.origin, |origin_app| save_changed_files_only(origin_app, &files)));
+        for other in others {
+            other.await.map_err(AdditionProblem::Failed)?;
+        }
+        Ok(())
+    }
+}
+
+/// Returns what `problem` of saving the solution file means for the project.
+fn problem_of_saving(problem: SaveProblem) -> AdditionProblem {
+    match problem {
+        SaveProblem::Failed(message) => AdditionProblem::Failed(message),
+        SaveProblem::Cancelled(message) => AdditionProblem::Cancelled(message),
+    }
+}
