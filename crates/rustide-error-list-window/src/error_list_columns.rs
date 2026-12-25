@@ -39,7 +39,7 @@ const PROJECT: &str = "project";
 const LINE: &str = "line";
 
 /// The column with the message's text.
-const DESCRIPTION: &str = "description";
+pub(crate) const DESCRIPTION: &str = "description";
 
 /// The column with the file's name.
 const FILE: &str = "file";

@@ -5,6 +5,7 @@ mod change_tracking;
 mod changed_knowledge;
 mod changes_put_in_place;
 mod closed_documents;
+mod closed_texts;
 mod code_formatting;
 mod coming_back;
 mod completion_list_view;

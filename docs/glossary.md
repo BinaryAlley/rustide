@@ -186,8 +186,11 @@ this list (see `docs/technical/templates/RustConventions.md`).
   **Later work** is what a command leaves for the end of the update in which it runs, such as an event that a
   subscriber answers; an agent's later work has the agent's origin.
 - **Closed folder**: a folder whose files AI agents cannot open, change or save, whatever their permissions, such as the
-  folder of Rustide's settings (`ClosedFolder`). Folders named `.git` are always closed. **File access** is the answer to
-  whether somebody may use a file, and if not, why (`FileAccess`).
+  folder of Rustide's settings (`ClosedFolder`). Folders named `.git` or `.rt` are always closed. The text of such a file
+  is **withheld** from agents also while the user has it open: a state says so in the place of the text. **File access** is
+  the answer to whether somebody may use a file, and if not, why (`FileAccess`).
+- **Lost document**: a document that was open with a solution and did not come back with it, because its file is gone or no
+  editor shows it any more (`LostDocuments`).
 - **Destination**: where a path leads once its links are followed (`PathDestination`). A document keeps the one of its file.
 - **Permission**: something dangerous that the user can allow AI agents to do, such as Run Programs (`AgentPermission`).
   All are off until the user turns them on by hand.

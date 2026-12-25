@@ -6,6 +6,7 @@ mod appended_results;
 mod arranging_columns;
 mod buttons_of_each_window;
 mod changing_open_documents;
+mod closed_texts;
 mod column_filter_focus;
 mod column_filters;
 mod document_parts;

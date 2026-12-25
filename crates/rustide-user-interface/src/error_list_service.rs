@@ -7,8 +7,8 @@ use rustide_workspace::{EntryPlace, ErrorListEntryId, ListedEntry, Severity, Sha
 use serde_json::{Value, json};
 
 use crate::{
-    DocumentEdits, DocumentEditsEvent, ErrorListRows, ErrorListSource, ListRows as _, ListSelection, SelectionChange, Setting, SettingsRegistry, StatePart,
-    StateRegistry, drop_in_background,
+    DocumentEdits, DocumentEditsEvent, ErrorListRows, ErrorListSource, FileAccess, ListRows as _, ListSelection, SelectionChange, Setting, SettingsRegistry,
+    StatePart, StateRegistry, drop_in_background,
 };
 
 /// How long the edits of documents are collected before the entries follow them.
@@ -143,7 +143,7 @@ impl ErrorListService {
         StateRegistry::register_long(
             app,
             "error-list.entries",
-            "The Error List: its entries from firstEntry on out of entryCount, in the order shown, each with its id, severity, code, description, project, file, lines and columns counted from 1, tool, source, the address of its documentation and whether it is selected; the number of errors, warnings and messages; which of these three are shown; the number of the build the list is of; and whether there were more entries than it keeps.",
+            "The Error List: its entries from firstEntry on out of entryCount, in the order shown, each with its id, severity, code, description, project, file, lines and columns counted from 1, tool, source, the address of its documentation and whether it is selected, and withheld, the reason, where the description is not told; the number of errors, warnings and messages; which of these three are shown; the number of the build the list is of; and whether there were more entries than it keeps.",
             Rc::new(move |reader_app, part| service.read(reader_app).state(part, reader_app)),
         )
     }
@@ -197,7 +197,7 @@ impl ErrorListService {
         let rows = self.rows(app);
         let snapshot = rows.snapshot();
         let positions = (part.start()..rows.row_count()).take(part.count());
-        let entries = part.read_items(positions.filter_map(|position| rows.entry_at(position)).map(|listed| self.entry_state(listed)));
+        let entries = part.read_items(positions.filter_map(|position| rows.entry_at(position)).map(|listed| self.entry_state(listed, app)));
         json!({
             "entries": entries,
             "entryCount": rows.row_count(),
@@ -215,16 +215,23 @@ impl ErrorListService {
         })
     }
 
+    /// Returns why the description of `listed` is not told to whoever reads it now: it is about a file in a closed folder and can hold words of it
+    /// (MCPOPTIONS-054). `None` means that it is told.
+    pub fn withheld_description(listed: &ListedEntry, app: &App) -> Option<String> {
+        FileAccess::now(app).check_listed_text(app, &listed.entry.place.as_ref()?.path).err()
+    }
+
     /// Returns what automation shows of `listed`.
-    fn entry_state(&self, listed: &ListedEntry) -> Value {
+    fn entry_state(&self, listed: &ListedEntry, app: &App) -> Value {
         let entry = &listed.entry;
+        let withheld = Self::withheld_description(listed, app);
         let place = entry.place.as_ref();
         let (start, end) = (place.and_then(|known| known.start), place.and_then(|known| known.end));
-        json!({
+        let mut state = json!({
             "id": listed.id.get(),
             "severity": severity_name(entry.severity),
             "code": entry.code,
-            "description": entry.description,
+            "description": withheld.is_none().then_some(&entry.description),
             "project": entry.project.as_ref().map(|project| &project.name),
             "file": place.map(|known| known.path.display().to_string()),
             "line": start.map(|position| position.line),
@@ -235,7 +242,11 @@ impl ErrorListService {
             "source": listed.source,
             "helpAddress": entry.help_address,
             "isSelected": self.selection.contains(listed.id),
-        })
+        });
+        if let Some((fields, words)) = state.as_object_mut().zip(withheld) {
+            fields.insert("withheld".to_owned(), words.into());
+        }
+        state
     }
 }
 

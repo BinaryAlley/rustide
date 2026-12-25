@@ -819,7 +819,7 @@ impl FindInFiles {
     pub(crate) fn results_state(&self, part: StatePart, app: &App) -> Value {
         let set = self.used_last.read(app);
         match set.check_reading(app) {
-            Ok(()) => set.state(part),
+            Ok(()) => set.state(part, app),
             Err(withheld) => json!({ "withheld": withheld, "results": [], "firstResult": part.start(), "resultCount": null }),
         }
     }

@@ -528,11 +528,24 @@ impl<R: ListRows> ColumnList<R> {
     /// Returns the rows on the screen as state, top down: the text of each column by its id, or the meaning of the icon there. They are those of the last
     /// frame, and there are none while the list has never been drawn. The owner knows whether it can be seen.
     pub fn rows_state(&self, app: &App) -> Value {
+        self.rows_state_without("", |_, _| None, app)
+    }
+
+    /// Returns the rows as [`Self::rows_state`] does, but without what stands in the column `kept` in those rows for which `withheld`, given the rows and a
+    /// position, returns why whoever reads the state is not told of it. There the column is null, and the row has the reason as `withheld` (MCPOPTIONS-054).
+    pub fn rows_state_without(&self, kept: &str, withheld: impl Fn(&R, usize) -> Option<String>, app: &App) -> Value {
         let shown = self.shown_positions();
         let row_state = |position: usize| -> Value {
             let cells = (self.content.cells)(&self.rows, position);
             let fields = self.with_cells(&shown, &cells).map(|(column, cell)| (column.id.to_owned(), json!(cell.shown_text().as_ref())));
-            Value::Object(fields.collect::<Map<String, Value>>())
+            let mut state = fields.collect::<Map<String, Value>>();
+            if let Some(words) = withheld(&self.rows, position) {
+                if let Some(text) = state.get_mut(kept) {
+                    *text = Value::Null;
+                }
+                state.insert("withheld".to_owned(), words.into());
+            }
+            Value::Object(state)
         };
         self.rows_on_screen(app).map(row_state).collect()
     }

@@ -6,7 +6,9 @@ use gpui::App;
 use rustide_commands::CommandOrigin;
 use rustide_platform::PathDestination;
 
-use crate::{AgentFolders, ClosedFolder, ClosedFolders, CommandDispatcher, agent_folders::UsableFolders, settings_registry::SETTINGS_FOLDER_REFUSAL};
+use crate::{
+    AgentFolders, ClosedFolder, ClosedFolders, CommandDispatcher, agent_folders::UsableFolders, open_document, settings_registry::SETTINGS_FOLDER_REFUSAL,
+};
 
 /// What an agent is told that tries to use Git's own data folder (GITBASE-098).
 pub const GIT_FOLDER_REFUSAL: &str = "This did not run. AI agents cannot use Git's own data folder.";
@@ -16,6 +18,9 @@ const UNKNOWN_PLACE_REFUSAL: &str = "This did not run. Rustide cannot find out w
 
 /// What an agent is told about a file in none of the folders it may use (MCPOPTIONS-059).
 const OUTSIDE_REFUSAL: &str = "This did not run. The file is outside the folders AI agents may use.";
+
+/// What an agent reads in place of the text of a file in a closed folder (MCPOPTIONS-054).
+const WITHHELD_TEXT: &str = "The text is not shown, because the file is in a folder that is closed to AI agents.";
 
 /// Which files somebody may open, change and save: the one place that decides it (MCPOPTIONS-055). People and Rustide itself may use every file. An agent may
 /// use what is in the folders it was given or in the open solution's ([`AgentFolders`]), except in a closed folder ([`ClosedFolders`]) or in one named `.git`
@@ -86,6 +91,42 @@ impl FileAccess {
         }
         self.check(path, known)?;
         known.map(drop).ok_or_else(|| OUTSIDE_REFUSAL.to_owned())
+    }
+
+    /// Checks that the file at `path` is in no folder that is closed to agents, without asking the disk. `destination` is where the path was found to lead, if
+    /// somebody looked. A document that the user has open is no secret from an agent wherever else its file lies (MCPOPTIONS-059), so this alone decides
+    /// whether the agent may take its text.
+    ///
+    /// # Errors
+    ///
+    /// Returns the sentence that the agent gets that wants to use the file.
+    pub fn check_not_closed(&self, path: &Path, destination: Option<&PathDestination>) -> Result<(), String> {
+        let Some(limits) = &self.limits else { return Ok(()) };
+        limits.check_not_closed(&PathDestination::by_name(path))?;
+        destination.map_or(Ok(()), |followed| limits.check_not_closed(followed))
+    }
+
+    /// Checks whether a state may tell the text of the file at `path`, or words about it, as [`FileAccess::check_not_closed`] does. Every state that holds the
+    /// text of files asks this, and has the answer as `withheld` in the place of the text.
+    ///
+    /// # Errors
+    ///
+    /// Returns what stands in the place of the text.
+    pub fn check_text(&self, path: &Path, destination: Option<&PathDestination>) -> Result<(), String> {
+        self.check_not_closed(path, destination).map_err(|_| WITHHELD_TEXT.to_owned())
+    }
+
+    /// Does what [`FileAccess::check_text`] does for a file of which nobody knows where its path leads, unless it is open as a document.
+    ///
+    /// # Errors
+    ///
+    /// Returns what stands in the place of the text.
+    pub fn check_listed_text(&self, app: &App, path: &Path) -> Result<(), String> {
+        if self.is_unrestricted() {
+            return Ok(());
+        }
+        let destination = open_document(app, path).and_then(|entry| entry.destination(app));
+        self.check_text(path, destination.as_ref())
     }
 
     /// Finds out where `path` leads, for everybody, and checks whether the file there may be used. Whoever opens a file keeps the result, so that

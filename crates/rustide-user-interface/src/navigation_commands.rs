@@ -88,7 +88,7 @@ pub(crate) fn register_navigation_commands(app: &mut App, documents: &Entity<Doc
     StateRegistry::register(
         app,
         "shell.navigation-history",
-        "The navigation history: its places as the history list shows them, newest first, each with its document and position or its tool window and selected item, its row text and whether it is the current place; whether Navigate Backward and Navigate Forward can go anywhere; and whether the list is open.",
+        "The navigation history: its places as the history list shows them, newest first, each with its document and position or its tool window and selected item, its row text and whether it is the current place, and withheld, the reason, where the line of a document is not told; whether Navigate Backward and Navigate Forward can go anywhere; and whether the list is open.",
         Rc::new(move |reader_app| service.read(reader_app).to_json(reader_app)),
     )
     .map_err(|_| CommandError::DuplicateId { id: CommandId::new("shell.navigation-history") })

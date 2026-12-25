@@ -17,7 +17,7 @@ use rustide_workspace::ErrorListEntryId;
 use serde_json::{Value, json};
 
 use crate::{
-    error_list_columns::{ARRANGED_COLUMNS, COLUMNS_SETTING, SEVERITY, error_list_content},
+    error_list_columns::{ARRANGED_COLUMNS, COLUMNS_SETTING, DESCRIPTION, SEVERITY, error_list_content},
     error_list_toolbar::{notice, toolbar_items},
     window_commands::{context_menu, placeholder_commands, show_command},
 };
@@ -205,10 +205,13 @@ impl ErrorListWindow {
         }
     }
 
-    /// Returns what a person sees of the window (ERRORLIST-064). Rows are on the screen only while the window is.
+    /// Returns what a person sees of the window (ERRORLIST-064). Rows are on the screen only while the window is. An agent is not told the descriptions of
+    /// entries about files in closed folders (MCPOPTIONS-054).
     fn state(&self, app: &App) -> Value {
         let list = self.list.read(app);
-        let rows = if self.docking.read(app).is_shown(ERROR_LIST_WINDOW) { list.rows_state(app) } else { json!([]) };
+        let withheld = |rows: &ErrorListRows, position: usize| ErrorListService::withheld_description(rows.entry_at(position)?, app);
+        let is_shown = self.docking.read(app).is_shown(ERROR_LIST_WINDOW);
+        let rows = if is_shown { list.rows_state_without(DESCRIPTION, withheld, app) } else { json!([]) };
         json!({
             "toolbar": toolbar_state(&toolbar_items(list.rows(), &ActiveTheme::of(app).metrics), app),
             "columns": list.columns_state(),

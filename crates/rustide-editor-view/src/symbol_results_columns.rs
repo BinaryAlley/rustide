@@ -25,7 +25,7 @@ pub(crate) const ARRANGED_COLUMNS: ArrangedColumns = ArrangedColumns {
 };
 
 /// The column with the declaration's label.
-const CODE: &str = "code";
+pub(crate) const CODE: &str = "code";
 /// The column with the file's name.
 const FILE: &str = "file";
 /// The column with the line where the name begins.

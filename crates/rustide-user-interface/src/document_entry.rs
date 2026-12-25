@@ -13,7 +13,7 @@ use rustide_editor::{PreparedChange, StepId, TextToChange};
 use rustide_platform::PathDestination;
 use rustide_text::{EncodingDetection, LineIndex, ReversibleEdits, TextPosition, TextSnapshot};
 use rustide_workspace::DocumentPlace;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::{
     DocumentEdits, DocumentView, DocumentVisibility, FileAccess, SystemEncoding, TextFromDisk, TextStep, TextSurfaceHandle, UndoDirection, WorkInProgress,
@@ -241,9 +241,23 @@ impl DocumentEntry {
         (self.is_dirty)(app)
     }
 
-    /// Returns the document's automation state.
+    /// Returns the document's automation state. Of a document from a closed folder an agent gets only the path and that the rest is withheld (MCPOPTIONS-054),
+    /// unless its file was not read because an agent opened it: then the state says that.
     pub fn state(&self, app: &App) -> Value {
-        (self.state)(app)
+        match self.check_text(app) {
+            Err(withheld) if !self.is_refused(app) => json!({ "path": self.path.to_string_lossy(), "withheld": withheld }),
+            Ok(()) | Err(_) => (self.state)(app),
+        }
+    }
+
+    /// Checks whether a state may tell the one who reads it something of the document's text ([`FileAccess::check_text`]).
+    ///
+    /// # Errors
+    ///
+    /// Returns what stands in the place of the text.
+    pub(crate) fn check_text(&self, app: &App) -> Result<(), String> {
+        let access = FileAccess::now(app);
+        if access.is_unrestricted() { Ok(()) } else { access.check_text(&self.path, self.destination(app).as_ref()) }
     }
 
     /// Returns where the document's path was found to lead when its file was read, or `None` when nobody looked.

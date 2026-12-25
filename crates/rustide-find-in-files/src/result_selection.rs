@@ -94,7 +94,8 @@ impl ResultSet {
     ///
     /// # Errors
     ///
-    /// Returns that there is none, or that the results are withheld from the agent that copies.
+    /// Returns that there is none, that the results are withheld from the agent that copies, or that one is in a file from a folder that is closed to agents
+    /// (MCPOPTIONS-054).
     pub(crate) fn copy_selected(&self, app: &App) -> Result<(), String> {
         self.check_reading(app)?;
         let rows = self.results.rows();
@@ -102,6 +103,13 @@ impl ResultSet {
         // They are copied as they stand in the list.
         let mut positions: Vec<(usize, usize)> = shown.filter_map(|key| rows.position(key).zip(self.position_of_result(key))).collect();
         positions.sort_unstable();
+        let access = FileAccess::now(app);
+        if !access.is_unrestricted() {
+            let files = positions.iter().filter_map(|(_, position)| Some(self.results.at(*position)?.file)).filter(|file| !file.is_of_tool_window());
+            for file in files {
+                access.check_not_closed(&file.path, Some(&file.destination))?;
+            }
+        }
         let line = |(_, position)| {
             let listed = self.results.at(position)?;
             Some(result_line(&listed.file.path, listed.place(&self.edits).line, &listed.result.text))

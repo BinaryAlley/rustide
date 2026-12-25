@@ -4,6 +4,7 @@ use std::{path::PathBuf, sync::atomic::AtomicBool};
 
 use regex::Regex;
 use rustide_platform::PathDestination;
+use rustide_user_interface::FileAccess;
 
 use crate::{
     edited_files::EditedFiles,
@@ -70,6 +71,12 @@ impl FoundFile {
     /// Returns whether it is the text of a tool window, which is in no file.
     pub(crate) fn is_of_tool_window(&self) -> bool {
         self.path.as_os_str().is_empty()
+    }
+
+    /// Returns why somebody with `access` is not told the text of the lines that were found: the file is in a folder that is closed to agents
+    /// (MCPOPTIONS-054). `None` means that they are told.
+    pub(crate) fn withheld_text(&self, access: &FileAccess) -> Option<String> {
+        if self.is_of_tool_window() { None } else { access.check_text(&self.path, Some(&self.destination)).err() }
     }
 
     /// Returns the name of the file without its folder, or the whole path when it does not end in a name.

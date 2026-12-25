@@ -2,9 +2,9 @@
 //! to ERRORLIST-005, BUILDBASE-001 to BUILDBASE-003).
 
 use gpui::{VisualTestContext, px, size};
-use rustide_commands::CommandOutcome;
+use rustide_commands::{CommandOrigin, CommandOutcome};
 use rustide_error_list_window::{ERROR_LIST_WINDOW, register_error_list_window};
-use rustide_user_interface::SolutionService;
+use rustide_user_interface::{CommandDispatcher, SolutionService, StateRegistry};
 use rustide_workspace::{EarlierEntries, ErrorListEntry, Severity};
 use serde_json::{Value, json};
 
@@ -50,6 +50,32 @@ fn register_error_list_window_when_called_should_add_the_tool_window_and_its_sta
     let title = shell.context.read(|app| shell.docking.read(app).tool_window(ERROR_LIST_WINDOW).map(|window| window.entry.title().to_string()));
     assert_eq!(title.as_deref(), Some("Error List"));
     assert!(shell.state(WINDOW_STATE).is_object(), "the window has no state");
+}
+
+/// Covers MCPOPTIONS-054: an agent sees an entry about a file in a closed folder with its place, but not the description, which can hold words of the file,
+/// in the list and in the window. Every other entry it reads whole, and a person reads all.
+#[test]
+fn states_when_an_entry_is_about_a_closed_file_should_keep_the_description_from_an_agent() {
+    // Arrange
+    let closed = if cfg!(windows) { "C:/shop/.git/Hooks.cs" } else { "/shop/.git/Hooks.cs" };
+    let entries = [located(Severity::Error, "Shop", closed, 1, "secret-8812"), located(Severity::Error, "Shop", ORDERS, 2, "open-3301")];
+    let mut shell = ErrorListShell::with_entries(entries).expect("the shell can be set up");
+    let _window = shell.open_window();
+    let read = |origin: CommandOrigin, state: &str| {
+        shell.context.update(|app| CommandDispatcher::run_for(app, origin, |reader_app| StateRegistry::read(reader_app, state))).unwrap_or_default()
+    };
+
+    for (state, rows) in [(ENTRIES_STATE, "entries"), (WINDOW_STATE, "rows")] {
+        // Act
+        let [for_an_agent, for_a_person] = [CommandOrigin::Agent(None), CommandOrigin::User].map(|origin| read(origin, state));
+
+        // Assert
+        let told: Vec<(String, bool)> =
+            for_an_agent[rows].as_array().into_iter().flatten().map(|row| (text_in(row, "description"), row.get("withheld").is_some())).collect();
+        assert!(told.contains(&(String::new(), true)) && told.contains(&("open-3301".to_owned(), false)) && told.len() == 2, "{state}: {for_an_agent}");
+        assert!(!for_an_agent.to_string().contains("secret-8812"), "{state}: {for_an_agent}");
+        assert!(for_a_person.to_string().contains("secret-8812") && !for_a_person.to_string().contains("withheld"), "{state}: {for_a_person}");
+    }
 }
 
 /// Covers the contract of [`rustide_user_interface::RegistrationError`]: a feature registers once.

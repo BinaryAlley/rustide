@@ -95,6 +95,31 @@ fn check_when_an_agent_asks_should_refuse_closed_files_with_their_sentence() {
     }
 }
 
+/// Covers MCPOPTIONS-054 and MCPOPTIONS-059: the text of a file in a closed folder is withheld from an agent, whether its name or where that leads says so.
+/// That of a file outside its folders is not, because a state holds it only while the user has it open. A person is told everything.
+#[test]
+fn check_text_when_an_agent_reads_should_withhold_only_what_is_in_a_closed_folder() {
+    // Arrange
+    let shell = ClosedShell::new().expect("the folders can be made");
+    let (agent, person) = (shell.access_of(AGENT), shell.access_of(CommandOrigin::User));
+    let [ordinary, closed, in_git] = shell.files().map(|(path, _)| path);
+    let outside = PathBuf::from(if cfg!(windows) { "C:/elsewhere/notes.txt" } else { "/elsewhere/notes.txt" });
+    let cases = [(&ordinary, None, true), (&closed, None, false), (&in_git, None, false), (&outside, None, true), (&ordinary, Some(&closed), false)];
+
+    for (path, leads_to, is_told) in cases {
+        let destination = leads_to.map(|target| PathDestination::by_name(target));
+
+        // Act
+        let texts = [&agent, &person].map(|access| access.check_text(path, destination.as_ref()));
+        let uses = [&agent, &person].map(|access| access.check_not_closed(path, destination.as_ref()));
+
+        // Assert
+        assert_eq!(texts.each_ref().map(Result::is_ok), [is_told, true], "case: {path:?}, {leads_to:?}");
+        assert_eq!(uses.each_ref().map(Result::is_ok), [is_told, true], "case: {path:?}, {leads_to:?}");
+    }
+    assert_eq!(agent.check_not_closed(&closed, None), Err(REFUSAL.to_owned()));
+}
+
 /// Covers MCPOPTIONS-055 and MCPOPTIONS-059 for whoever asks what somebody else may use: the answer is the one that they get themselves, with the folders of
 /// their own connection, whoever is in force, and that one stays in force.
 #[test]

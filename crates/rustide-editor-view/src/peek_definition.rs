@@ -602,14 +602,20 @@ impl EditorView {
             "current": session.current.saturating_add(1),
             "entries": entries,
             "tabMenu": menu_rows_state(&peek_tab_menu(), app),
-            "editor": session.entries.get(session.current).map(|entry| entry.editor.read(app).inside_state()),
+            "editor": session.entries.get(session.current).map(|entry| entry.editor.read(app).inside_state(app)),
         }))
     }
 
     /// Returns what automation shows about this editor as the one inside a peek view: what is to see there, as a document's state does. A file that the one
-    /// who peeked may not read was never read, and the state says why (PEEK-016).
-    fn inside_state(&self) -> Value {
+    /// who peeked may not read was never read, and the state says why (PEEK-016). Of a file in a closed folder at which a person peeks, an agent is told only
+    /// the path and that the rest is withheld (MCPOPTIONS-054).
+    fn inside_state(&self, app: &App) -> Value {
         let path = self.file_path().display().to_string();
+        if self.model().is_some()
+            && let Err(withheld) = FileAccess::now(app).check_text(self.file_path(), self.path_destination())
+        {
+            return json!({ "path": path, "withheld": withheld });
+        }
         let Some(model) = self.model() else {
             return match self.load_error() {
                 Some(error) => json!({ "path": path, "status": "failed", "error": error }),

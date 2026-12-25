@@ -92,6 +92,19 @@ impl EditTarget {
         }
     }
 
+    /// Checks whether a state may tell whoever reads it of the steps: what [`Self::check_steps`] says, and for a document whether it may tell of its text
+    /// (MCPOPTIONS-054).
+    ///
+    /// # Errors
+    ///
+    /// Returns what stands in the place of the steps.
+    pub(crate) fn check_told_steps(&self, app: &App) -> Result<(), String> {
+        match self {
+            Self::Document(entry) => entry.check_text(app),
+            Self::TextField(_) | Self::ToolWindow(_) => self.check_steps(app),
+        }
+    }
+
     /// Undoes, or redoes, `count` steps at once.
     ///
     /// # Errors

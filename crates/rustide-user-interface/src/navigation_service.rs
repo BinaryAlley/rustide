@@ -265,7 +265,8 @@ impl NavigationService {
     }
 
     /// Returns the rows of the history list, newest place first, each with its text read from its document now
-    /// (NAVHIST-011, NAVHIST-012, NAVHIST-042).
+    /// (NAVHIST-011, NAVHIST-012, NAVHIST-042). The place in a document from a closed folder is there for an agent without the text of its line and without the
+    /// character, which is counted in that text (MCPOPTIONS-054).
     pub(crate) fn rows(&self, app: &App) -> Vec<NavigationRow> {
         let well = self.documents.read(app);
         let current = self.history.current_index();
@@ -280,16 +281,20 @@ impl NavigationService {
                     NavigationPlace::Document { path, position } => {
                         let entry = well.find(path);
                         let name = entry.map_or_else(|| SharedString::from(path.display().to_string()), |entry| entry.title(app));
-                        let line_text = entry.and_then(|entry| entry.line_text(position.line, app)).unwrap_or_default();
+                        let withheld = entry.and_then(|entry| entry.check_text(app).err());
+                        let line_text = entry.filter(|_| withheld.is_none()).and_then(|entry| entry.line_text(position.line, app)).unwrap_or_default();
                         let text = place.row_text(&name, &line_text);
-                        let state = json!({
+                        let mut state = json!({
                             "kind": "document",
                             "path": path.to_string_lossy(),
                             "line": position.line.get().saturating_add(1),
-                            "character": character_number(&line_text, position.offset_in_line),
+                            "character": withheld.is_none().then(|| character_number(&line_text, position.offset_in_line)),
                             "text": text,
                             "isCurrent": is_current,
                         });
+                        if let Some((fields, words)) = state.as_object_mut().zip(withheld) {
+                            fields.insert("withheld".to_owned(), words.into());
+                        }
                         NavigationRow { text, is_current, state }
                     }
                     NavigationPlace::ToolWindow { tool_window, selected_item } => {

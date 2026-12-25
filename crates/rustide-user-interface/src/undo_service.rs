@@ -158,10 +158,10 @@ impl UndoService {
     }
 
     /// Returns the steps for `direction` as automation shows them: those of `part`, and what the list shows (UNDOREDO-063). Of steps that are kept from whoever
-    /// reads there are only the words that say so (DEBUGRUN-082).
+    /// reads there are only the words that say so (DEBUGRUN-082, MCPOPTIONS-054).
     pub(crate) fn to_json(&self, direction: UndoDirection, part: StatePart, app: &App) -> Value {
         let target = EditTarget::with_history(app);
-        if let Some((kept, withheld)) = target.as_ref().and_then(|owner| Some((owner, owner.check_steps(app).err()?))) {
+        if let Some((kept, withheld)) = target.as_ref().and_then(|owner| Some((owner, owner.check_told_steps(app).err()?))) {
             return json!({
                 "history": kept.to_json(),
                 "withheld": withheld,

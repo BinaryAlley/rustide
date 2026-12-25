@@ -1123,6 +1123,10 @@ impl EditorView {
     /// rejected.
     pub(crate) fn run_editor_action(&mut self, action: EditorAction, arguments: &CommandArguments, context: &mut Context<'_, Self>) -> Result<(), String> {
         self.check_something_to_take(action)?;
+        if matches!(action, EditorAction::Edit(EditAction::Copy)) {
+            // An agent could put the text into a file of its own (MCPOPTIONS-054).
+            FileAccess::now(context).check_not_closed(&self.path, self.destination.as_ref())?;
+        }
         let page = self.rows_beside_sticky_lines(action, self.rows_of_caret_page());
         let first_row = self.first_whole_uncovered_row().get();
         let anchor = self.outlining_anchor(action, arguments);

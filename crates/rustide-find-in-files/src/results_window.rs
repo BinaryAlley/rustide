@@ -9,9 +9,9 @@ use gpui::{
 use rustide_commands::{CommandArguments, CommandId};
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, ColumnList, ColumnListEvent, ColumnListLook, ColumnSorting, CommandDispatcher, DockingService, ListRows as _, MenuChoice, MenuPopup,
-    MenuPopupEvent, NavigationService, SelectionChange, SettingsRegistry, TextField, TextFieldEvent, TextFieldStyle, ToolWindowId, ToolWindowNavigation,
-    ToolbarButtonBounds, menu_rows_state, returning_line, to_color, to_pixels, tool_window_toolbar, toolbar_state,
+    ActiveTheme, ColumnList, ColumnListEvent, ColumnListLook, ColumnSorting, CommandDispatcher, DockingService, FileAccess, ListRows as _, MenuChoice,
+    MenuPopup, MenuPopupEvent, NavigationService, SelectionChange, SettingsRegistry, TextField, TextFieldEvent, TextFieldStyle, ToolWindowId,
+    ToolWindowNavigation, ToolbarButtonBounds, menu_rows_state, returning_line, to_color, to_pixels, tool_window_toolbar, toolbar_state,
 };
 use serde_json::{Value, json};
 
@@ -402,14 +402,20 @@ impl ResultsWindow {
 
     /// Returns what a person sees of the window (FINDFILES-062): the toolbar with what its boxes say, the line that repeats the search, the columns, the rows
     /// on the screen, and the last line, with the files above it that a replacement could not change. Rows are on the screen only while the window is. Of
-    /// results that are withheld from whoever reads the state it says only that.
+    /// results that are withheld from whoever reads the state it says only that, and an agent is not told the lines of files in closed folders
+    /// (MCPOPTIONS-054).
     pub(crate) fn state(&self, app: &App) -> Value {
         let (list, set) = (self.list.read(app), self.set.read(app));
         if let Err(withheld) = set.check_reading(app) {
             return json!({ "withheld": withheld });
         }
         let in_view = if self.docking.read(app).is_shown(self.tool_window) { list.rows_on_screen(app) } else { 0..0 };
-        let rows: Vec<Value> = in_view.filter_map(|position| row_state(set, (list.rows(), position), self.is_text)).collect();
+        let access = FileAccess::now(app);
+        let row = |position: usize| {
+            let state = row_state(set, (list.rows(), position), self.is_text)?;
+            Some(without_closed_text(state, &list.rows().row(position)?.content, &access))
+        };
+        let rows: Vec<Value> = in_view.filter_map(row).collect();
         json!({
             "toolbar": self.toolbar_state(app),
             "filter": set.filters.files().name(),
@@ -501,6 +507,24 @@ fn select_only(key: ResultRowKey, app: &mut App) {
     let arguments = CommandArguments::default().with("result", key.to_string()).with("onlySelect", "true");
     let outcome = CommandDispatcher::run(GO_TO_RESULT, &arguments, app);
     tracing::debug!(%key, ?outcome, "Find Results");
+}
+
+/// Returns `state`, that of a row with `content`, without the text of its line when somebody with `access` is not told it (MCPOPTIONS-054).
+fn without_closed_text(mut state: Value, content: &ResultRowContent<'_>, access: &FileAccess) -> Value {
+    let withheld = match content {
+        ResultRowContent::Result { file, .. } => file.withheld_text(access),
+        ResultRowContent::Search(_) | ResultRowContent::Group { .. } => None,
+    };
+    if let Some((fields, words)) = state.as_object_mut().zip(withheld) {
+        // As text the row has all in one, and else the line has a column of its own.
+        for name in ["text", "code"] {
+            if let Some(text) = fields.get_mut(name) {
+                *text = Value::Null;
+            }
+        }
+        fields.insert("withheld".to_owned(), words.into());
+    }
+    state
 }
 
 /// Returns the row at `position` of `rows` as state: what the list shows of it, which is one text when it `is_text`, its id, and whether it is selected.

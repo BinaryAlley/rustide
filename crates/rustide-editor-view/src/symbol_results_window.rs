@@ -10,9 +10,9 @@ use rustide_commands::{CommandArguments, CommandId};
 use rustide_syntax::Classification;
 use rustide_theme::ThemeMetrics;
 use rustide_user_interface::{
-    ActiveTheme, ColumnList, ColumnListEvent, CommandDispatcher, DefaultPlace, DockingService, GroupPlace, RegistrationError, StatePart, StateRegistry,
-    ToolWindowEntry, ToolWindowId, ToolbarButton, ToolbarDropDownBox, ToolbarItem, ToolbarSearchBox, add_tool_window, follow_column_setting, show_tool_window,
-    tool_window, tool_window_toolbar, toolbar_state,
+    ActiveTheme, ColumnList, ColumnListEvent, CommandDispatcher, DefaultPlace, DockingService, FileAccess, GroupPlace, RegistrationError, StatePart,
+    StateRegistry, ToolWindowEntry, ToolWindowId, ToolbarButton, ToolbarDropDownBox, ToolbarItem, ToolbarSearchBox, add_tool_window, follow_column_setting,
+    show_tool_window, tool_window, tool_window_toolbar, toolbar_state,
 };
 use serde_json::{Value, json};
 
@@ -21,8 +21,8 @@ use crate::{
         CLEAR_ALL_FILTERS, COPY, GROUP_BY, KEEP_RESULTS, LIST_VIEW, NEXT_LOCATION, OPEN_RESULT, PREVIOUS_LOCATION, SCOPE, SEARCH, SELECT_RESULT, SymbolResults,
         TOGGLE_GROUP,
     },
-    symbol_results_columns::{COLUMNS_SETTING, symbol_results_content},
-    symbol_results_rows::{SymbolResultKey, SymbolResultsRows},
+    symbol_results_columns::{CODE, COLUMNS_SETTING, symbol_results_content},
+    symbol_results_rows::{SymbolResultEntry, SymbolResultKey, SymbolResultsRows},
 };
 
 /// The Find Symbol Results window's tool window identifier.
@@ -195,7 +195,8 @@ impl SymbolResultsWindow {
         let list = self.list.read(app);
         let docking = self.docking.read(app);
         let is_shown = docking.is_shown(SYMBOL_RESULTS_WINDOW);
-        let rows = if is_shown { list.rows_state(app) } else { json!([]) };
+        let withheld = |rows: &SymbolResultsRows, position: usize| withheld_code(rows.entry_at(position)?, app);
+        let rows = if is_shown { list.rows_state_without(CODE, withheld, app) } else { json!([]) };
         // The titles are read where they are drawn from, so that the state says what the title bar and the tab show.
         let titled = docking.tool_window(SYMBOL_RESULTS_WINDOW).map(|registered| &registered.entry);
         json!({
@@ -217,7 +218,7 @@ impl SymbolResultsWindow {
                     })
                 })
                 .collect::<Vec<Value>>(),
-            "locations": locations_state(results, part),
+            "locations": locations_state(results, part, app),
             "locationCount": results.entries().len(),
             "firstLocation": part.start(),
             "columns": list.columns_state(),
@@ -250,21 +251,32 @@ impl Render for SymbolResultsWindow {
     }
 }
 
+/// Returns why whoever reads the state is not told the code of the place `entry`: its file is in a closed folder (MCPOPTIONS-054). `None` means that it is
+/// told.
+fn withheld_code(entry: &SymbolResultEntry, app: &App) -> Option<String> {
+    FileAccess::now(app).check_listed_text(app, &entry.path).err()
+}
+
 /// Returns the places of `part` as the state shows them. Only these are looked at, however many places there are (GODEF-014).
-fn locations_state(results: &SymbolResults, part: StatePart) -> Vec<Value> {
+fn locations_state(results: &SymbolResults, part: StatePart, app: &App) -> Vec<Value> {
     let places = results.entries().iter().enumerate().skip(part.start());
     part.read_items(places.map(|(index, entry)| {
+        let withheld = withheld_code(entry, app);
         let code_parts = entry.code_parts.iter().map(|code| json!({ "text": code.text, "classification": code.classification.map(Classification::name) }));
-        json!({
-            "code": entry.code,
-            "codeParts": code_parts.collect::<Vec<Value>>(),
+        let mut state = json!({
+            "code": withheld.is_none().then_some(&entry.code),
+            "codeParts": withheld.is_none().then(|| code_parts.collect::<Vec<Value>>()),
             "file": entry.file_name,
             "line": entry.start_line,
             "column": entry.start_column,
             "project": entry.project,
             "path": entry.path_text,
             "isSelected": results.is_selected(SymbolResultKey::Location(index)),
-        })
+        });
+        if let Some((fields, words)) = state.as_object_mut().zip(withheld) {
+            fields.insert("withheld".to_owned(), words.into());
+        }
+        state
     }))
 }
 
