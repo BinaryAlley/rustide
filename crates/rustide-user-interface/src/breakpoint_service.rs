@@ -716,15 +716,11 @@ impl BreakpointService {
     /// Takes that the document of the file at `old` was saved to the file at `new`, and is that one's now: its breakpoints go with it, in place of those of the
     /// file that was replaced (FILECMD-049).
     pub(crate) fn move_to_file(&mut self, old: &Path, new: &Path, context: &mut Context<'_, Self>) {
-        if !self.breakpoints.iter().any(|listed| is_in(listed, old) || is_in(listed, new)) {
-            return;
+        let replaced = self.in_file(new).map(|listed| listed.id).collect();
+        let has_replaced = self.breakpoints.remove(&replaced);
+        if self.breakpoints.rename(old, new) || has_replaced {
+            self.finish_change(context);
         }
-        self.breakpoints.retain(|listed| !is_in(listed, new));
-        for listed in self.breakpoints.iter_mut().filter(|listed| is_in(listed, old)) {
-            listed.breakpoint.path = new.to_path_buf();
-        }
-        self.sort();
-        self.finish_change(context);
     }
 
     /// Follows the debugging session: takes over how often each breakpoint was hit, switches off those that are to be switched off once hit, and forgets the
