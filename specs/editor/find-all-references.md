@@ -1,0 +1,176 @@
+# Find All References
+
+Observed in: Visual Studio 2022 (version not recorded), Windows 10, Dark theme, 100% display scale
+Observer: agent session, 2026-12-25
+Sources: a sample solution of our own with two projects; public documentation of finding references in Visual Studio
+(https://learn.microsoft.com/en-us/visualstudio/ide/finding-references). The captures named are kept in
+`plan/inspiration/observer-2026-12-25/`
+
+## Summary
+
+Find All References lists every place in the solution that uses the symbol at the caret, with the line of code, and takes
+the user from one to the next. It uses the results window that Go To Implementation has (GODEF-004, GODEF-014 to GODEF-021);
+this spec says what is different or was left open there.
+
+Each requirement names its source: **observed**, **documented** (public documentation), **inferred** or **decision**.
+
+## Requirements
+
+### Searching
+
+- **FINDREF-001** — **Command** (observed). `edit.find-all-references` "Find All References", Shift+F12 and Ctrl+K, R; the
+  context menu shows the second one (EDCTX-001). It is enabled as Go To Definition is (GODEF-001) and acts on the name at the
+  caret, whether that is a declaration or a use.
+- **FINDREF-002** — **What is found** (observed, except where marked). All uses in source of the symbol, in every project of
+  the solution, also in files that are not open and with the text of open files as it is in the editor (the last is
+  documented).
+  - The declaration itself is not a result; it is the heading of the results (FINDREF-007).
+  - For a type also the uses of its constructors, under a heading of their own. A `new Basket(...)` stands there only, not
+    under the type as well.
+  - `nameof(...)` counts, comments and strings do not.
+  - A line that uses the symbol twice gives two results.
+  - Symbols of libraries can be searched too: `List` gives its uses in the solution.
+  - For a member that overrides or implements another one also the uses of the members that belong together, each under its
+    own heading (documented).
+- **FINDREF-003** — **The window** (observed). It opens at once, before anything is found, takes the keyboard focus into its
+  list and selects nothing. The first Down selects the first heading. It is named `'Basket' references` on its tab and
+  `'Basket' references - Entire solution` in its title bar, after the scope box. It opens where the results window of
+  GODEF-004 stands: below the documents, or slid out when it is hidden at the edge. The editor keeps its view and caret.
+- **FINDREF-004** — **Results as they are found** (decision; AGENTS.md rules 24 and 46). The list fills while the search runs,
+  with the moving line of FINDFILES-031 above the headings, and a result that shows stays in its order; the headings count
+  up. In the small sample the list was empty at 0.4 s and complete at 3.4 s, and no sign of progress was seen.
+- **FINDREF-005** — **One search at a time** (decision, as GODEF-005). A new search, closing the window or closing the solution
+  cancels the one under way, and the language host then stops working on it. Esc in the list cancels a running search
+  and otherwise does what it always does. A change of the text does **not** cancel it, unlike GODEF-005: the search goes on
+  for the solution as it was at its start, and results are mapped forward (AGENTS.md rule 25).
+- **FINDREF-006** — **A second search** (observed) takes the same window: its names and results are replaced, those of Go To
+  Implementation included. Only with Keep Results is another window used (FINDREF-018).
+
+### The list
+
+- **FINDREF-007** — **Groups** (observed). By default "Project then Definition":
+  1. the project, in bold, with the number of results in it, such as `Orchard.App (4)`; projects by name;
+  2. below it, further in, the definition: the icon of its kind, its text in bold with the colors of code, and the number,
+     such as `class Basket (4)`, `Basket.Basket(string) (1)`, `string Basket.Label { get; set; } (4)`. The type comes before its
+     constructors;
+  3. the results, sorted by file name, then line, then column, with the guide of GODEF-017 at their left.
+
+  Each heading can be folded away.
+- **FINDREF-008** — **A result's row** (observed). Code is the line of source without the spaces at its beginning, with the
+  colors it has in the editor, and with the found name on a blue fill. Of two uses in one line, each row marks its own. A
+  selected row keeps the colors, and its mark is not told apart from the fill of the selection.
+- **FINDREF-009** — **Columns** (observed), from left to right: Code, File, Line, Col, Project, Path, Containing Member,
+  Containing Type, Kind, Repository. The seventh, eighth and tenth are so narrow at first that only dots show, and a tooltip
+  gives the heading's name. Rustide shows Code, File, Line, Col, Project, Kind and Path (decision): the containing member and
+  type can come with a chooser of columns, Repository is left out. The columns can be sized and moved as GODEF-021 says.
+- **FINDREF-010** — **Kind** says how the place uses the symbol (observed for these; others are documented):
+
+  | Text | When |
+  |---|---|
+  | Read | the value of a variable, field or property is read; also every call of a method |
+  | Write | it is set, also where it is declared with a value (the last inferred) |
+  | Read, Write | both at once, such as `count++` (inferred) |
+  | Constructor | the type is created (the column cut the word off in the capture) |
+  | Name | inside `nameof` |
+  | (empty) | any other use, such as a type of a parameter, field or variable |
+
+  Searching one method does not find the uses of its overloads (observed).
+- **FINDREF-011** — **The code around a result** (observed). While the pointer rests on a result's row, a box shows the line
+  with up to three lines before and after it, in the editor's font and colors, the found name marked. It stands below the
+  pointer, and goes when the pointer leaves the row. For a heading no box shows (inferred).
+- **FINDREF-012** — **Nothing found** (observed). For a symbol without uses the list has a heading "Not applicable (1)", below
+  it, with an information icon and folded away, "Symbols without references (1)", and in that a row that names the symbol. For a
+  caret on no symbol the window opens as well, named "Find References", with a row that says so. Rustide opens the window with
+  one line in place of the list, not folded away (decision): "No references to 'Run' were found." or "There is no symbol at the
+  caret."; the window's names are then `'Run' references` and "Find References".
+
+### Going to a result
+
+- **FINDREF-013** — **Selecting** a result, by a click or with the arrow keys, shows its place in the editor: the file comes to
+  the front with the caret directly before the name, its line in the middle (GODEF-019), and the focus stays in the list
+  (observed). A file that is not open opens in the preview tab (observed). Until Rustide has that tab, selecting shows
+  only places in files that are open already (decision; GODEF, Out of scope). A heading that is selected with the arrow
+  keys moves nothing (observed for the project; decision for the definition).
+- **FINDREF-014** — **Enter or a double click** on a result does the same and moves the focus into the document, which gets an
+  ordinary tab (observed). On a definition's heading they go to the declaration (observed for the double click); on a
+  project's heading they fold it (GODEF-004). A click on the arrow of a definition's heading folds that one (observed).
+- **FINDREF-015** — **F8 and Shift+F8** (observed) go to the next and previous row wherever the focus is, move the selection of
+  the list along, and put the focus into the document. They stop at the results and at the headings of definitions, where they
+  go to the declaration, and pass over the headings of projects. They belong to the list that was used last: after a click into
+  the Error List they go through the errors (observed; FINDFILES-035). At the end they begin again at the other end (decision,
+  as FINDFILES-035).
+- **FINDREF-016** — **After an edit** the rows keep pointing at their place, as FINDFILES-039; the list is not searched again by
+  itself (decision).
+
+### The toolbar
+
+- **FINDREF-017** — **What the controls of GODEF-016 do** (observed, except where marked):
+
+  | Control | What it does |
+  |---|---|
+  | Scope box | Entire Solution and External Sources, External Sources, Entire solution, Current Project, Current Document, Changed Documents, Open Documents, in this order. It filters what was found at once, without a new search; headings count what is left, and the title bar says the scope, such as `'Basket' references - Current Document (Basket.cs)`. Rustide leaves out the first two, which need a service for public code (decision) |
+  | Copy | copies the selected rows (Ctrl+C) in the form of the list view; there only while a row is selected (decision: disabled instead) |
+  | Previous Location, Next Location | Shift+F8 and F8 |
+  | Clear All Filters | takes back the scope, the filters and the search text (FINDFILES-072) |
+  | Group by | Project then Definition, Definition only, Definition then Project, Path then Definition, Definition, Project then Path, Project then Containing Type, Project, Containing Type then Containing Member, No Grouping, Project only |
+  | Keep Results | FINDREF-018 |
+  | List View | shows the results as plain text, one line each, `<path>(<line>):<code>`, without headings; Group by is disabled then |
+
+  Copy and the two buttons for locations, the scope, Group by with the first three choices, "No Grouping" and "Project only"
+  come first; the choices with containing types and paths may stay red (decision; AGENTS.md rule 30).
+- **FINDREF-018** — **Keep Results** (observed). The button stays pressed for this window, and the next search opens another
+  window with its own results. The new window opened below the documents, docked, although the first one was hidden at the edge.
+  Limits are those of FINDFILES-073 (decision).
+- **FINDREF-019** — **Search box** (observed). What is typed filters the list while typing, without regard to capitals, by the
+  code and the file (seen: "mark" leaves the lines of `Market.cs`, one of which does not have the word in its code); it looks in
+  all columns (inferred). Headings without results go, the others count what is left. Esc or the cross in the box empties
+  it, and the focus stays in the box.
+- **FINDREF-020** — **Context menu of the list** (observed): Show Columns ▸, Grouping ▸, Lock column widths — Copy (Ctrl+C) — Go
+  To Previous Location (Shift+F8), Go To Next Location (F8), as FINDFILES-040.
+- **FINDREF-021** — **Settings** (decision). Group by is remembered between runs, one for references and one for
+  implementations (`references.grouping`, `project-then-definition` by default); the scope begins as "Entire solution" with
+  every search. No row of `specs/options/` belongs to this feature.
+- **FINDREF-022** — **Automation** (decision; AGENTS.md rules 22, 61 and 62). `edit.find-all-references` takes the optional
+  `path` of GODEF-001. The state is `symbol-results.window` (GODEF-014), which gets for this feature: what was searched
+  (`references` or `implementations`), whether a search runs, the definitions with their numbers, and for each place its
+  definition, its kind, and where in the code the found name begins and ends. It stays a long state read in parts. The commands
+  of the toolbar are those of GODEF-016.
+- **FINDREF-023** — **Other ways here** (decision). A click on a reference hint keeps its own list (REFHINT-050).
+
+## Measurements
+
+By pixel runs in 2026-12-25-02-41-56.png, from the left edge of the window's content; what is not named is as in GODEF.
+
+| Item | Value |
+|---|---|
+| Expander and text of a project's heading | 12 px and 22 px |
+| Expander, icon and text of a definition's heading | 21 px, 33 px and 51 px |
+| Guide of the results | 4 px wide, 60 px from the left edge (GODEF-017: 49 px with one level of headings) |
+| Text of the Code heading and of the code | 76 px (66 px there), so each level of headings adds about 10 px |
+| Rows | results 19 px apart; the first result 20 px below its heading |
+| Fill behind the found name | #0E4583, about 16 px tall |
+| Group box | 175 px wide; the scope box 150 px |
+
+Captures: 2026-12-25-02-41-53.png (0.4 s after the command), 2026-12-25-02-41-56.png (a class),
+2026-12-25-02-42-22.png (row selected, box with the code around), 2026-12-25-02-42-33.png and 2026-12-25-02-42-36.png (the two
+lists of the toolbar), 2026-12-25-02-43-45.png (no symbol), 2026-12-25-02-43-59.png (a property: Read and Write),
+2026-12-25-02-44-06.png (a type of a library), 2026-12-25-02-48-37.png (a method), 2026-12-25-02-44-57.png (no references), 2026-12-25-02-45-21.png (search box),
+2026-12-25-02-45-38.png (list view), 2026-12-25-02-45-52.png (current document), 2026-12-25-02-46-06.png (context menu).
+
+## Edge cases
+
+- A file that belongs to two projects gives its results under both (inferred).
+- Very many results: FINDFILES-041's limit of 100,000 rows holds here too (decision).
+- A failed search says so in the status bar and in the window; what was found stays (decision).
+- An agent's search lists places only in folders the agent may read (decision; AGENTS.md rule 63).
+
+## Out of scope
+
+- Searching public code outside the solution, the Repository column, and filters in the headings of the columns.
+- View Call Hierarchy and Track Value Source.
+
+## Open questions
+
+1. What does Kind say for a method that is named without being called? Not observed. Default: Name.
+2. Does F8 begin again after the last result? Not observed for this window. Default: yes, as in the results of Find in Files.
+3. How does the product show progress in a large solution? The sample was too small. Default: FINDREF-004.
