@@ -26,7 +26,7 @@ pub(crate) struct Call {
 /// Where the statement of a frame is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CallSource {
-    /// The path of the file, as the debugger writes it.
+    /// The path of the file, as the debugger writes it; empty when it is not known, because it was too long to be one (DEBUGRUN-110).
     pub(crate) path: String,
     /// The line, counted from one.
     pub(crate) line: u32,
@@ -70,7 +70,9 @@ impl Call {
         state.insert("isCurrent".to_owned(), json!(self.is_current));
         state.insert("hasBreakpoint".to_owned(), json!(self.breakpoint.is_some()));
         if let Some(source) = &self.source {
-            state.insert("path".to_owned(), json!(source.path));
+            if !source.path.is_empty() {
+                state.insert("path".to_owned(), json!(source.path));
+            }
             state.insert("line".to_owned(), json!(source.line));
         }
         Value::Object(state)

@@ -1,6 +1,6 @@
 //! Unit tests for the frames as the window shows them.
 
-use rustide_debug_adapter::CallFrame;
+use rustide_debug_adapter::{CallFrame, SourceFile};
 use serde_json::json;
 
 use crate::{call::Call, call_mark::CallMark};
@@ -39,4 +39,19 @@ fn of_when_a_part_is_not_known_should_leave_it_out_of_the_name() {
 
     // Assert
     assert_eq!(names, ["Shop.dll!Total() Line 5", "Total() Line 5", "Total() Line 5", "Total()"]);
+}
+
+/// Covers DEBUGRUN-110: a frame whose path is not known has a source all the same, so it is no external code, and its state has no path.
+#[test]
+fn state_when_the_path_is_not_known_should_have_none() {
+    // Arrange
+    let mut unknown = frame(5);
+    unknown.source = unknown.source.map(|_| SourceFile { name: String::new(), path: String::new() });
+
+    // Act
+    let states = [frame(5), unknown].map(|told| Call::of(&told, None).state(1));
+
+    // Assert
+    let fields = states.map(|state| [state["path"].clone(), state["line"].clone(), state["isExternal"].clone(), state["language"].clone()]);
+    assert_eq!(fields, [[json!("Cart.cs"), json!(5), json!(false), json!("C#")], [json!(null), json!(5), json!(false), json!("")]]);
 }

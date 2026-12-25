@@ -50,11 +50,11 @@ pub fn register_call_stack_window(app: &mut App, docking: &Entity<DockingService
     let service = app.new(CallStackService::new);
     register_commands(app, &service)?;
     let listed = service.clone();
-    StateRegistry::register(
+    StateRegistry::register_long(
         app,
         FRAMES_STATE,
-        "While a debugged program is paused, the frames of the thread that paused, the newest first: for each its number, the method with its module and line, the language, the path and the line of its source, whether it is external code without a source, whether it is the newest and the current one, and whether a breakpoint is at it; how many frames are not listed; or why the debugger did not list them.",
-        Rc::new(move |reader_app| listed.read(reader_app).state(reader_app)),
+        "While a debugged program is paused, the frames of the thread that paused, the newest first: for each its number, the method with its module and line, the language, the path and the line of its source, whether it is external code without a source, whether it is the newest and the current one, and whether a breakpoint is at it; how many frames there are and the place of the first one here, counted from 0; how many more the debugger did not list; or why it listed none. A frame outside the folders that an AI agent may use is left out for this agent, also of the count, and keeps its number.",
+        Rc::new(move |reader_app, part| listed.read(reader_app).state(part, reader_app)),
     )
     .map_err(|id| RegistrationError::DuplicateState { id })?;
     let window = app.new(|context| CallStackWindow::new(&service, docking, context));

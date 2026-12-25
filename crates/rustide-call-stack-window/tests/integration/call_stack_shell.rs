@@ -17,8 +17,9 @@ use rustide_debug_adapter::{
 };
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, BreakpointService, CommandDispatcher, DebugService, DebugStart, DockingService, DocumentWell, MainWindow, SolutionService, StateRegistry,
-    StatusMessage, fixtures::expect_other_threads, install_key_bindings, register_docking_commands, register_shell_commands, register_shell_states,
+    ActiveTheme, BreakpointService, CommandDispatcher, DebugService, DebugStart, DockingService, DocumentWell, MainWindow, SolutionService, StatePart,
+    StateRegistry, StatusMessage, fixtures::expect_other_threads, install_key_bindings, register_docking_commands, register_shell_commands,
+    register_shell_states,
 };
 use rustide_workspace::{HostLaunchOptions, SourcePosition};
 use serde_json::{Value, json};
@@ -167,14 +168,14 @@ impl CallStackShell {
         self.context.read_from_clipboard().and_then(|item| item.text()).unwrap_or_default()
     }
 
-    /// Returns the state `state`, or null when it is not registered.
+    /// Returns the state `state`, or null when it is not registered. A long one has as many items as an answer can hold.
     pub(crate) fn state(&self, state: &str) -> Value {
-        self.context.read(|app| StateRegistry::read(app, state)).unwrap_or_default()
+        self.context.read(|app| read_longest(app, state))
     }
 
-    /// Returns the state `state` as `origin` reads it.
+    /// Returns the state `state` as `origin` reads it, otherwise as [`Self::state`] does.
     pub(crate) fn state_for(&self, origin: CommandOrigin, state: &str) -> Value {
-        self.context.update(|app| CommandDispatcher::run_for(app, origin, |origin_app| StateRegistry::read(origin_app, state))).unwrap_or_default()
+        self.context.update(|app| CommandDispatcher::run_for(app, origin, |origin_app| read_longest(origin_app, state)))
     }
 
     /// Returns the number of the current frame as the state tells it, counted from one; `None` without one.
@@ -219,6 +220,12 @@ impl CallStackShell {
         window.run_until_parked();
         window
     }
+}
+
+/// Returns the state `state` as whoever `app` runs something for reads it, with as many items as an answer can hold when it is a long one.
+fn read_longest(app: &App, state: &str) -> Value {
+    let longest = StatePart::new(None, Some(StatePart::MAXIMUM_COUNT));
+    StateRegistry::read_part(app, state, longest).or_else(|| StateRegistry::read(app, state)).unwrap_or_default()
 }
 
 /// Returns the frame of the method `name` in the line `line` of the file at `path`, as the protocol writes it. The module is the one with the identifier `m`.

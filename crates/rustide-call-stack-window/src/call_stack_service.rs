@@ -1,14 +1,11 @@
 //! The [`CallStackService`] type: what the window shows, without a window (DEBUGRUN-050 to DEBUGRUN-056, DEBUGRUN-112 to DEBUGRUN-118).
 
-use std::{
-    collections::{BTreeSet, HashMap},
-    mem,
-    path::{Path, PathBuf},
-};
+use std::{mem, path::Path};
 
-use gpui::{App, AppContext as _, ClipboardItem, Context, Entity, Subscription, Task};
-use rustide_platform::{PathDestination, can_be_local_file};
-use rustide_user_interface::{BreakpointService, DebugService, FileAccess, ListRows as _, ListSelection, SelectionChange, Setting, SettingsRegistry};
+use gpui::{App, ClipboardItem, Context, Entity, Subscription};
+use rustide_user_interface::{
+    BreakpointService, DebugService, FileAccess, ListRows as _, ListSelection, SelectionChange, Setting, SettingsRegistry, StatePart,
+};
 use serde_json::{Map, Value, json};
 
 use crate::{
@@ -40,10 +37,6 @@ pub(crate) struct CallStackService {
     rows: CallRows,
     /// The selected rows.
     selection: ListSelection<CallRows>,
-    /// Where the paths of the frames lead, as far as that has been found out.
-    destinations: HashMap<PathBuf, PathDestination>,
-    /// Finds out where paths lead.
-    following: Option<Task<()>>,
     /// The subscriptions to the session, the breakpoints and the settings.
     _subscriptions: Vec<Subscription>,
 }
@@ -71,8 +64,6 @@ impl CallStackService {
             shows_external_code: SettingsRegistry::get(context, &EXTERNAL_CODE),
             rows: CallRows::default(),
             selection: ListSelection::default(),
-            destinations: HashMap::new(),
-            following: None,
             _subscriptions: subscriptions,
         }
     }
@@ -104,7 +95,6 @@ impl CallStackService {
             return;
         }
         self.stack = stack;
-        self.follow_paths(context);
         self.rebuild(context);
     }
 
@@ -140,52 +130,21 @@ impl CallStackService {
         }
     }
 
-    /// Finds out in the background where the paths of the frames lead that are new, for what an agent may be told (DEBUGRUN-117). A path is a word of another
-    /// program, so nothing is asked about one that is not that of an ordinary file on this computer (DEBUGRUN-081).
-    fn follow_paths(&mut self, context: &mut Context<'_, Self>) {
-        // While the program runs there is nothing to tell, and the next pause is often in the same files.
-        if self.stack.calls.is_empty() {
-            return;
-        }
-        let paths = self.stack.calls.iter().filter_map(|call| call.source.as_ref()).map(|source| Path::new(&source.path));
-        let wanted: BTreeSet<&Path> = paths.filter(|path| can_be_local_file(path)).collect();
-        self.destinations.retain(|path, _| wanted.contains(path.as_path()));
-        let unknown: Vec<PathBuf> = wanted.into_iter().filter(|path| !self.destinations.contains_key(*path)).map(Path::to_path_buf).collect();
-        if unknown.is_empty() {
-            return;
-        }
-        let finding = context.background_spawn(async move {
-            let follow = |path: PathBuf| {
-                let destination = PathDestination::of(&path);
-                (path, destination)
-            };
-            unknown.into_iter().map(follow).collect::<Vec<_>>()
-        });
-        self.following = Some(context.spawn(async move |service, task_context| {
-            let found = finding.await;
-            if service.update(task_context, |this, _| this.destinations.extend(found)).is_err() {
-                tracing::debug!("the paths of the frames were followed after Rustide had let go of them");
-            }
-        }));
-    }
-
-    /// Returns whether the one with `access` may be told of `call`.
-    fn may_tell(&self, call: &Call, access: &FileAccess) -> bool {
-        let Some(source) = &call.source else { return true };
-        let path = Path::new(&source.path);
-        access.is_unrestricted() || self.destinations.get(path).is_some_and(|known| access.check(path, Some(known)).is_ok())
+    /// Returns whether the one with `access` may be told of `call` ([`DebugService::check_frame_file`], DEBUGRUN-117).
+    fn may_tell(&self, call: &Call, access: &FileAccess, app: &App) -> bool {
+        call.source.as_ref().is_none_or(|source| self.debug.read(app).check_frame_file(Path::new(&source.path), access).is_ok())
     }
 
     /// Returns whether the one with `access` may be told of every frame, so that how many are not listed can be told too.
-    fn may_tell_all(&self, access: &FileAccess) -> bool {
-        access.is_unrestricted() || self.stack.calls.iter().all(|call| self.may_tell(call, access))
+    fn may_tell_all(&self, access: &FileAccess, app: &App) -> bool {
+        access.is_unrestricted() || self.stack.calls.iter().all(|call| self.may_tell(call, access, app))
     }
 
     /// Returns whether the one with `access` may be told of `row`.
-    fn may_tell_row(&self, row: &CallRow, access: &FileAccess) -> bool {
+    fn may_tell_row(&self, row: &CallRow, access: &FileAccess, app: &App) -> bool {
         match row.key.frame_index() {
-            Some(index) => self.stack.calls.get(index).is_some_and(|call| self.may_tell(call, access)),
-            None => self.may_tell_all(access),
+            Some(index) => self.stack.calls.get(index).is_some_and(|call| self.may_tell(call, access, app)),
+            None => self.may_tell_all(access, app),
         }
     }
 
@@ -200,7 +159,7 @@ impl CallStackService {
         }
         let access = FileAccess::now(app);
         let index = number.parse::<usize>().ok().and_then(|counted| counted.checked_sub(1));
-        let listed = index.filter(|place| self.stack.calls.get(*place).is_some_and(|call| self.may_tell(call, &access)));
+        let listed = index.filter(|place| self.stack.calls.get(*place).is_some_and(|call| self.may_tell(call, &access, app)));
         listed.ok_or_else(|| format!("The Call Stack has no frame \"{number}\"."))
     }
 
@@ -266,7 +225,7 @@ impl CallStackService {
     fn copied_rows(&self, app: &App) -> Option<Vec<&CallRow>> {
         let access = FileAccess::now(app);
         let rows: Vec<&CallRow> = self.selection.positions(&self.rows).into_iter().filter_map(|position| self.rows.row(position)).collect();
-        (!rows.is_empty() && rows.iter().all(|row| self.may_tell_row(row, &access))).then_some(rows)
+        (!rows.is_empty() && rows.iter().all(|row| self.may_tell_row(row, &access, app))).then_some(rows)
     }
 
     /// Returns whether [`Self::switch_to_selected`] has a frame to switch to for whoever asks right now.
@@ -289,20 +248,24 @@ impl CallStackService {
     /// not told of it.
     fn selected_frame(&self, app: &App) -> Option<usize> {
         let position = self.selection.current_selected(&self.rows).and_then(|key| self.rows.position(key))?;
-        let row = self.rows.row(position).filter(|row| self.may_tell_row(row, &FileAccess::now(app)))?;
+        let row = self.rows.row(position).filter(|row| self.may_tell_row(row, &FileAccess::now(app), app))?;
         row.key.frame_index()
     }
 
-    /// Returns the frames as state, for whoever reads it (DEBUGRUN-116, DEBUGRUN-117).
-    pub(crate) fn state(&self, app: &App) -> Value {
+    /// Returns the frames as state, with `part` of the list, for whoever reads it (DEBUGRUN-116, DEBUGRUN-117). The part and the count go by the frames that
+    /// this reader is told.
+    pub(crate) fn state(&self, part: StatePart, app: &App) -> Value {
         let mut state = Map::new();
         if let Some(reason) = &self.stack.refusal {
             state.insert("reason".to_owned(), json!(reason));
         } else if self.stack.pause.is_some() {
             let access = FileAccess::now(app);
-            let told = self.stack.calls.iter().enumerate().filter(|(_, call)| self.may_tell(call, &access));
-            state.insert("frames".to_owned(), told.map(|(index, call)| call.state(index)).collect());
-            if self.stack.not_listed_count > 0 && self.may_tell_all(&access) {
+            let told: Vec<(usize, &Call)> = self.stack.calls.iter().enumerate().filter(|(_, call)| self.may_tell(call, &access, app)).collect();
+            let asked = told.iter().skip(part.start()).map(|(index, call)| call.state(*index));
+            state.insert("frames".to_owned(), json!(part.read_items(asked)));
+            state.insert("firstFrame".to_owned(), json!(part.start()));
+            state.insert("frameCount".to_owned(), json!(told.len()));
+            if self.stack.not_listed_count > 0 && told.len() == self.stack.calls.len() {
                 state.insert("notListedCount".to_owned(), json!(self.stack.not_listed_count));
             }
         }
@@ -312,7 +275,7 @@ impl CallStackService {
     /// Returns the rows at `positions` as state, for whoever reads it (DEBUGRUN-116, DEBUGRUN-117).
     pub(crate) fn rows_state(&self, positions: impl Iterator<Item = usize>, app: &App) -> Value {
         let access = FileAccess::now(app);
-        let told = positions.filter_map(|position| self.rows.row(position)).filter(|row| self.may_tell_row(row, &access));
+        let told = positions.filter_map(|position| self.rows.row(position)).filter(|row| self.may_tell_row(row, &access, app));
         told.map(|row| self.row_state(row)).collect()
     }
 

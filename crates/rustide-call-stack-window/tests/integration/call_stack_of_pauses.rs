@@ -2,6 +2,7 @@
 
 use std::path::Path;
 
+use rustide_user_interface::{StatePart, StateRegistry};
 use serde_json::{Value, json};
 
 use crate::call_stack_shell::{CallStackShell, FRAMES, external, frame, list};
@@ -112,6 +113,31 @@ fn frames_when_there_are_too_many_or_none_come_should_say_so() {
     assert_eq!((all.get("notListedCount"), listed), (Some(&json!(5)), 1_000));
     assert!(refused.get("reason").and_then(Value::as_str).is_some_and(|reason| reason.contains("the thread is gone")), "{refused}");
     assert_eq!((refused.get("frames"), refused.get("notListedCount")), (None, None));
+}
+
+/// Covers DEBUGRUN-116 with LONGSTATE-011 and LONGSTATE-020: the frames are read in parts, 200 of them when nobody says how many. Beside them stand how many
+/// there are and the place of the first one, also when the part is empty; when the debugger refuses to list them, there is neither.
+#[test]
+fn frames_when_read_in_parts_should_say_how_many_there_are_and_where_the_part_begins() {
+    // Arrange
+    let frames = (0..305).map(|_| frame("Again()", "Cart.cs", 5)).collect();
+    let (shell, _program) = CallStackShell::paused_with(frames).expect("the program pauses");
+    let refusing = CallStackShell::new().expect("the shell can be set up");
+    refusing.fake_adapter.refuse("stackTrace", "the thread is gone");
+    let program = refusing.begin().expect("the program runs");
+    refusing.pause(&program).expect("the program pauses");
+
+    for (start, count, expected) in [(None, None, 1..201), (Some(300), Some(10), 301..306), (Some(400), None, 1..1), (Some(7), Some(0), 1..1)] {
+        // Act
+        let part = shell.context.read(|app| StateRegistry::read_part(app, FRAMES, StatePart::new(start, count))).unwrap_or_default();
+
+        // Assert
+        let numbers: Vec<u64> = list(&part, "frames").iter().filter_map(|listed| listed.get("frame")?.as_u64()).collect();
+        assert_eq!(numbers, expected.collect::<Vec<u64>>(), "{count:?} from {start:?}");
+        assert_eq!((part.get("frameCount"), part.get("firstFrame")), (Some(&json!(305)), Some(&json!(start.unwrap_or(0)))), "{count:?} from {start:?}");
+    }
+    let refused = refusing.state(FRAMES);
+    assert_eq!((refused.get("frameCount"), refused.get("firstFrame"), refused.get("reason").is_some()), (None, None, true), "{refused}");
 }
 
 /// Covers DEBUGRUN-112: each pause begins with its newest frame as the current one.
