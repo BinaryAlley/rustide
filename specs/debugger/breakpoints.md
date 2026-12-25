@@ -73,7 +73,7 @@ those of [running-and-stepping.md](running-and-stepping.md).
 - **BREAKPOINT-015** (stage 1) — **With the pointer on the dot**, after the usual delay, a small bar with the links
   Settings and Disable shows below it, and under that the place, such as "Location: Program.cs, line 10 character 5
   ('Shop.Program.Main(string[] args)')", with the member that holds it (operator's capture). The link under the pointer is
-  underlined (operator's capture). The link Settings is stage 2 and red until then. On a disabled breakpoint the other link
+  underlined (operator's capture). The link Settings opens the box of BREAKPOINT-030. On a disabled breakpoint the other link
   reads Enable (decision). The bar stays while the pointer is on the dot or on the bar, and goes with the next key, press
   or scroll (decision).
 
@@ -92,8 +92,7 @@ those of [running-and-stepping.md](running-and-stepping.md).
   | — Add to Breakpoint Group ▸, with the row New breakpoint group... (operator's capture) and those of BREAKPOINT-068 | | | 1 |
   | — Export... | arrow | | 1 |
 
-  A right click on the margin beside a line without a breakpoint opens no menu until the menu of the empty margin is built
-  (decision).
+  A right click on the margin beside a line without a breakpoint opens the menu of BREAKPOINT-100.
 
 ### Settings of a breakpoint
 
@@ -120,7 +119,102 @@ those of [running-and-stepping.md](running-and-stepping.md).
   `$FUNCTION` (observed in the hint). It goes to Output, source Debug (inferred). BREAKPOINT-084 says what it holds.
 - **BREAKPOINT-035** (stage 2) — A condition that cannot be evaluated pauses the program and says what is wrong
   (documentation; BREAKPOINT-083). In the settings it is marked as a wrong field (decision).
-- **BREAKPOINT-036** (stage 2) — The settings stay open when a session starts (observed). Esc closes them (inferred).
+- **BREAKPOINT-036** (stage 2) — The settings stay open when a session starts (observed). Esc closes them (observed 2026-12-25;
+  BREAKPOINT-096).
+
+### The box Breakpoint Settings
+
+- **BREAKPOINT-090** (stage 2) — **Place and size** (operator's captures of 2026-12-24, except where marked). The box stands
+  between the breakpoint's line and the next one, from the left edge of the text to the vertical scroll bar. It is as high as
+  its content: a row more when a condition is added, a row less when one goes. Its room is as many whole rows of the text as
+  it takes to hold that (decision, as PEEK-004). It keeps its height in pixels when the text is zoomed or its rows get another
+  height, stays below its line when lines are inserted or deleted above it, and follows its breakpoint to another line
+  (decision). Opening it scrolls no further than it takes to show it (decision). Each document has at most one; opening one
+  for another breakpoint of the document closes the first, and so does a peek view, as the box closes a peek view (decision;
+  PEEK-018). It closes when its breakpoint is removed or its document closes (decision).
+- **BREAKPOINT-091** (stage 2) — **Strip and tab** (operator's captures). Above the box is a strip in the color of the text's
+  background, with the tab "Breakpoint Settings" and its cross at the right end, as the file's tab of a peek view (PEEK-009).
+  The cross closes the box, with the tooltip "Close" (decision). A line in the blue of the peek view closes the box at the top
+  and at the bottom.
+- **BREAKPOINT-092** (stage 2) — **Rows of conditions** (operator's captures and observation of 2026-12-25, except where marked).
+  A row has a list for the kind, a list for the comparison, and the text. While it is edited the text is in a box with an
+  example, and the link Cancel stands behind it. Once it is taken over, the lists have no fill, the text is a link with a cross
+  behind it, and "Saved" stands there for a moment, which is two seconds (decision). A second row begins with "And". An
+  expression stands above a hit count (decision). One row is edited at a time: until its text is taken over, **Add condition**
+  is dimmed, and it is not there once there is an expression and a hit count (decision; BREAKPOINT-080). The check box
+  Conditions is checked while there is a row. Checking it adds a row to edit; clearing it removes all conditions (decision).
+  When a row is taken over whose text did not change, nothing changes (decision).
+- **BREAKPOINT-093** (stage 2) — **Lists** (observation of 2026-12-25, except where marked). Kinds: Conditional Expression, Hit
+  Count, and Filter, which is red (stage 3). A kind that another row has is left out (decision). Comparisons: "Is true" and
+  "When changed" for an expression; "=", "Is a multiple of" and ">=" for a hit count. Another comparison of a condition that is
+  taken over is saved at once. Another kind makes the row one that is edited, with an empty text, and the old condition stays
+  until the new one is taken over (decision). The empty box shows "Example: x == 5" or "Example: 5".
+- **BREAKPOINT-094** (stage 2) — **Actions** (operator's captures, except where marked). Checking Actions shows two rows: "Show a
+  message in the Output Window:" with a text box, whose example is a message with `$FUNCTION` and an expression in braces, a
+  sign that tells in its tooltip what a message can hold, and the link Cancel; and the check box Continue code execution, which
+  is on at first. The text is taken over and shown as that of a condition. Clearing Actions removes the message (decision).
+- **BREAKPOINT-095** (stage 2) — **Only enable when the following breakpoint is hit** (operator's capture, except where marked).
+  Checking it shows a list behind it, empty at first. The list has the other breakpoints, each with its file, line and
+  character, in the order of file and place; one that waits for this breakpoint, also through others, is left out (decision).
+  Choosing one saves it at once. Clearing the check box lets the breakpoint wait for none (decision).
+- **BREAKPOINT-096** (stage 2) — **Keys** (observation of 2026-12-25 for Enter and Esc; the tooltip of Close for Ctrl+Enter;
+  decision for the rest). The box takes the keyboard when it opens: the text to edit has it when there is one, otherwise the
+  first check box. Tab and Shift+Tab go around all its controls. Space and Enter press the one that has the focus; in a text box
+  Enter takes the text over. Esc in a text box drops what is edited there: a new condition goes, and a changed one is as before.
+  Esc anywhere else closes the box, and Esc in an open list closes the list. Ctrl+Enter closes the box from everywhere in it. A
+  press in the text gives the keyboard back to the document, and leaves the box open. When the box closes while it has the
+  keyboard, the document's text gets it.
+- **BREAKPOINT-097** (stage 2) — **Shortcuts while the box has the keyboard** (decision). What is typed goes into the text box
+  alone. A shortcut that acts on the document's text, its caret or its breakpoints does nothing: those of the editor, of
+  Quick Find, of breakpoints and of running the tests at the caret. All others work as everywhere, such as those for
+  windows, for saving and for the debugged program. Undo, Cut, Copy, Paste and Select All act on the text box.
+- **BREAKPOINT-098** (stage 2) — **Closing with a text that is not taken over** (decision). An empty text is dropped. Any other is
+  taken over first. When it makes no sense, the box stays open, the text box gets a border in the color of wrong input, and
+  the reason stands below the row, in the words of the command (BREAKPOINT-087). A text that loses the focus is taken over in the same way
+  (BREAKPOINT-033); an empty one stays as it is then. Esc drops it, so a wrong text never holds the box open for good.
+- **BREAKPOINT-099** (stage 2) — **Location** (operator's captures, except where marked). The link reads such as "Program.cs, Line:
+  55, Character: 5, Must match source"; the last part is there while the option OPTDEBUG-025 is on (decision). A click shows
+  the statement and puts the caret there (decision; the captures do not show what it does).
+- **BREAKPOINT-100** (stage 2) — **Menu of the empty margin** (operator's capture 2026-12-24-18-50-20). A right click in the margin
+  beside a line without a breakpoint opens a menu with four rows, each with its glyph (BREAKPOINT-101): Insert Conditional
+  Breakpoint, Insert Tracepoint, Insert Temporary Breakpoint and Insert Dependent Breakpoint. Their commands are
+  `debug.insert-conditional-breakpoint`, `debug.insert-tracepoint`, `debug.insert-temporary-breakpoint` and
+  `debug.insert-dependent-breakpoint`, with `file` and `line` as BREAKPOINT-053 says. Each sets a breakpoint as
+  `debug.set-breakpoint` does. The first opens the box with a condition to edit, the second with a message to edit, and the
+  fourth with the list of BREAKPOINT-095. The third switches Disable breakpoint once hit on and opens nothing (operator's
+  capture 2026-12-24-18-51-20). When the box is closed without a condition, a message or a breakpoint to wait for, a plain
+  breakpoint stays (decision). Where a breakpoint stands already at the statement, that one is changed (decision).
+- **BREAKPOINT-101** (stage 2) — **Glyphs** (operator's captures, except where marked). A breakpoint with a message is a diamond,
+  every other one a dot. On it stands a plus sign with a condition, an arrow that points up to the right when it waits for
+  another breakpoint, and the hand of a clock in a ring when it is switched off once hit; with several of these the first in
+  this order (decision). Disabled, the same shape is a ring without fill with the same sign in its color (decision). One that is
+  not bound shows its shape and the warning mark alone (decision). The Breakpoints window has the same glyphs.
+- **BREAKPOINT-102** (stage 2) — **Commands of the box** (decision). `debug.breakpoint-settings`, `debug.breakpoint-conditions` and
+  `debug.breakpoint-actions` take `file`, `line` and `character` as BREAKPOINT-105 says, open the document if need be, put the
+  caret at the breakpoint and open its box: the first as it is, the others with a condition or the message to edit, unless the
+  breakpoint has one. Without arguments the first acts on the selected breakpoint of the Breakpoints window while that has the
+  keyboard, and otherwise all act at the caret. `debug.close-breakpoint-settings` (Ctrl+Enter in the box) closes the box of
+  `file`, or of the active document, as BREAKPOINT-098 says. `debug.choose-breakpoint-condition` chooses in the lists of a row:
+  `row` is the kind that it has, `expression` or `hitCount`; with `kind` it gets another one, and with `comparison`, which is
+  `isTrue`, `hasChanged`, `equal`, `multiple` or `atLeast`, another comparison. Everything that the box saves goes through the commands of
+  BREAKPOINT-087, so whatever a person does there can be done with these alone.
+- **BREAKPOINT-103** (stage 2) — **The state** `debug.breakpoint-settings` (decision) has `boxes`, the open ones: `file`, `line`,
+  `character` and `location`; `rows`, how many rows of the document the box takes; `hasKeyboard`; `conditions`, each with
+  `kind`, `comparison`, `text` and `isEditing`; `canAddCondition`; `message`, null or with `text`, `continue` and `isEditing`;
+  `isDisabledOnceHit`; `isWaiting`, whether the check box of BREAKPOINT-095 is checked, with `waitsFor`, null or the `file`,
+  `line` and `character` of the other breakpoint, and `canWaitForCount`, how many the list has. What is edited has `problem` while
+  its text makes no sense.
+- **BREAKPOINT-104** (stage 2) — **Agents and the box** (decision; BREAKPOINT-055, BREAKPOINT-088, ADR 0006). An agent opens, reads
+  and closes only the box of a file that it may use. Of any other it learns nothing: the state leaves the box out, and a
+  command says what it says without one. What the breakpoint waits for is left out, and its check box is clear, when the other
+  breakpoint is in a file that the agent may not use, and such breakpoints are neither listed nor counted. Opening a box and
+  the commands of BREAKPOINT-100 need no permission. `debug.choose-breakpoint-condition` always needs **Run Programs**. The text boxes
+  are changed by the user alone, so no command of an agent puts text there that the user would then save. Closing takes over
+  what the user has typed on behalf of whoever closes: without **Run Programs** an agent cannot close a box with such a text.
+- **BREAKPOINT-105** (stage 2) — **One of several on a line** (decision). The commands of BREAKPOINT-087 and those that open the box
+  also take `character`, the place in the line at which the breakpoint begins, as BREAKPOINT-074 has it. With it they act on
+  that breakpoint alone. Without it those of BREAKPOINT-087 act on all that begin on the line, as before, and those that open the box on
+  the one at the caret, or else the first. `debug.set-breakpoint-dependency` takes `awaitedCharacter` in the same way.
 
 ### What the settings do
 
@@ -173,6 +267,8 @@ those of [running-and-stepping.md](running-and-stepping.md).
   - `debug.set-breakpoint-action`: `message`, and `continue`, which is `true` (without it) or `false`.
   - `debug.set-breakpoint-once-hit`: `on`, which is `true` or `false` (without it).
   - `debug.set-breakpoint-dependency`: `awaitedFile` and `awaitedLine`, where the first breakpoint of the line is meant.
+
+  BREAKPOINT-105 says how they act on one of several breakpoints of a line.
 
   What makes no sense is refused with the reason, and nothing changes then. No message repeats an expression or names a file.
 - **BREAKPOINT-088** (stage 2) — **What agents may do** (decision; BREAKPOINT-052, ADR 0006). An agent needs **Run Programs** for
@@ -235,7 +331,7 @@ those of [running-and-stepping.md](running-and-stepping.md).
   | Delete | `breakpoints.delete` | Alt+F9, D |
   | — Go To Source Code | `breakpoints.go-to-source` | Alt+F9, S |
   | Go To Disassembly (red) | `breakpoints.go-to-disassembly` | Alt+F9, A |
-  | — Settings... (red until BREAKPOINT-030) | `debug.breakpoint-settings` | F2 |
+  | — Settings... (BREAKPOINT-102) | `debug.breakpoint-settings` | F2 |
   | Edit labels... | `breakpoints.edit-labels` | Alt+F9, L |
   | — Export selected... | `breakpoints.export-selected` | |
   | — Sort by ▸ (BREAKPOINT-063) | `breakpoints.sort` | |
@@ -264,7 +360,7 @@ those of [running-and-stepping.md](running-and-stepping.md).
   may be empty. Which groups are closed is not kept (decision).
 - **BREAKPOINT-067** (stage 1) — **The dialog New Breakpoint Group** (operator's capture), drawn in Rustide's theme: "Name:"
   with a text box that has the focus, the check box "Only enable when the following breakpoint is hit:", which is red until
-  BREAKPOINT-030, and OK and Cancel. OK is dimmed while the name cannot be used. A name is one line of 1 to 100 characters
+  a group can wait for a breakpoint, and OK and Cancel. OK is dimmed while the name cannot be used. A name is one line of 1 to 100 characters
   without the spaces around it. A name that a group has already, whatever its capitals, means that group, so nothing new is
   made and nobody is told that there was one (decision; an agent must not learn of a group outside its folders).
 - **BREAKPOINT-068** (stage 1) — **Add to Breakpoint Group ▸** holds New breakpoint group... (operator's capture), which
@@ -388,7 +484,7 @@ those of [running-and-stepping.md](running-and-stepping.md).
 ## Measurements
 
 Sizes are screen pixels at 100%, measured on captures. Colors are in [../theme/dark.md](../theme/dark.md),
-THEMEDARK-309 and THEMEDARK-310.
+THEMEDARK-309, THEMEDARK-310 and THEMEDARK-680 to THEMEDARK-685.
 
 | Item | Value | How measured |
 |---|---|---|
