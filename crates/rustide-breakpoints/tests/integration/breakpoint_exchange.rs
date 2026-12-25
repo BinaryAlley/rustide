@@ -3,6 +3,8 @@
 use std::{fs, path::Path};
 
 use rustide_commands::CommandOutcome;
+use rustide_user_interface::Evaluations;
+use rustide_workspace::EvaluationWork;
 use serde_json::Value;
 
 use crate::breakpoints_shell::{BreakpointsShell, CART};
@@ -217,4 +219,24 @@ fn exchange_when_there_is_nothing_to_work_on_should_not_be_offered() {
 
     // Assert
     assert_eq!((empty, offers()), ([false, true], [false, false]));
+}
+
+/// Covers MCPOPTIONS-061: a file that an agent exports to counts as written by it when the build reads a file of that name, and one that a person exports to
+/// does not.
+#[test]
+fn export_when_the_file_is_one_that_the_build_reads_should_count_only_for_an_agent() {
+    for (is_agent, name, is_noted) in [(true, "Directory.Build.json", true), (true, "Kept.json", false), (false, "Directory.Build.json", false)] {
+        // Arrange
+        let shell = shell_with_three().expect("the shell can be set up");
+        let path = shell.files.path("Shop").join(name).to_string_lossy().into_owned();
+        let argument = [("path", path.as_str())];
+
+        // Act
+        let outcome = if is_agent { shell.run_as_agent(&[], "breakpoints.export-shown", &argument) } else { shell.run("breakpoints.export-shown", &argument) };
+
+        // Assert
+        let is_waiting = shell.context.update(|app| Evaluations::clear(app, EvaluationWork::Build).is_err());
+        assert_eq!(outcome, CommandOutcome::Completed, "case: {name}, by an agent: {is_agent}");
+        assert_eq!(is_waiting, is_noted, "case: {name}, by an agent: {is_agent}");
+    }
 }

@@ -41,6 +41,7 @@ mod environment_general_page;
 mod error_list_commands;
 mod error_list_service;
 mod escape_in_tool_windows;
+mod evaluations;
 mod example_feature;
 mod exiting;
 mod exiting_windows;

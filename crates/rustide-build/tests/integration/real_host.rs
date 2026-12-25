@@ -7,9 +7,12 @@ use std::{
 
 use rustide_build::BuildOptions;
 use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome};
-use rustide_host_protocol::{MessageFromHost, MessageToHost, OpenWorkspaceRequest};
+use rustide_host_protocol::MessageFromHost;
 use rustide_user_interface::{CommandDispatcher, LanguageHost};
-use rustide_workspace::{HostLaunchOptions, LanguageHostClient, LanguageHostEvent, fixtures::FakeLanguageHost};
+use rustide_workspace::{
+    HostLaunchOptions, LanguageHostClient, LanguageHostEvent,
+    fixtures::{FakeLanguageHost, persons_clearance},
+};
 use serde_json::json;
 
 use crate::build_shell::{BUILD_SOLUTION, BuildShell, CANCEL};
@@ -82,9 +85,7 @@ fn language_services_when_a_build_hangs_and_is_stopped_should_go_on_answering() 
     write_library(&shell, "Endless", "public class Endless;", &endless).expect("the project can be written");
     shell.open_solution().expect("the solution can be opened");
     let ask = || {
-        let solution_path = shell.path_of("Shop.slnx").to_string_lossy().into_owned();
-        let pending = client
-            .request(|request_id| MessageToHost::OpenWorkspaceRequest(OpenWorkspaceRequest { request_id, solution_path, configuration: None, platform: None }));
+        let pending = client.open_workspace(&shell.path_of("Shop.slnx"), persons_clearance());
         shell.wait_for(pending)
     };
     let before = ask();

@@ -5,7 +5,8 @@ use std::sync::Arc;
 
 use rustide_commands::CommandOrigin;
 use rustide_host_protocol::{DiscoverTestsResponse, MessageFromHost, TestOutputSeverity, TestRequestOutcome};
-use rustide_user_interface::SolutionBuildEvent;
+use rustide_user_interface::{CommandDispatcher, Evaluations, SolutionBuildEvent};
+use rustide_workspace::{AgentChange, EvaluationWork};
 use serde_json::{Value, json};
 
 use crate::{
@@ -247,4 +248,32 @@ fn open_solution_when_the_host_cannot_find_the_tests_should_show_its_texts_and_c
     assert_eq!((shell.run_state("warningCount"), shell.run_state("errorCount")), (json!(0), json!(1)));
     assert_eq!(shell.output_lines(), ["Looking into Shop.Tests.", "Shop.Tests.dll could not be read."]);
     assert_eq!(shell.window_state("statusLine"), json!("The tests could not be looked for. The Tests output says why."));
+}
+
+/// Covers MCPOPTIONS-065: Rustide looks for no tests by itself while what an agent has written stands in the way, also after a build of that agent, and does
+/// again after a build that a person started.
+#[test]
+fn report_build_when_an_agent_has_written_a_project_file_should_look_for_tests_only_after_a_build_of_a_person() {
+    // Arrange
+    let mut shell = TestExplorerShell::new().expect("the shell can be set up");
+    shell.open_solution_as(CommandOrigin::Agent(None));
+    let ended = |number| SolutionBuildEvent::Ended { number, has_succeeded: true, rebuilt_project_paths: Arc::default() };
+    shell.context.update(|app| {
+        CommandDispatcher::run_for(app, CommandOrigin::Agent(None), |agent_app| {
+            drop(Evaluations::note_writing(agent_app, AgentChange::of_files(["App.csproj".into()])));
+        });
+    });
+
+    // Act
+    shell.report_build(ended(1));
+    let after_the_agent = (shell.run_state("isFinding"), shell.status_bar());
+    let cleared = shell
+        .context
+        .update(|app| CommandDispatcher::run_for(app, CommandOrigin::User, |user_app| Evaluations::clear(user_app, EvaluationWork::Build).map(drop)));
+    shell.report_build(ended(2));
+
+    // Assert
+    assert_eq!(after_the_agent.0, json!(false));
+    assert!(after_the_agent.1.contains("AI agent changed files"), "{}", after_the_agent.1);
+    assert_eq!((cleared, shell.run_state("isFinding")), (Ok(()), json!(true)));
 }

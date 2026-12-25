@@ -1,6 +1,10 @@
-//! Unit tests for [`BranchReference`].
+//! Unit tests for [`BranchReference`] and for what a [`GitOperation`] changes.
 
-use crate::BranchReference;
+use std::path::Path;
+
+use rustide_workspace::{AgentChange, EvaluationCause, EvaluationGate, EvaluationWork};
+
+use crate::{BranchReference, GitOperation, RepositoryPath};
 
 #[test]
 fn full_name_when_called_should_tell_branches_from_tags_and_commits() {
@@ -59,4 +63,37 @@ fn from_kind_and_name_when_kind_is_unknown_should_return_none() {
 
     // Assert
     assert_eq!(result, None);
+}
+
+/// Covers MCPOPTIONS-061: an operation that changes files of the work tree counts for the project files among them, for every file when nobody knows which ones
+/// it changes, and one that leaves the work tree alone does not count.
+#[test]
+fn work_tree_change_when_called_should_name_what_a_build_would_read() {
+    // Arrange
+    let path = |name: &str| RepositoryPath::from_bytes(name.as_bytes().to_vec());
+    let new_branch = |is_checked_out| GitOperation::CreateBranch {
+        name: "topic".to_owned(),
+        base: BranchReference::Local("main".to_owned()),
+        is_checked_out,
+        tracks_remote: false,
+    };
+    let cases = [
+        (GitOperation::UndoChanges { restore: vec![path("App.csproj")], delete: Vec::new() }, true),
+        (GitOperation::UndoChanges { restore: vec![path("readme.md")], delete: Vec::new() }, false),
+        (GitOperation::CheckoutBranch { branch: "topic".to_owned() }, true),
+        (new_branch(true), true),
+        (new_branch(false), false),
+        (GitOperation::Stage { paths: vec![path("App.csproj")] }, false),
+        (GitOperation::Fetch { remote: "origin".to_owned() }, false),
+    ];
+
+    for (operation, is_noted) in cases {
+        // Act
+        let change = operation.work_tree_change(Path::new("work"));
+
+        // Assert
+        let gate = EvaluationGate::default();
+        let _writing = gate.begin_writing(change.unwrap_or_else(|| AgentChange::of_files([])));
+        assert_eq!(gate.decide(EvaluationCause::Rustide, EvaluationWork::Build).is_err(), is_noted, "case: {operation:?}");
+    }
 }
