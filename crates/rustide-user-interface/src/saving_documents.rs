@@ -1,5 +1,5 @@
 //! Saving documents without losing what another program has written into their files: [`save_documents`] (specs/shell/changes-outside.md, OUTSIDE-024,
-//! OUTSIDE-031, OUTSIDE-040 to OUTSIDE-042, OUTSIDE-046, OUTSIDE-102 and OUTSIDE-105).
+//! OUTSIDE-031, OUTSIDE-040 to OUTSIDE-042, OUTSIDE-046, OUTSIDE-102 and OUTSIDE-105), and giving new documents a file (FILECMD-051).
 
 use std::{fmt, mem, rc::Rc};
 
@@ -9,9 +9,10 @@ use rustide_workspace::FileFingerprint;
 
 use crate::{
     CommandDispatcher, DELETE_FILES, DocumentEntry, DocumentSave, EXIT_RUSTIDE, Question, QuestionAnswer, QuestionError, QuestionId, QuestionKind,
-    QuestionService,
+    QuestionService, SaveTarget,
     changed_on_disk::{item_for, load_replacing},
     document_commands::save_failure_message,
+    saving_as::{choose_file, save_to_file},
     saving_before_closing::{CANCEL, LOAD_FROM_DISK},
 };
 
@@ -70,6 +71,11 @@ impl SavePurpose {
     pub fn before(check: impl Fn(&mut App) -> Result<(), String> + 'static) -> Self {
         Self { kind: SAVE_OVER_CHANGES, go_on_check: Some(Rc::new(check)) }
     }
+
+    /// Returns whether something goes on once everything is saved, which one document that is not saved is enough to stop.
+    fn is_waited_for(&self) -> bool {
+        self.go_on_check.is_some() || self.kind.id == SAVE_OVER_CHANGES_BEFORE_EXIT.id
+    }
 }
 
 /// What became of documents that nothing is in the way of any more ([`save_documents`]).
@@ -107,37 +113,19 @@ impl SaveProblem {
 /// - Load from Disk puts the versions of the disk into the documents, which are not unsaved any more then (OUTSIDE-024).
 /// - Cancel leaves them as they are.
 ///
+/// New documents without a file come last. The user is asked for the file of each with the dialog of the operating system, one after the other (FILECMD-051);
+/// for an agent they stay unsaved, and the end says so (FILECMD-052).
+///
 /// The returned task ends when all of them are saved or loaded and what waited for that can go on, or with why it must not. The status bar is left to the
 /// caller, except for what Load from Disk says. Dropping the task can stop what is not saved yet.
 pub fn save_documents(documents: Vec<DocumentEntry>, purpose: SavePurpose, app: &mut App) -> Task<Result<SavedDocuments, SaveProblem>> {
     let mut round = SavingRound { purpose, origin: CommandDispatcher::origin(app), is_any_saved: false, failures: Vec::new() };
-    let mut saving = round.start(documents.into_iter().map(|document| (document, None)).collect(), app);
+    let (files, new): (Vec<_>, Vec<_>) = documents.into_iter().partition(DocumentEntry::is_file_document);
+    let saving = round.start(files.into_iter().map(|document| (document, None)).collect(), app);
     app.spawn(async move |task_app| {
-        loop {
-            let changed = round.finish(saving, task_app).await;
-            if changed.is_empty() {
-                return round.end();
-            }
-            match round.ask(&changed, task_app).await? {
-                Answer::SaveMine => {
-                    // What has no unsaved edits any more needs no saving.
-                    let decided = changed.into_iter().map(|(document, fingerprint)| (document, Some(fingerprint)));
-                    saving = task_app.update(|save_app| {
-                        let unsaved = decided.filter(|(document, _)| document.is_dirty(save_app)).collect();
-                        round.start(unsaved, save_app)
-                    });
-                }
-                Answer::Load => {
-                    let loaded = changed.into_iter().map(|(document, _)| document).collect();
-                    let answering = round.origin;
-                    let loading = task_app.update(|load_app| CommandDispatcher::run_for(load_app, answering, |origin_app| load_replacing(loaded, origin_app)));
-                    if let Err(problem) = loading.await {
-                        round.failures.push(problem);
-                    }
-                    return round.end();
-                }
-            }
-        }
+        round.save_files(saving, task_app).await?;
+        round.save_new(new, task_app).await?;
+        round.end()
     })
 }
 
@@ -178,6 +166,87 @@ impl SavingRound {
                 .collect()
         };
         CommandDispatcher::run_for(app, self.origin, start)
+    }
+
+    /// Waits for the documents in `saving`, and asks about those whose files another program has changed, until each is saved or loaded.
+    ///
+    /// # Errors
+    ///
+    /// Returns that the answer is Cancel, or why Rustide cannot ask.
+    async fn save_files(&mut self, mut saving: Vec<SavingDocument>, app: &mut AsyncApp) -> Result<(), SaveProblem> {
+        loop {
+            let changed = self.finish(saving, app).await;
+            if changed.is_empty() {
+                return Ok(());
+            }
+            match self.ask(&changed, app).await? {
+                Answer::SaveMine => {
+                    // What has no unsaved edits any more needs no saving.
+                    let decided = changed.into_iter().map(|(document, fingerprint)| (document, Some(fingerprint)));
+                    saving = app.update(|save_app| {
+                        let unsaved = decided.filter(|(document, _)| document.is_dirty(save_app)).collect();
+                        self.start(unsaved, save_app)
+                    });
+                }
+                Answer::Load => {
+                    let loaded = changed.into_iter().map(|(document, _)| document).collect();
+                    let answering = self.origin;
+                    let loading = app.update(|load_app| CommandDispatcher::run_for(load_app, answering, |origin_app| load_replacing(loaded, origin_app)));
+                    if let Err(problem) = loading.await {
+                        self.failures.push(problem);
+                    }
+                    return Ok(());
+                }
+            }
+        }
+    }
+
+    /// Saves the documents `new`, which have no file, each to the one that the user chooses for it (FILECMD-051). When something waits for all of them, nothing
+    /// more is asked once one stays unsaved; otherwise the others are saved all the same.
+    ///
+    /// # Errors
+    ///
+    /// Returns which of them were not saved because the user chose no file.
+    async fn save_new(&mut self, new: Vec<DocumentEntry>, app: &mut AsyncApp) -> Result<(), SaveProblem> {
+        let mut without_file = Vec::new();
+        for document in new {
+            if self.purpose.is_waited_for() && !(self.failures.is_empty() && without_file.is_empty()) {
+                break;
+            }
+            let name = app.update(|name_app| CommandDispatcher::run_for(name_app, self.origin, |origin_app| document.full_name(origin_app)));
+            if matches!(self.origin, CommandOrigin::Agent(_)) {
+                self.failures.push(save_failure_message(name, "it has no file yet, and only the user can choose one"));
+                continue;
+            }
+            let asked = app.update(|ask_app| CommandDispatcher::run_for(ask_app, self.origin, |origin_app| choose_file(&document, origin_app)));
+            let chosen = match asked {
+                Ok(choosing) => choosing.await,
+                Err(reason) => Err(reason),
+            };
+            let saved = match chosen {
+                Ok(Some(path)) => {
+                    // The dialog has asked about a file that is there.
+                    let target = SaveTarget { path, may_replace: true };
+                    let saving =
+                        app.update(|save_app| CommandDispatcher::run_for(save_app, self.origin, |origin_app| save_to_file(document, target, origin_app)));
+                    saving.await
+                }
+                Ok(None) => {
+                    without_file.push(name);
+                    continue;
+                }
+                Err(reason) => Err(SaveProblem::Failed(save_failure_message(name, &reason))),
+            };
+            match saved {
+                Ok(()) => self.is_any_saved = true,
+                Err(problem) => self.failures.push(problem.into_message()),
+            }
+        }
+        if without_file.is_empty() || !self.failures.is_empty() {
+            return Ok(());
+        }
+        let verb = if without_file.len() == 1 { "was" } else { "were" };
+        Err(SaveProblem::Cancelled(format!("{} {verb} not saved, because no file was chosen.", without_file.join(", "))))
     }
 
     /// Waits until everything in `saving` has ended, and returns the documents that were not saved because another program has changed their files, with the

@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use gpui::{App, Entity};
+use gpui::{App, Entity, EntityId};
 use rustide_commands::{CommandError, CommandId, CommandOrigin};
 
 use crate::{
@@ -17,6 +17,7 @@ use crate::{
     document_commands::SAVED_MESSAGE,
     exiting::exit_rustide,
     options_window::OptionsWindow,
+    saving_as::document_of,
     saving_documents::{SAVE_OVER_CHANGES, SAVE_OVER_CHANGES_BEFORE_EXIT, SavePurpose, save_documents},
 };
 
@@ -91,8 +92,8 @@ const LOSE_BEFORE_EXIT: QuestionKind = QuestionKind {
 /// What closes, once nothing would be lost by it.
 #[derive(Debug, Clone)]
 enum Left {
-    /// The document at this path.
-    Document(PathBuf),
+    /// The document that this view shows, whose path can change while it is saved (FILECMD-051).
+    Document(EntityId),
     /// The solution, with all documents.
     Solution(ClosingSolution),
     /// Rustide.
@@ -166,7 +167,7 @@ pub(crate) fn register_saving_questions(app: &mut App) -> Result<(), CommandErro
 /// Returns why nothing happened: a question is open, or no document has this path.
 pub(crate) fn close_or_ask(documents: &Entity<DocumentWell>, path: &Path, app: &mut App) -> Result<(), String> {
     QuestionService::check_can_ask(app).map_err(|error| error.to_string())?;
-    let Some(document) = documents.read(app).find(path).map(|entry| entry.path().to_path_buf()) else {
+    let Some(document) = documents.read(app).find(path).map(|entry| entry.view().entity_id()) else {
         return Err(DocumentError::NotOpen { path: path.display().to_string() }.to_string());
     };
     let origin = CommandDispatcher::origin(app);
@@ -235,7 +236,7 @@ impl Leaving {
     /// Returns the documents that go, in tab order: the one that closes, those that close with the solution, or all when Rustide exits.
     fn documents_that_go<'app>(&self, app: &'app App) -> impl Iterator<Item = &'app DocumentEntry> {
         self.documents.read(app).documents().into_iter().filter(|entry| match &self.left {
-            Left::Document(path) => entry.path() == path,
+            Left::Document(view) => entry.view().entity_id() == *view,
             Left::Solution(_) => entry.closes_with_solution(app),
             Left::Rustide => true,
         })
@@ -429,8 +430,9 @@ impl Leaving {
     /// Returns why another solution cannot be opened now, so that the open one stays.
     fn leave(&self, app: &mut App) -> Result<(), String> {
         match &self.left {
-            Left::Document(path) => {
-                if let Err(error) = self.documents.update(app, |well, context| well.close(path, context)) {
+            Left::Document(view) => {
+                let Some(path) = document_of(*view, self.documents.read(app)).map(|entry| entry.path().to_path_buf()) else { return Ok(()) };
+                if let Err(error) = self.documents.update(app, |well, context| well.close(&path, context)) {
                     tracing::debug!(%error, "the document was closed already");
                 }
             }

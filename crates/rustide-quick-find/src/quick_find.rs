@@ -76,6 +76,13 @@ impl QuickFind {
                 this.used_tool_window = None;
                 this.show_number(well_context);
             }
+            DocumentWellEvent::PathChanged { from, to } => {
+                if let Some(search) = this.searches.remove(&SearchedText::Document(from.clone())) {
+                    let text = SearchedText::Document(to.clone());
+                    search.update(well_context, |moved, _| moved.text = text.clone());
+                    this.searches.insert(text, search);
+                }
+            }
             DocumentWellEvent::ChangesDiscarded(_) => {}
         });
         let solution = SolutionService::main(context).map(|service| {

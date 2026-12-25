@@ -1,0 +1,462 @@
+//! Integration tests for File > Close, for Save As, and for saving new documents that have no file (specs/shell/file-commands.md, FILECMD-046 to FILECMD-052).
+//! gpui's test platform answers the save dialog, so none opens.
+
+use std::{
+    collections::BTreeSet,
+    env, fs,
+    path::{Path, PathBuf},
+};
+
+use rustide_commands::{AgentConnectionId, CommandArguments, CommandId, CommandOrigin, CommandOutcome};
+use rustide_text::{ByteOffset, LineIndex};
+use rustide_user_interface::{
+    AgentFolders, BreakpointService, CommandDispatcher, DELETE_FILES, FolderPlace, SavePurpose, fail_path_dialogs, save_changed_documents,
+};
+use rustide_workspace::SourcePosition;
+use serde_json::{Value, json};
+use tempfile::TempDir;
+
+use crate::file_command_shell::{FileCommandShell, UNTOUCHED};
+
+/// File > Close.
+const CLOSE: &str = "file.close";
+
+/// File > Save As.
+const SAVE_AS: &str = "file.save-as";
+
+/// Save All.
+const SAVE_ALL: &str = "file.save-all";
+
+/// The state that shows the open question.
+const QUESTION: &str = "shell.question";
+
+/// What the status bar says when something was saved.
+const SAVED: &str = "Item(s) Saved";
+
+/// The agent of these tests.
+const AGENT: AgentConnectionId = AgentConnectionId::new(7);
+
+/// Returns the shell with the changed document `a.txt`, which has a text, a folder for new files, and the path of the document.
+///
+/// # Errors
+///
+/// Returns why the shell could not be set up.
+fn shell_with_a_document() -> Result<(FileCommandShell, TempDir, PathBuf), String> {
+    let shell = FileCommandShell::new()?;
+    let folder = tempfile::tempdir().map_err(|error| error.to_string())?;
+    let path = folder.path().join("a.txt");
+    fs::write(&path, "old").map_err(|error| error.to_string())?;
+    shell.run("file.open-file", &[("path", &path.to_string_lossy())]);
+    shell.give_text(&path, "mine");
+    shell.change(&path);
+    shell.set_status(UNTOUCHED);
+    Ok((shell, folder, path))
+}
+
+/// Answers the save dialog that was opened first with `chosen`, and returns the folder that it started in.
+fn answer_dialog(shell: &FileCommandShell, chosen: Option<&Path>) -> PathBuf {
+    let mut started_in = PathBuf::new();
+    shell.context.simulate_new_path_selection(|folder| {
+        started_in = folder.to_path_buf();
+        chosen.map(Path::to_path_buf)
+    });
+    shell.context.run_until_parked();
+    started_in
+}
+
+/// Gives `answer` to the open question.
+fn answer_question(shell: &FileCommandShell, answer: &str) {
+    let number = shell.state(QUESTION).get("id").map_or_default(Value::to_string);
+    shell.run("window.answer-question", &[("question", &number), ("answer", answer)]);
+}
+
+/// Runs the command `id` for the agent, which may use `folder` and for which the permissions `permitted` are on.
+fn run_as_agent(shell: &FileCommandShell, folder: &Path, permitted: &[&'static str], id: &'static str, path: Option<&Path>) -> CommandOutcome {
+    let arguments = path.map_or_else(CommandArguments::default, |given| CommandArguments::default().with("path", given.to_string_lossy()));
+    let permitted: BTreeSet<&'static str> = permitted.iter().copied().collect();
+    let outcome = shell.context.update(|app| {
+        AgentFolders::give(app, AGENT, vec![FolderPlace::new(folder).follow()]);
+        CommandDispatcher::run_with_permissions(app, CommandOrigin::Agent(Some(AGENT)), permitted, |agent_app| {
+            CommandDispatcher::run(CommandId::new(id), &arguments, agent_app)
+        })
+    });
+    shell.context.run_until_parked();
+    outcome
+}
+
+/// Covers FILECMD-046: the row closes the active document alone, and asks when it has unsaved changes. Its shortcut stays with the other command.
+#[test]
+fn close_when_a_document_is_active_should_do_what_its_close_button_does() {
+    // Arrange
+    let shell = FileCommandShell::new().expect("the shell can be set up");
+    let is_enabled_without = shell.is_enabled(CLOSE);
+    let [first, second] = ["close-a.txt", "close-b.txt"].map(|name| shell.open(name));
+    let is_enabled = shell.is_enabled(CLOSE);
+
+    // Act
+    let closed = shell.run(CLOSE, &[]);
+    let after_closing = shell.tabs();
+    shell.change(&first);
+    let asked = shell.run(CLOSE, &[]);
+    let while_asking = (shell.tabs().0, shell.state(QUESTION)["kind"].clone());
+    answer_question(&shell, "dont-save");
+
+    // Assert
+    assert_eq!((is_enabled_without, is_enabled), (false, true));
+    assert_eq!(closed, CommandOutcome::Completed);
+    assert_eq!(after_closing, (vec![first.clone()], Some(first.clone())), "{second:?} was the active one");
+    assert!(matches!(asked, CommandOutcome::Asked { .. }), "{asked:?}");
+    assert_eq!(while_asking, (vec![first], json!("documents.save-changes")));
+    assert_eq!(shell.tabs().0, Vec::<PathBuf>::new());
+    let shortcut = shell.context.read(|app| CommandDispatcher::command(app, CommandId::new(CLOSE))).and_then(|command| command.shortcut);
+    assert_eq!(shortcut, None);
+}
+
+/// Covers FILECMD-047, FILECMD-048 and FILECMD-049: the dialog starts in the folder of the file, and the same tab is that of the new file then.
+#[test]
+fn save_as_when_a_file_is_chosen_should_make_the_document_that_of_the_new_file() {
+    // Arrange
+    let (shell, folder, path) = shell_with_a_document().expect("the shell can be set up");
+    let other = shell.open("save-as-other.txt");
+    shell.run("window.activate-document", &[("path", &path.to_string_lossy())]);
+    shell.run("window.pin-tab", &[]);
+    let chosen = folder.path().join("b.txt");
+
+    // Act
+    let outcome = shell.run(SAVE_AS, &[]);
+    let started_in = answer_dialog(&shell, Some(&chosen));
+
+    // Assert
+    assert_eq!((outcome, started_in.as_path()), (CommandOutcome::Completed, folder.path()));
+    assert_eq!(shell.tabs(), (vec![chosen.clone(), other], Some(chosen.clone())));
+    assert_eq!(shell.changes_and_saves(&chosen), Some((false, 1)));
+    assert_eq!(shell.status(), SAVED);
+    let document = shell.state("shell.documents").pointer("/documents/0").cloned().unwrap_or_default();
+    assert_eq!((&document["title"], &document["isPinned"], &document["isDirty"]), (&json!("b.txt"), &json!(true), &json!(false)));
+    assert_eq!(fs::read_to_string(&path).expect("the old file is there"), "old");
+}
+
+/// Covers FILECMD-047: nothing changes and nothing is said when the dialog is canceled, and the reason is said when there is none.
+#[test]
+fn save_as_when_no_file_is_chosen_should_change_nothing() {
+    for fails in [false, true] {
+        // Arrange
+        let (shell, _folder, path) = shell_with_a_document().expect("the shell can be set up");
+        if fails {
+            shell.context.update(|app| fail_path_dialogs(app, "no portal"));
+        }
+
+        // Act
+        shell.run(SAVE_AS, &[]);
+        if !fails {
+            answer_dialog(&shell, None);
+        }
+
+        // Assert
+        assert_eq!((shell.tabs().0, shell.changes_and_saves(&path)), (vec![path], Some((true, 0))), "fails: {fails}");
+        let shown = shell.status();
+        assert!(if fails { shown.contains("no portal") } else { shown == UNTOUCHED }, "fails: {fails}, shown: {shown}");
+    }
+}
+
+/// Covers FILECMD-047: a document without a text, such as a window in a tab, cannot be saved, and no dialog opens for it.
+#[test]
+fn save_as_when_the_document_has_no_text_should_fail_and_say_so() {
+    // Arrange
+    let shell = FileCommandShell::new().expect("the shell can be set up");
+    shell.open("save-as-no-text.txt");
+
+    // Act
+    let outcome = shell.run(SAVE_AS, &[]);
+
+    // Assert
+    assert!(matches!(&outcome, CommandOutcome::Failed { message } if message.contains("no text")), "{outcome:?}");
+    assert!(!shell.context.did_prompt_for_new_path());
+}
+
+/// Covers FILECMD-047 and FILECMD-050: there is never more than one dialog, a path has to say where it is, and a document that was closed while the dialog was
+/// open is not written.
+#[test]
+fn save_as_when_nothing_can_be_written_should_write_nothing() {
+    // Arrange
+    let (shell, folder, path) = shell_with_a_document().expect("the shell can be set up");
+    let chosen = folder.path().join("b.txt");
+
+    // Act
+    let relative = shell.run(SAVE_AS, &[("path", "b.txt")]);
+    shell.run(SAVE_AS, &[]);
+    let second = shell.run(SAVE_AS, &[]);
+    shell.documents.update(&mut shell.context.to_async(), |well, context| well.close(&path, context)).expect("the document is open");
+    answer_dialog(&shell, Some(&chosen));
+
+    // Assert
+    assert!(matches!(&relative, CommandOutcome::Failed { message } if message.contains("absolute")), "{relative:?}");
+    assert!(matches!(&second, CommandOutcome::Failed { message } if message.contains("open already")), "{second:?}");
+    assert!(!shell.context.did_prompt_for_new_path() && !chosen.exists());
+    assert!(shell.status().contains("its document was closed"), "shown: {}", shell.status());
+}
+
+/// Covers FILECMD-048: the document's own file is saved as always, so that the version of another program is not lost.
+#[test]
+fn save_as_when_the_own_file_is_chosen_should_save_as_always() {
+    // Arrange
+    let (shell, _folder, path) = shell_with_a_document().expect("the shell can be set up");
+    shell.change_on_disk(&path, "theirs");
+
+    // Act
+    shell.run(SAVE_AS, &[]);
+    answer_dialog(&shell, Some(&path));
+    let asked = shell.state(QUESTION)["kind"].clone();
+    answer_question(&shell, "save-mine");
+
+    // Assert
+    assert_eq!(asked, json!("documents.save-over-changes"));
+    assert_eq!(shell.changes_and_saves(&path), Some((false, 1)));
+}
+
+/// Covers FILECMD-050 and FILECMD-052: what cannot be done changes nothing, and the status bar names the file and says why.
+#[test]
+fn save_as_when_it_cannot_be_done_should_change_nothing_and_say_why() {
+    for case in ["open", "failing", "exists"] {
+        // Arrange
+        let (shell, folder, path) = shell_with_a_document().expect("the shell can be set up");
+        let chosen = folder.path().join("b.txt");
+        let (expected, open) = match case {
+            "open" => {
+                shell.run("file.open-file", &[("path", &chosen.to_string_lossy())]);
+                shell.run("window.activate-document", &[("path", &path.to_string_lossy())]);
+                ("open in another tab", vec![chosen.clone(), path.clone()])
+            }
+            "failing" => {
+                shell.fail_saving(&path, "the disk is full");
+                ("the disk is full", vec![path.clone()])
+            }
+            _ => {
+                fs::write(&chosen, "theirs").expect("the file can be written");
+                ("exists already", vec![path.clone()])
+            }
+        };
+
+        // Act
+        if case == "exists" {
+            shell.run(SAVE_AS, &[("path", &chosen.to_string_lossy())]);
+        } else {
+            shell.run(SAVE_AS, &[]);
+            answer_dialog(&shell, Some(&chosen));
+        }
+
+        // Assert
+        assert_eq!((shell.tabs().0, shell.changes_and_saves(&path)), (open, Some((true, 0))), "case: {case}");
+        let shown = shell.status();
+        assert!(shown.contains(&*chosen.to_string_lossy()) && shown.contains(expected), "case: {case}, shown: {shown}");
+    }
+}
+
+/// Covers FILECMD-049: the breakpoints of the document are in the new file, in place of those of a file that was replaced, and none is left in the old one.
+#[test]
+fn save_as_when_the_document_has_breakpoints_should_move_them_to_the_new_file() {
+    // Arrange
+    let (shell, folder, path) = shell_with_a_document().expect("the shell can be set up");
+    let chosen = folder.path().join("b.txt");
+    let place = |line| SourcePosition { line, column: Some(1) }..SourcePosition { line, column: Some(5) };
+    let service = shell.context.update(|app| {
+        let service = BreakpointService::register(app, &shell.solution, None).expect("nobody has registered it");
+        service.update(app, |breakpoints, context| {
+            breakpoints.set(&path, place(3), context);
+            breakpoints.set(&chosen, place(9), context);
+        });
+        service
+    });
+
+    // Act
+    shell.run(SAVE_AS, &[]);
+    answer_dialog(&shell, Some(&chosen));
+
+    // Assert
+    let lines = |file: &Path| shell.context.read(|app| service.read(app).in_file(file).map(|listed| listed.breakpoint.line()).collect::<Vec<_>>());
+    assert_eq!((lines(&path), lines(&chosen)), (Vec::new(), vec![3]));
+}
+
+/// Covers FILECMD-049: going back leads to where the user was in the document, which has another name now.
+#[test]
+fn save_as_when_the_history_has_places_in_the_document_should_keep_them_in_it() {
+    // Arrange
+    let (shell, folder, path) = shell_with_a_document().expect("the shell can be set up");
+    let chosen = folder.path().join("b.txt");
+    let other = shell.open("save-as-history.txt");
+    shell.run("window.activate-document", &[("path", &path.to_string_lossy())]);
+    shell.run(SAVE_AS, &[]);
+    answer_dialog(&shell, Some(&chosen));
+    shell.run("window.activate-document", &[("path", &other.to_string_lossy())]);
+
+    // Act
+    shell.run("view.navigate-backward", &[]);
+
+    // Assert
+    assert_eq!(shell.tabs().1, Some(chosen));
+    assert_eq!(shell.caret(&shell.tabs().1.unwrap_or_default()), Some((LineIndex::new(0).get(), ByteOffset::new(0).get())));
+}
+
+/// Covers FILECMD-047 and FILECMD-051: a document without a file gets one through the dialog, which starts in the folder of the solution, or in the user's own.
+#[test]
+fn save_when_the_document_has_no_file_should_ask_for_one() {
+    for has_solution in [false, true] {
+        // Arrange
+        let shell = FileCommandShell::new().expect("the shell can be set up");
+        let folder = tempfile::tempdir().expect("a folder can be made");
+        if has_solution {
+            shell.start_with_solution_in(folder.path()).expect("the solution opens");
+        }
+        shell.open_new("New 1.txt");
+        let chosen = folder.path().join("named.txt");
+
+        // Act
+        shell.run("file.save", &[]);
+        let started_in = answer_dialog(&shell, Some(&chosen));
+
+        // Assert
+        let expected = if has_solution { Some(folder.path().to_path_buf()) } else { env::home_dir() };
+        assert_eq!(Some(started_in), expected, "has a solution: {has_solution}");
+        assert_eq!((shell.tabs().0, shell.status().as_str()), (vec![chosen.clone()], SAVED));
+        assert_eq!(shell.changes_and_saves(&chosen), Some((false, 1)));
+        assert_eq!(shell.state("shell.documents").pointer("/documents/0/isFile"), Some(&json!(true)));
+    }
+}
+
+/// Covers FILECMD-051: Save All asks for one document after the other, after those that have a file, and goes on after a canceled dialog.
+#[test]
+fn save_all_when_several_documents_have_no_file_should_ask_one_after_the_other() {
+    // Arrange
+    let (shell, folder, path) = shell_with_a_document().expect("the shell can be set up");
+    let names = ["New 1.txt", "New 2.txt"].map(|name| shell.open_new(name));
+    let chosen = folder.path().join("named.txt");
+
+    // Act
+    shell.run(SAVE_ALL, &[]);
+    let saved_first = shell.changes_and_saves(&path);
+    let before = shell.tabs().0;
+    answer_dialog(&shell, None);
+    let is_asked_again = shell.context.did_prompt_for_new_path();
+    answer_dialog(&shell, Some(&chosen));
+
+    // Assert
+    assert_eq!((saved_first, before.len(), is_asked_again), (Some((false, 1)), 3, true));
+    assert!(!shell.context.did_prompt_for_new_path());
+    let tabs = shell.tabs().0;
+    assert!(tabs.contains(&chosen) && names.iter().filter(|name| tabs.contains(name)).count() == 1, "{tabs:?}");
+}
+
+/// Covers FILECMD-051: "Save" in the question before a document closes asks for the file, and canceling that keeps the document.
+#[test]
+fn answer_question_when_the_document_has_no_file_should_close_it_only_once_it_is_saved() {
+    for is_saved in [true, false] {
+        // Arrange
+        let shell = FileCommandShell::new().expect("the shell can be set up");
+        let folder = tempfile::tempdir().expect("a folder can be made");
+        let identifier = shell.open_new("New 1.txt");
+        shell.run(CLOSE, &[]);
+
+        // Act
+        answer_question(&shell, "save");
+        answer_dialog(&shell, Some(folder.path().join("named.txt").as_path()).filter(|_| is_saved));
+
+        // Assert
+        let expected = if is_saved { Vec::new() } else { vec![identifier] };
+        assert_eq!(shell.tabs().0, expected, "saved: {is_saved}");
+        assert_eq!(shell.state(QUESTION)["id"], Value::Null, "saved: {is_saved}");
+    }
+}
+
+/// Covers FILECMD-051: a canceled dialog cancels the closing of the solution at once. What was saved before stays saved.
+#[test]
+fn close_solution_when_a_dialog_is_canceled_should_keep_everything_open() {
+    // Arrange
+    let (shell, _folder, path) = shell_with_a_document().expect("the shell can be set up");
+    let solution = tempfile::tempdir().expect("a folder can be made");
+    shell.start_with_solution_in(solution.path()).expect("the solution opens");
+    for name in ["New 1.txt", "New 2.txt"] {
+        shell.open_new(name);
+    }
+    shell.run("file.close-solution", &[]);
+
+    // Act
+    answer_question(&shell, "save");
+    answer_dialog(&shell, None);
+
+    // Assert
+    assert!(!shell.context.did_prompt_for_new_path(), "nothing more is asked");
+    assert_eq!((shell.tabs().0.len(), shell.changes_and_saves(&path)), (3, Some((false, 1))));
+    assert!(shell.context.read(|app| shell.solution.read(app).session().is_some()), "the solution stays");
+}
+
+/// Covers BUILD-020 and FILECMD-051: what saves before it works with the files on the disk leaves a document alone that has none.
+#[test]
+fn save_changed_documents_when_a_document_has_no_file_should_leave_it_alone() {
+    // Arrange
+    let (shell, _folder, path) = shell_with_a_document().expect("the shell can be set up");
+    let identifier = shell.open_new("New 1.txt");
+
+    // Act
+    let saving = shell.context.update(|app| save_changed_documents(&shell.documents, SavePurpose::SAVING, app));
+    let saved = shell.context.foreground_executor().block_test(saving);
+    shell.context.run_until_parked();
+
+    // Assert
+    assert_eq!((saved, shell.context.did_prompt_for_new_path()), (Ok(()), false));
+    assert_eq!((shell.changes_and_saves(&path), shell.changes_and_saves(&identifier)), (Some((false, 1)), Some((true, 0))));
+}
+
+/// Covers FILECMD-052: an agent saves to a path in its folders, writes over a file only with the permission for that, and never gets the dialog.
+#[test]
+fn save_as_when_an_agent_runs_it_should_stay_within_what_the_agent_may_do() {
+    let cases: [(&str, bool, &[&'static str], bool); 5] = [
+        ("new.txt", false, &[], true),
+        ("there.txt", true, &[], false),
+        ("there.txt", true, &[DELETE_FILES.name], true),
+        ("outside", false, &[DELETE_FILES.name], false),
+        ("", false, &[DELETE_FILES.name], false),
+    ];
+    for (name, exists, permitted, is_saved) in cases {
+        // Arrange
+        let case = format!("{name}, {permitted:?}");
+        let (shell, folder, path) = shell_with_a_document().expect("the shell can be set up");
+        let elsewhere = tempfile::tempdir().expect("a folder can be made");
+        let target = if name == "outside" { elsewhere.path().join("b.txt") } else { folder.path().join(name) };
+        if exists {
+            fs::write(&target, "theirs").expect("the file can be written");
+        }
+
+        // Act
+        let outcome = run_as_agent(&shell, folder.path(), permitted, SAVE_AS, Some(target.as_path()).filter(|_| !name.is_empty()));
+
+        // Assert
+        let expected = if is_saved { target.clone() } else { path.clone() };
+        assert_eq!(shell.tabs().0, [expected], "case: {case}, {outcome:?}");
+        assert!(!shell.context.did_prompt_for_new_path(), "case: {case}");
+        let is_started = matches!(outcome, CommandOutcome::Started { .. });
+        assert_eq!(is_started, is_saved || exists, "case: {case}, {outcome:?}");
+        if exists && !is_saved {
+            assert!(shell.status().contains(DELETE_FILES.name), "case: {case}, shown: {}", shell.status());
+        }
+    }
+}
+
+/// Covers FILECMD-052: an agent cannot save the user's new document, whichever command it runs, and is told so without a dialog.
+#[test]
+fn save_when_an_agent_wants_a_document_without_a_file_should_leave_it_unsaved() {
+    for command in ["file.save", SAVE_ALL, SAVE_AS] {
+        // Arrange
+        let shell = FileCommandShell::new().expect("the shell can be set up");
+        let folder = tempfile::tempdir().expect("a folder can be made");
+        let identifier = shell.open_new("New 1.txt");
+        let target = folder.path().join("named.txt");
+
+        // Act
+        let outcome = run_as_agent(&shell, folder.path(), &[DELETE_FILES.name], command, Some(target.as_path()).filter(|_| command == SAVE_AS));
+
+        // Assert
+        assert!(matches!(outcome, CommandOutcome::Failed { .. }), "{command}: {outcome:?}");
+        assert!(!shell.context.did_prompt_for_new_path(), "{command}");
+        assert_eq!(shell.changes_and_saves(&identifier), Some((true, 0)), "{command}");
+    }
+}

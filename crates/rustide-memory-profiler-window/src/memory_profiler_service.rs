@@ -348,7 +348,8 @@ impl MemoryProfilerService {
                     context.notify();
                 }
             }
-            DocumentWellEvent::ChangesDiscarded(_) => {}
+            // A document of the Memory Profiler has no text, so it never becomes that of a file.
+            DocumentWellEvent::ChangesDiscarded(_) | DocumentWellEvent::PathChanged { .. } => {}
         }
     }
 

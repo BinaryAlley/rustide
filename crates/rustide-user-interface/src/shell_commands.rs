@@ -53,14 +53,12 @@ const OPEN_ACCESS: AgentAccess = AgentAccess::NeedsPermissions(&[PermissionNeed:
 const EXIT_ACCESS: AgentAccess = AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&EXIT_RUSTIDE)]);
 
 /// The shell's commands that do nothing yet: identifier, label, shortcut text and icon.
-const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 12] = [
+const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 10] = [
     ("file.open-folder", "Folder...", Some("Ctrl+Shift+Alt+O"), Some("folder-open")),
     ("file.open-workspace", "Workspace...", None, Some("folder-open")),
     ("file.open-web-site", "Web Site...", Some("Shift+Alt+O"), Some("web-root-folder")),
     ("file.clone-repository", "Clone Repository...", None, Some("clone-repository")),
     ("file.start-window", "Start Window", None, None),
-    ("file.close", "Close", None, None),
-    ("file.save-as", "Save As...", None, None),
     ("file.page-setup", "Page Setup...", None, None),
     ("file.print", "Print...", Some("Ctrl+P"), None),
     ("file.account-settings", "Account Settings...", None, None),

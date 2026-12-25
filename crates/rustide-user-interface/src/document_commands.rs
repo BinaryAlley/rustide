@@ -19,6 +19,7 @@ use crate::{
     options_window::OptionsWindow,
     register_exit_work,
     save_service::{SaveService, changed_documents},
+    saving_as::register_save_as,
     saving_before_closing::{close_or_ask, register_saving_questions},
     saving_documents::{SaveProblem, SavePurpose, save_documents},
 };
@@ -30,6 +31,8 @@ pub const OPEN_FILE: CommandId = CommandId::new("file.open-file");
 pub const SAVE: CommandId = CommandId::new("file.save");
 /// File > Save All (Ctrl+Shift+S): saves every document with unsaved changes.
 pub const SAVE_ALL: CommandId = CommandId::new("file.save-all");
+/// File > Close: closes the active document as its close button does (FILECMD-046).
+pub(crate) const CLOSE: CommandId = CommandId::new("file.close");
 /// Closes a document, the active one by default (Ctrl+F4).
 pub const CLOSE_DOCUMENT: CommandId = CommandId::new("window.close-document");
 /// Activates the open document at a path: a click on its tab.
@@ -153,6 +156,7 @@ fn register_save_commands(app: &mut App, documents: &Entity<DocumentWell>) -> Re
     CommandDispatcher::set_label(app, SAVE, Rc::new(move |label_app| label_service.read(label_app).label(label_app)));
     let enabled_service = service.clone();
     CommandDispatcher::set_enablement(app, SAVE, Rc::new(move |enabled_app| enabled_service.read(enabled_app).can_save(enabled_app)));
+    register_save_as(app, documents, &service)?;
     let save_all_documents = documents.clone();
     let save_all: MaybeStartingCommandHandler = Rc::new(move |_, handler_app| {
         let entries = changed_documents(&save_all_documents, handler_app);
@@ -177,6 +181,12 @@ fn register_window_commands(app: &mut App, documents: &Entity<DocumentWell>) -> 
         Command::new(CLOSE_DOCUMENT, "Close Document").with_shortcut("Ctrl+F4").with_icon("close").with_parameters(OPTIONAL_DOCUMENT_PARAMETERS),
         Some(close),
     )?;
+    let active_documents = documents.clone();
+    let close_active: CommandHandler = Rc::new(move |_, handler_app| {
+        let path = document_path(&active_documents, &CommandArguments::default(), handler_app)?;
+        close_or_ask(&active_documents, &path, handler_app)
+    });
+    CommandDispatcher::register(app, Command::new(CLOSE, "Close"), Some(close_active))?;
     let activate_documents = documents.clone();
     let activate: CommandHandler = Rc::new(move |arguments, handler_app| {
         with_plain_path(&activate_documents, argument_path(arguments), handler_app, |well, path, path_app| {
@@ -353,13 +363,14 @@ fn prompt_and_open(documents: &Entity<DocumentWell>, app: &mut App) -> Result<()
 }
 
 /// Starts saving every one of `documents` with unsaved changes, as Save All does (FILECMD-030), for a feature that works with the files on disk, such as a
-/// build (BUILD-020). The status bar shows how it went. The returned task ends with the saving, with the message for the status bar when a file could not be
-/// saved; dropping it can stop what is not saved yet. A document that is closed to the agent that wants this is not saved, and the message says so.
+/// build (BUILD-020). New documents without a file are left alone, since those programs cannot see them. The status bar shows how it went. The returned task
+/// ends with the saving, with the message for the status bar when a file could not be saved; dropping it can stop what is not saved yet. A document that is
+/// closed to the agent that wants this is not saved, and the message says so.
 ///
 /// When another program has changed the file of one of them, the user is asked first, and the task ends only after the answer. An agent that answers for the
 /// user needs what `purpose` says too. After Cancel the task ends with which files were not saved (OUTSIDE-041).
 pub fn save_changed_documents(documents: &Entity<DocumentWell>, purpose: SavePurpose, app: &mut App) -> Task<Result<(), String>> {
-    let entries = changed_documents(documents, app);
+    let entries = changed_documents(documents, app).into_iter().filter(DocumentEntry::is_file_document).collect();
     let extra = save_changed_files(app);
     save_entries_and_files(entries, purpose, extra, app)
 }

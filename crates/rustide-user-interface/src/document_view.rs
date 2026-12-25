@@ -10,7 +10,9 @@ use rustide_text::{EncodingDetection, LineIndex, ReversibleEdits, TextPosition, 
 use rustide_workspace::{DocumentPlace, FileFingerprint};
 use serde_json::Value;
 
-use crate::{DocumentSave, DocumentVisibility, RecoveredText, TextFromDisk, TextStep, TextSurfaceHandle, UndoDirection, UnsavedText};
+use crate::{
+    DocumentSave, DocumentSaveAs, DocumentVisibility, RecoveredText, SaveTarget, TextFromDisk, TextStep, TextSurfaceHandle, UndoDirection, UnsavedText,
+};
 
 /// The view of an open document, implemented by every document editor. The document well shows it under a tab.
 ///
@@ -92,6 +94,16 @@ pub trait DocumentView: Render + Focusable {
     fn save_over(&mut self, _decided: Option<FileFingerprint>, context: &mut Context<'_, Self>) -> Task<Result<DocumentSave, String>> {
         let saving = self.save(context);
         context.background_spawn(async move { saving.await.map(|()| DocumentSave::Saved) })
+    }
+
+    /// Starts writing the document's text to the file of `target`, in its encoding and with its line endings, and leaves its own file as it is (FILECMD-048).
+    /// The task ends with what makes the document the one of the new file, which the shell calls together with everything else that follows the document: from
+    /// then on the document has the new path, is a file document and has no unsaved changes but those made while it was written, its language is that of the
+    /// new name, and its carets, its steps to undo and what is in view stay (FILECMD-049). An editor whose document has no text keeps the default.
+    ///
+    /// The editor calls [`crate::FileAccess::place_to_write`] right before it writes, as for every save, and creates no folder.
+    fn save_as(&mut self, _target: SaveTarget, _context: &mut Context<'_, Self>) -> Task<Result<DocumentSaveAs, String>> {
+        Task::ready(Err("it has no text that can be saved".to_owned()))
     }
 
     /// Records that saving may replace the content of the file with the fingerprint `fingerprint` from now on, and no other: the document has just taken it

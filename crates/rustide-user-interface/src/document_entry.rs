@@ -17,8 +17,9 @@ use rustide_workspace::{DocumentPlace, FileFingerprint};
 use serde_json::{Value, json};
 
 use crate::{
-    AgentPermissions, DocumentEdits, DocumentSave, DocumentView, DocumentVisibility, FileAccess, QuestionItem, RecoveredText, SystemEncoding, TextFromDisk,
-    TextStep, TextSurfaceHandle, UndoDirection, UnsavedText, WorkInProgress, disk_state::DiskState, document_changer::DocumentChanger,
+    AgentPermissions, DocumentEdits, DocumentSave, DocumentSaveAs, DocumentView, DocumentVisibility, FileAccess, QuestionItem, RecoveredText, SaveTarget,
+    SystemEncoding, TextFromDisk, TextStep, TextSurfaceHandle, UndoDirection, UnsavedText, WorkInProgress, disk_state::DiskState,
+    document_changer::DocumentChanger,
 };
 
 /// Reads something from a document's view.
@@ -26,6 +27,9 @@ type DocumentReader<T> = Rc<dyn Fn(&App) -> T>;
 
 /// Starts saving a document over the contents of its file that are known or decided about, and returns the task that ends with the outcome.
 type DocumentSaver = Rc<dyn Fn(Option<FileFingerprint>, &mut App) -> Task<Result<DocumentSave, String>>>;
+
+/// Starts writing a document to another file, and returns the task that ends with the outcome.
+type DocumentAsSaver = Rc<dyn Fn(SaveTarget, &mut App) -> Task<Result<DocumentSaveAs, String>>>;
 
 /// Gives the document's view a value, such as a place to go to.
 type DocumentSetter<T> = Rc<dyn Fn(T, &mut App)>;
@@ -80,6 +84,10 @@ pub struct DocumentEntry {
     state: DocumentReader<Value>,
     /// Starts saving.
     save: DocumentSaver,
+    /// Starts writing the text to another file.
+    save_as: DocumentAsSaver,
+    /// Creates the entry anew, with the path that the view has now.
+    renew: DocumentReader<Self>,
     /// Records the content of the file that saving may replace.
     set_disk_content: DocumentSetter<FileFingerprint>,
     /// Tells the view whether it is on screen.
@@ -145,6 +153,8 @@ impl DocumentEntry {
     pub fn new<V: DocumentView>(view: &Entity<V>, app: &App) -> Self {
         let dirty_view = view.clone();
         let save_view = view.clone();
+        let written_view = view.clone();
+        let renewed_view = view.clone();
         let followed_view = view.clone();
         let caret_view = view.clone();
         let line_view = view.clone();
@@ -167,6 +177,8 @@ impl DocumentEntry {
             loss_on_closing: reader_in_app(view, V::loss_on_closing),
             state: reader_in_app(view, V::state),
             save: Rc::new(move |decided, save_app| save_view.update(save_app, |saved, context| saved.save_over(decided, context))),
+            save_as: Rc::new(move |target, save_app| written_view.update(save_app, |written, context| written.save_as(target, context))),
+            renew: Rc::new(move |renew_app| Self::new(&renewed_view, renew_app)),
             set_disk_content: setter(view, V::set_disk_content),
             set_visibility: setter(view, V::set_visibility),
             is_loading: reader(view, V::is_loading),
@@ -352,6 +364,26 @@ impl DocumentEntry {
             }
             outcome
         })
+    }
+
+    /// Starts writing the document to the file of `target` ([`DocumentView::save_as`]), unless one of the two is closed to whoever wants that. Rustide does not
+    /// end while it is written (EXITING-011).
+    pub(crate) fn save_as(&self, target: SaveTarget, app: &mut App) -> Task<Result<DocumentSaveAs, String>> {
+        if let Err(refusal) = self.check_access(app).and_then(|()| FileAccess::now(app).check(&target.path, None)) {
+            return Task::ready(Err(refusal));
+        }
+        let under_way = Self::saves(app).begin();
+        let writing = (self.save_as)(target, app);
+        app.spawn(async move |_| {
+            let outcome = writing.await;
+            drop(under_way);
+            outcome
+        })
+    }
+
+    /// Returns the entry of the same document as it is now, after it became that of another file.
+    pub(crate) fn renewed(&self, app: &App) -> Self {
+        (self.renew)(app)
     }
 
     /// Records that saving may replace the content of the file with the fingerprint `fingerprint` from now on, and no other

@@ -30,6 +30,13 @@ pub enum DocumentWellEvent {
     Closed(PathBuf),
     /// The document at this path was closed with unsaved changes, which are gone now. [`Self::Closed`] follows.
     ChangesDiscarded(PathBuf),
+    /// An open document is that of another file now (FILECMD-049).
+    PathChanged {
+        /// Its path before.
+        from: PathBuf,
+        /// Its path from now on.
+        to: PathBuf,
+    },
 }
 
 /// An open document.
@@ -282,6 +289,26 @@ impl DocumentWell {
         if !closed.is_empty() {
             self.forget(&closed, context);
         }
+    }
+
+    /// Puts `renewed` in the place of the entry of the same document, which has another path now: its tab stays where it is, pinned or not, and as recently
+    /// used (FILECMD-049). The caller has checked that no other document has the path.
+    pub(crate) fn replace(&mut self, renewed: DocumentEntry, context: &mut Context<'_, Self>) {
+        let to = renewed.path().to_path_buf();
+        let color = renewed.is_file_document().then(|| self.coloring.color_of(&to, context)).flatten();
+        let view = renewed.view().entity_id();
+        let followed = Self::follow(renewed, context);
+        let Some(document) = self.documents.iter_mut().find(|document| document.entry.view().entity_id() == view) else { return };
+        let from = document.entry.path().to_path_buf();
+        *document = OpenDocument { is_pinned: document.is_pinned, last_use: document.last_use, color, ..followed };
+        for path in self.recent.iter_mut().chain(&mut self.drawn.hidden).chain(self.drawn.rows.iter_mut().flatten()) {
+            if *path == from {
+                path.clone_from(&to);
+            }
+        }
+        self.arrangement += 1;
+        context.emit(DocumentWellEvent::PathChanged { from, to });
+        context.notify();
     }
 
     /// Takes in that the documents `closed` were just taken out, and tells it. When the active one is among them, the one active before it is active again.

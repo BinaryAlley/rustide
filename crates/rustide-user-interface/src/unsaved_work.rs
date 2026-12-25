@@ -133,6 +133,7 @@ impl UnsavedWork {
     }
 
     /// Follows the documents that are open now. The copies of those that were closed go, since nobody closes unsaved changes without being asked (RECOVER-006).
+    /// A document that is that of another file now is followed anew, so that a copy says that file (FILECMD-049).
     fn follow_documents(&mut self, context: &mut Context<'_, Self>) {
         let well = self.documents.read(context);
         let arrangement = Some(well.arrangement());
@@ -141,7 +142,7 @@ impl UnsavedWork {
         }
         self.seen_arrangement = arrangement;
         let open: HashMap<EntityId, DocumentEntry> = well.documents().into_iter().map(|entry| (entry.view().entity_id(), entry.clone())).collect();
-        for (view, closed) in self.followed.extract_if(|view, _| !open.contains_key(view)) {
+        for (view, closed) in self.followed.extract_if(|view, known| open.get(view).is_none_or(|entry| entry.path() != known.entry.path())) {
             if closed.schedule.is_unsaved() {
                 self.keeper.remove(view);
             }

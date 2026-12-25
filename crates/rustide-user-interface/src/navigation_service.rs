@@ -158,6 +158,7 @@ impl NavigationService {
             let subscription = context.subscribe(documents, |this, _, event: &DocumentWellEvent, context| match event {
                 DocumentWellEvent::Closed(path) => this.changing(context, |changed| changed.history.remove_document(path)),
                 DocumentWellEvent::ChangesDiscarded(path) => DocumentEdits::report_discarded(context, path),
+                DocumentWellEvent::PathChanged { from, to } => this.changing(context, |changed| changed.history.rename_document(from, to)),
                 DocumentWellEvent::Activated(_) => {}
             });
             Self {

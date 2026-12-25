@@ -6,7 +6,7 @@ use futures_channel::oneshot;
 use gpui::{App, AppContext as _, Context, FocusHandle, Focusable, InteractiveElement as _, IntoElement, Render, SharedString, Styled as _, Task, Window, div};
 use rustide_commands::Guarded;
 use rustide_text::{ByteOffset, LineIndex, TextChange, TextPosition, TextSnapshot, TextVersion};
-use rustide_user_interface::{DocumentSave, DocumentView, NavigationService, READ_PROGRAM_OUTPUT};
+use rustide_user_interface::{DocumentSave, DocumentSaveAs, DocumentView, NavigationService, READ_PROGRAM_OUTPUT, SaveTarget};
 use rustide_workspace::FileFingerprint;
 use serde_json::{Value, json};
 
@@ -36,6 +36,8 @@ pub(crate) struct FakeDocumentView {
     pub(crate) caret: TextPosition,
     /// The text of its lines, from the first.
     pub(crate) lines: Vec<String>,
+    /// The text that it has as a whole, which it can only be saved under another name with; `None` when it has none.
+    pub(crate) text: Option<TextSnapshot>,
 }
 
 impl FakeDocumentView {
@@ -54,6 +56,7 @@ impl FakeDocumentView {
             focus_handle: context.focus_handle(),
             caret: TextPosition::new(LineIndex::new(0), ByteOffset::new(0)),
             lines: Vec::new(),
+            text: None,
         }
     }
 }
@@ -113,6 +116,27 @@ impl DocumentView for FakeDocumentView {
         self.disk_mark = None;
         let saving = self.save(context);
         context.background_spawn(async move { saving.await.map(|()| DocumentSave::Saved) })
+    }
+
+    fn save_as(&mut self, target: SaveTarget, context: &mut Context<'_, Self>) -> Task<Result<DocumentSaveAs, String>> {
+        if !target.may_replace && target.path.exists() {
+            return Task::ready(Ok(DocumentSaveAs::FileExists));
+        }
+        let view = context.entity();
+        let taken = move |app: &mut App| {
+            view.update(app, |taken, taken_context| {
+                taken.path = target.path;
+                taken.is_file = true;
+                taken.is_dirty = false;
+                taken.saves += 1;
+                taken_context.notify();
+            });
+        };
+        Task::ready(self.save_outcome.clone().map(|()| DocumentSaveAs::Written(Box::new(taken))))
+    }
+
+    fn text_snapshot(&self) -> Option<TextSnapshot> {
+        self.text.clone()
     }
 
     fn state(&self, _app: &App) -> Value {

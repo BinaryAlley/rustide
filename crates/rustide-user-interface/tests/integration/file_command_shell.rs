@@ -15,7 +15,7 @@ use gpui::{
     VisualTestContext, Window, div,
 };
 use rustide_commands::{Command, CommandArguments, CommandId, CommandOutcome};
-use rustide_text::{ByteOffset, LineIndex, TextPosition};
+use rustide_text::{ByteOffset, LineIndex, TextPosition, TextSnapshot, TextVersion};
 use rustide_theme::Theme;
 use rustide_user_interface::{
     ActiveTheme, CommandDispatcher, DockSide, DockingService, DocumentEditorFactory, DocumentEntry, DocumentWell, FloatingHost, MainWindow, SHOW_TOOL_WINDOW,
@@ -152,6 +152,29 @@ impl FileCommandShell {
         let path = env::temp_dir().join(name);
         self.run("file.open-file", &[("path", &path.to_string_lossy())]);
         path
+    }
+
+    /// Opens a changed document called `name` with a text that has no file, as one that comes back after a crash, and returns its identifier.
+    pub(crate) fn open_new(&self, name: &str) -> PathBuf {
+        let identifier = env::temp_dir().join("new-documents").join(name);
+        self.context.update(|app| {
+            let view = app.new(|view_context| FakeDocumentView {
+                is_file: false,
+                is_dirty: true,
+                text: Some(TextSnapshot::new("new", TextVersion::default())),
+                ..FakeDocumentView::new(&identifier, view_context)
+            });
+            self.created.borrow_mut().push(view.clone());
+            let entry = DocumentEntry::new(&view, app);
+            self.documents.update(app, |well, context| well.open(entry, context));
+        });
+        self.context.run_until_parked();
+        identifier
+    }
+
+    /// Gives the document at `path` the text `text`, without reporting an edit.
+    pub(crate) fn give_text(&self, path: &Path, text: &str) {
+        self.update_document(path, |view| view.text = Some(TextSnapshot::new(text, TextVersion::default())));
     }
 
     /// Gives the document at `path` unsaved changes.

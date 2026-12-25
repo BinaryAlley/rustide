@@ -287,7 +287,7 @@ Everything here is decision, 2026-12-25, where nothing else is said.
   the chosen file is the document's own, it is an ordinary save, with its question (OUTSIDE-040).
 - **FILECMD-049** — **Afterwards the document is that of the new file**, in the same tab, at the same place, with its carets
   and with everything that can be undone:
-  - the tab's name, color and tooltip, the window title and shell.documents say so, and it has no unsaved changes;
+  - the tab's name, color and tooltip, the window title and `shell.documents` say so, and it has no unsaved changes;
   - the ending of the new name decides the language: coloring, regions, completion and everything else of it;
   - changes from outside are looked for in the new file, and no longer in the old one;
   - its breakpoints are in the new file, at the same statements, and none are left in the old one, whose text they do not
@@ -303,7 +303,7 @@ Everything here is decision, 2026-12-25, where nothing else is said.
   "Save" in the questions before a document, the solution or Rustide closes. Several come one dialog after the other, after the
   documents that have a file. Canceling the dialog cancels the closing: everything that is still open stays open, and what
   was saved before stays saved. Builds leave such a document alone (BUILD-020).
-- **FILECMD-052** — **Agents never get the dialog.** ile.save-as takes the parameter path, an absolute path; an agent that
+- **FILECMD-052** — **Agents never get the dialog.** `file.save-as` takes the parameter `path`, an absolute path; an agent that
   leaves it out is refused.
   - The path has to be in a folder that the agent may use, as for saving (MCPOPTIONS-054, MCPOPTIONS-059), and so does the
     document's own file. A new document of the user without a file is not the agent's to save.
