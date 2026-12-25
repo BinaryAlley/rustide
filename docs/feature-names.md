@@ -12,4 +12,5 @@ Solution Explorer, Error List or Output are used as they are and are not listed.
 | Live Analysis | The source of Error List entries found while the user types, as opposed to a build. |
 | Output Coloring | The colors of the lines in the Output window, with the user's own patterns, and the time stamps and build actions that come with them. |
 | Memory Profiler | The document that takes snapshots of the objects of a running program, compares them and shows what keeps an object in memory. |
+| Recovering unsaved work | The copies of documents with unsaved changes, and the dialog that offers them after a crash. "AutoRecover" is only the label of its settings. |
 | Code Coverage | The marks, the tool window and the options that show which lines ran in the last test run. |
