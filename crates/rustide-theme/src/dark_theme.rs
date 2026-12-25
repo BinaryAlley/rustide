@@ -355,6 +355,8 @@ const fn dark_colors() -> ThemeColors {
         next_statement_fill: ThemeColor::rgb(0xC5, 0xC8, 0x70),                 // THEMEDARK-312
         next_statement_text: ThemeColor::rgb(0x00, 0x00, 0x00),                 // THEMEDARK-312
         other_call_fill: ThemeColor::rgb(0x4E, 0x4E, 0x4E),                     // THEMEDARK-312
+        current_call_fill: ThemeColor::rgb(0x71, 0x92, 0x8E),                   // THEMEDARK-720
+        current_call_text: ThemeColor::rgb(0x00, 0x00, 0x00),                   // THEMEDARK-720
         breakpoint_fill: ThemeColor::rgb(0x76, 0x2C, 0x2C),                     // THEMEDARK-309
         breakpoint_text: ThemeColor::rgb(0xFF, 0xFF, 0xFF),                     // THEMEDARK-309
         breakpoint_caret_fill: ThemeColor::rgb(0x7C, 0x3B, 0x3B),               // THEMEDARK-309
@@ -717,6 +719,9 @@ const fn dark_metrics() -> ThemeMetrics {
         breakpoints_file_width: LogicalPixels::new(300.0),
         breakpoints_search_box_width: LogicalPixels::new(296.0),
         breakpoints_dialog_width: LogicalPixels::new(790.0),
+        call_stack_mark_width: LogicalPixels::new(17.0),
+        call_stack_language_width: LogicalPixels::new(120.0),
+        call_stack_search_box_width: LogicalPixels::new(222.0),
         variables_name_width: LogicalPixels::new(618.0),
         variables_value_width: LogicalPixels::new(930.0),
         variables_search_box_width: LogicalPixels::new(222.0),

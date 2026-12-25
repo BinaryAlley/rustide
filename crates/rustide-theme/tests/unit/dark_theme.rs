@@ -545,12 +545,14 @@ fn dark_theme_when_called_should_draw_the_peek_view_with_its_measured_values() {
 #[test]
 fn dark_theme_when_called_should_mark_a_debugging_session_with_its_measured_values() {
     // Arrange
-    let cases: [(&str, ColorToken, ThemeColor); 5] = [
+    let cases: [(&str, ColorToken, ThemeColor); 7] = [
         ("THEMEDARK-620 time after the next statement", |colors| colors.line_note_text, ThemeColor::rgb(0x96, 0x96, 0x96)),
         ("THEMEDARK-308 status bar during a debugging session", |colors| colors.status_bar_debugging_fill, ThemeColor::rgb(0x86, 0x1B, 0x2D)),
         ("THEMEDARK-312 next statement", |colors| colors.next_statement_fill, ThemeColor::rgb(0xC5, 0xC8, 0x70)),
         ("THEMEDARK-312 text of the next statement", |colors| colors.next_statement_text, ThemeColor::rgb(0x00, 0x00, 0x00)),
         ("THEMEDARK-312 call of another frame", |colors| colors.other_call_fill, ThemeColor::rgb(0x4E, 0x4E, 0x4E)),
+        ("THEMEDARK-720 call of the current frame", |colors| colors.current_call_fill, ThemeColor::rgb(0x71, 0x92, 0x8E)),
+        ("THEMEDARK-720 text of that call", |colors| colors.current_call_text, ThemeColor::rgb(0x00, 0x00, 0x00)),
     ];
 
     // Act

@@ -279,6 +279,18 @@ fn dark_when_called_should_size_the_results_of_go_to_implementation_as_measured(
     assert!(metrics.symbol_results_project_width > metrics.find_results_number_width);
 }
 
+/// Covers THEMEDARK-721: the column for the marks of the Call Stack is as wide as measured and holds one icon, and Language is narrower than what Name gets.
+#[test]
+fn dark_when_called_should_size_the_call_stack_as_measured() {
+    // Act
+    let metrics = Theme::dark().metrics;
+
+    // Assert
+    assert_eq!(metrics.call_stack_mark_width, LogicalPixels::new(17.0));
+    assert_eq!(metrics.call_stack_search_box_width, LogicalPixels::new(222.0));
+    assert!(metrics.call_stack_mark_width < metrics.call_stack_language_width, "the marks need the least room");
+}
+
 /// Covers THEMEDARK-640 to THEMEDARK-642: the columns and the boxes of Exception Settings are as wide as measured, and the box of a row fits the row.
 #[test]
 fn dark_when_called_should_size_exception_settings_as_measured() {

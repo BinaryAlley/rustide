@@ -666,6 +666,12 @@ pub struct ThemeMetrics {
     pub breakpoints_search_box_width: LogicalPixels,
     /// The dialogs of the Breakpoints window (THEMEDARK-662).
     pub breakpoints_dialog_width: LogicalPixels,
+    /// The column of the Call Stack with the marks at the left of a row; Name has what is left (THEMEDARK-721, as the two below).
+    pub call_stack_mark_width: LogicalPixels,
+    /// Its column Language.
+    pub call_stack_language_width: LogicalPixels,
+    /// The search box in its toolbar.
+    pub call_stack_search_box_width: LogicalPixels,
     /// The column Name of the windows with variables; Type has what is left (THEMEDARK-700).
     pub variables_name_width: LogicalPixels,
     /// Their column Value.

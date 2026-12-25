@@ -663,6 +663,10 @@ pub struct ThemeColors {
     pub next_statement_text: ThemeColor,
     /// The fill behind the call of each other frame on the stack of a paused program (THEMEDARK-312).
     pub other_call_fill: ThemeColor,
+    /// The fill behind the call of the current frame, when that is not the newest one (THEMEDARK-720).
+    pub current_call_fill: ThemeColor,
+    /// The text of that call (THEMEDARK-720).
+    pub current_call_text: ThemeColor,
     /// The fill behind a statement with a breakpoint (THEMEDARK-309).
     pub breakpoint_fill: ThemeColor,
     /// The text of a statement with a breakpoint (THEMEDARK-309).
