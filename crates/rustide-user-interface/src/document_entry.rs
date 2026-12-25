@@ -12,7 +12,6 @@ use gpui::{AnyView, App, Context, Entity, FocusHandle, Global, SharedString, Sub
 use rustide_editor::{PreparedChange, StepId, TextToChange};
 use rustide_platform::PathDestination;
 use rustide_text::{EncodingDetection, LineIndex, ReversibleEdits, TextPosition, TextSnapshot};
-use rustide_text::{LineIndex, ReversibleEdits, TextPosition, TextSnapshot};
 use rustide_workspace::DocumentPlace;
 use serde_json::Value;
 

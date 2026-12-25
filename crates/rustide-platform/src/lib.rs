@@ -111,9 +111,9 @@ pub use path_destination::{DISKS_USUALLY_IGNORE_CASE, PathDestination, is_in_rus
 pub use path_from_bytes::path_from_bytes;
 pub use path_set::PathSet;
 pub use path_spelling::{is_same_path, plain_path, plain_path_on_disk, small_letter};
-pub use process_meter::ProcessMeter;
 pub use private_file::write_private_file;
 pub use private_folder::create_private_folder;
+pub use process_meter::ProcessMeter;
 pub use process_tree::{ProcessStreams, ProcessTree};
 pub use process_usage::ProcessUsage;
 pub use processor_count::processor_count;

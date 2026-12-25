@@ -28,8 +28,8 @@ use rustide_test_explorer::{TestExplorerOptions, register_test_explorer};
 use rustide_text::TextEncoding;
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, DockingService, DocumentWell, ExitProgress, FloatingHost, LanguageHost, MainWindow, ProgramIcon, SolutionDocuments, SolutionService, StatusMessage,
-    SystemEncoding, WindowLayout, exit_progress, exit_rustide, install_key_bindings, program_window_options, register_application_menu_entry,
+    ActiveTheme, DockingService, DocumentWell, ExitProgress, FloatingHost, LanguageHost, MainWindow, ProgramIcon, SolutionDocuments, SolutionService,
+    StatusMessage, SystemEncoding, WindowLayout, exit_progress, exit_rustide, install_key_bindings, program_window_options, register_application_menu_entry,
     register_docking_commands, register_documents_page, register_environment_general_page, register_mcp, register_shell_commands, register_shell_states,
     register_unfinished_saves,
 };

@@ -18,8 +18,8 @@ mod local_state_folder;
 #[cfg(windows)]
 mod named_files;
 mod new_file_bytes;
-mod process_meter;
 mod private_file;
+mod process_meter;
 mod process_tree;
 mod recycle_bin;
 mod runtime_programs;
