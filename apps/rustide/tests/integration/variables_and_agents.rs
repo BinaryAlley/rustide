@@ -24,7 +24,7 @@ const READING_COMMANDS: [&str; 6] =
     ["variables.select-row", "variables.toggle-row", "variables.select-all", "variables.collapse-parent", "variables.copy", "variables.copy-value"];
 
 /// The fields of the state of a window that an agent without the permission to read may get (VARIABLES-070).
-const OPEN_FIELDS: [&str; 6] = ["isShown", "toolbar", "columns", "columnWidths", "isHexadecimal", "withheld"];
+const OPEN_FIELDS: [&str; 7] = ["isShown", "toolbar", "columns", "columnWidths", "areHeadingsDimmed", "isHexadecimal", "withheld"];
 
 /// What the clipboard holds before an agent does something.
 const COPIED_BEFORE: &str = "copied before";
