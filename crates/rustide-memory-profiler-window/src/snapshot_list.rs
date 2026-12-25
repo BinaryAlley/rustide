@@ -1,14 +1,15 @@
 //! The [`SnapshotList`] type.
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Div, Entity, Focusable as _, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    SharedString, StatefulInteractiveElement as _, Styled, Subscription, Window, div, prelude::FluentBuilder as _, relative,
+    AnyElement, App, AppContext as _, Context, Div, Entity, FocusHandle, Focusable, FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent,
+    MouseButton, MouseDownEvent, ParentElement as _, Pixels, Point, Render, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled, Subscription,
+    Window, div, point, prelude::FluentBuilder as _, relative,
 };
-use rustide_commands::{CommandArguments, CommandId};
+use rustide_commands::{CommandArguments, CommandId, MenuCommandRow, MenuItem};
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, CommandDispatcher, TextField, TextFieldEvent, ToolbarButton, ToolbarItem, check_box, command_tooltip, dialog_text_field_style, group_digits,
-    icon, to_color, to_pixels, tool_window_toolbar,
+    ActiveTheme, CommandDispatcher, MenuPopup, MenuPopupEvent, TextField, TextFieldEvent, ToolbarButton, ToolbarItem, check_box, command_tooltip,
+    dialog_text_field_style, group_digits, icon, is_context_menu_key, to_color, to_pixels, tool_window_toolbar,
 };
 use rustide_workspace::{MemorySnapshot, MemorySnapshotId, MemorySnapshotState};
 
@@ -17,7 +18,7 @@ use crate::{
     profiler_commands::run_later,
     snapshot_commands::{
         BEGIN_RENAME, CANCEL_RENAME, CANCEL_SNAPSHOT, CHOOSE_SNAPSHOT, CLEAR_COMPARISON, COMPARE, DELETE_SNAPSHOT, OPEN_SNAPSHOT, RENAME_SNAPSHOT,
-        TAKE_SNAPSHOT, WORK_OUT_RETAINED_SIZES,
+        SELECT_SNAPSHOT, TAKE_SNAPSHOT, WORK_OUT_RETAINED_SIZES,
     },
     snapshot_facts::{SnapshotSizes, left_out_text, problem_text, progress_text, sizes_before, standstill_text},
 };
@@ -29,6 +30,16 @@ pub(crate) struct SnapshotList {
     analysis: Entity<MemoryAnalysis>,
     /// The box in which a name is being changed, with the snapshot that has it.
     renaming: Option<NameBox>,
+    /// The snapshot that was selected when the list was drawn last, to bring the tile of another one into view.
+    selected: Option<MemorySnapshotId>,
+    /// How far the list is scrolled.
+    scroll: ScrollHandle,
+    /// The open menu of a tile and the subscription to its events.
+    menu: Option<(Entity<MenuPopup>, Subscription)>,
+    /// Where the menu was asked for. It is opened at the next render, where a window is at hand.
+    pending_menu: Option<Point<Pixels>>,
+    /// The focus handle.
+    focus_handle: FocusHandle,
     /// The subscription that draws the list again when the analysis changes.
     _observation: Subscription,
 }
@@ -57,7 +68,91 @@ impl SnapshotList {
     /// Creates the list of the snapshots of `analysis`.
     pub(crate) fn new(analysis: &Entity<MemoryAnalysis>, context: &mut Context<'_, Self>) -> Self {
         let observation = context.observe(analysis, |_, _, observer_context| observer_context.notify());
-        Self { analysis: analysis.clone(), renaming: None, _observation: observation }
+        Self {
+            analysis: analysis.clone(),
+            renaming: None,
+            selected: None,
+            scroll: ScrollHandle::new(),
+            menu: None,
+            pending_menu: None,
+            focus_handle: context.focus_handle(),
+            _observation: observation,
+        }
+    }
+
+    /// Selects the open snapshot, or else the first, when none is selected, because the list gets the keyboard (MEMPROF-049).
+    pub(crate) fn select_any(&self, app: &mut App) {
+        let analysis = self.analysis.read(app);
+        let first = || analysis.snapshots().first().map(MemorySnapshot::id);
+        if let Some(id) = analysis.opened().or_else(first).filter(|_| analysis.selected_snapshot().is_none()) {
+            run_later(SELECT_SNAPSHOT, of(id), app);
+        }
+    }
+
+    /// Returns the place of the selected snapshot in the list.
+    fn selected_place(&self, app: &App) -> Option<usize> {
+        let analysis = self.analysis.read(app);
+        let selected = analysis.selected_snapshot()?;
+        analysis.snapshots().iter().position(|snapshot| snapshot.id() == selected)
+    }
+
+    /// Does what the pressed key means for the tiles by the command for it (MEMPROF-049). The keys of the box for a name are its own.
+    fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, context: &mut Context<'_, Self>) {
+        let keystroke = &event.keystroke;
+        if !self.focus_handle.is_focused(window) {
+            return;
+        }
+        let place = self.selected_place(context);
+        if is_context_menu_key(keystroke) {
+            let tile = place.and_then(|selected| self.scroll.bounds_for_item(selected));
+            self.pending_menu = tile.map(|bounds| point(bounds.left(), bounds.bottom().min(self.scroll.bounds().bottom())));
+            context.notify();
+        } else if !keystroke.modifiers.modified() {
+            let snapshots = self.analysis.read(context).snapshots();
+            let last = snapshots.len().saturating_sub(1);
+            let (command, target) = match keystroke.key.as_str() {
+                "up" => (SELECT_SNAPSHOT, Some(place.map_or(0, |selected| selected.saturating_sub(1)))),
+                "down" => (SELECT_SNAPSHOT, Some(place.map_or(0, |selected| selected.saturating_add(1).min(last)))),
+                "home" => (SELECT_SNAPSHOT, Some(0)),
+                "end" => (SELECT_SNAPSHOT, Some(last)),
+                "enter" => (OPEN_SNAPSHOT, place),
+                "space" => (CHOOSE_SNAPSHOT, place),
+                "delete" => (DELETE_SNAPSHOT, place),
+                _ => return,
+            };
+            if let Some(snapshot) = target.and_then(|wanted| snapshots.get(wanted)) {
+                run_later(command, of(snapshot.id()), context);
+            }
+        } else {
+            return;
+        }
+        context.stop_propagation();
+    }
+
+    /// Opens the menu of the selected snapshot at `position` in the window.
+    fn open_menu(&mut self, position: Point<Pixels>, window: &mut Window, context: &mut Context<'_, Self>) {
+        let analysis = self.analysis.read(context);
+        let Some(snapshot) = analysis.selected_snapshot().and_then(|id| analysis.snapshot(id).ok()) else { return };
+        let items = tile_menu(snapshot, analysis.is_chosen(snapshot.id()));
+        let popup = context.new(|popup_context| MenuPopup::new(items, position, window, popup_context));
+        let subscription = context.subscribe(&popup, |this, _, event: &MenuPopupEvent, popup_context| match event {
+            MenuPopupEvent::Dismissed => {
+                this.menu = None;
+                popup_context.notify();
+            }
+        });
+        self.menu = Some((popup, subscription));
+    }
+
+    /// Brings the tile of the selected snapshot into view when another one is selected than when the list was drawn last.
+    fn follow_selection(&mut self, app: &App) {
+        let selected = self.analysis.read(app).selected_snapshot();
+        if self.selected != selected {
+            self.selected = selected;
+            if let Some(place) = self.selected_place(app) {
+                self.scroll.scroll_to_item(place);
+            }
+        }
     }
 
     /// Opens or closes the box for a name, as the analysis wants it (MEMPROF-031).
@@ -95,11 +190,14 @@ impl SnapshotList {
     }
 
     /// Returns the tile of `snapshot`, compared with the sizes `before` it.
-    fn render_tile(&self, snapshot: &MemorySnapshot, before: Option<SnapshotSizes>, theme: &Theme, window: &Window, app: &App) -> AnyElement {
+    fn render_tile(&self, snapshot: &MemorySnapshot, before: Option<SnapshotSizes>, theme: &Theme, window: &Window, context: &Context<'_, Self>) -> AnyElement {
+        let app: &App = context;
         let (colors, metrics) = (&theme.colors, &theme.metrics);
         let id = snapshot.id();
         let analysis = self.analysis.read(app);
         let is_open = analysis.opened() == Some(id);
+        let is_selected = analysis.selected_snapshot() == Some(id);
+        let fill = if self.focus_handle.is_focused(window) { colors.highlight_fill } else { colors.unfocused_selection_fill };
         let sizes = SnapshotSizes::of(snapshot);
         let gap = to_pixels(metrics.list_cell_inset);
         let dim_line = |text: String| div().text_color(to_color(colors.text_secondary)).child(text);
@@ -115,6 +213,16 @@ impl SnapshotList {
             .border_b_1()
             .border_color(to_color(colors.pane_border))
             .when(is_open, |tile| tile.border_l_2().border_color(to_color(colors.tool_window_tab_frame)))
+            .when(is_selected, |tile| tile.bg(to_color(fill)))
+            .on_mouse_down(MouseButton::Left, move |_, _, press_app| run_later(SELECT_SNAPSHOT, of(id), press_app))
+            .on_mouse_down(
+                MouseButton::Right,
+                context.listener(move |this, event: &MouseDownEvent, _, press_context| {
+                    run_later(SELECT_SNAPSHOT, of(id), press_context);
+                    this.pending_menu = Some(event.position);
+                    press_context.notify();
+                }),
+            )
             .child(self.render_heading(snapshot, sizes.is_some(), theme, window, app))
             .children(sizes.map(|known| render_sizes(id, known, before, theme)))
             .children(snapshot.progress().map(|progress| {
@@ -184,6 +292,25 @@ impl SnapshotList {
         let row = div().debug_selector(|| "memory-profiler-choice".to_owned()).flex_none().flex().flex_col().gap(gap).p(gap);
         Some(row.border_t_1().border_color(to_color(theme.colors.pane_border)).children(rows).child(buttons).into_any_element())
     }
+}
+
+/// Returns the menu of the tile of `snapshot`, whose box is checked when it `is_chosen`: what the tile offers (MEMPROF-049).
+fn tile_menu(snapshot: &MemorySnapshot, is_chosen: bool) -> Vec<MenuItem> {
+    let can_open = snapshot.heap().is_some();
+    let id = snapshot.id().get().to_string();
+    let row = |command: CommandId, label: &'static str| MenuCommandRow::new(command).with_argument("snapshot", &id).with_label(label);
+    let is_missing_sizes = matches!(snapshot.state(), MemorySnapshotState::WithoutRetainedSizes { .. }) && snapshot.progress().is_none();
+    let work_out = is_missing_sizes.then(|| row(WORK_OUT_RETAINED_SIZES, "Work Out Anyway"));
+    let cancel = snapshot.progress().is_some().then(|| row(CANCEL_SNAPSHOT, "Cancel"));
+    let rows = [
+        Some(row(OPEN_SNAPSHOT, "Open").available_when(can_open)),
+        Some(row(CHOOSE_SNAPSHOT, "Compare").with_check_mark(is_chosen).available_when(can_open)),
+        Some(row(BEGIN_RENAME, "Rename")),
+        work_out,
+        cancel,
+        Some(row(DELETE_SNAPSHOT, "Delete")),
+    ];
+    rows.into_iter().flatten().map(MenuItem::CommandRow).collect()
 }
 
 /// Returns the argument that names the snapshot `id`.
@@ -270,19 +397,34 @@ fn render_change(change: Option<i64>, theme: &Theme) -> Option<Div> {
     Some(div().flex_none().text_color(to_color(color)).child(mark))
 }
 
+impl Focusable for SnapshotList {
+    fn focus_handle(&self, _app: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
 impl Render for SnapshotList {
     fn render(&mut self, window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
         self.follow_renaming(window, context);
+        self.follow_selection(context);
+        if let Some(position) = self.pending_menu.take() {
+            self.open_menu(position, window, context);
+        }
         let theme = ActiveTheme::of(context);
         let snapshots = self.analysis.read(context).snapshots();
         let tiles: Vec<AnyElement> =
             snapshots.iter().enumerate().map(|(place, snapshot)| self.render_tile(snapshot, sizes_before(snapshots, place), &theme, window, context)).collect();
         let hint = tiles.is_empty().then(|| div().p(to_pixels(theme.metrics.list_cell_inset)).child("No snapshot was taken yet."));
+        let list = div().id("memory-snapshots").flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.scroll).children(hint).children(tiles);
         div()
+            .id("memory-snapshots-page")
+            .track_focus(&self.focus_handle)
+            .on_key_down(context.listener(Self::key_down))
             .size_full()
             .flex()
             .flex_col()
-            .child(div().id("memory-snapshots").flex_1().min_h_0().overflow_y_scroll().children(hint).children(tiles))
+            .child(list)
             .children(self.render_choice(&theme, context))
+            .children(self.menu.as_ref().map(|(popup, _)| popup.clone()))
     }
 }

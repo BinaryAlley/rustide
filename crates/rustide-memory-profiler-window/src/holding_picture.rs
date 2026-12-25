@@ -4,7 +4,10 @@ use std::ops::Range;
 
 use rustide_editor::{to_count, to_float};
 
-use crate::holding_box::{HoldingBox, HoldingStretch};
+use crate::{
+    holding_box::{HoldingBox, HoldingStretch},
+    holding_spot::{HoldingDirection, HoldingSpot},
+};
 
 /// How many boxes of a long stretch are shown at each of its ends at first.
 const END_COUNT: usize = 20;
@@ -82,6 +85,37 @@ impl StretchParts {
         self.object_count.saturating_sub(self.left_out).saturating_add(usize::from(self.left_out > 0))
     }
 
+    /// Returns the place of the first object that is left out, when there is any.
+    pub(crate) const fn first_left_out(&self) -> usize {
+        self.first_count
+    }
+
+    /// Returns the row in which `spot` of this stretch is, which for an object that is left out is the one in its place.
+    const fn row_of(&self, spot: HoldingSpot) -> usize {
+        let place = match spot {
+            HoldingSpot::Object(object) => object.place,
+            HoldingSpot::LeftOut(_) => self.first_count,
+        };
+        if self.left_out == 0 || place < self.first_count {
+            return place;
+        }
+        // The row that stands for the others counts as one.
+        let behind = place.saturating_sub(self.first_count.saturating_add(self.left_out));
+        if place < self.first_count.saturating_add(self.left_out) { self.first_count } else { self.first_count.saturating_add(1).saturating_add(behind) }
+    }
+
+    /// Returns what can be selected in the row at `row` of `stretch`, which has these parts, if it has that row.
+    fn spot_at(&self, stretch: HoldingStretch, row: usize) -> Option<HoldingSpot> {
+        if row >= self.row_count() {
+            return None;
+        }
+        match self.item(stretch, row) {
+            PictureItem::Object(object) => Some(HoldingSpot::Object(object)),
+            PictureItem::LeftOut(..) => Some(HoldingSpot::LeftOut(stretch)),
+            PictureItem::Root(_) => None,
+        }
+    }
+
     /// Returns what the row at `row` of `stretch` is, which has these parts.
     const fn item(&self, stretch: HoldingStretch, row: usize) -> PictureItem {
         let place = if self.left_out == 0 || row < self.first_count {
@@ -145,6 +179,48 @@ impl HoldingPicture {
     /// Returns the middles of the ways from left to right.
     pub(crate) fn way_middles(&self) -> impl Iterator<Item = f32> {
         (0..self.ways.len()).map(|place| self.way_left(place) + self.sizes.box_width / 2.0)
+    }
+
+    /// Returns the parts of `stretch`, if there is one.
+    fn parts_of(&self, stretch: HoldingStretch) -> Option<&StretchParts> {
+        match stretch {
+            HoldingStretch::Shared => Some(&self.shared),
+            HoldingStretch::Way(place) => self.ways.get(place),
+        }
+    }
+
+    /// Returns the left and the top edge of `spot`, if its stretch is there.
+    pub(crate) fn corner_of(&self, spot: HoldingSpot) -> Option<(f32, f32)> {
+        let below = to_float(self.parts_of(spot.stretch())?.row_of(spot)) * self.step();
+        Some(match spot.stretch() {
+            HoldingStretch::Shared => (self.shared_left(), below),
+            HoldingStretch::Way(place) => (self.way_left(place), self.ways_top() + below),
+        })
+    }
+
+    /// Returns what an arrow key selects that goes from `spot` in `direction`, or `None` when there is nothing (MEMPROF-069).
+    pub(crate) fn next(&self, spot: HoldingSpot, direction: HoldingDirection) -> Option<HoldingSpot> {
+        let (stretch, parts) = (spot.stretch(), self.parts_of(spot.stretch())?);
+        let row = parts.row_of(spot);
+        let in_way = |place: usize| self.ways.get(place)?.spot_at(HoldingStretch::Way(place), row);
+        match (direction, stretch) {
+            (HoldingDirection::Up, HoldingStretch::Way(_)) if row == 0 => self.shared.spot_at(HoldingStretch::Shared, self.shared.row_count().checked_sub(1)?),
+            (HoldingDirection::Up, _) => parts.spot_at(stretch, row.checked_sub(1)?),
+            (HoldingDirection::Down, _) => {
+                let below = parts.spot_at(stretch, row.saturating_add(1));
+                below.or_else(|| self.nearest_way().filter(|_| stretch == HoldingStretch::Shared))
+            }
+            (HoldingDirection::Left, HoldingStretch::Way(place)) => (0..place).rev().find_map(in_way),
+            (HoldingDirection::Right, HoldingStretch::Way(place)) => (place.saturating_add(1)..self.ways.len()).find_map(in_way),
+            (HoldingDirection::Left | HoldingDirection::Right, HoldingStretch::Shared) => None,
+        }
+    }
+
+    /// Returns the first box of the way that is nearest to the middle, of those that have any, and of two equally near ones that of the left one.
+    fn nearest_way(&self) -> Option<HoldingSpot> {
+        let end = self.ways.len().saturating_sub(1);
+        let first_boxes = self.ways.iter().enumerate().filter_map(|(place, way)| Some((place, way.spot_at(HoldingStretch::Way(place), 0)?)));
+        first_boxes.min_by_key(|(place, _)| place.saturating_mul(2).abs_diff(end)).map(|(_, spot)| spot)
     }
 
     /// Returns what is at least partly between the heights `visible`, with the arrows that lead to it.

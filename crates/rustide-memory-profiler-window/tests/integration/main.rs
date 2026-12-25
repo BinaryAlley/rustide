@@ -2,6 +2,7 @@
 
 mod going_to_source;
 mod held_objects;
+mod keyboard;
 mod memory_profiler_service;
 mod profiler_limits_for_agents;
 mod profiler_limits_shell;

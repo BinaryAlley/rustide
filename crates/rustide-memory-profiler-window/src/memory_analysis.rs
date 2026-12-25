@@ -60,6 +60,8 @@ pub(crate) struct MemoryAnalysis {
     chosen: Vec<MemorySnapshotId>,
     /// The snapshot whose name is being changed.
     renaming: Option<MemorySnapshotId>,
+    /// The snapshot whose tile is selected (MEMPROF-049).
+    selected: Option<MemorySnapshotId>,
     /// The snapshot whose types and objects are shown.
     opened: Option<MemorySnapshotId>,
     /// What is in view.
@@ -90,6 +92,7 @@ impl MemoryAnalysis {
             session: None,
             chosen: Vec::new(),
             renaming: None,
+            selected: None,
             opened: None,
             view: Some(ProfilerView::Table(TableKind::Programs)),
             tables,
@@ -370,6 +373,22 @@ impl MemoryAnalysis {
         Ok(())
     }
 
+    /// Returns the snapshot whose tile is selected.
+    pub(crate) const fn selected_snapshot(&self) -> Option<MemorySnapshotId> {
+        self.selected
+    }
+
+    /// Selects the tile of the snapshot `id` (MEMPROF-049).
+    ///
+    /// # Errors
+    ///
+    /// Returns that there is no such snapshot.
+    pub(crate) fn select_snapshot(&mut self, id: MemorySnapshotId, context: &mut Context<'_, Self>) -> Result<(), String> {
+        self.selected = Some(self.snapshot(id)?.id());
+        context.notify();
+        Ok(())
+    }
+
     /// Returns the snapshot whose name is being changed.
     pub(crate) const fn renaming(&self) -> Option<MemorySnapshotId> {
         self.renaming
@@ -618,6 +637,9 @@ impl MemoryAnalysis {
         let memory = &session.memory;
         self.chosen.retain(|id| memory.snapshot(*id).is_some());
         self.renaming = self.renaming.filter(|id| memory.snapshot(*id).is_some());
+        // A later snapshot has a larger number, so this is the one behind the selected one when that is gone.
+        let ids = || memory.snapshots().iter().map(MemorySnapshot::id);
+        self.selected = self.selected.and_then(|id| ids().find(|other| *other >= id).or_else(|| ids().next_back()));
         let heap = self.opened.and_then(|id| memory.snapshot(id)).and_then(MemorySnapshot::heap).cloned();
         let comparison = memory.comparison();
         let has_comparison = comparison.is_some();
@@ -733,7 +755,8 @@ impl MemoryAnalysis {
     fn snapshots_state(&self) -> Value {
         let snapshots = self.snapshots();
         let states = snapshots.iter().enumerate().map(|(place, snapshot)| {
-            let marks = SnapshotMarks { is_chosen: self.is_chosen(snapshot.id()), is_renaming: self.renaming == Some(snapshot.id()) };
+            let id = snapshot.id();
+            let marks = SnapshotMarks { is_chosen: self.is_chosen(id), is_renaming: self.renaming == Some(id), is_selected: self.selected == Some(id) };
             snapshot_state(snapshot, sizes_before(snapshots, place), marks)
         });
         states.collect()

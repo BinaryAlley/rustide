@@ -1,13 +1,13 @@
 //! The [`TableView`] type.
 
 use gpui::{
-    AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Point, Render,
-    SharedString, Styled as _, Subscription, Window, div,
+    App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Point,
+    Render, SharedString, Styled as _, Subscription, Window, div,
 };
 use rustide_commands::{CommandArguments, CommandId, MenuItem};
 use rustide_user_interface::{
     ActiveTheme, ColumnList, ColumnListEvent, ColumnListLook, ColumnListPointerEvent, ColumnSorting, MenuPopup, MenuPopupEvent, SortDirection, TextField,
-    TextFieldEvent, ToolbarButton, ToolbarItem, ToolbarSearchBox, command_tooltip, dialog_text_field_style, tool_window_toolbar,
+    TextFieldEvent, ToolbarButton, ToolbarItem, ToolbarSearchBox, command_tooltip, dialog_text_field_style, is_context_menu_key, tool_window_toolbar,
 };
 
 use crate::{
@@ -80,6 +80,11 @@ impl TableView {
             focus_handle,
             _subscriptions: subscriptions,
         }
+    }
+
+    /// Returns the focus handle of the filter box.
+    pub(crate) fn filter_focus(&self, app: &App) -> FocusHandle {
+        self.filter_field.focus_handle(app)
     }
 
     /// Shows in the box what the table in view is filtered by, when a command or another view changed it.
@@ -172,11 +177,19 @@ impl TableView {
         self.list.update(context, |list, list_context| list.set_context_menu_open(true, list_context));
     }
 
-    /// Passes a key pressed in the table, but not in its filter box, on to the list.
+    /// Handles a key pressed in the table, but not in its filter box: those that open the menu of the selected row (MEMPROF-069), and the list has the others.
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, context: &mut Context<'_, Self>) {
-        if self.focus_handle.is_focused(window) && self.list.update(context, |list, list_context| list.key_down(event, list_context)) {
-            context.stop_propagation();
+        if !self.focus_handle.is_focused(window) {
+            return;
         }
+        if is_context_menu_key(&event.keystroke) {
+            let selected = self.analysis.read(context).table().and_then(ShownTable::selected);
+            self.pending_row_menu = selected.map(|key| self.list.read(context).menu_place(Some(key), context));
+            context.notify();
+        } else if !self.list.update(context, |list, list_context| list.key_down(event, list_context)) {
+            return;
+        }
+        context.stop_propagation();
     }
 
     /// Handles Esc in the filter box before the box gets it: it empties the box, and goes back to the list when that is empty (MEMPROF-062).
@@ -195,7 +208,7 @@ impl TableView {
 }
 
 /// Returns the controls of the row above a table of `kind`; `place` puts the box for the filter in it.
-pub(crate) fn table_items(kind: TableKind, place: impl FnOnce(ToolbarSearchBox) -> ToolbarSearchBox, app: &gpui::App) -> Vec<ToolbarItem> {
+pub(crate) fn table_items(kind: TableKind, place: impl FnOnce(ToolbarSearchBox) -> ToolbarSearchBox, app: &App) -> Vec<ToolbarItem> {
     let placeholder = match kind {
         TableKind::Programs => "Filter Programs",
         TableKind::Types | TableKind::Comparison => "Filter Types",
@@ -232,12 +245,12 @@ const fn opening(key: RowKey) -> Option<CommandId> {
 }
 
 /// Selects the row `key` by the command for it.
-fn select_row(key: RowKey, app: &mut gpui::App) {
+fn select_row(key: RowKey, app: &mut App) {
     run_later(SELECT_ROW, CommandArguments::default().with("row", key.text()), app);
 }
 
 impl Focusable for TableView {
-    fn focus_handle(&self, _app: &gpui::App) -> FocusHandle {
+    fn focus_handle(&self, _app: &App) -> FocusHandle {
         self.focus_handle.clone()
     }
 }

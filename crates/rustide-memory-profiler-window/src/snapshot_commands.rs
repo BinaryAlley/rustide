@@ -33,6 +33,8 @@ pub(crate) const BEGIN_RENAME: CommandId = CommandId::new("memory-profiler.begin
 pub(crate) const CANCEL_RENAME: CommandId = CommandId::new("memory-profiler.cancel-rename");
 /// Gives a snapshot another name (MEMPROF-031).
 pub(crate) const RENAME_SNAPSHOT: CommandId = CommandId::new("memory-profiler.rename-snapshot");
+/// Selects the tile of a snapshot (MEMPROF-049).
+pub(crate) const SELECT_SNAPSHOT: CommandId = CommandId::new("memory-profiler.select-snapshot");
 /// Checks the box of a snapshot for a comparison, or takes that back (MEMPROF-040).
 pub(crate) const CHOOSE_SNAPSHOT: CommandId = CommandId::new("memory-profiler.choose-snapshot");
 /// Compares the two chosen snapshots (MEMPROF-040).
@@ -172,8 +174,10 @@ fn register_taking(app: &mut App, service: &Entity<MemoryProfilerService>) -> Re
     Ok(())
 }
 
-/// Registers the commands for the names of snapshots.
+/// Registers the commands for the tiles of snapshots and the names in them.
 fn register_names(app: &mut App, service: &Entity<MemoryProfilerService>) -> Result<(), CommandError> {
+    let select = on_snapshot(service, MemoryAnalysis::select_snapshot);
+    register_reading(app, Command::new(SELECT_SNAPSHOT, "Select Memory Snapshot").with_parameters(SNAPSHOT_PARAMETERS), select)?;
     let begin = on_snapshot(service, MemoryAnalysis::begin_rename);
     let command = Command::new(BEGIN_RENAME, "Change Name of Memory Snapshot").with_icon("pencil").with_parameters(SNAPSHOT_PARAMETERS);
     register_reading(app, command, begin)?;

@@ -933,6 +933,7 @@ const DANGEROUS: &[(&str, &[PermissionNeed])] = &[
     ("memory-profiler.open-type", &[PermissionNeed::Always(&READ_PROGRAM_OUTPUT)]),
     ("memory-profiler.rename-snapshot", &[PermissionNeed::Always(&READ_PROGRAM_OUTPUT)]),
     ("memory-profiler.select-row", &[PermissionNeed::Always(&READ_PROGRAM_OUTPUT)]),
+    ("memory-profiler.select-snapshot", &[PermissionNeed::Always(&READ_PROGRAM_OUTPUT)]),
     ("memory-profiler.show-comparison", &[PermissionNeed::Always(&READ_PROGRAM_OUTPUT)]),
     ("memory-profiler.show-left-out", &[PermissionNeed::Always(&READ_PROGRAM_OUTPUT)]),
     ("memory-profiler.show-objects", &[PermissionNeed::Always(&READ_PROGRAM_OUTPUT)]),

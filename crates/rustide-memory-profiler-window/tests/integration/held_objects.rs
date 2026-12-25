@@ -15,14 +15,14 @@ use crate::{
 const CHAIN_LENGTH: u32 = 2_500;
 
 /// The address of the last object of the chain, which all others hold.
-const CHAIN_END: &str = "0x12000";
+pub(crate) const CHAIN_END: &str = "0x12000";
 
 /// The number of the type of the objects in the chain, as the runtime of the fixture tells it.
 const CHAIN_TYPE: u64 = 0x13;
 
 /// Returns the small heap with a chain of [`CHAIN_LENGTH`] objects more, each held by the one before it alone and the first by a local variable. The one at
 /// [`CHAIN_END`] is the last.
-fn chain_heap() -> Vec<FakeHeapStep> {
+pub(crate) fn chain_heap() -> Vec<FakeHeapStep> {
     // The chain runs from the highest address down, so that the end has the lowest.
     let address = |place: u32| ObjectAddress::new(0x12_000 + u64::from(CHAIN_LENGTH - 1 - place) * 0x20);
     let objects: Vec<ToldObject> = (0..CHAIN_LENGTH)
@@ -51,7 +51,7 @@ fn chain_heap() -> Vec<FakeHeapStep> {
 }
 
 /// Returns the shell with an open snapshot of a program whose runtime tells `steps`, in which the objects of the type in `row` are shown.
-fn with_objects_of(steps: &[FakeHeapStep], row: &str) -> ProfilerShell {
+pub(crate) fn with_objects_of(steps: &[FakeHeapStep], row: &str) -> ProfilerShell {
     let shell = profiling(steps);
     shell.run("memory-profiler.take-snapshot", &[]);
     shell.settle();
@@ -69,14 +69,14 @@ fn row_of(shell: &ProfilerShell, address: &str) -> String {
 }
 
 /// Opens the object at `address` of the table in view and waits until it is known what holds it.
-fn open_object(shell: &ProfilerShell, address: &str) -> CommandOutcome {
+pub(crate) fn open_object(shell: &ProfilerShell, address: &str) -> CommandOutcome {
     let outcome = shell.run("memory-profiler.open-object", &[("row", &row_of(shell, address))]);
     shell.wait_until(|waiting| waiting.state("/holding/state") == "found");
     outcome
 }
 
 /// Returns the shell with What Holds It for the array of the small heap, which two ways lead to.
-fn with_held_array() -> ProfilerShell {
+pub(crate) fn with_held_array() -> ProfilerShell {
     let shell = with_objects_of(&grown_heap(), "type-2");
     open_object(&shell, "0x3000");
     shell

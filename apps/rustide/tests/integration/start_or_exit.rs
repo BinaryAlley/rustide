@@ -22,7 +22,7 @@ fn start_desktop_or_exit_when_a_crash_has_left_a_heap_snapshot_should_delete_it(
     let context = TestAppContext::single();
     let folder = tempfile::tempdir().expect("a temporary folder can be created");
     let left = env::temp_dir().join(format!("rustide-heap-snapshot-{}-999999", process::id()));
-    fs::create_dir(&left).expect("a folder can be created");
+    fs::create_dir_all(&left).expect("a folder can be created");
 
     // Act
     context.update(|app| {

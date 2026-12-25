@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use crate::{
     holding_box::{HoldingBox, HoldingStretch},
     holding_picture::{HoldingPicture, OPENED_AT_ONCE, PictureSizes, StretchParts},
+    holding_spot::HoldingSpot,
     profiled_session::sentence,
     profiler_view::ProfilerView,
     root_text::RootText,
@@ -38,8 +39,8 @@ pub(crate) struct ShownObject {
     object: ObjectNumber,
     /// What is known of the paths to its roots.
     holding: Holding,
-    /// The selected box.
-    selected: HoldingBox,
+    /// The selected box, or the row in place of those that are left out.
+    selected: HoldingSpot,
     /// How many more boxes than at first are shown of a stretch, for those where the user asked for more.
     opened_counts: BTreeMap<HoldingStretch, usize>,
 }
@@ -97,7 +98,7 @@ impl HoldingRequest {
 impl ShownObject {
     /// Creates the view of `object` in `heap`. The paths are searched once [`Self::request`] gives something to search.
     pub(crate) const fn new(heap: KeptHeap, object: ObjectNumber) -> Self {
-        Self { heap, object, holding: Holding::Waiting, selected: HoldingBox::SUBJECT, opened_counts: BTreeMap::new() }
+        Self { heap, object, holding: Holding::Waiting, selected: HoldingSpot::Object(HoldingBox::SUBJECT), opened_counts: BTreeMap::new() }
     }
 
     /// Returns the object.
@@ -171,19 +172,27 @@ impl ShownObject {
         found.ok_or_else(|| format!("The drawing has no object {name}."))
     }
 
-    /// Returns the selected box.
-    pub(crate) const fn selected(&self) -> HoldingBox {
+    /// Returns the selected box, or the row in place of those that are left out.
+    pub(crate) const fn selected(&self) -> HoldingSpot {
         self.selected
     }
 
-    /// Selects the box that commands call `name` (MEMPROF-059).
+    /// Selects the box or the row that commands call `name` (MEMPROF-059, MEMPROF-069).
     ///
     /// # Errors
     ///
     /// Returns that there is none.
     pub(crate) fn select(&mut self, name: &str) -> Result<(), String> {
-        self.selected = self.find_box(name)?.0;
+        self.selected = match HoldingSpot::from_text(name) {
+            Some(HoldingSpot::LeftOut(stretch)) if self.left_out_of(stretch) > 0 => HoldingSpot::LeftOut(stretch),
+            _ => HoldingSpot::Object(self.find_box(name)?.0),
+        };
         Ok(())
+    }
+
+    /// Returns how many objects of `stretch` are left out.
+    fn left_out_of(&self, stretch: HoldingStretch) -> usize {
+        self.parts_of(stretch).map_or(0, |parts| parts.left_out)
     }
 
     /// Shows more boxes of the stretch that commands call `name`.
@@ -199,6 +208,10 @@ impl ShownObject {
         }
         let opened = self.opened_counts.entry(stretch).or_default();
         *opened = opened.saturating_add(OPENED_AT_ONCE);
+        if self.selected == HoldingSpot::LeftOut(stretch) {
+            // The selection stays where it is, which is at the first of those that are shown now.
+            self.selected = HoldingSpot::Object(HoldingBox { stretch, place: parts.first_left_out() });
+        }
         Ok(())
     }
 
@@ -254,9 +267,14 @@ impl ShownObject {
         self.heap.address_of(object).map_or_default(|address| format!("0x{address:X}"))
     }
 
-    /// Returns what the selected box is: the full name of its type, its address and its sizes (MEMPROF-059).
+    /// Returns what the selected box is: the full name of its type, its address and its sizes (MEMPROF-059), or for the row in place of others how many.
     pub(crate) fn selected_text(&self) -> Option<String> {
-        let object = self.object_in(self.selected)?;
+        let object = match self.selected {
+            HoldingSpot::Object(place) => self.object_in(place)?,
+            HoldingSpot::LeftOut(stretch) => {
+                return Some(format!("{} objects are left out here. Enter shows more of them.", group_digits(&self.left_out_of(stretch).to_string())));
+            }
+        };
         let (type_text, address) = (self.type_text(object)?, self.address_text(object));
         let bytes = group_digits(&self.heap.size_of(object).to_string());
         let retained = self.heap.retained_size_of(object).map_or_default(|size| format!(", Retained Bytes: {}", group_digits(&size.to_string())));

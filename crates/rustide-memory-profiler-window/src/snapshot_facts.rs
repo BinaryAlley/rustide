@@ -39,6 +39,8 @@ pub(crate) struct SnapshotMarks {
     pub(crate) is_chosen: bool,
     /// Whether its name is being changed.
     pub(crate) is_renaming: bool,
+    /// Whether its tile is selected.
+    pub(crate) is_selected: bool,
 }
 
 impl SnapshotSizes {
@@ -159,6 +161,7 @@ pub(crate) fn snapshot_state(snapshot: &MemorySnapshot, before: Option<SnapshotS
         })),
         "isChosen": marks.is_chosen,
         "isRenaming": marks.is_renaming,
+        "isSelected": marks.is_selected,
     })
 }
 

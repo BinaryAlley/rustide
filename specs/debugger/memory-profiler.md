@@ -222,6 +222,13 @@ Each stage is useful by itself.
   it has started at another time. That is looked at once more after the objects were told, because the number can change
   hands meanwhile (decisions).
 
+- **MEMPROF-049** (stage 1) — **The keyboard in the list of snapshots** (decision). A click or the arrow keys, Home and End select a tile,
+  which has the look of a selected row and is scrolled into view. When the list gets the keyboard and none is selected, the open
+  snapshot is, or else the first. Enter opens the selected snapshot, Space ticks its check box, Delete deletes it with the
+  question of MEMPROF-038, after which the tile behind it is selected, or the last one. The menu key, Shift+F10 and the
+  right mouse button open a menu with what the tile offers: Open, Compare, Rename, Delete, and Cancel or Work Out Anyway
+  when there is something to cancel or to work out. While a name is changed, the keys belong to that box.
+
 ### Comparing two snapshots
 
 - **MEMPROF-040** (stage 1) — **Choosing them**: with two boxes checked, a row below the list names both, with bars for their sizes, and has Compare and
@@ -330,6 +337,15 @@ Each stage is useful by itself.
 - **MEMPROF-064** (stage 2) — **The views of a set** (documented P5; pictures P1, P22): Types, Dominators, Similar Retention,
   Objects, Generations, and from stage 5 on Call Tree and Callers. A set with one object opens that object (decision; the
   product shows Similar Retention, P23).
+
+- **MEMPROF-069** (stage 1) — **The keyboard in the document** (decision). Tab goes from the list of snapshots to the filter box, on to the
+  table or the drawing, and round again; Shift+Tab goes the other way. A view that takes the place of the one with the
+  keyboard gets it. In a table the menu key and Shift+F10 open the menu of the selected row. In What Holds It up and down go
+  from box to box of a stretch and between the shared stretch and the ways, down to the way whose place is nearest and,
+  of two equally near ones, to the left one. Left and right go to the next way that has a box in the same row. Roots are
+  not selected, because there is nothing to open. The row in place of the boxes that are left out is selected like a box.
+  Enter opens the object of the selected box as a double-click does, and on that row it shows more, of which the first is
+  selected then. What the keys select is scrolled into view.
 
 ### Overview
 
@@ -615,7 +631,8 @@ Each stage is useful by itself.
   `memory-profiler.take-snapshot`, `memory-profiler.cancel-snapshot`, `memory-profiler.delete-snapshot`,
   `memory-profiler.rename-snapshot`, `memory-profiler.compare`, `memory-profiler.open-type`,
   `memory-profiler.open-object`, and one for each view. Beside these there are commands for the smaller steps, such as
-  filtering, sorting, choosing a snapshot for a comparison and working out the retained sizes all the same.
+  filtering, sorting, selecting a row, a box or the tile of a snapshot, choosing a snapshot for a comparison and working
+  out the retained sizes all the same. What the keys do is done by the same commands.
   `memory-profiler.take-snapshot` takes the argument `program`: with `debugged` it is about the program that is debugged,
   whose document it opens and brings to the front, and that is how Diagnostic Tools runs it. Without the argument it is
   about the document that was in front last. When there can be no snapshot, no document opens (decision).

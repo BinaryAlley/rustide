@@ -6,6 +6,7 @@
 mod comparison_side;
 mod holding_box;
 mod holding_picture;
+mod holding_spot;
 mod holding_view;
 mod memory_analysis;
 mod memory_profiler_service;

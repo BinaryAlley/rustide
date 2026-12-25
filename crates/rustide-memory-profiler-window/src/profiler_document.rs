@@ -3,8 +3,8 @@
 use std::path::{Path, PathBuf};
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
-    Styled as _, Subscription, Task, Window, div,
+    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render,
+    SharedString, Styled as _, Subscription, Task, Window, div,
 };
 use rustide_commands::Guarded;
 use rustide_theme::Theme;
@@ -70,6 +70,39 @@ impl ProfilerDocument {
         let shown = analysis.read(context);
         let (path, title, split) = (shown.path().to_path_buf(), shown.title().into(), ViewSplit::new(SNAPSHOTS_SPLIT, shown.snapshots_share()));
         Self { path, title, analysis: analysis.clone(), table, holding, snapshots, split, _observation: observation }
+    }
+
+    /// Gives the keyboard to the view that is shown now when it was in one that has gone (MEMPROF-069).
+    fn keep_focus(&self, window: &mut Window, context: &mut Context<'_, Self>) {
+        let shown = self.focus_handle(context);
+        let views = [self.table.focus_handle(context), self.holding.focus_handle(context)];
+        if views.iter().any(|view| *view != shown && view.contains_focused(window, context)) {
+            window.focus(&shown, context);
+        }
+    }
+
+    /// Goes on to the next part of the document with Tab, and back with Shift+Tab (MEMPROF-069). A box in which a name is changed keeps the key.
+    fn move_on_tab(&mut self, event: &KeyDownEvent, window: &mut Window, context: &mut Context<'_, Self>) {
+        let modifiers = event.keystroke.modifiers;
+        let is_back = modifiers.shift && modifiers.number_of_modifiers() == 1;
+        if event.keystroke.key != "tab" || (modifiers.modified() && !is_back) {
+            return;
+        }
+        let analysis = self.analysis.read(context);
+        let snapshots = analysis.session().map(|_| self.snapshots.focus_handle(context));
+        let filter = analysis.table().map(|_| self.table.read(context).filter_focus(context));
+        let view = analysis.view().map(|_| self.focus_handle(context));
+        let mut parts: Vec<FocusHandle> = [snapshots.clone(), filter, view].into_iter().flatten().collect();
+        if is_back {
+            parts.reverse();
+        }
+        let Some(present) = parts.iter().position(|part| part.is_focused(window)) else { return };
+        let Some(next) = parts.iter().cycle().nth(present.saturating_add(1)) else { return };
+        window.focus(next, context);
+        if snapshots.as_ref() == Some(next) {
+            self.snapshots.update(context, |list, list_context| list.select_any(list_context));
+        }
+        context.stop_propagation();
     }
 
     /// Returns the snapshots and the view beside them (MEMPROF-003).
@@ -156,7 +189,11 @@ pub(crate) fn view_tabs(analysis: &MemoryAnalysis) -> Vec<ToolWindowTab> {
 
 impl Focusable for ProfilerDocument {
     fn focus_handle(&self, app: &App) -> FocusHandle {
-        if self.analysis.read(app).view() == Some(ProfilerView::WhatHoldsIt) { self.holding.focus_handle(app) } else { self.table.focus_handle(app) }
+        match self.analysis.read(app).view() {
+            Some(ProfilerView::WhatHoldsIt) => self.holding.focus_handle(app),
+            Some(ProfilerView::Table(_)) => self.table.focus_handle(app),
+            None => self.snapshots.focus_handle(app),
+        }
     }
 }
 
@@ -195,7 +232,8 @@ impl DocumentView for ProfilerDocument {
 }
 
 impl Render for ProfilerDocument {
-    fn render(&mut self, _window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
+        self.keep_focus(window, context);
         let theme = ActiveTheme::of(context);
         let analysis = self.analysis.read(context);
         let bar = analysis.session().map(|session| render_session_bar(session, &theme, context));
@@ -204,6 +242,7 @@ impl Render for ProfilerDocument {
         div()
             .id("memory-profiler")
             .debug_selector(|| "memory-profiler".to_owned())
+            .capture_key_down(context.listener(Self::move_on_tab))
             .size_full()
             .flex()
             .flex_col()

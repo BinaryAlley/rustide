@@ -50,6 +50,58 @@ fn items_in_when_a_stretch_is_long_should_show_its_ends() {
     assert_eq!(shown.get(40).map(String::as_str), Some("shared-40"));
 }
 
+/// Returns what the arrow keys `directions` select one after the other from `start` on. One that goes nowhere leaves it.
+fn walk(picture: &HoldingPicture, start: HoldingSpot, directions: &[HoldingDirection]) -> Vec<String> {
+    let mut spot = start;
+    let steps = directions.iter().map(|direction| {
+        spot = picture.next(spot, *direction).unwrap_or(spot);
+        spot.text()
+    });
+    steps.collect()
+}
+
+/// Covers MEMPROF-069: from the shared stretch the nearest way that has a box is reached, of two equally near ones the left one, and ways without a box in the
+/// row are passed over.
+#[test]
+fn next_when_ways_have_different_lengths_should_pass_over_those_without_a_box() {
+    // Arrange
+    let ways = [0, 3, 0, 1, 3].map(|count| StretchParts::new(count, 0)).to_vec();
+    let picture = HoldingPicture::new(StretchParts::new(1, 0), ways, SIZES);
+    let without_boxes = HoldingPicture::new(StretchParts::new(1, 0), vec![StretchParts::new(0, 0)], SIZES);
+    let subject = HoldingSpot::Object(HoldingBox::SUBJECT);
+    let (up, down, left, right) = (HoldingDirection::Up, HoldingDirection::Down, HoldingDirection::Left, HoldingDirection::Right);
+
+    // Act
+    let walked = walk(&picture, subject, &[left, down, left, right, right, left, left, down, right, right, up, up, up]);
+
+    // Assert
+    let expected =
+        ["shared-0", "way-2-0", "way-2-0", "way-4-0", "way-5-0", "way-4-0", "way-2-0", "way-2-1", "way-5-1", "way-5-1", "way-5-0", "shared-0", "shared-0"];
+    assert_eq!(walked, expected);
+    assert_eq!([up, down, left, right].map(|direction| without_boxes.next(subject, direction)), [None; 4]);
+}
+
+/// Covers MEMPROF-069 and the edge case of a path through thousands of objects: the row between the ends is one step, also from an object that is in its place,
+/// and each spot is where it is drawn.
+#[test]
+fn next_when_objects_are_left_out_should_stop_at_the_row_in_their_place() {
+    // Arrange
+    let picture = HoldingPicture::new(StretchParts::new(2_000, 0), vec![StretchParts::new(0, 0)], SIZES);
+    let object = |place| HoldingSpot::Object(HoldingBox { stretch: HoldingStretch::Shared, place });
+
+    // Act
+    let walked = walk(&picture, object(19), &[HoldingDirection::Down, HoldingDirection::Down, HoldingDirection::Up, HoldingDirection::Up]);
+
+    // Assert
+    assert_eq!(walked, ["shared-left-out", "shared-1980", "shared-left-out", "shared-19"]);
+    assert_eq!(picture.next(object(700), HoldingDirection::Up), Some(object(19)));
+    let drawn: Vec<(f32, f32)> = picture.items_in(&(0.0..picture.shared_bottom())).iter().map(|placed| (placed.left, placed.top)).collect();
+    let spots = [(object(0), 0), (HoldingSpot::LeftOut(HoldingStretch::Shared), 20), (object(1_980), 21), (object(1_999), 40)];
+    for (spot, row) in spots {
+        assert_eq!(picture.corner_of(spot), drawn.get(row).copied(), "{spot:?}");
+    }
+}
+
 /// Covers MEMPROF-131: however long the paths are, only what is in sight is worked out.
 #[test]
 fn items_in_when_a_part_is_in_sight_should_return_that_part_alone() {

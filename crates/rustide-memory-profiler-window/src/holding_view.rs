@@ -1,8 +1,9 @@
 //! The [`HoldingView`] type.
 
 use gpui::{
-    AnyElement, App, Context, Div, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, ParentElement as _,
-    Pixels, Render, ScrollHandle, Stateful, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, point, px,
+    AnyElement, App, Context, Div, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
+    ParentElement as _, Pixels, Render, ScrollHandle, Stateful, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, point,
+    prelude::FluentBuilder as _, px,
 };
 use rustide_commands::CommandArguments;
 use rustide_heap_snapshot::ObjectNumber;
@@ -13,6 +14,7 @@ use rustide_workspace::MemorySnapshotId;
 use crate::{
     holding_box::HoldingBox,
     holding_picture::{HoldingPicture, PictureItem, PictureSizes, PlacedItem},
+    holding_spot::{HoldingDirection, HoldingSpot},
     memory_analysis::MemoryAnalysis,
     profiler_commands::{SELECT_ROW, run_later},
     shown_object::{FIELD_NOTE, ShownObject},
@@ -29,6 +31,8 @@ pub(crate) struct HoldingView {
     analysis: Entity<MemoryAnalysis>,
     /// The object that was drawn last, with its snapshot.
     drawn: Option<(MemorySnapshotId, ObjectNumber)>,
+    /// What was selected then, to bring it into view once something else is.
+    selected: Option<HoldingSpot>,
     /// How far the drawing is scrolled.
     scroll: ScrollHandle,
     /// The scroll bar at the right.
@@ -47,6 +51,7 @@ impl HoldingView {
         Self {
             analysis: analysis.clone(),
             drawn: None,
+            selected: None,
             scroll: ScrollHandle::new(),
             vertical_bar: ListScrollBar::default(),
             horizontal_bar: ListScrollBar::horizontal(),
@@ -55,14 +60,61 @@ impl HoldingView {
         }
     }
 
-    /// Begins at the top again when another object is shown than was drawn last.
-    fn follow_object(&mut self, app: &App) {
+    /// Begins at the top again when another object is shown than was drawn last, and brings what is selected into view when that has changed.
+    fn follow_object(&mut self, theme: &Theme, app: &App) {
         let analysis = self.analysis.read(app);
         let shown = analysis.opened().zip(analysis.object().map(ShownObject::object));
+        let selected = analysis.object().map(ShownObject::selected);
         if self.drawn != shown {
-            self.drawn = shown;
             self.scroll.set_offset(point(px(0.0), px(0.0)));
+        } else if self.selected != selected {
+            let sizes = picture_sizes(theme);
+            let corner = analysis.object().and_then(|object| object.picture(sizes)).zip(selected).and_then(|(picture, spot)| picture.corner_of(spot));
+            if let Some(place) = corner {
+                self.reveal(place, sizes);
+            }
         }
+        (self.drawn, self.selected) = (shown, selected);
+    }
+
+    /// Scrolls no further than is needed to see the box whose left and top edge in the drawing is `corner`, with the gap around it.
+    fn reveal(&self, corner: (f32, f32), sizes: PictureSizes) {
+        let (room, offset) = (self.scroll.bounds().size, self.scroll.offset());
+        // The drawing begins a gap behind the edge, so that the gap before a box begins where the box is in the drawing.
+        let along = |present: Pixels, start: f32, length: f32, seen: Pixels| {
+            let end = px(start + length + sizes.gap * 2.0);
+            present.min(seen - end).max(-px(start))
+        };
+        if room.width > px(0.0) && room.height > px(0.0) {
+            let left = along(offset.x, corner.0, sizes.box_width, room.width);
+            let top = along(offset.y, corner.1, sizes.box_height, room.height);
+            self.scroll.set_offset(point(left, top));
+        }
+    }
+
+    /// Does what the pressed key means in the drawing by the command for it (MEMPROF-069).
+    fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, context: &mut Context<'_, Self>) {
+        let keystroke = &event.keystroke;
+        if !self.focus_handle.is_focused(window) || keystroke.modifiers.modified() {
+            return;
+        }
+        let Some(object) = self.analysis.read(context).object() else { return };
+        let selected = object.selected();
+        let arguments = CommandArguments::default();
+        let action = if keystroke.key == "enter" {
+            Some(match selected {
+                HoldingSpot::Object(place) => (OPEN_OBJECT, arguments.with("row", place.text())),
+                HoldingSpot::LeftOut(stretch) => (SHOW_LEFT_OUT, arguments.with("stretch", stretch.text())),
+            })
+        } else {
+            let Some(direction) = HoldingDirection::of_key(&keystroke.key) else { return };
+            let picture = object.picture(picture_sizes(&ActiveTheme::of(context)));
+            picture.and_then(|drawn| drawn.next(selected, direction)).map(|spot| (SELECT_ROW, arguments.with("row", spot.text())))
+        };
+        if let Some((command, given)) = action {
+            run_later(command, given, context);
+        }
+        context.stop_propagation();
     }
 
     /// Returns the part of the document that scrolls, with `picture` of `object` in it, and its scroll bars. Only what is in sight is drawn.
@@ -165,9 +217,12 @@ fn render_item(object: &ShownObject, placed: PlacedItem, theme: &Theme) -> Div {
     let content = match placed.item {
         PictureItem::Object(place) => render_box(object, place, theme),
         PictureItem::LeftOut(stretch, count) => {
-            let name = stretch.text();
+            let (spot, name) = (HoldingSpot::LeftOut(stretch), stretch.text());
             let text = format!("{} more objects", group_digits(&count.to_string()));
-            let row = item_element(format!("holding-{name}-left-out"), theme).text_color(to_color(theme.colors.link_text)).cursor_pointer();
+            let row = item_element(format!("holding-{}", spot.text()), theme).text_color(to_color(theme.colors.link_text)).cursor_pointer();
+            let row = row.when(object.selected() == spot, |selected| {
+                selected.border_1().border_color(to_color(theme.colors.accent)).bg(to_color(theme.colors.highlight_fill))
+            });
             row.child(text).on_mouse_down(MouseButton::Left, move |_, _, app| {
                 run_later(SHOW_LEFT_OUT, CommandArguments::default().with("stretch", name.clone()), app);
             })
@@ -200,7 +255,7 @@ fn item_element(name: String, theme: &Theme) -> Stateful<Div> {
 /// Returns the box `place` of `object`: a click selects it, a double-click opens what is in it (MEMPROF-059).
 fn render_box(object: &ShownObject, place: HoldingBox, theme: &Theme) -> Stateful<Div> {
     let colors = &theme.colors;
-    let is_selected = object.selected() == place;
+    let is_selected = object.selected() == HoldingSpot::Object(place);
     let (border, fill) = if is_selected { (colors.accent, colors.highlight_fill) } else { (colors.pane_border, colors.tool_window_background) };
     let name = object.object_in(place).and_then(|held| object.type_text(held)).map_or_default(|text| text.name);
     let row = place.text();
@@ -229,9 +284,10 @@ impl Focusable for HoldingView {
 
 impl Render for HoldingView {
     fn render(&mut self, window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
-        self.follow_object(context);
         let theme = ActiveTheme::of(context);
-        let page = div().id("memory-profiler-holding-page").track_focus(&self.focus_handle).size_full().flex().flex_col();
+        self.follow_object(&theme, context);
+        let page = div().id("memory-profiler-holding-page").track_focus(&self.focus_handle).on_key_down(context.listener(Self::key_down));
+        let page = page.size_full().flex().flex_col();
         let Some(object) = self.analysis.read(context).object() else { return page };
         let drawing: AnyElement = match object.picture(picture_sizes(&theme)) {
             Some(picture) => self.render_picture(object, &picture, &theme, window, context).into_any_element(),

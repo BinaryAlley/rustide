@@ -81,7 +81,7 @@ fn rustide_cli_when_a_crash_has_left_a_heap_snapshot_should_delete_it_at_the_sta
     // Arrange
     let folder = tempfile::tempdir().expect("a temporary folder can be created");
     let left = folder.path().join("rustide-heap-snapshot-1-0");
-    fs::create_dir(&left).expect("a folder can be created");
+    fs::create_dir_all(&left).expect("a folder can be created");
     fs::write(left.join("told.heap"), "left").expect("a file can be written");
     write_settings(folder.path(), &json!({ "mcp.enabled": true })).expect("the settings can be written");
     let mut command = rustide_cli();
