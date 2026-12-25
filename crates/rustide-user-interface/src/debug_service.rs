@@ -1,6 +1,7 @@
 //! The [`DebugService`] type.
 
 use std::{
+    collections::{BTreeSet, HashMap},
     fmt,
     path::{Path, PathBuf},
     rc::Rc,
@@ -13,6 +14,7 @@ use rustide_debug_adapter::{
     ANSWER_TIME_LIMIT, CallFrame, CallFrameId, DebugAdapterClient, DebugAdapterEvent, ExceptionBreaks, OutputCategory, PauseReason, SourceFile, VariableSetId,
     has_symbols,
 };
+use rustide_platform::{PathDestination, can_be_local_file};
 use rustide_workspace::{
     BreakpointBinding, BreakpointId, BreakpointPart, DebugAnswer, DebugSession, DebugSessionEnd, DebugSessionError, DebugSessionEvent, DebugSessionState,
     DebugSessionStep, DebugStepKind, HELD_OUTPUT_PATIENCE, LineBreakpoint, OutputEntry, OutputLimits, OutputLineKind, OutputText, PausedFrames, in_one_line,
@@ -21,8 +23,8 @@ use serde_json::{Map, Value, json};
 
 use crate::{
     AgentPermissions, BreakpointService, ChosenFrame, CommandDispatcher, DebugPhase, DebugProgress, DebugServiceError, DebugStart, DebuggedModule,
-    DebuggedProgramEvent, DebuggedVariables, ExitFinisher, ExitWork, OutputService, READ_PROGRAM_OUTPUT, StateRegistry, StatusMessage,
-    refresh_main_window_overlays, register_exit_work, told_program::ToldProgram,
+    DebuggedProgramEvent, DebuggedVariables, ExitFinisher, ExitWork, FileAccess, OutputService, READ_PROGRAM_OUTPUT, StateRegistry, StatusMessage,
+    file_access::OUTSIDE_REFUSAL, frame_destinations::FrameDestinations, refresh_main_window_overlays, register_exit_work, told_program::ToldProgram,
 };
 
 /// The name of the output that gets what the debugged program writes and what the debugger reports (DEBUGRUN-025).
@@ -70,6 +72,10 @@ impl Global for MainDebug {}
 ///   one with [`DebugService::choose_frame`]. The observers are told, and read it with [`DebugService::current_frame`] (VARIABLES-060). Each choice is also
 ///   emitted as a [`ChosenFrame`], for what brings the source of the call into view. The service does not know which files an agent may use: a command that
 ///   chooses a call for somebody checks that first (DEBUGRUN-117).
+/// - An agent is told nothing of a frame whose source lies outside the folders that it may use (DEBUGRUN-117). [`DebugService::check_frame_file`] is the one
+///   place that decides it: at each pause the service finds out anew in the background where the paths of the frames lead, and until then every one counts as
+///   outside. Whatever tells an agent something of a frame asks it each time. A message in the status bar that is about a frame is shown with
+///   [`StatusMessage::set_about_frame`], and the reason of a command that failed is returned with [`CommandDispatcher::reason_about_frame`]; both ask it.
 /// - [`DebugService::list_scopes`] and [`DebugService::list_variables`] ask the debugger for the variables of the paused program and return at once. The
 ///   answers are emitted as [`DebuggedVariables`], to every subscriber. An answer that comes when the program has run on is dropped (AGENTS.md rule 25).
 /// - A feature by which the user chooses the exceptions to pause at tells them with [`DebugService::set_exception_breaks`], when it is registered and on every
@@ -125,6 +131,8 @@ struct DebugRun {
     let_run_before: Option<(CommandOrigin, u64)>,
     /// The place of the call that was chosen among those of the paused thread, with the number of the pause that it was chosen in (VARIABLES-060).
     chosen_frame: Option<(u64, usize)>,
+    /// Where the paths of the frames lead.
+    destinations: FrameDestinations,
 }
 
 impl EventEmitter<ChosenFrame> for DebugService {}
@@ -180,6 +188,13 @@ impl DebugService {
         app.try_global::<MainDebug>().is_some_and(|main| main.0.read(app).run.is_some())
     }
 
+    /// Returns whether [`Self::check_frame_file`] lets the one with `access` be told of a frame in the file at `path`. Without a session an agent is told of
+    /// none.
+    pub(crate) fn may_be_told_of_frame(app: &App, path: &Path, access: &FileAccess) -> bool {
+        let service = app.try_global::<MainDebug>().map(|main| main.0.read(app));
+        service.map_or_else(|| access.is_unrestricted(), |debug| debug.check_frame_file(path, access).is_ok())
+    }
+
     /// Returns the name of the project whose program is being debugged, for what has to name it; `None` while there is no session, which includes the
     /// time in which its debugger is being started (DEBUGRUN-028).
     pub(crate) fn debugged_program(app: &App) -> Option<String> {
@@ -223,6 +238,23 @@ impl DebugService {
             context.notify();
         }
         Ok(())
+    }
+
+    /// Checks whether the one with `access` may be told of a frame of the pause whose source is the file at `path`, as the debugger writes it (DEBUGRUN-117).
+    /// Everybody but an agent may. An agent may when the path leads into a folder that it may use. As long as nobody has found out where it leads, and always
+    /// for a path that is not that of an ordinary file on this computer, it counts as outside. This asks no disk.
+    ///
+    /// # Errors
+    ///
+    /// Returns why not, as the sentence that an agent gets that wants to use the file (MCPOPTIONS-059). It says that there is such a frame, so whoever only
+    /// tells of frames leaves the frame out instead.
+    pub fn check_frame_file(&self, path: &Path, access: &FileAccess) -> Result<(), String> {
+        if access.is_unrestricted() {
+            return Ok(());
+        }
+        let known = self.run.as_ref().and_then(|run| run.destinations.of(run.session.pause_count(), path));
+        access.check(path, known)?;
+        known.map(drop).ok_or_else(|| OUTSIDE_REFUSAL.to_owned())
     }
 
     /// Returns the name of the module that the calls of the paused thread call `module_id` ([`DebugSession::module_name`], DEBUGRUN-050).
@@ -326,6 +358,7 @@ impl DebugService {
             let_run_for: begun_for,
             let_run_before: None,
             chosen_frame: None,
+            destinations: FrameDestinations::default(),
         });
         self.last_outcome = None;
         for (source, breakpoints) in BreakpointService::begin_session(context) {
@@ -540,7 +573,40 @@ impl DebugService {
         }
         if has_changed {
             self.follow_state(context);
+            self.follow_frame_files(context);
             Self::tell(context);
+        }
+    }
+
+    /// Finds out in the background where the paths of the frames lead, once for each pause (DEBUGRUN-117). A path is a word of another program, so nothing is
+    /// asked about one that is not that of an ordinary file on this computer (DEBUGRUN-081).
+    fn follow_frame_files(&mut self, context: &Context<'_, Self>) {
+        let Some((pause, PausedFrames::Listed { frames, .. })) = self.paused_frames() else { return };
+        if self.run.as_ref().is_some_and(|run| run.destinations.is_of(pause)) {
+            return;
+        }
+        let told = frames.iter().filter_map(|frame| frame.source.as_ref()).map(|source| Path::new(&source.path));
+        let paths: BTreeSet<PathBuf> = told.collect::<BTreeSet<&Path>>().into_iter().filter(|path| can_be_local_file(path)).map(Path::to_path_buf).collect();
+        let finding = context.background_spawn(async move {
+            let follow = |path: PathBuf| {
+                let destination = PathDestination::of(&path);
+                (path, destination)
+            };
+            paths.into_iter().map(follow).collect::<HashMap<_, _>>()
+        });
+        let following = context.spawn(async move |service, task_context| {
+            let found = finding.await;
+            let taking = service.update(task_context, |this, _| {
+                if let Some(run) = &mut this.run {
+                    run.destinations.take(pause, found);
+                }
+            });
+            if taking.is_err() {
+                tracing::debug!("the paths of the frames were followed after Rustide had let go of the debugging session");
+            }
+        });
+        if let Some(run) = &mut self.run {
+            run.destinations = FrameDestinations::following(pause, following);
         }
     }
 

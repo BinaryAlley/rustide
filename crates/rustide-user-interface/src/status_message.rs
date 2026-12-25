@@ -1,23 +1,32 @@
 //! The [`StatusMessage`] type.
 
+use std::{
+    iter, mem,
+    path::{Path, PathBuf},
+};
+
 use gpui::{App, Global, SharedString};
 use rustide_commands::{CommandId, Guarded, ReadingNeeds};
 
-use crate::AgentPermissions;
+use crate::{AgentPermissions, DebugService, FileAccess};
+
+/// The most messages that are kept for those who may not read the one that shows. Of more, the oldest but the one that everybody may read is forgotten.
+const EARLIER_LIMIT: usize = 16;
 
 /// The text the status bar shows, with the command that a click on it runs when it has one, and what stands in front of it.
 ///
 /// It takes the room that the items of the status bar leave, so in a narrow window it is cut off; the state `shell.status-bar` always has all of it.
 ///
 /// A message that names something which is kept from AI agents, or tells something of it, is shown with [`Self::set_guarded`]. A person sees it as every other.
-/// An agent that may not read it gets the last message that everybody may read, as if the guarded one had never come: even that there is one would tell
-/// something, such as that a text was not found (DEBUGRUN-082).
+/// An agent that may not read it gets the last message before it that it may read, as if the guarded one had never come: even that there is one would tell
+/// something, such as that a text was not found (DEBUGRUN-082). The same holds for a message about a frame of a paused program, which is shown with
+/// [`Self::set_about_frame`]: an agent reads it only while it may be told of the frame (DEBUGRUN-117).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct StatusMessage {
     /// The message.
     shown: Guarded<Message>,
-    /// The last message that everybody may read, which is told in place of a guarded one.
-    open: Message,
+    /// The messages before it, the oldest first, from the last one on that everybody may read; empty when everybody may read the one that shows.
+    earlier: Vec<Guarded<Message>>,
     /// What stands in front of the text while messages come and go, if anything does. That there is nothing can be guarded, too.
     standing: Guarded<Option<SharedString>>,
 }
@@ -29,17 +38,24 @@ struct Message {
     text: SharedString,
     /// The command a click on the text runs, if it has one.
     command: Option<CommandId>,
+    /// The file of the frame that the text is about, as the debugger writes its path, if it is about one.
+    frame_file: Option<PathBuf>,
 }
 
 impl Global for StatusMessage {}
 
 impl Default for Message {
     fn default() -> Self {
-        Self { text: StatusMessage::READY.into(), command: None }
+        Self { text: StatusMessage::READY.into(), command: None, frame_file: None }
     }
 }
 
 impl Message {
+    /// Returns the message with `text`, which has no command and is about the frame whose source is the file at `frame_file`, if there is one.
+    fn about(text: impl Into<SharedString>, frame_file: Option<&Path>) -> Self {
+        Self { text: text.into(), command: None, frame_file: frame_file.map(Path::to_path_buf) }
+    }
+
     /// Returns whether this is `text` without a command.
     fn is_only(&self, text: &str) -> bool {
         self.text == text && self.command.is_none()
@@ -57,19 +73,31 @@ impl StatusMessage {
 
     /// Shows `text` in the status bar. A click on it does nothing.
     pub fn set(app: &mut App, text: impl Into<SharedString>) {
-        Self::show(app, Guarded::open(Message { text: text.into(), command: None }));
+        Self::set_about_frame(app, text, None);
+    }
+
+    /// Shows `text`, which tells something of a frame of the paused program whose source is the file at `frame_file`, as the debugger writes its path. An agent
+    /// that may not be told of the frame gets the message before it ([`DebugService::check_frame_file`], DEBUGRUN-117). Without a file, as for external code,
+    /// it is like [`Self::set`].
+    pub fn set_about_frame(app: &mut App, text: impl Into<SharedString>, frame_file: Option<&Path>) {
+        Self::show(app, Guarded::open(Message::about(text, frame_file)));
     }
 
     /// Shows `text` in the status bar until the next message; a click on it runs `command`, such as the one that shows more about what the text says.
     ///
     /// The text is red while `command` is not implemented (NOTDONE-004), and a click does nothing while it is disabled.
     pub fn set_with_command(app: &mut App, text: impl Into<SharedString>, command: CommandId) {
-        Self::show(app, Guarded::open(Message { text: text.into(), command: Some(command) }));
+        Self::show(app, Guarded::open(Message { command: Some(command), ..Message::about(text, None) }));
     }
 
     /// Does what [`Self::set`] does for a text that can name or tell something which is kept from AI agents.
     pub fn set_guarded(app: &mut App, text: Guarded<String>) {
-        Self::show(app, text.map(|shown| Message { text: shown.into(), command: None }));
+        Self::set_reason(app, text, None);
+    }
+
+    /// Shows `reason`, for which a command failed, and which is about the frame whose source is the file at `frame_file`, if there is one.
+    pub(crate) fn set_reason(app: &mut App, reason: Guarded<String>, frame_file: Option<&Path>) {
+        Self::show(app, reason.map(|shown| Message::about(shown, frame_file)));
     }
 
     /// Shows the message of `earlier` again, as [`Self::current`] has returned it, with its command and what an agent needs to read it. What stands in front of
@@ -79,16 +107,15 @@ impl StatusMessage {
         app.set_global(Self { standing, ..earlier });
     }
 
-    /// Puts the status bar back to [`Self::READY`] if it still shows `text` without a command. What somebody else has shown since stays.
+    /// Puts the status bar back to [`Self::READY`] if it still shows `text` without a command. What somebody else has shown since stays. After a message about
+    /// a frame everybody reads that Rustide is ready, because this tells nothing of the frame.
     pub fn take_back(app: &mut App, text: &str) {
         let mut message = Self::current(app);
-        if message.shown.unguarded().is_only(text) {
-            // What was guarded stays so, because an agent would see otherwise that there was something to take back.
-            message.shown = message.shown.with_value(Message::default());
+        for kept in message.earlier.iter_mut().chain(iter::once(&mut message.shown)).filter(|kept| kept.unguarded().is_only(text)) {
+            // What needs a permission goes on needing it, because an agent would see otherwise that there was something to take back.
+            *kept = kept.with_value(Message::default());
         }
-        if message.open.is_only(text) {
-            message.open = Message::default();
-        }
+        message.forget_unneeded();
         if message != Self::current(app) {
             app.set_global(message);
         }
@@ -117,7 +144,7 @@ impl StatusMessage {
     }
 
     /// Returns the text of the status bar for whoever reads it now, without what stands in front of it: the one it shows, or for an agent that may not read
-    /// that one the last that everybody may read.
+    /// that one the last before it that this agent may read.
     pub fn text_for_reader(app: &App) -> SharedString {
         Self::message_for_reader(app).text
     }
@@ -144,14 +171,38 @@ impl StatusMessage {
 
     /// Returns the message for whoever reads the status bar now.
     fn message_for_reader(app: &App) -> Message {
-        let Self { shown, open, .. } = Self::current(app);
-        AgentPermissions::read(app, &shown).cloned().unwrap_or(open)
+        let Self { shown, earlier, .. } = Self::current(app);
+        let access = FileAccess::now(app);
+        let may_read = |message: &Message| message.frame_file.as_ref().is_none_or(|file| DebugService::may_be_told_of_frame(app, file, &access));
+        let newest_first = iter::once(&shown).chain(earlier.iter().rev());
+        newest_first.filter_map(|kept| AgentPermissions::read(app, kept).ok()).find(|message| may_read(message)).cloned().unwrap_or_default()
     }
 
     /// Shows `message`, behind what stands in front of it.
     fn show(app: &mut App, message: Guarded<Message>) {
-        let Self { open, standing, .. } = Self::current(app);
-        let open = message.clone().into_open().unwrap_or(open);
-        app.set_global(Self { shown: message, open, standing });
+        let mut current = Self::current(app);
+        let before = mem::replace(&mut current.shown, message);
+        current.earlier.push(before);
+        current.forget_unneeded();
+        app.set_global(current);
+    }
+
+    /// Forgets the earlier messages that nobody is told any more: all of them when everybody may read the one that shows, and else those before the last one
+    /// that everybody may read. Of what is left the oldest are forgotten when there are too many, but not that one.
+    fn forget_unneeded(&mut self) {
+        let is_open = |message: &Guarded<Message>| message.needs().is_empty() && message.unguarded().frame_file.is_none();
+        if is_open(&self.shown) {
+            self.earlier.clear();
+            return;
+        }
+        let last_open = self.earlier.iter().rposition(is_open).unwrap_or_default();
+        self.earlier.drain(..last_open);
+        while self.earlier.len() > EARLIER_LIMIT {
+            self.earlier.remove(1);
+        }
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/status_message.rs"]
+mod tests;

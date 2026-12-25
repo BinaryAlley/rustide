@@ -3,6 +3,7 @@
 use std::{
     collections::{BTreeSet, HashMap},
     fmt,
+    path::{Path, PathBuf},
     rc::Rc,
 };
 
@@ -116,7 +117,8 @@ const UNKNOWN_NEEDS: &str = "Rustide cannot say what an AI agent needs for it, s
 /// too, so that it does not look as if all of it had been done.
 ///
 /// Why a command failed goes into the status bar, where agents read it too. A handler whose reason repeats or tells something of what is kept from agents
-/// returns what [`CommandDispatcher::reason_for`] makes of it.
+/// returns what [`CommandDispatcher::reason_for`] makes of it, and one whose reason is about a frame of a paused program what
+/// [`CommandDispatcher::reason_about_frame`] does.
 #[derive(Default)]
 pub struct CommandDispatcher {
     /// Every registered command.
@@ -145,6 +147,8 @@ pub struct CommandDispatcher {
     last_refusal: String,
     /// The reason that the handler which runs has returned, or is about to, when it is kept from agents.
     guarded_reason: Option<Guarded<String>>,
+    /// The file of the frame that this reason is about, if it is about one.
+    reason_frame_file: Option<PathBuf>,
 }
 
 impl fmt::Debug for CommandDispatcher {
@@ -164,6 +168,7 @@ impl fmt::Debug for CommandDispatcher {
             .field("refusal_count", &self.refusal_count)
             .field("last_refusal", &self.last_refusal)
             .field("guarded_reason", &self.guarded_reason)
+            .field("reason_frame_file", &self.reason_frame_file)
             .finish()
     }
 }
@@ -321,8 +326,20 @@ impl CommandDispatcher {
     /// A handler that passes on why a command inside it failed leaves that as it is.
     pub fn reason_for(app: &mut App, reason: Guarded<String>) -> String {
         let told = AgentPermissions::read(app, &reason).cloned().unwrap_or_else(|withheld| withheld);
-        app.default_global::<Self>().guarded_reason = Some(reason);
+        let dispatcher = app.default_global::<Self>();
+        dispatcher.guarded_reason = Some(reason);
+        dispatcher.reason_frame_file = None;
         told
+    }
+
+    /// Returns `reason`, for which the command that runs now fails, as its handler returns it, when it tells something of a frame of the paused program whose
+    /// source is the file at `frame_file`. The status bar then shows it as [`StatusMessage::set_about_frame`] does (DEBUGRUN-117). Whoever runs the command
+    /// gets it as it is, so the handler has checked before that they may be told of the frame ([`crate::DebugService::check_frame_file`]).
+    pub fn reason_about_frame(app: &mut App, reason: String, frame_file: Option<&Path>) -> String {
+        let dispatcher = app.default_global::<Self>();
+        dispatcher.guarded_reason = Some(Guarded::open(reason.clone()));
+        dispatcher.reason_frame_file = frame_file.map(Path::to_path_buf);
+        reason
     }
 
     /// Returns on whose behalf commands run now: the user, an agent, or Rustide itself while no command runs.
@@ -531,8 +548,10 @@ impl CommandDispatcher {
         };
         match &outcome {
             CommandOutcome::NotImplemented { message } | CommandOutcome::Failed { message } => {
-                let guarded = app.default_global::<Self>().guarded_reason.clone().filter(|reason| reason.unguarded() == message);
-                StatusMessage::set_guarded(app, guarded.unwrap_or_else(|| Guarded::open(message.clone())));
+                let dispatcher = app.default_global::<Self>();
+                let guarded = dispatcher.guarded_reason.clone().filter(|reason| reason.unguarded() == message);
+                let frame_file = dispatcher.reason_frame_file.clone().filter(|_| guarded.is_some());
+                StatusMessage::set_reason(app, guarded.unwrap_or_else(|| Guarded::open(message.clone())), frame_file.as_deref());
             }
             CommandOutcome::Completed | CommandOutcome::Started { .. } | CommandOutcome::Asked { .. } | CommandOutcome::Unknown => {}
         }

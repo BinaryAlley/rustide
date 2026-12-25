@@ -106,6 +106,7 @@ mod floating_panels;
 mod floating_tool_window;
 mod focus_holder;
 mod folder_place;
+mod frame_destinations;
 mod global_action;
 mod global_action_plan;
 mod global_action_run;

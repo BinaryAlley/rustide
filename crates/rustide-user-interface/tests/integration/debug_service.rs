@@ -12,15 +12,15 @@ use std::{
 };
 
 use gpui::{App, Context, Entity, Hsla, TestAppContext, VisualTestContext};
-use rustide_commands::CommandOrigin;
+use rustide_commands::{AgentConnectionId, CommandOrigin};
 use rustide_debug_adapter::{
     AdapterRequest, DebuggedThreadId, ExceptionBreaks, ExceptionSelection, LaunchRequest, OutputCategory, PauseReason,
     fixtures::{FakeDebugAdapter, FakeDebuggedProgram, ReceivedMessage},
 };
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    CommandDispatcher, DebugPhase, DebugProgress, DebugService, DebugServiceError, DebugStart, DebuggedModule, DebuggedProgramEvent, OutputService,
-    StatusMessage, fixtures::expect_other_threads, to_color,
+    AgentFolders, CommandDispatcher, DebugPhase, DebugProgress, DebugService, DebugServiceError, DebugStart, DebuggedModule, DebuggedProgramEvent, FileAccess,
+    FolderPlace, OutputService, StatusMessage, fixtures::expect_other_threads, to_color,
 };
 use rustide_workspace::{DebugStepKind, HELD_OUTPUT_PATIENCE, PausedFrames};
 use serde_json::{Value, json};
@@ -1003,6 +1003,59 @@ fn paused_frames_when_the_program_pauses_should_tell_the_observers_the_frames_of
     assert!(program.is_some() && !told_without_session, "session: {}", debugged.session());
     assert_eq!((has_heard, stepping, has_heard_again), (true, Ok(()), true), "heard: {:?}", heard.borrow());
     assert_eq!((resuming, has_run_on, is_told()), (Ok(()), true, false));
+}
+
+/// Covers DEBUGRUN-117: an agent is told of a frame only when the path of its source was found to lead into a folder of the agent in this pause. A path that
+/// no ordinary file has, one of an earlier pause and one of a session that has ended count as outside. Everybody else is told of all. A message in the status
+/// bar about the frame goes by the same answer.
+#[test]
+fn check_frame_file_when_an_agent_asks_should_go_by_where_the_path_leads_in_this_pause() {
+    // Arrange
+    let debugged = DebuggedShell::new().expect("the shell can be set up");
+    let root = tempfile::tempdir().expect("a folder can be made");
+    let [inside, later, outside] = ["work/Cart.cs", "work/Till.cs", "elsewhere/Vault.cs"].map(|name| root.path().join(name));
+    let relative = PathBuf::from("shop/Cart.cs");
+    let frame_of = |path: &PathBuf| {
+        let mut frame = frame_in(22);
+        frame["source"]["path"] = json!(path.to_string_lossy());
+        frame
+    };
+    let context = &debugged.shell.context;
+    let agent = CommandOrigin::Agent(Some(AgentConnectionId::new(7)));
+    context.update(|app| AgentFolders::give(app, AgentConnectionId::new(7), vec![FolderPlace::new(root.path().join("work")).follow()]));
+    let may_tell = |origin: CommandOrigin| {
+        context.read(|app| {
+            let access = FileAccess::of(app, origin);
+            [&inside, &later, &outside, &relative].map(|path| debugged.service.read(app).check_frame_file(path, &access).is_ok())
+        })
+    };
+    debugged.fake_adapter.set_frames([&inside, &outside, &relative].map(&frame_of).to_vec());
+    let without_session = may_tell(agent);
+
+    // Act
+    let program = debugged.begin_paused(1);
+    let is_told = debugged.wait_until(|_| may_tell(agent) == [true, false, false, false]);
+    let of_others = [CommandOrigin::Agent(None), CommandOrigin::User, CommandOrigin::Rustide].map(&may_tell);
+    let read_message = |path: &PathBuf| {
+        context.update(|app| {
+            StatusMessage::set(app, "before");
+            StatusMessage::set_about_frame(app, "about the frame", Some(path));
+            CommandDispatcher::run_for(app, agent, |agent_app| StatusMessage::text_for_reader(agent_app).to_string())
+        })
+    };
+    let messages = [&inside, &outside].map(read_message);
+    debugged.fake_adapter.set_frames(vec![frame_of(&later)]);
+    let stepping = debugged.command(|service, service_context| service.step(DebugStepKind::Over, service_context));
+    let is_told_again = debugged.wait_until(|_| may_tell(agent) == [false, true, false, false]);
+    let end = debugged.command(DebugService::stop);
+
+    // Assert
+    assert!(program.is_some() && is_told, "{:?}", may_tell(agent));
+    assert_eq!(without_session, [false; 4]);
+    assert_eq!(of_others, [[false; 4], [true; 4], [true; 4]]);
+    assert_eq!(messages, ["about the frame", "before"]);
+    assert_eq!((stepping, is_told_again), (Ok(()), true), "{:?}", may_tell(agent));
+    assert_eq!((end, may_tell(agent)), (Ok(()), [false; 4]));
 }
 
 /// Returns the lines of the output that hold one of `words`.
