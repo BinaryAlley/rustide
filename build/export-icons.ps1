@@ -12,6 +12,10 @@
 # place in the window. So every exported image is looked at: when one has no visible pixel, the export stops, names every
 # such icon, and leaves the folder exported before as it is (STARTBAR-007). The images are read with System.Drawing,
 # which PowerShell has on Windows, where build/install-tools.ps1 installs PhotoCraft.
+# The pictures of the kinds of projects (NEWPROJ-070) have their own sources in assets/icons/source/project-kinds/, drawn on a
+# 28 x 28 grid, the size at which they are shown. They are exported to assets/icons/exported/project-kinds/<size>/<name>.png at
+# 28, 35, 42, 56 and 84 pixels, for the 100%, 125%, 150%, 200% and 300% display scales. The marks of the languages, which are
+# laid over them, are sources of the same size beside them.
 # The program icon (MAINWIN-037) has its own sources in assets/icons/source/application/, drawn on a 256 x 256 grid. Each
 # is exported at the sizes Windows asks a program icon for and packed into assets/icons/exported/application/<name>.ico,
 # which the build scripts of the desktop app and the command-line app embed in their executables.
@@ -19,6 +23,7 @@
 $ErrorActionPreference = 'Stop'
 
 $iconSizes = @(8, 10, 12, 16, 20, 24, 32, 48)
+$projectKindIconSizes = @(28, 35, 42, 56, 84)
 $applicationIconSizes = @(16, 20, 24, 32, 40, 48, 64, 256)
 
 . (Join-Path $PSScriptRoot 'environment.ps1')
@@ -27,6 +32,7 @@ $repositoryRoot = Split-Path -Parent $PSScriptRoot
 $sourceFolder = Join-Path (Join-Path (Join-Path $repositoryRoot 'assets') 'icons') 'source'
 $finalFolder = Join-Path (Join-Path (Join-Path $repositoryRoot 'assets') 'icons') 'exported'
 $exportFolder = "$finalFolder.new"
+$projectKindSourceFolder = Join-Path $sourceFolder 'project-kinds'
 $applicationSourceFolder = Join-Path $sourceFolder 'application'
 
 $photocraft = (Get-Command photocraft-cli -CommandType Application | Select-Object -First 1).Source
@@ -135,6 +141,21 @@ foreach ($size in $iconSizes) {
             [pscustomobject] @{ Icon = $_.BaseName; Source = $_.FullName; Size = $size; Output = Join-Path $sizeFolder "$($_.BaseName).png" }
         })
     Write-Host "Exported $($sources.Count) icons at $size pixels."
+}
+
+$projectKindSources = @(Get-ChildItem -Path $projectKindSourceFolder -Filter '*.pcraft' | Sort-Object Name)
+if ($projectKindSources.Count -eq 0) {
+    throw "No sources of the kinds of projects found in $projectKindSourceFolder."
+}
+foreach ($size in $projectKindIconSizes) {
+    $sizeFolder = Join-Path (Join-Path $exportFolder 'project-kinds') "$size"
+    New-Item -ItemType Directory -Force -Path $sizeFolder | Out-Null
+    Export-Images @($projectKindSources | ForEach-Object {
+            [pscustomobject] @{
+                Icon = "project-kinds/$($_.BaseName)"; Source = $_.FullName; Size = $size; Output = Join-Path $sizeFolder "$($_.BaseName).png"
+            }
+        })
+    Write-Host "Exported $($projectKindSources.Count) pictures of kinds of projects at $size pixels."
 }
 
 # Writes an icon file holding `$PngFiles`, one image per file, each stored as PNG data, as Windows reads them. The images
