@@ -1,0 +1,183 @@
+//! The [`FakeTrace`] and [`FakeTraceEvent`] types.
+
+/// The name of the runtime's own provider of events.
+const RUNTIME_PROVIDER: &str = "Microsoft-Windows-DotNETRuntime";
+
+/// An event of a [`FakeTrace`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FakeTraceEvent {
+    /// The number of its kind, as [`FakeTrace::with_kind`] gave it.
+    pub kind: u32,
+    /// When it happened, in ticks of the runtime's clock.
+    pub ticks: i64,
+    /// Its fields.
+    pub payload: Vec<u8>,
+}
+
+impl FakeTraceEvent {
+    /// Creates the start of the garbage collection `number` of `generation` at `ticks`, with the fields that a runtime sends.
+    pub fn collection(ticks: i64, number: u32, generation: u32) -> Self {
+        let mut payload = [number, generation, 1, 0].into_iter().flat_map(u32::to_le_bytes).collect::<Vec<u8>>();
+        payload.extend(9_u16.to_le_bytes());
+        payload.extend(0_u64.to_le_bytes());
+        Self { kind: FakeTrace::COLLECTION_KIND, ticks, payload }
+    }
+}
+
+/// A stream of events as a .NET runtime writes it, built piece by piece from the documentation of its format.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FakeTrace {
+    /// The stream so far.
+    bytes: Vec<u8>,
+}
+
+impl FakeTrace {
+    /// The number of the kind of event that [`Self::with_collection_kind`] describes.
+    pub const COLLECTION_KIND: u32 = 7;
+
+    /// Creates a stream that began at `sync_ticks` of a clock with `frequency` ticks a second.
+    pub fn new(sync_ticks: i64, frequency: i64) -> Self {
+        let mut content = vec![0; 16];
+        content.extend(sync_ticks.to_le_bytes());
+        content.extend(frequency.to_le_bytes());
+        content.extend([8_i32, 4_242, 16, 0].into_iter().flat_map(i32::to_le_bytes));
+        let mut trace = Self { bytes: b"Nettrace\x14\0\0\0!FastSerialization.1".to_vec() };
+        trace.begin_object("Trace", 4);
+        trace.bytes.extend(content);
+        trace.bytes.push(6);
+        trace
+    }
+
+    /// Adds an object called `name` whose size is that of `content`.
+    #[must_use]
+    pub fn with_object(self, name: &str, content: &[u8]) -> Self {
+        let size = i32::try_from(content.len()).unwrap_or(i32::MAX);
+        self.with_object_of_size(name, size, content)
+    }
+
+    /// Adds an object called `name` that says it has `size` bytes, whatever `content` has.
+    #[must_use]
+    pub fn with_object_of_size(mut self, name: &str, size: i32, content: &[u8]) -> Self {
+        self.begin_object(name, 2);
+        self.bytes.extend(size.to_le_bytes());
+        while !self.bytes.len().is_multiple_of(4) {
+            self.bytes.push(0);
+        }
+        self.bytes.extend(content);
+        self.bytes.push(6);
+        self
+    }
+
+    /// Describes the events of the kind `kind`: the event `event_id` in `version` of `provider`.
+    #[must_use]
+    pub fn with_kind(self, kind: u32, provider: &str, event_id: u32, version: u32) -> Self {
+        let mut payload = kind.to_le_bytes().to_vec();
+        payload.extend(text(provider));
+        payload.extend(event_id.to_le_bytes());
+        payload.extend(text("Name"));
+        payload.extend(1_u64.to_le_bytes());
+        payload.extend(version.to_le_bytes());
+        payload.extend(4_u32.to_le_bytes());
+        payload.extend(0_u32.to_le_bytes());
+        self.with_object("MetadataBlock", &block(&[FakeTraceEvent { kind: 0, ticks: 0, payload }]))
+    }
+
+    /// Describes the events that [`FakeTraceEvent::collection`] creates.
+    #[must_use]
+    pub fn with_collection_kind(self) -> Self {
+        self.with_kind(Self::COLLECTION_KIND, RUNTIME_PROVIDER, 1, 2)
+    }
+
+    /// Adds `events` together. They have to be in the order of their times.
+    #[must_use]
+    pub fn with_events(self, events: &[FakeTraceEvent]) -> Self {
+        self.with_object("EventBlock", &block(events))
+    }
+
+    /// Adds `bytes` as they are.
+    #[must_use]
+    pub fn with_bytes(mut self, bytes: &[u8]) -> Self {
+        self.bytes.extend(bytes);
+        self
+    }
+
+    /// Ends the stream as a runtime does that stops telling.
+    #[must_use]
+    pub fn ended(self) -> Self {
+        self.with_bytes(&[1])
+    }
+
+    /// Returns the stream.
+    pub fn into_bytes(self) -> Vec<u8> {
+        self.bytes
+    }
+
+    /// Returns the runtime's answer to the request for events, followed by the stream.
+    pub fn into_answer(self) -> Vec<u8> {
+        let mut answer = b"DOTNET_IPC_V1\0\x1C\0\xFF\0\0\0".to_vec();
+        answer.extend(99_u64.to_le_bytes());
+        answer.extend(self.bytes);
+        answer
+    }
+
+    /// Writes what stands before the content of an object of the type `name`.
+    fn begin_object(&mut self, name: &str, version: i32) {
+        self.bytes.extend([5, 5, 1]);
+        self.bytes.extend(version.to_le_bytes());
+        self.bytes.extend(version.to_le_bytes());
+        self.bytes.extend(i32::try_from(name.len()).unwrap_or(i32::MAX).to_le_bytes());
+        self.bytes.extend(name.as_bytes());
+        self.bytes.push(6);
+    }
+}
+
+/// Returns the content of a block with `events`, in which each leaves out what it shares with the one before it.
+fn block(events: &[FakeTraceEvent]) -> Vec<u8> {
+    let mut bytes = [20_u16, 1].into_iter().flat_map(u16::to_le_bytes).collect::<Vec<u8>>();
+    bytes.extend([0; 16]);
+    let (mut kind, mut ticks, mut length) = (0, 0_i64, 0);
+    for event in events {
+        let is_first = bytes.len() == 20;
+        let is_other_kind = event.kind != kind;
+        let is_other_length = event.payload.len() != length;
+        // The first event also brings every optional field, so that a reader has to step over them.
+        let flags = u8::from(is_other_kind) | if is_first && event.kind != 0 { 0b0011_1110 } else { 0 } | (u8::from(is_other_length) << 7);
+        bytes.push(flags);
+        if is_other_kind {
+            bytes.extend(variable_length(u64::from(event.kind)));
+        }
+        if flags & 2 != 0 {
+            bytes.extend([0, 0xD2, 0x09, 3, 0xD2, 0x09, 5]);
+        }
+        bytes.extend(variable_length(event.ticks.wrapping_sub(ticks).cast_unsigned()));
+        if flags & 16 != 0 {
+            bytes.extend([0xAB; 32]);
+        }
+        if is_other_length {
+            bytes.extend(variable_length(u64::try_from(event.payload.len()).unwrap_or(u64::MAX)));
+        }
+        bytes.extend(&event.payload);
+        (kind, ticks, length) = (event.kind, event.ticks, event.payload.len());
+    }
+    bytes
+}
+
+/// Returns `number` with seven bits in each byte, the lowest first, as the format writes numbers of which most are small.
+fn variable_length(number: u64) -> Vec<u8> {
+    let mut rest = number;
+    let mut bytes = Vec::new();
+    loop {
+        let low = u8::try_from(rest & 0x7F).unwrap_or(0);
+        rest >>= 7;
+        if rest == 0 {
+            bytes.push(low);
+            return bytes;
+        }
+        bytes.push(low | 0x80);
+    }
+}
+
+/// Returns `value` in UTF-16 with a zero at its end.
+fn text(value: &str) -> Vec<u8> {
+    value.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect()
+}

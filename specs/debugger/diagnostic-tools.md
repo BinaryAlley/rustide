@@ -279,11 +279,13 @@ Requirements are marked **observed**, **public documentation** with the number o
   connection; those before the connection stood, in the first moments of the program, have no mark. A value of the
   processor is an average over the time since the value before; what the program works while it is paused, for example
   when the debugger works out an expression, is not in it. When the program pauses, one more value is taken, so that the
-  graphs reach up to the pause.
+  graphs reach up to the pause, unless the value before is less than a tenth of a second old: over so little time the
+  system counts processor time too coarsely.
 - **DIAGTOOLS-114** (stage 1) — **The runtime is not waited for without end, nor trusted** (decision). It has 30 seconds of
   session time to begin telling about garbage collections; a pause does not count, because a paused program cannot
   answer. After that, or when it sends something that makes no sense, garbage collections are no longer collected in this
-  session (DIAGTOOLS-008), while memory and processor go on. The end of the program is no failure.
+  session (DIAGTOOLS-008), while memory and processor go on. The end of the program is no failure: a runtime that ends
+  its report counts as failed only when its program still runs after 60 more seconds of session time.
 
 ### Automation
 

@@ -1,0 +1,169 @@
+//! The [`FakeMeasuredProcess`] and [`FakeRuntimeAnswer`] types.
+
+use std::{
+    collections::VecDeque,
+    io,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+use parking_lot::{Condvar, Mutex};
+use rustide_platform::ProcessUsage;
+
+use crate::{
+    ProcessDiagnostics, ProcessDiagnosticsEvents, SessionClock,
+    collection_limits::CollectionLimits,
+    fixtures::FakeTrace,
+    measured_process::{MeasuredProcess, RuntimeConnection},
+};
+
+/// How long the threads of a fake process wait where those of a real one wait longer, so that tests are quick.
+const SHORT_WAIT: Duration = Duration::from_millis(5);
+
+/// What the runtime of a [`FakeMeasuredProcess`] does with one connection.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FakeRuntimeAnswer {
+    /// Nobody listens, so there is no connection.
+    NotListening,
+    /// It takes the connection and never says anything.
+    Silent,
+    /// It sends the bytes and then nothing more, and leaves the connection open.
+    Sends(Vec<u8>),
+    /// It sends the bytes and then closes the connection.
+    SendsAndCloses(Vec<u8>),
+}
+
+/// What the operating system says of a [`FakeMeasuredProcess`].
+#[derive(Debug, Clone, Copy)]
+enum FakeUsage {
+    /// What the process uses.
+    Uses(ProcessUsage),
+    /// It does not tell.
+    Refused,
+    /// The process has ended.
+    Ended,
+}
+
+/// A process that a test controls. At first it runs, uses 1,000 bytes and no processor time, and has a runtime that tells of events when it is asked, of which
+/// there are none. Clones are the same process.
+#[derive(Debug, Clone)]
+pub struct FakeMeasuredProcess {
+    /// What the operating system says of it.
+    usage: Arc<Mutex<FakeUsage>>,
+    /// What its runtime does with the next connections. The last one is repeated.
+    answers: Arc<Mutex<VecDeque<FakeRuntimeAnswer>>>,
+    /// What was written to its runtime.
+    requests: Arc<Mutex<Vec<Vec<u8>>>>,
+}
+
+impl Default for FakeMeasuredProcess {
+    fn default() -> Self {
+        Self::with_answers([FakeRuntimeAnswer::Sends(FakeTrace::new(0, 1_000).into_answer())])
+    }
+}
+
+impl FakeMeasuredProcess {
+    /// Creates a process whose runtime does `answers` with the connections to it, one after the other, and repeats the last one.
+    pub fn with_answers(answers: impl IntoIterator<Item = FakeRuntimeAnswer>) -> Self {
+        let usage = FakeUsage::Uses(ProcessUsage { private_bytes: 1_000, processor_time: Duration::ZERO });
+        Self { usage: Arc::new(Mutex::new(usage)), answers: Arc::new(Mutex::new(answers.into_iter().collect())), requests: Arc::default() }
+    }
+
+    /// Changes what the process uses.
+    pub fn set_usage(&self, usage: ProcessUsage) {
+        *self.usage.lock() = FakeUsage::Uses(usage);
+    }
+
+    /// Lets the operating system refuse to say what the process uses.
+    pub fn refuse_usage(&self) {
+        *self.usage.lock() = FakeUsage::Refused;
+    }
+
+    /// Ends the process.
+    pub fn end(&self) {
+        *self.usage.lock() = FakeUsage::Ended;
+    }
+
+    /// Returns what was written to the runtime of the process so far, one entry for each request.
+    pub fn requests(&self) -> Vec<Vec<u8>> {
+        self.requests.lock().clone()
+    }
+
+    /// Starts to collect the numbers of the process, on the same threads and with the same rules as for a real one, but with shorter waits. The runtime has an
+    /// hour of session time to answer.
+    pub fn start(&self, clock: &SessionClock) -> (ProcessDiagnostics, ProcessDiagnosticsEvents) {
+        self.start_with_answer_limit(clock, Duration::from_secs(3_600))
+    }
+
+    /// Starts to collect as [`Self::start`] does, with `answer_limit` of session time for the runtime.
+    pub fn start_with_answer_limit(&self, clock: &SessionClock, answer_limit: Duration) -> (ProcessDiagnostics, ProcessDiagnosticsEvents) {
+        let limits = CollectionLimits {
+            measuring_interval: SHORT_WAIT,
+            shortest_stretch: Duration::from_millis(1),
+            retry_interval: SHORT_WAIT,
+            answer_limit,
+            longest_read: SHORT_WAIT,
+            ending_limit: SHORT_WAIT,
+            stopping_limit: SHORT_WAIT,
+        };
+        let process = self.clone();
+        ProcessDiagnostics::start_with(clock, limits, move || Some(Arc::new(process)))
+    }
+}
+
+impl MeasuredProcess for FakeMeasuredProcess {
+    fn usage(&self) -> io::Result<Option<ProcessUsage>> {
+        match *self.usage.lock() {
+            FakeUsage::Uses(usage) => Ok(Some(usage)),
+            FakeUsage::Refused => Err(io::ErrorKind::PermissionDenied.into()),
+            FakeUsage::Ended => Ok(None),
+        }
+    }
+
+    fn connect(&self) -> io::Result<Box<dyn RuntimeConnection>> {
+        let mut answers = self.answers.lock();
+        let answer = if answers.len() > 1 { answers.pop_front() } else { answers.front().cloned() };
+        drop(answers);
+        let (bytes, closes) = match answer {
+            None | Some(FakeRuntimeAnswer::NotListening) => return Err(io::ErrorKind::NotFound.into()),
+            Some(FakeRuntimeAnswer::Silent) => (Vec::new(), false),
+            Some(FakeRuntimeAnswer::Sends(bytes)) => (bytes, false),
+            Some(FakeRuntimeAnswer::SendsAndCloses(bytes)) => (bytes, true),
+        };
+        Ok(Box::new(FakeRuntimeConnection { rest: bytes.into(), closes, requests: Arc::clone(&self.requests) }))
+    }
+}
+
+/// A connection to the runtime of a [`FakeMeasuredProcess`].
+#[derive(Debug)]
+struct FakeRuntimeConnection {
+    /// What it still sends.
+    rest: VecDeque<u8>,
+    /// Whether it closes the connection after that.
+    closes: bool,
+    /// Where what is written to it is kept.
+    requests: Arc<Mutex<Vec<Vec<u8>>>>,
+}
+
+impl RuntimeConnection for FakeRuntimeConnection {
+    fn read(&mut self, buffer: &mut [u8], wait: Duration) -> io::Result<usize> {
+        // Small and uneven pieces, because a real connection cuts the stream anywhere too.
+        let count = self.rest.len().min(buffer.len()).min(if self.rest.len() > 4_096 { 4_093 } else { 7 });
+        if count == 0 && !self.closes {
+            let until = Instant::now() + wait;
+            let (never, waiting) = (Condvar::new(), Mutex::new(()));
+            let mut guard = waiting.lock();
+            while !never.wait_until(&mut guard, until).timed_out() {}
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        for (place, byte) in buffer.iter_mut().zip(self.rest.drain(..count)) {
+            *place = byte;
+        }
+        Ok(count)
+    }
+
+    fn write_all(&mut self, bytes: &[u8], _wait: Duration) -> io::Result<()> {
+        self.requests.lock().push(bytes.to_owned());
+        Ok(())
+    }
+}

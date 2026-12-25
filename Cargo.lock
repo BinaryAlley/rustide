@@ -5143,6 +5143,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustide-process-diagnostics"
+version = "0.0.0"
+dependencies = [
+ "async-channel",
+ "parking_lot",
+ "proptest",
+ "rustide-platform",
+ "rustide-process-diagnostics",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
 name = "rustide-quick-find"
 version = "0.0.0"
 dependencies = [
