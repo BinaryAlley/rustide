@@ -209,7 +209,7 @@ impl EditorView {
             FormattingTrigger::Typed(character)
         } else if action == EditorAction::Edit(EditAction::Paste) {
             FormattingTrigger::Pasted
-        } else if action == EditorAction::Edit(EditAction::NewLine) && is_between_braces(model) {
+        } else if action == EditorAction::Edit(EditAction::NewLine) && model.is_between_braces() {
             FormattingTrigger::NewLineBetweenBraces
         } else {
             return None;
@@ -456,16 +456,6 @@ fn place_of_new_text(edits: &[TextEdit]) -> Option<Range<ByteOffset>> {
     let removed: usize = edits.iter().map(length).sum();
     let end = ByteOffset::new(last.range.end.get().saturating_add(added).saturating_sub(removed));
     (start < end).then_some(start..end)
-}
-
-/// Returns whether nothing is selected in `model` and the caret is between a `{` and a `}` in the same line, with at most spaces and tabs beside it.
-fn is_between_braces(model: &EditorModel) -> bool {
-    let selection = model.selection();
-    let snapshot = model.snapshot();
-    let is_blank = |character: &char| matches!(character, ' ' | '\t');
-    selection.is_empty()
-        && snapshot.chars_before(selection.head).find(|character| !is_blank(character)) == Some('{')
-        && snapshot.chars_after(selection.head).find(|character| !is_blank(character)) == Some('}')
 }
 
 /// Returns how the editor writes the white space of the document of `model` (FORMAT-019).

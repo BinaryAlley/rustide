@@ -738,6 +738,35 @@ fn insert_newline_when_the_caret_is_between_braces_already_in_the_file_should_op
     assert_eq!(editor.selections().primary_virtual_space().head, 8);
 }
 
+/// Covers EDITOR-127: blanks between the caret and the braces do not count and go away; anything else counts.
+#[test]
+fn insert_newline_when_blanks_are_between_the_caret_and_the_braces_should_open_the_block_without_them() {
+    // Arrange
+    let cases = [
+        ("a space on both sides", "{ ¦ }", "{\n¦\n}"),
+        ("as formatting leaves it", "{ ¦}", "{\n¦\n}"),
+        ("blanks behind the caret only", "{¦ \t}", "{\n¦\n}"),
+        ("tabs before the caret", "{\t\t¦}", "{\n¦\n}"),
+        ("code before the caret", "{ a; ¦}", "{ a; \n¦}"),
+        ("code behind the caret", "{ ¦a; }", "{ \n¦a; }"),
+        ("a line break before the caret", "{\n¦ }", "{\n\n¦}"),
+    ];
+
+    for (case, marked, expected) in cases {
+        let mut editor = EditorModel::new(&marked.replace('¦', ""), LineEnding::LineFeed, EditorSettings::default());
+        editor.set_bracket_pairs(CSHARP_PAIRS);
+        editor.set_selection(Selection::caret(ByteOffset::new(marked.find('¦').unwrap_or_default())));
+
+        // Act
+        editor.insert_newline().expect("the edit applies");
+
+        // Assert
+        let mut text = editor.snapshot().to_text();
+        text.insert(editor.selection().head.get(), '¦');
+        assert_eq!(text, expected, "case: {case}");
+    }
+}
+
 /// Covers EDITOR-124 and EDITOR-127.
 #[test]
 fn insert_newline_when_the_caret_is_between_an_inserted_brace_pair_should_open_the_block() {

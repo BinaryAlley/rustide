@@ -753,8 +753,10 @@ several (inferred), and through automation as well as from the keyboard, since t
   the closer EDITOR-124 inserted for it, the two characters next to each other, deletes both characters (operator);
   this holds also after text typed between them was deleted again (inferred). In any other
   position Backspace deletes one character as EDITOR-065 says (inferred).
-- **EDITOR-127** — **Enter between braces**: Enter with the caret right between `{` and `}` (nothing between them on
-  the line, whether or not EDITOR-124 inserted the `}`) breaks the line twice: the `}` moves to a line of its own,
+- **EDITOR-127** — **Enter between braces**: Enter with the caret between `{` and `}` (nothing but spaces and tabs
+  between them on the line, whether or not EDITOR-124 inserted the `}`) breaks the line twice: blanks between the caret
+  and the braces, such as those that formatting puts there, do not count and go away (decision, 2026-12-25), the `}`
+  moves to a line of its own,
   indented like the line holding the `{`, and the caret goes to the empty line between them, at the indentation that
   line needs (EDITOR-129, EDITOR-130) (operator). It applies only in a language whose pairs include `{` `}`; elsewhere
   Enter between braces is a plain Enter (inferred). *Revised (operator, 2026-12-18):* in a language whose style puts an

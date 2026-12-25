@@ -547,9 +547,9 @@ impl EditorModel {
 
     /// Breaks the line at each caret (EDITOR-066). The text after the caret moves to the new line without the white
     /// space before it, after the indentation the new line needs; a new line left empty gets no white space, and its
-    /// caret stands at that indentation (EDITOR-130). That is one undo step. Between `{` and `}`, when the language pairs
-    /// them, a second undo step follows: an empty line opens between the braces, and in the own-line style a `{` that
-    /// follows other text moves to a line of its own (EDITOR-127, EDITOR-128).
+    /// caret stands at that indentation (EDITOR-130). That is one undo step. Between `{` and `}`, with at most blanks beside the
+    /// caret, which go away, and when the language pairs them, a second undo step follows: an empty line opens between the braces, and in the own-line style a
+    /// `{` that follows other text moves to a line of its own (EDITOR-127, EDITOR-128).
     ///
     /// # Errors
     ///
@@ -564,13 +564,11 @@ impl EditorModel {
             .all()
             .map(|selection| {
                 let (start, end) = (selection.start(), selection.end());
-                let is_between_braces =
-                    pairs_braces && selection.is_empty() && snapshot.character_before(start) == Some('{') && snapshot.character_after(end) == Some('}');
-                opens_block.push(is_between_braces);
-                let blank: usize = snapshot.chars_after(end).take_while(|character| *character == ' ' || *character == '\t').map(char::len_utf8).sum();
+                let block = if pairs_braces && selection.is_empty() { blanks_between_braces(&snapshot, start) } else { None };
+                opens_block.push(block.is_some());
                 let caret = line_ending.len();
                 CaretEdit {
-                    range: start..ByteOffset::new(end.get().saturating_add(blank)),
+                    range: block.unwrap_or_else(|| start..ByteOffset::new(end.get().saturating_add(leading_blanks(snapshot.chars_after(end)).0))),
                     text: line_ending.to_owned(),
                     anchor: caret,
                     head: caret,
@@ -584,6 +582,14 @@ impl EditorModel {
             self.open_blocks(&opens_block)?;
         }
         Ok(())
+    }
+
+    /// Returns whether nothing is selected and the main caret is between a `{` and a `}` in the same line, with at most spaces and tabs beside it, whatever
+    /// the language pairs.
+    #[must_use]
+    pub fn is_between_braces(&self) -> bool {
+        let selection = self.selection();
+        selection.is_empty() && blanks_between_braces(&self.buffer.snapshot(), selection.head).is_some()
     }
 
     /// Deletes each selection, or the character before each caret; right between the two characters of a pair typing
@@ -2731,6 +2737,26 @@ fn place_after_loading(edits: &[TextEdit], offset: ByteOffset, before: &TextSnap
     } else {
         EndPlace::Beside(Bias::Left)
     }
+}
+
+/// Returns the spaces and tabs around `caret` when they are all there is between a `{` and a `}`, or `None` when it is not between braces like this.
+fn blanks_between_braces(snapshot: &TextSnapshot, caret: ByteOffset) -> Option<Range<ByteOffset>> {
+    let (before, opening) = leading_blanks(snapshot.chars_before(caret));
+    let (behind, closing) = leading_blanks(snapshot.chars_after(caret));
+    let blanks = ByteOffset::new(caret.get().saturating_sub(before))..ByteOffset::new(caret.get().saturating_add(behind));
+    (opening == Some('{') && closing == Some('}')).then_some(blanks)
+}
+
+/// Returns how many bytes of spaces and tabs `characters` begins with, and the character that follows them.
+fn leading_blanks(characters: impl Iterator<Item = char>) -> (usize, Option<char>) {
+    let mut length = 0_usize;
+    for character in characters {
+        if !matches!(character, ' ' | '\t') {
+            return (length, Some(character));
+        }
+        length = length.saturating_add(character.len_utf8());
+    }
+    (length, None)
 }
 
 #[cfg(test)]

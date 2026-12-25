@@ -5,6 +5,7 @@ use std::{fs, ops::Range, sync::Arc};
 
 use gpui::{App, ClipboardItem};
 use rustide_commands::{AgentAccess, CommandArguments, CommandId, CommandOrigin, CommandOutcome};
+use rustide_editor::BracketPair;
 use rustide_language::{
     CompletionInsertion, CompletionItem, FormattedCode, FormattingScope, FormattingTrigger, LanguageServiceError,
     fixtures::{CompletionItemFixture, CompletionItemOverrides, FakeLanguageService},
@@ -535,6 +536,60 @@ fn new_line_when_the_caret_is_between_braces_should_ask_and_elsewhere_not() {
         let expected = if is_asked { vec![FormattingScope::Typed { character: '\n', end: ByteOffset::new(head) }] } else { Vec::new() };
         assert_eq!(fixture.scopes(), expected, "{case}");
     }
+}
+
+/// Covers FORMAT-010 and EDITOR-127: formatting puts a space between the braces, and Enter opens a line there as it does without it.
+#[test]
+fn new_line_when_the_braces_were_formatted_should_open_a_line_between() {
+    // Arrange
+    let service = Arc::new(FakeLanguageService::default());
+    service.format_after(TRIGGERS.to_vec());
+    service.hold_formatting();
+    let editor = EditorFixture::new().expect("the shell can be set up");
+    editor.classify_csharp_semantically_with(&service);
+    editor.register_editing(|_| true, None, Some(&[BracketPair { open: '{', close: '}' }]));
+    editor.open("Use.cs", "if (true)\n").expect("the file opens");
+    let fixture = FormattingFixture { editor, service };
+    fixture.select("if (true)".len(), None);
+    fixture.type_character('{');
+    let version = fixture.service.format_calls().pop().expect("the language was asked").0.version();
+    let edits = vec![TextEdit::insert(ByteOffset::new(9), " "), TextEdit::insert(ByteOffset::new(10), " ")];
+    fixture.service.answer_format_with(0, Ok(FormattedCode { version, edits }));
+    fixture.editor.settle();
+    let formatted = fixture.marked_text();
+
+    // Act
+    fixture.editor.run("editor.new-line", &[]);
+
+    // Assert
+    assert_eq!(formatted, "if (true) { ¦}\n");
+    assert_eq!(fixture.marked_text(), "if (true) {\n¦\n}\n");
+}
+
+/// Covers FORMAT-014 and COMPLETION-045: a list stays open when the code before and behind its word is formatted.
+#[test]
+fn formatting_when_it_changes_text_on_both_sides_of_the_word_should_keep_the_list() {
+    // Arrange
+    let fixture = FormattingFixture::open("int  first=1¦\n\nint  second=2;\n").expect("the file opens");
+    fixture.service.hold_formatting();
+    fixture.type_character(';');
+    fixture.service.offer_completions(vec![CompletionItemFixture::default().create_with(CompletionItemOverrides {
+        display_text: Override::Fixed("Plane".to_owned()),
+        filter_text: Override::Fixed("Plane".to_owned()),
+        ..CompletionItemOverrides::default()
+    })]);
+    fixture.select("int  first=1;\n".len(), None);
+    fixture.editor.type_text("Pl");
+    let before = fixture.editor.completion_list().get("filterText").cloned();
+
+    // Act
+    fixture.service.answer_format(0);
+    fixture.editor.settle();
+
+    // Assert
+    assert_eq!(before, Some(json!("Pl")), "the list is open");
+    assert_eq!(fixture.marked_text(), "int first = 1;\nPl¦\nint second = 2;\n");
+    assert_eq!(fixture.editor.completion_list().get("filterText"), Some(&json!("Pl")), "the list is still open");
 }
 
 /// Covers FORMAT-010: a language that does not format after something is not asked about it.
