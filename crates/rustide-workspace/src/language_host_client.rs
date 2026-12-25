@@ -13,7 +13,8 @@ use async_channel::{Receiver, Sender};
 use parking_lot::Mutex;
 use rustide_host_protocol::{
     CancelRequestNotification, DocumentChange, DocumentChangedNotification, DocumentClosedNotification, DocumentOpenedNotification, EvaluateProjectsRequest,
-    MessageFromHost, MessageToHost, OpenWorkspaceRequest, ReferencesTakenNotification, RequestId, SourceFilesAddedNotification, WorkspaceClosedNotification,
+    MessageFromHost, MessageToHost, OpenWorkspaceRequest, ReferencesTakenNotification, RequestId, SourceFilesAddedNotification, SourceFilesChangedNotification,
+    WorkspaceClosedNotification,
 };
 use rustide_platform::ProcessTree;
 use rustide_text::TextSnapshot;
@@ -239,8 +240,17 @@ impl LanguageHostClient {
     /// are now (DIAG-015, DIAG-016). Call it after the last of them was written. Documents that are open for the host are left out, as it has their text from
     /// the editor, and so are paths that are not absolute and those named before. More than [`SourceFilesChangedNotification::MAXIMUM_PATH_COUNT`] go in
     /// several messages, in the same order. It never waits for the host. Without a running host it does nothing and starts none.
-    #[expect(clippy::unused_self, reason = "the signature that the tests need; the implementation of DIAG-016 follows")]
-    pub const fn tell_of_changed_files(&self, _paths: &[PathBuf]) {}
+    pub fn tell_of_changed_files(&self, paths: &[PathBuf]) {
+        let mut named = HashSet::new();
+        let told: Vec<&PathBuf> = {
+            let state = self.state.lock();
+            paths.iter().filter(|path| path.is_absolute() && !state.documents.contains(*path) && named.insert(*path)).collect()
+        };
+        for part in told.chunks(SourceFilesChangedNotification::MAXIMUM_PATH_COUNT) {
+            let notification = SourceFilesChangedNotification { paths: part.iter().map(|path| path.to_string_lossy().into_owned()).collect() };
+            self.send(Outgoing::OnlyWhenRunning(MessageToHost::SourceFilesChangedNotification(notification)));
+        }
+    }
 
     /// Asks the host to evaluate the project at `project` as it is on the disk now, with the .NET SDK that its solution's folder `solution_folder` chooses, as
     /// `clearance` allows.
@@ -293,7 +303,7 @@ impl LanguageHostClient {
         let cancel = Box::new(move || {
             let was_pending = state.upgrade().is_some_and(|state| state.lock().pending.remove(&request_id).is_some());
             if was_pending && let Some(outgoing) = outgoing.upgrade() {
-                let cancellation = Outgoing::Plain(MessageToHost::CancelRequestNotification(CancelRequestNotification { request_id }));
+                let cancellation = Outgoing::OnlyWhenRunning(MessageToHost::CancelRequestNotification(CancelRequestNotification { request_id }));
                 if outgoing.try_send(cancellation).is_err() {
                     tracing::debug!("a cancellation was dropped because the client is stopping");
                 }

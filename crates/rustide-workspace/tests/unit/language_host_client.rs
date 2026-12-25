@@ -3,9 +3,12 @@
 use std::{
     env, iter,
     path::{Path, PathBuf},
-    slice, thread,
+    slice,
+    sync::mpsc,
+    thread,
 };
 
+use parking_lot::Mutex;
 use rustide_host_protocol::{
     CancelRequestNotification, ClassifyOutcome, ClassifyRequest, ClassifyResponse, CompletionCommitOutcome, CompletionCommitRequest, CompletionCommitResponse,
     CompletionDescriptionOutcome, CompletionDescriptionRequest, CompletionDescriptionResponse, CompletionOutcome, CompletionRequest, CompletionResponse,
@@ -1274,6 +1277,29 @@ fn tell_of_changed_files_when_no_host_is_running_should_start_none_and_keep_noth
         assert!(!is_started, "has stopped before: {has_stopped}");
         assert_eq!(host.told_changes(&client), Some(Vec::new()), "has stopped before: {has_stopped}");
     }
+}
+
+/// Covers DIAG-016: the cancellation of a request that a host was started for, which has stopped by then, starts no other host.
+#[test]
+fn request_when_it_is_dropped_before_its_host_stops_should_start_no_other_host() {
+    // Arrange
+    let (start_sender, starts) = mpsc::channel();
+    let (gate, opened_gate) = mpsc::channel::<()>();
+    let opened_gate = Mutex::new(opened_gate);
+    let client = LanguageHostClient::with_connection(move || {
+        let _is_counted = start_sender.send(()).is_ok();
+        let _is_open = opened_gate.lock().recv().is_ok();
+        Err(WorkspaceError::HostFailed { reason: "the host stops at once".to_owned() })
+    });
+    let request = client.open_workspace(&env::temp_dir().join("Sample.slnx"), persons_clearance());
+
+    // Act
+    drop(request);
+    drop(gate);
+    drop(client);
+
+    // Assert
+    assert_eq!(starts.iter().count(), 1);
 }
 
 /// Returns the identifier of the evaluation request that `message` is, if it is one for `project` alone.
