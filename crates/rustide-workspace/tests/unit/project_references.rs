@@ -362,8 +362,8 @@ fn with_change_when_the_text_begins_with_a_byte_order_mark_should_change_it_as_w
     // Arrange
     let folder = Path::new("water");
     let text = "<Project>\n  <ItemGroup>\n    <ProjectReference Include=\"../b/b.csproj\" />\n  </ItemGroup>\n</Project>\n";
-    let changed = |text: &str| {
-        let references = ProjectReferences::parse(&folder.join("a").join("a.csproj"), text)?;
+    let changed = |before: &str| {
+        let references = ProjectReferences::parse(&folder.join("a").join("a.csproj"), before)?;
         references.with_change(&[folder.join("c").join("c.csproj")], &[folder.join("b").join("b.csproj")])
     };
 
