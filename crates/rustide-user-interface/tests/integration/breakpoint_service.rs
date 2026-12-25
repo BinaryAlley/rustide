@@ -65,7 +65,7 @@ impl BreakpointShell {
 
     /// Answers the open question with `answer`, if there is one.
     fn answer_if_asked(&self, answer: &str) {
-        let question = self.shell().state("shell.question")["id"].clone();
+        let question = self.shell().state("shell.question").get("id").cloned().unwrap_or_default();
         if !question.is_null() {
             self.shell().run("window.answer-question", &[("question", &question.to_string()), ("answer", answer)]);
         }
@@ -223,7 +223,7 @@ fn follow_solution_when_the_kept_ones_cannot_be_read_should_add_what_is_set_to_t
     shell.shell().close_solution();
     let (kept, away) = (shell.settings.path().join("breakpoints.json"), shell.settings.path().join("away.json"));
     fs::rename(&kept, &away).expect("the file can be moved");
-    fs::create_dir(&kept).expect("a folder can take its place");
+    fs::create_dir_all(&kept).expect("a folder can take its place");
 
     // Act
     shell.shell().open_solution_in(folder.path()).expect("the solution opens");
@@ -257,7 +257,7 @@ fn follow_solution_when_it_goes_before_the_kept_ones_are_read_should_keep_what_w
         shell.shell().close_solution();
         let (kept, away) = (shell.settings.path().join("breakpoints.json"), shell.settings.path().join("away.json"));
         fs::rename(&kept, &away).expect("the file can be moved");
-        fs::create_dir(&kept).expect("a folder can take its place");
+        fs::create_dir_all(&kept).expect("a folder can take its place");
         let bring_back = || {
             fs::remove_dir(&kept).expect("the folder can be removed");
             fs::rename(&away, &kept).expect("the file can be moved back");

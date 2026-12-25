@@ -60,7 +60,7 @@ impl SettingsBox {
             embedded_strip_row(&ActiveTheme::of(strip_app)).child(tab).into_any_element()
         });
         let going = shown.downgrade();
-        let finish: EmbeddedBoxFinisher = Rc::new(move |app| going.upgrade().map_or(Ok(()), |open| open.update(app, Self::finish_for_another)));
+        let finish: EmbeddedBoxFinisher = Rc::new(move |finish_app| going.upgrade().map_or(Ok(()), |open| open.update(finish_app, Self::finish_for_another)));
         Some(EmbeddedBox {
             view: shown.clone().into(),
             focus_handle: this.focus.root.clone(),

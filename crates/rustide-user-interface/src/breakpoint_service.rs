@@ -382,9 +382,9 @@ impl BreakpointService {
 
     /// Adds those of `kept` that begin where none does yet, with the groups that they are in, and its groups. Returns how many breakpoints that were.
     fn add_all(&mut self, kept: KeptBreakpoints) -> usize {
-        let listed: Vec<&ListedBreakpoint> = self.breakpoints.iter().collect();
-        let mut ids: Vec<BreakpointId> = listed.iter().map(|one| one.id).collect();
-        let mut all = KeptBreakpoints { groups: mem::take(&mut self.groups), ..Self::as_kept(&listed) };
+        let known: Vec<&ListedBreakpoint> = self.breakpoints.iter().collect();
+        let mut ids: Vec<BreakpointId> = known.iter().map(|one| one.id).collect();
+        let mut all = KeptBreakpoints { groups: mem::take(&mut self.groups), ..Self::as_kept(&known) };
         let added = all.add(kept);
         self.groups = all.groups;
         let new = all.breakpoints.into_iter().skip(ids.len());
