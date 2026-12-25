@@ -28,6 +28,7 @@ use crate::{
     build_taskbar::taskbar_progress,
     build_windows::{BuildWindows, SHOW_ERROR_LIST_ON_FAILURE, SHOW_OUTPUT_WINDOW_ON_START},
     configuration_service::{self, ConfigurationService},
+    current_call_service::follow_current_frame,
     debug_menu::register_debug_menu,
     debugger_options::register_debugger_settings,
     debugger_options_page::register_debugger_page,
@@ -547,9 +548,10 @@ struct Writers {
 ///
 /// It also adds the debug toolbar: the configuration and platform of the solution, its startup item, and Start Without Debugging, which builds the
 /// solution and then starts the startup project as `options` say, as a process that runs on by itself. While a program is paused under the debugger, the
-/// statement that it runs next is shown and marked in `documents`, the state `debug.next-statement` tells where it is, and Rustide comes to the front when the
-/// program pauses, if the setting says so. The page Debugging > General of the options window has the options of a session.
-/// While there is a session, the tool windows of `docking` are in the arrangement `debugging`, which sessions have for themselves.
+/// statement that it runs next is shown and marked in `documents`, and so is the call of another frame that is made the current one. The state
+/// `debug.next-statement` tells where the program is, and Rustide comes to the front when it pauses, if the setting says so. The page Debugging > General of
+/// the options window has the options of a session. While there is a session, the tool windows of `docking` are in the arrangement `debugging`, which sessions
+/// have for themselves.
 ///
 /// A build brings the tool windows `output` and `error-list` of `docking` forward, and its text in the status bar runs `view.output` or `view.error-list`.
 /// Other features bring those; without them everything else works.
@@ -585,7 +587,8 @@ pub fn register_build(
     let configuration = configuration_service::register_configuration(app, solution, &service, folder)?;
     register_debugger_settings(app)?;
     register_starts(app, solution, &service, &configuration, starter, debugger)?;
-    register_next_statement(app, documents)?;
+    let next_statement = register_next_statement(app, documents)?;
+    follow_current_frame(app, documents, next_statement);
     follow_sessions(app, docking);
     register_front_on_pause(app)?;
     register_debugger_page(app)?;

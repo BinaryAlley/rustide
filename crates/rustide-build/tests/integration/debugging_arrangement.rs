@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use crate::{
     build_shell::BuildShell,
     debugging_shell::{DebuggingShell, START, STOP_DEBUGGING},
-    stand_in_windows::{DIAGNOSTIC_TOOLS, ERROR_LIST, EXPLORER, OUTPUT, add_diagnostic_tools, add_windows, is_in_sight, window_in_use},
+    stand_in_windows::{CALL_STACK, DIAGNOSTIC_TOOLS, ERROR_LIST, EXPLORER, OUTPUT, add_diagnostic_tools, add_windows, is_in_sight, window_in_use},
 };
 
 /// Returns the name of the arrangement in force, as agents read it.
@@ -107,6 +107,25 @@ fn diagnostic_tools_when_sessions_begin_should_open_until_the_user_closes_it() {
         assert_eq!(outcome, CommandOutcome::Completed, "{session}");
         assert_eq!((before, during, is_open(shell, DIAGNOSTIC_TOOLS)), (false, expected, false), "{session}");
     }
+}
+
+/// Covers DEBUGRUN-003 and DEBUGRUN-110: the first session opens the Call Stack, which was closed, and it is closed again after the session.
+#[test]
+fn call_stack_when_it_is_closed_before_the_first_session_should_be_open_during_it() {
+    // Arrange
+    let debugging = DebuggingShell::new().expect("the shell can be set up");
+    add_windows(&debugging.shell).expect("the windows can be added");
+    let before = is_open(&debugging.shell, CALL_STACK);
+
+    // Act
+    let _program = debugging.start_running().expect("the program runs");
+    let during = is_open(&debugging.shell, CALL_STACK);
+    debugging.shell.run(STOP_DEBUGGING);
+    let has_ended = debugging.wait_for_session("stopped");
+
+    // Assert
+    assert!(has_ended, "the session goes on: {}", debugging.session());
+    assert_eq!((before, during, is_open(&debugging.shell, CALL_STACK)), (false, true, false));
 }
 
 /// Covers DEBUGRUN-003: the first session has the windows that the user has open, and the Output window, which was closed, behind the tab in view. The user

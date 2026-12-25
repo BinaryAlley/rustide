@@ -26,6 +26,7 @@ mod configuration_dialogs;
 mod configuration_files;
 mod configuration_model;
 mod configuration_service;
+mod current_call_service;
 mod debug_commands;
 mod debug_menu;
 mod debug_toolbar_overlay;

@@ -16,6 +16,9 @@ pub(crate) const ERROR_LIST: ToolWindowId = ToolWindowId::new("error-list");
 /// The window Diagnostic Tools.
 pub(crate) const DIAGNOSTIC_TOOLS: ToolWindowId = ToolWindowId::new("diagnostic-tools");
 
+/// The Call Stack, which is closed until a session opens it.
+pub(crate) const CALL_STACK: ToolWindowId = ToolWindowId::new("call-stack");
+
 /// A tool window that has nothing to do with building.
 pub(crate) const EXPLORER: ToolWindowId = ToolWindowId::new("explorer");
 
@@ -49,12 +52,14 @@ pub(crate) fn add_windows(shell: &BuildShell) -> Result<(), String> {
             (ERROR_LIST, "Error List", DockSide::Bottom, "view.error-list"),
             (OUTPUT, "Output", DockSide::Bottom, "view.output"),
             (EXPLORER, "Explorer", DockSide::Right, "test.show-explorer"),
+            (CALL_STACK, "Call Stack", DockSide::Bottom, "test.show-call-stack"),
         ];
         for (id, title, side, show) in windows {
             let view = app.new(|context| StandInWindow { focus_handle: context.focus_handle() });
             let entry = ToolWindowEntry::new(title, &view, app);
-            register_tool_window(app, &shell.docking, id, tool_window(entry, side), Command::new(CommandId::new(show), title))
-                .map_err(|error| error.to_string())?;
+            let window = tool_window(entry, side);
+            let placed = if id == CALL_STACK { window.closed_at_first() } else { window };
+            register_tool_window(app, &shell.docking, id, placed, Command::new(CommandId::new(show), title)).map_err(|error| error.to_string())?;
         }
         shell.docking.update(app, |docking, context| {
             let group = docking.layout().group_of(ERROR_LIST).map(|group| group.id).ok_or("the Error List has no place")?;

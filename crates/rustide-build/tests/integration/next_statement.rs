@@ -119,7 +119,7 @@ impl StatementShell {
 }
 
 /// Returns how many quads `window` has painted in `color` of the theme, after drawing what there is to draw.
-fn painted_in(window: &mut VisualTestContext, color: fn(&ThemeColors) -> ThemeColor) -> usize {
+pub(crate) fn painted_in(window: &mut VisualTestContext, color: fn(&ThemeColors) -> ThemeColor) -> usize {
     window.run_until_parked();
     window.update(|drawn, _| drawn.refresh());
     window.run_until_parked();

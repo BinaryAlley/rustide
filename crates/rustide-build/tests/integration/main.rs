@@ -10,6 +10,7 @@ mod config_shell;
 mod configurations;
 mod configurations_agent_decisions;
 mod configurations_agent_folders;
+mod current_call;
 mod debug_menu;
 mod debugger_options;
 mod debugger_options_page;

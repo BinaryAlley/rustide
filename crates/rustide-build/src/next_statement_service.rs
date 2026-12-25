@@ -38,7 +38,7 @@ const ARROW_TOOLTIP: &str = "This statement runs next when the program goes on."
 
 /// The mark of the statement that a paused program runs next: a yellow fill behind it, black text over it, and a yellow arrow in the margin beside its
 /// line (DEBUGRUN-040). It lies over the marks of a search, so that the black text always stands on the yellow fill.
-static NEXT_STATEMENT: TextMarkKind = TextMarkKind {
+pub(crate) static NEXT_STATEMENT: TextMarkKind = TextMarkKind {
     id: "debug.next-statement",
     order: 30,
     fill: |colors| colors.next_statement_fill,
@@ -164,7 +164,7 @@ impl NextStatementService {
     /// # Errors
     ///
     /// Returns, as a sentence for the user, why there is no statement to show or its file is not opened.
-    fn show_statement(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
+    pub(crate) fn show_statement(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
         let shown = self.shown.as_ref().ok_or_else(|| "The debugger has not told yet where the program has paused.".to_owned())?;
         let statement = shown.statement.clone()?;
         // An agent is refused in the same words whether the file is open or not.
@@ -184,32 +184,15 @@ impl NextStatementService {
         Ok(())
     }
 
-    /// Finds out whether the file of `statement` may be opened, and returns the task that opens it then. The path is a word of another program: its name
-    /// decides first, and for a name that no ordinary file on this computer can have neither the disk nor the network is asked. What is there is looked up on
-    /// a background thread (AGENTS.md rule 24). A file in the folder of an open solution that lies on another computer counts as one on this computer, also by
-    /// its name alone. The file is opened for `origin`; an agent gets none that is closed to it (DEBUGRUN-081, MCPOPTIONS-055). The file that is opened is
-    /// then compared with the one that the program was built from (OPTDEBUG-025).
+    /// Finds out whether the file of `statement` may be opened for `origin` ([`look_up_file`]), and returns the task that opens it then. The file that is
+    /// opened is then compared with the one that the program was built from (OPTDEBUG-025).
     ///
     /// # Errors
     ///
     /// Returns why the file is not opened, as a sentence for the user, when the name tells it.
     fn look_at_file(&self, statement: &NextStatement, origin: CommandOrigin, context: &mut Context<'_, Self>) -> Result<Task<()>, String> {
-        let path = statement.path();
-        if !can_be_local_file(path) && !is_in_shared_solution(path, context) {
-            return Err(not_opened(statement, NO_ORDINARY_FILE));
-        }
-        let access = FileAccess::of(context, origin);
-        // What is open already is no secret from agents (MCPOPTIONS-059).
-        let is_open = self.documents.read(context).find(path).is_some();
-        if !is_open {
-            access.check(path, None).map_err(|refusal| not_opened(statement, &refusal))?;
-        }
+        let looking = look_up_file(statement.path(), origin, &self.documents, context).map_err(|cause| not_opened(statement, &cause))?;
         let told = statement.clone();
-        let looked_up = path.to_path_buf();
-        let looking = context.background_executor().spawn(async move {
-            check_is_file(&looked_up)?;
-            if is_open { Ok(()) } else { access.check_on_disk(&looked_up) }
-        });
         Ok(context.spawn(async move |service, task_context| {
             let found = looking.await;
             let opening = service.update(task_context, |this, update_context| {
@@ -417,6 +400,31 @@ fn not_opened(statement: &NextStatement, cause: &str) -> String {
     format!("The next statement is in {}, which cannot be opened: {}.", statement.file_name(), cause.trim_end_matches('.'))
 }
 
+/// Finds out whether the file at `path`, which the debugger told, may be opened for `origin` (DEBUGRUN-081), and returns the task that tells it. The path is a
+/// word of another program: its name decides first, and for a name that no ordinary file on this computer can have neither the disk nor the network is asked.
+/// What is there is looked up on a background thread (AGENTS.md rule 24). A file in the folder of an open solution that lies on another computer counts as one
+/// on this computer, also by its name alone. An agent gets no file that is closed to it (MCPOPTIONS-055), unless one of the `documents` shows it.
+///
+/// # Errors
+///
+/// Returns why the file is not opened, when the name tells it. The task does so when the disk does.
+pub(crate) fn look_up_file(path: &Path, origin: CommandOrigin, documents: &Entity<DocumentWell>, app: &App) -> Result<Task<Result<(), String>>, String> {
+    if !can_be_local_file(path) && !is_in_shared_solution(path, app) {
+        return Err(NO_ORDINARY_FILE.to_owned());
+    }
+    let access = FileAccess::of(app, origin);
+    // What is open already is no secret from agents (MCPOPTIONS-059).
+    let is_open = documents.read(app).find(path).is_some();
+    if !is_open {
+        access.check(path, None)?;
+    }
+    let looked_up = path.to_path_buf();
+    Ok(app.background_executor().spawn(async move {
+        check_is_file(&looked_up)?;
+        if is_open { Ok(()) } else { access.check_on_disk(&looked_up) }
+    }))
+}
+
 /// Returns whether `path` is by its name that of a file in the folder of the open solution, and that folder is on another computer (DEBUGRUN-081).
 fn is_in_shared_solution(path: &Path, app: &App) -> bool {
     let solution = SolutionService::main(app);
@@ -461,15 +469,15 @@ fn marks_in(surface: Option<TextSurfaceHandle>, statement: &NextStatement, app: 
 /// Adds what shows the next statement of a paused program and the calls that led to it in `documents`, with the state `debug.next-statement`, the setting for
 /// the time of the last step and the command Show Next Statement (DEBUGRUN-040, DEBUGRUN-041, DEBUGRUN-042, DEBUGRUN-045, DEBUGRUN-046). The statement is
 /// marked only in a file that is the one that the program was built from, if the option says so, and the user is warned of a program without symbols
-/// (OPTDEBUG-022, OPTDEBUG-025).
+/// (OPTDEBUG-022, OPTDEBUG-025). Returns the service, by which the statement can be shown again.
 ///
 /// # Errors
 ///
 /// Returns a [`RegistrationError`] when the state, the setting or the command is registered already.
-pub(crate) fn register_next_statement(app: &mut App, documents: &Entity<DocumentWell>) -> Result<(), RegistrationError> {
+pub(crate) fn register_next_statement(app: &mut App, documents: &Entity<DocumentWell>) -> Result<Entity<NextStatementService>, RegistrationError> {
     SettingsRegistry::register(app, &SHOW_ELAPSED_TIME).map_err(|name| RegistrationError::DuplicateSetting { name })?;
     let service = app.new(|context| NextStatementService::new(documents, context));
-    let shown_by_command = service.clone();
+    let (shown_by_command, registered) = (service.clone(), service.clone());
     CommandDispatcher::register(
         app,
         Command::new(SHOW_NEXT_STATEMENT, "Show Next Statement").with_shortcut("Alt+Num *").with_icon("show-next-statement"),
@@ -481,7 +489,8 @@ pub(crate) fn register_next_statement(app: &mut App, documents: &Entity<Document
         "The statement that the paused program runs next. While the program is paused and the debugger has told the place: the path of the file, the line, the column when the debugger told it, and the line and the column of the end when it told them, all counted from one as the debugger counts, the columns in UTF-16 code units; and whether an open document shows the mark. After a step or Continue also elapsedMilliseconds: how long it took at most until the program had paused, in whole milliseconds, rounded up. While the program is paused and nothing can be marked: the reason. No fields while no program is paused, and until the debugger has told where the program is.",
         Rc::new(move |reader_app| service.read(reader_app).state()),
     )
-    .map_err(|id| RegistrationError::DuplicateState { id })
+    .map_err(|id| RegistrationError::DuplicateState { id })?;
+    Ok(registered)
 }
 
 #[cfg(test)]
