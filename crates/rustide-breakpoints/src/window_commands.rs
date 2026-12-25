@@ -5,7 +5,7 @@
 use std::rc::Rc;
 
 use gpui::{App, Context, Entity};
-use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandParameter, ParameterKind};
+use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandParameter, ParameterKind};
 use rustide_user_interface::{
     ColumnSorting, CommandDispatcher, CommandHandler, DocumentWell, SelectionChange, SettingsRegistry, SortDirection, register_column_commands,
 };
@@ -155,9 +155,9 @@ const LATER_COMMANDS: [Command; 7] = [
     Command::new(REDO, "Redo").with_icon("redo"),
     in_window(GO_TO_DISASSEMBLY, "Go To Disassembly", "Alt+F9, A").with_icon("go-to-disassembly"),
     Command::new(SHOW_LATER_COLUMN, "Show Another Breakpoints Column"),
-    Command::new(NEW_FUNCTION, "Function Breakpoint...").with_shortcut("Ctrl+K, B"),
-    Command::new(NEW_DATA, "Data Breakpoint..."),
-    Command::new(DEPEND_ON_BREAKPOINT, "Enable Group After Breakpoint"),
+    Command::new(NEW_FUNCTION, "Function Breakpoint...").with_shortcut("Ctrl+K, B").with_agent_access(AgentAccess::UNDECIDED),
+    Command::new(NEW_DATA, "Data Breakpoint...").with_agent_access(AgentAccess::UNDECIDED),
+    Command::new(DEPEND_ON_BREAKPOINT, "Enable Group After Breakpoint").with_agent_access(AgentAccess::UNDECIDED),
 ];
 
 /// Returns a parameter `name` with a text.

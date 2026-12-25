@@ -265,7 +265,7 @@ pub(crate) fn register_settings_box_commands(app: &mut App, boxes: &SettingsBoxe
     let chosen = boxes.clone();
     let choose = Command::new(CHOOSE, "Choose Breakpoint Condition").with_parameters(CHOICE_PARAMETERS).with_agent_access(CHOOSES);
     CommandDispatcher::register(app, choose, Some(Rc::new(move |arguments, run_app| chosen.choose(arguments, run_app))))?;
-    CommandDispatcher::register(app, Command::new(SET_FILTER, "Set Breakpoint Filter").not_implemented(), None)?;
+    CommandDispatcher::register(app, Command::new(SET_FILTER, "Set Breakpoint Filter").with_agent_access(AgentAccess::UNDECIDED).not_implemented(), None)?;
     let finished = boxes.clone();
     let finish = Rc::new(move |finish_app: &mut App| finished.finish_all(finish_app));
     register_exit_work(app, ExitWork { name: "Breakpoint Settings", limit: WRITING_PATIENCE, finish })

@@ -220,6 +220,7 @@ fn placeholder_access(id: &str) -> AgentAccess {
     match id {
         "file.open-folder" | "file.open-workspace" | "file.open-web-site" => OPEN_ACCESS,
         "view.terminal" => AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS)]),
+        "file.account-settings" | "file.clone-repository" | "file.print" | "file.save-as" | "view.open-with" => AgentAccess::UNDECIDED,
         _ => AgentAccess::Harmless,
     }
 }

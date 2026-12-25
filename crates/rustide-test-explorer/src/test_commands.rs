@@ -234,8 +234,8 @@ pub(crate) const RUNNING: [Command; 9] = [
     Command::new(CANCEL, "Cancel").with_icon("cancel-build"),
 ];
 
-/// The commands that do nothing yet, each with what an agent will need for it (TESTEXP-113). Those of stage 4 that are not decided yet need nothing, and
-/// must not be built before they are decided.
+/// The commands that do nothing yet, each with what an agent will need for it (TESTEXP-113). Those of stage 4 that are not decided yet are
+/// the user's alone until they are (MCPOPTIONS-064).
 const LATER: [Command; 23] = [
     Command::new(CommandId::new("test.run-until-failure"), "Run Until Failure")
         .with_shortcut("Ctrl+R, U")
@@ -261,18 +261,18 @@ const LATER: [Command; 23] = [
     Command::new(GROUP_BY, "Group By").with_icon("group-by"),
     Command::new(SEARCH, "Search Test Explorer").with_shortcut("Ctrl+I").with_shortcut_context(TEST_EXPLORER_KEY_CONTEXT),
     Command::new(CommandId::new("test.toggle-wrap-text"), "Wrap Text in Summary Pane"),
-    Command::new(CommandId::new("test.toggle-auto-detect-run-settings"), "Auto Detect runsettings Files"),
-    Command::new(CommandId::new("test.select-run-settings-file"), "Select Solution Wide runsettings File").with_icon("gear"),
-    Command::new(CommandId::new("test.toggle-run-after-build"), "Run Tests After Build"),
-    Command::new(CommandId::new("test.toggle-run-in-parallel"), "Run Tests In Parallel"),
-    Command::new(CommandId::new("test.set-processor-architecture-auto"), "Auto").with_long_label("Processor Architecture: Auto"),
-    Command::new(CommandId::new("test.set-processor-architecture-x86"), "x86").with_long_label("Processor Architecture: x86"),
-    Command::new(CommandId::new("test.set-processor-architecture-x64"), "x64").with_long_label("Processor Architecture: x64"),
-    Command::new(CommandId::new("test.set-processor-architecture-arm64"), "ARM64").with_long_label("Processor Architecture: ARM64"),
-    Command::new(CommandId::new("test.toggle-play-sound"), "Play a Sound When Tests Finish Running").with_shortcut("Ctrl+R, S"),
-    Command::new(CommandId::new("test.open-playlist-file"), "Open Playlist File...").with_icon("open-playlist-file"),
-    Command::new(CommandId::new("test.add-to-playlist"), "New Playlist").with_long_label("Add to New Playlist"),
-    Command::new(OPEN_TEST_LOG, "Open Test Log").with_shortcut("Ctrl+L").with_shortcut_context(TEST_EXPLORER_KEY_CONTEXT),
+    Command::new(CommandId::new("test.toggle-auto-detect-run-settings"), "Auto Detect runsettings Files").with_agent_access(AgentAccess::UNDECIDED),
+    Command::new(CommandId::new("test.select-run-settings-file"), "Select Solution Wide runsettings File").with_icon("gear").with_agent_access(AgentAccess::UNDECIDED),
+    Command::new(CommandId::new("test.toggle-run-after-build"), "Run Tests After Build").with_agent_access(AgentAccess::UNDECIDED),
+    Command::new(CommandId::new("test.toggle-run-in-parallel"), "Run Tests In Parallel").with_agent_access(AgentAccess::UNDECIDED),
+    Command::new(CommandId::new("test.set-processor-architecture-auto"), "Auto").with_long_label("Processor Architecture: Auto").with_agent_access(AgentAccess::UNDECIDED),
+    Command::new(CommandId::new("test.set-processor-architecture-x86"), "x86").with_long_label("Processor Architecture: x86").with_agent_access(AgentAccess::UNDECIDED),
+    Command::new(CommandId::new("test.set-processor-architecture-x64"), "x64").with_long_label("Processor Architecture: x64").with_agent_access(AgentAccess::UNDECIDED),
+    Command::new(CommandId::new("test.set-processor-architecture-arm64"), "ARM64").with_long_label("Processor Architecture: ARM64").with_agent_access(AgentAccess::UNDECIDED),
+    Command::new(CommandId::new("test.toggle-play-sound"), "Play a Sound When Tests Finish Running").with_shortcut("Ctrl+R, S").with_agent_access(AgentAccess::UNDECIDED),
+    Command::new(CommandId::new("test.open-playlist-file"), "Open Playlist File...").with_icon("open-playlist-file").with_agent_access(AgentAccess::UNDECIDED),
+    Command::new(CommandId::new("test.add-to-playlist"), "New Playlist").with_long_label("Add to New Playlist").with_agent_access(AgentAccess::UNDECIDED),
+    Command::new(OPEN_TEST_LOG, "Open Test Log").with_shortcut("Ctrl+L").with_shortcut_context(TEST_EXPLORER_KEY_CONTEXT).with_agent_access(AgentAccess::UNDECIDED),
 ];
 
 /// Returns the command that shows the window.

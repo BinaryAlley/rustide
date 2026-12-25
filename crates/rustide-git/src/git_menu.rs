@@ -70,7 +70,7 @@ const OPTIONS_WINDOW_ONLY: AgentAccess = AgentAccess::UserOnly { reason: "Only t
 
 /// The commands of the menu's rows that do nothing yet, with their labels, icons and what agents need (GITMENU-002, GITMENU-005).
 const NOT_IMPLEMENTED_COMMANDS: [Command; 4] = [
-    Command::new(CREATE_REPOSITORY, "Create Git Repository...").with_icon("create-repository"),
+    Command::new(CREATE_REPOSITORY, "Create Git Repository...").with_icon("create-repository").with_agent_access(AgentAccess::UNDECIDED),
     Command::new(COMMIT_OR_STASH, "Commit or Stash..."),
     Command::new(MANAGE_BRANCHES, "Manage Branches").with_icon("manage-branches"),
     Command::new(SHOW_SETTINGS, "Settings").with_icon("gear").with_agent_access(OPTIONS_WINDOW_ONLY),

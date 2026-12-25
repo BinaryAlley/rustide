@@ -280,6 +280,14 @@ pub(crate) fn register_edit_menu_commands(app: &mut App) -> Result<(), CommandEr
 fn agent_access(id: &str) -> AgentAccess {
     match id {
         "edit.show-clipboard-history" => AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&READ_THE_CLIPBOARD)]),
+        RENAME
+        | "edit.clear-all-bookmarks-in-document"
+        | "edit.clear-bookmarks"
+        | "edit.encapsulate-field"
+        | "edit.extract-interface"
+        | "edit.insert-file-as-text"
+        | "edit.remove-parameters"
+        | "edit.reorder-parameters" => AgentAccess::UNDECIDED,
         _ => AgentAccess::Harmless,
     }
 }

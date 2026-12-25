@@ -359,6 +359,26 @@ fn agent_access(id: &str) -> AgentAccess {
         | "solution-explorer.unload-project"
         | "solution-explorer.load-direct-dependencies"
         | "solution-explorer.load-entire-dependency-tree" => AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&OPEN_SOLUTIONS)]),
+        "solution-explorer.add-com-reference"
+        | "solution-explorer.add-existing-project"
+        | "solution-explorer.add-existing-web-site"
+        | "solution-explorer.add-project-reference"
+        | "solution-explorer.add-service-reference"
+        | "solution-explorer.add-shared-project-reference"
+        | "solution-explorer.browse-with"
+        | "solution-explorer.configure-external-tools"
+        | "solution-explorer.configure-startup-projects"
+        | "solution-explorer.cut"
+        | "solution-explorer.exclude-from-project"
+        | "solution-explorer.manage-client-side-libraries"
+        | "solution-explorer.manage-user-secrets"
+        | "solution-explorer.open-containing-folder"
+        | "solution-explorer.open-folder-in-file-explorer"
+        | "solution-explorer.open-with"
+        | "solution-explorer.remove-unused-references"
+        | "solution-explorer.rename"
+        | "solution-explorer.save-as-solution-filter"
+        | "solution-explorer.sync-namespaces" => AgentAccess::UNDECIDED,
         _ => AgentAccess::Harmless,
     }
 }

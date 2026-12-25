@@ -24,3 +24,10 @@ pub enum AgentAccess {
         reason: &'static str,
     },
 }
+
+impl AgentAccess {
+    /// The access of a command that does nothing yet and whose danger is not decided, because no spec says what it will do: the user alone may run it until
+    /// it is decided (MCPOPTIONS-064).
+    pub const UNDECIDED: Self =
+        Self::UserOnly { reason: "Only the user can run this command, because what it may do for AI agents is not decided yet." };
+}

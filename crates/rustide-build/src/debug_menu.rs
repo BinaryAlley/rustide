@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use gpui::{App, SharedString};
-use rustide_commands::{Command, CommandId, CommandParameter, MenuCommandRow, MenuItem, ParameterKind};
+use rustide_commands::{AgentAccess, Command, CommandId, CommandParameter, MenuCommandRow, MenuItem, ParameterKind};
 use rustide_user_interface::{
     CommandDispatcher, DebugPhase, DebugService, GroupPlace, MenuGroup, RegistrationError, register_menu_group, register_menu_group_rows, set_submenu_icon,
     set_submenu_visibility,
@@ -70,8 +70,8 @@ const ONLY_WITHOUT_A_SESSION: [CommandId; 2] = [START_WITHOUT_DEBUGGING, REATTAC
 
 /// The commands of the debugger that do nothing yet, each with its label, its shortcut and what an agent needs for it: those of the rows of the menu, in
 /// the order of the rows, one that only the toolbar shows, Set Next Statement, which the debugger
-/// cannot do (DEBUGRUN-034), and those of the Windows submenu (DEBUGRUN-010, DEBUGRUN-013, DEBUGRUN-014). The ones that name nothing an agent needs, and whose
-/// spec does not say yet what they will do, are decided at the latest when they are implemented (ADR 0006, point 8). A feature that
+/// cannot do (DEBUGRUN-034), and those of the Windows submenu (DEBUGRUN-010, DEBUGRUN-013, DEBUGRUN-014). The ones whose spec does not say yet what they
+/// will do are the user's alone until they are decided, at the latest when they are implemented (ADR 0006, point 8, MCPOPTIONS-064). A feature that
 /// brings the window of a row registers its command itself, which takes the place of the one here (DEBUGRUN-064).
 const LATER_COMMANDS: [Command; 38] = [
     Command::new(DETACH_ALL, "Detach All").with_icon("detach-all").with_agent_access(RUNS_PROGRAMS),
@@ -89,24 +89,24 @@ const LATER_COMMANDS: [Command; 38] = [
         .with_shortcut("Ctrl+Alt+P")
         .with_agent_access(RUNS_PROGRAMS),
     Command::new(REATTACH_TO_PROCESS, "Reattach to Process").with_icon("processes").with_shortcut("Shift+Alt+P").with_agent_access(RUNS_PROGRAMS),
-    Command::new(CommandId::new("debug.debug-dump-file"), "Debug Dump File").with_icon("dump-file"),
+    Command::new(CommandId::new("debug.debug-dump-file"), "Debug Dump File").with_icon("dump-file").with_agent_access(AgentAccess::UNDECIDED),
     Command::new(CommandId::new("debug.debug-installed-app-package"), "Debug Installed App Package...").with_agent_access(RUNS_PROGRAMS),
     Command::new(QUICK_WATCH, "Quick Watch...").with_icon("quick-watch").with_shortcut("Ctrl+D, Q").with_agent_access(RUNS_PROGRAMS),
     Command::new(CommandId::new("debug.toggle-breakpoint"), "Toggle Breakpoint").with_shortcut("F9"),
     Command::new(CommandId::new("debug.new-breakpoint-group"), "Breakpoint Group..."),
-    Command::new(CommandId::new("debug.new-function-breakpoint"), "Function Breakpoint...").with_shortcut("Ctrl+K, B"),
-    Command::new(CommandId::new("debug.new-data-breakpoint"), "Data Breakpoint..."),
+    Command::new(CommandId::new("debug.new-function-breakpoint"), "Function Breakpoint...").with_shortcut("Ctrl+K, B").with_agent_access(AgentAccess::UNDECIDED),
+    Command::new(CommandId::new("debug.new-data-breakpoint"), "Data Breakpoint...").with_agent_access(AgentAccess::UNDECIDED),
     Command::new(CommandId::new("debug.delete-all-breakpoints"), "Delete All Breakpoints")
         .with_icon("delete-all-breakpoints")
         .with_shortcut("Ctrl+Shift+F9")
         .with_agent_access(RUNS_PROGRAMS),
     Command::new(DISABLE_ALL_BREAKPOINTS, "Disable All Breakpoints").with_icon("disable-all-breakpoints").with_agent_access(RUNS_PROGRAMS),
     Command::new(ENABLE_ALL_BREAKPOINTS, "Enable All Breakpoints").with_agent_access(RUNS_PROGRAMS),
-    Command::new(CommandId::new("debug.clear-all-data-tips"), "Clear All Data Tips"),
-    Command::new(CommandId::new("debug.export-data-tips"), "Export Data Tips..."),
-    Command::new(CommandId::new("debug.import-data-tips"), "Import Data Tips..."),
-    Command::new(SAVE_DUMP_AS, "Save Dump As..."),
-    Command::new(DEBUG_PROPERTIES, "Debug Properties"),
+    Command::new(CommandId::new("debug.clear-all-data-tips"), "Clear All Data Tips").with_agent_access(AgentAccess::UNDECIDED),
+    Command::new(CommandId::new("debug.export-data-tips"), "Export Data Tips...").with_agent_access(AgentAccess::UNDECIDED),
+    Command::new(CommandId::new("debug.import-data-tips"), "Import Data Tips...").with_agent_access(AgentAccess::UNDECIDED),
+    Command::new(SAVE_DUMP_AS, "Save Dump As...").with_agent_access(AgentAccess::UNDECIDED),
+    Command::new(DEBUG_PROPERTIES, "Debug Properties").with_agent_access(AgentAccess::UNDECIDED),
     Command::new(CommandId::new("debug.set-next-statement"), "Set Next Statement").with_parameters(STATEMENT_PARAMETERS).with_agent_access(RUNS_PROGRAMS),
     Command::new(SHOW_THREADS_IN_SOURCE, "Show Threads in Source"),
     Command::new(CommandId::new("view.breakpoints"), "Breakpoints").with_icon("breakpoints-window").with_shortcut("Ctrl+D, B"),

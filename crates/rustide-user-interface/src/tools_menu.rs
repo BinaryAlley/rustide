@@ -1,9 +1,12 @@
 //! The Tools menu (MENUBAR-033, MENUBAR-034) and its commands that do nothing yet.
 
 use gpui::App;
-use rustide_commands::{Command, CommandError, CommandId, MenuItem};
+use rustide_commands::{AgentAccess, Command, CommandError, CommandId, MenuItem};
 
 use crate::{CommandDispatcher, SHOW_OPTIONS};
+
+/// The Tools menu's commands that do nothing yet and are decided for agents.
+const DECIDED: [&str; 2] = ["tools.create-guid", "tools.error-lookup"];
 
 /// The Tools menu's commands that do nothing yet: identifier, label and shortcut text.
 const TOOLS_NOT_IMPLEMENTED: [(&str, &str, Option<&str>); 11] = [
@@ -27,7 +30,8 @@ const TOOLS_NOT_IMPLEMENTED: [(&str, &str, Option<&str>); 11] = [
 /// Returns [`CommandError::DuplicateId`] when one of them is already registered.
 pub(crate) fn register_tools_menu_commands(app: &mut App) -> Result<(), CommandError> {
     for (id, label, shortcut) in TOOLS_NOT_IMPLEMENTED {
-        CommandDispatcher::register_placeholder(app, Command { shortcut, ..Command::new(CommandId::new(id), label) })?;
+        let agent_access = if DECIDED.contains(&id) { AgentAccess::Harmless } else { AgentAccess::UNDECIDED };
+        CommandDispatcher::register_placeholder(app, Command { shortcut, agent_access, ..Command::new(CommandId::new(id), label) })?;
     }
     Ok(())
 }

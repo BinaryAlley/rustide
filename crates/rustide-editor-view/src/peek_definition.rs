@@ -7,7 +7,7 @@ use gpui::{
     AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, InteractiveElement as _, IntoElement as _, MouseButton, MouseDownEvent,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
-use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandOrigin, CommandParameter, MenuCommandRow, MenuItem, ParameterKind};
+use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandOrigin, CommandParameter, MenuCommandRow, MenuItem, ParameterKind};
 use rustide_editor::EditorModel;
 use rustide_language::{LanguageServiceError, SymbolLocation, SymbolLocations, SymbolRelation};
 use rustide_text::{ByteOffset, LineIndex, TextVersion};
@@ -260,7 +260,7 @@ fn register_tab_menu(app: &mut App) -> Result<(), CommandError> {
         Ok(())
     });
     CommandDispatcher::register(app, Command::new(PEEK_COPY_FULL_PATH, "Copy Full Path").with_icon("copy"), Some(copy))?;
-    CommandDispatcher::register_placeholder(app, Command::new(PEEK_OPEN_CONTAINING_FOLDER, "Open Containing Folder"))
+    CommandDispatcher::register_placeholder(app, Command::new(PEEK_OPEN_CONTAINING_FOLDER, "Open Containing Folder").with_agent_access(AgentAccess::UNDECIDED))
 }
 
 /// Returns the rows of the menu of the file's tab (PEEK-028).
