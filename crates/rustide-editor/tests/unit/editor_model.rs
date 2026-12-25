@@ -3727,3 +3727,101 @@ fn of_snapshot_when_given_the_text_of_another_model_should_hold_that_text_at_its
     copy.insert_text("x").expect("the copy can be edited by itself");
     assert_ne!(text_of(&copy), text_of(&source), "the two texts are independent from then on");
 }
+
+/// Covers FORMAT-002: a caret stays before the same character when white space comes, goes or changes beside it, and in white space that goes away it goes to
+/// the nearest place that is left.
+#[test]
+fn put_formatting_when_white_space_changes_beside_the_caret_should_keep_it_before_the_same_character() {
+    let cases = [
+        ("before an inserted space", "a¦=1", replacing(1, 1, " "), "a ¦=1"),
+        ("before spaces that go away", "a¦  =1", replacing(1, 3, " "), "a¦ =1"),
+        ("inside of spaces that go away", "a  ¦  =1", replacing(1, 5, " "), "a ¦=1"),
+        ("behind spaces that go away", "a  ¦=1", replacing(1, 3, " "), "a ¦=1"),
+        ("before code that goes to another line", "a {¦b", replacing(3, 3, "\n    "), "a {\n    ¦b"),
+        ("at the beginning of a line that is indented anew", "a\n¦ b", replacing(2, 3, "    "), "a\n¦    b"),
+        ("at the end of the text", "a=1¦", replacing(1, 1, " "), "a =1¦"),
+    ];
+    for (case, before, edit, after) in cases {
+        // Arrange
+        let place = |marked: &str| marked.find('¦').expect("the case has its place");
+        let mut editor = model(&before.replace('¦', ""));
+        editor.set_selection(caret(place(before)));
+        let change = editor.text_to_change().change(vec![edit]).expect("the edits are valid");
+
+        // Act
+        let step = editor.put_formatting(change, "Format Document");
+
+        // Assert
+        assert!(step.is_ok_and(|made| made.is_some()), "{case}");
+        assert_eq!((text_of(&editor), editor.selection()), (after.replace('¦', ""), caret(place(after))), "{case}");
+    }
+}
+
+/// Covers FORMAT-002: a selection keeps the code that it had, without the white space that comes beside it, whichever end the caret is at.
+#[test]
+fn put_formatting_when_code_is_selected_should_keep_it_selected() {
+    for (anchor, head, expected) in [(1, 2, (2, 3)), (2, 1, (3, 2))] {
+        // Arrange
+        let mut editor = with_carets("a=1", &[(anchor, head)]);
+        let change = editor.text_to_change().change(vec![replacing(1, 1, " "), replacing(2, 2, " ")]).expect("the edits are valid");
+
+        // Act
+        let step = editor.put_formatting(change, "Format Selection");
+
+        // Assert
+        assert!(step.is_ok_and(|made| made.is_some()));
+        assert_eq!((text_of(&editor), carets_of(&editor)), ("a = 1".to_owned(), vec![expected]));
+    }
+}
+
+/// Covers FORMAT-003: formatting is one step with its name, which brings the caret back when it is undone. Without anything to change there is no step.
+#[test]
+fn put_formatting_when_undone_should_bring_back_the_text_and_the_caret_in_one_step() {
+    // Arrange
+    let mut editor = model("a=1");
+    editor.set_selection(caret(1));
+    let prepare = |document: &EditorModel, edits| document.text_to_change().change(edits).expect("the edits are valid");
+    let nothing = prepare(&editor, Vec::new());
+    let outdated = prepare(&editor, vec![replacing(1, 1, " ")]);
+
+    // Act
+    let unchanged = editor.put_formatting(nothing, "Format Document");
+    let was_modified = editor.is_modified();
+    let change = prepare(&editor, vec![replacing(1, 1, " "), replacing(2, 2, " ")]);
+    let formatted = editor.put_formatting(change, "Format Document");
+    let names = editor.undo_step_names(0..9);
+    let refused = editor.put_formatting(outdated, "Format Document");
+    let undone = editor.undo();
+
+    // Assert
+    assert_eq!((unchanged, was_modified), (Ok(None), false));
+    assert!(formatted.is_ok_and(|made| made.is_some()));
+    assert_eq!((names, refused), (vec!["Format Document"], Err(crate::EditorError::ChangeOutdated)));
+    assert_eq!((undone, text_of(&editor), editor.selection(), editor.is_modified()), (Ok(true), "a=1".to_owned(), caret(1), false));
+}
+
+/// Covers FORMAT-010 and FORMAT-013: the caret that Enter or a paste left on an empty line stands at the indentation that the line needs after formatting, also
+/// when nothing had to change.
+#[test]
+fn put_formatting_when_the_caret_is_on_an_empty_line_should_put_it_at_the_indentation() {
+    let break_line: fn(&mut EditorModel) = |editor| editor.insert_newline().expect("the edit applies");
+    let paste_line: fn(&mut EditorModel) = |editor| editor.paste(&CopiedText { text: "\n".to_owned(), is_whole_line: false }).expect("the edit applies");
+    for (case, edit_text, before) in [("Enter", break_line, 4), ("a paste", paste_line, 0)] {
+        for (edits, expected) in [(vec![replacing(6, 6, " ")], "    if (a)\n"), (Vec::new(), "    if(a)\n")] {
+            // Arrange
+            let mut editor = model("    if(a)");
+            editor.set_selection(caret(9));
+            edit_text(&mut editor);
+            let stood = virtual_heads_of(&editor);
+            let change = editor.text_to_change().change(edits).expect("the edits are valid");
+
+            // Act
+            let step = editor.put_formatting(change, "Automatic Formatting");
+
+            // Assert
+            assert!(step.is_ok(), "{case}");
+            assert_eq!((text_of(&editor).as_str(), stood, virtual_heads_of(&editor)), (expected, vec![before], vec![4]), "{case}");
+            assert_eq!(editor.selection(), caret(expected.len()), "{case}");
+        }
+    }
+}

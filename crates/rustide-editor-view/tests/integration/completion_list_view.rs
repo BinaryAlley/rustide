@@ -1049,6 +1049,42 @@ fn insert_text_when_a_committing_character_commits_an_item_that_needs_the_langua
     assert_eq!(calls, [(plane.id.get(), Some('.'))]);
 }
 
+/// Covers COMPLETION-023 and COMPLETION-066: a character that commits is typed after the item also when the language gives the edits of the item later, so the
+/// caret is behind the character, and what is typed next follows it.
+#[test]
+fn insert_text_when_a_committing_character_waits_for_the_edits_of_the_item_should_leave_the_caret_behind_it() {
+    for character in [';', ',', '.', '=', ' '] {
+        // Arrange
+        let fixture = EditorFixture::new().expect("the shell can be set up");
+        let mut item_fixture = CompletionItemFixture::default();
+        let plane = unimported_plane(&mut item_fixture);
+        let mut items = garden_items(&mut item_fixture);
+        items.push(plane.clone());
+        let service = service_offering(items);
+        let using = "using System.Numerics;\n";
+        let edits = vec![TextEdit::insert(ByteOffset::new(0), using), TextEdit::new(ByteOffset::new(body())..ByteOffset::new(body() + 2), "Plane")];
+        service.commit_item(plane.id, edits, None);
+        service.hold_commits();
+        open_with_caret(&fixture, &service, GARDEN, body()).expect("the file opens");
+        fixture.type_text("Pl");
+        let index = index_of(&fixture, "Plane");
+        fixture.run("completion.select-item", &[("index", &index)]);
+        service.offer_no_completions();
+        fixture.type_text(&character.to_string());
+
+        // Act
+        service.answer_commit(0);
+        fixture.settle();
+
+        // Assert
+        let behind = u64::try_from(using.len() + body() + "Plane".len() + 1).expect("the text is short");
+        assert_eq!(fixture.text(), format!("{using}{}", garden_with(&format!("Plane{character}"))), "case: {character:?}");
+        assert_eq!(fixture.selection(), (behind, behind), "case: {character:?}");
+        fixture.type_text("x");
+        assert_eq!(fixture.text(), format!("{using}{}", garden_with(&format!("Plane{character}x"))), "case: {character:?}");
+    }
+}
+
 /// Covers AGENTS.md rule 25.
 #[test]
 fn insert_text_when_the_list_arrives_after_more_letters_were_typed_should_filter_it_by_the_word_as_it_is_now() {

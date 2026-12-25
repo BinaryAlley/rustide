@@ -18,6 +18,7 @@ mod find_in_files_folders;
 mod find_in_files_over_mcp;
 mod find_window_over_mcp;
 mod folders_of_agents;
+mod formatting_over_mcp;
 mod git_folder_over_mcp;
 mod git_over_mcp;
 mod git_while_exiting;

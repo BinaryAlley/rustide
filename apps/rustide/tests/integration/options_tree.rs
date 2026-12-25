@@ -444,6 +444,9 @@ fn options_window_when_opened_should_show_everything_in_red_that_does_not_work()
         "Text Editor > All Languages > General",
         "Text Editor > C#",
         "Text Editor > C# > Advanced",
+        "Text Editor > C# > Code Style",
+        "Text Editor > C# > Code Style > Formatting",
+        "Text Editor > C# > Code Style > Formatting > General",
         "Text Editor > C# > Completion List",
         "Debugging",
         "Debugging > General",
@@ -717,6 +720,11 @@ fn options_settings_when_read_should_name_the_page_only_of_the_settings_that_are
         "csharp.colorize-regular-expressions",
         "csharp.fade-out-unreachable-code",
         "csharp.fade-out-unused-usings",
+        "csharp.format-block-on-closing-brace",
+        "csharp.format-on-paste",
+        "csharp.format-on-return",
+        "csharp.format-statement-on-semicolon",
+        "csharp.format-when-typing",
     ]
     .into_iter()
     .chain(DEBUGGER_SETTINGS)

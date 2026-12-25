@@ -14,8 +14,9 @@ use rustide_text::{ByteOffset, TextChange, TextEdit, TextSnapshot};
 
 use crate::{
     CompletionCommit, CompletionDescription, CompletionInsertion, CompletionItem, CompletionItemId, CompletionList, CompletionTrigger, DescriptionPart,
-    DocumentDiagnostics, GlobalImports, InheritanceMarginItem, InheritanceRelationship, LanguageDocument, LanguageService, LanguageServiceError,
-    ReferenceCount, SymbolHighlight, SymbolHighlightKind, SymbolInformation, SymbolLocation, SymbolLocations, SymbolRelation, fixtures::FakeLanguageDocument,
+    DocumentDiagnostics, FormattedCode, FormattingScope, FormattingStyle, FormattingTrigger, GlobalImports, InheritanceMarginItem, InheritanceRelationship,
+    LanguageDocument, LanguageService, LanguageServiceError, ReferenceCount, SymbolHighlight, SymbolHighlightKind, SymbolInformation, SymbolLocation,
+    SymbolLocations, SymbolRelation, fixtures::FakeLanguageDocument,
 };
 
 /// A [`LanguageService`] that records every document it opened, every version and change each document was given,
@@ -84,6 +85,48 @@ impl FakeLanguageService {
     /// Makes every later call that finds diagnostics answer `found` at once, as far as its places are in the text. None are found until then.
     pub fn report_diagnostics(&self, found: DocumentDiagnostics) {
         self.shared.lock().diagnostics = found;
+    }
+
+    /// Gives the language a formatter, which formats by itself after `triggers`. Every later format call, answered at once or by
+    /// [`FakeLanguageService::answer_format`], gives the edits that [`FakeLanguageService::replace_when_formatting`] tells about.
+    pub fn format_after(&self, triggers: Vec<FormattingTrigger>) {
+        self.shared.lock().triggers = Some(triggers);
+    }
+
+    /// Makes every later format answer replace `old` by `new` wherever the text has it, whatever the scope is. The texts told about must not overlap in a text.
+    pub fn replace_when_formatting(&self, old: &str, new: &str) {
+        self.shared.lock().formatting.push((old.to_owned(), new.to_owned()));
+    }
+
+    /// Makes every later format call wait until the test answers it.
+    pub fn hold_formatting(&self) {
+        self.shared.lock().held_kinds.push(FakeCallKind::Format);
+    }
+
+    /// Returns every format call, oldest first, as the text it was made for, its scope and its style.
+    pub fn format_calls(&self) -> Vec<(TextSnapshot, FormattingScope, FormattingStyle)> {
+        self.shared.lock().format_calls.iter().map(|call| (call.request.snapshot.clone(), call.request.scope.clone(), call.request.style)).collect()
+    }
+
+    /// Returns whether the future of the format call numbered `call` was dropped before it gave its answer, which cancels the call.
+    pub fn is_format_cancelled(&self, call: usize) -> bool {
+        self.shared.lock().format_calls.get(call).is_some_and(FakeCall::is_cancelled)
+    }
+
+    /// Answers the format call numbered `call` as an unheld call is answered.
+    pub fn answer_format(&self, call: usize) {
+        let answer = {
+            let shared = self.shared.lock();
+            let Some(found) = shared.format_calls.get(call) else { return };
+            shared.formatted(&found.request.snapshot)
+        };
+        self.answer_format_with(call, Ok(answer));
+    }
+
+    /// Answers the format call numbered `call` with `answer`. A call whose future was dropped never gives it.
+    pub fn answer_format_with(&self, call: usize, answer: Result<FormattedCode, LanguageServiceError>) {
+        let waker = self.shared.lock().format_calls.get_mut(call).and_then(|found| found.give(answer));
+        wake(waker);
     }
 
     /// Makes every later describe symbol call wait until the test answers it.
@@ -521,6 +564,12 @@ pub(crate) struct FakeLanguageServiceShared {
     pub(crate) information: Vec<SymbolInformation>,
     /// What is wrong in every text.
     pub(crate) diagnostics: DocumentDiagnostics,
+    /// What formats code without being asked, once the language has a formatter.
+    pub(crate) triggers: Option<Vec<FormattingTrigger>>,
+    /// The texts that formatting replaces, each with its new text.
+    pub(crate) formatting: Vec<(String, String)>,
+    /// Every format call, oldest first.
+    pub(crate) format_calls: Vec<FakeCall<FakeFormatRequest, FormattedCode>>,
     /// Every describe symbol call, oldest first.
     pub(crate) information_calls: Vec<FakeCall<FakeInformationRequest, Option<SymbolInformation>>>,
     /// The short name of the symbol that symbol location calls answer with.
@@ -580,6 +629,23 @@ impl FakeLanguageServiceShared {
     /// Returns the highlight calls, for the future of one of them.
     pub(crate) const fn highlight_calls_mut(&mut self) -> &mut Vec<FakeCall<FakeHighlightRequest, Vec<SymbolHighlight>>> {
         &mut self.highlight_calls
+    }
+
+    /// Returns the format calls, for the future of one of them.
+    pub(crate) const fn format_calls_mut(&mut self) -> &mut Vec<FakeCall<FakeFormatRequest, FormattedCode>> {
+        &mut self.format_calls
+    }
+
+    /// Returns the edits that replace the texts told about in `snapshot`.
+    pub(crate) fn formatted(&self, snapshot: &TextSnapshot) -> FormattedCode {
+        let text = snapshot.to_text();
+        let edits_of = |(old, new): &(String, String)| -> Vec<TextEdit> {
+            let edit = |(start, found): (usize, &str)| TextEdit::new(ByteOffset::new(start)..ByteOffset::new(start + found.len()), new.clone());
+            text.match_indices(old.as_str()).map(edit).collect()
+        };
+        let mut edits: Vec<TextEdit> = self.formatting.iter().flat_map(edits_of).collect();
+        edits.sort_by_key(|edit| edit.range.start);
+        FormattedCode { version: snapshot.version(), edits }
     }
 
     /// Returns the describe symbol calls, for the future of one of them.
@@ -744,6 +810,8 @@ pub(crate) enum FakeCallKind {
     InheritanceMargin,
     /// [`LanguageDocument::describe_symbol`].
     DescribeSymbol,
+    /// [`LanguageDocument::format`].
+    Format,
     /// [`LanguageDocument::find_symbol_locations`].
     SymbolLocations,
     /// [`LanguageDocument::complete`].
@@ -783,6 +851,17 @@ pub(crate) struct FakeHighlightRequest {
     pub(crate) snapshot: TextSnapshot,
     /// Where the caret is.
     pub(crate) position: ByteOffset,
+}
+
+/// What a format call asked.
+#[derive(Debug)]
+pub(crate) struct FakeFormatRequest {
+    /// The text it was made for.
+    pub(crate) snapshot: TextSnapshot,
+    /// Which code it asked about.
+    pub(crate) scope: FormattingScope,
+    /// The white space that the editor uses.
+    pub(crate) style: FormattingStyle,
 }
 
 /// What a describe symbol call asked.

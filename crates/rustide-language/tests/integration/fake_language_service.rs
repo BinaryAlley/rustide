@@ -6,13 +6,13 @@ use std::{
 };
 
 use rustide_language::{
-    CompletionCommit, CompletionDescription, CompletionInsertion, CompletionItemId, CompletionList, CompletionTrigger, DescriptionPart, LanguageService,
-    LanguageServiceError, SymbolLocation, SymbolLocations, SymbolRelation,
+    CompletionCommit, CompletionDescription, CompletionInsertion, CompletionItemId, CompletionList, CompletionTrigger, DescriptionPart, FormattedCode,
+    FormattingScope, FormattingStyle, FormattingTrigger, LanguageService, LanguageServiceError, SymbolLocation, SymbolLocations, SymbolRelation,
     fixtures::{CompletionItemFixture, CompletionItemOverrides, FakeLanguageService},
 };
 use rustide_syntax::Classification;
 use rustide_testkit::Override;
-use rustide_text::{ByteOffset, TextEdit, TextSnapshot, TextVersion};
+use rustide_text::{ByteOffset, LineEnding, TextEdit, TextSnapshot, TextVersion};
 
 /// A C# text of our own with the word `pla` being typed in a method body, the caret after it at offset 48.
 const TYPED: &str = "class Garden\n{\n    void Grow()\n    {\n        pla\n    }\n}\n";
@@ -261,4 +261,58 @@ fn answer_symbol_locations_when_held_should_wait_and_see_a_cancelled_call() {
     assert!(service.is_symbol_locations_cancelled(1));
     assert_eq!(first.as_mut().poll(&mut Context::from_waker(Waker::noop())), Poll::Ready(Err(LanguageServiceError::Outdated)));
     assert_eq!(service.pending_symbol_location_count(), 0);
+}
+
+/// The white space that the format calls of these tests ask for.
+const STYLE: FormattingStyle = FormattingStyle { indent_size: 4, tab_size: 4, uses_tabs: false, line_ending: LineEnding::LineFeed };
+
+#[test]
+fn format_when_texts_to_replace_are_told_should_answer_their_edits_in_order_and_record_the_call() {
+    // Arrange
+    let service = FakeLanguageService::default();
+    service.format_after(vec![FormattingTrigger::Typed(';')]);
+    service.replace_when_formatting("b=1", "b = 1");
+    service.replace_when_formatting("a=1", "a = 1");
+    let snapshot = TextSnapshot::new("a=1;b=1;", TextVersion::new(3));
+    let mut document = service.open_document(Path::new("Garden.cs"), &snapshot);
+    let scope = FormattingScope::Typed { character: ';', end: ByteOffset::new(8) };
+
+    // Act
+    let mut pending = document.format(&snapshot, scope.clone(), STYLE);
+
+    // Assert
+    let edits = vec![TextEdit::new(ByteOffset::new(0)..ByteOffset::new(3), "a = 1"), TextEdit::new(ByteOffset::new(4)..ByteOffset::new(7), "b = 1")];
+    let expected = FormattedCode { version: TextVersion::new(3), edits };
+    assert_eq!(pending.as_mut().poll(&mut Context::from_waker(Waker::noop())), Poll::Ready(Ok(expected)));
+    let calls: Vec<(u64, FormattingScope, FormattingStyle)> =
+        service.format_calls().into_iter().map(|(asked, about, style)| (asked.version().get(), about, style)).collect();
+    assert_eq!(calls, [(3, scope, STYLE)]);
+    assert!(document.has_formatter());
+    assert_eq!((document.formats_after(FormattingTrigger::Typed(';')), document.formats_after(FormattingTrigger::Pasted)), (true, false));
+}
+
+#[test]
+fn answer_format_when_formatting_is_held_should_wait_and_see_a_cancelled_call() {
+    // Arrange
+    let service = FakeLanguageService::default();
+    service.hold_formatting();
+    let snapshot = TextSnapshot::new(TYPED, TextVersion::new(4));
+    let mut document = service.open_document(Path::new("Garden.cs"), &snapshot);
+    let mut first = document.format(&snapshot, FormattingScope::Document, STYLE);
+    let mut second = document.format(&snapshot, FormattingScope::Document, STYLE);
+    let third = document.format(&snapshot, FormattingScope::Document, STYLE);
+    let is_waiting = first.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending();
+
+    // Act
+    drop(third);
+    service.answer_format(0);
+    service.answer_format_with(1, Err(LanguageServiceError::Outdated));
+    service.answer_format(9);
+
+    // Assert
+    assert!(is_waiting, "a held call has no answer until the test gives one");
+    let unchanged = FormattedCode { version: TextVersion::new(4), edits: Vec::new() };
+    assert_eq!(first.as_mut().poll(&mut Context::from_waker(Waker::noop())), Poll::Ready(Ok(unchanged)));
+    assert_eq!(second.as_mut().poll(&mut Context::from_waker(Waker::noop())), Poll::Ready(Err(LanguageServiceError::Outdated)));
+    assert_eq!([0, 1, 2].map(|call| service.is_format_cancelled(call)), [false, false, true]);
 }

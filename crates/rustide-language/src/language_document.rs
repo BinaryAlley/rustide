@@ -10,8 +10,9 @@ use rustide_syntax::ClassificationUpdate;
 use rustide_text::{ByteOffset, TextChange, TextSnapshot};
 
 use crate::{
-    CompletionCommit, CompletionDescription, CompletionItemId, CompletionList, CompletionTrigger, DocumentDiagnostics, GlobalImports, InheritanceMarginItem,
-    LanguageServiceError, ReferenceCount, SymbolHighlight, SymbolInformation, SymbolLocations, SymbolRelation, UnnecessaryCode,
+    CompletionCommit, CompletionDescription, CompletionItemId, CompletionList, CompletionTrigger, DocumentDiagnostics, FormattedCode, FormattingScope,
+    FormattingStyle, FormattingTrigger, GlobalImports, InheritanceMarginItem, LanguageServiceError, ReferenceCount, SymbolHighlight, SymbolInformation,
+    SymbolLocations, SymbolRelation, UnnecessaryCode,
 };
 
 /// The answer to [`LanguageDocument::classify`], which arrives later. Dropping it before it is ready cancels the
@@ -51,6 +52,9 @@ pub type PendingUnnecessaryCode = Pin<Box<dyn Future<Output = Result<Vec<Unneces
 
 /// The answer to [`LanguageDocument::find_diagnostics`]. Dropping it before it is ready cancels the request.
 pub type PendingDiagnostics = Pin<Box<dyn Future<Output = Result<DocumentDiagnostics, LanguageServiceError>> + Send>>;
+
+/// The answer to [`LanguageDocument::format`]. Dropping it before it is ready cancels the request.
+pub type PendingFormatting = Pin<Box<dyn Future<Output = Result<FormattedCode, LanguageServiceError>> + Send>>;
 
 /// One open document, as a [`crate::LanguageService`] follows it. Dropping it tells the language service that the
 /// document was closed.
@@ -150,6 +154,35 @@ pub trait LanguageDocument: Send {
     fn find_diagnostics(&mut self, snapshot: &TextSnapshot) -> PendingDiagnostics {
         _ = snapshot;
         Box::pin(ready(Ok(DocumentDiagnostics::default())))
+    }
+
+    /// Returns whether the language has a formatter, so that the user can ask for [`Self::format`] (FORMAT-001, FORMAT-012). The editor asks each time that
+    /// it shows whether the commands are enabled, so the answer comes from memory.
+    ///
+    /// A language without a formatter leaves the default.
+    fn has_formatter(&self) -> bool {
+        false
+    }
+
+    /// Returns whether `trigger` formats code without the user asking for it, as the user's settings say now (FORMAT-010). The editor asks on the user
+    /// interface thread right after the text has changed, so the answer comes from memory. When it is `true`, the editor calls [`Self::format`] for what was
+    /// typed or pasted, and drops an earlier request for typing.
+    ///
+    /// A language that formats nothing by itself leaves the default.
+    fn formats_after(&self, trigger: FormattingTrigger) -> bool {
+        _ = trigger;
+        false
+    }
+
+    /// Asks for the edits that format the code of `scope` in `snapshot`, the version last given, with the white space of `style`
+    /// (specs/editor/formatting.md). The language decides what belongs to a character that was typed, and answers without edits where nothing has to change,
+    /// such as in comments and strings. The edits are for `snapshot`, in order, do not overlap, and change nothing but spaces, tabs and line breaks: the
+    /// editor puts them into the text without looking at them again.
+    ///
+    /// The default fails as unavailable, which only a language without a formatter leaves.
+    fn format(&mut self, snapshot: &TextSnapshot, scope: FormattingScope, style: FormattingStyle) -> PendingFormatting {
+        _ = (snapshot, scope, style);
+        Box::pin(ready(Err(LanguageServiceError::Unavailable { reason: "the language has no formatter".to_owned() })))
     }
 
     /// Asks for the description of the item `item` of the latest completion list (COMPLETION-143 to COMPLETION-147).

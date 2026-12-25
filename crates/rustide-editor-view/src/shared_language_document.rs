@@ -8,8 +8,8 @@ use std::{
 
 use parking_lot::Mutex;
 use rustide_language::{
-    GlobalImports, LanguageDocument, LanguageServiceError, PendingDiagnostics, PendingHighlights, PendingInformation, PendingInheritanceMargin,
-    PendingSymbolLocations, PendingUnnecessaryCode, SemanticClassification, SymbolRelation,
+    FormattingScope, FormattingStyle, FormattingTrigger, GlobalImports, LanguageDocument, LanguageServiceError, PendingDiagnostics, PendingFormatting,
+    PendingHighlights, PendingInformation, PendingInheritanceMargin, PendingSymbolLocations, PendingUnnecessaryCode, SemanticClassification, SymbolRelation,
 };
 use rustide_text::{ByteOffset, TextChange, TextSnapshot};
 
@@ -132,6 +132,28 @@ impl LanguageDocument for SharedLanguageDocument {
 
     fn find_diagnostics(&mut self, snapshot: &TextSnapshot) -> PendingDiagnostics {
         self.ask(snapshot, |document, text| document.find_diagnostics(text)).unwrap_or_else(|| Box::pin(ready(Err(LanguageServiceError::Outdated))))
+    }
+
+    fn has_formatter(&self) -> bool {
+        match &self.role {
+            DocumentRole::Owner(shared) => shared.lock().document.has_formatter(),
+            // A follower changes no text.
+            DocumentRole::Follower(_) => false,
+        }
+    }
+
+    fn formats_after(&self, trigger: FormattingTrigger) -> bool {
+        match &self.role {
+            DocumentRole::Owner(shared) => shared.lock().document.formats_after(trigger),
+            DocumentRole::Follower(_) => false,
+        }
+    }
+
+    fn format(&mut self, snapshot: &TextSnapshot, scope: FormattingScope, style: FormattingStyle) -> PendingFormatting {
+        match &self.role {
+            DocumentRole::Owner(shared) => shared.lock().document.format(snapshot, scope, style),
+            DocumentRole::Follower(_) => Box::pin(ready(Err(LanguageServiceError::Outdated))),
+        }
     }
 
     fn describe_completion(&mut self, item: rustide_language::CompletionItemId) -> rustide_language::PendingDescription {

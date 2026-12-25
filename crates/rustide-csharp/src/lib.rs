@@ -1,6 +1,7 @@
 //! C# language support for the text editor: coloring C# files by their syntax and, through the language host, by their
 //! meaning.
 
+mod automatic_formatting;
 mod csharp_classifier;
 mod csharp_comments;
 mod csharp_indentation;
@@ -15,6 +16,7 @@ mod csharp_syntax_extension;
 mod diagnostics_answer;
 mod documentation_markup;
 mod embedded_coloring;
+mod formatting_answer;
 mod links;
 mod namespace_declarations;
 mod preprocessor;

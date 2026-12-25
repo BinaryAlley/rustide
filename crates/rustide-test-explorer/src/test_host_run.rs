@@ -341,6 +341,7 @@ impl TestHostRun {
             | MessageFromHost::SymbolLocationResponse(_)
             | MessageFromHost::UnnecessaryCodeResponse(_)
             | MessageFromHost::DiagnosticsResponse(_)
+            | MessageFromHost::FormatResponse(_)
             | MessageFromHost::BuildStartedNotification(_)
             | MessageFromHost::ProjectBuildStartedNotification(_)
             | MessageFromHost::ProjectBuildFinishedNotification(_)

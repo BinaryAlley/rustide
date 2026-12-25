@@ -10,6 +10,7 @@ use rustide_user_interface::{DocumentEditorFactory, DocumentEntry, SettingsRegis
 use crate::{
     EditorView, LanguageSupport,
     change_tracking::register_change_tracking,
+    code_formatting::register_code_formatting,
     completion_commands::register_completion_commands,
     completion_list_view::register_completion_preferences,
     csharp_options::register_csharp_options,
@@ -137,6 +138,7 @@ fn register_code_features(app: &mut App) -> Result<(), CommandError> {
     register_split_editor(app)?;
     register_editor_context_menu(app)?;
     register_symbol_navigation(app)?;
+    register_code_formatting(app)?;
     register_peek_definition(app)?;
     register_sticky_scroll(app)?;
     register_followed_settings(app)?;

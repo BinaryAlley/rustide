@@ -51,6 +51,33 @@ impl EditorView {
         Ok(made)
     }
 
+    /// Puts `change`, which formats code, in place as the step called `name`. The carets stay before the same characters, and the first line in view stays
+    /// the first (FORMAT-002). Unless it `is_asked_for`, the caret stays in view when it was, since somebody types there.
+    ///
+    /// # Errors
+    ///
+    /// Returns why nothing changed: the document is closed to the agent that wants this, the file is not open, or the document has changed since.
+    pub(crate) fn put_formatting(
+        &mut self,
+        change: PreparedChange,
+        name: &'static str,
+        is_asked_for: bool,
+        context: &mut Context<'_, Self>,
+    ) -> Result<(), String> {
+        let top_line = self.top_line();
+        let follows_caret = !is_asked_for && self.is_caret_row_in_view();
+        let model = self.model_to_change(context)?;
+        let version = model.version();
+        model.put_formatting(change, name).map_err(|error| error.to_string())?;
+        self.follow_action(version, NavigationReport::Nothing, self.place_of_top_line(top_line), context);
+        // A completion list that has opened since stays open at its word.
+        self.follow_word(context);
+        if follows_caret {
+            self.reveal_caret();
+        }
+        Ok(())
+    }
+
     /// Puts the text of the disk in place as one step called "Load from Disk", after which the document counts as saved (OUTSIDE-013, OUTSIDE-014). The first
     /// line in view that is in the new text too stays at its place on the screen; without one the number of the line at the top counts (OUTSIDE-012).
     ///
@@ -168,8 +195,13 @@ impl EditorView {
     /// Brings everything up to date after a change that found the text at `version`, with what was in view still there.
     fn follow_change(&mut self, version: TextVersion, top_line: Option<TopLine>, context: &mut Context<'_, Self>) {
         self.close_completion(context);
-        let anchor = top_line.and_then(|(seen_version, start, offset)| Some((self.model().and_then(|model| line_now(model, seen_version, start))?, offset)));
-        self.follow_action(version, NavigationReport::Nothing, anchor, context);
+        self.follow_action(version, NavigationReport::Nothing, self.place_of_top_line(top_line), context);
+    }
+
+    /// Returns in which line `top_line` is now, and how many rows below the top of the view it was.
+    fn place_of_top_line(&self, top_line: Option<TopLine>) -> Option<(LineIndex, f32)> {
+        let (seen_version, start, offset) = top_line?;
+        Some((line_now(self.model()?, seen_version, start)?, offset))
     }
 }
 

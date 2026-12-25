@@ -185,7 +185,8 @@ of which can be undone and some redone. A **global action** is one action that c
   | Text moved or copied by dragging it | Move Text, Copy Text |
   | An entry chosen from the completion list, with the `using` it adds (COMPLETION-023) | Completion |
   | Collapsing or expanding a region (EDITOR-019) | Collapse, Expand |
-  | Any other command that changes the text, such as Duplicate, Make Uppercase or, later, Format Document | the command's label |
+  | The formatting that follows typing or a paste (FORMAT-013) | Automatic Formatting |
+  | Any other command that changes the text, such as Duplicate, Make Uppercase or Format Document | the command's label |
   | A global action | its own description (UNDOREDO-047) |
 
   The product's names differ: its older version says, for example, "Insert Text" and "Delete Character To Left"
