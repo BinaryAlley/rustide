@@ -1,7 +1,7 @@
 //! Hostile-input tests for [`rustide_workspace::SolutionFile`], [`rustide_workspace::LanguageHostClient`], [`rustide_workspace::NavigationHistory`],
 //! [`rustide_workspace::SearchQuery`], [`rustide_workspace::SettingsFile`], [`rustide_workspace::DebugSession`],
-//! [`rustide_workspace::SolutionStateFolder`], [`rustide_workspace::RecoveryStore`] and [`rustide_workspace::MemorySession`]: solution files, host output,
-//! places, search texts, settings files, debugger events, things remembered about a solution, copies of unsaved work and heaps that no well-behaved tool,
+//! [`rustide_workspace::SolutionStateFolder`], [`rustide_workspace::RecoveryStore`], [`rustide_workspace::MemorySession`] and
+//! [`rustide_workspace::ProjectReferences`]: solution files, project files, host output, places, search texts, settings files, debugger events, things remembered about a solution, copies of unsaved work and heaps that no well-behaved tool,
 //! editor or user produces.
 
 use std::{
@@ -9,6 +9,7 @@ use std::{
     fmt::Write,
     fs,
     path::{Path, PathBuf},
+    slice,
     sync::{Arc, mpsc},
     thread,
     time::{Duration, SystemTime},
@@ -24,9 +25,9 @@ use rustide_testkit::link_folder;
 use rustide_text::{ByteOffset, LineIndex, TextPosition};
 use rustide_workspace::{
     CopyCondition, DebugSession, DebugSessionEnd, DebugSessionEvent, DebugSessionState, EntryPlace, ErrorList, ErrorListEntry, KeptHeap, LanguageHostEvent,
-    MemorySnapshotState, NavigationHistory, NavigationPlace, OutputEntry, OutputLimits, OutputText, RecoveryStore, RememberedDocument, RememberedDocuments,
-    SearchQuery, SearchedTree, SettingsFile, SettingsFileError, Severity, SolutionFile, SolutionStateError, SolutionStateFolder, SourcePosition, StateFileName,
-    WorkspaceError,
+    MemorySnapshotState, NavigationHistory, NavigationPlace, OutputEntry, OutputLimits, OutputText, ProjectReferences, RecoveryStore, RememberedDocument,
+    RememberedDocuments, SearchQuery, SearchedTree, SettingsFile, SettingsFileError, Severity, SolutionFile, SolutionStateError, SolutionStateFolder,
+    SourcePosition, StateFileName, WorkspaceError,
     fixtures::{CopiedDocumentFixture, FakeLanguageHost, FakeMemoryProfiler, SampleSolutionLoad, SolutionOnDisk},
 };
 use serde_json::{Map, Value, json};
@@ -1302,5 +1303,49 @@ fn take_snapshot_when_the_heap_is_hostile_should_complete_or_fail_with_a_reason(
         let names = snapshot.heap().into_iter().flat_map(KeptHeap::types).filter_map(|kind| kind.name.as_deref());
         assert!(names.into_iter().all(|name| !name.contains(char::is_control)), "case: {case}");
         assert_eq!(fs::read_dir(computer.temporary_folder()).map(Iterator::count).ok(), Some(0), "case: {case}");
+    }
+}
+
+/// Covers REFS-007 and REFS-012: a project file that no tool writes is refused with a sentence, or changed so that it still names what was added.
+#[test]
+fn with_change_when_the_project_file_is_hostile_should_refuse_or_name_the_project_without_panicking() {
+    // Arrange
+    let entry = "<ProjectReference Include=\"../b/b.csproj\" />";
+    let cases = [
+        ("empty", String::new()),
+        ("no element", "no project".to_owned()),
+        ("truncated element", "<Project><ItemGroup><ProjectReference Include=\"..".to_owned()),
+        ("truncated document", format!("<Project><ItemGroup>{entry}")),
+        ("NUL character", "<Project>\0</Project>".to_owned()),
+        ("another root", "<Solution />".to_owned()),
+        ("empty root", "<Project/>".to_owned()),
+        ("letters of several bytes", "<Project><!-- \u{1F980}\u{e9} --><ItemGroup Label=\"\u{e9}\"></ItemGroup></Project>".to_owned()),
+        ("mark at the beginning", "\u{feff}<Project></Project>".to_owned()),
+        ("no path", "<Project><ItemGroup><ProjectReference Include=\"\" /><ProjectReference /></ItemGroup></Project>".to_owned()),
+        ("only semicolons", format!("<Project><ItemGroup><ProjectReference Include=\"{}\" /></ItemGroup></Project>", ";".repeat(10_000))),
+        ("escaping path", format!("<Project><ItemGroup><ProjectReference Include=\"{}x.csproj\" /></ItemGroup></Project>", "../".repeat(1_000))),
+        ("entity", "<Project><ItemGroup><ProjectReference Include=\"&#x2E;&#x2E;/b/b.csproj&unknown;\" /></ItemGroup></Project>".to_owned()),
+        ("many entries", format!("<Project><ItemGroup>{}</ItemGroup></Project>", entry.repeat(5_000))),
+        ("deep elements", format!("<Project>{}{}</Project>", "<x>".repeat(1_000), "</x>".repeat(1_000))),
+        ("long text", format!("<Project><!--{}--></Project>", "a".repeat(1_048_576))),
+    ];
+    let folder = if cfg!(windows) { PathBuf::from("C:\\water") } else { PathBuf::from("/water") };
+    let (target, added, removed) = (folder.join("a").join("a.csproj"), folder.join("c").join("c.csproj"), folder.join("b").join("b.csproj"));
+
+    for (case, text) in cases {
+        // Act
+        let changed = ProjectReferences::parse(&target, &text).and_then(|references| {
+            let can_take_out = references.names(&removed) && references.check_can_remove(&removed).is_ok();
+            references.with_change(slice::from_ref(&added), if can_take_out { slice::from_ref(&removed) } else { &[] })
+        });
+
+        // Assert
+        match changed {
+            Ok(written) => {
+                let again = ProjectReferences::parse(&target, &written).expect("what was written can be read");
+                assert!(again.names(&added), "case: {case}");
+            }
+            Err(error) => assert!(error.to_string().ends_with('.'), "case: {case}: {error}"),
+        }
     }
 }
