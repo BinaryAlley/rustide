@@ -7,7 +7,7 @@ use std::{
 
 use gpui::App;
 use rustide_commands::{CommandArguments, CommandError, CommandId, CommandOrigin};
-use rustide_user_interface::{DocumentEntry, PUSH, Question, QuestionAnswer, QuestionItem, QuestionKind, QuestionService};
+use rustide_user_interface::{DISCARD_UNSAVED_WORK, DocumentEntry, PUSH, Question, QuestionAnswer, QuestionItem, QuestionKind, QuestionService};
 
 use crate::{COMMIT, operation_command::OperationCommand};
 
@@ -19,6 +19,14 @@ const DO_NOT_SAVE: QuestionAnswer = QuestionAnswer { id: "dont-save", permission
 
 /// The answer that starts nothing.
 pub(crate) const CANCEL: QuestionAnswer = QuestionAnswer { id: "cancel", permissions: &[], is_default: false, is_way_out: true };
+
+/// The answers of a question before an operation that goes on over the files in the work tree without asking again, for which an agent needs Discard Unsaved
+/// Work whether it saves or not (GITBASE-084). Cancel is the default, as nothing brings back what is lost (QUESTION-020).
+const OVER_FILES_ANSWERS: &[QuestionAnswer] = &[
+    QuestionAnswer { permissions: &[&DISCARD_UNSAVED_WORK], is_default: false, ..SAVE },
+    QuestionAnswer { permissions: &[&DISCARD_UNSAVED_WORK], ..DO_NOT_SAVE },
+    QuestionAnswer { is_default: true, ..CANCEL },
+];
 
 /// Whether documents are saved before their files are staged.
 const SAVE_BEFORE_STAGING: QuestionKind = QuestionKind {
@@ -65,7 +73,7 @@ const SAVE_BEFORE_STASH: QuestionKind = QuestionKind {
 const SAVE_BEFORE_APPLY_STASH: QuestionKind = QuestionKind {
     id: "git.save-before-apply-stash",
     description: "Whether documents with unsaved changes are saved before the changes of a stash are applied.",
-    answers: &[SAVE, DO_NOT_SAVE, CANCEL],
+    answers: OVER_FILES_ANSWERS,
     user_only: None,
 };
 
@@ -73,7 +81,7 @@ const SAVE_BEFORE_APPLY_STASH: QuestionKind = QuestionKind {
 const SAVE_BEFORE_POP_STASH: QuestionKind = QuestionKind {
     id: "git.save-before-pop-stash",
     description: "Whether documents with unsaved changes are saved before the changes of a stash are popped.",
-    answers: &[SAVE, DO_NOT_SAVE, CANCEL],
+    answers: OVER_FILES_ANSWERS,
     user_only: None,
 };
 
@@ -102,12 +110,24 @@ const SAVE_BEFORE_REBASE: QuestionKind = QuestionKind {
     user_only: None,
 };
 
-/// Whether documents are saved before a branch is checked out or made (GITBASE-051). Going on loses nothing, because the documents keep their changes
-/// (GITBASE-084).
+/// Whether documents are saved before a branch is checked out or made (GITBASE-051).
 const SAVE_BEFORE_CHECKOUT: QuestionKind = QuestionKind {
     id: "git.save-before-checkout",
     description: "Whether documents with unsaved changes are saved before a branch is checked out or created.",
-    answers: &[SAVE, DO_NOT_SAVE, CANCEL],
+    answers: OVER_FILES_ANSWERS,
+    user_only: None,
+};
+
+/// Whether documents are saved before a reset, squash or amend is undone (GITBASE-051, GITHISTORY-063). No other question follows, so what goes on from here
+/// moves the branch, which needs Commit for an agent (GITBASE-084). Cancel is the default (QUESTION-020).
+const SAVE_BEFORE_UNDO_BRANCH_CHANGE: QuestionKind = QuestionKind {
+    id: "git.save-before-undo-branch-change",
+    description: "Whether documents with unsaved changes are saved before a change of a branch is undone.",
+    answers: &[
+        QuestionAnswer { permissions: &[&COMMIT], is_default: false, ..SAVE },
+        QuestionAnswer { permissions: &[&COMMIT], ..DO_NOT_SAVE },
+        QuestionAnswer { is_default: true, ..CANCEL },
+    ],
     user_only: None,
 };
 
@@ -248,7 +268,7 @@ fn question_words(command: OperationCommand) -> QuestionWords {
         OperationCommand::ResetBranch => words(SAVE_BEFORE_REPLACE, "Reset Branch", EDITS_REST, "Reset"),
         OperationCommand::RevertCommit => words(SAVE_BEFORE_REPLACE, "Revert Commit", EDITS_REST, "Revert"),
         OperationCommand::CherryPickCommit => words(SAVE_BEFORE_REPLACE, "Cherry-Pick Commit", EDITS_REST, "Cherry-Pick"),
-        OperationCommand::UndoBranchChange => words(SAVE_BEFORE_REPLACE, "Undo", EDITS_REST, "Undo"),
+        OperationCommand::UndoBranchChange => words(SAVE_BEFORE_UNDO_BRANCH_CHANGE, "Undo", EDITS_REST, "Undo"),
         OperationCommand::IgnoreAndUntrack | OperationCommand::IgnoreFile | OperationCommand::IgnoreExtension => {
             words(SAVE_BEFORE_IGNORE, "Ignore", IGNORE_REST, "Ignore")
         }
@@ -313,6 +333,7 @@ pub(crate) fn register_saving_questions(app: &mut App) -> Result<(), CommandErro
         SAVE_BEFORE_MERGE,
         SAVE_BEFORE_REBASE,
         SAVE_BEFORE_CHECKOUT,
+        SAVE_BEFORE_UNDO_BRANCH_CHANGE,
         SAVE_BEFORE_OPERATION,
         SAVE_BEFORE_COMMIT_AND_PUSH,
         SAVE_BEFORE_REPLACE,
