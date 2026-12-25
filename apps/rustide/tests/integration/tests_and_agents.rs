@@ -173,6 +173,9 @@ fn run_when_a_person_or_an_agent_with_run_programs_runs_all_tests_should_start_t
 
     for (case, permissions) in cases {
         let shell = TestsShell::open(&usual_run()).expect("the solution opens and its tests are found");
+        if let Some(names) = permissions {
+            shell.switch_on(names);
+        }
         let question_before = shell.state("shell.question");
 
         // Act

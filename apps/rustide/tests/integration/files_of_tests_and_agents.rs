@@ -271,6 +271,7 @@ fn run_tests_when_the_active_document_is_in_the_solutions_folder_should_need_run
     let refused = shell.run_as_agent(&all_but_run_programs, RUN_TESTS, &[]);
     shell.settle();
     let after_the_refusal = left_alone(&shell);
+    shell.switch_on(&[RUN_PROGRAMS.name]);
     let started = shell.run_as_agent(&[RUN_PROGRAMS.name], RUN_TESTS, &[]);
     let has_ended = shell.wait_for_the_end_of_the_run();
 

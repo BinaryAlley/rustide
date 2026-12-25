@@ -13,7 +13,10 @@ use std::{
 use gpui::{TestAppContext, VisualTestContext};
 use rustide::Workbench;
 use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome};
-use rustide_user_interface::{CommandDispatcher, LanguageHost, StateRegistry, fixtures::expect_other_threads};
+use rustide_user_interface::{
+    CommandDispatcher, LanguageHost, StateRegistry,
+    fixtures::{expect_other_threads, switch_agent_permissions_on, switch_mcp},
+};
 use rustide_workspace::fixtures::{FakeLanguageHost, FakeTestHostProgram};
 use serde_json::{Value, json};
 
@@ -378,6 +381,16 @@ impl TestsShell {
         });
         self.context.run_until_parked();
         outcome
+    }
+
+    /// Switches MCP and the permissions called `permissions` on, as the user does, and leaves them on: [`TestsShell::run_as_agent`] has them on only for the
+    /// moment in which a command runs, while a run of tests is checked again when its turn comes, by what the user has switched on (MCPOPTIONS-041).
+    pub(crate) fn switch_on(&self, permissions: &[&'static str]) {
+        self.context.update(|app| {
+            switch_mcp(app, true);
+            switch_agent_permissions_on(app, permissions);
+        });
+        self.context.run_until_parked();
     }
 
     /// Returns the name of every permission there is.

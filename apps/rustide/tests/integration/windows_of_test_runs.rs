@@ -55,6 +55,9 @@ fn run_all_when_it_builds_should_leave_the_test_explorer_in_front_unless_the_bui
         if fails {
             shell.host.fail_builds().expect("this can be noted");
         }
+        if let Some(names) = permissions {
+            shell.switch_on(names);
+        }
         let [front_before, in_use_before, _] = front_use_and_output(&shell);
 
         // Act

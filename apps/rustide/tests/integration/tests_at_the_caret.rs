@@ -151,6 +151,7 @@ fn run_tests_when_the_active_document_is_outside_the_folders_of_an_agent_should_
     shell.settle();
     let after_the_refusal = (shell.state(RUN), shell.started_hosts());
     let activated = shell.run("window.activate-document", &[("path", &inside)]);
+    shell.switch_on(&every_permission);
     let within = shell.run_as_agent(&every_permission, RUN_TESTS, &[]);
     let has_ended = shell.wait_for_the_end_of_the_run();
 
