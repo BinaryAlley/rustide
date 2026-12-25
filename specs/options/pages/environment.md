@@ -161,9 +161,9 @@ as marked.
 
   | Group | Label | Kind | Value seen | Choices, limits, dependence | What it does (documentation) | Rustide today |
   |---|---|---|---|---|---|---|
-  | none | Save AutoRecover information every: | check box | on | — | copies of unsaved files are written at this interval, to get them back after a crash | not decided |
-  | none | ↳ (no label), unit "minutes" after the box | number with arrows (new) | 5 | stands under the check box | — | not decided |
-  | none | ↳ Keep AutoRecover information for: | number with arrows (new), unit "days" | 7 | stands under the check box | copies older than this are deleted | not decided |
+  | none | Save AutoRecover information every: | check box | on | — | copies of unsaved files are written at this interval, to get them back after a crash | `recovery.keep-unsaved-work` (RECOVER-060) |
+  | none | ↳ (no label), unit "minutes" after the box | number with arrows (new) | 5 | stands under the check box; 1 to 60 | — | `recovery.interval-minutes` (RECOVER-060) |
+  | none | ↳ Keep AutoRecover information for: | number with arrows (new), unit "days" | 7 | stands under the check box; 1 to 365 | copies older than this are deleted | `recovery.days-kept`, counted as RECOVER-050 says |
 
 ### Environment > Documents
 

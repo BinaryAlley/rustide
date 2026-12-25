@@ -15,7 +15,7 @@ use crate::{
     left_copies::{clear_folder, copy_name, remove_if_there},
 };
 
-/// The name of the folder beside the settings that holds the copies (RECOVER-010).
+/// The name of the folder that holds the copies, in the one for what belongs to this computer (RECOVER-010).
 const FOLDER_NAME: &str = "recovery";
 
 /// The copies of documents with unsaved changes that this Rustide keeps while it runs, so that a crash loses little (RECOVER-010 to RECOVER-014).
@@ -40,9 +40,9 @@ pub struct RecoveryStore {
 }
 
 impl RecoveryStore {
-    /// Names the folder in `settings_folder`, the one of the user's settings. Neither has to exist, and nothing is created.
-    pub fn new(settings_folder: &Path) -> Self {
-        let folder = settings_folder.join(FOLDER_NAME);
+    /// Names the folder in `local_folder`, the one for what belongs to this computer. Neither has to exist, and nothing is created.
+    pub fn new(local_folder: &Path) -> Self {
+        let folder = local_folder.join(FOLDER_NAME);
         Self { folder, limits: RecoveryLimits::default(), held: None, copies: BTreeMap::new(), next_number: 0, write: write_whole_file }
     }
 

@@ -29,8 +29,9 @@ Rustide that wrote it runs no more.
 
 - **RECOVER-001** (stage 2) — **What is copied**: every document with unsaved changes, also one that was never saved
   (public documentation), whether a solution is open or not. A document without unsaved changes has no copy (decision).
-- **RECOVER-002** (stage 2) — **When**: at the interval of OPTENV-003, and once 3 seconds after typing stops for the first
-  time since the last copy, so that a crash costs little (decision). After that the interval counts again.
+- **RECOVER-002** (stage 2) — **When**: a document is copied 3 seconds after typing in it stops, or at the interval of
+  OPTENV-003 after its last copy or its first unsaved change, whichever comes first, so that a crash costs little. But the
+  same document is not copied more often than every 30 seconds (decision).
 - **RECOVER-003** (stage 1) — **Only what changed is written.** A text that its copy holds already is not written again
   (decision). A copy that somebody has deleted meanwhile is.
 - **RECOVER-004** (stage 2) — Copying never slows typing down: it runs in the background, from a snapshot (AGENTS.md rule
@@ -47,11 +48,14 @@ Rustide that wrote it runs no more.
 
 ### Where and how
 
-- **RECOVER-010** (stage 1) — **Where**: in the folder `recovery` beside Rustide's settings (ADR 0004), never beside the
-  user's files (decision). Each running Rustide has a folder of its own in it, made by its first copy.
+- **RECOVER-010** (stage 1) — **Where**: in the folder `recovery` in Rustide's folder for what belongs to this computer, which
+  also holds the key of SOLSTATE-005, never beside the user's files (decision). On Windows that is
+  `%LOCALAPPDATA%\Rustide` and not the folder of the settings: that one can be carried to a server when the user signs
+  out, and copies are large and can be secret. Each running Rustide has a folder of its own in it, made by its first copy.
+  When there is no such folder, nothing is copied, and the log says so.
 - **RECOVER-011** (stage 1) — **For the user only.** A copy can hold secrets. On Linux and macOS nobody else can look into
-  the folders; on Windows they have the access rights of the settings folder, which are the user's. The folder is closed to
-  agents like the settings (MCPOPTIONS-054). Neither texts nor names of files go into the log (decision).
+  the folders; on Windows they have the access rights of the user's local data folder, which are the user's. The folder is
+  closed to agents like the settings (MCPOPTIONS-054). Neither texts nor names of files go into the log (decision).
 - **RECOVER-012** (stage 1) — **Whole or not at all.** A copy is written beside the earlier one, flushed, read again and
   compared before it takes its place (FILECMD-042). When that fails, the earlier copy stays. When a crash comes just before
   the last step, the new text counts, because it is complete (decision).
@@ -73,8 +77,8 @@ Rustide that wrote it runs no more.
 - **RECOVER-021** (stage 1) — **One offers.** The Rustide that offers copies left behind has them until the dialog is
   closed. Another one that starts meanwhile does not offer them (decision).
 - **RECOVER-022** (stage 2) — A crashed program can take a while to be gone. When another one seemed to run at the start,
-  Rustide looks again each time its main window becomes active, until there is no such folder or it has offered it
-  (decision).
+  Rustide looks again when its main window becomes active, but at most once a minute, until there is no such folder or it
+  has offered it (decision).
 
 ### Checking
 
@@ -113,6 +117,8 @@ Rustide that wrote it runs no more.
   copy's encoding, so that Undo leads to the file on the disk (decision). Nothing on the disk is written. If the file has
   changed since, its versions differ and saving asks (OUTSIDE-022, OUTSIDE-040). A file that is gone is as OUTSIDE-030
   says; one never saved is a new document with its name. Its old copy goes only after this Rustide has written its own.
+  While Rustide cannot choose a place for a new document (Save As), saving such a one fails and says so, and it stays open
+  and copied (decision). A copy that cannot be opened stays as it is, and the status bar says which and why.
 - **RECOVER-043** (stage 2) — **Don't Recover**, and Recover for the rows without a tick, keep the copies for the days of
   OPTENV-003 but do not offer them at a start again, so that a wrong click loses nothing (decision).
 - **RECOVER-044** (stage 2) — **Closing the dialog**, with Esc too, decides nothing: the next start asks again (decision).
@@ -157,6 +163,7 @@ None; no capture shows such a dialog. It takes the sizes of QUESTION-030 and QUE
 ## Out of scope
 
 - Keeping unsaved work over a normal exit.
+- Saving a document that has no file yet, which needs Save As.
 - Steps of Undo from before the crash, carets and scroll positions.
 - Merging a copy with a file that has changed since.
 - Unsaved changes in windows that are no documents, such as the options.

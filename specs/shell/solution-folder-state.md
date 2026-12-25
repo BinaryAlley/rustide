@@ -159,7 +159,7 @@ None.
 ## Out of scope
 
 - Opening the last solution by itself when Rustide starts.
-- Keeping unsaved text over an exit or a crash.
+- Keeping unsaved text over an exit. Over a crash it is kept ([recovering-unsaved-work.md](recovering-unsaved-work.md)).
 - The places of tool windows, which are the same for all solutions.
 - Breakpoints and bookmarks, which join the folder with their own specs.
 

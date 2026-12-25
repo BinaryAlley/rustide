@@ -104,8 +104,8 @@ The File menu names the active document in some items; this spec writes it as Cu
 ### Rows that come and go
 
 - **MENUBAR-052** — **Rows that are left out.** Some rows are there only in some situations (observed 2026-12-24);
-  MENUBAR-021, MENUBAR-024, MENUBAR-030 and MENUBAR-055 say which. All others stay and are disabled when they cannot be
-  used.
+  MENUBAR-021, MENUBAR-024, MENUBAR-030, MENUBAR-055 and RECOVER-047 say which. All others stay and are disabled when
+  they cannot be used.
   - The rows about a file or a project go by what is selected in the window that has the focus, not only by the active
     document (observed). With the focus in Solution Explorer they go by its selection, also while a document is open
     behind it (inferred).
@@ -136,6 +136,7 @@ The File menu names the active document in some items; this spec writes it as Cu
   | 8 | Save Customer.cs | Ctrl+S | floppy disk, blue |
   | 9 | Save Customer.cs As... | | none |
   | 10 | Save All | Ctrl+Shift+S | two stacked floppy disks, blue |
+  | 10a | Recover Unsaved Work... (Rustide's own, RECOVER-047; only while there is some) | | none |
   | — | | | |
   | 11 | Page Setup... | | page outline, gray |
   | 12 | Print... | Ctrl+P | printer, gray |

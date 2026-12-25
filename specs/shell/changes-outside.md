@@ -398,7 +398,8 @@ None; no capture shows any of this. The times are decisions.
 
 - Merging the user's edits with the other program's, and comparing both versions before deciding. A "Compare" button
   joins the question once comparing files exists (GITLINK-010).
-- Keeping unsaved text over a crash or an exit, and saving automatically.
+- Keeping unsaved text over an exit, and saving automatically. Over a crash it is kept
+  ([recovering-unsaved-work.md](recovering-unsaved-work.md)).
 - Following the end of a growing file.
 - Folders opened without a solution.
 - The look of projects that failed to load, and unloading and reloading projects by hand.
