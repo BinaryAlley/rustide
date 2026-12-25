@@ -1,7 +1,7 @@
 //! Integration tests for [`BreakpointService`] (specs/debugger/breakpoints.md): the list, what edits do to it, what is kept, and what a debugging session is
 //! told of it and tells of it.
 
-use std::{cell::Cell, ops::Range, path::Path, rc::Rc};
+use std::{cell::Cell, fs, ops::Range, path::Path, rc::Rc};
 
 use gpui::{Context, Entity, Subscription};
 use rustide_commands::CommandOrigin;
@@ -61,6 +61,14 @@ impl BreakpointShell {
             let all = self.service.read(app).all();
             all.iter().map(|listed| (name(&listed.breakpoint.path), listed.breakpoint.line(), listed.breakpoint.is_enabled)).collect()
         })
+    }
+
+    /// Returns the lines that the user's own file has for the solution in `folder`, in order.
+    fn kept_lines(&self, folder: &Path) -> Vec<u32> {
+        let kept = BreakpointsFile::new(self.settings.path()).read(&folder.join("Sample.slnx")).unwrap_or_default();
+        let mut lines: Vec<u32> = kept.breakpoints.iter().map(Breakpoint::line).collect();
+        lines.sort_unstable();
+        lines
     }
 
     /// Returns what the debugger says of the breakpoint `id`.
@@ -191,6 +199,79 @@ fn follow_solution_when_it_is_closed_and_opened_again_should_bring_its_breakpoin
     let kept = BreakpointsFile::new(shell.settings.path()).read(&folder.path().join("Sample.slnx")).expect("the file reads");
     assert_eq!(kept.breakpoints.len(), 2);
     assert!(!folder.path().join("breakpoints.json").exists(), "the solution's folder has a file of breakpoints");
+}
+
+/// Covers BREAKPOINT-017: when what is kept cannot be read, it stays as it is, the status bar says so once, and what is set meanwhile is added to it as soon as
+/// it can be read.
+#[test]
+fn follow_solution_when_the_kept_ones_cannot_be_read_should_add_what_is_set_to_them() {
+    // Arrange
+    let shell = BreakpointShell::new().expect("the shell can be set up");
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let path = folder.path().join("Cart.txt");
+    shell.shell().open_solution_in(folder.path()).expect("the solution opens");
+    shell.set(&path, 4);
+    shell.shell().close_solution();
+    let (kept, away) = (shell.settings.path().join("breakpoints.json"), shell.settings.path().join("away.json"));
+    fs::rename(&kept, &away).expect("the file can be moved");
+    fs::create_dir(&kept).expect("a folder can take its place");
+
+    // Act
+    shell.shell().open_solution_in(folder.path()).expect("the solution opens");
+    let is_told = shell.debugged.wait_until(|_| shell.shell().status().contains("breakpoints of the solution could not be read"));
+    shell.shell().set_status("Something else");
+    (0..10).for_each(|_| shell.shell().settle());
+    let status_later = shell.shell().status();
+    shell.set(&path, 8);
+    fs::remove_dir(&kept).expect("the folder can be removed");
+    fs::rename(&away, &kept).expect("the file can be moved back");
+    (0..10).for_each(|_| shell.shell().settle());
+
+    // Assert
+    assert!(is_told, "the status bar says: {}", shell.shell().status());
+    assert_eq!(status_later, "Something else", "it is said once");
+    assert_eq!(shell.list(), [("Cart.txt".to_owned(), 4, true), ("Cart.txt".to_owned(), 8, true)]);
+    assert_eq!(shell.kept_lines(folder.path()), [4, 8]);
+}
+
+/// Covers BREAKPOINT-017: what is set before the kept breakpoints have been read is added to them, also when the solution closes or Rustide exits first, and
+/// when they cannot be read until then.
+#[test]
+fn follow_solution_when_it_goes_before_the_kept_ones_are_read_should_keep_what_was_set() {
+    for (command, can_be_read) in [("file.close-solution", true), ("file.close-solution", false), ("file.exit", true)] {
+        // Arrange
+        let shell = BreakpointShell::new().expect("the shell can be set up");
+        let folder = tempfile::tempdir().expect("a temporary folder can be created");
+        let path = folder.path().join("Cart.txt");
+        shell.shell().open_solution_in(folder.path()).expect("the solution opens");
+        shell.set(&path, 4);
+        shell.shell().close_solution();
+        let (kept, away) = (shell.settings.path().join("breakpoints.json"), shell.settings.path().join("away.json"));
+        fs::rename(&kept, &away).expect("the file can be moved");
+        fs::create_dir(&kept).expect("a folder can take its place");
+        let bring_back = || {
+            fs::remove_dir(&kept).expect("the folder can be removed");
+            fs::rename(&away, &kept).expect("the file can be moved back");
+        };
+
+        // Act
+        shell.shell().open_solution_in(folder.path()).expect("the solution opens");
+        shell.set(&path, 8);
+        if can_be_read {
+            bring_back();
+        }
+        shell.shell().run(command, &[]);
+        let closed = shell.list().len();
+        if !can_be_read {
+            bring_back();
+            shell.shell().open_solution_in(folder.path()).expect("the solution opens");
+            (0..10).for_each(|_| shell.shell().settle());
+        }
+
+        // Assert
+        assert_eq!(closed, usize::from(command == "file.exit"), "{command}, can be read: {can_be_read}");
+        assert_eq!(shell.kept_lines(folder.path()), [4, 8], "{command}, can be read: {can_be_read}");
+    }
 }
 
 /// Covers GITCHANGES-066 for breakpoints: they stay with a file that is renamed.

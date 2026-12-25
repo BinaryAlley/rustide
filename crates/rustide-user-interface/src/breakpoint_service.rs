@@ -1,7 +1,8 @@
 //! The [`BreakpointService`] type.
 
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap, HashSet, hash_map::Entry},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    mem,
     ops::Range,
     path::{Path, PathBuf},
     rc::Rc,
@@ -11,19 +12,25 @@ use std::{
 
 use gpui::{App, AppContext as _, Context, Entity, Global, Subscription, Task};
 use rustide_debug_adapter::SourceFile;
-use rustide_platform::{PathDestination, is_same_path, part_key};
+use rustide_platform::{PathDestination, is_same_path};
 use rustide_workspace::{
     Breakpoint, BreakpointBinding, BreakpointGroups, BreakpointId, BreakpointSettings, BreakpointSettingsError, DocumentEdit, EditLog, KeptBreakpoints,
     LineBreakpoint, SourcePosition, add_label, has_label, would_wait_for_itself,
 };
 
 use crate::{
-    DebugService, DocumentEdits, DocumentEditsEvent, ExitWork, FileAccess, ListedBreakpoint, RegistrationError, RenamedFiles, SolutionService,
+    DebugService, DocumentEdits, DocumentEditsEvent, ExitWork, FileAccess, ListedBreakpoint, RegistrationError, RenamedFiles, SolutionService, StatusMessage,
     breakpoint_store::BreakpointStore, register_exit_work,
 };
 
 /// The longest time that an exiting Rustide waits for the file of the breakpoints.
 const WRITING_PATIENCE: Duration = Duration::from_secs(5);
+
+/// How long it takes until breakpoints are read again that could not be read.
+const READING_INTERVAL: Duration = Duration::from_secs(3);
+
+/// What the status bar says about them.
+const NOT_READ_MESSAGE: &str = "The breakpoints of the solution could not be read. Those that you set now are added to them as soon as they can be.";
 
 /// The application's breakpoint service.
 struct MainBreakpoints(Entity<BreakpointService>);
@@ -53,7 +60,8 @@ impl Global for MainBreakpoints {}
 /// - Breakpoints follow every edit of an open document by themselves, and go back when the document is closed without saving (BREAKPOINT-018). They follow a
 ///   file that is renamed in Rustide.
 /// - They belong to the open solution: they come with it and go with it, and the service keeps them in the user's own file (BREAKPOINT-017). While they are
-///   read, the list is empty, and what the user sets meanwhile stays.
+///   read, the list is empty, and what the user sets meanwhile stays. When they cannot be read, the status bar says so once, the file stays as it is, and
+///   they are read again until they can be.
 /// - Nothing waits: the debugger and the disk answer later, and the observers are told then (AGENTS.md rule 24).
 ///
 /// # What a feature must do
@@ -87,8 +95,12 @@ pub struct BreakpointService {
     edits: EditLog,
     /// What is known of the debugging session, while there is one.
     session: Option<SessionPlaces>,
-    /// Reads the breakpoints of the solution.
+    /// Reads the breakpoints of the solution, until they are known.
     reading: Option<Task<()>>,
+    /// Whether the solution is still loading, whose messages in the status bar would take the place of others.
+    is_loading: bool,
+    /// Whether the status bar has yet to say that they could not be read.
+    has_untold_failure: bool,
     /// Where the paths of the files with breakpoints lead, as far as that is known.
     destinations: HashMap<PathBuf, PathDestination>,
     /// Finds out where the others lead.
@@ -122,8 +134,11 @@ impl BreakpointService {
         let service = app.new(|context| {
             let subscriptions = vec![
                 context.observe(solution, |this: &mut Self, observed, observer_context| {
-                    let path = observed.read(observer_context).session().map(|session| session.solution().path().to_path_buf());
+                    let known = observed.read(observer_context);
+                    let path = known.session().map(|session| session.solution().path().to_path_buf());
+                    this.is_loading = known.is_loading();
                     this.follow_solution(path, observer_context);
+                    this.tell_failure(observer_context);
                 }),
                 context.observe(&debug, |this, _, observer_context| this.follow_session(observer_context)),
             ];
@@ -137,24 +152,15 @@ impl BreakpointService {
                 edits: EditLog::default(),
                 session: None,
                 reading: None,
+                is_loading: false,
+                has_untold_failure: false,
                 destinations: HashMap::new(),
                 following: None,
                 _subscriptions: subscriptions,
             }
         });
         let finished = service.clone();
-        let finish = Rc::new(move |finish_app: &mut App| {
-            let written = finished.update(finish_app, |this, _| {
-                this.write_if_moved();
-                this.store.as_ref().map(BreakpointStore::finish)
-            });
-            finish_app.background_spawn(async move {
-                match written {
-                    Some(done) => done.await.map_err(|_| "the breakpoints were not written".to_owned()),
-                    None => Ok(()),
-                }
-            })
-        });
+        let finish = Rc::new(move |finish_app: &mut App| finished.update(finish_app, |this, context| this.finish(context)));
         register_exit_work(app, ExitWork { name: "Breakpoints", limit: WRITING_PATIENCE, finish })?;
         let edited = service.clone();
         DocumentEdits::follow(app, Rc::new(move |event, follower_app| edited.update(follower_app, |this, context| this.follow_edits(event, context))));
@@ -371,49 +377,21 @@ impl BreakpointService {
 
     /// Adds those of `kept` that begin where none does yet, with the groups that they are in, and its groups. Returns how many breakpoints that were.
     fn add_all(&mut self, kept: KeptBreakpoints) -> usize {
-        for name in kept.groups.names() {
-            self.groups.add(name);
-        }
-        // Every way to write the path of a file means the same file, so all its breakpoints have the first one.
-        let mut files: HashMap<Vec<String>, PathBuf> = HashMap::new();
-        let mut known_spellings: HashMap<PathBuf, PathBuf> = HashMap::new();
-        let mut spelling = |path: &PathBuf| {
-            if let Some(known) = known_spellings.get(path) {
-                return known.clone();
-            }
-            let first = files.entry(path.components().map(part_key).collect()).or_insert_with(|| path.clone()).clone();
-            known_spellings.insert(path.clone(), first.clone());
-            first
-        };
-        let mut places: HashMap<(PathBuf, SourcePosition), BreakpointId> =
-            self.breakpoints.iter().map(|listed| ((spelling(&listed.breakpoint.path), listed.breakpoint.statement.start), listed.id)).collect();
-        let count = self.breakpoints.len();
-        // What a breakpoint waits for is named by its place in `kept`, which can be that of one that was there before.
-        let mut waiting: HashMap<BreakpointId, BreakpointId> = HashMap::new();
-        let mut identifiers: HashMap<BreakpointId, BreakpointId> = HashMap::new();
-        for (mut breakpoint, place) in kept.breakpoints.into_iter().zip((1_u64..).map(BreakpointId::new)) {
-            let path = spelling(&breakpoint.path);
-            let awaited = breakpoint.settings.waits_for.take();
-            let id = match places.entry((path.clone(), breakpoint.statement.start)) {
-                Entry::Occupied(there) => *there.get(),
-                Entry::Vacant(free) => {
-                    // The group can be there already with other capitals.
-                    let group = breakpoint.group.as_deref().and_then(|name| self.groups.add(name));
-                    let added = *free.insert(self.add(Breakpoint { path, group, ..breakpoint }));
-                    waiting.extend(awaited.map(|awaited_place| (added, awaited_place)));
-                    added
-                }
-            };
-            identifiers.insert(place, id);
-        }
-        // No circle comes of it: those that were there before wait for none of the new ones, and the file has none (see [`KeptBreakpoints`]).
-        for listed in self.breakpoints.iter_mut().filter(|listed| waiting.contains_key(&listed.id)) {
-            listed.breakpoint.settings.waits_for = waiting.get(&listed.id).and_then(|place| identifiers.get(place)).copied();
+        let listed: Vec<&ListedBreakpoint> = self.breakpoints.iter().collect();
+        let mut ids: Vec<BreakpointId> = listed.iter().map(|one| one.id).collect();
+        let mut all = KeptBreakpoints { groups: mem::take(&mut self.groups), ..Self::as_kept(&listed) };
+        let added = all.add(kept);
+        self.groups = all.groups;
+        let new = all.breakpoints.into_iter().skip(ids.len());
+        let first_new = self.breakpoints.len();
+        ids.extend(new.map(|breakpoint| self.add(breakpoint)));
+        let places: HashMap<BreakpointId, BreakpointId> = (1_u64..).map(BreakpointId::new).zip(ids).collect();
+        for listed in self.breakpoints.iter_mut().skip(first_new) {
+            listed.breakpoint.settings.waits_for = listed.breakpoint.settings.waits_for.and_then(|place| places.get(&place).copied());
         }
         self.sort();
-        self.breakpoints.len().saturating_sub(count)
+        added
     }
-
     /// Returns those of `listed` as a file keeps them, where one that waits names the other by its place among them, counted from one. One that waits for a
     /// breakpoint that is not among them waits for none.
     fn as_kept(listed: &[&ListedBreakpoint]) -> KeptBreakpoints {
@@ -495,11 +473,40 @@ impl BreakpointService {
         if self.reading.is_none()
             && let (Some(store), Some(solution_path)) = (&self.store, &self.solution_path)
         {
-            // In the order in which they were set, which the numbers have again when they are read.
-            let mut listed: Vec<&ListedBreakpoint> = self.breakpoints.iter().collect();
-            listed.sort_unstable_by_key(|one| one.id);
-            store.write(solution_path.clone(), KeptBreakpoints { groups: self.groups.clone(), ..Self::as_kept(&listed) });
+            store.write(solution_path.clone(), self.to_keep());
         }
+    }
+
+    /// Returns all breakpoints and groups as the file keeps them.
+    fn to_keep(&self) -> KeptBreakpoints {
+        // In the order in which they were set, which the numbers have again when they are read.
+        let mut listed: Vec<&ListedBreakpoint> = self.breakpoints.iter().collect();
+        listed.sort_unstable_by_key(|one| one.id);
+        KeptBreakpoints { groups: self.groups.clone(), ..Self::as_kept(&listed) }
+    }
+
+    /// Keeps what is not kept yet, because the solution is about to close or Rustide to end. While the kept breakpoints are not known, what was set is added
+    /// to them.
+    fn keep_at_end(&mut self) {
+        if self.reading.is_none() {
+            self.write_if_moved();
+        } else if let (Some(store), Some(solution_path)) = (&self.store, &self.solution_path)
+            && !(self.breakpoints.is_empty() && self.groups.is_empty())
+        {
+            store.add(solution_path.clone(), self.to_keep());
+        }
+    }
+
+    /// Keeps what is not kept yet, and returns what ends when the file has everything.
+    fn finish(&mut self, context: &Context<'_, Self>) -> Task<Result<(), String>> {
+        self.keep_at_end();
+        let written = self.store.as_ref().map(BreakpointStore::finish);
+        context.background_spawn(async move {
+            match written {
+                Some(done) => done.await.map_err(|_| "the breakpoints were not written".to_owned()),
+                None => Ok(()),
+            }
+        })
     }
 
     /// Writes them when edits have moved one since.
@@ -515,24 +522,52 @@ impl BreakpointService {
             return;
         }
         if self.solution_path.is_some() {
-            self.write_if_moved();
+            self.keep_at_end();
             self.breakpoints.clear();
             self.groups = BreakpointGroups::default();
         }
-        self.reading = None;
+        self.has_untold_failure = false;
         self.solution_path = path;
-        if let (Some(store), Some(solution_path)) = (&self.store, &self.solution_path) {
-            let read = store.read(solution_path.clone());
-            self.reading = Some(context.spawn(async move |service, task_context| {
-                let kept = read.await.unwrap_or_default();
-                let taken = service.update(task_context, |this, update_context| this.take_kept(kept, update_context));
-                if taken.is_err() {
-                    tracing::debug!("the breakpoints were read after Rustide had let go of them");
-                }
-            }));
-        }
+        self.reading = self.store.clone().zip(self.solution_path.clone()).map(|(store, solution_path)| Self::read(store, solution_path, context));
         self.tell_debugger(context);
         context.notify();
+    }
+
+    /// Reads what `store` has for the solution at `solution_path`, again and again until that is known.
+    fn read(store: BreakpointStore, solution_path: PathBuf, context: &Context<'_, Self>) -> Task<()> {
+        context.spawn(async move |service, task_context| {
+            let mut has_failed = false;
+            // Without an answer Rustide is ending.
+            while let Ok(read) = store.read(solution_path.clone()).await {
+                let taken = service.update(task_context, |this, update_context| match read {
+                    Ok(kept) => {
+                        this.take_kept(kept, update_context);
+                        true
+                    }
+                    Err(error) => {
+                        if !has_failed {
+                            tracing::warn!(%error, "the breakpoints of the solution are not known");
+                            this.has_untold_failure = true;
+                            this.tell_failure(update_context);
+                        }
+                        false
+                    }
+                });
+                if taken.unwrap_or(true) {
+                    break;
+                }
+                has_failed = true;
+                task_context.background_executor().timer(READING_INTERVAL).await;
+            }
+        })
+    }
+
+    /// Says in the status bar that the breakpoints could not be read, if that is to be said, as soon as the solution has loaded.
+    fn tell_failure(&mut self, context: &mut Context<'_, Self>) {
+        if self.has_untold_failure && !self.is_loading {
+            self.has_untold_failure = false;
+            StatusMessage::set(context, NOT_READ_MESSAGE);
+        }
     }
 
     /// Takes `kept`, what the file has for the open solution, beside what was set while it was read.
