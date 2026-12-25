@@ -120,6 +120,9 @@ Rustide that wrote it runs no more.
   says; one never saved is a new document with its name. Its old copy goes only after this Rustide has written its own.
   While Rustide cannot choose a place for a new document (Save As), saving such a one fails and says so, and it stays open
   and copied (decision). A copy that cannot be opened stays as it is, and the status bar says which and why.
+  When the solution is opened too (RECOVER-045), it opens beside the documents, as at the start of Rustide (SOLSTATE-029):
+  nothing is asked, and every document stays open with its changes, the recovered ones and those that were open before
+  (decision, 2026-12-25; RECENTSLN-008).
 - **RECOVER-043** (stage 2) — **Don't Recover**, and Recover for the rows without a tick, keep the copies for the days of
   OPTENV-003 but do not offer them at a start again, so that a wrong click loses nothing (decision).
 - **RECOVER-044** (stage 2) — **Closing the dialog**, with Esc too, decides nothing: the next start asks again (decision).
