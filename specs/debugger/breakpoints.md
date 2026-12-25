@@ -291,7 +291,8 @@ those of [running-and-stepping.md](running-and-stepping.md).
   a solution, or with nothing to write, nothing is written. The file is written as a whole or not at all.
 - **BREAKPOINT-072** (stage 1) — **Import** asks with that dialog for the file to read and adds its breakpoints to the ones
   there are. Where one stands already, that one stays as it is (decision). The status bar says how many were added and how
-  many were left out.
+  many were left out. A group comes with the breakpoints that are new in it, so one without such a breakpoint is not added; one
+  that is there already, whatever its capitals, takes them in. The groups of the file are opened (decision, 2026-12-25).
 - **BREAKPOINT-073** (stage 1) — **An imported file is hostile input** (AGENTS.md rule 48; decision). It is read on a
   background thread. It is refused as a whole, and nothing changes, when it is larger than 8 MiB, is not UTF-8 text with one
   JSON object, has another `kind`, or a `format` that this Rustide does not know. Of the rest only what makes sense is taken:

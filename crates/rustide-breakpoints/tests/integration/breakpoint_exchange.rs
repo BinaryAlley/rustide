@@ -1,6 +1,6 @@
 //! Integration tests for exporting and importing breakpoints (BREAKPOINT-071 to BREAKPOINT-073). gpui's test platform answers the dialogs.
 
-use std::fs;
+use std::{fs, path::Path};
 
 use rustide_commands::CommandOutcome;
 use serde_json::Value;
@@ -15,6 +15,13 @@ fn shell_with_three() -> Result<BreakpointsShell, String> {
         shell.run_at("debug.set-breakpoint", &path, line);
     }
     Ok(shell)
+}
+
+/// Puts the breakpoint on line 5 of the file at `path` into the group `name`, which is made when there is none.
+fn put_into_group(shell: &BreakpointsShell, path: &Path, name: &str) {
+    shell.run_at("debug.add-to-new-breakpoint-group", path, 5);
+    shell.run("breakpoints.set-dialog-text", &[("text", name)]);
+    shell.run("breakpoints.confirm-dialog", &[]);
 }
 
 /// Covers BREAKPOINT-071 and BREAKPOINT-072: what was exported comes back when it is imported, with its labels. What lies outside the folder of the solution
@@ -42,6 +49,72 @@ fn export_and_import_when_the_breakpoints_were_deleted_should_bring_them_back() 
     assert!(!written.contains("Safe.cs") && !written.contains("Shop"), "the paths start in the folder of the solution: {written}");
     let labels = shell.breakpoints().iter().filter(|entry| entry.get("labels").is_some()).count();
     assert_eq!((shell.lines().len(), labels), (3, 1));
+}
+
+/// Covers BREAKPOINT-071: a group whose only breakpoint lies outside the folder of the solution is not named in the file that a person exports.
+#[test]
+fn export_when_a_group_holds_only_what_is_left_out_should_not_name_it() {
+    // Arrange
+    let shell = shell_with_three().expect("the shell can be set up");
+    for (path, group) in [(shell.cart(), "Slow"), (shell.files.path("Outside/Safe.cs"), "Private")] {
+        put_into_group(&shell, &path, group);
+    }
+    let path = shell.files.path("Kept.json");
+
+    // Act
+    let outcome = shell.run("breakpoints.export-shown", &[("path", &path.to_string_lossy())]);
+
+    // Assert
+    let written = fs::read_to_string(&path).unwrap_or_default();
+    assert_eq!(outcome, CommandOutcome::Completed);
+    assert!(written.contains("Slow") && !written.contains("Private"), "{written}");
+}
+
+/// Covers BREAKPOINT-067 and BREAKPOINT-072: a breakpoint whose group is there already with other capitals comes into that group, which is opened so that it
+/// can be seen.
+#[test]
+fn import_when_its_group_is_there_with_other_capitals_should_show_the_breakpoint_in_that_group() {
+    // Arrange
+    let shell = shell_with_three().expect("the shell can be set up");
+    let path = shell.files.path("Kept.json");
+    let argument = [("path", &*path.to_string_lossy())];
+    put_into_group(&shell, &shell.cart(), "slow");
+    shell.run("breakpoints.export-shown", &argument);
+    shell.run_at("debug.remove-breakpoint", &shell.cart(), 5);
+    shell.run("breakpoints.select-row", &[("group", "slow")]);
+    shell.run("breakpoints.delete", &[]);
+    put_into_group(&shell, &shell.files.path("Outside/Safe.cs"), "SLOW");
+    shell.run("breakpoints.toggle-group", &[("group", "SLOW")]);
+
+    // Act
+    let outcome = shell.run("breakpoints.import", &argument);
+
+    // Assert
+    assert_eq!(outcome, CommandOutcome::Completed);
+    let members = shell.rows().iter().filter(|row| row.starts_with("  ")).count();
+    assert_eq!((members, shell.rows().len()), (2, 4), "{:?}", shell.rows());
+}
+
+/// Covers BREAKPOINT-071 and BREAKPOINT-072: importing adds breakpoints with their groups, so that a group of which no breakpoint is new is not added.
+#[test]
+fn import_when_no_breakpoint_of_a_group_is_new_should_not_add_the_group() {
+    // Arrange
+    let shell = shell_with_three().expect("the shell can be set up");
+    let path = shell.files.path("Kept.json");
+    let argument = [("path", &*path.to_string_lossy())];
+    put_into_group(&shell, &shell.cart(), "Slow");
+    shell.run("breakpoints.export-shown", &argument);
+    shell.run("breakpoints.select-row", &[("group", "Slow")]);
+    shell.run("breakpoints.delete", &[]);
+    let before = shell.rows();
+
+    // Act
+    let outcome = shell.run("breakpoints.import", &argument);
+
+    // Assert
+    assert_eq!(outcome, CommandOutcome::Completed);
+    assert!(shell.status().contains("there: 2"), "{}", shell.status());
+    assert_eq!((before.len(), shell.rows()), (3, before));
 }
 
 /// Covers BREAKPOINT-072 and BREAKPOINT-086: an imported breakpoint waits for the one that stands where the file says, also when that one was there before.

@@ -303,11 +303,12 @@ impl BreakpointService {
         kept
     }
 
-    /// Adds `kept` to what there is, and returns how many breakpoints are new. Where there is one already, that one stays as it is (BREAKPOINT-072).
+    /// Adds the breakpoints of `kept` to what there is, with the groups of those that are new, and returns how many are. Where there is one already, that one
+    /// stays as it is (BREAKPOINT-072).
     pub fn import(&mut self, kept: KeptBreakpoints, context: &mut Context<'_, Self>) -> usize {
-        let count = self.groups.count();
-        let added = self.add_all(kept);
-        if added > 0 || self.groups.count() != count {
+        // A group by itself is not added: whether it can be seen afterwards would tell an agent that there was one of that name.
+        let added = self.add_all(KeptBreakpoints { groups: BreakpointGroups::default(), ..kept });
+        if added > 0 {
             self.finish_change(context);
         }
         added
@@ -360,7 +361,7 @@ impl BreakpointService {
         id
     }
 
-    /// Adds those of `kept` that begin where none does yet, and its groups. Returns how many breakpoints that were.
+    /// Adds those of `kept` that begin where none does yet, with the groups that they are in, and its groups. Returns how many breakpoints that were.
     fn add_all(&mut self, kept: KeptBreakpoints) -> usize {
         for name in kept.groups.names() {
             self.groups.add(name);
@@ -388,7 +389,9 @@ impl BreakpointService {
             let id = match places.entry((path.clone(), breakpoint.statement.start)) {
                 Entry::Occupied(there) => *there.get(),
                 Entry::Vacant(free) => {
-                    let added = *free.insert(self.add(Breakpoint { path, ..breakpoint }));
+                    // The group can be there already with other capitals.
+                    let group = breakpoint.group.as_deref().and_then(|name| self.groups.add(name));
+                    let added = *free.insert(self.add(Breakpoint { path, group, ..breakpoint }));
                     waiting.extend(awaited.map(|awaited_place| (added, awaited_place)));
                     added
                 }

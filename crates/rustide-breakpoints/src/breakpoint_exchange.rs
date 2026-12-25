@@ -1,6 +1,7 @@
 //! Exporting and importing breakpoints (BREAKPOINT-071 to BREAKPOINT-073, BREAKPOINT-078).
 
 use std::{
+    collections::BTreeSet,
     path::{Path, PathBuf},
     rc::Rc,
 };
@@ -134,11 +135,19 @@ impl BreakpointExchange {
         Ok(())
     }
 
-    /// Adds `shared` to the breakpoints, and returns what the status bar says of it.
+    /// Adds `shared` to the breakpoints and opens the groups that they are in, so that they can be seen. Returns what the status bar says of it.
     fn add(&self, shared: SharedBreakpoints, app: &mut App) -> String {
         let (found, left_out) = (shared.kept.breakpoints.len(), shared.left_out);
         let service = self.view.read(app).service().clone();
+        let groups: BTreeSet<String> = shared.kept.breakpoints.iter().filter_map(|breakpoint| breakpoint.group.clone()).collect();
         let added = service.update(app, |this, context| this.import(shared.kept, context));
+        self.view.update(app, |view, context| {
+            let known = view.service().read(context).groups();
+            let written: Vec<String> = groups.iter().filter_map(|name| known.find(name)).map(str::to_owned).collect();
+            for name in written {
+                view.open_group(&name, context);
+            }
+        });
         let there = found.saturating_sub(added);
         let mut parts = vec![format!("Breakpoints imported: {added}.")];
         parts.extend((there > 0).then(|| format!("Already there: {there}.")));
