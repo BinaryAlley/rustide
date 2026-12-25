@@ -230,6 +230,10 @@ The stages are shared by the three specs of this folder.
   - **From when the time counts** (decision): the 20 seconds of a request count from when the debugger's process runs
     and the request has been written to it, and anew from each answer to a request that was written before it, because
     a debugger works on one request after the other. Writing one message may take 20 seconds as well.
+    - **Behind a cancelled request** (decision, 2026-12-25) it is the same: the first answer to a request that was
+      cancelled is dropped, but the time of those that were written after it counts anew. The pinned debugger goes on
+      with the properties that it is running when their request is cancelled, so without this, choosing another call
+      while a slow property runs could end the session.
   - **How long a start may take** (decision): starting the debugger's process may take 60 seconds, so that a cold disk
     or a virus scanner does not end a healthy debugger. After that the start is given up like one that failed, with a
     reason of its own that says that the debugger did not start, and a process that still comes is ended at once.

@@ -432,6 +432,38 @@ fn request_when_another_one_is_answered_should_begin_anew_with_its_time_only_beh
     assert!(after_the_first > before[1], "the request that was worked on before is answered: {after_the_first:?} is not after {:?}", before[1]);
 }
 
+/// Covers DEBUGRUN-026 and DEBUGRUN-027: the debugger may still work on a request that was cancelled, so the time of those behind it begins anew when it has
+/// answered that one after all, but only once.
+#[test]
+fn cancel_when_the_debugger_answers_all_the_same_should_begin_anew_once_with_the_time_of_later_requests() {
+    // Arrange
+    let fake_adapter = FakeDebugAdapter::default();
+    let client = fake_adapter.client();
+    let deadline_of = |sequence: u64| client.state.lock().waiting.get(&sequence).and_then(|waiting| waiting.deadline);
+    let slow = client.request(AdapterRequest::Threads);
+    let waiting = client.request(AdapterRequest::Threads);
+    let markers = [client.request(AdapterRequest::Threads), client.request(AdapterRequest::Threads)];
+    let mut process = fake_adapter.next_start().expect("the client starts the debugger");
+
+    // Act
+    let has_cancelled = client.cancel(slow.sequence());
+
+    // Assert
+    let received: Vec<AdapterRequest> = (0..5).filter_map(|_| process.receive_request()).map(|(_, request)| request).collect();
+    assert_eq!((has_cancelled, received.last()), (true, Some(&AdapterRequest::Cancel { request_id: slow.sequence() })));
+    let mut deadlines = vec![deadline_of(waiting.sequence())];
+    for marker in markers {
+        process.respond(slow.sequence(), "threads", &json!({"threads": []})).expect("the client reads");
+        // The client takes the answers in their order, so it has taken the late one once it has this one, which is of a later request than the one that waits.
+        process.respond(marker.sequence(), "threads", &json!({"threads": []})).expect("the client reads");
+        assert!(fake_adapter.wait_for(marker).is_some());
+        deadlines.push(deadline_of(waiting.sequence()));
+    }
+    let [Some(before), Some(after_the_first), Some(after_the_second)] = deadlines.as_slice() else { panic!("the request does not wait: {deadlines:?}") };
+    assert!(after_the_first > before, "the late answer did not count: {deadlines:?}");
+    assert_eq!(after_the_second, after_the_first, "a second answer to the same request counted");
+}
+
 /// Covers DEBUGRUN-026: a debugger that does not take what is written to it is given up as well, also when nobody wants the answer to that message any more.
 /// The request behind it was never written, so the reason names the one that was not taken.
 #[test]

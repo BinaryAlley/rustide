@@ -23,11 +23,15 @@ pub(crate) enum AnswerPurpose {
     Resuming {
         /// How often the session had paused when it asked: an answer to an earlier pause says nothing about the present one.
         pause_count: u64,
+        /// Whether requests for scopes or variables were cancelled for that.
+        has_cancelled: bool,
     },
     /// Letting the paused program take a step.
     Stepping {
         /// How often the session had paused when it asked.
         pause_count: u64,
+        /// Whether requests for scopes or variables were cancelled for that.
+        has_cancelled: bool,
     },
     /// Pausing the running program.
     Pausing,

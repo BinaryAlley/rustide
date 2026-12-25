@@ -1,7 +1,7 @@
 //! The [`DebugAdapterClient`] type.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     io::{BufRead, Write},
     sync::{
         Arc, Weak,
@@ -44,7 +44,7 @@ pub const START_TIME_LIMIT: Duration = Duration::from_mins(1);
 /// [`DebugAdapterClient::is_debugger_gone`] tells when.
 ///
 /// The time of a request counts from when it is written, and anew from each answer to a request that was written before it,
-/// because the debugger works on one after the other.
+/// a cancelled one too, because the debugger works on one after the other.
 #[derive(Debug, Clone)]
 pub struct DebugAdapterClient {
     /// The queue of messages to write, which the writer thread empties; the thread ends when every clone is dropped.
@@ -62,6 +62,8 @@ struct ClientState {
     next_sequence: u64,
     /// The requests waiting for their answer, by their sequence numbers.
     waiting: HashMap<u64, WaitingRequest>,
+    /// The sequence numbers of the cancelled requests that the debugger has not answered: it may still work on one of them.
+    cancelled: HashSet<u64>,
     /// The debugger's process, from its start until the writer thread takes it to wait until it is gone.
     process: Option<ProcessTree>,
     /// Whether nothing is left of the debugger: it stopped, and its process, if it is one, is gone.
@@ -120,14 +122,17 @@ impl ClientState {
     }
 
     /// Takes the request `sequence`, which was answered; `None` when it does not wait. The debugger works on one request after the other, so the time of
-    /// those that were written after this one begins anew.
+    /// those that were written after this one begins anew, also when this one was cancelled and is answered all the same (DEBUGRUN-026).
     fn take_answered(&mut self, sequence: u64) -> Option<WaitingRequest> {
-        let answered = self.waiting.remove(&sequence)?;
+        let answered = self.waiting.remove(&sequence);
+        if answered.is_none() && !self.cancelled.remove(&sequence) {
+            return None;
+        }
         let deadline = Instant::now() + self.answer_time_limit;
         for (_, later) in self.waiting.iter_mut().filter(|(later_sequence, later)| **later_sequence > sequence && later.deadline.is_some()) {
             later.deadline = Some(deadline);
         }
-        Some(answered)
+        answered
     }
 
     /// Lets the thread that watches the time limits look again.
@@ -196,6 +201,7 @@ impl DebugAdapterClient {
         let state = Arc::new(Mutex::new(ClientState {
             next_sequence: 1,
             waiting: HashMap::new(),
+            cancelled: HashSet::new(),
             process: None,
             is_gone: false,
             stop_reason: None,
@@ -319,6 +325,7 @@ fn withdraw(state: &Mutex<ClientState>, outgoing: &Sender<Outgoing>, sequence: u
     let (withdrawn, cancellation_sequence) = {
         let mut current = state.lock();
         let withdrawn = current.waiting.remove(&sequence)?;
+        current.cancelled.insert(sequence);
         (withdrawn, take_sequence(&mut current))
     };
     if outgoing.try_send(Outgoing::Request(cancellation_sequence, AdapterRequest::Cancel { request_id: sequence })).is_err() {
