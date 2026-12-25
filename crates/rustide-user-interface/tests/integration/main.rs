@@ -14,6 +14,7 @@ mod close_button;
 mod closed_actions;
 mod closed_files;
 mod closing_solution;
+mod closing_solution_for_agents;
 mod column_commands;
 mod column_list;
 mod column_list_check;

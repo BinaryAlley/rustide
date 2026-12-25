@@ -11,7 +11,9 @@ use std::{
 use gpui::{AppContext as _, Task};
 use rustide_commands::{AgentPermission, CommandArguments, CommandId, CommandOrigin, CommandOutcome};
 use rustide_user_interface::{
-    ChangedFilesHook, CommandDispatcher, DISCARD_UNSAVED_WORK, DocumentEntry, OPEN_SOLUTIONS, SolutionService, StateRegistry, register_changed_files,
+    ChangedFilesHook, CommandDispatcher, DISCARD_UNSAVED_WORK, DocumentEntry, OPEN_SOLUTIONS, SolutionService, StateRegistry,
+    fixtures::{switch_agent_permissions_on, switch_mcp},
+    register_changed_files,
 };
 use rustide_workspace::fixtures::SolutionOnDisk;
 use serde_json::{Value, json};
@@ -19,10 +21,10 @@ use serde_json::{Value, json};
 use crate::{debug_service::DebuggedShell, fake_document_view::FakeDocumentView, file_command_shell::FileCommandShell};
 
 /// File > Close Solution.
-const CLOSE: &str = "file.close-solution";
+pub(crate) const CLOSE: &str = "file.close-solution";
 
 /// File > Open > Project/Solution.
-const OPEN: &str = "file.open-project-solution";
+pub(crate) const OPEN: &str = "file.open-project-solution";
 
 /// The state that shows the open question.
 const QUESTION: &str = "shell.question";
@@ -31,14 +33,14 @@ const QUESTION: &str = "shell.question";
 const SAVE_CHANGES: &str = "documents.save-changes";
 
 /// An agent with no folders but those of the open solution.
-const AGENT: CommandOrigin = CommandOrigin::Agent(None);
+pub(crate) const AGENT: CommandOrigin = CommandOrigin::Agent(None);
 
 /// The shell with the solution "One" open, beside another one, "Two".
-struct Solutions {
+pub(crate) struct Solutions {
     /// The shell.
-    shell: FileCommandShell,
+    pub(crate) shell: FileCommandShell,
     /// The folder with a folder for each solution.
-    folder: tempfile::TempDir,
+    pub(crate) folder: tempfile::TempDir,
 }
 
 impl Solutions {
@@ -47,7 +49,7 @@ impl Solutions {
     /// # Errors
     ///
     /// Returns why that was not possible.
-    fn new() -> Result<Self, String> {
+    pub(crate) fn new() -> Result<Self, String> {
         let this = Self { shell: FileCommandShell::new()?, folder: tempfile::tempdir().map_err(|error| error.to_string())? };
         for name in ["One", "Two"] {
             fs::create_dir_all(this.folder.path().join(name)).map_err(|error| error.to_string())?;
@@ -58,12 +60,12 @@ impl Solutions {
     }
 
     /// Returns the path of the solution `name`.
-    fn path(&self, name: &str) -> PathBuf {
+    pub(crate) fn path(&self, name: &str) -> PathBuf {
         self.folder.path().join(name).join("Sample.slnx")
     }
 
     /// Opens the document `name`, such as `One/a.txt`, and returns its path.
-    fn open_document(&self, name: &str) -> PathBuf {
+    pub(crate) fn open_document(&self, name: &str) -> PathBuf {
         self.shell.open(&self.folder.path().join(name).to_string_lossy())
     }
 
@@ -86,14 +88,14 @@ impl Solutions {
     }
 
     /// Returns the name of the open solution.
-    fn open_name(&self) -> Option<String> {
+    pub(crate) fn open_name(&self) -> Option<String> {
         let state = self.shell.state("workspace.solution");
         let path = PathBuf::from(state.get("path")?.as_str()?);
         Some(path.parent()?.file_name()?.to_string_lossy().into_owned())
     }
 
     /// Waits until the solution `name` is open.
-    fn wait_for(&self, name: &str) {
+    pub(crate) fn wait_for(&self, name: &str) {
         let (signal, opened) = async_channel::bounded::<()>(1);
         let expected = self.path(name);
         let _subscription = self.shell.context.update(|app| {
@@ -127,7 +129,7 @@ impl Solutions {
     }
 
     /// Runs the command `id` with `pairs` for an agent that has the permissions `on`.
-    fn run_as_agent(&self, on: &[AgentPermission], id: &'static str, pairs: &[(&str, &str)]) -> CommandOutcome {
+    pub(crate) fn run_as_agent(&self, on: &[AgentPermission], id: &'static str, pairs: &[(&str, &str)]) -> CommandOutcome {
         let arguments = pairs.iter().fold(CommandArguments::default(), |arguments, (name, value)| arguments.with(*name, *value));
         let names = on.iter().map(|permission| permission.name).collect();
         let outcome = self.shell.context.update(|app| {
@@ -138,18 +140,18 @@ impl Solutions {
     }
 
     /// Gives `answer` to the open question, as an agent that has the permissions `on`.
-    fn answer_as_agent(&self, on: &[AgentPermission], answer: &str) -> CommandOutcome {
+    pub(crate) fn answer_as_agent(&self, on: &[AgentPermission], answer: &str) -> CommandOutcome {
         self.run_as_agent(on, "window.answer-question", &[("question", &number(&self.shell)), ("answer", answer)])
     }
 }
 
 /// Returns the number of the open question as text, or nothing when none is open.
-fn number(shell: &FileCommandShell) -> String {
+pub(crate) fn number(shell: &FileCommandShell) -> String {
     shell.state(QUESTION).get("id").filter(|id| !id.is_null()).map_or_default(Value::to_string)
 }
 
 /// Gives `answer` to the open question, as a person.
-fn answer_with(shell: &FileCommandShell, answer: &str) -> CommandOutcome {
+pub(crate) fn answer_with(shell: &FileCommandShell, answer: &str) -> CommandOutcome {
     shell.run("window.answer-question", &[("question", &number(shell)), ("answer", answer)])
 }
 
@@ -160,7 +162,7 @@ fn items(shell: &FileCommandShell) -> Vec<String> {
 }
 
 /// Returns the names of the open documents, in tab order.
-fn tabs(shell: &FileCommandShell) -> Vec<String> {
+pub(crate) fn tabs(shell: &FileCommandShell) -> Vec<String> {
     shell.tabs().0.iter().filter_map(|path| Some(path.file_name()?.to_string_lossy().into_owned())).collect()
 }
 
@@ -635,7 +637,8 @@ fn answer_question_when_a_document_is_changed_while_the_disk_is_asked_should_ask
     assert_eq!((solutions.open_name().as_deref(), tabs(&solutions.shell).len()), (Some("One"), 2), "nothing closes before the new answer");
 }
 
-/// Covers RECENTSLN-008 and RECENTSLN-012: an agent that may open solutions opens another one of the open solution's folder, whose documents close.
+/// Covers RECENTSLN-008 and RECENTSLN-012: an agent that may open solutions opens another one of the open solution's folder, whose documents close. The
+/// permission stays on, because it is asked about again when the solution is read (MCPOPTIONS-066).
 #[test]
 fn open_project_solution_when_an_agent_opens_one_of_the_same_folder_should_open_it() {
     for is_changed in [false, true] {
@@ -647,6 +650,11 @@ fn open_project_solution_when_an_agent_opens_one_of_the_same_folder_should_open_
         if is_changed {
             solutions.shell.change(&document);
         }
+
+        solutions.shell.context.update(|app| {
+            switch_mcp(app, true);
+            switch_agent_permissions_on(app, &[OPEN_SOLUTIONS.name]);
+        });
 
         // Act
         let outcome = solutions.run_as_agent(&[OPEN_SOLUTIONS], OPEN, &[("path", &solutions.path("One/Inner").to_string_lossy())]);
