@@ -14,6 +14,9 @@ pub(crate) const FILE: &str = "file";
 /// The name of the argument with the line.
 pub(crate) const LINE: &str = "line";
 
+/// The name of the argument with the place in the line.
+pub(crate) const CHARACTER: &str = "character";
+
 /// The argument with the file.
 pub(crate) const FILE_PARAMETER: CommandParameter = CommandParameter {
     name: FILE,
@@ -36,6 +39,8 @@ pub(crate) struct BreakpointTarget {
     pub(crate) path: PathBuf,
     /// The line, counted from one.
     pub(crate) line: u32,
+    /// The character at which the breakpoint that is meant begins, counted from one, or `None` when every one on the line is (BREAKPOINT-105).
+    pub(crate) character: Option<u32>,
     /// Where the caret is, when the command acts at the caret.
     pub(crate) caret: Option<SourcePosition>,
     /// What whoever runs the command may use.
@@ -52,6 +57,7 @@ impl BreakpointTarget {
     pub(crate) fn of(arguments: &CommandArguments, documents: &Entity<DocumentWell>, app: &App) -> Result<Self, String> {
         let (path, line_text) = match (arguments.get(FILE), arguments.get(LINE)) {
             (Some(file), Some(line)) => (PathBuf::from(file), line),
+            (None, None) if arguments.get(CHARACTER).is_some() => return Err("The character goes with the file and the line: give all three.".to_owned()),
             (None, None) => {
                 let target = Self::at_caret(documents, app)?.ok_or("No document with a caret is active.")?;
                 target.access.check(&target.path, None)?;
@@ -64,10 +70,11 @@ impl BreakpointTarget {
         if !path.is_absolute() || path.as_os_str().as_encoded_bytes().contains(&0) {
             return Err("The file has to be given with its absolute path.".to_owned());
         }
-        let number = line_text.parse::<u32>().ok().filter(|number| *number > 0);
-        let line = number.ok_or("The line has to be a number from 1 on.")?;
+        let number = |text: &str| text.parse::<u32>().ok().filter(|number| *number > 0);
+        let line = number(line_text).ok_or("The line has to be a number from 1 on.")?;
+        let character = arguments.get(CHARACTER).map(|text| number(text).ok_or("The character has to be a number from 1 on.")).transpose()?;
         // A path that only the disk can write plainly stays as it is here, and is looked up in the background when a breakpoint is set.
-        Ok(Self { path: plain_path(&path).unwrap_or(path), line, caret: None, access })
+        Ok(Self { path: plain_path(&path).unwrap_or(path), line, character, caret: None, access })
     }
 
     /// Returns the line of the caret in the active document, or `None` when no document shows a text.
@@ -79,13 +86,14 @@ impl BreakpointTarget {
         let Some(entry) = documents.read(app).active() else { return Ok(None) };
         let Some(surface) = entry.text_surface(app)? else { return Ok(None) };
         let place = surface.caret(app).zip(surface.text_snapshot(app)).map(|(offset, text)| SourcePosition::of(offset, &text));
-        Ok(place.map(|caret| Self { path: entry.path().to_path_buf(), line: caret.line, caret: Some(caret), access: FileAccess::now(app) }))
+        Ok(place.map(|caret| Self { path: entry.path().to_path_buf(), line: caret.line, character: None, caret: Some(caret), access: FileAccess::now(app) }))
     }
 
-    /// Returns the breakpoints of `service` that begin on the line, as far as whoever runs the command may use them.
+    /// Returns the breakpoints of `service` that begin on the line, or at the character when one is given, as far as whoever runs the command may use them.
     pub(crate) fn breakpoints<'service>(&self, service: &'service BreakpointService) -> Vec<&'service ListedBreakpoint> {
         let there = breakpoints_on(service, &self.path, self.line).into_iter();
-        there.filter(|listed| service.may_use(listed, &self.access)).collect()
+        let is_meant = |listed: &&ListedBreakpoint| self.character.is_none_or(|character| listed.breakpoint.column() == character);
+        there.filter(is_meant).filter(|listed| service.may_use(listed, &self.access)).collect()
     }
 
     /// Returns the ids of those breakpoints.
@@ -98,9 +106,13 @@ impl BreakpointTarget {
         if there.is_empty() { Err(self.none_there()) } else { Ok(there) }
     }
 
-    /// Returns the message that no breakpoint begins on the line.
+    /// Returns the message that no breakpoint begins there.
     pub(crate) fn none_there(&self) -> String {
-        format!("No breakpoint begins on line {}.", self.line)
+        let line = self.line;
+        self.character.map_or_else(
+            || format!("No breakpoint begins on line {line}."),
+            |character| format!("No breakpoint begins on line {line} at character {character}."),
+        )
     }
 
     /// Returns the breakpoint that begins on the line and whose statement holds the caret.

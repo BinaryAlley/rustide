@@ -12,10 +12,10 @@ use rustide_editor::fixtures::FakeStructureProvider;
 use rustide_editor_view::{LanguageSupport, register_language, register_text_editor};
 use rustide_theme::{Theme, ThemeColor, ThemeColors};
 use rustide_user_interface::{
-    ActiveTheme, CommandDispatcher, DockingService, DocumentWell, MainWindow, Setting, SettingsRegistry, SolutionService, StateRegistry, StatusMessage,
-    install_key_bindings, register_docking_commands, register_shell_commands, register_shell_states, to_color,
+    ActiveTheme, BreakpointService, CommandDispatcher, DockingService, DocumentWell, MainWindow, Setting, SettingsRegistry, SolutionService, StateRegistry,
+    StatusMessage, install_key_bindings, register_docking_commands, register_shell_commands, register_shell_states, to_color,
 };
-use rustide_workspace::{HostLaunchOptions, fixtures::SolutionOnDisk};
+use rustide_workspace::{HostLaunchOptions, SourcePosition, fixtures::SolutionOnDisk};
 use serde_json::Value;
 
 /// The source file of the tests. A program can pause at each line that ends with a brace or a semicolon, as [`FakeStructureProvider`] says.
@@ -118,6 +118,17 @@ impl BreakpointsShell {
     /// Runs the command `id` for `line` of the file at `path`.
     pub(crate) fn run_at(&self, id: &'static str, path: &Path, line: u32) -> CommandOutcome {
         self.run(id, &[("file", &path.to_string_lossy()), ("line", &line.to_string())])
+    }
+
+    /// Sets a breakpoint on the part of `line` between the characters `from` and `to`, where the stand-in for the language finds only whole lines.
+    pub(crate) fn set_on_part(&self, line: u32, from: u32, to: u32) {
+        let place = |column| SourcePosition { line, column: Some(column) };
+        self.context.update(|app| {
+            if let Some(service) = BreakpointService::main(app) {
+                service.update(app, |this, context| this.set(&self.cart(), place(from)..place(to), context));
+            }
+        });
+        self.context.run_until_parked();
     }
 
     /// Opens the file with [`CART`] in the editor.

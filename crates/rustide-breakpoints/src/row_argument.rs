@@ -9,13 +9,10 @@ use rustide_user_interface::{BreakpointId, FileAccess, ListedBreakpoint};
 
 use crate::{
     breakpoint_rows::{BreakpointRow, BreakpointRowKey},
-    breakpoint_target::{FILE, LINE},
+    breakpoint_target::{CHARACTER, FILE, LINE},
     breakpoints_view::BreakpointsView,
     window_commands::GROUP,
 };
-
-/// The name of the argument with the place in the line.
-const CHARACTER: &str = "character";
 
 /// What a command says about a breakpoint that is not there, or that the agent who runs it is not given.
 const NO_SUCH_BREAKPOINT: &str = "There is no such breakpoint.";

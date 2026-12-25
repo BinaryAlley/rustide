@@ -10,53 +10,62 @@ use rustide_commands::{AgentAccess, AgentPermission, Command, CommandArguments, 
 use rustide_user_interface::{BreakpointId, BreakpointService, CommandDispatcher, DocumentWell, RUN_PROGRAMS, RegistrationError};
 use rustide_workspace::{BreakpointAction, BreakpointExpression, BreakpointMessage, BreakpointSettings, ExpressionKind, HitComparison, HitCondition};
 
-use crate::breakpoint_target::{BreakpointTarget, FILE, FILE_PARAMETER, LINE, LINE_PARAMETER};
+use crate::breakpoint_target::{BreakpointTarget, CHARACTER, FILE, FILE_PARAMETER, LINE, LINE_PARAMETER};
 
 /// Sets or clears the conditions of the breakpoints of a line.
-const SET_CONDITIONS: CommandId = CommandId::new("debug.set-breakpoint-conditions");
+pub(crate) const SET_CONDITIONS: CommandId = CommandId::new("debug.set-breakpoint-conditions");
 /// Sets or clears what they write.
-const SET_ACTION: CommandId = CommandId::new("debug.set-breakpoint-action");
+pub(crate) const SET_ACTION: CommandId = CommandId::new("debug.set-breakpoint-action");
 /// Says whether they are switched off once hit.
-const SET_ONCE_HIT: CommandId = CommandId::new("debug.set-breakpoint-once-hit");
+pub(crate) const SET_ONCE_HIT: CommandId = CommandId::new("debug.set-breakpoint-once-hit");
 /// Says which breakpoint they wait for.
-const SET_DEPENDENCY: CommandId = CommandId::new("debug.set-breakpoint-dependency");
+pub(crate) const SET_DEPENDENCY: CommandId = CommandId::new("debug.set-breakpoint-dependency");
 
 /// The argument with the expression.
-const EXPRESSION: CommandParameter =
+pub(crate) const EXPRESSION: CommandParameter =
     optional("expression", "An expression of the program that decides whether the breakpoint is hit. Without it there is none.");
 /// The argument with what has to be so of the expression.
-const WHEN: CommandParameter = optional("when", "When the expression holds: isTrue, which it is without this, or hasChanged.");
+pub(crate) const WHEN: CommandParameter = optional("when", "When the expression holds: isTrue, which it is without this, or hasChanged.");
 /// The argument with how the hits compare with the count.
-const HITS: CommandParameter = optional("hits", "How the number of hits has to compare with the count: equal, multiple or atLeast. It goes with the count.");
+pub(crate) const HITS: CommandParameter =
+    optional("hits", "How the number of hits has to compare with the count: equal, multiple or atLeast. It goes with the count.");
 /// The argument with the number of hits.
-const COUNT: CommandParameter = optional("count", "The number that the hits are compared with, from 1 on.");
+pub(crate) const COUNT: CommandParameter = optional("count", "The number that the hits are compared with, from 1 on.");
 /// The argument with the message.
-const MESSAGE: CommandParameter = optional(
+pub(crate) const MESSAGE: CommandParameter = optional(
     "message",
     "What is written to the output Debug when the program comes to the breakpoint, with expressions in braces and names such as $FUNCTION. Without it nothing is written.",
 );
 /// The argument with whether the program goes on after the message.
-const CONTINUE: CommandParameter = optional("continue", "Whether the program goes on after the message: true, which it is without this, or false.");
+pub(crate) const CONTINUE: CommandParameter = optional("continue", "Whether the program goes on after the message: true, which it is without this, or false.");
 /// The argument with whether the breakpoints are switched off once hit.
-const ON: CommandParameter = optional("on", "Whether the breakpoint is switched off once it was hit: true, or false, which it is without this.");
+pub(crate) const ON: CommandParameter = optional("on", "Whether the breakpoint is switched off once it was hit: true, or false, which it is without this.");
 /// The argument with the file of the breakpoint that has to be hit before.
-const AWAITED_FILE: CommandParameter = CommandParameter {
+pub(crate) const AWAITED_FILE: CommandParameter = CommandParameter {
     name: "awaitedFile",
     description: "The path of the file with the breakpoint that has to be hit before. Without it and its line, the breakpoint waits for none.",
     kind: ParameterKind::Path,
     is_required: false,
 };
 /// The argument with the line of that breakpoint.
-const AWAITED_LINE: CommandParameter = optional("awaitedLine", "The line of the breakpoint that has to be hit before, counted from one.");
+pub(crate) const AWAITED_LINE: CommandParameter = optional("awaitedLine", "The line of the breakpoint that has to be hit before, counted from one.");
+/// The argument with the place of that breakpoint in its line.
+pub(crate) const AWAITED_CHARACTER: CommandParameter =
+    optional("awaitedCharacter", "The character at which that breakpoint begins, counted from one. Without it the first one of the line is meant.");
+/// The argument with the place in the line of the breakpoint that is changed.
+const CHARACTER_PARAMETER: CommandParameter = optional(
+    CHARACTER,
+    "The character at which the breakpoint begins, counted from one. Without it the command changes every breakpoint that begins on the line.",
+);
 
 /// The parameters of [`SET_CONDITIONS`].
-const CONDITION_PARAMETERS: &[CommandParameter] = &[FILE_PARAMETER, LINE_PARAMETER, EXPRESSION, WHEN, HITS, COUNT];
+const CONDITION_PARAMETERS: &[CommandParameter] = &[FILE_PARAMETER, LINE_PARAMETER, CHARACTER_PARAMETER, EXPRESSION, WHEN, HITS, COUNT];
 /// The parameters of [`SET_ACTION`].
-const ACTION_PARAMETERS: &[CommandParameter] = &[FILE_PARAMETER, LINE_PARAMETER, MESSAGE, CONTINUE];
+const ACTION_PARAMETERS: &[CommandParameter] = &[FILE_PARAMETER, LINE_PARAMETER, CHARACTER_PARAMETER, MESSAGE, CONTINUE];
 /// The parameters of [`SET_ONCE_HIT`].
-const ONCE_HIT_PARAMETERS: &[CommandParameter] = &[FILE_PARAMETER, LINE_PARAMETER, ON];
+const ONCE_HIT_PARAMETERS: &[CommandParameter] = &[FILE_PARAMETER, LINE_PARAMETER, CHARACTER_PARAMETER, ON];
 /// The parameters of [`SET_DEPENDENCY`].
-const DEPENDENCY_PARAMETERS: &[CommandParameter] = &[FILE_PARAMETER, LINE_PARAMETER, AWAITED_FILE, AWAITED_LINE];
+const DEPENDENCY_PARAMETERS: &[CommandParameter] = &[FILE_PARAMETER, LINE_PARAMETER, CHARACTER_PARAMETER, AWAITED_FILE, AWAITED_LINE, AWAITED_CHARACTER];
 
 /// What an agent needs to say what makes a breakpoint run code of the program (BREAKPOINT-088).
 const RUNS_CODE: AgentAccess = AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS)]);
@@ -145,7 +154,7 @@ fn read_once_hit(arguments: &CommandArguments, _: &BreakpointCommandContext, _: 
     Ok(Box::new(move |settings| settings.is_disabled_once_hit = is_on))
 }
 
-/// Returns which breakpoint `arguments` have the others wait for: the first one of the line that they name.
+/// Returns which breakpoint `arguments` have the others wait for: the first one of the line that they name, or the one at the character.
 ///
 /// # Errors
 ///
@@ -154,12 +163,13 @@ fn read_dependency(arguments: &CommandArguments, known: &BreakpointCommandContex
     let awaited = match (arguments.get(AWAITED_FILE.name), arguments.get(AWAITED_LINE.name)) {
         (Some(file), Some(line)) => {
             let place = CommandArguments::default().with(FILE, file).with(LINE, line);
+            let place = arguments.get(AWAITED_CHARACTER.name).into_iter().fold(place, |place, character| place.with(CHARACTER, character));
             let target = BreakpointTarget::of(&place, &known.documents, app)?;
             let there = target.breakpoints(known.service.read(app));
             Some(there.first().map(|listed| listed.id).ok_or_else(|| target.none_there())?)
         }
-        (None, None) => None,
-        (Some(_), None) | (None, Some(_)) => return Err("The file and the line of the other breakpoint go together: give both or neither.".to_owned()),
+        (None, None) if arguments.get(AWAITED_CHARACTER.name).is_none() => None,
+        (_, None) | (None, Some(_)) => return Err("The file and the line of the other breakpoint go together: give both or neither.".to_owned()),
     };
     check_waits_are_shown(&BreakpointTarget::of(arguments, &known.documents, app)?, awaited, known.service.read(app))?;
     Ok(Box::new(move |settings| settings.waits_for = awaited))
@@ -198,7 +208,7 @@ fn is_true(arguments: &CommandArguments, name: &str) -> Result<Option<bool>, Str
 }
 
 impl BreakpointCommandContext {
-    /// Changes the settings of the breakpoints on the line that `arguments` name as `read` finds in them.
+    /// Changes the settings of the breakpoints that `arguments` name as `read` finds in them.
     ///
     /// # Errors
     ///
@@ -219,7 +229,7 @@ impl BreakpointCommandContext {
         self.service.update(app, |this, context| this.set_settings(changes, context)).map_err(|error| error.to_string())
     }
 
-    /// Returns the permissions that an agent needs to change the breakpoints on the line that `arguments` name in something that runs no code by itself: one of
+    /// Returns the permissions that an agent needs to change the breakpoints that `arguments` name in something that runs no code by itself: one of
     /// them that has an expression or a message does, whether or not it is on (BREAKPOINT-088). `awaited_file` is the file of the breakpoint that they are to
     /// wait for. A file that the agent may not use needs none here, since the command refuses it, and that comes first.
     fn needs(&self, arguments: &CommandArguments, awaited_file: Option<&str>, app: &App) -> Vec<&'static AgentPermission> {
@@ -232,7 +242,8 @@ impl BreakpointCommandContext {
     }
 }
 
-/// Registers the commands for what the breakpoints of `service` do, which without a file and a line act at the caret of the active one of `documents`.
+/// Registers the commands for what the breakpoints of `service` do. They change every breakpoint of a line, or the one at a character, and without a file and a
+/// line act at the caret of the active one of `documents`.
 ///
 /// # Errors
 ///
