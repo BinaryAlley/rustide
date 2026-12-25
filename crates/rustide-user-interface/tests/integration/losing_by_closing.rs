@@ -1,9 +1,13 @@
 //! Integration tests for closing documents that keep something nowhere else, such as snapshots of memory (MEMPROF-100): the question before it is lost, and
 //! what follows its answers.
 
+use std::collections::BTreeSet;
+
 use gpui::{Entity, TestAppContext};
-use rustide_commands::{CommandError, CommandId, CommandOutcome};
-use rustide_user_interface::{ANSWER_QUESTION, CLOSE_DOCUMENT, DocumentWell, ExitProgress, OPEN_FILE, StateRegistry, exit_progress};
+use rustide_commands::{CommandArguments, CommandError, CommandId, CommandOrigin, CommandOutcome};
+use rustide_user_interface::{
+    ANSWER_QUESTION, CLOSE_DOCUMENT, CommandDispatcher, DELETE_FILES, DocumentWell, EXIT_RUSTIDE, ExitProgress, OPEN_FILE, StateRegistry, exit_progress,
+};
 use serde_json::{Value, json};
 
 use crate::{
@@ -77,7 +81,7 @@ fn run_when_a_document_keeps_something_nowhere_else_should_ask_and_cancel_by_def
 
         // Assert
         assert!(matches!(outcome, CommandOutcome::Asked { .. }), "{command}: {outcome:?}");
-        assert_eq!((asked.get("kind"), asked.get("isUserOnly")), (Some(&json!(expected)), Some(&json!(true))), "{command}: {asked}");
+        assert_eq!((asked.get("kind"), asked.get("isUserOnly")), (Some(&json!(expected)), Some(&json!(false))), "{command}: {asked}");
         assert_eq!((asked.pointer("/items/0/text"), asked.pointer("/items/0/detail")), (Some(&json!("heap.txt")), Some(&json!("2 snapshots"))), "{asked}");
         let is_default = asked.pointer("/answers/1/isDefault").zip(asked.pointer("/answers/1/id"));
         assert_eq!(is_default, Some((&json!(true), &json!("cancel"))), "{command}: {asked}");
@@ -139,4 +143,71 @@ fn answer_question_when_the_contents_have_changed_meanwhile_should_look_again() 
         // Assert
         assert_eq!((kind(&context), what_is_open(&context, &documents).0), expected, "{now:?}");
     }
+}
+
+/// Answers the open question with `answer` as an agent for whom exactly `permissions` are on.
+fn answer_as_an_agent(context: &TestAppContext, permissions: &[&'static str], answer: &str) -> CommandOutcome {
+    let number = question(context).get("id").map_or_default(Value::to_string);
+    let arguments = CommandArguments::default().with("question", number).with("answer", answer);
+    let names_on: BTreeSet<&'static str> = permissions.iter().copied().collect();
+    let outcome = context.update(|app| {
+        CommandDispatcher::run_with_permissions(app, CommandOrigin::Agent(None), names_on, |agent_app| {
+            CommandDispatcher::run(ANSWER_QUESTION, &arguments, agent_app)
+        })
+    });
+    context.run_until_parked();
+    outcome
+}
+
+/// Covers MEMPROF-142 and MEMPROF-147 with QUESTION-062: to give the contents up, an agent needs Delete Files, and Exit Rustide too when Rustide exits after
+/// it. The refusal names what is missing and nothing else, and everything stays. With what it needs the answer goes on.
+#[test]
+fn answer_question_when_an_agent_gives_the_contents_up_should_need_delete_files() {
+    let (deleting, exiting) = (DELETE_FILES.name, EXIT_RUSTIDE.name);
+    for (command, needed) in [(CLOSE_DOCUMENT, vec![deleting]), (EXIT, vec![deleting, exiting])] {
+        // Arrange
+        let context = TestAppContext::single();
+        let (documents, _created) = shell_with_contents(&context, false).expect("the commands are new");
+        run(&context, command, None);
+
+        for permissions in [&[][..], &[deleting], &[exiting]] {
+            let missing: Vec<&str> = needed.iter().copied().filter(|name| !permissions.contains(name)).collect();
+            if missing.is_empty() {
+                continue;
+            }
+
+            // Act
+            let refused = answer_as_an_agent(&context, permissions, "close");
+
+            // Assert
+            let CommandOutcome::Failed { message } = &refused else { panic!("{command} with {permissions:?}: {refused:?}") };
+            for name in [deleting, exiting] {
+                assert_eq!(message.contains(name), missing.contains(&name), "{command} with {permissions:?}: {message}");
+            }
+            assert_eq!(what_is_open(&context, &documents), (1, ExitProgress::Running), "{command} with {permissions:?}");
+        }
+
+        // Act
+        let outcome = answer_as_an_agent(&context, &needed, "close");
+
+        // Assert
+        let expected = if command == EXIT { (1, ExitProgress::Ended) } else { (0, ExitProgress::Running) };
+        assert_eq!((outcome, what_is_open(&context, &documents)), (CommandOutcome::Completed, expected), "{command}");
+    }
+}
+
+/// Covers MEMPROF-142 with QUESTION-062: the way out needs no permission.
+#[test]
+fn answer_question_when_an_agent_cancels_should_keep_the_contents() {
+    // Arrange
+    let context = TestAppContext::single();
+    let (documents, _created) = shell_with_contents(&context, false).expect("the commands are new");
+    run(&context, CLOSE_DOCUMENT, None);
+
+    // Act
+    let outcome = answer_as_an_agent(&context, &[], "cancel");
+
+    // Assert
+    assert_eq!((outcome, kind(&context)), (CommandOutcome::Completed, Value::Null));
+    assert_eq!(what_is_open(&context, &documents).0, 1);
 }

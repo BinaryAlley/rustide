@@ -4,13 +4,13 @@
 use rustide_automation::{AutomationRequest, AutomationResponse, RunOutcome};
 use serde_json::{Value, json};
 
-use crate::mcp_shell::{McpShell, settings_with};
+use crate::mcp_shell::{McpShell, refused_for, settings_with};
 
-/// Covers MEMPROF-002, MEMPROF-140 and MEMPROF-141: an attached agent opens the document and reads that no program is profiled.
+/// Covers MEMPROF-002, MEMPROF-140 and MEMPROF-141: an attached agent with Read Program Output opens the document and reads that no program is profiled.
 #[test]
 fn run_command_when_an_agent_opens_the_memory_profiler_should_do_what_a_person_can() {
     // Arrange
-    let shell = McpShell::new(&settings_with(&[])).expect("the app starts");
+    let shell = McpShell::new(&settings_with(&["Read Program Output"])).expect("the app starts");
     let agent = shell.attach().expect("an agent can attach");
 
     // Act
@@ -25,12 +25,12 @@ fn run_command_when_an_agent_opens_the_memory_profiler_should_do_what_a_person_c
     assert_eq!(value.get("session"), Some(&Value::Null), "{value}");
 }
 
-/// Covers MEMPROF-062, MEMPROF-140 and MEMPROF-141: an attached agent filters the list of programs and reads its rows in parts. Which programs run on the
-/// computer is not known, so the filter is a text that none has.
+/// Covers MEMPROF-062, MEMPROF-140 and MEMPROF-141: an attached agent with Read Program Output filters the list of programs and reads its rows in parts. Which
+/// programs run on the computer is not known, so the filter is a text that none has.
 #[test]
 fn read_state_when_an_agent_filters_the_programs_should_have_the_rows_that_a_person_sees() {
     // Arrange
-    let shell = McpShell::new(&settings_with(&[])).expect("the app starts");
+    let shell = McpShell::new(&settings_with(&["Read Program Output"])).expect("the app starts");
     let agent = shell.attach().expect("an agent can attach");
     shell.run_as(&agent, "debug.memory-profiler", &[]);
     let read = |state: &str, count| {
@@ -48,6 +48,37 @@ fn read_state_when_an_agent_filters_the_programs_should_have_the_rows_that_a_per
     assert!(matches!(filtered, Some(RunOutcome::Completed { .. })), "{filtered:?}");
     assert_eq!(state.pointer("/table/filter"), Some(&json!("no program is called this")), "{state}");
     assert_eq!((rows.get("table"), rows.get("rowCount"), rows.get("rows")), (Some(&json!("programs")), Some(&json!(0)), Some(&json!([]))), "{rows}");
+}
+
+/// Covers MEMPROF-143 with MCPOPTIONS-040 and MCPOPTIONS-044: the user switches Read Program Output off and on while an agent is attached. From the next read
+/// on both states are withheld as a whole, and read again. The messages leave out what was read, because it names the programs of this computer.
+#[test]
+fn read_state_when_the_user_switches_the_permission_should_withhold_the_running_programs() {
+    // Arrange
+    let shell = McpShell::new(&settings_with(&["Read Program Output"])).expect("the app starts");
+    let agent = shell.attach().expect("an agent can attach");
+    shell.run_as(&agent, "debug.memory-profiler", &[]);
+    shell.settle();
+    let is_withheld = || {
+        ["debug.memory-profiler", "memory-profiler.rows"].map(|state| {
+            let read = shell.ask(&agent, AutomationRequest::ReadState { state: state.to_owned(), start: None, count: None });
+            let Ok(AutomationResponse::State { value, .. }) = read else { return None };
+            let is_named = value.get("withheld").and_then(Value::as_str).is_some_and(|text| text.contains("Read Program Output"));
+            Some(is_named && value.as_object().is_some_and(|fields| fields.len() == 1))
+        })
+    };
+
+    // Act
+    let at_first = is_withheld();
+    shell.switch("mcp.allow-read-program-contents", false);
+    let while_off = is_withheld();
+    let filtered = shell.run_as(&agent, "memory-profiler.filter", &[("text", "a")]);
+    shell.switch("mcp.allow-read-program-contents", true);
+    let while_on = is_withheld();
+
+    // Assert
+    assert_eq!((at_first, while_off, while_on), ([Some(false); 2], [Some(true); 2], [Some(false); 2]));
+    assert_eq!(filtered, Some(refused_for("Read Program Output")));
 }
 
 /// Covers MEMPROF-004: Debug > Memory Profiler is there and works.

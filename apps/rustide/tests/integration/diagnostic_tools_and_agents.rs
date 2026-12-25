@@ -95,9 +95,10 @@ fn answer_question_when_an_agent_shows_the_window_while_it_is_off_should_switch_
     assert_eq!((is_on(), is_open(&shell)), (Some(json!(true)), true));
 }
 
-/// Covers DIAGTOOLS-147: what a later stage brings needs the permission Run Programs already, and says with it that it does nothing yet.
+/// Covers DIAGTOOLS-147 and DIAGTOOLS-081: both commands need the permission Run Programs. With it Record CPU Profile says that it does nothing yet, and Take
+/// Snapshot, which is implemented, fails because no program is debugged.
 #[test]
-fn take_snapshot_when_an_agent_asks_should_need_the_permission_and_do_nothing_yet() {
+fn take_snapshot_when_an_agent_asks_without_a_session_should_need_the_permission_and_fail() {
     // Arrange
     let shell = DebugLimitsShell::new().expect("the workbench opens");
 
@@ -108,6 +109,10 @@ fn take_snapshot_when_an_agent_asks_should_need_the_permission_and_do_nothing_ye
 
         // Assert
         assert!(failure(&without).contains(RUN_PROGRAMS), "{command}: {without:?}");
-        assert!(matches!(with, CommandOutcome::NotImplemented { .. }), "{command}: {with:?}");
+        if command == "diagnostic-tools.take-snapshot" {
+            assert!(!failure(&with).is_empty() && !failure(&with).contains(RUN_PROGRAMS), "{command}: {with:?}");
+        } else {
+            assert!(matches!(with, CommandOutcome::NotImplemented { .. }), "{command}: {with:?}");
+        }
     }
 }

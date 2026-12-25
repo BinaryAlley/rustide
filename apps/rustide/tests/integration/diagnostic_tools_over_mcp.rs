@@ -21,7 +21,7 @@ fn is_open(shell: &McpShell) -> bool {
 }
 
 /// Covers DIAGTOOLS-003, DIAGTOOLS-101, DIAGTOOLS-120 and DIAGTOOLS-121: an attached agent opens the window, which was closed, reads that nothing was
-/// collected, and goes to the tab Events. What a later stage brings says that it does nothing, and without a session there is nothing to zoom.
+/// collected, and goes to the tab Events. Without a session there is nothing to zoom, and no program to take a snapshot of (DIAGTOOLS-081).
 #[test]
 fn run_command_when_an_agent_uses_diagnostic_tools_should_do_what_a_person_can() {
     // Arrange
@@ -33,7 +33,7 @@ fn run_command_when_an_agent_uses_diagnostic_tools_should_do_what_a_person_can()
     let shown = shell.run_as(&agent, "view.diagnostic-tools", &[]);
     let events = shell.run_as(&agent, "diagnostic-tools.show-events", &[]);
     let zoomed = shell.run_as(&agent, "diagnostic-tools.zoom-in", &[]);
-    let later = shell.run_as(&agent, "diagnostic-tools.take-snapshot", &[]);
+    let taken = shell.run_as(&agent, "diagnostic-tools.take-snapshot", &[]);
     shell.settle();
     let (collected, window) = (state_as(&shell, &agent, "debug.diagnostic-tools"), state_as(&shell, &agent, "diagnostic-tools.window"));
 
@@ -42,7 +42,7 @@ fn run_command_when_an_agent_uses_diagnostic_tools_should_do_what_a_person_can()
     let is_completed = |outcome: &Option<RunOutcome>| matches!(outcome, Some(RunOutcome::Completed { .. }));
     assert!(is_completed(&shown) && is_completed(&events), "{shown:?} {events:?}");
     assert!(!is_completed(&zoomed), "{zoomed:?}");
-    assert!(matches!(later, Some(RunOutcome::NotImplemented { .. })), "{later:?}");
+    assert!(matches!(&taken, Some(RunOutcome::Failed { message }) if !message.contains("Run Programs")), "{taken:?}");
     assert_eq!(collected.get("collection"), Some(&json!("notStarted")), "{collected}");
     assert!(collected.get("message").is_some_and(Value::is_string), "{collected}");
     assert_eq!(window.get("selectedTab"), Some(&json!("events")), "{window}");

@@ -390,11 +390,53 @@ fn later_commands_when_run_should_say_that_they_are_not_implemented() {
         "diagnostic-tools.show-counters",
         "diagnostic-tools.show-memory-usage",
         "diagnostic-tools.show-cpu-usage",
-        "diagnostic-tools.take-snapshot",
         "diagnostic-tools.record-cpu-profile",
     ] {
         assert!(matches!(shell.run(command, &[]), CommandOutcome::NotImplemented { .. }), "{command}");
     }
+}
+
+/// Covers DIAGTOOLS-081 with AGENTS.md rule 60: without the Memory Profiler there is nothing that takes a snapshot, and the command does not look as if it had.
+#[test]
+fn take_snapshot_when_there_is_no_memory_profiler_should_not_say_that_it_worked() {
+    // Arrange
+    let shell = DiagnosticShell::new().expect("the shell opens");
+    shell.run_session(1_000);
+
+    // Act
+    let outcome = shell.run("diagnostic-tools.take-snapshot", &[]);
+
+    // Assert
+    assert!(matches!(outcome, CommandOutcome::Failed { .. } | CommandOutcome::NotImplemented { .. }), "{outcome:?}");
+}
+
+/// Covers DIAGTOOLS-081 with MEMPROF-037: Take Snapshot runs the command of the Memory Profiler once while the program runs, and at a pause or without a
+/// session it fails and does not.
+#[test]
+fn take_snapshot_when_the_program_runs_should_take_the_one_of_the_memory_profiler() {
+    // Arrange
+    let shell = DiagnosticShell::new().expect("the shell opens");
+    let taken = Rc::new(Cell::new(0));
+    let count = Rc::clone(&taken);
+    let handler: CommandHandler = Rc::new(move |_, _| {
+        count.set(count.get() + 1);
+        Ok(())
+    });
+    let stand_in = Command::new(CommandId::new("memory-profiler.take-snapshot"), "Take Snapshot");
+    shell.context.update(|app| CommandDispatcher::register(app, stand_in, Some(handler))).expect("the command is new");
+    let take = || (shell.run("diagnostic-tools.take-snapshot", &[]), taken.get());
+
+    // Act
+    let without_a_session = take();
+    shell.run_session(1_000);
+    let while_it_runs = take();
+    shell.pause(1_500, PauseKind::Breakpoint, 3);
+    let at_a_pause = take();
+
+    // Assert
+    assert!(matches!(without_a_session, (CommandOutcome::Failed { .. }, 0)), "{without_a_session:?}");
+    assert_eq!(while_it_runs, (CommandOutcome::Completed, 1));
+    assert!(matches!(at_a_pause, (CommandOutcome::Failed { .. }, 1)), "{at_a_pause:?}");
 }
 
 /// Covers DIAGTOOLS-040, DIAGTOOLS-120: each graph is folded away and back by its name, and another name is refused.

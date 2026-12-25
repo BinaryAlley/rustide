@@ -4,7 +4,7 @@
 
 use std::collections::BTreeSet;
 
-use rustide_commands::CommandOutcome;
+use rustide_commands::{CommandId, CommandOutcome};
 use rustide_user_interface::{CommandDispatcher, READ_PROGRAM_OUTPUT, RUN_PROGRAMS, StateRegistry};
 use serde_json::Value;
 
@@ -19,9 +19,8 @@ const WINDOW: &str = "diagnostic-tools.window";
 /// A word that only the program writes.
 const SECRET: &str = "quokka";
 
-/// The commands of a later stage. The first two need the permission to run programs already (DIAGTOOLS-147).
-const LATER_COMMANDS: [&str; 7] = [
-    "diagnostic-tools.take-snapshot",
+/// The commands of a later stage. The first needs the permission to run programs already (DIAGTOOLS-147).
+const LATER_COMMANDS: [&str; 6] = [
     "diagnostic-tools.record-cpu-profile",
     "diagnostic-tools.toggle-counters",
     "diagnostic-tools.settings",
@@ -112,7 +111,7 @@ fn events_when_the_program_pauses_at_an_exception_should_not_tell_an_agent_what_
 }
 
 /// Covers DIAGTOOLS-147 with AGENTS.md rule 30 and ADR 0006, points 2 and 3: in a paused session no command of a later stage answers an agent as if it had
-/// worked, whatever is allowed, and none changes the events, the window, the documents or asks something. The two that will stop or slow down the program are
+/// worked, whatever is allowed, and none changes the events, the window, the documents or asks something. The one that will slow down the program is
 /// refused without Run Programs, also when everything else is allowed.
 #[test]
 fn later_commands_when_an_agent_runs_them_should_never_answer_as_if_they_had_worked() {
@@ -130,7 +129,7 @@ fn later_commands_when_an_agent_runs_them_should_never_answer_as_if_they_had_wor
             let outcome = shell.run_as_an_agent(permissions, id, &[]);
 
             // Assert
-            if index < 2 && !permissions.contains(&RUN_PROGRAMS.name) {
+            if index < 1 && !permissions.contains(&RUN_PROGRAMS.name) {
                 assert!(failure(&outcome).contains(RUN_PROGRAMS.name), "{id} with {} permissions: {outcome:?}", permissions.len());
             } else {
                 assert!(matches!(outcome, CommandOutcome::NotImplemented { .. }), "{id} with {} permissions: {outcome:?}", permissions.len());
@@ -138,4 +137,31 @@ fn later_commands_when_an_agent_runs_them_should_never_answer_as_if_they_had_wor
             assert_eq!((left_alone(), window()), before, "{id} with {} permissions", permissions.len());
         }
     }
+}
+
+/// Covers DIAGTOOLS-081 and DIAGTOOLS-147 with MEMPROF-037 and MEMPROF-142: Take Snapshot is implemented, and at a pause it fails and says that the program has
+/// to run, to a person as to an agent with Run Programs. Without that permission it names it, whatever else is allowed. No document opens, and nothing is
+/// asked.
+#[test]
+fn take_snapshot_when_the_program_is_paused_should_fail_and_say_why() {
+    // Arrange
+    let (shell, _program) = DebugLimitsShell::paused_at("work/Pier.cs", 6, "breakpoint").expect("the program pauses");
+    let all_but_running: Vec<&'static str> = shell.every_permission().into_iter().filter(|name| *name != RUN_PROGRAMS.name).collect();
+    let left_alone = || [EVENTS, "shell.question", "shell.documents", "debug.session"].map(|state| shell.state(state));
+    let before = left_alone();
+    let take = "diagnostic-tools.take-snapshot";
+
+    // Act
+    let of_a_person = shell.run_as_a_person(take, &[]);
+    let allowed = shell.run_as_an_agent(&[RUN_PROGRAMS.name], take, &[]);
+    let refused = [&[][..], &all_but_running].map(|permissions| shell.run_as_an_agent(permissions, take, &[]));
+    let is_implemented = shell.context.read(|app| CommandDispatcher::is_implemented(app, CommandId::new(take)));
+
+    // Assert
+    for outcome in [&of_a_person, &allowed] {
+        assert!(!failure(outcome).is_empty() && !failure(outcome).contains(RUN_PROGRAMS.name), "{outcome:?} {}", failure(outcome));
+    }
+    assert!(refused.iter().all(|outcome| failure(outcome).contains(RUN_PROGRAMS.name)), "{refused:?}");
+    assert_eq!(left_alone(), before);
+    assert!(is_implemented, "{take} is marked as not implemented");
 }
