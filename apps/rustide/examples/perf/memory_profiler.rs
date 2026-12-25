@@ -48,6 +48,15 @@ const ASKED_OBJECTS: usize = 20;
 /// How long the whole snapshot may take before the harness gives up.
 const PATIENCE: Duration = Duration::from_secs(120);
 
+/// Where the references go that hold nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HeapShape {
+    /// Back to the owner, to neighbors, or to a few objects that many know, as in most programs.
+    Owners,
+    /// Anywhere in the heap, so that the processor seldom has the next object in its cache: the hard case.
+    Scattered,
+}
+
 /// What was measured of a snapshot. Times are in milliseconds.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct SnapshotFigures {
@@ -97,10 +106,10 @@ impl MemoryGrowth {
     }
 }
 
-/// Takes a snapshot of a made heap, and asks for what a person asks for.
-pub(crate) fn measure_snapshot() -> anyhow::Result<SnapshotFigures> {
+/// Takes a snapshot of a made heap of `shape`, and asks for what a person asks for.
+pub(crate) fn measure_snapshot(shape: HeapShape) -> anyhow::Result<SnapshotFigures> {
     let computer = FakeMemoryProfiler::new();
-    let program = computer.add_program(30, "Made", FakeHeapRuntime::telling(&made_heap()));
+    let program = computer.add_program(30, "Made", FakeHeapRuntime::telling(&made_heap(shape)));
     let profiler = computer.start();
     let mut session = profiler.begin_session(program, &SessionClock::start());
     let news = session.news();
@@ -171,11 +180,11 @@ fn milliseconds_since(begin: Instant) -> f64 {
 }
 
 /// Returns what a runtime tells of a heap with [`OBJECT_COUNT`] objects and two and a half references for each. The objects are a tree of owners, in which a
-/// third hold the others; a fiftieth are a list that is linked in both directions, and one array holds a hundredth. The rest of the references go back to the
-/// owner, to neighbors, or to a few objects that many know.
-fn made_heap() -> Vec<FakeHeapStep> {
+/// third hold the others; a fiftieth are a list that is linked in both directions, and one array holds a hundredth. The rest of the references go where `shape`
+/// says.
+fn made_heap(shape: HeapShape) -> Vec<FakeHeapStep> {
     let mut random = Random(7);
-    let (references, held_by_roots) = made_references(&mut random);
+    let (references, held_by_roots) = made_references(shape, &mut random);
     let mut rest = references.as_slice();
     let objects: Vec<ToldObject> = (0..OBJECT_COUNT)
         .map(|object| {
@@ -205,12 +214,16 @@ fn made_heap() -> Vec<FakeHeapStep> {
 }
 
 /// Returns the references as pairs of an object and what it refers to, sorted, and the objects that have a root. Objects are numbered as they are in memory.
-fn made_references(random: &mut Random) -> (Vec<(u32, u32)>, Vec<u32>) {
+fn made_references(shape: HeapShape, random: &mut Random) -> (Vec<(u32, u32)>, Vec<u32>) {
     let owners: Vec<u32> = (0..OBJECT_COUNT).map(|object| owner_of(object, random)).collect();
     let mut references: Vec<(u32, u32)> = owners.iter().copied().zip(0..).skip(1).collect();
     for _ in 0..OBJECT_COUNT.div_ceil(2).saturating_mul(3) {
         let from = holder_near(random.below(OBJECT_COUNT));
-        references.push((from, other_target(from, &owners, random)));
+        let to = match shape {
+            HeapShape::Owners => other_target(from, &owners, random),
+            HeapShape::Scattered => random.below(OBJECT_COUNT),
+        };
+        references.push((from, to));
     }
     references.extend(LINKED_LIST.skip(1).map(|object| (object, object.saturating_sub(1))));
     // Objects that belong together are near each other in memory, but not in the order in which they hold each other.
@@ -246,7 +259,7 @@ fn owner_of(object: u32, random: &mut Random) -> u32 {
     }
 }
 
-/// Returns to what the object `from` refers beside those that it holds, where `owners` has the owner of each.
+/// Returns to what the object `from` of a heap with [`HeapShape::Owners`] refers beside those that it holds, where `owners` has the owner of each.
 fn other_target(from: u32, owners: &[u32], random: &mut Random) -> u32 {
     match random.below(10) {
         0..4 => usize::try_from(from).ok().and_then(|number| owners.get(number)).copied().unwrap_or_default(),

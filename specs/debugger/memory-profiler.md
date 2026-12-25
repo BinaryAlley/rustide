@@ -621,12 +621,15 @@ Each stage is useful by itself.
   freed there, when a snapshot, a table or a document goes (decision).
 - **MEMPROF-131** (stage 1) — **Budgets** (decision). They are targets, not results. `cargo xtask perf` measures those for 1 million
   objects on a made heap, other than the two for snapshots in files, which come with stage 2. Those for 10 million are listed there
-  as not measured: before stage 2 the most memory passes its target.
+  as not measured: before stage 2 the most memory passes its target. In a **scattered heap** the references that hold nothing go
+  anywhere instead of to owners and neighbors, so that the processor seldom has the next object in its cache. Its target is higher,
+  and still a wait that a person accepts (decision, 2026-12-26).
 
   | What | 1 million objects | 10 million | 50 million |
   |---|---|---|---|
   | from the end of the events to the list of types | 0.5 s | 4 s | 20 s |
   | to all retained sizes | 2 s | 25 s | 150 s |
+  | to all retained sizes of a scattered heap | 3 s | — | — |
   | most memory of Rustide while it works | 150 MB | 700 MB | 3 GB |
   | memory for an open snapshot, once it is in files | 50 MB | 200 MB | 800 MB |
   | opening a finished file | 0.1 s | 0.1 s | 0.3 s |

@@ -152,13 +152,17 @@ harness with an empty snapshot first and then a snapshot of 100,000 modified fil
 The real `MemoryProfiler` with its threads, its temporary file and its analysis takes a snapshot of a made heap (MEMPROF-131). The
 runtime is the `FakeHeapRuntime` of the tests, which sends the events of a heap with 1 million objects of 5,000 types and 2.5
 million references: a tree of owners, a linked list, an array with a hundredth of all objects, and references back to owners, to
-neighbors and to a few objects that many know. The heap is the same in every run. Its shape matters: with 1.5 million references that
-go anywhere at random instead, all retained sizes took 1.9 to 2.5 seconds on the same busy computer where this heap took 1.2 to
-1.6 (2026-12-25), so a program with such a heap can be above the budget.
+neighbors and to a few objects that many know. That stands for most programs. The heap is the same in every run.
+
+A second snapshot is of a **scattered heap**: the same but for 1.5 million references, which go anywhere at random. It stands for
+the hard case, a program whose objects refer to others all over its memory, such as large graphs and caches: the processor seldom
+has the next object in its cache. Only all retained sizes are measured of it, with a budget of their own.
 
 - **`memory_profiler.types_1m_ms`** and **`memory_profiler.retained_sizes_1m_ms`.** Wall-clock time from when the snapshot
   leaves the stage in which the runtime tells its objects, until its types are there and until it is complete. The harness looks
   every millisecond. How fast the made runtime sends is not part of it. The budgets are 0.5 and 2 seconds.
+- **`memory_profiler.scattered_retained_sizes_1m_ms`.** The same time until the snapshot of the scattered heap is complete. The
+  budget is 3 seconds.
 - **`memory_profiler.most_memory_1m_mb`.** By how much the resident working set of the process grows at the most in the same
   time, above the least that it had before. That is an approximation, as in the `git-state` mode, and Windows only like there.
   The budget is 150 MB.

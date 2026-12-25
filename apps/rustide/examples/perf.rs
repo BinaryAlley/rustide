@@ -48,7 +48,7 @@ use rustide_workspace::{
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
-use crate::memory_profiler::measure_snapshot;
+use crate::memory_profiler::{HeapShape, measure_snapshot};
 
 /// How many positions on the large reference file each typing measurement types at.
 const LARGE_TYPING_POSITIONS: usize = 120;
@@ -409,12 +409,15 @@ fn measure_editor(options: &Options) -> anyhow::Result<MeasurementOutput> {
     Ok(output)
 }
 
-/// Measures a snapshot of a made heap with a million objects (MEMPROF-131).
+/// Measures a snapshot of a made heap with a million objects, and all retained sizes of a scattered one too (MEMPROF-131).
 fn measure_memory_profiler() -> anyhow::Result<MeasurementOutput> {
-    let figures = measure_snapshot()?;
+    // The heap whose memory is measured comes first, because what the other one leaves free would hide some of its growth.
+    let figures = measure_snapshot(HeapShape::Owners)?;
+    let scattered = measure_snapshot(HeapShape::Scattered)?;
     let mut output = MeasurementOutput::default();
     output.set("memory_profiler.types_1m_ms", figures.types);
     output.set("memory_profiler.retained_sizes_1m_ms", figures.retained_sizes);
+    output.set("memory_profiler.scattered_retained_sizes_1m_ms", scattered.retained_sizes);
     output.set("memory_profiler.what_holds_1m_ms", figures.what_holds);
     output.set("memory_profiler.sorted_objects_1m_ms", figures.sorted_objects);
     let memory = "memory_profiler.most_memory_1m_mb";

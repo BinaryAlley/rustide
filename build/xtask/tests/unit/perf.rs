@@ -127,6 +127,7 @@ fn needed_modes_when_a_memory_profiler_budget_is_measured_should_run_the_memory_
         "memory_profiler.most_memory_1m_mb",
         "memory_profiler.what_holds_1m_ms",
         "memory_profiler.sorted_objects_1m_ms",
+        "memory_profiler.scattered_retained_sizes_1m_ms",
     ];
     for measurement in measurements {
         // Arrange

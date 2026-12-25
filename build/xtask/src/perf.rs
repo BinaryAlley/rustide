@@ -46,6 +46,7 @@ const HARNESS_MODES: [(&str, &[&str]); 7] = [
         &[
             "memory_profiler.types_1m_ms",
             "memory_profiler.retained_sizes_1m_ms",
+            "memory_profiler.scattered_retained_sizes_1m_ms",
             "memory_profiler.most_memory_1m_mb",
             "memory_profiler.what_holds_1m_ms",
             "memory_profiler.sorted_objects_1m_ms",

@@ -239,6 +239,16 @@ platforms = ["windows", "linux", "macos"]
 status = "measured"
 
 [[budget]]
+id = "memory-profiler.scattered_retained_sizes_1m"
+description = "From the end of the events to all retained sizes, on a made heap with 1 million objects whose references go anywhere."
+source = "MEMPROF-131"
+measurement = "memory_profiler.scattered_retained_sizes_1m_ms"
+target = 3000
+unit = "ms"
+platforms = ["windows", "linux", "macos"]
+status = "measured"
+
+[[budget]]
 id = "memory-profiler.most_memory_1m"
 description = "By how much the memory of the process grows at the most while a snapshot is worked out, on a made heap with 1 million objects."
 source = "MEMPROF-131"
