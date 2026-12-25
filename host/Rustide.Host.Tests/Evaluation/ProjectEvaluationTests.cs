@@ -223,6 +223,32 @@ public sealed class ProjectEvaluationTests : IDisposable
         Assert.Null(project.InputFiles);
     }
 
+    /// <summary>
+    /// Covers MCPOPTIONS-061: elements that cannot have a condition do not keep the project from being evaluated, and its files are reported all the same.
+    /// </summary>
+    [Fact]
+    public async Task AnswerRequestAsync_WhenProjectHasElementsWithoutConditions_ShouldReportItsInputs()
+    {
+        // Arrange
+        string projectPath = _projects.WriteProject("Unconditional", """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>
+              <Choose>
+                <When Condition="Exists('flag.txt')"><PropertyGroup><Flag>true</Flag></PropertyGroup></When>
+                <Otherwise><PropertyGroup><Flag>false</Flag></PropertyGroup></Otherwise>
+              </Choose>
+              <ProjectExtensions><Note>text</Note></ProjectExtensions>
+            </Project>
+            """);
+
+        // Act
+        EvaluatedProject project = await EvaluateOneAsync(projectPath);
+
+        // Assert
+        Assert.NotNull(project.InputFiles);
+        Assert.Contains(_projects.PathOf("Unconditional/flag.txt"), project.InputFiles);
+    }
+
     private async Task<EvaluatedProject> EvaluateOneAsync(string projectPath)
     {
         await AnswerAsync([projectPath], CancellationToken.None);

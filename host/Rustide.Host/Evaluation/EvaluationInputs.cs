@@ -103,7 +103,8 @@ internal sealed partial class EvaluationInputs
             return new FileReferences(true, []);
         }
         IEnumerable<string> imports = file.Imports.Where(import => string.IsNullOrEmpty(import.Sdk)).Select(import => import.Project);
-        IEnumerable<string> lookedFor = file.AllChildren.Select(element => element.Condition)
+        // An element that cannot have a condition, such as Otherwise, gives null for it, whatever its type says.
+        IEnumerable<string> lookedFor = file.AllChildren.Select(element => element.Condition ?? "")
             .SelectMany(condition => LooksForFile().Matches(condition))
             .Select(match => match.Groups["path"].Value);
         return new FileReferences(false, [.. imports.Concat(lookedFor).Distinct(StringComparer.Ordinal)]);
