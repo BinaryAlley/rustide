@@ -672,14 +672,16 @@ fn status_bar_when_nothing_can_be_published_should_show_no_icon_and_say_so() {
     shell.settle();
     let status_bar = shell.state("shell.status-bar");
     shell.open_at(GENERAL);
-    let reason_of_the_system = fs::write(&shell.endpoint_file, "").map_err(|error| error.to_string());
+    // Rustide looks at the folder first (MCPOPTIONS-063), and that is what fails.
+    let folder = shell.endpoint_file.parent().expect("the file is in a folder");
+    let reason_of_the_system = fs::metadata(folder).map(drop).map_err(|error| error.to_string());
 
     // Assert
     assert_eq!(usual.len(), 3, "{usual:?}");
     assert_eq!(shell.icon(), Value::Null);
     let message = text(&status_bar, "text");
     let reason = message.strip_prefix(NOBODY_CAN_CONNECT).unwrap_or_default();
-    let expected = reason_of_the_system.expect_err("nothing can be written there");
+    let expected = reason_of_the_system.expect_err("there is no such folder");
     assert!(reason.contains(&expected), "{message}");
     let added: Vec<String> = shell.texts().into_iter().filter(|line| !usual.contains(line)).collect();
     assert_eq!(added, [message], "the page says the same");

@@ -85,8 +85,7 @@ fn is_private_folder_when_there_is_no_folder_should_not_return_true() {
     let (missing, of_file) = (is_private_folder(&root.path().join("missing")), is_private_folder(&file));
 
     // Assert
-    assert!(missing.is_err());
-    assert_eq!(of_file.ok(), Some(false));
+    assert_eq!((missing.ok(), of_file.ok()), (None, Some(false)));
 }
 
 /// Covers MCPOPTIONS-063: any right of anybody else makes the folder one that others can use.
