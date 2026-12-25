@@ -1,79 +1,86 @@
 # References between projects, and what starts
 
-Observed in: Visual Studio 2022 (17.14), Windows 10, Dark theme, 100% display scale, with the operator's settings and a solution of our
-own
+Observed in: Visual Studio 2022 (17.14), Windows 10, Dark theme, 100% display scale, with the operator's settings and a
+solution of our own
 Observer: agent session, 2026-12-25
-Sources: https://learn.microsoft.com/en-us/visualstudio/ide/how-to-set-multiple-startup-projects (page dated 2026-10-20: launch
-profiles, their files and an example); https://learn.microsoft.com/en-us/visualstudio/msbuild/common-msbuild-project-items
-(the item for a project reference)
+Sources: https://learn.microsoft.com/en-us/visualstudio/ide/how-to-set-multiple-startup-projects (page dated 2026-10-20:
+launch profiles, their files and an example);
+https://learn.microsoft.com/en-us/visualstudio/msbuild/common-msbuild-project-items (the item for a project reference)
 
 ## Summary
 
-A project uses the types of another one of the solution after it got a reference to it. This spec covers adding references in a
-dialog with check boxes, removing them in the tree, and choosing which project, or which several, a start runs. How references
-show in the tree is SETREE-022 and SETREE-023; the menu of a reference is question 9 of [context-menus.md](context-menus.md); the
-toolbar's start button is [start-toolbar.md](../build/start-toolbar.md).
+A project uses the types of another one of the solution after it got a reference to it. This spec covers adding
+references in a dialog with check boxes, removing them in the tree, and choosing which project, or which several, a
+start runs. How references show in the tree is SETREE-022 and SETREE-023; the menu of a reference is question 9 of
+[context-menus.md](context-menus.md); the toolbar's start button is [start-toolbar.md](../build/start-toolbar.md).
 
-Each requirement names its stage and its source: **observed**, **public documentation**, **inferred** or **decision** (a choice of
-this project). Labels in quotes are the observed ones. The examples use a solution `Water` with the program `River.Gate` and
-the libraries `River.Core` and `River.Maps`.
+Each requirement names its stage and its source: **observed**, **public documentation**, **inferred** or **decision** (a
+choice of this project). Labels in quotes are the observed ones. The examples use a solution `Water` with the program
+`River.Gate` and the libraries `River.Core` and `River.Maps`.
 
 ## Requirements
 
 ### Adding references
 
-- **REFS-001** (stage 1) — **Opening.** Add > Project Reference... in a project's menu and Project > Add Project Reference... open the
-  dialog for that project (observed), as does the menu of its Dependencies node (inferred). Its title is "Reference Manager - "
-  with the project's name.
-- **REFS-002** (stage 1) — **Parts** (observed). At the left a small tree of sources, "Projects" with "Solution" below it selected; in the
-  middle a table with a check box, "Name" and "Path"; at the right a search box "Search (Ctrl+E)" and below it the name of the
-  selected row; at the lower right "Browse...", "OK" (the default) and "Cancel". The product's other sources are shared projects, COM and
-  files. Rustide has projects only and leaves the tree and "Browse..." out until a second source exists (decision).
-- **REFS-003** (stage 1) — **The rows** are all other projects of the solution, by name (observed: `River.Core`, `River.Maps` for `River.Gate`);
-  the project itself is not among them. The path is the full path of the project file, cut off with three dots; a tooltip has all
-  of it (the tooltip is a decision). A project that is referenced already is checked when the dialog opens (observed).
-- **REFS-004** (stage 1) — **Checking.** In the product a row's check box shows only when it is checked, selected or under the pointer (observed).
-  Rustide shows it always, so that one sees what can be checked (decision). A click on the box, or Space for the selected row,
-  turns it over; a click on the rest of the row only selects it (observed). Several can be checked before OK.
-- **REFS-005** (stage 1) — **Search** (observed). The rows that hold the text in their name remain, in any case ("maps" finds `River.Maps`), under a
-  node "Search Results" in the product's tree. Checks stay while the search changes. When nothing is found, a sentence with the
-  searched words stands in the place of the rows. In the product the results came seconds after typing; in Rustide they follow every key
-  (decision). A cross in the box ends the search.
-- **REFS-006** (stage 1) — **OK** adds the newly checked and removes the unchecked references in one step, closes the dialog and
-  shows the change in the tree at once (observed). **Cancel** and Esc change nothing.
-- **REFS-007** (stage 1) — **What is written** (observed): one `ProjectReference` for each, with the path relative to the project's folder and
-  backslashes, sorted by that path, in one new `ItemGroup` at the end of the project file; nothing else in the file changes. If the
-  file has an item group with project references, the new ones go there (inferred).
-- **REFS-008** (stage 1) — **When it is written.** The product keeps the change in memory and writes the project file only with Save All (observed; as
-  question 15 of [file-operations.md](file-operations.md)). Rustide writes it as FILEOP-090 says for every other change of a project file.
-- **REFS-009** (stage 1) — **A circle.** `River.Gate` references `River.Core`. In the dialog for `River.Core`, `River.Gate` can be checked like any
-  other; after OK the dialog closes, no reference is added, and nothing is said (observed twice). Rustide does not follow this
-  silence (decision, AGENTS.md rule 30): the row of a project that depends on this one, directly or through others, is disabled, and
-  its tooltip says through which projects. If a circle would come about in another way, such as by a command of an agent, it is refused with
-  the same words.
-- **REFS-010** (stage 1) — **Frameworks that do not fit**, such as a library for a newer .NET version than the project's: the reference is added,
-  and the restore or the build reports it (inferred; not tried).
-- **REFS-011** (stage 1) — After a change the language host loads both projects anew, so names of the referenced project are known in the editor, and the
-  packages are restored (inferred).
+- **REFS-001** (stage 1) — **Opening.** Add > Project Reference... in a project's menu and Project > Add Project
+  Reference... open the dialog for that project (observed), as does the menu of its Dependencies node (inferred). Its
+  title is "Reference Manager - " with the project's name.
+- **REFS-002** (stage 1) — **Parts** (observed). At the left a small tree of sources, "Projects" with "Solution" below
+  it selected; in the middle a table with a check box, "Name" and "Path"; at the right a search box "Search (Ctrl+E)"
+  and below it the name of the selected row; at the lower right "Browse...", "OK" (the default) and "Cancel". The
+  product's other sources are shared projects, COM and files. Rustide has projects only and leaves the tree and
+  "Browse..." out until a second source exists (decision).
+- **REFS-003** (stage 1) — **The rows** are all other projects of the solution, by name (observed: `River.Core`,
+  `River.Maps` for `River.Gate`); the project itself is not among them. The path is the full path of the project file,
+  cut off with three dots; a tooltip has all of it (the tooltip is a decision). A project that is referenced already is
+  checked when the dialog opens (observed).
+- **REFS-004** (stage 1) — **Checking.** In the product a row's check box shows only when it is checked, selected or
+  under the pointer (observed). Rustide shows it always, so that one sees what can be checked (decision). A click on the
+  box, or Space for the selected row, turns it over; a click on the rest of the row only selects it (observed). Several
+  can be checked before OK.
+- **REFS-005** (stage 1) — **Search** (observed). The rows that hold the text in their name remain, in any case ("maps"
+  finds `River.Maps`), under a node "Search Results" in the product's tree. Checks stay while the search changes. When
+  nothing is found, a sentence with the searched words stands in the place of the rows. In the product the results came
+  seconds after typing; in Rustide they follow every key (decision). A cross in the box ends the search.
+- **REFS-006** (stage 1) — **OK** adds the newly checked and removes the unchecked references in one step, closes the
+  dialog and shows the change in the tree at once (observed). **Cancel** and Esc change nothing.
+- **REFS-007** (stage 1) — **What is written** (observed): one `ProjectReference` for each, with the path relative to
+  the project's folder and backslashes, sorted by that path, in one new `ItemGroup` at the end of the project file;
+  nothing else in the file changes. If the file has an item group with project references, the new ones go there
+  (inferred).
+- **REFS-008** (stage 1) — **When it is written.** The product keeps the change in memory and writes the project file
+  only with Save All (observed; as question 15 of [file-operations.md](file-operations.md)). Rustide writes it as
+  FILEOP-090 says for every other change of a project file.
+- **REFS-009** (stage 1) — **A circle.** `River.Gate` references `River.Core`. In the dialog for `River.Core`,
+  `River.Gate` can be checked like any other; after OK the dialog closes, no reference is added, and nothing is said
+  (observed twice). Rustide does not follow this silence (decision, AGENTS.md rule 30): the row of a project that
+  depends on this one, directly or through others, is disabled, and its tooltip says through which projects. If a circle
+  would come about in another way, such as by a command of an agent, it is refused with the same words.
+- **REFS-010** (stage 1) — **Frameworks that do not fit**, such as a library for a newer .NET version than the
+  project's: the reference is added, and the restore or the build reports it (inferred; not tried).
+- **REFS-011** (stage 1) — After a change the language host loads both projects anew, so names of the referenced project
+  are known in the editor, and the packages are restored (inferred).
 
 ### Removing references
 
-- **REFS-020** (stage 1) — Del, or Remove in its menu, on a project under Dependencies > Projects removes the reference at once, without a question; the
-  selection goes to a neighbor (observed). The project itself stays in the solution. The file is written as REFS-008 says.
-  When the last one goes, the group "Projects" goes too (observed).
-- **REFS-021** (stage 1) — A reference that does not stand in the project file itself, but comes from an imported file or through another project,
-  cannot be removed there: the command is disabled and says why (decision).
+- **REFS-020** (stage 1) — Del, or Remove in its menu, on a project under Dependencies > Projects removes the reference
+  at once, without a question; the selection goes to a neighbor (observed). The project itself stays in the solution.
+  The file is written as REFS-008 says. When the last one goes, the group "Projects" goes too (observed).
+- **REFS-021** (stage 1) — A reference that does not stand in the project file itself, but comes from an imported file
+  or through another project, cannot be removed there: the command is disabled and says why (decision).
 
 ### One startup project
 
-- **REFS-030** (stage 1) — **Set as Startup Project** in a project's menu and in the Project menu makes it the startup project at once: its name is bold
-  in the tree, and the start button shows it (observed). It works on a library as well (observed), as STARTBAR-014 has it.
+- **REFS-030** (stage 1) — **Set as Startup Project** in a project's menu and in the Project menu makes it the startup
+  project at once: its name is bold in the tree, and the start button shows it (observed). It works on a library as well
+  (observed), as STARTBAR-014 has it.
 
 ### Several startup projects
 
-- **REFS-040** (stage 2) — **The page.** Configure Startup Projects... in the menus of the solution and of a project, in the Project menu and in the start
-  button's list opens a dialog with the page "Configure Startup Projects" (observed for the Project menu). The product shows it among other pages of
-  the solution's properties. Rustide's dialog has this page alone (decision), with "OK", "Cancel" and "Apply".
+- **REFS-040** (stage 2) — **The page.** Configure Startup Projects... in the menus of the solution and of a project, in
+  the Project menu and in the start button's list opens a dialog with the page "Configure Startup Projects" (observed
+  for the Project menu). The product shows it among other pages of the solution's properties. Rustide's dialog has this
+  page alone (decision), with "OK", "Cancel" and "Apply".
 - **REFS-041** (stage 2) — **Three choices** (observed), of which one is on; the parts of the others are disabled:
 
   | Choice | Meaning |
@@ -82,34 +89,37 @@ the libraries `River.Core` and `River.Maps`.
   | "Single startup project:" | the project in the drop-down list below it |
   | "Multiple startup projects:" | the chosen launch profile |
 
-- **REFS-042** (stage 2) — **Launch profiles** (observed). At the left the list of profiles with four buttons above it: new, copy, delete, rename.
-  At the right a table with all projects of the solution: "Project", "Action" and "Debug Target"; two arrow buttons beside it move
-  the selected project up or down, which is the order of starting (public documentation). Below: the check box "Share profile".
-- **REFS-043** (stage 2) — **Actions** are "None", "Start" and "Start without debugging"; at first every project has "None". "Debug Target" can be chosen
-  once the action is not "None", and holds the launch profiles of that project (the second half inferred: it was empty for a program
-  without any). Choosing "Multiple startup projects" while there is no profile makes a first one, "New Profile"; the next is "New Profile (1)"
-  (observed).
-- **REFS-044** (stage 2) — **Where profiles are kept** (public documentation; observed): beside the solution file, in `Water.slnLaunch` when "Share profile" is
-  checked and in `Water.slnLaunch.user` when not. Both hold a JSON list of `{ "Name", "Projects": [ { "Path", "Action" } ] }`, with paths relative
-  to the solution, "Action" being `Start` or `StartWithoutDebugging`, and without the projects whose action is "None". They are written
-  with OK and Apply (observed). Rustide reads and writes the same files, so a team can share them; what it does not know in them it keeps
+- **REFS-042** (stage 2) — **Launch profiles** (observed). At the left the list of profiles with four buttons above it:
+  new, copy, delete, rename. At the right a table with all projects of the solution: "Project", "Action" and "Debug
+  Target"; two arrow buttons beside it move the selected project up or down, which is the order of starting (public
+  documentation). Below: the check box "Share profile".
+- **REFS-043** (stage 2) — **Actions** are "None", "Start" and "Start without debugging"; at first every project has
+  "None". "Debug Target" can be chosen once the action is not "None", and holds the launch profiles of that project (the
+  second half inferred: it was empty for a program without any). Choosing "Multiple startup projects" while there is no
+  profile makes a first one, "New Profile"; the next is "New Profile (1)" (observed).
+- **REFS-044** (stage 2) — **Where profiles are kept** (public documentation; observed): beside the solution file, in
+  `Water.slnLaunch` when "Share profile" is checked and in `Water.slnLaunch.user` when not. Both hold a JSON list of `{
+  "Name", "Projects": [ { "Path", "Action" } ] }`, with paths relative to the solution, "Action" being `Start` or
+  `StartWithoutDebugging`, and without the projects whose action is "None". They are written with OK and Apply
+  (observed). Rustide reads and writes the same files, so a team can share them; what it does not know in them it keeps
   (decision).
-- **REFS-045** (stage 2) — **With several startup projects** no project is bold, but the solution's own row (observed). The start button shows the
-  profile's name, and its list has the profiles in front (STARTBAR-011). (In the operator's product that is an option that is off; there the
-  button and its list only say "Start".)
-- **REFS-046** (stage 2) — **Starting a profile** builds what its projects need, once, and then starts them in their order, each with or without the
-  debugger as its action says. When the build fails, none is started (decision). A profile without any action other than "None" cannot
-  be started: the button is disabled and its tooltip says why (decision; in the product the hollow start button was dimmed, the
-  other not).
-- **REFS-047** (stage 2) — **A profile names a project that is no longer in the solution**: it is left out when starting, and the page does not show it
-  (decision).
+- **REFS-045** (stage 2) — **With several startup projects** no project is bold, but the solution's own row (observed).
+  The start button shows the profile's name, and its list has the profiles in front (STARTBAR-011). (In the operator's
+  product that is an option that is off; there the button and its list only say "Start".)
+- **REFS-046** (stage 2) — **Starting a profile** builds what its projects need, once, and then starts them in their
+  order, each with or without the debugger as its action says. When the build fails, none is started (decision). A
+  profile without any action other than "None" cannot be started: the button is disabled and its tooltip says why
+  (decision; in the product the hollow start button was dimmed, the other not).
+- **REFS-047** (stage 2) — **A profile names a project that is no longer in the solution**: it is left out when
+  starting, and the page does not show it (decision).
 
 ### Agents
 
-- **REFS-050** (stage 1) — **Commands and state** (AGENTS.md rules 22, 61 and 63; decision). `solution-explorer.add-project-reference` opens the dialog without
-  parameters; given a project and the projects to reference, it adds them without a dialog. Removing is the tree's remove command on the
-  reference. Both change files inside the solution, as adding a file does, and need the permission that this needs. The state
-  of the tree has the references already (SETREE-023); the startup choice and the profiles are part of the start button's state.
+- **REFS-050** (stage 1) — **Commands and state** (AGENTS.md rules 22, 61 and 63; decision).
+  `solution-explorer.add-project-reference` opens the dialog without parameters; given a project and the projects to
+  reference, it adds them without a dialog. Removing is the tree's remove command on the reference. Both change files
+  inside the solution, as adding a file does, and need the permission that this needs. The state of the tree has the
+  references already (SETREE-023); the startup choice and the profiles are part of the start button's state.
 
 ## Measurements
 
@@ -122,20 +132,25 @@ At 100% display scale.
 | Buttons | 75 × 23 px, 6 px apart | same |
 | Startup page | 1203 × 618 px; list of profiles 192 px, table 710 px wide, its rows 24 px high | capture 23-35-41 |
 
-The product draws its title bar and buttons, and the whole startup page, in light colors. Rustide draws them in its theme (decision).
+The product draws its title bar and buttons, and the whole startup page, in light colors. Rustide draws them in its
+theme (decision).
 
-Captures, in `plan/inspiration/observer-2026-12-25/`: 2026-12-25-23-31-19.png, 2026-12-25-23-31-37.png, 2026-12-25-23-31-42.png,
-2026-12-25-23-32-13.png and 2026-12-25-23-32-32.png (the dialog), 2026-12-25-23-38-14.png and 2026-12-25-23-38-19.png (a reference unchecked), 2026-12-25-23-33-12.png (the references in the tree), 2026-12-25-23-33-39.png and
-2026-12-25-23-34-30.png (a circle), 2026-12-25-23-35-12.png (removed), 2026-12-25-23-35-21.png (startup project), 2026-12-25-23-35-41.png,
-2026-12-25-23-35-44.png, 2026-12-25-23-36-07.png and 2026-12-25-23-36-11.png (several), 2026-12-25-23-37-00.png and 2026-12-25-23-37-14.png (start button and
-tree).
+Captures, in `plan/inspiration/observer-2026-12-25/`: 2026-12-25-23-31-19.png, 2026-12-25-23-31-37.png,
+2026-12-25-23-31-42.png, 2026-12-25-23-32-13.png and 2026-12-25-23-32-32.png (the dialog), 2026-12-25-23-38-14.png and
+2026-12-25-23-38-19.png (a reference unchecked), 2026-12-25-23-33-12.png (the references in the tree),
+2026-12-25-23-33-39.png and 2026-12-25-23-34-30.png (a circle), 2026-12-25-23-35-12.png (removed),
+2026-12-25-23-35-21.png (startup project), 2026-12-25-23-35-41.png, 2026-12-25-23-35-44.png, 2026-12-25-23-36-07.png and
+2026-12-25-23-36-11.png (several), 2026-12-25-23-37-00.png and 2026-12-25-23-37-14.png (start button and tree).
 
 ## Edge cases
 
 - **The solution has one project**: the table is empty and says that there is no other project (decision).
-- **An unloaded project** is listed and can be checked, since only its path is needed; one whose file is missing is not (decision).
-- **The project file was changed outside meanwhile**: OUTSIDE's rules for project files; the dialog's changes are applied to the new content.
-- **A project removed from the solution** stays referenced in the files of the others; the tree marks the reference (SETREE).
+- **An unloaded project** is listed and can be checked, since only its path is needed; one whose file is missing is not
+  (decision).
+- **The project file was changed outside meanwhile**: OUTSIDE's rules for project files; the dialog's changes are
+  applied to the new content.
+- **A project removed from the solution** stays referenced in the files of the others; the tree marks the reference
+  (SETREE).
 
 ## Out of scope
 
