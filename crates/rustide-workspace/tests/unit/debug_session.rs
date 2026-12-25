@@ -1156,8 +1156,8 @@ fn handle_answer_when_the_debugger_refuses_to_list_the_frames_should_keep_why() 
     assert_eq!(played.events.last(), Some(&DebugSessionEvent::FramesChanged));
 }
 
-/// Covers DEBUGRUN-050: a pause whose thread the debugger did not tell asks for the frames of a thread that it told before; without any, nothing is asked
-/// and the frames stay unknown.
+/// Covers DEBUGRUN-050 and DEBUGRUN-056: a pause whose thread the debugger did not tell asks for the frames of a thread that it told before; without any,
+/// nothing is asked, and the reason stands in place of the frames.
 #[test]
 fn handle_event_when_the_pause_names_no_thread_should_ask_for_the_frames_of_a_known_thread_or_ask_nothing() {
     // Arrange

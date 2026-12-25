@@ -803,7 +803,6 @@ impl DebugSession {
         mem::replace(&mut self.pause_watch, PauseWatch::new()).end();
         self.variable_requests.clear();
         self.should_look_around = false;
-
         self.drop_decision(step);
         self.forget_pause(step);
     }
