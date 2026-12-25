@@ -13,7 +13,7 @@ use rustide_git::{
 use rustide_language::{SymbolLocation, SymbolRelation, fixtures::FakeLanguageService};
 use rustide_platform::FolderWatch;
 use rustide_testkit::{Override, link_folder};
-use rustide_user_interface::{CommandDispatcher, ErrorListService, OutputService, SettingsRegistry};
+use rustide_user_interface::{CommandDispatcher, ErrorListService, OutputService, SettingsRegistry, fixtures::switch_mcp};
 use rustide_workspace::{EntryPlace, ErrorListEntry, FilePlace, OutputEntry, OutputMessage, Severity, SourcePosition};
 use serde_json::{Value, json};
 
@@ -899,6 +899,8 @@ fn answer_request_when_an_agent_saves_a_document_to_another_file_should_write_on
         for file in [ORDINARY, "there.txt"] {
             shell.write(file).expect("the file can be written");
         }
+        // It has to be on until the file is written.
+        shell.shell.context.update(|app| switch_mcp(app, true));
         run_as_an_agent(&shell, "file.open-file", &[("path", &shell.argument(ORDINARY))]);
         run_as_an_agent(&shell, "editor.insert-text", &[("text", "changed ")]);
         let before = fs::read_to_string(shell.path(name)).ok();
