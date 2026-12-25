@@ -15,8 +15,10 @@ use rustide_user_interface::{
 use serde_json::{Map, Value, json};
 
 use crate::{
+    pointed_variable::{KEEP_EXPANDED_OPEN, register_values},
+    value_box::register_value_state,
     variable_column::{COLUMNS_SETTING, VariableColumn},
-    variable_row::VariableRowKey,
+    variable_row::{VariableRow, VariableRowKey},
     variable_rows::VariableRows,
     variables_columns::variables_content,
     variables_service::{HEXADECIMAL, VariablesService},
@@ -27,7 +29,8 @@ use crate::{
 };
 
 /// Adds Locals and Autos to `app`: their settings, their commands, the states `debug.locals` and `debug.autos`, and the tool windows in `docking`, which
-/// Debug > Windows shows. From then on the variables of a paused program are fetched at each pause. The text of a statement comes from `documents`.
+/// Debug > Windows shows; and the box with the value at the pointer, with its state `debug.value-at-pointer`, which every text editor shows. From then on the
+/// variables of a paused program are fetched at each pause. The text of a statement comes from `documents`.
 ///
 /// # Errors
 ///
@@ -36,7 +39,10 @@ pub fn register_variables_windows(app: &mut App, documents: &Entity<DocumentWell
     SettingsRegistry::register(app, &COLUMNS_SETTING).map_err(|name| RegistrationError::DuplicateSetting { name })?;
     SettingsRegistry::register(app, &HEXADECIMAL).map_err(|name| RegistrationError::DuplicateSetting { name })?;
     let service = app.new(|context| VariablesService::new(documents, context));
+    SettingsRegistry::register(app, &KEEP_EXPANDED_OPEN).map_err(|name| RegistrationError::DuplicateSetting { name })?;
     register_commands(app, &service)?;
+    register_values(app, &service)?;
+    register_value_state(app, &service)?;
     for kind in VariablesWindowKind::ALL {
         let window = app.new(|context| VariablesWindow::new(kind, &service, docking, context));
         let shown = window.clone();
@@ -152,7 +158,7 @@ impl VariablesWindow {
 
     /// Opens or closes the row `key`, or fetches further members, when there is something to do.
     fn toggle(&self, key: VariableRowKey, context: &mut Context<'_, Self>) {
-        let can_open = self.view(context).rows.row_of(key).is_some_and(|row| row.is_expanded.is_some() || matches!(key, VariableRowKey::More(_)));
+        let can_open = self.view(context).rows.row_of(key).is_some_and(VariableRow::can_be_opened);
         if can_open {
             self.run_on_row(TOGGLE_ROW, key, &[], context);
         }
@@ -214,11 +220,7 @@ impl VariablesWindow {
             return Value::Object(state);
         }
         let view = self.view(app);
-        let count = view.rows.row_count();
-        state.insert("rows".to_owned(), Value::Array(part.read_items((part.start()..count).map_while(|position| row_state(view, position)))));
-        state.insert("rowCount".to_owned(), json!(count));
-        state.insert("firstRow".to_owned(), json!(part.start()));
-        state.insert("message".to_owned(), json!(view.message));
+        insert_rows(&mut state, view, part);
         state.insert("isFetching".to_owned(), json!(service.is_fetching()));
         state.insert("contextMenu".to_owned(), menu_rows_state(&context_menu(service, self.kind), app));
         state.insert("isContextMenuOpen".to_owned(), json!(self.context_menu.is_some()));
@@ -253,6 +255,15 @@ impl Render for VariablesWindow {
             .child(div().flex_1().min_h_0().child(self.list.clone()))
             .children(self.context_menu.as_ref().map(|(popup, _)| popup.clone()))
     }
+}
+
+/// Adds the rows of `view` that are in `part` to `state`, with how many there are and what stands in their place.
+pub(crate) fn insert_rows(state: &mut Map<String, Value>, view: &VariablesView, part: StatePart) {
+    let count = view.rows.row_count();
+    state.insert("rows".to_owned(), Value::Array(part.read_items((part.start()..count).map_while(|position| row_state(view, position)))));
+    state.insert("rowCount".to_owned(), json!(count));
+    state.insert("firstRow".to_owned(), json!(part.start()));
+    state.insert("message".to_owned(), json!(view.message));
 }
 
 /// Returns the row of `view` at `position` as state: what commands call it, what it says in each column, and how it is drawn.

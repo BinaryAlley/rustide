@@ -488,6 +488,9 @@ this list (see `docs/technical/templates/RustConventions.md`).
 - **Variables window**: a tool window with variables as a tree: Locals and Autos (`VariablesWindowKind`). A **node** is a
   variable or a member in it that is the same one from pause to pause (`NodeId`). A **statement name** is a word in a
   statement that can be the name of a variable, by which Autos chooses.
+- **Value at the pointer**: the value of the variable or member that the text at the pointer or the caret names while the
+  program is paused, in a box in the editor (`PointedValues`, `PointedValue`). The expression that names it is a
+  `NamedValue`: the names from a variable, or from a member of `this`, on to the one that is pointed at.
 - **Thrown exception**: the exception that a thread of the debugged program is paused at, as the debugger describes it
   (`ThrownException`): a sentence about what happened, why the debugger paused for it (`ExceptionBreakMode`), and the
   exception object with its type, message, stack trace and the exception inside it (`ExceptionDetails`).

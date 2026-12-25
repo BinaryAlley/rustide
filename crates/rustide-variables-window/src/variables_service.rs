@@ -7,8 +7,10 @@ use std::{
     sync::Arc,
 };
 
-use gpui::{App, ClipboardItem, Context, Entity, Subscription, Task};
+use async_channel::Sender;
+use gpui::{App, ClipboardItem, Context, Entity, EntityId, Subscription, Task};
 use rustide_debug_adapter::{CallFrameId, DebuggedVariable, VariableScope, VariableSetId};
+use rustide_text::{ByteOffset, TextVersion};
 use rustide_user_interface::{DebugPhase, DebugService, DebuggedVariables, DocumentWell, SelectionChange, Setting, SettingsRegistry, drop_in_background};
 use rustide_workspace::{PausedFrames, SourcePosition};
 
@@ -16,10 +18,12 @@ use crate::{
     member_list::{MemberList, PART},
     node_numbers::{MethodNumbers, NodeId, NodeNumbers},
     pause_variables::PauseVariables,
+    pointed_variable::PointedVariable,
     statement_names::names_of_statements,
     variable_column::VariableColumn,
     variable_row::{VariableRow, VariableRowKey},
     variable_rows::{RowSource, VariableRows},
+    variables_list::VariablesList,
     variables_view::VariablesView,
     variables_window_kind::VariablesWindowKind,
 };
@@ -48,7 +52,7 @@ const ONLY_WHILE_PAUSED: &str = "What is inside can be fetched only while the pr
 
 /// The frame whose variables are shown, as the debugger told it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct ShownFrame {
+pub(crate) struct ShownFrame {
     /// The number of the pause.
     pause: u64,
     /// The debugger's name for the frame.
@@ -56,7 +60,7 @@ struct ShownFrame {
     /// The method.
     method: String,
     /// The file, when the debugger knows it.
-    path: Option<PathBuf>,
+    pub(crate) path: Option<PathBuf>,
     /// Where the statement begins that the frame is at.
     statement: SourcePosition,
     /// Whether it is the newest call of its thread, which is the current one of a pause until the user chooses another.
@@ -166,25 +170,25 @@ pub(crate) struct VariablesService {
     /// The debugging session.
     debug: Entity<DebugService>,
     /// The open documents, which have the text for Autos.
-    documents: Entity<DocumentWell>,
+    pub(crate) documents: Entity<DocumentWell>,
     /// The frame that is shown, or was before the program ran on.
-    frame: Option<ShownFrame>,
+    pub(crate) frame: Option<ShownFrame>,
     /// Whether the program is still in the pause of that frame.
-    is_paused: bool,
+    pub(crate) is_paused: bool,
     /// Whether the program is paused and the debugger has not listed the calls yet.
-    awaits_frames: bool,
+    pub(crate) awaits_frames: bool,
     /// How that frame came after the one before it.
     change: FrameChange,
     /// The numbers of the variables.
     numbers: NodeNumbers,
     /// The variables of the frame.
-    shown: PauseVariables,
+    pub(crate) shown: PauseVariables,
     /// The variables that were shown before.
-    previous: Arc<PauseVariables>,
+    pub(crate) previous: Arc<PauseVariables>,
     /// The newest call that was listed last before the frame that is shown.
     newest: Option<NewestCall>,
     /// The variables with which those of the frame are compared; `None` when nothing counts as changed.
-    compared: Option<Arc<PauseVariables>>,
+    pub(crate) compared: Option<Arc<PauseVariables>>,
     /// What the debugger is asked for.
     asked: Vec<AskedMembers>,
     /// The variables of the frame until all of them have come.
@@ -199,6 +203,16 @@ pub(crate) struct VariablesService {
     locals: VariablesView,
     /// What Autos shows.
     autos: VariablesView,
+    /// What the box with the value at the pointer shows.
+    pub(crate) boxed: VariablesView,
+    /// The value that the box is for, while it is there.
+    pub(crate) pointed: Option<PointedVariable>,
+    /// The view of that box.
+    pub(crate) pointed_view: Option<EntityId>,
+    /// Where the statement of the frame was in the open text when that was seen first in the pause, with the version of the text.
+    pub(crate) statement_place: Option<(ByteOffset, TextVersion)>,
+    /// Those who wait for a change, which they see by the end of their channel.
+    pub(crate) waiting: Vec<Sender<()>>,
     /// The window that was used last.
     last_used: VariablesWindowKind,
     /// Whether whole numbers are shown in hexadecimal.
@@ -246,25 +260,32 @@ impl VariablesService {
             search: None,
             locals: VariablesView::default(),
             autos: VariablesView::default(),
+            boxed: VariablesView::default(),
+            pointed: None,
+            pointed_view: None,
+            statement_place: None,
+            waiting: Vec::new(),
             last_used: VariablesWindowKind::Locals,
             is_hexadecimal: SettingsRegistry::get(context, &HEXADECIMAL),
             _subscriptions: subscriptions,
         }
     }
 
-    /// Returns what the window `kind` shows.
-    pub(crate) const fn view(&self, kind: VariablesWindowKind) -> &VariablesView {
-        match kind {
-            VariablesWindowKind::Locals => &self.locals,
-            VariablesWindowKind::Autos => &self.autos,
+    /// Returns what `list` shows.
+    pub(crate) fn view(&self, list: impl Into<VariablesList>) -> &VariablesView {
+        match list.into() {
+            VariablesList::Window(VariablesWindowKind::Locals) => &self.locals,
+            VariablesList::Window(VariablesWindowKind::Autos) => &self.autos,
+            VariablesList::Value => &self.boxed,
         }
     }
 
-    /// Returns what the window `kind` shows, to change it.
-    const fn view_mut(&mut self, kind: VariablesWindowKind) -> &mut VariablesView {
-        match kind {
-            VariablesWindowKind::Locals => &mut self.locals,
-            VariablesWindowKind::Autos => &mut self.autos,
+    /// Returns what `list` shows, to change it.
+    fn view_mut(&mut self, list: impl Into<VariablesList>) -> &mut VariablesView {
+        match list.into() {
+            VariablesList::Window(VariablesWindowKind::Locals) => &mut self.locals,
+            VariablesList::Window(VariablesWindowKind::Autos) => &mut self.autos,
+            VariablesList::Value => &mut self.boxed,
         }
     }
 
@@ -308,34 +329,35 @@ impl VariablesService {
         self.after_selecting(kind, released, context);
     }
 
-    /// Opens or closes the row that a command calls `text` in the window `kind`. The row that stands for further members fetches the next part of them
+    /// Opens or closes the row that a command calls `text` in `list`. The row that stands for further members fetches the next part of them
     /// (VARIABLES-061).
     ///
     /// # Errors
     ///
     /// Returns why nothing happened: there is no such row, nothing is inside, the row is of the pause before, what is inside cannot be fetched because the
     /// program is not paused, or the next part is being fetched already.
-    pub(crate) fn toggle(&mut self, kind: VariablesWindowKind, text: &str, context: &mut Context<'_, Self>) -> Result<(), String> {
-        let VariableRow { key, is_expanded, is_dimmed, .. } = *self.view(kind).row_called(text)?;
+    pub(crate) fn toggle(&mut self, list: impl Into<VariablesList>, text: &str, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let list = list.into();
+        let VariableRow { key, is_expanded, is_dimmed, .. } = *self.view(list).row_called(text)?;
         let id = match (key, is_expanded) {
             (VariableRowKey::Variable(id), Some(_)) | (VariableRowKey::More(id), _) => id,
             (VariableRowKey::Variable(_) | VariableRowKey::Note(_) | VariableRowKey::FrameNote, _) => return Err("This row has nothing inside.".to_owned()),
         };
         self.check_can_change(is_dimmed)?;
-        let is_known = self.shown.list(Some(id)).is_some_and(|list| list.is_listed);
+        let is_known = self.shown.list(Some(id)).is_some_and(|members| members.is_listed);
         let needs_debugger = matches!(key, VariableRowKey::More(_)) || (is_expanded == Some(false) && !is_known);
         if needs_debugger && !self.is_paused {
             return Err(ONLY_WHILE_PAUSED.to_owned());
         }
-        let given = self.shown.list(Some(id)).map_or(0, |list| list.parts);
-        if matches!(key, VariableRowKey::More(_)) && self.view(kind).expanded.get(&id).is_some_and(|wanted| *wanted > given) {
+        let given = self.shown.list(Some(id)).map_or(0, |members| members.parts);
+        if matches!(key, VariableRowKey::More(_)) && self.view(list).expanded.get(&id).is_some_and(|wanted| *wanted > given) {
             return Err("The next members are being fetched already.".to_owned());
         }
         // Closing the row in one window asks for nothing, also when it is open in the other one (VARIABLES-062).
         if is_expanded == Some(false) {
             self.shown.forget_failure(id);
         }
-        let expanded = &mut self.view_mut(kind).expanded;
+        let expanded = &mut self.view_mut(list).expanded;
         match key {
             VariableRowKey::More(_) => {
                 let parts = expanded.entry(id).or_insert(1);
@@ -348,7 +370,9 @@ impl VariablesService {
                 }
             }
         }
-        self.last_used = kind;
+        if let VariablesList::Window(kind) = list {
+            self.last_used = kind;
+        }
         self.rebuild(context);
         Ok(())
     }
@@ -470,6 +494,8 @@ impl VariablesService {
             view.rows = VariableRows::default();
             view.message = None;
         }
+        self.close_value();
+        self.wake_waiting();
         context.notify();
     }
 
@@ -529,6 +555,8 @@ impl VariablesService {
         let is_first_of_pause = frame.is_newest && self.frame.as_ref().is_none_or(|before| before.pause != frame.pause);
         let newest = self.newest.as_ref().filter(|newest| is_first_of_pause && newest.frame.is_in_method_of(&frame));
         self.compared = newest.map(|newest| Arc::clone(&newest.variables));
+        self.close_value();
+        self.statement_place = None;
         self.frame = Some(frame);
         self.is_paused = true;
         self.refusal = None;
@@ -645,10 +673,10 @@ impl VariablesService {
         self.rebuild(context);
     }
 
-    /// Makes the rows of both windows anew, and asks for the members that an open row still needs, unless an answer is awaited: one row comes after the other,
-    /// so that no more than one request holds up what the user does next (DEBUGRUN-027). Each answer comes here again.
-    fn rebuild(&mut self, context: &mut Context<'_, Self>) {
-        let mut missing = Vec::new();
+    /// Makes the rows of the box and of both windows anew, and asks for the members that an open row still needs, unless an answer is awaited: one row comes
+    /// after the other, so that no more than one request holds up what the user does next (DEBUGRUN-027). Each answer comes here again.
+    pub(crate) fn rebuild(&mut self, context: &mut Context<'_, Self>) {
+        let mut missing = self.rebuild_value();
         for kind in VariablesWindowKind::ALL {
             missing.extend(self.rebuild_view(kind));
         }
@@ -657,6 +685,7 @@ impl VariablesService {
             let first = self.shown.list(Some(id)).map_or(0, MemberList::fetched);
             self.ask(Some(id), set, (first, PART), context);
         }
+        self.wake_waiting();
         context.notify();
     }
 
@@ -704,13 +733,24 @@ impl VariablesService {
         self.search = None;
         let was_unknown = matches!(self.names, StatementNames::Unknown);
         let position = self.frame.as_ref().filter(|_| self.is_paused).and_then(|frame| Some((frame.path.clone()?, frame.statement)));
-        let searched = position.filter(|(_, statement)| statement.line > 0).and_then(|(path, statement)| self.search_in(&path, statement, context));
+        let position = position.filter(|(_, statement)| statement.line > 0);
+        if self.statement_place.is_none() {
+            self.statement_place = position.as_ref().and_then(|(path, statement)| self.place_in_text(path, *statement, context));
+        }
+        let searched = position.and_then(|(path, statement)| self.search_in(&path, statement, context));
         self.names = if searched.is_some() { StatementNames::Searching } else { StatementNames::Unknown };
         self.search = searched;
         // Typing in another document comes here too, and changes nothing then.
         if self.search.is_some() || !was_unknown {
             self.rebuild(context);
         }
+    }
+
+    /// Returns where the statement at `statement` of the file at `path` is in its open text, with the version of the text.
+    fn place_in_text(&self, path: &Path, statement: SourcePosition, app: &App) -> Option<(ByteOffset, TextVersion)> {
+        let entry = self.documents.read(app).find(path).filter(|entry| !entry.is_loading(app))?;
+        let text = entry.text_surface(app).ok().flatten()?.text_snapshot(app)?;
+        Some((statement.offset_in(&text)?, text.version()))
     }
 
     /// Returns the task that looks for the names of the statement at `statement` of the file at `path`, or `None` when no open document has its text.

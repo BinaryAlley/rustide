@@ -42,6 +42,8 @@ pub(crate) struct VariableRow {
     pub(crate) level: usize,
     /// What it shows.
     pub(crate) content: RowContent,
+    /// Whether that is a member of a value, and not a variable.
+    pub(crate) is_member: bool,
     /// Whether the value is another one than at the pause before (VARIABLES-006).
     pub(crate) is_changed: bool,
     /// Whether it is from an earlier pause, or the program runs (VARIABLES-007, VARIABLES-062).
@@ -78,7 +80,12 @@ impl VariableRowKey {
 impl VariableRow {
     /// Returns the row below the value `owner` that says `sentence`, with the key that `key` makes of the value.
     pub(crate) const fn sentence(key: VariableRowKey, level: usize, sentence: String) -> Self {
-        Self { key, level, content: RowContent::Sentence(sentence), is_changed: false, is_dimmed: false, is_expanded: None }
+        Self { key, level, content: RowContent::Sentence(sentence), is_member: false, is_changed: false, is_dimmed: false, is_expanded: None }
+    }
+
+    /// Returns whether there is something to do when the user opens or closes the row: it has something inside, or stands for further members.
+    pub(crate) const fn can_be_opened(&self) -> bool {
+        self.is_expanded.is_some() || matches!(self.key, VariableRowKey::More(_))
     }
 
     /// Returns the first `count` characters of the row in `column` as the windows and the states show them: in one line, and names and types without the marks

@@ -1,6 +1,6 @@
 [package]
 name = "rustide-variables-window"
-description = "The tool windows with the variables of a paused program, Locals and Autos: their names, values and types as a tree, with their toolbar and context menu."
+description = "The tool windows with the variables of a paused program, Locals and Autos: their names, values and types as a tree, with their toolbar and context menu; and the box with the value at the pointer."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,9 +9,11 @@ publish.workspace = true
 autotests = false
 
 [dependencies]
+async-channel.workspace = true
 gpui.workspace = true
 rustide-commands.workspace = true
 rustide-debug-adapter.workspace = true
+rustide-editor.workspace = true
 rustide-text.workspace = true
 rustide-theme.workspace = true
 rustide-user-interface.workspace = true
@@ -22,7 +24,10 @@ tracing.workspace = true
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
 rustide-debug-adapter = { workspace = true, features = ["fixtures"] }
+rustide-editor = { workspace = true, features = ["fixtures"] }
+rustide-editor-view.workspace = true
 rustide-user-interface = { workspace = true, features = ["fixtures"] }
+rustide-workspace = { workspace = true, features = ["fixtures"] }
 
 [[test]]
 name = "integration"

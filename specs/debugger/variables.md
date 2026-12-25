@@ -285,9 +285,9 @@ These say what VARIABLES-041 leaves open. All of it is decided (2026-12-25) wher
   box shows what Rustide has fetched for the current frame: every variable, and a member once the row that it is in was
   opened in this pause, in any window. A member that was not fetched has no value for the pointer. When the variables of
   the pause are still coming, the box waits for them. The command **Show Value** (`debug.show-value`) opens the box for the
-  name at the caret, as `edit.quick-info` does for the symbol while the program is paused, and fetches the members on the way to it, which can run
-  properties (VARIABLES-071). As it was asked for, its box always opens, and says why when
-  there is no value.
+  name at the caret, as `edit.quick-info` does for the symbol while the program is paused, and fetches the members on the
+  way to it, which can run properties (VARIABLES-071). As it was asked for, its box always opens, and says why when there
+  is no value.
 - **VARIABLES-104** (stage 1) — **What the box shows.** The row of the value with the triangle, the icon, the whole
   expression as its name, and the value, in the colors of Locals: red when it has changed, whole numbers in hexadecimal while
   that is on (VARIABLES-066). There are no headings and no column for the type. The triangle and a double click open and
@@ -303,7 +303,9 @@ These say what VARIABLES-041 leaves open. All of it is decided (2026-12-25) wher
   `window` for a row of the box. The commands that select and copy do not. `edit.close-quick-info` closes the box.
 - **VARIABLES-107** (stage 1) — **State** `debug.value-at-pointer`, a long one: `isShown`, `rows`, `rowCount`, `firstRow`,
   `message` and `isFetching` as in VARIABLES-070. An agent without Read Program Output gets only `withheld`, because
-  whether a name has a value is something that the program holds. `symbolInformation` (SYMINFO-032) stays `null` while the box shows a value.
+  whether a name has a value is something that the program holds. `symbolInformation` (SYMINFO-032) stays `null` while the
+  box shows a value.
+
 ## Measurements
 
 Sizes are screen pixels at 100%, measured on captures.

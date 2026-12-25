@@ -43,7 +43,7 @@ pub(crate) struct VariablesShell {
     /// The tool windows.
     docking: Entity<DockingService>,
     /// The documents, of which there are none.
-    documents: Entity<DocumentWell>,
+    pub(crate) documents: Entity<DocumentWell>,
 }
 
 impl VariablesShell {

@@ -5361,9 +5361,12 @@ dependencies = [
 name = "rustide-variables-window"
 version = "0.0.0"
 dependencies = [
+ "async-channel",
  "gpui",
  "rustide-commands",
  "rustide-debug-adapter",
+ "rustide-editor",
+ "rustide-editor-view",
  "rustide-text",
  "rustide-theme",
  "rustide-user-interface",

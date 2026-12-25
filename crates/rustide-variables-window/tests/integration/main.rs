@@ -1,5 +1,7 @@
 //! Integration tests for the public API of `rustide-variables-window`.
 
+mod value_at_pointer;
+mod value_shell;
 mod variables_commands;
 mod variables_of_pauses;
 mod variables_shell;

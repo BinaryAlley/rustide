@@ -1,6 +1,7 @@
 //! What stands in the columns of the windows (VARIABLES-002, VARIABLES-004, THEMEDARK-700).
 
-use rustide_theme::ThemeMetrics;
+use gpui::SharedString;
+use rustide_theme::{LogicalPixels, ThemeMetrics};
 use rustide_user_interface::{CellTone, ColumnListContent, ColumnWidth, ListCell, ListColumn, RowExpansion};
 
 use crate::{
@@ -28,11 +29,32 @@ pub(crate) fn variables_content(metrics: &ThemeMetrics) -> ColumnListContent<Var
     ColumnListContent {
         columns: VariableColumn::ALL.map(list_column).to_vec(),
         cells: |rows, position| rows.row(position).map_or_default(|row| VariableColumn::ALL.map(|column| cell(row, column, rows.is_hexadecimal())).to_vec()),
-        full_text: |rows, position, id| {
-            let column = VariableColumn::ALL.into_iter().find(|column| column.id() == id)?;
-            Some(rows.row(position)?.shown_text(column, rows.is_hexadecimal(), usize::MAX).into())
-        },
+        full_text,
     }
+}
+
+/// The columns of the box with the value at the pointer.
+const VALUE_COLUMNS: [VariableColumn; 2] = [VariableColumn::Name, VariableColumn::Value];
+
+/// Returns the columns of the box with the value at the pointer, the names as wide as `name_width`, and what it shows in them (VARIABLES-104).
+pub(crate) fn value_content(name_width: LogicalPixels) -> ColumnListContent<VariableRows> {
+    let list_column = |column: VariableColumn| ListColumn {
+        id: column.id(),
+        heading: column.heading(),
+        width: if column == VariableColumn::Name { ColumnWidth::Fixed(name_width) } else { ColumnWidth::Rest },
+        has_tooltip: true,
+    };
+    ColumnListContent {
+        columns: VALUE_COLUMNS.map(list_column).to_vec(),
+        cells: |rows, position| rows.row(position).map_or_default(|row| VALUE_COLUMNS.map(|column| cell(row, column, rows.is_hexadecimal())).to_vec()),
+        full_text,
+    }
+}
+
+/// Returns the whole text of the row at `position` of `rows` in the column `id`.
+fn full_text(rows: &VariableRows, position: usize, id: &'static str) -> Option<SharedString> {
+    let column = VariableColumn::ALL.into_iter().find(|column| column.id() == id)?;
+    Some(rows.row(position)?.shown_text(column, rows.is_hexadecimal(), usize::MAX).into())
 }
 
 /// Returns the cell of `row` in `column`.
@@ -54,10 +76,10 @@ fn cell(row: &VariableRow, column: VariableColumn, is_hexadecimal: bool) -> List
         None => RowExpansion::None,
     };
     let named = shown.in_tree(expansion).at_level(row.level);
-    match (is_sentence, row.level) {
+    match (is_sentence, row.is_member) {
         (true, _) => named,
-        (false, 0) => named.with_leading_icon("completion-local"),
+        (false, false) => named.with_leading_icon("completion-local"),
         // The debugger does not tell a property from a field (VARIABLES-065).
-        (false, _) => named.with_leading_icon("completion-field"),
+        (false, true) => named.with_leading_icon("completion-field"),
     }
 }

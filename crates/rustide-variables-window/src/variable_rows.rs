@@ -5,6 +5,7 @@ use std::{
     sync::Arc,
 };
 
+use rustide_debug_adapter::DebuggedVariable;
 use rustide_user_interface::ListRows;
 
 use crate::{
@@ -68,19 +69,25 @@ impl RowBuilder<'_> {
             if owner.is_none() && self.source.names.is_some_and(|names| !names.contains(&variable.name)) {
                 continue;
             }
-            let parts = self.source.expanded.get(id).copied();
-            let before = self.source.compared.filter(|_| !is_old).and_then(|compared| compared.node(*id));
-            self.rows.push(VariableRow {
-                key: VariableRowKey::Variable(*id),
-                level,
-                content: RowContent::Variable(Arc::clone(variable)),
-                is_changed: before.is_some_and(|known| known.value != variable.value),
-                is_dimmed: is_old || !self.source.is_paused,
-                is_expanded: variable.members.map(|_| parts.is_some()),
-            });
-            if let Some(wanted) = parts.filter(|_| variable.members.is_some()) {
-                self.add_members(variables, *id, wanted, (level.saturating_add(1), is_old));
-            }
+            self.add_variable(variables, (*id, variable), owner.is_some(), (level, is_old));
+        }
+    }
+
+    /// Adds the row of `shown`, which is the variable or member `id` of `variables`, at the level `level`, and what is open below it.
+    fn add_variable(&mut self, variables: &PauseVariables, (id, shown): (NodeId, &Arc<DebuggedVariable>), is_member: bool, (level, is_old): (usize, bool)) {
+        let parts = self.source.expanded.get(&id).copied();
+        let before = self.source.compared.filter(|_| !is_old).and_then(|compared| compared.node(id));
+        self.rows.push(VariableRow {
+            key: VariableRowKey::Variable(id),
+            level,
+            content: RowContent::Variable(Arc::clone(shown)),
+            is_member,
+            is_changed: before.is_some_and(|known| known.value != shown.value),
+            is_dimmed: is_old || !self.source.is_paused,
+            is_expanded: shown.members.map(|_| parts.is_some()),
+        });
+        if let Some(wanted) = parts.filter(|_| shown.members.is_some()) {
+            self.add_members(variables, id, wanted, (level.saturating_add(1), is_old));
         }
     }
 
@@ -122,6 +129,23 @@ impl VariableRows {
             builder.rows.push(VariableRow { is_dimmed: !source.is_paused, ..VariableRow::sentence(VariableRowKey::FrameNote, 0, sentence) });
         }
         (Self::placed(builder.rows, source.is_hexadecimal), builder.missing)
+    }
+
+    /// Returns the row of the variable or member `id` of `source` with what is open below it, and the open values among them of which members have to be
+    /// fetched. The row is called `label`, which is how the text names it (VARIABLES-104).
+    pub(crate) fn of_value(source: RowSource<'_>, id: NodeId, label: &str) -> (Self, Vec<NodeId>) {
+        let mut builder = RowBuilder { source, rows: Vec::new(), missing: Vec::new() };
+        if let Some(variable) = source.shown.node(id) {
+            let is_member = source.shown.list(None).is_none_or(|frame| !frame.ids.contains(&id));
+            let called_so = Arc::new(DebuggedVariable { name: label.to_owned(), ..(**variable).clone() });
+            builder.add_variable(source.shown, (id, &called_so), is_member, (0, false));
+        }
+        (Self::placed(builder.rows, source.is_hexadecimal), builder.missing)
+    }
+
+    /// Returns whether `other` are these rows, and not only rows that look the same.
+    pub(crate) fn is_same(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
     }
 
     /// Returns the same rows, all of them dimmed.

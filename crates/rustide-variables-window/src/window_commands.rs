@@ -13,6 +13,7 @@ use rustide_user_interface::{
 
 use crate::{
     variable_column::{VariableColumn, arranged_columns},
+    variables_list::VariablesList,
     variables_service::{HEXADECIMAL, VariablesService},
     variables_window_kind::VariablesWindowKind,
 };
@@ -79,7 +80,15 @@ const WINDOW_PARAMETER: CommandParameter = CommandParameter {
 /// The argument that names a row.
 const ROW_PARAMETER: CommandParameter = CommandParameter {
     name: "row",
-    description: "The id of a row, as the state debug.locals or debug.autos has it. It has to be given.",
+    description: "The id of a row, as the state debug.locals, debug.autos or debug.value-at-pointer has it. It has to be given.",
+    kind: ParameterKind::Text,
+    is_required: false,
+};
+
+/// The argument that names a window or the box, for the command that opens rows of both.
+const LIST_PARAMETER: CommandParameter = CommandParameter {
+    name: "window",
+    description: "Where the row is: locals or autos, or value for the box with the value at the pointer. Without it, the window that was used last.",
     kind: ParameterKind::Text,
     is_required: false,
 };
@@ -88,7 +97,7 @@ const ROW_PARAMETER: CommandParameter = CommandParameter {
 const WINDOW_PARAMETERS: &[CommandParameter] = &[WINDOW_PARAMETER];
 
 /// The inputs of [`TOGGLE_ROW`].
-const ROW_PARAMETERS: &[CommandParameter] = &[ROW_PARAMETER, WINDOW_PARAMETER];
+const ROW_PARAMETERS: &[CommandParameter] = &[ROW_PARAMETER, LIST_PARAMETER];
 
 /// The inputs of [`SELECT_ROW`].
 const SELECT_PARAMETERS: &[CommandParameter] = &[
@@ -170,7 +179,16 @@ fn register_row_commands(app: &mut App, service: &Entity<VariablesService>) -> R
     });
     let select_command = Command::new(SELECT_ROW, "Select Variable").with_parameters(SELECT_PARAMETERS).with_agent_access(READS_PROGRAM);
     CommandDispatcher::register(app, select_command, Some(select))?;
-    let toggle = acting(service, |this, kind, arguments, context| this.toggle(kind, row_argument(arguments)?, context));
+    let toggled = service.clone();
+    let toggle: CommandHandler = Rc::new(move |arguments, handler_app| {
+        toggled.update(handler_app, |this, context| {
+            let list = match arguments.get("window") {
+                Some(name) => VariablesList::from_name(name).ok_or_else(|| format!("window must be locals, autos or value, not \"{name}\"."))?,
+                None => this.last_used().into(),
+            };
+            this.toggle(list, row_argument(arguments)?, context)
+        })
+    });
     let toggle_command = Command::new(TOGGLE_ROW, "Open or Close Variable").with_parameters(ROW_PARAMETERS).with_agent_access(RUNS_AND_READS_PROGRAM);
     CommandDispatcher::register(app, toggle_command, Some(toggle))?;
     let collapse = acting(service, |this, kind, _, context| this.collapse_parent(kind, context));
