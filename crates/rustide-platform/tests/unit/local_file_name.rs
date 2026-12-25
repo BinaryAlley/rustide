@@ -1,8 +1,8 @@
-//! Unit tests for [`can_be_local_file`] and [`is_device_name`]. They look at names only; no path is opened.
+//! Unit tests for [`can_be_local_file`], [`has_ordinary_file_name`] and [`is_device_name`]. They look at names only; no path is opened.
 
 use std::path::Path;
 
-use crate::local_file_name::{can_be_local_file, is_device_name};
+use crate::local_file_name::{can_be_local_file, has_ordinary_file_name, is_device_name};
 
 /// Covers FILEOP-075 and DEBUGRUN-081: the names that Windows keeps for devices, in any letter case and with any extension, and nothing that only begins like
 /// one.
@@ -69,6 +69,21 @@ fn can_be_local_file_when_called_should_take_absolute_paths_only() {
 
         // Assert
         assert_eq!(can_be, expected, "{path}");
+    }
+}
+
+/// Covers FILECMD-052: only Windows keeps names for devices and parts of files. What stands before the last name does not count, nor where the path is.
+#[test]
+fn has_ordinary_file_name_when_called_should_refuse_devices_and_parts_of_files_on_windows_only() {
+    let everywhere = [("shop/new.txt", true), ("//server/share/new.txt", true), ("shop/Console.cs", true), ("", false), ("/", false), ("shop/..", false)];
+    let kept_by_windows = ["shop/NUL", "shop/nul.txt", "shop/com1", "shop/new.txt:hidden", "shop/new.txt::$DATA"].map(|path| (path, !cfg!(windows)));
+
+    for (path, expected) in everywhere.into_iter().chain(kept_by_windows) {
+        // Act
+        let is_ordinary = has_ordinary_file_name(Path::new(path));
+
+        // Assert
+        assert_eq!(is_ordinary, expected, "{path}");
     }
 }
 

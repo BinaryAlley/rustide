@@ -12,7 +12,7 @@ use tempfile::TempDir;
 use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_COMPRESSED;
 
 use super::open_without_writers;
-use crate::{SavesFolder, write_whole_file_through};
+use crate::{SavesFolder, write_whole_file, write_whole_file_through};
 
 /// Returns a folder with the folder `inner` for files and the folder for temporary files, which is returned too, with the path of `inner`.
 ///
@@ -36,6 +36,29 @@ fn run(program: &str, path: &Path, arguments: &[&str]) -> bool {
 /// Returns how many entries the folder at `path` has.
 fn entry_count(path: &Path) -> Option<usize> {
     fs::read_dir(path).map(Iterator::count).ok()
+}
+
+/// Covers FILECMD-038 and FILECMD-052: a name behind a colon is that of a part of a file. Nothing is written there, whoever saves, and nothing stays of the
+/// save: no temporary file, no empty file and no hidden part.
+#[test]
+fn write_whole_file_when_the_name_is_that_of_a_part_of_a_file_should_leave_nothing_behind() {
+    for name in ["there.txt:hidden", "new.txt:hidden", "new.txt::$DATA", "there.txt:hidden:$DATA"] {
+        for is_through_folder in [false, true] {
+            // Arrange
+            let (_root, saves, inner) = folders().expect("the folders can be created");
+            fs::write(inner.join("there.txt"), "theirs").expect("the file can be written");
+            let path = inner.join(name);
+
+            // Act
+            let outcome = if is_through_folder { write_whole_file_through(&saves, &path, b"new") } else { write_whole_file(&path, b"new") };
+
+            // Assert
+            assert_eq!(outcome.err().map(|error| error.kind()), Some(io::ErrorKind::InvalidFilename), "{name}, {is_through_folder}");
+            assert_eq!((entry_count(saves.path()), entry_count(&inner)), (Some(0), Some(1)), "{name}, {is_through_folder}");
+            assert_eq!(fs::read_to_string(inner.join("there.txt")).ok().as_deref(), Some("theirs"), "{name}, {is_through_folder}");
+            assert!(fs::read(inner.join("there.txt:hidden")).is_err(), "{name}, {is_through_folder}");
+        }
+    }
 }
 
 /// Covers FILECMD-044: nobody can give a file the access rights of a folder whose rights they may not read, but the system does when the file is made there.

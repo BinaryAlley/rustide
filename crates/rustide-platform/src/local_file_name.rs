@@ -45,6 +45,18 @@ pub fn can_be_local_file(path: &Path) -> bool {
     !cfg!(windows) || path.components().all(|component| !matches!(component, Component::Normal(name) if is_kept_by_windows(&name.to_string_lossy())))
 }
 
+/// Returns whether the last name in `path` can be that of an ordinary file, for a path that somebody wants to write a new file to. It goes by the name alone.
+/// On Windows a device has no such name, and neither has a part of a file, which is named behind a colon (FILECMD-052). Elsewhere every name is an ordinary
+/// one.
+pub fn has_ordinary_file_name(path: &Path) -> bool {
+    path.file_name().is_some_and(|name| !cfg!(windows) || !is_kept_by_windows(&name.to_string_lossy()))
+}
+
+/// Returns whether the last name in `path` is that of a part of a file, a stream of Windows.
+pub(crate) fn names_part_of_file(path: &Path) -> bool {
+    cfg!(windows) && path.file_name().is_some_and(|name| name.to_string_lossy().contains(':'))
+}
+
 /// Returns whether Windows takes `name`, a part of a path, for something else than the name of a file or folder: a device, a stream of a file, which is named
 /// behind a colon, or more than one part. After `\\?\` only `\` parts the names, so one can hold slashes, and even the whole path of a server.
 pub(crate) fn is_kept_by_windows(name: &str) -> bool {

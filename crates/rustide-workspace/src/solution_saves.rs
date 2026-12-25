@@ -2,7 +2,9 @@
 
 use std::{fs, io, path::Path};
 
-use rustide_platform::{PathDestination, SavesFolder, replace_whole_file, write_whole_file, write_whole_file_through};
+use rustide_platform::{
+    CheckedSave, ExpectedFile, PathDestination, SavesFolder, replace_whole_file, write_whole_file, write_whole_file_if_allowed, write_whole_file_through,
+};
 use rustide_text::{EncodingDetection, TextEncoding};
 
 use crate::{
@@ -85,29 +87,50 @@ impl SolutionSaves {
     /// Returns [`TextFileError::Unreadable`] when nobody can say what is there, such as when it is a folder or another program holds the file, and what
     /// [`Self::write`] returns. Then it is as it was.
     pub fn save(&self, path: &Path, (text, encoding): (&str, TextEncoding), known: &[FileFingerprint]) -> Result<FileSave, TextFileError> {
+        self.save_if_allowed(path, (text, encoding), known, &|_| Ok(()))
+    }
+
+    /// Does what [`Self::save`] does, and asks `check` right before the new text is put in place, or counts as saved because the file holds it already. It gets
+    /// whether a file is replaced, and returns why the file may not be written any more, if so (FILECMD-052).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TextFileError::Unwritable`] with the reason of `check`, and what [`Self::save`] returns. Then the file is as it was.
+    pub fn save_if_allowed(
+        &self,
+        path: &Path,
+        (text, encoding): (&str, TextEncoding),
+        known: &[FileFingerprint],
+        check: &dyn Fn(bool) -> Result<(), String>,
+    ) -> Result<FileSave, TextFileError> {
         let content = encoded(path, text, encoding)?;
+        let refused = |reason: String| TextFileError::Unwritable { path: path.to_path_buf(), reason };
         loop {
             let present = match fs::read(path) {
-                Ok(present) => present,
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                    path.parent().map_or(Ok(()), fs::create_dir_all).map_err(|cause| unwritable(path, &cause))?;
-                    self.write_content(path, &content)?;
-                    return Ok(FileSave::Saved(FileFingerprint::of(&content)));
-                }
+                Ok(present) => Some(present),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => None,
                 Err(error) => return Err(TextFileError::Unreadable { path: path.to_path_buf(), reason: error.to_string() }),
             };
-            let fingerprint = FileFingerprint::of(&present);
-            if present == content {
-                return Ok(FileSave::Saved(fingerprint));
+            if let Some(bytes) = &present {
+                let fingerprint = FileFingerprint::of(bytes);
+                if *bytes == content {
+                    return check(false).map(|()| FileSave::Saved(fingerprint)).map_err(refused);
+                }
+                if !known.contains(&fingerprint) {
+                    return Ok(FileSave::Changed(fingerprint));
+                }
+            } else {
+                path.parent().map_or(Ok(()), fs::create_dir_all).map_err(|cause| unwritable(path, &cause))?;
             }
-            if !known.contains(&fingerprint) {
-                return Ok(FileSave::Changed(fingerprint));
-            }
+            let expected = present.as_deref().map_or(ExpectedFile::Nothing, ExpectedFile::Holding);
             let _writing = self.note(path);
-            if replace_whole_file(self.folder_for(path), path, (&present, &content)).map_err(|error| unwritable(path, &error))? {
-                return Ok(FileSave::Saved(FileFingerprint::of(&content)));
+            let saved = write_whole_file_if_allowed(self.folder_for(path), path, &content, expected, &|| check(present.is_some()));
+            match saved.map_err(|error| unwritable(path, &error))? {
+                CheckedSave::InPlace => return Ok(FileSave::Saved(FileFingerprint::of(&content))),
+                // Another program has changed the file while the new text was on its way, so what is there now decides.
+                CheckedSave::Unexpected => {}
+                CheckedSave::Refused(reason) => return Err(refused(reason)),
             }
-            // Another program has changed the file while the new text was on its way, so what is there now decides.
         }
     }
 

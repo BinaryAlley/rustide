@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::{FileVersion, PathDestination, SavesFolder, saves_folder::place_below, temporary_file::TemporaryFile};
+use crate::{FileVersion, PathDestination, SavesFolder, local_file_name::names_part_of_file, saves_folder::place_below, temporary_file::TemporaryFile};
 
 #[cfg(windows)]
 mod access_rights;
@@ -19,6 +19,44 @@ pub(crate) mod windows;
 pub(crate) use crate::whole_file::unix as system;
 #[cfg(windows)]
 pub(crate) use crate::whole_file::windows as system;
+
+/// What has to be where a file goes, right before it is put there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExpectedFile<'content> {
+    /// A file with any content, or nothing.
+    Anything,
+    /// Nothing.
+    Nothing,
+    /// A file that holds this.
+    Holding(&'content [u8]),
+}
+
+/// How a save ended that could be called off until the end ([`write_whole_file_if_allowed`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CheckedSave {
+    /// The new file is in its place.
+    InPlace,
+    /// Something else than the expected is there. Everything is as it was.
+    Unexpected,
+    /// The last check refused it, for this reason. Everything is as it was.
+    Refused(String),
+}
+
+/// What decides at the end of a save, once the new content is on the disk, whether it takes its place.
+#[derive(Clone, Copy)]
+struct LastLook<'look> {
+    /// What has to be there.
+    expected: ExpectedFile<'look>,
+    /// Returns why the file may not be written any more, if so.
+    check: &'look dyn Fn() -> Result<(), String>,
+}
+
+impl<'look> LastLook<'look> {
+    /// Returns the look of a save that nothing but the content `expected` can call off.
+    const fn at(expected: ExpectedFile<'look>) -> Self {
+        Self { expected, check: &|| Ok(()) }
+    }
+}
 
 /// Gives the file at `path` the content `content`, or creates it. This blocks, so it belongs on a background thread.
 ///
@@ -36,10 +74,10 @@ pub(crate) use crate::whole_file::windows as system;
 ///
 /// # Errors
 ///
-/// Returns why the file could not be written: it is protected against writing, it is something else than a file, its links lead to each other, the disk does
-/// not give back what was written, or what the operating system reported. Then everything is as it was.
+/// Returns why the file could not be written: it is protected against writing, it is something else than a file, its name is that of a part of a file on
+/// Windows, its links lead to each other, the disk does not give back what was written, or what the operating system reported. Then everything is as it was.
 pub fn write_whole_file(path: &Path, content: &[u8]) -> io::Result<()> {
-    save(None, path, (content, None)).map(drop)
+    save(None, path, content, LastLook::at(ExpectedFile::Anything)).map(drop)
 }
 
 /// Does what [`write_whole_file`] does, with the temporary file in `saves` when the file is in its root or below it. Elsewhere, in Git's own data and in the
@@ -51,7 +89,7 @@ pub fn write_whole_file(path: &Path, content: &[u8]) -> io::Result<()> {
 ///
 /// Returns what [`write_whole_file`] returns.
 pub fn write_whole_file_through(saves: &SavesFolder, path: &Path, content: &[u8]) -> io::Result<()> {
-    save(Some(saves), path, (content, None)).map(drop)
+    save(Some(saves), path, content, LastLook::at(ExpectedFile::Anything)).map(drop)
 }
 
 /// Does what [`write_whole_file_through`] does, or [`write_whole_file`] without `saves`, but only when the file still holds `expected` once the new content is
@@ -64,7 +102,27 @@ pub fn write_whole_file_through(saves: &SavesFolder, path: &Path, content: &[u8]
 ///
 /// Returns what [`write_whole_file`] returns.
 pub fn replace_whole_file(saves: Option<&SavesFolder>, path: &Path, (expected, content): (&[u8], &[u8])) -> io::Result<bool> {
-    save(saves, path, (content, Some(expected)))
+    save(saves, path, content, LastLook::at(ExpectedFile::Holding(expected))).map(|saved| saved == CheckedSave::InPlace)
+}
+
+/// Does what [`write_whole_file_through`] does, or [`write_whole_file`] without `saves`, but asks again once the new content is on the disk, right before it
+/// takes its place: only while `expected` is there, and `check` returns no reason against it, is the file written. Otherwise everything is as it was. What
+/// `check` asks can change on other threads until then, such as what an agent may do (FILECMD-052).
+///
+/// What [`replace_whole_file`] says about others who write the file at the same moment holds here too. A file that somebody makes where there was nothing can
+/// be replaced only in the moment between that look and the renaming, which is too short to notice.
+///
+/// # Errors
+///
+/// Returns what [`write_whole_file`] returns.
+pub fn write_whole_file_if_allowed(
+    saves: Option<&SavesFolder>,
+    path: &Path,
+    content: &[u8],
+    expected: ExpectedFile<'_>,
+    check: &dyn Fn() -> Result<(), String>,
+) -> io::Result<CheckedSave> {
+    save(saves, path, content, LastLook { expected, check })
 }
 
 /// Puts a new file with the content `content` at `path`, in place of one that is there, for a file of Rustide's own that it can do without.
@@ -81,20 +139,19 @@ pub fn put_whole_file(path: &Path, content: &[u8]) -> io::Result<()> {
     temporary.put_in_place(path)
 }
 
-/// Gives the file at `path` the content `content`, with the temporary file in `saves` if possible, and if `expected` is given only when the file still holds
-/// that. Returns whether it did.
+/// Gives the file at `path` the content `content`, with the temporary file in `saves` if possible, unless `look` calls it off at the end.
 ///
 /// # Errors
 ///
 /// Returns why the file could not be written. Then everything is as it was.
-fn save(saves: Option<&SavesFolder>, path: &Path, (content, expected): (&[u8], Option<&[u8]>)) -> io::Result<bool> {
+fn save(saves: Option<&SavesFolder>, path: &Path, content: &[u8], look: LastLook<'_>) -> io::Result<CheckedSave> {
     let running = RunningSave::start(path, content, saves)?;
     let is_in_folder = saves.is_some_and(|folder| running.temporary.path().starts_with(folder.path()));
-    match running.finish(content, expected) {
+    match running.finish(content, look) {
         // A save that fails has changed nothing and left nothing, so it can begin anew.
         Err(error) if is_in_folder => {
             tracing::debug!(%error, path = %path.display(), "a file is saved again with the temporary file beside it");
-            save(None, path, (content, expected))
+            save(None, path, content, look)
         }
         finished => finished,
     }
@@ -120,6 +177,10 @@ impl RunningSave {
     /// Returns why the file cannot be written, as far as that is known by now.
     pub(crate) fn start(path: &Path, content: &[u8], saves: Option<&SavesFolder>) -> io::Result<Self> {
         let target = file_behind_links(path)?;
+        // Windows would take what comes before the colon in the name of the temporary file for that of another file, which nobody would delete.
+        if names_part_of_file(&target) {
+            return Err(io::Error::new(io::ErrorKind::InvalidFilename, "a name with a colon is that of a part of a file"));
+        }
         let (earlier, old) = match fs::metadata(&target) {
             Ok(metadata) => {
                 check_is_writable_file(&metadata)?;
@@ -171,23 +232,35 @@ impl RunningSave {
         self.temporary.release()
     }
 
-    /// Takes all steps that are left, the last one only when the file holds `expected`, if that is given. Returns whether the new file is in place.
+    /// Takes all steps that are left, the last one only when `look` finds nothing against it.
     ///
     /// # Errors
     ///
     /// Returns why one of them was not possible.
-    fn finish(mut self, content: &[u8], expected: Option<&[u8]>) -> io::Result<bool> {
+    fn finish(mut self, content: &[u8], look: LastLook<'_>) -> io::Result<CheckedSave> {
         self.write(content)?;
         self.mark_complete(content)?;
-        if let Some(wanted) = expected {
-            let Some(unchanged) = open_if_it_holds(&self.target, wanted)? else { return Ok(false) };
-            self.temporary.put_in_place_of(unchanged, &self.target)?;
-        } else {
-            self.temporary.put_in_place(&self.target)?;
+        let unchanged = match look.expected {
+            ExpectedFile::Holding(wanted) => {
+                let Some(file) = open_if_it_holds(&self.target, wanted)? else { return Ok(CheckedSave::Unexpected) };
+                Some(file)
+            }
+            ExpectedFile::Anything | ExpectedFile::Nothing => None,
+        };
+        if let Err(reason) = (look.check)() {
+            return Ok(CheckedSave::Refused(reason));
+        }
+        // This takes no time, unlike reading a file, so it comes last.
+        if look.expected == ExpectedFile::Nothing && self.target.try_exists()? {
+            return Ok(CheckedSave::Unexpected);
+        }
+        match unchanged {
+            Some(file) => self.temporary.put_in_place_of(file, &self.target)?,
+            None => self.temporary.put_in_place(&self.target)?,
         }
         #[cfg(unix)]
         system::sync_folder_of(&self.target);
-        Ok(true)
+        Ok(CheckedSave::InPlace)
     }
 }
 

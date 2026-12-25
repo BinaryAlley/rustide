@@ -1,6 +1,7 @@
 //! Unit tests for [`SolutionSaves`].
 
 use std::{
+    cell::RefCell,
     ffi::OsString,
     fs, io,
     path::{Path, PathBuf},
@@ -200,6 +201,55 @@ fn save_when_the_file_is_there_should_write_over_a_known_content_only() {
         assert_eq!(saved, Ok(outcome), "{case}");
         assert_eq!(fs::read_to_string(&path).ok().as_deref(), Some(after), "{case}");
     }
+}
+
+/// Covers FILECMD-052: right before a file is put in place it is asked whether that is still allowed, and whether a file is replaced is told. After a refusal
+/// everything is as it was, also when the file holds the text already.
+#[test]
+fn save_if_allowed_when_it_is_refused_at_the_end_should_change_nothing_and_say_why() {
+    let old = FileFingerprint::of(b"old");
+    for (present, is_replacing, saved) in [(None, false, "new"), (Some("old"), true, "new"), (Some("new"), false, "new")] {
+        for is_allowed in [true, false] {
+            // Arrange
+            let (_folder, shop) = folder_with_shop().expect("the files can be written");
+            let path = shop.join("b.txt");
+            if let Some(text) = present {
+                fs::write(&path, text).expect("the file can be written");
+            }
+            let asked = RefCell::new(Vec::new());
+            let check = |replacing: bool| {
+                asked.borrow_mut().push(replacing);
+                if is_allowed { Ok(()) } else { Err("switched off".to_owned()) }
+            };
+
+            // Act
+            let outcome = SolutionSaves::new(&shop.join("Shop.slnx")).save_if_allowed(&path, ("new", TextEncoding::Utf8), &[old], &check);
+
+            // Assert
+            let refusal = TextFileError::Unwritable { path: path.clone(), reason: "switched off".to_owned() };
+            let (expected, text) = if is_allowed { (Ok(FileSave::Saved(FileFingerprint::of(b"new"))), Some(saved)) } else { (Err(refusal), present) };
+            assert_eq!(outcome, expected, "{present:?}, {is_allowed}");
+            assert_eq!(fs::read_to_string(&path).ok().as_deref(), text, "{present:?}, {is_allowed}");
+            assert_eq!(asked.into_inner(), [is_replacing], "{present:?}, {is_allowed}");
+            assert_eq!(names_in(&shop.join(".rt").join("saves")), Vec::<OsString>::new(), "{present:?}, {is_allowed}");
+        }
+    }
+}
+
+/// Covers OUTSIDE-040 for a file that another program makes while a new one is on its way: it is not written over, since nobody knew of it.
+#[test]
+fn save_if_allowed_when_a_file_appears_at_the_end_should_leave_it_alone() {
+    // Arrange
+    let (_folder, shop) = folder_with_shop().expect("the files can be written");
+    let path = shop.join("b.txt");
+    let check = |_: bool| fs::write(&path, "theirs").map_err(|error| error.to_string());
+
+    // Act
+    let outcome = SolutionSaves::new(&shop.join("Shop.slnx")).save_if_allowed(&path, ("new", TextEncoding::Utf8), &[], &check);
+
+    // Assert
+    assert_eq!(outcome, Ok(FileSave::Changed(FileFingerprint::of(b"theirs"))));
+    assert_eq!(fs::read_to_string(&path).ok().as_deref(), Some("theirs"));
 }
 
 /// Covers OUTSIDE-031: a file that is gone is written again with its folders, whatever is known of it.

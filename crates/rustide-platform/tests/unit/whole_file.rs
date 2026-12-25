@@ -1,7 +1,10 @@
-//! Unit tests for [`write_whole_file`] and [`replace_whole_file`]. What a file keeps, and links to files, are tested through `TextFile` in `rustide-workspace`.
+//! Unit tests for [`write_whole_file`], [`replace_whole_file`] and [`write_whole_file_if_allowed`]. What a file keeps, and links to files, are tested through
+//! `TextFile` in `rustide-workspace`.
 
 use std::{
+    cell::Cell,
     fs, io,
+    path::Path,
     sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -11,7 +14,7 @@ use std::{
     time::Duration,
 };
 
-use crate::{SavesFolder, replace_whole_file, write_whole_file};
+use crate::{CheckedSave, ExpectedFile, SavesFolder, replace_whole_file, write_whole_file, write_whole_file_if_allowed};
 
 /// How long a test waits for the threads it started before it fails. They never make a test wait this long.
 const PATIENCE: Duration = Duration::from_secs(20);
@@ -133,6 +136,59 @@ fn replace_whole_file_when_called_should_write_only_over_the_expected_content() 
             assert_eq!(result.ok(), Some(expected_result), "{current:?}, {has_saves_folder}");
             assert_eq!(fs::read_to_string(&path).ok().as_deref(), expected_text, "{current:?}, {has_saves_folder}");
             assert_eq!(names(), before, "{current:?}, {has_saves_folder}");
+        }
+    }
+}
+
+/// Covers FILECMD-052: whether the file may still be written is asked once, when all of the new content is on the disk already. A refusal, and a file that
+/// appears at the last moment, leave everything as it was, wherever the temporary file is.
+#[test]
+fn write_whole_file_if_allowed_when_asked_at_the_end_should_write_only_what_is_still_allowed() {
+    let refused = || CheckedSave::Refused("switched off".to_owned());
+    let cases = [
+        ("allowed", None, ExpectedFile::Nothing, CheckedSave::InPlace, Some("new")),
+        ("allowed", Some("old"), ExpectedFile::Holding(b"old"), CheckedSave::InPlace, Some("new")),
+        ("allowed", Some("old"), ExpectedFile::Anything, CheckedSave::InPlace, Some("new")),
+        ("allowed", Some("old"), ExpectedFile::Nothing, CheckedSave::Unexpected, Some("old")),
+        ("refused", None, ExpectedFile::Nothing, refused(), None),
+        ("refused", Some("old"), ExpectedFile::Holding(b"old"), refused(), Some("old")),
+        ("a file appears", None, ExpectedFile::Nothing, CheckedSave::Unexpected, Some("theirs")),
+        ("allowed", None, ExpectedFile::Holding(b"old"), CheckedSave::Unexpected, None),
+    ];
+    for (case, current, expected, outcome, text) in cases {
+        for has_saves_folder in [false, true] {
+            // Arrange
+            let folder = tempfile::tempdir().expect("a temporary folder can be created");
+            let saves_path = folder.path().join(".rt").join("saves");
+            fs::create_dir_all(&saves_path).expect("the folder can be created");
+            let saves = SavesFolder::new(folder.path(), &saves_path);
+            let path = folder.path().join("notes.txt");
+            if let Some(present) = current {
+                fs::write(&path, present).expect("the file can be written");
+            }
+            let place = if has_saves_folder { saves_path.as_path() } else { folder.path() };
+            let has_written_new = Cell::new(None);
+            let check = || {
+                let entries = fs::read_dir(place).into_iter().flatten().flatten().map(|entry| entry.path());
+                let is_on_disk = entries.filter(|other| *other != path).any(|other| fs::read(other).is_ok_and(|content| content == b"new"));
+                assert_eq!(has_written_new.replace(Some(is_on_disk)), None, "{case}: it is asked once");
+                match case {
+                    "refused" => Err("switched off".to_owned()),
+                    "a file appears" => fs::write(&path, "theirs").map_err(|error| error.to_string()),
+                    _ => Ok(()),
+                }
+            };
+
+            // Act
+            let result = write_whole_file_if_allowed(has_saves_folder.then_some(&saves), &path, b"new", expected, &check);
+
+            // Assert
+            let message = format!("{case}, {current:?}, {expected:?}, {has_saves_folder}");
+            assert_eq!(result.ok(), Some(outcome.clone()), "{message}");
+            assert_eq!(fs::read_to_string(&path).ok().as_deref(), text, "{message}");
+            assert!(has_written_new.get().is_none_or(|is_on_disk| is_on_disk), "{message}: it was asked before the content was written");
+            let count = |at: &Path| fs::read_dir(at).map_or(0, Iterator::count);
+            assert_eq!((count(folder.path()), count(&saves_path)), (1 + usize::from(text.is_some()), 0), "{message}");
         }
     }
 }
