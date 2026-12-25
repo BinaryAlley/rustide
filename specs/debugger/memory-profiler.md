@@ -494,8 +494,10 @@ Each stage is useful by itself.
   from a file (decision; as `rustide-process-diagnostics` does). Every place and length is checked against the size of the
   file before it is used, every number of an object or a type against how many there are; the starts of references must
   rise, and the tree of dominators must have no circle. Limits: 1,000 million objects, 4,000 million references, 1 million
-  types, 4,096 characters for a name, 4 MB for one block of events. Beyond them the file is refused, or the snapshot ends,
-  with a line that says which limit it was. Memory is taken only for bytes that are there. All objects together have at most 2^62 bytes.
+  types, 4 MB for one block of events. Beyond them the file is refused, or the snapshot ends, with a line that says which
+  limit it was. The name of a type or of a static field has at most 4,096 characters. A longer one does not end the
+  snapshot: it is cut to that length, and its last character is then `…`. A file with a longer one is refused (decision).
+  Memory is taken only for bytes that are there. All objects together have at most 2^62 bytes.
   A reference to an address where no object begins is left out and counted. It does not make the snapshot incomplete, but the
   snapshot says how many there were (decision).
 - **MEMPROF-125** (stage 1) — **Too little memory**: before the dominators Rustide compares what they need with what is free. If
