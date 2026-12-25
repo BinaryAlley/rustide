@@ -10,20 +10,22 @@ autotests = false
 
 [features]
 # Exposes the `fixtures` module to other crates' tests.
-fixtures = ["dep:parking_lot"]
+fixtures = []
 
 [dependencies]
 async-channel.workspace = true
-parking_lot = { workspace = true, optional = true }
+getrandom.workspace = true
+parking_lot.workspace = true
+rustide-platform.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
+tracing.workspace = true
 
 [dev-dependencies]
-parking_lot.workspace = true
 proptest.workspace = true
 rustide-debug-console = { workspace = true, features = ["fixtures"] }
 rustide-platform = { workspace = true, features = ["fixtures"] }
-serde_json.workspace = true
 
 [[test]]
 name = "integration"

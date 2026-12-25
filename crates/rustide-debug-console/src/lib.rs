@@ -7,11 +7,13 @@ mod console_conversation;
 mod console_event;
 mod console_gate;
 mod console_limits;
+mod console_link;
 mod console_screen;
 mod console_secret;
 mod console_server;
 mod console_window;
 mod error;
+mod expected_secrets;
 #[cfg(any(test, feature = "fixtures"))]
 #[path = "../tests/fixtures/fixtures.rs"]
 pub mod fixtures;
@@ -29,7 +31,7 @@ pub use console_secret::ConsoleSecret;
 pub use console_server::ConsoleServer;
 pub use console_window::ConsoleWindow;
 pub use error::ConsoleError;
-pub use hook_environment::hook_environment;
+pub use hook_environment::{CONSOLE_PIPE_VARIABLE, CONSOLE_PROCESS_VARIABLE, CONSOLE_SECRET_VARIABLE, STARTUP_HOOKS_VARIABLE, hook_environment};
 pub use hook_step::HookStep;
 pub use message_from_console::MessageFromConsole;
 pub use message_to_console_host::MessageToConsoleHost;

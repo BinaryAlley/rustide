@@ -4,6 +4,9 @@ use std::fmt;
 
 use crate::ConsoleError;
 
+/// How many random bytes a secret has.
+const SECRET_LENGTH: usize = 32;
+
 /// What the console host or the startup hook shows to prove that it is the one of this window (DEBUGRUN-146). Its debugging form does not tell it.
 #[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(transparent)]
@@ -20,8 +23,10 @@ impl ConsoleSecret {
     /// # Errors
     ///
     /// Returns [`ConsoleError::ConnectionFailed`] when the operating system gives no random bits.
-    pub const fn random() -> Result<Self, ConsoleError> {
-        Err(ConsoleError::Unsupported)
+    pub fn random() -> Result<Self, ConsoleError> {
+        let mut bits = [0; SECRET_LENGTH];
+        getrandom::fill(&mut bits).map_err(|error| ConsoleError::ConnectionFailed { reason: error.to_string() })?;
+        Ok(Self(bits.iter().flat_map(|byte| [byte >> 4, byte & 0xF]).filter_map(|digit| char::from_digit(u32::from(digit), 16)).collect()))
     }
 
     /// Returns the secret as text, to hand it over and for nothing else.
