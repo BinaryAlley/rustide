@@ -508,7 +508,8 @@ The stages are shared by the three specs of this folder.
 - **DEBUGRUN-113** (stage 1) — **External code opens nothing** (decision, 2026-12-25): a double click or Enter on such a
   row selects it (observed), and the status bar says that the debugger knows no source of it. The current frame stays.
 - **DEBUGRUN-114** (stage 1) — **Selecting.** A single click only selects (observed). Ctrl adds and removes single rows, Shift selects up to a row, and
-  Ctrl+A selects all, as in Locals (VARIABLES-067). A new pause selects none (decision, 2026-12-25). The row
+  Ctrl+A selects all, as in Locals (VARIABLES-067). A new pause selects none (decision, 2026-12-25) and shows the newest
+  frame at the top, however far down the list was; within one pause the rows keep their place (decision, 2026-12-25). The row
   that says how many frames are not listed cannot be selected, by Ctrl+A or Shift neither. Within one pause the selected
   frames stay selected when Show External Code changes which rows there are; a row for several frames stands for its first.
 - **DEBUGRUN-115** (stage 1) — **Commands** (decision, 2026-12-25). All work without a window, and only

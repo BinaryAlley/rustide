@@ -218,6 +218,36 @@ fn selection_when_the_program_pauses_again_should_be_empty() {
     assert_eq!((json!(before), json!(shell.rows("isSelected"))), (json!([true, false, false, false]), json!([false, false, false, false])));
 }
 
+/// Covers DEBUGRUN-114: a new pause shows the newest frame at the top, however far down the list was. Within one pause the rows keep their place.
+#[test]
+fn call_stack_when_paused_anew_should_show_the_newest_frame() {
+    // Arrange
+    let deep = (0..500).map(|_| frame("Again()", "Cart.cs", 5)).collect();
+    let (mut shell, program) = CallStackShell::paused_with(deep).expect("the program pauses");
+    let mut window = shell.open_window();
+    let first_row = |of: &CallStackShell| of.rows("frame").first().and_then(Value::as_u64);
+    let at_first = first_row(&shell);
+    let position = window.debug_bounds("call-stack-rows").expect("the list is drawn").center();
+    window.simulate_event(ScrollEvent { position, delta: ScrollDelta::Pixels(point(px(0.0), px(-1_000.0))), ..ScrollEvent::default() });
+    window.run_until_parked();
+    let scrolled = first_row(&shell);
+
+    // Act
+    shell.run("call-stack.show-external-code", &[]);
+    window.run_until_parked();
+    let within_the_pause = first_row(&shell);
+    // While the window is closed the list is not drawn, as it is not between two pauses that follow each other faster than frames.
+    shell.run("window.close-tool-window", &[]);
+    shell.pause(&program).expect("the program pauses again");
+    shell.run("view.call-stack", &[]);
+    window.run_until_parked();
+
+    // Assert
+    assert_eq!(at_first, Some(1));
+    assert!(scrolled > at_first, "{scrolled:?}");
+    assert_eq!((within_the_pause, first_row(&shell)), (scrolled, at_first));
+}
+
 /// Covers DEBUGRUN-110 with LISTCOL-011: commands move and size the columns, and the marks can be narrower than other columns.
 #[test]
 fn column_commands_when_run_should_arrange_the_columns() {

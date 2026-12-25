@@ -8,9 +8,9 @@ use gpui::{
 };
 use rustide_commands::{CommandArguments, CommandId};
 use rustide_user_interface::{
-    ActiveTheme, ColumnList, ColumnListEvent, CommandDispatcher, DefaultPlace, DockingService, GroupPlace, MenuPopup, MenuPopupEvent, RegistrationError,
-    SettingsRegistry, StateRegistry, ToolWindowEntry, ToolWindowId, dim_headings_while_running, follow_column_setting, is_context_menu_key, menu_rows_state,
-    register_tool_window, tool_window, tool_window_toolbar, toolbar_state,
+    ActiveTheme, ColumnList, ColumnListEvent, CommandDispatcher, DefaultPlace, DockingService, GroupPlace, ListRows as _, MenuPopup, MenuPopupEvent,
+    RegistrationError, SettingsRegistry, StateRegistry, ToolWindowEntry, ToolWindowId, dim_headings_while_running, follow_column_setting, is_context_menu_key,
+    menu_rows_state, register_tool_window, tool_window, tool_window_toolbar, toolbar_state,
 };
 use serde_json::{Value, json};
 
@@ -82,6 +82,8 @@ struct CallStackWindow {
     list: Entity<ColumnList<CallRows>>,
     /// The row that was selected last when the list was refreshed, to show it once another is.
     selected: Option<CallRowKey>,
+    /// The number of the pause whose rows the list has, to show the newest frame of the next one.
+    shown_pause: Option<u64>,
     /// The open context menu and the subscription to its events.
     context_menu: Option<(Entity<MenuPopup>, Subscription)>,
     /// Where a context menu was asked for by a right click or a key. It is opened at the next render, where a window is at hand.
@@ -116,6 +118,7 @@ impl CallStackWindow {
             docking: docking.clone(),
             list,
             selected: None,
+            shown_pause: None,
             context_menu: None,
             pending_context_menu: None,
             focus_handle,
@@ -124,15 +127,22 @@ impl CallStackWindow {
         }
     }
 
-    /// Shows the frames as they are now, and the row selected last if that is another one than before.
+    /// Shows the frames as they are now: from the newest one on when they are those of another pause (DEBUGRUN-114), and the row selected last if that is
+    /// another one than before.
     fn refresh(&mut self, context: &mut Context<'_, Self>) {
         let service = self.service.read(context);
         let (rows, message) = (service.rows().clone(), service.message().map(|reason| SharedString::from(reason.to_owned())));
         let selected = service.selection().current(&rows);
         let is_moved = selected != self.selected;
         self.selected = selected;
+        let pause = rows.key_at(0).map(CallRowKey::pause);
+        let is_new_pause = pause != self.shown_pause;
+        self.shown_pause = pause;
         self.list.update(context, |list, list_context| {
             list.set_rows(rows, message, list_context);
+            if is_new_pause {
+                list.scroll_to_top(list_context);
+            }
             if let Some(key) = selected.filter(|_| is_moved) {
                 list.scroll_to(key, list_context);
             }
