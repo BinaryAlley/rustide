@@ -3,7 +3,7 @@
 Observed in: Visual Studio 2022 (version not recorded), Windows 10, Dark theme, 100% display scale, editor zoom 90%
 Observer: agent session, 2026-12-25
 Sources: a sample solution of our own with two projects; public documentation of the rename refactoring in Visual Studio
-(https://learn.microsoft.com/en-us/visualstudio/ide/reference/rename). The captures named are kept in
+(https://learn.microsoft.com/en-us/visualstudio/ide/reference/refactoring-rename-move). The captures named are kept in
 `plan/inspiration/observer-2026-12-25/`
 
 ## Summary
@@ -26,7 +26,7 @@ Each requirement names its source: **observed**, **documented** (public document
   type parameters, local functions, labels, interfaces, structs, enums, records and delegates. On a constructor's name the
   type is renamed. For a name of several parts, such as a namespace `Orchard.App`, only the part at the caret is renamed. A
   member that overrides or implements another one is renamed together with it, and with all others that belong to it
-  (documented); when one of them is not in source, nothing is renamed (RENAME-003).
+  (inferred); when one of them is not in source, nothing is renamed (RENAME-003).
 - **RENAME-003** — **Where it does nothing** (observed; the texts are ours). No box opens and a message says why:
   - on a keyword (also `int`), white space, a number, in a comment or a string, and on a name that means nothing known:
     "There is no name to rename here.";
@@ -68,7 +68,7 @@ Each requirement names its source: **observed**, **documented** (public document
   comment, documentation comments included, and *Include strings* where it stands in a string literal: whole words in the
   same case only (inferred; the word `basket` was not counted for `Basket`).
 - **RENAME-009** — **Include overload(s)** renames the other methods of the same name in the type, and their uses, too
-  (documented). *The product did not do so*: in two tries with the box ticked, once alone and once together with comments,
+  (inferred from the label). *The product did not do so*: in two tries with the box ticked, once alone and once together with comments,
   the other overload kept its name and the number did not change. Rustide does what the label says (decision).
 - **RENAME-010** — **Keys in the box** (observed for Enter, Shift+Enter, Esc; the rest decision): Enter renames, Shift+Enter
   opens the preview (RENAME-020), Esc gives up. Tab and Shift+Tab go through the field, the arrow button and the check
@@ -100,9 +100,9 @@ Each requirement names its source: **observed**, **documented** (public document
 - **RENAME-016** — **A name that is taken** (observed). When the new name collides with another symbol, the places in
   conflict get a red dashed frame: the declaration of the other symbol and the uses whose meaning would change or become
   unclear. That needs a moment after the last key. Enter renames all the same, and the code then has the errors that
-  follow; undo takes it back. The box of the product says nothing about it; Rustide's says in row 2 "The name is already
+  follow; undo takes it back. The box of the product said nothing about it, though the public documentation says that it warns; Rustide's says in row 2 "The name is already
   used here. Enter renames anyway." (decision).
-- **RENAME-017** — **Conflicts that can be solved** (documented): where a use can keep its meaning by being written in
+- **RENAME-017** — **Conflicts that can be solved** (inferred): where a use can keep its meaning by being written in
   full, such as `this.basket` beside a parameter `basket`, the rename writes it so and it is no conflict. Rustide
   takes these changes from the language service (decision).
 - **RENAME-018** — **Leaving the box** (observed). A click into the text, outside the box, closes nothing: the caret goes
@@ -125,7 +125,7 @@ Each requirement names its source: **observed**, **documented** (public document
   - "Rename 'Basket' to 'Hamper':" over a tree of the changes: the symbol by its full name, below it one row for each file
     that changes, below that one row for each changed line, with its new text without the indentation. All is expanded, and
     every row has a check box, all ticked. Unticking a row leaves its changes out; unticking a parent row does so for
-    everything below it (documented);
+    everything below it (inferred);
   - "Preview Code Changes:" over a read-only editor with the new text of the file of the selected row, scrolled to its
     line, with the changed line marked;
   - the buttons Apply, the default, and Cancel. Apply renames what is ticked. Cancel or Esc goes back to the box, which

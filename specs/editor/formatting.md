@@ -3,10 +3,9 @@
 Observed in: Visual Studio 2022 (version not recorded), Windows 10, with the formatting options of
 [../options/pages/text-editor-csharp.md](../options/pages/text-editor-csharp.md) (OPTCSHARP-006 to OPTCSHARP-010) as seen there
 Observer: agent session, 2026-12-25
-Sources: a sample solution of our own; public documentation of the C# formatting options and of `.editorconfig` in Visual Studio
-(https://learn.microsoft.com/en-us/visualstudio/ide/reference/options-text-editor-csharp-formatting and
-https://learn.microsoft.com/en-us/dotnet/fundamentals/code-analysis/style-rules/csharp-formatting-options). The captures named are
-kept in `plan/inspiration/observer-2026-12-25/`
+Sources: a sample solution of our own; public documentation
+(https://learn.microsoft.com/en-us/visualstudio/ide/code-styles-and-code-cleanup). The captures named are kept in
+`plan/inspiration/observer-2026-12-25/`
 
 ## Summary
 

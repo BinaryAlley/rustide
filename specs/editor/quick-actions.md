@@ -56,7 +56,7 @@ Each requirement names its source: **observed**, **documented** (public document
   a submenu ("Introduce constant": for this place, for all occurrences, as a local constant, ...).
 - **QUICKACT-008** — **What is offered where** (observed). Fixes are offered for what is marked anywhere on the caret's line,
   refactorings for the code directly at the caret: at the start of a field's line there were fewer rows than on its name.
-  With a selection the refactorings are those for the selected code (documented).
+  With a selection the refactorings are those for the selected code (inferred).
 - **QUICKACT-009** — **Keys** (observed, except where marked). The first row is selected when the menu opens. Down and Up move and
   go round at the ends (observed for Up on the first row); Right opens a submenu, and on a row with a preview goes to its links; Left goes back; Enter applies,
   or opens the submenu of a row that has one; Esc closes the submenu or, in the menu, the menu (inferred for the steps). A click outside
@@ -111,7 +111,7 @@ Each requirement names its source: **observed**, **documented** (public document
   | A field that could be readonly | three dots under its name | bulb | "Add readonly modifier", below the refactorings | adds `readonly` |
   | A name typed over at its declaration | dashed frame around the new name | bulb | "Rename 'limit' to 'bound'" | QUICKACT-015 |
 
-  When several namespaces have the missing type there is one `using` row for each (documented).
+  When several namespaces have the missing type there is one `using` row for each (inferred).
 - **QUICKACT-015** — **A name typed over** (observed). After the name in a declaration was changed by typing, the name has a dashed
   frame and the first row offers to carry the change to all uses, with a preview of them. Applying it is a renaming as in
   [rename.md](rename.md), without its box. The offer goes when the file is closed, the old name is back or the renaming was

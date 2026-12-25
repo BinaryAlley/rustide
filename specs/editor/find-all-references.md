@@ -23,7 +23,7 @@ Each requirement names its source: **observed**, **documented** (public document
   caret, whether that is a declaration or a use.
 - **FINDREF-002** — **What is found** (observed, except where marked). All uses in source of the symbol, in every project of
   the solution, also in files that are not open and with the text of open files as it is in the editor (the last is
-  documented).
+  inferred).
   - The declaration itself is not a result; it is the heading of the results (FINDREF-007).
   - For a type also the uses of its constructors, under a heading of their own. A `new Basket(...)` stands there only, not
     under the type as well.
@@ -31,7 +31,7 @@ Each requirement names its source: **observed**, **documented** (public document
   - A line that uses the symbol twice gives two results.
   - Symbols of libraries can be searched too: `List` gives its uses in the solution.
   - For a member that overrides or implements another one also the uses of the members that belong together, each under its
-    own heading (documented).
+    own heading (inferred).
 - **FINDREF-003** — **The window** (observed). It opens at once, before anything is found, takes the keyboard focus into its
   list and selects nothing. The first Down selects the first heading. It is named `'Basket' references` on its tab and
   `'Basket' references - Entire solution` in its title bar, after the scope box. It opens where the results window of
@@ -63,7 +63,7 @@ Each requirement names its source: **observed**, **documented** (public document
   Containing Type, Kind, Repository. The seventh, eighth and tenth are so narrow at first that only dots show, and a tooltip
   gives the heading's name. Rustide shows Code, File, Line, Col, Project, Kind and Path (decision): the containing member and
   type can come with a chooser of columns, Repository is left out. The columns can be sized and moved as GODEF-021 says.
-- **FINDREF-010** — **Kind** says how the place uses the symbol (observed for these; others are documented):
+- **FINDREF-010** — **Kind** says how the place uses the symbol (observed for these; the names of the others are documented):
 
   | Text | When |
   |---|---|
