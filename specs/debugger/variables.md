@@ -183,18 +183,27 @@ These say what the requirements above leave open, for Locals and Autos, and what
   again at the next pause. Nothing waits for an answer.
   - A part ends with the debugger's answer, also when that holds fewer members than were asked for: the rest is asked for when the user opens the
     last row, because each request can run code of the program (decision, 2026-12-25). An answer without members ends the list.
+  - The members of open rows are asked for one row after the other, and what was asked is cancelled when another frame is chosen, and before Continue and a
+    step (DEBUGRUN-027; decision, 2026-12-25). While the next members of a row are coming, its last row asks for no further ones and says why.
   - Of the variables of a frame at most 10,000 are kept, and at most 100 groups of them, each group once. The last row says that there are more, and it
     cannot be opened (decision, 2026-12-25).
 - **VARIABLES-062** (stage 1) — **While something is fetched** (decision): the rows of the pause before stay in their
   place, dimmed, until the new ones are there, each opened value by itself. Without earlier rows there is one that says
   "Loading...". When the debugger refuses, a row says why in its place; for all variables of the frame it is the text in
-  place of rows.
+  place of rows, in Autos too, whether or not the file of the statement is open.
+  - While the program is paused, a dimmed row, which is of the pause before because the present one has not come yet, can be neither opened nor closed: the
+    command says that the variables are still being fetched (decision, 2026-12-25). While the program runs on after its variables were there, a row whose members are known
+    can still be opened and closed.
+  - Closing a row whose members the debugger refused asks for nothing; opening it again does (VARIABLES-071; decision, 2026-12-25).
+  - When the debugger lists no frame for the paused thread, the text in place of rows says so (DEBUGRUN-056; decision, 2026-12-25).
 - **VARIABLES-063** (stage 1) — **Which row is the same** from pause to pause (decision): the one with the same name below
   the same row, and of several with one name, such as variables of blocks beside each other, the one at the same place
   among them. That decides which rows stay open and selected, and what has changed (VARIABLES-006): the text of the value
   is another one than at the pause before. A row that was not known then is not red. All of it ends with the method: when
   the current frame is in another method or file, all rows are closed and none is red. When another frame of the same
   pause is chosen, none is red either, but in the same method the open rows stay open.
+  - The pause before is compared by its newest call, whichever call was chosen in it since. When that was one of another method, none is red. When the
+    program ran on before the variables of a newest call had come, the one before it counts, if it was of the same method (decision, 2026-12-25).
 - **VARIABLES-064** (stage 1) — **What Autos takes** (decision): from the variables of Locals, in their order, those whose
   names stand in the statement that the current frame is at or in the one before it in the file, with `this` where that
   word stands there, and `$exception` always. A name behind a dot is that of a member and does not count. The braces of a

@@ -239,6 +239,12 @@ The stages are shared by the three specs of this folder.
     thread that paused, the exception, and the scopes and variables of a frame. The debugger's names for them hold only
     while the program stands still, so a late answer says nothing about the program as it is. A pause is over when the
     debugger says that the program runs on, or that it has paused anew.
+  - **What stops being wanted earlier** (decision, 2026-12-25): the scopes and variables of a frame when another one is
+    chosen, and all scopes and variables before Rustide asks for Continue or a step, so that what the user does next does
+    not wait behind them. When the debugger refuses the Continue or the step, the program is still in the same pause, and
+    what is still shown and was cancelled is asked for again. The members of open rows are asked for one row after the
+    other (VARIABLES-061), because a debugger that works on one request after the other may not be able to give up the
+    one that it is working on.
   - **What stays wanted** (decision): what a command asked for (running on, a step, pausing) and the breakpoints that
     the debugger was told. Their answers say what the session shows, so Rustide waits for them. When a session ends,
     nothing is cancelled: its debugger is ended with it (DEBUGRUN-029).
@@ -444,6 +450,8 @@ The stages are shared by the three specs of this folder.
     Rustide does not correct it: the Call Stack says how many frames it does not list only when the total is larger
     than the number it lists, so a total that cannot be right says nothing. A total that is no count of frames, such as
     a negative one or one with a fraction, is no message of the protocol (DEBUGRUN-026).
+  - **A debugger that lists no frame at all** (decision, 2026-12-25) for the thread that paused has told as little as one
+    that refuses, so it is shown the same way, with words of our own.
 - **DEBUGRUN-110** (stage 1) — **The window** (decision, 2026-12-25) stands below the documents, before Breakpoints, and is
   open at the first session (DEBUGRUN-003). At the left of Name is a narrow column without a heading for the marks of
   DEBUGRUN-051 (observed), then come Name and Language. All three can be moved and resized
