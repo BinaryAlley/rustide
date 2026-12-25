@@ -17,6 +17,7 @@ internal sealed class HostSession(TextReader input, MessageWriter output, TextWr
     private readonly Lock _requestsLock = new();
     private readonly Dictionary<ulong, CancellationTokenSource> _cancellationByRequest = [];
     private readonly List<Task> _requestTasks = [];
+    private readonly Dictionary<ulong, SymbolReferences> _referencesByRequest = [];
     private readonly LanguageWorkspace _workspace = new();
 
     /// <summary>
@@ -34,6 +35,11 @@ internal sealed class HostSession(TextReader input, MessageWriter output, TextWr
         Task[] remainingTasks;
         lock (_requestsLock)
         {
+            // Nobody can say any more that a batch was taken, so a search that holds back would never end.
+            foreach (ulong requestId in _referencesByRequest.Keys)
+            {
+                _cancellationByRequest.GetValueOrDefault(requestId)?.Cancel();
+            }
             remainingTasks = [.. _requestTasks];
         }
         await Task.WhenAll(remainingTasks).ConfigureAwait(false);
@@ -115,6 +121,12 @@ internal sealed class HostSession(TextReader input, MessageWriter output, TextWr
                 break;
             case FormatRequest request:
                 StartRequest(request.RequestId, cancellationToken => AnswerFormatAsync(request, cancellationToken), readsDocuments: true);
+                break;
+            case FindReferencesRequest request:
+                StartRequest(request.RequestId, cancellationToken => AnswerFindReferencesAsync(request, cancellationToken), readsDocuments: true);
+                break;
+            case ReferencesTakenNotification taken:
+                TakeReferences(taken);
                 break;
             case WorkspaceClosedNotification:
                 _workspace.CloseSolution();
@@ -330,6 +342,43 @@ internal sealed class HostSession(TextReader input, MessageWriter output, TextWr
             outcome = new FormatOutcome.Failed(exception.Message);
         }
         output.Write(new FormatResponse(request.RequestId, outcome));
+    }
+
+    private async Task AnswerFindReferencesAsync(FindReferencesRequest request, CancellationToken cancellationToken)
+    {
+        SymbolReferences references = new(request.RequestId, output.Write);
+        lock (_requestsLock)
+        {
+            _referencesByRequest.Add(request.RequestId, references);
+        }
+        FindReferencesOutcome outcome;
+        try
+        {
+            outcome = await _workspace.FindReferencesAsync(request.Path, request.Version, request.Position, references, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            outcome = new FindReferencesOutcome.Failed(exception.Message);
+        }
+        finally
+        {
+            lock (_requestsLock)
+            {
+                _referencesByRequest.Remove(request.RequestId);
+            }
+        }
+        output.Write(new FindReferencesResponse(request.RequestId, outcome));
+    }
+
+    private void TakeReferences(ReferencesTakenNotification taken)
+    {
+        SymbolReferences? references;
+        lock (_requestsLock)
+        {
+            references = _referencesByRequest.GetValueOrDefault(taken.RequestId);
+        }
+        // The last batches of a search are said to be taken when it has ended already.
+        references?.Take(taken.BatchCount);
     }
 
     /// <summary>

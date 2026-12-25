@@ -25,6 +25,22 @@ public sealed class BackgroundWorkTests
         Assert.All(others, priority => Assert.Equal(ThreadPriority.Normal, priority));
     }
 
+    /// <summary>Covers FINDREF-024: a long search somebody waits for leaves the processor to other requests, and the threads as they were.</summary>
+    [Fact]
+    public async Task RunBesideAsync_WhenTheWorkSpreadsOverThreads_ShouldLowerTheirPriorityOnlyForTheWork()
+    {
+        // Act
+        (ThreadPriority[] During, ThreadPriority After) result = await Task.Run(async () =>
+        {
+            ThreadPriority[] during = await BackgroundWork.RunBesideAsync(() => PrioritiesAsync(TestContext.Current.CancellationToken));
+            return (during, Thread.CurrentThread.Priority);
+        }, TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.All(result.During, priority => Assert.Equal(ThreadPriority.BelowNormal, priority));
+        Assert.Equal(ThreadPriority.Normal, result.After);
+    }
+
     /// <summary>Covers REFHINT-032.</summary>
     [Fact]
     public async Task RunAsync_WhenSomebodyWaitsForSomethingElse_ShouldStopAndStartAgainOnceNobodyWaits()

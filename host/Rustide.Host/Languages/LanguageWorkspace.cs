@@ -1,7 +1,6 @@
 using Microsoft.CodeAnalysis;
 using System.Collections.Immutable;
 using System.Diagnostics.CodeAnalysis;
-using Microsoft.CodeAnalysis.Classification;
 using Microsoft.CodeAnalysis.Completion;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.FindSymbols;
@@ -321,18 +320,8 @@ internal sealed class LanguageWorkspace : IDisposable
         try
         {
             TextSpan span = TextSpan.FromBounds((int)start, (int)end);
-            IEnumerable<ClassifiedSpan> classified = await Classifier.GetClassifiedSpansAsync(roslynDocument, span, cancellationToken).ConfigureAwait(false);
-            IEnumerable<(TextSpan Span, string Classification)> shared = classified
-                .Select(item => (item.TextSpan, Classification: SharedClassifications.FromRoslyn(item.ClassificationType)))
-                .Where(item => item.Classification is not null)
-                .Select(item => (item.TextSpan, item.Classification!));
-            SyntaxNode? root = await roslynDocument.GetSyntaxRootAsync(cancellationToken).ConfigureAwait(false);
-            SourceText text = await roslynDocument.GetTextAsync(cancellationToken).ConfigureAwait(false);
-            SemanticModel? model = await roslynDocument.GetSemanticModelAsync(cancellationToken).ConfigureAwait(false);
-            IEnumerable<(TextSpan Span, string Classification)> embedded = root is null
-                ? []
-                : EmbeddedLanguages.Classify(root, text, span, model, colorizeRegularExpressions, colorizeJson, cancellationToken);
-            return new ClassifyOutcome.Classified(Flatten(shared, embedded, span));
+            return new ClassifyOutcome.Classified(
+                await CodeClassification.ClassifyAsync(roslynDocument, span, colorizeRegularExpressions, colorizeJson, cancellationToken).ConfigureAwait(false));
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -751,6 +740,58 @@ internal sealed class LanguageWorkspace : IDisposable
     }
 
     /// <summary>
+    /// Finds every place that uses the symbol at <paramref name="position"/> of the open document at <paramref name="path"/>, and
+    /// tells them through <paramref name="references"/> while it goes on (FINDREF-024): in the source files of the solution, or in
+    /// the document alone when it is a loose file. It searches the texts as they are when it is called, holds no lock while it
+    /// searches, and leaves the processor to other requests that need it.
+    /// </summary>
+    /// <param name="path">The document's absolute path.</param>
+    /// <param name="version">The version of the text the position refers to.</param>
+    /// <param name="position">The position, in UTF-16 code units.</param>
+    /// <param name="references">The search, which is new.</param>
+    /// <param name="cancellationToken">Cancels the request.</param>
+    /// <returns>
+    /// That the search was completed; or cancelled when the document is not open at that version or the request was cancelled; or
+    /// failed when the position is outside the text or inside a character.
+    /// </returns>
+    public async Task<FindReferencesOutcome> FindReferencesAsync(string path, ulong version, uint position, SymbolReferences references, CancellationToken cancellationToken)
+    {
+        Document? roslynDocument;
+        bool isLoose;
+        lock (_lock)
+        {
+            if (!_documents.TryGetValue(path, out MirroredDocument? document) || document.Version != version)
+            {
+                return new FindReferencesOutcome.Cancelled();
+            }
+            if (position > document.Text.Length)
+            {
+                return new FindReferencesOutcome.Failed($"the position {position} is outside the text, which is {document.Text.Length} code units long");
+            }
+            if (ReferenceLines.IsInsideCharacter(document.Text, (int)position))
+            {
+                return new FindReferencesOutcome.Failed($"the position {position} is inside a character");
+            }
+            isLoose = document.IsLoose;
+            roslynDocument = (isLoose ? _looseSolution : _solution)?.GetDocument(document.Id);
+        }
+        if (roslynDocument is null)
+        {
+            return new FindReferencesOutcome.Cancelled();
+        }
+        // The documents are read: the rest runs off the thread that reads the frontend's messages.
+        await Task.Yield();
+        try
+        {
+            return await BackgroundWork.RunBesideAsync(() => references.FindAsync(roslynDocument, (int)position, isLoose, cancellationToken)).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return new FindReferencesOutcome.Cancelled();
+        }
+    }
+
+    /// <summary>
     /// Finds the code of the open document at <paramref name="path"/> that does nothing (SYNTAX-085 to SYNTAX-087). It reads the
     /// texts as they are when it is called, holds no lock while it analyzes them, and gives way to other work
     /// (<see cref="BackgroundWork"/>).
@@ -931,43 +972,6 @@ internal sealed class LanguageWorkspace : IDisposable
         }
         SemanticModel? model = await document.GetSemanticModelAsync(cancellationToken).ConfigureAwait(false);
         return model?.GetDeclaredSymbol(declaration, cancellationToken);
-    }
-
-    /// <summary>
-    /// Returns the classified spans as ranges, in order and not overlapping, inside <paramref name="span"/>: where spans
-    /// nest (an escape inside a string), the innermost wins, and the parts of <paramref name="embedded"/> languages win
-    /// over the string they are written in, its escapes included (SYNTAX-071).
-    /// </summary>
-    private static List<ClassifiedRange> Flatten(
-        IEnumerable<(TextSpan Span, string Classification)> classified,
-        IEnumerable<(TextSpan Span, string Classification)> embedded,
-        TextSpan span)
-    {
-        string?[] names = new string?[span.Length];
-        foreach ((TextSpan itemSpan, string name) in classified.OrderByDescending(item => item.Span.Length).Concat(embedded))
-        {
-            int itemStart = Math.Max(itemSpan.Start, span.Start) - span.Start;
-            int itemEnd = Math.Min(itemSpan.End, span.End) - span.Start;
-            for (int index = itemStart; index < itemEnd; index++)
-            {
-                names[index] = name;
-            }
-        }
-        List<ClassifiedRange> ranges = [];
-        int runStart = 0;
-        for (int index = 1; index <= names.Length; index++)
-        {
-            if (index < names.Length && names[index] == names[runStart])
-            {
-                continue;
-            }
-            if (names[runStart] is { } runName)
-            {
-                ranges.Add(new ClassifiedRange((uint)(span.Start + runStart), (uint)(index - runStart), runName));
-            }
-            runStart = index;
-        }
-        return ranges;
     }
 
     /// <summary>Puts the text of the document at <paramref name="path"/> where it belongs now, moving it from <paramref name="previous"/>'s place.</summary>

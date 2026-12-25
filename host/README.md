@@ -8,6 +8,8 @@ MSBuild is not shipped with the host. On the first request, the host locates the
 
 When Rustide adds files to a project, the frontend names them with a `sourceFilesAddedNotification`, so that the language services have them at once, and then asks for the project to be evaluated again, whose answer replaces what was expected. An evaluation also lists the project's item patterns, in the order in which MSBuild applies them, and the empty folders that the project does not leave out.
 
+Finding all references (`SymbolReferences`) tells what it finds in batches while Roslyn searches, of which only a few are on their way until the frontend says that it took some. Roslyn's public search cannot be made to wait: while the host holds back it describes and sends nothing, but the search itself goes on, and what it finds waits as bare places, never more than the 100,000 that are told at most. The search runs at a lower priority, so that the host's other requests go on beside it.
+
 Roslyn internals used: none
 
 ## Building a solution

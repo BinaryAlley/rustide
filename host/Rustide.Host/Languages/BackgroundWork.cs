@@ -72,6 +72,19 @@ internal sealed class BackgroundWork
         }
     }
 
+    /// <summary>
+    /// Runs <paramref name="work"/> and everything it starts with a lower priority, but never stops it: for work that somebody waits
+    /// for and that takes long, such as finding all references, while the host's other requests go on.
+    /// </summary>
+    /// <typeparam name="T">What the work returns.</typeparam>
+    /// <param name="work">The work.</param>
+    /// <returns>What the work returned.</returns>
+    public static async Task<T> RunBesideAsync<T>(Func<Task<T>> work)
+    {
+        IsBackground.Value = true;
+        return await work().ConfigureAwait(false);
+    }
+
     private static TaskCompletionSource CompletedSource()
     {
         TaskCompletionSource source = new();

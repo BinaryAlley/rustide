@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using Rustide.Host.Evaluation;
 using Rustide.Host.Languages;
 using Rustide.Host.Protocol;
@@ -103,5 +104,43 @@ public sealed class ReferenceSolution : IAsyncLifetime
         ulong version = Open(relativePath, text);
         uint position = (uint)ClassifiedText.OffsetOf(text, declaration, name);
         return Workspace.CountReferencesAsync(path, version, position, 99, TestContext.Current.CancellationToken);
+    }
+
+    /// <summary>Returns the absolute path of the file at <paramref name="relativePath"/>.</summary>
+    internal string PathOf(string relativePath) => _solution.PathOf(relativePath);
+
+    /// <summary>
+    /// Opens the file at <paramref name="relativePath"/> as it is on disk, and finds the references of <paramref name="name"/>,
+    /// which <paramref name="declaration"/> declares there.
+    /// </summary>
+    internal Task<ReferenceSearch> FindReferencesAsync(string relativePath, string declaration, string name)
+    {
+        string text = File.ReadAllText(PathOf(relativePath));
+        return FindReferencesAsync(relativePath, text, ClassifiedText.OffsetOf(text, declaration, name));
+    }
+
+    /// <summary>
+    /// Opens the file at <paramref name="relativePath"/> with <paramref name="text"/>, and finds the references of the symbol at
+    /// <paramref name="position"/>. Every batch is taken as it comes.
+    /// </summary>
+    internal async Task<ReferenceSearch> FindReferencesAsync(string relativePath, string text, int position)
+    {
+        ulong version = Open(relativePath, text);
+        HostOutput output = new();
+        SymbolReferences? references = null;
+        references = new SymbolReferences(version, batch =>
+        {
+            output.Writer.Write(batch);
+            references!.Take(1);
+        });
+        FindReferencesOutcome outcome =
+            await Workspace.FindReferencesAsync(PathOf(relativePath), version, (uint)position, references, TestContext.Current.CancellationToken);
+        output.Writer.Write(new FindReferencesResponse(version, outcome));
+        ReferenceSearch search = new(version, new Dictionary<string, string> { [PathOf(relativePath)] = text });
+        foreach ((string type, JsonNode body) in output.Lines.Select(HostOutput.ParseEnvelope))
+        {
+            search.Add(type, body);
+        }
+        return search;
     }
 }
