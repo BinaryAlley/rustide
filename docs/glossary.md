@@ -41,6 +41,8 @@ this list (see `docs/technical/templates/RustConventions.md`).
   line, where the construct begins, places its guide.
 - **Reference hint**: the small line between two rows, above a declaration, that says how often it is used. It is no row; how far down something is with
   the hints counted is its **offset**, in heights of a row.
+- **Reference search**: a search for everything that uses a symbol (`ReferenceSearch`). It tells what it has found in **steps** while it goes on: a **definition**
+  is a symbol whose uses are told, and a **place** is one of these uses.
 - **Row gap**: room below a row, some whole rows high, that holds something that is no text of the document, such as an embedded editor (`RowGap`).
   Like a hint it is no row and only moves the rows below it down.
 - **Embedded editor**: an editor that a feature puts into a row gap of another editor, its **host**, to show a file there (`EmbeddedEditor`). While its

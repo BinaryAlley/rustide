@@ -175,9 +175,11 @@ On the wire the names of the two notifications end like those of all others: `re
 - **FINDREF-028** — **What the frontend refuses.** A place whose definition was not told, one that ends before it starts, a mark outside its code, a number that was told
   already and a place after the limit are left out, and the log says so; the rest is shown. A batch or a response that nobody waits for is ignored. When the host stops
   before the response, what was found stays, and the window says that the search did not finish. A place with a line or column 0, or with a mark that ends before it begins, is left out too; of a definition with only some of `path`, `line` and
-  `column` none counts; a batch of more than 200 is taken as any other (decision, 2026-12-25).
+  `column` none counts; a batch of more than 200 is taken as any other (decision, 2026-12-25). When places after the limit were left out, there are more than were
+  told, whatever `hasMore` says (decision, 2026-12-25).
 - **FINDREF-029** — **Mapping.** Each place belongs to the text that its file had when the search began. The frontend maps it forward through the changes since, as for
   other results, and leaves out one whose name was changed (FINDREF-016). For a file that is not open the place is taken as it is. That goes for one that was closed during the search too.
+  A place in a text whose changes are not known is left out. Text put directly before or behind a name does not change it (decision, 2026-12-25).
 
 ## Measurements
 
