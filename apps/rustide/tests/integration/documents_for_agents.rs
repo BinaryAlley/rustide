@@ -103,6 +103,8 @@ fn solution() -> SolutionOnDisk {
     for name in ["Granted/Linked/by-link.txt", "Outside/Linked/behind-link.txt"] {
         files.write(name, text_of(name));
     }
+    // The folder counts as a repository only while something is in it, whatever becomes of the forbidden file there.
+    files.write("Shop/.git/HEAD", "ref: refs/heads/main\n");
     files.link_folder("Shop/shortcut", "Granted/Linked");
     files.link_folder("Shop/leads-out", "Outside/Linked");
     for name in ALLOWED.into_iter().chain(FORBIDDEN) {
@@ -347,12 +349,18 @@ fn open_project_solution_when_another_agent_has_more_folders_should_use_those_of
     assert!(shell.ask(&other, AutomationRequest::ListStates).is_ok(), "the other agent is still connected");
 }
 
+/// Returns the name of what an agent was told, with a short part of `one` and of `other` from a little before the place where they part.
+fn parting<'told>(one: &'told (String, String), other: &(String, String)) -> (&'told str, String, String) {
+    let same = one.1.chars().zip(other.1.chars()).take_while(|(first, second)| first == second).count();
+    let part = |told: &str| told.chars().skip(same.saturating_sub(120)).take(400).collect();
+    (one.0.as_str(), part(&one.1), part(&other.1))
+}
 /// Checks that `told`, what an agent was told, holds no trace of the files in [`FORBIDDEN`] and is what an agent is told when they were never open, and that
 /// the documents of the agent came back, without which that would mean little.
 fn assert_nothing_is_told(told: &[(String, String)], when_never_open: &[(String, String)]) {
     assert_eq!(leaks_in(told), Vec::new());
     assert_eq!(told.len(), when_never_open.len());
-    let differences: Vec<_> = told.iter().zip(when_never_open).filter(|(one, other)| one != other).collect();
+    let differences: Vec<_> = told.iter().zip(when_never_open).filter(|(one, other)| one != other).map(|(one, other)| parting(one, other)).collect();
     assert!(differences.is_empty(), "told, and told when the files were never open: {differences:#?}");
     let documents = told.iter().find(|(name, _)| name == "shell.documents").map_or("", |(_, value)| value.as_str());
     assert!(documents.contains("given.txt"), "the documents that the agent may use came back: {documents}");
@@ -676,8 +684,8 @@ fn open_project_solution_when_an_agent_opens_it_should_leave_what_is_remembered(
     }
 }
 
-/// Covers SOLSTATE-027, SOLSTATE-031 and SOLSTATE-006: after an agent had the solution open, everything comes back for a person who opens it. The agent that is
-/// still connected can change none of the documents outside its folders, and the text of the one in `.rt` stays closed to it.
+/// Covers SOLSTATE-027, SOLSTATE-031 and MCPOPTIONS-059: after an agent had the solution open, everything comes back for a person who opens it. The agent that
+/// is still connected can change none of the documents outside its folders.
 #[test]
 fn open_project_solution_when_a_person_opens_it_after_an_agent_should_bring_everything_back() {
     // Arrange
@@ -709,9 +717,31 @@ fn open_project_solution_when_a_person_opens_it_after_an_agent_should_bring_ever
         let shown = shell.state("shell.documents").to_string();
         assert!(!shown.contains("by an agent"), "{name}");
     }
-    shell.run("window.activate-document", &at(&path_text(&files, "Shop/.rt/saves/closed-save.txt")));
+}
+
+/// Covers SOLSTATE-006 for a document that came back with the solution: the text of a file in `.rt` stays closed to an agent also while the user has it open. A
+/// file outside the folders of the agent that the user has open is no secret from it (MCPOPTIONS-059).
+#[test]
+fn open_project_solution_when_a_person_opens_it_should_keep_the_text_of_a_file_in_the_closed_folder_from_an_agent() {
+    // Arrange
+    let files = solution();
+    let [open, closed] = ["Outside/foreign.txt", "Shop/.rt/saves/closed-save.txt"];
+    remember(&files, &[closed, open]).expect("the folder is writable");
+    let shell = start(&files).expect("the app starts");
+    let agent = shell.attach().expect("the agent can attach");
+
+    // Act
+    open_as_a_person(&shell, &files);
+    let are_back = wait_for_tabs(&shell, &tab_names(&[closed, open]));
+    shell.run("window.activate-document", &at(&path_text(&files, open)));
+    shell.run("window.activate-document", &at(&path_text(&files, closed)));
+
+    // Assert
     let told = everything_read_by(&shell, &agent).expect("the agent is answered");
-    assert!(!told.iter().any(|(_, value)| value.contains("text in closed-save")), "the text of a file in .rt is closed to agents");
+    let places = |name: &str| told.iter().filter(|(_, value)| value.contains(text_of(name).trim_end())).map(|(state, _)| state.as_str()).collect::<Vec<_>>();
+    assert!(are_back, "both documents come back for a person: {:?}", tabs(&shell));
+    assert!(places(open).contains(&"shell.documents"), "the agent reads what the user has open");
+    assert_eq!(places(closed), Vec::<&str>::new(), "the states that show the text of a file in .rt");
 }
 
 /// Covers SOLSTATE-027 for a Rustide without a window, set up as the command-line program does: whoever opens the solution, no document comes back, and what is

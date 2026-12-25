@@ -19,8 +19,10 @@ use rustide_automation::{
 use rustide_commands::{AgentAccess, Command, CommandArguments, CommandId, CommandOutcome, PermissionNeed};
 use rustide_git::COMMIT;
 use rustide_user_interface::{
-    CommandDispatcher, CommandHandler, DELETE_FILES, DISCARD_UNSAVED_WORK, PUSH, SettingsRegistry, SolutionState, StateRegistry, fixtures::expect_other_threads,
+    CommandDispatcher, CommandHandler, DELETE_FILES, DISCARD_UNSAVED_WORK, LanguageHost, PUSH, SettingsRegistry, SolutionState, StateRegistry,
+    fixtures::expect_other_threads,
 };
+use rustide_workspace::fixtures::FakeLanguageHost;
 use serde_json::{Map, Value, json};
 use tempfile::TempDir;
 
@@ -284,6 +286,8 @@ pub(crate) struct McpShell {
     pub(crate) endpoint_file: PathBuf,
     /// The test commands that ran, in order.
     pub(crate) ran: Rc<RefCell<Vec<&'static str>>>,
+    /// The language host that stands in for the real one, whose messages come at any time, or `None` when nothing does.
+    language_host: Option<FakeLanguageHost>,
 }
 
 impl McpShell {
@@ -309,13 +313,16 @@ impl McpShell {
     }
 
     /// Starts an app with settings that hold `settings`, which are read, and that remembers things about solutions with the key in `key_folder`, as the program
-    /// does (SOLSTATE-005).
+    /// does (SOLSTATE-005). A fake language host stands in for the real one.
     ///
     /// # Errors
     ///
     /// Returns why the app could not be started.
     pub(crate) fn remembering(settings: &Value, key_folder: PathBuf) -> Result<Self, String> {
-        let shell = Self::start(Home::new(Some(settings.to_string().as_bytes()))?, "first", Some(key_folder))?;
+        let mut shell = Self::start(Home::new(Some(settings.to_string().as_bytes()))?, "first", Some(key_folder))?;
+        let language_host = FakeLanguageHost::default();
+        shell.context.update(|app| LanguageHost::set(app, language_host.client()));
+        shell.language_host = Some(language_host);
         shell.settle();
         Ok(shell)
     }
@@ -340,7 +347,7 @@ impl McpShell {
                 start_desktop(app, None, &endpoint_file, bounds, git_that_reads_nothing())
             })
             .map_err(|error| error.to_string())?;
-        Ok(Self { context, workbench, home, endpoint_file, ran: Rc::default() })
+        Ok(Self { context, workbench, home, endpoint_file, ran: Rc::default(), language_host: None })
     }
 
     /// Registers [`TEST_COMMANDS`], each of which notes that it ran.
