@@ -10,7 +10,8 @@ pub enum PausedFrames {
     Unknown,
     /// The newest frames of the call stack.
     Listed {
-        /// The frames, the newest first.
+        /// The frames, the newest first. The source of one whose path has more than 4,096 characters has an empty name and an empty path: there is one, and
+        /// where it is counts as not known (DEBUGRUN-110).
         frames: Vec<CallFrame>,
         /// How many frames the call stack has, when the debugger told it. A very deep call stack has more than are listed.
         total_count: Option<u64>,

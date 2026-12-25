@@ -30,6 +30,9 @@ use crate::{
 /// (DEBUGRUN-056).
 pub const LISTED_FRAME_LIMIT: u32 = 1_000;
 
+/// The most characters of the path of a frame's source. One that has more counts as not known (DEBUGRUN-110).
+const LONGEST_SOURCE_PATH: usize = 4_096;
+
 /// How many modules of the program a session knows by name at most. Programs have a few hundred; the limit bounds what a debugger can make a session keep.
 pub const KNOWN_MODULE_LIMIT: usize = 10_000;
 
@@ -1164,11 +1167,16 @@ impl Handover {
 /// What the debugger has said of the expression of a breakpoint that it evaluates itself: that it holds, or why it could not be evaluated.
 type ToldCondition = Option<Result<(), String>>;
 
-/// Returns the frames that `response` lists, or that the debugger listed none.
+/// Returns the frames that `response` lists, or that the debugger listed none. A path that is too long to be one is not known (DEBUGRUN-110).
 fn listed_frames(response: AdapterResponse) -> PausedFrames {
     if let AdapterResponse::Frames { mut frames, total_count } = response {
         // The newest frames come first, so of a debugger that lists more than it was asked for the newest are kept (DEBUGRUN-056).
         frames.truncate(usize::try_from(LISTED_FRAME_LIMIT).unwrap_or(usize::MAX));
+        let sources = frames.iter_mut().filter_map(|frame| frame.source.as_mut());
+        for source in sources.filter(|source| source.path.chars().nth(LONGEST_SOURCE_PATH).is_some()) {
+            // The name is the end of the path, so it says no more than that.
+            *source = SourceFile { name: String::new(), path: String::new() };
+        }
         PausedFrames::Listed { frames, total_count }
     } else {
         PausedFrames::Refused { reason: "The debugger did not list the frames.".to_owned() }

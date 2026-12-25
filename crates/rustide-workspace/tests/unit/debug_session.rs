@@ -1063,6 +1063,30 @@ fn handle_answer_when_the_debugger_lists_the_frames_should_keep_them_and_say_tha
     assert_eq!(played.session.state(), &paused_state(PauseReason::Breakpoint, Some(MAIN_THREAD)));
 }
 
+/// Covers DEBUGRUN-110: a path of 4,096 characters is kept, however many bytes they take, and of a longer one neither the path nor the name, which is its end.
+/// The frame still has a source.
+#[test]
+fn handle_answer_when_a_path_is_too_long_to_be_one_should_keep_nothing_of_it() {
+    for (length, is_kept) in [(4_096, true), (4_097, false)] {
+        // Arrange
+        let mut played = PlayedSession::start_running().expect("the program runs");
+        played.report(paused(PauseReason::Breakpoint, Some(MAIN_THREAD)));
+        let (sequence, request) = played.receive().expect("the session asks for the frames");
+        let source = SourceFile { name: "Cart.cs".to_owned(), path: "\u{e9}".repeat(length) };
+        let mut written = frame_json(10, "Shop.App.Cart.Total()", 22);
+        written["source"] = json!({"name": source.name, "path": source.path});
+
+        // Act
+        let answered = played.answer(sequence, &request, &json!({"stackFrames": [written], "totalFrames": 1}));
+
+        // Assert
+        assert_eq!(answered, Some(()), "{length} characters");
+        let expected = if is_kept { source } else { SourceFile { name: String::new(), path: String::new() } };
+        let frames = vec![CallFrame { source: Some(expected), ..frame(10, "Shop.App.Cart.Total()", 22) }];
+        assert_eq!(played.session.frames(), &PausedFrames::Listed { frames, total_count: Some(1) }, "{length} characters");
+    }
+}
+
 /// Covers DEBUGRUN-050: frames that the debugger lists for an earlier pause say nothing about the present one, so they are dropped.
 #[test]
 fn handle_answer_when_the_frames_belong_to_an_earlier_pause_should_drop_them() {
