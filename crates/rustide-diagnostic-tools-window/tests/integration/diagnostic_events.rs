@@ -213,3 +213,30 @@ fn search_events_when_the_place_is_outside_should_tell_an_agent_that_nothing_mat
         }
     }
 }
+
+/// Covers DIAGTOOLS-139: what a person searches for is not told to an agent that may not read what the program writes, and `withheld` names the permission. An
+/// empty search is told, and with the permission so is every other.
+#[test]
+fn search_events_when_a_person_searches_should_not_tell_an_agent_the_text_without_the_permission() {
+    // Arrange
+    let shell = shell_with_events().expect("the shell opens");
+    let agent = agent_with_folder(&shell);
+    let read = || {
+        let window =
+            shell.context.update(|app| CommandDispatcher::run_for(app, agent, |origin_app| StateRegistry::read(origin_app, "diagnostic-tools.window")));
+        window.unwrap_or_default()
+    };
+    let before = read();
+
+    // Act
+    shell.run("diagnostic-tools.search-events", &[("text", "password 1234")]);
+    let without_permission = read();
+    let with_permission = read_with_output(&shell, agent, "diagnostic-tools.window");
+
+    // Assert
+    assert_eq!((before.get("search"), before.get("withheld")), (Some(&json!("")), Some(&Value::Null)));
+    assert!(!without_permission.to_string().contains("password"), "{without_permission}");
+    assert_eq!(without_permission.get("search"), Some(&Value::Null));
+    assert!(without_permission.get("withheld").and_then(Value::as_str).is_some_and(|text| text.contains(READ_PROGRAM_OUTPUT.name)), "{without_permission}");
+    assert_eq!((with_permission.get("search"), with_permission.get("withheld")), (Some(&json!("password 1234")), Some(&Value::Null)));
+}

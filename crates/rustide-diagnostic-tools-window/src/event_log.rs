@@ -2,6 +2,8 @@
 
 use std::{collections::VecDeque, ops::Range, sync::Arc};
 
+use rustide_workspace::characters_in_one_line;
+
 use crate::{
     event_rows::EventRows,
     pause::EventPlace,
@@ -177,12 +179,12 @@ fn places(events: &VecDeque<Arc<SessionEvent>>, stretch: Option<TimeSpan>) -> Ra
     })
 }
 
-/// Returns the beginning of `text` as one line.
+/// Returns the beginning of `text` as one line, with a sign behind it when that is not all of it (DIAGTOOLS-135).
 fn kept_text(text: &str) -> String {
-    let line = text.trim();
-    let mut kept: String = line.chars().take(TEXT_LIMIT).map(|letter| if letter.is_control() { ' ' } else { letter }).collect();
-    if line.chars().nth(TEXT_LIMIT).is_some() {
-        kept.push('…');
+    let mut letters = characters_in_one_line(text.trim());
+    let mut kept: String = letters.by_ref().take(TEXT_LIMIT).collect();
+    if letters.next().is_some() {
+        kept.push('\u{2026}');
     }
     kept
 }

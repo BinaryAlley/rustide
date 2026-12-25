@@ -75,7 +75,7 @@ pub fn register_diagnostic_tools_window(app: &mut App, docking: &Entity<DockingS
     StateRegistry::register(
         app,
         WINDOW_STATE,
-        "The window Diagnostic Tools: its toolbar, the line with the session time, the bar with information or null, the graphs with their headings and whether they are folded, whether the time line has a scroll bar, the box beside the pointer or null, the graphs' part of the height, the tabs with the selected one, the links of Summary, and of Events the toolbar, the rows of the filter's menu, the text that is searched for, the columns and the line that says how many events were left out; and the open menu with its rows.",
+        "The window Diagnostic Tools: its toolbar, the line with the session time, the bar with information or null, the graphs with their headings and whether they are folded, whether the time line has a scroll bar, the box beside the pointer or null, the graphs' part of the height, the tabs with the selected one, the links of Summary, and of Events the toolbar, the rows of the filter's menu, the text that is searched for (null for an agent while the user does not allow it to read what the program writes, and withheld says so), the columns and the line that says how many events were left out; and the open menu with its rows.",
         Rc::new(move |reader_app| shown.read(reader_app).state(reader_app)),
     )
     .map_err(|id| RegistrationError::DuplicateState { id })?;
@@ -294,6 +294,7 @@ impl DiagnosticToolsWindow {
         let graphs: Vec<Value> = if has_session { graphs.collect() } else { Vec::new() };
         let box_lines = if self.docking.read(app).is_shown(DIAGNOSTIC_TOOLS_WINDOW) { self.time_area.read(app).box_lines(app) } else { None };
         let list = self.list.read(app);
+        let withheld = self.withheld_search(app);
         json!({
             "toolbar": toolbar_state(&window_items(tools, self.open_menu, &self.buttons, app), app),
             "message": tools.message(),
@@ -308,7 +309,8 @@ impl DiagnosticToolsWindow {
             "summary": summary_state(tools, app),
             "eventsToolbar": toolbar_state(&events_items(tools, self.open_menu, &self.buttons, |search_box| search_box, app), app),
             "filterRows": menu_rows_state(&OpenMenu::Filter.rows(tools, app), app),
-            "search": tools.search(),
+            "search": withheld.is_none().then(|| tools.search()),
+            "withheld": withheld,
             "columns": list.columns_state(),
             "columnWidths": list.column_widths_state(app),
             "leftOutText": self.left_out_text(app),
@@ -317,11 +319,17 @@ impl DiagnosticToolsWindow {
         })
     }
 
+    /// Returns why the one who reads now is not told what is searched for, if something is: a person types what the program wrote (DIAGTOOLS-139).
+    fn withheld_search(&self, app: &App) -> Option<String> {
+        let is_searching = !self.tools.read(app).search().is_empty();
+        if is_searching { AgentPermissions::check_reading(app, &READ_PROGRAM_OUTPUT).err() } else { None }
+    }
+
     /// Returns the text in place of rows when nothing is listed. An agent that may not read what the program writes does not learn that a search found nothing
     /// (DIAGTOOLS-139), and one that may read it learns of a place outside its folders neither that it was found nor that it was not (DIAGTOOLS-148).
     fn events_message(&self, app: &App) -> Option<&'static str> {
         let tools = self.tools.read(app);
-        if !tools.search().is_empty() && AgentPermissions::check_reading(app, &READ_PROGRAM_OUTPUT).is_err() {
+        if self.withheld_search(app).is_some() {
             return None;
         }
         match (tools.events().count_in(tools.selection()), tools.told_rows(&FileAccess::now(app)).row_count()) {

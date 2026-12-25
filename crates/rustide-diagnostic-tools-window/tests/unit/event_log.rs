@@ -141,3 +141,43 @@ fn push_when_very_many_events_come_should_keep_the_newest() {
     assert!(rows.event(0).is_some_and(|kept| kept.title().chars().count() < 2_000));
     assert_eq!(log.kinds().next(), Some((FilterKind::Output, EventLog::CAPACITY, true)));
 }
+
+/// Covers DIAGTOOLS-135: an event is one line, so a line break, also one of two characters, and every other control character in its text is a space.
+#[test]
+fn push_when_the_text_has_line_breaks_and_control_characters_should_show_spaces() {
+    let cases = [
+        ("line feed", "one\ntwo"),
+        ("carriage return", "one\rtwo"),
+        ("both", "one\r\ntwo"),
+        ("tab", "one\ttwo"),
+        ("escape", "one\u{1b}two"),
+        ("next line", "one\u{85}two"),
+        ("line separator", "one\u{2028}two"),
+        ("paragraph separator", "one\u{2029}two"),
+    ];
+    for (case, text) in cases {
+        // Arrange
+        let mut log = EventLog::default();
+
+        // Act
+        log.push(event(EventKind::Output, 1.0, text));
+
+        // Assert
+        assert_eq!(titles(&log), ["Output: one two"], "case: {case}");
+    }
+}
+
+/// Covers DIAGTOOLS-135: a text that was cut has one more sign that says so, and one that just fits has none.
+#[test]
+fn push_when_the_text_is_too_long_should_end_it_with_a_sign_that_says_so() {
+    for (length, end) in [(TEXT_LIMIT - 1, ""), (TEXT_LIMIT, ""), (TEXT_LIMIT + 1, "\u{2026}"), (TEXT_LIMIT * 3, "\u{2026}")] {
+        // Arrange
+        let mut log = EventLog::default();
+
+        // Act
+        log.push(event(EventKind::Output, 1.0, &"\u{e9}".repeat(length)));
+
+        // Assert
+        assert_eq!(titles(&log), [format!("Output: {}{end}", "\u{e9}".repeat(length.min(TEXT_LIMIT)))], "{length}");
+    }
+}
