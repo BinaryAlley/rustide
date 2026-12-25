@@ -15,7 +15,7 @@ pub(crate) struct RootText {
     kind: &'static str,
     /// The name of the static field, when it is one.
     field: Option<String>,
-    /// The type that the runtime tells with the static field. It does not say whether that is the type which has the field, so the drawing does not show it.
+    /// The type that the runtime tells with the static field, which is the one that declares it.
     told_type: Option<String>,
     /// How many other roots hold the same object.
     others: usize,
@@ -32,7 +32,12 @@ impl RootText {
 
     /// Returns what a person reads.
     pub(crate) fn shown(&self) -> String {
-        let root = self.field.as_ref().map_or_else(|| self.kind.to_owned(), |field| format!("{} {field}", self.kind));
+        let root = match (&self.field, &self.told_type) {
+            // The name comes first, because a box can be too narrow for both.
+            (Some(field), Some(type_name)) => format!("{} {field} of {type_name}", self.kind),
+            (Some(field), None) => format!("{} {field}", self.kind),
+            (None, _) => self.kind.to_owned(),
+        };
         match self.others {
             0 => root,
             1 => format!("{root} and 1 other root"),
@@ -60,3 +65,7 @@ const fn names(kind: RootKind) -> (&'static str, &'static str) {
         RootKind::WeakHandle => ("weak-handle", "Weak handle"),
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/root_text.rs"]
+mod tests;

@@ -43,7 +43,7 @@ Sources: named by their letter and number below
 | N1 | https://learn.microsoft.com/dotnet/core/diagnostics/dotnet-gcdump | heap snapshots from events, their limits |
 | N2 | https://learn.microsoft.com/dotnet/fundamentals/diagnostics/runtime-garbage-collection-events | events of garbage collections |
 | N3 | `R/src/coreclr/vm/ClrEtwAll.man` | content of every event of the runtime |
-| N4 | `R/src/coreclr/vm/eventtrace_gcheap.cpp`, `R/src/coreclr/vm/gcenv.ee.cpp` | when and how the heap is told |
+| N4 | `R/src/coreclr/vm/eventtrace_gcheap.cpp`, `R/src/coreclr/vm/eventtrace_bulktype.cpp`, `R/src/coreclr/vm/gcenv.ee.cpp` | when and how the heap is told |
 | N5 | `D/documentation/design-docs/ipc-protocol.md` | the diagnostics connection |
 | N6 | `D/src/Tools/dotnet-gcdump/DotNetHeapDump/` | how the public tool reads the events and writes `.gcdump` |
 | N7 | https://learn.microsoft.com/dotnet/core/diagnostics/eventpipe | streams of events, rights, lost events |
@@ -296,7 +296,9 @@ Each stage is useful by itself.
   finalizer; other. A weak handle holds nothing and is no root (documented P14, N6). A value that lives only as long as another object, as
   in a `ConditionalWeakTable`, is held by that object, not by a root (N10; decision). A static field of a thread that the
   runtime does not tell as one is a root of the kind "other" in stage 1. A local variable whose address is 0 holds nothing
-  and is left out without being counted (decision).
+  and is left out without being counted (decision). The type that the runtime tells with a static field is the one that
+  declares it, not that of its value (N4, in `eventtrace_bulktype.cpp`). The drawing shows the name and then that type, as
+  the state has them, and only the name when the runtime did not tell the type (decision).
 - **MEMPROF-059** (stage 1) — **A box is a link**: a click selects it and shows its address and sizes, a double-click opens that object (documented P13). At
   first the object itself is selected (decision). The wheel
   scrolls the drawing up and down, with Shift sideways (documented P13). In stage 1 the names of the fields along the

@@ -26,6 +26,6 @@ pub struct HeapType {
 pub struct HeapStaticField {
     /// Its name in one line. The program chose it.
     pub name: String,
-    /// The type that the runtime tells with it, when the snapshot has that.
+    /// The type that declares it, when the runtime told that type.
     pub type_number: Option<TypeNumber>,
 }

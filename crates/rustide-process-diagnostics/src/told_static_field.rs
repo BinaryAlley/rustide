@@ -7,7 +7,7 @@ use crate::{ObjectAddress, RuntimeTypeId};
 pub struct ToldStaticField {
     /// The object that it holds.
     pub object: ObjectAddress,
-    /// The type that the runtime tells with it.
+    /// The type that declares it, not that of its value.
     pub type_id: RuntimeTypeId,
     /// Its name, of at most [`MAXIMUM_NAME_LENGTH`](crate::ToldType::MAXIMUM_NAME_LENGTH) characters.
     pub name: String,

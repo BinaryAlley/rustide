@@ -50,6 +50,7 @@ pub fn start_headless_mcp(
     // This looks at the disk, before there is anything that could wait for it.
     client.announce_folders(&allowed_folders).map_err(|error| error.to_string())?;
     let workbench = Workbench::create_with_git(app, HostLaunchOptions::from_environment(), git_options).map_err(|error| error.to_string())?;
+    workbench.memory_profiler.read(app).start();
     if arguments.is_keeping_unsaved_work {
         UnsavedWork::start(app, &workbench.solution, &workbench.documents);
     }
