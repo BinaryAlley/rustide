@@ -8,7 +8,10 @@ use rustide_process_diagnostics::RuntimeTypeId;
 pub struct HeapType {
     /// The number by which the runtime knows it.
     pub id: RuntimeTypeId,
-    /// Its name in the runtime's way of writing, in one line, or `None` when the runtime did not tell it (MEMPROF-053). The program chose it.
+    /// Its name in the runtime's way of writing, in one line, or `None` when the runtime did not tell it. The program chose it. [`HeapTypeName`] writes it as
+    /// in C# (MEMPROF-053).
+    ///
+    /// [`HeapTypeName`]: crate::HeapTypeName
     pub name: Option<String>,
     /// Whether it is a type of arrays.
     pub is_array: bool,

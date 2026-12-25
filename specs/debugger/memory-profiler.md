@@ -246,7 +246,11 @@ Each stage is useful by itself.
 - **MEMPROF-053** (stage 1) — **Names of types** are written as in C#: `List<string>`, `Order[]`, `Outer.Inner` (decision). A type whose name the
   runtime did not tell is "Unknown type" with its number. The runtime tells a nested type without the type around it, so
   until stage 2 it is `Inner` and not `Outer.Inner`. It tells no names of modules and methods either: until then no module
-  is shown, and a local variable is "local variable" without its method (decision).
+  is shown, and a local variable is "local variable" without its method (decision). The names in the lists have no namespaces, not
+  even those of their arguments; the description of a row has the name with all of them. An array of arrays has its outer
+  dimensions first, as in C#, and types that C# has a word for have that word. The runtime tells the arguments of the type around a
+  nested type with those of the type itself, so `Dictionary<string, int>.Entry` is `Entry<string, int>` until stage 2. A name that cannot be
+  read, because the program made it up or because it was cut (MEMPROF-124), stays as the runtime told it (decision).
 
 ### One object: what holds it
 
