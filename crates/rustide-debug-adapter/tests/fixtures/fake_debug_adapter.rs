@@ -75,6 +75,10 @@ pub(crate) struct FakeBehavior {
     pub(crate) unanswered: HashSet<String>,
     /// The frames that a debugger which answers by itself lists for a paused thread, the newest first, each as the protocol writes it.
     pub(crate) frames: Vec<Value>,
+    /// The body with which a debugger that answers by itself answers every request for frames, whatever part was asked for; `None` when it lists `frames`.
+    pub(crate) frames_body: Option<Value>,
+    /// The body of the answer to the next request for frames, which comes only when the test says so.
+    pub(crate) late_frames_body: Option<Value>,
     /// The variables that a debugger which answers by itself lists for each set, by the set's number, each as the protocol writes it.
     pub(crate) variables: BTreeMap<u32, Vec<Value>>,
     /// The values that a debugger which answers by itself gives each expression, the next one first; the last one stays.
@@ -133,6 +137,18 @@ impl FakeDebugAdapter {
     /// protocol writes a frame. Until a test says so they list none.
     pub fn set_frames(&self, frames: Vec<Value>) {
         self.behavior.lock().frames = frames;
+    }
+
+    /// Makes the debuggers that answer by themselves answer every request for frames with `body` as it is, whatever part was asked for: for a debugger
+    /// that tells more than it was asked, or what is no list of frames.
+    pub fn answer_frames_with(&self, body: Value) {
+        self.behavior.lock().frames_body = Some(body);
+    }
+
+    /// Makes the debuggers that answer by themselves hold back the answer to the next request for frames, and only to that one. It is `body`, and comes
+    /// when the test calls [`FakeDebuggedProgram::answer_late`]. Every other request is answered meanwhile.
+    pub fn hold_next_frames(&self, body: Value) {
+        self.behavior.lock().late_frames_body = Some(body);
     }
 
     /// Makes the debuggers that answer by themselves list `variables` for the set with the number `set`, each as the protocol writes a variable. The

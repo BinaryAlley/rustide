@@ -508,6 +508,44 @@ fn hold_next_answer_when_the_set_is_asked_for_twice_should_give_the_first_answer
     assert!(is_only(&late, "stale"), "answer: {late:?}");
 }
 
+/// A debugger that answers by itself answers a request for frames with the body that the test gave, whatever part was asked for.
+#[test]
+fn answer_frames_with_when_a_part_is_asked_for_should_give_the_whole_body() {
+    // Arrange
+    let fake_adapter = FakeDebugAdapter::answering();
+    let client = fake_adapter.client();
+    let frame = |name: &str| json!({"id": 1, "name": name, "line": 0, "column": 0});
+
+    // Act
+    fake_adapter.answer_frames_with(json!({"stackFrames": [frame("Total()"), frame("Main()")], "totalFrames": 7}));
+    let answer = ask(&fake_adapter, &client, AdapterRequest::StackTrace { thread_id: main_thread(), first_frame: 0, frame_limit: 1 });
+
+    // Assert
+    assert!(matches!(&answer, Some(Ok(AdapterResponse::Frames { frames, total_count: Some(7) })) if frames.len() == 2), "answer: {answer:?}");
+}
+
+/// A debugger that answers by itself holds back one answer about the frames until the test says so, and answers the next request for them meanwhile.
+#[test]
+fn hold_next_frames_when_the_frames_are_asked_for_twice_should_give_the_first_answer_last() {
+    // Arrange
+    let fake_adapter = FakeDebugAdapter::answering();
+    let frame = |name: &str| json!({"id": 1, "name": name, "line": 0, "column": 0});
+    fake_adapter.set_frames(vec![frame("Fresh()")]);
+    fake_adapter.hold_next_frames(json!({"stackFrames": [frame("Stale()")], "totalFrames": 1}));
+    let client = fake_adapter.client();
+    let request = AdapterRequest::StackTrace { thread_id: main_thread(), first_frame: 0, frame_limit: 0 };
+
+    // Act
+    let held = client.request(request.clone());
+    let meanwhile = ask(&fake_adapter, &client, request);
+    fake_adapter.next_program().expect("the debugger that was started has a program").answer_late();
+    let late = fake_adapter.wait_for(held);
+
+    // Assert
+    assert!(format!("{meanwhile:?}").contains("Fresh()"), "answer: {meanwhile:?}");
+    assert!(format!("{late:?}").contains("Stale()"), "answer: {late:?}");
+}
+
 /// A debugger that answers by itself tells of the exception that the test gave it, and refuses to tell of one until then.
 #[test]
 fn request_when_the_exception_is_asked_for_should_tell_what_the_test_gave_or_refuse() {

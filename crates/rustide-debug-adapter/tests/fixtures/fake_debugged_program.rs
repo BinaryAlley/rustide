@@ -194,8 +194,8 @@ struct ServedProgram {
     last_breakpoint_id: i64,
     /// The breakpoints that were set before the program started, each with its identifier, its line and its file: they wait for their code.
     waiting_breakpoints: Vec<(i64, u32, SourceFile)>,
-    /// The answers about variables that are held back, each with the number of its request, the oldest first.
-    late_answers: Vec<(u64, Value)>,
+    /// The answers that are held back, each with the number and the command of its request, the oldest first.
+    late_answers: Vec<(u64, &'static str, Value)>,
 }
 
 /// Returns the breakpoint `id` at `line` of `source` as a debugger writes one whose code is loaded.
@@ -246,7 +246,7 @@ fn answer(
             process.respond(sequence, command, &json!({})).ok()?;
             process.send_event("stopped", &stopped("step")).ok()
         }
-        AdapterRequest::StackTrace { first_frame, frame_limit, .. } => list_frames(process, behavior, sequence, (*first_frame, *frame_limit)),
+        AdapterRequest::StackTrace { first_frame, frame_limit, .. } => list_frames(process, behavior, sequence, (*first_frame, *frame_limit), program),
         AdapterRequest::ExceptionInfo { .. } => describe_exception(process, behavior, sequence),
         AdapterRequest::Scopes { .. } => {
             let count = behavior.lock().variables.get(&LOCALS_SET).map_or(0, Vec::len);
@@ -283,11 +283,25 @@ fn start_program(process: &mut FakeAdapterProcess, sequence: u64, program: &mut 
     Some(())
 }
 
-/// Answers the request `sequence` for the frames from `first_frame` on, at most `frame_limit` of them or all for zero, with those that `behavior` holds.
-fn list_frames(process: &mut FakeAdapterProcess, behavior: &Mutex<FakeBehavior>, sequence: u64, (first_frame, frame_limit): (u32, u32)) -> Option<()> {
-    let all = behavior.lock().frames.clone();
-    let listed = part_of(&all, first_frame, frame_limit);
-    process.respond(sequence, "stackTrace", &json!({"stackFrames": listed, "totalFrames": all.len()})).ok()
+/// Answers the request `sequence` for the frames from `first_frame` on, at most `frame_limit` of them or all for zero, as `behavior` says: with a body that
+/// the test gave, or with the frames that it holds. An answer that is to come late is left to `program`.
+fn list_frames(
+    process: &mut FakeAdapterProcess,
+    behavior: &Mutex<FakeBehavior>,
+    sequence: u64,
+    (first_frame, frame_limit): (u32, u32),
+    program: &mut ServedProgram,
+) -> Option<()> {
+    let (late, given, all) = {
+        let mut behavior = behavior.lock();
+        (behavior.late_frames_body.take(), behavior.frames_body.clone(), behavior.frames.clone())
+    };
+    if let Some(body) = late {
+        program.late_answers.push((sequence, "stackTrace", body));
+        return Some(());
+    }
+    let body = given.unwrap_or_else(|| json!({"stackFrames": part_of(&all, first_frame, frame_limit), "totalFrames": all.len()}));
+    process.respond(sequence, "stackTrace", &body).ok()
 }
 
 /// Answers the request `sequence` for the exception that the program is paused at with the one that `behavior` holds.
@@ -328,7 +342,7 @@ fn list_variables(
         (behavior.late_bodies.remove(&set), behavior.set_bodies.get(&set).cloned(), behavior.variables.get(&set).cloned().unwrap_or_default())
     };
     if let Some(body) = late {
-        program.late_answers.push((sequence, body));
+        program.late_answers.push((sequence, "variables", body));
         return Some(());
     }
     let body = given.unwrap_or_else(|| json!({"variables": part_of(&all, first, limit)}));
@@ -383,7 +397,7 @@ fn follow(process: &mut FakeAdapterProcess, directive: ProgramDirective, program
             process.send_event("terminated", &json!({})).ok()
         }
         ProgramDirective::AnswerLate => {
-            mem::take(&mut program.late_answers).iter().try_for_each(|(sequence, body)| process.respond(*sequence, "variables", body).ok())
+            mem::take(&mut program.late_answers).iter().try_for_each(|(sequence, command, body)| process.respond(*sequence, command, body).ok())
         }
         ProgramDirective::Crash | ProgramDirective::HandOver(_) => None,
     }
