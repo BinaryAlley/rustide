@@ -4,7 +4,7 @@
 use std::{collections::BTreeSet, fs, path::Path};
 
 use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome};
-use rustide_user_interface::{CommandDispatcher, DELETE_FILES, RUN_PROGRAMS, StatusMessage};
+use rustide_user_interface::{CommandDispatcher, DELETE_FILES, OPEN_SOLUTIONS, RUN_PROGRAMS, StatusMessage};
 use rustide_workspace::fixtures::SolutionOnDisk;
 use serde_json::{Value, json};
 
@@ -122,7 +122,7 @@ fn create_when_an_agent_creates_a_name_in_every_project_and_one_lies_outside_its
     let cases = [("build.create-configuration", "Staging"), ("build.create-platform", "ARM64")];
 
     // Act
-    let outcomes = cases.map(|(command, name)| run_for(&shell, AGENT, &[], command, &[("name", name), ("createInProjects", "true")]));
+    let outcomes = cases.map(|(command, name)| run_for(&shell, AGENT, &[OPEN_SOLUTIONS.name], command, &[("name", name), ("createInProjects", "true")]));
 
     // Assert
     assert!(outcomes.iter().all(|outcome| is_refused_naming(outcome, "Tools.csproj")), "{outcomes:?}");
@@ -194,7 +194,7 @@ fn new_configuration_confirm_when_an_agent_confirms_the_dialog_of_a_person_for_a
     let dialog_before = dialog(&shell);
 
     // Act
-    let by_the_agent = run_for(&shell, AGENT, &[], "build.new-configuration-confirm", &[]);
+    let by_the_agent = run_for(&shell, AGENT, &[OPEN_SOLUTIONS.name], "build.new-configuration-confirm", &[]);
 
     // Assert
     let (dialog_after_the_agent, names_after_the_agent) = (dialog(&shell), configurations_of(&shell, "Tools"));
@@ -264,7 +264,7 @@ fn confirm_rename_and_remove_when_an_agent_uses_the_dialogs_of_a_project_behind_
         let before = shell.state("build.configuration-manager");
 
         // Act
-        let by_the_agent = run_for(&shell, AGENT, &[DELETE_FILES.name], press, &[]);
+        let by_the_agent = run_for(&shell, AGENT, &[DELETE_FILES.name, OPEN_SOLUTIONS.name], press, &[]);
 
         // Assert
         let after = (question_number(&shell), shell.state("build.configuration-manager"));

@@ -6,7 +6,9 @@ use std::{
 };
 
 use rustide_build::BuildOptions;
+use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome};
 use rustide_host_protocol::{MessageFromHost, MessageToHost, OpenWorkspaceRequest};
+use rustide_user_interface::{CommandDispatcher, LanguageHost};
 use rustide_workspace::{HostLaunchOptions, LanguageHostClient, LanguageHostEvent, fixtures::FakeLanguageHost};
 use serde_json::json;
 
@@ -105,4 +107,66 @@ fn language_services_when_a_build_hangs_and_is_stopped_should_go_on_answering() 
     assert!(events.contains(&LanguageHostEvent::Started), "the language host did not start: {events:?}");
     assert!(!events.iter().any(|event| matches!(event, LanguageHostEvent::Stopped { .. })), "the language host stopped: {events:?}");
     assert!(fs::remove_dir_all(shell.path_of("Endless")).is_ok(), "a process of the build still uses the project's folder");
+}
+
+/// Sets up a shell with the open solution `Shop` and the real language host for its language services, whose project then gets a target that writes the file
+/// `started` into the solution's folder and does nothing else, as an agent can write it with an editor. Returns the shell and the path of that file.
+///
+/// # Errors
+///
+/// Returns why something could not be set up.
+fn shell_with_a_project_that_writes_a_file() -> Result<(BuildShell, PathBuf), String> {
+    let host = real_host()?;
+    let client = LanguageHostClient::start(host.clone());
+    let names = r#"<Configurations><BuildType Name="Debug" /><BuildType Name="Release" /></Configurations>"#;
+    let solution = format!(r#"<Solution>{names}<Project Path="App/App.csproj" /></Solution>"#);
+    let shell = BuildShell::with_options(FakeLanguageHost::default(), BuildOptions::new(host), &solution)?;
+    write_library(&shell, "App", "public class App;", "").map_err(|error| error.to_string())?;
+    shell.open_solution()?;
+    shell.context.update(|app| LanguageHost::set(app, client));
+    let marker = shell.path_of("started");
+    let target = format!(r#"<Target Name="Mark"><WriteLinesToFile File="{}" Lines="started" /></Target>"#, marker.display());
+    let properties = "<PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup>";
+    let project = format!(r#"<Project Sdk="Microsoft.NET.Sdk" InitialTargets="Mark">{properties}{target}</Project>"#);
+    fs::write(shell.path_of("App").join("App.csproj"), project).map_err(|error| error.to_string())?;
+    Ok((shell, marker))
+}
+
+/// Covers BUILDCONFIG-062 and ADR 0006, Open Solutions, with the real language host: an agent without the permission that chooses another configuration does
+/// not get a target of the project file run.
+///
+/// The hole when this was written: the command was harmless, the language host loaded the solution again, and the target ran.
+#[test]
+fn set_configuration_when_an_agent_lacks_open_solutions_should_run_no_target_of_a_project_file() {
+    // Arrange
+    let (shell, marker) = shell_with_a_project_that_writes_a_file().expect("the shell can be set up");
+    let arguments = CommandArguments::default().with("name", "Release");
+
+    // Act
+    let outcome = shell.context.update(|app| {
+        CommandDispatcher::run_for(app, CommandOrigin::Agent(None), |agent_app| {
+            CommandDispatcher::run(CommandId::new("build.set-configuration"), &arguments, agent_app)
+        })
+    });
+
+    // Assert
+    let is_refused = matches!(&outcome, CommandOutcome::Failed { message } if message.contains("Open Solutions"));
+    let has_run = !is_refused && shell.wait_until(|_| marker.exists());
+    assert!(!has_run && !marker.exists(), "a target of the project file ran for an agent without a permission: {outcome:?}");
+    assert!(is_refused, "{outcome:?}");
+}
+
+/// Covers BUILDCONFIG-021 and ADR 0006, "People are never asked for one", with the real language host: a person who chooses another configuration has the
+/// solution loaded again, which runs what its project files say. This is why agents need the permission.
+#[test]
+fn set_configuration_when_a_person_chooses_should_load_the_solution_with_the_targets_of_its_project_files() {
+    // Arrange
+    let (shell, marker) = shell_with_a_project_that_writes_a_file().expect("the shell can be set up");
+
+    // Act
+    let outcome = shell.run_with("build.set-configuration", &CommandArguments::default().with("name", "Release"));
+
+    // Assert
+    assert_eq!(outcome, CommandOutcome::Completed);
+    assert!(shell.wait_until(|_| marker.exists()), "the language host did not run the target of the project file");
 }

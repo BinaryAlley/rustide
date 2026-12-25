@@ -8,6 +8,7 @@ mod building;
 mod command_outcomes;
 mod config_shell;
 mod configurations;
+mod configurations_agent_active_pair;
 mod configurations_agent_decisions;
 mod configurations_agent_folders;
 mod current_call;

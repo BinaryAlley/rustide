@@ -6,7 +6,7 @@ use std::{fmt::Write as _, fs};
 use gpui::{Modifiers, MouseButton, point, px};
 use rustide_build::BuildOptions;
 use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome};
-use rustide_user_interface::CommandDispatcher;
+use rustide_user_interface::{CommandDispatcher, OPEN_SOLUTIONS};
 use rustide_workspace::{RememberedConfigurationsFile, fixtures::FakeLanguageHost};
 use serde_json::{Value, json};
 
@@ -1923,11 +1923,13 @@ fn dialogs_when_window_is_open_should_handle_keys_slow_clicks_and_the_remove_que
     assert_eq!(edit_closed, Value::Null);
 }
 
-/// Runs `id` with the name-and-value argument pairs as an AI agent does.
+/// Runs `id` with the name-and-value argument pairs as an AI agent does for whom Open Solutions is on.
 fn run_as_an_agent(shell: &ConfigShell, id: &'static str, pairs: &[(&str, &str)]) -> CommandOutcome {
     let arguments = pairs.iter().fold(CommandArguments::default(), |arguments, (name, value)| arguments.with(*name, *value));
     let outcome = shell.context.update(|app| {
-        CommandDispatcher::run_for(app, CommandOrigin::Agent(None), |agent_app| CommandDispatcher::run(CommandId::new(id), &arguments, agent_app))
+        CommandDispatcher::run_with_permissions(app, CommandOrigin::Agent(None), [OPEN_SOLUTIONS.name].into(), |agent_app| {
+            CommandDispatcher::run(CommandId::new(id), &arguments, agent_app)
+        })
     });
     shell.context.run_until_parked();
     outcome

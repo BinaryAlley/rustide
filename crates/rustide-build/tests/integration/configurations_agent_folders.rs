@@ -637,7 +637,7 @@ fn create_and_remove_when_an_agent_changes_every_project_and_one_is_behind_a_lin
         let before = read();
 
         // Act
-        let outcome = run_as_agent(&shell, None, &[DELETE_FILES.name], command, arguments);
+        let outcome = run_as_agent(&shell, None, &[DELETE_FILES.name, OPEN_SOLUTIONS.name], command, arguments);
 
         let answer = if is_refused_naming_tools_only(&outcome) { REFUSED_AS_OUTSIDE.to_owned() } else { format!("{outcome:?}") };
         seen.push((*command, answer, open_question(&shell), if read() == before { "nothing changed" } else { "something changed" }));
