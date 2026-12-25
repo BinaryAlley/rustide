@@ -4,7 +4,7 @@
 use std::{fs, path::Path, slice};
 
 use rustide_text::TextEncoding;
-use rustide_user_interface::{DETECT_UTF8, StatusMessage, SystemEncoding, follow_changed_files};
+use rustide_user_interface::{DETECT_UTF8, StateRegistry, StatusMessage, SystemEncoding, follow_changed_files};
 use rustide_workspace::{SettingsFile, SolutionFile};
 use serde_json::{Value, json};
 
@@ -155,6 +155,31 @@ fn follow_changed_files_when_the_file_is_in_the_code_page_should_read_it_as_open
     assert!(status.contains("neither UTF-8 nor windows-1255"), "{status}");
 }
 
+/// Covers OUTSIDE-017 and OUTSIDE-022 with ENCODING-004: the versions differ when the new one cannot be read, whether the document was edited before or not.
+#[test]
+fn follow_changed_files_when_the_file_became_unreadable_should_say_that_the_versions_differ() {
+    let mut states = Vec::new();
+    for is_edited in [false, true] {
+        // Arrange
+        let fixture = fixture_with(1255, true).expect("the shell can be set up");
+        let path = fixture.file("notes.txt", b"one").expect("the file can be written");
+        open(&fixture, &path);
+        if is_edited {
+            fixture.run("editor.insert-text", &[("text", "x")]);
+        }
+
+        // Act
+        fs::write(&path, b"\xFF").expect("the file can be written");
+        fixture.context.update(|app| follow_changed_files(&fixture.documents, slice::from_ref(&path), app));
+        fixture.settle();
+
+        let listed = fixture.context.read(|app| StateRegistry::read(app, "shell.documents")).unwrap_or_default();
+        states.push((is_edited, listed.pointer("/documents/0/diskState").cloned()));
+    }
+
+    // Assert
+    assert_eq!(states, [(false, Some(json!("differs"))), (true, Some(json!("differs")))]);
+}
 /// Covers ENCODING-010 and ENCODING-020: when another program writes the same text in another encoding, that is the one the file is saved in.
 #[test]
 fn save_when_only_the_encoding_of_the_file_changed_should_keep_the_new_one() {
