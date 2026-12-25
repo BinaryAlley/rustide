@@ -193,9 +193,10 @@ pub trait LanguageDocument: Send {
         Box::pin(ready(Err(LanguageServiceError::Unavailable { reason: NO_COMPLETION.to_owned() })))
     }
 
-    /// Asks for the edits that commit the item `item` of the latest completion list in `snapshot`, the version last
-    /// given, typed with `commit_character` when a character committed it; for items whose insertion is
-    /// [`crate::CompletionInsertion::Complex`].
+    /// Asks for the edits that commit the item `item` of the latest completion list, typed with `commit_character` when a
+    /// character committed it; for items whose insertion is [`crate::CompletionInsertion::Complex`]. `snapshot` is the text
+    /// that the list was asked for, which is not always the one last given: the edits are for that text, whatever was typed
+    /// since, and the editor carries them forward (COMPLETION-183). For any other version the call is outdated.
     ///
     /// The default fails as unavailable, which only a language that offers no completion leaves.
     fn commit_completion(&mut self, snapshot: &TextSnapshot, item: CompletionItemId, commit_character: Option<char>) -> PendingCommit {

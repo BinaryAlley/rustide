@@ -242,8 +242,17 @@ impl EditorView {
         self.ask_to_format(scope, cause, context);
     }
 
-    /// Asks the language to format what belongs to the character that waited for the edits of a completion, now that these were made or will not come.
+    /// Forgets the character that waits for the edits of a completion.
+    pub(crate) const fn forget_held_character(&mut self) {
+        self.formatting.held = None;
+    }
+
+    /// Asks the language to format what belongs to the character that waited for the edits of completions, now that the last of these were made or will not
+    /// come.
     pub(crate) fn format_after_commit(&mut self, context: &mut Context<'_, Self>) {
+        if self.completion.is_commit_waiting() {
+            return;
+        }
         let Some(HeldCharacter { character, end, version }) = self.formatting.held.take() else { return };
         let Some(model) = self.model().filter(|model| model.selections().is_single()) else { return };
         let Ok(end_now) = model.map_offset(end, version, Bias::Left) else { return };

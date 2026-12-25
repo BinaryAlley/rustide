@@ -34,7 +34,9 @@ use crate::{
 /// - a describe call gives the description the test chose for the item with [`FakeLanguageService::describe_item`], or else the item's display text of the
 ///   document's latest list as plain text, or else fails;
 /// - a commit call gives the edits the test chose for the item with [`FakeLanguageService::commit_item`], for the version asked for, or else replaces the word
-///   that starts where the latest list's span started with the item's insertion text (its display text for a complex item), or else fails.
+///   that starts where the latest list's span started with the item's insertion text (its display text for a complex item), or else fails. Like the language
+///   host, it takes the list that was the latest when the call was made, and refuses another version than that of this list, or an item that this list does not
+///   have, as outdated (COMPLETION-183). Only a document that never had a list gives the chosen edits for any version.
 ///
 /// After [`FakeLanguageService::hold_answers`], [`FakeLanguageService::hold_completions`],
 /// [`FakeLanguageService::hold_descriptions`] or [`FakeLanguageService::hold_commits`], a call of that kind waits
@@ -476,7 +478,7 @@ impl FakeLanguageService {
     }
 
     /// Makes every later commit call for the item `item` answer `edits`, in the offsets of the version it was asked
-    /// for, and put the caret at `caret` (`None` puts it after the last edit's text).
+    /// for, which is that of the item's list, and put the caret at `caret` (`None` puts it after the last edit's text).
     pub fn commit_item(&self, item: CompletionItemId, edits: Vec<TextEdit>, caret: Option<ByteOffset>) {
         self.shared.lock().commits.push((item, edits, caret));
     }
@@ -508,7 +510,7 @@ impl FakeLanguageService {
         let answer = {
             let shared = self.shared.lock();
             let Some(found) = shared.commit_calls.get(call) else { return };
-            shared.commit_of(found.document, &found.request.snapshot, found.request.item)
+            shared.commit_of(&found.request)
         };
         self.answer_commit_with(call, answer);
     }
@@ -757,15 +759,29 @@ impl FakeLanguageServiceShared {
             .ok_or_else(|| no_such_item(item))
     }
 
-    /// Returns the edits that commit the item `item` in `snapshot` of the document numbered `document`: the ones chosen
-    /// for it, or the replacement of the word at the start of the latest list's span with the item's insertion text,
-    /// or a failure when that list has no such item.
-    pub(crate) fn commit_of(&self, document: usize, snapshot: &TextSnapshot, item: CompletionItemId) -> Result<CompletionCommit, LanguageServiceError> {
+    /// Returns the list answered last for the document numbered `document`, if there was one.
+    pub(crate) fn latest_list(&self, document: usize) -> Option<CompletionList> {
+        self.documents.get(document)?.latest_list.clone()
+    }
+
+    /// Returns the edits that `request` asks for: the ones chosen for its item, or the replacement of the word at the start
+    /// of its list's span with the item's insertion text. It is outdated when it names another version than that of its list,
+    /// and fails when the list has no such item.
+    pub(crate) fn commit_of(&self, request: &FakeCommitRequest) -> Result<CompletionCommit, LanguageServiceError> {
+        let FakeCommitRequest { snapshot, item, list, .. } = request;
+        let item = *item;
+        if list.as_ref().is_some_and(|latest| latest.version != snapshot.version()) {
+            return Err(LanguageServiceError::Outdated);
+        }
+        let found = list.as_ref().and_then(|latest| latest.items.iter().find(|offered| offered.id == item));
         if let Some((_, edits, caret)) = self.commits.iter().rev().find(|(committed, _, _)| *committed == item) {
+            if list.is_some() && found.is_none() {
+                return Err(LanguageServiceError::Outdated);
+            }
             return Ok(CompletionCommit { version: snapshot.version(), edits: edits.clone(), caret: *caret });
         }
-        let start = self.documents.get(document).and_then(|found| found.latest_list.as_ref()).map(|list| list.span.start);
-        let found = self.latest_item(document, item).ok_or_else(|| no_such_item(item))?;
+        let found = found.ok_or_else(|| no_such_item(item))?;
+        let start = list.as_ref().map(|latest| latest.span.start);
         let start = start.filter(|start| snapshot.is_character_boundary(*start) && *start <= snapshot.length()).ok_or_else(|| no_such_item(item))?;
         let word_length: usize = snapshot.chars_after(start).take_while(|character| is_name_character(*character)).map(char::len_utf8).sum();
         let text = match &found.insertion {
@@ -956,6 +972,8 @@ pub(crate) struct FakeCommitRequest {
     pub(crate) snapshot: TextSnapshot,
     /// The item to commit.
     pub(crate) item: CompletionItemId,
+    /// The document's latest list when the call was made.
+    pub(crate) list: Option<CompletionList>,
     /// The character that committed the item, if one did.
     pub(crate) commit_character: Option<char>,
 }

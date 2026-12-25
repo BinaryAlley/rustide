@@ -72,8 +72,10 @@ impl EntityInputHandler for EditorView {
         Some(snapshot.utf16_of(marked.start)..snapshot.utf16_of(marked.end))
     }
 
-    fn unmark_text(&mut self, _: &mut Window, _: &mut Context<'_, Self>) {
+    fn unmark_text(&mut self, _: &mut Window, context: &mut Context<'_, Self>) {
         self.marked = None;
+        // The edits of a committed item may wait for this (COMPLETION-185).
+        context.notify();
     }
 
     fn replace_text_in_range(&mut self, range: Option<Range<usize>>, text: &str, _: &mut Window, context: &mut Context<'_, Self>) {

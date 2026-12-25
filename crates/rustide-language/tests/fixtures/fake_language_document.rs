@@ -149,9 +149,9 @@ impl LanguageDocument for FakeLanguageDocument {
 
     fn commit_completion(&mut self, snapshot: &TextSnapshot, item: CompletionItemId, commit_character: Option<char>) -> PendingCommit {
         let mut shared = self.shared.lock();
-        let answer = (!shared.is_held(FakeCallKind::Commit)).then(|| shared.commit_of(self.document, snapshot, item));
+        let request = FakeCommitRequest { snapshot: snapshot.clone(), item, list: shared.latest_list(self.document), commit_character };
+        let answer = (!shared.is_held(FakeCallKind::Commit)).then(|| shared.commit_of(&request));
         let call = shared.commit_calls.len();
-        let request = FakeCommitRequest { snapshot: snapshot.clone(), item, commit_character };
         shared.commit_calls.push(FakeCall::new(self.document, request, answer));
         Box::pin(FakeAnswer { shared: Arc::clone(&self.shared), calls: FakeLanguageServiceShared::commit_calls_mut, call })
     }

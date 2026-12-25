@@ -9,9 +9,9 @@ use crate::{
 };
 
 impl EditorView {
-    /// Undoes, or redoes, the next `count` steps as one change of the text (UNDOREDO-035 to UNDOREDO-041): the completion list closes, the carets are where the
-    /// last of the steps puts them, a region that hides the main one is expanded, and the colors, the analysis, the navigation history and the scroll position
-    /// follow once, for the final text.
+    /// Undoes, or redoes, the next `count` steps as one change of the text (UNDOREDO-035 to UNDOREDO-041): the completion list closes, items that are awaited
+    /// are dropped (COMPLETION-185), the carets are where the last of the steps puts them, a region that hides the main one is expanded, and the colors, the
+    /// analysis, the navigation history and the scroll position follow once, for the final text.
     ///
     /// # Errors
     ///
@@ -19,6 +19,8 @@ impl EditorView {
     /// rejected.
     pub(crate) fn undo_or_redo(&mut self, direction: UndoDirection, count: usize, context: &mut Context<'_, Self>) -> Result<(), String> {
         self.close_completion(context);
+        self.check_access(context)?;
+        self.drop_awaited_commits();
         let model = self.model_to_change(context)?;
         let version = model.version();
         let taken = match direction {

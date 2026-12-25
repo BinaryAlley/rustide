@@ -944,11 +944,12 @@ fn commit_when_the_item_needs_the_language_service_should_apply_its_edits_as_one
     items.push(plane.clone());
     let service = service_offering(items);
     let edits =
-        vec![TextEdit::insert(ByteOffset::new(0), "using System.Numerics;\n"), TextEdit::new(ByteOffset::new(body())..ByteOffset::new(body() + 2), "Plane")];
+        vec![TextEdit::insert(ByteOffset::new(0), "using System.Numerics;\n"), TextEdit::new(ByteOffset::new(body())..ByteOffset::new(body() + 1), "Plane")];
     service.commit_item(plane.id, edits, None);
     open_with_caret(&fixture, &service, GARDEN, body()).expect("the file opens");
-    fixture.type_text("Pl");
-    let typed_version = fixture.version();
+    fixture.type_text("P");
+    let version_of_the_list = fixture.version();
+    fixture.type_text("l");
     let index = index_of(&fixture, "Plane");
     fixture.run("completion.select-item", &[("index", &index)]);
 
@@ -961,7 +962,7 @@ fn commit_when_the_item_needs_the_language_service_should_apply_its_edits_as_one
     // Assert
     let calls: Vec<(u64, u32, Option<char>)> =
         service.commit_calls().iter().map(|(_, snapshot, item, character)| (snapshot.version().get(), item.get(), *character)).collect();
-    assert_eq!(calls, [(typed_version, plane.id.get(), None)]);
+    assert_eq!(calls, [(version_of_the_list, plane.id.get(), None)], "COMPLETION-183");
     assert_eq!(committed, format!("using System.Numerics;\n{}", garden_with("Plane")));
     assert_eq!(fixture.text(), garden_with("Pl"), "one undo removes both the name and the using directive");
 }
@@ -977,7 +978,7 @@ fn commit_when_the_text_changes_before_the_edits_arrive_should_apply_them_where_
     items.push(plane.clone());
     let service = service_offering(items);
     let edits =
-        vec![TextEdit::insert(ByteOffset::new(0), "using System.Numerics;\n"), TextEdit::new(ByteOffset::new(body())..ByteOffset::new(body() + 2), "Plane")];
+        vec![TextEdit::insert(ByteOffset::new(0), "using System.Numerics;\n"), TextEdit::new(ByteOffset::new(body())..ByteOffset::new(body() + 1), "Plane")];
     service.commit_item(plane.id, edits, None);
     service.hold_commits();
     open_with_caret(&fixture, &service, GARDEN, body()).expect("the file opens");
@@ -1062,7 +1063,7 @@ fn insert_text_when_a_committing_character_waits_for_the_edits_of_the_item_shoul
         items.push(plane.clone());
         let service = service_offering(items);
         let using = "using System.Numerics;\n";
-        let edits = vec![TextEdit::insert(ByteOffset::new(0), using), TextEdit::new(ByteOffset::new(body())..ByteOffset::new(body() + 2), "Plane")];
+        let edits = vec![TextEdit::insert(ByteOffset::new(0), using), TextEdit::new(ByteOffset::new(body())..ByteOffset::new(body() + 1), "Plane")];
         service.commit_item(plane.id, edits, None);
         service.hold_commits();
         open_with_caret(&fixture, &service, GARDEN, body()).expect("the file opens");

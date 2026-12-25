@@ -253,8 +253,9 @@ underscores around the caret (empty right after a `.` or a space). The *filter t
   - Further items can be committed meanwhile; each of them is put in. A `using` directive that two of them bring is added
     once.
   - While an input method composes text, the edits wait until it has finished.
-  - An item committed with a character opens the next list (COMPLETION-066) after its edits were made, since the language
-    does not know the shortened word, if the caret is still behind that character or in a name begun there.
+  - The next list that `.`, `(` or `[` opens when it commits an item (COMPLETION-066) is asked for after the edits were
+    made, since the language does not know the shortened word, if the caret is still behind that character or in a name
+    begun there and no other list has opened.
 - **COMPLETION-186** — When the language cannot give a list that typing asked for, nothing is said, as with formatting
   (FORMAT-022). Complete Word and List Members say why there is none (decision, 2026-12-25).
 

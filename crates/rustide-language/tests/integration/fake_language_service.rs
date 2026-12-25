@@ -175,6 +175,32 @@ fn commit_completion_when_edits_are_chosen_should_give_them_for_the_version_aske
     assert_eq!(pending.as_mut().poll(&mut Context::from_waker(Waker::noop())), Poll::Ready(Ok(expected)));
 }
 
+/// Covers COMPLETION-183: the stand-in compares versions as strictly as the language host, and goes by the list that was the latest when it was asked.
+#[test]
+fn commit_completion_when_the_list_is_for_another_version_or_was_replaced_should_be_outdated() {
+    // Arrange
+    let service = FakeLanguageService::default();
+    let mut item_fixture = CompletionItemFixture::default();
+    let (item, other) = (item_fixture.create(), item_fixture.create());
+    service.commit_item(item.id, vec![TextEdit::insert(ByteOffset::new(0), "x")], None);
+    let (asked, typed) = (TextSnapshot::new(TYPED, TextVersion::new(4)), TextSnapshot::new(TYPED, TextVersion::new(5)));
+    let mut document = service.open_document(Path::new("Garden.cs"), &asked);
+    service.offer_completions(vec![item.clone()]);
+    drop(document.complete(&asked, ByteOffset::new(48), CompletionTrigger::Typed('a')));
+
+    // Act
+    let of_its_list = document.commit_completion(&asked, item.id, None).as_mut().poll(&mut Context::from_waker(Waker::noop()));
+    let of_the_text_now = document.commit_completion(&typed, item.id, None).as_mut().poll(&mut Context::from_waker(Waker::noop()));
+    service.offer_completions(vec![other]);
+    drop(document.complete(&asked, ByteOffset::new(48), CompletionTrigger::Invoked));
+    let of_a_replaced_list = document.commit_completion(&asked, item.id, None).as_mut().poll(&mut Context::from_waker(Waker::noop()));
+
+    // Assert
+    assert!(matches!(of_its_list, Poll::Ready(Ok(_))), "{of_its_list:?}");
+    assert_eq!(of_the_text_now, Poll::Ready(Err(LanguageServiceError::Outdated)));
+    assert_eq!(of_a_replaced_list, Poll::Ready(Err(LanguageServiceError::Outdated)));
+}
+
 #[test]
 fn answer_description_with_and_answer_commit_with_when_held_should_give_the_test_answers() {
     // Arrange

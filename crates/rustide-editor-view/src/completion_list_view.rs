@@ -6,25 +6,25 @@
 //! dropping the task, when its answer is no longer needed, cancels the request (AGENTS.md rule 26). Every answer is
 //! moved to the current text before it is used, or dropped when it cannot be (AGENTS.md rule 25).
 
-use std::{borrow::Cow, cell::Cell, ops::Range, rc::Rc, time::Duration};
+use std::{borrow::Cow, cell::Cell, mem, ops::Range, rc::Rc, time::Duration};
 
 use gpui::{App, Context, Global, Task};
 use rustide_commands::{CommandArguments, CommandError};
 use rustide_editor::{
     COMPLETION_PAGE_ROWS, CompletionHistory, CompletionKey, CompletionMode, CompletionOpening, CompletionSelection, CompletionSession, EditorModel, KeyDecision,
 };
-use rustide_language::{
-    Accessibility, CompletionCommit, CompletionDescription, CompletionInsertion, CompletionItem, CompletionItemId, CompletionItemKind, CompletionList,
-    CompletionTrigger, LanguageServiceError,
-};
-use rustide_text::{Bias, ByteOffset, TextEdit, TextSnapshot, TextVersion};
+use rustide_language::{Accessibility, CompletionDescription, CompletionItemId, CompletionItemKind, CompletionList, CompletionTrigger, LanguageServiceError};
+use rustide_text::{Bias, ByteOffset, TextSnapshot};
 use rustide_user_interface::{CommandDispatcher, SettingsRegistry};
 use serde_json::{Value, json};
 
 use crate::{
     EditorView,
+    awaited_commits::AwaitedCommits,
+    committed_edits::ListOrigin,
     completion_commands::CompletionAction,
     completion_settings::{DEFAULT_COMPLETION_MODE, DefaultCompletionMode, LAST_COMPLETION_MODE, SHOW_UNIMPORTED_ITEMS, register_completion_settings},
+    completion_words::{CompletedWords, WordStart, is_name_character, word_start_before},
     editor_commands::{CaretAction, CaretTarget, EditAction, EditorAction},
     editor_view::report,
 };
@@ -44,7 +44,7 @@ pub(crate) struct CompletionPreferences {
     /// The mode lists open in unless the language requires suggestion mode.
     mode: CompletionMode,
     /// The items committed, for preferring them among equally good matches.
-    history: CompletionHistory,
+    pub(crate) history: CompletionHistory,
 }
 
 impl Global for CompletionPreferences {}
@@ -53,19 +53,17 @@ impl Global for CompletionPreferences {}
 #[derive(Default)]
 pub(crate) struct EditorCompletion {
     /// The open list.
-    open: Option<OpenList>,
+    pub(crate) open: Option<OpenList>,
     /// The list asked for and not yet given; dropping it cancels the request.
-    pending: Option<PendingList>,
+    pub(crate) pending: Option<PendingList>,
     /// The item whose description is shown or asked for.
     described: Option<CompletionItemId>,
     /// The selected item's description, once the language service gave it.
     description: Option<CompletionDescription>,
     /// The wait before asking for the description, then the request; dropping it cancels the request.
     description_task: Option<Task<()>>,
-    /// The request for the edits that commit an item; it outlives the list, which closes as soon as the item commits.
-    commit_task: Option<Task<()>>,
-    /// Whether that request has not been answered yet.
-    is_commit_waiting: bool,
+    /// The items committed whose edits the language service still has to give. They outlive the list, which closes as soon as an item commits.
+    pub(crate) commits: AwaitedCommits,
 }
 
 impl EditorCompletion {
@@ -76,16 +74,18 @@ impl EditorCompletion {
 
     /// Returns whether an item was committed whose edits the language service still has to give.
     pub(crate) const fn is_commit_waiting(&self) -> bool {
-        self.is_commit_waiting
+        !self.commits.is_empty()
     }
 }
 
 /// An open completion list: the model that filters and selects it, and where its word starts.
-struct OpenList {
+pub(crate) struct OpenList {
     /// Filters, orders and selects the items.
     session: CompletionSession,
     /// Where the word being completed starts.
     word: WordStart,
+    /// What the list was made for.
+    origin: ListOrigin,
     /// How wide the list has been drawn since it opened, as it is at 100% zoom (COMPLETION-104).
     width: Rc<Cell<f32>>,
     /// How many rows below the first row in view the selected item was when the selection or the items changed last. Its description stays there while the
@@ -94,9 +94,9 @@ struct OpenList {
 }
 
 impl OpenList {
-    /// Returns the list just opened, with `session`, for the word that starts at `word`.
-    fn new(session: CompletionSession, word: WordStart) -> Self {
-        let mut open = Self { session, word, width: Rc::default(), described_row: 0 };
+    /// Returns the list just opened, with `session`, for the word that starts at `word`. It was made for `origin`.
+    fn new(session: CompletionSession, word: WordStart, origin: ListOrigin) -> Self {
+        let mut open = Self { session, word, origin, width: Rc::default(), described_row: 0 };
         open.place_description();
         open
     }
@@ -125,22 +125,15 @@ pub(crate) struct CompletionDrawing<'view> {
 }
 
 /// A list asked for and not yet given.
-struct PendingList {
+pub(crate) struct PendingList {
     /// Where the word at the caret started when the list was asked for.
     word: WordStart,
+    /// The text that the list was asked for.
+    asked: TextSnapshot,
     /// How the list was asked for.
     opening: CompletionOpening,
     /// Waits for the answer; dropping it cancels the request.
     _task: Task<()>,
-}
-
-/// Where the word being completed starts, in the text at a version: moved forward as the text changes.
-#[derive(Debug, Clone, Copy)]
-struct WordStart {
-    /// The start's offset.
-    offset: ByteOffset,
-    /// The version of the text the offset refers to.
-    version: TextVersion,
 }
 
 impl EditorView {
@@ -250,6 +243,7 @@ impl EditorView {
             // Before the list does anything, so that an agent that is refused does not disturb what the user is doing.
             self.check_access(context)?;
         }
+        let awaited_before = self.completion.commits.newest();
         let typed = typed_character(action, arguments);
         let formats = self.note_formatting_trigger(action, typed);
         let previous = typed.and_then(|_| self.model()).and_then(|model| model.snapshot().character_before(model.selection().start()));
@@ -263,7 +257,8 @@ impl EditorView {
         match action {
             EditorAction::Edit(EditAction::InsertText) => {
                 if let Some(character) = typed {
-                    self.after_typing(character, previous, context);
+                    let has_committed = self.completion.commits.newest() != awaited_before;
+                    self.after_typing(character, previous, has_committed, context);
                 }
             }
             EditorAction::Caret(CaretAction::Move(CaretTarget::Left | CaretTarget::Right))
@@ -294,10 +289,14 @@ impl EditorView {
     }
 
     /// Follows the typed character: filters the open list, or asks for a list when the character is not part of a
-    /// name or starts one, after `previous`, the character before it (COMPLETION-001, COMPLETION-002).
-    fn after_typing(&mut self, character: char, previous: Option<char>, context: &mut Context<'_, Self>) {
+    /// name or starts one, after `previous`, the character before it (COMPLETION-001, COMPLETION-002). When the character `has_committed` an item whose
+    /// edits are awaited, a list that depends on the item is asked for after them (COMPLETION-185).
+    fn after_typing(&mut self, character: char, previous: Option<char>, has_committed: bool, context: &mut Context<'_, Self>) {
         if self.completion.open.is_some() || self.completion.pending.is_some() {
             self.follow_word(context);
+            return;
+        }
+        if self.list_waits_for_commit(character, has_committed) {
             return;
         }
         let starts_name = is_name_character(character) && !previous.is_some_and(is_name_character);
@@ -312,12 +311,17 @@ impl EditorView {
     ///
     /// # Errors
     ///
-    /// Returns why no list can be asked for: the file is not open, or no language service gives completions for it.
-    fn ask_for_completion(&mut self, trigger: CompletionTrigger, opening: CompletionOpening, context: &mut Context<'_, Self>) -> Result<(), String> {
+    /// Returns why no list can be asked for: the file is not open, something is selected or the words at the carets differ, or no language service gives
+    /// completions for it.
+    pub(crate) fn ask_for_completion(&mut self, trigger: CompletionTrigger, opening: CompletionOpening, context: &mut Context<'_, Self>) -> Result<(), String> {
         let model = self.model().ok_or_else(|| format!("{} is not open.", self.file_path().display()))?;
         let snapshot = model.snapshot();
         let caret = model.selection().head;
         let word = WordStart { offset: word_start_before(&snapshot, caret), version: snapshot.version() };
+        if !model.selections().is_single() && CompletedWords::at_carets(model, word).is_none() {
+            self.close_completion(context);
+            return Err("With several carets, a completion list needs the same word at each of them.".to_owned());
+        }
         let document = self.language_document().ok_or_else(|| "No language service gives completions for this file.".to_owned())?;
         let request = document.complete(&snapshot, caret, trigger);
         self.close_completion(context);
@@ -333,7 +337,7 @@ impl EditorView {
                 tracing::debug!(%error, "an editor closed before its completion list arrived");
             }
         });
-        self.completion.pending = Some(PendingList { word, opening, _task: task });
+        self.completion.pending = Some(PendingList { word, asked: snapshot, opening, _task: task });
         Ok(())
     }
 
@@ -344,17 +348,23 @@ impl EditorView {
         let list = match answer {
             Ok(Some(list)) => list,
             Ok(None) | Err(LanguageServiceError::Outdated) => return,
+            // Whoever types did not ask for a list and need not hear of it again at every word (COMPLETION-186).
+            Err(error) if pending.opening == CompletionOpening::Typed => {
+                tracing::debug!(%error, "the completion list could not be made");
+                return;
+            }
             Err(error) => {
                 report(context, format!("The completion list could not be made: {error}"));
                 return;
             }
         };
-        let Some((word, range)) = self.current_word_of_list(&list) else {
-            tracing::debug!("a completion list was dropped: its span does not fit the text, or the caret left its word");
+        let Some((word, words)) = self.current_words_of_list(&list) else {
+            tracing::debug!("a completion list was dropped: its span does not fit the text, or the caret left its word, or the words at the carets differ");
             return;
         };
         let Some(model) = self.model() else { return };
-        let filter_text = model.snapshot().text_in(range.clone()).ok().map_or_else(String::new, Cow::into_owned);
+        let filter_text = model.snapshot().text_in(words.main.clone()).ok().map_or_else(String::new, Cow::into_owned);
+        let origin = ListOrigin { text: pending.asked, span: list.span.clone() };
         let mode = context.try_global::<CompletionPreferences>().map_or_else(CompletionMode::default, |preferences| preferences.mode);
         let has_unimported_items = SettingsRegistry::get(context, &SHOW_UNIMPORTED_ITEMS);
         let session = with_history(context, |history| {
@@ -370,20 +380,20 @@ impl EditorView {
         if pending.opening == CompletionOpening::CompleteWord
             && let Some(item) = session.sole_match().cloned()
         {
-            if let Err(message) = self.commit_item(item, range, None, context) {
+            if let Err(message) = self.commit_item(item, words, origin, None, context) {
                 report(context, message);
             }
             return;
         }
-        self.completion.open = Some(OpenList::new(session, word));
+        self.completion.open = Some(OpenList::new(session, word, origin));
         self.close_information(context);
         self.refresh_description(context);
         context.notify();
     }
 
-    /// Returns where the word of `list` starts and its range now, or `None` when the list's span is not a range of the
-    /// text at its version or the caret is no longer in the word.
-    fn current_word_of_list(&self, list: &CompletionList) -> Option<(WordStart, Range<ByteOffset>)> {
+    /// Returns where the word of `list` starts and the words at the carets now, or `None` when the list's span is not a range of the text at its version, or a
+    /// caret is no longer in its word.
+    fn current_words_of_list(&self, list: &CompletionList) -> Option<(WordStart, CompletedWords)> {
         let model = self.model()?;
         if list.span.start > list.span.end {
             return None;
@@ -393,26 +403,12 @@ impl EditorView {
         let end = model.map_offset(list.span.end, list.version, Bias::Left).ok()?;
         snapshot.text_in(start..end.max(start)).ok()?;
         let word = WordStart { offset: start, version: snapshot.version() };
-        let range = start..word_end_after(&snapshot, start);
-        let caret = model.selection().head;
-        (model.selection().is_empty() && range.start <= caret && caret <= range.end).then_some((word, range))
+        Some((word, CompletedWords::at_carets(model, word)?))
     }
 
-    /// Returns the range of the word that starts at `word` as the text is now, or `None` when the text just before it
-    /// was edited, or the caret is not in it or selects text (COMPLETION-045, COMPLETION-070).
+    /// Returns the range of the word at the main caret that started at `word`, as the text is now, or `None` when it is not the word at every caret any more.
     fn word_range(&self, word: WordStart) -> Option<Range<ByteOffset>> {
-        let model = self.model()?;
-        let snapshot = model.snapshot();
-        if let Ok(Some(change)) = model.changed_since(word.version)
-            && change.start < word.offset
-            && change.old_end >= word.offset
-        {
-            return None;
-        }
-        let start = model.map_offset(word.offset, word.version, Bias::Left).ok()?;
-        let range = start..word_end_after(&snapshot, start);
-        let caret = model.selection().head;
-        (model.selection().is_empty() && range.start <= caret && caret <= range.end).then_some(range)
+        Some(CompletedWords::at_carets(self.model()?, word)?.main)
     }
 
     /// Keeps the open list, or the list asked for, on the word at the caret: filters the open list by the word as it is
@@ -456,91 +452,10 @@ impl EditorView {
     fn commit_selected(&mut self, character: Option<char>, context: &mut Context<'_, Self>) -> Result<(), String> {
         let open = self.completion.open.as_ref().ok_or_else(|| NO_LIST.to_owned())?;
         let item = open.session.selected_item().cloned().ok_or_else(|| "No item of the completion list is selected.".to_owned())?;
-        let range = self.word_range(open.word).ok_or_else(|| "The caret is no longer in the word being completed.".to_owned())?;
-        self.commit_item(item, range, character, context)
-    }
-
-    /// Commits `item` over `range`, closing the list: an item written as text replaces the word at once (rule 24); any
-    /// other asks the language service for its edits, given `character` when one was typed to commit it, and applies
-    /// them when they arrive (COMPLETION-023, COMPLETION-065), on behalf of whoever commits it.
-    ///
-    /// # Errors
-    ///
-    /// Returns why nothing happened: the document is closed to the agent that wants this, or the text could not be replaced.
-    fn commit_item(&mut self, item: CompletionItem, range: Range<ByteOffset>, character: Option<char>, context: &mut Context<'_, Self>) -> Result<(), String> {
-        self.check_access(context)?;
-        context.default_global::<CompletionPreferences>().history.record_commit(&item);
-        self.close_completion(context);
-        match item.insertion {
-            CompletionInsertion::Text(text) => {
-                let model = self.model_to_change(context)?;
-                let replaced = model.replace_text(vec![TextEdit::new(range, text)], None).map_err(|error| error.to_string());
-                self.text_replaced(context);
-                replaced
-            }
-            CompletionInsertion::Complex => {
-                let Some(snapshot) = self.model().map(EditorModel::snapshot) else { return Ok(()) };
-                let Some(document) = self.language_document() else { return Ok(()) };
-                let request = document.commit_completion(&snapshot, item.id, character);
-                let origin = CommandDispatcher::origin(context);
-                self.completion.is_commit_waiting = true;
-                self.completion.commit_task = Some(context.spawn(async move |view, task_context| {
-                    let answer = request.await;
-                    let applied = task_context.update(|app| {
-                        CommandDispatcher::run_for(app, origin, |origin_app| {
-                            view.update(origin_app, |this, view_context| {
-                                this.completion.is_commit_waiting = false;
-                                this.apply_commit(answer, view_context);
-                                this.format_after_commit(view_context);
-                            })
-                        })
-                    });
-                    if let Err(error) = applied {
-                        tracing::debug!(%error, "an editor closed before the edits of a completion arrived");
-                    }
-                }));
-                Ok(())
-            }
-        }
-    }
-
-    /// Applies the edits that commit an item, moved to the current text, as one undo step; edits that do not fit the
-    /// text are not applied at all, and the text stays as typed.
-    fn apply_commit(&mut self, answer: Result<CompletionCommit, LanguageServiceError>, context: &mut Context<'_, Self>) {
-        let commit = match answer {
-            Ok(commit) => commit,
-            Err(error) => {
-                report(context, format!("The completion could not be committed: {error}"));
-                return;
-            }
-        };
-        let Some(model) = self.model() else { return };
-        let is_in_order = commit.edits.iter().try_fold(ByteOffset::default(), |previous_end, edit| {
-            (edit.range.start >= previous_end && edit.range.start <= edit.range.end).then_some(edit.range.end)
-        });
-        let moved: Option<Vec<TextEdit>> = is_in_order.and_then(|_| {
-            commit
-                .edits
-                .into_iter()
-                .map(|edit| {
-                    let start = model.map_offset(edit.range.start, commit.version, Bias::Left).ok()?;
-                    let end = model.map_offset(edit.range.end, commit.version, Bias::Left).ok()?;
-                    Some(TextEdit::new(start..end.max(start), edit.text))
-                })
-                .collect()
-        });
-        let (is_same_text, head) = (commit.version == model.version(), model.selection().head);
-        let Some(edits) = moved else {
-            report(context, "The language service's edits for the completion do not fit the text, so none was made.".to_owned());
-            return;
-        };
-        // What was typed since, such as the character that commits the item, stays before the caret.
-        let caret = if is_same_text { commit.caret } else { Some(offset_after(&edits, head)) };
-        let replaced = self.model_to_change(context).and_then(|current| current.replace_text(edits, caret).map_err(|error| error.to_string()));
-        match replaced {
-            Ok(()) => self.text_replaced(context),
-            Err(message) => report(context, format!("The language service's edits for the completion were not made: {message}")),
-        }
+        let words = self.model().and_then(|model| CompletedWords::at_carets(model, open.word));
+        let words = words.ok_or_else(|| "The caret is no longer in the word being completed.".to_owned())?;
+        let origin = open.origin.clone();
+        self.commit_item(item, words, origin, character, context)
     }
 
     /// Asks for the selected item's description once the selection has stayed on it for [`DESCRIPTION_DELAY`], and
@@ -579,10 +494,9 @@ impl EditorView {
 
     /// Closes the list, dropping the requests for a list and a description, which cancels them.
     pub(crate) fn close_completion(&mut self, context: &mut Context<'_, Self>) {
-        let commit_task = self.completion.commit_task.take();
-        let is_commit_waiting = self.completion.is_commit_waiting;
+        let commits = mem::take(&mut self.completion.commits);
         let was_open = self.completion.is_open();
-        self.completion = EditorCompletion { commit_task, is_commit_waiting, ..EditorCompletion::default() };
+        self.completion = EditorCompletion { commits, ..EditorCompletion::default() };
         if was_open {
             context.notify();
         }
@@ -694,34 +608,6 @@ fn typed_character(action: EditorAction, arguments: &CommandArguments) -> Option
     let mut characters = arguments.get("text")?.chars();
     let character = characters.next()?;
     characters.next().is_none().then_some(character)
-}
-
-/// Returns where `offset` is once `edits`, which are in order, were made: beside the same text as before, and behind the new text of an edit that ends there or
-/// that it was inside of.
-fn offset_after(edits: &[TextEdit], offset: ByteOffset) -> ByteOffset {
-    let (mut added, mut removed) = (0_usize, 0_usize);
-    for edit in edits.iter().take_while(|edit| edit.range.start < offset || edit.range.end == offset) {
-        added = added.saturating_add(edit.text.len());
-        removed = removed.saturating_add(edit.range.end.min(offset).get().saturating_sub(edit.range.start.get()));
-    }
-    ByteOffset::new(offset.get().saturating_add(added).saturating_sub(removed))
-}
-
-/// Returns whether `character` can be part of a name, so typing it filters the list rather than committing it.
-fn is_name_character(character: char) -> bool {
-    character.is_alphanumeric() || character == '_'
-}
-
-/// Returns where the word that ends at `caret` starts.
-fn word_start_before(snapshot: &TextSnapshot, caret: ByteOffset) -> ByteOffset {
-    let length: usize = snapshot.chars_before(caret).take_while(|character| is_name_character(*character)).map(char::len_utf8).sum();
-    ByteOffset::new(caret.get().saturating_sub(length))
-}
-
-/// Returns where the word that starts at `start` ends.
-fn word_end_after(snapshot: &TextSnapshot, start: ByteOffset) -> ByteOffset {
-    let length: usize = snapshot.chars_after(start).take_while(|character| is_name_character(*character)).map(char::len_utf8).sum();
-    ByteOffset::new(start.get().saturating_add(length))
 }
 
 /// Returns the shown item the argument `index` names, when it is below `shown`.

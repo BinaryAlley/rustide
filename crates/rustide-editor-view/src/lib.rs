@@ -3,6 +3,7 @@
 //! A feature shows an editor between the lines of another one through the editor decoration [`EmbeddedEditor`], and controls of its own through the
 //! decoration [`EmbeddedBox`]. Their documentation is the contract of these extension points.
 
+mod awaited_commits;
 mod bracket_colors;
 mod bracket_marks;
 mod caret_position;
@@ -10,11 +11,13 @@ mod change_tracking;
 mod classified_ranges;
 mod code_formatting;
 mod coming_back;
+mod committed_edits;
 mod completion_commands;
 mod completion_description;
 mod completion_list_view;
 mod completion_popup;
 mod completion_settings;
+mod completion_words;
 mod csharp_options;
 mod description_text;
 mod diagnostic_lines;

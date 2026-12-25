@@ -648,7 +648,7 @@ fn insert_text_when_the_item_takes_edits_of_the_language_should_ask_after_they_w
     // Arrange
     let (fixture, item) = open_with_list(CompletionInsertion::Complex).expect("the file opens");
     let word = "class Use\n{\n    ".len();
-    fixture.service.commit_item(item.id, vec![TextEdit::insert(ByteOffset::new(0), "using A;\n"), TextEdit::new(range(word, word + 2), "Plane")], None);
+    fixture.service.commit_item(item.id, vec![TextEdit::insert(ByteOffset::new(0), "using A;\n"), TextEdit::new(range(word, word + 1), "Plane")], None);
     fixture.service.hold_commits();
     fixture.type_character(';');
     let before = fixture.scopes();
@@ -671,7 +671,7 @@ fn insert_text_when_the_item_takes_edits_of_the_language_should_leave_the_caret_
     // Arrange
     let (fixture, item) = open_with_list(CompletionInsertion::Complex).expect("the file opens");
     let word = "class Use\n{\n    ".len();
-    fixture.service.commit_item(item.id, vec![TextEdit::insert(ByteOffset::new(0), "using A;\n"), TextEdit::new(range(word, word + 2), "Plane")], None);
+    fixture.service.commit_item(item.id, vec![TextEdit::insert(ByteOffset::new(0), "using A;\n"), TextEdit::new(range(word, word + 1), "Plane")], None);
     fixture.service.replace_when_formatting("    Pl", "  Pl");
 
     // Act
