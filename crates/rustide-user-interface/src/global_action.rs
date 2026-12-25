@@ -83,7 +83,7 @@ impl ChangedFile {
     }
 
     /// Returns the path by which the file was changed, which is what people read.
-    pub(crate) fn path(&self) -> &Path {
+    pub fn path(&self) -> &Path {
         &self.content.path
     }
 

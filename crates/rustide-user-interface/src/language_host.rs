@@ -1,6 +1,8 @@
 //! The [`LanguageHost`] type.
 
-use gpui::{App, Global};
+use std::path::PathBuf;
+
+use gpui::{App, AppContext as _, Global};
 use rustide_workspace::{LanguageHostClient, LanguageHostEvent};
 
 use crate::{LanguageKnowledge, SolutionService, StatusMessage};
@@ -47,6 +49,17 @@ impl LanguageHost {
             }
         })
         .detach();
+    }
+
+    /// Tells the language host, if the shell set one, that Rustide has changed, made, replaced or deleted the files at `paths`, as
+    /// [`LanguageHostClient::tell_of_changed_files`] does it (DIAG-016). Call it after the last of them was written. There can be tens of thousands, so the
+    /// messages are made in the background.
+    pub fn tell_of_changed_files(app: &App, paths: Vec<PathBuf>) {
+        if paths.is_empty() {
+            return;
+        }
+        let Some(client) = Self::client(app) else { return };
+        app.background_spawn(async move { client.tell_of_changed_files(&paths) }).detach();
     }
 
     /// Returns the application's language host client, if the shell set one.

@@ -7,7 +7,9 @@ use regex::Regex;
 use rustide_commands::CommandOrigin;
 use rustide_editor::{PreparedChange, TextToChange};
 use rustide_text_search::{PatternReplacement, SearchedParts};
-use rustide_user_interface::{ChangedFile, CommandDispatcher, DocumentEntry, FileHold, FilesInChange, GlobalActions, OpenFiles, drop_in_background};
+use rustide_user_interface::{
+    ChangedFile, CommandDispatcher, DocumentEntry, FileHold, FilesInChange, GlobalActions, LanguageHost, OpenFiles, drop_in_background,
+};
 
 use crate::{
     FindInFiles,
@@ -158,6 +160,7 @@ impl DocumentsToReplace {
     fn finish(&self, ready: Vec<(FileToReplace, DocumentEntry, NewDocument)>, app: &mut App) {
         CommandDispatcher::run_for(app, self.origin, |origin_app| {
             let mut changed = mem::take(&mut *self.work.written_files.lock());
+            LanguageHost::tell_of_changed_files(origin_app, changed.iter().map(|(_, file)| file.path().to_path_buf()).collect());
             for (file, entry, new_document) in ready {
                 let (searched, changed_file) = self.change(&file, &entry, new_document, origin_app);
                 self.work.add(file.position, searched);

@@ -14,9 +14,9 @@ use rustide_text::{EncodingDetection, TextSnapshot, TextVersion};
 use rustide_workspace::RecoveredSave;
 
 use crate::{
-    ComparedContent, ComparedVersion, ExitWork, FilesInChange, OpenFiles, PreparedQuestion, Question, QuestionAnswer, QuestionKind, QuestionService,
-    RecycleBinInUse, RegistrationError, StatusMessage, SystemEncoding, UnfinishedSaves, VersionComparison, WorkInProgress, loading_from_disk::load_from_disk,
-    register_exit_work,
+    ComparedContent, ComparedVersion, ExitWork, FilesInChange, LanguageHost, OpenFiles, PreparedQuestion, Question, QuestionAnswer, QuestionKind,
+    QuestionService, RecycleBinInUse, RegistrationError, StatusMessage, SystemEncoding, UnfinishedSaves, VersionComparison, WorkInProgress,
+    loading_from_disk::load_from_disk, register_exit_work,
 };
 
 /// The answer that keeps the file as it is.
@@ -259,6 +259,9 @@ impl VersionChoices {
             Ok(done) => {
                 let line = format!("{file}: {}", outcome_text(version, &done));
                 UnfinishedSaves::decide(app, versions, &line);
+                if version == SavedVersion::New {
+                    LanguageHost::tell_of_changed_files(app, vec![versions.target().to_path_buf()]);
+                }
                 show_in_document(versions.target().to_path_buf(), app);
                 if is_of_this_round {
                     Self::finish_first(app, false);

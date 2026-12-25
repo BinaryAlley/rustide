@@ -7,12 +7,12 @@ use gpui::{App, AppContext as _, AsyncApp};
 use rustide_commands::{CommandError, CommandId, CommandOrigin};
 use rustide_editor::StepId;
 use rustide_text::TextSnapshot;
-use rustide_workspace::{FileChange, SolutionSaves, TextFileError};
+use rustide_workspace::{FileChange, LanguageHostClient, SolutionSaves, TextFileError};
 
 use crate::{
-    CHANGE_CLOSED_FILES, CommandDispatcher, DocumentEdits, DocumentEntry, FileAccess, FileHold, FilesInChange, GlobalActions, OpenFiles, OpenSolutionSaves,
-    PreparedQuestion, Question, QuestionAnswer, QuestionItem, QuestionKind, QuestionService, Setting, SettingsRegistry, StatusMessage, TextStep, UndoDirection,
-    WorkGuard,
+    CHANGE_CLOSED_FILES, CommandDispatcher, DocumentEdits, DocumentEntry, FileAccess, FileHold, FilesInChange, GlobalActions, LanguageHost, OpenFiles,
+    OpenSolutionSaves, PreparedQuestion, Question, QuestionAnswer, QuestionItem, QuestionKind, QuestionService, Setting, SettingsRegistry, StatusMessage,
+    TextStep, UndoDirection, WorkGuard,
     files_in_change::FileKey,
     global_action::{ChangePlace, ChangedDocument},
     global_action_plan::{FileOnDisk, GlobalActionPlan, OpenedDocument, PlannedChange, Steps, name_of},
@@ -187,10 +187,12 @@ async fn write_and_change(
     let (direction, files) = (plan.direction, Arc::clone(&plan.files));
     let opened: Vec<OpenedText> = plan.opened.iter().filter_map(OpenedText::of).collect();
     let own_saves = saves.clone();
+    let host = task_app.update(|app| LanguageHost::client(app));
+    let own_host = host.clone();
     task_app
         .background_spawn(async move {
             opened.iter().try_for_each(|text| text.check(direction))?;
-            write_files(&files, direction, &access, &own_saves)
+            write_files(&files, direction, &access, (&own_saves, own_host.as_ref()))
         })
         .await?;
     let changed = task_app.update(|app| {
@@ -201,7 +203,7 @@ async fn write_and_change(
     });
     let Err(message) = changed else { return Ok(()) };
     let written = Arc::clone(&plan.files);
-    let left = task_app.background_spawn(async move { put_back(&written, direction, &saves) }).await;
+    let left = task_app.background_spawn(async move { put_back(&written, direction, (&saves, host.as_ref())) }).await;
     Err(format!("{message}{left}"))
 }
 
@@ -248,12 +250,18 @@ impl OpenedText {
     }
 }
 
-/// Checks that each of `files` holds what is to be changed in `direction`, and then writes them. When one cannot be written, those before it are put back.
+/// Checks that each of `files` holds what is to be changed in `direction`, and then writes them and tells `host` of them. When one cannot be written, those
+/// before it are put back.
 ///
 /// # Errors
 ///
 /// Returns which file prevents it, and why.
-fn write_files(files: &[FileOnDisk], direction: UndoDirection, access: &FileAccess, saves: &SolutionSaves) -> Result<(), String> {
+fn write_files(
+    files: &[FileOnDisk],
+    direction: UndoDirection,
+    access: &FileAccess,
+    (saves, host): (&SolutionSaves, Option<&LanguageHostClient>),
+) -> Result<(), String> {
     for file in files {
         let Some(first) = file.changes.first() else { continue };
         access.check_on_disk(file.file.path())?;
@@ -261,16 +269,25 @@ fn write_files(files: &[FileOnDisk], direction: UndoDirection, access: &FileAcce
     }
     for (place, file) in files.iter().enumerate() {
         if let Err(message) = change_file(file, direction, direction, saves) {
-            return Err(format!("{message}{}", put_back(files.get(..place).unwrap_or_default(), direction, saves)));
+            return Err(format!("{message}{}", put_back(files.get(..place).unwrap_or_default(), direction, (saves, host))));
         }
     }
+    tell_of(files, host);
     Ok(())
 }
 
-/// Puts `files` back, which were written for going in `direction`. Returns what there is to add to the message when one cannot be put back, such as because
-/// another program has written it since, which is never lost.
-fn put_back(files: &[FileOnDisk], direction: UndoDirection, saves: &SolutionSaves) -> String {
+/// Tells `host` that `files` were written (DIAG-016).
+fn tell_of(files: &[FileOnDisk], host: Option<&LanguageHostClient>) {
+    if let Some(client) = host {
+        client.tell_of_changed_files(&files.iter().map(|file| file.file.path().to_path_buf()).collect::<Vec<_>>());
+    }
+}
+
+/// Puts `files` back, which were written for going in `direction`, and tells `host` of them, whatever they hold then. Returns what there is to add to the
+/// message when one cannot be put back, such as because another program has written it since, which is never lost.
+fn put_back(files: &[FileOnDisk], direction: UndoDirection, (saves, host): (&SolutionSaves, Option<&LanguageHostClient>)) -> String {
     let left: Vec<String> = files.iter().filter_map(|file| change_file(file, direction, opposite(direction), saves).err()).collect();
+    tell_of(files, host);
     if left.is_empty() { String::new() } else { format!(" These files could not be put back: {}", left.join(" ")) }
 }
 
