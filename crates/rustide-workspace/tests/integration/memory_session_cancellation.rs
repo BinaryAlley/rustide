@@ -1,6 +1,10 @@
 //! Integration tests for [`rustide_workspace::MemorySession`]: canceling in every stage, and programs that end, pause or are let go.
 
-use std::{fs, thread, time::SystemTime};
+use std::{
+    collections::BTreeSet,
+    fs, thread,
+    time::{Duration, Instant, SystemTime},
+};
 
 use rustide_heap_snapshot::{AnalysisProgress, ObjectNumber, SortDirection, TypeNumber};
 use rustide_process_diagnostics::{
@@ -67,6 +71,30 @@ fn cancel_snapshot_when_the_heap_is_worked_on_should_leave_nothing_in_any_stage(
         let next = take(&profiler, &mut session);
         assert_eq!(session.snapshot(next).map(MemorySnapshot::name), Some("Snapshot 1"));
     }
+}
+
+/// Covers MEMPROF-031: a snapshot whose end the session has not heard of yet gives no number back that a later one has (finding 6 of the sweep of the Memory
+/// Profiler).
+#[test]
+fn cancel_snapshot_when_a_later_one_was_begun_should_not_give_its_number_to_another() {
+    // Arrange
+    let (_computer, profiler, mut session) = session_with(&FakeHeapStep::small_heap());
+    let first = session.take_snapshot().expect("a snapshot can be taken");
+    let deadline = Instant::now() + Duration::from_secs(120);
+    while profiler.is_busy() && Instant::now() < deadline {
+        thread::yield_now();
+    }
+    session.take_snapshot().expect("the first snapshot is not worked on any more");
+
+    // Act
+    session.cancel_snapshot(first);
+
+    // Assert
+    FakeMemoryProfiler::settle(&profiler, &mut session);
+    take(&profiler, &mut session);
+    let names: Vec<&str> = session.snapshots().iter().map(MemorySnapshot::name).collect();
+    let distinct: BTreeSet<&str> = names.iter().copied().collect();
+    assert_eq!(distinct.len(), names.len(), "{names:?}");
 }
 
 /// Covers MEMPROF-034: what is not known yet says so.
