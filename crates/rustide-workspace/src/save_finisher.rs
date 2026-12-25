@@ -141,6 +141,13 @@ impl<'load> SaveFinisher<'load> {
     }
 }
 
+/// Returns whether there is a temporary file of a save of the solution file at `solution_path`, wherever [`SaveFinisher::finish_before_reading`] looks for one.
+pub(crate) fn has_unfinished_save(solution_path: &Path) -> bool {
+    let saves = SolutionSaves::new(solution_path);
+    let found = saves.folder().map(|folder| [UnfinishedSave::in_saves_folder(folder), UnfinishedSave::in_folder(folder.root())]);
+    found.into_iter().flatten().flatten().flatten().any(|save| is_same_path(save.target(), solution_path))
+}
+
 /// What matters in a folder that is looked through.
 #[derive(Debug, Default)]
 struct FolderContent {

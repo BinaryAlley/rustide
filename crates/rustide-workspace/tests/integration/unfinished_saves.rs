@@ -56,6 +56,31 @@ fn folder_with_settings() -> io::Result<(TempDir, SettingsFile)> {
     Ok((folder, file))
 }
 
+/// Covers RECENTSLN-010 with FILECMD-042: a solution file that is missing or damaged because its save was cut off can be opened all the same, wherever the
+/// temporary file is, and looking at it changes nothing. A save of another file does not help.
+#[test]
+fn check_when_a_save_of_the_solution_file_was_cut_off_should_find_that_it_can_be_opened() {
+    for (is_in_saves, name, can_be_opened) in [(true, "Sample.slnx", true), (false, "Sample.slnx", true), (true, "Other.slnx", false)] {
+        // Arrange
+        let folder = tempfile::tempdir().expect("a temporary folder can be created");
+        let (path, saved) = (folder.path().join("Sample.slnx"), folder.path().join(name));
+        let content = "<Solution />";
+        let started = if is_in_saves {
+            cut_off_in_saves(folder.path(), &saved, content, SaveStep::MarkedComplete)
+        } else {
+            cut_off(&saved, content, SaveStep::MarkedComplete)
+        };
+        let temporary = started.expect("the save starts");
+
+        // Act
+        let checked = SolutionLoad::check(&path);
+
+        // Assert
+        assert_eq!(checked.is_ok(), can_be_opened, "in the folder for saves: {is_in_saves}, {name}: {checked:?}");
+        assert!(temporary.exists() && !path.exists(), "in the folder for saves: {is_in_saves}, {name}");
+    }
+}
+
 /// Covers FILECMD-042: the settings of a save that was cut off are there when they are read the next time.
 #[test]
 fn read_when_a_save_was_cut_off_should_give_the_new_settings() {

@@ -48,6 +48,24 @@ fn start_when_solution_file_is_missing_should_fail_at_once() {
     assert!(matches!(events.as_slice(), [SolutionLoadEvent::Failed(WorkspaceError::SolutionFileUnreadable { .. })]), "events: {events:?}");
 }
 
+/// Covers RECENTSLN-010: whether a solution can be opened is known without opening it, with the reason that opening it gives.
+#[test]
+fn check_when_the_solution_file_is_there_missing_or_damaged_should_say_whether_it_can_be_opened() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let [good, missing, damaged] = ["Good.slnx", "Missing.slnx", "Damaged.slnx"].map(|name| folder.path().join(name));
+    fs::write(&good, "<Solution><Project Path=\"Gone/Gone.csproj\" /></Solution>").expect("the solution file can be written");
+    fs::write(&damaged, "<Solution").expect("the solution file can be written");
+
+    // Act
+    let checked = [&good, &missing, &damaged].map(|path| SolutionLoad::check(path));
+
+    // Assert
+    assert!(checked[0].is_ok(), "a project that is gone does not keep the solution from opening: {:?}", checked[0]);
+    assert!(matches!(checked[1], Err(WorkspaceError::SolutionFileUnreadable { .. })), "{:?}", checked[1]);
+    assert!(checked[2].is_err());
+}
+
 #[test]
 fn start_when_host_cannot_start_should_read_the_solution_then_fail() {
     // Arrange

@@ -12,8 +12,10 @@ use rustide_host_protocol::{EvaluateProjectsRequest, RequestId};
 use rustide_platform::{PathDestination, ProcessTree};
 
 use crate::{
-    HostConnection, HostLaunchOptions, SolutionFile, SolutionLoadEvent, WorkspaceError, host_connection::end_host, host_session::run_host_session,
-    save_finisher::SaveFinisher,
+    HostConnection, HostLaunchOptions, SolutionFile, SolutionLoadEvent, WorkspaceError,
+    host_connection::end_host,
+    host_session::run_host_session,
+    save_finisher::{SaveFinisher, has_unfinished_save},
 };
 
 /// A solution being loaded in the background: the solution file is read, then the language host evaluates its
@@ -42,6 +44,19 @@ impl SolutionLoad {
             tracing::error!(%error, "cannot start the solution load thread");
         }
         Self { events, host }
+    }
+
+    /// Finds out whether the solution at `solution_path` can be opened, without opening it or changing anything: its file is there and makes sense, or a save
+    /// of it was cut off, which opening it finishes first (FILECMD-042). Projects are not looked at. This blocks, so it belongs on a background thread.
+    ///
+    /// # Errors
+    ///
+    /// Returns why its file cannot be read, as [`SolutionFile::read`] does.
+    pub fn check(solution_path: &Path) -> Result<(), WorkspaceError> {
+        match SolutionFile::read(solution_path) {
+            Err(error) if !has_unfinished_save(solution_path) => Err(error),
+            Ok(_) | Err(_) => Ok(()),
+        }
     }
 
     /// Creates a load that hands on `events`, which something other than a language host process reports. Dropping the load
