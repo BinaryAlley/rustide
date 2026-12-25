@@ -246,7 +246,7 @@ impl LanguageHostClient {
             let request = EvaluateProjectsRequest { request_id, solution_folder, project_paths, configuration, platform };
             Outgoing::Evaluation(clearance, MessageToHost::EvaluateProjectsRequest(request))
         };
-        PendingEvaluation::new(self.send_request(request))
+        PendingEvaluation::new(self.send_request(PendingResponse::new, request))
     }
 
     /// Sends the request `make` builds with a new identifier, and returns its pending response. A request to evaluate projects is answered by the first project
@@ -573,6 +573,8 @@ const fn has_projects_evaluated(message: &MessageToHost) -> bool {
         | MessageToHost::CompletionDescriptionRequest(_)
         | MessageToHost::CompletionCommitRequest(_)
         | MessageToHost::CountReferencesRequest(_)
+        | MessageToHost::FindReferencesRequest(_)
+        | MessageToHost::ReferencesTakenNotification(_)
         | MessageToHost::HighlightSymbolRequest(_)
         | MessageToHost::DescribeSymbolRequest(_)
         | MessageToHost::InheritanceMarginRequest(_)
