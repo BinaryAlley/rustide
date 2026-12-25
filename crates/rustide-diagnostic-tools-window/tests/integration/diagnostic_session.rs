@@ -452,6 +452,30 @@ fn add_exception_when_told_late_should_keep_its_time_and_the_order() {
     assert_eq!(shell.collected("/sessionMilliseconds"), 6_000);
 }
 
+/// Covers DIAGTOOLS-145, DIAGTOOLS-100: an exception and a collection that are told after the end are added with their times, none later than the end, and
+/// neither the session time nor the view moves.
+#[test]
+fn add_exception_when_told_after_the_end_should_add_it_without_moving_the_session() {
+    // Arrange
+    let shell = DiagnosticShell::new().expect("the shell opens");
+    shell.run_session(5_000);
+    shell.collect(DiagnosticTools::end_session);
+    let session = || ["/collection", "/sessionMilliseconds", "/view", "/memory"].map(|part| shell.collected(part));
+    let at_the_end = session();
+
+    // Act
+    shell.collect(|tools, context| {
+        tools.add_exception(Duration::from_secs(3), Some(1), "Shop.CartException", context);
+        tools.add_exception(Duration::from_secs(9), Some(1), "Shop.LateException", context);
+        tools.add_collection(Duration::from_secs(9), 1, context);
+    });
+
+    // Assert
+    assert_eq!(texts(&shell.part("debug.diagnostic-events", 0, 10), "/events", "time"), ["3.00s", "5.00s"]);
+    assert_eq!(shell.collected("/collectionCount"), 1);
+    assert_eq!(session(), at_the_end);
+}
+
 /// Covers DIAGTOOLS-145, DIAGTOOLS-130: values that are taken later than the present was told have the time at which they were measured, and the present stays.
 #[test]
 fn add_memory_when_told_late_should_keep_its_time() {

@@ -366,6 +366,11 @@ All of these are decisions. DIAGTOOLS-149 is kept for this window and not used y
   - Measured values keep their own time, too: when the window was busy and takes several of them only later, each is drawn
     where it was measured, so that neither an upright line nor a gap (DIAGTOOLS-130) appears that never was (decision,
     2026-12-25).
+  - **After the end** the runtime is listened to for one more second at most, or until the next session begins, because the
+    debugger can tell of the end before the runtime has told of the last exceptions and collections. These are added with
+    their times, none of them later than the end. Nothing else changes any more: the session counts as ended at once, its
+    time stands still, no value of memory or processor is added, and that the runtime tells no more is no problem
+    (decision, 2026-12-25).
 - **DIAGTOOLS-146** (stage 1) — **Switching the option** during a session changes nothing in it: one that collects goes on to
   its end, and one that does not never begins. While the option is off, the data of an earlier session is not shown, and
   the next session drops it. Agents may change the option, because it harms nothing; the question of DIAGTOOLS-006 may be

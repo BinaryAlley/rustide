@@ -103,6 +103,19 @@ impl FollowedProgram {
         false
     }
 
+    /// Lets the application work until `is_met` holds, as [`Self::wait_until`] does, while its timers stand still.
+    fn wait_in_the_same_second(&self, is_met: impl Fn(&DiagnosticTools) -> bool) -> bool {
+        let deadline = Instant::now() + WAIT_LIMIT;
+        while Instant::now() < deadline {
+            self.context.run_until_parked();
+            if self.read(&is_met) {
+                return true;
+            }
+            thread::park_timeout(Duration::from_millis(5));
+        }
+        false
+    }
+
     /// Lets the application work for a moment, in which its timers go on.
     fn work(&self) {
         thread::park_timeout(Duration::from_millis(5));
@@ -398,6 +411,67 @@ fn follow_when_the_session_ends_should_leave_nothing_running() {
     assert!(program.wait_until(|_| process.user_count() == users_before), "{} users are left", process.user_count());
     assert_eq!(program.read(|tools| (tools.status(), tools.now(), value_count(tools, GraphKind::Memory))), at_the_end);
     assert_eq!(at_the_end.0, CollectionStatus::Ended);
+}
+
+/// Covers DIAGTOOLS-144, DIAGTOOLS-145, DIAGTOOLS-110: the debugger tells of the end before the runtime has told of the last exception, which is listed all the
+/// same. Nothing else of the ended session changes, and a second later nobody listens any more, though the process is still there.
+#[test]
+fn follow_when_the_runtime_tells_after_the_end_should_still_list_it() {
+    // Arrange
+    let thrown = [FakeTraceEvent::exception(0, "System.FormatException", "no number")];
+    let trace = FakeTrace::new(0, 1_000).with_exception_kind().with_events(&thrown);
+    let (program, process) = throwing_program(FakeRuntimeAnswer::SendsAndCloses(trace.into_answer())).expect("the names are free");
+    let users_before = process.user_count();
+
+    // Act
+    program.tell([DebuggedProgramEvent::SessionBegan, PROCESS, RAN, DebuggedProgramEvent::SessionEnded]);
+    let at_the_end = program.read(|tools| (tools.status(), tools.now(), value_count(tools, GraphKind::Memory)));
+    let is_told = program.wait_in_the_same_second(|tools| tools.events().count_in(None) == 1);
+    let is_listened_to = process.user_count() > users_before;
+
+    // Assert
+    assert!(is_told && is_listened_to, "{:?}", program.events());
+    assert_eq!(program.events(), ["Exception: System.FormatException: no number"]);
+    assert_eq!(at_the_end.0, CollectionStatus::Ended);
+    assert!(program.wait_until(|_| process.user_count() == users_before), "{} users are left", process.user_count());
+    assert_eq!(program.read(|tools| (tools.status(), tools.now(), value_count(tools, GraphKind::Memory))), at_the_end);
+}
+
+/// Covers DIAGTOOLS-145, DIAGTOOLS-102: with the next session the one before is no longer listened to, so nothing of it gets into the new one.
+#[test]
+fn follow_when_the_next_session_begins_should_no_longer_listen_to_the_one_before() {
+    // Arrange
+    let thrown = [FakeTraceEvent::exception(0, "System.FormatException", "no number")];
+    let trace = FakeTrace::new(0, 1_000).with_exception_kind().with_events(&thrown);
+    let (program, process) = throwing_program(FakeRuntimeAnswer::Sends(trace.into_answer())).expect("the names are free");
+    let users_before = process.user_count();
+
+    // Act
+    program.tell([DebuggedProgramEvent::SessionBegan, PROCESS, RAN, DebuggedProgramEvent::SessionEnded, DebuggedProgramEvent::SessionBegan]);
+
+    // Assert
+    assert!(program.wait_in_the_same_second(|_| process.user_count() == users_before), "{} users are left", process.user_count());
+    program.context.run_until_parked();
+    assert_eq!((program.read(DiagnosticTools::status), program.events()), (CollectionStatus::Running, Vec::new()));
+}
+
+/// Covers DIAGTOOLS-145, DIAGTOOLS-008: when the runtime and the system tell no more after the end, nothing is said to be missing.
+#[test]
+fn follow_when_the_sources_fail_after_the_end_should_report_no_problem() {
+    // Arrange
+    let refusal = b"DOTNET_IPC_V1\0\x18\0\xFF\xFF\0\0\x85\x13\x13\x80".to_vec();
+    let (program, process) = throwing_program(FakeRuntimeAnswer::SendsAndCloses(refusal)).expect("the names are free");
+    process.refuse_usage();
+    let users_before = process.user_count();
+
+    // Act
+    program.tell([DebuggedProgramEvent::SessionBegan, PROCESS, RAN, DebuggedProgramEvent::SessionEnded]);
+
+    // Assert
+    assert!(program.wait_in_the_same_second(|_| process.user_count() == users_before), "{} users are left", process.user_count());
+    program.context.run_until_parked();
+    let problems = program.read(|tools| (problem(tools, GraphKind::Memory), problem(tools, GraphKind::Processor), tools.runtime_problem().map(str::to_owned)));
+    assert_eq!((problems, program.reported()), ((None, None, None), Vec::new()));
 }
 
 /// Covers DIAGTOOLS-102: a restart is a new session from 0.

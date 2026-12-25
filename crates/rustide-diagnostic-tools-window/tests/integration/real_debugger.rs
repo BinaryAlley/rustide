@@ -61,8 +61,9 @@ fn number(shell: &DiagnosticShell, pointer: &str) -> f64 {
     shell.collected(pointer).as_f64().unwrap_or(0.0)
 }
 
-/// Covers DIAGTOOLS-041, DIAGTOOLS-043, DIAGTOOLS-045, DIAGTOOLS-100, DIAGTOOLS-140, DIAGTOOLS-143 and DIAGTOOLS-144 with a real program under the real
-/// debugger: its memory, its work, its collections, its exceptions and its output arrive; a pause lets the time stand still; and nothing comes after the end.
+/// Covers DIAGTOOLS-041, DIAGTOOLS-043, DIAGTOOLS-045, DIAGTOOLS-100, DIAGTOOLS-140 and DIAGTOOLS-143 to DIAGTOOLS-145 with a real program under the real
+/// debugger: its memory, its work, its collections, its exceptions and its output arrive; a pause lets the time stand still; at the end the time and the values
+/// stand still, and once the runtime had its moment to tell the last collections, nothing comes any more.
 #[test]
 fn session_when_a_real_program_is_debugged_should_show_what_it_does_until_it_ends() {
     // Arrange
@@ -108,11 +109,15 @@ fn session_when_a_real_program_is_debugged_should_show_what_it_does_until_it_end
     // Act
     fs::write(&end_file, "").expect("the program can be told to end");
     let has_ended = shell.wait_until(|waiting| waiting.collected("/collection") == "ended");
-    let at_the_end = shell.collected("");
+    let session = || ["/collection", "/sessionMilliseconds", "/view", "/memory", "/processor", "/runtimeProblem"].map(|part| shell.collected(part));
+    let at_the_end = session();
+    shell.work_for_a_while();
+    let after_the_last_news = shell.collected("");
     shell.work_for_a_while();
 
     // Assert
     assert!(has_ended, "{}", shell.collected(""));
-    assert_eq!(shell.collected(""), at_the_end);
+    assert_eq!(session(), at_the_end);
+    assert_eq!(shell.collected(""), after_the_last_news);
     assert_eq!(shell.state("debug.session", "/state"), "stopped");
 }

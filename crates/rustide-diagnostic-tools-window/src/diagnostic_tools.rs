@@ -66,9 +66,12 @@ pub(crate) struct Measurement {
 /// What Diagnostic Tools has collected in the last debugging session, and which part of it is looked at. It works without a window.
 ///
 /// It does not know where the numbers come from. Whoever measures calls [`Self::begin_session`], then the other functions as things happen, each with the time
-/// that the program has run in this session, and [`Self::end_session`]. Outside a session they change nothing. Measured values, collections, exceptions and
+/// that the program has run in this session, and [`Self::end_session`]. Without a session they change nothing. Measured values, collections, exceptions and
 /// output may be told late, with the time at which they happened; one that comes after a later one of its kind counts as that one (DIAGTOOLS-145). Each call
 /// costs the same however long the session is, so all of them can be made on the UI thread.
+///
+/// After [`Self::end_session`], collections, exceptions and output of the session that has ended are still taken, because the runtime tells of the last ones
+/// late. They move neither the session time nor the view.
 #[derive(Debug)]
 pub struct DiagnosticTools {
     /// How far the session has come.
@@ -227,8 +230,8 @@ impl DiagnosticTools {
 
     /// Adds a garbage collection of `generation` at `time` (DIAGTOOLS-043).
     pub fn add_collection(&mut self, time: Duration, generation: u8, context: &mut Context<'_, Self>) {
-        if self.reach(time).is_some() && self.memory.is_collected {
-            self.collections.push(time.into(), generation);
+        if let Some(happened) = self.time_of(time).filter(|_| self.memory.is_collected) {
+            self.collections.push(happened, generation);
             context.notify();
         }
     }
@@ -340,10 +343,19 @@ impl DiagnosticTools {
         Some(self.now)
     }
 
+    /// Returns when in the session something happened that is told to have been at `time`, or `None` without a session. The present reaches up to it, but after
+    /// the end the session stands still, and nothing of it happened later (DIAGTOOLS-145).
+    fn time_of(&mut self, time: Duration) -> Option<SessionTime> {
+        if self.status == CollectionStatus::Ended {
+            return Some(self.now.earlier_of(time.into()));
+        }
+        self.reach(time).map(|_| time.into())
+    }
+
     /// Adds an event that is no pause.
     fn add_event(&mut self, kind: EventKind, time: Duration, thread: Option<u64>, text: &str, context: &mut Context<'_, Self>) {
-        if self.reach(time).is_some() {
-            self.events.push(NewEvent { kind, time: time.into(), duration: None, place: None, thread, text: text.to_owned() });
+        if let Some(happened) = self.time_of(time) {
+            self.events.push(NewEvent { kind, time: happened, duration: None, place: None, thread, text: text.to_owned() });
             self.changed_rows(context);
         }
     }

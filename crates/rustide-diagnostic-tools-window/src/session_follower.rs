@@ -28,6 +28,9 @@ const TICK: Duration = Duration::from_millis(250);
 /// How long the program runs at most before its graphs say that the debugger has not told which process it is (DIAGTOOLS-141).
 const NAMING_LIMIT: Duration = Duration::from_secs(10);
 
+/// How long the runtime is listened to at most after the end of a session, for what happened before it (DIAGTOOLS-145).
+const LISTENING_LIMIT: Duration = Duration::from_secs(1);
+
 /// Why nothing is measured of a program whose process nobody knows (DIAGTOOLS-141).
 const NO_PROCESS: &str = "The debugger did not tell which process the program is, so nothing can be measured.";
 
@@ -54,7 +57,13 @@ pub(crate) struct SessionFollower {
     measuring: Measuring,
     /// The session that is collected.
     session: Option<FollowedSession>,
+    /// The measuring of the session that has ended, whose runtime may still tell what happened before the end, and the task that gives it up in time
+    /// (DIAGTOOLS-145).
+    last_news: Option<(RunningMeasuring, Task<()>)>,
 }
+
+/// The measuring of a program, with the task that takes what it finds out. When it is dropped, both end.
+type RunningMeasuring = (ProcessDiagnostics, Task<()>);
 
 /// A debugging session that is collected. When it is dropped, everything that belongs to it ends.
 #[derive(Debug, Default)]
@@ -63,8 +72,8 @@ struct FollowedSession {
     clock: Option<SessionClock>,
     /// The number of its process, once the debugger has told it.
     process_id: Option<u32>,
-    /// The measuring, with the task that takes what it finds out.
-    measuring: Option<(ProcessDiagnostics, Task<()>)>,
+    /// The measuring, once it has begun.
+    measuring: Option<RunningMeasuring>,
     /// The task that tells how long the program has run, while it runs.
     ticking: Option<Task<()>>,
     /// Whether the debugger still has to tell where the program has paused.
@@ -108,7 +117,7 @@ impl SessionFollower {
     /// Lets `tools` collect every debugging session from now on, which is measured by `measuring`. The tools write their problems to `output`.
     pub(crate) fn follow(app: &mut App, tools: &Entity<DiagnosticTools>, output: OutputText, measuring: Measuring) {
         let service = DebugService::global(app);
-        let follower = app.new(|_| Self { tools: tools.clone(), output, measuring, session: None });
+        let follower = app.new(|_| Self { tools: tools.clone(), output, measuring, session: None, last_news: None });
         let placed = follower.clone();
         app.observe(&service, move |debugger, observer_app| placed.update(observer_app, |this, context| this.find_place(&debugger, context))).detach();
         let subscription = app.subscribe(&service, move |debugger, event: &DebuggedProgramEvent, event_app| {
@@ -141,6 +150,7 @@ impl SessionFollower {
     /// Begins to collect a session, unless the user has switched that off (DIAGTOOLS-006).
     fn begin(&mut self, context: &mut Context<'_, Self>) {
         let is_wanted = SettingsRegistry::get(context, &ENABLED_SETTING);
+        self.last_news = None;
         self.session = is_wanted.then(FollowedSession::default);
         self.tools.update(context, |tools, tools_context| if is_wanted { tools.begin_session(tools_context) } else { tools.skip_session(tools_context) });
     }
@@ -235,12 +245,18 @@ impl SessionFollower {
         });
     }
 
-    /// Ends the session, and with it the measuring, whose threads and connections end by themselves (DIAGTOOLS-100).
+    /// Ends the session (DIAGTOOLS-100). The measuring ends a moment later, and its threads and connections end by themselves then.
     fn end(&mut self, context: &mut Context<'_, Self>) {
         if self.session.as_ref().is_some_and(|session| session.process_id.is_none()) {
             self.tell_unnamed(context);
         }
-        let ended = self.session.take().map(|mut session| (session.time(), session.finish_lines()));
+        let ended = self.session.take().map(|mut session| {
+            let time = session.clock.as_ref().map_or_default(SessionClock::pause);
+            if let Some(measuring) = session.measuring.take() {
+                self.listen_on(measuring, context);
+            }
+            (time, session.finish_lines())
+        });
         self.tools.update(context, |tools, tools_context| {
             if let Some((time, lines)) = ended {
                 for line in lines {
@@ -250,6 +266,17 @@ impl SessionFollower {
             }
             tools.end_session(tools_context);
         });
+    }
+
+    /// Goes on taking what `measuring` finds out for a moment after the end of its session, because the debugger can tell of the end before the runtime has
+    /// told of the last exceptions and collections (DIAGTOOLS-145).
+    fn listen_on(&mut self, measuring: RunningMeasuring, context: &mut Context<'_, Self>) {
+        let giving_up = context.spawn(async move |follower, task_context| {
+            task_context.background_executor().timer(LISTENING_LIMIT).await;
+            // Without a follower nobody listens anyway.
+            drop(follower.update(task_context, |this, _| this.last_news = None));
+        });
+        self.last_news = Some((measuring, giving_up));
     }
 }
 
@@ -289,8 +316,9 @@ impl SessionFollower {
         session.measuring = Some((collection, taking));
     }
 
-    /// Shows `news`, which the measuring has found out.
+    /// Shows `news`, which the measuring has found out. After the end of the session, that a source tells no more is no problem (DIAGTOOLS-145).
     fn show(&self, news: &[ProcessDiagnosticsEvent], context: &mut Context<'_, Self>) {
+        let has_ended = self.session.is_none();
         let problems = self.tools.update(context, |tools, tools_context| {
             let mut problems = Vec::new();
             for event in news {
@@ -308,6 +336,7 @@ impl SessionFollower {
                         let text = if is_silent { thrown.type_name.clone() } else { format!("{}: {}", thrown.type_name, thrown.message) };
                         tools.add_exception(thrown.time, Some(thrown.thread_id), &text, tools_context);
                     }
+                    ProcessDiagnosticsEvent::SourceFailed { .. } if has_ended => {}
                     ProcessDiagnosticsEvent::SourceFailed { source, error } => problems.extend(show_problem(tools, *source, error, tools_context)),
                 }
             }
