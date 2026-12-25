@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use crate::{
     diagnostic_tools::DiagnosticTools,
-    window_commands::{RECORD_CPU_PROFILE, SHOW_COUNTERS, SHOW_EVENTS, TAKE_SNAPSHOT, run},
+    window_commands::{RECORD_CPU_PROFILE, SHOW_COUNTERS, SHOW_EVENTS, TAKE_SNAPSHOT, check_can_take_snapshot, run},
 };
 
 /// A heading of Summary with its link.
@@ -20,12 +20,17 @@ struct SummaryPart {
     command: CommandId,
     /// What the link says.
     label: String,
+    /// Whether the link would do something now. Take Snapshot does only while the program runs, and says why when it does not.
+    is_enabled: bool,
 }
 
 /// Returns what Summary has of what `tools` have collected.
 fn parts(tools: &DiagnosticTools) -> [SummaryPart; 4] {
     let events = tools.events();
-    let part = |heading: &'static str, command: CommandId, label: &str| SummaryPart { heading, command, label: label.to_owned() };
+    let part = |heading: &'static str, command: CommandId, label: &str| {
+        let is_enabled = command != TAKE_SNAPSHOT || check_can_take_snapshot(tools).is_ok();
+        SummaryPart { heading, command, label: label.to_owned(), is_enabled }
+    };
     [
         part("Events", SHOW_EVENTS, &format!("Show Events ({} of {})", events.count_in(tools.selection()), events.count_in(None))),
         part(".NET Counters", SHOW_COUNTERS, "View Performance Counters"),
@@ -38,12 +43,13 @@ fn parts(tools: &DiagnosticTools) -> [SummaryPart; 4] {
 pub(crate) fn summary_state(tools: &DiagnosticTools, app: &App) -> Value {
     let part_state = |part: SummaryPart| {
         let is_implemented = CommandDispatcher::is_implemented(app, part.command);
-        json!({ "heading": part.heading, "links": [{ "command": part.command.as_str(), "label": part.label, "isImplemented": is_implemented }] })
+        let link = json!({ "command": part.command.as_str(), "label": part.label, "isImplemented": is_implemented, "isEnabled": part.is_enabled });
+        json!({ "heading": part.heading, "links": [link] })
     };
     Value::Array(parts(tools).map(part_state).into())
 }
 
-/// Returns Summary as it is drawn. A link whose command is not implemented is red (AGENTS.md rule 30).
+/// Returns Summary as it is drawn. A link whose command is not implemented is red (AGENTS.md rule 30), and one that would do nothing now is dimmed.
 pub(crate) fn render_summary(tools: &DiagnosticTools, app: &App) -> impl IntoElement + use<> {
     let theme = ActiveTheme::of(app);
     let rows = parts(tools).map(|part| render_part(part, &theme, app));
@@ -54,7 +60,11 @@ pub(crate) fn render_summary(tools: &DiagnosticTools, app: &App) -> impl IntoEle
 fn render_part(part: SummaryPart, theme: &Theme, app: &App) -> impl IntoElement + use<> {
     let (colors, metrics) = (&theme.colors, &theme.metrics);
     let command = part.command;
-    let color = if CommandDispatcher::is_implemented(app, command) { colors.link_text } else { colors.not_implemented_text };
+    let color = match (CommandDispatcher::is_implemented(app, command), part.is_enabled) {
+        (false, _) => colors.not_implemented_text,
+        (true, false) => colors.text_disabled,
+        (true, true) => colors.link_text,
+    };
     let link = div()
         .id(command.as_str())
         .debug_selector(move || format!("{command}-link"))

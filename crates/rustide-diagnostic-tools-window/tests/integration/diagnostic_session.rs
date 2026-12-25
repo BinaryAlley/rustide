@@ -439,6 +439,28 @@ fn take_snapshot_when_the_program_runs_should_take_the_one_of_the_memory_profile
     assert!(matches!(at_a_pause, (CommandOutcome::Failed { .. }, 1)), "{at_a_pause:?}");
 }
 
+/// Covers DIAGTOOLS-081: the link Take Snapshot in Summary can be clicked only while the program runs, and is no longer marked as not implemented.
+#[test]
+fn summary_when_the_program_pauses_should_dim_take_snapshot() {
+    // Arrange
+    let shell = DiagnosticShell::new().expect("the shell opens");
+    let link = || {
+        let parts = shell.window("/summary").as_array().cloned().unwrap_or_default();
+        let links = parts.iter().filter_map(|part| part.pointer("/links/0"));
+        let taking = links.into_iter().find(|link| link.get("command") == Some(&json!("diagnostic-tools.take-snapshot"))).cloned().unwrap_or_default();
+        (taking.get("isImplemented").cloned(), taking.get("isEnabled").cloned())
+    };
+
+    // Act
+    shell.run_session(1_000);
+    let while_it_runs = link();
+    shell.pause(1_500, PauseKind::Breakpoint, 3);
+    let at_a_pause = link();
+
+    // Assert
+    assert_eq!((while_it_runs, at_a_pause), ((Some(json!(true)), Some(json!(true))), (Some(json!(true)), Some(json!(false)))));
+}
+
 /// Covers DIAGTOOLS-040, DIAGTOOLS-120: each graph is folded away and back by its name, and another name is refused.
 #[test]
 fn toggle_graph_when_run_should_fold_the_graph() {

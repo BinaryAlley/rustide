@@ -229,6 +229,7 @@ Requirements are marked **observed**, **public documentation** with the number o
   - **Until this stage is built** (decision, 2026-12-25) `diagnostic-tools.take-snapshot` does what
     `memory-profiler.take-snapshot` does for the program that is debugged, and shows its document (MEMPROF-004). So it is
     implemented, for a person and for an agent. Without a session and at a pause it fails, changes nothing and says why.
+    Its link in Summary is dimmed then, and the state of the window says so (decision).
     The list and the reports of DIAGTOOLS-082 and DIAGTOOLS-083 stay marked as not implemented.
 - **DIAGTOOLS-082** (stage 2) — **The list** (observed) has ID, Time ("251.46s"), Objects (Diff) ("4,001 (-240)"), Heap
   Size (Diff) ("367.89 KB (-78,133.13 KB)"), Label. The part in parentheses is the difference to the snapshot before,

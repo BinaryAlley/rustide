@@ -12,8 +12,13 @@ use rustide_user_interface::{
 use rustide_workspace::SourcePosition;
 
 use crate::{
-    diagnostic_tool::DiagnosticTool, diagnostic_tools::DiagnosticTools, diagnostic_tools_window::TITLE, event_column::arranged_columns, graph_kind::GraphKind,
-    session_time::SessionTime, time_span::TimeSpan,
+    diagnostic_tool::DiagnosticTool,
+    diagnostic_tools::{CollectionStatus, DiagnosticTools},
+    diagnostic_tools_window::TITLE,
+    event_column::arranged_columns,
+    graph_kind::GraphKind,
+    session_time::SessionTime,
+    time_span::TimeSpan,
 };
 
 /// Debug > Windows > Show Diagnostic Tools: shows the window (DIAGTOOLS-003).
@@ -48,7 +53,7 @@ pub(crate) const SHOW_COUNTERS: CommandId = CommandId::new("diagnostic-tools.sho
 pub(crate) const SHOW_MEMORY_USAGE: CommandId = CommandId::new("diagnostic-tools.show-memory-usage");
 /// The tab CPU Usage, which stage 2 brings (DIAGTOOLS-090).
 pub(crate) const SHOW_CPU_USAGE: CommandId = CommandId::new("diagnostic-tools.show-cpu-usage");
-/// Summary: Take Snapshot, which stage 2 brings (DIAGTOOLS-081).
+/// Summary: Take Snapshot (DIAGTOOLS-081).
 pub(crate) const TAKE_SNAPSHOT: CommandId = CommandId::new("diagnostic-tools.take-snapshot");
 /// Summary: Record CPU Profile, which stage 2 brings (DIAGTOOLS-090).
 pub(crate) const RECORD_CPU_PROFILE: CommandId = CommandId::new("diagnostic-tools.record-cpu-profile");
@@ -70,6 +75,10 @@ pub(crate) const SHOW_EVENTS: CommandId = CommandId::new("diagnostic-tools.show-
 pub(crate) const CLOSE_INFORMATION: CommandId = CommandId::new("diagnostic-tools.close-information");
 /// Shows the Output window, which is another feature's.
 const VIEW_OUTPUT: CommandId = CommandId::new("view.output");
+/// Takes a snapshot of the memory of a program, which is the Memory Profiler's.
+const TAKE_MEMORY_SNAPSHOT: CommandId = CommandId::new("memory-profiler.take-snapshot");
+/// The argument of [`TAKE_MEMORY_SNAPSHOT`] that says of which program, and its value for the one that is debugged.
+const OF_DEBUGGED_PROGRAM: (&str, &str) = ("program", "debugged");
 /// Toolbar: Select Tools (DIAGTOOLS-013).
 pub(crate) const OPEN_TOOLS_MENU: CommandId = CommandId::new("diagnostic-tools.open-tools-menu");
 /// Opens the context menu of the graphs (DIAGTOOLS-028).
@@ -89,9 +98,6 @@ const LATER: [(CommandId, &str); 5] = [
     (SHOW_MEMORY_USAGE, "Show Memory Usage"),
     (SHOW_CPU_USAGE, "Show CPU Usage"),
 ];
-
-/// The commands that a later stage brings and that hold up or slow down the program, with their names.
-const LATER_ON_THE_PROGRAM: [(CommandId, &str); 2] = [(TAKE_SNAPSHOT, "Take Snapshot"), (RECORD_CPU_PROFILE, "Record CPU Profile")];
 
 /// What an agent needs to hold up or slow down the program (DIAGTOOLS-147).
 const RUNS_PROGRAMS: AgentAccess = AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS)]);
@@ -158,9 +164,15 @@ pub(crate) fn register_commands(app: &mut App, tools: &Entity<DiagnosticTools>) 
     for (id, label) in LATER {
         CommandDispatcher::register(app, Command::new(id, label).not_implemented(), None)?;
     }
-    for (id, label) in LATER_ON_THE_PROGRAM {
-        CommandDispatcher::register(app, Command::new(id, label).not_implemented().with_agent_access(RUNS_PROGRAMS), None)?;
-    }
+    let taking = Command::new(TAKE_SNAPSHOT, "Take Snapshot").with_agent_access(RUNS_PROGRAMS);
+    let taken = tools.clone();
+    let take: CommandHandler = Rc::new(move |_, handler_app| {
+        check_can_take_snapshot(taken.read(handler_app))?;
+        take_snapshot(handler_app)
+    });
+    CommandDispatcher::register(app, taking, Some(take))?;
+    let recording = Command::new(RECORD_CPU_PROFILE, "Record CPU Profile").with_agent_access(RUNS_PROGRAMS);
+    CommandDispatcher::register(app, recording.not_implemented(), None)?;
     register_column_commands(app, arranged_columns(), |_| {})
 }
 
@@ -173,10 +185,48 @@ fn show_output(app: &mut App) -> Result<(), String> {
     if !OutputService::choose(app, TITLE) {
         return Err("Diagnostic Tools has no output.".to_owned());
     }
-    match CommandDispatcher::run(VIEW_OUTPUT, &CommandArguments::default(), app) {
+    run_of_another_feature(VIEW_OUTPUT, &CommandArguments::default(), "Rustide runs without the Output window here.", app)
+}
+
+/// Checks that a snapshot of the program whose session `tools` follow can be taken now: only while it runs (DIAGTOOLS-081, MEMPROF-037). Of a session that is
+/// not collected they know no more than that there is one, so the Memory Profiler has to look itself.
+///
+/// # Errors
+///
+/// Returns why not.
+pub(crate) const fn check_can_take_snapshot(tools: &DiagnosticTools) -> Result<(), &'static str> {
+    match tools.status() {
+        CollectionStatus::Running | CollectionStatus::Skipped => Ok(()),
+        CollectionStatus::NotStarted | CollectionStatus::Ended => Err("No program is being debugged, so there is nothing to take a snapshot of."),
+        CollectionStatus::Paused => Err("The program is paused. A snapshot can be taken only while it runs."),
+    }
+}
+
+/// Takes a snapshot of the memory of the debugged program, which opens in a document of the Memory Profiler (DIAGTOOLS-081). That is another feature, so it is
+/// asked with its command.
+///
+/// # Errors
+///
+/// Returns why there is no snapshot. Nothing has changed then.
+fn take_snapshot(app: &mut App) -> Result<(), String> {
+    let (name, value) = OF_DEBUGGED_PROGRAM;
+    // The document in front can be about another program. A command in its place that knows no such argument is run as it is.
+    let command = CommandDispatcher::command(app, TAKE_MEMORY_SNAPSHOT);
+    let has_choice = command.is_some_and(|known| known.parameters.iter().any(|parameter| parameter.name == name));
+    let arguments = if has_choice { CommandArguments::default().with(name, value) } else { CommandArguments::default() };
+    run_of_another_feature(TAKE_MEMORY_SNAPSHOT, &arguments, "Rustide runs without the Memory Profiler here.", app)
+}
+
+/// Runs `command` of another feature with `arguments`, on behalf of whoever is behind this now.
+///
+/// # Errors
+///
+/// Returns why it did not do its work, which is `missing` when there is no such feature.
+fn run_of_another_feature(command: CommandId, arguments: &CommandArguments, missing: &str, app: &mut App) -> Result<(), String> {
+    match CommandDispatcher::run(command, arguments, app) {
         CommandOutcome::Completed | CommandOutcome::Started { .. } | CommandOutcome::Asked { .. } => Ok(()),
         CommandOutcome::Failed { message } | CommandOutcome::NotImplemented { message } => Err(message),
-        CommandOutcome::Unknown => Err("Rustide runs without the Output window here.".to_owned()),
+        CommandOutcome::Unknown => Err(missing.to_owned()),
     }
 }
 
