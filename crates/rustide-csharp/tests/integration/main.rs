@@ -8,6 +8,7 @@ mod diagnostics_drawing;
 mod diagnostics_in_box;
 mod diagnostics_of_two_documents;
 mod diagnostics_shell;
+mod formatting;
 mod held_load;
 mod hostile_input;
 mod inheritance_margin;

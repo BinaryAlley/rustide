@@ -11,15 +11,15 @@ namespace Rustide.Host.Tests.Protocol;
 /// </summary>
 public sealed class TestMessageCodecTests
 {
-    /// <summary>Covers TESTEXP-120 and SYNTAX-092.</summary>
+    /// <summary>Covers TESTEXP-120 and FORMAT-019.</summary>
     [Fact]
-    public void EncodeLine_WhenTheHostAnnouncesItsProtocolVersion_ShouldWriteVersion17()
+    public void EncodeLine_WhenTheHostAnnouncesItsProtocolVersion_ShouldWriteVersion18()
     {
         // Act
         string line = Encode(new HostReadyNotification(ProtocolVersion.Current));
 
         // Assert
-        Assert.Equal("""{"type":"hostReadyNotification","body":{"protocolVersion":17}}""" + "\n", line);
+        Assert.Equal("""{"type":"hostReadyNotification","body":{"protocolVersion":18}}""" + "\n", line);
     }
 
     /// <summary>Covers TESTEXP-121.</summary>
