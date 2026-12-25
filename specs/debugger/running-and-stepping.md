@@ -641,7 +641,9 @@ The stages are shared by the three specs of this folder.
     listed (DEBUGRUN-056). A statement of the program that throws is therefore the next statement (DEBUGRUN-060).
   - Every other call that the debugger passes over in this way has no source. It is external code without a name
     of its own: "[External Code]", also while external code is shown. DEBUGRUN-126 holds then.
-  - When the debugger refuses one of the further requests, or never lists other calls, the calls of the first answer stay.
+  - When the debugger refuses one of the further requests, or lists no other call with a source, the calls of the first answer
+    stay. An exception that comes out of an awaited method is such a case: where it was thrown is known then, and the
+    variables there are gone.
   - Of a call stack of more than 1,000 calls no call beyond the newest 1,000 is asked for (DEBUGRUN-056).
 - **DEBUGRUN-127** (stage 1) — **Commands** (decision, 2026-12-25). All work without a window. Those with a mark need Read
   Program Output, because they give away what the program holds: the clipboard, how long the text is, whether the debugger
