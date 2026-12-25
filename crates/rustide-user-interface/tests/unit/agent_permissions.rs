@@ -8,7 +8,10 @@ use rustide_platform::fixtures::{SaveStep, start_whole_file};
 use serde_json::Value;
 
 use super::{AgentPermissions, DELETE_FILES, PUSH, READ_PROGRAM_OUTPUT, register_agent_permissions};
-use crate::{AgentPermissionEntry, CommandDispatcher, GroupPlace};
+use crate::{
+    AgentPermissionEntry, CommandDispatcher, GroupPlace,
+    fixtures::{switch_agent_permissions_on, switch_mcp},
+};
 
 /// A permission of a feature that Rustide does not know.
 const SEND_MAIL: AgentPermission = AgentPermission { name: "Send Mail", description: "Agents may send mail in your name." };
@@ -204,5 +207,38 @@ fn read_when_a_value_is_guarded_should_give_it_only_to_those_who_may_read_it() {
         if let Err(words) = read {
             assert!(words.contains(READ_PROGRAM_OUTPUT.name) && !words.contains("token7413"), "{words}");
         }
+    }
+}
+
+/// Whether MCP is on, the names of the permissions that are on, those that are needed, and what an agent is told, if it is refused.
+type WaitingCase = (bool, &'static [&'static str], &'static [&'static AgentPermission], Option<&'static str>);
+
+/// Covers MCPOPTIONS-041 and MCPOPTIONS-043: what an agent asked for and what waited since begins only while MCP is on and the permissions are, and otherwise
+/// the agent is told which of them is off.
+#[test]
+fn check_waiting_when_something_was_switched_off_should_say_what() {
+    let cases: [WaitingCase; 5] = [
+        (true, &[], &[], None),
+        (true, &[PUSH.name], &[&PUSH], None),
+        (true, &[PUSH.name], &[&PUSH, &DELETE_FILES], Some("It needs the permission Delete Files, which is off for AI agents.")),
+        (false, &[], &[], Some("This did not run. MCP was switched off meanwhile.")),
+        (false, &[PUSH.name], &[&PUSH], Some("This did not run. MCP was switched off meanwhile.")),
+    ];
+    for (is_mcp_on, names_on, needs, expected) in cases {
+        // Arrange
+        let context = TestAppContext::single();
+        context.update(register_agent_permissions).expect("the names are new");
+        context.update(|app| {
+            switch_mcp(app, is_mcp_on);
+            switch_agent_permissions_on(app, names_on);
+        });
+
+        // Act
+        let checked = context.read(|app| AgentPermissions::check_waiting(app, needs));
+
+        // Assert
+        let told = checked.err();
+        assert_eq!(told.is_some(), expected.is_some(), "MCP on: {is_mcp_on}, {names_on:?}: {told:?}");
+        assert!(expected.is_none_or(|words| told.as_ref().is_some_and(|text| text.contains(words))), "MCP on: {is_mcp_on}, {names_on:?}: {told:?}");
     }
 }

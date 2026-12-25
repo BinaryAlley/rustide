@@ -8,7 +8,9 @@ use rustide_commands::{AgentAccess, AgentPermission, CommandError, CommandOrigin
 use rustide_workspace::SettingsFile;
 use serde_json::{Value, json};
 
-use crate::{AgentPermissionEntry, CommandDispatcher, GroupPlace, QuestionService, Setting, SettingsRegistry};
+use crate::{
+    AgentPermissionEntry, CommandDispatcher, GroupPlace, QuestionService, Setting, SettingsRegistry, agent_refusal, command_dispatcher::check_permissions,
+};
 
 /// The main switch: whether AI agents can work in Rustide at all (MCPOPTIONS-011).
 pub(crate) const MCP_ENABLED: Setting<bool> = Setting {
@@ -181,6 +183,19 @@ impl AgentPermissions {
     /// Returns whether agents may do what `permission` covers.
     pub fn is_on(app: &App, permission: &AgentPermission) -> bool {
         Self::names_on(app).contains(permission.name)
+    }
+
+    /// Checks whether something that waited since an agent asked for it may still begin: MCP is on, and so are the permissions `needs`, which it needs now. A
+    /// feature asks this right before what waited begins, because [`CommandDispatcher::run`] checked the moment of the command only (MCPOPTIONS-041).
+    ///
+    /// # Errors
+    ///
+    /// Returns what the agent is told. It names only the permissions that are missing (MCPOPTIONS-043).
+    pub fn check_waiting(app: &App, needs: &[&'static AgentPermission]) -> Result<(), String> {
+        if !Self::is_mcp_on(app) {
+            return Err(agent_refusal("MCP was switched off meanwhile."));
+        }
+        check_permissions(needs, &Self::names_on(app))
     }
 
     /// Checks whether whoever asks right now may read what is kept from agents while `permission` is off. Only an agent may not, so a person is never affected.

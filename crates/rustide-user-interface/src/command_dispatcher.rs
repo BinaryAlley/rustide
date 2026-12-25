@@ -583,7 +583,7 @@ const PERMISSIONS_PLACE: &str = "in Tools > Options > MCP > Dangerous Actions";
 /// # Errors
 ///
 /// Returns what the agent is told. It names only the permissions that are missing (MCPOPTIONS-043).
-fn check_permissions(needs: &[&'static AgentPermission], names_on: &BTreeSet<&'static str>) -> Result<(), String> {
+pub(crate) fn check_permissions(needs: &[&'static AgentPermission], names_on: &BTreeSet<&'static str>) -> Result<(), String> {
     let missing: Vec<&AgentPermission> = needs.iter().copied().filter(|permission| !names_on.contains(permission.name)).collect();
     match missing.as_slice() {
         [] => Ok(()),
