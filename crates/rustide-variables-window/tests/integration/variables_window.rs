@@ -1,4 +1,4 @@
-//! Integration tests for the windows Locals and Autos as a person uses them (VARIABLES-001 to VARIABLES-004, VARIABLES-032, VARIABLES-067).
+//! Integration tests for the windows Locals and Autos as a person uses them (VARIABLES-001 to VARIABLES-004, VARIABLES-032, VARIABLES-067, VARIABLES-089).
 
 use gpui::MouseButton;
 use rustide_commands::CommandOutcome;
@@ -138,4 +138,45 @@ fn column_commands_when_run_should_arrange_the_columns_of_both_windows() {
         assert_eq!(texts(&shell.state(state), "columns", "column"), ["name", "type", "value"], "{state}");
     }
     assert_eq!(shell.setting("debug.variables-columns").pointer("/widths/name"), Some(&json!(300.0)));
+}
+
+/// Covers VARIABLES-003: the search box stands at the left end of the toolbar, before the buttons.
+#[test]
+fn toolbar_when_drawn_should_begin_with_the_search_box() {
+    // Arrange
+    let mut shell = VariablesShell::new().expect("the shell can be set up");
+
+    // Act
+    let mut window = shell.open_window();
+    let search_box = window.debug_bounds("variables.search-button").expect("the search box is drawn");
+    let heading = window.debug_bounds("locals-heading-name").expect("the first heading is drawn");
+    let pinned = window.debug_bounds("variables.show-only-pinned-button").expect("the button is drawn");
+
+    // Assert
+    assert!(search_box.left() - heading.left() < search_box.size.width / 4.0, "search box {search_box:?}, heading {heading:?}");
+    assert!(search_box.right() < pinned.left(), "search box {search_box:?}, button {pinned:?}");
+}
+
+/// Covers VARIABLES-089: the headings of both windows are dimmed while the program runs, and only then.
+#[test]
+fn headings_when_the_program_runs_should_be_dimmed_until_it_pauses() {
+    // Arrange
+    let shell = VariablesShell::new().expect("the shell can be set up");
+    let dimmed = |of: &VariablesShell| [LOCALS, AUTOS].map(|state| of.state(state).get("areHeadingsDimmed").cloned());
+    let both = |is_dimmed: bool| [Some(json!(is_dimmed)), Some(json!(is_dimmed))];
+    let without_a_session = dimmed(&shell);
+
+    // Act
+    let program = shell.begin().expect("the program runs");
+    let while_running = dimmed(&shell);
+    shell.pause(&program).expect("the program pauses");
+    let while_paused = dimmed(&shell);
+    program.report("continued", json!({"threadId": 1, "allThreadsContinued": true}));
+    let runs_on = shell.wait_until(|waiting| dimmed(waiting) == both(true));
+    program.exit(0);
+    let has_ended = shell.wait_until(|waiting| dimmed(waiting) == both(false));
+
+    // Assert
+    assert_eq!([without_a_session, while_running, while_paused], [both(false), both(true), both(false)]);
+    assert_eq!((runs_on, has_ended), (true, true));
 }

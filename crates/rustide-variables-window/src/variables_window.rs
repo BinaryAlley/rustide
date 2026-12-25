@@ -9,8 +9,8 @@ use gpui::{
 use rustide_commands::{CommandArguments, CommandId};
 use rustide_user_interface::{
     ActiveTheme, AgentPermissions, ColumnList, ColumnListEvent, CommandDispatcher, DefaultPlace, DockingService, DocumentWell, GroupPlace, ListRows as _,
-    MenuPopup, MenuPopupEvent, READ_PROGRAM_OUTPUT, RegistrationError, SettingsRegistry, StatePart, StateRegistry, ToolWindowEntry, follow_column_setting,
-    menu_rows_state, register_tool_window, tool_window, tool_window_toolbar, toolbar_state,
+    MenuPopup, MenuPopupEvent, READ_PROGRAM_OUTPUT, RegistrationError, SettingsRegistry, StatePart, StateRegistry, ToolWindowEntry, dim_headings_while_running,
+    follow_column_setting, menu_rows_state, register_tool_window, tool_window, tool_window_toolbar, toolbar_state,
 };
 use serde_json::{Map, Value, json};
 
@@ -68,8 +68,8 @@ struct VariablesWindow {
     pending_context_menu: Option<Point<Pixels>>,
     /// The focus handle of the window.
     focus_handle: FocusHandle,
-    /// The subscriptions to the variables and the list control.
-    _subscriptions: [Subscription; 2],
+    /// The subscriptions to the variables, the list control and what dims its headings.
+    _subscriptions: [Subscription; 3],
     /// The subscriptions that keep the columns as the setting says.
     _column_subscriptions: [Subscription; 2],
 }
@@ -85,6 +85,7 @@ impl VariablesWindow {
         let subscriptions = [
             context.observe(service, |this, _, observer_context| this.refresh(observer_context)),
             context.subscribe(&list, |this, _, event: &ColumnListEvent<VariableRowKey>, list_context| this.handle_list_event(*event, list_context)),
+            dim_headings_while_running(&list, context),
         ];
         let column_subscriptions = follow_column_setting(&list, COLUMNS_SETTING, context);
         Self {
@@ -206,6 +207,7 @@ impl VariablesWindow {
         state.insert("toolbar".to_owned(), toolbar_state(&toolbar_items(&ActiveTheme::of(app).metrics, self.kind.tool_window()), app));
         state.insert("columns".to_owned(), list.columns_state());
         state.insert("columnWidths".to_owned(), list.column_widths_state(app));
+        state.insert("areHeadingsDimmed".to_owned(), json!(list.are_headings_dimmed()));
         state.insert("isHexadecimal".to_owned(), json!(service.is_hexadecimal()));
         if let Err(withheld) = AgentPermissions::check_reading(app, &READ_PROGRAM_OUTPUT) {
             state.insert("withheld".to_owned(), json!(withheld));

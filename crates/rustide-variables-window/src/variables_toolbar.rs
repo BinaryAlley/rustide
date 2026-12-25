@@ -8,7 +8,7 @@ use crate::window_commands::{SEARCH, SEARCH_DEPTH, SEARCH_NEXT, SEARCH_PREVIOUS,
 /// Returns the controls of the toolbar of `tool_window`, left to right as in the observation. All of them are placeholders until their stage.
 pub(crate) fn toolbar_items(metrics: &ThemeMetrics, tool_window: ToolWindowId) -> Vec<ToolbarItem> {
     let items = [
-        ToolbarItem::SearchBox(ToolbarSearchBox::new(SEARCH, "Search (Ctrl+E)", metrics.variables_search_box_width)),
+        ToolbarItem::SearchBox(ToolbarSearchBox::new(SEARCH, "Search (Ctrl+E)", metrics.variables_search_box_width).in_its_place()),
         ToolbarItem::Button(ToolbarButton::new(SEARCH_PREVIOUS, "navigate-backward", "Previous variable that was found")),
         ToolbarItem::Button(ToolbarButton::new(SEARCH_NEXT, "navigate-forward", "Next variable that was found")),
         ToolbarItem::DropDownBox(

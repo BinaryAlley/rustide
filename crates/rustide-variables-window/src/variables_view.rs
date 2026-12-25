@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use rustide_user_interface::{ListRows as _, ListSelection};
+use rustide_user_interface::ListSelection;
 
 use crate::{
     node_numbers::NodeId,
@@ -40,8 +40,7 @@ impl VariablesView {
     ///
     /// Returns that none is selected.
     pub(crate) fn selected_text(&self, columns: &[VariableColumn]) -> Result<String, String> {
-        let mut positions: Vec<usize> = self.selection.keys().filter_map(|key| self.rows.position(key)).collect();
-        positions.sort_unstable();
+        let positions = self.selection.positions(&self.rows);
         let line = |row: &VariableRow| columns.iter().map(|column| row.text(*column, self.rows.is_hexadecimal())).collect::<Vec<_>>().join("\t");
         let selected = positions.into_iter().filter_map(|position| self.rows.row(position)).filter(|row| matches!(row.content, RowContent::Variable(_)));
         let lines: Vec<String> = selected.map(line).collect();
