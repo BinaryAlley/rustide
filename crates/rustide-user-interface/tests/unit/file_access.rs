@@ -233,3 +233,26 @@ fn now_when_a_folder_is_closed_later_should_know_it_from_then_on() {
     assert_eq!(before, Ok(()));
     assert_eq!(shell.access_of(AGENT).check(&ordinary, None), Err("all of it".to_owned()));
 }
+
+/// Covers DEBUGRUN-117: an agent is told of a file of another program only when it was found out that its path leads into a folder of the agent; its name alone
+/// is not enough. A person is told of every one.
+#[test]
+fn check_told_file_when_nobody_found_out_where_the_path_leads_should_count_it_as_outside_for_agents() {
+    // Arrange
+    let context = TestAppContext::single();
+    let root = tempfile::tempdir().expect("a folder can be made");
+    let connection = AgentConnectionId::new(1);
+    context.update(|app| AgentFolders::give(app, connection, vec![FolderPlace::new(root.path().join("work")).follow()]));
+    let [inside, outside] = ["work/Cart.cs", "elsewhere/Cart.cs"].map(|name| root.path().join(name));
+    let [leads_inside, leads_outside] = [&inside, &outside].map(|path| PathDestination::of(path));
+    let cases = [(None, false), (Some(&leads_inside), true), (Some(&leads_outside), false)];
+
+    for (known, expected) in cases {
+        // Act
+        let [of_agent, of_user] = [CommandOrigin::Agent(Some(connection)), CommandOrigin::User]
+            .map(|origin| context.read(|app| FileAccess::of(app, origin)).check_told_file(&inside, known).is_ok());
+
+        // Assert
+        assert_eq!((of_agent, of_user), (expected, true), "{known:?}");
+    }
+}

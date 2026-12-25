@@ -246,14 +246,16 @@ fn register_event_commands(app: &mut App, tools: &Entity<DiagnosticTools>) -> Re
     CommandDispatcher::register(app, Command::new(SELECT_STRETCH, "Select Time before Event").with_parameters(EVENT_PARAMETERS), Some(select_stretch))?;
     let read = tools.clone();
     let go_to_source: CommandHandler = Rc::new(move |_, handler_app| {
-        let place = read.read(handler_app).selected_event().and_then(|event| event.place()).cloned();
+        let place = read.read(handler_app).selected_place(&FileAccess::now(handler_app)).cloned();
         let place = place.ok_or_else(|| "The selected event has no place in the source code.".to_owned())?;
-        FileAccess::now(handler_app).check(&place.file, None)?;
         let position = SourcePosition { line: place.line, column: None };
         open_main_at_place(&place.file, Some(position..position), handler_app)
     });
     CommandDispatcher::register(app, Command::new(GO_TO_SOURCE, "Go to Source Code"), Some(go_to_source))?;
-    enable(app, GO_TO_SOURCE, tools, |this| this.selected_event().is_some_and(|event| event.place().is_some()));
+    // For an agent a place outside its folders is none (DIAGTOOLS-148).
+    let selected = tools.clone();
+    let has_place = move |enabled_app: &App| selected.read(enabled_app).selected_place(&FileAccess::now(enabled_app)).is_some();
+    CommandDispatcher::set_enablement(app, GO_TO_SOURCE, Rc::new(has_place));
     Ok(())
 }
 

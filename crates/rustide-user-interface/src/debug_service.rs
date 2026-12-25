@@ -25,7 +25,7 @@ use serde_json::{Map, Value, json};
 use crate::{
     AgentPermissions, BreakpointService, ChosenFrame, CommandDispatcher, DebugPhase, DebugProgress, DebugServiceError, DebugStart, DebuggedModule,
     DebuggedProgramEvent, DebuggedVariables, ExitFinisher, ExitWork, FileAccess, OutputService, READ_PROGRAM_OUTPUT, RunPlace, StateRegistry, StatusMessage,
-    file_access::OUTSIDE_REFUSAL, frame_destinations::FrameDestinations, refresh_main_window_overlays, register_exit_work, told_program::ToldProgram,
+    frame_destinations::FrameDestinations, refresh_main_window_overlays, register_exit_work, told_program::ToldProgram,
 };
 
 /// The name of the output that gets what the debugged program writes and what the debugger reports (DEBUGRUN-025).
@@ -252,12 +252,15 @@ impl DebugService {
     /// Returns why not, as the sentence that an agent gets that wants to use the file (MCPOPTIONS-059). It says that there is such a frame, so whoever only
     /// tells of frames leaves the frame out instead.
     pub fn check_frame_file(&self, path: &Path, access: &FileAccess) -> Result<(), String> {
-        if access.is_unrestricted() {
-            return Ok(());
-        }
-        let known = self.run.as_ref().and_then(|run| run.destinations.of(run.session.pause_count(), path));
-        access.check(path, known)?;
-        known.map(drop).ok_or_else(|| OUTSIDE_REFUSAL.to_owned())
+        access.check_told_file(path, self.frame_destination(path))
+    }
+
+    /// Returns where the file at `path`, the source of a frame of the last pause as the debugger writes it, was found to lead in that pause; `None` as long as
+    /// that is not known, and always for a path that is not that of an ordinary file on this computer. The observers are told when it is found out. A feature
+    /// that keeps the place of a frame longer than the pause lasts keeps this with it, and asks [`FileAccess::check_told_file`] before it tells an agent of it
+    /// (DEBUGRUN-117).
+    pub fn frame_destination(&self, path: &Path) -> Option<&PathDestination> {
+        self.run.as_ref().and_then(|run| run.destinations.of(run.session.pause_count(), path))
     }
 
     /// Returns the name of the module that the calls of the paused thread call `module_id` ([`DebugSession::module_name`], DEBUGRUN-050).
@@ -626,9 +629,10 @@ impl DebugService {
         });
         let following = context.spawn(async move |service, task_context| {
             let found = finding.await;
-            let taking = service.update(task_context, |this, _| {
+            let taking = service.update(task_context, |this, update_context| {
                 if let Some(run) = &mut this.run {
                     run.destinations.take(pause, found);
+                    update_context.notify();
                 }
             });
             if taking.is_err() {

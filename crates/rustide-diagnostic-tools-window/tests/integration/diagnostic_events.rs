@@ -1,13 +1,13 @@
 //! The tab Events, its filter, its search and what an agent may read of it: DIAGTOOLS-052, DIAGTOOLS-060, DIAGTOOLS-070 to DIAGTOOLS-076, DIAGTOOLS-122.
 
-use std::time::Duration;
+use std::{collections::BTreeSet, path::Path, time::Duration};
 
-use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome};
+use rustide_commands::{AgentConnectionId, CommandArguments, CommandId, CommandOrigin, CommandOutcome};
 use rustide_diagnostic_tools_window::{PauseKind, Resumption};
-use rustide_user_interface::{CommandDispatcher, StateRegistry};
+use rustide_user_interface::{AgentFolders, CommandDispatcher, FolderPlace, READ_PROGRAM_OUTPUT, StateRegistry};
 use serde_json::{Value, json};
 
-use crate::diagnostic_shell::{DiagnosticShell, texts};
+use crate::diagnostic_shell::{DiagnosticShell, ORDERS, texts};
 
 /// Returns the shell after a session with a breakpoint at 2 seconds, an exception and an output after it, and a step at 4 seconds, where it stands.
 fn shell_with_events() -> Result<DiagnosticShell, String> {
@@ -22,6 +22,21 @@ fn shell_with_events() -> Result<DiagnosticShell, String> {
     shell.pause(4_000, PauseKind::Step, 21);
     shell.run("diagnostic-tools.reset-view", &[]);
     Ok(shell)
+}
+
+/// Returns an agent that was given the folder with the file of the pauses, unlike an agent without a connection.
+fn agent_with_folder(shell: &DiagnosticShell) -> CommandOrigin {
+    let connection = AgentConnectionId::new(7);
+    let folder = Path::new(ORDERS).parent().map(|folder| FolderPlace::new(folder.to_path_buf()).follow());
+    shell.context.update(|app| AgentFolders::give(app, connection, folder.into_iter().collect()));
+    CommandOrigin::Agent(Some(connection))
+}
+
+/// Returns the state `id` as `origin` reads it while the permission Read Program Output alone is on.
+fn read_with_output(shell: &DiagnosticShell, origin: CommandOrigin, id: &'static str) -> Value {
+    let reading = BTreeSet::from([READ_PROGRAM_OUTPUT.name]);
+    let read = shell.context.update(|app| CommandDispatcher::run_with_permissions(app, origin, reading, |origin_app| StateRegistry::read(origin_app, id)));
+    read.unwrap_or_default()
 }
 
 /// Covers DIAGTOOLS-070, DIAGTOOLS-071, DIAGTOOLS-073: every column says what was observed, and the present pause is marked until the program goes on.
@@ -154,7 +169,7 @@ fn events_when_very_many_came_should_say_how_many_were_left_out() {
 fn events_state_when_an_agent_reads_should_keep_the_text_back() {
     // Arrange
     let shell = shell_with_events().expect("the shell opens");
-    let agent = CommandOrigin::Agent(None);
+    let agent = agent_with_folder(&shell);
     let read = |id: &'static str| shell.context.update(|app| CommandDispatcher::run_for(app, agent, |origin_app| StateRegistry::read(origin_app, id)));
 
     // Act
@@ -175,4 +190,26 @@ fn events_state_when_an_agent_reads_should_keep_the_text_back() {
     // Assert
     assert_eq!(searched.get("eventCount"), Some(&Value::Null), "how many were found tells what the text is");
     assert_eq!(searched.get("events"), Some(&json!([])));
+}
+
+/// Covers DIAGTOOLS-148: a search finds the place of a pause for an agent that may use its file. One that may not, as without a solution and a folder, reads
+/// that nothing matches, in the list and in the text of the window in place of the list. What both can read is found for both.
+#[test]
+fn search_events_when_the_place_is_outside_should_tell_an_agent_that_nothing_matches() {
+    // Arrange
+    let shell = shell_with_events().expect("the shell opens");
+    let agents = [agent_with_folder(&shell), CommandOrigin::Agent(None)];
+
+    for (text, expected) in [("orders.cs", [(2, None), (0, Some("No event matches."))]), ("step", [(1, None), (1, None)])] {
+        // Act
+        shell.run("diagnostic-tools.search-events", &[("text", text)]);
+
+        // Assert
+        for (agent, (count, message)) in agents.into_iter().zip(expected) {
+            let events = read_with_output(&shell, agent, "debug.diagnostic-events");
+            let window = read_with_output(&shell, agent, "diagnostic-tools.window");
+            assert_eq!(texts(&events, "/events", "event").len(), count, "{text}, {agent:?}: {events}");
+            assert_eq!((events.get("eventCount"), window.get("eventsMessage")), (Some(&json!(count)), Some(&json!(message))), "{text}, {agent:?}");
+        }
+    }
 }

@@ -46,6 +46,11 @@ impl RunStretches {
         }
     }
 
+    /// Returns the number of the event that ended the last one.
+    pub(crate) fn last_event(&self) -> Option<u64> {
+        self.0.back().map(|stretch| stretch.event)
+    }
+
     /// Returns those to draw in `view`. One that ends in the same column of pixels as the one before it is left out.
     pub(crate) fn drawn(&self, view: &TimeView) -> Vec<&RunStretch> {
         let mut drawn = Vec::new();

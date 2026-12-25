@@ -9,10 +9,10 @@ use gpui::{
 use rustide_commands::{CommandArguments, CommandError, CommandId};
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, AgentPermissions, ColumnList, ColumnListEvent, CommandDispatcher, CommandHandler, DefaultPlace, DockSide, DockingService, ListRows as _,
-    MenuPopup, MenuPopupEvent, OutputService, READ_PROGRAM_OUTPUT, RegistrationError, SettingsRegistry, StateRegistry, TextField, TextFieldEvent,
-    ToolWindowEntry, ToolWindowId, dialog_text_field_style, follow_column_setting, icon, menu_rows_state, register_tool_window, share_argument, share_number,
-    to_color, to_pixels, tool_window, tool_window_tabs, tool_window_tabs_state, tool_window_toolbar, toolbar_state,
+    ActiveTheme, AgentPermissions, ColumnList, ColumnListEvent, CommandDispatcher, CommandHandler, DefaultPlace, DockSide, DockingService, FileAccess,
+    ListRows as _, MenuPopup, MenuPopupEvent, OutputService, READ_PROGRAM_OUTPUT, RegistrationError, SettingsRegistry, StateRegistry, TextField,
+    TextFieldEvent, ToolWindowEntry, ToolWindowId, dialog_text_field_style, follow_column_setting, icon, menu_rows_state, register_tool_window, share_argument,
+    share_number, to_color, to_pixels, tool_window, tool_window_tabs, tool_window_tabs_state, tool_window_toolbar, toolbar_state,
 };
 use serde_json::{Value, json};
 
@@ -318,13 +318,13 @@ impl DiagnosticToolsWindow {
     }
 
     /// Returns the text in place of rows when nothing is listed. An agent that may not read what the program writes does not learn that a search found nothing
-    /// (DIAGTOOLS-139).
+    /// (DIAGTOOLS-139), and one that may read it learns of a place outside its folders neither that it was found nor that it was not (DIAGTOOLS-148).
     fn events_message(&self, app: &App) -> Option<&'static str> {
         let tools = self.tools.read(app);
         if !tools.search().is_empty() && AgentPermissions::check_reading(app, &READ_PROGRAM_OUTPUT).is_err() {
             return None;
         }
-        match (tools.events().count_in(tools.selection()), tools.event_rows().row_count()) {
+        match (tools.events().count_in(tools.selection()), tools.told_rows(&FileAccess::now(app)).row_count()) {
             (0, _) => Some("There are no events."),
             (_, 0) => Some("No event matches."),
             (_, _) => None,

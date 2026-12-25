@@ -9,7 +9,7 @@ use gpui::{
 };
 use rustide_commands::CommandArguments;
 use rustide_theme::{Theme, ThemeColor};
-use rustide_user_interface::{ActiveTheme, ListScrollBar, icon, pointer_capture, to_color, to_pixels, triangle};
+use rustide_user_interface::{ActiveTheme, FileAccess, ListScrollBar, icon, pointer_capture, to_color, to_pixels, triangle};
 
 use crate::{
     diagnostic_tools::DiagnosticTools,
@@ -70,11 +70,11 @@ impl TimeArea {
         }
     }
 
-    /// Returns the lines of the box beside the pointer while there is one.
+    /// Returns the lines of the box beside the pointer while there is one, for whoever it is shown or told to right now.
     pub(crate) fn box_lines(&self, app: &App) -> Option<Vec<String>> {
         let tools = self.tools.read(app);
         let (pointer, _) = self.pointer.filter(|(over, _)| !tools.is_folded(over.graph))?;
-        pointer.box_lines(tools, &ActiveTheme::of(app).metrics)
+        pointer.box_lines(tools, &ActiveTheme::of(app).metrics, &FileAccess::now(app))
     }
 
     /// Returns the lower left corner of the ruler, where a menu opens that was not asked for with the mouse.

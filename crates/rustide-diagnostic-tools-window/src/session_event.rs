@@ -114,6 +114,11 @@ impl SessionEvent {
         Self { number: self.number, event: NewEvent { place: Some(place.clone()), ..self.event.clone() } }
     }
 
+    /// Returns this event as if nobody had told where it happened.
+    pub(crate) fn without_place(&self) -> Self {
+        Self { number: self.number, event: NewEvent { place: None, ..self.event.clone() } }
+    }
+
     /// Returns its number.
     pub(crate) const fn number(&self) -> u64 {
         self.number

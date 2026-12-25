@@ -1,6 +1,7 @@
 //! The [`GraphPointer`] type: the pointer over a graph, and what the box beside it says (DIAGTOOLS-047, DIAGTOOLS-051, DIAGTOOLS-132).
 
 use rustide_theme::ThemeMetrics;
+use rustide_user_interface::FileAccess;
 
 use crate::{
     diagnostic_tools::DiagnosticTools,
@@ -22,12 +23,12 @@ pub(crate) struct GraphPointer {
 }
 
 impl GraphPointer {
-    /// Returns the lines of the box, or `None` where there is nothing to say: beside the bars, and where no value came.
-    pub(crate) fn box_lines(self, tools: &DiagnosticTools, metrics: &ThemeMetrics) -> Option<Vec<String>> {
+    /// Returns the lines of the box for the one with `access`, or `None` where there is nothing to say: beside the bars, and where no value came.
+    pub(crate) fn box_lines(self, tools: &DiagnosticTools, metrics: &ThemeMetrics, access: &FileAccess) -> Option<Vec<String>> {
         let time = tools.view().time_at(self.x);
         match self.graph {
             GraphKind::Events => self.stretch(tools).map(|stretch| {
-                let place = stretch.place.as_ref().map(EventPlace::text);
+                let place = tools.told_place(stretch.event, stretch.place.as_ref(), access).map(EventPlace::text);
                 let texts = [format!("Time: {}", long_time(stretch.span.start())), format!("Duration: {}", long_duration(stretch.span.length()))];
                 [DiagnosticTools::pause_label(stretch).to_owned()].into_iter().chain(place).chain(texts).collect()
             }),

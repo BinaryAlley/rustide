@@ -15,7 +15,7 @@ pub const GIT_FOLDER_REFUSAL: &str = "This did not run. AI agents cannot use Git
 const UNKNOWN_PLACE_REFUSAL: &str = "This did not run. Rustide cannot find out where this path leads, so AI agents cannot use it.";
 
 /// What an agent is told about a file in none of the folders it may use (MCPOPTIONS-059).
-pub(crate) const OUTSIDE_REFUSAL: &str = "This did not run. The file is outside the folders AI agents may use.";
+const OUTSIDE_REFUSAL: &str = "This did not run. The file is outside the folders AI agents may use.";
 
 /// Which files somebody may open, change and save: the one place that decides it (MCPOPTIONS-055). People and Rustide itself may use every file. An agent may
 /// use what is in the folders it was given or in the open solution's ([`AgentFolders`]), except in a closed folder ([`ClosedFolders`]) or in one named `.git`
@@ -72,6 +72,20 @@ impl FileAccess {
             None if limits.usable_folders.iter().any(|folder| folder.may_hold(&named)) => Ok(()),
             None => Err(OUTSIDE_REFUSAL.to_owned()),
         }
+    }
+
+    /// Checks whether somebody may be told of the file at `path`, which another program has named, without asking the disk. `known` is where the path was found
+    /// to lead. While nobody has found that out, the file counts as outside for an agent, whatever its name says (DEBUGRUN-117).
+    ///
+    /// # Errors
+    ///
+    /// Returns why not, as the sentence that the agent gets that wants to use the file.
+    pub fn check_told_file(&self, path: &Path, known: Option<&PathDestination>) -> Result<(), String> {
+        if self.is_unrestricted() {
+            return Ok(());
+        }
+        self.check(path, known)?;
+        known.map(drop).ok_or_else(|| OUTSIDE_REFUSAL.to_owned())
     }
 
     /// Finds out where `path` leads, for everybody, and checks whether the file there may be used. Whoever opens a file keeps the result, so that

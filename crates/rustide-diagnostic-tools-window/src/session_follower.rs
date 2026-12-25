@@ -1,6 +1,10 @@
 //! The [`SessionFollower`] type.
 
-use std::{fmt, path::Path, time::Duration};
+use std::{
+    fmt,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use gpui::{App, AppContext as _, Context, Entity, Task};
 use rustide_debug_adapter::{CallFrame, DebuggedThreadId, OutputCategory, PauseReason};
@@ -65,6 +69,8 @@ struct FollowedSession {
     ticking: Option<Task<()>>,
     /// Whether the debugger still has to tell where the program has paused.
     awaits_place: bool,
+    /// The file of the last pause while it is not known where its path led then.
+    awaited_destination: Option<PathBuf>,
     /// Whether the graphs say that the process is not known.
     is_unnamed_told: bool,
     /// The lines of the standard output.
@@ -163,6 +169,7 @@ impl SessionFollower {
         let time = session.clock.as_ref().map_or_default(SessionClock::pause);
         session.ticking = None;
         session.awaits_place = true;
+        session.awaited_destination = None;
         let lines = session.finish_lines();
         let kind = match reason {
             // A program pauses at its first statement when the user has started it with a step.
@@ -180,8 +187,14 @@ impl SessionFollower {
         });
     }
 
-    /// Adds where the program stands to its pause, once `service` knows it.
+    /// Adds to the last pause where the program stands, and where the path of that file leads, each once `service` knows it.
     fn find_place(&mut self, service: &Entity<DebugService>, context: &mut Context<'_, Self>) {
+        self.find_file(service, context);
+        self.find_destination(service, context);
+    }
+
+    /// Adds where the program stands to its pause, once `service` knows it.
+    fn find_file(&mut self, service: &Entity<DebugService>, context: &mut Context<'_, Self>) {
         let Some(session) = self.session.as_mut().filter(|session| session.awaits_place) else { return };
         let place = match service.read(context).paused_frames() {
             None | Some((_, PausedFrames::Unknown)) => return,
@@ -189,8 +202,19 @@ impl SessionFollower {
             Some((_, PausedFrames::Listed { frames, .. })) => frames.first().and_then(|frame| place_of(frame, context)),
         };
         session.awaits_place = false;
+        session.awaited_destination = place.as_ref().map(|found| found.file.clone());
         if let Some(found) = place {
             self.tools.update(context, |tools, tools_context| tools.place_pause(&found, tools_context));
+        }
+    }
+
+    /// Adds where the path of the file of the last pause led then, once `service` has found it out, which can be after the program has gone on (DIAGTOOLS-148).
+    fn find_destination(&mut self, service: &Entity<DebugService>, context: &mut Context<'_, Self>) {
+        let Some(session) = &mut self.session else { return };
+        let known = session.awaited_destination.as_ref().and_then(|file| service.read(context).frame_destination(file)).cloned();
+        if let Some(destination) = known {
+            session.awaited_destination = None;
+            self.tools.update(context, |tools, tools_context| tools.follow_place(destination, tools_context));
         }
     }
 

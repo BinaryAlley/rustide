@@ -1,9 +1,10 @@
 //! The [`DiagnosticTools`] type.
 
-use std::{collections::HashSet, time::Duration};
+use std::{borrow::Cow, collections::HashSet, time::Duration};
 
 use gpui::{Context, Subscription};
-use rustide_user_interface::{ListSelection, SelectionChange, SettingsRegistry};
+use rustide_platform::PathDestination;
+use rustide_user_interface::{FileAccess, ListSelection, SelectionChange, SettingsRegistry};
 
 use crate::{
     collection_marks::CollectionMarks,
@@ -12,6 +13,7 @@ use crate::{
     event_rows::{EventRowKey, EventRows},
     graph_kind::GraphKind,
     pause::{EventPlace, Pause, PauseKind, Resumption},
+    place_destinations::PlaceDestinations,
     run_stretches::{RunStretch, RunStretches},
     session_event::{EventKind, FilterKind, NewEvent, SessionEvent},
     session_time::SessionTime,
@@ -85,6 +87,8 @@ pub struct DiagnosticTools {
     collections: CollectionMarks,
     /// The stretches that the program ran.
     stretches: RunStretches,
+    /// Where the paths of the places of the pauses led.
+    destinations: PlaceDestinations,
     /// When the program went on last, in whichever way.
     ran_from: SessionTime,
     /// When it went on last with Continue, where the selection of a pause begins.
@@ -133,6 +137,7 @@ impl DiagnosticTools {
             processor: Measurement::new(false),
             collections: CollectionMarks::default(),
             stretches: RunStretches::default(),
+            destinations: PlaceDestinations::default(),
             ran_from: SessionTime::default(),
             continued_from: SessionTime::default(),
             events: EventLog::default(),
@@ -163,6 +168,7 @@ impl DiagnosticTools {
         self.processor = Measurement::new(DiagnosticTool::CpuUsage.is_chosen(context));
         self.collections = CollectionMarks::default();
         self.stretches = RunStretches::default();
+        self.destinations = PlaceDestinations::default();
         self.ran_from = SessionTime::default();
         self.continued_from = SessionTime::default();
         self.events = EventLog::default();
@@ -249,6 +255,15 @@ impl DiagnosticTools {
         self.events.set_place(number, place);
         self.stretches.set_place(number, place);
         self.changed_rows(context);
+    }
+
+    /// Says that the path of the place of the last pause led to `destination` then, links followed. That can be known only after the program has gone on. As
+    /// long as nobody says it, agents get the pause without its place (DIAGTOOLS-148).
+    pub fn follow_place(&mut self, destination: PathDestination, context: &mut Context<'_, Self>) {
+        if let Some(number) = self.stretches.last_event() {
+            self.destinations.push(number, destination);
+            self.changed_rows(context);
+        }
     }
 
     /// Says that the paused program goes on. After Continue the view follows again, unless the user selected something (DIAGTOOLS-133).
@@ -567,6 +582,32 @@ impl DiagnosticTools {
         self.events.rows(self.selection, self.selected_event).with_present(self.present_event)
     }
 
+    /// Returns the events to list for the one with `access`, as rows without a link. What is searched for is not looked for in the places that this one is not
+    /// told of (DIAGTOOLS-148). Each event of them is told with [`Self::told_event`].
+    pub(crate) fn told_rows(&self, access: &FileAccess) -> EventRows {
+        if access.is_unrestricted() || self.search.is_empty() {
+            return self.events.rows(self.selection, None);
+        }
+        self.events.rows_where(self.selection, |event| self.events.finds(&self.told_event(event, access)))
+    }
+
+    /// Returns `event` as the one with `access` is told of it: without its place when that lies outside the folders that this one may use (DIAGTOOLS-148).
+    pub(crate) fn told_event<'event>(&self, event: &'event SessionEvent, access: &FileAccess) -> Cow<'event, SessionEvent> {
+        let is_hidden = event.place().is_some() && self.told_place(event.number(), event.place(), access).is_none();
+        if is_hidden { Cow::Owned(event.without_place()) } else { Cow::Borrowed(event) }
+    }
+
+    /// Returns `place`, where the event `number` happened, if the one with `access` may be told of it (DIAGTOOLS-148).
+    pub(crate) fn told_place<'place>(&self, number: u64, place: Option<&'place EventPlace>, access: &FileAccess) -> Option<&'place EventPlace> {
+        place.filter(|told| access.check_told_file(&told.file, self.destinations.of(number)).is_ok())
+    }
+
+    /// Returns the place of the selected event if it has one that the one with `access` may be told of.
+    pub(crate) fn selected_place(&self, access: &FileAccess) -> Option<&EventPlace> {
+        let event = self.selected_event()?;
+        self.told_place(event.number(), event.place(), access)
+    }
+
     /// Returns a number that is another one whenever other rows are listed.
     pub(crate) const fn rows_revision(&self) -> u64 {
         self.rows_revision
@@ -583,7 +624,7 @@ impl DiagnosticTools {
     }
 
     /// Returns the selected event.
-    pub(crate) fn selected_event(&self) -> Option<&SessionEvent> {
+    fn selected_event(&self) -> Option<&SessionEvent> {
         self.events.event(self.selected_event?)
     }
 

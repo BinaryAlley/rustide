@@ -16,6 +16,7 @@ use gpui::{
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
 use rustide_debug_adapter::LaunchRequest;
 use rustide_diagnostic_tools_window::{DiagnosticTools, EventPlace, Pause, PauseKind, register_diagnostic_tools_window};
+use rustide_platform::PathDestination;
 use rustide_theme::Theme;
 use rustide_user_interface::{
     ActiveTheme, CommandDispatcher, DebugService, DebugServiceError, DebugStart, DebuggerStarter, DockingService, DocumentEditorFactory, DocumentEntry,
@@ -28,7 +29,7 @@ use serde_json::Value;
 use crate::sample_document::SampleDocument;
 
 /// The file that every pause of these tests is in. It does not exist, and the editor of the shell opens it all the same.
-const ORDERS: &str = if cfg!(windows) { "C:/shop/Orders.cs" } else { "/shop/Orders.cs" };
+pub(crate) const ORDERS: &str = if cfg!(windows) { "C:/shop/Orders.cs" } else { "/shop/Orders.cs" };
 
 /// How long a test waits for something that has to happen: longer than the slowest computer needs.
 const WAIT_LIMIT: Duration = Duration::from_secs(180);
@@ -149,10 +150,14 @@ impl DiagnosticShell {
         });
     }
 
-    /// Pauses the program after `milliseconds` of session time, for the reason `kind`, at `line` of `Orders.cs`.
+    /// Pauses the program after `milliseconds` of session time, for the reason `kind`, at `line` of `Orders.cs`, whose path leads to itself.
     pub(crate) fn pause(&self, milliseconds: u64, kind: PauseKind, line: u32) {
         let place = EventPlace { file: PathBuf::from(ORDERS), line };
-        self.collect(|tools, context| tools.pause(Duration::from_millis(milliseconds), Pause { kind, place: Some(place), thread: Some(24_060) }, context));
+        let destination = PathDestination::of(&place.file);
+        self.collect(|tools, context| {
+            tools.pause(Duration::from_millis(milliseconds), Pause { kind, place: Some(place), thread: Some(24_060) }, context);
+            tools.follow_place(destination, context);
+        });
     }
 
     /// Runs the command `id` with the arguments `pairs` of names and values, and lets everything it started come to its end.

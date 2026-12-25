@@ -88,6 +88,16 @@ impl EventLog {
         EventRows::new(self.matching.range(places(&self.matching, stretch)).cloned().collect(), selected)
     }
 
+    /// Returns the rows of [`Self::rows`] without a link, and of them only those of the events that `is_wanted` holds for.
+    pub(crate) fn rows_where(&self, stretch: Option<TimeSpan>, is_wanted: impl Fn(&SessionEvent) -> bool) -> EventRows {
+        EventRows::new(self.matching.range(places(&self.matching, stretch)).filter(|event| is_wanted(event)).cloned().collect(), None)
+    }
+
+    /// Returns whether `event` has the text that is searched for.
+    pub(crate) fn finds(&self, event: &SessionEvent) -> bool {
+        event.has_text(&self.searched)
+    }
+
     /// Returns the kept event `number`.
     pub(crate) fn event(&self, number: u64) -> Option<&SessionEvent> {
         let place = self.events.binary_search_by_key(&number, |event| event.number()).ok()?;
@@ -143,7 +153,7 @@ impl EventLog {
     fn lets_through(&self, event: &SessionEvent) -> bool {
         let kind = event.kind().filter_kind();
         let is_shown = self.filters.iter().all(|filter| filter.is_shown || Some(filter.kind) != kind);
-        is_shown && event.has_text(&self.searched)
+        is_shown && self.finds(event)
     }
 
     /// Returns the filter that events of `kind` have.

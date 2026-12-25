@@ -20,6 +20,7 @@ mod numbers;
 mod open_menu;
 mod output_lines;
 mod pause;
+mod place_destinations;
 mod ruler_scale;
 mod run_stretches;
 mod session_event;

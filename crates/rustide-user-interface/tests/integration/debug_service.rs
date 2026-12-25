@@ -17,6 +17,7 @@ use rustide_debug_adapter::{
     AdapterRequest, DebuggedThreadId, ExceptionBreaks, ExceptionSelection, LaunchRequest, OutputCategory, PauseReason,
     fixtures::{FakeDebugAdapter, FakeDebuggedProgram, ReceivedMessage},
 };
+use rustide_platform::PathDestination;
 use rustide_theme::Theme;
 use rustide_user_interface::{
     AgentFolders, CommandDispatcher, DebugPhase, DebugProgress, DebugService, DebugServiceError, DebugStart, DebuggedModule, DebuggedProgramEvent, FileAccess,
@@ -1246,4 +1247,44 @@ fn begin_when_no_exceptions_were_told_should_tell_the_debugger_nothing_about_the
 
     // Assert
     assert_eq!(told_exceptions(&program), []);
+}
+
+/// Covers DEBUGRUN-117 and DIAGTOOLS-148: whoever keeps the place of a frame is told when it was found out where its path leads, and still learns it after the
+/// program has gone on. Nothing is known of another path, and nothing once the session has ended.
+#[test]
+fn frame_destination_when_it_was_found_out_should_be_told_to_the_observers_and_known_until_the_next_pause() {
+    // Arrange
+    let debugged = DebuggedShell::new().expect("the shell can be set up");
+    let root = tempfile::tempdir().expect("a folder can be made");
+    let [file, other] = ["Cart.cs", "Till.cs"].map(|name| root.path().join(name));
+    let mut frame = frame_in(22);
+    frame["source"]["path"] = json!(file.to_string_lossy());
+    debugged.fake_adapter.set_frames(vec![frame]);
+    let context = &debugged.shell.context;
+    let heard = Rc::new(RefCell::new(None));
+    let (noted, observed) = (Rc::clone(&heard), file.clone());
+    context.update(|app| {
+        app.observe(&debugged.service, move |service, observer_app| {
+            if let Some(destination) = service.read(observer_app).frame_destination(&observed) {
+                *noted.borrow_mut() = Some(destination.clone());
+            }
+        })
+        .detach();
+    });
+    let known = |path: &PathBuf| context.read(|app| debugged.service.read(app).frame_destination(path).cloned());
+
+    // Act
+    let program = debugged.begin_paused(1);
+    let is_told = debugged.wait_until(|_| heard.borrow().is_some());
+    let resuming = debugged.command(DebugService::resume);
+    let has_run_on = debugged.wait_for_state("running");
+    let while_running = [&file, &other].map(known);
+    let end = debugged.command(DebugService::stop);
+
+    // Assert
+    assert!(program.is_some() && is_told && has_run_on, "{}", debugged.session());
+    assert_eq!((resuming, end), (Ok(()), Ok(())));
+    let expected = PathDestination::of(&file);
+    assert_eq!((heard.borrow().as_ref(), while_running), (Some(&expected), [Some(expected.clone()), None]));
+    assert_eq!(known(&file), None);
 }

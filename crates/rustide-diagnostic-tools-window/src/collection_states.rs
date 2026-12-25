@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use gpui::{App, Entity};
-use rustide_user_interface::{AgentPermissions, ListRows as _, READ_PROGRAM_OUTPUT, RegistrationError, StatePart, StateRegistry};
+use rustide_user_interface::{AgentPermissions, FileAccess, ListRows as _, READ_PROGRAM_OUTPUT, RegistrationError, StatePart, StateRegistry};
 use serde_json::{Map, Value, json};
 
 use crate::{
@@ -50,7 +50,7 @@ pub(crate) fn register_collection_states(app: &mut App, tools: &Entity<Diagnosti
     StateRegistry::register_long(
         app,
         "debug.diagnostic-events",
-        "The events of the debugging session that the tab Events lists, so those of the selected stretch, of the kinds that are not filtered out and with the text that is searched for: each with its id, its kind, what it says in each column, whether the program stands at it, whether it is selected and whether diagnostic-tools.go-to-source can show its place; and how many old events were left out. The text of exceptions and output is what the program wrote: an agent gets it only while the user allows that, and withheld says so.",
+        "The events of the debugging session that the tab Events lists, so those of the selected stretch, of the kinds that are not filtered out and with the text that is searched for: each with its id, its kind, what it says in each column, whether the program stands at it, whether it is selected and whether diagnostic-tools.go-to-source can show its place; and how many old events were left out. The text of exceptions and output is what the program wrote: an agent gets it only while the user allows that, and withheld says so. A pause in a file outside the folders that an agent may use is told to it without its place.",
         Rc::new(move |reader_app, part| events_state(logged.read(reader_app), part, reader_app)),
     )
     .map_err(|id| RegistrationError::DuplicateState { id })
@@ -118,9 +118,11 @@ fn events_state(tools: &DiagnosticTools, part: StatePart, app: &App) -> Value {
         // How many events have the text tells what the text is.
         return json!({ "events": [], "firstEvent": part.start(), "eventCount": null, "leftOut": left_out, "withheld": withheld });
     }
-    let rows = tools.events().rows(tools.selection(), None);
+    let access = FileAccess::now(app);
+    let rows = tools.told_rows(&access);
     let positions = (0..rows.row_count()).skip(part.start()).take(part.count());
-    let events: Vec<Value> = positions.filter_map(|position| rows.event(position)).map(|event| event_state(tools, event, withheld.is_some())).collect();
+    let shown = positions.filter_map(|position| rows.event(position));
+    let events: Vec<Value> = shown.map(|event| event_state(tools, &tools.told_event(event, &access), withheld.is_some())).collect();
     json!({ "events": events, "firstEvent": part.start(), "eventCount": rows.row_count(), "leftOut": left_out, "withheld": withheld })
 }
 
