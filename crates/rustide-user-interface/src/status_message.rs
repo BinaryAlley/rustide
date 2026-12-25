@@ -8,7 +8,7 @@ use std::{
 use gpui::{App, Global, SharedString};
 use rustide_commands::{CommandId, Guarded, ReadingNeeds};
 
-use crate::{AgentPermissions, DebugService, FileAccess};
+use crate::{AgentPermissions, DebugService, FileAccess, lost_documents::LostDocuments};
 
 /// The most messages that are kept for those who may not read the one that shows. Of more, the oldest but the one that everybody may read is forgotten.
 const EARLIER_LIMIT: usize = 16;
@@ -20,7 +20,8 @@ const EARLIER_LIMIT: usize = 16;
 /// A message that names something which is kept from AI agents, or tells something of it, is shown with [`Self::set_guarded`]. A person sees it as every other.
 /// An agent that may not read it gets the last message before it that it may read, as if the guarded one had never come: even that there is one would tell
 /// something, such as that a text was not found (DEBUGRUN-082). The same holds for a message about a frame of a paused program, which is shown with
-/// [`Self::set_about_frame`]: an agent reads it only while it may be told of the frame (DEBUGRUN-117).
+/// [`Self::set_about_frame`]: an agent reads it only while it may be told of the frame (DEBUGRUN-117). Of a message about documents that did not come back
+/// with their solution an agent reads what it says about the files in its own folders (SOLSTATE-023).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct StatusMessage {
     /// The message.
@@ -40,20 +41,37 @@ struct Message {
     command: Option<CommandId>,
     /// The file of the frame that the text is about, as the debugger writes its path, if it is about one.
     frame_file: Option<PathBuf>,
+    /// The documents that the text is about, if it is about some that did not come back with their solution.
+    lost_documents: LostDocuments,
 }
 
 impl Global for StatusMessage {}
 
 impl Default for Message {
     fn default() -> Self {
-        Self { text: StatusMessage::READY.into(), command: None, frame_file: None }
+        Self { text: StatusMessage::READY.into(), command: None, frame_file: None, lost_documents: LostDocuments::default() }
     }
 }
 
 impl Message {
     /// Returns the message with `text`, which has no command and is about the frame whose source is the file at `frame_file`, if there is one.
     fn about(text: impl Into<SharedString>, frame_file: Option<&Path>) -> Self {
-        Self { text: text.into(), command: None, frame_file: frame_file.map(Path::to_path_buf) }
+        Self { text: text.into(), frame_file: frame_file.map(Path::to_path_buf), ..Self::default() }
+    }
+
+    /// Returns what somebody with `access` is told of the message, or `None` when that is nothing.
+    fn for_reader(&self, app: &App, access: &FileAccess) -> Option<Self> {
+        if !self.lost_documents.is_empty() {
+            let text = self.lost_documents.message_for(access)?;
+            return Some(Self { text: text.into(), ..self.clone() });
+        }
+        let may_read = self.frame_file.as_ref().is_none_or(|file| DebugService::may_be_told_of_frame(app, file, access));
+        may_read.then(|| self.clone())
+    }
+
+    /// Returns whether everybody is told all of the message, as far as it goes by files.
+    fn is_for_everybody(&self) -> bool {
+        self.frame_file.is_none() && self.lost_documents.is_empty()
     }
 
     /// Returns whether this is `text` without a command.
@@ -81,6 +99,13 @@ impl StatusMessage {
     /// it is like [`Self::set`].
     pub fn set_about_frame(app: &mut App, text: impl Into<SharedString>, frame_file: Option<&Path>) {
         Self::show(app, Guarded::open(Message::about(text, frame_file)));
+    }
+
+    /// Says which documents of a solution did not come back with it, or nothing when `lost` is empty (SOLSTATE-023).
+    pub(crate) fn set_about_lost_documents(app: &mut App, lost: LostDocuments) {
+        if let Some(text) = lost.message() {
+            Self::show(app, Guarded::open(Message { lost_documents: lost, ..Message::about(text, None) }));
+        }
     }
 
     /// Shows `text` in the status bar until the next message; a click on it runs `command`, such as the one that shows more about what the text says.
@@ -173,9 +198,8 @@ impl StatusMessage {
     fn message_for_reader(app: &App) -> Message {
         let Self { shown, earlier, .. } = Self::current(app);
         let access = FileAccess::now(app);
-        let may_read = |message: &Message| message.frame_file.as_ref().is_none_or(|file| DebugService::may_be_told_of_frame(app, file, &access));
-        let newest_first = iter::once(&shown).chain(earlier.iter().rev());
-        newest_first.filter_map(|kept| AgentPermissions::read(app, kept).ok()).find(|message| may_read(message)).cloned().unwrap_or_default()
+        let mut newest_first = iter::once(&shown).chain(earlier.iter().rev());
+        newest_first.find_map(|kept| AgentPermissions::read(app, kept).ok()?.for_reader(app, &access)).unwrap_or_default()
     }
 
     /// Shows `message`, behind what stands in front of it.
@@ -190,7 +214,7 @@ impl StatusMessage {
     /// Forgets the earlier messages that nobody is told any more: all of them when everybody may read the one that shows, and else those before the last one
     /// that everybody may read. Of what is left the oldest are forgotten when there are too many, but not that one.
     fn forget_unneeded(&mut self) {
-        let is_open = |message: &Guarded<Message>| message.needs().is_empty() && message.unguarded().frame_file.is_none();
+        let is_open = |message: &Guarded<Message>| message.needs().is_empty() && message.unguarded().is_for_everybody();
         if is_open(&self.shown) {
             self.earlier.clear();
             return;

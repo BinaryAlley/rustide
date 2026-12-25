@@ -5,6 +5,8 @@ use futures_channel::oneshot;
 use gpui::{App, AppContext as _, Task};
 use rustide_workspace::{RememberedDocuments, SolutionStateFolder};
 
+use crate::{FileAccess, documents_for_opener::documents_for_opener};
+
 /// Reads and writes which documents were open with solutions. One task in the background does everything, in the order it is told to, so that whoever opens a
 /// solution again right after closing it reads what was just written.
 #[derive(Debug)]
@@ -18,8 +20,8 @@ pub(crate) struct DocumentMemory {
 /// What the task is told to do.
 #[derive(Debug)]
 enum MemoryOrder {
-    /// Read what is remembered in this folder.
-    Read(SolutionStateFolder, oneshot::Sender<Option<RememberedDocuments>>),
+    /// Read what is remembered in this folder and comes back for somebody with this access.
+    Read(SolutionStateFolder, FileAccess, oneshot::Sender<RememberedDocuments>),
     /// Remember these documents in this folder.
     Write(SolutionStateFolder, RememberedDocuments),
     /// Say when everything before this is done.
@@ -33,10 +35,10 @@ impl DocumentMemory {
         Self { _task: app.background_spawn(follow_orders(ordered)), orders }
     }
 
-    /// Returns what gives the documents that are remembered in `folder`, if there are any.
-    pub(crate) fn read(&self, folder: SolutionStateFolder) -> oneshot::Receiver<Option<RememberedDocuments>> {
+    /// Returns what gives those of the documents that are remembered in `folder` that come back for whoever opened the solution, who has `access`.
+    pub(crate) fn read(&self, folder: SolutionStateFolder, access: FileAccess) -> oneshot::Receiver<RememberedDocuments> {
         let (answer, answered) = oneshot::channel();
-        self.order(MemoryOrder::Read(folder, answer));
+        self.order(MemoryOrder::Read(folder, access, answer));
         answered
     }
 
@@ -64,7 +66,7 @@ impl DocumentMemory {
 async fn follow_orders(ordered: Receiver<MemoryOrder>) {
     while let Ok(order) = ordered.recv().await {
         let is_heard = match order {
-            MemoryOrder::Read(folder, answer) => answer.send(RememberedDocuments::read(&folder)).is_ok(),
+            MemoryOrder::Read(folder, access, answer) => answer.send(documents_for_opener(&folder, &access)).is_ok(),
             MemoryOrder::Write(folder, documents) => {
                 if let Err(error) = documents.write(&folder) {
                     tracing::warn!(%error, "the open documents are not remembered");

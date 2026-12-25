@@ -1,6 +1,6 @@
 //! The [`RememberedDocuments`] type.
 
-use std::iter;
+use std::{iter, path::Path};
 
 use rustide_platform::PathSet;
 use serde_json::Value;
@@ -38,15 +38,24 @@ impl RememberedDocuments {
     /// Reads what is remembered in `folder`, or returns `None` when nothing is, or nothing that makes sense. Documents that make no sense are left out, and so
     /// is one that is listed already.
     pub fn read(folder: &SolutionStateFolder) -> Option<Self> {
+        Self::read_where(folder, |_| true)
+    }
+
+    /// Reads what [`Self::read`] does, without the documents whose path `may_come_back` refuses. Those do not count for the limit of documents (SOLSTATE-032),
+    /// so somebody who gets only a part gets as many of them as anybody else.
+    pub fn read_where(folder: &SolutionStateFolder, may_come_back: impl Fn(&Path) -> bool) -> Option<Self> {
         let content = serde_json::from_slice::<Value>(&folder.read_at_most(&file_name(), LENGTH_LIMIT)?).ok()?;
         if content.get("kind")?.as_str()? != KIND || content.get("format")?.as_u64()? != FORMAT {
             return None;
         }
-        let listed = content.get("documents")?.as_array()?.iter().take(DOCUMENT_LIMIT);
+        let listed = content.get("documents")?.as_array()?.iter();
         let mut known = PathSet::default();
         let mut documents = Vec::new();
         for document in listed.filter_map(|value| RememberedDocument::from_json(value, folder.solution_folder())) {
-            if !known.contains(&document.path) {
+            if documents.len() == DOCUMENT_LIMIT {
+                break;
+            }
+            if !known.contains(&document.path) && may_come_back(&document.path) {
                 known.extend(iter::once(document.path.clone()));
                 documents.push(document);
             }

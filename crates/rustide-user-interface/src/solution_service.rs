@@ -8,6 +8,7 @@ use std::{
 };
 
 use gpui::{App, AppContext as _, AsyncApp, Context, Entity, Global, SharedString, Task, WeakEntity};
+use rustide_commands::CommandOrigin;
 use rustide_host_protocol::ProjectEvaluationOutcome;
 use rustide_platform::{PathSet, SaveRecovery};
 use rustide_workspace::{
@@ -16,8 +17,9 @@ use rustide_workspace::{
 };
 
 use crate::{
-    AgentFolders, DebugService, ErrorListService, FileAccess, FolderPlace, LanguageHost, LanguageKnowledge, NavigationService, OpenSolutionSaves,
-    OutputService, RecentSolutions, SolutionDocuments, SolutionState, StatusMessage, UnfinishedSaves, check_no_program_is_debugged, drop_in_background,
+    AgentFolders, CommandDispatcher, DebugService, ErrorListService, FileAccess, FolderPlace, LanguageHost, LanguageKnowledge, NavigationService,
+    OpenSolutionSaves, OutputService, RecentSolutions, SolutionDocuments, SolutionState, StatusMessage, UnfinishedSaves, check_no_program_is_debugged,
+    drop_in_background,
 };
 
 /// How many events of a load the UI thread applies before it turns to input and painting, when many arrive at once.
@@ -68,8 +70,8 @@ pub struct SolutionService {
     configuration: Option<String>,
     /// The active solution platform told to the language services.
     platform: Option<String>,
-    /// Whether an agent opened the open solution, or the one that loads.
-    is_opened_by_agent: bool,
+    /// Who opened the open solution, or the one that loads.
+    opener: CommandOrigin,
 }
 
 impl SolutionService {
@@ -89,7 +91,7 @@ impl SolutionService {
             readings: HashMap::new(),
             configuration: None,
             platform: None,
-            is_opened_by_agent: false,
+            opener: CommandOrigin::Rustide,
         }
     }
 
@@ -132,7 +134,7 @@ impl SolutionService {
     /// Returns whether an agent opened the open solution, or the one that loads. What a person's opening of a solution allows by itself, such as looking for
     /// its tests in the files that were built (TESTEXP-114), a feature leaves alone then.
     pub const fn is_opened_by_agent(&self) -> bool {
-        self.is_opened_by_agent
+        matches!(self.opener, CommandOrigin::Agent(_))
     }
 
     /// Makes `configuration` and `platform` active for the language services: the projects are evaluated again in the new pair and the code coloring follows
@@ -173,9 +175,9 @@ impl SolutionService {
     /// For an agent it first looks in the background whether it may use the file (GITBASE-098, MCPOPTIONS-054, MCPOPTIONS-059). When it may not, the solution
     /// that is open stays, and the status bar says why.
     pub fn open(&mut self, path: PathBuf, context: &mut Context<'_, Self>) {
-        let access = FileAccess::now(context);
+        let (access, origin) = (FileAccess::now(context), CommandDispatcher::origin(context));
         if access.is_unrestricted() {
-            self.start(path, false, context);
+            self.start(path, origin, context);
             return;
         }
         StatusMessage::set(context, opening_message(&path));
@@ -187,7 +189,7 @@ impl SolutionService {
                 this.access_task = None;
                 // A debugging session can have begun while the disk was asked (DEBUGRUN-080).
                 match checked.and_then(|()| check_no_program_is_debugged(update_context)) {
-                    Ok(()) => this.start(path, true, update_context),
+                    Ok(()) => this.start(path, origin, update_context),
                     Err(refusal) => StatusMessage::set(update_context, refusal),
                 }
                 update_context.notify();
@@ -199,10 +201,10 @@ impl SolutionService {
         context.notify();
     }
 
-    /// Closes the open solution, if any, and starts opening the solution at `path`, which may be used. `is_by_agent` says whether an agent opens it.
-    fn start(&mut self, path: PathBuf, is_by_agent: bool, context: &mut Context<'_, Self>) {
+    /// Closes the open solution, if any, and starts opening the solution at `path`, which `opener` may use, on behalf of `opener`.
+    fn start(&mut self, path: PathBuf, opener: CommandOrigin, context: &mut Context<'_, Self>) {
         self.close(context);
-        self.is_opened_by_agent = is_by_agent;
+        self.opener = opener;
         StatusMessage::set(context, opening_message(&path));
         self.unread_workspace = Some(path.clone());
         let is_loading = LanguageHost::client(context).is_some();
@@ -230,7 +232,7 @@ impl SolutionService {
     /// solution for its language services, as it does for [`Self::open`]. Whoever runs this has opened the solution: a person or an agent.
     pub fn open_load(&mut self, load: SolutionLoad, context: &mut Context<'_, Self>) {
         self.close(context);
-        self.is_opened_by_agent = !FileAccess::now(context).is_unrestricted();
+        self.opener = CommandDispatcher::origin(context);
         StatusMessage::set(context, "Opening a solution...");
         self.follow(load, context);
     }
@@ -261,7 +263,7 @@ impl SolutionService {
         self.unread_workspace = None;
         self.configuration = None;
         self.platform = None;
-        self.is_opened_by_agent = false;
+        self.opener = CommandOrigin::Rustide;
         LanguageKnowledge::set_loading(context, false);
         AgentFolders::set_solution(context, None);
         OpenSolutionSaves::set_solution(context, None);
@@ -371,7 +373,7 @@ impl SolutionService {
                     AgentFolders::set_solution(context, Some(folder));
                     OpenSolutionSaves::set_solution(context, Some(solution.path()));
                     SolutionState::set_solution(context, Some(solution.path()));
-                    SolutionDocuments::solution_opened(context, self.is_opened_by_agent);
+                    SolutionDocuments::solution_opened(context, self.opener);
                     RecentSolutions::note_opened(context, solution.path());
                     let (configuration, platform) = solution.configurations().default_pair();
                     self.configuration = Some(configuration);

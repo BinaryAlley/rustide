@@ -334,24 +334,48 @@ fn open_when_a_document_is_outside_the_folder_should_bring_it_back() {
     assert_eq!(restarted.tabs(), (names(&["Notes.cs", "A.cs"]), "Notes.cs".to_owned()));
 }
 
-/// Covers SOLSTATE-027 and SOLSTATE-031: nothing comes back for an agent that opens the solution, and what the user has is not lost by what is open then.
+/// Covers SOLSTATE-027 and SOLSTATE-031: the documents in its folders come back for an agent that opens the solution, and what the user has is not lost by
+/// what is open then.
 #[test]
-fn open_when_an_agent_opens_the_solution_should_bring_nothing_back_and_leave_what_is_remembered() {
+fn open_when_an_agent_opens_the_solution_should_bring_back_those_in_its_folders_and_leave_what_is_remembered() {
     // Arrange
     let (files, [first, second, third]) = shop(["A.cs", "B.cs", "C.cs"]);
-    remember(&files, &[&first, &second]);
+    let outside = files.write("Outside/Plan.cs", "one\n");
+    remember(&files, &[&first, &outside, &second]);
     let shell = ReopeningShell::new(&files);
 
     // Act
     shell.open_solution_as_agent(&files);
 
     // Assert
-    assert_eq!(shell.tabs().0, names(&[]));
-    assert_eq!(shell.readings.borrow().begun, Vec::<PathBuf>::new());
+    assert_eq!(shell.tabs(), (names(&["A.cs", "B.cs"]), "A.cs".to_owned()));
+    assert!(!shell.readings.borrow().begun.contains(&outside));
     shell.open(&[&third]);
     shell.pass(10);
     shell.close_solution();
-    assert_eq!(remembered(&files), names(&["A.cs", "B.cs"]));
+    assert_eq!(remembered(&files), names(&["A.cs", "Plan.cs", "B.cs"]));
+}
+
+/// Covers SOLSTATE-023 with SOLSTATE-031: when an agent has opened the solution, the message about a file that is gone comes also when documents that were
+/// still being read are closed, and does not wait for them forever.
+#[test]
+fn close_when_an_agent_opened_the_solution_and_documents_are_still_read_should_tell_of_the_file_that_is_gone() {
+    // Arrange
+    let (files, [first, second]) = shop(["A.cs", "B.cs"]);
+    remember(&files, &[&first, &second, &files.path("Shop/Gone.cs")]);
+    let shell = ReopeningShell::new(&files);
+    shell.readings.borrow_mut().lasts = true;
+    shell.open_solution_as_agent(&files);
+    let before = shell.status();
+
+    // Act
+    for path in [&first, &second] {
+        shell.change_well(|well, context| well.close(path, context).expect("it is open"));
+    }
+
+    // Assert
+    assert_ne!(before, "Gone.cs no longer exists.");
+    assert_eq!(shell.status(), "Gone.cs no longer exists.");
 }
 
 /// Covers SOLSTATE-029: documents that only stayed open from before do not belong to the next solution; one that is used with it does, and so does one inside

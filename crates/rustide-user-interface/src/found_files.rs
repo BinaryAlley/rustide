@@ -8,14 +8,26 @@ use std::{
 
 use async_channel::Receiver;
 use gpui::{App, AppContext as _, Task};
+use rustide_platform::PathDestination;
 use rustide_workspace::{FilePresence, RememberedDocument, SolutionStateFolder};
 
 /// How long the files outside the solution's folder are waited for (SOLSTATE-033).
 const PATIENCE: Duration = Duration::from_secs(1);
 
+/// A document that is to come back, with what is known about its file.
+#[derive(Debug)]
+pub(crate) struct FoundDocument {
+    /// The document.
+    pub(crate) document: RememberedDocument,
+    /// Whether its file is there.
+    pub(crate) presence: FilePresence,
+    /// Where the path of a file that is gone leads, which decides who is told that it is gone; `None` for every other file.
+    pub(crate) destination: Option<PathDestination>,
+}
+
 /// Looks in the background for the files of `documents`, and returns with each whether it is there. The files inside the solution's folder, which was just
 /// read, are looked at one after the other. The others can be on a drive that does not answer: each drive is asked by itself, and only for a time.
-pub(crate) fn find_files(documents: Vec<RememberedDocument>, folder: &SolutionStateFolder, app: &App) -> Task<Vec<(RememberedDocument, FilePresence)>> {
+pub(crate) fn find_files(documents: Vec<RememberedDocument>, folder: &SolutionStateFolder, app: &App) -> Task<Vec<FoundDocument>> {
     let mut inside = Vec::new();
     let mut outside: HashMap<Option<PathBuf>, Vec<(usize, PathBuf)>> = HashMap::new();
     for (index, document) in documents.iter().enumerate() {
@@ -32,7 +44,7 @@ pub(crate) fn find_files(documents: Vec<RememberedDocument>, folder: &SolutionSt
         // It goes on until the drive answers, however long that takes, and then finds that nobody listens any more.
         app.background_spawn(async move {
             for (index, path) in wanted {
-                if told.try_send((index, FilePresence::of(&path))).is_err() {
+                if told.try_send((index, look_for(&path))).is_err() {
                     return;
                 }
             }
@@ -41,12 +53,21 @@ pub(crate) fn find_files(documents: Vec<RememberedDocument>, folder: &SolutionSt
     }
     drop(answers);
     let others = answers_in_time(answered, app);
-    let own = app.background_spawn(async move { inside.into_iter().map(|(index, path)| (index, FilePresence::of(&path))).collect::<Vec<_>>() });
+    let own = app.background_spawn(async move { inside.into_iter().map(|(index, path)| (index, look_for(&path))).collect::<Vec<_>>() });
     app.background_spawn(async move {
-        let known: HashMap<usize, FilePresence> = own.await.into_iter().chain(others.await).collect();
-        let presence = |index: usize| known.get(&index).copied().unwrap_or(FilePresence::Unreachable);
-        documents.into_iter().enumerate().map(|(index, document)| (document, presence(index))).collect()
+        let mut known: HashMap<usize, (FilePresence, Option<PathDestination>)> = own.await.into_iter().chain(others.await).collect();
+        let with_file = |(index, document): (usize, RememberedDocument)| {
+            let (presence, destination) = known.remove(&index).unwrap_or((FilePresence::Unreachable, None));
+            FoundDocument { document, presence, destination }
+        };
+        documents.into_iter().enumerate().map(with_file).collect()
     })
+}
+
+/// Returns whether the file at `path` is there and, when it is gone, where the path leads. This asks the disk.
+fn look_for(path: &Path) -> (FilePresence, Option<PathDestination>) {
+    let presence = FilePresence::of(path);
+    (presence, (presence == FilePresence::Gone).then(|| PathDestination::of(path)))
 }
 
 /// Returns what comes from `answered` until nothing more can come or the time is over.

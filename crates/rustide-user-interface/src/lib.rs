@@ -132,6 +132,7 @@ mod list_selection;
 mod listed_breakpoint;
 mod listed_item_count;
 mod loading_from_disk;
+mod lost_documents;
 mod main_window;
 mod main_window_overlay;
 mod main_window_place;

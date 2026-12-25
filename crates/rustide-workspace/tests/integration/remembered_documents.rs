@@ -5,6 +5,7 @@ use std::fs;
 
 use rustide_text::{ByteOffset, LineIndex, TextPosition};
 use rustide_workspace::{DocumentPlace, PlacedSelection, RememberedDocument, RememberedDocuments, SolutionStateFolder, fixtures::SolutionOnDisk};
+use serde_json::{Value, json};
 
 /// Where the documents are remembered, for [`SolutionOnDisk`].
 const FILE: &str = "Shop/.rt/Shop.slnx/documents.json";
@@ -66,6 +67,25 @@ fn read_when_the_solution_folder_was_moved_should_find_the_documents_inside_it_t
     // Assert
     let paths = read.map(|found| found.documents.into_iter().map(|document| document.path).collect::<Vec<_>>());
     assert_eq!(paths, Some(vec![files.path("Moved/App/Cart.cs"), files.path("Outside/Shared.cs")]));
+}
+
+/// Covers SOLSTATE-027 and SOLSTATE-032: a document that may not come back does not count for the limit, however many there are.
+#[test]
+fn read_where_when_many_documents_may_not_come_back_should_count_only_the_others() {
+    // Arrange
+    let files = SolutionOnDisk::new();
+    let listed: Vec<Value> =
+        (0..2_500).flat_map(|number| [format!("Closed/{number}.cs"), format!("{number}.cs")]).map(|path| json!({ "path": path })).collect();
+    let content = json!({ "kind": "open-documents", "format": 1, "documents": listed });
+    files.remember("documents.json", content.to_string().as_bytes());
+    let closed = files.path("Shop/Closed");
+
+    // Act
+    let read = RememberedDocuments::read_where(&files.state_folder(), |path| !path.starts_with(&closed)).unwrap_or_default().documents;
+
+    // Assert
+    assert_eq!(read.len(), 2_000);
+    assert_eq!(read.last().map(|last| &last.path), Some(&files.path("Shop/1999.cs")));
 }
 
 /// Covers SOLSTATE-004: without documents there is nothing to remember, so nothing is created, and what was remembered before is gone.

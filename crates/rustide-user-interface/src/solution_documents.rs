@@ -13,9 +13,16 @@ use rustide_commands::{CommandError, CommandId, CommandOrigin};
 use rustide_workspace::{FilePresence, RememberedDocument, RememberedDocuments, SolutionStateFolder};
 
 use crate::{
-    CommandDispatcher, DocumentFocus, DocumentWell, ExitWork, ModalDialog, ReadingTurns, Setting, SettingsRegistry, SolutionService, SolutionState,
-    StatusMessage, TextField, ToolWindowId, document_memory::DocumentMemory, document_well::OpenTab, documents_for_opener::documents_for_opener,
-    found_files::find_files, register_exit_work, returning_document::ReturningDocument, text_field_in_use::TextFieldInUse, tool_window_in_use::ToolWindowInUse,
+    CommandDispatcher, DocumentFocus, DocumentWell, ExitWork, FileAccess, ModalDialog, ReadingTurns, Setting, SettingsRegistry, SolutionService, SolutionState,
+    StatusMessage, TextField, ToolWindowId,
+    document_memory::DocumentMemory,
+    document_well::OpenTab,
+    found_files::{FoundDocument, find_files},
+    lost_documents::LostDocuments,
+    register_exit_work,
+    returning_document::ReturningDocument,
+    text_field_in_use::TextFieldInUse,
+    tool_window_in_use::ToolWindowInUse,
 };
 
 /// Whether the documents that were open with a solution are opened again with it (SOLSTATE-050, OPTPROJ-001).
@@ -103,10 +110,8 @@ struct Workplace {
 /// What the status bar says about documents that did not come back, once all others were read (SOLSTATE-023).
 #[derive(Debug, Default)]
 struct ReturnReport {
-    /// The names of the files that are gone.
-    gone: Vec<String>,
-    /// The names of the files that no editor shows any more.
-    not_showable: Vec<String>,
+    /// Those whose file is gone or cannot be shown any more.
+    lost: LostDocuments,
     /// The documents that are still being read, with what follows them.
     unread: HashMap<PathBuf, Subscription>,
 }
@@ -116,16 +121,6 @@ impl Workplace {
     fn current(app: &App) -> Option<Self> {
         ModalDialog::main_window(app)?;
         Some(Self { tool_window: ToolWindowInUse::current(app), text_field: TextFieldInUse::current(app) })
-    }
-}
-
-impl ReturnReport {
-    /// Takes the message out, or returns `None` when there is nothing to say.
-    fn take_message(&mut self) -> Option<String> {
-        let gone = count_message(&mem::take(&mut self.gone), "no longer exists.", "no longer exist.");
-        let not_showable = count_message(&mem::take(&mut self.not_showable), "can no longer be shown.", "can no longer be shown.");
-        let sentences: Vec<String> = gone.into_iter().chain(not_showable).collect();
-        (!sentences.is_empty()).then(|| sentences.join(" "))
     }
 }
 
@@ -159,10 +154,10 @@ impl SolutionDocuments {
         app.set_global(MainSolutionDocuments(service));
     }
 
-    /// Takes in that the solution was read which [`SolutionState::folder`] belongs to now.
-    pub(crate) fn solution_opened(app: &mut App, is_opened_by_agent: bool) {
+    /// Takes in that the solution was read which [`SolutionState::folder`] belongs to now, and which `opener` has opened.
+    pub(crate) fn solution_opened(app: &mut App, opener: CommandOrigin) {
         if let Some(service) = Self::main(app) {
-            service.update(app, |this, context| this.begin_return(is_opened_by_agent, context));
+            service.update(app, |this, context| this.begin_return(opener, context));
         }
     }
 
@@ -178,39 +173,42 @@ impl SolutionDocuments {
         app.try_global::<MainSolutionDocuments>().map(|main| main.0.clone())
     }
 
-    /// Begins to bring back the documents of the solution that was just read.
-    fn begin_return(&mut self, is_opened_by_agent: bool, context: &mut Context<'_, Self>) {
+    /// Begins to bring back the documents of the solution that was just read and that `opener` has opened: those that `opener` may use at this moment
+    /// (SOLSTATE-027).
+    fn begin_return(&mut self, opener: CommandOrigin, context: &mut Context<'_, Self>) {
         let Some(folder) = SolutionState::folder(context) else { return };
-        let read = self.memory.read(folder.clone());
+        let read = self.memory.read(folder.clone(), FileAccess::of(context, opener));
         // Until then the setting has its default.
         let settings = SettingsRegistry::loaded(context);
         let returning = context.spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
             settings.await;
-            let remembered = read.await.ok().flatten().unwrap_or_default().documents;
+            let remembered = read.await.unwrap_or_default().documents;
             let finding = task_context.update(|app| {
-                let wanted = if SettingsRegistry::get(app, &REOPEN_DOCUMENTS) { documents_for_opener(remembered, is_opened_by_agent) } else { Vec::new() };
+                let wanted = if SettingsRegistry::get(app, &REOPEN_DOCUMENTS) { remembered } else { Vec::new() };
                 find_files(wanted, &folder, app)
             });
             let found = finding.await;
-            let next = if is_opened_by_agent { Phase::LeftAlone } else { Phase::Remembering(folder) };
-            if service.update(task_context, |this, return_context| this.bring_back(found, next, return_context)).is_err() {
+            let next = if matches!(opener, CommandOrigin::Agent(_)) { Phase::LeftAlone } else { Phase::Remembering(folder) };
+            if service.update(task_context, |this, return_context| this.bring_back(found, opener, next, return_context)).is_err() {
                 tracing::debug!("documents were to come back after their service was gone");
             }
         });
         self.phase = Phase::Returning { _task: returning };
     }
 
-    /// Opens those of the documents `found` whose file is there, and goes on in the phase `next`.
-    fn bring_back(&mut self, found: Vec<(RememberedDocument, FilePresence)>, next: Phase, context: &mut Context<'_, Self>) {
+    /// Opens those of the documents `found` whose file is there on behalf of `opener`, and goes on in the phase `next`.
+    fn bring_back(&mut self, found: Vec<FoundDocument>, opener: CommandOrigin, next: Phase, context: &mut Context<'_, Self>) {
         self.phase = next;
+        // An agent whose connection has ended meanwhile has fewer folders now.
+        let access = FileAccess::of(context, opener);
         let mut present = Vec::new();
         let mut before = None;
-        for (document, presence) in found {
+        for FoundDocument { document, presence, destination } in found.into_iter().filter(|found| access.check(&found.document.path, None).is_ok()) {
             let path = document.path.clone();
             match presence {
                 FilePresence::Present => present.push(document),
                 FilePresence::Gone => {
-                    self.report.gone.push(name_of(&path));
+                    self.report.lost.add_gone(path, destination);
                     continue;
                 }
                 FilePresence::Unreachable => self.unreachable.push((before, document)),
@@ -218,7 +216,7 @@ impl SolutionDocuments {
             before = Some(path);
         }
         if !present.is_empty() {
-            self.open(present, context);
+            self.open(present, opener, context);
         }
         // What the user opened, closed or moved until now is remembered too.
         self.documents_changed(context);
@@ -226,14 +224,17 @@ impl SolutionDocuments {
     }
 
     /// Opens the documents `present` beside those that are open already.
-    fn open(&mut self, present: Vec<RememberedDocument>, context: &mut Context<'_, Self>) {
+    fn open(&mut self, present: Vec<RememberedDocument>, opener: CommandOrigin, context: &mut Context<'_, Self>) {
         let documents = self.documents.clone();
-        // The person who opened the solution opens them, whoever runs a command at the moment.
-        let (returning, without_editor) = CommandDispatcher::run_for(context, CommandOrigin::User, |app| {
+        // Whoever opened the solution opens them, whoever runs a command at the moment. What Rustide does by itself it does for the person.
+        let on_behalf_of = if matches!(opener, CommandOrigin::Agent(_)) { opener } else { CommandOrigin::User };
+        let (returning, without_editor) = CommandDispatcher::run_for(context, on_behalf_of, |app| {
             ReadingTurns::line_up(app, |open_app| ReturningDocument::open_all(present, &documents, open_app))
         });
         self.brought_back = returning.iter().map(|document| document.path.clone()).collect();
-        self.report.not_showable.extend(without_editor.iter().map(|path| name_of(path)));
+        for path in without_editor {
+            self.report.lost.add_not_showable(path, None);
+        }
         for document in &returning {
             let Some(entry) = document.entry.as_ref().filter(|entry| entry.is_loading(context)) else { continue };
             let (service, path) = (context.weak_entity(), document.path.clone());
@@ -251,14 +252,17 @@ impl SolutionDocuments {
         documents.update(context, |well, well_context| well.bring_back(returning, (!is_document_chosen).then_some(focus), well_context));
     }
 
-    /// Follows the document at `path`, which came back and was being read: one that cannot be shown is closed.
+    /// Follows the document at `path`, which came back and was being read: one that cannot be shown is closed, and so is one that turned out to lead where the
+    /// agent that opened the solution may not read, of which nothing is said.
     fn document_changed(&mut self, path: &Path, context: &mut Context<'_, Self>) {
         let entry = self.documents.read(context).find(path).cloned();
         if entry.as_ref().is_some_and(|entry| entry.is_loading(context)) || self.report.unread.remove(path).is_none() {
             return;
         }
-        if entry.is_some_and(|entry| entry.is_not_showable(context)) {
-            self.report.not_showable.push(name_of(path));
+        if let Some(lost) = entry.filter(|entry| entry.is_not_showable(context) || entry.is_refused(context)) {
+            if !lost.is_refused(context) {
+                self.report.lost.add_not_showable(path.to_path_buf(), lost.destination(context));
+            }
             self.brought_back.remove(path);
             if let Err(error) = self.documents.update(context, |well, well_context| well.close(path, well_context)) {
                 tracing::debug!(%error, "a document that cannot be shown was closed already");
@@ -269,24 +273,23 @@ impl SolutionDocuments {
 
     /// Says in the status bar which documents did not come back, once the solution is loaded and all others were read.
     fn tell(&mut self, context: &mut Context<'_, Self>) {
-        if self.report.unread.is_empty()
-            && !self.solution.read(context).is_loading()
-            && let Some(message) = self.report.take_message()
-        {
-            StatusMessage::set(context, message);
+        if self.report.unread.is_empty() && !self.solution.read(context).is_loading() {
+            StatusMessage::set_about_lost_documents(context, mem::take(&mut self.report.lost));
         }
     }
 
     /// Follows the open documents: when others are open, or in another order, that is written after a while.
     fn documents_changed(&mut self, context: &mut Context<'_, Self>) {
+        if !self.report.unread.is_empty() {
+            let documents = self.documents.read(context);
+            self.report.unread.retain(|path, _| documents.find(path).is_some());
+            self.tell(context);
+        }
         let arrangement = self.documents.read(context).arrangement();
         if arrangement == self.seen_arrangement || !matches!(self.phase, Phase::Remembering(_)) {
             return;
         }
         self.seen_arrangement = arrangement;
-        let documents = self.documents.read(context);
-        self.report.unread.retain(|path, _| documents.find(path).is_some());
-        self.tell(context);
         if self.writing.is_none() {
             self.writing = Some(context.spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
                 task_context.background_executor().timer(WRITING_DELAY).await;
@@ -364,18 +367,4 @@ impl SolutionDocuments {
 /// Returns [`CommandError::DuplicateId`] when it is already registered.
 pub(crate) fn register_solution_documents(app: &mut App) -> Result<(), CommandError> {
     SettingsRegistry::register(app, &REOPEN_DOCUMENTS).map_err(|name| CommandError::DuplicateId { id: CommandId::new(name) })
-}
-
-/// Returns the sentence about the files with `names`: the name of a single one with `one`, or how many there are with `several`.
-fn count_message(names: &[String], one: &str, several: &str) -> Option<String> {
-    match names {
-        [] => None,
-        [name] => Some(format!("{name} {one}")),
-        _ => Some(format!("{} files that were open {several}", names.len())),
-    }
-}
-
-/// Returns the name of the file at `path`.
-fn name_of(path: &Path) -> String {
-    path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned()
 }
