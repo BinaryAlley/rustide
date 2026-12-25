@@ -4,7 +4,8 @@ use std::time::Duration;
 
 use rustide_platform::ProcessUsage;
 use rustide_process_diagnostics::{
-    CollectedGeneration, DiagnosticSource, GarbageCollection, ProcessDiagnosticsError, ProcessDiagnosticsEvent, SessionClock, ThrownException, UsageMeasurement,
+    CollectedGeneration, DiagnosticSource, GarbageCollection, ProcessDiagnosticsError, ProcessDiagnosticsEvent, SessionClock, ThrownException,
+    UsageMeasurement,
     fixtures::{DrivenEvents, FakeMeasuredProcess, FakeRuntimeAnswer, FakeTrace, FakeTraceEvent},
 };
 
@@ -117,10 +118,8 @@ fn start_when_the_runtime_refuses_to_tell_of_exceptions_should_report_it_for_the
     // Assert
     let mut driven = DrivenEvents::new(events);
     let read = driven.until(is_failure);
-    let expected = ProcessDiagnosticsEvent::SourceFailed {
-        source: DiagnosticSource::Exceptions,
-        error: ProcessDiagnosticsError::RuntimeRefused { code: 0x8013_1385 },
-    };
+    let expected =
+        ProcessDiagnosticsEvent::SourceFailed { source: DiagnosticSource::Exceptions, error: ProcessDiagnosticsError::RuntimeRefused { code: 0x8013_1385 } };
     assert!(read.contains(&expected), "{read:?}");
     assert!(driven.until(is_usage).iter().any(is_usage));
 }

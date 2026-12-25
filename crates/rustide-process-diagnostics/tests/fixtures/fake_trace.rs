@@ -43,10 +43,8 @@ pub struct FakeTrace {
 impl FakeTrace {
     /// The number of the kind of event that [`Self::with_collection_kind`] describes.
     pub const COLLECTION_KIND: u32 = 7;
-
     /// The number of the kind of event that [`Self::with_exception_kind`] describes.
     pub const EXCEPTION_KIND: u32 = 11;
-
     /// The number of the thread that the first event of each block names, and with it all events of the block.
     pub const THREAD_ID: u64 = 1_234;
 

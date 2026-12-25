@@ -347,8 +347,8 @@ fn use_arrangement_when_a_window_is_new_since_it_was_kept_should_hide_it_at_its_
     assert_eq!(new.panes(), panes);
 }
 
-/// Covers DOCK-064, DEBUGRUN-003 and DIAGTOOLS-002: a window that the feature names since a newer version opens in an arrangement that was kept before, and once
-/// the user has closed it there it stays closed.
+/// Covers DOCK-064, DEBUGRUN-003 and DIAGTOOLS-002: a window that the feature names since a newer version opens in an arrangement that was kept before, and
+/// once the user has closed it there it stays closed.
 #[test]
 fn use_arrangement_when_the_feature_names_a_window_since_it_was_kept_should_open_it_until_it_is_closed() {
     // Arrange

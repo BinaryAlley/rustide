@@ -806,8 +806,7 @@ impl DockLayout {
         let share = self.edge_share;
         if let DockNode::Split(split) = &mut self.root
             && split.axis == side.axis()
-            && let Some(documents) =
-                split.children.iter().position(|child| child.node.find_path(&|node| matches!(node, DockNode::DocumentWell)).is_some())
+            && let Some(documents) = split.children.iter().position(|child| child.node.find_path(&|node| matches!(node, DockNode::DocumentWell)).is_some())
         {
             let child = SplitChild { node: DockNode::Group(group), weight: weight_of_share(split, share) };
             split.children.insert(if side.comes_first() { documents } else { documents.saturating_add(1) }, child);

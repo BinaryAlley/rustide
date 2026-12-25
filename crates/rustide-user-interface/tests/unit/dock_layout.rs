@@ -317,7 +317,9 @@ fn add_when_a_window_belongs_beside_the_documents_should_put_it_before_what_is_a
         DockNode::Split(split) => split.children.iter().map(|child| child.node.groups().iter().flat_map(|group| group.windows.clone()).collect()).collect(),
         DockNode::DocumentWell | DockNode::Group(_) => Vec::<Vec<ToolWindowId>>::new(),
     };
-    for (side, expected) in [(DockSide::Right, [vec![OUTPUT], vec![PROPERTIES], vec![EXPLORER]]), (DockSide::Left, [vec![EXPLORER], vec![PROPERTIES], vec![OUTPUT]])] {
+    for (side, expected) in
+        [(DockSide::Right, [vec![OUTPUT], vec![PROPERTIES], vec![EXPLORER]]), (DockSide::Left, [vec![EXPLORER], vec![PROPERTIES], vec![OUTPUT]])]
+    {
         // Arrange
         let mut layout = DockLayout::new(0.25);
         layout.add(EXPLORER, DefaultPlace::Edge(side));
