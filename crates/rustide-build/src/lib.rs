@@ -49,6 +49,7 @@ mod start_service;
 mod started_program;
 mod startup_candidate;
 mod symbol_checksums;
+mod waiting_place;
 
 pub use build_options::BuildOptions;
 pub(crate) use build_service::BuildService;

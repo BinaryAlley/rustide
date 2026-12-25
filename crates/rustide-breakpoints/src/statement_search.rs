@@ -1,4 +1,4 @@
-//! Finding the statement for a breakpoint in the background (BREAKPOINT-003, BREAKPOINT-016).
+//! Finding the statement for a breakpoint, or for running to it, in the background (BREAKPOINT-003, BREAKPOINT-016, DEBUGRUN-120).
 
 use std::{
     ops::Range,
@@ -15,7 +15,7 @@ use rustide_workspace::{SourcePosition, TextFile};
 
 use crate::{breakpoint_places::place_on_line, breakpoint_target::BreakpointTarget};
 
-/// A statement at which a breakpoint can stand.
+/// A statement at which a program can pause.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FoundStatement {
     /// The file, written plainly.
@@ -35,8 +35,8 @@ struct FoundPlace {
     place: Range<ByteOffset>,
 }
 
-/// Finds the statement for a breakpoint at `target` in the background, in the text that the editor shows or else in the file, and gives it to `then` on behalf
-/// of whoever is behind this now. When there is none, the status bar says why (BREAKPOINT-053).
+/// Finds the statement for `target` in the background, in the text that the editor shows or else in the file, and gives it to `then` on behalf of whoever is
+/// behind this now. When there is none, the status bar says why (BREAKPOINT-053).
 ///
 /// # Errors
 ///
@@ -48,7 +48,7 @@ pub(crate) fn find_statement(
     then: impl FnOnce(FoundStatement, &mut App) + 'static,
 ) -> Result<(), String> {
     let provider = StructureProviders::now(app).of(&target.path).filter(|provider| provider.knows_pause_places()).cloned();
-    let provider = provider.ok_or("Rustide does not know where the statements of such a file are, so it can have no breakpoints.")?;
+    let provider = provider.ok_or("Rustide does not know where the statements of such a file are.")?;
     let entry = documents.read(app).find(&target.path).filter(|entry| !entry.is_loading(app));
     let surface = entry.and_then(|entry| entry.text_surface(app).ok().flatten());
     let shown = surface.as_ref().and_then(|surface| surface.text_snapshot(app));
@@ -97,8 +97,8 @@ fn find_in_background(target: &BreakpointTarget, shown: Option<TextSnapshot>, pr
         text
     } else {
         let file = TextFile::read(&path).map_err(|_| match path.try_exists() {
-            Ok(false) => "The file for the breakpoint does not exist.",
-            Ok(true) | Err(_) => "The file for the breakpoint cannot be read as a text.",
+            Ok(false) => "The file does not exist.",
+            Ok(true) | Err(_) => "The file cannot be read as a text.",
         })?;
         TextSnapshot::new(&file.text, TextVersion::default())
     };
@@ -121,7 +121,7 @@ fn positions_now(found: &FoundPlace, surface: Option<&TextSurfaceHandle>, app: &
     let now = |offset, bias| surface.map_offset(offset, text.version(), bias, app);
     let mapped = now(place.start, Bias::Right).zip(now(place.end, Bias::Left)).filter(|(start, end)| start < end);
     let current = mapped.zip(surface.text_snapshot(app));
-    let ((start, end), text_now) = current.ok_or("The statement went away before it got its breakpoint.")?;
+    let ((start, end), text_now) = current.ok_or("The statement went away while it was looked up.")?;
     Ok(SourcePosition::of(start, &text_now)..SourcePosition::of(end, &text_now))
 }
 

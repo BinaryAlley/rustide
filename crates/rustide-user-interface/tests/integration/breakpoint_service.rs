@@ -17,18 +17,18 @@ use tempfile::TempDir;
 use crate::{debug_service::DebuggedShell, file_command_shell::FileCommandShell};
 
 /// The service in a shell with a fake debugger.
-struct BreakpointShell {
+pub(crate) struct BreakpointShell {
     /// The shell.
-    debugged: DebuggedShell,
+    pub(crate) debugged: DebuggedShell,
     /// The service.
-    service: Entity<BreakpointService>,
+    pub(crate) service: Entity<BreakpointService>,
     /// The folder of the user's own files.
-    settings: TempDir,
+    pub(crate) settings: TempDir,
 }
 
 impl BreakpointShell {
     /// Sets up the shell.
-    fn new() -> Result<Self, String> {
+    pub(crate) fn new() -> Result<Self, String> {
         let debugged = DebuggedShell::new()?;
         let settings = tempfile::tempdir().map_err(|error| error.to_string())?;
         let folder = settings.path().to_path_buf();
@@ -38,7 +38,7 @@ impl BreakpointShell {
     }
 
     /// Returns the shell without the debugger.
-    fn shell(&self) -> &FileCommandShell {
+    pub(crate) fn shell(&self) -> &FileCommandShell {
         &self.debugged.shell
     }
 
@@ -55,7 +55,7 @@ impl BreakpointShell {
     }
 
     /// Returns the name of the file and the line of each breakpoint, and whether it is on.
-    fn list(&self) -> Vec<(String, u32, bool)> {
+    pub(crate) fn list(&self) -> Vec<(String, u32, bool)> {
         let name = |path: &Path| path.file_name().map_or_default(|name| name.to_string_lossy().into_owned());
         self.shell().context.read(|app| {
             let all = self.service.read(app).all();
@@ -97,7 +97,7 @@ fn statement(line: u32) -> Range<SourcePosition> {
 }
 
 /// Returns the lines of each request to set breakpoints that `program` has received.
-fn told_lines(program: &FakeDebuggedProgram) -> Vec<Vec<u32>> {
+pub(crate) fn told_lines(program: &FakeDebuggedProgram) -> Vec<Vec<u32>> {
     let lines = |request: AdapterRequest| {
         let AdapterRequest::SetBreakpoints { breakpoints, .. } = request else { return None };
         Some(breakpoints.iter().map(|breakpoint| breakpoint.line).collect())

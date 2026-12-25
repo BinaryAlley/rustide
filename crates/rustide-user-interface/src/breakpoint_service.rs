@@ -350,6 +350,14 @@ impl BreakpointService {
             this.changed_lines()
         })
     }
+
+    /// Returns the source file at `path` and the line that `place` in its text has in the program of the session, which can be older than the text
+    /// (BREAKPOINT-018, DEBUGRUN-120). Without a session it is the line in the text.
+    pub(crate) fn place_in_program(app: &App, path: &Path, place: SourcePosition) -> (SourceFile, u32) {
+        let service = Self::main(app).map(|service| service.read(app));
+        let line = service.and_then(|this| this.session.as_ref().map(|session| line_before(&this.edits, path, place, session.first_edit)));
+        (source_file(path), line.unwrap_or(place.line))
+    }
 }
 
 impl BreakpointService {
@@ -653,7 +661,7 @@ impl BreakpointService {
         let mut wanted: BTreeMap<PathBuf, Vec<LineBreakpoint>> = session.told.keys().map(|path| (path.clone(), Vec::new())).collect();
         for ListedBreakpoint { id, breakpoint } in &self.breakpoints {
             let first_edit = session.first_edit;
-            let line = *session.lines.entry(*id).or_insert_with(|| line_before(edits, breakpoint, first_edit));
+            let line = *session.lines.entry(*id).or_insert_with(|| line_before(edits, &breakpoint.path, breakpoint.statement.start, first_edit));
             if breakpoint.is_enabled {
                 wanted.entry(breakpoint.path.clone()).or_default().push(LineBreakpoint { id: *id, line, settings: breakpoint.settings.clone() });
             }
@@ -664,8 +672,7 @@ impl BreakpointService {
             if session.told.get(&path).is_some_and(|told| *told == breakpoints) {
                 continue;
             }
-            let name = path.file_name().map_or_default(|name| name.to_string_lossy().into_owned());
-            changed.push((SourceFile { name, path: path.to_string_lossy().into_owned() }, breakpoints.clone()));
+            changed.push((source_file(&path), breakpoints.clone()));
             session.told.insert(path, breakpoints);
         }
         changed
@@ -677,8 +684,14 @@ fn is_in(listed: &ListedBreakpoint, path: &Path) -> bool {
     listed.breakpoint.path == path || is_same_path(&listed.breakpoint.path, path)
 }
 
-/// Returns the line that the statement of `breakpoint` had before the edits with the number `first_edit` and later ones, by going back through them.
-fn line_before(edits: &EditLog, breakpoint: &Breakpoint, first_edit: u64) -> u32 {
-    let steps: Vec<DocumentEdit> = edits.steps(&breakpoint.path, first_edit..edits.next_number()).collect();
-    steps.iter().rev().fold(breakpoint.statement.start, |place, edit| edit.opposite().map(place)).line
+/// Returns the file at `path` as the debugger is told it.
+fn source_file(path: &Path) -> SourceFile {
+    let name = path.file_name().map_or_default(|name| name.to_string_lossy().into_owned());
+    SourceFile { name, path: path.to_string_lossy().into_owned() }
+}
+
+/// Returns the line that `place` in the file at `path` had before the edits with the number `first_edit` and later ones, by going back through them.
+fn line_before(edits: &EditLog, path: &Path, place: SourcePosition, first_edit: u64) -> u32 {
+    let steps: Vec<DocumentEdit> = edits.steps(path, first_edit..edits.next_number()).collect();
+    steps.iter().rev().fold(place, |earlier, edit| edit.opposite().map(earlier)).line
 }

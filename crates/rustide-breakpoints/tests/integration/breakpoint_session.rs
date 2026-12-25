@@ -21,7 +21,7 @@ const WAIT_LIMIT: Duration = Duration::from_secs(120);
 const BAR_WAIT: Duration = Duration::from_secs(2);
 
 /// Begins a session with `fake_adapter` in `shell`.
-fn begin(shell: &BreakpointsShell, fake_adapter: &FakeDebugAdapter) -> Result<(), String> {
+pub(crate) fn begin(shell: &BreakpointsShell, fake_adapter: &FakeDebugAdapter) -> Result<(), String> {
     expect_other_threads(&shell.context);
     let launch = LaunchRequest {
         program: "Shop.App.dll".to_owned(),

@@ -1,5 +1,6 @@
 //! Breakpoints: the margin of the editor with its dots, the marks behind the statements, the commands with their rows, the box Breakpoint Settings, the
-//! Breakpoints window, and the states `debug.breakpoints`, `debug.breakpoint-settings` and `breakpoints.window`.
+//! Breakpoints window, and the states `debug.breakpoints`, `debug.breakpoint-settings` and `breakpoints.window`. Running to a place in the source is here too,
+//! which finds the statement in the same way.
 //!
 //! The breakpoints themselves are kept by [`rustide_user_interface::BreakpointService`], which this crate starts. The behavior is specified in
 //! `specs/debugger/breakpoints.md`.
@@ -31,6 +32,7 @@ mod inserting_breakpoints;
 mod labels_and_groups;
 mod open_menu;
 mod row_argument;
+mod run_to_place;
 mod settings_box;
 mod settings_box_commands;
 mod settings_box_input;

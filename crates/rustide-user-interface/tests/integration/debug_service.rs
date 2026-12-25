@@ -66,7 +66,7 @@ fn wait_on(context: &TestAppContext, is_met: impl Fn() -> bool) -> bool {
 }
 
 /// Returns what begins the session of the start `number` with the debugger `fake_adapter`.
-fn start(fake_adapter: &FakeDebugAdapter, number: u64, should_stop_at_entry: bool) -> DebugStart {
+pub(crate) fn start(fake_adapter: &FakeDebugAdapter, number: u64, should_stop_at_entry: bool) -> DebugStart {
     DebugStart { number, project: project(), name: "Shop".to_owned(), launch: launch(should_stop_at_entry), connect: Box::new(fake_adapter.connector()) }
 }
 

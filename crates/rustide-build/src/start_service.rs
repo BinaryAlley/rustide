@@ -15,8 +15,8 @@ use rustide_commands::CommandOrigin;
 use rustide_debug_adapter::LaunchRequest;
 use rustide_host_protocol::StartTarget;
 use rustide_user_interface::{
-    CommandDispatcher, DebugProgress, DebugService, DebugStart, DebuggerStarter, RegistrationError, SettingsRegistry, SolutionService, StateRegistry,
-    StatusMessage, refresh_main_window_overlays,
+    CommandDispatcher, DebugProgress, DebugService, DebugStart, DebuggerStarter, DocumentEdits, DocumentEditsEvent, PlaceStarter, RegistrationError, RunPlace,
+    SettingsRegistry, SolutionService, StateRegistry, StatusMessage, refresh_main_window_overlays, register_place_starter,
 };
 use rustide_workspace::ProjectState;
 use serde_json::{Value, json};
@@ -30,6 +30,7 @@ use crate::{
     debugger_options::{MY_CODE_ONLY, STEP_OVER_PROPERTIES, environment_of_start},
     program_start::{ProgramStart, ProgramStarter},
     session_commands::register_session_commands,
+    waiting_place::WaitingPlace,
 };
 
 /// How many of the last starts the state lists (STARTBAR-043).
@@ -136,26 +137,60 @@ impl StartService {
     ///
     /// Returns why nothing is built and nothing starts: there is no startup item, it cannot be started, a start still waits, or the build cannot start.
     pub(crate) fn start(&mut self, kind: StartKind, context: &mut Context<'_, Self>) -> Result<u64, String> {
+        self.start_item(kind, None, context)
+    }
+
+    /// Starts the startup project under the debugger as [`Self::start`] does, and lets its program run to `place` (DEBUGRUN-120).
+    ///
+    /// # Errors
+    ///
+    /// Returns what [`Self::start`] returns in the same cases.
+    fn start_to(&mut self, place: RunPlace, context: &mut Context<'_, Self>) -> Result<u64, String> {
+        self.start_item(StartKind::WithDebugger { should_stop_at_entry: false }, Some(WaitingPlace::new(place)), context)
+    }
+
+    /// Checks everything that is known of the startup project before a build, and returns it.
+    ///
+    /// # Errors
+    ///
+    /// Returns why it cannot be started: there is none, it builds no program, or a start still waits.
+    fn check_item(&self, app: &App) -> Result<StartItem, String> {
         if let Some(waiting) = self.starts.iter().find(|start| start.state.is_waiting()) {
             return Err(format!("Start {} has not started its program yet.", waiting.number));
         }
-        let (project, name, solution_path) = {
-            let configuration = self.configuration.read(context);
-            let Some(model) = &configuration.model else { return Err("There is no open solution.".to_owned()) };
-            let Some(startup) = configuration.startup_project() else {
-                return Err("There is no startup item: no project of the solution can be started.".to_owned());
-            };
-            (startup.path.clone(), startup.name.clone(), model.solution_path.clone())
+        let configuration = self.configuration.read(app);
+        let Some(model) = &configuration.model else { return Err("There is no open solution.".to_owned()) };
+        let Some(startup) = configuration.startup_project() else {
+            return Err("There is no startup item: no project of the solution can be started.".to_owned());
         };
-        self.start_target_of(&project, &name, context)?;
+        self.start_target_of(&startup.path, &startup.name, app)?;
+        Ok(StartItem { project: startup.path.clone(), name: startup.name.clone(), solution_path: model.solution_path.clone() })
+    }
+
+    /// Builds the solution and starts the startup project as `kind` says when the build has succeeded. The program runs to `place`, if there is one.
+    ///
+    /// # Errors
+    ///
+    /// Returns why nothing is built and nothing starts.
+    fn start_item(&mut self, kind: StartKind, place: Option<WaitingPlace>, context: &mut Context<'_, Self>) -> Result<u64, String> {
+        let item = self.check_item(context)?;
         let build_number = self.build.update(context, BuildService::build_solution)?;
         self.last_number = self.last_number.saturating_add(1);
         let origin = CommandDispatcher::origin(context);
         let state = StartState::Building;
-        self.starts.push_front(StartRecord { number: self.last_number, kind, project, name, solution_path, build_number, origin, state });
+        self.starts.push_front(StartRecord { number: self.last_number, kind, item, place, build_number, origin, state });
         self.starts.truncate(RECENT_START_COUNT);
         Self::tell(context);
         Ok(self.last_number)
+    }
+
+    /// Moves the place that the program of a waiting start runs to with the text of its file, to which `event` happened (DEBUGRUN-120).
+    fn follow_edits(&mut self, event: &DocumentEditsEvent<'_>) {
+        for start in self.starts.iter_mut().filter(|start| start.state == StartState::Building) {
+            if let Some(place) = &mut start.place {
+                place.follow(event);
+            }
+        }
     }
 
     /// Tells the observers and the toolbar that a start changed.
@@ -183,7 +218,7 @@ impl StartService {
         let dropped: Vec<u64> = self
             .starts
             .iter()
-            .filter(|start| start.state == StartState::Building && open_path.as_deref() != Some(start.solution_path.as_path()))
+            .filter(|start| start.state == StartState::Building && open_path.as_deref() != Some(start.item.solution_path.as_path()))
             .map(|start| start.number)
             .collect();
         for number in dropped {
@@ -194,7 +229,7 @@ impl StartService {
     /// Gives up the start `number`, whose program is not started because of `cause`, and says so in the status bar (STARTBAR-022).
     fn refuse(&mut self, number: u64, cause: &str, context: &mut Context<'_, Self>) {
         let Some(start) = self.starts.iter().find(|start| start.number == number) else { return };
-        let reason = format!("{} was not started, because {cause}.", start.name);
+        let reason = format!("{} was not started, because {cause}.", start.item.name);
         self.give_up(number, reason, context);
     }
 
@@ -209,7 +244,8 @@ impl StartService {
     /// Starts the program of the start `number` as its kind says, with the start target that is known now (STARTBAR-022).
     fn start_program(&mut self, number: u64, context: &mut Context<'_, Self>) {
         let Some(start) = self.starts.iter().find(|start| start.number == number) else { return };
-        let (kind, project, name, origin) = (start.kind, start.project.clone(), start.name.clone(), start.origin);
+        let (kind, project, name, origin) = (start.kind, start.item.project.clone(), start.item.name.clone(), start.origin);
+        let place = start.place.as_ref().map(WaitingPlace::now);
         let target = match self.start_target_of(&project, &name, context) {
             Ok(target) => target,
             Err(reason) => return self.give_up(number, reason, context),
@@ -226,7 +262,7 @@ impl StartService {
                     is_limited_to_user_code: SettingsRegistry::get(context, &MY_CODE_ONLY),
                     should_step_over_properties: SettingsRegistry::get(context, &STEP_OVER_PROPERTIES),
                 };
-                self.start_debugging(DebugStart { number, project, name, launch, connect: self.debugger_starter() }, origin, context);
+                self.start_debugging(DebugStart { number, project, name, launch, connect: self.debugger_starter() }, place, origin, context);
             }
         }
     }
@@ -237,12 +273,17 @@ impl StartService {
         Box::new(move || connect())
     }
 
-    /// Begins the debugging session of `start` for `origin`, which starts the debugger and hands it the program (DEBUGRUN-020). What comes of it, the
-    /// service of the session tells ([`Self::follow_debugger`]).
-    fn start_debugging(&mut self, start: DebugStart, origin: CommandOrigin, context: &mut Context<'_, Self>) {
+    /// Begins the debugging session of `start` for `origin`, which starts the debugger and hands it the program (DEBUGRUN-020), which runs to `place`, if there
+    /// is one. What comes of it, the service of the session tells ([`Self::follow_debugger`]).
+    fn start_debugging(&mut self, start: DebugStart, place: Option<RunPlace>, origin: CommandOrigin, context: &mut Context<'_, Self>) {
         let number = start.number;
         let debug = self.debug.clone();
-        let begun = CommandDispatcher::run_for(context, origin, |app| debug.update(app, |service, service_context| service.begin(start, service_context)));
+        let begun = CommandDispatcher::run_for(context, origin, |app| {
+            debug.update(app, |service, service_context| match place {
+                Some(place) => service.begin_to(start, &place, service_context),
+                None => service.begin(start, service_context),
+            })
+        });
         match begun {
             Ok(()) => {
                 if let Some(waiting) = self.starts.iter_mut().find(|waiting| waiting.number == number) {
@@ -307,10 +348,10 @@ impl StartService {
         match event {
             ProgramEvent::Started(Ok(process_id)) => {
                 start.state = StartState::Running { process_id: Some(process_id) };
-                StatusMessage::set(context, format!("{} was started.", start.name));
+                StatusMessage::set(context, format!("{} was started.", start.item.name));
             }
             ProgramEvent::Started(Err(reason)) => {
-                let reason = format!("{} could not be started: {reason}", start.name);
+                let reason = format!("{} could not be started: {reason}", start.item.name);
                 return self.give_up(number, reason, context);
             }
             ProgramEvent::Ended(exit_code) => {
@@ -375,6 +416,17 @@ impl StartState {
     }
 }
 
+/// The project that a start is about.
+#[derive(Debug, Clone)]
+struct StartItem {
+    /// The project file of the project that is started.
+    project: PathBuf,
+    /// The project's name.
+    name: String,
+    /// The solution that the project belongs to.
+    solution_path: PathBuf,
+}
+
 /// One start of the startup project.
 #[derive(Debug)]
 struct StartRecord {
@@ -382,12 +434,10 @@ struct StartRecord {
     number: u64,
     /// How it runs its program.
     kind: StartKind,
-    /// The project file of the project that is started.
-    project: PathBuf,
-    /// The project's name.
-    name: String,
-    /// The solution that the project belongs to.
-    solution_path: PathBuf,
+    /// The project that is started.
+    item: StartItem,
+    /// The place that its program runs to, when there is one.
+    place: Option<WaitingPlace>,
     /// The number of the build that the start waits for or has waited for.
     build_number: u64,
     /// For whom it was started. The session that follows the build is begun for the same one (DEBUGRUN-081).
@@ -417,8 +467,8 @@ impl StartRecord {
         };
         let mut start = json!({
             "number": self.number,
-            "project": self.project.to_string_lossy(),
-            "name": self.name,
+            "project": self.item.project.to_string_lossy(),
+            "name": self.item.name,
             "withDebugger": self.kind != StartKind::WithoutDebugger,
             "buildNumber": self.build_number,
             "state": self.state.name(),
@@ -469,6 +519,29 @@ fn check_no_session(app: &App) -> Result<(), String> {
     Ok(())
 }
 
+/// Lets other features start the startup item so that its program runs to a place, through `starts`, and lets such a place follow the edits (DEBUGRUN-120).
+///
+/// # Errors
+///
+/// Returns [`RegistrationError::PlaceStarterTaken`] when another feature starts programs to a place already.
+fn register_starting_to_a_place(app: &mut App, starts: &Entity<StartService>) -> Result<(), RegistrationError> {
+    let followed = starts.clone();
+    DocumentEdits::follow(app, Rc::new(move |event, edited_app| followed.update(edited_app, |service, _| service.follow_edits(&event))));
+    let (enabling, checked, started) = (starts.clone(), starts.clone(), starts.clone());
+    register_place_starter(
+        app,
+        PlaceStarter {
+            can_start: Rc::new(move |asked_app| enabling.read(asked_app).can_start(asked_app)),
+            check: Rc::new(move |asked_app| {
+                let service = checked.read(asked_app);
+                service.check_item(asked_app)?;
+                service.build.read(asked_app).check_may_build(asked_app)
+            }),
+            start: Rc::new(move |place, start_app| started.update(start_app, |service, context| service.start_to(place, context))),
+        },
+    )
+}
+
 /// Adds the starts to `app`: Start Without Debugging, which builds with `build` and starts the startup project of `configuration` with `starter`; the
 /// commands of a debugging session, which start it under the debugger that `debugger` starts; and the state `debug.starts` (STARTBAR-022,
 /// STARTBAR-043, DEBUGRUN-075).
@@ -492,6 +565,7 @@ pub(crate) fn register_starts(
         Rc::new(move |_, handler_app| of_command.update(handler_app, |starts, context| starts.start(StartKind::WithoutDebugger, context))),
     )?;
     register_session_commands(app, &service)?;
+    register_starting_to_a_place(app, &service)?;
     let of_enablement = service.clone();
     CommandDispatcher::set_enablement(app, START_WITHOUT_DEBUGGING, Rc::new(move |enabled_app| of_enablement.read(enabled_app).can_start(enabled_app)));
     CommandDispatcher::set_run_check(app, START_WITHOUT_DEBUGGING, Rc::new(check_no_session));

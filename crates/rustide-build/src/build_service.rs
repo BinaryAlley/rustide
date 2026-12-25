@@ -251,7 +251,7 @@ impl BuildService {
     /// Returns what keeps a build from starting: a build that runs (BUILD-030), a debugging session, during which nothing is built
     /// (specs/debugger/running-and-stepping.md, edge cases), or a feature that uses the built files and holds builds off meanwhile, with its reason
     /// ([`SolutionBuilds::held_for`]).
-    fn check_may_build(&self, app: &App) -> Result<(), String> {
+    pub(crate) fn check_may_build(&self, app: &App) -> Result<(), String> {
         self.check_no_build_runs()?;
         if DebugService::phase(app).is_session() {
             return Err("A program is being debugged, so nothing can be built until the debugging session has ended.".to_owned());

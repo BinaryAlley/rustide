@@ -53,6 +53,7 @@ mod real_host;
 mod showing_next_statement;
 mod stand_in_windows;
 mod starting;
+mod starting_to_a_place;
 mod startup_item;
 mod status_bar;
 mod symbol_file;

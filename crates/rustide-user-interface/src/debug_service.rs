@@ -17,13 +17,14 @@ use rustide_debug_adapter::{
 use rustide_platform::{PathDestination, can_be_local_file};
 use rustide_workspace::{
     BreakpointBinding, BreakpointId, BreakpointPart, DebugAnswer, DebugSession, DebugSessionEnd, DebugSessionError, DebugSessionEvent, DebugSessionState,
-    DebugSessionStep, DebugStepKind, HELD_OUTPUT_PATIENCE, LineBreakpoint, OutputEntry, OutputLimits, OutputLineKind, OutputText, PausedFrames, in_one_line,
+    DebugSessionStep, DebugStepKind, HELD_OUTPUT_PATIENCE, LineBreakpoint, OutputEntry, OutputLimits, OutputLineKind, OutputText, PausedFrames, RunDestination,
+    in_one_line,
 };
 use serde_json::{Map, Value, json};
 
 use crate::{
     AgentPermissions, BreakpointService, ChosenFrame, CommandDispatcher, DebugPhase, DebugProgress, DebugServiceError, DebugStart, DebuggedModule,
-    DebuggedProgramEvent, DebuggedVariables, ExitFinisher, ExitWork, FileAccess, OutputService, READ_PROGRAM_OUTPUT, StateRegistry, StatusMessage,
+    DebuggedProgramEvent, DebuggedVariables, ExitFinisher, ExitWork, FileAccess, OutputService, READ_PROGRAM_OUTPUT, RunPlace, StateRegistry, StatusMessage,
     file_access::OUTSIDE_REFUSAL, frame_destinations::FrameDestinations, refresh_main_window_overlays, register_exit_work, told_program::ToldProgram,
 };
 
@@ -51,6 +52,8 @@ impl Global for MainDebug {}
 /// - [`DebugService::resume`], [`DebugService::pause`], [`DebugService::step`] and [`DebugService::stop`] ask the debugger and return at once. Each fails with
 ///   the state of the session when the session is not in a state for it, and changes nothing then. The state tells what came of a request: it never says that
 ///   the program runs or is paused before the debugger said so (rule 30). What the debugger refuses is told in the status bar.
+/// - [`DebugService::run_to`] lets the paused program run on until it comes to a place, and [`DebugService::begin_to`] begins a session whose program does so
+///   from its start (DEBUGRUN-120).
 /// - [`DebugService::stop`] also gives up a start whose debugger is still being started, when there is no session yet. [`DebugService::can_stop`] says whether
 ///   there is anything to stop, and the start is told as one that was not started (DEBUGRUN-085).
 /// - Whoever shows something of the session observes the service's entity, which notifies on every change, and reads it: [`DebugService::phase`] for what
@@ -372,6 +375,22 @@ impl DebugService {
         Ok(())
     }
 
+    /// Begins the session of `start` as [`Self::begin`] does, whose program runs to `place` from its start (DEBUGRUN-120).
+    ///
+    /// # Errors
+    ///
+    /// Returns what [`Self::begin`] returns in the same cases.
+    pub fn begin_to(&mut self, start: DebugStart, place: &RunPlace, context: &mut Context<'_, Self>) -> Result<(), DebugServiceError> {
+        let number = start.number;
+        self.begin(start, context)?;
+        let destination = destination_of(place, context);
+        if let Some(run) = &mut self.run {
+            let step = run.session.set_destination(destination);
+            self.apply(number, step, context);
+        }
+        Ok(())
+    }
+
     /// Makes the program of the session, and of every later one, pause at the exceptions of `breaks` in place of those told before (DEBUGRUN-065). The
     /// debugger of a session is told at once. What it refuses is told in the status bar.
     pub fn set_exception_breaks(&mut self, breaks: ExceptionBreaks, context: &mut Context<'_, Self>) {
@@ -393,6 +412,17 @@ impl DebugService {
     /// Returns [`DebugServiceError::NoSession`] without a session, and what [`DebugSession::resume`] returns when the session cannot do it.
     pub fn resume(&mut self, context: &mut Context<'_, Self>) -> Result<(), DebugServiceError> {
         self.let_run(None, DebugSession::resume, context)
+    }
+
+    /// Asks the debugger to let the paused program run on until it comes to `place`, which is forgotten as soon as the program pauses anywhere
+    /// (DEBUGRUN-120). It pauses there as after a step. The place is no breakpoint, and nothing lists it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DebugServiceError::NoSession`] without a session, and what [`DebugSession::run_to`] returns when the session cannot do it.
+    pub fn run_to(&mut self, place: &RunPlace, context: &mut Context<'_, Self>) -> Result<(), DebugServiceError> {
+        let destination = destination_of(place, context);
+        self.let_run(None, |session| session.run_to(destination), context)
     }
 
     /// Asks the debugger to pause the running program (DEBUGRUN-024).
@@ -833,6 +863,12 @@ impl DebugRun {
         };
         ToldEnd { progress, kind, status: line.clone(), output: line }
     }
+}
+
+/// Returns `place` as the session is told it: by the line of the program that is debugged.
+fn destination_of(place: &RunPlace, app: &App) -> RunDestination {
+    let (source, line) = BreakpointService::place_in_program(app, &place.path, place.start);
+    RunDestination { source, line }
 }
 
 /// What is told of the end of a session.

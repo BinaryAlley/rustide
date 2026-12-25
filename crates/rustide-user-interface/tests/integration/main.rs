@@ -104,6 +104,7 @@ mod quiet_moments;
 mod recent_solutions;
 mod refused_answers;
 mod refused_answers_in_the_dialog;
+mod running_to_a_place;
 mod saving_before_closing;
 mod selecting_document_view;
 mod settings_registry;
