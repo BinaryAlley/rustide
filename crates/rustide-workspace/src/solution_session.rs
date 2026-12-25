@@ -48,11 +48,31 @@ impl SolutionSession {
     /// Creates a session for `solution`, with every project loading.
     pub fn new(solution: SolutionFile) -> Self {
         let project_states = solution.project_paths().into_iter().map(|path| (path.into(), ProjectState::Loading)).collect();
-        let mut file_paths = vec![solution.path().to_path_buf()];
-        SolutionEntry::collect_file_paths(solution.entries(), &mut file_paths);
-        file_paths.retain(|path| !is_in_rustide_folder(path));
-        let solution_files = file_paths.iter().map(|path| normalize_lexically(path)).collect::<HashSet<_>>().into();
+        let solution_files = files_named_in(&solution);
         Self { solution: Arc::new(solution), project_states, solution_files, version: 1 }
+    }
+
+    /// Puts `solution`, which the same file holds now, in the place of the solution file as it was. What is known of the projects that both have stays; the
+    /// others are loading. Returns the paths of those, in the order of the solution file.
+    pub fn replace_solution(&mut self, solution: SolutionFile) -> Vec<PathBuf> {
+        let mut added = Vec::new();
+        let mut project_states: HashMap<Arc<Path>, ProjectState> = HashMap::new();
+        for path in solution.project_paths() {
+            // A file that another program wrote can name a project twice.
+            if project_states.contains_key(path.as_path()) {
+                continue;
+            }
+            let state = self.project_states.remove(path.as_path()).unwrap_or_else(|| {
+                added.push(path.clone());
+                ProjectState::Loading
+            });
+            project_states.insert(path.into(), state);
+        }
+        self.project_states = project_states;
+        self.solution_files = files_named_in(&solution);
+        self.solution = Arc::new(solution);
+        self.version = self.version.saturating_add(1);
+        added
     }
 
     /// Returns the solution file.
@@ -196,6 +216,14 @@ impl SolutionSession {
         };
         tree.add_named_project(node, name, path);
     }
+}
+
+/// Returns the file of `solution` and the files that it names itself, except what Rustide keeps beside it.
+fn files_named_in(solution: &SolutionFile) -> SharedFiles {
+    let mut file_paths = vec![solution.path().to_path_buf()];
+    SolutionEntry::collect_file_paths(solution.entries(), &mut file_paths);
+    file_paths.retain(|path| !is_in_rustide_folder(path));
+    file_paths.iter().map(|path| normalize_lexically(path)).collect::<HashSet<_>>().into()
 }
 
 #[cfg(test)]

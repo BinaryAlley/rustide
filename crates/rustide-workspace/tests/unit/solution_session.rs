@@ -600,3 +600,65 @@ fn change_references_when_nothing_changes_should_keep_the_version() {
     // Assert
     assert_eq!((is_loading_changed, is_changed, session.version()), (false, false, before));
 }
+
+/// Covers NEWPROJ-050: what is known of the other projects stays when one is added, and only the new one has to be read.
+#[test]
+fn replace_solution_when_a_project_was_added_should_keep_the_known_projects_and_return_the_new_one() {
+    // Arrange
+    let mut session = SolutionSession::new(sample_solution());
+    session.apply_project_outcome(&library_path(), ProjectEvaluationOutcome::Failed { message: "broken".to_owned() });
+    let before = session.version();
+    let text = r#"<Solution>
+  <Folder Name="/src/"><Project Path="src/Sample.App/Sample.App.csproj" /><Project Path="Tools/Tools.csproj" /></Folder>
+  <Project Path="Sample.Library/Sample.Library.csproj" />
+</Solution>"#;
+    let solution = SolutionFile::parse(Path::new("/solutions/SampleSolution.slnx"), text).expect("the text is a valid slnx file");
+
+    // Act
+    let added = session.replace_solution(solution);
+
+    // Assert
+    let tools = resolve_path(Path::new("/solutions"), "Tools/Tools.csproj");
+    let tree = session.build_tree();
+    let source_folder = tree.node(tree.root()).and_then(|root| root.children().first().copied()).expect("the src folder exists");
+    assert_eq!(added, [tools.clone()]);
+    assert_eq!(session.project_state(&tools), Some(&ProjectState::Loading));
+    assert_eq!(session.project_state(&library_path()), Some(&ProjectState::Failed { message: "broken".to_owned() }));
+    assert!(session.version() > before);
+    assert_eq!(child_texts(&tree, source_folder), ["Sample.App", "Tools"]);
+}
+
+/// A solution file that names a project twice, as another program may write it, has it once.
+#[test]
+fn replace_solution_when_a_known_project_is_named_twice_should_keep_what_is_known_of_it() {
+    // Arrange
+    let mut session = SolutionSession::new(sample_solution());
+    session.apply_project_outcome(&library_path(), ProjectEvaluationOutcome::Failed { message: "broken".to_owned() });
+    let project = r#"<Project Path="Sample.Library/Sample.Library.csproj" />"#;
+    let text = format!("<Solution>{project}{project}</Solution>");
+    let solution = SolutionFile::parse(Path::new("/solutions/SampleSolution.slnx"), &text).expect("the text is a valid slnx file");
+
+    // Act
+    let added = session.replace_solution(solution);
+
+    // Assert
+    assert_eq!(added, Vec::<PathBuf>::new());
+    assert_eq!(session.project_state(&library_path()), Some(&ProjectState::Failed { message: "broken".to_owned() }));
+}
+
+/// A project that the solution file no longer has is forgotten, so nothing that is said of it later comes back.
+#[test]
+fn replace_solution_when_a_project_is_gone_should_forget_it() {
+    // Arrange
+    let mut session = SolutionSession::new(sample_solution());
+    let text = r#"<Solution><Folder Name="/src/"><Project Path="src/Sample.App/Sample.App.csproj" /></Folder></Solution>"#;
+    let solution = SolutionFile::parse(Path::new("/solutions/SampleSolution.slnx"), text).expect("the text is a valid slnx file");
+
+    // Act
+    let added = session.replace_solution(solution);
+
+    // Assert
+    let is_known = session.apply_project_outcome(&library_path(), ProjectEvaluationOutcome::Failed { message: "late".to_owned() });
+    assert_eq!(added, Vec::<PathBuf>::new());
+    assert_eq!((is_known, session.project_state(&library_path())), (false, None));
+}
