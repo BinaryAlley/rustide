@@ -447,3 +447,21 @@ fn run_when_the_debugger_says_a_million_characters_of_the_pause_should_cut_the_l
     assert!(is_told && lengths.len() == 2, "lines with these numbers of characters: {lengths:?}");
     assert!(lengths.iter().all(|length| *length <= PART_LENGTH), "lines with these numbers of characters: {lengths:?}");
 }
+
+/// Covers DEBUGRUN-125: an exception that gathers others side by side has a line for each of them, in their order.
+#[test]
+fn run_when_an_exception_has_several_inner_ones_should_say_a_line_for_each() {
+    for count in [1, 3, 10_000] {
+        // Arrange
+        let hostile = HostileShell::paused_at(gathering(count)).expect("the exception is told");
+
+        // Act
+        let copied = hostile.copied();
+
+        // Assert
+        let text = copied.expect("everything can be copied");
+        let named: Vec<&str> = text.lines().filter(|line| line.starts_with("Inner exception:")).collect();
+        assert_eq!(named.len(), count, "lines for {count} inner exceptions: {:?} ... {:?}", named.first(), named.last());
+        assert!(named.iter().zip(1..).all(|(line, number)| line.contains(&format!("Shop.Inner{number}:"))), "{:?} ... {:?}", named.first(), named.last());
+    }
+}
