@@ -358,7 +358,8 @@ The stages are shared by the three specs of this folder.
     command has returned: in the status bar and as `reason` (DEBUGRUN-045).
   - **For whom** (decision): the file is opened for whoever runs the command, by the rules of DEBUGRUN-081. An agent
     needs no permission for it. When the file lies outside the folders that it may use, or is closed to it otherwise, the
-    command fails with the refusal of MCPOPTIONS-059 and changes nothing, also when the file is open already.
+    command fails with the refusal of MCPOPTIONS-059 and changes nothing, also when the file is open already. This refusal is the one
+    exception of DEBUGRUN-117: it says that the place lies outside, and names neither the file nor the line (decision, 2026-12-25).
 - **DEBUGRUN-047** (stage 1) — **The tooltip of the arrow** in the margin says in our own words that this statement runs
   next when the program goes on. The product's says also that the arrow can be dragged; Rustide's does not, as long as
   that cannot be done (DEBUGRUN-034; decision, 2026-12-24).
@@ -398,7 +399,7 @@ The stages are shared by the three specs of this folder.
   Language is told by the ending of the source file: C#, F# or Visual Basic; it is empty for any other and for code
   without a source. The module stands before the name when the debugger has told of it. Every word of the debugger is
   told in one line (DEBUGRUN-083).
-  A path of more than 4,096 characters counts as one that is not known, as for an ordinary file that Rustide cannot open (decision, 2026-12-25).
+  A path of more than 4,096 characters counts as one that is not known, as for an ordinary file that Rustide cannot open; for an agent it lies outside (DEBUGRUN-117) (decision, 2026-12-25).
 - **DEBUGRUN-111** (stage 1) — **The toolbar** (observed): the search box, previous and next; a line; View all Threads; a
   line; Show External Code. The first four are not implemented (DEBUGRUN-054) and are red. Show External Code is the
   setting `debug.show-external-code`, off by default, and a change counts at once (decision, 2026-12-25).
@@ -444,6 +445,7 @@ The stages are shared by the three specs of this folder.
   whether external code is shown, the columns with their widths, whether their headings are dimmed (`areHeadingsDimmed`),
   the rows on the screen, the text in place of rows, and the `contextMenu` with `isContextMenuOpen`.
   `debug.call-stack` is a long state with the list `frames` (LONGSTATE-001; decision, 2026-12-25), read in parts by the place in what the agent is told.
+  Its count is `frameCount` and the place of the first one `firstFrame`, both of the frames that this agent is told, so that they give no hint of one that is left out. While the program runs neither is there.
 - **DEBUGRUN-117** (stage 1) — **What an agent gets** (decision, 2026-12-25). A frame whose source lies outside the folders
   that the agent may use is left out of both states, with its name, its line and that it is the current one. As long as
   Rustide has not found out where the path leads, and for a path that is not that of an ordinary file on this computer
@@ -451,10 +453,10 @@ The stages are shared by the three specs of this folder.
   for it. The numbers of the others stay. `debug.set-current-frame` and `call-stack.select-row` refuse such a frame in the
   same words as one that is not there, before anything happens. The frames of external code are told: they name no file.
   - This holds for everything that an agent can read or is answered, not for the two states alone (decision, 2026-12-25). When the newest frame is left out, `debug.next-statement`
-    has no fields but `elapsedMilliseconds`, as if the debugger had not listed the frames yet. When the text of the status bar names the file of such a frame, an agent
+    has no fields but `elapsedMilliseconds`, which stays there when there is such a time, as if the debugger had not listed the frames yet. When the text of the status bar names the file of such a frame, an agent
     gets the text that stood there before.
   - Where a path leads is found out again at each pause, before an agent is told anything of its frames, because the program can have turned a link meanwhile
-    (decision, 2026-12-25).
+    (decision, 2026-12-25). Until that is known of a frame, this one is left out, and the others are told.
   - The variables of a frame that is left out are told to an agent with Read Program Output: they are what the program holds, and name no place (decision, 2026-12-25).
 
 ### Exceptions
