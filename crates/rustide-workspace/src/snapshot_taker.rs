@@ -7,7 +7,7 @@ use rustide_heap_snapshot::{DominatorTreeBuffer, HeapSnapshotError, NumberGroups
 use rustide_process_diagnostics::{HeapSnapshotEvent, SessionClock, ToldHeap};
 
 use crate::{
-    MemorySessionNews, MemorySnapshotError, MemorySnapshotId, MemorySnapshotStage, ProfiledProgram,
+    MemorySessionNews, MemorySnapshotError, MemorySnapshotStage, ProfiledProgram,
     arrived_links::ArrivedLinks,
     arrived_objects::{ArrivedObjects, CountedObjects},
     kept_heap::{KeptLinks, KeptObjects, KeptTree},
@@ -25,8 +25,6 @@ use crate::{
 pub(crate) struct SnapshotTaker {
     /// What all sessions share.
     pub(crate) core: Arc<ProfilerCore>,
-    /// Which snapshot it is.
-    pub(crate) id: MemorySnapshotId,
     /// Where the progress is told, and whether anybody still wants the snapshot.
     pub(crate) work: Arc<SnapshotWork>,
     /// Where the results go.
@@ -157,18 +155,19 @@ impl SnapshotTaker {
 
     /// Ends the work and then tells the session about `end`, so that it can take the next snapshot when it knows.
     fn end(self, end: Result<SnapshotEnd, MemorySnapshotError>) {
-        let Self { core, id, work, news, slot } = self;
+        let Self { core, work, news, slot } = self;
+        let number = work.number();
         drop((slot, work, core));
         let end = end.unwrap_or_else(|error| {
             tracing::info!(%error, "there is no heap snapshot");
             SnapshotEnd::Failed(error)
         });
-        send(&news, NewsKind::Snapshot(id, SnapshotNews::Ended(end)));
+        send(&news, NewsKind::Snapshot(number, SnapshotNews::Ended(end)));
     }
 
     /// Tells the session `news`.
     fn tell(&self, news: SnapshotNews) {
-        send(&self.news, NewsKind::Snapshot(self.id, news));
+        send(&self.news, NewsKind::Snapshot(self.work.number(), news));
     }
 }
 

@@ -5,7 +5,7 @@ use std::{sync::Arc, time::Duration};
 use rustide_heap_snapshot::TypeComparison;
 
 use crate::{
-    MemorySnapshotError, MemorySnapshotId,
+    MemorySnapshotError,
     kept_heap::{KeptLinks, KeptObjects, KeptTree},
 };
 
@@ -20,8 +20,8 @@ pub struct MemorySessionNews(pub(crate) NewsKind);
 /// What is new.
 #[derive(Debug)]
 pub(crate) enum NewsKind {
-    /// Something about a snapshot.
-    Snapshot(MemorySnapshotId, SnapshotNews),
+    /// Something about the snapshot that the work with this number is for.
+    Snapshot(u64, SnapshotNews),
     /// The comparison with this number is finished.
     Compared(u64, Result<Vec<TypeComparison>, MemorySnapshotError>),
 }

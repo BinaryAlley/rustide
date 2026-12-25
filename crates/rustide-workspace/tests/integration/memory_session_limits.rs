@@ -1,6 +1,6 @@
 //! Integration tests for [`rustide_workspace::MemorySession`]: too little memory, too many objects, and runtimes that tell nonsense.
 
-use std::fs;
+use std::{fs, thread};
 
 use rustide_heap_snapshot::{AnalysisProgress, RootKind, TypeNumber};
 use rustide_process_diagnostics::{
@@ -84,6 +84,34 @@ fn cancel_snapshot_when_retained_sizes_are_worked_out_all_the_same_should_keep_t
     assert!(was_working);
     assert_eq!(session.snapshot(id).map(|snapshot| snapshot.state().clone()), before);
     assert!(session.delete_snapshot(id) && session.snapshots().is_empty());
+}
+
+/// Covers MEMPROF-035 and MEMPROF-125: what a canceled attempt still tells does not end the next one. The attempts race, so it is tried several times.
+#[test]
+fn take_news_when_a_canceled_attempt_ends_after_the_next_began_should_keep_the_result_of_the_next() {
+    for attempt in 0..10 {
+        // Arrange
+        let (computer, profiler, mut session) = session_with(&FakeHeapStep::small_heap());
+        computer.set_free_memory([u64::MAX, u64::MAX, RESERVE]);
+        let id = take(&profiler, &mut session);
+        session.work_out_retained_sizes(id).expect("they are missing");
+        session.cancel_snapshot(id);
+        while profiler.is_busy() {
+            thread::yield_now();
+        }
+        session.work_out_retained_sizes(id).expect("they are still missing, and the attempt before has ended");
+        let news = session.news();
+
+        // Act
+        for _ in 0..2 {
+            let next = news.recv_blocking().expect("both attempts tell how they have ended");
+            session.take_news(next);
+        }
+
+        // Assert
+        let state = session.snapshot(id).map(|snapshot| snapshot.state().clone());
+        assert_eq!(state, Some(MemorySnapshotState::Complete), "attempt {attempt}");
+    }
 }
 
 /// Covers MEMPROF-124: the limits hold for all kept snapshots together, and none is dropped for a new one.

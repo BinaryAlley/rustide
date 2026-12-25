@@ -11,6 +11,8 @@ use crate::{MemorySnapshotProgress, MemorySnapshotStage};
 /// How far the work on a snapshot is, and the way to end it early. The thread that works and the session share it.
 #[derive(Debug)]
 pub(crate) struct SnapshotWork {
+    /// Which work of the session it is. The news of the thread have it too, because work that was canceled still tells how it has ended.
+    number: u64,
     /// When the work began.
     begin: Instant,
     /// How far the present step of the analysis is, and whether somebody has canceled.
@@ -33,10 +35,15 @@ struct WorkState {
 }
 
 impl SnapshotWork {
-    /// Creates the progress of work that begins now with `stage`.
-    pub(crate) fn beginning_with(stage: MemorySnapshotStage) -> Self {
+    /// Creates the progress of the work `number` of a session, which begins now with `stage`.
+    pub(crate) fn beginning_with(number: u64, stage: MemorySnapshotStage) -> Self {
         let first = WorkState { stage, object_count: 0, reading: None, capture: None };
-        Self { begin: Instant::now(), analysis: AnalysisProgress::default(), state: Mutex::new(first) }
+        Self { number, begin: Instant::now(), analysis: AnalysisProgress::default(), state: Mutex::new(first) }
+    }
+
+    /// Returns which work of the session it is.
+    pub(crate) const fn number(&self) -> u64 {
+        self.number
     }
 
     /// Returns how far the work is.

@@ -44,6 +44,8 @@ pub struct MemorySession {
     next_id: u64,
     /// The number in the name of the next snapshot.
     next_name: u64,
+    /// The number of the next work on a snapshot. It is used up also when the work cannot begin.
+    next_work: u64,
     /// The comparison that is shown.
     comparison: Option<MemoryComparison>,
     /// The number of the next comparison.
@@ -69,8 +71,20 @@ impl MemorySession {
     /// Creates a session without snapshots for `program`, whose clock is `clock`.
     pub(crate) fn new(core: Arc<ProfilerCore>, program: ProfiledProgram, clock: SessionClock) -> Self {
         let (sender, news) = async_channel::unbounded();
-        let connection = Connection::Attached;
-        Self { core, program, clock, connection, snapshots: Vec::new(), next_id: 1, next_name: 1, comparison: None, next_comparison: 1, sender, news }
+        Self {
+            core,
+            program,
+            clock,
+            connection: Connection::Attached,
+            snapshots: Vec::new(),
+            next_id: 1,
+            next_name: 1,
+            next_work: 1,
+            comparison: None,
+            next_comparison: 1,
+            sender,
+            news,
+        }
     }
 
     /// Returns the program.
@@ -121,8 +135,7 @@ impl MemorySession {
     pub fn take_snapshot(&mut self) -> Result<MemorySnapshotId, MemorySessionError> {
         self.check_can_take()?;
         let id = MemorySnapshotId::new(self.next_id);
-        let work = Arc::new(SnapshotWork::beginning_with(MemorySnapshotStage::Starting));
-        let taker = self.taker(id, &work)?;
+        let (work, taker) = self.begin_work(MemorySnapshotStage::Starting)?;
         let (program, clock) = (self.program.clone(), self.clock.clone());
         spawn("memory snapshot", move || taker.take(&program, &clock))?;
         self.snapshots.push(MemorySnapshot {
@@ -190,8 +203,7 @@ impl MemorySession {
         let MemorySnapshotState::WithoutRetainedSizes { missing } = snapshot.state else { return Err(MemorySessionError::NothingMissing) };
         let parts = snapshot.heap.as_ref().and_then(KeptHeap::without_tree);
         let (objects, links) = parts.ok_or(MemorySessionError::NothingMissing)?;
-        let work = Arc::new(SnapshotWork::beginning_with(MemorySnapshotStage::FindingHolders));
-        let taker = self.taker(id, &work)?;
+        let (work, taker) = self.begin_work(MemorySnapshotStage::FindingHolders)?;
         spawn("retained sizes", move || taker.work_out_retained_sizes(&objects, &links))?;
         if let Some(changed) = self.snapshots.iter_mut().find(|other| other.id == id) {
             (changed.state, changed.work, changed.missing_before) = (MemorySnapshotState::Working, Some(work), Some(missing));
@@ -254,8 +266,8 @@ impl MemorySession {
     /// again after them.
     pub fn take_news(&mut self, news: MemorySessionNews) {
         match news.0 {
-            NewsKind::Snapshot(id, news) => {
-                let snapshot = self.snapshots.iter_mut().find(|snapshot| snapshot.id == id && snapshot.work.is_some());
+            NewsKind::Snapshot(number, news) => {
+                let snapshot = self.snapshots.iter_mut().find(|snapshot| snapshot.work.as_ref().is_some_and(|work| work.number() == number));
                 match snapshot {
                     Some(snapshot) => take_snapshot_news(snapshot, news),
                     None => drop_in_background(news),
@@ -272,10 +284,13 @@ impl MemorySession {
         }
     }
 
-    /// Returns what works on the snapshot `id` and tells its progress to `work`.
-    fn taker(&self, id: MemorySnapshotId, work: &Arc<SnapshotWork>) -> Result<SnapshotTaker, MemorySessionError> {
+    /// Begins work on a snapshot with `stage`, and returns it with what does it on a thread.
+    fn begin_work(&mut self, stage: MemorySnapshotStage) -> Result<(Arc<SnapshotWork>, SnapshotTaker), MemorySessionError> {
         let slot: WorkSlot = self.core.budget.begin_work().ok_or(MemorySessionError::Busy)?;
-        Ok(SnapshotTaker { core: Arc::clone(&self.core), id, work: Arc::clone(work), news: self.sender.clone(), slot })
+        let work = Arc::new(SnapshotWork::beginning_with(self.next_work, stage));
+        self.next_work = self.next_work.saturating_add(1);
+        let taker = SnapshotTaker { core: Arc::clone(&self.core), work: Arc::clone(&work), news: self.sender.clone(), slot };
+        Ok((work, taker))
     }
 
     /// Returns the heap of the snapshot `id`, which can be opened.
