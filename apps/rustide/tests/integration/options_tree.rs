@@ -16,9 +16,10 @@ const EXTERNAL_ITEMS: &str = "solution-explorer.search-within-external-items";
 const ASK_BEFORE_GLOBAL_UNDO: &str = "edit.ask-before-global-undo-in-edited-files";
 
 /// The settings of the debugger that work, in the order of their names (OPTDEBUG-001).
-const DEBUGGER_SETTINGS: [&str; 10] = [
+const DEBUGGER_SETTINGS: [&str; 11] = [
     "debug.bring-to-front-on-pause",
     "debug.confirm-delete-all-breakpoints",
+    "debug.diagnostic-tools",
     "debug.highlight-statements",
     "debug.my-code-only",
     "debug.prevent-precompiled-code",

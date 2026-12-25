@@ -25,7 +25,7 @@ fn is_open(shell: &McpShell) -> bool {
 #[test]
 fn run_command_when_an_agent_uses_diagnostic_tools_should_do_what_a_person_can() {
     // Arrange
-    let shell = McpShell::new(&settings_with(&[])).expect("the app starts");
+    let shell = McpShell::new(&settings_with(&["Run Programs"])).expect("the app starts");
     let agent = shell.attach().expect("an agent can attach");
     let was_open = is_open(&shell);
 
