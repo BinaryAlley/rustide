@@ -198,8 +198,8 @@ impl SessionFollower {
     fn find_file(&mut self, service: &Entity<DebugService>, context: &mut Context<'_, Self>) {
         let Some(session) = self.session.as_mut().filter(|session| session.awaits_place) else { return };
         let place = match service.read(context).paused_frames() {
-            None | Some((_, PausedFrames::Unknown)) => return,
-            Some((_, PausedFrames::Refused { .. })) => None,
+            // Frames that cannot be listed now can be listed later in the same pause, when a thread becomes known (DEBUGRUN-056).
+            None | Some((_, PausedFrames::Unknown | PausedFrames::Refused { .. })) => return,
             Some((_, PausedFrames::Listed { frames, .. })) => frames.first().and_then(|frame| place_of(frame, context)),
         };
         session.awaits_place = false;

@@ -58,6 +58,26 @@ fn pause_when_the_debugger_tells_the_place_later_should_add_it_to_the_event() {
     assert_eq!(shell.events(), ["Breakpoint: Orders.cs line 20", "Step: Orders.cs line 31"]);
 }
 
+/// Covers DIAGTOOLS-140 with DEBUGRUN-056: a pause of which no thread is known has no place, and gets it when the debugger tells of a thread during it.
+#[test]
+fn pause_when_its_thread_becomes_known_later_should_get_its_place_then() {
+    // Arrange
+    let fake_adapter = FakeDebugAdapter::answering();
+    let source = json!({ "name": "Orders.cs", "path": ORDERS });
+    fake_adapter.set_frames(vec![json!({ "id": 1, "name": "Shop.Orders.Add()", "line": 20, "column": 1, "source": source })]);
+    let (shell, program) = running(&fake_adapter).expect("the program runs");
+    program.report("thread", json!({ "reason": "exited", "threadId": 1 }));
+
+    // Act
+    program.report("stopped", json!({ "reason": "breakpoint", "allThreadsStopped": true }));
+    let is_listed = shell.wait_until(|waiting| waiting.events() == ["Breakpoint"]);
+    program.report("thread", json!({ "reason": "started", "threadId": 1 }));
+    let has_place = shell.wait_until(|waiting| waiting.events() == ["Breakpoint: Orders.cs line 20"]);
+
+    // Assert
+    assert!(is_listed && has_place, "listed: {is_listed}, {:?}", shell.events());
+}
+
 /// Covers DIAGTOOLS-143, DIAGTOOLS-102 and DIAGTOOLS-120: what the program writes is listed, its end ends the session with everything still there, and the next
 /// session begins at 0 without it.
 #[test]
