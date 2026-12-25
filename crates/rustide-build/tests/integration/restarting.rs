@@ -1,13 +1,16 @@
 //! Behavior tests for Restart (specs/debugger/running-and-stepping.md, DEBUGRUN-124): it ends the debugging session and starts the same project again.
 
+use std::{sync::Arc, time::Duration};
+
+use gpui::App;
 use rustide_commands::{AgentAccess, CommandArguments, CommandId, CommandOutcome, PermissionNeed};
 use rustide_debug_adapter::{AdapterRequest, fixtures::FakeDebuggedProgram};
 use rustide_host_protocol::BuildOutcome;
-use rustide_user_interface::{CommandDispatcher, PlaceStarter, RUN_PROGRAMS, RunPlace, SolutionBuilds};
-use rustide_workspace::SourcePosition;
+use rustide_user_interface::{CommandDispatcher, DebugService, PlaceStarter, RUN_PROGRAMS, RunPlace, SolutionBuilds};
+use rustide_workspace::{STANDSTILL_LOOK_INTERVAL, SourcePosition};
 use serde_json::json;
 
-use crate::debugging_shell::{DebuggingShell, STEP_INTO, STOP_DEBUGGING, asked_of_debugger, is_refused, launch_of};
+use crate::debugging_shell::{BREAK_ALL, CONTINUE, DebuggingShell, STEP_INTO, STOP_DEBUGGING, asked_of_debugger, is_refused, launch_of};
 
 /// Ends the session and starts its project again.
 const RESTART: &str = "debug.restart";
@@ -278,4 +281,39 @@ fn restart_when_an_agent_runs_it_should_need_run_programs() {
     assert!(is_refused(&without), "{without:?}");
     assert_eq!(after_refusal, before);
     assert_eq!((allowed, is_running), (CommandOutcome::Started { operation: 2 }, true));
+}
+
+/// Covers DEBUGRUN-130 with DEBUGRUN-124 and DEBUGRUN-022: while the program stands still because of the debugger, Restart and Stop Debugging are enabled and
+/// work as always, and the program of the next session is not said to stand still.
+#[test]
+fn restart_when_the_program_stands_still_should_work_as_stop_debugging_does() {
+    for way_out in [RESTART, STOP_DEBUGGING] {
+        // Arrange
+        let (debugging, _program) = DebuggingShell::in_state("paused").expect("the program is paused");
+        let set_clock = |app: &mut App| DebugService::global(app).update(app, |service, _| service.set_processor_clock(Arc::new(|_| Some(Duration::ZERO))));
+        debugging.shell.context.update(set_clock);
+        debugging.shell.run(CONTINUE);
+        assert!(debugging.wait_for_session("running"), "{way_out}: the program runs on");
+        debugging.shell.run(BREAK_ALL);
+        assert!(debugging.wait_for_session("paused"), "{way_out}: the program is paused by Break All");
+        debugging.shell.run(CONTINUE);
+        let stands_still = || debugging.session().get("isStandingStill") == Some(&json!(true));
+        let is_found = debugging.shell.wait_until(|shell| {
+            shell.context.executor().advance_clock(STANDSTILL_LOOK_INTERVAL);
+            stands_still()
+        });
+
+        // Act
+        let is_enabled = debugging.shell.is_enabled(way_out);
+        let outcome = debugging.shell.run(way_out);
+        let has_ended = debugging.wait_for_session("stopped") && debugging.session().pointer("/lastEnd/how") == Some(&json!("stopped"));
+
+        // Assert
+        assert_eq!((is_found, is_enabled, has_ended), (true, true, true), "{way_out}: {outcome:?}");
+        if way_out == RESTART {
+            let _next_program = debugging.finish_start(&outcome).expect("the start goes on");
+            assert!(debugging.wait_for_session("running"), "the project is started again");
+        }
+        assert!(!stands_still(), "{way_out}: {}", debugging.session());
+    }
 }
