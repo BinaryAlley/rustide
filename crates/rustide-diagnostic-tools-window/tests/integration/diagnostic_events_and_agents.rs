@@ -10,7 +10,10 @@ use rustide_diagnostic_tools_window::{PauseKind, Resumption};
 use rustide_user_interface::{CommandDispatcher, READ_PROGRAM_OUTPUT, StatePart, StateRegistry};
 use serde_json::{Value, json};
 
-use crate::diagnostic_shell::{DiagnosticShell, texts};
+use crate::{
+    diagnostic_events::agent_with_folder,
+    diagnostic_shell::{DiagnosticShell, texts},
+};
 
 /// The state with the events.
 const EVENTS: &str = "debug.diagnostic-events";
@@ -51,25 +54,21 @@ fn all_but_reading(shell: &DiagnosticShell) -> Vec<&'static str> {
     every.into_iter().filter(|name| *name != READ_PROGRAM_OUTPUT.name).collect()
 }
 
-/// Runs the command `id` with the arguments `pairs` for an agent while exactly `permissions` are on.
-fn run_as_an_agent(shell: &DiagnosticShell, permissions: &[&'static str], (id, pairs): Step<'_>) -> CommandOutcome {
+/// Runs the command `id` with the arguments `pairs` for `agent` while exactly `permissions` are on.
+fn run_as_an_agent(shell: &DiagnosticShell, agent: CommandOrigin, permissions: &[&'static str], (id, pairs): Step<'_>) -> CommandOutcome {
     let arguments = pairs.iter().fold(CommandArguments::default(), |arguments, (name, value)| arguments.with(*name, *value));
     let names_on: BTreeSet<&'static str> = permissions.iter().copied().collect();
     let outcome = shell.context.update(|app| {
-        CommandDispatcher::run_with_permissions(app, CommandOrigin::Agent(None), names_on, |agent_app| {
-            CommandDispatcher::run(CommandId::new(id), &arguments, agent_app)
-        })
+        CommandDispatcher::run_with_permissions(app, agent, names_on, |agent_app| CommandDispatcher::run(CommandId::new(id), &arguments, agent_app))
     });
     shell.context.run_until_parked();
     outcome
 }
 
-/// Returns the events as an agent reads them while exactly `permissions` are on.
-fn events_for_an_agent(shell: &DiagnosticShell, permissions: &[&'static str]) -> Value {
+/// Returns the events as `agent` reads them while exactly `permissions` are on.
+fn events_for_an_agent(shell: &DiagnosticShell, agent: CommandOrigin, permissions: &[&'static str]) -> Value {
     let names_on: BTreeSet<&'static str> = permissions.iter().copied().collect();
-    let read = shell
-        .context
-        .update(|app| CommandDispatcher::run_with_permissions(app, CommandOrigin::Agent(None), names_on, |agent_app| StateRegistry::read(agent_app, EVENTS)));
+    let read = shell.context.update(|app| CommandDispatcher::run_with_permissions(app, agent, names_on, |agent_app| StateRegistry::read(agent_app, EVENTS)));
     read.unwrap_or_default()
 }
 
@@ -178,7 +177,7 @@ fn commands_when_an_agent_probes_for_words_should_answer_alike_whatever_the_prog
             let search: Step<'_> = ("diagnostic-tools.search-events", &searching);
             for step in [search].into_iter().chain(after_each_search) {
                 // Act
-                let [one, other] = shells.each_ref().map(|shell| run_as_an_agent(shell, permissions, step));
+                let [one, other] = shells.each_ref().map(|shell| run_as_an_agent(shell, CommandOrigin::Agent(None), permissions, step));
 
                 // Assert
                 if one != other {
@@ -191,19 +190,20 @@ fn commands_when_an_agent_probes_for_words_should_answer_alike_whatever_the_prog
     assert!(told.is_empty(), "what tells an agent of the words:\n{}", told.join("\n"));
 }
 
-/// Covers DIAGTOOLS-122 and DIAGTOOLS-139 with ADR 0006, points 3 and 6: with Read Program Output alone an agent reads the texts and what a search finds, and
-/// without it none of them again, whatever it has read before.
+/// Covers DIAGTOOLS-122 and DIAGTOOLS-139 with ADR 0006, points 3 and 6: with Read Program Output alone an agent whose folder holds the file of
+/// the pauses (DIAGTOOLS-148) reads the texts and what a search finds, and without it none of them again, whatever it has read before.
 #[test]
 fn events_state_when_the_permission_is_on_should_give_an_agent_the_texts_until_it_is_off() {
     // Arrange
     let shell = shell_with_words(WORDS).expect("the shell opens");
+    let agent = agent_with_folder(&shell);
     let reading = [READ_PROGRAM_OUTPUT.name];
 
     // Act
-    let all = events_for_an_agent(&shell, &reading);
-    let search = run_as_an_agent(&shell, &reading, ("diagnostic-tools.search-events", &[("text", "quokka")]));
-    let found = events_for_an_agent(&shell, &reading);
-    let without = events_for_an_agent(&shell, &all_but_reading(&shell));
+    let all = events_for_an_agent(&shell, agent, &reading);
+    let search = run_as_an_agent(&shell, agent, &reading, ("diagnostic-tools.search-events", &[("text", "quokka")]));
+    let found = events_for_an_agent(&shell, agent, &reading);
+    let without = events_for_an_agent(&shell, agent, &all_but_reading(&shell));
 
     // Assert
     assert_eq!(texts(&all, "/events", "event"), shell_with_words(WORDS).expect("the shell opens").events());

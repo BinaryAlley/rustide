@@ -25,7 +25,7 @@ fn shell_with_events() -> Result<DiagnosticShell, String> {
 }
 
 /// Returns an agent that was given the folder with the file of the pauses, unlike an agent without a connection.
-fn agent_with_folder(shell: &DiagnosticShell) -> CommandOrigin {
+pub(crate) fn agent_with_folder(shell: &DiagnosticShell) -> CommandOrigin {
     let connection = AgentConnectionId::new(7);
     let folder = Path::new(ORDERS).parent().map(|folder| FolderPlace::new(folder.to_path_buf()).follow());
     shell.context.update(|app| AgentFolders::give(app, connection, folder.into_iter().collect()));
