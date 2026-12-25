@@ -29,8 +29,11 @@ pub(crate) const OPEN: &str = "file.open-project-solution";
 /// The state that shows the open question.
 const QUESTION: &str = "shell.question";
 
-/// The kind of the save prompt.
-const SAVE_CHANGES: &str = "documents.save-changes";
+/// The kind of the save prompt before the solution closes or another one opens (RECENTSLN-009).
+pub(crate) const SAVE_CHANGES: &str = "documents.save-changes-before-closing-solution";
+
+/// The kind of the question about files that another program has changed, before the solution closes or another one opens (OUTSIDE-103).
+pub(crate) const SAVE_OVER_CHANGES: &str = "documents.save-over-changes-before-closing-solution";
 
 /// An agent with no folders but those of the open solution.
 pub(crate) const AGENT: CommandOrigin = CommandOrigin::Agent(None);
@@ -289,7 +292,7 @@ fn close_solution_when_another_program_changed_a_file_should_ask_about_it_before
         answer_with(&solutions.shell, answer);
 
         // Assert
-        assert_eq!((kind, open_while_asked.as_deref()), (json!("documents.save-over-changes"), Some("One")), "{answer}");
+        assert_eq!((kind, open_while_asked.as_deref()), (json!(SAVE_OVER_CHANGES), Some("One")), "{answer}");
         assert_eq!((solutions.open_name().is_none(), tabs(&solutions.shell).is_empty()), (is_closed, is_closed), "{answer}");
     }
 }

@@ -847,7 +847,7 @@ fn close_solution_when_configuration_files_are_unsaved_should_ask_and_act_on_the
 
     // Assert
     assert!(matches!(close, CommandOutcome::Asked { .. }), "close: {close:?}");
-    assert_eq!(question.get("kind"), Some(&json!("documents.save-changes")));
+    assert_eq!(question.get("kind"), Some(&json!("documents.save-changes-before-closing-solution")));
     assert_eq!(question.get("title"), Some(&json!("Rustide")));
     assert!(question.get("question").and_then(Value::as_str).is_some_and(|text| text.contains("save the changes")));
     assert!(matches!(cancel, CommandOutcome::Completed));

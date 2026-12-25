@@ -253,7 +253,7 @@ fn close_solution_when_configuration_files_are_unsaved_should_ask_and_act_on_the
 
     // Assert — Cancel and Don't Save
     assert!(matches!(close, CommandOutcome::Asked { .. }), "{close:?}");
-    assert_eq!(question.get("kind"), Some(&json!("documents.save-changes")));
+    assert_eq!(question.get("kind"), Some(&json!("documents.save-changes-before-closing-solution")));
     assert_eq!(question.get("title"), Some(&json!("Rustide")));
     assert_eq!(listed_items, ["Demo.csproj", "Demo.csproj", "Only.sln"]);
     assert_eq!(details, [Some("C:/work/One".to_owned()), Some("C:/work/Two".to_owned()), None]);

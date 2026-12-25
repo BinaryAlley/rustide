@@ -36,8 +36,10 @@ Each requirement names its source: **observed** or **decision**.
   open comes back with the solution (SOLSTATE-020). Files on Rustide's command line stay beside the
   solution there, because they are opened with it (SOLSTATE-029). In the same way a solution that is opened with recovered documents (RECOVER-042) closes
   no document and asks nothing. A new file that was never saved closes with the solution too while it has a text to lose, after the question (decision).
-- **RECENTSLN-009** — **One question for everything that is not saved**, the save prompt (EDITOR-121), of the kind `documents.save-changes`. It lists the
-  documents with unsaved changes, new files that were never saved among them, and after them the changed solution and project files (BUILDCONFIG-052).
+- **RECENTSLN-009** — **One question for everything that is not saved**, the save prompt (EDITOR-121), of the kind
+  `documents.save-changes-before-closing-solution`, because its answers need more of an agent than those before a single document closes (RECENTSLN-012).
+  It is the same whether the solution only closes or another one is opened. It lists the documents with unsaved changes, new files that were never saved
+  among them, and after them the changed solution and project files (BUILDCONFIG-052).
   When nothing is unsaved, nothing is asked. It is asked anew as QUESTION-022 and QUESTION-023 say (decision, 2026-12-25).
 - **RECENTSLN-010** — **The order** (decision, 2026-12-25): find out whether the other solution can be opened; ask; save, which asks about files that
   another program has changed (OUTSIDE-040); remember which documents are open (SOLSTATE-024); close the documents and the solution; open the other one.
@@ -56,10 +58,20 @@ Each requirement names its source: **observed** or **decision**.
 - **RECENTSLN-012** — **Agents** (decision, 2026-12-25). Closing and opening need Open Solutions, as ever. Unsaved changes are everybody's: "Don't Save"
   needs Discard Unsaved Work, whoever made them. When a document with unsaved changes is one that the agent may not use, nothing is asked or closed, and
   the command fails and names it, as before an exit (MCPOPTIONS-059, GITBASE-098). Changed project files outside its folders stay as BUILDCONFIG-054
-  says. An agent that answers a person's question so that another solution is opened needs Open Solutions for that, and must be allowed to use the file
-  of that solution; otherwise its answer is refused and the question stays (QUESTION-062, QUESTION-070). Where the path of that file leads is looked up on
-  disk for the agent before anything closes. When only the disk shows that it leads outside the agent's folders, the documents and the solution stay open,
-  and the status bar says why.
+  says.
+  - **What follows from an answer counts** (QUESTION-062). Every answer after which the solution closes needs Open Solutions, whoever asked for the
+    closing or the opening: "Save" and "Don't Save", and in the second question, about files that another program has changed (OUTSIDE-040), "Save My
+    Version" and "Load from Disk". It is needed beside what the answer needs by itself: Discard Unsaved Work for "Don't Save" and "Load from Disk", Delete
+    Files for "Save My Version". Cancel needs nothing. Without the permission the answer is refused, nothing is saved or closed, and the question stays.
+  - The state `shell.question` lists these permissions at the answers, and says of each whether an agent may give it now (QUESTION-060). So both questions
+    are kinds of their own: `documents.save-changes-before-closing-solution` and `documents.save-over-changes-before-closing-solution`.
+  - When Open Solutions or MCP is switched off after the agent's answer, while the files are being written, nothing closes, and the status bar says why
+    (MCPOPTIONS-066). What was written stays written.
+  - The questions before a single document closes and before Rustide exits stay as they are: the first need no permission for closing, and the others need
+    Exit Rustide (EXITING-020), not Open Solutions, although the solution goes with Rustide.
+  - An agent that answers a person's question so that another solution is opened must also be allowed to use the file of that solution; otherwise its
+    answer is refused and the question stays (QUESTION-070). Where the path of that file leads is looked up on disk for the agent before anything closes.
+    When only the disk shows that it leads outside the agent's folders, the documents and the solution stay open, and the status bar says why.
 
 ## Out of scope
 

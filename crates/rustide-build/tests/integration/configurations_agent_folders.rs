@@ -9,6 +9,7 @@ use gpui::App;
 use rustide_commands::{AgentConnectionId, CommandArguments, CommandId, CommandOrigin, CommandOutcome};
 use rustide_user_interface::{
     AgentFolders, CommandDispatcher, DELETE_FILES, EXIT_RUSTIDE, ExitProgress, FolderPlace, OPEN_SOLUTIONS, RUN_PROGRAMS, StatusMessage, exit_progress,
+    fixtures::{switch_agent_permissions_on, switch_mcp},
 };
 use rustide_workspace::fixtures::SolutionOnDisk;
 use serde_json::{Value, json};
@@ -445,7 +446,8 @@ fn save_all_when_the_agent_was_given_the_folder_of_the_project_should_write_it()
 }
 
 /// Covers BUILDCONFIG-054 for the answer Save before the solution closes: whoever closes the solution, an agent that answers Save gets the changed project
-/// file in its folders written and the one outside not. The solution stays open with that change, and the status bar names the file and says why.
+/// file in its folders written and the one outside not. The solution stays open with that change, and the status bar names the file and says why. The agent
+/// has Open Solutions, which that answer needs (RECENTSLN-012).
 #[test]
 fn answer_question_when_an_agent_answers_save_before_the_solution_closes_should_write_only_the_file_in_its_folders_and_keep_the_solution_open() {
     // Arrange
@@ -453,6 +455,10 @@ fn answer_question_when_an_agent_answers_save_before_the_solution_closes_should_
 
     for (case, is_closed_by_the_agent) in cases {
         let (files, shell) = shop_with_a_project_outside();
+        shell.context.update(|app| {
+            switch_mcp(app, true);
+            switch_agent_permissions_on(app, &[OPEN_SOLUTIONS.name]);
+        });
         let [app, tools] = [APP, TOOLS].map(|project| files.path(project));
         let tools_before = text_of(&tools);
         let created = [&app, &tools].map(|project| add_staging_as_person(&shell, &project.to_string_lossy()));
@@ -464,7 +470,7 @@ fn answer_question_when_an_agent_answers_save_before_the_solution_closes_should_
         let number = question_number(&shell);
 
         // Act
-        let answered = run_as_agent(&shell, None, &[], "window.answer-question", &[("question", &number), ("answer", "save")]);
+        let answered = run_as_agent(&shell, None, &[OPEN_SOLUTIONS.name], "window.answer-question", &[("question", &number), ("answer", "save")]);
 
         // Assert
         let has_ended =

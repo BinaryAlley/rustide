@@ -341,6 +341,7 @@ Stages 1 and 2 are what stage 2 of the Git specs waits for (GITBASE-052). Stage 
   | "Save My Version" (`save-mine`) | Delete Files: a file that exists is replaced by another |
   | "Remove Protection and Save" (`remove-protection`) | Delete Files |
   | "Save My Version" and "Load from Disk" in the question that comes before exiting | Exit Rustide too, because Rustide exits after them, whoever wanted to exit (QUESTION-062) |
+  | "Save My Version" and "Load from Disk" in the question that comes before the solution closes or another one opens | Open Solutions too, whoever wanted that (RECENTSLN-012) |
 
   "Save My Version" to a question that lists a file which the agent may not change is refused as a whole, and the question
   stays open for the user (QUESTION-070, MCPOPTIONS-059) (decision, 2026-12-25). "Load from Disk" writes no file and does
@@ -357,8 +358,9 @@ Stages 1 and 2 are what stage 2 of the Git specs waits for (GITBASE-052). Stage 
   (OUTSIDE-023): the question is closed, their versions go on differing (OUTSIDE-100), saving asks (OUTSIDE-040), and
   the user decides.
 - **OUTSIDE-103** (stage 1) — The kinds of question are `documents.changed-on-disk`, `documents.save-over-changes`, the
-  same question before exiting as `documents.save-over-changes-before-exit`, because its answers need more of an agent
-  (OUTSIDE-102), and `documents.save-write-protected` (QUESTION-050). Without a window Rustide never asks the first by itself
+  same question before exiting as `documents.save-over-changes-before-exit` and before the solution closes as
+  `documents.save-over-changes-before-closing-solution`, because its answers need more of an agent (OUTSIDE-102), and
+  `documents.save-write-protected` (QUESTION-050). Without a window Rustide never asks the first by itself
   (QUESTION-043): an agent reads `diskState` and runs `file.load-from-disk` or saves.
 - **OUTSIDE-104** (stage 1) — An agent's other programs, which edit files next to Rustide, are outside programs like any
   other. The folders an agent may use (AGENTS.md rule 63) do not limit what Rustide itself watches and reads for the

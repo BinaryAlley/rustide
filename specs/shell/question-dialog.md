@@ -194,7 +194,9 @@ The contract for features, an extension point (AGENTS.md rule 57). All of it is 
   follows from the answer counts too: in the save prompt that comes before exiting, "Save" needs Exit Rustide, and "Don't
   Save" needs both, so the prompt before exiting is a kind of its own, `documents.save-changes-before-exit`. So is the
   question before saving over another program's version when it comes before exiting (OUTSIDE-103): an agent that answers
-  it so that exiting goes on needs Exit Rustide, also when the user wanted to exit. The check comes first, at the place
+  it so that exiting goes on needs Exit Rustide, also when the user wanted to exit. In the same way both questions are
+  kinds of their own when they come before the solution closes or another one opens, and the answers that go on need Open
+  Solutions (RECENTSLN-012). The check comes first, at the place
   ADR 0006 names, and a refused answer leaves the question open.
 - **QUESTION-070** (stage 1) — **An answer that cannot be carried out leaves the question open** (decision, 2026-12-23).
   Whoever answers, the feature that asked can refuse the answer before the question closes, for example because an agent's

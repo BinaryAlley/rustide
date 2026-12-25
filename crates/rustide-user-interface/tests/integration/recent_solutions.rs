@@ -338,7 +338,7 @@ fn open_recent_solution_when_a_document_is_unsaved_should_ask_and_close_all_docu
 
         // Assert
         recent.wait_for(&recent.path(expected.0));
-        assert_eq!(question["kind"], "documents.save-changes", "{answer}");
+        assert_eq!(question["kind"], "documents.save-changes-before-closing-solution", "{answer}");
         assert_eq!((recent.open_solution(), recent.shell.tabs().0.len()), (Some(recent.path(expected.0)), expected.1), "{answer}");
     }
 }

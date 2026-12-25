@@ -4,7 +4,10 @@
 use std::{collections::BTreeSet, fs, path::Path};
 
 use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome};
-use rustide_user_interface::{CommandDispatcher, DELETE_FILES, OPEN_SOLUTIONS, RUN_PROGRAMS, StatusMessage};
+use rustide_user_interface::{
+    CommandDispatcher, DELETE_FILES, OPEN_SOLUTIONS, RUN_PROGRAMS, StatusMessage,
+    fixtures::{switch_agent_permissions_on, switch_mcp},
+};
 use rustide_workspace::fixtures::SolutionOnDisk;
 use serde_json::{Value, json};
 
@@ -325,7 +328,8 @@ fn save_all_when_an_agent_left_out_a_file_outside_its_folders_should_keep_only_t
 }
 
 /// Covers BUILDCONFIG-054 for the answer Save before the solution closes: an agent that gives it to the question of a person saves as itself, so the project
-/// file outside its folders is not written, the status bar names it, and the solution stays open with the change.
+/// file outside its folders is not written, the status bar names it, and the solution stays open with the change. The agent has Open Solutions, which that
+/// answer needs (RECENTSLN-012).
 #[test]
 fn answer_question_when_an_agent_answers_save_before_the_solution_closes_should_not_write_a_file_outside_its_folders() {
     // Arrange
@@ -334,9 +338,14 @@ fn answer_question_when_an_agent_answers_save_before_the_solution_closes_should_
     let tools_before = text_of(&tools);
     let created = add_staging_as_a_person(&shell, &tools);
     let closing = run_for(&shell, PERSON, &[], "file.close-solution", &[]);
+    shell.context.update(|app| {
+        switch_mcp(app, true);
+        switch_agent_permissions_on(app, &[OPEN_SOLUTIONS.name]);
+    });
+    let number = question_number(&shell).map_or_default(|number| number.to_string());
 
     // Act
-    let by_the_agent = answer_for(&shell, AGENT, "save");
+    let by_the_agent = run_for(&shell, AGENT, &[OPEN_SOLUTIONS.name], "window.answer-question", &[("question", &number), ("answer", "save")]);
 
     // Assert
     let has_ended = shell.wait_until(|waiting| status(waiting).contains(OUTSIDE_REFUSAL) || text_of(&tools) != tools_before);

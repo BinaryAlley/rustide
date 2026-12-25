@@ -1063,8 +1063,16 @@ const QUESTIONS: &[(&str, DecidedAnswers)] = &[
     ("diagnostic-tools.switch-on", Some(&[("yes", &[]), ("no", &[])])),
     ("documents.changed-on-disk", Some(&[("load", &[&DISCARD_UNSAVED_WORK]), ("keep", &[])])),
     ("documents.save-changes", Some(&[("save", &[]), ("dont-save", &[&DISCARD_UNSAVED_WORK]), ("cancel", &[])])),
+    (
+        "documents.save-changes-before-closing-solution",
+        Some(&[("save", &[&OPEN_SOLUTIONS]), ("dont-save", &[&DISCARD_UNSAVED_WORK, &OPEN_SOLUTIONS]), ("cancel", &[])]),
+    ),
     ("documents.save-changes-before-exit", Some(&[("save", &[&EXIT_RUSTIDE]), ("dont-save", &[&DISCARD_UNSAVED_WORK, &EXIT_RUSTIDE]), ("cancel", &[])])),
     ("documents.save-over-changes", Some(&[("save-mine", &[&DELETE_FILES]), ("load", &[&DISCARD_UNSAVED_WORK]), ("cancel", &[])])),
+    (
+        "documents.save-over-changes-before-closing-solution",
+        Some(&[("save-mine", &[&DELETE_FILES, &OPEN_SOLUTIONS]), ("load", &[&DISCARD_UNSAVED_WORK, &OPEN_SOLUTIONS]), ("cancel", &[])]),
+    ),
     (
         "documents.save-over-changes-before-exit",
         Some(&[("save-mine", &[&DELETE_FILES, &EXIT_RUSTIDE]), ("load", &[&DISCARD_UNSAVED_WORK, &EXIT_RUSTIDE]), ("cancel", &[])]),

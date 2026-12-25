@@ -2,18 +2,18 @@
 //! (specs/shell/recent-solutions.md, RECENTSLN-010 and RECENTSLN-012; QUESTION-062; MCPOPTIONS-061, MCPOPTIONS-065 and MCPOPTIONS-066), written from the
 //! specification by a session that knows no implementation.
 
-use std::{fs, path::PathBuf};
+use std::{collections::BTreeSet, fs, path::PathBuf};
 
 use gpui::App;
 use rustide_commands::{AgentPermission, CommandArguments, CommandId, CommandOrigin, CommandOutcome};
 use rustide_user_interface::{
-    CommandDispatcher, DELETE_FILES, DISCARD_UNSAVED_WORK, Evaluations, OPEN_SOLUTIONS,
+    CommandDispatcher, DELETE_FILES, DISCARD_UNSAVED_WORK, EXIT_RUSTIDE, Evaluations, OPEN_SOLUTIONS,
     fixtures::{switch_agent_permissions_off, switch_agent_permissions_on, switch_mcp},
 };
 use rustide_workspace::{AgentChange, EvaluationWork, fixtures::SolutionOnDisk};
-use serde_json::json;
+use serde_json::{Value, json};
 
-use crate::closing_solution::{AGENT, CLOSE, OPEN, Solutions, number, tabs};
+use crate::closing_solution::{AGENT, CLOSE, OPEN, SAVE_CHANGES, SAVE_OVER_CHANGES, Solutions, number, tabs};
 
 /// The command that answers the open question.
 const ANSWER: &str = "window.answer-question";
@@ -307,6 +307,7 @@ fn answer_question_when_an_agent_without_permissions_cancels_should_close_and_ch
         assert_eq!(solutions.shell.changes_and_saves(&document), Some((true, 0)), "opening: {is_opening}");
     }
 }
+
 /// Covers RECENTSLN-012 with QUESTION-062, QUESTION-070 and OUTSIDE-102: the second question, about a file that another program has changed, is no way around
 /// what opening needs. An agent that answers it for the person needs Open Solutions beside Delete Files, and must be allowed to use the other solution.
 #[test]
@@ -332,7 +333,7 @@ fn answer_question_when_an_agent_answers_the_second_question_should_need_what_op
 
             // Assert
             assert!(is_refused_for(&outcome, reason), "{name}, {answer}: {outcome:?}");
-            assert_eq!(asked.1, json!("documents.save-over-changes"), "{name}, {answer}");
+            assert_eq!(asked.1, json!(SAVE_OVER_CHANGES), "{name}, {answer}");
             assert_eq!((number(&solutions.shell), what_is_open(&solutions)), (asked.0, one_with(1)), "{name}, {answer}: the question stays");
             assert_eq!(solutions.shell.changes_and_saves(&document), Some((true, 0)), "{name}, {answer}");
         }
@@ -392,6 +393,7 @@ fn answer_question_when_an_unsaved_document_is_outside_should_leave_it_and_the_s
         assert_eq!(what_is_open(&solutions), (None, 0, false), "{answer}: the person can close it");
     }
 }
+
 /// Covers RECENTSLN-012 with MCPOPTIONS-062: an agent opens a solution by a path of which only the disk shows that it leads outside its folders. That is looked
 /// up before anything closes, so the open solution and its documents stay, with and without unsaved changes, and it is told why.
 #[test]
@@ -418,4 +420,240 @@ fn open_project_solution_when_only_the_disk_shows_that_it_is_outside_should_clos
         assert_eq!(what_is_open(&solutions), (Some("Shop".to_owned()), 1, false), "changed: {is_changed}");
         assert_eq!(solutions.shell.changes_and_saves(&document), Some((is_changed, 0)), "changed: {is_changed}");
     }
+}
+
+/// Lets a person run `command`, which closes the solution, opens the one in its folder, closes the active document or exits, and returns the number of the
+/// question that it asks.
+fn ask_a_person(solutions: &Solutions, command: &'static str) -> String {
+    if command == OPEN {
+        open_for(solutions, CommandOrigin::User, INNER);
+    } else {
+        run_for(solutions, CommandOrigin::User, command, &[]);
+    }
+    number(&solutions.shell)
+}
+
+/// Leaves agents exactly the permissions called `names` of those that [`solutions_open_to_agents`] switches on.
+fn leave_only(solutions: &Solutions, names: &[&str]) {
+    solutions.shell.context.update(|app| {
+        switch_agent_permissions_off(app, &[OPEN_SOLUTIONS.name, DISCARD_UNSAVED_WORK.name, DELETE_FILES.name]);
+        switch_agent_permissions_on(app, names);
+    });
+}
+
+/// Waits until what `command` was to do is done, and returns what is open then and what is expected.
+fn wait_until_closed_by(solutions: &Solutions, command: &str) -> [(Option<String>, usize, bool); 2] {
+    if command == OPEN {
+        solutions.wait_for(INNER);
+        return [what_is_open(solutions), (Some("Inner".to_owned()), 0, false)];
+    }
+    [what_is_open(solutions), (None, 0, false)]
+}
+
+/// Covers RECENTSLN-012 with QUESTION-062: a person closes the solution or opens another one, and an agent answers. Save and Don't Save both close the
+/// solution, so without Open Solutions the answer is refused, whatever else is on. The question stays, and nothing is saved or closed.
+#[test]
+fn answer_question_when_an_agent_without_open_solutions_would_close_the_solution_should_refuse_and_leave_the_question() {
+    for command in [CLOSE, OPEN] {
+        for answer in ["save", "dont-save"] {
+            // Arrange
+            let solutions = solutions_open_to_agents().expect("the solutions can be written");
+            let document = open_unsaved(&solutions);
+            leave_only(&solutions, &[DISCARD_UNSAVED_WORK.name, DELETE_FILES.name]);
+            let asked = ask_a_person(&solutions, command);
+
+            // Act
+            let outcome = answer_for(&solutions, AGENT, answer);
+
+            // Assert
+            assert_ne!(asked, "", "{command}, {answer}: the person is asked");
+            assert!(is_refused_for(&outcome, OPEN_SOLUTIONS.name), "{command}, {answer}: {outcome:?}");
+            assert_eq!((number(&solutions.shell), what_is_open(&solutions)), (asked, one_with(1)), "{command}, {answer}");
+            assert_eq!(solutions.shell.changes_and_saves(&document), Some((true, 0)), "{command}, {answer}");
+        }
+    }
+}
+
+/// Covers RECENTSLN-012, "needed beside what the answer needs by itself": with Open Solutions alone an agent still cannot throw a person's changes away.
+#[test]
+fn answer_question_when_an_agent_with_only_open_solutions_does_not_save_should_refuse_naming_discard_unsaved_work() {
+    for command in [CLOSE, OPEN] {
+        // Arrange
+        let solutions = solutions_open_to_agents().expect("the solutions can be written");
+        let document = open_unsaved(&solutions);
+        leave_only(&solutions, &[OPEN_SOLUTIONS.name]);
+        let asked = ask_a_person(&solutions, command);
+
+        // Act
+        let outcome = answer_for(&solutions, AGENT, "dont-save");
+
+        // Assert
+        assert!(is_refused_for(&outcome, DISCARD_UNSAVED_WORK.name), "{command}: {outcome:?}");
+        assert_eq!((number(&solutions.shell), what_is_open(&solutions)), (asked, one_with(1)), "{command}");
+        assert_eq!(solutions.shell.changes_and_saves(&document), Some((true, 0)), "{command}");
+    }
+}
+
+/// Covers RECENTSLN-012 with QUESTION-062: with exactly what the answer needs, an agent answers the person's question, and what the person wanted is done.
+#[test]
+fn answer_question_when_an_agent_has_what_closing_needs_should_do_what_the_person_wanted() {
+    let cases: [(&str, &[&str]); 2] = [("save", &[OPEN_SOLUTIONS.name]), ("dont-save", &[OPEN_SOLUTIONS.name, DISCARD_UNSAVED_WORK.name])];
+    for command in [CLOSE, OPEN] {
+        for (answer, needed) in cases {
+            // Arrange
+            let solutions = solutions_open_to_agents().expect("the solutions can be written");
+            let document = open_unsaved(&solutions);
+            leave_only(&solutions, needed);
+            let asked = ask_a_person(&solutions, command);
+
+            // Act
+            let outcome = answer_for(&solutions, AGENT, answer);
+
+            // Assert
+            assert_ne!(asked, "", "{command}, {answer}: the person is asked");
+            assert_eq!(outcome, CommandOutcome::Completed, "{command}, {answer}");
+            let [open, expected] = wait_until_closed_by(&solutions, command);
+            assert_eq!((open, number(&solutions.shell).as_str()), (expected, ""), "{command}, {answer}");
+            let is_saved = answer == "save";
+            assert_eq!(solutions.shell.changes_and_saves(&document), Some((!is_saved, usize::from(is_saved))), "{command}, {answer}");
+        }
+    }
+}
+
+/// Covers RECENTSLN-012 with OUTSIDE-102: the answers to the second question, about a file that another program has changed, close the solution too. Without
+/// Open Solutions they are refused and the question stays; with it the same answer to the same question is taken. After Save My Version the solution closes;
+/// after Load from Disk that is not looked at, because the documents of this shell have no file to load.
+#[test]
+fn answer_question_when_the_second_answer_of_an_agent_closes_the_solution_should_need_open_solutions() {
+    for command in [CLOSE, OPEN] {
+        for (answer, needed) in [("save-mine", DELETE_FILES.name), ("load", DISCARD_UNSAVED_WORK.name)] {
+            // Arrange
+            let solutions = solutions_open_to_agents().expect("the solutions can be written");
+            let document = open_unsaved(&solutions);
+            solutions.shell.change_on_disk(&document, "theirs");
+            let first = ask_a_person(&solutions, command);
+            answer_for(&solutions, CommandOrigin::User, "save");
+            let second = number(&solutions.shell);
+
+            // Act
+            leave_only(&solutions, &[needed]);
+            let without = answer_for(&solutions, AGENT, answer);
+            let afterwards = (number(&solutions.shell), what_is_open(&solutions), solutions.shell.changes_and_saves(&document));
+            leave_only(&solutions, &[needed, OPEN_SOLUTIONS.name]);
+            let with = answer_for(&solutions, AGENT, answer);
+
+            // Assert
+            assert!(!second.is_empty() && first != second, "{command}, {answer}: a second question comes");
+            assert!(is_refused_for(&without, OPEN_SOLUTIONS.name), "{command}, {answer}: {without:?}");
+            assert_eq!(afterwards, (second.clone(), one_with(1), Some((true, 0))), "{command}, {answer}");
+            assert_eq!((with, number(&solutions.shell) == second), (CommandOutcome::Completed, false), "{command}, {answer}: the question was answered");
+            if answer == "save-mine" {
+                let [open, expected] = wait_until_closed_by(&solutions, command);
+                assert_eq!(open, expected, "{command}, {answer}");
+            }
+        }
+    }
+}
+
+/// Returns the answers of the open question as the state `shell.question` tells them: the identifier, the names of the permissions that it needs, and whether
+/// an agent may give it now.
+fn answers(solutions: &Solutions) -> Vec<(String, BTreeSet<String>, bool)> {
+    let state = solutions.shell.state("shell.question");
+    let told = |answer: &Value| {
+        let permissions = answer.get("permissions").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect();
+        (answer.get("id").and_then(Value::as_str).unwrap_or_default().to_owned(), permissions, answer.get("canAgentGive") == Some(&json!(true)))
+    };
+    state.get("answers").and_then(Value::as_array).into_iter().flatten().map(told).collect()
+}
+
+/// Covers RECENTSLN-012 with RECENTSLN-009, QUESTION-060 and OUTSIDE-103: before the solution closes, both questions list Open Solutions at every answer that
+/// goes on and nothing at Cancel, and an answer can be given by an agent when all that it lists is on. The questions before exiting list Exit Rustide in its
+/// place, also while a solution is open, and those before a document closes neither.
+#[test]
+fn read_question_when_something_closes_should_list_what_each_answer_needs_and_whether_an_agent_may_give_it() {
+    let cases = [
+        ("file.exit", Some(EXIT_RUSTIDE.name), ["documents.save-changes-before-exit", "documents.save-over-changes-before-exit"]),
+        ("window.close-document", None, ["documents.save-changes", "documents.save-over-changes"]),
+        (CLOSE, Some(OPEN_SOLUTIONS.name), [SAVE_CHANGES, SAVE_OVER_CHANGES]),
+        (OPEN, Some(OPEN_SOLUTIONS.name), [SAVE_CHANGES, SAVE_OVER_CHANGES]),
+    ];
+    for (command, closing_needs, [first_kind, second_kind]) in cases {
+        // Arrange
+        let solutions = solutions_open_to_agents().expect("the solutions can be written");
+        let document = open_unsaved(&solutions);
+        solutions.shell.change_on_disk(&document, "theirs");
+        ask_a_person(&solutions, command);
+        let questions = [
+            (first_kind, [("save", None), ("dont-save", Some(DISCARD_UNSAVED_WORK.name))]),
+            (second_kind, [("save-mine", Some(DELETE_FILES.name)), ("load", Some(DISCARD_UNSAVED_WORK.name))]),
+        ];
+
+        for (kind, going_on) in questions {
+            for names_on in [&[][..], &[OPEN_SOLUTIONS.name], &[DISCARD_UNSAVED_WORK.name, DELETE_FILES.name, OPEN_SOLUTIONS.name]] {
+                // Act
+                leave_only(&solutions, names_on);
+                let told = (solutions.shell.state("shell.question")["kind"].clone(), answers(&solutions));
+
+                // Assert
+                let expected_of = |id: &str, own: Option<&str>, closing: Option<&str>| {
+                    let needed: BTreeSet<String> = own.into_iter().chain(closing).map(str::to_owned).collect();
+                    let can_be_given = needed.iter().all(|name| names_on.contains(&name.as_str()));
+                    (id.to_owned(), needed, can_be_given)
+                };
+                let mut expected: Vec<_> = going_on.iter().map(|(id, own)| expected_of(id, *own, closing_needs)).collect();
+                expected.push(expected_of("cancel", None, None));
+                assert_eq!(told, (json!(kind), expected), "{command}, on: {names_on:?}");
+            }
+            answer_for(&solutions, CommandOrigin::User, "save");
+        }
+    }
+}
+
+/// Covers RECENTSLN-012 with MCPOPTIONS-066: an agent answers the person's question before Close Solution, and Open Solutions or MCP is switched off while the
+/// files are being written. What was written stays written, nothing closes, and the status bar says why.
+#[test]
+fn answer_question_when_switched_off_while_files_are_written_before_closing_should_close_nothing_and_say_why() {
+    let mut wrong_reasons = Vec::new();
+    for switched_off in SwitchedOff::ALL {
+        // Arrange
+        let solutions = solutions_open_to_agents().expect("the solutions can be written");
+        let document = open_unsaved(&solutions);
+        let asked = ask_a_person(&solutions, CLOSE);
+        let gate = solutions.shell.hold_saving(&document);
+
+        // Act
+        let outcome = start_for(&solutions, AGENT, ANSWER, &[("question", &asked), ("answer", "save")]);
+        solutions.shell.context.update(|app| switched_off.apply(app));
+        drop(gate);
+        solutions.shell.context.run_until_parked();
+
+        // Assert
+        assert_eq!(outcome, CommandOutcome::Completed, "{switched_off:?}: it was allowed when it was given");
+        assert_eq!((number(&solutions.shell).as_str(), what_is_open(&solutions)), ("", one_with(1)), "{switched_off:?}");
+        assert_eq!(solutions.shell.changes_and_saves(&document), Some((false, 1)), "{switched_off:?}");
+        if !switched_off.is_reason_in(&solutions.shell.status()) {
+            wrong_reasons.push(format!("{switched_off:?}: {}", solutions.shell.status()));
+        }
+    }
+    assert!(wrong_reasons.is_empty(), "what the status bar says instead of the reason:\n{}", wrong_reasons.join("\n"));
+}
+
+/// Covers RECENTSLN-012, "stay as they are": an agent saves and closes a single document at a person's question without any permission, while the solution is
+/// open. The solution stays.
+#[test]
+fn answer_question_when_an_agent_without_permissions_saves_before_a_document_closes_should_close_only_the_document() {
+    // Arrange
+    let solutions = solutions_open_to_agents().expect("the solutions can be written");
+    let document = open_unsaved(&solutions);
+    leave_only(&solutions, &[]);
+    let asked = ask_a_person(&solutions, "window.close-document");
+
+    // Act
+    let outcome = answer_for(&solutions, AGENT, "save");
+
+    // Assert
+    assert_ne!(asked, "", "the person is asked");
+    assert_eq!(outcome, CommandOutcome::Completed);
+    assert_eq!(what_is_open(&solutions), one_with(0));
+    assert_eq!(solutions.shell.changes_and_saves(&document), Some((false, 1)));
 }
