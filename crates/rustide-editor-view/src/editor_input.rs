@@ -4,7 +4,7 @@ use std::{borrow::Cow, ops::Range};
 
 use gpui::{Bounds, Context, EntityInputHandler, Pixels, Point, UTF16Selection, Window, point, px, size};
 use rustide_commands::CommandArguments;
-use rustide_editor::{EditorModel, Selection, visual_column};
+use rustide_editor::{EditorModel, Selection, Selections, visual_column};
 use rustide_text::ByteOffset;
 
 use crate::{
@@ -19,24 +19,34 @@ impl EditorView {
     /// range. When `should_mark` is set, the typed text stays marked as composing.
     fn type_text(&mut self, range: Option<Range<usize>>, text: &str, should_mark: bool, context: &mut Context<'_, Self>) {
         let Some(snapshot) = self.model().map(EditorModel::snapshot) else { return };
-        let replaced = range.map(|units| snapshot.offset_of_utf16(units.start)..snapshot.offset_of_utf16(units.end)).or_else(|| {
-            let composed = self.marked.clone()?;
-            Some(if should_mark { composed } else { self.replaced_by_finished_text(composed, text) })
-        });
+        let composed = self.marked.clone().filter(|_| range.is_none());
+        let typed = match &composed {
+            Some(several) if !several.is_single() => self.replace_composed(several, text, should_mark, context),
+            Some(_) | None => {
+                let replaced = range.map(|units| snapshot.offset_of_utf16(units.start)..snapshot.offset_of_utf16(units.end)).or_else(|| {
+                    let only = composed?.primary().range();
+                    Some(if should_mark { only } else { self.replaced_by_finished_text(only, text) })
+                });
+                self.type_over(replaced, text, should_mark, context)
+            }
+        };
+        match typed {
+            Ok(()) => self.marked = self.model().filter(|_| should_mark && !text.is_empty()).map(|model| before_carets(model, text)),
+            Err(message) => report(context, message),
+        }
+    }
+
+    /// Types `text` over `replaced`, or over what is selected when there is nothing to replace.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the text could not be typed.
+    fn type_over(&mut self, replaced: Option<Range<ByteOffset>>, text: &str, is_composing: bool, context: &mut Context<'_, Self>) -> Result<(), String> {
         if let Some(replaced) = replaced {
             let arguments = CommandArguments::default().with("anchor", replaced.start.get().to_string()).with("head", replaced.end.get().to_string());
-            if let Err(message) = self.run_action(EditorAction::Caret(CaretAction::SetSelection), &arguments, context) {
-                report(context, message);
-                return;
-            }
+            self.run_action(EditorAction::Caret(CaretAction::SetSelection), &arguments, context)?;
         }
-        let start = self.model().map_or_else(ByteOffset::default, |current| current.selection().start());
-        if let Err(message) = self.type_from_platform(text, should_mark, context) {
-            report(context, message);
-            return;
-        }
-        let end = self.model().map_or(start, |current| current.selection().head);
-        self.marked = (should_mark && !text.is_empty()).then_some(start..end);
+        self.type_from_platform(text, is_composing, context)
     }
 }
 
@@ -58,7 +68,7 @@ impl EntityInputHandler for EditorView {
 
     fn marked_text_range(&self, _: &mut Window, _: &mut Context<'_, Self>) -> Option<Range<usize>> {
         let snapshot = self.model()?.snapshot();
-        let marked = self.marked.clone()?;
+        let marked = self.marked.as_ref()?.primary().range();
         Some(snapshot.utf16_of(marked.start)..snapshot.utf16_of(marked.end))
     }
 
@@ -80,11 +90,18 @@ impl EntityInputHandler for EditorView {
     ) {
         self.type_text(range, new_text, true, context);
         if let (Some(marked), Some(selected), Some(snapshot)) = (self.marked.clone(), new_selected_range, self.model().map(EditorModel::snapshot)) {
-            let base = snapshot.utf16_of(marked.start);
-            let anchor = snapshot.offset_of_utf16(base.saturating_add(selected.start)).min(marked.end);
-            let head = snapshot.offset_of_utf16(base.saturating_add(selected.end)).min(marked.end);
+            let (start, end) = (marked.primary().start(), marked.primary().end());
+            let base = snapshot.utf16_of(start);
+            let place_in_text = |units: usize| snapshot.offset_of_utf16(base.saturating_add(units)).min(end).get().saturating_sub(start.get());
+            let (anchor, head) = (place_in_text(selected.start), place_in_text(selected.end));
+            // Every caret has the same text, so what is selected of it is at the same places.
+            let selections = marked.all().map(|composed| {
+                let at = |place: usize| ByteOffset::new(composed.start().get().saturating_add(place));
+                Selection::new(at(anchor), at(head))
+            });
+            let selections = Selections::from_selections(selections, marked.primary_index());
             if let Ok(model) = self.model_mut() {
-                model.set_selection(Selection::new(anchor, head));
+                model.set_selections(&selections);
             }
         }
     }
@@ -112,4 +129,15 @@ impl EntityInputHandler for EditorView {
         let offset = self.offset_at(position)?;
         Some(self.model()?.snapshot().utf16_of(offset))
     }
+}
+
+/// Returns where `text` is that was just typed at every caret of `model`: directly before each. What typing puts in besides, such as the indentation of an
+/// empty line, comes before it (EDITOR-131).
+fn before_carets(model: &EditorModel, text: &str) -> Selections {
+    let length = model.line_ending().apply_to(text).len();
+    let typed = model.selections().all().map(|selection| {
+        let end = selection.start();
+        Selection::new(ByteOffset::new(end.get().saturating_sub(length)), end)
+    });
+    Selections::from_selections(typed, model.selections().primary_index())
 }

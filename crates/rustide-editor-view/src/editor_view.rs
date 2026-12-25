@@ -130,8 +130,8 @@ pub struct EditorView {
     pub(crate) drag: Option<PointerDrag>,
     /// Scrolls on while an arrow of a scroll bar is held (EDITOR-138).
     pub(crate) arrow_repeat: HeldRepeat,
-    /// The text an input method is composing, which it may still replace.
-    pub(crate) marked: Option<Range<ByteOffset>>,
+    /// The text an input method is composing, at each caret, which it may still replace.
+    pub(crate) marked: Option<Selections>,
     /// Finds the text's regions; `None` for files no provider serves.
     pub(crate) structure_provider: Option<Arc<dyn StructureProvider>>,
     /// The marker that starts a line comment in the file's language, for the comment commands; `None` when it has none.

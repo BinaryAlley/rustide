@@ -2,7 +2,7 @@
 
 use rustide_text::{ByteOffset, LineEnding, LineIndex};
 
-use crate::{BracketPair, EditorModel, EditorSettings, Movement, Selection, SelectionMode, Selections, TypingMode};
+use crate::{BracketPair, EditorError, EditorModel, EditorSettings, Movement, Selection, SelectionMode, Selections, TypingMode};
 
 /// A name, a text, the carets in it, what is typed, the text after that and where the carets are then.
 type TypingCase<'a> = (&'a str, &'a str, &'a [(usize, usize)], &'a str, &'a str, &'a [usize]);
@@ -12,6 +12,9 @@ type EditCase<'a> = (&'a str, fn(&mut EditorModel), &'a str);
 
 /// A name, the anchor and the head of a selection, and the start and the end of what typing there would replace.
 type OverwrittenCase<'a> = (&'a str, (usize, usize), Option<(usize, usize)>);
+
+/// A name, the mode, a text, what was composed in it, what comes in the place of that, the text after it and where the carets are then.
+type ComposedCase<'a> = (&'a str, TypingMode, &'a str, &'a [(usize, usize)], &'a str, &'a str, &'a [usize]);
 
 /// The pairs that the tests about brackets type.
 static PAIRS: [BracketPair; 1] = [BracketPair { open: '(', close: ')' }];
@@ -235,4 +238,47 @@ fn move_caret_when_overwriting_should_keep_the_mode() {
 
     // Assert
     assert_eq!((result_of(&model), model.typing_mode()), (("axcd".to_owned(), vec![2]), TypingMode::Overwriting));
+}
+
+/// Covers OVERWRITE-011 and OVERWRITE-015: what was composed is replaced at every caret, in one step, and what is typed over never reaches the next caret.
+#[test]
+fn replace_composed_when_there_are_several_carets_should_put_the_text_at_each() {
+    let cases: [ComposedCase<'_>; 5] = [
+        ("inserting", TypingMode::Inserting, "kabkcd", &[(0, 1), (3, 4)], "xyz", "xyzabxyzcd", &[3, 8]),
+        ("overwriting", TypingMode::Overwriting, "kabkcd", &[(0, 1), (3, 4)], "x", "xbxd", &[1, 3]),
+        ("overwriting up to the next caret", TypingMode::Overwriting, "kakbcd", &[(0, 1), (2, 3)], "xy", "xyxyd", &[2, 4]),
+        ("overwriting at the end", TypingMode::Overwriting, "kabk", &[(0, 1), (3, 4)], "x", "xbx", &[1, 3]),
+        ("nothing in its place", TypingMode::Overwriting, "kabkcd", &[(0, 1), (3, 4)], "", "abcd", &[0, 2]),
+    ];
+    for (case, mode, text, composed, typed, expected, carets) in cases {
+        // Arrange
+        let mut model = overwriting(text, &[(0, 0)]);
+        model.set_typing_mode(mode);
+        let ranges = composed.iter().map(|(start, end)| Selection::new(ByteOffset::new(*start), ByteOffset::new(*end)));
+
+        // Act
+        let replaced = model.replace_composed(&Selections::from_selections(ranges, 1), typed);
+
+        // Assert
+        assert!(replaced.is_ok(), "{case}: {replaced:?}");
+        assert_eq!(result_of(&model), (expected.to_owned(), carets.to_vec()), "{case}");
+        assert_eq!(model.selections().primary_index(), 1, "{case}");
+        assert!(model.undo().is_ok(), "{case}");
+        assert_eq!((model.snapshot().to_text().as_str(), model.can_undo()), (text, false), "{case}: one step");
+    }
+}
+
+/// Hostile input: what is said to be composed is not in the text.
+#[test]
+fn replace_composed_when_the_text_ends_before_should_fail_and_change_nothing() {
+    // Arrange
+    let mut model = overwriting("ab", &[(0, 0)]);
+    let beyond = [Selection::new(ByteOffset::new(0), ByteOffset::new(1)), Selection::new(ByteOffset::new(7), ByteOffset::new(9))];
+
+    // Act
+    let replaced = model.replace_composed(&Selections::from_selections(beyond, 0), "x");
+
+    // Assert
+    assert!(matches!(replaced, Err(EditorError::EditRejected { .. })), "{replaced:?}");
+    assert_eq!(model.snapshot().to_text(), "ab");
 }

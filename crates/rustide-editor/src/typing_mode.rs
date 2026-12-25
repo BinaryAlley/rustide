@@ -2,9 +2,9 @@
 
 use std::ops::Range;
 
-use rustide_text::{ByteOffset, TextSnapshot, TextVersion};
+use rustide_text::{ByteOffset, TextEdit, TextSnapshot, TextVersion};
 
-use crate::{EditorModel, Selection, caret_navigation::next_boundary};
+use crate::{EditorError, EditorModel, Selection, Selections, caret_navigation::next_boundary, undo_history::EditRecord};
 
 /// What a typed character does to the one behind the caret (OVERWRITE-010).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -48,6 +48,31 @@ impl EditorModel {
             end = character_end_in_line(&snapshot, end);
         }
         end
+    }
+
+    /// Puts `text` in the place of what an input method composed at several carets, each of `composed`, and leaves a caret behind each, as one step to undo.
+    /// While overwriting, it takes the place of as many characters behind that as it has too, but of nothing at the next caret (OVERWRITE-011, OVERWRITE-015).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EditorError::EditRejected`] when the buffer rejects the edit.
+    pub fn replace_composed(&mut self, composed: &Selections, text: &str) -> Result<(), EditorError> {
+        let text = self.line_ending().apply_to(text);
+        let next_starts = composed.all().skip(1).map(|next| next.start()).chain([self.snapshot().length()]);
+        let (mut edits, mut carets) = (Vec::with_capacity(composed.count()), Vec::with_capacity(composed.count()));
+        let (mut removed, mut inserted) = (0_usize, 0_usize);
+        for (range, next_start) in composed.all().map(|selection| selection.range()).zip(next_starts) {
+            let end = match self.typing_mode() {
+                TypingMode::Inserting => range.end,
+                TypingMode::Overwriting => self.end_overwritten_by(range.end, &text).min(next_start),
+            };
+            inserted = inserted.saturating_add(text.len());
+            carets.push(Selection::caret(ByteOffset::new(range.start.get().saturating_add(inserted).saturating_sub(removed))));
+            removed = removed.saturating_add(end.get().saturating_sub(range.start.get()));
+            edits.push(TextEdit::new(range.start..end, text.clone()));
+        }
+        let after = Selections::from_selections(carets, composed.primary_index());
+        self.apply_edits(edits, EditRecord::step("Typing"), |_| after)
     }
 }
 

@@ -7,7 +7,7 @@ use gpui::{
     AnyElement, App, Context, InteractiveElement as _, IntoElement as _, ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div,
 };
 use rustide_commands::{CommandArguments, CommandId};
-use rustide_editor::{EditorModel, Selection, TypingMode, visual_column};
+use rustide_editor::{EditorModel, Selection, Selections, TypingMode, visual_column};
 use rustide_text::ByteOffset;
 use rustide_theme::Theme;
 use rustide_user_interface::{CommandDispatcher, Setting, TooltipView, text_width, to_color, to_pixels};
@@ -38,9 +38,27 @@ impl EditorView {
     ///
     /// Returns why the text could not be typed.
     pub(crate) fn type_from_platform(&mut self, text: &str, is_composing: bool, context: &mut Context<'_, Self>) -> Result<(), String> {
+        self.with_mode_of_platform(is_composing, |view| {
+            view.run_action(EditorAction::Edit(EditAction::InsertText), &CommandArguments::default().with("text", text), context)
+        })
+    }
+
+    /// Puts `text` of an input method in the place of `composed`, what it composed at each of several carets. While it `is_composing`, nothing behind that is
+    /// replaced (OVERWRITE-011, OVERWRITE-015).
+    ///
+    /// # Errors
+    ///
+    /// Returns why the text could not be typed.
+    pub(crate) fn replace_composed(&mut self, composed: &Selections, text: &str, is_composing: bool, context: &mut Context<'_, Self>) -> Result<(), String> {
+        self.check_access(context)?;
+        self.with_mode_of_platform(is_composing, |view| view.change_and_follow(context, |model| model.replace_composed(composed, text)))
+    }
+
+    /// Lets `work` type what an input method gives, which inserts while the method `is_composing`.
+    fn with_mode_of_platform(&mut self, is_composing: bool, work: impl FnOnce(&mut Self) -> Result<(), String>) -> Result<(), String> {
         let mode = self.model().map(EditorModel::typing_mode).filter(|_| is_composing);
         self.set_typing_mode(mode.map(|_| TypingMode::Inserting));
-        let typed = self.run_action(EditorAction::Edit(EditAction::InsertText), &CommandArguments::default().with("text", text), context);
+        let typed = work(self);
         self.set_typing_mode(mode);
         typed
     }

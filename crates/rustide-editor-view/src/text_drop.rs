@@ -105,7 +105,7 @@ fn move_between(source: &Entity<EditorView>, target: &Entity<EditorView>, drop: 
     let text = source.read(app).model().map_or_default(|model| model.copy().text);
     target.update(app, |view, context| view.take_drop(drop, context, |model| model.drop_text(&text, &[], drop.place, drop.transfer)))?;
     match drop.transfer {
-        TextTransfer::Move => source.update(app, |view, context| view.change_by_drop(context, EditorModel::remove_moved_text)),
+        TextTransfer::Move => source.update(app, |view, context| view.change_and_follow(context, EditorModel::remove_moved_text)),
         TextTransfer::Copy => Ok(()),
     }
 }
@@ -164,11 +164,19 @@ impl EditorView {
         if self.has_keyboard_inside() {
             self.set_keyboard_inside(false, context);
         }
-        self.change_by_drop(context, put)
+        self.change_and_follow(context, put)
     }
 
     /// Lets `change` change the text and brings everything up to date that follows it.
-    fn change_by_drop(&mut self, context: &mut Context<'_, Self>, change: impl FnOnce(&mut EditorModel) -> Result<(), EditorError>) -> Result<(), String> {
+    ///
+    /// # Errors
+    ///
+    /// Returns why the text cannot be changed.
+    pub(crate) fn change_and_follow(
+        &mut self,
+        context: &mut Context<'_, Self>,
+        change: impl FnOnce(&mut EditorModel) -> Result<(), EditorError>,
+    ) -> Result<(), String> {
         let model = self.model_to_change(context)?;
         let version = model.version();
         change(model).map_err(|error| error.to_string())?;

@@ -3,7 +3,7 @@
 use std::fs;
 
 use gpui::{Context, Entity, EntityInputHandler as _, TestAppContext, Window};
-use rustide_editor::{Selection, TypingMode};
+use rustide_editor::{Selection, Selections, TypingMode};
 use rustide_text::ByteOffset;
 use rustide_theme::Theme;
 use rustide_user_interface::{ActiveTheme, StatusMessage};
@@ -31,6 +31,13 @@ fn open(context: &TestAppContext, text: &str, mode: TypingMode) -> Result<(Entit
     context.run_until_parked();
     context.update(|app| editor.update(app, |view, _| view.model_mut().map(|model| model.set_typing_mode(mode))))?;
     Ok((editor, folder))
+}
+
+/// Composes each of `texts` in the place of the one before it, as an input method does while keys are pressed.
+fn compose(view: &mut EditorView, texts: &[&str], window: &mut Window, context: &mut Context<'_, EditorView>) {
+    for text in texts {
+        view.replace_and_mark_text_in_range(None, text, None, window, context);
+    }
 }
 
 /// Covers OVERWRITE-015: what is composed only pushes the text away; the finished text goes over as many characters as it has, and not over a line break.
@@ -162,5 +169,70 @@ fn text_input_when_composing_at_the_indentation_of_an_empty_line_should_keep_the
         // Assert
         let text = editor.read_with(window, |view, _| view.model().map(|model| model.snapshot().to_text())).unwrap_or_default();
         assert_eq!(text, "    abc\n    \u{304b}\n", "{mode:?}");
+    }
+}
+
+/// Covers OVERWRITE-011 and OVERWRITE-015: what is composed at several carets is one text for all of them, which is replaced at each until it is finished.
+#[test]
+fn text_input_when_composing_at_several_carets_should_change_the_text_at_each() {
+    let steps: [(&str, TypingMode, [usize; 2], Steps, &str); 6] = [
+        ("growing", TypingMode::Inserting, [0, 3], |view, window, context| compose(view, &["k", "ka"], window, context), "kaabckadef"),
+        ("giving up", TypingMode::Overwriting, [0, 3], |view, window, context| compose(view, &["ka", "k", ""], window, context), "abcdef"),
+        (
+            "selecting a part of it",
+            TypingMode::Inserting,
+            [0, 3],
+            |view, window, context| {
+                view.replace_and_mark_text_in_range(None, "ka", Some(1..2), window, context);
+                view.unmark_text(window, context);
+                view.replace_text_in_range(None, "x", window, context);
+            },
+            "kxabckxdef",
+        ),
+        (
+            "finishing while inserting",
+            TypingMode::Inserting,
+            [0, 3],
+            |view, window, context| {
+                compose(view, &["k", "ka"], window, context);
+                view.replace_text_in_range(None, "\u{304b}", window, context);
+            },
+            "\u{304b}abc\u{304b}def",
+        ),
+        (
+            "finishing while overwriting",
+            TypingMode::Overwriting,
+            [0, 3],
+            |view, window, context| {
+                compose(view, &["k", "ka"], window, context);
+                view.replace_text_in_range(None, "\u{304b}", window, context);
+            },
+            "\u{304b}bc\u{304b}ef",
+        ),
+        (
+            "finishing with more than there is up to the next caret",
+            TypingMode::Overwriting,
+            [0, 1],
+            |view, window, context| {
+                compose(view, &["k"], window, context);
+                view.replace_text_in_range(None, "xy", window, context);
+            },
+            "xyxydef",
+        ),
+    ];
+    for (case, mode, carets, work, expected) in steps {
+        // Arrange
+        let mut context = TestAppContext::single();
+        let (editor, _folder) = open(&context, "abcdef", mode).expect("the file opens");
+        let selections = Selections::from_selections(carets.map(|offset| Selection::caret(ByteOffset::new(offset))), 1);
+        context.update(|app| editor.update(app, |view, _| view.model_mut().map(|model| model.set_selections(&selections)))).expect("the text is open");
+        let window = context.add_empty_window();
+
+        // Act
+        window.update(|window, app| editor.update(app, |view, view_context| work(view, window, view_context)));
+
+        // Assert
+        let text = editor.read_with(window, |view, _| view.model().map(|model| model.snapshot().to_text())).unwrap_or_default();
+        assert_eq!(text, expected, "{case}");
     }
 }
