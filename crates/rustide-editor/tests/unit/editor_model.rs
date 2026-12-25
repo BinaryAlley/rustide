@@ -8,9 +8,9 @@ use rustide_syntax::{Classification, ClassificationUpdate, ClassifiedSpan};
 use rustide_text::{Bias, ByteOffset, LineEnding, LineIndex, ReversibleEdits, TextChange, TextEdit, TextError, TextVersion};
 
 use crate::{
-    BraceStructureProvider, BracketPair, CommentAction, CopiedText, DisplayRow, EditorModel, EditorSettings, Indentation, LetterCase, Movement,
-    NavigationMember, NavigationOutline, NavigationType, OpeningBraceStyle, PaneCarets, RegionIndex, Selection, SelectionMode, Selections, StructureProvider,
-    VirtualSpace, ZoomLevel, editor_model::moved_before_insertions, text_columns,
+    BraceStructureProvider, BracketPair, CommentAction, CopiedText, DisplayRow, EditorModel, EditorSettings, Indentation, InvisibleCharacters, LetterCase,
+    Movement, NavigationMember, NavigationOutline, NavigationType, OpeningBraceStyle, PaneCarets, RegionIndex, Selection, SelectionMode, Selections,
+    StructureProvider, VirtualSpace, ZoomLevel, editor_model::moved_before_insertions, text_columns,
 };
 
 /// A change of the text while a pane's carets are kept: what the case is called, the start and the end of the text that is replaced, what replaces it, and
@@ -3824,4 +3824,23 @@ fn put_formatting_when_the_caret_is_on_an_empty_line_should_put_it_at_the_indent
             assert_eq!(editor.selection(), caret(expected.len()), "{case}");
         }
     }
+}
+
+/// Covers INVISCHAR-040 and EDITOR-103: a corner of a rectangle past the end of its line stays as far from that when placeholders are switched on and off.
+#[test]
+fn extend_column_selection_when_a_corner_is_past_the_end_of_a_line_should_keep_it_as_far_from_that() {
+    // Arrange: the first line has three columns without placeholders.
+    let mut model = EditorModel::new("a\u{200b}b\nabcdefghij", LineEnding::LineFeed, EditorSettings::default());
+    model.select_column_rectangle((LineIndex::new(0), 7), (LineIndex::new(1), 2));
+    let mut spaces = Vec::new();
+
+    for is_shown in [true, false] {
+        // Act
+        model.show_invisible_characters(InvisibleCharacters { should_show_zero_width: is_shown, ..InvisibleCharacters::default() });
+        model.extend_column_selection(Movement::Right);
+        spaces.extend(model.selections().virtual_spaces().next().map(|space| space.anchor));
+    }
+
+    // Assert
+    assert_eq!(spaces, [4, 4]);
 }

@@ -504,12 +504,14 @@ impl EditorModel {
     pub fn extend_column_selection(&mut self, movement: Movement) {
         let snapshot = self.buffer.snapshot();
         let layout = self.settings.column_layout();
-        let mut column = self.column_selection.unwrap_or_else(|| {
+        let under_way = self.column_selection.map(|column| column.laid_out(&snapshot, layout));
+        let mut column = under_way.unwrap_or_else(|| {
             let primary = self.selection();
             let anchor = (snapshot.line_of(primary.anchor), visual_column(&snapshot, primary.anchor, layout));
-            ColumnSelection { anchor, head: (snapshot.line_of(primary.head), ColumnEdge::At(visual_column(&snapshot, primary.head, layout))) }
+            let head = (snapshot.line_of(primary.head), ColumnEdge::At(visual_column(&snapshot, primary.head, layout)));
+            ColumnSelection { anchor, head, layout }
         });
-        column.head = column.moved_head(movement, &snapshot, layout);
+        column.head = column.moved_head(movement, &snapshot);
         self.select_column(column.anchor, column.head);
         self.column_selection = Some(column);
     }
@@ -519,7 +521,7 @@ impl EditorModel {
     /// end, at the rectangle's columns (EDITOR-116).
     pub fn select_column_rectangle(&mut self, anchor: (LineIndex, usize), head: (LineIndex, usize)) {
         self.select_column(anchor, (head.0, ColumnEdge::At(head.1)));
-        self.column_selection = Some(ColumnSelection { anchor, head: (head.0, ColumnEdge::At(head.1)) });
+        self.column_selection = Some(ColumnSelection { anchor, head: (head.0, ColumnEdge::At(head.1)), layout: self.settings.column_layout() });
     }
 
     /// Replaces each selection with `text`, as typing does; typed characters join one undo step until a caret moves.
@@ -2548,11 +2550,32 @@ pub(crate) struct ColumnSelection {
     anchor: (LineIndex, usize),
     /// The line and column of its moving corner.
     head: (LineIndex, ColumnEdge),
+    /// How many columns the characters took when these columns were counted.
+    layout: ColumnLayout,
 }
 
 impl ColumnSelection {
+    /// Returns the rectangle with both corners at the same characters when these take as many columns as `layout` says (INVISCHAR-040). A corner past the end
+    /// of its line stays as far from that.
+    fn laid_out(self, snapshot: &TextSnapshot, layout: ColumnLayout) -> Self {
+        if self.layout == layout {
+            return self;
+        }
+        let laid_out = |line: LineIndex, column: usize| {
+            let end = snapshot.line_end(line).unwrap_or_else(|| snapshot.length());
+            let past_end = column.saturating_sub(visual_column(snapshot, end, self.layout));
+            visual_column(snapshot, offset_at_visual_column(snapshot, line, column, self.layout), layout).saturating_add(past_end)
+        };
+        let edge = match self.head.1 {
+            ColumnEdge::At(column) => ColumnEdge::At(laid_out(self.head.0, column)),
+            ColumnEdge::LineEnd => ColumnEdge::LineEnd,
+        };
+        Self { anchor: (self.anchor.0, laid_out(self.anchor.0, self.anchor.1)), head: (self.head.0, edge), layout }
+    }
+
     /// Returns the moving corner moved by `movement`.
-    fn moved_head(self, movement: Movement, snapshot: &TextSnapshot, layout: ColumnLayout) -> (LineIndex, ColumnEdge) {
+    fn moved_head(self, movement: Movement, snapshot: &TextSnapshot) -> (LineIndex, ColumnEdge) {
+        let layout = self.layout;
         let (line, edge) = self.head;
         let column = match edge {
             ColumnEdge::At(column) => column,
