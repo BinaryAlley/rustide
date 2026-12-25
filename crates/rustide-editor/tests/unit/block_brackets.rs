@@ -16,6 +16,9 @@ use crate::{
 /// An edit of a line: the bytes that go and how many come.
 type Edit = (Range<usize>, usize);
 
+/// A line that was edited: what the case is called, the edits, and where its three brackets are then.
+type EditedLine = (&'static str, &'static [Edit], [Option<usize>; 3]);
+
 /// Returns the brackets of a block with one line for each of `lines`, all of whose characters are punctuation, after `edits` of its second line.
 fn edited(lines: &[&str], edits: &[Edit]) -> EarlierBrackets {
     let snapshot = TextSnapshot::new(&lines.join("\n"), TextVersion::default());
@@ -35,7 +38,7 @@ fn edited(lines: &[&str], edits: &[Edit]) -> EarlierBrackets {
 /// Covers BRACKET-031: a bracket is found where the edits have moved it, and not when it was deleted. Other lines stay as they are.
 #[test]
 fn bracket_at_when_the_line_was_edited_should_find_the_bracket_where_it_is_now() {
-    let cases: [(&str, &[Edit], [Option<usize>; 3]); 7] = [
+    let cases: [EditedLine; 7] = [
         ("not edited", &[], [Some(0), Some(2), Some(4)]),
         ("inserted before all", &[(0..0, 3)], [Some(3), Some(5), Some(7)]),
         ("inserted behind the first", &[(1..1, 2)], [Some(0), Some(4), Some(6)]),

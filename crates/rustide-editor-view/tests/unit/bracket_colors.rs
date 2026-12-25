@@ -238,7 +238,7 @@ fn classify_when_a_line_is_very_long_should_find_its_brackets_in_the_background(
     // Arrange
     let mut context = TestAppContext::single();
     let editor = open_text(&context, &"()".repeat(200_000)).expect("the file opens");
-    let is_found = |context: &TestAppContext| editor.read_with(context, |view, _| view.model().is_some_and(|model| model.brackets_to_find().is_none()));
+    let is_found = |app: &TestAppContext| editor.read_with(app, |view, _| view.model().is_some_and(|model| model.brackets_to_find().is_none()));
     let at_first = is_found(&context);
 
     // Act

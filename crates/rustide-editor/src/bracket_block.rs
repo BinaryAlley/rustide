@@ -112,7 +112,9 @@ impl Balances {
     /// Returns how `brackets` balance.
     fn of_all(brackets: &[Bracket]) -> Self {
         let mut balances = Self::default();
-        brackets.iter().for_each(|bracket| balances.push(*bracket));
+        for bracket in brackets {
+            balances.push(*bracket);
+        }
         balances
     }
 
@@ -228,7 +230,9 @@ impl BracketBlock {
     /// Returns how the brackets of the block before the one with the index `index` balance.
     pub(crate) fn balances_before(&self, index: usize) -> Balances {
         let (mut balances, others) = self.rest_before(index);
-        others.iter().for_each(|bracket| balances.push(*bracket));
+        for bracket in others {
+            balances.push(*bracket);
+        }
         balances
     }
 

@@ -293,7 +293,7 @@ fn levels_on_when_only_a_part_of_a_line_is_asked_for_should_give_what_it_has_in_
     let line = format!("{{{}{}]", "([<>)] ".repeat(60), "(".repeat(150));
     let text = format!("({line}\n)");
     let editor = document(&text);
-    let whole: Vec<(usize, usize)> = levels_of(&text).into_iter().filter(|(line, ..)| *line == 0).map(|(_, offset, level)| (offset, level)).collect();
+    let whole: Vec<(usize, usize)> = levels_of(&text).into_iter().filter(|(index, ..)| *index == 0).map(|(_, offset, level)| (offset, level)).collect();
 
     for offsets in [0..text.len(), 0..1, 100..101, 63..190, 400..600, 500..usize::MAX, 9..9, 10_000..10_001] {
         // Act
@@ -363,7 +363,7 @@ fn levels_on_when_a_very_long_line_is_classified_again_should_keep_the_levels_me
     color(&mut editor);
 
     // Assert
-    assert!(!before.is_empty());
+    assert!(before.len() > 5, "the brackets were found: {before:?}");
     assert_eq!((levels_in_line(&editor, 0..100), editor.brackets_to_find().is_some()), (before, true));
 }
 

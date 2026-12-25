@@ -12,7 +12,9 @@ fn block(text: &str) -> BracketBlock {
 /// Returns the balances of `brackets`, one after another.
 fn balances(brackets: &[Bracket]) -> Balances {
     let mut balances = Balances::default();
-    brackets.iter().for_each(|bracket| balances.push(*bracket));
+    for bracket in brackets {
+        balances.push(*bracket);
+    }
     balances
 }
 

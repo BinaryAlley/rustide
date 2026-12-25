@@ -186,10 +186,11 @@ impl ClassificationMap {
     fn keep_brackets(&mut self, kept: Vec<KeptBrackets>, snapshot: &TextSnapshot) {
         for KeptBrackets { index, first_line, line_count, brackets } in kept {
             let is_same = self.starts.get(index) == Some(&first_line) && self.blocks.get(index).is_some_and(|block| block.lines.len() == line_count);
-            if is_same && self.has_much_text(index, snapshot) {
-                if let Some(block) = self.blocks.get_mut(index).and_then(Arc::get_mut) {
-                    block.earlier = Some(brackets);
-                }
+            if is_same
+                && self.has_much_text(index, snapshot)
+                && let Some(block) = self.blocks.get_mut(index).and_then(Arc::get_mut)
+            {
+                block.earlier = Some(brackets);
             }
         }
     }
