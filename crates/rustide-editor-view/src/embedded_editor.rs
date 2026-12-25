@@ -283,7 +283,7 @@ impl EditorView {
     ///
     /// # Errors
     ///
-    /// Returns why nothing was embedded: the text of this editor is not open.
+    /// Returns why nothing was embedded: the text of this editor is not open, or a box has to stay ([`crate::EmbeddedBox::finish`]).
     pub fn embed(&mut self, embedded: EmbeddedEditor, context: &mut Context<'_, Self>) -> Result<(), String> {
         let line = embedded.line;
         self.embed_part(EmbeddedPart::Editor(embedded), line, context)
@@ -293,10 +293,14 @@ impl EditorView {
     ///
     /// # Errors
     ///
-    /// Returns why nothing was embedded: the text of this editor is not open.
+    /// Returns why nothing was embedded: the text of this editor is not open, or a box has to stay. Everything is as it was then.
     pub(crate) fn embed_part(&mut self, embedded: EmbeddedPart, line: LineIndex, context: &mut Context<'_, Self>) -> Result<(), String> {
         let metrics = ActiveTheme::of(context).metrics;
         let visibility = self.visibility();
+        self.model_mut()?;
+        if let Some(finish) = self.embedded_box().and_then(|known| known.finish.clone()) {
+            finish(context)?;
+        }
         let model = self.model_mut()?;
         let below = line.min(model.snapshot().last_line());
         model.set_row_gap(Some((below, rows_to_hold(embedded.height(), &metrics, RowSize::of(model)))));

@@ -78,7 +78,7 @@ const CAN_RUN_CODE: AgentAccess =
 const WAITS_FOR_HIDDEN: &str = "Only the user can change what this breakpoint waits for.";
 
 /// Changes one part of the settings of a breakpoint.
-type SettingsChange = Box<dyn Fn(&mut BreakpointSettings)>;
+pub(crate) type SettingsChange = Box<dyn Fn(&mut BreakpointSettings)>;
 
 /// Returns, for the arguments of a command, how it changes the settings of a breakpoint, or why it cannot.
 type ReadChange = fn(&CommandArguments, &BreakpointCommandContext, &App) -> Result<SettingsChange, String>;
@@ -102,7 +102,7 @@ const fn optional(name: &'static str, description: &'static str) -> CommandParam
 /// # Errors
 ///
 /// Returns why they make no sense.
-fn read_conditions(arguments: &CommandArguments, _: &BreakpointCommandContext, _: &App) -> Result<SettingsChange, String> {
+pub(crate) fn read_conditions(arguments: &CommandArguments) -> Result<SettingsChange, String> {
     let expression = match (arguments.get(EXPRESSION.name), arguments.get(WHEN.name)) {
         (Some(text), when) => {
             let kind = when.map_or(Some(ExpressionKind::IsTrue), ExpressionKind::named).ok_or("The expression can hold when it isTrue or hasChanged.")?;
@@ -131,7 +131,7 @@ fn read_conditions(arguments: &CommandArguments, _: &BreakpointCommandContext, _
 /// # Errors
 ///
 /// Returns why it makes no sense.
-fn read_action(arguments: &CommandArguments, _: &BreakpointCommandContext, _: &App) -> Result<SettingsChange, String> {
+pub(crate) fn read_action(arguments: &CommandArguments) -> Result<SettingsChange, String> {
     let should_go_on = is_true(arguments, CONTINUE.name)?;
     let action = match arguments.get(MESSAGE.name) {
         Some(text) => {
@@ -254,8 +254,10 @@ pub(crate) fn register_condition_commands(
     documents: &Entity<DocumentWell>,
 ) -> Result<(), RegistrationError> {
     let commands: [(Command, &'static [CommandParameter], ReadChange); 4] = [
-        (Command::new(SET_CONDITIONS, "Set Breakpoint Conditions").with_agent_access(RUNS_CODE), CONDITION_PARAMETERS, read_conditions),
-        (Command::new(SET_ACTION, "Set Breakpoint Message").with_agent_access(RUNS_CODE), ACTION_PARAMETERS, read_action),
+        (Command::new(SET_CONDITIONS, "Set Breakpoint Conditions").with_agent_access(RUNS_CODE), CONDITION_PARAMETERS, |arguments, _, _| {
+            read_conditions(arguments)
+        }),
+        (Command::new(SET_ACTION, "Set Breakpoint Message").with_agent_access(RUNS_CODE), ACTION_PARAMETERS, |arguments, _, _| read_action(arguments)),
         (Command::new(SET_ONCE_HIT, "Disable Breakpoint Once Hit").with_agent_access(CAN_RUN_CODE), ONCE_HIT_PARAMETERS, read_once_hit),
         (Command::new(SET_DEPENDENCY, "Set Breakpoint to Wait For").with_agent_access(CAN_RUN_CODE), DEPENDENCY_PARAMETERS, read_dependency),
     ];

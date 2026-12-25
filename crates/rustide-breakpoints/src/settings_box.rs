@@ -2,7 +2,7 @@
 //! what becomes of it; `settings_box_input.rs` has the pointer and the keys, and `settings_box_view.rs` the drawing.
 //!
 //! The box keeps nothing of the breakpoint itself: it shows what the breakpoint has and changes it only with the commands of `condition_commands.rs`, which
-//! agents run too. What it does keep is what the user is typing.
+//! agents run too, or with what these do where no command can run. What it does keep is what the user is typing.
 
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc, time::Duration};
 
@@ -18,7 +18,7 @@ use rustide_workspace::would_wait_for_itself;
 use crate::{
     box_control::{BoxControl, BoxFocus, BoxList},
     breakpoint_target::file_name,
-    condition_commands::{CONTINUE, MESSAGE, ON, SET_ACTION, SET_CONDITIONS, SET_DEPENDENCY, SET_ONCE_HIT},
+    condition_commands::{CONTINUE, MESSAGE, ON, SET_ACTION, SET_CONDITIONS, SET_DEPENDENCY, SET_ONCE_HIT, SettingsChange, read_action, read_conditions},
     condition_row::{ConditionComparison, ConditionKind, ConditionRow},
     row_argument::RowArgument,
     settings_box_input::OpenList,
@@ -141,9 +141,14 @@ pub(crate) struct SettingsBox {
     pub(crate) places: Rc<RefCell<BTreeMap<BoxList, Bounds<Pixels>>>>,
     /// What takes a text over that loses the focus, with the window that it watches.
     pub(crate) focus_watch: Option<(AnyWindowHandle, [Subscription; 2])>,
-    /// The subscriptions to the breakpoints, the theme, the settings and the text boxes.
-    _subscriptions: [Subscription; 5],
+    /// Whether something else is taking the place of the box, its document closes or Rustide ends, when no command can run for it.
+    is_going: bool,
+    /// The subscriptions to the breakpoints, the theme, the settings, the text boxes and the end of the editor.
+    _subscriptions: [Subscription; 6],
 }
+
+/// Returns, for the arguments of a command, how it changes the settings of a breakpoint, or why it cannot.
+type ReadPart = fn(&CommandArguments) -> Result<SettingsChange, String>;
 
 /// Runs `command` with `arguments`, which changes the breakpoint.
 ///
@@ -155,11 +160,6 @@ fn run_setting(command: CommandId, arguments: &CommandArguments, app: &mut App) 
         CommandOutcome::Failed { message } | CommandOutcome::NotImplemented { message } => Err(message),
         CommandOutcome::Completed | CommandOutcome::Started { .. } | CommandOutcome::Asked { .. } | CommandOutcome::Unknown => Ok(()),
     }
-}
-
-/// Returns `problem` for the row whose text caused it. One that an agent caused marks nothing that the user typed.
-fn problem_of(problem: &str, app: &App) -> Option<String> {
-    (!matches!(CommandDispatcher::origin(app), CommandOrigin::Agent(_))).then(|| problem.to_owned())
 }
 
 impl SettingsBox {
@@ -175,6 +175,7 @@ impl SettingsBox {
             context.observe_global::<SettingsRegistry>(|_, observer_context| observer_context.notify()),
             context.subscribe(&condition_field, |this, _, event: &TextFieldEvent, field_context| this.follow_condition_text(event, field_context)),
             context.subscribe(&message_field, |this, _, event: &TextFieldEvent, field_context| this.follow_message_text(event, field_context)),
+            context.observe_release(editor, |this, _, release_context| this.finish_for_good(release_context)),
         ];
         Self {
             id,
@@ -191,6 +192,7 @@ impl SettingsBox {
             list: None,
             places: Rc::default(),
             focus_watch: None,
+            is_going: false,
             _subscriptions: subscriptions,
         }
     }
@@ -407,7 +409,7 @@ impl SettingsBox {
         if let Some(rows) = self.conditions_to_save(context)
             && let Err(problem) = self.save_conditions(&rows, SavedPart::Condition(kind), context)
         {
-            let marked = problem_of(&problem, context);
+            let marked = self.problem_of(&problem, context);
             if let Some(refused) = &mut self.condition {
                 refused.problem = marked;
             }
@@ -431,7 +433,7 @@ impl SettingsBox {
         if let Some((text, should_go_on)) = self.message_to_save(context)
             && let Err(problem) = self.save_message(&text, should_go_on, context)
         {
-            let marked = problem_of(&problem, context);
+            let marked = self.problem_of(&problem, context);
             if let Some(refused) = &mut self.message {
                 refused.problem = marked;
             }
@@ -466,13 +468,58 @@ impl SettingsBox {
         Ok(())
     }
 
+    /// Does what [`Self::finish`] does for something that is about to take the place of the box in its editor. What the user typed is the user's, whoever
+    /// wants the place (BREAKPOINT-104).
+    ///
+    /// # Errors
+    ///
+    /// Returns why a text makes no sense. The box has to stay then.
+    pub(crate) fn finish_for_another(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
+        self.is_going = true;
+        let finished = self.finish(context);
+        self.is_going = false;
+        finished
+    }
+
+    /// Takes over what is edited, because the document closes or Rustide ends. A text that makes no sense is dropped (BREAKPOINT-098).
+    pub(crate) fn finish_for_good(&mut self, context: &mut Context<'_, Self>) {
+        self.is_going = true;
+        for taken in [self.take_condition(context), self.take_message(context)] {
+            if let Err(message) = taken {
+                tracing::debug!(message, "a text in the settings of a breakpoint was dropped");
+            }
+        }
+    }
+
+    /// Returns `problem` for the row whose text caused it. One that an agent's command caused marks nothing that the user typed.
+    fn problem_of(&self, problem: &str, app: &App) -> Option<String> {
+        (self.is_going || !matches!(CommandDispatcher::origin(app), CommandOrigin::Agent(_))).then(|| problem.to_owned())
+    }
+
+    /// Changes the breakpoint as `command` with `arguments` does, which finds in them what `read` returns. While the box is going that is done without the
+    /// command: its editor may be in use, and an ending Rustide runs none.
+    ///
+    /// # Errors
+    ///
+    /// Returns why nothing has changed.
+    fn save(&self, command: CommandId, read: ReadPart, arguments: &CommandArguments, app: &mut App) -> Result<(), String> {
+        if !self.is_going {
+            return run_setting(command, arguments, app);
+        }
+        let change = read(arguments)?;
+        let mut settings = self.listed(app).ok_or(NO_BREAKPOINT)?.breakpoint.settings.clone();
+        change(&mut settings);
+        let id = self.id;
+        self.service.update(app, |service, context| service.set_settings(vec![(id, settings)], context)).map_err(|error| error.to_string())
+    }
+
     /// Makes `rows` all conditions of the breakpoint, and says so behind `part`.
     ///
     /// # Errors
     ///
     /// Returns what the command said when it changed nothing.
     fn save_conditions(&mut self, rows: &[ConditionRow], part: SavedPart, context: &mut Context<'_, Self>) -> Result<(), String> {
-        run_setting(SET_CONDITIONS, &ConditionRow::add_to(rows, self.arguments(context)?), context)?;
+        self.save(SET_CONDITIONS, read_conditions, &ConditionRow::add_to(rows, self.arguments(context)?), context)?;
         self.say_saved(part, context);
         Ok(())
     }
@@ -484,7 +531,7 @@ impl SettingsBox {
     /// Returns what the command said when it changed nothing.
     fn save_message(&mut self, text: &str, should_go_on: bool, context: &mut Context<'_, Self>) -> Result<(), String> {
         let arguments = self.arguments(context)?.with(MESSAGE.name, text).with(CONTINUE.name, should_go_on.to_string());
-        run_setting(SET_ACTION, &arguments, context)?;
+        self.save(SET_ACTION, read_action, &arguments, context)?;
         self.say_saved(SavedPart::Message, context);
         Ok(())
     }

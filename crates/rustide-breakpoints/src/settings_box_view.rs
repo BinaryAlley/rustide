@@ -6,7 +6,7 @@ use gpui::{
     AnyElement, App, Context, Div, ElementId, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, Window, canvas, div, prelude::FluentBuilder as _, transparent_black,
 };
-use rustide_editor_view::{EmbeddedBox, EmbeddedStrip, EmbeddedTabButton, embedded_strip_row, embedded_tab};
+use rustide_editor_view::{EmbeddedBox, EmbeddedBoxFinisher, EmbeddedStrip, EmbeddedTabButton, embedded_strip_row, embedded_tab};
 use rustide_text::LineIndex;
 use rustide_theme::{LogicalPixels, Theme};
 use rustide_user_interface::{
@@ -59,12 +59,15 @@ impl SettingsBox {
             let tab = embedded_tab("breakpoint-box-tab", TITLE.into(), [close], window, strip_app);
             embedded_strip_row(&ActiveTheme::of(strip_app)).child(tab).into_any_element()
         });
+        let going = shown.downgrade();
+        let finish: EmbeddedBoxFinisher = Rc::new(move |app| going.upgrade().map_or(Ok(()), |open| open.update(app, Self::finish_for_another)));
         Some(EmbeddedBox {
             view: shown.clone().into(),
             focus_handle: this.focus.root.clone(),
             line: LineIndex::new(line.saturating_sub(1)),
             height: strip_height + 2.0 * theme.metrics.embedded_editor_frame.get() + this.content_height(&theme, app),
             strip: Some(EmbeddedStrip { height: strip_height, render }),
+            finish: Some(finish),
         })
     }
 

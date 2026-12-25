@@ -1,12 +1,15 @@
 //! Integration tests for the box Breakpoint Settings as a person uses it: its place, its rows, its lists and its keys (BREAKPOINT-012, BREAKPOINT-030,
 //! BREAKPOINT-031, BREAKPOINT-033, BREAKPOINT-036, BREAKPOINT-090 to BREAKPOINT-099, BREAKPOINT-103).
 
-use std::time::Duration;
+use std::{fs, time::Duration};
 
 use gpui::{Bounds, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, ScaledPixels, VisualTestContext};
 use rustide_commands::CommandOutcome;
+use rustide_editor_view::{EditorView, EmbeddedEditor};
+use rustide_text::LineIndex;
 use rustide_theme::Theme;
-use rustide_user_interface::to_color;
+use rustide_user_interface::{FileAccess, to_color};
+use rustide_workspace::SourcePosition;
 use serde_json::{Value, json};
 
 use crate::breakpoints_shell::{BreakpointsShell, draw, painted_count};
@@ -34,12 +37,36 @@ struct OpenShell {
 impl OpenShell {
     /// Sets it up.
     fn new() -> Result<Self, String> {
-        let mut shell = BreakpointsShell::new()?;
+        Ok(Self::of(BreakpointsShell::new()?))
+    }
+
+    /// Opens the window of `shell` and sets the breakpoints.
+    fn of(mut shell: BreakpointsShell) -> Self {
         for line in [4, 5, 7] {
             shell.run_at("debug.set-breakpoint", &shell.cart(), line);
         }
         let window = shell.open_window();
-        Ok(Self { shell, window })
+        Self { shell, window }
+    }
+
+    /// Embeds an editor in that of the document, as a peek view does, and draws what came of it.
+    ///
+    /// # Errors
+    ///
+    /// Returns why it was not embedded.
+    fn embed_editor(&mut self) -> Result<(), String> {
+        let (documents, path) = (self.shell.documents.clone(), self.shell.cart());
+        let embedded = self.shell.context.update(|app| {
+            let view = documents.read(app).active().map(|entry| entry.view().clone()).ok_or("no document is open")?;
+            let host = view.downcast::<EditorView>().map_err(|_| "the document shows no text")?;
+            host.update(app, |shown, context| {
+                let access = FileAccess::now(context);
+                let editor = shown.open_embedded(path, SourcePosition { line: 1, column: None }, access, context);
+                shown.embed(EmbeddedEditor { editor, line: LineIndex::new(0), height: 100.0, strip: None }, context)
+            })
+        });
+        draw(&mut self.window);
+        embedded
     }
 
     /// Runs the command `id` for the breakpoint on `line`, and draws what came of it.
@@ -754,6 +781,89 @@ fn box_when_another_one_is_opened_over_a_wrong_text_should_stay() {
     // Assert
     assert_eq!(open.part("line"), json!(5), "{outcome:?}");
     assert!(open.shell.status().contains("brace"), "status: {}", open.shell.status());
+}
+
+/// Covers BREAKPOINT-098: a document that closes takes the text of its box over first, and drops one that makes no sense without a question.
+#[test]
+fn box_when_its_document_closes_should_take_its_text_over_unless_it_makes_no_sense() {
+    // Arrange
+    let mut open = OpenShell::new().expect("the shell can be set up");
+
+    for (command, line, text, name, expected) in [
+        (CONDITIONS, 5, "isFull", "expression", json!("isFull")),
+        (ACTIONS, 5, "here", "message", json!("here")),
+        (ACTIONS, 7, "{total", "message", Value::Null),
+    ] {
+        // Act
+        open.open(command, line);
+        open.type_text(text);
+        // The user works in another program, so that the text does not lose the focus before.
+        open.window.deactivate_window();
+        let outcome = open.shell.run("window.close-document", &[]);
+        open.window.update(|window, _| window.activate_window());
+        draw(&mut open.window);
+
+        // Assert
+        assert_eq!((outcome, open.boxes().len()), (CommandOutcome::Completed, 0), "{text}");
+        assert_eq!(open.setting(line, name), expected, "{text}");
+        assert_eq!(open.shell.state("shell.question").get("id"), Some(&Value::Null), "{text}");
+    }
+}
+
+/// Covers BREAKPOINT-098: what takes the place of the box, as a peek view does, has its text taken over first.
+#[test]
+fn box_when_an_editor_takes_its_place_should_take_its_text_over() {
+    // Arrange
+    let mut open = OpenShell::new().expect("the shell can be set up");
+    open.open(CONDITIONS, 5);
+    open.type_text("isFull");
+
+    // Act
+    let result = open.embed_editor();
+
+    // Assert
+    assert_eq!((result, open.boxes().len()), (Ok(()), 0));
+    assert_eq!((open.setting(5, "expression"), open.setting(5, "when")), (json!("isFull"), json!("isTrue")));
+}
+
+/// Covers BREAKPOINT-098: with a text that makes no sense the box keeps its place, and the reason stands in it and is what the other one gets.
+#[test]
+fn box_when_an_editor_would_take_its_place_over_a_wrong_text_should_stay_and_say_why() {
+    // Arrange
+    let mut open = OpenShell::new().expect("the shell can be set up");
+    open.open(ACTIONS, 5);
+    open.type_text("{total");
+
+    // Act
+    let refused = open.embed_editor();
+
+    // Assert
+    assert!(refused.as_ref().is_err_and(|reason| reason.contains("brace")), "{refused:?}");
+    assert_eq!(open.part("line"), json!(5));
+    assert_eq!(open.part("message").get("problem").and_then(Value::as_str).map(str::to_owned), refused.err());
+    assert!(open.is_drawn("breakpoint-box-problem"));
+    assert_eq!(open.setting(5, "message"), Value::Null);
+}
+
+/// Covers BREAKPOINT-098: Rustide takes the text over before it ends, so that it is in the user's own file, and drops one that makes no sense.
+#[test]
+fn box_when_rustide_exits_should_have_its_text_in_the_file() {
+    for (text, is_kept) in [("here", true), ("{here", false)] {
+        // Arrange
+        let settings = tempfile::tempdir().expect("a temporary folder can be created");
+        let shell = BreakpointsShell::keeping_in(Some(settings.path().to_path_buf())).expect("the shell can be set up");
+        let mut open = OpenShell::of(shell);
+        open.open(ACTIONS, 5);
+        open.type_text(text);
+
+        // Act
+        open.shell.run("file.exit", &[]);
+
+        // Assert
+        let file = fs::read_to_string(settings.path().join("breakpoints.json")).expect("the breakpoints are kept");
+        assert!(file.contains("Cart.cs"), "{file}");
+        assert_eq!(file.contains("here"), is_kept, "{text}: {file}");
+    }
 }
 
 /// Covers BREAKPOINT-099: the location names the place, says whether the source must match while the option is on, and a click shows the statement.

@@ -208,7 +208,8 @@ those of [running-and-stepping.md](running-and-stepping.md).
   `file`, or of the active document, as BREAKPOINT-098 says. `debug.choose-breakpoint-condition` chooses in the lists of a row:
   `row` is the kind that it has, `expression` or `hitCount`; with `kind` it gets another one, and with `comparison`, which is
   `isTrue`, `hasChanged`, `equal`, `multiple` or `atLeast`, another comparison. Everything that the box saves goes through the commands of
-  BREAKPOINT-087, so whatever a person does there can be done with these alone.
+  BREAKPOINT-087, so whatever a person does there can be done with these alone. Only a text that is taken over because the box
+  goes (BREAKPOINT-098) is saved without one, in the same way, since an ending Rustide runs no command.
 - **BREAKPOINT-103** (stage 2) — **The state** `debug.breakpoint-settings` (decision) has `boxes`, the open ones: `file`, `line`,
   `character` and `location`; `rows`, how many rows of the document the box takes; `hasKeyboard`; `conditions`, each with
   `kind`, `comparison`, `text` and `isEditing`; `canAddCondition`; `message`, null or with `text`, `continue` and `isEditing`;

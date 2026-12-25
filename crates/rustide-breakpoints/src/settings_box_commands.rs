@@ -1,14 +1,14 @@
 //! The commands of the box Breakpoint Settings (BREAKPOINT-102, BREAKPOINT-104): those that open it, the one that closes it, and the one that chooses in its
 //! lists. What a breakpoint does is set with the commands of `condition_commands.rs`.
 
-use std::{path::Path, rc::Rc};
+use std::{path::Path, rc::Rc, time::Duration};
 
-use gpui::{App, AppContext as _, Entity};
+use gpui::{App, AppContext as _, Entity, Task};
 use rustide_commands::{AgentAccess, AgentPermission, Command, CommandArguments, CommandId, CommandParameter, ParameterKind, PermissionNeed};
 use rustide_editor_view::EditorView;
 use rustide_user_interface::{
-    BreakpointId, BreakpointService, CommandDispatcher, CommandHandler, DocumentEntry, DocumentWell, FileAccess, RUN_PROGRAMS, RegistrationError,
-    StatusMessage, ToolWindowInUse, open_at_place,
+    BreakpointId, BreakpointService, CommandDispatcher, CommandHandler, DocumentEntry, DocumentWell, ExitWork, FileAccess, RUN_PROGRAMS, RegistrationError,
+    StatusMessage, ToolWindowInUse, open_at_place, register_exit_work,
 };
 
 use crate::{
@@ -68,6 +68,9 @@ const CLOSES: AgentAccess = AgentAccess::DependsOnState { explanation: "It needs
 
 /// What a command says when there is no box that it could act on.
 const NO_BOX: &str = "No settings of a breakpoint are open in that document.";
+
+/// The longest time that an exiting Rustide waits until what was typed in the boxes is in the file of the breakpoints.
+const WRITING_PATIENCE: Duration = Duration::from_secs(5);
 
 /// What the commands of the box work on.
 #[derive(Debug, Clone)]
@@ -183,6 +186,15 @@ impl SettingsBoxes {
         Ok(())
     }
 
+    /// Takes over what is edited in every box, because Rustide ends, and returns what ends when the file of the breakpoints has it (BREAKPOINT-098).
+    fn finish_all(&self, app: &mut App) -> Task<Result<(), String>> {
+        let open: Vec<_> = self.documents.read(app).documents().into_iter().filter_map(|entry| box_in(entry, app)).collect();
+        for (_, shown) in open {
+            shown.update(app, SettingsBox::finish_for_good);
+        }
+        self.service.update(app, |service, context| service.finish(context))
+    }
+
     /// Returns what an agent needs to close the box that `arguments` name.
     fn needs_to_close(&self, arguments: &CommandArguments, app: &App) -> Vec<&'static AgentPermission> {
         let has_text = self.named(arguments, app).is_ok_and(|(_, shown)| shown.read(app).has_untaken_text(app));
@@ -226,7 +238,7 @@ fn embed(service: &Entity<BreakpointService>, id: BreakpointId, start: BoxStart,
     })
 }
 
-/// Registers the commands of the box, which act on `boxes`.
+/// Registers the commands of the box, which act on `boxes`, and what has to be done with open boxes before Rustide ends.
 ///
 /// # Errors
 ///
@@ -254,5 +266,7 @@ pub(crate) fn register_settings_box_commands(app: &mut App, boxes: &SettingsBoxe
     let choose = Command::new(CHOOSE, "Choose Breakpoint Condition").with_parameters(CHOICE_PARAMETERS).with_agent_access(CHOOSES);
     CommandDispatcher::register(app, choose, Some(Rc::new(move |arguments, run_app| chosen.choose(arguments, run_app))))?;
     CommandDispatcher::register(app, Command::new(SET_FILTER, "Set Breakpoint Filter").not_implemented(), None)?;
-    Ok(())
+    let finished = boxes.clone();
+    let finish = Rc::new(move |finish_app: &mut App| finished.finish_all(finish_app));
+    register_exit_work(app, ExitWork { name: "Breakpoint Settings", limit: WRITING_PATIENCE, finish })
 }

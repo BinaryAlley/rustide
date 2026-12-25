@@ -1,13 +1,19 @@
 //! Boxes embedded between the lines of an editor: the editor decoration "embedded box" (PEEK-018), which the settings of a breakpoint are shown in.
 
+use std::{fmt, rc::Rc};
+
 use gpui::{
-    AnyElement, AnyView, Context, FocusHandle, InteractiveElement as _, IntoElement as _, MouseDownEvent, ParentElement as _, Styled as _, Window, div, px,
+    AnyElement, AnyView, App, Context, FocusHandle, InteractiveElement as _, IntoElement as _, MouseDownEvent, ParentElement as _, Styled as _, Window, div, px,
 };
 use rustide_text::LineIndex;
 use rustide_theme::Theme;
 use rustide_user_interface::{ActiveTheme, to_color};
 
 use crate::{EditorView, EmbeddedStrip, editor_painter::EditorPaint, embedded_part::EmbeddedPart};
+
+/// Takes over what the user has typed in an embedded box, or returns why the box has to stay. It is called while the editor of the box is updated, so it
+/// neither reads nor changes that editor, and runs no command, since most of them do.
+pub type EmbeddedBoxFinisher = Rc<dyn Fn(&mut App) -> Result<(), String>>;
 
 /// A box that stands between the lines of an editor and holds what a feature draws: the editor decoration for a feature that shows controls there, and no
 /// other text (PEEK-018). A feature that shows another file there embeds an [`EmbeddedEditor`](crate::EmbeddedEditor), which this one shares its room with.
@@ -37,7 +43,11 @@ use crate::{EditorView, EmbeddedStrip, editor_painter::EditorPaint, embedded_par
 /// text is scrolled to as they are.
 ///
 /// It may rely on this: a box that is scrolled out of view is not drawn, unless it has the keyboard, and typing in the text costs what it cost without it.
-#[derive(Debug, Clone)]
+///
+/// A feature in whose box the user types gives [`EmbeddedBox::finish`] too. It is asked before something else takes the place of the box, and takes over what
+/// is typed. When it returns a reason instead, the box stays, and whoever wanted its place gets the reason. It is not asked when the feature itself takes the
+/// box away, nor when the document closes, which waits for nothing: a feature that wants to know of that observes the release of the editor.
+#[derive(Clone)]
 pub struct EmbeddedBox {
     /// What is drawn in the box.
     pub view: AnyView,
@@ -49,6 +59,14 @@ pub struct EmbeddedBox {
     pub height: f32,
     /// The strip above the box.
     pub strip: Option<EmbeddedStrip>,
+    /// Ends what is under way in the box, when there can be something.
+    pub finish: Option<EmbeddedBoxFinisher>,
+}
+
+impl fmt::Debug for EmbeddedBox {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("EmbeddedBox").field("view", &self.view).field("line", &self.line).field("height", &self.height).finish_non_exhaustive()
+    }
 }
 
 impl EditorView {
@@ -57,7 +75,7 @@ impl EditorView {
     ///
     /// # Errors
     ///
-    /// Returns why nothing was embedded: the text of this editor is not open.
+    /// Returns why nothing was embedded: the text of this editor is not open, or another box has to stay ([`EmbeddedBox::finish`]).
     pub fn embed_box(&mut self, embedded: EmbeddedBox, context: &mut Context<'_, Self>) -> Result<(), String> {
         if self.embedded_box().is_none_or(|known| known.view != embedded.view) {
             let line = embedded.line;

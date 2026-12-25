@@ -539,8 +539,9 @@ impl BreakpointService {
         self.left.retain(|left| have_unsaved_edits(&left.breakpoints, edits));
     }
 
-    /// Keeps what is not kept yet, and returns what ends when the file has everything.
-    fn finish(&self, context: &Context<'_, Self>) -> Task<Result<(), String>> {
+    /// Keeps what is not kept yet, because Rustide ends, and returns what ends when the file has everything. The service does it when Rustide ends. A feature
+    /// that still changes breakpoints then, with work of its own ([`ExitWork`]), does it again behind that.
+    pub fn finish(&self, context: &Context<'_, Self>) -> Task<Result<(), String>> {
         self.keep_at_end();
         let written = self.store.as_ref().map(BreakpointStore::finish);
         context.background_spawn(async move {

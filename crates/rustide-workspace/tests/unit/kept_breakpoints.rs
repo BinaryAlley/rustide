@@ -12,8 +12,8 @@ fn breakpoint(name: &str, line: u32, waits_for: Option<u64>) -> Breakpoint {
     breakpoint
 }
 
-/// Covers BREAKPOINT-017, BREAKPOINT-072 and BREAKPOINT-086: one that is there stays as it is, the others come behind it, and what they wait for is named by its
-/// place in the new list.
+/// Covers BREAKPOINT-017, BREAKPOINT-072 and BREAKPOINT-086: one that is there stays as it is, the others come behind it, and what they wait for is named by
+/// its place in the new list.
 #[test]
 fn add_when_one_is_there_already_should_add_the_others_with_what_they_wait_for() {
     // Arrange
@@ -25,8 +25,7 @@ fn add_when_one_is_there_already_should_add_the_others_with_what_they_wait_for()
     let added = kept.add(KeptBreakpoints { breakpoints: other, ..KeptBreakpoints::default() });
 
     // Assert
-    let expected =
-        [breakpoint("Shelf.cs", 1, None), breakpoint("Cart.cs", 4, Some(1)), breakpoint("Cart.cs", 9, Some(2)), breakpoint("Cart.cs", 8, Some(3))];
+    let expected = [breakpoint("Shelf.cs", 1, None), breakpoint("Cart.cs", 4, Some(1)), breakpoint("Cart.cs", 9, Some(2)), breakpoint("Cart.cs", 8, Some(3))];
     assert_eq!((added, kept.breakpoints), (2, expected.to_vec()));
 }
 

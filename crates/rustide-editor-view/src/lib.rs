@@ -93,7 +93,7 @@ mod white_space_marks;
 mod whole_text_request;
 
 pub use editor_view::EditorView;
-pub use embedded_box::EmbeddedBox;
+pub use embedded_box::{EmbeddedBox, EmbeddedBoxFinisher};
 pub use embedded_drag::EmbeddedResize;
 pub use embedded_editor::{EmbeddedEditor, EmbeddedStrip, EmbeddedStripContent};
 pub use embedded_tab::{EmbeddedTabButton, embedded_strip_row, embedded_tab};

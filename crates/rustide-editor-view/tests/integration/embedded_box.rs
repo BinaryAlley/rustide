@@ -1,16 +1,16 @@
 //! Integration tests for boxes that a feature embeds between the lines of an editor: their place, their height, the keyboard, and what takes their place
 //! (PEEK-018, BREAKPOINT-090, BREAKPOINT-097).
 
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
 use gpui::{
     AnyView, AppContext as _, Bounds, Entity, FocusHandle, InteractiveElement as _, IntoElement as _, Modifiers, MouseButton, Pixels, ScrollDelta, ScrollEvent,
     Styled as _, div, point, px,
 };
-use rustide_editor_view::{EditorView, EmbeddedBox, EmbeddedStrip};
+use rustide_editor_view::{EditorView, EmbeddedBox, EmbeddedBoxFinisher, EmbeddedStrip};
 use rustide_text::LineIndex;
 use rustide_theme::Theme;
-use rustide_user_interface::ScrollPlace;
+use rustide_user_interface::{ScrollPlace, StatusMessage};
 use serde_json::{Value, json};
 
 use crate::{
@@ -52,7 +52,8 @@ fn new_box(shell: &SurfaceShell, line: usize) -> EmbeddedBox {
     let view = shell.fixture.context.update(|app| app.new(StandInBox::new));
     let focus_handle = shell.fixture.context.read(|app| gpui::Focusable::focus_handle(view.read(app), app));
     let render = Rc::new(|_: &mut gpui::Window, _: &mut gpui::App| div().debug_selector(|| STRIP.to_owned()).size_full().into_any_element());
-    EmbeddedBox { view: AnyView::from(view), focus_handle, line: LineIndex::new(line), height: HEIGHT, strip: Some(EmbeddedStrip { height: 21.0, render }) }
+    let strip = Some(EmbeddedStrip { height: 21.0, render });
+    EmbeddedBox { view: AnyView::from(view), focus_handle, line: LineIndex::new(line), height: HEIGHT, strip, finish: None }
 }
 
 /// Embeds such a box and returns its focus handle.
@@ -262,7 +263,7 @@ fn embed_box_when_it_is_there_already_should_move_and_not_take_the_keyboard() {
     with_editor(&mut shell, |host, context| host.set_keyboard_inside(false, context));
 
     // Act
-    let again = EmbeddedBox { view, focus_handle: handle.clone(), line: LineIndex::new(6), height: HEIGHT * 2.0, strip: None };
+    let again = EmbeddedBox { view, focus_handle: handle.clone(), line: LineIndex::new(6), height: HEIGHT * 2.0, strip: None, finish: None };
     let moved = with_editor(&mut shell, |host, context| host.embed_box(again, context));
 
     // Assert
@@ -330,6 +331,32 @@ fn embed_box_when_a_peek_view_is_open_should_close_it_and_be_closed_by_the_next(
     assert_eq!(with_box, (Value::Null, true));
     assert_ne!(with_peek.0, Value::Null);
     assert!(!with_peek.1);
+}
+
+/// Covers PEEK-018 and BREAKPOINT-098: a box is asked before a peek view takes its place. When it has to stay, it stays, no peek view opens, and the status bar
+/// says why.
+#[test]
+fn peek_definition_when_a_box_has_to_stay_should_not_open_and_say_why() {
+    // Arrange
+    let (mut shell, _service, _target) = peeking_shell_on("class Use { Target target; }\n// second\n// third\n").expect("the window can be set up");
+    let is_finished = Rc::new(Cell::new(false));
+    let asked = Rc::clone(&is_finished);
+    let finish: EmbeddedBoxFinisher = Rc::new(move |_| if asked.replace(true) { Ok(()) } else { Err("The box is not finished.".to_owned()) });
+    let embedded = EmbeddedBox { finish: Some(finish), ..new_box(&shell, 1) };
+    with_editor(&mut shell, |view, context| view.embed_box(embedded, context)).expect("the document is open");
+    shell.run("editor.set-selection", &[("anchor", "12"), ("head", "12")]);
+
+    // Act
+    shell.run("edit.peek-definition", &[]);
+    let refused = (peek(&shell.fixture), has_box(&shell), place(&shell).map(|(line, _)| line));
+    let status = shell.fixture.context.read(|app| StatusMessage::text(app).to_string());
+    shell.run("edit.peek-definition", &[]);
+
+    // Assert
+    assert_eq!(refused, (Value::Null, true, Some(1)));
+    assert_eq!(status, "The box is not finished.");
+    assert_ne!(peek(&shell.fixture), Value::Null, "the next time the box is finished");
+    assert!(!has_box(&shell));
 }
 
 /// Returns whether a box is embedded in the document.

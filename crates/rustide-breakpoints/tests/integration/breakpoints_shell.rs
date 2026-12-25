@@ -42,6 +42,15 @@ impl BreakpointsShell {
     ///
     /// Returns why the shell could not be set up.
     pub(crate) fn new() -> Result<Self, String> {
+        Self::keeping_in(None)
+    }
+
+    /// Does what [`Self::new`] does, with the breakpoints kept in `folder`, or only in memory without one.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the shell could not be set up.
+    pub(crate) fn keeping_in(folder: Option<PathBuf>) -> Result<Self, String> {
         let context = TestAppContext::single();
         let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
         let (solution, documents, docking) = context.update(|app| {
@@ -55,7 +64,7 @@ impl BreakpointsShell {
             register_docking_commands(app, &docking).map_err(|error| error.to_string())?;
             register_text_editor(app).map_err(|error| error.to_string())?;
             register_csharp_stand_in(app);
-            register_breakpoints(app, &solution, &documents, &docking, None).map_err(|error| error.to_string())?;
+            register_breakpoints(app, &solution, &documents, &docking, folder).map_err(|error| error.to_string())?;
             install_key_bindings(app);
             Ok::<_, String>((solution, documents, docking))
         })?;
