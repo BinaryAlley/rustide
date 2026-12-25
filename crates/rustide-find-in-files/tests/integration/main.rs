@@ -60,6 +60,7 @@ mod sorted_rows;
 mod stand_ins;
 mod text_pattern;
 mod told_ends;
+mod told_of_written_files;
 mod typing_folders;
 mod undo_question;
 mod undo_replacement;
