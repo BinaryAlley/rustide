@@ -1,10 +1,10 @@
-//! Integration tests for the Call Stack as a person uses it (DEBUGRUN-050 to DEBUGRUN-056, DEBUGRUN-110 to DEBUGRUN-116).
+//! Integration tests for the Call Stack as a person uses it (DEBUGRUN-050 to DEBUGRUN-056, DEBUGRUN-110 to DEBUGRUN-119).
 
-use gpui::{MouseButton, ScrollDelta, ScrollEvent, point, px};
+use gpui::{Modifiers, MouseButton, ScrollDelta, ScrollEvent, point, px};
 use rustide_commands::CommandOutcome;
 use serde_json::{Value, json};
 
-use crate::call_stack_shell::{CallStackShell, WINDOW, external, frame, list, press_on};
+use crate::call_stack_shell::{CallStackShell, WINDOW, external, frame, list, press_on, press_with};
 
 /// Returns the frames of a program: two of the user's around two of external code, and two more of external code below.
 fn frames() -> Vec<Value> {
@@ -235,4 +235,159 @@ fn column_commands_when_run_should_arrange_the_columns() {
     assert_eq!((moved, sized), (CommandOutcome::Completed, CommandOutcome::Completed));
     assert_eq!(order, ["mark", "language", "name"]);
     assert_eq!(state.pointer("/columnWidths/language"), Some(&json!(200)));
+}
+
+/// Covers DEBUGRUN-114: Ctrl adds and removes a row, Shift selects up to a row, Ctrl+A selects all, a plain click only its own row, and the current frame
+/// stays.
+#[test]
+fn rows_when_clicked_with_ctrl_and_shift_should_be_selected_as_in_other_lists() {
+    // Arrange
+    let (mut shell, _program) = CallStackShell::paused_with(frames()).expect("the program pauses");
+    let mut window = shell.open_window();
+    let mut seen = Vec::new();
+
+    // Act
+    for (row, modifiers) in [
+        ("call-stack-row-1", Modifiers::none()),
+        ("call-stack-row-3", Modifiers::shift()),
+        ("call-stack-row-2", Modifiers::control()),
+        ("call-stack-row-0", Modifiers::control()),
+    ] {
+        press_with(&mut window, row, MouseButton::Left, 1, modifiers);
+        seen.push(json!(shell.rows("isSelected")));
+    }
+    window.simulate_keystrokes("ctrl-a");
+    window.run_until_parked();
+    seen.push(json!(shell.rows("isSelected")));
+    press_on(&mut window, "call-stack-row-2", MouseButton::Left, 1);
+    seen.push(json!(shell.rows("isSelected")));
+
+    // Assert
+    let expected = [
+        json!([false, true, false, false]),
+        json!([false, true, true, true]),
+        json!([false, true, false, true]),
+        json!([true, true, false, true]),
+        json!([true, true, true, true]),
+        json!([false, false, true, false]),
+    ];
+    assert_eq!((seen.as_slice(), shell.current()), (expected.as_slice(), Some(1)));
+}
+
+/// Covers DEBUGRUN-114: several selected rows stay selected when Show External Code changes which rows there are, and a row for several frames stands for its
+/// first one. The keys go on from the row that was selected last.
+#[test]
+fn show_external_code_when_several_rows_are_selected_should_keep_them() {
+    // Arrange
+    let (mut shell, _program) = CallStackShell::paused_with(frames()).expect("the program pauses");
+    let mut window = shell.open_window();
+    shell.run("call-stack.select-row", &[("frame", "4")]);
+    shell.run("call-stack.select-row", &[("frame", "2"), ("selection", "range")]);
+
+    // Act
+    shell.run("call-stack.show-external-code", &[]);
+    let shown = shell.rows("isSelected");
+    shell.run("call-stack.select-row", &[("frame", "3"), ("selection", "toggle")]);
+    shell.run("call-stack.show-external-code", &[]);
+    let collapsed = shell.rows("isSelected");
+    window.run_until_parked();
+    window.simulate_keystrokes("up");
+    window.run_until_parked();
+
+    // Assert
+    assert_eq!(json!(shown), json!([false, true, false, true, false, false]));
+    assert_eq!(json!(collapsed), json!([false, true, true, false]));
+    assert_eq!(json!(shell.rows("isSelected")), json!([true, false, false, false]));
+}
+
+/// Covers DEBUGRUN-118: a right click selects a row that is not selected and keeps several that are, the menu has its rows in their order, and Switch To Frame
+/// makes the frame of the row the current one. Show External Code has a check mark while it is on.
+#[test]
+fn context_menu_when_opened_on_a_row_should_act_on_the_selected_rows() {
+    // Arrange
+    let (mut shell, _program) = CallStackShell::paused_with(frames()).expect("the program pauses");
+    let mut window = shell.open_window();
+    let is_open = |of: &CallStackShell| of.state(WINDOW).get("isContextMenuOpen") == Some(&json!(true));
+
+    // Act
+    press_on(&mut window, "call-stack-row-0", MouseButton::Left, 1);
+    press_with(&mut window, "call-stack-row-2", MouseButton::Left, 1, Modifiers::control());
+    press_on(&mut window, "call-stack-row-0", MouseButton::Right, 1);
+    let (kept, opened) = (shell.rows("isSelected"), is_open(&shell));
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+    let closed = !is_open(&shell);
+    press_on(&mut window, "call-stack-row-1", MouseButton::Right, 1);
+    let selected = shell.rows("isSelected");
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+    press_on(&mut window, "call-stack-row-2", MouseButton::Right, 1);
+    let menu = list(&shell.state(WINDOW), "contextMenu");
+    window.simulate_keystrokes("down down down enter");
+    window.run_until_parked();
+    let current = shell.current();
+    shell.run("call-stack.show-external-code", &[]);
+    let checked = shell.state(WINDOW).pointer("/contextMenu/5/isChecked").cloned();
+
+    // Assert
+    assert_eq!((json!(kept), opened, closed), (json!([true, false, true, false]), true, true));
+    assert_eq!(json!(selected), json!([false, true, false, false]));
+    let of_menu = |field: &str| menu.iter().map(|row| row.get(field).cloned().unwrap_or_default()).collect::<Value>();
+    assert_eq!(of_menu("label"), json!(["Copy", "Select All", null, "Switch To Frame", null, "Show External Code"]));
+    assert_eq!(of_menu("shortcut"), json!(["Ctrl+C", "Ctrl+A", null, null, null, null]));
+    assert_eq!(of_menu("isEnabled"), json!([true, true, null, true, null, true]));
+    assert_eq!(of_menu("isChecked"), json!([null, null, null, null, null, false]));
+    assert_eq!((current, checked), (Some(4), Some(json!(true))));
+}
+
+/// Covers DEBUGRUN-118: Shift+F10 and the menu key open the menu for what is selected, and Ctrl+C copies it.
+#[test]
+fn context_menu_when_opened_with_the_keyboard_should_act_on_the_selected_rows() {
+    for key in ["shift-f10", "menu"] {
+        // Arrange
+        let (mut shell, _program) = CallStackShell::paused_with(frames()).expect("the program pauses");
+        let mut window = shell.open_window();
+        press_on(&mut window, "call-stack-row-2", MouseButton::Left, 1);
+
+        // Act
+        window.simulate_keystrokes(key);
+        window.run_until_parked();
+        let is_open = shell.state(WINDOW).get("isContextMenuOpen").cloned();
+        window.simulate_keystrokes("down enter");
+        window.run_until_parked();
+        let from_menu = shell.clipboard();
+        window.simulate_keystrokes("shift-home ctrl-c");
+        window.run_until_parked();
+
+        // Assert
+        assert_eq!((is_open, from_menu.as_str()), (Some(json!(true)), "Main() Line 9\tC#"), "{key}");
+        assert_eq!(shell.clipboard(), "Total() Line 5\tC#\n[External Code]\t\nMain() Line 9\tC#", "{key}");
+    }
+}
+
+/// Covers DEBUGRUN-119: the headings are dimmed while the program runs, and only then; Show External Code can still be used.
+#[test]
+fn headings_when_the_program_runs_should_be_dimmed_until_it_pauses() {
+    // Arrange
+    let mut shell = CallStackShell::new().expect("the shell can be set up");
+    let _window = shell.open_window();
+    let dimmed = |of: &CallStackShell| of.state(WINDOW).get("areHeadingsDimmed").cloned();
+    let without_a_session = dimmed(&shell);
+
+    // Act
+    shell.fake_adapter.set_frames(frames());
+    let program = shell.begin().expect("the program runs");
+    let while_running = dimmed(&shell);
+    let switched = shell.run("call-stack.show-external-code", &[]);
+    shell.pause(&program).expect("the program pauses");
+    let while_paused = dimmed(&shell);
+    program.report("continued", json!({"threadId": 1, "allThreadsContinued": true}));
+    let runs_on = shell.wait_until(|waiting| dimmed(waiting) == Some(json!(true)));
+    let rows = shell.rows("name");
+    program.exit(0);
+    let has_ended = shell.wait_until(|waiting| dimmed(waiting) == Some(json!(false)));
+
+    // Assert
+    assert_eq!([without_a_session, while_running, while_paused], [false, true, false].map(|is_dimmed| Some(json!(is_dimmed))));
+    assert_eq!((switched, runs_on, rows, has_ended), (CommandOutcome::Completed, true, Vec::new(), true));
 }

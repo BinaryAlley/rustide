@@ -1,10 +1,10 @@
 //! Integration tests for the Call Stack in the whole workbench: with the documents of its frames, as an agent runs and reads it, and with its row in the Debug
-//! menu (specs/debugger/running-and-stepping.md, DEBUGRUN-050 to DEBUGRUN-056 and DEBUGRUN-110 to DEBUGRUN-117; AGENTS.md rules 61 to 63).
+//! menu (specs/debugger/running-and-stepping.md, DEBUGRUN-050 to DEBUGRUN-056 and DEBUGRUN-110 to DEBUGRUN-118; AGENTS.md rules 61 to 63).
 
 use rustide_automation::{AutomationRequest, AutomationResponse, RunOutcome};
 use rustide_commands::CommandOutcome;
 use rustide_debug_adapter::fixtures::FakeDebuggedProgram;
-use rustide_user_interface::{ToolWindowId, ToolWindowInUse};
+use rustide_user_interface::{READ_PROGRAM_OUTPUT, ToolWindowId, ToolWindowInUse};
 use serde_json::{Value, json};
 
 use crate::{
@@ -95,6 +95,33 @@ fn set_current_frame_when_a_person_chooses_one_outside_should_show_its_source() 
     assert_eq!((chosen, is_shown), (CommandOutcome::Completed, true));
     assert_eq!((used_before, used_after), (Some(ToolWindowId::new("call-stack")), None));
     assert!(!for_an_agent.to_string().contains(r#""isCurrent":true"#), "{for_an_agent}");
+}
+
+/// Covers DEBUGRUN-118 with AGENTS.md rule 63: with every row selected, also those outside the solution's folder, an agent copies nothing, with the permission to
+/// read as without it, and no state tells it more than before. It copies the rows that it is told of once only these are selected.
+#[test]
+fn copy_when_frames_outside_are_selected_should_be_refused_to_an_agent() {
+    // Arrange
+    let (shell, _program) = paused_shell().expect("the program pauses");
+    let clipboard = || shell.context.read_from_clipboard().and_then(|item| item.text()).unwrap_or_default();
+    let may_read = [READ_PROGRAM_OUTPUT.name];
+    let nothing_selected = shell.run_as_an_agent(&may_read, "call-stack.copy", &[]);
+
+    // Act
+    let all = shell.run_as_an_agent(&[], "call-stack.select-all", &[]);
+    let without_permission = shell.run_as_an_agent(&[], "call-stack.copy", &[]);
+    let with_permission = shell.run_as_an_agent(&may_read, "call-stack.copy", &[]);
+    let (telling, untouched) = (shell.states_telling_an_agent("walrus"), clipboard());
+    shell.run_as_an_agent(&[], "call-stack.select-row", &[("frame", "4")]);
+    shell.run_as_an_agent(&[], "call-stack.select-row", &[("frame", "1"), ("selection", "toggle")]);
+    let inside = shell.run_as_an_agent(&may_read, "call-stack.copy", &[]);
+
+    // Assert
+    assert_eq!((all, inside), (CommandOutcome::Completed, CommandOutcome::Completed));
+    assert!(!failure(&without_permission).is_empty() && !failure(&with_permission).is_empty(), "{without_permission:?} {with_permission:?}");
+    assert_eq!((with_permission, telling, untouched), (nothing_selected, Vec::<&str>::new(), String::new()));
+    let copied = clipboard();
+    assert!(copied.lines().count() == 2 && copied.contains("Harbor.Nail()") && copied.contains("Harbor.Main()"), "{copied}");
 }
 
 /// Covers DEBUGRUN-115 and DEBUGRUN-116 with AGENTS.md rules 61 and 62: an attached agent without a permission shows the window, lists external code and reads

@@ -1,15 +1,16 @@
-//! The [`CallStackWindow`] type and its registration (specs/debugger/running-and-stepping.md, DEBUGRUN-050 to DEBUGRUN-056 and DEBUGRUN-110 to DEBUGRUN-117).
+//! The [`CallStackWindow`] type and its registration (specs/debugger/running-and-stepping.md, DEBUGRUN-050 to DEBUGRUN-056 and DEBUGRUN-110 to DEBUGRUN-119).
 
 use std::rc::Rc;
 
 use gpui::{
-    App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render,
-    SharedString, Styled as _, Subscription, Window, div,
+    App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Point,
+    Render, SharedString, Styled as _, Subscription, Window, div,
 };
 use rustide_commands::{CommandArguments, CommandId};
 use rustide_user_interface::{
-    ActiveTheme, ColumnList, ColumnListEvent, CommandDispatcher, DefaultPlace, DockingService, GroupPlace, RegistrationError, SettingsRegistry, StateRegistry,
-    ToolWindowEntry, ToolWindowId, follow_column_setting, register_tool_window, tool_window, tool_window_toolbar, toolbar_state,
+    ActiveTheme, ColumnList, ColumnListEvent, CommandDispatcher, DefaultPlace, DockingService, GroupPlace, MenuPopup, MenuPopupEvent, RegistrationError,
+    SettingsRegistry, StateRegistry, ToolWindowEntry, ToolWindowId, dim_headings_while_running, follow_column_setting, is_context_menu_key, menu_rows_state,
+    register_tool_window, tool_window, tool_window_toolbar, toolbar_state,
 };
 use serde_json::{Value, json};
 
@@ -19,7 +20,7 @@ use crate::{
     call_stack_columns::call_stack_content,
     call_stack_service::{CallStackService, EXTERNAL_CODE},
     call_stack_toolbar::toolbar_items,
-    window_commands::{SELECT_ROW, SET_CURRENT_FRAME, register_commands, show_command},
+    window_commands::{CALL_STACK_KEY_CONTEXT, SELECT_ROW, SET_CURRENT_FRAME, context_menu, register_commands, show_command},
 };
 
 /// The tool window identifier of the Call Stack.
@@ -61,7 +62,7 @@ pub fn register_call_stack_window(app: &mut App, docking: &Entity<DockingService
     StateRegistry::register(
         app,
         WINDOW_STATE,
-        "The window Call Stack: its toolbar, whether the frames of external code are listed, the columns in the order shown with their widths in pixels, the rows on the screen, and the text in place of rows.",
+        "The window Call Stack: its toolbar, whether the frames of external code are listed, the columns in the order shown with their widths in pixels, whether the headings are dimmed because the program runs, the rows on the screen, the text in place of rows, and the context menu.",
         Rc::new(move |reader_app| shown.read(reader_app).state(reader_app)),
     )
     .map_err(|id| RegistrationError::DuplicateState { id })?;
@@ -79,12 +80,16 @@ struct CallStackWindow {
     docking: Entity<DockingService>,
     /// The list control.
     list: Entity<ColumnList<CallRows>>,
-    /// The row that was selected when the list was refreshed, to show it once another is.
+    /// The row that was selected last when the list was refreshed, to show it once another is.
     selected: Option<CallRowKey>,
+    /// The open context menu and the subscription to its events.
+    context_menu: Option<(Entity<MenuPopup>, Subscription)>,
+    /// Where a context menu was asked for by a right click or a key. It is opened at the next render, where a window is at hand.
+    pending_context_menu: Option<Point<Pixels>>,
     /// The focus handle of the window.
     focus_handle: FocusHandle,
-    /// The subscriptions to the frames and the list control.
-    _subscriptions: [Subscription; 2],
+    /// The subscriptions to the frames, the list control and what dims its headings.
+    _subscriptions: [Subscription; 3],
     /// The subscriptions that keep the columns as the setting says.
     _column_subscriptions: [Subscription; 2],
 }
@@ -102,7 +107,8 @@ impl CallStackWindow {
         });
         let subscriptions = [
             context.observe(service, |this, _, observer_context| this.refresh(observer_context)),
-            context.subscribe(&list, |_, _, event: &ColumnListEvent<CallRowKey>, list_context| handle_list_event(*event, list_context)),
+            context.subscribe(&list, |this, _, event: &ColumnListEvent<CallRowKey>, list_context| this.handle_list_event(*event, list_context)),
+            dim_headings_while_running(&list, context),
         ];
         let column_subscriptions = follow_column_setting(&list, COLUMNS_SETTING, context);
         Self {
@@ -110,13 +116,15 @@ impl CallStackWindow {
             docking: docking.clone(),
             list,
             selected: None,
+            context_menu: None,
+            pending_context_menu: None,
             focus_handle,
             _subscriptions: subscriptions,
             _column_subscriptions: column_subscriptions,
         }
     }
 
-    /// Shows the frames as they are now, and the selected row if that is another one than before.
+    /// Shows the frames as they are now, and the row selected last if that is another one than before.
     fn refresh(&mut self, context: &mut Context<'_, Self>) {
         let service = self.service.read(context);
         let (rows, message) = (service.rows().clone(), service.message().map(|reason| SharedString::from(reason.to_owned())));
@@ -132,11 +140,61 @@ impl CallStackWindow {
         context.notify();
     }
 
-    /// Handles a key pressed in the window: all of them are those of the list.
-    fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, context: &mut Context<'_, Self>) {
-        if self.focus_handle.is_focused(window) && self.list.update(context, |list, list_context| list.key_down(event, list_context)) {
-            context.stop_propagation();
+    /// Reacts to the mouse and the keys in the list by running the commands that these stand for (AGENTS.md rule 22). They run after the current update.
+    fn handle_list_event(&mut self, event: ColumnListEvent<CallRowKey>, context: &mut Context<'_, Self>) {
+        match event {
+            ColumnListEvent::Selected { key, change } => run_on_row(SELECT_ROW, key, &[("selection", change.name())], context),
+            ColumnListEvent::Activated(key) => run_on_row(SET_CURRENT_FRAME, key, &[], context),
+            ColumnListEvent::ContextMenuRequested { key, position } => {
+                // A click on one of several selected rows keeps them all.
+                if let Some(row) = key.filter(|clicked| !self.service.read(context).selection().contains(*clicked)) {
+                    run_on_row(SELECT_ROW, row, &[], context);
+                }
+                self.request_context_menu(position, context);
+            }
+            // There are no check boxes, and the headings neither sort nor filter. What the user does with the columns goes into their setting.
+            ColumnListEvent::CheckClicked(_)
+            | ColumnListEvent::HeadingClicked(_)
+            | ColumnListEvent::FilterRequested(_)
+            | ColumnListEvent::WidthsChanged
+            | ColumnListEvent::ColumnMoved => {}
         }
+    }
+
+    /// Has the context menu opened at `position` in the window with the next render.
+    fn request_context_menu(&mut self, position: Point<Pixels>, context: &mut Context<'_, Self>) {
+        self.pending_context_menu = Some(position);
+        context.notify();
+    }
+
+    /// Opens the context menu at `position` in the window.
+    fn open_context_menu(&mut self, position: Point<Pixels>, window: &mut Window, context: &mut Context<'_, Self>) {
+        let items = context_menu(self.service.read(context).shows_external_code());
+        let popup = context.new(|popup_context| MenuPopup::new(items, position, window, popup_context));
+        let subscription = context.subscribe(&popup, |this, _, event: &MenuPopupEvent, popup_context| match event {
+            MenuPopupEvent::Dismissed => {
+                this.context_menu = None;
+                this.list.update(popup_context, |list, list_context| list.set_context_menu_open(false, list_context));
+                popup_context.notify();
+            }
+        });
+        self.context_menu = Some((popup, subscription));
+        self.list.update(context, |list, list_context| list.set_context_menu_open(true, list_context));
+    }
+
+    /// Handles a key pressed in the window: those that open the context menu of what is selected, and the list has the others.
+    fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, context: &mut Context<'_, Self>) {
+        if !self.focus_handle.is_focused(window) {
+            return;
+        }
+        if is_context_menu_key(&event.keystroke) {
+            let service = self.service.read(context);
+            let place = self.list.read(context).menu_place(service.selection().current_selected(service.rows()), context);
+            self.request_context_menu(place, context);
+        } else if !self.list.update(context, |list, list_context| list.key_down(event, list_context)) {
+            return;
+        }
+        context.stop_propagation();
     }
 
     /// Returns what a person sees of the window. Rows are on the screen only while the window is.
@@ -150,8 +208,11 @@ impl CallStackWindow {
             "showsExternalCode": service.shows_external_code(),
             "columns": list.columns_state(),
             "columnWidths": list.column_widths_state(app),
+            "areHeadingsDimmed": list.are_headings_dimmed(),
             "rows": service.rows_state(positions, app),
             "message": service.message(),
+            "contextMenu": menu_rows_state(&context_menu(service.shows_external_code()), app),
+            "isContextMenuOpen": self.context_menu.is_some(),
         })
     }
 }
@@ -163,43 +224,30 @@ impl Focusable for CallStackWindow {
 }
 
 impl Render for CallStackWindow {
-    fn render(&mut self, _window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
+        if let Some(position) = self.pending_context_menu.take() {
+            self.open_context_menu(position, window, context);
+        }
         let items = toolbar_items(self.service.read(context).shows_external_code(), &ActiveTheme::of(context).metrics);
         div()
             .id("call-stack-window")
             .track_focus(&self.focus_handle)
+            .key_context(CALL_STACK_KEY_CONTEXT)
             .flex()
             .flex_col()
             .size_full()
             .on_key_down(context.listener(Self::key_down))
             .child(tool_window_toolbar(items, context))
             .child(div().flex_1().min_h_0().child(self.list.clone()))
+            .children(self.context_menu.as_ref().map(|(popup, _)| popup.clone()))
     }
 }
 
-/// Reacts to the mouse and the keys in the list by running the commands that these stand for (AGENTS.md rule 22). They run after the current update.
-fn handle_list_event(event: ColumnListEvent<CallRowKey>, context: &mut Context<'_, CallStackWindow>) {
-    match event {
-        ColumnListEvent::Selected { key, .. } => run_on_row(SELECT_ROW, key, context),
-        ColumnListEvent::Activated(key) => run_on_row(SET_CURRENT_FRAME, key, context),
-        ColumnListEvent::ContextMenuRequested { key, .. } => {
-            if let Some(row) = key {
-                run_on_row(SELECT_ROW, row, context);
-            }
-        }
-        // There are no check boxes, and the headings neither sort nor filter. What the user does with the columns goes into their setting.
-        ColumnListEvent::CheckClicked(_)
-        | ColumnListEvent::HeadingClicked(_)
-        | ColumnListEvent::FilterRequested(_)
-        | ColumnListEvent::WidthsChanged
-        | ColumnListEvent::ColumnMoved => {}
-    }
-}
-
-/// Runs `command` on the frame of the row `key`, after the current update.
-fn run_on_row(command: CommandId, key: CallRowKey, context: &mut Context<'_, CallStackWindow>) {
+/// Runs `command` on the frame of the row `key` with `more` arguments, after the current update.
+fn run_on_row(command: CommandId, key: CallRowKey, more: &[(&'static str, &'static str)], context: &mut Context<'_, CallStackWindow>) {
     let Some(index) = key.frame_index() else { return };
-    let arguments = CommandArguments::default().with("frame", index.saturating_add(1).to_string());
+    let of_row = CommandArguments::default().with("frame", index.saturating_add(1).to_string());
+    let arguments = more.iter().fold(of_row, |arguments, (name, value)| arguments.with(*name, *value));
     context.defer(move |app| {
         let outcome = CommandDispatcher::run(command, &arguments, app);
         tracing::debug!(%command, ?outcome, "Call Stack");

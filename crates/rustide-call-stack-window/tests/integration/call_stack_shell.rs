@@ -2,7 +2,7 @@
 //! specs/debugger/running-and-stepping.md.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     thread,
     time::{Duration, Instant},
@@ -154,6 +154,19 @@ impl CallStackShell {
         outcome
     }
 
+    /// Runs the command `id` without arguments for `origin`, which has exactly the permission called `permission`.
+    pub(crate) fn run_permitted(&self, origin: CommandOrigin, permission: &'static str, id: &'static str) -> CommandOutcome {
+        let run = |app: &mut App| CommandDispatcher::run(CommandId::new(id), &CommandArguments::default(), app);
+        let outcome = self.context.update(|app| CommandDispatcher::run_with_permissions(app, origin, BTreeSet::from([permission]), run));
+        self.context.run_until_parked();
+        outcome
+    }
+
+    /// Returns the text on the clipboard.
+    pub(crate) fn clipboard(&self) -> String {
+        self.context.read_from_clipboard().and_then(|item| item.text()).unwrap_or_default()
+    }
+
     /// Returns the state `state`, or null when it is not registered.
     pub(crate) fn state(&self, state: &str) -> Value {
         self.context.read(|app| StateRegistry::read(app, state)).unwrap_or_default()
@@ -240,10 +253,19 @@ pub(crate) fn failure(outcome: &CommandOutcome) -> &str {
 /// # Panics
 ///
 /// Panics when it is not drawn, which makes the test fail.
-#[expect(clippy::panic, reason = "an element that is not drawn must fail the test that looks for it")]
 pub(crate) fn press_on(window: &mut VisualTestContext, selector: &'static str, button: MouseButton, click_count: usize) {
+    press_with(window, selector, button, click_count, Modifiers::none());
+}
+
+/// Presses `button` as [`press_on`] does, with the keys `modifiers` held.
+///
+/// # Panics
+///
+/// Panics when the element is not drawn, which makes the test fail.
+#[expect(clippy::panic, reason = "an element that is not drawn must fail the test that looks for it")]
+pub(crate) fn press_with(window: &mut VisualTestContext, selector: &'static str, button: MouseButton, click_count: usize, modifiers: Modifiers) {
     let position = window.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} is not drawn")).center();
-    window.simulate_event(MouseDownEvent { button, position, modifiers: Modifiers::none(), click_count, first_mouse: false });
-    window.simulate_event(MouseUpEvent { button, position, modifiers: Modifiers::none(), click_count });
+    window.simulate_event(MouseDownEvent { button, position, modifiers, click_count, first_mouse: false });
+    window.simulate_event(MouseUpEvent { button, position, modifiers, click_count });
     window.run_until_parked();
 }

@@ -410,7 +410,7 @@ The stages are shared by the three specs of this folder.
 - **DEBUGRUN-114** (stage 1) — **Selecting.** A single click only selects (observed). Ctrl adds and removes single rows, Shift selects up to a row, and
   Ctrl+A selects all, as in Locals (VARIABLES-067). A new pause selects none (decision, 2026-12-25). The row
   that says how many frames are not listed cannot be selected, by Ctrl+A or Shift neither. Within one pause the selected
-  frames stay selected when Show External Code changes which rows there are.
+  frames stay selected when Show External Code changes which rows there are; a row for several frames stands for its first.
 - **DEBUGRUN-115** (stage 1) — **Commands** (decision, 2026-12-25). All work without a window, and only
   `call-stack.copy` needs a permission (DEBUGRUN-118): the others change only what is shown.
 

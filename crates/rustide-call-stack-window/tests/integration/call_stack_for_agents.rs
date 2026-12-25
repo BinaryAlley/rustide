@@ -1,10 +1,10 @@
-//! Integration tests for what an agent gets of the Call Stack (DEBUGRUN-117).
+//! Integration tests for what an agent gets of the Call Stack (DEBUGRUN-117, DEBUGRUN-118).
 
 use std::{fs, path::Path};
 
 use rustide_commands::{AgentConnectionId, CommandOrigin, CommandOutcome};
 use rustide_debug_adapter::fixtures::FakeDebuggedProgram;
-use rustide_user_interface::{AgentFolders, FolderPlace};
+use rustide_user_interface::{AgentFolders, FolderPlace, READ_PROGRAM_OUTPUT};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -105,4 +105,60 @@ fn frame_commands_when_an_agent_names_a_frame_outside_its_folders_should_refuse_
     }
     let allowed = shell.run_for(of_agent.agent, "debug.set-current-frame", &[("frame", "5")]);
     assert_eq!((allowed, shell.current()), (CommandOutcome::Completed, Some(5)));
+}
+
+/// Covers DEBUGRUN-118: Copy needs the permission to read what a program holds. With it, it is refused in the same words when nothing is selected and when one
+/// of the selected rows is one that the agent is not told of, whoever selected that, and the clipboard stays.
+#[test]
+fn copy_when_an_agent_runs_it_should_tell_nothing_of_the_frames_outside_its_folders() {
+    // Arrange
+    let of_agent = AgentShell::new().expect("the program pauses");
+    let shell = &of_agent.shell;
+    let copy = || shell.run_permitted(of_agent.agent, READ_PROGRAM_OUTPUT.name, "call-stack.copy");
+
+    // Act
+    let nothing_selected = copy();
+    shell.run("call-stack.select-row", &[("frame", "1")]);
+    let outside = copy();
+    shell.run("call-stack.select-row", &[("frame", "3"), ("selection", "toggle")]);
+    let one_of_two = copy();
+    let everything = (shell.run_for(of_agent.agent, "call-stack.select-all", &[]), copy());
+    let untouched = shell.clipboard();
+    shell.run_for(of_agent.agent, "call-stack.select-row", &[("frame", "3")]);
+    let without_permission = shell.run_for(of_agent.agent, "call-stack.copy", &[]);
+    let still_untouched = shell.clipboard();
+    let inside = copy();
+
+    // Assert
+    assert!(!failure(&nothing_selected).is_empty(), "{nothing_selected:?}");
+    assert_eq!([&outside, &one_of_two, &everything.1], [&nothing_selected; 3]);
+    assert_eq!((everything.0, untouched), (CommandOutcome::Completed, String::new()));
+    assert!(!failure(&without_permission).is_empty() && without_permission != nothing_selected, "{without_permission:?}");
+    assert_eq!((still_untouched, inside, shell.clipboard()), (String::new(), CommandOutcome::Completed, "Open() Line 6\tC#".to_owned()));
+}
+
+/// Covers DEBUGRUN-118: Switch To Frame refuses a row that the agent is not told of as it does when nothing is selected, and the menu in the state looks the
+/// same then. A frame inside needs no permission.
+#[test]
+fn switch_to_frame_when_the_selected_row_is_outside_the_folders_of_an_agent_should_be_refused_as_without_one() {
+    // Arrange
+    let of_agent = AgentShell::new().expect("the program pauses");
+    let shell = &of_agent.shell;
+    let seen = || {
+        let menu = shell.state_for(of_agent.agent, WINDOW).get("contextMenu").cloned();
+        (shell.run_for(of_agent.agent, "call-stack.switch-to-frame", &[]), menu)
+    };
+
+    // Act
+    let nothing_selected = seen();
+    shell.run("call-stack.select-row", &[("frame", "1")]);
+    let outside = seen();
+    let current = shell.current();
+    shell.run_for(of_agent.agent, "call-stack.select-row", &[("frame", "3")]);
+    let inside = seen();
+
+    // Assert
+    assert!(!failure(&nothing_selected.0).is_empty() && nothing_selected.1.is_some(), "{nothing_selected:?}");
+    assert_eq!((outside, current), (nothing_selected, Some(1)));
+    assert_eq!((inside.0, shell.current()), (CommandOutcome::Completed, Some(3)));
 }
