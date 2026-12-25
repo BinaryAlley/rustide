@@ -69,6 +69,7 @@ const STATES: &[&str] = &[
     "error-list.window",
     "exception-settings.window",
     "files.unfinished-saves",
+    "files.unsaved-work",
     "find-in-files.results",
     "find-in-files.results-window",
     "find-in-files.results-windows",
