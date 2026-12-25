@@ -17,6 +17,7 @@ mod closed_folders;
 mod dangerous_commands;
 mod debug_limits_shell;
 mod debugger_shortcuts;
+mod diagnostic_limits_for_agents;
 mod diagnostic_tools_and_agents;
 mod diagnostic_tools_over_mcp;
 mod dialogs_that_fail;
