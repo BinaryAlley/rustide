@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use crate::{
     debug_limits_shell::{AGENT, BREAKPOINTS, DebugLimitsShell},
-    edit_shell::{told_by, wait_for_the_end_of_the_language_host},
+    edit_shell::told_by,
     mcp_shell::refused_for,
 };
 
@@ -76,11 +76,7 @@ impl BreakpointLimitsShell {
     ///
     /// Returns what could not be set up.
     pub(crate) fn new() -> Result<Self, String> {
-        let limits = DebugLimitsShell::new()?;
-        // Otherwise the status bar can say at any time that the language host has stopped.
-        wait_for_the_end_of_the_language_host(&limits.context, &limits.path("work"))?;
-        limits.settle();
-        Ok(Self { limits })
+        Ok(Self { limits: DebugLimitsShell::new()? })
     }
 
     /// Creates the workbench with a program that is paused, as [`DebugLimitsShell::paused_at`] does.
