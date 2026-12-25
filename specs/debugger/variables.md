@@ -174,8 +174,8 @@ These say what the requirements above leave open, for Locals and Autos, and what
 
 - **VARIABLES-060** (stage 1) — **The current frame** is the newest one of the pause until the user chooses another, and
   the newest again at the next pause. Locals and Autos follow it (decision). What comes for an earlier pause or an earlier
-  frame is dropped (AGENTS.md rule 25). Nothing in Rustide lets the user choose a frame yet: the list of the toolbar
-  (DEBUGRUN-011) and the Call Stack will.
+  frame is dropped (AGENTS.md rule 25). The user chooses a frame in the Call Stack (DEBUGRUN-052); the list of the
+  toolbar (DEBUGRUN-011) does not do it yet.
 - **VARIABLES-061** (stage 1) — **When what is fetched** (decision). The variables of the current frame are fetched at
   each pause, also while no window shows them. The members of a value are fetched when its row is opened, and again at the
   next pause for a row that is still open. They come 100 at a time. While there are more, the last row below the value

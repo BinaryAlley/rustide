@@ -9,6 +9,7 @@ use gpui::{App, AppContext as _, Bounds, Context, Entity, Focusable as _, QuitMo
 use rustide_automation::start_automation;
 use rustide_breakpoints::register_breakpoints;
 use rustide_build::{BuildOptions, register_build};
+use rustide_call_stack_window::register_call_stack_window;
 use rustide_containers_window::register_containers_window;
 use rustide_csharp::register_csharp;
 use rustide_debug_adapter::{AdapterConnection, DebugAdapterError};
@@ -126,6 +127,7 @@ impl Workbench {
         register_build(app, &solution, &documents, &docking, build_options)?;
         register_breakpoints(app, &solution, &documents, &docking, configuration_folder)?;
         register_exception_settings_window(app, &docking)?;
+        register_call_stack_window(app, &docking)?;
         register_variables_windows(app, &documents, &docking)?;
         // It follows the debugging sessions by itself.
         register_diagnostic_tools_window(app, &docking)?;
