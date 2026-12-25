@@ -285,7 +285,8 @@ impl VariablesService {
     ///
     /// # Errors
     ///
-    /// Returns why nothing happened: there is no such row, nothing is inside, or what is inside cannot be fetched because the program is not paused.
+    /// Returns why nothing happened: there is no such row, nothing is inside, what is inside cannot be fetched because the program is not paused, or the next
+    /// part is being fetched already.
     pub(crate) fn toggle(&mut self, kind: VariablesWindowKind, text: &str, context: &mut Context<'_, Self>) -> Result<(), String> {
         let VariableRow { key, is_expanded, .. } = *self.view(kind).row_called(text)?;
         let id = match (key, is_expanded) {
@@ -297,11 +298,14 @@ impl VariablesService {
         if needs_debugger && !self.is_paused {
             return Err("What is inside can be fetched only while the program is paused.".to_owned());
         }
+        let given = self.shown.list(Some(id)).map_or(0, |list| list.parts);
+        if matches!(key, VariableRowKey::More(_)) && self.view(kind).expanded.get(&id).is_some_and(|wanted| *wanted > given) {
+            return Err("The next members are being fetched already.".to_owned());
+        }
         // Closing the row in one window asks for nothing, also when it is open in the other one (VARIABLES-062).
         if is_expanded == Some(false) {
             self.shown.forget_failure(id);
         }
-        let given = self.shown.list(Some(id)).map_or(0, |list| list.parts);
         let expanded = &mut self.view_mut(kind).expanded;
         match key {
             VariableRowKey::More(_) => {

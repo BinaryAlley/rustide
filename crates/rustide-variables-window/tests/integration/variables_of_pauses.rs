@@ -360,3 +360,27 @@ fn autos_when_the_debugger_refuses_should_say_why() {
     let messages = [LOCALS, AUTOS].map(|state| text_in(&shell.state(state), "message"));
     assert!(messages.iter().all(|message| message.contains("no pears")), "{messages:?}");
 }
+
+/// Covers VARIABLES-061: while the next members are coming, opening the last row again asks for no further ones, and says why.
+#[test]
+fn toggle_row_when_a_part_is_coming_should_not_ask_for_more() {
+    // Arrange
+    let (shell, program) = VariablesShell::paused_with(vec![with_members("many", "int[450]", 2, 450)]).expect("the program pauses");
+    let members: Vec<Value> = (0..450).map(|index| plain(&format!("[{index}]"), "0", "int")).collect();
+    shell.fake_adapter.set_variables(2, members.clone());
+    shell.toggle("many");
+    let more = shell.part(LOCALS, 101, 1).pointer("/rows/0").map_or_default(|row| text_in(row, "id"));
+    shell.fake_adapter.hold_next_answer(2, json!({"variables": members.get(100..200)}));
+
+    // Act
+    let first = shell.run("variables.toggle-row", &[("row", &more)]);
+    let again = [(); 3].map(|()| shell.refusal("variables.toggle-row", &[("row", &more)]));
+    let is_asked = shell.wait_until(|_| parts_asked(&program, 2).len() == 2);
+    program.answer_late();
+    let is_settled = shell.wait_until(VariablesShell::is_settled);
+
+    // Assert
+    assert_eq!((first, is_asked, is_settled), (CommandOutcome::Completed, true, true));
+    assert!(again.iter().all(|refusal| refusal.contains("being fetched")), "{again:?}");
+    assert_eq!((shell.state(LOCALS).get("rowCount"), parts_asked(&program, 2)), (Some(&json!(202)), vec![(0, 100), (100, 100)]));
+}
