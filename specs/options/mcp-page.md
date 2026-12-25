@@ -107,7 +107,7 @@ Each requirement names its **stage** (the stages of options-window.md) and its s
   | Rustide | Read the Clipboard | "Agents may read and paste what you copied, also in other programs. That can be private, such as a password." | `mcp.allow-read-the-clipboard` |
   | Containers | Run Containers | "Agents may start and stop containers, make new ones from images, and download images. A container runs programs on this computer with whatever its image and its settings give it, such as your files and your network." | `mcp.allow-run-containers` |
   | Containers | Remove Containers and Images | "Agents may remove containers and images, prune both, and give an image a name that another image had. The files and the log of a removed container are gone, and nothing brings them back." | `mcp.allow-remove-containers-and-images` |
-  | Containers | Read Container Contents | "Agents may read the values of a container's environment variables, its description, its log and its files. These can hold passwords and other private text, and they lie outside the solution's folder." | `mcp.allow-read-container-contents` |
+  | Containers | Read Container Contents | "Agents may read the values of a container's environment variables and labels, the paths of its mounts and volumes, how the layers of an image were made, and descriptions, logs and files. These can hold passwords and other private text, and they lie outside the solution's folder." | `mcp.allow-read-container-contents` |
 
   The group Containers belongs to the Containers window, which registers its permissions itself (CONTAINERS-100); it
   stands below Rustide's own groups, as the group of any feature does.
@@ -161,7 +161,7 @@ Each requirement names its **stage** (the stages of options-window.md) and its s
   | Read the Clipboard | "read what you copied, also in other programs, such as a password" |
   | Run Containers | "start and stop containers, which run programs on this computer" |
   | Remove Containers and Images | "remove containers and images, with everything in them" |
-  | Read Container Contents | "read the environment, logs and files of containers, such as a password" |
+  | Read Container Contents | "read the environment, labels, mounts, volumes, layers, logs and files of containers and images, such as a password" |
   | Below the list | "Nothing is switched on until you choose OK in the Options window." |
   | Buttons | "Enable All" and "Cancel" |
 
@@ -286,21 +286,42 @@ Each requirement names its **stage** (the stages of options-window.md) and its s
   agent's program notices.
 - **MCPOPTIONS-061** (stage 1) — **A file that the build reads, written by an agent** (decision, 2026-12-25). Loading or
   evaluating a project can run what its files say and can read files anywhere. So Rustide remembers when an agent has
-  written such a file since a person loaded the solution:
+  written such a file since a person last let the whole solution be evaluated:
   - **Which files.** Project and solution files (every ending that ends in `proj`, and `.sln`, `.slnx` and `.slnf`),
     `.props`, `.targets`, `.tasks`, `.rsp` and `.user` files, `global.json`, `NuGet.config`, and every file whose name
     begins with `Directory.`. Letter case makes no difference on any system, and it does not matter under which spelling
-    or through which link the file was reached: its own name counts as well as the one it was given.
+    or through which link the file was reached: its own name counts as well as the one it was given. For a project, each
+    file that its last evaluation read, or would have read if it had been there, counts too, whatever its name. When it is
+    not known which files those were, every file counts for that project (decision, 2026-12-25).
   - **What counts as writing.** Every way in which an agent decides what is in the file: saving a document or changed
-    configurations, replacing in closed files, and adding, renaming or copying a file to such a name. It counts from the
-    moment the writing begins. The entry that Rustide itself makes for a new item does not count.
+    configurations, replacing in files, undoing that, choosing a version of a file whose save was cut off, exporting to it,
+    and adding, renaming or copying a file to such a name. Text that an agent has put into a document counts when the
+    document is saved, whoever saves it. So does each operation of Git that an agent starts and that changes files of the
+    work tree, such as a checkout, a pull, a stash or undoing changes; where it is not known beforehand which files that
+    will be, every file counts as written. It counts from the moment the writing begins. The entry that Rustide itself
+    makes for a new item does not count (decision, 2026-12-25).
   - **What follows.** From then on, whatever an agent starts evaluates and loads nothing without Open Solutions. A
-    command that would is refused before it changes anything, with the text of MCPOPTIONS-043. Adding an item with such a
+    command that would is refused before it changes anything, with the text of MCPOPTIONS-043. This holds for building,
+    running tests and starting too, which need Open Solutions beside Run Programs then. Adding an item with such a
     name needs Open Solutions from the start, since it writes and evaluates in one step.
-  - **When it ends.** When a person opens the solution, or loads it again as a whole. An agent's doing so with Open
-    Solutions does not end it, and neither does a person choosing another configuration or closing a document.
+  - **When it ends.** When a person lets the solution be evaluated as a whole: by opening it, loading it again, choosing
+    another configuration or platform, or building it. An agent's doing so with Open Solutions does not end it, and
+    neither does what evaluates only some projects, such as a person adding an item, or closing a document.
   - **People are not affected.** What a person starts is loaded as always. An agent's change to a project file is like its
     change to code: it can be seen, and undone.
+- **MCPOPTIONS-065** (stage 1) â€” **What Rustide evaluates by itself** (decision, 2026-12-25). An evaluation or a load that
+  nobody has asked for just then follows MCPOPTIONS-061 as an agent without Open Solutions does: reading a project again
+  after its file changed, looking for tests, and loading the solution into a language host that was started again after it
+  had stopped. While what an agent has written stands in the way it waits. The status bar says "Rustide has not read the
+  projects again, because an AI agent changed files that they are built from. Build the solution or open it again to go on."
+  It goes on by itself as soon as a person does anything that evaluates, which asks the person nothing.
+- **MCPOPTIONS-066** (stage 1) â€” **One place decides** (decision, 2026-12-25). Whether an evaluation, a load, a build with its
+  restore, a run of tests or a start may go on is decided in one place, by who has caused it: a person may always, an
+  agent by its permissions at that moment and by MCPOPTIONS-061, and Rustide itself by MCPOPTIONS-065. It is asked right
+  before the language host, or the program, is told to begin, also for what has waited meanwhile, such as a start behind
+  its build. Nothing that evaluates can be sent to a language host without its answer. What an agent or Rustide has had
+  evaluated is dropped unread when the answer is no by the time it arrives, so that writing a file at the same time gains
+  nothing.
 - **MCPOPTIONS-062** (stage 1) — **A refusal tells nothing about what is outside** (decision, 2026-12-25). For every place
   outside the folders an agent may use, the answer is the same sentence of MCPOPTIONS-059: whether something is there or
   not, whether it is a file, a folder, Git's data (GITBASE-098), Rustide's own (MCPOPTIONS-054) or a link that leads

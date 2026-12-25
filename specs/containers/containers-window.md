@@ -405,7 +405,7 @@ stage; its controls are there and are drawn as not implemented (NOTDONE-005).
   |---|---|---|
   | Run Containers | `mcp.allow-run-containers` | starting and stopping containers, making new ones from images, and downloading images. A container runs programs on this computer with whatever its image and its settings give it |
   | Remove Containers and Images | `mcp.allow-remove-containers-and-images` | removing containers and images, pruning both, and giving an image a name that another image had. Nothing brings them back |
-  | Read Container Contents | `mcp.allow-read-container-contents` | reading the values of a container's environment, its description, its log and its files, which can hold passwords and lie outside the solution's folder |
+  | Read Container Contents | `mcp.allow-read-container-contents` | reading the values of a container's environment and labels, the paths of its mounts and volumes, what the layers of an image were created by, its description, its log and its files, which can hold passwords and lie outside the solution's folder |
 
   The texts below their check boxes and the words for their risks in the question of Enable All are in MCPOPTIONS-022
   and MCPOPTIONS-030. No command names Read Container Contents: it is needed for what agents read (CONTAINERS-103), and
