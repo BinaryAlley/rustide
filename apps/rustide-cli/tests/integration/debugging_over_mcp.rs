@@ -23,8 +23,9 @@ use crate::{
 /// How long the test waits for the language host to report the project.
 const WAIT_LIMIT: Duration = Duration::from_secs(20);
 
-/// The tools of the commands of a debugging session, in the order of DEBUGRUN-075.
-const SESSION_TOOLS: [&str; 7] = [
+/// The tools of the commands of a debugging session, in the order of DEBUGRUN-075, and those that start one again or run it to a place (DEBUGRUN-123,
+/// DEBUGRUN-124).
+const SESSION_TOOLS: [&str; 10] = [
     "command_debug_start",
     "command_debug_continue",
     "command_debug_stop-debugging",
@@ -32,6 +33,9 @@ const SESSION_TOOLS: [&str; 7] = [
     "command_debug_step-into",
     "command_debug_step-over",
     "command_debug_step-out",
+    "command_debug_restart",
+    "command_editor_run-to-cursor",
+    "command_editor_force-run-to-cursor",
 ];
 
 /// The tools of the states that a refused command leaves as they are: the session, the starts and the builds.
