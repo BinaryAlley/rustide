@@ -1,6 +1,8 @@
 //! Integration tests for Locals and Autos in the whole workbench: with the text of an open document, as an agent runs and reads them, and with their rows in
 //! the Debug menu (specs/debugger/variables.md; AGENTS.md rules 61 to 63).
 
+use std::fs;
+
 use rustide_automation::{AutomationRequest, AutomationResponse, RunOutcome};
 use rustide_commands::CommandOutcome;
 use rustide_debug_adapter::fixtures::FakeDebuggedProgram;
@@ -111,7 +113,7 @@ fn show_value_when_an_agent_runs_it_should_show_the_value_at_the_caret() {
     let (shell, program) = paused_shell().expect("the program pauses");
     let text = "class Crate\n{\n    int _total;\n    void Fill(int count)\n    {\n        count = count + _total;\n    }\n}\n";
     let path = shell.argument("work/Crate.cs");
-    std::fs::write(&path, text).expect("the file can be written");
+    fs::write(&path, text).expect("the file can be written");
     shell.fake_adapter.set_variables(1, vec![variable("this", 2), variable("count", 0)]);
     shell.fake_adapter.set_variables(2, vec![variable("_total", 0)]);
     shell.lead_to("work/Crate.cs", 6);
