@@ -60,10 +60,7 @@ impl BreakpointsFile {
     pub fn read(&self, solution_path: &Path) -> Result<KeptBreakpoints, BreakpointsFileError> {
         let mut kept = self.file.read()?;
         self.check_format(&mut kept)?;
-        let solutions = solutions_in(&kept);
-        let Some(solution) = solutions.iter().find(|solution| is_for(solution, solution_path)) else { return Ok(KeptBreakpoints::default()) };
-        let absolute = |file: &str| Some(PathBuf::from(file)).filter(|path| path.is_absolute());
-        Ok(entries_in(solution, EVERYTHING, absolute).0)
+        Ok(kept_for(&kept, solution_path))
     }
 
     /// Writes `of_solution` as the breakpoints and groups of the solution at `solution_path`, in place of the ones it had, and keeps the solutions written
@@ -77,17 +74,23 @@ impl BreakpointsFile {
     pub fn write(&self, solution_path: &Path, of_solution: &KeptBreakpoints) -> Result<(), BreakpointsFileError> {
         self.file.change(|kept| {
             self.check_format(kept)?;
-            let mut solutions = solutions_in(kept);
-            solutions.retain(|solution| !is_for(solution, solution_path));
-            if !of_solution.is_empty() {
-                let mut fields = Map::new();
-                fields.insert(PATH.to_owned(), solution_path.to_string_lossy().into());
-                put_entries(&mut fields, of_solution, |breakpoint| Some(breakpoint.path.to_string_lossy().into_owned()));
-                solutions.insert(0, Value::Object(fields));
-            }
-            solutions.truncate(CAPACITY);
-            kept.insert(FORMAT.to_owned(), CURRENT_FORMAT.into());
-            kept.insert(SOLUTIONS.to_owned(), Value::Array(solutions));
+            keep_for(kept, solution_path, of_solution);
+            Ok::<(), BreakpointsFileError>(())
+        })
+    }
+
+    /// Adds what the file has for the solution at `solution_path` to `set`, which was set before anybody knew that, and writes both, as [`Self::write`] does.
+    /// Where both have a breakpoint, the one of `set` stays ([`KeptBreakpoints::add`]).
+    ///
+    /// # Errors
+    ///
+    /// Returns what [`Self::write`] does. Either way the file is as it was.
+    pub fn add(&self, solution_path: &Path, set: &KeptBreakpoints) -> Result<(), BreakpointsFileError> {
+        self.file.change(|kept| {
+            self.check_format(kept)?;
+            let mut all = set.clone();
+            all.add(kept_for(kept, solution_path));
+            keep_for(kept, solution_path, &all);
             Ok::<(), BreakpointsFileError>(())
         })
     }
@@ -105,6 +108,28 @@ impl BreakpointsFile {
 /// Returns the solutions in `kept`, in order.
 fn solutions_in(kept: &Map<String, Value>) -> Vec<Value> {
     kept.get(SOLUTIONS).and_then(Value::as_array).into_iter().flatten().cloned().collect()
+}
+
+/// Returns the breakpoints and groups that `kept` has for the solution at `solution_path`.
+fn kept_for(kept: &Map<String, Value>, solution_path: &Path) -> KeptBreakpoints {
+    let absolute = |file: &str| Some(PathBuf::from(file)).filter(|path| path.is_absolute());
+    let solutions = solutions_in(kept);
+    solutions.iter().find(|solution| is_for(solution, solution_path)).map_or_default(|solution| entries_in(solution, EVERYTHING, absolute).0)
+}
+
+/// Makes `of_solution` all that `kept` has for the solution at `solution_path`, and that solution the first one.
+fn keep_for(kept: &mut Map<String, Value>, solution_path: &Path, of_solution: &KeptBreakpoints) {
+    let mut solutions = solutions_in(kept);
+    solutions.retain(|solution| !is_for(solution, solution_path));
+    if !of_solution.is_empty() {
+        let mut fields = Map::new();
+        fields.insert(PATH.to_owned(), solution_path.to_string_lossy().into());
+        put_entries(&mut fields, of_solution, |breakpoint| Some(breakpoint.path.to_string_lossy().into_owned()));
+        solutions.insert(0, Value::Object(fields));
+    }
+    solutions.truncate(CAPACITY);
+    kept.insert(FORMAT.to_owned(), CURRENT_FORMAT.into());
+    kept.insert(SOLUTIONS.to_owned(), Value::Array(solutions));
 }
 
 /// Returns whether `solution` is the entry of the solution at `path`.

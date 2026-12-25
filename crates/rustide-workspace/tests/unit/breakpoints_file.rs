@@ -1,6 +1,6 @@
 //! Unit tests for [`BreakpointsFile`].
 
-use std::{fs, path::Path};
+use std::{fs, path::Path, slice};
 
 use serde_json::{Value, json};
 
@@ -51,6 +51,31 @@ fn write_when_called_for_two_solutions_should_keep_the_breakpoints_of_each() {
     // Assert
     assert_eq!(file.read(&shop), Ok(kept(&of_shop)));
     assert_eq!(file.read(&warehouse), Ok(kept(&of_warehouse)));
+}
+
+/// Covers BREAKPOINT-017: what was set before the kept breakpoints could be read is added to them, and other solutions keep theirs. While the file cannot be
+/// used it stays as it is.
+#[test]
+fn add_when_the_solution_has_breakpoints_should_keep_both() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let file = BreakpointsFile::new(folder.path());
+    let (shop, warehouse) = (folder.path().join("Shop.sln"), folder.path().join("Warehouse.sln"));
+    let [there, disabled, new, other] = [(5, true), (9, false), (7, true), (3, true)].map(|(line, is_on)| breakpoint(folder.path(), "Cart.cs", line, is_on));
+    file.write(&warehouse, &kept(slice::from_ref(&other))).expect("the file can be written");
+    file.write(&shop, &kept(&[there.clone(), disabled.clone()])).expect("the file can be written");
+    let set = kept(&[new.clone(), Breakpoint { is_enabled: true, ..disabled.clone() }]);
+
+    // Act
+    let added = file.add(&shop, &set);
+    let read = (file.read(&shop), file.read(&warehouse));
+    fs::write(file.path(), r#"{"format":99,"solutions":[]}"#).expect("the file can be written");
+    let refused = file.add(&shop, &set);
+
+    // Assert
+    assert_eq!(added, Ok(()));
+    assert_eq!(read, (Ok(kept(&[new, Breakpoint { is_enabled: true, ..disabled }, there])), Ok(kept(&[other]))));
+    assert!(matches!(refused, Err(BreakpointsFileError::Newer { format: 99, .. })), "{refused:?}");
 }
 
 /// Covers BREAKPOINT-080: every setting is kept, and the breakpoint that another one waits for by its place in the list.
