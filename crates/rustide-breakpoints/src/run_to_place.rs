@@ -1,6 +1,6 @@
-//! The command that runs the program to a place in the source (DEBUGRUN-120, DEBUGRUN-123).
+//! The commands that run the program to a place in the source (DEBUGRUN-120, DEBUGRUN-121, DEBUGRUN-123).
 //!
-//! It finds the statement as the commands for breakpoints do, and sets no breakpoint: the debugging session keeps the place until the program pauses.
+//! They find the statement as the commands for breakpoints do, and set no breakpoint: the debugging session keeps the place until the program pauses.
 
 use std::rc::Rc;
 
@@ -18,10 +18,13 @@ use crate::{
 /// Runs the program to a statement.
 const RUN_TO_CURSOR: CommandId = CommandId::new("editor.run-to-cursor");
 
-/// The key context of the text editor, in which the shortcut of the command works.
+/// Runs the program to a statement past every breakpoint and every thrown exception.
+const FORCE_RUN_TO_CURSOR: CommandId = CommandId::new("editor.force-run-to-cursor");
+
+/// The key context of the text editor, in which the shortcuts of the commands work.
 const EDITOR_KEY_CONTEXT: &str = "Editor";
 
-/// What the command needs from an agent: it lets a program run, whether it starts it or lets it go on (DEBUGRUN-123).
+/// What the commands need from an agent: they let a program run, whether they start it or let it go on (DEBUGRUN-123).
 const RUNS_PROGRAMS: AgentAccess = AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS)]);
 
 /// How far the debugging session is, with the number of the pause that the program is in, if it is in one.
@@ -49,7 +52,7 @@ fn check_can_run(app: &App, id: CommandId) -> Result<(), String> {
     }
 }
 
-/// Returns whether the command can run at the caret of the active one of `documents`.
+/// Returns whether the commands can run at the caret of the active one of `documents`.
 fn is_enabled(documents: &Entity<DocumentWell>, app: &App) -> bool {
     let can_run = match DebugService::phase(app) {
         DebugPhase::Paused => true,
@@ -87,7 +90,7 @@ fn run_to_found(id: CommandId, found: FoundStatement, asked_at: SessionMoment, a
         return Err(format!("{label} did nothing, because the debugging session has gone on meanwhile."));
     }
     check_can_run(app, id)?;
-    let place = RunPlace { path: found.path, start: found.statement.start };
+    let place = RunPlace { path: found.path, start: found.statement.start, is_forced: id == FORCE_RUN_TO_CURSOR };
     if asked_at.0 == DebugPhase::Paused {
         let asked = DebugService::global(app).update(app, |service, context| service.run_to(&place, context));
         return asked.map_err(|error| format!("{label} did nothing: {error}."));
@@ -96,18 +99,21 @@ fn run_to_found(id: CommandId, found: FoundStatement, asked_at: SessionMoment, a
     (starter.start)(place, app).map(drop)
 }
 
-/// Registers the command that runs the program to a place, which without arguments acts at the caret of the active one of `documents`.
+/// Registers the commands that run the program to a place, which without arguments act at the caret of the active one of `documents`.
 ///
 /// # Errors
 ///
-/// Returns a [`RegistrationError`] when it is registered already.
+/// Returns a [`RegistrationError`] when one is registered already.
 pub(crate) fn register_run_to_place(app: &mut App, documents: &Entity<DocumentWell>) -> Result<(), RegistrationError> {
-    let command = Command::new(RUN_TO_CURSOR, "Run To Cursor").with_shortcut("Ctrl+F10").with_shortcut_context(EDITOR_KEY_CONTEXT);
-    let id = command.id;
-    let (acted_on, shown) = (documents.clone(), documents.clone());
-    let handler = Rc::new(move |arguments: &CommandArguments, run_app: &mut App| run_to_place(id, arguments, &acted_on, run_app));
-    CommandDispatcher::register(app, command.with_parameters(PLACE_PARAMETERS).with_agent_access(RUNS_PROGRAMS), Some(handler))?;
-    CommandDispatcher::set_enablement(app, id, Rc::new(move |asked_app| is_enabled(&shown, asked_app)));
-    CommandDispatcher::set_run_check(app, id, Rc::new(move |checked_app| check_can_run(checked_app, id)));
+    let commands = [Command::new(RUN_TO_CURSOR, "Run To Cursor").with_shortcut("Ctrl+F10"), Command::new(FORCE_RUN_TO_CURSOR, "Force Run To Cursor")];
+    for command in commands {
+        let id = command.id;
+        let (acted_on, shown) = (documents.clone(), documents.clone());
+        let handler = Rc::new(move |arguments: &CommandArguments, run_app: &mut App| run_to_place(id, arguments, &acted_on, run_app));
+        let registered = command.with_shortcut_context(EDITOR_KEY_CONTEXT).with_parameters(PLACE_PARAMETERS).with_agent_access(RUNS_PROGRAMS);
+        CommandDispatcher::register(app, registered, Some(handler))?;
+        CommandDispatcher::set_enablement(app, id, Rc::new(move |asked_app| is_enabled(&shown, asked_app)));
+        CommandDispatcher::set_run_check(app, id, Rc::new(move |checked_app| check_can_run(checked_app, id)));
+    }
     Ok(())
 }

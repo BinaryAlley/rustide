@@ -1,6 +1,7 @@
-//! Integration tests for a [`DebugSession`] whose program runs to a place in the source, with a debugger that answers by itself (DEBUGRUN-120).
+//! Integration tests for a [`DebugSession`] whose program runs to a place in the source, with a debugger that answers by itself (DEBUGRUN-120,
+//! DEBUGRUN-121).
 
-use rustide_debug_adapter::{AdapterRequest, BreakpointLine, PauseReason, SourceFile, fixtures::FakeDebugAdapter};
+use rustide_debug_adapter::{AdapterRequest, BreakpointLine, ExceptionBreaks, ExceptionSelection, PauseReason, SourceFile, fixtures::FakeDebugAdapter};
 use rustide_workspace::{
     BreakpointExpression, BreakpointId, BreakpointSettings, DebugSession, DebugSessionError, DebugSessionState, ExpressionKind, LineBreakpoint, RunDestination,
     fixtures::plain_breakpoints,
@@ -19,7 +20,17 @@ const PRICES: &str = "shop/Prices.cs";
 
 /// Returns the place on `line` of the source file at `path`.
 fn place(path: &str, line: u32) -> RunDestination {
-    RunDestination { source: SourceFile { name: path.trim_start_matches("shop/").to_owned(), path: path.to_owned() }, line }
+    RunDestination { source: SourceFile { name: path.trim_start_matches("shop/").to_owned(), path: path.to_owned() }, line, is_forced: false }
+}
+
+/// Returns the place on `line` of [`CART`] to which the program runs whatever is on the way.
+fn forced(line: u32) -> RunDestination {
+    RunDestination { is_forced: true, ..place(CART, line) }
+}
+
+/// Returns the choice to pause at the exceptions of `thrown` where they are thrown.
+fn at_thrown(thrown: ExceptionSelection) -> ExceptionBreaks {
+    ExceptionBreaks { thrown, ..ExceptionBreaks::default() }
 }
 
 /// Returns `line` as the debugger is told it without a condition.
@@ -144,19 +155,77 @@ fn run_to_when_a_breakpoint_is_on_the_line_should_pause_for_it_or_for_the_place(
     }
 }
 
+/// Covers DEBUGRUN-121: on the way to a place that is forced the debugger knows neither the breakpoints nor the chosen exceptions, and afterwards all of them
+/// as before. A breakpoint on the line of the place is not counted either; the debugger knows that line already then, so it is told nothing.
+#[test]
+fn run_to_when_it_is_forced_should_take_breakpoints_and_exceptions_away_until_the_pause() {
+    for (line, lines_told) in [(PLACE, vec![LINE, PLACE, LINE]), (LINE, vec![LINE])] {
+        // Arrange
+        let mut cart = paused_cart(BreakpointSettings::default()).expect("the program comes to its breakpoint");
+        let chosen = at_thrown(ExceptionSelection::All);
+        let set = cart.driven.session.set_exception_breaks(chosen.clone());
+        cart.driven.take(set);
+
+        // Act
+        let has_run = run_to(&mut cart, forced(line));
+        let reason = come_to(&mut cart, line, "breakpoint");
+
+        // Assert
+        assert_eq!((has_run, reason), (true, Some(PauseReason::Step)), "line {line}");
+        let expected_lines: Vec<_> = lines_told.into_iter().map(|told| vec![plain(told)]).collect();
+        assert_eq!(told_times(&cart, expected_lines.len()), expected_lines, "line {line}");
+        assert_eq!(cart.driven.session.hit_count(BreakpointId::new(1)), 1, "line {line}: only the first pause was at the breakpoint");
+        let expected = [chosen.clone(), ExceptionBreaks::default(), chosen].map(|breaks| AdapterRequest::set_exception_breakpoints(&breaks));
+        let told = || -> Vec<AdapterRequest> { cart.program.requests().into_iter().filter(|request| expected.contains(request)).collect() };
+        cart.driven.fake_adapter.wait_until(|| told().len() >= expected.len());
+        assert_eq!(told(), expected, "line {line}");
+    }
+}
+
+/// Covers DEBUGRUN-121: what the user changes of breakpoints and exceptions on the way counts once the place is forgotten, and not before.
+#[test]
+fn run_to_when_it_is_forced_and_the_user_changes_breakpoints_should_tell_them_afterwards() {
+    // Arrange
+    let mut cart = paused_cart(BreakpointSettings::default()).expect("the program comes to its breakpoint");
+    let has_run = run_to(&mut cart, forced(PLACE));
+    let source = SourceFile { name: "Cart.cs".to_owned(), path: CART.to_owned() };
+    let chosen = at_thrown(ExceptionSelection::All);
+    let told_exceptions = |debugged: &DebuggedCart| {
+        let wanted = AdapterRequest::set_exception_breakpoints(&at_thrown(ExceptionSelection::All));
+        debugged.program.requests().iter().filter(|request| **request == wanted).count()
+    };
+
+    // Act
+    let set = cart.driven.session.set_breakpoints(source, plain_breakpoints([LINE, 12]));
+    cart.driven.take(set);
+    let set_exceptions = cart.driven.session.set_exception_breaks(chosen);
+    cart.driven.take(set_exceptions);
+    let told_on_the_way = told_times(&cart, 3);
+    let exceptions_on_the_way = told_exceptions(&cart);
+    let reason = come_to(&mut cart, 25, "exception");
+    let told_afterwards = told_times(&cart, 4);
+    cart.driven.fake_adapter.wait_until(|| told_exceptions(&cart) > 0);
+
+    // Assert
+    assert_eq!((has_run, reason), (true, Some(PauseReason::Exception)), "an exception that nothing handles pauses the program as always");
+    assert_eq!(told_on_the_way.get(1..), Some([vec![plain(PLACE)], vec![plain(PLACE)]].as_slice()));
+    assert_eq!(told_afterwards.last(), Some(&vec![plain(LINE), plain(12)]));
+    assert_eq!((exceptions_on_the_way, told_exceptions(&cart)), (0, 1));
+}
+
 /// Covers DEBUGRUN-120: a file without breakpoints has none again afterwards, for the debugger as for the session, and changes of the user on the way keep the
 /// place.
 #[test]
 fn run_to_when_the_file_has_no_breakpoints_should_leave_none_there() {
     // Arrange
     let mut cart = paused_cart(BreakpointSettings::default()).expect("the program comes to its breakpoint");
-    let source = SourceFile { name: "Prices.cs".to_owned(), path: PRICES.to_owned() };
+    let prices = SourceFile { name: "Prices.cs".to_owned(), path: PRICES.to_owned() };
     let has_run = run_to(&mut cart, place(PRICES, PLACE));
     let files_on_the_way = cart.driven.session.breakpoints().count();
 
     // Act
     for breakpoints in [plain_breakpoints([7]), Vec::new()] {
-        let set = cart.driven.session.set_breakpoints(source.clone(), breakpoints);
+        let set = cart.driven.session.set_breakpoints(prices.clone(), breakpoints);
         cart.driven.take(set);
     }
     let reason = come_to(&mut cart, LINE, "breakpoint");

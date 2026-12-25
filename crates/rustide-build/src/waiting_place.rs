@@ -31,6 +31,6 @@ impl WaitingPlace {
 
     /// Returns the place in the texts as they are now.
     pub(crate) fn now(&self) -> RunPlace {
-        RunPlace { path: self.asked.path.clone(), start: self.edits.map(&self.asked.path, self.asked.start, 0) }
+        RunPlace { start: self.edits.map(&self.asked.path, self.asked.start, 0), ..self.asked.clone() }
     }
 }

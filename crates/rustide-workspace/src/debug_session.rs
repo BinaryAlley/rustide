@@ -258,7 +258,7 @@ impl DebugSession {
         }
         let path = source.path.clone();
         let mut file = FileBreakpoints::new(source, breakpoints);
-        file.set_destination(self.destination.as_ref().filter(|destination| destination.source.path == path).map(|destination| destination.line));
+        file.follow_destination(self.destination.as_ref());
         if self.handover == Handover::Done {
             self.tell_breakpoints(&mut file, &mut step);
         }
@@ -288,15 +288,15 @@ impl DebugSession {
 
     /// Makes the program pause at the exceptions of `breaks`, in place of those chosen earlier (DEBUGRUN-065, DEBUGRUN-067). The debugger is told at once,
     /// while the program runs as well as while it is paused, or as soon as it has taken the program, which is before the program starts. One that is never
-    /// told pauses only at exceptions that nothing handles. When it refuses, the session says so as [`DebugSessionEvent::CommandRefused`]. Nothing happens
-    /// once the session has ended.
+    /// told pauses only at exceptions that nothing handles. When it refuses, the session says so as [`DebugSessionEvent::CommandRefused`]. While the program
+    /// runs to a place that is forced, the debugger is told only once it has paused (DEBUGRUN-121). Nothing happens once the session has ended.
     pub fn set_exception_breaks(&mut self, breaks: ExceptionBreaks) -> DebugSessionStep {
         let mut step = DebugSessionStep::default();
         if self.has_ended() {
             return step;
         }
         self.exception_breaks = Some(breaks);
-        if self.handover == Handover::Done {
+        if self.handover == Handover::Done && !self.is_forced() {
             self.tell_exception_breaks(&mut step);
         }
         step
@@ -428,7 +428,8 @@ impl DebugSession {
     }
 
     /// Asks the debugger to let the paused program run on as [`Self::resume`] does, and to pause it when it comes to `destination` (DEBUGRUN-120). The pause
-    /// there is one of a step. The place is no breakpoint: nothing lists it, and it is forgotten as soon as the program pauses anywhere.
+    /// there is one of a step. The place is no breakpoint: nothing lists it, and it is forgotten as soon as the program pauses anywhere. To a place that is
+    /// forced the program runs past breakpoints and thrown exceptions, all of which are as before afterwards (DEBUGRUN-121).
     ///
     /// # Errors
     ///
@@ -455,8 +456,7 @@ impl DebugSession {
         }
         let source = destination.source.clone();
         self.breakpoints.entry(source.path.clone()).or_insert_with(|| FileBreakpoints::new(source, Vec::new()));
-        self.destination = Some(destination);
-        self.follow_destination(&mut step);
+        self.change_destination(Some(destination), &mut step);
         step
     }
 
@@ -574,11 +574,21 @@ impl DebugSession {
         self.ask(request, AnswerPurpose::SettingBreakpoints { revision: self.breakpoint_revision }, step);
     }
 
-    /// Puts the place that the program is to run to among the breakpoints of its file and nowhere else, and tells the debugger what has changed.
-    fn follow_destination(&mut self, step: &mut DebugSessionStep) {
-        let destination = self.destination.as_ref();
-        for (path, file) in &mut self.breakpoints {
-            file.set_destination(destination.filter(|destination| destination.source.path == *path).map(|destination| destination.line));
+    /// Returns whether the program runs to a place whatever is on the way.
+    fn is_forced(&self) -> bool {
+        self.destination.as_ref().is_some_and(|destination| destination.is_forced)
+    }
+
+    /// Makes `destination` the place that the program is to run to, puts it among the breakpoints of its file and nowhere else, and tells the debugger what has
+    /// changed.
+    fn change_destination(&mut self, destination: Option<RunDestination>, step: &mut DebugSessionStep) {
+        let was_forced = self.is_forced();
+        self.destination = destination;
+        for file in self.breakpoints.values_mut() {
+            file.follow_destination(self.destination.as_ref());
+        }
+        if self.is_forced() != was_forced && self.handover == Handover::Done {
+            self.tell_exception_breaks(step);
         }
         self.tell_changed(step);
         self.breakpoints.retain(|_, file| !file.is_empty());
@@ -586,8 +596,8 @@ impl DebugSession {
 
     /// Forgets the place that the program was to run to, for the debugger too.
     fn forget_destination(&mut self, step: &mut DebugSessionStep) {
-        if self.destination.take().is_some() {
-            self.follow_destination(step);
+        if self.destination.is_some() {
+            self.change_destination(None, step);
         }
     }
 
@@ -606,10 +616,11 @@ impl DebugSession {
         self.breakpoints = files;
     }
 
-    /// Tells the debugger the exceptions that the program is to pause at, once they were chosen.
+    /// Tells the debugger the exceptions that the program is to pause at, once they were chosen: none of them while it runs to a place whatever is on the way.
     fn tell_exception_breaks(&self, step: &mut DebugSessionStep) {
-        if let Some(breaks) = &self.exception_breaks {
-            self.ask(AdapterRequest::set_exception_breakpoints(breaks), AnswerPurpose::SettingExceptionBreaks, step);
+        if let Some(chosen) = &self.exception_breaks {
+            let breaks = if self.is_forced() { ExceptionBreaks::default() } else { chosen.clone() };
+            self.ask(AdapterRequest::set_exception_breakpoints(&breaks), AnswerPurpose::SettingExceptionBreaks, step);
         }
     }
 
@@ -1038,7 +1049,9 @@ impl DebugSession {
             return;
         }
         open.is_at_destination = self.is_at_destination(frames.first());
-        let Some((breakpoints, told_condition)) = self.breakpoints_at(frames.first()) else {
+        // On the way to a place that is forced no breakpoint does anything, but the pause before it, at which the user still is, counts its own.
+        let there = if self.is_forced() { None } else { self.breakpoints_at(frames.first()) };
+        let Some((breakpoints, told_condition)) = there else {
             if open.is_at_destination {
                 open.stopped.reason = PauseReason::Step;
             }

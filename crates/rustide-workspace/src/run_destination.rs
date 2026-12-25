@@ -9,4 +9,6 @@ pub struct RunDestination {
     pub source: SourceFile,
     /// The line that the place has in the debugged program, counted from one.
     pub line: u32,
+    /// Whether neither breakpoints nor thrown exceptions pause the program on the way (DEBUGRUN-121).
+    pub is_forced: bool,
 }

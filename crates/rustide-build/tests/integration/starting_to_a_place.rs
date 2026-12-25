@@ -1,9 +1,9 @@
-//! Integration tests for starting the startup item so that its program runs to a place (specs/debugger/running-and-stepping.md, DEBUGRUN-120).
+//! Integration tests for starting the startup item so that its program runs to a place (specs/debugger/running-and-stepping.md, DEBUGRUN-120, DEBUGRUN-121).
 
 use rustide_debug_adapter::{AdapterRequest, fixtures::FakeDebuggedProgram};
 use rustide_host_protocol::BuildOutcome;
 use rustide_text::{ByteOffset, TextChange, TextSnapshot, TextVersion};
-use rustide_user_interface::{NavigationService, PlaceStarter, RunPlace};
+use rustide_user_interface::{BreakpointService, NavigationService, PlaceStarter, RunPlace};
 use rustide_workspace::SourcePosition;
 use serde_json::json;
 
@@ -21,7 +21,16 @@ const LINE: u32 = 5;
 ///
 /// Returns why nothing was started.
 fn start_to_line(debugging: &DebuggingShell) -> Result<u64, String> {
-    let place = RunPlace { path: debugging.shell.path_of(FILE), start: SourcePosition { line: LINE, column: Some(9) } };
+    start_to(debugging, false)
+}
+
+/// Starts the startup item of `debugging` to [`LINE`], whatever is on the way when `is_forced` says so, and returns the number of the start.
+///
+/// # Errors
+///
+/// Returns why nothing was started.
+fn start_to(debugging: &DebuggingShell, is_forced: bool) -> Result<u64, String> {
+    let place = RunPlace { path: debugging.shell.path_of(FILE), start: SourcePosition { line: LINE, column: Some(9) }, is_forced };
     let started = debugging.shell.context.update(|app| {
         let starter = PlaceStarter::of(app).ok_or("nothing starts programs to a place")?;
         (starter.start)(place, app)
@@ -82,6 +91,31 @@ fn start_to_a_place_when_the_text_is_edited_during_the_build_should_run_to_the_m
     let let_run_at = requests.iter().position(|request| matches!(request, AdapterRequest::ConfigurationDone));
     assert!(told_at.is_some() && told_at < let_run_at, "requests: {requests:?}");
     assert_eq!(debugging.newest_start().get("withDebugger"), Some(&json!(true)));
+}
+
+/// Covers DEBUGRUN-121: a program that is started to a place that is forced knows no breakpoint of the user before it runs.
+#[test]
+fn start_to_a_place_when_it_is_forced_should_keep_the_breakpoints_from_the_debugger() {
+    for (is_forced, expected) in [(false, vec![LINE - 1, LINE]), (true, vec![LINE])] {
+        // Arrange
+        let debugging = DebuggingShell::new().expect("the shell can be set up");
+        let path = debugging.shell.path_of(FILE);
+        let place = |line| SourcePosition { line, column: Some(9) };
+        let breakpoints = debugging.shell.context.update(|app| BreakpointService::register(app, &debugging.shell.solution, None));
+        let service = breakpoints.expect("the breakpoints are registered once");
+        debugging.shell.context.update(|app| service.update(app, |set_in, context| set_in.set(&path, place(LINE - 1)..place(LINE), context)));
+
+        // Act
+        start_to(&debugging, is_forced).expect("the startup item is started");
+        let mut build = debugging.shell.take_started_build().expect("a build was started");
+        build.send_response(BuildOutcome::Succeeded, [1, 0, 2, 0]).expect("the build is followed");
+        let is_running = debugging.wait_for_session("running");
+        let program = debugging.fake_adapter.next_program().expect("the debugger was started");
+
+        // Assert
+        assert!(is_running, "{:?}", debugging.newest_start());
+        assert_eq!(told_lines(&program), [expected], "is forced: {is_forced}");
+    }
 }
 
 /// Covers DEBUGRUN-120: when the build fails nothing is started, and the next start does not run to the place.

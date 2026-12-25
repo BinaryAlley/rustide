@@ -1,9 +1,9 @@
-//! End-to-end tests of a program that runs to a place in the source, with the real debugger and the .NET SDK (DEBUGRUN-120). They need what
+//! End-to-end tests of a program that runs to a place in the source, with the real debugger and the .NET SDK (DEBUGRUN-120, DEBUGRUN-121). They need what
 //! [`crate::real_debugger`] needs.
 
-use rustide_debug_adapter::PauseReason;
+use rustide_debug_adapter::{ExceptionBreaks, ExceptionSelection, PauseReason};
 use rustide_workspace::{
-    BreakpointExpression, BreakpointId, BreakpointSettings, DebugSession, DebugSessionState, ExpressionKind, LineBreakpoint, PausedFrames,
+    BreakpointExpression, BreakpointId, BreakpointSettings, DebugSession, DebugSessionState, ExpressionKind, LineBreakpoint, PausedFrames, RunDestination,
 };
 
 use crate::{
@@ -48,6 +48,9 @@ const INSIDE_LINE: u32 = 7;
 
 /// The line that the program comes to three times.
 const LOOP_LINE: u32 = 16;
+
+/// The line that throws the exception which the program handles.
+const THROWING_LINE: u32 = 20;
 
 /// The line that the program comes to last.
 const LAST_LINE: u32 = 26;
@@ -107,6 +110,58 @@ fn real_debugger_when_a_breakpoint_is_on_the_way_should_pause_there_and_forget_t
     // Assert
     assert_eq!(first, Some((PauseReason::Breakpoint, Some(INSIDE_LINE))), "events: {:?}", driven.events);
     assert_eq!((has_ended, driven.session.pause_count()), (true, 3), "events: {:?}", driven.events);
+}
+
+/// Starts `program` with a breakpoint on [`INSIDE_LINE`] and every exception chosen, and lets it run to `line` whatever is on the way.
+fn start_forced(program: &BuiltProgram, line: u32) -> DrivenSession {
+    let mut driven = program.start(vec![breakpoint(INSIDE_LINE, BreakpointSettings::default())]);
+    let chosen = driven.session.set_exception_breaks(ExceptionBreaks { thrown: ExceptionSelection::All, ..ExceptionBreaks::default() });
+    driven.take(chosen);
+    let set = driven.session.set_destination(RunDestination { is_forced: true, ..program.destination(line) });
+    driven.take(set);
+    driven
+}
+
+/// Covers DEBUGRUN-121 with the debugger that Rustide ships: neither the breakpoint that the program passes three times nor the exception that it handles
+/// pauses it on the way.
+#[test]
+fn real_debugger_when_the_place_is_forced_should_pause_at_nothing_on_the_way() {
+    // Arrange
+    let program = BuiltProgram::of(PROGRAM).expect("the program is built");
+
+    // Act
+    let mut driven = start_forced(&program, LAST_LINE);
+    let first = next_pause(&mut driven);
+    let hit_count = driven.session.hit_count(BreakpointId::new(1));
+    let has_ended = run_to_the_end(&mut driven);
+
+    // Assert
+    assert_eq!((first, hit_count), (Some((PauseReason::Step, Some(LAST_LINE))), 0), "events: {:?}", driven.events);
+    assert_eq!((has_ended, driven.session.pause_count()), (true, 1), "events: {:?}", driven.events);
+}
+
+/// Covers DEBUGRUN-121 with the debugger that Rustide ships: once the program has paused at the place, the breakpoint and the exceptions pause it as before.
+#[test]
+fn real_debugger_when_a_forced_place_was_reached_should_pause_at_breakpoints_and_exceptions_again() {
+    // Arrange
+    let program = BuiltProgram::of(PROGRAM).expect("the program is built");
+    let mut driven = start_forced(&program, LOOP_LINE);
+    let first = next_pause(&mut driven);
+
+    // Act
+    let mut pauses = Vec::new();
+    for _ in 0..4 {
+        let resumed = driven.session.resume().map(|step| driven.take(step));
+        pauses.push((resumed, next_pause(&mut driven)));
+    }
+    let has_ended = run_to_the_end(&mut driven);
+
+    // Assert
+    let at_breakpoint = (Ok(()), Some((PauseReason::Breakpoint, Some(INSIDE_LINE))));
+    let at_exception = (Ok(()), Some((PauseReason::Exception, Some(THROWING_LINE))));
+    assert_eq!(first, Some((PauseReason::Step, Some(LOOP_LINE))), "events: {:?}", driven.events);
+    assert_eq!(pauses, [at_breakpoint.clone(), at_breakpoint.clone(), at_breakpoint, at_exception], "events: {:?}", driven.events);
+    assert_eq!((has_ended, driven.session.hit_count(BreakpointId::new(1))), (true, 3), "events: {:?}", driven.events);
 }
 
 /// Covers DEBUGRUN-120 with the debugger that Rustide ships: on the line of a breakpoint whose condition does not hold the program pauses for the place, and

@@ -19,7 +19,7 @@ fn begin_to_and_run_to_when_the_text_was_edited_should_pause_at_the_lines_of_the
     // Arrange
     let shell = BreakpointShell::new().expect("the shell can be set up");
     let path = shell.shell().open("Cart.txt");
-    let place = |line| RunPlace { path: path.clone(), start: SourcePosition { line, column: Some(9) } };
+    let place = |line| RunPlace { path: path.clone(), start: SourcePosition { line, column: Some(9) }, is_forced: false };
     let source = json!({"name": "Cart.txt", "path": path.to_string_lossy()});
     shell.debugged.fake_adapter.set_frames(vec![json!({"id": 1, "name": "Shop.Cart.Add()", "line": 5, "column": 9, "source": source})]);
     let beginning = start(&shell.debugged.fake_adapter, 1, false);
@@ -47,7 +47,7 @@ fn begin_to_and_run_to_when_the_text_was_edited_should_pause_at_the_lines_of_the
 fn run_to_when_there_is_no_session_should_fail() {
     // Arrange
     let shell = BreakpointShell::new().expect("the shell can be set up");
-    let place = RunPlace { path: shell.settings.path().join("Cart.txt"), start: SourcePosition { line: 5, column: Some(9) } };
+    let place = RunPlace { path: shell.settings.path().join("Cart.txt"), start: SourcePosition { line: 5, column: Some(9) }, is_forced: false };
 
     // Act
     let asked = shell.debugged.command(|service: &mut DebugService, context| service.run_to(&place, context));
@@ -63,7 +63,7 @@ fn register_place_starter_when_there_is_one_should_refuse_and_keep_the_first() {
     // Arrange
     let context = TestAppContext::single();
     let starter = |number| PlaceStarter { can_start: Rc::new(|_| true), check: Rc::new(|_| Ok(())), start: Rc::new(move |_, _| Ok(number)) };
-    let place = RunPlace { path: "Cart.txt".into(), start: SourcePosition { line: 5, column: None } };
+    let place = RunPlace { path: "Cart.txt".into(), start: SourcePosition { line: 5, column: None }, is_forced: false };
 
     // Act
     let before = context.read(|app| PlaceStarter::of(app).is_some());

@@ -83,7 +83,7 @@ impl BuiltProgram {
 
     /// Returns the place on `line` of the source file.
     pub(crate) fn destination(&self, line: u32) -> RunDestination {
-        RunDestination { source: self.source_file(), line }
+        RunDestination { source: self.source_file(), line, is_forced: false }
     }
 
     /// Starts a session of the program with `breakpoints`.

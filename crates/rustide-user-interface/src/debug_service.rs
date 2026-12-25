@@ -868,7 +868,7 @@ impl DebugRun {
 /// Returns `place` as the session is told it: by the line of the program that is debugged.
 fn destination_of(place: &RunPlace, app: &App) -> RunDestination {
     let (source, line) = BreakpointService::place_in_program(app, &place.path, place.start);
-    RunDestination { source, line }
+    RunDestination { source, line, is_forced: place.is_forced }
 }
 
 /// What is told of the end of a session.

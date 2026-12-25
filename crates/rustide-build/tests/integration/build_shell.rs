@@ -110,7 +110,7 @@ pub(crate) struct BuildShell {
     /// Where the tool windows are.
     pub(crate) docking: Entity<DockingService>,
     /// The open solution.
-    solution: Entity<SolutionService>,
+    pub(crate) solution: Entity<SolutionService>,
     /// The open documents.
     documents: Entity<DocumentWell>,
     /// The documents opened so far.

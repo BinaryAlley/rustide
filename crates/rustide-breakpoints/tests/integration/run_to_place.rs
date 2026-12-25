@@ -1,4 +1,4 @@
-//! Behavior tests for running to a place in the source (specs/debugger/running-and-stepping.md, DEBUGRUN-120 and DEBUGRUN-123).
+//! Behavior tests for running to a place in the source (specs/debugger/running-and-stepping.md, DEBUGRUN-120, DEBUGRUN-121 and DEBUGRUN-123).
 
 use std::{
     cell::RefCell,
@@ -23,6 +23,9 @@ use crate::{
 
 /// Runs to a place.
 const RUN_TO_CURSOR: &str = "editor.run-to-cursor";
+
+/// Runs to a place whatever is on the way.
+const FORCE_RUN_TO_CURSOR: &str = "editor.force-run-to-cursor";
 
 /// How long a test waits for the fake debugger, which answers on a thread of its own. It only guards against a test hanging.
 const WAIT_LIMIT: Duration = Duration::from_secs(120);
@@ -89,20 +92,73 @@ fn message_of(outcome: &CommandOutcome) -> &str {
     if let CommandOutcome::Failed { message } = outcome { message } else { "" }
 }
 
-/// Covers DEBUGRUN-120 and DEBUGRUN-123: the command has the label and the shortcut of the context menu, works only in the editor by its shortcut, does
-/// something, and needs Run Programs from an agent.
+/// Covers DEBUGRUN-120, DEBUGRUN-121 and DEBUGRUN-123: the commands have the labels and the shortcut of the context menu, work only in the editor by a
+/// shortcut, do something, and need Run Programs from an agent.
 #[test]
 fn run_to_cursor_when_registered_should_take_the_place_of_the_row_that_did_nothing() {
+    let cases = [(RUN_TO_CURSOR, "Run To Cursor", Some("Ctrl+F10")), (FORCE_RUN_TO_CURSOR, "Force Run To Cursor", None)];
+
+    for (id, label, shortcut) in cases {
+        // Arrange
+        let shell = BreakpointsShell::new().expect("the shell can be set up");
+
+        // Act
+        let command = shell.context.read(|app| CommandDispatcher::command(app, CommandId::new(id))).expect("the command is registered");
+        let is_implemented = shell.context.read(|app| CommandDispatcher::is_implemented(app, CommandId::new(id)));
+
+        // Assert
+        assert_eq!((command.label, command.shortcut, is_implemented), (label, shortcut, true));
+        assert_eq!(command.shortcut_context, Some("Editor"), "{label}");
+        assert_eq!(command.agent_access, AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS)]), "{label}");
+    }
+}
+
+/// Covers DEBUGRUN-121: on the way to the place the debugger knows the breakpoints of the user with the one command and not with the other. The list keeps
+/// them.
+#[test]
+fn force_run_to_cursor_when_there_is_a_breakpoint_should_keep_it_from_the_debugger() {
+    for (id, expected) in [(RUN_TO_CURSOR, vec![8, 7]), (FORCE_RUN_TO_CURSOR, vec![7])] {
+        // Arrange
+        let shell = BreakpointsShell::new().expect("the shell can be set up");
+        shell.run_at("debug.toggle-breakpoint", &shell.cart(), 8);
+        let (_fake_adapter, program) = paused_program(&shell).expect("the program pauses");
+        let count_before = told_lines(&program).len();
+
+        // Act
+        let outcome = shell.run_at(id, &shell.cart(), 7);
+        let is_told = wait_until(&shell, || told_lines(&program).len() > count_before);
+
+        // Assert
+        assert_eq!((outcome, is_told), (CommandOutcome::Completed, true), "{id}: {}", shell.status());
+        assert_eq!(told_lines(&program).last(), Some(&expected), "{id}");
+        assert_eq!(shell.lines(), [(8, true)], "{id}");
+    }
+}
+
+/// Covers DEBUGRUN-121 and DEBUGRUN-123: without a session the startup item is started to a place that is forced, and an agent needs Run Programs and a file
+/// that it may use for that.
+#[test]
+fn force_run_to_cursor_when_there_is_no_session_should_start_to_a_forced_place_for_those_who_may() {
     // Arrange
     let shell = BreakpointsShell::new().expect("the shell can be set up");
+    let places = register_starter(&shell, true).expect("there is no other starter");
+    let outside = shell.files.write("Outside/Secret.cs", CART).to_string_lossy().into_owned();
+    let inside = shell.cart().to_string_lossy().into_owned();
+    let given = [RUN_PROGRAMS.name];
 
     // Act
-    let command = shell.context.read(|app| CommandDispatcher::command(app, CommandId::new(RUN_TO_CURSOR))).expect("the command is registered");
-    let is_implemented = shell.context.read(|app| CommandDispatcher::is_implemented(app, CommandId::new(RUN_TO_CURSOR)));
+    let without = shell.run_as_agent(&[], FORCE_RUN_TO_CURSOR, &[("file", &inside), ("line", "7")]);
+    let refused = shell.run_as_agent(&given, FORCE_RUN_TO_CURSOR, &[("file", &outside), ("line", "7")]);
+    let count_before = places.borrow().len();
+    let allowed = shell.run_as_agent(&given, FORCE_RUN_TO_CURSOR, &[("file", &inside), ("line", "7")]);
+    let has_started = wait_until(&shell, || places.borrow().len() == 1);
 
     // Assert
-    assert_eq!((command.label, command.shortcut, command.shortcut_context, is_implemented), ("Run To Cursor", Some("Ctrl+F10"), Some("Editor"), true));
-    assert_eq!(command.agent_access, AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS)]));
+    assert!(message_of(&without).contains(RUN_PROGRAMS.name), "{without:?}");
+    assert!(message_of(&refused).contains("outside"), "{refused:?}");
+    assert_eq!((count_before, allowed, has_started), (0, CommandOutcome::Completed, true));
+    let started: Vec<(u32, bool)> = places.borrow().iter().map(|place| (place.start.line, place.is_forced)).collect();
+    assert_eq!(started, [(7, true)]);
 }
 
 /// Covers DEBUGRUN-120: while the program is paused it goes on to the statement of the caret, or to that of the given line, or to the next one below when the

@@ -6,8 +6,8 @@ use rustide_debug_adapter::{AdapterBreakpointId, AdapterRequest, BreakpointLine,
 use rustide_platform::is_same_path;
 
 use crate::{
-    BreakpointBinding, BreakpointExpression, BreakpointId, ExpressionKind, LineBreakpoint, SessionBreakpoint, breakpoint_decision::ProgressByBreakpoint,
-    debugger_words::in_one_line,
+    BreakpointBinding, BreakpointExpression, BreakpointId, ExpressionKind, LineBreakpoint, RunDestination, SessionBreakpoint,
+    breakpoint_decision::ProgressByBreakpoint, debugger_words::in_one_line,
 };
 
 /// The breakpoints of one source file, as a session keeps them.
@@ -23,6 +23,8 @@ pub(crate) struct FileBreakpoints {
     lines: Vec<SessionBreakpoint>,
     /// The line of the file that the program is to run to, with what is known of it. It is no breakpoint of the user (DEBUGRUN-120).
     destination: Option<SessionBreakpoint>,
+    /// Whether the breakpoints of the user do nothing for now, because the program runs to a place whatever is on the way (DEBUGRUN-121).
+    is_muted: bool,
     /// Which telling of breakpoints of the session it was when the debugger was told these last. The debugger's answer to them carries it.
     revision: u64,
     /// What the debugger was told last.
@@ -40,12 +42,14 @@ impl FileBreakpoints {
                 lines.push(SessionBreakpoint { line: breakpoint.line, binding: BreakpointBinding::Unknown });
             }
         }
-        Self { source, all, lines, destination: None, revision: 0, told: Vec::new(), ids: Vec::new() }
+        Self { source, all, lines, destination: None, is_muted: false, revision: 0, told: Vec::new(), ids: Vec::new() }
     }
 
-    /// Makes `line` the line of the file that the program is to run to, or takes the one away that there is.
-    pub(crate) fn set_destination(&mut self, line: Option<u32>) {
-        self.destination = line.map(|line| SessionBreakpoint { line, binding: BreakpointBinding::Unknown });
+    /// Takes that the program is to run to `destination`, in this file or in another one, or to no place any more.
+    pub(crate) fn follow_destination(&mut self, destination: Option<&RunDestination>) {
+        self.is_muted = destination.is_some_and(|wanted| wanted.is_forced);
+        let here = destination.filter(|wanted| wanted.source.path == self.source.path);
+        self.destination = here.map(|wanted| SessionBreakpoint { line: wanted.line, binding: BreakpointBinding::Unknown });
     }
 
     /// Returns whether the file has neither a breakpoint of the user nor a line that the program is to run to.
@@ -154,12 +158,13 @@ impl FileBreakpoints {
 
     /// Returns what the debugger has to know: each line with a breakpoint that does not wait after what `progress` says. The debugger evaluates the expression
     /// of a line itself when the line has one breakpoint only and the expression has to be true, since that is faster than pausing to ask. It evaluates none on
-    /// the line that the program is to run to, because the program pauses there whether or not the expression holds.
+    /// the line that the program is to run to, because the program pauses there whether or not the expression holds. While the breakpoints do nothing, that
+    /// line is all it has to know.
     fn lines_to_tell(&self, progress: &ProgressByBreakpoint) -> Vec<BreakpointLine> {
         let is_free = |id: BreakpointId| progress.get(&id).is_some_and(|awaited| awaited.has_taken_effect);
         let mut told = Vec::new();
         let destination = self.destination.as_ref().map(|destination| destination.line);
-        for known in self.lines.iter().filter(|known| Some(known.line) != destination) {
+        for known in self.lines.iter().filter(|known| !self.is_muted && Some(known.line) != destination) {
             let mut armed = self.all.iter().filter(|breakpoint| breakpoint.line == known.line && breakpoint.settings.waits_for.is_none_or(is_free));
             let Some(first) = armed.next() else { continue };
             let expression = first.settings.expression.as_ref().filter(|expression| expression.kind() == ExpressionKind::IsTrue && armed.next().is_none());
