@@ -8,6 +8,7 @@ mod breakpoint_bar;
 mod breakpoint_column;
 mod breakpoint_commands;
 mod breakpoint_exchange;
+mod breakpoint_glyph;
 mod breakpoint_margin;
 mod breakpoint_marks;
 mod breakpoint_places;

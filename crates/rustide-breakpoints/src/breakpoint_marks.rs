@@ -1,12 +1,22 @@
-//! Marking the statements with breakpoints in the open documents (BREAKPOINT-010, BREAKPOINT-011, BREAKPOINT-013, BREAKPOINT-014, BREAKPOINT-057).
+//! Marking the statements with breakpoints in the open documents (BREAKPOINT-010, BREAKPOINT-011, BREAKPOINT-013, BREAKPOINT-014, BREAKPOINT-057,
+//! BREAKPOINT-101). Each breakpoint has two marks: one of a kind with the look of the statement, and one of a kind with the glyph in the margin.
 
-use std::{collections::HashMap, mem, ops::Range, path::PathBuf, rc::Rc, sync::Arc};
+use std::{
+    collections::HashMap,
+    mem,
+    ops::Range,
+    path::PathBuf,
+    rc::Rc,
+    sync::{Arc, LazyLock},
+};
 
 use gpui::{App, AppContext as _, Context, Entity, EntityId, Global, Subscription};
 use rustide_editor::TextMarks;
 use rustide_text::{ByteOffset, TextSnapshot};
 use rustide_user_interface::{BreakpointService, DocumentWell, HIGHLIGHT_STATEMENTS, SettingsRegistry, TextMarkKind, TextSurfaceHandle};
-use rustide_workspace::{BreakpointBinding, SourcePosition};
+use rustide_workspace::SourcePosition;
+
+use crate::breakpoint_glyph::{BreakpointGlyph, GlyphState};
 
 /// A breakpoint that is on. All kinds lie under the marks of a search and of the next statement.
 const ENABLED: TextMarkKind = TextMarkKind {
@@ -16,28 +26,23 @@ const ENABLED: TextMarkKind = TextMarkKind {
     border: None,
     scroll_bar: Some(|colors| colors.breakpoint_scroll_bar),
     text: Some(|colors| colors.breakpoint_text),
-    margin_icon: Some("breakpoint"),
+    margin_icon: None,
 };
 
 /// A breakpoint that is on, while statements are not highlighted.
 const ENABLED_DOT: TextMarkKind = TextMarkKind { id: "debug.breakpoint-dot", fill: |colors| colors.breakpoint_no_fill, text: None, ..ENABLED };
 
 /// A breakpoint that is off.
-const DISABLED: TextMarkKind = TextMarkKind {
-    id: "debug.breakpoint-disabled",
-    border: Some(|colors| colors.breakpoint_disabled_border),
-    margin_icon: Some("breakpoint-disabled"),
-    ..ENABLED_DOT
-};
+const DISABLED: TextMarkKind = TextMarkKind { id: "debug.breakpoint-disabled", border: Some(|colors| colors.breakpoint_disabled_border), ..ENABLED_DOT };
 
 /// A breakpoint that no code of the debugged program belongs to.
-const NOT_BOUND: TextMarkKind = TextMarkKind { id: "debug.breakpoint-not-bound", margin_icon: Some("breakpoint-not-bound"), ..DISABLED };
+const NOT_BOUND: TextMarkKind = TextMarkKind { id: "debug.breakpoint-not-bound", ..DISABLED };
 
-/// How many kinds there are.
-const KIND_COUNT: usize = 7;
+/// How many kinds there are for the statements.
+const STATEMENT_KIND_COUNT: usize = 7;
 
-/// Every kind, in the order of [`Look::index`].
-static KINDS: [TextMarkKind; KIND_COUNT] = [
+/// Every kind for the statements, in the order of [`Look::index`].
+static STATEMENT_KINDS: [TextMarkKind; STATEMENT_KIND_COUNT] = [
     ENABLED,
     TextMarkKind {
         id: "debug.breakpoint-at-caret",
@@ -52,7 +57,13 @@ static KINDS: [TextMarkKind; KIND_COUNT] = [
     TextMarkKind { id: "debug.breakpoint-not-bound-dot", border: None, ..NOT_BOUND },
 ];
 
-/// How a breakpoint is marked.
+/// A kind for each glyph, with nothing but its icon in the margin.
+static GLYPH_KINDS: LazyLock<Vec<TextMarkKind>> = LazyLock::new(|| {
+    let kind = |glyph: BreakpointGlyph| TextMarkKind { id: glyph.icon(), scroll_bar: None, margin_icon: Some(glyph.icon()), ..ENABLED_DOT };
+    BreakpointGlyph::all().map(kind).collect()
+});
+
+/// How the statement of a breakpoint is marked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Look {
     /// On, and maybe in the line of the caret.
@@ -67,7 +78,7 @@ enum Look {
 }
 
 impl Look {
-    /// Returns the place in [`KINDS`] of the kind for this look, for statements that are highlighted or not.
+    /// Returns the place in [`STATEMENT_KINDS`] of the kind for this look, for statements that are highlighted or not.
     const fn index(self, is_highlighted: bool) -> usize {
         match (self, is_highlighted) {
             (Self::Enabled { is_at_caret: false }, true) => 0,
@@ -109,8 +120,8 @@ struct MarkedText {
     surface: TextSurfaceHandle,
     /// The line of the caret for which the marks were made.
     caret_line: Option<u32>,
-    /// The places in [`KINDS`] of the kinds that have marks.
-    kinds: Vec<usize>,
+    /// The kinds that have marks.
+    kinds: Vec<&'static TextMarkKind>,
     /// Tells when the caret moves.
     _subscription: Option<Subscription>,
 }
@@ -177,32 +188,30 @@ impl BreakpointMarks {
         let Some(text) = self.texts.get_mut(&view) else { return };
         let service = self.service.read(context);
         let line = caret_line(&text.surface, context);
-        let mut places: [Vec<Range<ByteOffset>>; KIND_COUNT] = Default::default();
+        let mut places: Vec<(&'static TextMarkKind, Vec<Range<ByteOffset>>)> = Vec::new();
         let Some(snapshot) = text.surface.text_snapshot(context) else { return };
         for listed in service.in_file(&text.path) {
-            let look = match service.binding(listed.id, context) {
-                _ if !listed.breakpoint.is_enabled => Look::Disabled,
-                Some(BreakpointBinding::NotBound { .. }) => Look::NotBound,
-                Some(BreakpointBinding::Unknown | BreakpointBinding::Bound { .. }) | None => {
-                    Look::Enabled { is_at_caret: line == Some(listed.breakpoint.line()) }
-                }
+            let state = GlyphState::of(service, listed, context);
+            let look = match state {
+                GlyphState::Enabled => Look::Enabled { is_at_caret: line == Some(listed.breakpoint.line()) },
+                GlyphState::Disabled => Look::Disabled,
+                GlyphState::NotBound => Look::NotBound,
             };
-            let range = range_in(&listed.breakpoint.statement, &snapshot);
-            if let (Some(of_kind), Some(range)) = (places.get_mut(look.index(is_highlighted)), range) {
-                add_place(of_kind, range);
+            let Some(range) = range_in(&listed.breakpoint.statement, &snapshot) else { continue };
+            let icon = BreakpointGlyph::of(&listed.breakpoint.settings, state).icon();
+            let of_glyph = GLYPH_KINDS.iter().find(|kind| kind.id == icon);
+            for kind in STATEMENT_KINDS.get(look.index(is_highlighted)).into_iter().chain(of_glyph) {
+                add_place(&mut places, kind, range.clone());
             }
         }
         text.caret_line = line;
         let surface = text.surface.clone();
         let before = mem::take(&mut text.kinds);
-        text.kinds = (0..KIND_COUNT).filter(|index| places.get(*index).is_some_and(|of_kind| !of_kind.is_empty())).collect();
-        for (index, (kind, ranges)) in KINDS.iter().zip(places).enumerate() {
-            if ranges.is_empty() {
-                if before.contains(&index) {
-                    surface.set_marks(kind, None, context);
-                }
-                continue;
-            }
+        text.kinds = places.iter().map(|(kind, _)| *kind).collect();
+        for gone in before.into_iter().filter(|kind| !text.kinds.iter().any(|known| known.id == kind.id)) {
+            surface.set_marks(gone, None, context);
+        }
+        for (kind, ranges) in places {
             match TextMarks::new(Arc::from(ranges), snapshot.version()) {
                 Ok(marks) => surface.set_marks(kind, Some(marks), context),
                 Err(error) => tracing::warn!(%error, "breakpoints cannot be marked"),
@@ -223,12 +232,17 @@ fn range_in(statement: &Range<SourcePosition>, text: &TextSnapshot) -> Option<Ra
     Some(start..end)
 }
 
-/// Adds `range` to `places`, which are in order. Marks of one kind cannot overlap, so a statement that holds this one ends where this one begins.
-fn add_place(places: &mut Vec<Range<ByteOffset>>, range: Range<ByteOffset>) {
-    if let Some(previous) = places.last_mut() {
+/// Adds `range` to the places of `kind` in `places`, which are in order. Marks of one kind cannot overlap, so a statement that holds this one ends where this
+/// one begins.
+fn add_place(places: &mut Vec<(&'static TextMarkKind, Vec<Range<ByteOffset>>)>, kind: &'static TextMarkKind, range: Range<ByteOffset>) {
+    let Some((_, of_kind)) = places.iter_mut().find(|(known, _)| known.id == kind.id) else {
+        places.push((kind, vec![range]));
+        return;
+    };
+    if let Some(previous) = of_kind.last_mut() {
         previous.end = previous.end.min(range.start);
     }
-    places.push(range);
+    of_kind.push(range);
 }
 
 /// Marks the breakpoints of `service` in `documents` from now on.

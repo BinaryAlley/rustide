@@ -13,11 +13,12 @@ use rustide_user_interface::{
     BreakpointId, BreakpointService, ColumnSorting, CommandDispatcher, DebugService, FileAccess, ListRows as _, ListSelection, ListedBreakpoint,
     SelectionChange, SettingsRegistry, drop_in_background,
 };
-use rustide_workspace::{BreakpointBinding, has_label};
+use rustide_workspace::has_label;
 
 use crate::{
     breakpoint_column::{BreakpointColumn, COLUMNS_SETTING},
     breakpoint_commands::needed_to_switch_on,
+    breakpoint_glyph::{BreakpointGlyph, GlyphState},
     breakpoint_rows::{BreakpointRow, BreakpointRowKey, BreakpointRows, GroupNumbers, RowView, ShownBreakpoint},
     open_menu::OpenMenu,
     words_form::{WordsForm, WordsOutcome, WordsPurpose},
@@ -175,7 +176,7 @@ impl BreakpointsView {
         let mut usable = UsableFiles::now(service, app);
         let given = service.all().iter().filter(|listed| usable.has(listed)).map(|listed| ShownBreakpoint {
             listed,
-            icon: icon_of(service, listed, app),
+            icon: BreakpointGlyph::of(&listed.breakpoint.settings, GlyphState::of(service, listed, app)).icon(),
             hits: has_session.then(|| service.hit_count(listed.id)),
         });
         BreakpointRows::of(given.collect(), &self.groups(app), &self.view, &self.numbers)
@@ -517,16 +518,5 @@ impl BreakpointsView {
     fn select_nothing(&mut self, context: &mut Context<'_, Self>) {
         let replaced = self.selection.clear();
         drop_in_background(replaced, context);
-    }
-}
-
-/// Returns the icon that the dot of `listed`, one of the breakpoints of `service`, has in the margin.
-fn icon_of(service: &BreakpointService, listed: &ListedBreakpoint, app: &App) -> &'static str {
-    if !listed.breakpoint.is_enabled {
-        return "breakpoint-disabled";
-    }
-    match service.binding_of(listed, app) {
-        Some(BreakpointBinding::NotBound { .. }) => "breakpoint-not-bound",
-        Some(BreakpointBinding::Unknown | BreakpointBinding::Bound { .. }) | None => "breakpoint",
     }
 }
