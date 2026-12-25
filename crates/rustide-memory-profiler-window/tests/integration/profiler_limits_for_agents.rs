@@ -289,7 +289,7 @@ fn delete_snapshot_when_an_agent_asks_should_need_delete_files() {
     assert!(refused.iter().all(|outcome| failure(outcome).starts_with(REFUSED) && failure(outcome).contains(DELETE_FILES.name)), "{refused:?}");
     assert_eq!(after_refusal, before);
     assert!(matches!(asking, CommandOutcome::Asked { .. }), "{asking:?}");
-    assert!(!question.is_null() && !tells_a_secret(&question.to_string()), "{question}");
+    assert!(question.get("id").is_some_and(Value::is_u64) && !tells_a_secret(&question.to_string()), "{question}");
     assert_eq!((answering, shell.state("/snapshots")), (CommandOutcome::Completed, json!([])));
 }
 
@@ -314,7 +314,8 @@ fn answer_question_when_the_permission_was_switched_off_meanwhile_should_keep_th
     assert!(matches!(asking, CommandOutcome::Asked { .. }), "{asking:?}");
     assert!(failure(&answering).starts_with(REFUSED) && failure(&answering).contains(DELETE_FILES.name), "{answering:?}");
     assert_eq!((kept, canceling), (Some(1), CommandOutcome::Completed));
-    assert_eq!(shell.whole_state("shell.question"), Value::Null);
+    let closed = shell.whole_state("shell.question");
+    assert_eq!([closed.get("id"), closed.get("kind"), closed.get("answers")], [Some(&Value::Null), Some(&Value::Null), Some(&json!([]))], "{closed}");
 }
 
 /// Covers MEMPROF-142 and MEMPROF-100 with QUESTION-063: closing a document asks an agent as it asks a person. The answer that gives up the snapshots needs
@@ -337,7 +338,7 @@ fn close_document_when_an_agent_closes_it_with_snapshots_should_need_delete_file
 
     // Assert
     assert!(matches!(closing, CommandOutcome::Asked { .. }), "{closing:?}");
-    assert!(!question.is_null() && !tells_a_secret(&question.to_string()), "{question}");
+    assert!(question.get("id").is_some_and(Value::is_u64) && !tells_a_secret(&question.to_string()), "{question}");
     assert!(answers.iter().all(|outcome| failure(outcome).starts_with(REFUSED) && failure(outcome).contains(DELETE_FILES.name)), "{answers:?}");
     assert_eq!((kept, allowed, shell.titles().len()), (1, CommandOutcome::Completed, 0));
 }
