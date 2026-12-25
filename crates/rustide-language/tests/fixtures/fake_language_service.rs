@@ -15,8 +15,9 @@ use rustide_text::{ByteOffset, TextChange, TextEdit, TextSnapshot};
 use crate::{
     CompletionCommit, CompletionDescription, CompletionInsertion, CompletionItem, CompletionItemId, CompletionList, CompletionTrigger, DescriptionPart,
     DocumentDiagnostics, FormattedCode, FormattingScope, FormattingStyle, FormattingTrigger, GlobalImports, InheritanceMarginItem, InheritanceRelationship,
-    LanguageDocument, LanguageService, LanguageServiceError, ReferenceCount, SymbolHighlight, SymbolHighlightKind, SymbolInformation, SymbolLocation,
-    SymbolLocations, SymbolRelation, fixtures::FakeLanguageDocument,
+    LanguageDocument, LanguageService, LanguageServiceError, ReferenceCount, ReferenceSearchStep, SymbolHighlight, SymbolHighlightKind, SymbolInformation,
+    SymbolLocation, SymbolLocations, SymbolRelation,
+    fixtures::{FakeLanguageDocument, fake_reference_search::FakeReferenceSearchCall},
 };
 
 /// A [`LanguageService`] that records every document it opened, every version and change each document was given,
@@ -252,6 +253,36 @@ impl FakeLanguageService {
     pub fn answer_symbol_locations_with(&self, call: usize, answer: Result<SymbolLocations, LanguageServiceError>) {
         let waker = self.shared.lock().symbol_location_calls.get_mut(call).and_then(|found| found.give(answer));
         wake(waker);
+    }
+
+    /// Makes every later search for references tell `steps`, one after the other, and then wait for what the test tells with
+    /// [`FakeLanguageService::tell_references`]. Without this a search is over at once without a symbol.
+    pub fn find_references_in(&self, steps: Vec<Result<ReferenceSearchStep, LanguageServiceError>>) {
+        self.shared.lock().reference_steps = Some(steps);
+    }
+
+    /// Makes the search for references numbered `call` tell `step` behind what it has to tell already.
+    pub fn tell_references(&self, call: usize, step: Result<ReferenceSearchStep, LanguageServiceError>) {
+        let waker = self.shared.lock().reference_searches.get_mut(call).and_then(|found| {
+            found.steps.push_back(step);
+            found.waker.take()
+        });
+        wake(waker);
+    }
+
+    /// Returns every search for references, oldest first, as the number of the document it was made on, the text and the position.
+    pub fn reference_searches(&self) -> Vec<(usize, TextSnapshot, ByteOffset)> {
+        self.shared.lock().reference_searches.iter().map(|call| (call.document, call.snapshot.clone(), call.position)).collect()
+    }
+
+    /// Returns how many steps of the search for references numbered `call` were asked for.
+    pub fn asked_reference_steps(&self, call: usize) -> usize {
+        self.shared.lock().reference_searches.get(call).map_or(0, |found| found.asked_count)
+    }
+
+    /// Returns whether the search for references numbered `call` was dropped before it was over, which cancels it.
+    pub fn is_reference_search_cancelled(&self, call: usize) -> bool {
+        self.shared.lock().reference_searches.get(call).is_some_and(|found| found.is_cancelled)
     }
 
     /// Makes every later highlight call wait until the test answers it.
@@ -580,6 +611,10 @@ pub(crate) struct FakeLanguageServiceShared {
     pub(crate) symbol_locations: Vec<(SymbolRelation, Vec<SymbolLocation>)>,
     /// Every symbol location call, oldest first.
     pub(crate) symbol_location_calls: Vec<FakeCall<FakeSymbolLocationRequest, SymbolLocations>>,
+    /// The steps that searches for references tell; `None` ends them at once without a symbol.
+    pub(crate) reference_steps: Option<Vec<Result<ReferenceSearchStep, LanguageServiceError>>>,
+    /// Every search for references, oldest first.
+    pub(crate) reference_searches: Vec<FakeReferenceSearchCall>,
     /// The items complete calls offer; `None` offers no list.
     pub(crate) offered_items: Option<Vec<CompletionItem>>,
     /// Every complete call, oldest first.
@@ -669,6 +704,16 @@ impl FakeLanguageServiceShared {
     pub(crate) fn symbol_locations_for(&self, relation: SymbolRelation) -> SymbolLocations {
         let locations = self.symbol_locations.iter().rev().find(|(chosen, _)| *chosen == relation).map_or_default(|(_, locations)| locations.clone());
         SymbolLocations { symbol: self.symbol_name.clone(), locations }
+    }
+
+    /// Records a search for references on the document numbered `document`, and returns its number.
+    pub(crate) fn begin_reference_search(&mut self, document: usize, snapshot: &TextSnapshot, position: ByteOffset) -> usize {
+        let without_symbol = || vec![Ok(ReferenceSearchStep::Finished { symbol: String::new(), has_more: false })];
+        let steps = self.reference_steps.clone().unwrap_or_else(without_symbol).into();
+        let call =
+            FakeReferenceSearchCall { document, snapshot: snapshot.clone(), position, steps, asked_count: 0, waker: None, is_over: false, is_cancelled: false };
+        self.reference_searches.push(call);
+        self.reference_searches.len().saturating_sub(1)
     }
 
     /// Returns where `snapshot` has the name that `position` is in or directly behind, when it is a symbol.

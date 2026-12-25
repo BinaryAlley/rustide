@@ -5,7 +5,7 @@ use std::task::{Context, Poll, Waker};
 
 use rustide_language::{
     CompletionItemId, CompletionTrigger, DocumentDiagnostics, FormattingScope, FormattingStyle, FormattingTrigger, GlobalImports, LanguageDocument,
-    LanguageServiceError, SymbolLocations, SymbolRelation, fixtures::FakeLanguageDocumentWithoutCompletion,
+    LanguageServiceError, ReferenceSearchStep, SymbolLocations, SymbolRelation, fixtures::FakeLanguageDocumentWithoutCompletion,
 };
 use rustide_text::{ByteOffset, LineEnding, TextSnapshot, TextVersion};
 
@@ -134,6 +134,21 @@ fn find_symbol_locations_when_the_language_finds_no_places_should_answer_no_symb
         let answer = pending.as_mut().poll(&mut Context::from_waker(Waker::noop()));
         assert_eq!(answer, Poll::Ready(Ok(SymbolLocations::default())), "relation: {relation:?}");
     }
+}
+
+/// Covers FINDREF-012: the search of a language that finds no references is over at once without a symbol.
+#[test]
+fn find_references_when_the_language_finds_none_should_be_over_at_once_without_a_symbol() {
+    // Arrange
+    let mut document = FakeLanguageDocumentWithoutCompletion;
+    let snapshot = TextSnapshot::new("class Garden\n", TextVersion::new(1));
+
+    // Act
+    let mut search = document.find_references(&snapshot, ByteOffset::new(6));
+
+    // Assert
+    let step = search.next().as_mut().poll(&mut Context::from_waker(Waker::noop()));
+    assert_eq!(step, Poll::Ready(Ok(ReferenceSearchStep::Finished { symbol: String::new(), has_more: false })));
 }
 
 /// Covers SYNTAX-087: a language that finds no unnecessary code says so at once.

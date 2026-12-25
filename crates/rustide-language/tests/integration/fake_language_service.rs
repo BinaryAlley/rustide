@@ -7,7 +7,8 @@ use std::{
 
 use rustide_language::{
     CompletionCommit, CompletionDescription, CompletionInsertion, CompletionItemId, CompletionList, CompletionTrigger, DescriptionPart, FormattedCode,
-    FormattingScope, FormattingStyle, FormattingTrigger, LanguageService, LanguageServiceError, SymbolLocation, SymbolLocations, SymbolRelation,
+    FormattingScope, FormattingStyle, FormattingTrigger, FoundReferences, LanguageService, LanguageServiceError, ReferenceSearchStep, SymbolLocation,
+    SymbolLocations, SymbolRelation,
     fixtures::{CompletionItemFixture, CompletionItemOverrides, FakeLanguageService},
 };
 use rustide_syntax::Classification;
@@ -287,6 +288,51 @@ fn answer_symbol_locations_when_held_should_wait_and_see_a_cancelled_call() {
     assert!(service.is_symbol_locations_cancelled(1));
     assert_eq!(first.as_mut().poll(&mut Context::from_waker(Waker::noop())), Poll::Ready(Err(LanguageServiceError::Outdated)));
     assert_eq!(service.pending_symbol_location_count(), 0);
+}
+
+#[test]
+fn find_references_when_steps_are_told_should_tell_them_in_order_and_record_the_search() {
+    // Arrange
+    let service = FakeLanguageService::default();
+    let found = || Ok(ReferenceSearchStep::Found(FoundReferences::default()));
+    let finished = || Ok(ReferenceSearchStep::Finished { symbol: "Garden".to_owned(), has_more: false });
+    service.find_references_in(vec![found()]);
+    let snapshot = TextSnapshot::new(TYPED, TextVersion::new(4));
+    let mut document = service.open_document(Path::new("Garden.cs"), &snapshot);
+    let mut search = document.find_references(&snapshot, ByteOffset::new(6));
+    let mut poll = || search.next().as_mut().poll(&mut Context::from_waker(Waker::noop()));
+
+    // Act
+    let before = [poll(), poll()];
+    service.tell_references(0, finished());
+    let after = [poll(), poll()];
+
+    // Assert
+    assert_eq!(before, [Poll::Ready(found()), Poll::Pending]);
+    assert_eq!(after, [Poll::Ready(finished()), Poll::Ready(Err(LanguageServiceError::Outdated))]);
+    drop(search);
+    let calls: Vec<(usize, u64, ByteOffset)> =
+        service.reference_searches().into_iter().map(|(called, asked, position)| (called, asked.version().get(), position)).collect();
+    assert_eq!(calls, [(0, 4, ByteOffset::new(6))]);
+    assert_eq!((service.asked_reference_steps(0), service.is_reference_search_cancelled(0)), (4, false));
+}
+
+#[test]
+fn is_reference_search_cancelled_when_a_search_is_dropped_before_its_end_should_return_true() {
+    // Arrange
+    let service = FakeLanguageService::default();
+    service.find_references_in(Vec::new());
+    let snapshot = TextSnapshot::new(TYPED, TextVersion::new(4));
+    let mut document = service.open_document(Path::new("Garden.cs"), &snapshot);
+    let search = document.find_references(&snapshot, ByteOffset::new(6));
+    let is_cancelled_before = service.is_reference_search_cancelled(0);
+    drop(search);
+
+    // Act
+    let is_cancelled = service.is_reference_search_cancelled(0);
+
+    // Assert
+    assert_eq!((is_cancelled_before, is_cancelled), (false, true));
 }
 
 /// The white space that the format calls of these tests ask for.

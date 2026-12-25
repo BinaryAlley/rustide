@@ -8,8 +8,9 @@ use std::{
 
 use parking_lot::Mutex;
 use rustide_language::{
-    FormattingScope, FormattingStyle, FormattingTrigger, GlobalImports, LanguageDocument, LanguageServiceError, PendingDiagnostics, PendingFormatting,
-    PendingHighlights, PendingInformation, PendingInheritanceMargin, PendingSymbolLocations, PendingUnnecessaryCode, SemanticClassification, SymbolRelation,
+    EndedReferenceSearch, FormattingScope, FormattingStyle, FormattingTrigger, GlobalImports, LanguageDocument, LanguageServiceError, PendingDiagnostics,
+    PendingFormatting, PendingHighlights, PendingInformation, PendingInheritanceMargin, PendingSymbolLocations, PendingUnnecessaryCode, ReferenceSearch,
+    SemanticClassification, SymbolRelation,
 };
 use rustide_text::{ByteOffset, TextChange, TextSnapshot};
 
@@ -124,6 +125,11 @@ impl LanguageDocument for SharedLanguageDocument {
     fn find_symbol_locations(&mut self, snapshot: &TextSnapshot, position: ByteOffset, relation: SymbolRelation) -> PendingSymbolLocations {
         self.ask(snapshot, |document, text| document.find_symbol_locations(text, position, relation))
             .unwrap_or_else(|| Box::pin(ready(Err(LanguageServiceError::Outdated))))
+    }
+
+    fn find_references(&mut self, snapshot: &TextSnapshot, position: ByteOffset) -> Box<dyn ReferenceSearch> {
+        self.ask(snapshot, |document, text| document.find_references(text, position))
+            .unwrap_or_else(|| Box::new(EndedReferenceSearch::failed(LanguageServiceError::Outdated)))
     }
 
     fn find_unnecessary_code(&mut self, snapshot: &TextSnapshot) -> PendingUnnecessaryCode {

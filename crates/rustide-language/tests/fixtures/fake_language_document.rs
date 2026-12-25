@@ -14,10 +14,13 @@ use rustide_text::{ByteOffset, TextChange, TextSnapshot};
 use crate::{
     CompletionItemId, CompletionTrigger, FormattingScope, FormattingStyle, FormattingTrigger, GlobalImports, LanguageDocument, LanguageServiceError,
     PendingCommit, PendingCompletion, PendingDescription, PendingDiagnostics, PendingFormatting, PendingHighlights, PendingInformation,
-    PendingInheritanceMargin, PendingReferenceCount, PendingSymbolLocations, SemanticClassification, SymbolRelation,
-    fixtures::fake_language_service::{
-        FakeCall, FakeCallKind, FakeClassifyRequest, FakeCommitRequest, FakeCompleteRequest, FakeCountRequest, FakeFormatRequest, FakeHighlightRequest,
-        FakeInformationRequest, FakeInheritanceRequest, FakeLanguageServiceShared, FakeSymbolLocationRequest,
+    PendingInheritanceMargin, PendingReferenceCount, PendingSymbolLocations, ReferenceSearch, SemanticClassification, SymbolRelation,
+    fixtures::{
+        FakeReferenceSearch,
+        fake_language_service::{
+            FakeCall, FakeCallKind, FakeClassifyRequest, FakeCommitRequest, FakeCompleteRequest, FakeCountRequest, FakeFormatRequest, FakeHighlightRequest,
+            FakeInformationRequest, FakeInheritanceRequest, FakeLanguageServiceShared, FakeSymbolLocationRequest,
+        },
     },
 };
 
@@ -125,6 +128,11 @@ impl LanguageDocument for FakeLanguageDocument {
         let call = shared.symbol_location_calls.len();
         shared.symbol_location_calls.push(FakeCall::new(self.document, FakeSymbolLocationRequest { snapshot: snapshot.clone(), position, relation }, answer));
         Box::pin(FakeAnswer { shared: Arc::clone(&self.shared), calls: FakeLanguageServiceShared::symbol_location_calls_mut, call })
+    }
+
+    fn find_references(&mut self, snapshot: &TextSnapshot, position: ByteOffset) -> Box<dyn ReferenceSearch> {
+        let call = self.shared.lock().begin_reference_search(self.document, snapshot, position);
+        Box::new(FakeReferenceSearch::new(Arc::clone(&self.shared), call))
     }
 
     fn complete(&mut self, snapshot: &TextSnapshot, caret: ByteOffset, trigger: CompletionTrigger) -> PendingCompletion {

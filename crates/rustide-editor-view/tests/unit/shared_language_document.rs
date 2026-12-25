@@ -9,7 +9,7 @@ use std::{
 
 use rustide_language::{
     CompletionItemId, CompletionTrigger, FormattingScope, FormattingStyle, FormattingTrigger, GlobalImports, LanguageDocument as _, LanguageService as _,
-    LanguageServiceError, SymbolRelation, fixtures::FakeLanguageService,
+    LanguageServiceError, ReferenceSearchStep, SymbolRelation, fixtures::FakeLanguageService,
 };
 use rustide_text::{ByteOffset, LineEnding, TextSnapshot, TextVersion};
 
@@ -102,6 +102,30 @@ fn find_symbol_locations_when_the_text_of_the_follower_has_another_length_should
     // Assert
     assert!(matches!(answer, Some(Err(LanguageServiceError::Outdated))), "the follower's text is not the owner's yet");
     assert_eq!(service.symbol_location_calls().len(), 0, "the document is not asked about a text it does not have");
+}
+
+/// Covers FINDREF-001: an editor inside of another view searches from the text that the owner gave last.
+#[test]
+fn find_references_when_a_follower_asks_should_ask_about_the_text_the_owner_gave_last() {
+    // Arrange
+    let service = FakeLanguageService::default();
+    let mut document = owner(&service);
+    let mut follower = document.follower();
+    let given = snapshot("class Longer;\n", 2);
+    document.update(&given, None);
+
+    // Act
+    let searches = [
+        follower.find_references(&snapshot("class Longer;\n", 40), ByteOffset::new(6)),
+        follower.find_references(&snapshot("class Target;\n\n", 40), ByteOffset::new(6)),
+    ];
+
+    // Assert
+    let calls = service.reference_searches();
+    assert!(matches!(calls.as_slice(), [(_, asked, position)] if asked.version() == given.version() && *position == ByteOffset::new(6)), "{calls:?}");
+    let [passed_on, outdated] = searches.map(|mut search| answer_now(search.next()));
+    assert!(matches!(passed_on, Some(Ok(ReferenceSearchStep::Finished { .. }))), "{passed_on:?}");
+    assert!(matches!(outdated, Some(Err(LanguageServiceError::Outdated))), "{outdated:?}");
 }
 
 #[test]

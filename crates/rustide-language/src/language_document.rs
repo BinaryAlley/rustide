@@ -10,9 +10,9 @@ use rustide_syntax::ClassificationUpdate;
 use rustide_text::{ByteOffset, TextChange, TextSnapshot};
 
 use crate::{
-    CompletionCommit, CompletionDescription, CompletionItemId, CompletionList, CompletionTrigger, DocumentDiagnostics, FormattedCode, FormattingScope,
-    FormattingStyle, FormattingTrigger, GlobalImports, InheritanceMarginItem, LanguageServiceError, ReferenceCount, SymbolHighlight, SymbolInformation,
-    SymbolLocations, SymbolRelation, UnnecessaryCode,
+    CompletionCommit, CompletionDescription, CompletionItemId, CompletionList, CompletionTrigger, DocumentDiagnostics, EndedReferenceSearch, FormattedCode,
+    FormattingScope, FormattingStyle, FormattingTrigger, GlobalImports, InheritanceMarginItem, LanguageServiceError, ReferenceCount, ReferenceSearch,
+    SymbolHighlight, SymbolInformation, SymbolLocations, SymbolRelation, UnnecessaryCode,
 };
 
 /// The answer to [`LanguageDocument::classify`], which arrives later. Dropping it before it is ready cancels the
@@ -136,6 +136,16 @@ pub trait LanguageDocument: Send {
     fn find_symbol_locations(&mut self, snapshot: &TextSnapshot, position: ByteOffset, relation: SymbolRelation) -> PendingSymbolLocations {
         _ = (snapshot, position, relation);
         Box::pin(ready(Ok(SymbolLocations::default())))
+    }
+
+    /// Begins to search the solution for everything that uses the symbol at `position` in `snapshot`, the version last given
+    /// (specs/editor/find-all-references.md). The position is in a name or directly behind it. The search goes on when the text changes. It can take long, so
+    /// it must not hold up the other requests.
+    ///
+    /// A language that finds no references leaves the default, whose search is over at once without a symbol.
+    fn find_references(&mut self, snapshot: &TextSnapshot, position: ByteOffset) -> Box<dyn ReferenceSearch> {
+        _ = (snapshot, position);
+        Box::new(EndedReferenceSearch::without_symbol())
     }
 
     /// Finds the code of `snapshot`, the version last given, that does nothing, which the editor fades (SYNTAX-085 to SYNTAX-087). The whole text is analyzed
