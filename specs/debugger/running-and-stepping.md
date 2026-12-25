@@ -227,7 +227,12 @@ The stages are shared by the three specs of this folder.
       as a short one is.
     - An event is left out, and the Output source "Debug" (DEBUGRUN-025) says once in a session that a message of the
       debugger was too long and was left out.
-    - A message with a larger announced length, or one whose kind cannot be told, is the debugger breaking down.
+      That holds for an event without a name too.
+    - A message with a larger announced length, or one whose kind cannot be told, is the debugger breaking down. So is a
+      request of the debugger that is too long, an answer without the number of its request, and a message that gives its
+      kind or that number twice, or not as plain text and a plain number. A stream that ends in the middle of a message is
+      breaking down, as always.
+    - What lies behind the kind and the number is not checked for being valid (decision, 2026-12-25).
     - While its bytes arrive the debugger counts as answering, so the 20 seconds of the requests that wait run anew from
       each piece. When the bytes stop before the message is whole, they run out as always.
   - **Where the user is told** (decision): in the status bar and in the Output source "Debug" (DEBUGRUN-025), with one
@@ -468,6 +473,10 @@ The stages are shared by the three specs of this folder.
     a negative one or one with a fraction, is no message of the protocol (DEBUGRUN-026).
   - **A debugger that lists no frame at all** (decision, 2026-12-25) for the thread that paused has told as little as one
     that refuses, so it is shown the same way, with words of our own.
+  - **A pause without a thread** (decision, 2026-12-25): when the debugger does not say which thread paused and has told of
+    none before, there is no thread whose frames could be asked for. That is shown the same way too: Call Stack, Locals and
+    Autos say that the debugger did not say which thread paused, and nothing counts as being fetched. When the debugger
+    tells of a thread during that pause, its frames are asked for, and they take the place of that sentence.
 - **DEBUGRUN-110** (stage 1) — **The window** (decision, 2026-12-25) stands below the documents, before Breakpoints, and is
   open at the first session (DEBUGRUN-003). At the left of Name is a narrow column without a heading for the marks of
   DEBUGRUN-051 (observed), then come Name and Language. All three can be moved and resized
