@@ -3,7 +3,8 @@
 Observed in: Visual Studio 2022 (version not recorded), Windows 10, Dark theme, 100% display scale, editor zoom 90%
 Observer: agent session, 2026-12-25
 Sources: a sample solution of our own with two projects; public documentation of the rename refactoring in Visual Studio
-(https://learn.microsoft.com/en-us/visualstudio/ide/reference/refactoring-rename-move). The captures named are kept in
+(https://learn.microsoft.com/en-us/visualstudio/ide/reference/refactoring-rename-move); for the messages, the public interface
+and the MIT-licensed source of Roslyn 5.12.0 (https://github.com/dotnet/roslyn). The captures named are kept in
 `plan/inspiration/observer-2026-12-25/`
 
 ## Summary
@@ -145,13 +146,108 @@ Each requirement names its source: **observed**, **documented** (public document
 - **RENAME-023** — **Automation** (decision; AGENTS.md rules 22, 61 and 63). `edit.rename` takes the optional arguments
   `path`, `newName`, `includeOverloads`, `includeComments`, `includeStrings` and `renameFile`. Without `newName` it opens the
   box; with it, it renames at once, and fails without changing anything for a name that is not valid or that
-  collides. An agent's rename is refused as a whole when it would change a file outside the folders the agent may use.
+  collides. An agent's rename is refused as a whole when it would change a file outside the folders the agent may use, or
+  without the permissions of RENAME-034.
   An open rename is state: the old and the new name, the numbers, the check boxes, the error or conflict and the places with file,
   line and column.
 - **RENAME-024** — **Settings** (decision). Kept between runs: whether the check boxes are folded away, Include comments and
   Include strings. OPTCSHARP-004 has two rows about rename: "Rename asynchronously" is left out there, and "Where
   should the rename UI be shown?" has only its value "Show UI Inline", which is what this spec describes, so the row is not
   shown.
+
+### Stages
+
+- **RENAME-025** — **What comes when** (decision, 2026-12-25). What a stage does not have yet is not drawn, and an argument of
+  RENAME-023 for it fails and says so (AGENTS.md rule 30).
+
+  | Stage | What |
+  |---|---|
+  | 1 | F2, the box with the field and rows 2 and 3, the preview at the places in open documents, Enter in all files, one undo step, the messages of RENAME-003, conflicts told in row 2 (RENAME-016), automation |
+  | 2 | the arrow button and the check boxes for overloads, comments and strings, with their settings (RENAME-007 to RENAME-009, RENAME-024); the dashed frames of RENAME-016 |
+  | 3 | the type's file (RENAME-021) and its part in the undo step |
+  | 4 | the dialog Preview Changes (RENAME-020), which [quick-actions.md](quick-actions.md) uses too |
+
+  The messages below have the fields for all stages from the start.
+
+### Messages of the language host
+
+All of this is a decision (2026-12-25; AGENTS.md rules 25, 26, 46 and 48). Places are offsets in UTF-16 code units. Unknown fields are
+refused, as in every message, and every request is answered exactly once, a cancelled one too.
+
+- **RENAME-026** — `renamePlacesRequest` asks what a rename at a place would change. It has `requestId`, `path`, `version` and `position`, as
+  `symbolLocationRequest` has, and `includeOverloads`, `includeComments` and `includeStrings`. The frontend sends it when the box opens, and again
+  when a check box changes or when another open document with places was changed.
+- **RENAME-027** — `renamePlacesResponse` has `requestId` and an `outcome`, whose `kind` is one of:
+  - `found`, with
+    - `name`: the present name without `@`, and `start` and `end`: where it stands at the position asked about;
+    - `overloads`: `none`, `optional`, or `always` where the name stands for all of them, as in `nameof(Add)`; the box is then on and disabled;
+    - `typeFile`: `null` for anything but a type, otherwise `same` or `different`, comparing its name with that of the file asked about (RENAME-008);
+    - `files`: one entry for each file that would change, each file once, with `path`, `version`, `textHash` (RENAME-030) and `places`, in order
+      and not overlapping. A place has `start`, `end` and `kind`: `code`, `comment` or `string`. The number of places is the number of row 3;
+  - `notRenamable`, with `reason`: `noName`, or `library` with `name` (the two texts of RENAME-003);
+  - `tooMany`: more than 100,000 places or 10,000 files. Nothing is shown in part, since a rename in part would break the code. The status bar says
+    "Too many places to rename at once.";
+  - `cancelled`, also for a version that the host does not have and for a document that is not open;
+  - `failed`, with a `message`: a position outside the text or inside a character, or a reason of RENAME-031.
+- **RENAME-028** — `renameRequest` asks for the edits. It has the fields of `renamePlacesRequest` and `newName`, without white space around it and
+  without `@`, of at most 512 code units; a longer one is `failed`. It is sent 250 ms after the last key, to know the conflicts, and at Enter unless the answer for just
+  this name, these check boxes and these versions is there already. It is never sent for an empty or unchanged name.
+- **RENAME-029** — `renameResponse` has `requestId` and an `outcome`, whose `kind` is `tooMany`, `notRenamable`, `cancelled` or `failed` as above, or
+  - `invalidName`: the name cannot be one (RENAME-013). This is also the answer for `var`, `dynamic`, `unmanaged` and `notnull`, which the
+    language service does not take as names. The frontend checks the form of a name itself with every key, so that the red frames do not wait; the host has the last word;
+  - `renamed`, with `files` (`path`, `version`, `textHash` and `edits`, in order and not overlapping; an edit has `start`, `end` and `text`), and
+    `conflicts`: at most 1,000 places in the texts *before* the rename, each with `path`, `start` and `end`, and `hasMoreConflicts`. The edits are complete, with `@` before a keyword
+    (RENAME-014), names written in full (RENAME-017) and the short form of an attribute's name, so the frontend makes none of its own.
+- **RENAME-030** — **Which text is meant.** For an open document `version` is the version that the host used and `textHash` is `null`. For any other file `version` is `null`
+  and `textHash` is the SHA-256, in lower-case hexadecimal, of the text in UTF-8 without a signature, with its line ends as they are. An entry with both or neither is refused.
+
+  So that the host knows closed files as they are:
+  - `sourceFilesChangedNotification` has `paths`: files that are not open and whose content on disk changed, by Rustide (a rename, a replacement, an undo) or by
+    another program (OUTSIDE-001). The host reads those it has again, away from its message loop, and ignores the others. A path of an open document is ignored too: its text comes from the frontend.
+  - When a document is closed, the host goes back to the file's text on disk. Until now it kept the last text of the editor, also one that
+    was thrown away.
+  - A request waits for files that are being read. Should a change have been missed all the same, the hash does not fit, and RENAME-032 stops the rename.
+- **RENAME-031** — **How the host does it** with the public interface of Roslyn 5.12:
+  - **What may be renamed** it decides itself, because the public call does not tell. It refuses as `noName`: keywords, what has no symbol or an unknown one, elements of tuples,
+    operators, indexers, external aliases, and what no source declares though it is no library's. It refuses as `library` a symbol that is not in source, and a member that belongs
+    together with one that is not, such as an override of `ToString` (RENAME-002).
+  - **The edits** are the difference between the solution and what `Renamer.RenameSymbolAsync` makes of it, taken with `Solution.GetChanges` and `Document.GetTextChangesAsync`.
+    The option that renames the file stays off; the frontend does that (RENAME-021).
+  - **The places** come from the same call with a name that stands nowhere in the solution, and that ends with `Attribute` if the old one does: what this changes is what a rename changes, comments and strings included.
+    So the number in the box and the edits cannot disagree. Test cases compare them.
+  - **Conflicts**: the call solves what it can, and returns a solution for the rest without a word about it. The host therefore looks for them itself in the documents that changed
+    and those that already had the new name: a renamed place that no longer means the renamed symbol; a use of the new name that meant something else before and now means another thing;
+    and an error of the compiler that was not there before. In the last case the place is that of the error, mapped back. This can miss a conflict in a document that has neither name; the compiler then reports it after the rename.
+  - **One file in several projects** or for several target frameworks is told once. If its edits differ between them, the answer is `failed` with "This file means different things in two projects."
+  - Files made by source generators are never told: they are made anew from the changed code.
+  - The search runs in the background, gives way to completion and what else typing needs, and ends at once when it is cancelled.
+- **RENAME-032** — **How the frontend changes the files.** One mechanism, shared by rename and quick actions and built from the one that undoes global actions (UNDOREDO-052, UNDOREDO-057), makes a prepared change in
+  all files or in none:
+  1. For an agent, the folders and permissions are checked first (RENAME-034).
+  2. No other change of several files may have one of the files in hand. Away from the UI thread, closed files are read; links are resolved, and a file that is reached by two paths, or that is open under another path, is changed once if the
+     edits are the same, and otherwise stops the rename.
+  3. The text of each closed file must have the hash, and each open document the version, that the answer names. A closed file must be writable and at most 64 MB large, before and after.
+  4. The closed files are written, with their encoding and signature. If one cannot be, those already written are put back.
+  5. In one turn of the UI thread the open documents are checked again and changed, unsaved, each in one step. If one was edited meanwhile, no document is changed and the closed files are put back.
+  6. The change is recorded once as a global action, and the host is told of the written files (RENAME-030).
+
+  A rename that stops changes nothing, the box stays open with the new name, and the status bar names the file and the reason: "Nothing was renamed: 'Basket.cs' has changed since it was searched.", "... is
+  write-protected.", "... cannot be written.". The places are then asked for again. If a file cannot be put back, the message names it too. An open document that is write-protected is changed like any other, since saving it asks (OUTSIDE-043).
+- **RENAME-033** — **What the frontend refuses.** An answer is used as a whole or not at all. It is refused, with the reason in the log, if a path is not absolute or
+  comes twice, an entry has a version that was not sent, or a place or edit is outside its text, inside a character, out of order or overlapping another; for closed files the last is
+  checked when they are read. So is one with more than the limits of RENAME-027, or whose file asked about does not have the name's own place. The status bar then says "The rename could not be worked out."
+  - An answer that nobody waits for is ignored. There is at most one `renamePlacesRequest` and one `renameRequest` under way in the window; a new one cancels the one before it.
+  - When the host stops, the rename is given up and the status bar says so. No file was touched, since files change only after the whole answer is there.
+- **RENAME-034** — **Agents** (decision, 2026-12-25). `edit.rename` with a `newName`
+  - needs the permission **Change Closed Files** if a file that is not open would be written, as replacing in files does (FINDFILES-063), and **Rename and Move Files** if the type's file would be renamed
+    (FILEOP-211). Renaming in open documents alone needs none, since undo takes it back;
+  - is refused as a whole, before anything changes, without a permission it needs or when a file lies outside the agent's folders, links resolved first, or is closed to agents (FINDFILES-064). The answer
+    says how many files that are, but names none outside the folders;
+  - fails for `invalidName` and for any conflict, naming up to 10 places inside the folders. The first two points come first, so that a conflict tells nothing about other files.
+
+  The state of an open rename leaves out the places in files the agent may not read, and says that it does.
+
+  Taking such a rename back needs the same permissions if it writes or renames a closed file (FINDFILES-059).
 
 ## Measurements
 
