@@ -11,7 +11,7 @@ use std::{
 use gpui::{AppContext as _, Task};
 use rustide_commands::{AgentPermission, CommandArguments, CommandId, CommandOrigin, CommandOutcome};
 use rustide_user_interface::{
-    ChangedFilesHook, CommandDispatcher, DISCARD_UNSAVED_WORK, DocumentEntry, OPEN_SOLUTIONS, SolutionService, register_changed_files,
+    ChangedFilesHook, CommandDispatcher, DISCARD_UNSAVED_WORK, DocumentEntry, OPEN_SOLUTIONS, SolutionService, StateRegistry, register_changed_files,
 };
 use rustide_workspace::fixtures::SolutionOnDisk;
 use serde_json::{Value, json};
@@ -65,6 +65,19 @@ impl Solutions {
     /// Opens the document `name`, such as `One/a.txt`, and returns its path.
     fn open_document(&self, name: &str) -> PathBuf {
         self.shell.open(&self.folder.path().join(name).to_string_lossy())
+    }
+
+    /// Opens a document with the identifier `name`, changed by `change`.
+    fn open_view(&self, name: &str, change: impl FnOnce(&mut FakeDocumentView)) {
+        self.shell.context.update(|app| {
+            let view = app.new(|context| {
+                let mut created = FakeDocumentView::new(Path::new(name), context);
+                change(&mut created);
+                created
+            });
+            let entry = DocumentEntry::new(&view, app);
+            self.shell.documents.update(app, |well, context| well.open(entry, context));
+        });
     }
 
     /// Runs the command that opens the solution `name`, as a person.
@@ -373,6 +386,82 @@ fn close_solution_when_a_tab_shows_no_file_should_leave_that_tab() {
 
     // Assert
     assert_eq!(solutions.shell.tabs(), (vec![history.clone()], Some(history)));
+}
+
+/// Covers MEMPROF-100 with RECENTSLN-008: a tab that shows no file stays with what it keeps nowhere else, so nothing is asked about that.
+#[test]
+fn close_solution_when_a_tab_without_a_file_keeps_something_should_leave_it_and_ask_nothing() {
+    // Arrange
+    let solutions = Solutions::new().expect("the solutions can be written");
+    solutions.open_view("rustide:heap", |view| (view.is_file, view.loss_on_closing) = (false, Some("2 snapshots")));
+    solutions.open_document("One/a.txt");
+
+    // Act
+    let outcome = solutions.shell.run(CLOSE, &[]);
+
+    // Assert
+    assert_eq!((outcome, number(&solutions.shell)), (CommandOutcome::Completed, String::new()));
+    assert_eq!((solutions.open_name(), tabs(&solutions.shell)), (None, vec!["rustide:heap".to_owned()]));
+}
+
+/// Covers MEMPROF-100 with EXITING-005 and RECENTSLN-009: unsaved changes are asked about first and what is kept nowhere else second, before an exit and before
+/// the solution closes with a file that keeps something. Cancel in the second leaves everything, the changes that were given up in the first included.
+#[test]
+fn answer_question_when_changes_and_contents_would_be_lost_should_ask_about_one_after_the_other() {
+    for (command, is_file, kinds) in [
+        ("file.exit", false, ["documents.save-changes-before-exit", "documents.lose-contents-before-exit"]),
+        (CLOSE, true, [SAVE_CHANGES, "documents.lose-contents"]),
+    ] {
+        // Arrange
+        let solutions = Solutions::new().expect("the solutions can be written");
+        let changed = solutions.open_document("One/a.txt");
+        solutions.shell.change(&changed);
+        solutions.open_view("heap", |view| (view.is_file, view.loss_on_closing) = (is_file, Some("2 snapshots")));
+        let kind = || solutions.shell.state(QUESTION).get("kind").and_then(Value::as_str).map(str::to_owned);
+
+        // Act
+        solutions.shell.run(command, &[]);
+        let first = (kind(), items(&solutions.shell));
+        answer_with(&solutions.shell, "dont-save");
+        let second = (kind(), items(&solutions.shell));
+        answer_with(&solutions.shell, "cancel");
+
+        // Assert
+        assert_eq!([first.0.as_deref(), second.0.as_deref()], kinds.map(Some), "{command}");
+        assert_eq!([first.1, second.1], [vec!["a.txt*".to_owned()], vec!["heap".to_owned()]], "{command}");
+        assert_eq!((kind(), solutions.open_name().as_deref()), (None, Some("One")), "{command}");
+        let is_changed = solutions.shell.context.read(|app| solutions.shell.documents.read(app).find(&changed).is_some_and(|entry| entry.is_dirty(app)));
+        assert_eq!((tabs(&solutions.shell).len(), is_changed), (2, true), "{command}");
+    }
+}
+
+/// Covers MEMPROF-142, MEMPROF-143 and QUESTION-060: an agent that may not read a guarded title gets the title that stands for it, in the state and in the
+/// question about what would be lost, and no detail. A person and an agent with the permission get all of it.
+#[test]
+fn read_state_when_a_title_is_guarded_should_tell_an_agent_only_what_stands_for_it() {
+    // Arrange
+    let solutions = Solutions::new().expect("the solutions can be written");
+    solutions.open_view("heap", |view| {
+        (view.is_file, view.loss_on_closing, view.guarded_title) = (false, Some("2 snapshots"), Some("heap: Payroll"));
+    });
+    let read = |permissions: &[&'static str]| {
+        solutions.shell.context.update(|app| {
+            CommandDispatcher::run_with_permissions(app, AGENT, permissions.iter().copied().collect(), |agent_app| {
+                let title = solutions.shell.documents.read(agent_app).find(Path::new("heap")).map(|entry| entry.title(agent_app).to_string());
+                (title, StateRegistry::read(agent_app, QUESTION).and_then(|state| state.pointer("/items/0").cloned()))
+            })
+        })
+    };
+
+    // Act
+    solutions.shell.run("file.exit", &[]);
+    let without = read(&[]);
+    let with = read(&["Read Program Output"]);
+
+    // Assert
+    assert_eq!(without, (Some("heap".to_owned()), Some(json!({ "text": "heap", "detail": null, "path": null }))));
+    assert_eq!(with, (Some("heap: Payroll".to_owned()), Some(json!({ "text": "heap: Payroll", "detail": "2 snapshots", "path": null }))));
+    assert_eq!(items(&solutions.shell), ["heap: Payroll"]);
 }
 
 /// Covers RECENTSLN-010: the answer about a solution that is not open any more closes nothing of the one that is.

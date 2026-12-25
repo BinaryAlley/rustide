@@ -30,6 +30,8 @@ sees the window close at once.
   written, and after Cancel, Rustide stays open with everything in it, and the status bar says what could not be saved.
   Don't Save exits and writes none of them. It is asked anew as QUESTION-022 and QUESTION-023 say. For agents the same
   holds: Don't Save needs Discard Unsaved Work, whoever made the changes, and Save leaves out what BUILDCONFIG-054 says.
+  What cannot be saved, such as snapshots of memory, is not in this question. A second one asks about it afterwards
+  (MEMPROF-100).
 
 ### What is waited for
 

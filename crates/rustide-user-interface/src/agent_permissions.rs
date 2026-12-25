@@ -29,10 +29,10 @@ pub const DISCARD_UNSAVED_WORK: AgentPermission = AgentPermission {
     description: "Agents may throw away work that is not saved or not committed: close documents without saving them, undo changes to files, delete stashes, and clear text such as the build output. Nothing brings it back.",
 };
 
-/// Deleting and replacing files.
+/// Deleting and replacing files, and throwing away what documents keep nowhere else, such as snapshots of memory (MEMPROF-142).
 pub const DELETE_FILES: AgentPermission = AgentPermission {
     name: "Delete Files",
-    description: "Agents may delete files and folders, replace a file with another one, and remove projects and build configurations. Rustide cannot bring them back.",
+    description: "Agents may delete files and folders, replace a file with another one, remove projects and build configurations, and throw away snapshots of the memory of programs. Rustide cannot bring them back.",
 };
 
 /// Renaming and moving files.
@@ -59,16 +59,16 @@ pub const OPEN_SOLUTIONS: AgentPermission = AgentPermission {
     description: "Agents may open and close solutions, projects and folders, also ones you have never seen. A solution decides what runs on this computer when it is opened, built or started. Switch this on only if you trust the folders your agents may use.",
 };
 
-/// Starting programs, which includes building and testing.
+/// Starting programs, which includes building and testing, and acting on running ones, as the Memory Profiler does (MEMPROF-142).
 pub const RUN_PROGRAMS: AgentPermission = AgentPermission {
     name: "Run Programs",
-    description: "Agents may build, run, test and debug, install packages, open a terminal and open web addresses. A program can do everything you can do on this computer, even what the other switches on this page forbid. Switch this on only if you trust the agent and the solution.",
+    description: "Agents may build, run, test and debug, install packages, open a terminal and open web addresses. They may also attach to your running programs, take snapshots of their memory and make them collect garbage, which stops them for a while, and end them. A program can do everything you can do on this computer, even what the other switches on this page forbid. Switch this on only if you trust the agent and the solution.",
 };
 
-/// Reading what a debugged program writes (DEBUGRUN-082).
+/// Reading what a debugged program writes (DEBUGRUN-082), which programs run, and what is in their memory (MEMPROF-143).
 pub const READ_PROGRAM_OUTPUT: AgentPermission = AgentPermission {
     name: "Read Program Output",
-    description: "Agents may read what a program writes while it is debugged. That can hold passwords and other private text.",
+    description: "Agents may read what a program writes while it is debugged, which programs run on this computer, and which types and objects are in the memory of a program. That can hold passwords and other private text, and tells what you work on.",
 };
 
 /// Closing the program the user works in.
@@ -83,16 +83,23 @@ pub const READ_THE_CLIPBOARD: AgentPermission = AgentPermission {
     description: "Agents may read and paste what you copied, also in other programs. That can be private, such as a password.",
 };
 
-/// The permissions that Rustide has itself, with their places on the page.
+/// The permissions that Rustide has itself, with their places on the page. One whose description grows gets a setting with a new name, so that it is off for
+/// everyone until the user switches it on again. The old name must never be used again (MCPOPTIONS-037).
 const ENTRIES: [AgentPermissionEntry; 10] = [
     entry(DISCARD_UNSAVED_WORK, "Your Files", 100, "mcp.allow-discard-unsaved-work", "throw away work you have not saved or committed"),
-    entry(DELETE_FILES, "Your Files", 200, "mcp.allow-delete-files", "delete and replace files and projects"),
+    entry(DELETE_FILES, "Your Files", 200, "mcp.allow-delete-files-and-snapshots", "delete and replace files and projects, and throw away memory snapshots"),
     entry(RENAME_AND_MOVE_FILES, "Your Files", 300, "mcp.allow-rename-and-move-files", "rename and move files and projects"),
     entry(CHANGE_CLOSED_FILES, "Your Files", 400, "mcp.allow-change-closed-files", "replace text in many files that are not open"),
     entry(PUSH, "Git", 200, "mcp.allow-push", "send your work to a server, where others see it, and delete what is there"),
     entry(OPEN_SOLUTIONS, "Programs", 100, "mcp.allow-open-solutions", "open and close solutions, which can run programs on this computer"),
-    entry(RUN_PROGRAMS, "Programs", 200, "mcp.allow-run-programs", "run any program on this computer, with everything you are allowed to do"),
-    entry(READ_PROGRAM_OUTPUT, "Programs", 300, "mcp.allow-read-program-output", "read what a debugged program writes, such as a password"),
+    entry(RUN_PROGRAMS, "Programs", 200, "mcp.allow-run-and-profile-programs", "run any program on this computer, with everything you are allowed to do"),
+    entry(
+        READ_PROGRAM_OUTPUT,
+        "Programs",
+        300,
+        "mcp.allow-read-program-contents",
+        "read what a debugged program writes, such as a password, which programs run, and what is in their memory",
+    ),
     entry(EXIT_RUSTIDE, "Rustide", 100, "mcp.allow-exit-rustide", "close Rustide while you are working"),
     entry(READ_THE_CLIPBOARD, "Rustide", 200, "mcp.allow-read-the-clipboard", "read what you copied, also in other programs, such as a password"),
 ];

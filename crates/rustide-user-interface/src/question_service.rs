@@ -478,7 +478,7 @@ impl QuestionService {
             },
             |question| {
                 let comparison = Self::comparison(app).map_or(Value::Null, |open| open.to_json(part, app));
-                question.to_json(part, &comparison, is_on)
+                question.to_json(part, &comparison, is_on, app)
             },
         )
     }

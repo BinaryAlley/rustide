@@ -1,7 +1,8 @@
 //! The [`AskedQuestion`] type: the question that is open, as the dialog draws it and automation reads it.
 
-use gpui::SharedString;
+use gpui::{App, SharedString};
 use rustide_commands::{AgentPermission, CommandOrigin};
+use rustide_text::disguises;
 use serde_json::{Value, json};
 
 use crate::{Question, QuestionAnswer, QuestionError, QuestionId, QuestionItem, QuestionKind, StatePart, question_kind::FEWEST_ANSWERS};
@@ -43,11 +44,7 @@ impl AskedQuestion {
         check_labels(&kind, &question.labels)?;
         let label_of = |answer: &QuestionAnswer| question.labels.iter().find(|(labelled, _)| *labelled == answer.id).map(|(_, label)| on_one_line(label));
         let answers = kind.answers.iter().filter_map(|answer| label_of(answer).map(|label| (*answer, label))).collect();
-        let items = question
-            .items
-            .into_iter()
-            .map(|item| QuestionItem { text: on_one_line(&item.text), detail: item.detail.as_ref().map(on_one_line), path: item.path })
-            .collect();
+        let items = question.items.into_iter().map(QuestionItem::cleaned).collect();
         Ok(Self {
             id,
             kind,
@@ -66,8 +63,8 @@ impl AskedQuestion {
     }
 
     /// Returns the fields of the state `shell.question`, with the part `part` of the items and `comparison`, the state of the two versions that
-    /// it is about (QUESTION-060). `is_on` says whether a permission is on.
-    pub(crate) fn to_json(&self, part: StatePart, comparison: &Value, is_on: &dyn Fn(&AgentPermission) -> bool) -> Value {
+    /// it is about (QUESTION-060), for whoever asks right now. `is_on` says whether a permission is on.
+    pub(crate) fn to_json(&self, part: StatePart, comparison: &Value, is_on: &dyn Fn(&AgentPermission) -> bool, app: &App) -> Value {
         let answers: Vec<Value> = self
             .answers
             .iter()
@@ -82,13 +79,7 @@ impl AskedQuestion {
                 })
             })
             .collect();
-        let items = part.read_items(self.items.iter().skip(part.start()).map(|item| {
-            json!({
-                "text": item.text.as_ref(),
-                "detail": item.detail.as_ref().map(SharedString::as_ref),
-                "path": item.path.as_ref().map(|path| path.to_string_lossy()),
-            })
-        }));
+        let items = part.read_items(self.items.iter().skip(part.start()).map(|item| item.state(app)));
         json!({
             "id": self.id.get(),
             "kind": self.kind.id,
@@ -129,7 +120,7 @@ fn check_labels(kind: &QuestionKind, labels: &[(&'static str, SharedString)]) ->
 
 /// Returns `text` with the replacement character for each character that disguises it, line breaks among them.
 pub(crate) fn on_one_line(text: &SharedString) -> SharedString {
-    if text.contains(is_disguising) { text.replace(is_disguising, REPLACEMENT).into() } else { text.clone() }
+    if text.contains(disguises) { text.replace(disguises, REPLACEMENT).into() } else { text.clone() }
 }
 
 /// Returns `text` with the replacement character for each character that disguises it, except line breaks: a line feed, with or without a carriage return
@@ -139,16 +130,11 @@ fn on_lines(text: &SharedString) -> SharedString {
     let mut cleaned = String::with_capacity(text.len());
     while let Some(character) = characters.next() {
         let is_line_break = character == '\n' || (character == '\r' && characters.peek() == Some(&'\n'));
-        if is_line_break || !is_disguising(character) {
+        if is_line_break || !disguises(character) {
             cleaned.push(character);
         } else {
             cleaned.push_str(REPLACEMENT);
         }
     }
     cleaned.into()
-}
-
-/// Returns whether `character` can make a text look like another one: a control character, a line separator, or one that changes the direction of writing.
-pub(crate) fn is_disguising(character: char) -> bool {
-    character.is_control() || matches!(character, '\u{61C}' | '\u{200E}' | '\u{200F}' | '\u{2028}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
 }

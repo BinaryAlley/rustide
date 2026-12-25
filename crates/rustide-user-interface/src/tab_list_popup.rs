@@ -82,7 +82,7 @@ impl TabListPopup {
             .into_iter()
             .map(|tab| TabListRow {
                 path: tab.entry.path().to_path_buf(),
-                name: tab.entry.label(app),
+                name: tab.entry.drawn_label(app),
                 color: tab.color,
                 is_active: active_path == Some(tab.entry.path()),
             })

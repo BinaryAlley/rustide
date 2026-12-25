@@ -3,6 +3,7 @@
 use std::{ops::Range, path::Path};
 
 use gpui::{App, AppContext as _, Context, Entity, Focusable, Render, SharedString, Task};
+use rustide_commands::Guarded;
 use rustide_editor::{PreparedChange, StepId, TextToChange};
 use rustide_platform::PathDestination;
 use rustide_text::{EncodingDetection, LineIndex, ReversibleEdits, TextPosition, TextSnapshot};
@@ -52,6 +53,12 @@ pub trait DocumentView: Render + Focusable {
     /// Returns the name shown on the document's tab.
     fn title(&self) -> SharedString;
 
+    /// Returns the name shown on the tab when that names something which is kept from AI agents, such as a program of the user, with what an agent needs to
+    /// read it. [`Self::title`] is then what every other agent reads in its place, everywhere, and [`Self::loss_on_closing`] is kept from the same agents.
+    fn guarded_title(&self) -> Option<Guarded<SharedString>> {
+        None
+    }
+
     /// Returns the path of the document's file.
     ///
     /// A document that is not a file, such as the Git Repository window, returns the identifier under which the document well keeps its tab and with which
@@ -69,7 +76,7 @@ pub trait DocumentView: Render + Focusable {
     fn is_dirty(&self) -> bool;
 
     /// Returns what the document keeps nowhere else and [`Self::save`] does not write, in a few words such as "2 snapshots, 40 MB", or `None` when nothing
-    /// would be lost. Closing the document and exiting ask first then, and only the user can give it up (MEMPROF-100).
+    /// would be lost. Closing the document and exiting ask first then, and an agent needs [`crate::DELETE_FILES`] to give it up (MEMPROF-100, MEMPROF-142).
     fn loss_on_closing(&self, _app: &App) -> Option<SharedString> {
         None
     }

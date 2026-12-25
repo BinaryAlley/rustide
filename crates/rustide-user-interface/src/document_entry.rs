@@ -9,6 +9,7 @@ use std::{
 };
 
 use gpui::{AnyView, App, AppContext as _, Context, Entity, FocusHandle, Global, SharedString, Subscription, Task};
+use rustide_commands::Guarded;
 use rustide_editor::{PreparedChange, StepId, TextToChange};
 use rustide_platform::PathDestination;
 use rustide_text::{EncodingDetection, LineIndex, ReversibleEdits, TextPosition, TextSnapshot};
@@ -16,8 +17,8 @@ use rustide_workspace::{DocumentPlace, FileFingerprint};
 use serde_json::{Value, json};
 
 use crate::{
-    DocumentEdits, DocumentSave, DocumentView, DocumentVisibility, FileAccess, RecoveredText, SystemEncoding, TextFromDisk, TextStep, TextSurfaceHandle,
-    UndoDirection, UnsavedText, WorkInProgress, disk_state::DiskState, document_changer::DocumentChanger,
+    AgentPermissions, DocumentEdits, DocumentSave, DocumentView, DocumentVisibility, FileAccess, QuestionItem, RecoveredText, SystemEncoding, TextFromDisk,
+    TextStep, TextSurfaceHandle, UndoDirection, UnsavedText, WorkInProgress, disk_state::DiskState, document_changer::DocumentChanger,
 };
 
 /// Reads something from a document's view.
@@ -67,8 +68,10 @@ pub struct DocumentEntry {
     view: AnyView,
     /// The view's focus handle.
     focus_handle: FocusHandle,
-    /// Reads the tab's name.
+    /// Reads the tab's name, or what stands for one that is kept from AI agents.
     title: DocumentReader<SharedString>,
+    /// Reads the tab's name when it is kept from AI agents.
+    guarded_title: DocumentReader<Option<Guarded<SharedString>>>,
     /// Reads whether there are unsaved changes.
     is_dirty: DocumentReader<bool>,
     /// Reads what would be lost with the document.
@@ -140,7 +143,6 @@ impl fmt::Debug for DocumentEntry {
 impl DocumentEntry {
     /// Creates the entry of the document shown by `view`.
     pub fn new<V: DocumentView>(view: &Entity<V>, app: &App) -> Self {
-        let title_view = view.clone();
         let dirty_view = view.clone();
         let save_view = view.clone();
         let followed_view = view.clone();
@@ -159,7 +161,8 @@ impl DocumentEntry {
             is_file: view.read(app).is_file_document(),
             view: view.clone().into(),
             focus_handle: view.read(app).focus_handle(app),
-            title: Rc::new(move |reader_app| title_view.read(reader_app).title()),
+            title: reader(view, V::title),
+            guarded_title: reader(view, V::guarded_title),
             is_dirty: Rc::new(move |reader_app| dirty_view.read(reader_app).is_dirty()),
             loss_on_closing: reader_in_app(view, V::loss_on_closing),
             state: reader_in_app(view, V::state),
@@ -234,14 +237,30 @@ impl DocumentEntry {
         &self.focus_handle
     }
 
-    /// Returns the name shown on the tab.
+    /// Returns the name shown on the tab, for whoever asks right now: an agent that may not read it gets the one that stands for it
+    /// ([`DocumentView::guarded_title`]).
     pub fn title(&self, app: &App) -> SharedString {
-        (self.title)(app)
+        let guarded = (self.guarded_title)(app);
+        guarded.and_then(|title| AgentPermissions::read(app, &title).ok().cloned()).unwrap_or_else(|| (self.title)(app))
     }
 
-    /// Returns the name lists show for the document: its title, followed by "*" when it has unsaved changes.
+    /// Returns the name shown on the tab, for drawing it, whoever is behind what happens right now.
+    pub(crate) fn drawn_title(&self, app: &App) -> SharedString {
+        (self.guarded_title)(app).map_or_else(|| (self.title)(app), |title| title.unguarded().clone())
+    }
+
+    /// Returns the name lists tell for the document: its title for whoever asks right now, followed by "*" when it has unsaved changes.
     pub fn label(&self, app: &App) -> SharedString {
-        let title = self.title(app);
+        self.marked(self.title(app), app)
+    }
+
+    /// Returns the name lists show for the document, for drawing it: [`Self::drawn_title`], marked as [`Self::label`] marks it.
+    pub(crate) fn drawn_label(&self, app: &App) -> SharedString {
+        self.marked(self.drawn_title(app), app)
+    }
+
+    /// Returns `title`, followed by "*" when the document has unsaved changes.
+    fn marked(&self, title: SharedString, app: &App) -> SharedString {
         if self.is_dirty(app) { format!("{title}*").into() } else { title }
     }
 
@@ -250,9 +269,15 @@ impl DocumentEntry {
         (self.is_dirty)(app)
     }
 
-    /// Returns what the document keeps nowhere else, or `None` when closing it loses nothing but unsaved changes ([`DocumentView::loss_on_closing`]).
-    pub(crate) fn loss_on_closing(&self, app: &App) -> Option<SharedString> {
-        (self.loss_on_closing)(app)
+    /// Returns the document with what it keeps nowhere else, as the list of a question has it, or `None` when closing it loses nothing but unsaved changes
+    /// ([`DocumentView::loss_on_closing`]). An agent that may not read the title reads neither of both.
+    pub(crate) fn loss_on_closing(&self, app: &App) -> Option<QuestionItem> {
+        let loss = (self.loss_on_closing)(app)?;
+        let item = QuestionItem::new(self.drawn_title(app)).with_detail(loss);
+        Some(match (self.guarded_title)(app) {
+            Some(guarded) => item.guarded(guarded.needs(), (self.title)(app)),
+            None => item,
+        })
     }
 
     /// Returns the document's automation state. Of a document from a closed folder an agent gets only the path and that the rest is withheld (MCPOPTIONS-054),

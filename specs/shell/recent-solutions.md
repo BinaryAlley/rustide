@@ -32,7 +32,8 @@ Each requirement names its source: **observed** or **decision**.
 - **RECENTSLN-008** — **The documents close with their solution** (operator, 2026-12-25). File > Close Solution, File > Open > Project/Solution and a row
   of the recent ones close every open document. That includes files that were opened without a solution: they belong to none, and go with the next
   opening. Tabs that show no file, such as the Git Repository window, are no documents in this sense: they stay, and show what their specs say for
-  the time without a solution (decision). What was open comes back with the solution (SOLSTATE-020). Files on Rustide's command line stay beside the
+  the time without a solution (decision). The Memory Profiler stays with its snapshots too, so nothing is asked about them (MEMPROF-100). What was
+  open comes back with the solution (SOLSTATE-020). Files on Rustide's command line stay beside the
   solution there, because they are opened with it (SOLSTATE-029). In the same way a solution that is opened with recovered documents (RECOVER-042) closes
   no document and asks nothing. A new file that was never saved closes with the solution too while it has a text to lose, after the question (decision).
 - **RECENTSLN-009** — **One question for everything that is not saved**, the save prompt (EDITOR-121), of the kind `documents.save-changes`. It lists the

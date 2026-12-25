@@ -4,8 +4,9 @@ use std::path::{Path, PathBuf};
 
 use futures_channel::oneshot;
 use gpui::{App, AppContext as _, Context, FocusHandle, Focusable, InteractiveElement as _, IntoElement, Render, SharedString, Styled as _, Task, Window, div};
+use rustide_commands::Guarded;
 use rustide_text::{ByteOffset, LineIndex, TextChange, TextPosition, TextSnapshot, TextVersion};
-use rustide_user_interface::{DocumentSave, DocumentView, NavigationService};
+use rustide_user_interface::{DocumentSave, DocumentView, NavigationService, READ_PROGRAM_OUTPUT};
 use rustide_workspace::FileFingerprint;
 use serde_json::{Value, json};
 
@@ -19,6 +20,8 @@ pub(crate) struct FakeDocumentView {
     pub(crate) is_dirty: bool,
     /// What would be lost with it when it closes.
     pub(crate) loss_on_closing: Option<&'static str>,
+    /// The name on its tab that an agent reads only with Read Program Output; without it the name is that of the path.
+    pub(crate) guarded_title: Option<&'static str>,
     /// What saving returns.
     pub(crate) save_outcome: Result<(), String>,
     /// How many times it was saved.
@@ -43,6 +46,7 @@ impl FakeDocumentView {
             is_file: true,
             is_dirty: false,
             loss_on_closing: None,
+            guarded_title: None,
             save_outcome: Ok(()),
             saves: 0,
             disk_mark: None,
@@ -69,6 +73,10 @@ impl Render for FakeDocumentView {
 impl DocumentView for FakeDocumentView {
     fn title(&self) -> SharedString {
         self.path.file_name().map_or_else(String::new, |name| name.to_string_lossy().into_owned()).into()
+    }
+
+    fn guarded_title(&self) -> Option<Guarded<SharedString>> {
+        self.guarded_title.map(|title| Guarded::new(title.into(), Some(&READ_PROGRAM_OUTPUT)))
     }
 
     fn path(&self) -> &Path {

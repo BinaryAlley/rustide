@@ -6,12 +6,12 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use gpui::{App, Entity, SharedString};
+use gpui::{App, Entity};
 use rustide_commands::{CommandError, CommandId, CommandOrigin};
 
 use crate::{
-    CommandDispatcher, DISCARD_UNSAVED_WORK, DocumentEntry, DocumentError, DocumentWell, EXIT_RUSTIDE, ModalDialog, Question, QuestionAnswer, QuestionItem,
-    QuestionKind, QuestionService, StatusMessage,
+    CommandDispatcher, DELETE_FILES, DISCARD_UNSAVED_WORK, DocumentEntry, DocumentError, DocumentWell, EXIT_RUSTIDE, ModalDialog, Question, QuestionAnswer,
+    QuestionItem, QuestionKind, QuestionService, StatusMessage,
     changed_files::{changed_files, save_changed_files},
     closing_solution::ClosingSolution,
     document_commands::SAVED_MESSAGE,
@@ -66,29 +66,26 @@ const SAVE_CHANGES_BEFORE_EXIT: QuestionKind = QuestionKind {
     user_only: None,
 };
 
-/// The answer that goes on and loses what documents keep nowhere else.
-const LOSE_CONTENTS: QuestionAnswer = QuestionAnswer { id: "close", permissions: &[], is_default: false, is_way_out: false };
+/// The answer that goes on and loses what documents keep nowhere else (MEMPROF-142).
+const LOSE_CONTENTS: QuestionAnswer = QuestionAnswer { id: "close", permissions: &[&DELETE_FILES], is_default: false, is_way_out: false };
 
 /// The answer that keeps the documents, where it is the safe one.
 const KEEP_CONTENTS: QuestionAnswer = QuestionAnswer { is_default: true, ..CANCEL };
-
-/// Why an agent cannot give up what a document keeps: no permission covers it (MCPOPTIONS-037).
-const LOSES_CONTENTS: &str = "Only the user can give up what a document keeps nowhere else, because it cannot be brought back.";
 
 /// Whether a document closes with what it keeps nowhere else (MEMPROF-100).
 const LOSE_BEFORE_CLOSING: QuestionKind = QuestionKind {
     id: "documents.lose-contents",
     description: "Whether a document closes although it keeps something that is nowhere else, such as memory snapshots.",
     answers: &[LOSE_CONTENTS, KEEP_CONTENTS],
-    user_only: Some(LOSES_CONTENTS),
+    user_only: None,
 };
 
 /// Whether Rustide exits although documents keep something nowhere else (MEMPROF-100).
 const LOSE_BEFORE_EXIT: QuestionKind = QuestionKind {
     id: "documents.lose-contents-before-exit",
     description: "Whether Rustide exits although documents keep something that is nowhere else, such as memory snapshots.",
-    answers: &[QuestionAnswer { permissions: &[&EXIT_RUSTIDE], ..LOSE_CONTENTS }, KEEP_CONTENTS],
-    user_only: Some(LOSES_CONTENTS),
+    answers: &[QuestionAnswer { permissions: &[&DELETE_FILES, &EXIT_RUSTIDE], ..LOSE_CONTENTS }, KEEP_CONTENTS],
+    user_only: None,
 };
 
 /// What closes, once nothing would be lost by it.
@@ -244,9 +241,9 @@ impl Leaving {
         })
     }
 
-    /// Returns the names of those of them that keep something nowhere else, each with what that is.
-    fn losses(&self, app: &App) -> Vec<(SharedString, SharedString)> {
-        self.documents_that_go(app).filter_map(|entry| Some((entry.title(app), entry.loss_on_closing(app)?))).collect()
+    /// Returns those of them that keep something nowhere else, each with what that is, as a question lists them.
+    fn losses(&self, app: &App) -> Vec<QuestionItem> {
+        self.documents_that_go(app).filter_map(|entry| entry.loss_on_closing(app)).collect()
     }
 
     /// Returns what has unsaved changes that would be lost: in the document that closes, or, when the solution closes or Rustide exits, in any document and in
@@ -343,8 +340,8 @@ impl Leaving {
         }
     }
 
-    /// Closes what is left when nothing is lost that is nowhere else, and asks otherwise (MEMPROF-100). The unsaved changes of the files at `given_up` are given
-    /// up already.
+    /// Closes what is left when nothing is lost that is nowhere else, and asks otherwise (MEMPROF-100). The unsaved changes of the files at `given_up` are
+    /// given up already.
     ///
     /// # Errors
     ///
@@ -364,7 +361,7 @@ impl Leaving {
             origin: self.origin,
             title: title.into(),
             text: "What is listed here is kept in the memory of Rustide only and will be lost.".into(),
-            items: losses.iter().map(|(name, loss)| QuestionItem::new(name.clone()).with_detail(loss.clone())).collect(),
+            items: losses.clone(),
             note: None,
             labels: vec![(LOSE_CONTENTS.id, label.into()), (KEEP_CONTENTS.id, "Cancel".into())],
         };
@@ -450,7 +447,7 @@ impl Leaving {
 
     /// Closes the solution when the files at `expected`, and no others, are still the ones whose changes are lost by that, and `losses` is still all else that
     /// is lost, and otherwise asks again (QUESTION-022). For the time after a look at the disk.
-    fn leave_if_still(self, expected: &BTreeSet<PathBuf>, losses: &[(SharedString, SharedString)], app: &mut App) {
+    fn leave_if_still(self, expected: &BTreeSet<PathBuf>, losses: &[QuestionItem], app: &mut App) {
         let Left::Solution(closing) = &self.left else { return };
         if self.unsaved(app).paths() != *expected || self.losses(app) != losses {
             self.leave_or_show_why_not(app);

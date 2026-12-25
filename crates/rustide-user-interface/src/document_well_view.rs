@@ -202,8 +202,8 @@ impl DocumentWellView {
             .map(|OpenTab { entry, is_pinned, color, .. }| {
                 let path = entry.path();
                 let state = TabState { is_active: active_path == Some(path), is_pinned, color };
-                let measure = self.measurer.measure(path, entry.label(context), state.is_active, theme, window);
-                DocumentTab::new(path.to_path_buf(), entry.title(context), measure, state)
+                let measure = self.measurer.measure(path, entry.drawn_label(context), state.is_active, theme, window);
+                DocumentTab::new(path.to_path_buf(), entry.drawn_title(context), measure, state)
             })
             .collect();
         self.measurer.end_frame(tabs.len(), |path| well.find(path).is_some());
