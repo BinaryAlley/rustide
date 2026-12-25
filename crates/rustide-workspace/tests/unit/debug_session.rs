@@ -1225,6 +1225,24 @@ fn handle_event_when_messages_were_left_out_should_say_so_once() {
     assert_eq!((played.session.state(), played.pending.len()), (&paused_state(PauseReason::Breakpoint, Some(MAIN_THREAD)), 0));
 }
 
+/// Covers DEBUGRUN-026: that a message was nested too deeply is told as well, once with those that were too long, and its name counts as theirs does.
+#[test]
+fn handle_event_when_a_message_was_nested_too_deeply_should_say_so_once_and_take_its_name() {
+    // Arrange
+    let mut played = PlayedSession::start_running().expect("the program runs");
+    let events_before = played.events.len();
+
+    // Act
+    played.report(DebugAdapterEvent::DeepMessageLeftOut { event: LeftOutEvent::Other });
+    played.report(DebugAdapterEvent::MessageLeftOut { length: 17_000_000, event: LeftOutEvent::Other });
+    let told = played.events.get(events_before..).map(<[_]>::to_vec);
+    played.report(DebugAdapterEvent::DeepMessageLeftOut { event: LeftOutEvent::Paused });
+
+    // Assert
+    assert_eq!(told, Some(vec![DebugSessionEvent::DeepMessageLeftOut]));
+    assert!(matches!(played.session.state(), DebugSessionState::Paused { reason: PauseReason::Unknown, .. }), "{:?}", played.session.state());
+}
+
 /// Covers DEBUGRUN-026 with DEBUGRUN-056: a pause whose message was too long is a pause without a reason and without a thread. The frames of a known thread
 /// are asked for, and the program can take a step from there and run on.
 #[test]

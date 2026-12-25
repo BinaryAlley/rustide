@@ -66,11 +66,14 @@ pub enum DebugSessionEvent {
         /// The thread.
         thread_id: DebuggedThreadId,
     },
-    /// The debugger reported something in a message that was too long to be kept, so it was left out. This is told once in a session (DEBUGRUN-026).
+    /// The debugger reported something in a message that was too long to be kept, so it was left out. Either this or [`Self::DeepMessageLeftOut`] is told, once
+    /// in a session (DEBUGRUN-026).
     MessageLeftOut {
         /// The length of the message in bytes.
         length: u64,
     },
+    /// The debugger reported something in a message that was nested too deeply to be read, so it was left out.
+    DeepMessageLeftOut,
     /// The debugger refused to do what a command asked for. The session goes on as it was.
     CommandRefused {
         /// What was not done and why, as a sentence with the debugger's own words.

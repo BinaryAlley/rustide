@@ -1,6 +1,6 @@
 //! The [`LongMessage`] type.
 
-/// What is known of a message of the debugger that was too long to be kept (DEBUGRUN-026).
+/// What is known of a message of the debugger that was too long to be kept, or nested too deeply to be read (DEBUGRUN-026).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum LongMessage {
     /// It was the answer to a request.

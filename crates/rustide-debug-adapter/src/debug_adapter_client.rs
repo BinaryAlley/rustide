@@ -17,8 +17,14 @@ use rustide_platform::ProcessTree;
 
 use crate::{
     AdapterConnection, AdapterRequest, AdapterResponse, DebugAdapterError, DebugAdapterEvent, DebugAdapterLaunchOptions, LeftOutEvent, MAXIMUM_MESSAGE_LENGTH,
-    MessageFromAdapter, PendingAdapterResponse, adapter_connection::end_adapter, decode_message, encode_refusal, encode_request,
-    incoming_message::IncomingMessage, long_message::LongMessage, message_codec::read_incoming_message, pending_adapter_response::AdapterResponseSender,
+    MessageFromAdapter, PendingAdapterResponse,
+    adapter_connection::end_adapter,
+    encode_refusal, encode_request,
+    incoming_message::IncomingMessage,
+    long_message::LongMessage,
+    message_codec::{decode_shallow_message, read_incoming_message},
+    nesting::MAXIMUM_DEPTH,
+    pending_adapter_response::AdapterResponseSender,
     write_adapter_message,
 };
 
@@ -49,7 +55,8 @@ pub const START_TIME_LIMIT: Duration = Duration::from_mins(1);
 ///
 /// A message of more than [`MAXIMUM_MESSAGE_LENGTH`] is read past without being kept, up to 1 GiB. An answer of that length
 /// fails its request with [`DebugAdapterError::MessageTooLarge`], and an event is sent as [`DebugAdapterEvent::MessageLeftOut`].
-/// While such a message arrives, the time of every request that waits counts anew from each piece.
+/// While such a message arrives, the time of every request that waits counts anew from each piece. A message whose lists and objects lie more than 128 deep in
+/// each other is taken in the same way, with [`DebugAdapterError::MessageNestedTooDeeply`] and [`DebugAdapterEvent::DeepMessageLeftOut`].
 #[derive(Debug, Clone)]
 pub struct DebugAdapterClient {
     /// The queue of messages to write, which the writer thread empties; the thread ends when every clone is dropped.
@@ -419,9 +426,15 @@ fn read_messages(mut reader: Box<dyn BufRead + Send>, state: &Mutex<ClientState>
     loop {
         // The state is locked for a moment after each piece of a long message, never while the reader waits for the next one.
         let handled = match read_incoming_message(&mut reader, || state.lock().renew_deadlines(|_| true)) {
-            Ok(Some(IncomingMessage::Kept(body))) => decode_message(&body).and_then(|message| handle_message(message, state)),
+            Ok(Some(IncomingMessage::Kept(body))) => decode_shallow_message(&body).and_then(|message| handle_message(message, state)),
             Ok(Some(IncomingMessage::PassedOver { message, length })) => {
-                handle_long_message(message, length, state);
+                let failure = DebugAdapterError::MessageTooLarge { length, maximum: MAXIMUM_MESSAGE_LENGTH };
+                handle_unread_message(message, failure, |event| DebugAdapterEvent::MessageLeftOut { length, event }, state);
+                Ok(())
+            }
+            Ok(Some(IncomingMessage::NestedTooDeeply(message))) => {
+                let failure = DebugAdapterError::MessageNestedTooDeeply { maximum: MAXIMUM_DEPTH };
+                handle_unread_message(message, failure, |event| DebugAdapterEvent::DeepMessageLeftOut { event }, state);
                 Ok(())
             }
             Ok(None) => Err(DebugAdapterError::ConnectionFailed { reason: "the debugger's process ended".to_owned() }),
@@ -471,22 +484,27 @@ fn handle_message(message: MessageFromAdapter, state: &Mutex<ClientState>) -> Re
     Ok(())
 }
 
-/// Takes a message of `length` bytes into account that was too long to be kept: fails the request that it answers, or reports that an event was left out
+/// Takes a message into account that was not read because of `failure`: fails the request that it answers with it, or reports what `left_out` makes of an event
 /// (DEBUGRUN-026).
-fn handle_long_message(message: LongMessage, length: u64, state: &Mutex<ClientState>) {
+fn handle_unread_message(
+    message: LongMessage,
+    failure: DebugAdapterError,
+    left_out: impl FnOnce(LeftOutEvent) -> DebugAdapterEvent,
+    state: &Mutex<ClientState>,
+) {
     match message {
         LongMessage::Answer { request_sequence } => {
             let Some(waiting) = state.lock().take_answered(request_sequence) else {
-                tracing::debug!(request_sequence, length, "a very long answer came for a request that no longer waits");
+                tracing::debug!(request_sequence, %failure, "an answer that was not read came for a request that no longer waits");
                 return;
             };
-            tracing::warn!(command = waiting.command, length, "an answer of the debugger was too long");
-            waiting.sender.fail(DebugAdapterError::MessageTooLarge { length, maximum: MAXIMUM_MESSAGE_LENGTH });
+            tracing::warn!(command = waiting.command, %failure, "an answer of the debugger was not read");
+            waiting.sender.fail(failure);
         }
         LongMessage::Event { name } => {
             let event = LeftOutEvent::named(name.as_deref());
-            tracing::warn!(name = name.unwrap_or_default(), length, "an event of the debugger was too long and was left out");
-            report(DebugAdapterEvent::MessageLeftOut { length, event }, state);
+            tracing::warn!(name = name.unwrap_or_default(), %failure, "an event of the debugger was not read and was left out");
+            report(left_out(event), state);
         }
     }
 }

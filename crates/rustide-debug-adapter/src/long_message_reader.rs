@@ -1,12 +1,12 @@
 //! The [`LongMessageReader`] type.
 
-use crate::{DebugAdapterError, long_message::LongMessage};
+use crate::{DebugAdapterError, long_message::LongMessage, nesting::Nesting};
 
 /// The longest name or value of a field that is looked at, in bytes. The names and values that count are far shorter, also when each of their letters is
 /// written as an escape.
 const LONGEST_WORD: usize = 128;
 
-/// Finds out what a message of the debugger is while it passes in pieces, for one that is too long to be kept (DEBUGRUN-026).
+/// Finds out what a message of the debugger is while it passes in pieces, for one that is too long to be kept or nested too deeply to be read (DEBUGRUN-026).
 ///
 /// Only the fields at the top level of the message count, wherever they stand there: what looks like one inside of a text or of a nested value does not. No
 /// more than [`LONGEST_WORD`] of the message is kept at a time. Beyond the fields that count, the message is not checked for being valid.
@@ -18,12 +18,10 @@ pub(crate) struct LongMessageReader {
     field: Field,
     /// The beginning of the name or value that is being passed, without its quotation marks, if it can count.
     word: Vec<u8>,
-    /// Whether the byte before was a backslash that belongs to the next one.
+    /// Whether the byte before, in a name or a text at the top level, was a backslash that belongs to the next one.
     is_escaped: bool,
-    /// Whether the next byte of a nested value is inside of a text.
-    is_in_nested_text: bool,
-    /// How many brackets of a nested value are open.
-    depth: u64,
+    /// Where in a nested value the next byte is.
+    nesting: Nesting,
     /// The kind of the message, once it was told.
     kind: Option<Kind>,
     /// The sequence number of the request that the message answers, once it was told.
@@ -34,14 +32,13 @@ pub(crate) struct LongMessageReader {
 
 impl LongMessageReader {
     /// Creates the reader of a message of which nothing has passed.
-    pub(crate) const fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             place: Place::BeforeMessage,
             field: Field::Other,
             word: Vec::new(),
             is_escaped: false,
-            is_in_nested_text: false,
-            depth: 0,
+            nesting: Nesting::default(),
             kind: None,
             request_sequence: None,
             event_name: EventName::Missing,
@@ -91,9 +88,9 @@ impl LongMessageReader {
 
     /// Returns whether the next bytes are letters of a text that does not count, so that nothing happens before the next quotation mark or backslash.
     fn is_passing_text(&self) -> bool {
-        let is_in_text = match self.place {
-            Place::InText => self.field == Field::Other,
-            Place::InNested => self.is_in_nested_text,
+        match self.place {
+            Place::InText => self.field == Field::Other && !self.is_escaped,
+            Place::InNested => self.nesting.is_passing_text(),
             Place::BeforeMessage
             | Place::BeforeName
             | Place::InName
@@ -102,8 +99,7 @@ impl LongMessageReader {
             | Place::InWord
             | Place::BehindValue
             | Place::BehindMessage => false,
-        };
-        is_in_text && !self.is_escaped
+        }
     }
 
     /// Takes the next byte of the message.
@@ -142,8 +138,8 @@ impl LongMessageReader {
             b'"' => self.place = Place::InText,
             b'{' | b'[' => {
                 self.check_can_be_other()?;
-                self.depth = 1;
-                self.is_in_nested_text = false;
+                self.nesting = Nesting::default();
+                self.nesting.take(byte);
                 self.place = Place::InNested;
             }
             b'}' | b']' | b',' | b':' => {
@@ -182,23 +178,9 @@ impl LongMessageReader {
 
     /// Takes a byte of a nested value, of which only the end counts.
     const fn take_nested(&mut self, byte: u8) {
-        if self.is_escaped {
-            self.is_escaped = false;
-        } else if self.is_in_nested_text {
-            self.is_escaped = byte == b'\\';
-            self.is_in_nested_text = byte != b'"';
-        } else {
-            match byte {
-                b'"' => self.is_in_nested_text = true,
-                b'{' | b'[' => self.depth = self.depth.saturating_add(1),
-                b'}' | b']' => {
-                    self.depth = self.depth.saturating_sub(1);
-                    if self.depth == 0 {
-                        self.place = Place::BehindValue;
-                    }
-                }
-                _ => {}
-            }
+        self.nesting.take(byte);
+        if self.nesting.depth() == 0 {
+            self.place = Place::BehindValue;
         }
     }
 
@@ -351,9 +333,9 @@ fn text_of(word: &[u8]) -> Option<String> {
     if word.len() > LONGEST_WORD { None } else { serde_json::from_slice(&quoted).ok() }
 }
 
-/// Returns the error for a very long message with `reason` wrong with it.
+/// Returns the error for a message with `reason` wrong with it.
 fn unclear(reason: &str) -> DebugAdapterError {
-    DebugAdapterError::MalformedMessage { reason: format!("a very long one that {reason}") }
+    DebugAdapterError::MalformedMessage { reason: format!("one that is too long or nested too deeply to be read, and that {reason}") }
 }
 
 #[cfg(test)]

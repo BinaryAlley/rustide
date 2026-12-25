@@ -18,7 +18,8 @@ futures-channel.workspace = true
 parking_lot.workspace = true
 rustide-platform.workspace = true
 serde.workspace = true
-serde_json.workspace = true
+# `unbounded_depth`: the messages of the debugger have a limit of their own, `MAXIMUM_DEPTH` in `src/nesting.rs`, which is one level above that of the parser.
+serde_json = { workspace = true, features = ["unbounded_depth"] }
 thiserror.workspace = true
 tracing.workspace = true
 

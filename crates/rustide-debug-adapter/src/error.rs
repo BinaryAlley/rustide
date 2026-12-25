@@ -23,6 +23,12 @@ pub enum DebugAdapterError {
         /// The longest message that is kept, or that is read past.
         maximum: u64,
     },
+    /// The lists and objects of a message lie deeper in each other than Rustide reads. It fails only the request that it answers (DEBUGRUN-026).
+    #[error("the debugger sent a message that is nested too deeply: more than {maximum} levels")]
+    MessageNestedTooDeeply {
+        /// How many levels are read.
+        maximum: usize,
+    },
     /// A message is not one of the Debug Adapter Protocol as this crate knows it.
     #[error("the debugger sent a message that is not valid: {reason}")]
     MalformedMessage {

@@ -19,7 +19,7 @@ pub struct ExceptionDetails {
     pub formatted_description: String,
     /// The expression that names the exception object while the program is paused at it.
     pub evaluate_name: String,
-    /// The exception inside this one: none or one.
+    /// The exceptions inside this one: mostly none or one, and several in one that gathers what several tasks threw.
     #[serde(rename = "innerException", default)]
     pub inner: Vec<Self>,
 }

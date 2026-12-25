@@ -529,6 +529,31 @@ fn events_when_an_event_is_too_long_should_report_that_it_was_left_out() {
     }
 }
 
+/// Covers DEBUGRUN-026: a message that is nested too deeply is taken as one that is too long is: an answer fails its request alone, with the reason, an event
+/// is told as left out with what its name tells, and what follows is read.
+#[test]
+fn request_when_messages_are_nested_too_deeply_should_fail_alone_and_leave_out_events() {
+    // Arrange
+    let fake_adapter = FakeDebugAdapter::default();
+    let client = fake_adapter.client();
+    let events = client.events();
+    let deep = (0..200).fold(json!([]), |inner, _| json!([inner]));
+    let deep_request = client.request(AdapterRequest::Threads);
+    let next_request = client.request(AdapterRequest::Threads);
+    let mut process = fake_adapter.next_start().expect("the client starts the debugger");
+
+    // Act
+    process.send_event("stopped", &deep).expect("the client reads");
+    process.respond(deep_request.sequence(), "threads", &deep).expect("the client reads");
+    process.respond(next_request.sequence(), "threads", &json!({"threads": []})).expect("the client reads");
+    let answers = [fake_adapter.wait_for(deep_request), fake_adapter.wait_for(next_request)];
+    let event = fake_adapter.next_event(&events);
+
+    // Assert
+    assert_eq!(answers, [Some(Err(DebugAdapterError::MessageNestedTooDeeply { maximum: 128 })), Some(Ok(AdapterResponse::Threads(Vec::new())))]);
+    assert_eq!(event, Some(DebugAdapterEvent::DeepMessageLeftOut { event: LeftOutEvent::Paused }));
+}
+
 /// Covers DEBUGRUN-026: an event that is too long and has no name is left out as one that nobody knows.
 #[test]
 fn events_when_an_event_that_is_too_long_has_no_name_should_report_an_unknown_one() {

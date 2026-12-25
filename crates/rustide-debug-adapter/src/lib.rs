@@ -30,6 +30,7 @@ mod long_message;
 mod long_message_reader;
 mod message_codec;
 mod message_from_adapter;
+mod nesting;
 mod output_category;
 mod pause_reason;
 mod pending_adapter_response;

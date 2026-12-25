@@ -1,6 +1,6 @@
 //! The [`LeftOutEvent`] type.
 
-/// What is known of an event that was too long to be kept: what its name alone tells (DEBUGRUN-026).
+/// What is known of an event that was too long to be kept or nested too deeply to be read: what its name alone tells (DEBUGRUN-026).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum LeftOutEvent {
     /// The debugged program paused. Why, and in which thread, is not known.

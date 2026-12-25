@@ -92,6 +92,11 @@ pub enum DebugAdapterEvent {
         /// What the name of the event tells.
         event: LeftOutEvent,
     },
+    /// The debugger reported something in a message that was nested too deeply to be read, so nobody learns more of it than its name tells (DEBUGRUN-026).
+    DeepMessageLeftOut {
+        /// What the name of the event tells.
+        event: LeftOutEvent,
+    },
     /// The debugger is no longer there: it ended, broke the protocol, did not answer in time, or was stopped.
     AdapterStopped {
         /// Why the debugger stopped.

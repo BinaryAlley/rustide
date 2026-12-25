@@ -2,7 +2,14 @@
 
 use std::io::{BufRead, ErrorKind, Read, Write};
 
-use crate::{AdapterRequest, DebugAdapterError, MessageFromAdapter, incoming_message::IncomingMessage, long_message_reader::LongMessageReader};
+use serde::Deserialize;
+
+use crate::{
+    AdapterRequest, DebugAdapterError, MessageFromAdapter,
+    incoming_message::IncomingMessage,
+    long_message_reader::LongMessageReader,
+    nesting::{MAXIMUM_DEPTH, is_nested_too_deeply},
+};
 
 /// The longest message of the debugger that is kept, in bytes (DEBUGRUN-026).
 pub const MAXIMUM_MESSAGE_LENGTH: u64 = 16 * 1024 * 1024;
@@ -61,7 +68,8 @@ pub fn read_adapter_message(reader: &mut impl BufRead) -> Result<Option<Vec<u8>>
 }
 
 /// Reads one message from `reader` as [`read_adapter_message`] does, but reads past one that is too long to be kept, up to [`MAXIMUM_PASSED_LENGTH`], and
-/// returns what it was. `on_piece` is called for each piece of such a message that has arrived.
+/// returns what it was. `on_piece` is called for each piece of such a message that has arrived. Of a message whose lists and objects lie more than
+/// [`MAXIMUM_DEPTH`] deep in each other it returns only what it was, too.
 ///
 /// # Errors
 ///
@@ -72,8 +80,16 @@ pub(crate) fn read_incoming_message(reader: &mut impl BufRead, on_piece: impl Fn
     if length > MAXIMUM_PASSED_LENGTH {
         return Err(DebugAdapterError::MessageTooLarge { length, maximum: MAXIMUM_PASSED_LENGTH });
     }
-    let message = if length > MAXIMUM_MESSAGE_LENGTH { pass_over(reader, length, on_piece)? } else { IncomingMessage::Kept(read_body(reader, length)?) };
-    Ok(Some(message))
+    if length > MAXIMUM_MESSAGE_LENGTH {
+        return pass_over(reader, length, on_piece).map(Some);
+    }
+    let body = read_body(reader, length)?;
+    if !is_nested_too_deeply(&body) {
+        return Ok(Some(IncomingMessage::Kept(body)));
+    }
+    let mut message = LongMessageReader::new();
+    message.take(&body)?;
+    Ok(Some(IncomingMessage::NestedTooDeeply(message.finish()?)))
 }
 
 /// Reads the header of a message from `reader` and returns the length that it announces. Returns `None` when the stream ends before a header starts.
@@ -156,9 +172,27 @@ pub fn encode_refusal(sequence: u64, request_sequence: u64, command: &str) -> Re
 ///
 /// # Errors
 ///
-/// Returns [`DebugAdapterError::MalformedMessage`] when the bytes are not a message of the protocol.
+/// Returns [`DebugAdapterError::MalformedMessage`] when the bytes are not a message of the protocol, or one whose lists and objects lie more than 128 deep in
+/// each other.
 pub fn decode_message(body: &[u8]) -> Result<MessageFromAdapter, DebugAdapterError> {
-    serde_json::from_slice(body).map_err(|error| malformed_message(&error))
+    if is_nested_too_deeply(body) {
+        return Err(DebugAdapterError::MalformedMessage { reason: format!("more than {MAXIMUM_DEPTH} levels") });
+    }
+    decode_shallow_message(body)
+}
+
+/// Reads the message in `body` as [`decode_message`] does, for a caller who knows that it is not nested too deeply, as [`IncomingMessage::Kept`] says: the
+/// parser calls itself for each level and has no limit here.
+///
+/// # Errors
+///
+/// Returns [`DebugAdapterError::MalformedMessage`] when the bytes are not a message of the protocol.
+pub(crate) fn decode_shallow_message(body: &[u8]) -> Result<MessageFromAdapter, DebugAdapterError> {
+    let mut parser = serde_json::Deserializer::from_slice(body);
+    parser.disable_recursion_limit();
+    let message = MessageFromAdapter::deserialize(&mut parser).map_err(|error| malformed_message(&error))?;
+    parser.end().map_err(|error| malformed_message(&error))?;
+    Ok(message)
 }
 
 /// Reads one line of a header from `reader` and returns it without its line end. Returns `None` when the stream ends before the header starts, which

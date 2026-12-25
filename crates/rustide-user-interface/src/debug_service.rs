@@ -736,6 +736,9 @@ impl DebugService {
             DebugSessionEvent::MessageLeftOut { length } => {
                 self.write(OutputLineKind::Warning, format!("A message of the debugger was too long ({length} bytes) and was left out."));
             }
+            DebugSessionEvent::DeepMessageLeftOut => {
+                self.write(OutputLineKind::Warning, "A message of the debugger was nested too deeply and was left out.".to_owned());
+            }
             DebugSessionEvent::ExceptionChanged => {
                 self.write_exception();
                 return true;

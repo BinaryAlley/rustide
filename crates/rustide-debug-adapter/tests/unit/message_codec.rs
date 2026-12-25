@@ -178,6 +178,54 @@ fn read_incoming_message_when_the_message_is_too_long_should_read_past_it_and_ke
     assert_eq!(piece_count, long_piece_count, "a message that is kept was told in pieces");
 }
 
+/// Returns the text of a message of the kind that `fields` tell whose lists and objects lie `levels` deep in each other, itself being the first.
+fn nested(fields: &str, levels: usize) -> String {
+    let lists = levels.saturating_sub(1);
+    format!(r#"{{{fields},"body":{}{},"seq":1}}"#, "[".repeat(lists), "]".repeat(lists))
+}
+
+/// Covers DEBUGRUN-026: a message that is 128 levels deep is kept and can be read, and of one that is deeper only what it was is told, however deep it is. The
+/// one behind it is kept.
+#[test]
+fn read_incoming_message_when_the_message_is_nested_too_deeply_should_tell_what_it_was_and_keep_the_next() {
+    // Arrange
+    let event = r#""type":"event","event":"output""#;
+    let answer = r#""type":"response","request_seq":7"#;
+    let deepest = nested(event, 128);
+    let too_deep = [
+        (nested(event, 129), LongMessage::Event { name: Some("output".to_owned()) }),
+        (nested(answer, 1_000_000), LongMessage::Answer { request_sequence: 7 }),
+    ];
+    let bytes = [framed(&deepest), framed(&too_deep[0].0), framed(&too_deep[1].0), framed("{}")].concat();
+    let mut reader = BufReader::new(bytes.as_bytes());
+
+    // Act
+    let messages: Vec<_> = (0..4).map(|_| read_incoming_message(&mut reader, || {})).collect();
+    let read = decode_message(deepest.as_bytes());
+
+    // Assert
+    let expected = [
+        IncomingMessage::Kept(deepest.into_bytes()),
+        IncomingMessage::NestedTooDeeply(too_deep[0].1.clone()),
+        IncomingMessage::NestedTooDeeply(too_deep[1].1.clone()),
+        IncomingMessage::Kept(b"{}".to_vec()),
+    ];
+    assert_eq!(messages, expected.map(|message| Ok(Some(message))));
+    assert!(matches!(&read, Ok(MessageFromAdapter::Event { event: name, body: Some(_), .. }) if name == "output"), "unexpected result: {read:?}");
+}
+
+/// Covers DEBUGRUN-026: a message that is nested too deeply and does not tell what it is, or is a request, is the debugger breaking down.
+#[test]
+fn read_incoming_message_when_a_deep_message_does_not_tell_what_it_is_should_return_malformed_message() {
+    for fields in [r#""kind":1"#, r#""type":"response""#, r#""type":"request","command":"runInTerminal""#] {
+        // Act
+        let message = read_incoming_message(&mut BufReader::new(framed(&nested(fields, 200)).as_bytes()), || {});
+
+        // Assert
+        assert!(matches!(message, Err(DebugAdapterError::MalformedMessage { .. })), "fields: {fields}, unexpected result: {message:?}");
+    }
+}
+
 /// Covers DEBUGRUN-026: a stream that ends inside of a message that is too long is broken, also when the message had told its kind.
 #[test]
 fn read_incoming_message_when_the_stream_ends_inside_a_message_that_is_too_long_should_return_connection_failed() {
@@ -240,7 +288,8 @@ fn decode_message_when_bytes_are_a_message_should_return_it() {
 #[test]
 fn decode_message_when_bytes_are_no_message_should_return_malformed_message() {
     // Arrange
-    let cases: [(&str, &[u8]); 5] = [
+    let cases: [(&str, &[u8]); 6] = [
+        ("something behind the message", br#"{"seq":1,"type":"event","event":"exited"} {}"#),
         ("empty", b""),
         ("not JSON", b"hello"),
         ("an unknown type", br#"{"seq":1,"type":"greeting"}"#),

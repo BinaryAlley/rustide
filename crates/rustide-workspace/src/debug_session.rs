@@ -78,8 +78,8 @@ pub struct DebugSession {
     frames: PausedFrames,
     /// The number of the last pause in which no thread was known whose frames could be asked for, until one became known (DEBUGRUN-056).
     pause_without_thread: Option<u64>,
-    /// The length of the first message of the debugger that was too long and was left out, once the session has told of it (DEBUGRUN-026).
-    left_out_length: Option<u64>,
+    /// Whether the session has told that a message of the debugger was left out, because it was too long or nested too deeply (DEBUGRUN-026).
+    has_told_left_out: bool,
     /// The exception that the program paused at, or why the debugger did not tell it, once it has answered.
     exception: Option<Result<Box<ThrownException>, String>>,
     /// The last exception that the program paused at and nothing handles, as far as the debugger told, also once the program has run on.
@@ -150,7 +150,7 @@ impl DebugSession {
             variable_requests: Vec::new(),
             frames: PausedFrames::Unknown,
             pause_without_thread: None,
-            left_out_length: None,
+            has_told_left_out: false,
             exception: None,
             unhandled_exception: None,
             breakpoints: BTreeMap::new(),
@@ -409,7 +409,8 @@ impl DebugSession {
             DebugAdapterEvent::Output { category, text } => self.take_output(category, &text, &mut step),
             DebugAdapterEvent::Exited { exit_code } => self.program_exit = Some(ProgramExit { code: Some(exit_code) }),
             DebugAdapterEvent::Terminated => self.end(self.exited(), &mut step),
-            DebugAdapterEvent::MessageLeftOut { length, event } => self.take_left_out(length, event, &mut step),
+            DebugAdapterEvent::MessageLeftOut { length, event } => self.take_left_out(DebugSessionEvent::MessageLeftOut { length }, event, &mut step),
+            DebugAdapterEvent::DeepMessageLeftOut { event } => self.take_left_out(DebugSessionEvent::DeepMessageLeftOut, event, &mut step),
             DebugAdapterEvent::AdapterStopped { reason } => self.fail(&reason, &mut step),
         }
         step
@@ -431,6 +432,14 @@ impl DebugSession {
                     self.leave_exception_untold(pause_count, "The text of the exception is too long to show.".to_owned(), &mut step);
                 } else {
                     self.take_refusal(purpose, &format!("its answer of {length} bytes was too long"), &mut step);
+                }
+            }
+            // Exceptions of the program that hold each other are enough for such an answer (DEBUGRUN-026).
+            Err(DebugAdapterError::MessageNestedTooDeeply { .. }) => {
+                if let AnswerPurpose::DescribingException { pause_count } = purpose {
+                    self.leave_exception_untold(pause_count, "Too many exceptions are inside each other to show them.".to_owned(), &mut step);
+                } else {
+                    self.take_refusal(purpose, "its answer was nested too deeply", &mut step);
                 }
             }
             // The session wanted the answer no longer, so nothing follows from its absence (DEBUGRUN-027).
@@ -957,12 +966,12 @@ impl DebugSession {
         self.asked_to_run_at = Some(Instant::now());
     }
 
-    /// Takes what is known of `event`, whose message of `length` bytes was too long to be kept: the program has paused, runs on or has ended all the same. The
-    /// first such message of the session is told (DEBUGRUN-026).
-    fn take_left_out(&mut self, length: u64, event: LeftOutEvent, step: &mut DebugSessionStep) {
-        if self.left_out_length.is_none() {
-            self.left_out_length = Some(length);
-            step.events.push(DebugSessionEvent::MessageLeftOut { length });
+    /// Takes what is known of `event`, whose message was not read: the program has paused, runs on or has ended all the same. The first such message of the
+    /// session is told, with `telling` (DEBUGRUN-026).
+    fn take_left_out(&mut self, telling: DebugSessionEvent, event: LeftOutEvent, step: &mut DebugSessionStep) {
+        if !self.has_told_left_out {
+            self.has_told_left_out = true;
+            step.events.push(telling);
         }
         match event {
             LeftOutEvent::Paused => self.take_stop(DebuggerStop { reason: PauseReason::Unknown, thread_id: None, text: None }, step),
