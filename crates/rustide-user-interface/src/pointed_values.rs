@@ -20,9 +20,9 @@ pub type PointedValueSize = Rc<dyn Fn(Size<Pixels>, &mut Window, &mut App) -> Si
 /// Who asks for a value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ValueRequester {
-    /// The pointer, which has rested there. The user has asked for nothing.
+    /// The pointer, which rests there. Only a value that there is gets a box, or one that takes a moment to come.
     Pointer,
-    /// A command that the user or an agent ran for the caret.
+    /// A command that the user or an agent ran for the caret. It gets a box in any case, which says why when there is no value.
     Command,
 }
 
@@ -51,8 +51,17 @@ pub struct PointedValue {
     pub size: PointedValueSize,
     /// Says whether the box stays when the pointer goes elsewhere. It closes in all other ways as before.
     pub stays_open: PointedValuePresence,
-    /// Ends when the value is not there any more.
-    pub until: Task<()>,
+    /// Ends when the value is not there any more, and says why.
+    pub until: Task<ValueEnding>,
+}
+
+/// Why a value is not there any more.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ValueEnding {
+    /// It is out of date. The box closes.
+    OutOfDate,
+    /// The feature had opened the box before it knew the value, and there is none. The box makes room for what the name means.
+    NoValue,
 }
 
 /// The registered feature.
@@ -82,8 +91,10 @@ impl Global for RegisteredValues {}
 /// # What it must do
 ///
 /// - Return at once from every function (AGENTS.md rule 24). [`Self::is_there`] is called for every movement of the pointer.
-/// - Do nothing for [`ValueRequester::Pointer`] that the user would have to ask for, such as running code of a program.
-/// - End [`PointedValue::until`] as soon as the value is out of date.
+/// - Begin nothing new for a request whose task was dropped, because the pointer has gone on.
+/// - Open the box for [`ValueRequester::Pointer`] before the value is known only when that takes a moment, and end [`PointedValue::until`] with
+///   [`ValueEnding::NoValue`] when there turns out to be none, so that the editor goes on to what the name means.
+/// - End [`PointedValue::until`] with [`ValueEnding::OutOfDate`] as soon as the value is out of date.
 pub struct PointedValues {
     /// Says whether values can be there now.
     pub is_there: PointedValuePresence,

@@ -12,7 +12,7 @@ use gpui::{
 use rustide_commands::CommandOutcome;
 use rustide_language::fixtures::FakeLanguageService;
 use rustide_text::ByteOffset;
-use rustide_user_interface::{PointedValue, PointedValues, RegistrationError, ValueRequester, register_pointed_values};
+use rustide_user_interface::{PointedValue, PointedValues, RegistrationError, ValueEnding, ValueRequester, register_pointed_values};
 use serde_json::Value;
 
 use crate::symbol_information::{CART, PointerShell, REST, SAMPLE, SHOW_ON_HOVER, VARIABLE, open_box};
@@ -47,7 +47,7 @@ struct FakeValues {
     /// The places that were asked about, and by whom.
     asked: RefCell<Vec<(usize, ValueRequester)>>,
     /// Tells the editor that the value is gone when it is dropped.
-    ending: RefCell<Option<async_channel::Sender<()>>>,
+    ending: RefCell<Option<async_channel::Sender<ValueEnding>>>,
     /// How many views were let go of.
     closed: Cell<usize>,
 }
@@ -65,7 +65,7 @@ fn values_of(fake: &Rc<FakeValues>) -> PointedValues {
                 if !is_variable {
                     return None;
                 }
-                let (sender, receiver) = async_channel::bounded::<()>(1);
+                let (sender, receiver) = async_channel::bounded::<ValueEnding>(1);
                 answering.ending.replace(Some(sender));
                 let staying = Rc::clone(&answering);
                 let view = task_context.update(|view_app| {
@@ -78,10 +78,7 @@ fn values_of(fake: &Rc<FakeValues>) -> PointedValues {
                     view: view.into(),
                     size: Rc::new(|room, _, _| size(px(WANTED_SIZE.0), px(WANTED_SIZE.1)).min(&room)),
                     stays_open: Rc::new(move |_| staying.stays_open.get()),
-                    until: task_context.background_executor().spawn(async move {
-                        // It ends with an error, because nothing is ever sent.
-                        assert!(receiver.recv().await.is_err(), "nothing is sent");
-                    }),
+                    until: task_context.background_executor().spawn(async move { receiver.recv().await.unwrap_or(ValueEnding::OutOfDate) }),
                 })
             })
         }),
@@ -230,6 +227,29 @@ fn value_box_when_the_feature_ends_it_should_close() {
 
     // Assert
     assert_eq!((shell.drawn(VALUE_BOX), fake.closed.get()), (None, 1));
+}
+
+/// Covers VARIABLES-100 and VARIABLES-103: when the feature finds out that there is no value, what the name means comes in place of the box, unless that is
+/// switched off.
+#[test]
+fn value_box_when_there_turns_out_to_be_no_value_should_make_room_for_what_the_name_means() {
+    for is_symbol_wanted in [true, false] {
+        // Arrange
+        let (mut shell, fake) = with_values();
+        shell.choose(SHOW_ON_HOVER, is_symbol_wanted);
+        shell.rest_on(24);
+        let before = (shell.drawn(VALUE_BOX).is_some(), shell.shown());
+
+        // Act
+        let is_told = fake.ending.take().is_some_and(|ending| ending.try_send(ValueEnding::NoValue).is_ok());
+        shell.wait(0);
+
+        // Assert
+        assert_eq!((before, is_told), ((true, Value::Null), true), "wanted: {is_symbol_wanted}");
+        let expected = if is_symbol_wanted { open_box(VARIABLE, "Cart cart") } else { Value::Null };
+        assert_eq!((shell.shown(), shell.drawn(VALUE_BOX), fake.closed.get()), (expected, None, 1), "wanted: {is_symbol_wanted}");
+        assert_eq!(fake.asked.borrow().len(), 1, "wanted: {is_symbol_wanted}");
+    }
 }
 
 /// Covers VARIABLES-105: the pointer can go into the box and press there, which also a drag in it does not end.

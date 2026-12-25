@@ -19,7 +19,7 @@ use rustide_language::{InformationSection, InformationSectionKind, LanguageServi
 use rustide_text::{ByteOffset, TextSnapshot, TextVersion};
 use rustide_user_interface::{
     CommandDispatcher, DocumentVisibility, GroupPlace, OptionsEntry, OptionsHeading, OptionsItem, OptionsPage, OptionsSetting, PointedText, PointedValue,
-    PointedValues, Setting, SettingsRegistry, ValueRequester, register_options_page,
+    PointedValues, Setting, SettingsRegistry, ValueEnding, ValueRequester, register_options_page,
 };
 use serde_json::{Value, json};
 
@@ -478,14 +478,16 @@ impl EditorView {
         }));
     }
 
-    /// Shows the value of what is asked about until it is out of date, and closes the box then. Returns whether there is one.
+    /// Shows the value of what is asked about until it is out of date, and closes the box then. Returns whether there is one, which can turn out only while the
+    /// box is open.
     async fn keep_value_shown(view: &WeakEntity<Self>, task_context: &mut AsyncApp) -> bool {
         let Ok(Some(text)) = view.update(task_context, |this, place_context| this.place_of_value(place_context)) else { return false };
         let position = text.position;
         let Some(value) = find_value(text, task_context).await else { return false };
         let shown = view.update(task_context, |this, shown_context| this.show_value(value, position, shown_context));
-        if let Ok(Some(until)) = shown {
-            until.await;
+        let ending = if let Ok(Some(until)) = shown { until.await } else { ValueEnding::OutOfDate };
+        if ending == ValueEnding::NoValue {
+            return view.update(task_context, Self::withdraw_value).is_err();
         }
         if view.update(task_context, Self::close_information).is_err() {
             tracing::debug!("an editor closed before the value in it was out of date");

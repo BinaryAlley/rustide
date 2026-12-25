@@ -11,7 +11,8 @@ use rustide_commands::{AgentAccess, Command, CommandError, CommandId, Permission
 use rustide_text::ByteOffset;
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    CommandDispatcher, PointedText, PointedValue, PointedValueSize, PointedValues, READ_PROGRAM_OUTPUT, RUN_PROGRAMS, ValueRequester, to_color, to_pixels,
+    CommandDispatcher, PointedText, PointedValue, PointedValueSize, PointedValues, READ_PROGRAM_OUTPUT, RUN_PROGRAMS, ValueEnding, ValueRequester, to_color,
+    to_pixels,
 };
 
 use crate::{
@@ -62,17 +63,24 @@ impl EditorView {
     }
 
     /// Puts `value` into the box when it is about the name at `position`, and returns what ends when it is out of date.
-    pub(crate) fn show_value(&mut self, mut value: PointedValue, position: ByteOffset, context: &mut Context<'_, Self>) -> Option<Task<()>> {
+    pub(crate) fn show_value(&mut self, mut value: PointedValue, position: ByteOffset, context: &mut Context<'_, Self>) -> Option<Task<ValueEnding>> {
         let length = self.model()?.snapshot().length();
         let Range { start, end } = value.range;
         if start > position || position > end || end > length {
             tracing::warn!("a feature gave the value of another place than the one asked about");
             return None;
         }
-        let until = mem::replace(&mut value.until, Task::ready(()));
+        let until = mem::replace(&mut value.until, Task::ready(ValueEnding::OutOfDate));
         self.information.value = Some(value);
         context.notify();
         Some(until)
+    }
+
+    /// Takes the value out of the box, so that what the name means can come in its place.
+    pub(crate) fn withdraw_value(&mut self, context: &mut Context<'_, Self>) {
+        self.information.value = None;
+        self.information.bounds.set(None);
+        context.notify();
     }
 
     /// Returns whether the box shows a value and `place` is in it, where a press is for the box.

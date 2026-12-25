@@ -18,7 +18,7 @@ use crate::{
     member_list::{MemberList, PART},
     node_numbers::{MethodNumbers, NodeId, NodeNumbers},
     pause_variables::PauseVariables,
-    pointed_variable::PointedVariable,
+    pointed_variable::{PointedVariable, WishedMembers},
     statement_names::names_of_statements,
     variable_column::VariableColumn,
     variable_row::{VariableRow, VariableRowKey},
@@ -207,6 +207,8 @@ pub(crate) struct VariablesService {
     pub(crate) boxed: VariablesView,
     /// The value that the box is for, while it is there.
     pub(crate) pointed: Option<PointedVariable>,
+    /// The members that the pointer waits for before there is a box.
+    pub(crate) wished: Option<WishedMembers>,
     /// The view of that box.
     pub(crate) pointed_view: Option<EntityId>,
     /// Where the statement of the frame was in the open text when that was seen first in the pause, with the version of the text.
@@ -262,6 +264,7 @@ impl VariablesService {
             autos: VariablesView::default(),
             boxed: VariablesView::default(),
             pointed: None,
+            wished: None,
             pointed_view: None,
             statement_place: None,
             waiting: Vec::new(),
@@ -556,6 +559,7 @@ impl VariablesService {
         let newest = self.newest.as_ref().filter(|newest| is_first_of_pause && newest.frame.is_in_method_of(&frame));
         self.compared = newest.map(|newest| Arc::clone(&newest.variables));
         self.close_value();
+        self.wished = None;
         self.statement_place = None;
         self.frame = Some(frame);
         self.is_paused = true;
@@ -673,13 +677,14 @@ impl VariablesService {
         self.rebuild(context);
     }
 
-    /// Makes the rows of the box and of both windows anew, and asks for the members that an open row still needs, unless an answer is awaited: one row comes
-    /// after the other, so that no more than one request holds up what the user does next (DEBUGRUN-027). Each answer comes here again.
+    /// Makes the rows of the box and of both windows anew, and asks for the members that an open row or the pointer still needs, unless an answer is awaited:
+    /// one row comes after the other, so that no more than one request holds up what the user does next (DEBUGRUN-027). Each answer comes here again.
     pub(crate) fn rebuild(&mut self, context: &mut Context<'_, Self>) {
         let mut missing = self.rebuild_value();
         for kind in VariablesWindowKind::ALL {
             missing.extend(self.rebuild_view(kind));
         }
+        missing.extend(self.wished_members());
         let next = missing.into_iter().find_map(|id| self.shown.node(id).and_then(|variable| variable.members).map(|set| (id, set)));
         if let Some((id, set)) = next.filter(|_| self.asked.is_empty()) {
             let first = self.shown.list(Some(id)).map_or(0, MemberList::fetched);

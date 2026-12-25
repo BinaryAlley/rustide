@@ -61,23 +61,22 @@ fn find_when_the_name_is_a_variable_should_show_its_row() {
     assert_eq!(shell.program.requests().len(), asked_before);
 }
 
-/// Covers VARIABLES-103: a member has a value for the pointer only once the row that it is in was opened, and the pointer opens none.
+/// Covers VARIABLES-103: a member whose row was opened in Locals needs no request.
 #[test]
-fn find_when_the_name_is_a_member_should_need_its_row_opened_before() {
+fn find_when_the_row_of_the_member_is_open_should_ask_for_nothing() {
     // Arrange
     let shell = with_basket().expect("the program pauses");
 
     // Act
-    let before = ["Label", "_total"].map(|name| shell.ask(name, ValueRequester::Pointer).is_some());
-    let asked = [parts_asked(&shell.program, 2), parts_asked(&shell.program, 3)];
     shell.shell.toggle("basket");
     shell.shell.toggle("this");
+    let asked_before = shell.program.requests().len();
     let label = shell.ask("Label", ValueRequester::Pointer);
     let label_rows = shell.rows();
     let total = shell.ask("_total", ValueRequester::Pointer);
 
     // Assert
-    assert_eq!((before, asked), ([false, false], [Vec::new(), Vec::new()]));
+    assert_eq!(shell.program.requests().len(), asked_before);
     assert!(label.is_some() && total.is_some());
     assert_eq!(label_rows, pairs(&[("basket.Label", "{Label}")]));
     assert_eq!(shell.rows(), pairs(&[("_total", "7")]));

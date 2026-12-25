@@ -2,18 +2,18 @@
 //! the pointer.
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     path::{Path, PathBuf},
     rc::Rc,
     sync::Arc,
 };
 
-use gpui::App;
+use gpui::{App, Task};
 use rustide_debug_adapter::fixtures::FakeDebuggedProgram;
 use rustide_editor::fixtures::FakeStructureProvider;
 use rustide_editor_view::{LanguageSupport, register_language, register_text_editor};
 use rustide_text::ByteOffset;
-use rustide_user_interface::{PointedText, PointedValue, PointedValues, Setting, SettingsRegistry, ValueRequester};
+use rustide_user_interface::{PointedText, PointedValue, PointedValues, Setting, SettingsRegistry, ValueEnding, ValueRequester};
 use rustide_workspace::fixtures::SolutionOnDisk;
 use serde_json::{Value, json};
 
@@ -91,24 +91,39 @@ impl ValueShell {
 
     /// Does what [`Self::begin_asking`] does in the file at `path`.
     pub(crate) fn begin_asking_in(&self, path: &Path, name: &str, requester: ValueRequester) -> Answer {
+        let (asking, answer) = self.asking_in(path, name, requester);
+        asking.detach();
+        answer
+    }
+
+    /// Rests the pointer on the first `name` in the file. The pointer goes on when the task is dropped.
+    pub(crate) fn rest_on(&self, name: &str) -> (Task<()>, Answer) {
+        self.asking_in(&self.cart(), name, ValueRequester::Pointer)
+    }
+
+    /// Asks as [`Self::begin_asking_in`] does, for as long as the task is kept.
+    fn asking_in(&self, path: &Path, name: &str, requester: ValueRequester) -> (Task<()>, Answer) {
         let answer = Answer::default();
         let taken = Rc::clone(&answer);
-        self.shell.context.update(|app| {
-            let Some(text) = self.text_at(path, name, requester, app) else { return };
+        let asking = self.shell.context.update(|app| {
+            let finding = self.text_at(path, name, requester, app).zip(PointedValues::of(app)).map(|(text, values)| (values.find)(text, app));
             // Without the feature nothing has a value.
-            let Some(values) = PointedValues::of(app) else {
-                taken.replace(Some(None));
-                return;
-            };
-            let finding = (values.find)(text, app);
+            let finding = finding.unwrap_or_else(|| Task::ready(None));
             app.spawn(async move |_| {
                 let found = finding.await;
                 taken.replace(Some(found));
             })
-            .detach();
         });
         self.shell.context.run_until_parked();
-        answer
+        (asking, answer)
+    }
+
+    /// Returns where it will stand how a value ended, for which the editor waits with `until`.
+    pub(crate) fn ending_of(&self, until: Task<ValueEnding>) -> Rc<Cell<Option<ValueEnding>>> {
+        let ending = Rc::new(Cell::new(None));
+        let told = Rc::clone(&ending);
+        self.shell.context.update(|app| app.spawn(async move |_| told.set(Some(until.await))).detach());
+        ending
     }
 
     /// Returns what the editor would ask with at the first `name` in the file at `path`.
