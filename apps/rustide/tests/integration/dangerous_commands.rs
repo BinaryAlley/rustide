@@ -1008,6 +1008,10 @@ const QUESTIONS: &[(&str, DecidedAnswers)] = &[
     ("documents.save-changes", Some(&[("save", &[]), ("dont-save", &[&DISCARD_UNSAVED_WORK]), ("cancel", &[])])),
     ("documents.save-changes-before-exit", Some(&[("save", &[&EXIT_RUSTIDE]), ("dont-save", &[&DISCARD_UNSAVED_WORK, &EXIT_RUSTIDE]), ("cancel", &[])])),
     ("documents.save-over-changes", Some(&[("save-mine", &[&DELETE_FILES]), ("load", &[&DISCARD_UNSAVED_WORK]), ("cancel", &[])])),
+    (
+        "documents.save-over-changes-before-exit",
+        Some(&[("save-mine", &[&DELETE_FILES, &EXIT_RUSTIDE]), ("load", &[&DISCARD_UNSAVED_WORK, &EXIT_RUSTIDE]), ("cancel", &[])]),
+    ),
     ("edit.take-steps-in-closed-files", Some(&[("all-files", &[&CHANGE_CLOSED_FILES]), ("this-file", &[]), ("cancel", &[])])),
     ("edit.take-steps-in-open-files", Some(&[("all-files", &[]), ("this-file", &[]), ("cancel", &[])])),
     ("files.choose-version", None),

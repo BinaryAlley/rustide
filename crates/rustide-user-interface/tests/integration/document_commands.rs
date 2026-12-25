@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use rustide_commands::CommandOutcome;
-use rustide_user_interface::{SelectedItems, save_changed_documents, save_document};
+use rustide_user_interface::{SavePurpose, SelectedItems, save_changed_documents, save_document};
 use serde_json::json;
 
 use crate::{
@@ -340,7 +340,7 @@ fn save_changed_documents_when_awaited_should_say_whether_every_file_was_written
     let changed = shell.open("awaited-changed.txt");
     let unchanged = shell.open("awaited-unchanged.txt");
     let save = || {
-        let saving = shell.context.update(|app| save_changed_documents(&shell.documents, app));
+        let saving = shell.context.update(|app| save_changed_documents(&shell.documents, SavePurpose::SAVING, app));
         shell.context.foreground_executor().block_test(saving)
     };
     let nothing_to_save = save();

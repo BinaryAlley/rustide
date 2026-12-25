@@ -25,7 +25,7 @@ const CROSS_PRIORITY: u32 = 200;
 /// Returns the text for `build`, or `None` when it did not start: then the status bar says why already (BUILD-021).
 pub(crate) fn status_text(build: &ShownBuild) -> Option<String> {
     let text = match build.state {
-        BuildState::Running => running_text(build),
+        BuildState::Waiting | BuildState::Running => running_text(build),
         BuildState::Cancelling => "Cancelling build...".to_owned(),
         BuildState::Succeeded => success_text(build),
         BuildState::Failed if build.error_count == 0 => "Build failed".to_owned(),
@@ -40,7 +40,9 @@ pub(crate) fn status_text(build: &ShownBuild) -> Option<String> {
 pub(crate) const fn status_command(state: BuildState) -> CommandId {
     match state {
         BuildState::Failed => VIEW_ERROR_LIST,
-        BuildState::Running | BuildState::Cancelling | BuildState::Succeeded | BuildState::Cancelled | BuildState::NotStarted => VIEW_OUTPUT,
+        BuildState::Waiting | BuildState::Running | BuildState::Cancelling | BuildState::Succeeded | BuildState::Cancelled | BuildState::NotStarted => {
+            VIEW_OUTPUT
+        }
     }
 }
 

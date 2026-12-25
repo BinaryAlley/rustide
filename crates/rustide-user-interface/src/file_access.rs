@@ -1,6 +1,9 @@
 //! The [`FileAccess`] type.
 
-use std::{path::Path, sync::Arc};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use gpui::App;
 use rustide_commands::CommandOrigin;
@@ -148,6 +151,21 @@ impl FileAccess {
     #[must_use]
     pub fn with_followed_folders(&self) -> Self {
         Self { limits: self.limits.as_ref().map(AgentLimits::follow) }
+    }
+
+    /// Returns where to write the file at `path`, once it is checked that it may be used. For somebody who is limited that is the place that was checked, and
+    /// not its name, which another program can make lead elsewhere meanwhile. This reads the disk when there is something to check, so it belongs on a
+    /// background thread.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the file may not be used, as the sentence that the agent gets.
+    pub fn place_to_write(&self, path: &Path) -> Result<PathBuf, String> {
+        if self.is_unrestricted() {
+            return Ok(path.to_path_buf());
+        }
+        let destination = self.follow(path)?;
+        destination.path().map(Path::to_path_buf).ok_or_else(|| UNKNOWN_PLACE_REFUSAL.to_owned())
     }
 
     /// Checks whether the file that `path` leads to now may be used. This reads the disk when there is something to check, so it belongs on a background

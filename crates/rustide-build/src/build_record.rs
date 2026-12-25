@@ -88,6 +88,13 @@ impl BuildRecord {
         Self { number, solution_path, begun: Instant::now(), changes, is_abandoned: AtomicBool::new(false), content: Mutex::new(content) }
     }
 
+    /// Makes the build wait for the changed files to be saved, until [`Self::begin`] is called.
+    #[must_use]
+    pub(crate) fn waiting(mut self) -> Self {
+        self.content.get_mut().state = BuildState::Waiting;
+        self
+    }
+
     /// Returns the number of the build.
     pub(crate) const fn number(&self) -> u64 {
         self.number
@@ -113,16 +120,32 @@ impl BuildRecord {
         self.is_abandoned.store(true, Ordering::Release);
     }
 
-    /// Takes note that the build is being cancelled, and returns whether it was running.
+    /// Takes note that the build is being cancelled, and returns whether that was possible.
     pub(crate) fn start_cancelling(&self) -> bool {
         let mut content = self.content.lock();
-        let was_running = content.state == BuildState::Running;
-        if was_running {
+        let is_cancelled_now = content.state.can_be_cancelled();
+        if is_cancelled_now {
             content.state = BuildState::Cancelling;
         }
         drop(content);
         self.signal();
-        was_running
+        is_cancelled_now
+    }
+
+    /// Takes note that the changed files are saved, so that the build runs from now on, and returns whether it was still waiting for that.
+    pub(crate) fn begin(&self) -> bool {
+        self.change(|content| {
+            let was_waiting = content.state == BuildState::Waiting;
+            if was_waiting {
+                content.state = BuildState::Running;
+            }
+            was_waiting
+        })
+    }
+
+    /// Returns why the build could not begin, if it could not.
+    pub(crate) fn reason(&self) -> Option<String> {
+        self.content.lock().reason.clone()
     }
 
     /// Takes note that the build cannot begin, because of `reason`.

@@ -219,7 +219,7 @@ const fn kind_of_end(state: BuildState) -> OutputLineKind {
     match state {
         BuildState::Failed | BuildState::NotStarted => OutputLineKind::Error,
         BuildState::Cancelled => OutputLineKind::Warning,
-        BuildState::Running | BuildState::Cancelling | BuildState::Succeeded => OutputLineKind::BuildMessage,
+        BuildState::Waiting | BuildState::Running | BuildState::Cancelling | BuildState::Succeeded => OutputLineKind::BuildMessage,
     }
 }
 

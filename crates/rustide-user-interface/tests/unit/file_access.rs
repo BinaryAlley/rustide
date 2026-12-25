@@ -1,6 +1,10 @@
 //! Unit tests for [`FileAccess`].
 
-use std::{error::Error, fs, path::PathBuf};
+use std::{
+    error::Error,
+    fs,
+    path::{Path, PathBuf},
+};
 
 use gpui::{AppContext as _, TestAppContext};
 use rustide_commands::{AgentConnectionId, CommandOrigin};
@@ -118,6 +122,25 @@ fn check_text_when_an_agent_reads_should_withhold_only_what_is_in_a_closed_folde
         assert_eq!(uses.each_ref().map(Result::is_ok), [is_told, true], "case: {path:?}, {leads_to:?}");
     }
     assert_eq!(agent.check_not_closed(&closed, None), Err(REFUSAL.to_owned()));
+}
+
+/// Covers MCPOPTIONS-059 and GITBASE-098 for writing: an agent writes to the place that was checked, spelled as the disk has it, and a person to the name.
+#[test]
+fn place_to_write_when_somebody_saves_should_be_what_was_checked() {
+    // Arrange
+    let shell = ClosedShell::new().expect("the folders can be made");
+    let (agent, person) = (shell.access_of(AGENT), shell.access_of(CommandOrigin::User));
+    let roundabout = shell.folder.path().join("missing").join("..").join("notes.txt");
+
+    // Act
+    let places = [agent.place_to_write(&roundabout), person.place_to_write(&roundabout)];
+
+    // Assert
+    let checked = PathDestination::of(&roundabout).path().map(Path::to_path_buf).expect("the disk says where it leads");
+    assert_eq!(places, [Ok(checked), Ok(roundabout)]);
+    for (path, expected) in shell.files() {
+        assert_eq!(agent.place_to_write(&path).map(drop), expected, "case: {path:?}");
+    }
 }
 
 /// Covers MCPOPTIONS-055 and MCPOPTIONS-059 for whoever asks what somebody else may use: the answer is the one that they get themselves, with the folders of

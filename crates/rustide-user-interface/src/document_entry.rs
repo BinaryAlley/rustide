@@ -8,23 +8,26 @@ use std::{
     rc::Rc,
 };
 
-use gpui::{AnyView, App, Context, Entity, FocusHandle, Global, SharedString, Subscription, Task};
+use gpui::{AnyView, App, AppContext as _, Context, Entity, FocusHandle, Global, SharedString, Subscription, Task};
 use rustide_editor::{PreparedChange, StepId, TextToChange};
 use rustide_platform::PathDestination;
 use rustide_text::{EncodingDetection, LineIndex, ReversibleEdits, TextPosition, TextSnapshot};
-use rustide_workspace::DocumentPlace;
+use rustide_workspace::{DocumentPlace, FileMark};
 use serde_json::{Value, json};
 
 use crate::{
-    DocumentEdits, DocumentView, DocumentVisibility, FileAccess, SystemEncoding, TextFromDisk, TextStep, TextSurfaceHandle, UndoDirection, WorkInProgress,
-    disk_state::DiskState, document_changer::DocumentChanger,
+    DocumentEdits, DocumentSave, DocumentView, DocumentVisibility, FileAccess, SystemEncoding, TextFromDisk, TextStep, TextSurfaceHandle, UndoDirection,
+    WorkInProgress, disk_state::DiskState, document_changer::DocumentChanger,
 };
 
 /// Reads something from a document's view.
 type DocumentReader<T> = Rc<dyn Fn(&App) -> T>;
 
-/// Starts saving a document and returns the task that ends with the outcome.
-type DocumentSaver = Rc<dyn Fn(&mut App) -> Task<Result<(), String>>>;
+/// Starts saving a document over the contents of its file that are known or decided about, and returns the task that ends with the outcome.
+type DocumentSaver = Rc<dyn Fn(Option<FileMark>, &mut App) -> Task<Result<DocumentSave, String>>>;
+
+/// Records which content of its file the document replaces when it is saved.
+type DocumentContentSetter = Rc<dyn Fn(FileMark, &mut App)>;
 
 /// Puts the document's caret at a position.
 type DocumentPositioner = Rc<dyn Fn(TextPosition, &mut App)>;
@@ -84,6 +87,8 @@ pub struct DocumentEntry {
     state: DocumentReader<Value>,
     /// Starts saving.
     save: DocumentSaver,
+    /// Records the content of the file that saving may replace.
+    set_disk_content: DocumentContentSetter,
     /// Tells the view whether it is on screen.
     set_visibility: DocumentVisibilitySetter,
     /// Reads whether the document is still being read.
@@ -147,10 +152,9 @@ impl DocumentEntry {
         let dirty_view = view.clone();
         let state_view = view.clone();
         let save_view = view.clone();
+        let content_view = view.clone();
         let visible_view = view.clone();
-        let loading_view = view.clone();
         let followed_view = view.clone();
-        let refused_view = view.clone();
         let placed_view = view.clone();
         let caret_view = view.clone();
         let line_view = view.clone();
@@ -171,13 +175,14 @@ impl DocumentEntry {
             title: Rc::new(move |reader_app| title_view.read(reader_app).title()),
             is_dirty: Rc::new(move |reader_app| dirty_view.read(reader_app).is_dirty()),
             state: Rc::new(move |reader_app| state_view.read(reader_app).state(reader_app)),
-            save: Rc::new(move |save_app| save_view.update(save_app, V::save)),
+            save: Rc::new(move |decided, save_app| save_view.update(save_app, |saved, context| saved.save_over(decided, context))),
+            set_disk_content: Rc::new(move |mark, content_app| content_view.update(content_app, |known, context| known.set_disk_content(mark, context))),
             set_visibility: Rc::new(move |visibility, setter_app| {
                 visible_view.update(setter_app, |visible, context| visible.set_visibility(visibility, context));
             }),
-            is_loading: Rc::new(move |reader_app| loading_view.read(reader_app).is_loading()),
+            is_loading: reader(view, V::is_loading),
             destination: Rc::new(move |reader_app| followed_view.read(reader_app).destination().cloned()),
-            is_refused: Rc::new(move |reader_app| refused_view.read(reader_app).is_refused()),
+            is_refused: reader(view, V::is_refused),
             place: reader(view, V::place),
             put_place: Rc::new(move |place, place_app| placed_view.update(place_app, |placed, context| placed.put_place(place, context))),
             is_not_showable: reader(view, V::is_not_showable),
@@ -276,25 +281,48 @@ impl DocumentEntry {
     }
 
     /// Starts saving the document, unless it is closed to whoever wants that ([`DocumentEntry::check_access`]). The returned task ends with why it was not
-    /// saved. Once it is saved, everybody who follows [`DocumentEdits`] is told. Rustide does not end while a document is being saved (EXITING-011).
+    /// saved, also when another program has changed the file. A feature that saves documents before it goes on uses [`crate::save_documents`] instead, which
+    /// asks the user then (OUTSIDE-040). Once it is saved, everybody who follows [`DocumentEdits`] is told. Rustide does not end while a document is being
+    /// saved (EXITING-011).
     pub fn save(&self, app: &mut App) -> Task<Result<(), String>> {
+        let saving = self.save_over(None, app);
+        app.background_spawn(async move {
+            match saving.await? {
+                DocumentSave::Saved => Ok(()),
+                DocumentSave::ChangedOnDisk(_) => Err("another program has changed the file".to_owned()),
+            }
+        })
+    }
+
+    /// Starts saving the document as [`Self::save`] does, over the content that its file held last and the one with the mark `decided`, as
+    /// [`DocumentView::save_over`] says. When the file holds something else, its versions differ from then on.
+    pub(crate) fn save_over(&self, decided: Option<FileMark>, app: &mut App) -> Task<Result<DocumentSave, String>> {
         if let Err(refusal) = self.check_access(app) {
             return Task::ready(Err(refusal));
         }
         let under_way = Self::saves(app).begin();
-        let saving = (self.save)(app);
+        let saving = (self.save)(decided, app);
         let path = self.path().to_path_buf();
         let saved_count = DocumentEdits::edit_count(app, &path);
         let disk_state = Rc::clone(&self.disk_state);
         app.spawn(async move |task_app| {
             let outcome = saving.await;
             drop(under_way);
-            if outcome.is_ok() {
-                disk_state.set(DiskState::Same);
-                task_app.update(|update_app| DocumentEdits::report_saved(update_app, &path, saved_count));
+            match outcome {
+                Ok(DocumentSave::Saved) => {
+                    disk_state.set(DiskState::Same);
+                    task_app.update(|update_app| DocumentEdits::report_saved(update_app, &path, saved_count));
+                }
+                Ok(DocumentSave::ChangedOnDisk(_)) => disk_state.set(DiskState::Differs),
+                Err(_) => {}
             }
             outcome
         })
+    }
+
+    /// Records that saving may replace the content of the file with the mark `mark` from now on, and no other ([`DocumentView::set_disk_content`]).
+    pub(crate) fn set_disk_content(&self, mark: FileMark, app: &mut App) {
+        (self.set_disk_content)(mark, app);
     }
 
     /// Returns the saves of all documents, for whoever has to wait until those that are under way have ended.

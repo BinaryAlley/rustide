@@ -2,14 +2,14 @@
 
 use std::{ops::Range, path::Path};
 
-use gpui::{App, Context, Entity, Focusable, Render, SharedString, Task};
+use gpui::{App, AppContext as _, Context, Entity, Focusable, Render, SharedString, Task};
 use rustide_editor::{PreparedChange, StepId, TextToChange};
 use rustide_platform::PathDestination;
 use rustide_text::{EncodingDetection, LineIndex, ReversibleEdits, TextPosition, TextSnapshot};
-use rustide_workspace::DocumentPlace;
+use rustide_workspace::{DocumentPlace, FileMark};
 use serde_json::Value;
 
-use crate::{DocumentVisibility, TextFromDisk, TextStep, TextSurfaceHandle, UndoDirection};
+use crate::{DocumentSave, DocumentVisibility, TextFromDisk, TextStep, TextSurfaceHandle, UndoDirection};
 
 /// The view of an open document, implemented by every document editor. The document well shows it under a tab.
 ///
@@ -44,7 +44,8 @@ use crate::{DocumentVisibility, TextFromDisk, TextStep, TextSurfaceHandle, UndoD
 /// - It takes [`crate::FileAccess::now`] when it is asked to open its file, and calls [`crate::FileAccess::follow`] in the background right before it reads the
 ///   file. When that says no, it shows the reason in place of the file and returns `true` from [`DocumentView::is_refused`]; otherwise it keeps the result for
 ///   [`DocumentView::destination`]. Between the two it waits with [`crate::FilesInChange::settled`] until nobody in Rustide is writing the file.
-/// - It takes the value again when it is asked to save, and calls [`crate::FileAccess::check_on_disk`] in the background right before it writes.
+/// - It takes the value again when it is asked to save, and calls [`crate::FileAccess::place_to_write`] in the background right before it writes, to that
+///   place.
 /// - It checks before each change of its content, at the one place that all changes go through. A change that comes later than the command that asked for it is
 ///   made on behalf of whoever ran the command, with [`crate::CommandDispatcher::run_for`].
 pub trait DocumentView: Render + Focusable {
@@ -69,6 +70,20 @@ pub trait DocumentView: Render + Focusable {
 
     /// Starts saving the document, and returns the task that ends with the outcome, or why it failed.
     fn save(&mut self, context: &mut Context<'_, Self>) -> Task<Result<(), String>>;
+
+    /// Starts saving the document as [`Self::save`] does, unless another program has changed its file. This is how the shell saves every document. Right before
+    /// writing, in the background, the editor compares what the file holds with what it held when the document last read or wrote it, byte for byte. When that
+    /// is something else and not the content with the mark `decided` either, which the user has decided to replace, nothing is written, and the task ends with
+    /// [`DocumentSave::ChangedOnDisk`] (OUTSIDE-040). A file that is gone is written again (OUTSIDE-031), and one that holds the document's text already counts
+    /// as saved (OUTSIDE-025). An editor whose document is no file that another program could change keeps the default.
+    fn save_over(&mut self, _decided: Option<FileMark>, context: &mut Context<'_, Self>) -> Task<Result<DocumentSave, String>> {
+        let saving = self.save(context);
+        context.background_spawn(async move { saving.await.map(|()| DocumentSave::Saved) })
+    }
+
+    /// Records that saving may replace the content of the file with the mark `mark` from now on, and no other: the document has just taken it over, or the user
+    /// has decided to keep the edits over it (OUTSIDE-023). An editor that keeps the default of [`Self::save_over`] keeps this one too.
+    fn set_disk_content(&mut self, _mark: FileMark, _context: &mut Context<'_, Self>) {}
 
     /// Returns what automation shows about the document.
     fn state(&self, app: &App) -> Value;

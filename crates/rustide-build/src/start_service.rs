@@ -229,11 +229,15 @@ impl StartService {
         let Some(waiting) = self.starts.iter().find(|start| start.state == StartState::Building) else { return };
         let number = waiting.number;
         match self.build.read(context).state_of(waiting.build_number) {
-            Some(BuildState::Running | BuildState::Cancelling) => {}
-            Some(BuildState::Succeeded) => self.start_program(number, context),
-            Some(BuildState::Failed) => self.refuse(number, "the build failed", context),
-            Some(BuildState::Cancelled) => self.refuse(number, "the build was cancelled", context),
-            Some(BuildState::NotStarted) | None => self.refuse(number, "the build did not start", context),
+            Some((BuildState::Waiting | BuildState::Running | BuildState::Cancelling, _)) => {}
+            Some((BuildState::Succeeded, _)) => self.start_program(number, context),
+            Some((BuildState::Failed, _)) => self.refuse(number, "the build failed", context),
+            Some((BuildState::Cancelled, _)) => self.refuse(number, "the build was cancelled", context),
+            // The status bar names the file that could not be saved here too (BUILD-021).
+            Some((BuildState::NotStarted, Some(reason))) => {
+                self.refuse(number, &format!("the build did not start: {}", reason.trim_end_matches('.')), context);
+            }
+            Some((BuildState::NotStarted, None)) | None => self.refuse(number, "the build did not start", context),
         }
     }
 

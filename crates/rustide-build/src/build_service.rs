@@ -5,12 +5,13 @@ use std::{collections::VecDeque, num::NonZeroU32, rc::Rc, sync::Arc, time::Durat
 use async_channel::{Receiver, Sender};
 use gpui::{App, AppContext as _, BackgroundExecutor, Context, Entity, Subscription, Task};
 use parking_lot::Mutex;
-use rustide_commands::{Command, CommandError};
+use rustide_commands::{Command, CommandError, CommandOrigin};
 use rustide_host_protocol::{BuildSolutionRequest, RequestId};
 use rustide_user_interface::{
-    CommandDispatcher, CommandEnablement, DebugService, DockingService, DocumentWell, ErrorListService, ExitWork, GroupPlace, OutputService, RegistrationError,
-    SettingsRegistry, SolutionBuildEvent, SolutionBuilds, SolutionService, StatePart, StateRegistry, StatusBarGroup, StatusBarItem, StatusBarSide,
-    StatusMessage, TaskbarButton, WindowActivation, drop_in_background, register_exit_work, register_status_bar_group, save_changed_documents,
+    AgentPermissions, CommandDispatcher, CommandEnablement, DebugService, DockingService, DocumentWell, ErrorListService, ExitWork, GroupPlace, OutputService,
+    RUN_PROGRAMS, RegistrationError, SavePurpose, SettingsRegistry, SolutionBuildEvent, SolutionBuilds, SolutionService, StatePart, StateRegistry,
+    StatusBarGroup, StatusBarItem, StatusBarSide, StatusMessage, TaskbarButton, WindowActivation, drop_in_background, permission_refusal, register_exit_work,
+    register_status_bar_group, save_changed_documents,
 };
 use rustide_workspace::OutputText;
 use serde_json::{Value, json};
@@ -295,13 +296,13 @@ impl BuildService {
 
     /// Returns whether a build runs that is not being cancelled yet.
     fn can_cancel(&self) -> bool {
-        self.current.as_ref().is_some_and(|build| build.record.state() == BuildState::Running)
+        self.current.as_ref().is_some_and(|build| build.record.state().can_be_cancelled())
     }
 
-    /// Returns the state of the build `number`, while that is the running or last build or one of those kept before it.
-    pub(crate) fn state_of(&self, number: u64) -> Option<BuildState> {
+    /// Returns the state of the build `number`, and why it could not begin if so, while that is the running or last build or one of those kept before it.
+    pub(crate) fn state_of(&self, number: u64) -> Option<(BuildState, Option<String>)> {
         let current = self.current.as_ref().map(|build| &build.record);
-        current.into_iter().chain(&self.earlier).find(|record| record.number() == number).map(|record| record.state())
+        current.into_iter().chain(&self.earlier).find(|record| record.number() == number).map(|record| (record.state(), record.reason()))
     }
 
     /// Starts to build the solution, once the changed files are saved, and returns the number of the build (BUILD-010, BUILD-020).
@@ -324,13 +325,13 @@ impl BuildService {
             maximum_parallel_project_count: SettingsRegistry::get(context, &MAXIMUM_PARALLEL_PROJECTS).get(),
             maximum_pending_batch_count: MAXIMUM_PENDING_BATCH_COUNT,
         };
-        let record = Arc::new(BuildRecord::new(self.last_number, solution_path, self.changes.clone()));
+        let record = Arc::new(BuildRecord::new(self.last_number, solution_path, self.changes.clone()).waiting());
         self.retire_current(context);
         let clock = Self::show_running_time(Arc::clone(&record), context);
         self.current = Some(ActiveBuild::new(Arc::clone(&record), BuildWindows::of_started_build(context), clock));
         SolutionBuilds::report(context, SolutionBuildEvent::Started { number: self.last_number });
         self.show_status(true, context);
-        let saving = save_changed_documents(&self.documents, context);
+        let saving = save_changed_documents(&self.documents, SavePurpose::before(check_may_run_programs), context);
         // This goes on when the build is cancelled, so that no file is left half saved.
         let starting = context.spawn(async move |service, task_context| {
             let saved = saving.await;
@@ -346,7 +347,7 @@ impl BuildService {
     /// Goes on with the build of `record` after the changed files were saved, as `saved` says, unless it was cancelled meanwhile. When one could not be saved,
     /// the build does not start, and what is shown of the last one stays (BUILD-021).
     fn begin(&mut self, record: &Arc<BuildRecord>, request: BuildSolutionRequest, saved: Result<(), String>, context: &mut Context<'_, Self>) {
-        if record.state() != BuildState::Running {
+        if record.state() != BuildState::Waiting {
             return;
         }
         let Some(build) = self.current.as_mut().filter(|build| build.record.number() == record.number()) else { return };
@@ -356,6 +357,7 @@ impl BuildService {
             self.show_status(false, context);
             return;
         }
+        record.begin();
         drop_in_background(self.output.clear(), context);
         OutputService::choose(context, SOURCE_NAME);
         build.windows.show_output_window(&self.docking, context);
@@ -606,6 +608,12 @@ pub fn register_build(
     register_debug_menu(app)?;
     let finish = Rc::new(move |finish_app: &mut App| service.update(finish_app, BuildService::finish_builds));
     register_exit_work(app, ExitWork { name: SOURCE_NAME, limit: EXIT_PATIENCE, finish })
+}
+
+/// Checks that the one who answers a question before a build may let the build go on, which runs programs: an agent needs the permission for that.
+fn check_may_run_programs(app: &mut App) -> Result<(), String> {
+    let is_agent = matches!(CommandDispatcher::origin(app), CommandOrigin::Agent(_));
+    if is_agent && !AgentPermissions::is_on(app, &RUN_PROGRAMS) { Err(permission_refusal(&RUN_PROGRAMS)) } else { Ok(()) }
 }
 
 /// Publishes the entries that `reporter` got whenever `unpublished` says that there are some, but not too often.

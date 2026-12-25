@@ -3,7 +3,9 @@
 /// What has become of a build (BUILD-070).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BuildState {
-    /// It runs, or saves the changed files first.
+    /// It saves the changed files first, and may be waiting for what the user decides about one (OUTSIDE-041). Nothing is built yet.
+    Waiting,
+    /// It runs.
     Running,
     /// It was cancelled, and what it runs has not ended yet.
     Cancelling,
@@ -20,12 +22,18 @@ pub(crate) enum BuildState {
 impl BuildState {
     /// Returns whether the build has not ended yet.
     pub(crate) const fn is_running(self) -> bool {
-        matches!(self, Self::Running | Self::Cancelling)
+        matches!(self, Self::Waiting | Self::Running | Self::Cancelling)
+    }
+
+    /// Returns whether the build has not ended yet and is not being cancelled either.
+    pub(crate) const fn can_be_cancelled(self) -> bool {
+        matches!(self, Self::Waiting | Self::Running)
     }
 
     /// Returns what automation calls the state.
     pub(crate) const fn name(self) -> &'static str {
         match self {
+            Self::Waiting => "waiting",
             Self::Running => "running",
             Self::Cancelling => "cancelling",
             Self::Succeeded => "succeeded",

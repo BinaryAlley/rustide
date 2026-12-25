@@ -15,10 +15,10 @@ pub(crate) fn taskbar_progress(build: &ShownBuild, is_seen: bool) -> Option<Task
     let count = |number: u32| usize::try_from(number).unwrap_or(usize::MAX);
     let total = count(build.project_count);
     match build.state {
-        BuildState::Running | BuildState::Cancelling if total > 0 => {
+        BuildState::Waiting | BuildState::Running | BuildState::Cancelling if total > 0 => {
             Some(TaskbarProgress::Share { completed: count(build.projects.ended()), total, has_failed: build.projects.failed > 0 })
         }
-        BuildState::Running | BuildState::Cancelling => (build.duration >= BAND_DELAY).then_some(TaskbarProgress::WithoutShare),
+        BuildState::Waiting | BuildState::Running | BuildState::Cancelling => (build.duration >= BAND_DELAY).then_some(TaskbarProgress::WithoutShare),
         // It may have failed before it was known how many projects there are.
         BuildState::Failed if !is_seen => Some(TaskbarProgress::Share { completed: total.max(1), total: total.max(1), has_failed: true }),
         BuildState::Failed | BuildState::Succeeded | BuildState::Cancelled | BuildState::NotStarted => None,

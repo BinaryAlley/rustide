@@ -1,0 +1,297 @@
+//! Saving documents without losing what another program has written into their files: [`save_documents`] (specs/shell/changes-outside.md, OUTSIDE-024,
+//! OUTSIDE-031, OUTSIDE-040 to OUTSIDE-042, OUTSIDE-046, OUTSIDE-102 and OUTSIDE-105).
+
+use std::{fmt, mem, rc::Rc};
+
+use gpui::{App, AsyncApp, Task};
+use rustide_commands::CommandOrigin;
+use rustide_workspace::FileMark;
+
+use crate::{
+    CommandDispatcher, DELETE_FILES, DocumentEntry, DocumentSave, EXIT_RUSTIDE, Question, QuestionAnswer, QuestionError, QuestionId, QuestionKind,
+    QuestionService,
+    changed_on_disk::{item_for, load_replacing},
+    document_commands::save_failure_message,
+    saving_before_closing::{CANCEL, LOAD_FROM_DISK},
+};
+
+/// The answer that writes the document over the version of the other program.
+const SAVE_MINE: QuestionAnswer = QuestionAnswer { id: "save-mine", permissions: &[&DELETE_FILES], is_default: false, is_way_out: false };
+
+/// The answer that leaves everything as it is, which is also the default.
+const SAVE_NOTHING: QuestionAnswer = QuestionAnswer { is_default: true, ..CANCEL };
+
+/// Which version is kept when a document is saved whose file another program has changed (OUTSIDE-040).
+pub(crate) const SAVE_OVER_CHANGES: QuestionKind = QuestionKind {
+    id: "documents.save-over-changes",
+    description: "Which version of a file is kept when a document is saved after another program changed its file: the document's, or the one on the disk.",
+    answers: &[SAVE_MINE, LOAD_FROM_DISK, SAVE_NOTHING],
+    user_only: None,
+};
+
+/// The same before Rustide exits. What goes on after the answer exits, so for an agent that counts too (QUESTION-062).
+pub(crate) const SAVE_OVER_CHANGES_BEFORE_EXIT: QuestionKind = QuestionKind {
+    id: "documents.save-over-changes-before-exit",
+    description: "Which version of a file is kept when documents are saved before Rustide exits and another program changed the file.",
+    answers: &[
+        QuestionAnswer { permissions: &[&DELETE_FILES, &EXIT_RUSTIDE], ..SAVE_MINE },
+        QuestionAnswer { permissions: &[&crate::DISCARD_UNSAVED_WORK, &EXIT_RUSTIDE], ..LOAD_FROM_DISK },
+        SAVE_NOTHING,
+    ],
+    user_only: None,
+};
+
+/// Says why whoever answers may not let go on what waits for the saving.
+type GoOnCheck = Rc<dyn Fn(&mut App) -> Result<(), String>>;
+
+/// What documents are saved for, which decides what the question asks of an agent that answers it.
+#[derive(Clone)]
+pub struct SavePurpose {
+    /// The kind of the question.
+    kind: QuestionKind,
+    /// What else is checked before an answer after which things go on.
+    go_on_check: Option<GoOnCheck>,
+}
+
+impl fmt::Debug for SavePurpose {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("SavePurpose").field("kind", &self.kind.id).finish_non_exhaustive()
+    }
+}
+
+impl SavePurpose {
+    /// Rustide exits once the documents are saved.
+    pub(crate) const EXITING: Self = Self { kind: SAVE_OVER_CHANGES_BEFORE_EXIT, go_on_check: None };
+    /// The documents are saved and nothing follows from it that an agent would need more for.
+    pub const SAVING: Self = Self { kind: SAVE_OVER_CHANGES, go_on_check: None };
+
+    /// The documents are saved before something else, such as a build. `check` is called for each answer after which that would go on, on behalf of the one for
+    /// whom it would, and returns why that one may not have it, if so. What it must not do is what [`QuestionService`] says of a check.
+    pub fn before(check: impl Fn(&mut App) -> Result<(), String> + 'static) -> Self {
+        Self { kind: SAVE_OVER_CHANGES, go_on_check: Some(Rc::new(check)) }
+    }
+}
+
+/// What became of documents that nothing is in the way of any more ([`save_documents`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SavedDocuments {
+    /// On whose behalf things go on now: whoever saved, or the agent that answered a person's question.
+    pub origin: CommandOrigin,
+    /// Whether any document was saved. When all were loaded from the disk instead, none was.
+    pub is_any_saved: bool,
+}
+
+/// Why documents are not all saved ([`save_documents`]). What waited for them must not go on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SaveProblem {
+    /// Some could not be saved or loaded, for this reason.
+    Failed(String),
+    /// Whoever was asked chose Cancel, and this says which files were not saved.
+    Cancelled(String),
+}
+
+impl SaveProblem {
+    /// Returns which files were not saved, and why.
+    pub fn into_message(self) -> String {
+        match self {
+            Self::Failed(message) | Self::Cancelled(message) => message,
+        }
+    }
+}
+
+/// Saves `documents` on behalf of whoever wants it now. Every way of saving goes through this, so this is the one place that decides whether to ask: when
+/// another program has changed the file of one, nothing is written over it. The others are saved first, then one question lists those (OUTSIDE-040,
+/// OUTSIDE-041):
+///
+/// - Save My Version writes them over exactly the versions that Rustide asked about. What changed again is asked about again (OUTSIDE-046).
+/// - Load from Disk puts the versions of the disk into the documents, which are not unsaved any more then (OUTSIDE-024).
+/// - Cancel leaves them as they are.
+///
+/// The returned task ends when all of them are saved or loaded and what waited for that can go on, or with why it must not. The status bar is left to the
+/// caller, except for what Load from Disk says. Dropping the task can stop what is not saved yet.
+pub fn save_documents(documents: Vec<DocumentEntry>, purpose: SavePurpose, app: &mut App) -> Task<Result<SavedDocuments, SaveProblem>> {
+    let mut round = SavingRound { purpose, origin: CommandDispatcher::origin(app), is_any_saved: false, failures: Vec::new() };
+    let mut saving = round.start(documents.into_iter().map(|document| (document, None)).collect(), app);
+    app.spawn(async move |task_app| {
+        loop {
+            let changed = round.finish(saving).await;
+            if changed.is_empty() {
+                return round.end();
+            }
+            match round.ask(&changed, task_app).await? {
+                Answer::SaveMine => {
+                    // What has no unsaved edits any more needs no saving.
+                    let decided = changed.into_iter().map(|(document, mark)| (document, Some(mark)));
+                    saving = task_app.update(|save_app| {
+                        let unsaved = decided.filter(|(document, _)| document.is_dirty(save_app)).collect();
+                        round.start(unsaved, save_app)
+                    });
+                }
+                Answer::Load => {
+                    let loaded = changed.into_iter().map(|(document, _)| document).collect();
+                    let answering = round.origin;
+                    let loading = task_app.update(|load_app| CommandDispatcher::run_for(load_app, answering, |origin_app| load_replacing(loaded, origin_app)));
+                    if let Err(problem) = loading.await {
+                        round.failures.push(problem);
+                    }
+                    return round.end();
+                }
+            }
+        }
+    })
+}
+
+/// An answer after which things go on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Answer {
+    /// The documents are written over the versions of the other program.
+    SaveMine,
+    /// The versions of the disk are loaded.
+    Load,
+}
+
+/// A document that is being saved, with the task that ends with how that went.
+type SavingDocument = (DocumentEntry, Task<Result<DocumentSave, String>>);
+
+/// The saving of some documents, from question to question.
+struct SavingRound {
+    /// What they are saved for.
+    purpose: SavePurpose,
+    /// On whose behalf.
+    origin: CommandOrigin,
+    /// Whether any was saved.
+    is_any_saved: bool,
+    /// What the status bar has to say about those that could not be saved or loaded.
+    failures: Vec<String>,
+}
+
+impl SavingRound {
+    /// Starts saving `documents`, each over the version with the mark beside it too, if there is one.
+    fn start(&self, documents: Vec<(DocumentEntry, Option<FileMark>)>, app: &mut App) -> Vec<SavingDocument> {
+        let start = |save_app: &mut App| {
+            documents
+                .into_iter()
+                .map(|(document, decided)| {
+                    let saving = document.save_over(decided, save_app);
+                    (document, saving)
+                })
+                .collect()
+        };
+        CommandDispatcher::run_for(app, self.origin, start)
+    }
+
+    /// Waits until everything in `saving` has ended, and returns the documents that were not saved because another program has changed their files, with the
+    /// marks of what those hold.
+    async fn finish(&mut self, saving: Vec<SavingDocument>) -> Vec<(DocumentEntry, FileMark)> {
+        let mut changed = Vec::new();
+        for (document, task) in saving {
+            match task.await {
+                Ok(DocumentSave::Saved) => self.is_any_saved = true,
+                Ok(DocumentSave::ChangedOnDisk(mark)) => changed.push((document, mark)),
+                Err(reason) => self.failures.push(save_failure_message(document.path(), &reason)),
+            }
+        }
+        changed
+    }
+
+    /// Asks which version of the files in `changed` is kept, and returns the answer. From then on everything is done on behalf of whoever counts as giving it.
+    ///
+    /// # Errors
+    ///
+    /// Returns that the answer is Cancel, or why Rustide cannot ask now, such as because another question is open.
+    async fn ask(&mut self, changed: &[(DocumentEntry, FileMark)], app: &mut AsyncApp) -> Result<Answer, SaveProblem> {
+        let (sender, receiver) = async_channel::bounded(1);
+        let documents: Vec<DocumentEntry> = changed.iter().map(|(document, _)| document.clone()).collect();
+        let answered = move |answer: &'static str, answer_app: &mut App| {
+            if sender.try_send((answer, CommandDispatcher::origin(answer_app))).is_err() {
+                tracing::debug!("a question about saving was answered after nobody waited for it any more");
+            }
+        };
+        let asked = app.update(|ask_app| self.ask_about(documents.clone(), answered, ask_app));
+        if let Err(error) = asked {
+            let mut failures = mem::take(&mut self.failures);
+            failures.push(format!("{} {error}", not_saved_message(&documents)));
+            return Err(SaveProblem::Failed(failures.join("; ")));
+        }
+        let Ok((answer, origin)) = receiver.recv().await else { return Err(self.cancelled(&documents)) };
+        self.origin = origin;
+        if answer == SAVE_MINE.id {
+            Ok(Answer::SaveMine)
+        } else if answer == LOAD_FROM_DISK.id {
+            Ok(Answer::Load)
+        } else {
+            Err(self.cancelled(&documents))
+        }
+    }
+
+    /// Opens the question about `documents`, whose answer `answered` gets.
+    ///
+    /// # Errors
+    ///
+    /// Returns why it cannot be asked.
+    fn ask_about(
+        &self,
+        documents: Vec<DocumentEntry>,
+        answered: impl FnOnce(&'static str, &mut App) + 'static,
+        app: &mut App,
+    ) -> Result<QuestionId, QuestionError> {
+        let question = question_about(&documents, &self.purpose, self.origin, app);
+        let go_on_check = self.purpose.go_on_check.clone();
+        let check = move |answer: &'static str, check_app: &mut App| {
+            // Load from Disk writes no file, and loads those that whoever answers may use (OUTSIDE-105).
+            if answer == SAVE_MINE.id {
+                documents
+                    .iter()
+                    .try_for_each(|document| document.check_access(check_app).map_err(|refusal| save_failure_message(document.path(), &refusal)))?;
+            }
+            go_on_check.as_ref().map_or(Ok(()), |check| check(check_app))
+        };
+        CommandDispatcher::run_for(app, self.origin, |origin_app| QuestionService::ask_with_check(origin_app, question, check, answered))
+    }
+
+    /// Returns what the saving ends with when `documents` stay as they are.
+    fn cancelled(&mut self, documents: &[DocumentEntry]) -> SaveProblem {
+        if self.failures.is_empty() {
+            return SaveProblem::Cancelled(not_saved_message(documents));
+        }
+        SaveProblem::Failed(mem::take(&mut self.failures).join("; "))
+    }
+
+    /// Returns what the saving ends with when nothing is left to do.
+    ///
+    /// # Errors
+    ///
+    /// Returns what could not be saved or loaded.
+    fn end(self) -> Result<SavedDocuments, SaveProblem> {
+        if self.failures.is_empty() {
+            Ok(SavedDocuments { origin: self.origin, is_any_saved: self.is_any_saved })
+        } else {
+            Err(SaveProblem::Failed(self.failures.join("; ")))
+        }
+    }
+}
+
+/// Returns the question which version of the files of `documents` is kept, which `origin` causes by saving for `purpose` (OUTSIDE-040).
+fn question_about(documents: &[DocumentEntry], purpose: &SavePurpose, origin: CommandOrigin, app: &App) -> Question {
+    let text = if documents.len() == 1 {
+        "Another program changed this file after you opened or last saved it. Saving replaces that version with yours, and it cannot be brought back."
+    } else {
+        "Another program changed these files after you opened or last saved them. Saving replaces those versions with yours, and they cannot be brought back."
+    };
+    Question {
+        kind: purpose.kind.id,
+        origin,
+        title: "Save Changed Files".into(),
+        text: text.into(),
+        items: documents.iter().map(|document| item_for(document, app)).collect(),
+        note: None,
+        labels: vec![(SAVE_MINE.id, "Save My Version".into()), (LOAD_FROM_DISK.id, "Load from Disk".into()), (SAVE_NOTHING.id, "Cancel".into())],
+    }
+}
+
+/// Returns the sentence that says that `documents` were not saved because another program has changed their files.
+fn not_saved_message(documents: &[DocumentEntry]) -> String {
+    let paths: Vec<String> = documents.iter().map(|document| document.path().display().to_string()).collect();
+    let verb = if documents.len() == 1 { "was" } else { "were" };
+    format!("{} {verb} not saved, because another program has changed what is on the disk.", paths.join(", "))
+}

@@ -29,11 +29,12 @@ use rustide_platform::PathDestination;
 use rustide_syntax::{ClassificationUpdate, DocumentClassifier};
 use rustide_text::{Bias, ByteOffset, EncodingDetection, LineEnding, LineIndex, ReversibleEdits, TextEncoding, TextPosition, TextSnapshot, TextVersion};
 use rustide_user_interface::{
-    ActiveTheme, CaretBlink, DocumentVisibility, FileAccess, FilesInChange, HeldRepeat, LanguageKnowledge, MenuPopup, OpenSolutionSaves, ReadingTurns,
-    SettingsRegistry, Span, StatusMessage, SurfaceCorner, SystemEncoding, TextField, TextFieldEvent, TextFieldStyle, TextFromDisk, TextStep, TextSurfaceFocus,
-    TextSurfaceHandle, TypingReceiver, UndoDirection, UnfinishedSaves, drop_in_background, first_beside_corner, first_to_show, menu_rows_state, to_color,
+    ActiveTheme, CaretBlink, DocumentSave, DocumentVisibility, FileAccess, FilesInChange, HeldRepeat, LanguageKnowledge, MenuPopup, OpenSolutionSaves,
+    ReadingTurns, SettingsRegistry, Span, StatusMessage, SurfaceCorner, SystemEncoding, TextField, TextFieldEvent, TextFieldStyle, TextFromDisk, TextStep,
+    TextSurfaceFocus, TextSurfaceHandle, TypingReceiver, UndoDirection, UnfinishedSaves, drop_in_background, first_beside_corner, first_to_show,
+    menu_rows_state, to_color,
 };
-use rustide_workspace::{DocumentPlace, RecoveredSave, TextFile, TextFileError};
+use rustide_workspace::{DocumentPlace, FileMark, FileSave, RecoveredSave, TextFile, TextFileError};
 use serde_json::{Value, json};
 
 use crate::{
@@ -167,6 +168,9 @@ pub struct EditorView {
     pub(crate) detection: Option<EncodingDetection>,
     /// Closes when the save that was started last has ended. The next one waits for that.
     last_save: Option<Receiver<()>>,
+    /// The mark of the content that the file had when the document last read or wrote it, over which it can be saved without asking (OUTSIDE-040). A save
+    /// changes it on its background thread, so that the save that waits for it knows what it wrote.
+    disk_content: Arc<Mutex<Option<FileMark>>>,
     /// Where the path was found to lead when the file was read, which decides whether agents may change the document; `None` until then.
     destination: Option<PathDestination>,
     /// Whether the file was not read because it is closed to the agent that opened it.
@@ -446,6 +450,7 @@ impl EditorView {
                 load_task: None,
                 detection: None,
                 last_save: None,
+                disk_content: Arc::default(),
                 destination: None,
                 is_refused: false,
                 is_no_text: false,
@@ -593,7 +598,7 @@ impl EditorView {
             files_in_change.settled(&destination).await;
             // A save that was cut off is finished first, so that its text is the one that is read (FILECMD-042).
             let saves = RecoveredSave::of_file(&path);
-            (Ok((destination, TextFile::read_as(&path, detection), saves)), turn)
+            (Ok((destination, TextFile::read_marked(&path, detection), saves)), turn)
         });
         let settings_loaded = if self.embedding.is_inside() { Task::ready(()) } else { SettingsRegistry::loaded(context) };
         self.load_task = Some(context.spawn(async move |view, task_context| {
@@ -608,7 +613,9 @@ impl EditorView {
                         UnfinishedSaves::report(update_context, save);
                     }
                     this.is_no_text = matches!(file, Err(TextFileError::NotText { .. }));
-                    file.map_err(|error| error.to_string())
+                    let (text, mark) = file.map_err(|error| error.to_string())?;
+                    *this.disk_content.lock() = Some(mark);
+                    Ok(text)
                 });
                 this.finish_load(file, update_context);
             });
@@ -1451,8 +1458,9 @@ impl EditorView {
     }
 
     /// Starts saving the text to its file on a background thread, keeping the file's encoding and line endings. It waits for the save before it, so that the
-    /// newest text is the last one to reach the file (FILECMD-037).
-    fn start_save(&mut self, context: &mut Context<'_, Self>) -> Task<Result<(), String>> {
+    /// newest text is the last one to reach the file (FILECMD-037). Nothing is written when another program has changed the file, unless to the content with
+    /// the mark `decided` (OUTSIDE-040).
+    fn start_save(&mut self, decided: Option<FileMark>, context: &mut Context<'_, Self>) -> Task<Result<DocumentSave, String>> {
         let (text, encoding, point, saved_snapshot) = match &self.state {
             DocumentState::Ready { model, encoding } => {
                 let snapshot = model.snapshot();
@@ -1467,17 +1475,24 @@ impl EditorView {
         let (writing, ended) = async_channel::bounded::<()>(1);
         let marking = writing.clone();
         let earlier_save = self.last_save.replace(ended);
+        let disk_content = Arc::clone(&self.disk_content);
         let write = context.background_spawn(async move {
             if let Some(earlier_ended) = earlier_save {
                 let _closed = earlier_ended.recv().await;
             }
-            let written = access.check_on_disk(&path).and_then(|()| saves.write(&path, &text, encoding).map_err(|error| error.to_string()));
+            let known: Vec<FileMark> = disk_content.lock().iter().copied().chain(decided).collect();
+            let written = access.place_to_write(&path).and_then(|place| saves.save(&place, (&text, encoding), &known).map_err(|error| error.to_string()));
+            if let Ok(FileSave::Saved(mark)) = written {
+                *disk_content.lock() = Some(mark);
+            }
             drop(writing);
             written
         });
         context.spawn(async move |view, task_context| {
             let _marking = marking;
-            write.await?;
+            if let FileSave::Changed(mark) = write.await? {
+                return Ok(DocumentSave::ChangedOnDisk(mark));
+            }
             view.update(task_context, |this, update_context| {
                 if let Ok(saved) = this.model_mut() {
                     saved.mark_saved_at(point);
@@ -1485,6 +1500,7 @@ impl EditorView {
                 this.change_tracking.note_saved(saved_snapshot);
                 this.follow_change_tracking_after_save(update_context);
                 update_context.notify();
+                DocumentSave::Saved
             })
             .map_err(|error| error.to_string())
         })
@@ -1942,7 +1958,21 @@ impl rustide_user_interface::DocumentView for EditorView {
     }
 
     fn save(&mut self, context: &mut Context<'_, Self>) -> Task<Result<(), String>> {
-        self.start_save(context)
+        let saving = self.start_save(None, context);
+        context.background_spawn(async move {
+            match saving.await? {
+                DocumentSave::Saved => Ok(()),
+                DocumentSave::ChangedOnDisk(_) => Err("another program has changed the file".to_owned()),
+            }
+        })
+    }
+
+    fn save_over(&mut self, decided: Option<FileMark>, context: &mut Context<'_, Self>) -> Task<Result<DocumentSave, String>> {
+        self.start_save(decided, context)
+    }
+
+    fn set_disk_content(&mut self, mark: FileMark, _: &mut Context<'_, Self>) {
+        *self.disk_content.lock() = Some(mark);
     }
 
     fn state(&self, app: &App) -> Value {

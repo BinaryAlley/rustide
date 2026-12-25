@@ -13,9 +13,10 @@ use crate::{
     CommandDispatcher, DISCARD_UNSAVED_WORK, DocumentEntry, DocumentError, DocumentWell, EXIT_RUSTIDE, ModalDialog, Question, QuestionAnswer, QuestionItem,
     QuestionKind, QuestionService, SolutionService, StatusMessage,
     changed_files::{changed_files, save_changed_files},
-    document_commands::{SAVED_MESSAGE, save_failure_message},
+    document_commands::SAVED_MESSAGE,
     exiting::exit_rustide,
     options_window::OptionsWindow,
+    saving_documents::{SAVE_OVER_CHANGES, SAVE_OVER_CHANGES_BEFORE_EXIT, SavePurpose, save_documents},
 };
 
 /// The answer that saves the listed documents and goes on.
@@ -25,7 +26,7 @@ const SAVE: QuestionAnswer = QuestionAnswer { id: "save", permissions: &[], is_d
 const DO_NOT_SAVE: QuestionAnswer = QuestionAnswer { id: "dont-save", permissions: &[&DISCARD_UNSAVED_WORK], is_default: false, is_way_out: false };
 
 /// The answer that leaves everything as it is.
-const CANCEL: QuestionAnswer = QuestionAnswer { id: "cancel", permissions: &[], is_default: false, is_way_out: true };
+pub(crate) const CANCEL: QuestionAnswer = QuestionAnswer { id: "cancel", permissions: &[], is_default: false, is_way_out: true };
 
 /// Whether documents are saved before they close.
 const SAVE_CHANGES: QuestionKind = QuestionKind {
@@ -39,7 +40,7 @@ const SAVE_CHANGES: QuestionKind = QuestionKind {
 pub(crate) const CHANGED_ON_DISK_KIND: &str = "documents.changed-on-disk";
 
 /// The answer that loads the version from the disk, taking the edits out of the document (OUTSIDE-024).
-const LOAD_FROM_DISK: QuestionAnswer = QuestionAnswer { id: "load", permissions: &[&DISCARD_UNSAVED_WORK], is_default: false, is_way_out: false };
+pub(crate) const LOAD_FROM_DISK: QuestionAnswer = QuestionAnswer { id: "load", permissions: &[&DISCARD_UNSAVED_WORK], is_default: false, is_way_out: false };
 
 /// The answer that keeps the document's edits (OUTSIDE-023).
 const KEEP_MY_EDITS: QuestionAnswer = QuestionAnswer { id: "keep", permissions: &[], is_default: true, is_way_out: true };
@@ -81,7 +82,7 @@ struct Leaving {
 ///
 /// Returns [`CommandError::DuplicateId`] when one of them is already registered.
 pub(crate) fn register_saving_questions(app: &mut App) -> Result<(), CommandError> {
-    [SAVE_CHANGES, SAVE_CHANGES_BEFORE_EXIT, CHANGED_ON_DISK]
+    [SAVE_CHANGES, SAVE_CHANGES_BEFORE_EXIT, CHANGED_ON_DISK, SAVE_OVER_CHANGES, SAVE_OVER_CHANGES_BEFORE_EXIT]
         .into_iter()
         .try_for_each(|kind| QuestionService::register(app, kind).map_err(|_| CommandError::DuplicateId { id: CommandId::new(kind.id) }))
 }
@@ -271,22 +272,22 @@ impl Leaving {
         }
     }
 
-    /// Saves `unsaved` one after another, then looks again: what was changed while the files were written is asked about, and nothing closes before
-    /// (QUESTION-023). When a save fails, the documents stay open, Rustide does not exit, and the status bar says why. All of it happens on behalf of whoever
-    /// wanted it, or of the agent that gave the answer.
-    fn save_and_leave(self, unsaved: Vec<DocumentEntry>, app: &App) {
-        let origin = CommandDispatcher::origin(app);
+    /// Saves `unsaved`, then looks again: what was changed while the files were written is asked about, and nothing closes before (QUESTION-023). When a save
+    /// fails, or another program has changed a file and the answer is Cancel (OUTSIDE-041), the documents stay open, Rustide does not exit, and the status bar
+    /// says why. All of it happens on behalf of whoever wanted it, or of the agent that gave the answer.
+    fn save_and_leave(self, unsaved: Vec<DocumentEntry>, app: &mut App) {
+        let purpose = if self.document.is_some() { SavePurpose::SAVING } else { SavePurpose::EXITING };
+        let saving = save_documents(unsaved, purpose, app);
         app.spawn(async move |task_app| {
-            for entry in unsaved {
-                let saving = task_app.update(|save_app| CommandDispatcher::run_for(save_app, origin, |origin_app| entry.save(origin_app)));
-                if let Err(error) = saving.await {
-                    task_app.update(|status_app| StatusMessage::set(status_app, save_failure_message(entry.path(), &error)));
-                    return;
+            let saved = saving.await;
+            task_app.update(|saved_app| match saved {
+                Ok(saved) => {
+                    if saved.is_any_saved {
+                        StatusMessage::set(saved_app, SAVED_MESSAGE);
+                    }
+                    CommandDispatcher::run_for(saved_app, saved.origin, |origin_app| self.leave_or_show_why_not(origin_app));
                 }
-            }
-            task_app.update(|saved_app| {
-                StatusMessage::set(saved_app, SAVED_MESSAGE);
-                CommandDispatcher::run_for(saved_app, origin, |origin_app| self.leave_or_show_why_not(origin_app));
+                Err(problem) => StatusMessage::set(saved_app, problem.into_message()),
             });
         })
         .detach();

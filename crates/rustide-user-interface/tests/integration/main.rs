@@ -109,6 +109,7 @@ mod remembering_document_view;
 mod reopening_shell;
 mod running_to_a_place;
 mod saving_before_closing;
+mod saving_documents;
 mod selecting_document_view;
 mod settings_registry;
 mod shared_search;

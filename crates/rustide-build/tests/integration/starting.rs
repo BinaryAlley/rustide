@@ -243,6 +243,26 @@ fn start_without_debugging_when_the_build_does_not_start_should_not_start_the_pr
     assert_eq!(starter.asked(), Vec::<ProgramStart>::new());
 }
 
+/// Covers BUILD-021 for Start and BUILD-070: while the files are saved the build waits, and when one cannot be saved, what is said about the start names it.
+#[test]
+fn start_without_debugging_when_a_file_cannot_be_saved_should_name_it() {
+    // Arrange
+    let shell = shell_with(&FakeStarter::new()).expect("the shell can be set up");
+    let (_path, saved) = shell.open_changed_document("Customer.cs");
+    shell.run(START_WITHOUT_DEBUGGING);
+    let while_saving = (shell.current()["state"].clone(), shell.state("build.status")["isRunning"].clone());
+
+    // Act
+    saved.try_send(Err("the disk is full".to_owned())).expect("the document waits");
+    let has_ended = wait_for_state(&shell, "notStarted");
+
+    // Assert
+    assert_eq!(while_saving, (json!("waiting"), json!(true)));
+    assert!(has_ended, "the start goes on: {}", shell.state("debug.starts"));
+    let status = shell.status_bar();
+    assert!(["Zeta", "Customer.cs", "the disk is full"].iter().all(|part| status.contains(part)), "the status bar says: {status}");
+}
+
 /// Covers STARTBAR-022, step 1, and STARTBAR-014: a startup project that builds no program is not started; nothing is built, and the command says why.
 #[test]
 fn start_without_debugging_when_the_startup_project_is_a_library_should_fail_and_build_nothing() {

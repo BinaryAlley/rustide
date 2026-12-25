@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 use futures_channel::oneshot;
 use gpui::{App, AppContext as _, Context, FocusHandle, Focusable, InteractiveElement as _, IntoElement, Render, SharedString, Styled as _, Task, Window, div};
 use rustide_text::{ByteOffset, LineIndex, TextChange, TextPosition, TextSnapshot, TextVersion};
-use rustide_user_interface::{DocumentView, NavigationService};
+use rustide_user_interface::{DocumentSave, DocumentView, NavigationService};
+use rustide_workspace::FileMark;
 use serde_json::{Value, json};
 
 /// A document view whose dirty flag, save outcome, caret and lines a test sets, and which counts its saves.
@@ -20,6 +21,8 @@ pub(crate) struct FakeDocumentView {
     pub(crate) save_outcome: Result<(), String>,
     /// How many times it was saved.
     pub(crate) saves: usize,
+    /// The mark of what another program has written into its file, over which it is only saved when that was decided, or `None` when nobody has.
+    pub(crate) disk_mark: Option<FileMark>,
     /// What its next save waits for before it ends, or `None` when it ends at once. What was there when the save began is what is written.
     pub(crate) save_gate: Option<oneshot::Receiver<()>>,
     /// Its focus handle.
@@ -39,6 +42,7 @@ impl FakeDocumentView {
             is_dirty: false,
             save_outcome: Ok(()),
             saves: 0,
+            disk_mark: None,
             save_gate: None,
             focus_handle: context.focus_handle(),
             caret: TextPosition::new(LineIndex::new(0), ByteOffset::new(0)),
@@ -89,6 +93,15 @@ impl DocumentView for FakeDocumentView {
             let _opened = gate.await;
             outcome
         })
+    }
+
+    fn save_over(&mut self, decided: Option<FileMark>, context: &mut Context<'_, Self>) -> Task<Result<DocumentSave, String>> {
+        if let Some(mark) = self.disk_mark.filter(|mark| Some(*mark) != decided) {
+            return Task::ready(Ok(DocumentSave::ChangedOnDisk(mark)));
+        }
+        self.disk_mark = None;
+        let saving = self.save(context);
+        context.background_spawn(async move { saving.await.map(|()| DocumentSave::Saved) })
     }
 
     fn state(&self, _app: &App) -> Value {

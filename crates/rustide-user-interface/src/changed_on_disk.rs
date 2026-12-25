@@ -1,11 +1,16 @@
 //! Letting open documents follow files that changed on disk: [`follow_changed_files`] (specs/shell/changes-outside.md, OUTSIDE-020 to OUTSIDE-032 and
 //! OUTSIDE-105, GITBASE-052, GITCHANGES-063; specs/shell/question-dialog.md, QUESTION-040 to QUESTION-043).
 
-use std::{io, mem, path::PathBuf, sync::Arc};
+use std::{
+    io, mem,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
-use gpui::{App, AppContext as _, AsyncApp, Entity, Global};
+use gpui::{App, AppContext as _, AsyncApp, Entity, Global, Task};
 use rustide_commands::CommandOrigin;
 use rustide_text::TextVersion;
+use rustide_workspace::FileMark;
 
 use crate::{
     CommandDispatcher, DocumentEntry, DocumentWell, PreparedQuestion, Question, QuestionItem, QuestionService, StatusMessage,
@@ -21,6 +26,8 @@ struct ChangedFile {
     document: DocumentEntry,
     /// The text that the file had on disk when it was read.
     disk_text: Arc<str>,
+    /// The mark of what the file held then, which the edits are kept over when the user says so.
+    disk_mark: FileMark,
     /// The version of the document's text at which it was seen to differ from `disk_text`, or `None` when it was edited while the file was read.
     differing_version: Option<TextVersion>,
 }
@@ -78,8 +85,7 @@ async fn examine(document: &DocumentEntry, differing: &mut Vec<ChangedFile>, app
     let (is_dirty, detection) = app.update(|read_app| (document.is_dirty(read_app), document.encoding_detection(read_app)));
     let read = app
         .background_spawn(async move {
-            let is_missing = path.symlink_metadata().is_err_and(|error| matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory));
-            if is_missing {
+            if is_missing(&path) {
                 return None;
             }
             Some(read_for(&path, detection, text))
@@ -91,7 +97,7 @@ async fn examine(document: &DocumentEntry, differing: &mut Vec<ChangedFile>, app
             mark_missing(document, app);
         }
         Some(Err(problem)) => report_unreadable(document, &problem, app),
-        Some(Ok(DiskText { from_disk, contents })) => {
+        Some(Ok(DiskText { from_disk, contents, mark })) => {
             if !is_dirty || from_disk.change.is_empty() {
                 app.update(|update_app| forget_waiting(document, update_app));
                 load_and_report(document.clone(), app).await;
@@ -99,13 +105,18 @@ async fn examine(document: &DocumentEntry, differing: &mut Vec<ChangedFile>, app
                 let current_version = app.update(|read_app| document.text_to_change(read_app).map(|current| current.snapshot().version()));
                 let differing_version = (current_version == Some(version)).then_some(version);
                 document.set_disk_state(DiskState::Differs);
-                differing.push(ChangedFile { document: document.clone(), disk_text: contents, differing_version });
+                differing.push(ChangedFile { document: document.clone(), disk_text: contents, disk_mark: mark, differing_version });
             } else {
                 app.update(|update_app| forget_waiting(document, update_app));
                 load_and_report(document.clone(), app).await;
             }
         }
     }
+}
+
+/// Returns whether there is nothing at `path`. This reads the disk.
+fn is_missing(path: &Path) -> bool {
+    path.symlink_metadata().is_err_and(|error| matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory))
 }
 
 /// Marks `document` as changed because its file is gone, and says so in the status bar (OUTSIDE-030).
@@ -184,22 +195,23 @@ fn prepare_question(documents: &Entity<DocumentWell>, app: &mut App) -> Option<P
         return None;
     }
     let answered_documents: Vec<DocumentEntry> = asking.iter().map(|file| file.document.clone()).collect();
-    let kept_documents = answered_documents.clone();
+    let kept_versions = asking.iter().map(|file| (file.document.clone(), file.disk_mark)).collect();
     let question = question_about(&asking, app);
     Some(PreparedQuestion::new(question, move |answer, answer_app| {
         if answer == "load" {
-            load_replacing(answered_documents, answer_app);
+            load_replacing(answered_documents, answer_app).detach();
         } else {
-            keep_edits(kept_documents, answer_app);
+            keep_edits(kept_versions, answer_app);
         }
     }))
 }
 
-/// Records that the edits are kept (OUTSIDE-023). When an agent answered, it only closes the question, so the versions go on differing (OUTSIDE-023,
-/// OUTSIDE-102).
-fn keep_edits(documents: Vec<DocumentEntry>, app: &mut App) {
+/// Records that the edits are kept, so that saving writes over the versions with these marks without asking again (OUTSIDE-023). When an agent answered, it
+/// only closes the question, so the versions go on differing (OUTSIDE-023, OUTSIDE-102).
+fn keep_edits(versions: Vec<(DocumentEntry, FileMark)>, app: &mut App) {
     if !matches!(CommandDispatcher::origin(app), CommandOrigin::Agent(_)) {
-        for document in documents {
+        for (document, mark) in versions {
+            document.set_disk_content(mark, app);
             document.set_disk_state(DiskState::Same);
         }
     }
@@ -240,7 +252,7 @@ fn question_about(files: &[ChangedFile], app: &App) -> Question {
 }
 
 /// Returns the item that lists `document` in a question.
-fn item_for(document: &DocumentEntry, app: &App) -> QuestionItem {
+pub(crate) fn item_for(document: &DocumentEntry, app: &App) -> QuestionItem {
     let item = QuestionItem::new(document.title(app)).with_path(document.path().to_path_buf());
     match document.path().parent() {
         Some(folder) => item.with_detail(folder.display().to_string()),
@@ -253,7 +265,10 @@ fn item_for(document: &DocumentEntry, app: &App) -> QuestionItem {
 ///
 /// A document that is closed to an agent that answered stays as it is, with its unsaved edits and with its versions differing, so nothing is decided about it.
 /// The status bar names each such file and says why, at once, so that the result of the agent's answer carries it (OUTSIDE-105).
-fn load_replacing(documents: Vec<DocumentEntry>, app: &mut App) {
+///
+/// The returned task ends when all are loaded, or with what the status bar says about those that are not: a file that is gone cannot be loaded, so its document
+/// keeps the edits (OUTSIDE-024).
+pub(crate) fn load_replacing(documents: Vec<DocumentEntry>, app: &mut App) -> Task<Result<(), String>> {
     let origin = CommandDispatcher::origin(app);
     let mut refusals: Vec<String> = Vec::new();
     let mut loadable: Vec<DocumentEntry> = Vec::with_capacity(documents.len());
@@ -267,14 +282,22 @@ fn load_replacing(documents: Vec<DocumentEntry>, app: &mut App) {
         StatusMessage::set(app, refusals.join("; "));
     }
     app.spawn(async move |task_app| {
+        let mut problems = refusals;
         for document in loadable {
             let start_loading = |origin_app: &mut App| load_from_disk_replacing(document.clone(), origin_app);
             let loading = task_app.update(|update_app| CommandDispatcher::run_for(update_app, origin, start_loading));
-            match loading.await {
-                Ok(()) => document.set_disk_state(DiskState::Same),
-                Err(problem) => report_unreadable(&document, &problem, task_app),
+            let Err(problem) = loading.await else {
+                document.set_disk_state(DiskState::Same);
+                continue;
+            };
+            let path = document.path().to_path_buf();
+            if task_app.background_spawn(async move { is_missing(&path) }).await {
+                mark_missing(&document, task_app);
+            } else {
+                report_unreadable(&document, &problem, task_app);
             }
+            problems.push(task_app.update(|read_app| StatusMessage::text(read_app).to_string()));
         }
+        if problems.is_empty() { Ok(()) } else { Err(problems.join("; ")) }
     })
-    .detach();
 }
