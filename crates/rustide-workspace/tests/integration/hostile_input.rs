@@ -1,14 +1,15 @@
-//! Hostile-input tests for [`rustide_workspace::SolutionFile`], [`rustide_workspace::LanguageHostClient`], [`rustide_workspace::NavigationHistory`],
-//! [`rustide_workspace::SearchQuery`], [`rustide_workspace::SettingsFile`], [`rustide_workspace::DebugSession`],
+//! Hostile-input tests for [`rustide_workspace::SolutionFile`], [`rustide_workspace::AddedProject`], [`rustide_workspace::LanguageHostClient`],
+//! [`rustide_workspace::NavigationHistory`], [`rustide_workspace::SearchQuery`], [`rustide_workspace::SettingsFile`], [`rustide_workspace::DebugSession`],
 //! [`rustide_workspace::SolutionStateFolder`], [`rustide_workspace::RecoveryStore`], [`rustide_workspace::MemorySession`] and
-//! [`rustide_workspace::ProjectReferences`]: solution files, project files, host output, places, search texts, settings files, debugger events, things remembered about a solution, copies of unsaved work and heaps that no well-behaved tool,
+//! [`rustide_workspace::ProjectReferences`]: solution files, project files, host output, places, search texts, settings files, debugger events, things
+//! remembered about a solution, copies of unsaved work and heaps that no well-behaved tool,
 //! editor or user produces.
 
 use std::{
     collections::BTreeMap,
     fmt::Write,
     fs,
-    path::{Path, PathBuf},
+    path::{Path, PathBuf, absolute},
     slice,
     sync::{Arc, mpsc},
     thread,
@@ -24,10 +25,10 @@ use rustide_process_diagnostics::{
 use rustide_testkit::link_folder;
 use rustide_text::{ByteOffset, LineIndex, TextPosition};
 use rustide_workspace::{
-    CopyCondition, DebugSession, DebugSessionEnd, DebugSessionEvent, DebugSessionState, EntryPlace, ErrorList, ErrorListEntry, KeptHeap, LanguageHostEvent,
-    MemorySnapshotState, NavigationHistory, NavigationPlace, OutputEntry, OutputLimits, OutputText, ProjectReferences, RecoveryStore, RememberedDocument,
-    RememberedDocuments, SearchQuery, SearchedTree, SettingsFile, SettingsFileError, Severity, SolutionFile, SolutionStateError, SolutionStateFolder,
-    SourcePosition, StateFileName, WorkspaceError,
+    AddedProject, CopyCondition, DebugSession, DebugSessionEnd, DebugSessionEvent, DebugSessionState, EntryPlace, ErrorList, ErrorListEntry, KeptHeap,
+    LanguageHostEvent, MemorySnapshotState, NavigationHistory, NavigationPlace, OutputEntry, OutputLimits, OutputText, ProjectConfigurations,
+    ProjectReferences, RecoveryStore, RememberedDocument, RememberedDocuments, SearchQuery, SearchedTree, SettingsFile, SettingsFileError, Severity,
+    SolutionFile, SolutionStateError, SolutionStateFolder, SourcePosition, StateFileName, WorkspaceError,
     fixtures::{CopiedDocumentFixture, FakeLanguageHost, FakeMemoryProfiler, SampleSolutionLoad, SolutionOnDisk},
 };
 use serde_json::{Map, Value, json};
@@ -93,6 +94,47 @@ fn parse_when_sln_is_hostile_should_return_an_error_or_a_defined_result_without_
         // Assert
         if let Ok(solution) = result {
             assert!(solution.project_paths().len() <= 1, "case: {case}");
+        }
+    }
+}
+
+/// Covers FILEOP-090: whatever a solution file holds, a project is added so that it is read again and nothing is lost, or the file is refused.
+#[test]
+fn add_to_when_the_solution_file_is_hostile_should_refuse_it_or_keep_everything() {
+    // Arrange
+    let cases = [
+        ("Hostile.sln", "empty", String::new()),
+        ("Hostile.sln", "only an end", "EndProject\nEndGlobal\n".to_owned()),
+        ("Hostile.sln", "carriage returns only", "Project(\"{X}\") = \"a\", \"a.csproj\", \"{1}\"\rEndProject\r".to_owned()),
+        ("Hostile.sln", "NUL characters", "\0Global\0\nGlobal\nEndGlobal\0\nEndGlobal\n".to_owned()),
+        ("Hostile.sln", "two global parts", "Global\nEndGlobal\nGlobal\nEndGlobal\n".to_owned()),
+        ("Hostile.sln", "the parts the wrong way round", "EndGlobal\nGlobal\n".to_owned()),
+        ("Hostile.sln", "a section without a global part", "GlobalSection(NestedProjects) = preSolution\nEndGlobalSection\n".to_owned()),
+        ("Hostile.sln", "many pairs", {
+            let pairs: String = (0..2_000).fold(String::new(), |all, index| all + &format!("\t\tC{index}|P = C{index}|P\n"));
+            format!("Global\n\tGlobalSection(SolutionConfigurationPlatforms) = preSolution\n{pairs}\tEndGlobalSection\nEndGlobal\n")
+        }),
+        ("Hostile.slnx", "empty", String::new()),
+        ("Hostile.slnx", "no end", "<Solution><Folder Name=\"/a/\">".to_owned()),
+        ("Hostile.slnx", "wrong end", "<Solution></Folder>".to_owned()),
+        ("Hostile.slnx", "an end in a comment", "<Solution><!-- </Solution> -->Ã©</Solution>".to_owned()),
+        ("Hostile.slnx", "a solution in a solution", "<Solution><Solution></Solution></Solution>".to_owned()),
+        ("Hostile.slnx", "a mark in the middle", "\u{FEFF}<Solution>\u{FEFF}</Solution>\u{FEFF}".to_owned()),
+        ("Hostile.slnx", "deep elements", format!("<Solution>{}{}</Solution>", "<x>".repeat(1_000), "</x>".repeat(1_000))),
+    ];
+    let folder = absolute("/solutions").expect("the path can be made absolute");
+    let project = AddedProject { path: folder.join("New").join("New.csproj"), solution_folder: Vec::new(), configurations: ProjectConfigurations::default() };
+
+    for (file, case, text) in cases {
+        // Act
+        let result = project.add_to(&folder.join(file), &text);
+
+        // Assert
+        if let Ok(edited) = result {
+            let solution = SolutionFile::parse(&folder.join(file), &edited).expect("the file is still one");
+            assert!(solution.project_paths().contains(&project.path), "{file}, {case}: {edited:?}");
+            let mut rest = edited.chars();
+            assert!(text.chars().all(|character| rest.any(|kept| kept == character)), "{file}, {case}: something is lost: {edited:?}");
         }
     }
 }

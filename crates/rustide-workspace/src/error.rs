@@ -1,8 +1,7 @@
-//! The [`WorkspaceError`], [`SolutionFileEditError`], [`HostMessageError`], [`TextFileError`], [`ConfigurationFileError`], [`SettingsFileError`],
-//! [`WindowLayoutFileError`], [`RecentSolutionsFileError`], [`BreakpointsFileError`], [`SharedBreakpointsFileError`], [`BreakpointSettingsError`],
-//! [`SolutionStateError`], [`NewItemNameError`], [`FileOperationError`], [`ProjectReferencesError`], [`DebugSessionError`], [`MemorySnapshotError`],
-//! [`MemorySessionError`] and
-//! [`MemoryQueryError`] types.
+//! The [`WorkspaceError`], [`SolutionFileEditError`], [`ProjectAdditionError`], [`HostMessageError`], [`TextFileError`], [`ConfigurationFileError`],
+//! [`SettingsFileError`], [`WindowLayoutFileError`], [`RecentSolutionsFileError`], [`BreakpointsFileError`], [`SharedBreakpointsFileError`],
+//! [`BreakpointSettingsError`], [`SolutionStateError`], [`NewItemNameError`], [`FileOperationError`], [`ProjectReferencesError`], [`DebugSessionError`],
+//! [`MemorySnapshotError`], [`MemorySessionError`] and [`MemoryQueryError`] types.
 
 use std::{
     io::{self, ErrorKind},
@@ -71,6 +70,50 @@ pub enum SolutionFileEditError {
         /// The name of the section.
         header: &'static str,
     },
+}
+
+/// Why a project cannot be added to a solution file. The texts are the ones the user sees (NEWPROJ-051).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ProjectAdditionError {
+    /// The solution has the project already.
+    #[error("{name} is in the solution already.")]
+    AlreadyThere {
+        /// The name of the project.
+        name: String,
+    },
+    /// Another project of the solution has the same name.
+    #[error("Another project named {name} is in the solution already.")]
+    SameName {
+        /// The name.
+        name: String,
+    },
+    /// The file is no project, or of a kind that Rustide does not know.
+    #[error("{file} is not a project that can be added to a solution.")]
+    UnknownKind {
+        /// The name of the file.
+        file: String,
+    },
+    /// The path has something that no solution file can hold.
+    #[error("The path of {file} cannot be written into a solution file.")]
+    UnwritablePath {
+        /// The name of the file.
+        file: String,
+    },
+    /// The solution has no such solution folder.
+    #[error("The solution has no solution folder {folder}.")]
+    NoSuchFolder {
+        /// The names of the folders from the top, with slashes between them.
+        folder: String,
+    },
+    /// The solution file makes no sense, or something that is needed to change it is missing.
+    #[error("The solution file cannot be changed: {reason}")]
+    Unusable {
+        /// What is wrong, as the end of the sentence.
+        reason: String,
+    },
+    /// A part of the solution file has no end.
+    #[error("The solution file cannot be changed: {0}")]
+    Broken(#[from] SolutionFileEditError),
 }
 
 /// Why there is no snapshot of the memory of a program, or a step on one gave no result. The messages can be shown to the user (MEMPROF-039).

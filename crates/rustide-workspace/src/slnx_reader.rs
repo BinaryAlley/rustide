@@ -242,12 +242,12 @@ fn folder_index(entries: &mut Vec<SolutionEntry>, name: &str) -> usize {
 }
 
 /// Returns the folder names in a folder path such as `/src/tools/`.
-fn folder_segments(folder_name: &str) -> Vec<String> {
+pub(crate) fn folder_segments(folder_name: &str) -> Vec<String> {
     folder_name.split('/').filter(|segment| !segment.is_empty()).map(str::to_owned).collect()
 }
 
 /// Returns the value of the attribute `name` of `element`, or `None` when it has none.
-fn attribute(element: &BytesStart<'_>, name: &[u8]) -> Result<Option<String>, String> {
+pub(crate) fn attribute(element: &BytesStart<'_>, name: &[u8]) -> Result<Option<String>, String> {
     for attribute in element.attributes() {
         let attribute = attribute.map_err(|error| error.to_string())?;
         if attribute.key.as_ref() == name {

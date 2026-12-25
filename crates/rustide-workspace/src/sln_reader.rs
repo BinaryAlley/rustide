@@ -38,6 +38,20 @@ pub(crate) fn read_sln_with_configurations(folder: &Path, text: &str) -> Result<
     Ok((entries, configurations))
 }
 
+/// Returns the identifier, without braces, of the solution folder in the `.sln` text `text` that `names` leads to from the top, or `None` when there is none.
+pub(crate) fn folder_identifier(text: &str, names: &[String]) -> Option<String> {
+    let parsed = parse_lines(Path::new(""), text).ok()?;
+    let mut current: Option<&String> = None;
+    for name in names {
+        current = Some(parsed.order.iter().find(|identifier| {
+            // An item whose parent is missing is shown at the top.
+            let parent = parsed.parents.get(*identifier).filter(|parent| parsed.items.contains_key(*parent));
+            parent == current && parsed.items.get(*identifier).is_some_and(|item| item.is_folder && item.name == *name)
+        })?);
+    }
+    current.cloned()
+}
+
 /// Returns the entries of the `.sln` text `text`, resolving paths against `folder`.
 #[cfg(test)]
 pub(crate) fn read_sln(folder: &Path, text: &str) -> Result<Vec<SolutionEntry>, String> {

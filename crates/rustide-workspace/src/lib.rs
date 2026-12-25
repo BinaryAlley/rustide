@@ -1,6 +1,7 @@
 //! The session: the open solution, its projects as MSBuild evaluates them, the language host that evaluates them and
 //! answers the language services' requests, and the debugging session of a program that runs under the debugger.
 
+mod added_project;
 mod arrived_links;
 mod arrived_objects;
 mod background_drop;
@@ -142,7 +143,9 @@ mod settings_file;
 mod severity;
 mod shared_breakpoints_file;
 mod shared_error_list;
+mod sln_addition;
 mod sln_reader;
+mod slnx_addition;
 mod slnx_reader;
 mod snapshot_budget;
 mod snapshot_folder;
@@ -166,6 +169,7 @@ mod state_file_name;
 mod state_key;
 mod step_goal;
 mod text_file;
+mod text_insertions;
 mod text_lines;
 mod unfinished_output;
 mod unhandled_exception;
@@ -175,6 +179,7 @@ mod window_layout_file;
 #[path = "../tests/fixtures/fixtures.rs"]
 pub mod fixtures;
 
+pub use added_project::AddedProject;
 pub use breakpoint::Breakpoint;
 pub use breakpoint_binding::BreakpointBinding;
 pub use breakpoint_expression::{BreakpointExpression, ExpressionKind};
@@ -207,8 +212,9 @@ pub use entry_project::EntryProject;
 pub(crate) use error::ConfigurationFileError;
 pub use error::{
     BreakpointSettingsError, BreakpointsFileError, DebugSessionError, FileOperationError, HostMessageError, MemoryQueryError, MemorySessionError,
-    MemorySnapshotError, NewItemNameError, ProjectReferencesError, RecentSolutionsFileError, RecoveryError, RememberedConfigurationsFileError,
-    SettingsFileError, SharedBreakpointsFileError, SolutionFileEditError, SolutionStateError, TextFileError, WindowLayoutFileError, WorkspaceError,
+    MemorySnapshotError, NewItemNameError, ProjectAdditionError, ProjectReferencesError, RecentSolutionsFileError, RecoveryError,
+    RememberedConfigurationsFileError, SettingsFileError, SharedBreakpointsFileError, SolutionFileEditError, SolutionStateError, TextFileError,
+    WindowLayoutFileError, WorkspaceError,
 };
 pub use error_list::ErrorList;
 pub use error_list_entry::ErrorListEntry;

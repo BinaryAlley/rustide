@@ -25,6 +25,7 @@ mod real_debugger_expressions;
 mod real_debugger_running_to_a_place;
 mod real_debugger_variables;
 mod real_memory_profiler;
+mod real_solution_files;
 mod recent_solutions_file;
 mod recovery_store;
 mod remembered_documents;
