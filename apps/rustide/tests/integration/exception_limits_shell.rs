@@ -38,8 +38,13 @@ pub(crate) const COMMANDS: [(&str, &[(&str, &str)]); 10] = [
 ];
 
 /// The commands with a mark in DEBUGRUN-127, which need Read Program Output.
-pub(crate) const MARKED: [&str; 4] =
-    ["exception-window.show-part", "exception-window.copy-details", "exception-window.view-details", "exception-window.toggle-break-when-thrown"];
+pub(crate) const MARKED: [&str; 5] = [
+    "exception-window.show-part",
+    "exception-window.copy-details",
+    "exception-window.view-details",
+    "exception-window.toggle-settings",
+    "exception-window.toggle-break-when-thrown",
+];
 
 /// Returns an exception as a debugger tells it, at which it paused because of `break_mode`, with the text `message` and the stack trace `stack_trace`. Its
 /// type, its module and its inner exception hold [`SECRETS`].
