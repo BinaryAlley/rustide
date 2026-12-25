@@ -1,9 +1,9 @@
 //! Unit tests for [`SelectionSaving`].
 
-use std::{path::Path, sync::Arc};
+use std::{fs, path::Path, sync::Arc};
 
 use rustide_user_interface::SelectedKind;
-use rustide_workspace::{NodeId, SolutionFile, SolutionSession, SolutionTree};
+use rustide_workspace::{NodeId, SolutionFile, SolutionSession, SolutionTree, fixtures::SampleSolutionFolder};
 
 use crate::selection_saving::SelectionSaving;
 
@@ -81,6 +81,34 @@ fn selected_kind_when_a_node_is_selected_should_say_what_the_menus_take_it_for()
         // Assert
         assert_eq!(kind, expected, "case: {text}, failed to load: {is_failed}");
     }
+}
+
+/// Covers REFS-020: the menus take a reference to a project for one, so that Edit > Remove takes it out.
+#[test]
+fn selected_kind_when_a_reference_to_a_project_is_selected_should_be_a_reference() {
+    // Arrange
+    let folder = SampleSolutionFolder::new(0).expect("the solution can be written");
+    let project = folder.project_path("Sample.Library");
+    let text = r#"<Project><ItemGroup><ProjectReference Include="../Sample.Standard/Sample.Standard.csproj" /></ItemGroup></Project>"#;
+    fs::write(&project, text).expect("the project can be written");
+    let mut session = SolutionSession::new(SolutionFile::read(&folder.path("SampleSolution.slnx")).expect("the solution is valid"));
+    session.apply_project_outcome(&project, folder.evaluation("Sample.Library"));
+    let tree = Arc::new(session.build_tree());
+    let library = node_called(&tree, "Sample.Library").expect("the solution has the project");
+    let mut pending = vec![library];
+    let mut kinds = Vec::new();
+
+    // Act
+    while let Some(node_id) = pending.pop() {
+        let node = tree.node(node_id).expect("the node is in the tree");
+        if node.text() == "Sample.Standard" {
+            kinds.extend(SelectionSaving::new(Arc::clone(&tree), node_id).map(|selection| selection.selected_kind()));
+        }
+        pending.extend_from_slice(node.children());
+    }
+
+    // Assert
+    assert_eq!(kinds, [SelectedKind::Reference]);
 }
 
 /// Covers FILECMD-022: a project that failed to load saves its own file only, and a file is found however its path is

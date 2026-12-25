@@ -283,9 +283,7 @@ impl SolutionExplorer {
     pub(crate) fn abandon_adding(&mut self, context: &mut Context<'_, Self>) {
         self.operations.stop();
         self.new_selection = None;
-        if let Some(form) = self.new_item.take() {
-            form.close(context);
-        }
+        self.close_form(context);
     }
 
     /// Stops the running operation after the current item, and returns what is ready once that is complete (EXITING-010). It does not need the user interface
@@ -309,6 +307,25 @@ impl SolutionExplorer {
             ItemCreation::new(place.folder().to_path_buf(), wanted, FileAccess::now(context), Arc::clone(&stop), self.operations.under_way().clone())
                 .with_detection(SystemEncoding::detection(context));
         let (origin, node) = (CommandDispatcher::origin(context), place.node().clone());
+        context
+            .spawn(async move |explorer, task_context| {
+                run_operation(&explorer, creation, node, origin, task_context).await;
+                drop(writing);
+            })
+            .detach();
+        self.begin_operation(kind, place.text(), total, stop, context)
+    }
+
+    /// Records that an operation of the kind `kind` with `total` items in `target` starts, which `stop` stops, and shows after a while that it takes long
+    /// (FILEOP-004). Returns its number.
+    pub(crate) fn begin_operation(
+        &mut self,
+        kind: FileOperationKind,
+        target: String,
+        total: usize,
+        stop: Arc<AtomicBool>,
+        context: &mut Context<'_, Self>,
+    ) -> u64 {
         let timer = context.background_executor().timer(PROGRESS_DELAY);
         let delay = context.spawn(async move |explorer, task_context| {
             timer.await;
@@ -316,14 +333,8 @@ impl SolutionExplorer {
                 tracing::debug!("the Solution Explorer was gone before its operation took long");
             }
         });
-        context
-            .spawn(async move |explorer, task_context| {
-                run_operation(&explorer, creation, node, origin, task_context).await;
-                drop(writing);
-            })
-            .detach();
         context.notify();
-        self.operations.start(kind, place.text(), total, stop, delay)
+        self.operations.start(kind, target, total, stop, delay)
     }
 
     /// Shows the progress line, and in the status bar how far the operation is.
@@ -335,7 +346,7 @@ impl SolutionExplorer {
     /// Says in the status bar how far the operation is, once it takes long.
     fn show_progress(&self, context: &mut Context<'_, Self>) {
         if self.operations.takes_long() {
-            StatusMessage::set(context, format!("Adding {}...", self.operations.progress_text()));
+            StatusMessage::set(context, self.operations.long_text());
             context.notify();
         }
     }

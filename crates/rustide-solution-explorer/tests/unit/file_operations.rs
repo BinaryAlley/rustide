@@ -75,6 +75,19 @@ fn progress_text_when_items_are_done_should_say_how_many_of_all() {
     assert_eq!(FileOperations::default().progress_text(), "0 of 0 items");
 }
 
+/// Covers REFS-013: a change of references is an operation with a kind of its own.
+#[test]
+fn to_json_when_references_change_should_name_the_kind() {
+    // Arrange
+    let mut operations = FileOperations::default();
+
+    // Act
+    operations.start(FileOperationKind::ChangeProjectReferences, "Sample.Library.csproj".to_owned(), 2, Arc::default(), Task::ready(()));
+
+    // Assert
+    assert_eq!((last(&operations, "kind"), last(&operations, "total")), (json!("change-project-references"), json!(2)));
+}
+
 /// Covers FILEOP-213: each operation's number, kind, how far it came and the item that failed.
 #[test]
 fn to_json_when_an_operation_failed_should_name_the_item_and_the_reason() {

@@ -25,6 +25,7 @@ fn kinds_with_menus() -> Vec<NodeKind> {
         NodeKind::DependencyGroup(DependencyGroupKind::Frameworks),
         NodeKind::DependencyGroup(DependencyGroupKind::Packages),
         NodeKind::DependencyGroup(DependencyGroupKind::Projects),
+        NodeKind::Dependency(DependencyGroupKind::Projects),
         NodeKind::PropertiesFolder,
         NodeKind::WebRootFolder,
         NodeKind::Folder,
@@ -89,6 +90,36 @@ fn context_menu_when_node_is_a_dependency_should_have_no_menu() {
 
     // Assert
     assert_eq!(items, []);
+}
+
+/// Covers REFS-020 and question 9 of context-menus.md: what the menu of a reference to a project has.
+#[test]
+fn context_menu_when_node_is_a_reference_to_a_project_should_offer_remove() {
+    // Act
+    let items = context_menu(NodeKind::Dependency(DependencyGroupKind::Projects), false);
+
+    // Assert
+    let expected =
+        ["navigate-to-project", "remove", "view-in-object-browser", "scope-to-this", "new-view", "copy-full-path", "open-containing-folder", "properties"];
+    assert_eq!(row_names(&items), expected);
+    assert!(items.contains(&MenuItem::Command(command_id("remove"))));
+}
+
+/// Covers REFS-023: only references can be removed so far, so Remove cannot be chosen for a project or a solution folder, and a project that is not loaded gets
+/// no references.
+#[test]
+fn context_menu_when_nothing_can_be_removed_or_referenced_should_disable_the_rows() {
+    // Arrange
+    let kinds = [NodeKind::Project(ProjectKind::CSharp), NodeKind::FailedProject, NodeKind::SolutionFolder];
+
+    // Act
+    let menus = kinds.map(|kind| context_menu(kind, false));
+
+    // Assert
+    assert!(menus.iter().all(|items| items.contains(&MenuItem::DisabledCommand(command_id("remove")))), "{menus:?}");
+    let can_reference = [NodeKind::Project(ProjectKind::CSharp), NodeKind::FailedProject]
+        .map(|kind| add_rows(kind).unwrap_or_default().contains(&("Project Reference...".to_owned(), true)));
+    assert_eq!(can_reference, [true, false]);
 }
 
 #[test]

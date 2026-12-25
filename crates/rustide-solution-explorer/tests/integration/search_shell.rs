@@ -2,6 +2,7 @@
 
 use std::{
     cell::RefCell,
+    fs,
     path::{Path, PathBuf},
     rc::Rc,
     time::Duration,
@@ -73,10 +74,12 @@ pub(crate) struct BoxLook {
     pub(crate) border: Option<Hsla>,
 }
 
-/// A document view for any file, with nothing in it.
+/// A document view for any file, which shows nothing.
 struct SampleDocument {
     /// The document's file.
     path: PathBuf,
+    /// The text that saving it writes, while it has unsaved edits.
+    unsaved_text: Option<String>,
     /// Its focus handle.
     focus_handle: FocusHandle,
 }
@@ -103,11 +106,12 @@ impl DocumentView for SampleDocument {
     }
 
     fn is_dirty(&self) -> bool {
-        false
+        self.unsaved_text.is_some()
     }
 
     fn save(&mut self, _context: &mut Context<'_, Self>) -> Task<Result<(), String>> {
-        Task::ready(Ok(()))
+        let text = self.unsaved_text.take();
+        Task::ready(text.map_or(Ok(()), |text| fs::write(&self.path, text).map_err(|error| error.to_string())))
     }
 
     fn state(&self, _app: &App) -> Value {
@@ -131,6 +135,8 @@ pub(crate) struct SearchShell {
     explorer: Entity<SolutionExplorer>,
     /// The documents opened so far: their files and focus handles.
     opened: Rc<RefCell<Vec<(PathBuf, FocusHandle)>>>,
+    /// Their views, in the same order.
+    views: Rc<RefCell<Vec<Entity<SampleDocument>>>>,
 }
 
 impl SearchShell {
@@ -152,6 +158,8 @@ impl SearchShell {
         let context = TestAppContext::build(TestDispatcher::new(seed), None);
         let opened: Rc<RefCell<Vec<(PathBuf, FocusHandle)>>> = Rc::default();
         let editor_opened = Rc::clone(&opened);
+        let views: Rc<RefCell<Vec<Entity<SampleDocument>>>> = Rc::default();
+        let editor_views = Rc::clone(&views);
         let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
         let (solution, documents, docking, explorer) = context
             .update(|app| {
@@ -169,7 +177,8 @@ impl SearchShell {
                         open: Rc::new(move |path, open_app| {
                             let focus_handle = open_app.focus_handle();
                             editor_opened.borrow_mut().push((path.clone(), focus_handle.clone()));
-                            let view = open_app.new(|_| SampleDocument { path, focus_handle });
+                            let view = open_app.new(|_| SampleDocument { path, unsaved_text: None, focus_handle });
+                            editor_views.borrow_mut().push(view.clone());
                             DocumentEntry::new(&view, open_app)
                         }),
                     },
@@ -179,7 +188,7 @@ impl SearchShell {
                 Ok((solution, documents, docking, explorer))
             })
             .map_err(|error: rustide_commands::CommandError| error.to_string())?;
-        Ok(Self { context, load: SampleSolutionLoad::new(), solution, documents, docking, explorer, opened })
+        Ok(Self { context, load: SampleSolutionLoad::new(), solution, documents, docking, explorer, opened, views })
     }
 
     /// Sets up the shell with the sample solution open and loaded.
@@ -315,6 +324,20 @@ impl SearchShell {
             fields.insert("rows".to_owned(), Value::Array(self.all_rows()));
         }
         selected_text(&state)
+    }
+
+    /// Gives the open document of the file at `path` the unsaved text `text`, as if the user had typed it.
+    pub(crate) fn edit(&self, path: &str, text: &str) {
+        self.context.update(|app| {
+            for view in self.views.borrow().iter() {
+                view.update(app, |document, context| {
+                    if document.path == Path::new(path) {
+                        document.unsaved_text = Some(text.to_owned());
+                        context.notify();
+                    }
+                });
+            }
+        });
     }
 
     /// Returns the file names of the documents opened so far, in order.

@@ -6,8 +6,8 @@ use rustide_workspace::NodeId;
 
 use crate::{
     SolutionExplorer,
-    explorer_commands::{COLLAPSE_NODE, EXPAND_ALL_DESCENDANTS, EXPAND_NODE, SELECT_NODE, STOP_FILE_OPERATION},
-    explorer_tree::ArrowStep,
+    explorer_commands::{COLLAPSE_NODE, EXPAND_ALL_DESCENDANTS, EXPAND_NODE, REMOVE, SELECT_NODE, STOP_FILE_OPERATION},
+    explorer_tree::{ArrowStep, ExplorerTree},
     search_box::run_later,
     typed_word::TypedWord,
 };
@@ -70,9 +70,18 @@ impl SolutionExplorer {
             }
             "escape" if self.operations.is_running() => run_later(STOP_FILE_OPERATION, context),
             "escape" => return self.escape_from_tree(window, context),
+            // The shortcut does nothing while the command is disabled, so this is a reference that cannot go. The command says why (REFS-021).
+            "delete" if self.is_reference_selected() => self.run_on_selected(REMOVE, context),
             _ => return false,
         }
         true
+    }
+
+    /// Runs `command` on the selected node.
+    fn run_on_selected(&self, command: CommandId, context: &mut Context<'_, Self>) {
+        if let Some(node_id) = self.shown_tree().and_then(ExplorerTree::selected) {
+            self.run_on_node(vec![command], node_id, context);
+        }
     }
 
     /// Selects `node_id`, which a key goes to, if there is one.

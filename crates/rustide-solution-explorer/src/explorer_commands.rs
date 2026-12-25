@@ -70,6 +70,23 @@ pub(crate) const ADD_NEW_FOLDER: CommandId = CommandId::new("solution-explorer.a
 /// Esc in the tree, and Cancel in the dialog, while files are added: stops after the current item (FILEOP-004, FILEOP-213).
 pub(crate) const STOP_FILE_OPERATION: CommandId = CommandId::new("solution-explorer.stop-file-operation");
 
+/// Context menus and Project > Add Project Reference...: opens the dialog for references, or adds those that it is given (REFS-001, REFS-051).
+pub(crate) const ADD_PROJECT_REFERENCE: CommandId = CommandId::new("solution-explorer.add-project-reference");
+/// A click on a row of the dialog for references.
+pub(crate) const SELECT_REFERENCE: CommandId = CommandId::new("solution-explorer.select-reference");
+/// A click on a check box of the dialog for references, and Space (REFS-004).
+pub(crate) const TOGGLE_REFERENCE: CommandId = CommandId::new("solution-explorer.toggle-reference");
+/// The search box of the dialog for references (REFS-005).
+pub(crate) const SEARCH_REFERENCES: CommandId = CommandId::new("solution-explorer.search-references");
+/// OK in the dialog for references (REFS-006).
+pub(crate) const CONFIRM_REFERENCES: CommandId = CommandId::new("solution-explorer.confirm-references");
+/// Cancel in the dialog for references, Esc and closing its window (REFS-006).
+pub(crate) const CANCEL_REFERENCES: CommandId = CommandId::new("solution-explorer.cancel-references");
+/// Del and Remove on a reference to a project (REFS-020). Nothing else can be removed so far (REFS-023).
+pub(crate) const REMOVE: CommandId = CommandId::new("solution-explorer.remove");
+/// Context menus: Delete.
+pub(crate) const DELETE: CommandId = CommandId::new("solution-explorer.delete");
+
 /// The key context of the Solution Explorer.
 pub(crate) const KEY_CONTEXT: &str = "SolutionExplorer";
 
@@ -146,6 +163,46 @@ const STOP_FILE_OPERATION_PARAMETERS: &[CommandParameter] = &[CommandParameter {
     is_required: false,
 }];
 
+/// The input of the command that adds references to projects.
+const ADD_PROJECT_REFERENCE_PARAMETERS: &[CommandParameter] = &[
+    CommandParameter {
+        name: "node",
+        description: "The key of the project that gets the references, or of a node inside it, as the state solution-explorer.tree lists it; the selected node when left out.",
+        kind: ParameterKind::Text,
+        is_required: false,
+    },
+    CommandParameter {
+        name: "projects",
+        description: "The projects to reference: their names, or the full paths of their project files, separated by semicolons. When left out, the dialog opens.",
+        kind: ParameterKind::Text,
+        is_required: false,
+    },
+];
+
+/// The input of the command that selects a row of the dialog for references.
+const SELECT_REFERENCE_PARAMETERS: &[CommandParameter] = &[CommandParameter {
+    name: "project",
+    description: "The full path of the project file, as the state solution-explorer.references lists it.",
+    kind: ParameterKind::Text,
+    is_required: true,
+}];
+
+/// The input of the command that turns a check of the dialog for references over.
+const TOGGLE_REFERENCE_PARAMETERS: &[CommandParameter] = &[CommandParameter {
+    name: "project",
+    description: "The full path of the project file, as the state solution-explorer.references lists it; the selected row when left out.",
+    kind: ParameterKind::Text,
+    is_required: false,
+}];
+
+/// The input of the command that searches in the dialog for references.
+const SEARCH_REFERENCES_PARAMETERS: &[CommandParameter] = &[CommandParameter {
+    name: "text",
+    description: "The text to look for in the names of the projects. Empty text shows all of them.",
+    kind: ParameterKind::Text,
+    is_required: true,
+}];
+
 /// The input of the command that searches.
 const SEARCH_PARAMETERS: &[CommandParameter] = &[CommandParameter {
     name: "text",
@@ -156,7 +213,8 @@ const SEARCH_PARAMETERS: &[CommandParameter] = &[CommandParameter {
 
 /// The commands whose shortcuts act on the selected node, so they work only while the Solution Explorer's tree holds the
 /// focus. The others' shortcuts work everywhere.
-const FOCUSED_SHORTCUTS: [&str; 9] = [
+const FOCUSED_SHORTCUTS: [&str; 10] = [
+    "solution-explorer.navigate-to-project",
     "solution-explorer.collapse-all-descendants",
     "solution-explorer.cut",
     "solution-explorer.copy",
@@ -170,6 +228,8 @@ const FOCUSED_SHORTCUTS: [&str; 9] = [
 
 /// Every command of the Solution Explorer that does nothing yet: identifier, label, shortcut text and icon.
 const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 69] = [
+    ("solution-explorer.navigate-to-project", "Navigate to Project", Some("F12"), None),
+    ("solution-explorer.view-in-object-browser", "View in Object Browser", None, None),
     ("solution-explorer.switch-views", "Switch Views", None, Some("switch-views")),
     ("solution-explorer.sync-with-active-document", "Sync with Active Document", Some("Ctrl+[, S"), Some("sync-with-active-document")),
     ("solution-explorer.show-all-files", "Show All Files", None, Some("show-all-files")),
@@ -201,7 +261,6 @@ const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 69] = [
     ("solution-explorer.scope-to-this", "Scope to This", None, None),
     ("solution-explorer.cut", "Cut", Some("Ctrl+X"), Some("cut")),
     ("solution-explorer.copy", "Copy", Some("Ctrl+C"), Some("copy")),
-    ("solution-explorer.remove", "Remove", Some("Del"), Some("remove")),
     ("solution-explorer.delete", "Delete", Some("Del"), Some("remove")),
     ("solution-explorer.reload-project", "Reload Project", None, None),
     ("solution-explorer.unload-project", "Unload Project", None, None),
@@ -217,7 +276,6 @@ const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 69] = [
     ("solution-explorer.load-entire-dependency-tree", "Load Entire Dependency Tree", None, None),
     ("solution-explorer.overview", "Overview", None, None),
     ("solution-explorer.manage-client-side-libraries", "Manage Client-Side Libraries...", None, None),
-    ("solution-explorer.add-project-reference", "Project Reference...", None, None),
     ("solution-explorer.add-shared-project-reference", "Shared Project Reference...", None, None),
     ("solution-explorer.add-com-reference", "COM Reference...", None, None),
     ("solution-explorer.add-existing-item", "Existing Item...", Some("Shift+Alt+A"), Some("existing-item")),
@@ -243,11 +301,11 @@ const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 69] = [
 
 /// The commands whose rows have a shorter label in the Add submenu, where "Add" stands before them already: identifier and the label everywhere else
 /// (FILEOP-200).
-const LONG_LABELS: [(&str, &str); 3] = [
-    ("solution-explorer.add-project-reference", "Add Project Reference..."),
-    ("solution-explorer.add-shared-project-reference", "Add Shared Project Reference..."),
-    ("solution-explorer.add-com-reference", "Add COM Reference..."),
-];
+const LONG_LABELS: [(&str, &str); 2] =
+    [("solution-explorer.add-shared-project-reference", "Add Shared Project Reference..."), ("solution-explorer.add-com-reference", "Add COM Reference...")];
+
+/// What agents need for OK in the dialog for references (REFS-051).
+const CONFIRM_NEEDS: &str = "It needs Delete Files when a reference was unchecked, and nothing otherwise.";
 
 /// The identifier returned for a suffix that names no command; tests check that every menu resolves.
 const UNKNOWN: CommandId = CommandId::new("solution-explorer.unknown");
@@ -272,6 +330,13 @@ pub(crate) fn command_id(suffix: &str) -> CommandId {
         ADD_NEW_ITEM,
         ADD_NEW_FOLDER,
         SET_AS_STARTUP_PROJECT,
+        ADD_PROJECT_REFERENCE,
+        SELECT_REFERENCE,
+        TOGGLE_REFERENCE,
+        SEARCH_REFERENCES,
+        CONFIRM_REFERENCES,
+        CANCEL_REFERENCES,
+        REMOVE,
     ]
     .into_iter()
     .chain(NOT_IMPLEMENTED.iter().map(|(id, ..)| CommandId::new(id)));
@@ -314,6 +379,7 @@ pub(crate) fn explorer_commands() -> Vec<Command> {
         Command::new(CANCEL_NEW_ITEM, "Cancel New Item"),
         Command::new(STOP_FILE_OPERATION, "Stop File Operation").with_parameters(STOP_FILE_OPERATION_PARAMETERS),
     ];
+    commands.extend(reference_commands());
     for (id, label, shortcut, icon) in NOT_IMPLEMENTED {
         let mut command = Command::new(CommandId::new(id), label).with_agent_access(agent_access(id)).not_implemented();
         if let Some(shortcut) = shortcut {
@@ -331,6 +397,25 @@ pub(crate) fn explorer_commands() -> Vec<Command> {
         .into_iter()
         .map(|command| if FOCUSED_SHORTCUTS.contains(&command.id.as_str()) { command.with_shortcut_context(TREE_CONTEXT) } else { command })
         .collect()
+}
+
+/// Returns the commands for references between projects (REFS-051).
+fn reference_commands() -> [Command; 7] {
+    [
+        Command::new(ADD_PROJECT_REFERENCE, "Project Reference...")
+            .with_long_label("Add Project Reference...")
+            .with_parameters(ADD_PROJECT_REFERENCE_PARAMETERS),
+        Command::new(SELECT_REFERENCE, "Select Reference").with_parameters(SELECT_REFERENCE_PARAMETERS),
+        Command::new(TOGGLE_REFERENCE, "Check or Uncheck Reference").with_parameters(TOGGLE_REFERENCE_PARAMETERS),
+        Command::new(SEARCH_REFERENCES, "Search References").with_parameters(SEARCH_REFERENCES_PARAMETERS),
+        Command::new(CONFIRM_REFERENCES, "Change References").with_agent_access(AgentAccess::DependsOnState { explanation: CONFIRM_NEEDS }),
+        Command::new(CANCEL_REFERENCES, "Cancel References"),
+        Command::new(REMOVE, "Remove")
+            .with_shortcut("Del")
+            .with_icon("remove")
+            .with_parameters(OPTIONAL_NODE_PARAMETERS)
+            .with_agent_access(AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&DELETE_FILES)])),
+    ]
 }
 
 /// Returns the command that stands for [`BUILD_SOLUTION`] until a feature that builds is registered.
@@ -359,7 +444,7 @@ fn agent_access(id: &str) -> AgentAccess {
         | "solution-explorer.open-in-terminal"
         | "solution-explorer.view-in-browser" => AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS)]),
         "solution-explorer.publish" => AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS), PermissionNeed::Always(&PUSH)]),
-        "solution-explorer.remove" | "solution-explorer.delete" => AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&DELETE_FILES)]),
+        "solution-explorer.delete" => AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&DELETE_FILES)]),
         "solution-explorer.paste" => AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&READ_THE_CLIPBOARD)]),
         "solution-explorer.reload-project"
         | "solution-explorer.unload-project"

@@ -63,7 +63,7 @@ const ADD_TO_FAILED_PROJECT: &[Row] = &[
     Run("add-existing-item-as-link"),
     Dimmed("add-new-folder"),
     Line,
-    Run("add-project-reference"),
+    Dimmed("add-project-reference"),
     Run("add-shared-project-reference"),
     Run("add-com-reference"),
     Line,
@@ -105,7 +105,9 @@ pub(crate) fn context_menu(kind: NodeKind, is_expanded: bool) -> Vec<MenuItem> {
             [vec![Run("add-project-reference"), Run("add-shared-project-reference"), Line], COLLAPSE_GROUP.to_vec(), vec![Line, Dimmed("paste")]].concat()
         }
         NodeKind::DependencyGroup(DependencyGroupKind::Analyzers | DependencyGroupKind::Frameworks) => COLLAPSE_GROUP.to_vec(),
-        NodeKind::UnloadedProjectText | NodeKind::Dependency(_) => Vec::new(),
+        NodeKind::Dependency(DependencyGroupKind::Projects) => project_reference_menu(),
+        NodeKind::UnloadedProjectText
+        | NodeKind::Dependency(DependencyGroupKind::Packages | DependencyGroupKind::Analyzers | DependencyGroupKind::Frameworks) => Vec::new(),
         NodeKind::PropertiesFolder | NodeKind::Folder => folder_menu(vec![Run("open")]),
         NodeKind::WebRootFolder => folder_menu(vec![Run("view-in-browser"), Run("browse-with")]),
         NodeKind::File(file_kind) => file_menu(file_kind),
@@ -179,7 +181,7 @@ fn solution_folder_menu() -> Vec<Row> {
             Line,
             Run("cut"),
             Dimmed("paste"),
-            Run("remove"),
+            Dimmed("remove"),
             Run("rename"),
             Line,
             Dimmed("reload-project"),
@@ -223,7 +225,7 @@ fn project_menu(kind: ProjectKind, add_rows: &'static [Row]) -> Vec<Row> {
         Line,
         Run("cut"),
         Dimmed("paste"),
-        Run("remove"),
+        Dimmed("remove"),
         Run("rename"),
         Line,
         Run("unload-project"),
@@ -255,6 +257,25 @@ fn dependencies_menu() -> Vec<Row> {
         vec![Line, Dimmed("paste")],
     ]
     .concat()
+}
+
+/// The menu of a reference to a project (REFS-020, question 9 of context-menus.md).
+fn project_reference_menu() -> Vec<Row> {
+    vec![
+        Run("navigate-to-project"),
+        Line,
+        Run("remove"),
+        Line,
+        Run("view-in-object-browser"),
+        Line,
+        Run("scope-to-this"),
+        Run("new-view"),
+        Line,
+        Run("copy-full-path"),
+        Run("open-containing-folder"),
+        Line,
+        Run("properties"),
+    ]
 }
 
 /// A project folder's menu, starting with `first_rows` (SECTX-018, SECTX-019).

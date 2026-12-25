@@ -4,7 +4,7 @@ use std::{path::Path, sync::Arc};
 
 use gpui::SharedString;
 use rustide_user_interface::SelectedKind;
-use rustide_workspace::{NodeId, NodeKind, SolutionTree};
+use rustide_workspace::{DependencyGroupKind, NodeId, NodeKind, SolutionTree};
 
 /// What saving the selected node saves (FILECMD-022, FILECMD-025): a file itself, a project its own file and its files,
 /// the solution everything in it, and any other node nothing.
@@ -55,17 +55,19 @@ impl SelectionSaving {
         is_saved_as_file(self.kind)
     }
 
-    /// Returns what the menus take the node for (MENUBAR-052): a file, a project, also one that could not be loaded, or something else.
+    /// Returns what the menus take the node for (MENUBAR-052): a file, a project, also one that could not be loaded, a reference to
+    /// a project, or something else.
     pub(crate) const fn selected_kind(&self) -> SelectedKind {
         match self.kind {
             NodeKind::File(_) => SelectedKind::File,
             NodeKind::Project(_) | NodeKind::FailedProject => SelectedKind::Project,
+            NodeKind::Dependency(DependencyGroupKind::Projects) => SelectedKind::Reference,
             NodeKind::Solution
             | NodeKind::SolutionFolder
             | NodeKind::UnloadedProjectText
             | NodeKind::Dependencies
             | NodeKind::DependencyGroup(_)
-            | NodeKind::Dependency(_)
+            | NodeKind::Dependency(DependencyGroupKind::Packages | DependencyGroupKind::Analyzers | DependencyGroupKind::Frameworks)
             | NodeKind::PropertiesFolder
             | NodeKind::WebRootFolder
             | NodeKind::Folder => SelectedKind::Other,

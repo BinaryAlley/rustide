@@ -37,7 +37,7 @@ struct FileOperation {
     number: u64,
     /// What it does.
     kind: FileOperationKind,
-    /// The folder it works in, as the user sees it.
+    /// The folder or the project file that it changes, as the user sees it.
     target: String,
     /// How many items are done.
     done: usize,
@@ -56,6 +56,8 @@ pub(crate) enum FileOperationKind {
     AddNewItem,
     /// It makes a folder.
     AddNewFolder,
+    /// It adds references between projects to a project file, and removes some (REFS-013).
+    ChangeProjectReferences,
 }
 
 /// How an operation ended, or that it runs.
@@ -145,6 +147,16 @@ impl FileOperations {
         format!("{done} of {total} {noun}")
     }
 
+    /// Returns what the status bar says while the last operation takes long.
+    pub(crate) fn long_text(&self) -> String {
+        match self.operations.back() {
+            Some(FileOperation { kind: FileOperationKind::ChangeProjectReferences, target, .. }) => format!("Changing {target}..."),
+            Some(FileOperation { kind: FileOperationKind::AddNewItem | FileOperationKind::AddNewFolder, .. }) | None => {
+                format!("Adding {}...", self.progress_text())
+            }
+        }
+    }
+
     /// Records that the running operation ended with `result`, because of `failure` when an item failed.
     pub(crate) fn finish(&mut self, result: OperationResult, failure: Option<CreationFailure>) {
         self.running = None;
@@ -170,6 +182,7 @@ impl FileOperation {
             "kind": match self.kind {
                 FileOperationKind::AddNewItem => "add-new-item",
                 FileOperationKind::AddNewFolder => "add-new-folder",
+                FileOperationKind::ChangeProjectReferences => "change-project-references",
             },
             "target": self.target,
             "done": self.done,

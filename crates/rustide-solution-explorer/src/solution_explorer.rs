@@ -6,13 +6,14 @@ use gpui::{
     App, AppContext as _, ClipboardItem, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
     Pixels, Point, Render, Styled as _, Subscription, Task, Window, div, px,
 };
-use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandOutcome, MenuItem};
+use rustide_commands::{AgentPermission, Command, CommandArguments, CommandError, CommandId, CommandOutcome, MenuItem};
 use rustide_user_interface::{
-    CommandDispatcher, CommandHandler, DockSide, DockingService, ExitWork, GroupPlace, MenuPopup, MenuPopupEvent, NavigationService, OPEN_FILE, OptionsEntry,
-    OptionsItem, OptionsPage, OptionsSetting, REOPEN_DOCUMENTS, RegistrationError, SelectedItems, SelectedKind, Setting, SettingsRegistry,
-    SolutionExplorerProviders, SolutionService, StatePart, StateRegistry, StatusMessage, ToolWindowEntry, ToolWindowId, ToolWindowNavigation, ToolWindowSaving,
-    ToolbarButton, ToolbarItem, TreeMenuNode, TreeRow, TreeStatus, TreeView, TreeViewEvent, drop_in_background, menu_rows_state, moving_line,
-    register_exit_work, register_options_page, register_tool_window, tool_window, tool_window_toolbar, toolbar_state,
+    CommandDispatcher, CommandHandler, DockSide, DockingService, ExitWork, GroupPlace, ListSelection, MenuGroup, MenuPopup, MenuPopupEvent, NavigationService,
+    OPEN_FILE, OptionsEntry, OptionsItem, OptionsPage, OptionsSetting, QuestionService, REOPEN_DOCUMENTS, RegistrationError, SelectedItems, SelectedKind,
+    Setting, SettingsRegistry, SolutionExplorerProviders, SolutionService, StatePart, StateRegistry, StatusMessage, ToolWindowEntry, ToolWindowId,
+    ToolWindowNavigation, ToolWindowSaving, ToolbarButton, ToolbarItem, TreeMenuNode, TreeRow, TreeStatus, TreeView, TreeViewEvent, drop_in_background,
+    menu_rows_state, moving_line, register_column_commands, register_exit_work, register_menu_group, register_options_page, register_tool_window, tool_window,
+    tool_window_toolbar, toolbar_state,
 };
 use rustide_workspace::{NodeId, NodeKey, NodeKind, SolutionNode, SolutionTree};
 use serde_json::{Value, json};
@@ -21,11 +22,12 @@ use crate::{
     context_menu::context_menu,
     expansion::Expansion,
     explorer_commands::{
-        ADD_NEW_FOLDER, ADD_NEW_ITEM, BACK, CANCEL_NEW_ITEM, CLEAR_SEARCH, CLOSE_SEARCH_OPTIONS, COLLAPSE_ALL, COLLAPSE_ALL_DESCENDANTS, COLLAPSE_NODE,
-        CONFIRM_NEW_ITEM, COPY_FULL_PATH, EDIT_PROJECT_FILE, EXPAND_ALL_DESCENDANTS, EXPAND_NODE, FILE_NESTING, FORWARD, HOME, KEY_CONTEXT, OPEN,
-        PENDING_CHANGES_FILTER, PREVIEW_SELECTED_ITEMS, PROPERTIES, SEARCH, SEARCH_FOR, SEARCH_OPTIONS, SEARCH_WITHIN_EXTERNAL_ITEMS, SELECT_NODE,
-        SELECT_STARTUP_ITEM, SET_AS_STARTUP_PROJECT, SET_NEW_ITEM_NAME, SHOW_ALL_FILES, STOP_FILE_OPERATION, SWITCH_VIEWS, SYNC_WITH_ACTIVE_DOCUMENT,
-        build_solution_placeholder, explorer_commands,
+        ADD_NEW_FOLDER, ADD_NEW_ITEM, ADD_PROJECT_REFERENCE, BACK, CANCEL_NEW_ITEM, CANCEL_REFERENCES, CLEAR_SEARCH, CLOSE_SEARCH_OPTIONS, COLLAPSE_ALL,
+        COLLAPSE_ALL_DESCENDANTS, COLLAPSE_NODE, CONFIRM_NEW_ITEM, CONFIRM_REFERENCES, COPY_FULL_PATH, DELETE, EDIT_PROJECT_FILE, EXPAND_ALL_DESCENDANTS,
+        EXPAND_NODE, FILE_NESTING, FORWARD, HOME, KEY_CONTEXT, OPEN, PENDING_CHANGES_FILTER, PREVIEW_SELECTED_ITEMS, PROPERTIES, REMOVE, SEARCH, SEARCH_FOR,
+        SEARCH_OPTIONS, SEARCH_REFERENCES, SEARCH_WITHIN_EXTERNAL_ITEMS, SELECT_NODE, SELECT_REFERENCE, SELECT_STARTUP_ITEM, SET_AS_STARTUP_PROJECT,
+        SET_NEW_ITEM_NAME, SHOW_ALL_FILES, STOP_FILE_OPERATION, SWITCH_VIEWS, SYNC_WITH_ACTIVE_DOCUMENT, TOGGLE_REFERENCE, build_solution_placeholder,
+        explorer_commands,
     },
     explorer_search::{ExplorerSearch, SEARCHES_EXTERNAL_ITEMS},
     explorer_tree::ExplorerTree,
@@ -33,6 +35,10 @@ use crate::{
     filtered_tree::FilteredTree,
     item_adding::NewSelection,
     new_item_form::NewItemForm,
+    project_references::{SAVE_PROJECT_FILE, SelectedReference},
+    reference_column::{COLUMNS_SETTING, arranged_columns},
+    reference_form::ReferenceForm,
+    reference_rows::ReferenceRows,
     search_history::SearchHistoryDirection,
     selection_saving::SelectionSaving,
     shown_tree::ShownTree,
@@ -89,6 +95,12 @@ pub struct SolutionExplorer {
     pending_context_menu: Option<(usize, Point<Pixels>)>,
     /// The dialog for a new item, while it is open.
     pub(crate) new_item: Option<NewItemForm>,
+    /// The dialog for references to projects, while it is open (REFS-001).
+    pub(crate) references: Option<ReferenceForm>,
+    /// Which row of that dialog is selected.
+    pub(crate) reference_selection: ListSelection<ReferenceRows>,
+    /// What is known about the selected node when that is a reference to a project.
+    pub(crate) selected_reference: Option<SelectedReference>,
     /// The operations on files.
     pub(crate) operations: FileOperations,
     /// The item that was added last, until the tree has it and it is selected.
@@ -116,7 +128,10 @@ impl SolutionExplorer {
             let focus_handle = context.focus_handle();
             let tree_view = context.new(|_| TreeView::new().with_side_scrolling().with_focus_handle(focus_handle.clone()));
             let subscriptions = vec![
-                context.observe(solution, |this, changed_solution, context| this.show_tree(changed_solution.read(context).tree(), context)),
+                context.observe(solution, |this, changed_solution, context| {
+                    this.show_tree(changed_solution.read(context).tree(), context);
+                    this.follow_references(context);
+                }),
                 context.subscribe(&tree_view, |this, _, event: &TreeViewEvent, context| this.handle_tree_event(*event, context)),
                 context.observe(&providers, |this, _, context| this.refresh_sources(context)),
             ];
@@ -138,6 +153,9 @@ impl SolutionExplorer {
                 context_menu: None,
                 pending_context_menu: None,
                 new_item: None,
+                references: None,
+                reference_selection: ListSelection::default(),
+                selected_reference: None,
                 operations: FileOperations::default(),
                 new_selection: None,
                 focus_handle,
@@ -149,21 +167,58 @@ impl SolutionExplorer {
         for command in explorer_commands() {
             register_command(command, &explorer, app)?;
         }
+        Self::register_references(&explorer, app)?;
         CommandDispatcher::register_placeholder(app, build_solution_placeholder())?;
         Self::limit_commands(&explorer, app);
-        let state_explorer = explorer.clone();
-        let state_reader = Rc::new(move |reader_app: &App, part: StatePart| state_explorer.read(reader_app).state(part, reader_app));
+        Self::register_tree_state(&explorer, app);
+        Self::register_file_states(&explorer, app);
+        Self::register_exit(&explorer, app);
+        Ok(explorer)
+    }
+
+    /// Registers the state of the tree with the toolbar and the search box.
+    fn register_tree_state(explorer: &Entity<Self>, app: &mut App) {
+        let shown = explorer.clone();
         if let Err(id) = StateRegistry::register_long(
             app,
             "solution-explorer.tree",
             "The Solution Explorer: its toolbar buttons, its search box, its visible rows from firstRow on out of rowCount, the selected node with its row, that node's context menu, and whether nodes are still being expanded.",
-            state_reader,
+            Rc::new(move |reader_app: &App, part: StatePart| shown.read(reader_app).state(part, reader_app)),
         ) {
             tracing::warn!(id, "the Solution Explorer's state is already registered");
         }
-        Self::register_file_states(&explorer, app);
-        Self::register_exit(&explorer, app);
-        Ok(explorer)
+    }
+
+    /// Registers what belongs to references between projects beside their commands: the columns of the dialog, its question, its state, and the rows of the
+    /// menu Project (REFS-013, REFS-014, REFS-030, REFS-051).
+    fn register_references(explorer: &Entity<Self>, app: &mut App) -> Result<(), CommandError> {
+        register_column_commands(app, arranged_columns(), |_| {})?;
+        let needing = explorer.clone();
+        let needs = move |_: &CommandArguments, needs_app: &App| -> Result<Vec<&'static AgentPermission>, &'static str> {
+            Ok(needing.read(needs_app).needs_of_confirming())
+        };
+        CommandDispatcher::set_agent_needs(app, CONFIRM_REFERENCES, Rc::new(needs));
+        if let Err(name) = SettingsRegistry::register(app, &COLUMNS_SETTING) {
+            tracing::warn!(name, "the setting for the columns of the dialog for references is already registered");
+        }
+        if let Err(error) = QuestionService::register(app, SAVE_PROJECT_FILE) {
+            tracing::warn!(%error, "nobody can be asked about unsaved edits of a project file");
+        }
+        let items = vec![MenuItem::Command(ADD_PROJECT_REFERENCE), MenuItem::Command(SET_AS_STARTUP_PROJECT)];
+        let group = MenuGroup { id: "solution-explorer.references", menu: &["Project"], place: GroupPlace::new(100), items };
+        if let Err(error) = register_menu_group(app, group) {
+            tracing::warn!(%error, "the menu Project has no rows for references");
+        }
+        let shown = explorer.clone();
+        if let Err(id) = StateRegistry::register_long(
+            app,
+            "solution-explorer.references",
+            "The dialog for references to projects, or null while it is closed: the project, the text searched for, the other projects from firstRow on out of rowCount with their name, path, check and why it cannot be turned over, the selected one, the message, the columns, and whether OK is enabled.",
+            Rc::new(move |reader_app: &App, part: StatePart| shown.read(reader_app).references_state(part, reader_app)),
+        ) {
+            tracing::warn!(id, "the state of the dialog for references is already registered");
+        }
+        Ok(())
     }
 
     /// Registers what is finished before Rustide ends: the item that an operation on files is making.
@@ -206,8 +261,13 @@ impl SolutionExplorer {
         }
         let checked = explorer.clone();
         CommandDispatcher::set_run_check(app, HOME, Rc::new(move |checked_app| checked.read(checked_app).check_can_go_home(checked_app)));
-        let checks: [(CommandId, ExplorerCheck); 3] =
-            [(ADD_NEW_ITEM, Self::check_can_add_item), (ADD_NEW_FOLDER, Self::check_can_operate), (CONFIRM_NEW_ITEM, Self::check_can_confirm)];
+        let checks: [(CommandId, ExplorerCheck); 5] = [
+            (ADD_NEW_ITEM, Self::check_can_add_item),
+            (ADD_NEW_FOLDER, Self::check_can_operate),
+            (CONFIRM_NEW_ITEM, Self::check_can_confirm),
+            (ADD_PROJECT_REFERENCE, Self::check_can_add_references),
+            (CONFIRM_REFERENCES, Self::check_can_confirm_references),
+        ];
         for (id, check) in checks {
             let asked = explorer.clone();
             CommandDispatcher::set_run_check(app, id, Rc::new(move |asked_app| check(asked.read(asked_app), asked_app)));
@@ -215,13 +275,18 @@ impl SolutionExplorer {
             let needs = Rc::new(move |arguments: &CommandArguments, needs_app: &App| Ok(adding.read(needs_app).needs_to_add(id, arguments, needs_app)));
             CommandDispatcher::set_agent_needs(app, id, needs);
         }
-        let enablements: [(CommandId, ExplorerEnablement); 5] = [
+        let enablements: [(CommandId, ExplorerEnablement); 9] = [
             // Without the feature that starts projects there is nothing that a startup project could be chosen for.
             (SET_AS_STARTUP_PROJECT, |_this, enabled_app| CommandDispatcher::is_implemented(enabled_app, SELECT_STARTUP_ITEM)),
             (ADD_NEW_ITEM, Self::can_add_item_here),
             (ADD_NEW_FOLDER, Self::can_add_folder_here),
             (CONFIRM_NEW_ITEM, |this, enabled_app| this.check_can_confirm(enabled_app).is_ok()),
             (PENDING_CHANGES_FILTER, |this, _enabled_app| this.full_tree.is_some()),
+            (ADD_PROJECT_REFERENCE, Self::can_add_references_here),
+            (CONFIRM_REFERENCES, |this, enabled_app| this.check_can_confirm_references(enabled_app).is_ok()),
+            (REMOVE, Self::can_remove),
+            // Both have the shortcut Del, and what can be done with a reference is to remove it.
+            (DELETE, |this, _enabled_app| !this.is_reference_selected()),
         ];
         for (id, is_enabled) in enablements {
             let enabled = explorer.clone();
@@ -509,6 +574,7 @@ impl SolutionExplorer {
     pub(crate) fn follow_selection(&mut self, context: &mut Context<'_, Self>) {
         self.selection_saving =
             self.shown_tree().and_then(|tree| tree.selected().and_then(|node_id| SelectionSaving::new(Arc::clone(tree.solution_tree()), node_id)));
+        self.follow_selected_reference(context);
         context.notify();
     }
 
@@ -864,6 +930,19 @@ fn register_command(command: Command, explorer: &Entity<SolutionExplorer>, app: 
             command,
             Rc::new(move |arguments, run_app| adding.update(run_app, |this, context| this.add_new_folder(arguments, context))),
         ),
+        ADD_PROJECT_REFERENCE => CommandDispatcher::register_maybe_starting(
+            app,
+            command,
+            Rc::new(move |arguments, run_app| adding.update(run_app, |this, context| this.add_project_reference(arguments, context))),
+        ),
+        REMOVE => CommandDispatcher::register_maybe_starting(
+            app,
+            command,
+            Rc::new(move |arguments, run_app| adding.update(run_app, |this, context| this.remove(arguments, context))),
+        ),
+        CONFIRM_REFERENCES => {
+            CommandDispatcher::register_maybe_starting(app, command, Rc::new(move |_, run_app| adding.update(run_app, SolutionExplorer::confirm_references)))
+        }
         CONFIRM_NEW_ITEM => {
             CommandDispatcher::register_starting(app, command, Rc::new(move |_, run_app| adding.update(run_app, SolutionExplorer::confirm_new_item)))
         }
@@ -929,9 +1008,32 @@ fn handler_for(id: CommandId, explorer: &Entity<SolutionExplorer>) -> Option<Com
         CANCEL_NEW_ITEM => Rc::new(move |_, app| cancel_new_item(&explorer, app)),
         STOP_FILE_OPERATION => Rc::new(move |arguments, app| explorer.read(app).stop_file_operation(arguments.get("number"))),
         PENDING_CHANGES_FILTER => Rc::new(move |_, app| explorer.update(app, SolutionExplorer::toggle_pending_changes_filter)),
+        _ => return handler_for_references(id, explorer),
+    };
+    Some(handler)
+}
+
+/// Returns the handler of the command `id` of the dialog for references, acting on `explorer`, or `None` for other commands.
+fn handler_for_references(id: CommandId, explorer: Entity<SolutionExplorer>) -> Option<CommandHandler> {
+    let handler: CommandHandler = match id {
+        SELECT_REFERENCE => Rc::new(move |arguments, app| explorer.update(app, |this, context| this.select_reference(arguments, context))),
+        TOGGLE_REFERENCE => Rc::new(move |arguments, app| explorer.update(app, |this, context| this.toggle_reference(arguments, context))),
+        SEARCH_REFERENCES => {
+            Rc::new(move |arguments, app| explorer.update(app, |this, context| this.search_references(arguments.get("text").unwrap_or_default(), context)))
+        }
+        CANCEL_REFERENCES => Rc::new(move |_, app| cancel_references(&explorer, app)),
         _ => return None,
     };
     Some(handler)
+}
+
+/// Closes the dialog for references, after running the command that stops its operation while one runs (REFS-013).
+fn cancel_references(explorer: &Entity<SolutionExplorer>, app: &mut App) -> Result<(), String> {
+    if explorer.read(app).has_change_to_cancel() {
+        let outcome = CommandDispatcher::run(STOP_FILE_OPERATION, &CommandArguments::default(), app);
+        tracing::debug!(?outcome, "the dialog for references was cancelled while its operation ran");
+    }
+    explorer.update(app, SolutionExplorer::cancel_references)
 }
 
 /// Closes the dialog for a new item, after running the command that stops its operation while one runs (FILEOP-213).
