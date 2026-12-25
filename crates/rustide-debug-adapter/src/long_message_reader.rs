@@ -28,8 +28,8 @@ pub(crate) struct LongMessageReader {
     kind: Option<Kind>,
     /// The sequence number of the request that the message answers, once it was told.
     request_sequence: Option<u64>,
-    /// The name of the event that the message is, once it was told.
-    event_name: Option<String>,
+    /// What was told of the name of the event that the message is.
+    event_name: EventName,
 }
 
 impl LongMessageReader {
@@ -44,7 +44,7 @@ impl LongMessageReader {
             depth: 0,
             kind: None,
             request_sequence: None,
-            event_name: None,
+            event_name: EventName::Missing,
         }
     }
 
@@ -52,7 +52,7 @@ impl LongMessageReader {
     ///
     /// # Errors
     ///
-    /// Returns [`DebugAdapterError::MalformedMessage`] as soon as it is certain that the message does not tell plainly what it is.
+    /// Returns [`DebugAdapterError::MalformedMessage`] when the message has turned out not to tell plainly what it is.
     pub(crate) fn take(&mut self, piece: &[u8]) -> Result<(), DebugAdapterError> {
         let mut rest = piece;
         while let [byte, behind @ ..] = rest {
@@ -78,7 +78,11 @@ impl LongMessageReader {
     /// Returns what the message has told so far.
     fn told_message(&self) -> Result<LongMessage, DebugAdapterError> {
         match (self.kind, self.request_sequence) {
-            (Some(Kind::Event), _) => Ok(LongMessage::Event { name: self.event_name.clone() }),
+            (Some(Kind::Event), _) => match &self.event_name {
+                EventName::Missing => Ok(LongMessage::Event { name: None }),
+                EventName::Told(name) => Ok(LongMessage::Event { name: name.clone() }),
+                EventName::Twice => Err(unclear("gives the name of its event twice")),
+            },
             (Some(Kind::Answer), Some(request_sequence)) => Ok(LongMessage::Answer { request_sequence }),
             (Some(Kind::Answer), None) => Err(unclear("does not say which request it answers")),
             (None, _) => Err(unclear("does not say of which kind it is")),
@@ -224,7 +228,12 @@ impl LongMessageReader {
         let (counts, is_told) = match self.field {
             Field::Kind => (true, self.kind.is_some()),
             Field::RequestSequence => (true, self.request_sequence.is_some()),
-            Field::EventName | Field::Other => (false, false),
+            Field::EventName => {
+                // Whether a second name matters is known only with the kind of the message, which can come later.
+                self.event_name = if self.event_name == EventName::Missing { EventName::Told(None) } else { EventName::Twice };
+                (false, false)
+            }
+            Field::Other => (false, false),
         };
         if is_told {
             return Err(unclear("gives its kind or the number of its request twice"));
@@ -248,7 +257,11 @@ impl LongMessageReader {
                 });
             }
             Field::RequestSequence => return self.check_can_be_other(),
-            Field::EventName => self.event_name = text_of(&self.word),
+            Field::EventName => {
+                if let EventName::Told(name) = &mut self.event_name {
+                    *name = text_of(&self.word);
+                }
+            }
             Field::Other => {}
         }
         Ok(())
@@ -319,6 +332,17 @@ enum Kind {
     Answer,
     /// An event.
     Event,
+}
+
+/// What a message told of the name of the event that it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum EventName {
+    /// Nothing.
+    Missing,
+    /// The name, once; `None` when it is no valid text or too long to be one that is known.
+    Told(Option<String>),
+    /// More than one name.
+    Twice,
 }
 
 /// Returns the text that stands as `word` between quotation marks; `None` when it is no valid text or was cut off.

@@ -19,7 +19,7 @@ use serde_json::json;
 
 use crate::{
     ANSWER_TIME_LIMIT, AdapterConnection, AdapterRequest, AdapterResponse, DebugAdapterClient, DebugAdapterError, DebugAdapterEvent, DebugAdapterLaunchOptions,
-    DebuggedThread, DebuggedThreadId, MAXIMUM_MESSAGE_LENGTH, PauseReason, START_TIME_LIMIT,
+    DebuggedThread, DebuggedThreadId, LeftOutEvent, MAXIMUM_MESSAGE_LENGTH, PauseReason, START_TIME_LIMIT,
     adapter_connection::end_adapter,
     fixtures::{FakeDebugAdapter, ReceivedMessage},
 };
@@ -498,7 +498,7 @@ fn cancel_when_the_late_answer_is_too_long_should_forget_the_request_and_begin_a
     assert_eq!((before.1, after.1), (1, 0));
 }
 
-/// Covers DEBUGRUN-026: an event that is too long is told as left out, with its length, in its place among the others.
+/// Covers DEBUGRUN-026: an event that is too long is told as left out, with its length and what its name alone tells, in its place among the others.
 #[test]
 fn events_when_an_event_is_too_long_should_report_that_it_was_left_out() {
     // Arrange
@@ -506,15 +506,44 @@ fn events_when_an_event_is_too_long_should_report_that_it_was_left_out() {
     let client = fake_adapter.client();
     let events = client.events();
     let mut process = fake_adapter.next_start().expect("the client starts the debugger");
+    let text = too_long_text();
+    let cases = [
+        ("stopped", LeftOutEvent::Paused),
+        ("continued", LeftOutEvent::Resumed),
+        ("exited", LeftOutEvent::Exited),
+        ("terminated", LeftOutEvent::Terminated),
+        ("output", LeftOutEvent::Other),
+        ("no event of the protocol", LeftOutEvent::Other),
+    ];
+
+    for (name, expected) in cases {
+        // Act
+        process.send_event(name, &json!({"text": text})).expect("the client reads");
+        process.send_event("initialized", &json!({})).expect("the client reads");
+
+        // Assert
+        let first = fake_adapter.next_event(&events);
+        let is_expected = matches!(first, Some(DebugAdapterEvent::MessageLeftOut { length, event }) if length > MAXIMUM_MESSAGE_LENGTH && event == expected);
+        assert!(is_expected, "event: {name}, unexpected: {first:?}");
+        assert_eq!(fake_adapter.next_event(&events), Some(DebugAdapterEvent::Initialized), "event: {name}");
+    }
+}
+
+/// Covers DEBUGRUN-026: an event that is too long and has no name is left out as one that nobody knows.
+#[test]
+fn events_when_an_event_that_is_too_long_has_no_name_should_report_an_unknown_one() {
+    // Arrange
+    let fake_adapter = FakeDebugAdapter::default();
+    let client = fake_adapter.client();
+    let events = client.events();
+    let mut process = fake_adapter.next_start().expect("the client starts the debugger");
 
     // Act
-    process.send_event("output", &json!({"category": "stdout", "output": too_long_text()})).expect("the client reads");
-    process.send_event("initialized", &json!({})).expect("the client reads");
+    process.send_message(&json!({"type": "event", "body": {"text": too_long_text()}})).expect("the client reads");
 
     // Assert
-    let first = fake_adapter.next_event(&events);
-    assert!(matches!(first, Some(DebugAdapterEvent::MessageLeftOut { length }) if length > MAXIMUM_MESSAGE_LENGTH), "unexpected event: {first:?}");
-    assert_eq!(fake_adapter.next_event(&events), Some(DebugAdapterEvent::Initialized));
+    let event = fake_adapter.next_event(&events);
+    assert!(matches!(event, Some(DebugAdapterEvent::MessageLeftOut { event: LeftOutEvent::Other, .. })), "unexpected event: {event:?}");
 }
 
 /// Covers DEBUGRUN-026: a debugger that does not take what is written to it is given up as well, also when nobody wants the answer to that message any more.

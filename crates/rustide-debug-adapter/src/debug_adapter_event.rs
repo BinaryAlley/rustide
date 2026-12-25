@@ -3,7 +3,7 @@
 use serde::de::{DeserializeOwned, IgnoredAny};
 use serde_json::{Map, Value};
 
-use crate::{BreakpointStatus, DebugAdapterError, DebuggedThreadId, OutputCategory, PauseReason};
+use crate::{BreakpointStatus, DebugAdapterError, DebuggedThreadId, LeftOutEvent, OutputCategory, PauseReason};
 
 /// Something that happened in the debugger or the debugged program, as a [`crate::DebugAdapterClient`] reports it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -85,10 +85,12 @@ pub enum DebugAdapterEvent {
     },
     /// The debugger is done with the session.
     Terminated,
-    /// The debugger reported something in a message that was too long to be kept, so nobody learns what it was (DEBUGRUN-026).
+    /// The debugger reported something in a message that was too long to be kept, so nobody learns more of it than its name tells (DEBUGRUN-026).
     MessageLeftOut {
         /// The length of the message in bytes.
         length: u64,
+        /// What the name of the event tells.
+        event: LeftOutEvent,
     },
     /// The debugger is no longer there: it ended, broke the protocol, did not answer in time, or was stopped.
     AdapterStopped {

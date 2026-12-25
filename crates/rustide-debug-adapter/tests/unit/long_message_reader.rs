@@ -95,6 +95,8 @@ fn finish_when_the_message_does_not_tell_plainly_what_it_is_should_return_malfor
         ("the kind twice", r#"{"type":"response","request_seq":7,"type":"response"}"#),
         ("the kind twice, once not plain", r#"{"type":"response","request_seq":7,"typ\u0065":"response"}"#),
         ("the number twice", r#"{"type":"response","request_seq":7,"request_seq":7}"#),
+        ("the name of the event twice", r#"{"type":"event","event":"output","event":"stopped"}"#),
+        ("the name of the event twice, once as a number", r#"{"event":7,"event":"stopped","type":"event"}"#),
         ("no kind", r#"{"kind":null}"#),
         ("a kind that is nothing", r#"{"type":null}"#),
         ("a kind that is a list", r#"{"type":["event"]}"#),

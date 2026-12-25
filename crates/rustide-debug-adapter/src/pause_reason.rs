@@ -18,6 +18,9 @@ pub enum PauseReason {
     /// The program reached its first statement and was started to pause there.
     #[serde(rename = "entry")]
     Entry,
+    /// The debugger said why in a message that was too long to be read, so nobody knows (DEBUGRUN-026). The protocol has no such reason.
+    #[serde(skip)]
+    Unknown,
 }
 
 #[cfg(test)]

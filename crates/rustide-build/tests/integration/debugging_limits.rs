@@ -252,6 +252,33 @@ fn session_when_the_debugger_sends_events_that_are_too_long_should_go_on_and_say
     }
 }
 
+/// Covers DEBUGRUN-026 and DEBUGRUN-076: a pause whose message is too long, however it came to that, is a pause without a reason. The output says
+/// that the message was too long, and Continue lets the program run on. An exit code that is too long is told as none.
+#[test]
+fn session_when_the_pause_and_the_exit_code_are_too_long_should_be_paused_go_on_and_end_without_a_code() {
+    // Arrange
+    let long = "a".repeat(17_000_000);
+    let debugging = DebuggingShell::new().expect("the shell can be set up");
+    let program = debugging.start_running().expect("the program runs");
+
+    // Act
+    program.report("stopped", json!({"reason": "exception", "threadId": MAIN_THREAD, "text": long, "allThreadsStopped": true}));
+    let has_paused = debugging.wait_for_pause(1);
+    let paused = debugging.session();
+    let note_count = debugging.shell.lines().iter().filter(|line| line.contains("too long")).count();
+    let outcome = debugging.shell.run(CONTINUE);
+    let runs_on = debugging.wait_for_session("running");
+    program.report("exited", json!({"exitCode": 0, "more": long}));
+    program.report("terminated", json!({}));
+    let has_ended = debugging.wait_for_session("stopped");
+
+    // Assert
+    assert!(has_paused && runs_on && has_ended, "paused: {paused}, {outcome:?}, now: {}", debugging.session());
+    let told = ["pauseReason", "pausedThread", "pauseText"].map(|field| paused.get(field).cloned());
+    assert_eq!((told, note_count), ([Some(json!("unknown")), None, None], 1));
+    assert_eq!(debugging.session(), json!({ "state": "stopped", "lastEnd": { "startNumber": 1, "how": "exited" } }));
+}
+
 /// Covers DEBUGRUN-022, DEBUGRUN-075, DEBUGRUN-076 and DEBUGRUN-026: Stop Debugging ends the session also when the debugger no longer answers anything. The
 /// state tells that the session was stopped, which is how it ended; the debugger is never asked to leave the program running; and the connection to the
 /// debugger is closed, which ends its process and the program with it.

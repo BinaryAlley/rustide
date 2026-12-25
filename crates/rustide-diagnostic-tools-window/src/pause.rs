@@ -15,6 +15,8 @@ pub enum PauseKind {
     Breakpoint,
     /// An exception at which it pauses was thrown.
     Exception,
+    /// The debugger did not say why.
+    Unknown,
 }
 
 /// A place in the source code.
@@ -54,6 +56,7 @@ impl PauseKind {
             Self::Step => "Step",
             Self::Breakpoint => "Breakpoint",
             Self::Exception => "Stop at Exception",
+            Self::Unknown => "Pause",
         }
     }
 
@@ -64,13 +67,14 @@ impl PauseKind {
             Self::Step => "step",
             Self::Breakpoint => "breakpoint",
             Self::Exception => "stopAtException",
+            Self::Unknown => "pause",
         }
     }
 
     /// Returns the color of the upper edge of a bar that it ended (DIAGTOOLS-051).
     pub(crate) const fn edge_color(self, colors: &ThemeColors) -> ThemeColor {
         match self {
-            Self::Requested => colors.diagnostic_break_all,
+            Self::Requested | Self::Unknown => colors.diagnostic_break_all,
             Self::Step => colors.diagnostic_step,
             Self::Breakpoint | Self::Exception => colors.diagnostic_breakpoint,
         }

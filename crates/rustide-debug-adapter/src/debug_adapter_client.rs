@@ -16,7 +16,7 @@ use parking_lot::Mutex;
 use rustide_platform::ProcessTree;
 
 use crate::{
-    AdapterConnection, AdapterRequest, AdapterResponse, DebugAdapterError, DebugAdapterEvent, DebugAdapterLaunchOptions, MAXIMUM_MESSAGE_LENGTH,
+    AdapterConnection, AdapterRequest, AdapterResponse, DebugAdapterError, DebugAdapterEvent, DebugAdapterLaunchOptions, LeftOutEvent, MAXIMUM_MESSAGE_LENGTH,
     MessageFromAdapter, PendingAdapterResponse, adapter_connection::end_adapter, decode_message, encode_refusal, encode_request,
     incoming_message::IncomingMessage, long_message::LongMessage, message_codec::read_incoming_message, pending_adapter_response::AdapterResponseSender,
     write_adapter_message,
@@ -484,8 +484,9 @@ fn handle_long_message(message: LongMessage, length: u64, state: &Mutex<ClientSt
             waiting.sender.fail(DebugAdapterError::MessageTooLarge { length, maximum: MAXIMUM_MESSAGE_LENGTH });
         }
         LongMessage::Event { name } => {
+            let event = LeftOutEvent::named(name.as_deref());
             tracing::warn!(name = name.unwrap_or_default(), length, "an event of the debugger was too long and was left out");
-            report(DebugAdapterEvent::MessageLeftOut { length }, state);
+            report(DebugAdapterEvent::MessageLeftOut { length, event }, state);
         }
     }
 }

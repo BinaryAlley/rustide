@@ -5,7 +5,8 @@ use std::collections::{BTreeMap, VecDeque};
 
 use rustide_debug_adapter::{
     AdapterBreakpointId, AdapterRequest, BreakpointLine, BreakpointStatus, CallFrame, CallFrameId, DebugAdapterEvent, DebuggedThreadId, DebuggedVariable,
-    ExceptionBreaks, ExceptionSelection, LaunchRequest, MAXIMUM_MESSAGE_LENGTH, OutputCategory, PauseReason, SourceFile, VariableScope, VariableSetId,
+    ExceptionBreaks, ExceptionSelection, LaunchRequest, LeftOutEvent, MAXIMUM_MESSAGE_LENGTH, OutputCategory, PauseReason, SourceFile, VariableScope,
+    VariableSetId,
     fixtures::{FakeAdapterProcess, FakeDebugAdapter, ReceivedMessage},
 };
 use serde_json::{Value, json};
@@ -13,7 +14,7 @@ use serde_json::{Value, json};
 use crate::{
     BreakpointAction, BreakpointBinding, BreakpointId, BreakpointMessage, BreakpointSettings, DebugSession, DebugSessionEnd, DebugSessionError,
     DebugSessionEvent, DebugSessionState, DebugSessionStep, DebugStepKind, KNOWN_MODULE_LIMIT, LISTED_FRAME_LIMIT, LineBreakpoint, PausedFrames,
-    PendingDebugAnswer, SessionBreakpoint, fixtures::plain_breakpoints,
+    PendingDebugAnswer, RunDestination, SessionBreakpoint, fixtures::plain_breakpoints,
 };
 
 /// A command of the session that lets the paused program run.
@@ -41,6 +42,11 @@ fn launch() -> LaunchRequest {
 /// Returns the event of a pause of `thread_id` for `reason`.
 const fn paused(reason: PauseReason, thread_id: Option<DebuggedThreadId>) -> DebugAdapterEvent {
     DebugAdapterEvent::Paused { reason, thread_id, text: None, are_all_threads_paused: true }
+}
+
+/// Returns the report that `event` was in a message that was too long.
+const fn left_out(event: LeftOutEvent) -> DebugAdapterEvent {
+    DebugAdapterEvent::MessageLeftOut { length: 17_000_000, event }
 }
 
 /// Returns the state of a program that paused on `thread_id` for `reason`.
@@ -1211,12 +1217,150 @@ fn handle_event_when_messages_were_left_out_should_say_so_once() {
     let events_before = played.events.len();
 
     // Act
-    played.report(DebugAdapterEvent::MessageLeftOut { length: 17_000_000 });
-    played.report(DebugAdapterEvent::MessageLeftOut { length: 18_000_000 });
+    played.report(DebugAdapterEvent::MessageLeftOut { length: 17_000_000, event: LeftOutEvent::Other });
+    played.report(DebugAdapterEvent::MessageLeftOut { length: 18_000_000, event: LeftOutEvent::Other });
 
     // Assert
     assert_eq!(played.events.get(events_before..), Some([DebugSessionEvent::MessageLeftOut { length: 17_000_000 }].as_slice()));
     assert_eq!((played.session.state(), played.pending.len()), (&paused_state(PauseReason::Breakpoint, Some(MAIN_THREAD)), 0));
+}
+
+/// Covers DEBUGRUN-026 with DEBUGRUN-056: a pause whose message was too long is a pause without a reason and without a thread. The frames of a known thread
+/// are asked for, and the program can take a step from there and run on.
+#[test]
+fn handle_event_when_a_pause_was_left_out_should_be_paused_and_able_to_go_on() {
+    // Arrange
+    let mut played = PlayedSession::start_running().expect("the program runs");
+
+    // Act
+    played.report(left_out(LeftOutEvent::Paused));
+    let state = played.session.state().clone();
+    let asked = played.list_frames(&json!([frame_json(10, "Shop.App.Cart.Total()", 22)]));
+    let frames = played.session.frames().clone();
+    let stepping = played.run(|session| session.step(DebugStepKind::Over));
+    let stepped = played.answer_next();
+    let has_run_on = played.session.state() == &DebugSessionState::Running;
+    played.report(left_out(LeftOutEvent::Paused));
+    let asked_again = played.list_frames(&json!([]));
+    let resuming = played.run(DebugSession::resume);
+    let resumed = played.answer_next();
+
+    // Assert
+    assert_eq!(state, paused_state(PauseReason::Unknown, None));
+    assert_eq!(asked, Some(AdapterRequest::StackTrace { thread_id: MAIN_THREAD, first_frame: 0, frame_limit: LISTED_FRAME_LIMIT }));
+    assert!(matches!(&frames, PausedFrames::Listed { frames, .. } if frames.len() == 1), "{frames:?}");
+    assert_eq!((stepping, has_run_on, resuming), (Ok(()), true, Ok(())));
+    assert!(asked_again.is_some() && matches!(stepped, Some(AdapterRequest::StepOver { thread_id: MAIN_THREAD })), "{stepped:?}");
+    assert_eq!(resumed, Some(AdapterRequest::Resume { thread_id: MAIN_THREAD }));
+    assert_eq!((played.session.state(), played.session.pause_count()), (&DebugSessionState::Running, 2));
+    let told_count = played.events.iter().filter(|event| matches!(event, DebugSessionEvent::MessageLeftOut { .. })).count();
+    assert_eq!(told_count, 1, "{:?}", played.events);
+}
+
+/// Covers DEBUGRUN-026 with DEBUGRUN-056: when no thread is known either, the pause says so in place of the frames, and Stop Debugging ends the session.
+#[test]
+fn handle_event_when_a_pause_was_left_out_and_no_thread_is_known_should_say_so() {
+    // Arrange
+    let mut played = PlayedSession::start_running().expect("the program runs");
+    played.report(DebugAdapterEvent::ThreadExited { thread_id: MAIN_THREAD });
+
+    // Act
+    played.report(left_out(LeftOutEvent::Paused));
+    let told = (played.session.state().clone(), played.session.frames().clone());
+    let stopping = played.session.stop();
+    played.take(stopping);
+
+    // Assert
+    assert_eq!(told, (paused_state(PauseReason::Unknown, None), PausedFrames::Refused { reason: NO_THREAD_REASON.to_owned() }));
+    assert_eq!((played.pending.len(), played.session.state()), (0, &DebugSessionState::Ended(DebugSessionEnd::Stopped)));
+}
+
+/// Covers DEBUGRUN-026: when the message that the program runs on was too long, the program runs on all the same.
+#[test]
+fn handle_event_when_the_running_on_was_left_out_should_be_running() {
+    // Arrange
+    let mut played = PlayedSession::start_paused().expect("the program pauses");
+
+    // Act
+    played.report(left_out(LeftOutEvent::Resumed));
+
+    // Assert
+    assert_eq!((played.session.state(), played.session.frames()), (&DebugSessionState::Running, &PausedFrames::Unknown));
+}
+
+/// Covers DEBUGRUN-026: when the message of the end or of the exit code was too long, the program has ended by itself. A code that was left out is told as
+/// none and never as 0, also when the debugger ends without saying that debugging is over.
+#[test]
+fn handle_event_when_the_end_was_left_out_should_end_the_session_as_exited() {
+    let gone = || DebugAdapterEvent::AdapterStopped { reason: "the debugger exited".to_owned() };
+    let cases = [
+        ("the end after a code", vec![DebugAdapterEvent::Exited { exit_code: 3 }, left_out(LeftOutEvent::Terminated)], Some(3)),
+        ("the end without a code", vec![left_out(LeftOutEvent::Terminated)], None),
+        ("the code", vec![left_out(LeftOutEvent::Exited), DebugAdapterEvent::Terminated], None),
+        ("the code, and the debugger ends", vec![left_out(LeftOutEvent::Exited), gone()], None),
+    ];
+
+    for (case, events, exit_code) in cases {
+        // Arrange
+        let mut played = PlayedSession::start_running().expect("the program runs");
+
+        // Act
+        events.into_iter().for_each(|event| played.report(event));
+
+        // Assert
+        assert_eq!(played.session.state(), &DebugSessionState::Ended(DebugSessionEnd::Exited { exit_code }), "case: {case}");
+    }
+}
+
+/// Covers DEBUGRUN-026 with DEBUGRUN-063: after a pause without a reason, which may have been at an exception that nothing handles, the 0 that the pinned
+/// debugger tells then is not passed on. Any other code is, and so is a 0 after another pause.
+#[test]
+fn handle_event_when_the_program_ends_after_a_pause_without_a_reason_should_not_tell_0() {
+    for (is_paused_again, told_code, expected) in [(false, 0, None), (false, 3, Some(3)), (true, 0, Some(0))] {
+        // Arrange
+        let mut played = PlayedSession::start_running().expect("the program runs");
+        played.report(left_out(LeftOutEvent::Paused));
+        if is_paused_again {
+            played.report(paused(PauseReason::Breakpoint, Some(MAIN_THREAD)));
+        }
+
+        // Act
+        played.report(DebugAdapterEvent::Resumed { thread_id: None });
+        played.report(DebugAdapterEvent::Exited { exit_code: told_code });
+        played.report(DebugAdapterEvent::Terminated);
+
+        // Assert
+        let end = DebugSessionState::Ended(DebugSessionEnd::Exited { exit_code: expected });
+        assert_eq!(played.session.state(), &end, "paused again: {is_paused_again}, code: {told_code}");
+    }
+}
+
+/// Covers DEBUGRUN-120 with DEBUGRUN-027 and VARIABLES-061: what was asked about variables is cancelled before the debugger is told the place, as before
+/// Continue, and when the debugger refuses to run on, whoever asked learns that it can be asked again.
+#[test]
+fn run_to_when_variables_were_asked_for_should_cancel_them_before_everything_else() {
+    // Arrange
+    let mut played = PlayedSession::start_paused().expect("the program pauses");
+    let locals = VariableSetId::from_reference(7).expect("a set has a number above zero");
+    let destination = RunDestination { source: SourceFile { name: "Cart.cs".to_owned(), path: "shop/Cart.cs".to_owned() }, line: 30, is_forced: false };
+
+    // Act
+    let asking = played.run(|session| session.list_variables(locals, 0, 100));
+    let running = played.run(|session| session.run_to(destination));
+    let requests: Vec<&'static str> = (0..3).filter_map(|_| played.receive()).map(|(_, request)| request.command()).collect();
+    let resumed = played.receive();
+    let refused = resumed.as_ref().and_then(|(sequence, request)| played.process.refuse(*sequence, request.command(), "not now").ok());
+    // The oldest answer is that of the variables, the next one that of the place, which stays open.
+    let cancelled = played.deliver();
+    played.pending.pop_front();
+    let taken = played.deliver();
+
+    // Assert
+    assert_eq!((asking, running), (Ok(()), Ok(())));
+    assert_eq!(requests, ["variables", "cancel", "setBreakpoints"]);
+    assert!(matches!(resumed, Some((_, AdapterRequest::Resume { .. }))), "{resumed:?}");
+    assert_eq!((refused, cancelled, taken), (Some(()), Some(()), Some(())));
+    assert!(played.events.contains(&DebugSessionEvent::VariablesCancelled), "{:?}", played.events);
 }
 
 /// Covers DEBUGRUN-056: when the debugger tells of a thread during a pause of which no thread was known, the frames of that thread are asked for, once. Until

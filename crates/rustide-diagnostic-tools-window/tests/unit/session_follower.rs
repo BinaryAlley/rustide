@@ -206,6 +206,7 @@ fn follow_when_the_program_pauses_should_name_the_reason() {
         (PauseReason::Breakpoint, "Breakpoint"),
         (PauseReason::Exception, "Stop at Exception"),
         (PauseReason::Requested, "Break All"),
+        (PauseReason::Unknown, "Pause"),
     ];
     for (reason, expected) in cases {
         // Arrange

@@ -177,6 +177,7 @@ impl SessionFollower {
             PauseReason::Breakpoint => PauseKind::Breakpoint,
             PauseReason::Exception => PauseKind::Exception,
             PauseReason::Requested => PauseKind::Requested,
+            PauseReason::Unknown => PauseKind::Unknown,
         };
         let pause = Pause { kind, place: None, thread: thread_id.and_then(|id| u64::try_from(id.get()).ok()) };
         self.tools.update(context, |tools, tools_context| {

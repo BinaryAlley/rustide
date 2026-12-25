@@ -230,8 +230,9 @@ The stages are shared by the three specs of this folder.
       That holds for an event without a name too.
     - **What the session takes from an event that is left out** (decision, 2026-12-25) is what its name alone tells, so
       that it believes nothing wrong:
-      - `stopped`, for which an exception with a very long text is enough: the program has paused, and the debugger did
-        not say why, nor in which thread. The frames are those of DEBUGRUN-056 for a pause without a thread. Continue, the
+      - `stopped`: the program has paused, and the debugger did not say why, nor in which thread. A debugger that writes
+        the text of an exception there can make it that long; the pinned one names only the type and the module (measured
+        2026-12-25). The frames are those of DEBUGRUN-056 for a pause without a thread. Continue, the
         steps and Stop Debugging work as at any other pause, and a place that the program was to run to is forgotten
         (DEBUGRUN-120).
       - `continued`: the program runs on. `terminated`: the session ends, as with a short one.

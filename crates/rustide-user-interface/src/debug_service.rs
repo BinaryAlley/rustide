@@ -969,6 +969,7 @@ const fn pause_reason_name(reason: PauseReason) -> &'static str {
         PauseReason::Exception => "exception",
         PauseReason::Requested => "break",
         PauseReason::Entry => "entry",
+        PauseReason::Unknown => "unknown",
     }
 }
 

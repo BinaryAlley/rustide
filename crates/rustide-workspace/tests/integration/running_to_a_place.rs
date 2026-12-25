@@ -3,9 +3,10 @@
 
 use rustide_debug_adapter::{AdapterRequest, BreakpointLine, ExceptionBreaks, ExceptionSelection, PauseReason, SourceFile, fixtures::FakeDebugAdapter};
 use rustide_workspace::{
-    BreakpointExpression, BreakpointId, BreakpointSettings, DebugSession, DebugSessionError, DebugSessionState, ExpressionKind, LineBreakpoint, RunDestination,
-    fixtures::plain_breakpoints,
+    BreakpointExpression, BreakpointId, BreakpointSettings, DebugSession, DebugSessionError, DebugSessionState, ExpressionKind, LineBreakpoint, PausedFrames,
+    RunDestination, fixtures::plain_breakpoints,
 };
+use serde_json::json;
 
 use crate::{
     breakpoint_settings::{CART, DebuggedCart, LINE, frames_at, is_paused, launch},
@@ -114,6 +115,33 @@ fn run_to_when_the_program_pauses_elsewhere_should_forget_the_place() {
         // Assert
         assert_eq!((has_run, reason), (true, Some(expected)), "the debugger said {said}");
         assert_eq!(told_times(&cart, 3).last(), Some(&vec![plain(LINE)]), "the debugger said {said}");
+    }
+}
+
+/// Covers DEBUGRUN-120 with DEBUGRUN-056 and DEBUGRUN-026: a pause that names no thread, while none is known, takes the place away like any other, also when
+/// all that is known of it is that its message was too long. The breakpoints and exceptions of the user are back then.
+#[test]
+fn run_to_when_the_program_pauses_without_a_thread_should_forget_the_place() {
+    let too_long = "a".repeat(17_000_000);
+    for (case, text, expected) in [("no thread", "", PauseReason::Requested), ("a message that is too long", too_long.as_str(), PauseReason::Unknown)] {
+        // Arrange
+        let mut cart = paused_cart(BreakpointSettings::default()).expect("the program comes to its breakpoint");
+        let set = cart.driven.session.set_exception_breaks(at_thrown(ExceptionSelection::All));
+        cart.driven.take(set);
+        let has_run = run_to(&mut cart, forced(PLACE));
+
+        // Act
+        cart.program.report("thread", json!({"reason": "exited", "threadId": 1}));
+        cart.program.report("stopped", json!({"reason": "pause", "text": text, "allThreadsStopped": true}));
+        let has_paused = cart.driven.drive_until(is_paused);
+
+        // Assert
+        assert_eq!((has_run, has_paused, pause_reason(&cart.driven.session)), (true, true, Some(expected)), "case: {case}");
+        assert!(matches!(cart.driven.session.frames(), PausedFrames::Refused { .. }), "case: {case}: {:?}", cart.driven.session.frames());
+        assert_eq!(told_times(&cart, 3), [vec![plain(LINE)], vec![plain(PLACE)], vec![plain(LINE)]], "case: {case}");
+        let chosen = AdapterRequest::set_exception_breakpoints(&at_thrown(ExceptionSelection::All));
+        let is_told_again = || cart.program.requests().iter().filter(|request| **request == chosen).count() == 2;
+        assert!(cart.driven.fake_adapter.wait_until(is_told_again), "case: {case}: {:?}", cart.program.requests());
     }
 }
 

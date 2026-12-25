@@ -10,7 +10,7 @@ use std::{
 use async_channel::Receiver;
 use rustide_debug_adapter::{
     AdapterBreakpointId, AdapterRequest, AdapterResponse, BreakpointStatus, CallFrame, CallFrameId, DebugAdapterClient, DebugAdapterError, DebugAdapterEvent,
-    DebuggedThreadId, ExceptionBreaks, LaunchRequest, OutputCategory, PauseReason, SourceFile, ThrownException, VariableSetId,
+    DebuggedThreadId, ExceptionBreaks, LaunchRequest, LeftOutEvent, OutputCategory, PauseReason, SourceFile, ThrownException, VariableSetId,
 };
 
 use crate::{
@@ -111,8 +111,10 @@ pub struct DebugSession {
     is_pause_wanted: bool,
     /// The exceptions that the program is to pause at, once they were chosen (DEBUGRUN-065).
     exception_breaks: Option<ExceptionBreaks>,
-    /// The exit code of the program, once the debugger told it.
-    exit_code: Option<i64>,
+    /// How the program ended, once the debugger has told that it did.
+    program_exit: Option<ProgramExit>,
+    /// Why the program paused the last time, also once it runs on.
+    last_pause_reason: Option<PauseReason>,
     /// Whether the debugger was asked to let the program run on or take a step, and has neither answered nor said that the program runs.
     is_resuming: bool,
     /// When the debugger was asked to let the program run on or take a step, until the program has paused again or the debugger has refused.
@@ -121,6 +123,13 @@ pub struct DebugSession {
     elapsed_time: Option<Duration>,
     /// What the program has written since its last line end, until it is handed on.
     unfinished_output: UnfinishedOutput,
+}
+
+/// The end of the program, as the debugger told it.
+#[derive(Debug, Clone, Copy)]
+struct ProgramExit {
+    /// The exit code; `None` when the message was too long to be read (DEBUGRUN-026).
+    code: Option<i64>,
 }
 
 impl DebugSession {
@@ -157,7 +166,8 @@ impl DebugSession {
             step_goal: None,
             is_pause_wanted: false,
             exception_breaks: None,
-            exit_code: None,
+            program_exit: None,
+            last_pause_reason: None,
             is_resuming: false,
             asked_to_run_at: None,
             elapsed_time: None,
@@ -391,14 +401,9 @@ impl DebugSession {
                 self.rebind(status.id, BreakpointBinding::NotBound { reason: "The debugger dropped the breakpoint.".to_owned() }, &mut step);
             }
             DebugAdapterEvent::Output { category, text } => self.take_output(category, &text, &mut step),
-            DebugAdapterEvent::Exited { exit_code } => self.exit_code = Some(exit_code),
+            DebugAdapterEvent::Exited { exit_code } => self.program_exit = Some(ProgramExit { code: Some(exit_code) }),
             DebugAdapterEvent::Terminated => self.end(self.exited(), &mut step),
-            DebugAdapterEvent::MessageLeftOut { length } => {
-                if self.left_out_length.is_none() {
-                    self.left_out_length = Some(length);
-                    step.events.push(DebugSessionEvent::MessageLeftOut { length });
-                }
-            }
+            DebugAdapterEvent::MessageLeftOut { length, event } => self.take_left_out(length, event, &mut step),
             DebugAdapterEvent::AdapterStopped { reason } => self.fail(&reason, &mut step),
         }
         step
@@ -451,10 +456,7 @@ impl DebugSession {
         let thread_id = self.thread_to_run_by()?;
         let mut step = DebugSessionStep::default();
         let has_cancelled = self.cancel_variables();
-        self.step_goal = None;
-        self.ask(AdapterRequest::Resume { thread_id }, AnswerPurpose::Resuming { pause_count: self.pause_count, has_cancelled }, &mut step);
-        self.is_resuming = true;
-        self.asked_to_run_at = Some(Instant::now());
+        self.ask_to_run_on(thread_id, has_cancelled, &mut step);
         Ok(step)
     }
 
@@ -466,11 +468,10 @@ impl DebugSession {
     ///
     /// Returns what [`Self::resume`] returns in the same cases. Nothing changes then.
     pub fn run_to(&mut self, destination: RunDestination) -> Result<DebugSessionStep, DebugSessionError> {
-        self.thread_to_run_by()?;
+        let thread_id = self.thread_to_run_by()?;
+        let has_cancelled = self.cancel_variables();
         let mut step = self.set_destination(destination);
-        let resumed = self.resume()?;
-        step.pending.extend(resumed.pending);
-        step.events.extend(resumed.events);
+        self.ask_to_run_on(thread_id, has_cancelled, &mut step);
         Ok(step)
     }
 
@@ -817,7 +818,8 @@ impl DebugSession {
         self.process_id = None;
         self.threads.clear();
         self.pause_count = 0;
-        self.exit_code = None;
+        self.program_exit = None;
+        self.last_pause_reason = None;
         self.unhandled_exception = None;
         self.ask(AdapterRequest::Launch(launch), AnswerPurpose::Launching, step);
         step.events.push(DebugSessionEvent::StateChanged);
@@ -926,6 +928,30 @@ impl DebugSession {
         step.held_output = self.unfinished_output.is_held(category).then_some(category);
     }
 
+    /// Asks the debugger to let the paused program run on, by `thread_id`. `has_cancelled` says whether requests about variables were cancelled for that.
+    fn ask_to_run_on(&mut self, thread_id: DebuggedThreadId, has_cancelled: bool, step: &mut DebugSessionStep) {
+        self.step_goal = None;
+        self.ask(AdapterRequest::Resume { thread_id }, AnswerPurpose::Resuming { pause_count: self.pause_count, has_cancelled }, step);
+        self.is_resuming = true;
+        self.asked_to_run_at = Some(Instant::now());
+    }
+
+    /// Takes what is known of `event`, whose message of `length` bytes was too long to be kept: the program has paused, runs on or has ended all the same. The
+    /// first such message of the session is told (DEBUGRUN-026).
+    fn take_left_out(&mut self, length: u64, event: LeftOutEvent, step: &mut DebugSessionStep) {
+        if self.left_out_length.is_none() {
+            self.left_out_length = Some(length);
+            step.events.push(DebugSessionEvent::MessageLeftOut { length });
+        }
+        match event {
+            LeftOutEvent::Paused => self.take_stop(DebuggerStop { reason: PauseReason::Unknown, thread_id: None, text: None }, step),
+            LeftOutEvent::Resumed => self.run_on(step),
+            LeftOutEvent::Exited => self.program_exit = Some(ProgramExit { code: None }),
+            LeftOutEvent::Terminated => self.end(self.exited(), step),
+            LeftOutEvent::Other => {}
+        }
+    }
+
     /// Ends the session because the debugger stopped, for `reason`, which can hold words of the debugger.
     fn fail(&mut self, reason: &str, step: &mut DebugSessionStep) {
         self.end_as_failed(in_one_line(reason), step);
@@ -934,7 +960,7 @@ impl DebugSession {
     /// Ends the session because the debugger stopped or refused the program, for `reason`, in which the words of the debugger are one short line
     /// (DEBUGRUN-083). When the program had ended by then, it ended by itself; when the debugger was never handed the program, it was not started.
     fn end_as_failed(&mut self, reason: String, step: &mut DebugSessionStep) {
-        let end = match self.exit_code {
+        let end = match self.program_exit {
             _ if !self.has_begun() => DebugSessionEnd::DebuggerNotStarted { reason },
             Some(_) => self.exited(),
             None => DebugSessionEnd::DebuggerFailed { reason },
@@ -943,10 +969,11 @@ impl DebugSession {
     }
 
     /// Returns the end of a program that ended by itself. The pinned debugger tells the exit code 0 for a program that an unhandled exception ended, so a 0 is
-    /// not passed on after one: it would make a crash look like a success (DEBUGRUN-063).
+    /// not passed on after one: it would make a crash look like a success (DEBUGRUN-063). A last pause without a reason may have been at one (DEBUGRUN-026).
     fn exited(&self) -> DebugSessionEnd {
-        let is_made_up = |code: &i64| *code == 0 && self.unhandled_exception.is_some();
-        DebugSessionEnd::Exited { exit_code: self.exit_code.filter(|code| !is_made_up(code)) }
+        let may_have_crashed = self.unhandled_exception.is_some() || self.last_pause_reason == Some(PauseReason::Unknown);
+        let told_code = self.program_exit.and_then(|exit| exit.code);
+        DebugSessionEnd::Exited { exit_code: told_code.filter(|code| *code != 0 || !may_have_crashed) }
     }
 
     /// Ends the session as `end` says, unless it has ended: hands on what was left of the lines that were being written, and ends the debugger with
@@ -990,7 +1017,7 @@ impl DebugSession {
         let is_undecided = match stopped.reason {
             PauseReason::Breakpoint => self.can_go_on_by_itself(),
             PauseReason::Step => self.step_goal.is_some_and(StepGoal::is_way_back),
-            PauseReason::Exception | PauseReason::Requested | PauseReason::Entry => false,
+            PauseReason::Exception | PauseReason::Requested | PauseReason::Entry | PauseReason::Unknown => false,
         };
         match stopped.thread_id.or_else(|| self.threads.first().copied()) {
             Some(thread_id) if is_undecided => self.find_place(stopped, thread_id, step),
@@ -1005,6 +1032,7 @@ impl DebugSession {
         self.pause_count = self.pause_count.saturating_add(1);
         self.is_resuming = false;
         self.is_pause_wanted = false;
+        self.last_pause_reason = Some(reason);
         self.state = DebugSessionState::Paused { reason, thread_id, text };
         step.events.push(DebugSessionEvent::StateChanged);
         self.leave_pause(step);
