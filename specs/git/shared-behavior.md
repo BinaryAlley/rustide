@@ -436,7 +436,9 @@ All of this is a decision of 2026-12-18.
   - **What was looked at is what counts** (decision, 2026-12-25). Git is told to take the hooks of that operation from
     the folder that was found, so that a configuration file or a link that changes meanwhile leads to no other hooks.
   - **An agent's answer** (decision, 2026-12-25) to a person's question is refused for this reason before anything is
-    saved, and the question is asked again, as GITBASE-085 says of a path that leads outside.
+    saved, and the question is asked again, as GITBASE-085 says of a path that leads outside. A question that came after
+    Git had refused something, such as a push or a checkout with changes in the way, is not asked again: the person runs
+    the command again.
   - People are not affected.
 - **GITBASE-102** (stage 1) — **An agent's operation that waits is checked again** (decision, 2026-12-25; MCPOPTIONS-041).
   When its turn comes, before a document is saved for it and before Git starts, everything is checked as if the agent ran
