@@ -81,6 +81,7 @@ mod undecided_versions;
 mod undo_redo;
 mod unfinished_saves;
 mod variables_and_agents;
+mod variables_from_a_hostile_debugger;
 mod variables_limits_shell;
 mod variables_of_paused_programs;
 mod view_submenus;
