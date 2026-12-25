@@ -65,6 +65,8 @@ Each requirement names its source: **observed** or **decision**.
     Files for "Save My Version". Cancel needs nothing. Without the permission the answer is refused, nothing is saved or closed, and the question stays.
   - The state `shell.question` lists these permissions at the answers, and says of each whether an agent may give it now (QUESTION-060). So both questions
     are kinds of their own: `documents.save-changes-before-closing-solution` and `documents.save-over-changes-before-closing-solution`.
+  - "Close" in the question about what documents keep nowhere else (MEMPROF-100) needs Open Solutions as well when the solution closes after it, beside
+    Delete Files. That question is no kind of its own there, so the state lists only Delete Files, and the refusal names Open Solutions.
   - When Open Solutions or MCP is switched off after the agent's answer, while the files are being written, nothing closes, and the status bar says why
     (MCPOPTIONS-066). What was written stays written.
   - The questions before a single document closes and before Rustide exits stay as they are: the first need no permission for closing, and the others need

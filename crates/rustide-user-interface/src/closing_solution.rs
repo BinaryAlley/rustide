@@ -3,12 +3,11 @@
 use std::path::PathBuf;
 
 use gpui::{App, Entity};
-use rustide_commands::CommandOrigin;
 use rustide_workspace::EvaluationWork;
 
 use crate::{
-    AgentPermissions, CommandDispatcher, DocumentWell, Evaluations, FileAccess, OPEN_SOLUTIONS, SolutionDocuments, SolutionService,
-    check_no_program_is_debugged, main_document_well, permission_refusal, saving_before_closing::Leaving, saving_documents::SavePurpose,
+    AgentPermissions, DocumentWell, Evaluations, FileAccess, OPEN_SOLUTIONS, SolutionDocuments, SolutionService, check_no_program_is_debugged,
+    main_document_well, saving_before_closing::Leaving, saving_documents::SavePurpose,
 };
 
 /// The solution that is to close, with what follows. The documents close with it, also those that are open without a solution.
@@ -93,24 +92,21 @@ impl ClosingSolution {
         self.solution.read(app).closing_count() == self.closing_count
     }
 
-    /// Checks that whoever things happen for now may have what follows. Opening a solution can run commands, so an agent that lets it go on needs what it needs
-    /// for opening it itself, whoever wanted it (RECENTSLN-012, QUESTION-062). Closing needs nothing more here: the answers say what they need.
+    /// Checks that whoever things happen for now may have what follows: an agent that lets it go on needs what it needs for closing the solution or opening the
+    /// next one itself, whoever wanted it (RECENTSLN-012, QUESTION-062). It is asked at the answer, and again when files were written or looked up after it.
     ///
     /// # Errors
     ///
     /// Returns the sentence for the agent that may not.
     pub(crate) fn check_may_go_on(&self, app: &App) -> Result<(), String> {
-        let Some(path) = &self.next else { return Ok(()) };
-        if matches!(CommandDispatcher::origin(app), CommandOrigin::Agent(_)) && !AgentPermissions::is_on(app, &OPEN_SOLUTIONS) {
-            return Err(permission_refusal(&OPEN_SOLUTIONS));
-        }
-        FileAccess::now(app).check(path, None)
+        AgentPermissions::check_going_on(app, &[&OPEN_SOLUTIONS])?;
+        self.next.as_ref().map_or(Ok(()), |path| FileAccess::now(app).check(path, None))
     }
 
     /// Returns what documents are saved for before this closes.
     pub(crate) fn save_purpose(&self) -> SavePurpose {
         let closing = self.clone();
-        SavePurpose::before(move |app| closing.check_may_go_on(app))
+        SavePurpose::closing_solution(move |app| closing.check_may_go_on(app))
     }
 
     /// Looks up on the disk, before anything closes, whether an agent that lets this go on may use the next solution, and returns whether it does

@@ -10,15 +10,15 @@ use gpui::{App, Entity, EntityId};
 use rustide_commands::{CommandError, CommandId, CommandOrigin};
 
 use crate::{
-    CommandDispatcher, DELETE_FILES, DISCARD_UNSAVED_WORK, DocumentEntry, DocumentError, DocumentWell, EXIT_RUSTIDE, ModalDialog, Question, QuestionAnswer,
-    QuestionItem, QuestionKind, QuestionService, StatusMessage,
+    CommandDispatcher, DELETE_FILES, DISCARD_UNSAVED_WORK, DocumentEntry, DocumentError, DocumentWell, EXIT_RUSTIDE, ModalDialog, OPEN_SOLUTIONS, Question,
+    QuestionAnswer, QuestionItem, QuestionKind, QuestionService, StatusMessage,
     changed_files::{changed_files, save_changed_files},
     closing_solution::ClosingSolution,
     document_commands::SAVED_MESSAGE,
     exiting::exit_rustide,
     options_window::OptionsWindow,
     saving_as::document_of,
-    saving_documents::{SAVE_OVER_CHANGES, SAVE_OVER_CHANGES_BEFORE_EXIT, SavePurpose, save_documents},
+    saving_documents::{SAVE_OVER_CHANGES, SAVE_OVER_CHANGES_BEFORE_CLOSING_SOLUTION, SAVE_OVER_CHANGES_BEFORE_EXIT, SavePurpose, save_documents},
 };
 
 /// The answer that saves the listed documents and goes on.
@@ -62,6 +62,18 @@ const SAVE_CHANGES_BEFORE_EXIT: QuestionKind = QuestionKind {
     answers: &[
         QuestionAnswer { permissions: &[&EXIT_RUSTIDE], ..SAVE },
         QuestionAnswer { permissions: &[&DISCARD_UNSAVED_WORK, &EXIT_RUSTIDE], ..DO_NOT_SAVE },
+        CANCEL,
+    ],
+    user_only: None,
+};
+
+/// Whether they are saved before the solution closes or another one opens, for which an agent needs Open Solutions, whoever wanted it (RECENTSLN-012).
+const SAVE_CHANGES_BEFORE_CLOSING_SOLUTION: QuestionKind = QuestionKind {
+    id: "documents.save-changes-before-closing-solution",
+    description: "Whether documents, and solution and project files, with unsaved changes are saved before the solution closes.",
+    answers: &[
+        QuestionAnswer { permissions: &[&OPEN_SOLUTIONS], ..SAVE },
+        QuestionAnswer { permissions: &[&DISCARD_UNSAVED_WORK, &OPEN_SOLUTIONS], ..DO_NOT_SAVE },
         CANCEL,
     ],
     user_only: None,
@@ -155,8 +167,12 @@ impl Unsaved {
 ///
 /// Returns [`CommandError::DuplicateId`] when one of them is already registered.
 pub(crate) fn register_saving_questions(app: &mut App) -> Result<(), CommandError> {
-    [SAVE_CHANGES, SAVE_CHANGES_BEFORE_EXIT, CHANGED_ON_DISK, SAVE_OVER_CHANGES, SAVE_OVER_CHANGES_BEFORE_EXIT, LOSE_BEFORE_CLOSING, LOSE_BEFORE_EXIT]
+    let of_unsaved_changes = [SAVE_CHANGES, SAVE_CHANGES_BEFORE_CLOSING_SOLUTION, SAVE_CHANGES_BEFORE_EXIT, CHANGED_ON_DISK];
+    let of_other_versions = [SAVE_OVER_CHANGES, SAVE_OVER_CHANGES_BEFORE_CLOSING_SOLUTION, SAVE_OVER_CHANGES_BEFORE_EXIT];
+    of_unsaved_changes
         .into_iter()
+        .chain(of_other_versions)
+        .chain([LOSE_BEFORE_CLOSING, LOSE_BEFORE_EXIT])
         .try_for_each(|kind| QuestionService::register(app, kind).map_err(|_| CommandError::DuplicateId { id: CommandId::new(kind.id) }))
 }
 
@@ -285,7 +301,8 @@ impl Leaving {
         QuestionService::check_can_ask(app).map_err(|error| error.to_string())?;
         unsaved.check_access(app)?;
         let kind = match &self.left {
-            Left::Document(_) | Left::Solution(_) => SAVE_CHANGES,
+            Left::Document(_) => SAVE_CHANGES,
+            Left::Solution(_) => SAVE_CHANGES_BEFORE_CLOSING_SOLUTION,
             Left::Rustide => SAVE_CHANGES_BEFORE_EXIT,
         };
         let question = Question {
@@ -416,9 +433,10 @@ impl Leaving {
         .detach();
     }
 
-    /// Does what [`Leaving::leave_or_ask`] does where no command is there to say that it could not ask; the status bar says it then.
+    /// Does what [`Leaving::leave_or_ask`] does where no command is there to say that it could not ask; the status bar says it then. This is for what comes
+    /// after an answer, a save or a look at the disk, so an agent has to be allowed still to have it (RECENTSLN-012, MCPOPTIONS-066).
     pub(crate) fn leave_or_show_why_not(self, app: &mut App) {
-        if let Err(message) = self.leave_or_ask(app) {
+        if let Err(message) = self.check_may_go_on(app).and_then(|()| self.leave_or_ask(app)) {
             StatusMessage::set(app, message);
         }
     }
@@ -453,7 +471,7 @@ impl Leaving {
         let Left::Solution(closing) = &self.left else { return };
         if self.unsaved(app).paths() != *expected || self.losses(app) != losses {
             self.leave_or_show_why_not(app);
-        } else if let Err(message) = closing.leave(&self.documents, app) {
+        } else if let Err(message) = closing.check_may_go_on(app).and_then(|()| closing.leave(&self.documents, app)) {
             StatusMessage::set(app, message);
         }
     }

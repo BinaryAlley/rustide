@@ -8,8 +8,8 @@ use rustide_commands::CommandOrigin;
 use rustide_workspace::FileFingerprint;
 
 use crate::{
-    CommandDispatcher, DELETE_FILES, DocumentEntry, DocumentSave, EXIT_RUSTIDE, Question, QuestionAnswer, QuestionError, QuestionId, QuestionKind,
-    QuestionService, SaveTarget,
+    CommandDispatcher, DELETE_FILES, DocumentEntry, DocumentSave, EXIT_RUSTIDE, OPEN_SOLUTIONS, Question, QuestionAnswer, QuestionError, QuestionId,
+    QuestionKind, QuestionService, SaveTarget,
     changed_on_disk::{item_for, load_replacing},
     document_commands::save_failure_message,
     saving_as::{choose_file, save_to_file},
@@ -37,6 +37,18 @@ pub(crate) const SAVE_OVER_CHANGES_BEFORE_EXIT: QuestionKind = QuestionKind {
     answers: &[
         QuestionAnswer { permissions: &[&DELETE_FILES, &EXIT_RUSTIDE], ..SAVE_MINE },
         QuestionAnswer { permissions: &[&crate::DISCARD_UNSAVED_WORK, &EXIT_RUSTIDE], ..LOAD_FROM_DISK },
+        SAVE_NOTHING,
+    ],
+    user_only: None,
+};
+
+/// The same before the solution closes or another one opens, for which an agent needs Open Solutions, whoever wanted it (RECENTSLN-012, OUTSIDE-103).
+pub(crate) const SAVE_OVER_CHANGES_BEFORE_CLOSING_SOLUTION: QuestionKind = QuestionKind {
+    id: "documents.save-over-changes-before-closing-solution",
+    description: "Which version of a file is kept when documents are saved before the solution closes and another program changed the file.",
+    answers: &[
+        QuestionAnswer { permissions: &[&DELETE_FILES, &OPEN_SOLUTIONS], ..SAVE_MINE },
+        QuestionAnswer { permissions: &[&crate::DISCARD_UNSAVED_WORK, &OPEN_SOLUTIONS], ..LOAD_FROM_DISK },
         SAVE_NOTHING,
     ],
     user_only: None,
@@ -70,6 +82,11 @@ impl SavePurpose {
     /// whom it would, and returns why that one may not have it, if so. What it must not do is what [`QuestionService`] says of a check.
     pub fn before(check: impl Fn(&mut App) -> Result<(), String> + 'static) -> Self {
         Self { kind: SAVE_OVER_CHANGES, go_on_check: Some(Rc::new(check)) }
+    }
+
+    /// The documents are saved before the solution closes or another one opens. `check` is what it is in [`Self::before`].
+    pub(crate) fn closing_solution(check: impl Fn(&mut App) -> Result<(), String> + 'static) -> Self {
+        Self { kind: SAVE_OVER_CHANGES_BEFORE_CLOSING_SOLUTION, ..Self::before(check) }
     }
 
     /// Returns whether something goes on once everything is saved, which one document that is not saved is enough to stop.

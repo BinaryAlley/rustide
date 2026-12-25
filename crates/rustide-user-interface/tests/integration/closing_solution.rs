@@ -11,7 +11,7 @@ use std::{
 use gpui::{AppContext as _, Task};
 use rustide_commands::{AgentPermission, CommandArguments, CommandId, CommandOrigin, CommandOutcome};
 use rustide_user_interface::{
-    ChangedFilesHook, CommandDispatcher, DISCARD_UNSAVED_WORK, DocumentEntry, OPEN_SOLUTIONS, SolutionService, StateRegistry,
+    ChangedFilesHook, CommandDispatcher, DELETE_FILES, DISCARD_UNSAVED_WORK, DocumentEntry, OPEN_SOLUTIONS, SolutionService, StateRegistry,
     fixtures::{switch_agent_permissions_on, switch_mcp},
     register_changed_files,
 };
@@ -140,6 +140,15 @@ impl Solutions {
         });
         self.shell.context.run_until_parked();
         outcome
+    }
+
+    /// Switches MCP and Open Solutions on in the user's settings, so that they stay on for what an agent's command or answer leaves for later, where it is
+    /// checked again (MCPOPTIONS-066).
+    fn leave_open_solutions_on(&self) {
+        self.shell.context.update(|app| {
+            switch_mcp(app, true);
+            switch_agent_permissions_on(app, &[OPEN_SOLUTIONS.name]);
+        });
     }
 
     /// Gives `answer` to the open question, as an agent that has the permissions `on`.
@@ -440,6 +449,27 @@ fn answer_question_when_changes_and_contents_would_be_lost_should_ask_about_one_
     }
 }
 
+/// Covers RECENTSLN-012 with MEMPROF-142 and QUESTION-062: a person closes the solution with a file that keeps something nowhere else. The answer that gives it
+/// up closes the solution, so an agent needs Open Solutions for it beside Delete Files; without it the question stays.
+#[test]
+fn answer_question_when_an_agent_gives_contents_up_before_the_solution_closes_should_need_open_solutions() {
+    // Arrange
+    let solutions = Solutions::new().expect("the solutions can be written");
+    solutions.open_view("heap", |view| (view.is_file, view.loss_on_closing) = (true, Some("2 snapshots")));
+    solutions.shell.run(CLOSE, &[]);
+    let asked = number(&solutions.shell);
+
+    // Act
+    let without = solutions.answer_as_agent(&[DELETE_FILES], "close");
+    let afterwards = (number(&solutions.shell), solutions.open_name(), tabs(&solutions.shell).len());
+    let with = solutions.answer_as_agent(&[DELETE_FILES, OPEN_SOLUTIONS], "close");
+
+    // Assert
+    assert!(matches!(&without, CommandOutcome::Failed { message } if message.contains(OPEN_SOLUTIONS.name)), "{without:?}");
+    assert_eq!(afterwards, (asked, Some("One".to_owned()), 1));
+    assert_eq!((with, solutions.open_name(), tabs(&solutions.shell).len()), (CommandOutcome::Completed, None, 0));
+}
+
 /// Covers MEMPROF-142, MEMPROF-143 and QUESTION-060: an agent that may not read a guarded title gets the title that stands for it, in the state and in the
 /// question about what would be lost, and no detail. A person and an agent with the permission get all of it.
 #[test]
@@ -602,6 +632,7 @@ fn answer_question_when_only_the_disk_shows_that_the_other_solution_is_outside_s
         solutions.shell.change(&document);
         solutions.shell.run(OPEN, &[("path", &files.path("Shop/Linked/Sample.slnx").to_string_lossy())]);
         let was_asked = !number(&solutions.shell).is_empty();
+        solutions.leave_open_solutions_on();
 
         // Act
         let outcome = solutions.answer_as_agent(&[DISCARD_UNSAVED_WORK, OPEN_SOLUTIONS], answer);
@@ -625,6 +656,7 @@ fn answer_question_when_a_document_is_changed_while_the_disk_is_asked_should_ask
     let [first, second] = ["One/a.txt", "One/b.txt"].map(|name| solutions.open_document(name));
     solutions.shell.change(&first);
     solutions.open_solution("One/Inner");
+    solutions.leave_open_solutions_on();
     let names = [DISCARD_UNSAVED_WORK.name, OPEN_SOLUTIONS.name].into();
     let arguments = CommandArguments::default().with("question", number(&solutions.shell)).with("answer", "dont-save");
     let answer = |app: &mut gpui::App| CommandDispatcher::run(CommandId::new("window.answer-question"), &arguments, app);
@@ -654,10 +686,7 @@ fn open_project_solution_when_an_agent_opens_one_of_the_same_folder_should_open_
             solutions.shell.change(&document);
         }
 
-        solutions.shell.context.update(|app| {
-            switch_mcp(app, true);
-            switch_agent_permissions_on(app, &[OPEN_SOLUTIONS.name]);
-        });
+        solutions.leave_open_solutions_on();
 
         // Act
         let outcome = solutions.run_as_agent(&[OPEN_SOLUTIONS], OPEN, &[("path", &solutions.path("One/Inner").to_string_lossy())]);
