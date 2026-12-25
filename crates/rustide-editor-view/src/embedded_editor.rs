@@ -617,9 +617,9 @@ impl EditorView {
     /// editor is the zoom of the pane that shows the embedded editor (SPLIT-022).
     pub(crate) fn fit_embedded(&mut self, metrics: &ThemeMetrics) {
         let Some(height) = self.embedding.slot.as_ref().map(|slot| slot.embedded.height) else { return };
-        let Some(zoom) = self.zoom_of_embedded_pane() else { return };
+        let Some(size) = self.row_size_of_embedded_pane() else { return };
         let Ok(model) = self.model_mut() else { return };
-        let rows = rows_to_hold(height, metrics, RowSize::new(zoom, model.settings().line_spacing));
+        let rows = rows_to_hold(height, metrics, size);
         if let Some((line, _)) = model.row_gap().filter(|(_, known)| *known != rows) {
             model.set_row_gap(Some((line, rows)));
             self.follow_rows();

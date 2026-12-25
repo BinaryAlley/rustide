@@ -19,7 +19,7 @@ use crate::{
     completion_commands::PATH_PARAMETER,
     editor_changes::{TopLine, line_now},
     editor_commands::document_editor,
-    editor_geometry::EditorGeometry,
+    editor_geometry::{EditorGeometry, RowSize},
     editor_navigation::NavigationReport,
     editor_view::{PlaceToShow, rows_of_page, selections_state, whole_rows_in},
     go_to_line::register_for_document_editor,
@@ -344,11 +344,12 @@ impl EditorView {
         }
     }
 
-    /// Returns the zoom of the pane that shows the editor embedded in this one, which is the zoom that the rows of its room are counted at (PEEK-004,
-    /// SPLIT-022): that of the editor while it is one pane, and `None` while its text is not open.
-    pub(crate) fn zoom_of_embedded_pane(&self) -> Option<ZoomLevel> {
-        let own = self.model()?.zoom();
-        Some(self.split.as_ref().filter(|split| split.embedded_in != split.held()).map_or(own, |split| split.kept.view.zoom))
+    /// Returns the size of the rows in the pane that shows the editor embedded in this one, in which the rows of its room are counted (PEEK-004, SPLIT-022,
+    /// LINESPACE-002): with the zoom of that pane, or of the editor while it is one pane. It is `None` while its text is not open.
+    pub(crate) fn row_size_of_embedded_pane(&self) -> Option<RowSize> {
+        let model = self.model()?;
+        let zoom = self.split.as_ref().filter(|split| split.embedded_in != split.held()).map_or_else(|| model.zoom(), |split| split.kept.view.zoom);
+        Some(RowSize::new(zoom, model.settings().line_spacing))
     }
 
     /// Returns where the text area of the pane was drawn last that shows the editor embedded in this one: that of the editor while it is one pane.

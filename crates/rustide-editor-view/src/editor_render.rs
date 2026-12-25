@@ -49,15 +49,9 @@ impl EditorView {
         let snapshot = model.snapshot();
         let geometry = self.geometry_of(model, &theme.metrics, cell_width);
         let scroll_bar_width = theme.metrics.editor_scroll_bar_width.get();
-        let size_now = self.text_area_size(theme, window);
-        let viewport =
-            Viewport { scroll_top: self.scroll_top, scroll_left: self.scroll_left, width: f32::from(size_now.width), height: f32::from(size_now.height) };
-        let mut frame = EditorFrame::build(model, &geometry, viewport);
-        if !self.followed_settings.is_on(EditorSwitch::HighlightCurrentLine) {
-            frame.caret_line_top = None;
-        }
-        let display = model.outlining().display_map();
-        let caret_row = display.row_of_line(snapshot.line_of(model.selection().head));
+        let viewport = self.viewport(theme, window);
+        let frame = self.frame_of(model, &geometry, viewport);
+        let caret_row = model.outlining().display_map().row_of_line(snapshot.line_of(model.selection().head));
         let metrics = &theme.metrics;
         let scroll_arrows = self.vertical_arrows(metrics, context);
         let scroll_bar_rows = (geometry.rows_in(viewport.height), scroll_arrows.track(viewport.height).length);
@@ -104,6 +98,21 @@ impl EditorView {
         let paint = Rc::new(self.with_sticky_lines(paint, model, viewport, theme));
         let over_text = self.render_over_text(model, &paint, theme, window, context);
         self.render_text_container(paint, scroll_bar_width, mark_tooltips, over_text, context)
+    }
+
+    /// Returns the part of the text that the text area shows now, and how large that area is.
+    fn viewport(&self, theme: &Theme, window: &Window) -> Viewport {
+        let size = self.text_area_size(theme, window);
+        Viewport { scroll_top: self.scroll_top, scroll_left: self.scroll_left, width: f32::from(size.width), height: f32::from(size.height) }
+    }
+
+    /// Returns what of `model` is in `viewport`, with the line of the caret marked only while the setting for that is on.
+    fn frame_of(&self, model: &EditorModel, geometry: &EditorGeometry, viewport: Viewport) -> EditorFrame {
+        let mut frame = EditorFrame::build(model, geometry, viewport);
+        if !self.followed_settings.is_on(EditorSwitch::HighlightCurrentLine) {
+            frame.caret_line_top = None;
+        }
+        frame
     }
 
     /// Returns what lies over the text canvas, from the lowest to the uppermost: icons, the notes behind lines, the marked block, the arrows of the scroll bar,
@@ -198,6 +207,7 @@ impl EditorView {
         } else {
             Vec::new()
         };
+        let layout = ScrollBarLayout { rows: display.row_count().max(1), visible, track, minimum: metrics.editor_change_mark_scroll_min_height.get() };
         let scroll_bar = self.change_tracking.scroll_bar_marks(display, model.snapshot().line_count(), layout);
         let tooltips = change_mark_tooltips(&marks, geometry);
         (marks, scroll_bar, tooltips)
