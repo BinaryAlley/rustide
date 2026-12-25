@@ -167,7 +167,8 @@ On the wire the names of the two notifications end like those of all others: `re
     white space at its beginning, in parts, and `codeStart` and `codeEnd` are where the name stands in it, in UTF-16 code units.
   - A line of more than 1,000 code units is told as the 1,000 around the name. That counts after the white space at its beginning is gone, and never cuts a character in two (decision, 2026-12-25).
 - **FINDREF-026** — **Batches.** One holds at most 200 places, and is sent when it is full or 200 ms after its first place. At most 4 may be under way: the frontend says with
-  `referencesTaken` (`requestId` and `batchCount`, as `buildOutputTaken` has them) how many it has taken, and until then the host holds back and does not search on. No batch
+  `referencesTaken` (`requestId` and `batchCount`, as `buildOutputTaken` has them) how many it has taken, and until then the host holds back: it describes and sends nothing. The search of Roslyn cannot
+  be paused; what it finds meanwhile waits in a compact form, up to the limit of FINDREF-027 (decision, 2026-12-25). No batch
   comes after the response.
 - **FINDREF-027** — `findReferencesResponse` has `requestId` and an `outcome`, whose `kind` is `completed` with `symbol` (its short name, empty where no symbol is at the
   position) and `hasMore`, `cancelled`, or `failed` with a `message`. After 100,000 places the host stops and says `hasMore`, which is false when there are exactly that many. A version that the host does not have or a
