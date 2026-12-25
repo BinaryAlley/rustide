@@ -2,7 +2,7 @@
 
 use std::fs;
 
-use rustide_text::EncodingDetection;
+use rustide_text::{EncodingDetection, TextEncoding};
 
 use crate::{
     RepositoryPath, RepositoryReader,
@@ -151,5 +151,24 @@ fn parse_tree_entry_when_a_record_is_not_an_entry_should_return_none() {
 
         // Assert
         assert!(entry.is_none(), "case: {raw:?}");
+    }
+}
+
+/// Covers ENCODING-020 and ENCODING-021: the committed version of a JSON file is read as the document is, whatever the encoding of the system is.
+#[test]
+fn read_when_the_format_says_the_encoding_should_read_the_version_as_a_document_does() {
+    // Arrange
+    let repository = TestRepository::new().expect("git works");
+    let detection = EncodingDetection::new(TextEncoding::of_code_page(1252), false);
+    for (name, expected) in [("notes.json", "\u{e9}\n"), ("notes.txt", "\u{c3}\u{a9}\n")] {
+        repository.commit_file(name, "\u{e9}\n").expect("the file is committed");
+        let commit = repository.git(["rev-parse", "HEAD"]).expect("git works");
+        let path = RepositoryPath::from_bytes(name.as_bytes().to_vec());
+
+        // Act
+        let text = read(&repository.program(), &repository.folder(), &commit, (&path, detection));
+
+        // Assert
+        assert_eq!(text.as_deref(), Some(expected), "{name}");
     }
 }

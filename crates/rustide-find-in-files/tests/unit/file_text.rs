@@ -2,7 +2,7 @@
 
 use std::fs;
 
-use rustide_text::EncodingDetection;
+use rustide_text::{EncodingDetection, TextEncoding};
 use tempfile::TempDir;
 
 use crate::file_text::FileText;
@@ -36,4 +36,22 @@ fn read_when_called_should_tell_texts_from_binary_files_and_unread_ones() {
     }
     assert!(matches!(FileText::read(folder.path(), EncodingDetection::default()), FileText::Unread(_)), "a folder is no text");
     assert!(matches!(FileText::read(&folder.path().join("gone"), EncodingDetection::default()), FileText::Unread(_)), "a file that is gone is no text");
+}
+
+/// Covers ENCODING-020 and ENCODING-021: a search finds in a JSON file what a document has, whatever the encoding of the system is.
+#[test]
+fn read_when_the_format_says_the_encoding_should_read_the_file_as_a_document_does() {
+    let detection = EncodingDetection::new(TextEncoding::of_code_page(1252), false);
+    for (name, expected) in [("notes.json", "\u{e9}"), ("notes.txt", "\u{c3}\u{a9}")] {
+        // Arrange
+        let folder = tempfile::tempdir().expect("a temporary folder can be created");
+        let path = folder.path().join(name);
+        fs::write(&path, b"\xC3\xA9").expect("the file can be written");
+
+        // Act
+        let read = FileText::read(&path, detection);
+
+        // Assert
+        assert_eq!(read, FileText::Text(expected.to_owned()), "{name}");
+    }
 }

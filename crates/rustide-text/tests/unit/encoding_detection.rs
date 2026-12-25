@@ -1,5 +1,7 @@
 //! Unit tests for [`EncodingDetection`].
 
+use std::path::Path;
+
 use proptest::{
     collection,
     prelude::{any, prop_assert, prop_assert_eq, proptest},
@@ -148,6 +150,74 @@ proptest! {
             let looks_like_another_file = bytes.contains(&0) || [&[0xEF, 0xBB, 0xBF][..], &[0xFF, 0xFE], &[0xFE, 0xFF]].iter().any(|mark| bytes.starts_with(mark));
             let read = EncodingDetection::new(system, false).decode(&bytes);
             prop_assert!(looks_like_another_file || read.is_ok_and(|decoded| decoded.text == text));
+        }
+    }
+}
+
+/// Covers ENCODING-021: a file whose format says its encoding is read in that, with the option on and off, and the name's letter case does not matter.
+#[test]
+fn decode_file_when_the_format_says_the_encoding_should_follow_it() {
+    let declared = |label: &str| [format!("<?xml version='1.0' encoding = '{label}'?>").as_bytes(), &[ACCENT]].concat();
+    let cyrillic = TextEncoding::of_code_page(1251);
+    let cases = [
+        ("a.json", vec![0xC3, 0xA9], Ok(TextEncoding::Utf8)),
+        ("A.JSON", vec![0xC3, 0xA9], Ok(TextEncoding::Utf8)),
+        ("a.json", vec![ACCENT], Err(TextError::InvalidUtf8 { offset: ByteOffset::new(0) })),
+        ("a.fsproj", vec![0xC3, 0xA9], Ok(TextEncoding::Utf8)),
+        ("a.slnx", vec![0xC3, 0xA9], Ok(TextEncoding::Utf8)),
+        ("a.xml", vec![0xEF, 0xBB, 0xBF, 0xC3, 0xA9], Ok(TextEncoding::Utf8WithByteOrderMark)),
+        ("a.xml", declared("windows-1251"), Ok(cyrillic)),
+        ("a.xml", declared("ISO-8859-1"), Ok(western())),
+        ("a.unknown", declared("windows-1251"), Ok(cyrillic)),
+        ("a.xml", declared("utf-8"), Err(TextError::InvalidUtf8 { offset: ByteOffset::new(40) })),
+        ("a.xml", b"<?xml version='1.0' encoding='utf-16'?>".to_vec(), Ok(TextEncoding::Utf8)),
+        ("a.xml", b"<?xml version='1.0' encoding='nonsense'?>".to_vec(), Ok(TextEncoding::Utf8)),
+        ("a.xml", b"<?xml encoding='windows-1251".to_vec(), Ok(TextEncoding::Utf8)),
+        ("a.xml", b"<?xml encoding=?>".to_vec(), Ok(TextEncoding::Utf8)),
+        ("a.txt", vec![ACCENT], Ok(western())),
+        ("json", vec![ACCENT], Ok(western())),
+    ];
+    for (name, bytes, expected) in cases {
+        for detects_utf8 in [true, false] {
+            // Act
+            let decoded = EncodingDetection::new(western(), detects_utf8).decode_file(Path::new(name), &bytes);
+
+            // Assert
+            assert_eq!(decoded.map(|read| read.encoding), expected, "{name}, {bytes:?}, detects UTF-8: {detects_utf8}");
+        }
+    }
+}
+
+/// Covers ENCODING-023: a new file gets a signature only when it would be read as something else without one.
+#[test]
+fn encoding_of_new_file_when_utf8_is_not_detected_should_sign_other_characters() {
+    for (detects_utf8, text, expected) in [
+        (false, "caf\u{e9}", TextEncoding::Utf8WithByteOrderMark),
+        (false, "cafe", TextEncoding::Utf8),
+        (false, "", TextEncoding::Utf8),
+        (true, "caf\u{e9}", TextEncoding::Utf8),
+    ] {
+        // Act
+        let encoding = EncodingDetection::new(western(), detects_utf8).encoding_of_new_file(text);
+
+        // Assert
+        assert_eq!(encoding, expected, "{text:?}, detects UTF-8: {detects_utf8}");
+    }
+}
+
+proptest! {
+    /// Hostile input: whatever stands in a declaration, reading the file ends and keeps its bytes.
+    #[test]
+    fn decode_file_when_the_declaration_is_any_should_read_what_can_be_written_again(rest in collection::vec(any::<u8>(), 0..60), label in "[ -~]{0,20}") {
+        // Arrange
+        let bytes = [format!("<?xml encoding='{label}'?>").as_bytes(), &rest].concat();
+
+        // Act
+        let decoded = EncodingDetection::new(western(), true).decode_file(Path::new("a.xml"), &bytes);
+
+        // Assert
+        if let Ok(read) = decoded {
+            prop_assert_eq!(read.encoding.try_encode(&read.text), Ok(bytes));
         }
     }
 }

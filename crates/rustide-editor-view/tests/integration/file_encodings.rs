@@ -236,3 +236,28 @@ fn peek_definition_when_the_file_is_in_the_code_page_should_show_its_text() {
     assert!(text.contains("class Target {}"), "{shown}");
     assert_eq!(shown.pointer("/editor/status"), Some(&json!("ready")), "{shown}");
 }
+
+/// Covers ENCODING-021: a document in a format that says its encoding is read in that, whatever the system and the option are.
+#[test]
+fn open_file_when_the_format_says_the_encoding_should_not_take_that_of_the_system() {
+    let cases: [(&str, &[u8], &str, &str); 7] = [
+        ("notes.json", b"\"caf\xC3\xA9\"", "\"caf\u{e9}\"", "UTF-8"),
+        ("notes.xml", b"<a>\xC3\xA9</a>", "<a>\u{e9}</a>", "UTF-8"),
+        ("Shop.csproj", b"<Project>\xC3\xA9</Project>", "<Project>\u{e9}</Project>", "UTF-8"),
+        ("Shop.sln", b"# \xC3\xA9", "# \u{e9}", "UTF-8"),
+        ("western.xml", b"<?xml version=\"1.0\" encoding=\"windows-1252\"?>\xE9", "<?xml version=\"1.0\" encoding=\"windows-1252\"?>\u{e9}", "windows-1252"),
+        ("signed.json", b"\xEF\xBB\xBF\"\xC3\xA9\"", "\"\u{e9}\"", "UTF-8 with BOM"),
+        ("notes.txt", b"\xC3\xA9", "\u{413}\u{a9}", "windows-1251"),
+    ];
+    for (name, bytes, text, encoding_name) in cases {
+        // Arrange
+        let fixture = fixture_with(1251, false).expect("the shell can be set up");
+        let path = fixture.file(name, bytes).expect("the file can be written");
+
+        // Act
+        open(&fixture, &path);
+
+        // Assert
+        assert_eq!((fixture.text().as_str(), encoding(&fixture).as_str()), (text, encoding_name), "{name}");
+    }
+}

@@ -1,8 +1,8 @@
 //! The [`CodePage`] type.
 
 use encoding_rs::{
-    BIG5, EUC_KR, EncoderResult, Encoding, GBK, SHIFT_JIS, WINDOWS_874, WINDOWS_1250, WINDOWS_1251, WINDOWS_1252, WINDOWS_1253, WINDOWS_1254, WINDOWS_1255,
-    WINDOWS_1256, WINDOWS_1257, WINDOWS_1258,
+    BIG5, EUC_KR, EncoderResult, Encoding, GBK, SHIFT_JIS, UTF_8, WINDOWS_874, WINDOWS_1250, WINDOWS_1251, WINDOWS_1252, WINDOWS_1253, WINDOWS_1254,
+    WINDOWS_1255, WINDOWS_1256, WINDOWS_1257, WINDOWS_1258,
 };
 
 use crate::{LineIndex, TextError};
@@ -32,6 +32,12 @@ impl CodePage {
             _ => return None,
         };
         Some(Self(encoding))
+    }
+
+    /// Returns the encoding that `label` names in an XML declaration, such as "iso-8859-1", or `None` for one that is not known, for UTF-8, and for those in
+    /// which the declaration itself could not be read as ASCII.
+    pub(crate) fn of_label(label: &str) -> Option<Self> {
+        Encoding::for_label(label.as_bytes()).filter(|encoding| encoding.is_ascii_compatible() && *encoding != UTF_8).map(Self)
     }
 
     /// Returns its name, such as "windows-1252".

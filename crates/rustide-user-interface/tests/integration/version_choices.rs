@@ -354,3 +354,18 @@ fn report_when_the_file_is_as_before_the_save_by_then_should_finish_it_without_a
     assert_eq!((note.results(), note.document().0.as_str()), (vec![json!("finished")], SAVED));
     assert_eq!(fs::read_to_string(&note.path).ok().as_deref(), Some(SAVED));
 }
+
+/// Covers ENCODING-020 and ENCODING-021: a version whose XML declaration names an encoding is compared in that, as the document reads its file.
+#[test]
+fn answer_question_when_the_chosen_version_declares_its_encoding_should_show_its_text() {
+    // Arrange
+    let note = NoteShell::new(b"<?xml version='1.0' encoding='windows-1251'?>\xE9\n").expect("the file opens");
+    note.shell.context.update(|app| SystemEncoding::set(app, TextEncoding::of_code_page(1252)));
+
+    // Act
+    let is_asked = note.is_asked();
+    let question = question_state(&note.shell.context).to_string();
+
+    // Assert
+    assert!(is_asked && question.contains("?>\u{439}"), "{question}");
+}

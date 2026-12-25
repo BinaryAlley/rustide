@@ -30,15 +30,15 @@ impl FileText {
     /// Reads the file at `path`, of any size, in the encoding that `detection` finds. It blocks, so it runs off the user interface thread.
     pub(crate) fn read(path: &Path, detection: EncodingDetection) -> Self {
         match read_bytes(path) {
-            Ok(Some(bytes)) => Self::decode(&bytes, detection),
+            Ok(Some(bytes)) => Self::decode(path, &bytes, detection),
             Ok(None) => Self::Binary,
             Err(error) => Self::Unread(format!("It cannot be read: {error}.")),
         }
     }
 
-    /// Returns the text of `bytes`, all that a file holds.
-    fn decode(bytes: &[u8], detection: EncodingDetection) -> Self {
-        match detection.decode(bytes) {
+    /// Returns the text of `bytes`, all that the file at `path` holds.
+    fn decode(path: &Path, bytes: &[u8], detection: EncodingDetection) -> Self {
+        match detection.decode_file(path, bytes) {
             Ok(decoded) => Self::Text(decoded.text),
             Err(_) if is_without_text(bytes) => Self::Binary,
             Err(error) => Self::Unread(format!("Its text does not fit its encoding: {error}.")),

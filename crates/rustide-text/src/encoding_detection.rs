@@ -1,6 +1,45 @@
 //! The [`EncodingDetection`] type.
 
-use crate::{DecodedText, TextEncoding, TextError};
+use std::path::Path;
+
+use crate::{CodePage, DecodedText, TextEncoding, TextError};
+
+/// The extensions of files in formats that are always UTF-8 (ENCODING-021): JSON, and the solutions that are not XML.
+const UTF8_EXTENSIONS: [&str; 5] = ["json", "jsonc", "jsonl", "sln", "slnf"];
+
+/// The extensions of XML files, whose declaration says the encoding, and which are UTF-8 without one (ENCODING-021). Those of projects end with
+/// [`PROJECT_EXTENSION_END`].
+const XML_EXTENSIONS: [&str; 20] = [
+    "axaml",
+    "config",
+    "manifest",
+    "nuspec",
+    "props",
+    "pubxml",
+    "resx",
+    "ruleset",
+    "runsettings",
+    "slnx",
+    "svg",
+    "targets",
+    "user",
+    "vsixmanifest",
+    "xaml",
+    "xml",
+    "xsd",
+    "xsl",
+    "xslt",
+    "wsdl",
+];
+
+/// What the extension of every kind of project ends with.
+const PROJECT_EXTENSION_END: &str = "proj";
+
+/// What an XML declaration begins with.
+const XML_DECLARATION_START: &[u8] = b"<?xml";
+
+/// How many bytes of a file are looked at for the end of its XML declaration.
+const LONGEST_XML_DECLARATION: usize = 1024;
 
 /// How the encoding of a file is found that does not say it with a signature (ENCODING-001 to ENCODING-005).
 ///
@@ -32,7 +71,37 @@ impl EncodingDetection {
         Self { detects_utf8: !self.detects_utf8, ..self }
     }
 
-    /// Reads `bytes`, which are a whole file, as text.
+    /// Returns the detection for the file at `path`, which holds `bytes`. When its format says what its encoding is, that counts and not the encoding of the
+    /// system: JSON is UTF-8, and XML is what its declaration says, or UTF-8 (ENCODING-021).
+    #[must_use]
+    pub fn for_file(self, path: &Path, bytes: &[u8]) -> Self {
+        let extension = path.extension().unwrap_or_default().to_string_lossy().to_ascii_lowercase();
+        let is_xml = XML_EXTENSIONS.contains(&extension.as_str()) || extension.ends_with(PROJECT_EXTENSION_END) || bytes.starts_with(XML_DECLARATION_START);
+        if is_xml {
+            declared_code_page(bytes).map_or_else(Self::default, |code_page| Self::new(TextEncoding::CodePage(code_page), false))
+        } else if UTF8_EXTENSIONS.contains(&extension.as_str()) {
+            Self::default()
+        } else {
+            self
+        }
+    }
+
+    /// Reads `bytes`, which are the whole file at `path`, as text, in the encoding that its format says, if it says one.
+    ///
+    /// # Errors
+    ///
+    /// Returns what [`Self::decode`] returns.
+    pub fn decode_file(self, path: &Path, bytes: &[u8]) -> Result<DecodedText, TextError> {
+        self.for_file(path, bytes).decode(bytes)
+    }
+
+    /// Returns the encoding that a new file with `text` gets: UTF-8, with a signature when UTF-8 is not detected and the text has a character outside of ASCII
+    /// (ENCODING-023).
+    pub const fn encoding_of_new_file(self, text: &str) -> TextEncoding {
+        if self.detects_utf8 || text.is_ascii() { TextEncoding::Utf8 } else { TextEncoding::Utf8WithByteOrderMark }
+    }
+
+    /// Reads `bytes`, which are a whole file, as text. For a file with a name, [`Self::decode_file`] does it.
     ///
     /// # Errors
     ///
@@ -55,6 +124,17 @@ impl EncodingDetection {
             | TextEncoding::Utf16BigEndian => as_utf8(),
         }
     }
+}
+
+/// Returns the encoding from before Unicode that the XML declaration at the start of `bytes` names, or `None` when it names UTF-8 or none that is known.
+fn declared_code_page(bytes: &[u8]) -> Option<CodePage> {
+    let start = bytes.get(..LONGEST_XML_DECLARATION.min(bytes.len()))?.strip_prefix(XML_DECLARATION_START)?;
+    let text = String::from_utf8_lossy(start);
+    let (declaration, _) = text.split_once("?>")?;
+    let (_, after_name) = declaration.split_once("encoding")?;
+    let value = after_name.trim_start().strip_prefix('=')?.trim_start();
+    let quote = value.chars().next().filter(|character| matches!(character, '"' | '\''))?;
+    CodePage::of_label(value.split(quote).nth(1)?)
 }
 
 #[cfg(test)]

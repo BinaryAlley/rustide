@@ -2,7 +2,7 @@
 
 use std::{
     io, mem,
-    path::PathBuf,
+    path::{Path, PathBuf},
     rc::Rc,
     time::{Duration, Instant},
 };
@@ -309,15 +309,16 @@ fn examine(save: RecoveredSave, bin: &RecycleBin, detection: EncodingDetection) 
         tracing::debug!(%error, "nobody can tell whether there is a recycle bin for a file");
         false
     });
-    let current = compared_version("The file as it is now", versions.version(SavedVersion::Current), detection);
-    let new = compared_version("The text that was being saved", versions.version(SavedVersion::New), detection);
+    let compared = |heading, which| compared_version(heading, versions.target(), versions.version(which), detection);
+    let current = compared("The file as it is now", SavedVersion::Current);
+    let new = compared("The text that was being saved", SavedVersion::New);
     Ok(Box::new(ExaminedSave { versions, current, new, has_bin, read_at: Instant::now() }))
 }
 
-/// Returns `version`, whose encoding `detection` finds, as it is compared, under `heading`.
-fn compared_version(heading: &'static str, version: &FileVersion, detection: EncodingDetection) -> ComparedVersion {
+/// Returns `version` of the file at `path`, whose encoding `detection` finds, as it is compared, under `heading`.
+fn compared_version(heading: &'static str, path: &Path, version: &FileVersion, detection: EncodingDetection) -> ComparedVersion {
     let bytes = version.content();
-    let content = match detection.decode(bytes) {
+    let content = match detection.decode_file(path, bytes) {
         Ok(decoded) => ComparedContent::Text { text: TextSnapshot::new(&decoded.text, TextVersion::default()), encoding: decoded.encoding },
         Err(error) => ComparedContent::NotShown { reason: format!("This version cannot be shown as text: {error}.").into() },
     };

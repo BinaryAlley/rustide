@@ -23,7 +23,7 @@ pub(crate) fn read(program: &GitProgram, top_folder: &Path, commit: &str, (path,
     }
     let path = path_from_bytes(path.as_bytes())?;
     let mut object = OsString::from(format!("{commit}:"));
-    object.push(path);
+    object.push(&path);
     let mut command = program.reading_command(&["cat-file", "--filters"]);
     command.arg(&object).current_dir(top_folder).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
     let mut child = command.spawn().ok()?;
@@ -43,7 +43,7 @@ pub(crate) fn read(program: &GitProgram, top_folder: &Path, commit: &str, (path,
     if !status.success() {
         return None;
     }
-    detection.decode(&bytes).ok().map(|decoded| decoded.text)
+    detection.decode_file(&path, &bytes).ok().map(|decoded| decoded.text)
 }
 
 /// Returns the path of `path` in `commit` of the repository at `top_folder` with the spelling of the commit's tree, or `None` when there is no such file

@@ -41,7 +41,7 @@ impl TextFile {
         Self::read_as(path, EncodingDetection::default())
     }
 
-    /// Reads the file at `path`, whose encoding `detection` finds (ENCODING-001 to ENCODING-005).
+    /// Reads the file at `path`, whose encoding `detection` finds (ENCODING-001 to ENCODING-005), unless its format says it (ENCODING-021).
     ///
     /// # Errors
     ///
@@ -73,7 +73,7 @@ impl TextFile {
     ///
     /// Returns [`TextFileError::NotText`] when they are not text.
     fn decode(path: &Path, bytes: &[u8], detection: EncodingDetection) -> Result<Self, TextFileError> {
-        let decoded = detection.decode(bytes).map_err(|source| TextFileError::NotText { path: path.to_path_buf(), source })?;
+        let decoded = detection.decode_file(path, bytes).map_err(|source| TextFileError::NotText { path: path.to_path_buf(), source })?;
         let line_ending = LineEnding::detect(&decoded.text);
         Ok(Self { text: decoded.text, encoding: decoded.encoding, line_ending })
     }
