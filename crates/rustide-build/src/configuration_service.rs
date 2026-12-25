@@ -368,6 +368,8 @@ pub(crate) struct ConfigurationService {
     project_destinations: HashMap<PathBuf, PathDestination>,
     /// The task that reads the project configurations of the open solution.
     project_configurations_task: Option<Task<()>>,
+    /// The projects that were added to the open solution and whose files are still read, so that the model lacks them.
+    projects_being_read: HashSet<PathBuf>,
     /// The task that loads the remembered pairs.
     remembered_load_task: Option<Task<()>>,
     /// The open list under a toolbar box.
@@ -435,6 +437,7 @@ impl ConfigurationService {
                 model: None,
                 project_destinations: HashMap::new(),
                 project_configurations_task: None,
+                projects_being_read: HashSet::new(),
                 remembered_load_task: None,
                 open_list: None,
                 bounds: DebugToolbarBounds::default(),
@@ -533,6 +536,7 @@ impl ConfigurationService {
                 self.edit = None;
                 self.project_destinations = HashMap::new();
                 self.project_configurations_task = None;
+                self.projects_being_read = HashSet::new();
                 self.close_all_dialogs(context);
                 refresh_window_overlays(context);
                 context.notify();
@@ -542,6 +546,7 @@ impl ConfigurationService {
         if self.model.as_ref().is_some_and(|model| model.solution_path == path) {
             let is_usability_changed = self.update_project_usability(&states);
             let are_candidates_changed = self.update_startup_candidates(&solution, &startable);
+            self.read_added_projects(states.into_iter().map(|(project, _)| project), context);
             if is_usability_changed || are_candidates_changed {
                 refresh_window_overlays(context);
                 context.notify();
@@ -562,6 +567,7 @@ impl ConfigurationService {
         self.model = Some(model);
         self.has_chosen_pair = false;
         self.open_list = None;
+        self.projects_being_read = HashSet::new();
         self.spawn_project_configuration_reads(project_paths, context);
         self.apply_pair_to_solution(&configuration, &platform, context);
         refresh_window_overlays(context);
@@ -602,9 +608,11 @@ impl ConfigurationService {
     }
 
     /// Brings the startup item's projects up to date with `startable`, which says of each project of `solution`, in the order of the solution file, whether
-    /// it can be started now, and returns whether that changed anything.
+    /// it can be started now, and returns whether that changed anything. The startup project stays when projects were added, also one that nobody chose
+    /// (NEWPROJ-050).
     fn update_startup_candidates(&mut self, solution: &SolutionFile, startable: &[bool]) -> bool {
         if self.startup_candidates.len() != startable.len() {
+            self.chosen_startup_project = startup_project(self.chosen_startup_project.as_deref(), &self.startup_candidates).map(|project| project.path.clone());
             self.startup_candidates = startup_candidates_of(solution, &project_names(solution.entries()), startable);
             return true;
         }
@@ -625,17 +633,7 @@ impl ConfigurationService {
         if paths.is_empty() {
             return;
         }
-        let read = context.background_spawn(async move {
-            let destinations: HashMap<PathBuf, PathDestination> = paths.iter().map(|path| (path.clone(), PathDestination::of(path))).collect();
-            let own: HashMap<PathBuf, ProjectConfigurations> = paths
-                .into_iter()
-                .map(|path| {
-                    let configurations = ProjectConfigurations::read(&path);
-                    (path, configurations)
-                })
-                .collect();
-            (own, destinations)
-        });
+        let read = context.background_spawn(async move { read_projects(paths) });
         let task = context.spawn(async move |service, task_context| {
             let (own, destinations) = read.await;
             if service.update(task_context, |this, update_context| this.take_project_configurations(&own, destinations, update_context)).is_err() {
@@ -654,8 +652,49 @@ impl ConfigurationService {
     ) {
         self.project_configurations_task = None;
         let Some(model) = &mut self.model else { return };
-        self.project_destinations = destinations;
+        // A project that was added meanwhile may have arrived first.
+        self.project_destinations.extend(destinations);
         model.apply_project_configurations(own);
+        refresh_window_overlays(context);
+        context.notify();
+    }
+
+    /// Reads those of `projects`, the projects of the open solution, that the model does not have, and takes them into it then (NEWPROJ-067).
+    fn read_added_projects(&mut self, projects: impl Iterator<Item = PathBuf>, context: &mut Context<'_, Self>) {
+        let Some(model) = &self.model else { return };
+        let known: HashSet<&Path> = model.projects.iter().map(|project| project.path.as_path()).collect();
+        let added: Vec<PathBuf> = projects.filter(|path| !known.contains(path.as_path()) && !self.projects_being_read.contains(path)).collect();
+        if added.is_empty() {
+            return;
+        }
+        let solution_path = model.solution_path.clone();
+        self.projects_being_read.extend(added.iter().cloned());
+        let read = context.background_spawn(async move { read_projects(added) });
+        context
+            .spawn(async move |service, task_context| {
+                let (own, destinations) = read.await;
+                if service.update(task_context, |this, update| this.take_added_projects(&solution_path, &own, destinations, update)).is_err() {
+                    tracing::debug!("the configurations of an added project arrived after the configuration service was gone");
+                }
+            })
+            .detach();
+    }
+
+    /// Takes the projects of `own` into the model, if the solution at `solution_path` is still open, with where their paths led when they were read.
+    fn take_added_projects(
+        &mut self,
+        solution_path: &Path,
+        own: &HashMap<PathBuf, ProjectConfigurations>,
+        destinations: HashMap<PathBuf, PathDestination>,
+        context: &mut Context<'_, Self>,
+    ) {
+        let solution = self.solution.read(context).session().map(|session| session.solution().clone());
+        let Some((model, solution)) = self.model.as_mut().zip(solution).filter(|(model, _)| model.solution_path == solution_path) else { return };
+        model.add_projects(&solution, &project_names(solution.entries()), own);
+        self.project_destinations.extend(destinations);
+        self.projects_being_read.retain(|path| !own.contains_key(path));
+        // Whether they could be loaded may be known by now.
+        self.follow_solution(context);
         refresh_window_overlays(context);
         context.notify();
     }
@@ -1588,6 +1627,16 @@ fn manager_open_list_json(list: &ManagerOpenList) -> Value {
         ManagerOpenList::ProjectConfiguration(path) => json!({ "projectConfiguration": path.to_string_lossy() }),
         ManagerOpenList::ProjectPlatform(path) => json!({ "projectPlatform": path.to_string_lossy() }),
     }
+}
+
+/// Reads the configurations and platforms of the projects at `paths`, and finds out where the paths lead.
+fn read_projects(paths: Vec<PathBuf>) -> (HashMap<PathBuf, ProjectConfigurations>, HashMap<PathBuf, PathDestination>) {
+    let destinations = paths.iter().map(|path| (path.clone(), PathDestination::of(path))).collect();
+    let read = |path: PathBuf| {
+        let configurations = ProjectConfigurations::read(&path);
+        (path, configurations)
+    };
+    (paths.into_iter().map(read).collect(), destinations)
 }
 
 /// Returns the project names of `entries`, by project path.

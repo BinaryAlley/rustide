@@ -30,7 +30,7 @@ pub(crate) struct ConfigShell {
     /// The application.
     pub(crate) context: TestAppContext,
     /// The open solution.
-    solution: Entity<SolutionService>,
+    pub(crate) solution: Entity<SolutionService>,
     /// The open documents.
     documents: Entity<DocumentWell>,
     /// Where the tool windows are.

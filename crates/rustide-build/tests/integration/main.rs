@@ -1,5 +1,6 @@
 //! Integration tests for the public API of `rustide-build`.
 
+mod added_projects;
 mod agent_access;
 mod build_menu;
 mod build_shell;

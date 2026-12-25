@@ -796,3 +796,60 @@ fn files_changed_since_when_the_earlier_model_has_unsaved_changes_should_name_on
     // Assert
     assert_eq!(changed, [app.as_path()]);
 }
+
+/// Covers NEWPROJ-067: a project that is added to the solution gets its mapping and its place among the others by name, and what was changed before and is not
+/// saved stays as it is.
+#[test]
+fn add_projects_when_the_solution_was_changed_should_keep_the_changes() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let (mut model, app, lib) = standard_model(folder.path());
+    model.create_configuration("Staging", None, false).expect("the name is allowed");
+    model.set_project_context(&app, "Release", "x64", false).expect("the project has those names");
+    let before = model.clone();
+    let configurations =
+        "    <BuildType Name=\"Debug\" />\n    <BuildType Name=\"Release\" />\n    <Platform Name=\"Any CPU\" />\n    <Platform Name=\"x64\" />\n";
+    let projects = [("App", "App/App.csproj"), ("Lib", "Lib/Lib.csproj"), ("Core", "Core/Core.csproj")];
+    let changed = solution_in(&model.solution_path, &projects, configurations);
+    let core = folder.path().join("Core").join("Core.csproj");
+    let own = HashMap::from([(core.clone(), ProjectConfigurations::new(vec!["Debug".to_owned()], vec!["x64".to_owned()]))]);
+    let names = HashMap::from([(app.clone(), "App".to_owned()), (lib.clone(), "Lib".to_owned()), (core.clone(), "Core".to_owned())]);
+
+    // Act
+    model.add_projects(&changed, &names, &own);
+    let after_first = model.clone();
+    model.add_projects(&changed, &names, &own);
+
+    // Assert
+    assert_eq!(model, after_first, "a project that is there already is not added again");
+    assert_eq!(model.projects.iter().map(|project| project.name.as_str()).collect::<Vec<_>>(), ["App", "Core", "Lib"]);
+    assert_eq!((&model.configurations, &model.active_configuration), (&before.configurations, &before.active_configuration));
+    assert!(model.is_solution_dirty && model.revision > before.revision);
+    for path in [&app, &lib] {
+        assert_eq!(model.mappings.get(path), before.mappings.get(path), "{}", path.display());
+    }
+    for (configuration, platform) in [("Debug", "x64"), ("Staging", "Any CPU")] {
+        let selection = model.selection_for_pair(&core, configuration, platform);
+        assert_eq!((selection.configuration.as_str(), selection.platform.as_str()), ("Debug", "x64"), "{configuration}|{platform}");
+    }
+}
+
+/// Covers NEWPROJ-067: a project that is added before the files of the others were read leaves room for what they say.
+#[test]
+fn add_projects_when_the_other_projects_are_still_read_should_let_them_arrive() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let (solution, _) = standard_solution(folder.path());
+    let mut model = ConfigurationModel::from_solution(&solution, &HashMap::new(), &HashMap::new(), &HashMap::new(), None);
+    let changed = solution_in(&model.solution_path, &[("App", "App/App.csproj"), ("Lib", "Lib/Lib.csproj"), ("Core", "Core/Core.csproj")], "");
+    let app = folder.path().join("App").join("App.csproj");
+    let own = ProjectConfigurations::new(vec!["Debug".to_owned(), "Special".to_owned()], vec!["AnyCPU".to_owned()]);
+
+    // Act
+    model.add_projects(&changed, &HashMap::new(), &HashMap::from([(folder.path().join("Core").join("Core.csproj"), ProjectConfigurations::default())]));
+    model.apply_project_configurations(&HashMap::from([(app.clone(), own.clone())]));
+
+    // Assert
+    assert_eq!(model.project(&app).map(|project| project.own.clone()), Some(own));
+    assert_eq!(model.projects.len(), 3);
+}

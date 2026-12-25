@@ -69,6 +69,21 @@ pub(crate) struct ModelProject {
 }
 
 impl ModelProject {
+    /// Creates the project at `path`, with its name from `names` and its configurations from `own`, which are the default ones when it is not there.
+    fn new(path: &Path, names: &HashMap<PathBuf, String>, own: &HashMap<PathBuf, ProjectConfigurations>) -> Self {
+        let project_own = own.get(path).cloned().unwrap_or_default();
+        Self {
+            path: path.to_path_buf(),
+            name: project_name(path, names),
+            initial_configurations: project_own.configurations().to_vec(),
+            initial_platforms: project_own.platforms().to_vec(),
+            own: project_own,
+            copied_configurations: Vec::new(),
+            copied_platforms: Vec::new(),
+            is_usable: true,
+        }
+    }
+
     /// Returns whether the project file's configurations or platforms differ from what it had when opened.
     pub(crate) fn is_dirty(&self) -> bool {
         self.own.configurations() != self.initial_configurations.as_slice() || self.own.platforms() != self.initial_platforms.as_slice()
@@ -121,22 +136,12 @@ impl ConfigurationModel {
         let mut projects = Vec::new();
         let mut mappings = HashMap::new();
         for path in solution.project_paths() {
-            let project_own = own.get(&path).cloned().unwrap_or_default();
-            let name = project_name(&path, names);
-            let mapping = mapping_for(parsed, &path, &project_own, &configurations, &platforms);
-            mappings.insert(path.clone(), mapping);
-            projects.push(ModelProject {
-                path: path.clone(),
-                name,
-                initial_configurations: project_own.configurations().to_vec(),
-                initial_platforms: project_own.platforms().to_vec(),
-                own: project_own,
-                copied_configurations: Vec::new(),
-                copied_platforms: Vec::new(),
-                is_usable: usable.get(&path).copied().unwrap_or(true),
-            });
+            let mut project = ModelProject::new(&path, names, own);
+            project.is_usable = usable.get(&path).copied().unwrap_or(true);
+            mappings.insert(path.clone(), mapping_for(parsed, &path, &project.own, &configurations, &platforms));
+            projects.push(project);
         }
-        projects.sort_by(|first, second| first.name.to_lowercase().cmp(&second.name.to_lowercase()).then_with(|| first.name.cmp(&second.name)));
+        sort_by_name(&mut projects);
         Self {
             solution_path: solution.path().to_path_buf(),
             configurations,
@@ -148,6 +153,27 @@ impl ConfigurationModel {
             is_solution_dirty: false,
             revision: 1,
             parsed: parsed.clone(),
+        }
+    }
+
+    /// Takes in the projects of `own`, with the configurations that were read from their files, as far as `solution` has them and the model lacks them, with
+    /// the project names `names` (NEWPROJ-067). `solution` is the solution file as it is now, after Rustide added them. Everything else stays, also what is
+    /// not saved.
+    pub(crate) fn add_projects(&mut self, solution: &SolutionFile, names: &HashMap<PathBuf, String>, own: &HashMap<PathBuf, ProjectConfigurations>) {
+        let missing: Vec<PathBuf> = solution.project_paths().into_iter().filter(|path| own.contains_key(path) && self.project(path).is_none()).collect();
+        if missing.is_empty() {
+            return;
+        }
+        self.parsed = solution.configurations().clone();
+        for path in missing {
+            let project = ModelProject::new(&path, names, own);
+            self.mappings.insert(path.clone(), mapping_for(&self.parsed, &path, &project.own, &self.configurations, &self.platforms));
+            self.projects.push(project);
+        }
+        sort_by_name(&mut self.projects);
+        // The first revision is the one that still takes in what the files of the other projects say.
+        if self.revision != 1 {
+            self.touch();
         }
     }
 
@@ -856,6 +882,11 @@ pub(crate) fn project_name(path: &Path, names: &HashMap<PathBuf, String>) -> Str
     }
     let folder = path.parent().and_then(Path::file_name).map_or_default(|name| name.to_string_lossy().into_owned());
     format!("{base} ({folder})")
+}
+
+/// Puts `projects` in alphabetical order (BUILDCONFIG-031).
+fn sort_by_name(projects: &mut [ModelProject]) {
+    projects.sort_by(|first, second| first.name.to_lowercase().cmp(&second.name.to_lowercase()).then_with(|| first.name.cmp(&second.name)));
 }
 
 /// Builds the mapping of `path` for every solution pair, resolving each mapped name to the project's own names (BUILDCONFIG-023).
