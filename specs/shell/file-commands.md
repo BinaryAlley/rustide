@@ -383,7 +383,7 @@ Sizes are image pixels at 100% display scaling (inferred). Colors are in `dark.m
 
 ## Out of scope
 
-- The New Project dialog and the contents of the File > New submenu.
+- The New Project dialog, specified in [new-project.md](new-project.md), and the contents of the File > New submenu.
 - Saving automatically, and formatting on save.
 - Choosing another encoding in the dialog of Save As.
 - The save prompt on closing (EDITOR-121).

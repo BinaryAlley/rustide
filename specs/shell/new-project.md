@@ -1,0 +1,223 @@
+# New project
+
+Observed in: Visual Studio 2022 (17.14), Windows 10, Dark theme, 100% display scale, main window 1920 × 1040 px, with the
+operator's settings and solutions of our own
+Observer: agent session, 2026-12-25
+Sources: https://learn.microsoft.com/en-us/dotnet/core/tools/dotnet-new and
+https://learn.microsoft.com/en-us/dotnet/core/tools/dotnet-new-list (which kinds of projects the .NET SDK offers);
+https://learn.microsoft.com/en-us/visualstudio/ide/create-new-project (page dated 2026-10-08)
+
+## Summary
+
+A programmer begins a solution, or lets one grow, by choosing a kind of project, naming it and saying where it goes. One dialog
+does both: it creates a project with a new solution, or adds a project to the open one. It leads through up to three
+pages: the kind, the name and place, and the options of that kind. Adding a project that exists already is a file picker.
+
+Each requirement names its stage and its source: **observed**, **public documentation**, **inferred** or **decision** (a choice
+of this project). Labels in quotes are the observed ones. The examples use a solution `Water` with the projects
+`River.Gate` (console program) and `River.Core` (library).
+
+## Stages
+
+| Stage | What the user can do after it |
+|---|---|
+| 1 | create a console program or a library, or any other kind the SDK offers, in a new solution or in the open one; add an existing project |
+| 2 | see the kinds used last, and get earlier searches offered |
+
+## Requirements
+
+### Opening
+
+- **NEWPROJ-001** (stage 1) — **A new solution.** File > New > Project..., the toolbar button and Ctrl+Shift+N (FILECMD-010) open the
+  dialog with the heading "Create a new project", also while a solution is open (observed).
+- **NEWPROJ-002** (stage 1) — **Into the open solution.** File > Add > New Project... and Add > New Project... in the menu of the solution
+  and of a solution folder open the same dialog with the heading "Add a new project" (observed for the solution). Opened from a
+  solution folder, the project is placed in that folder of the solution, while its files go where NEWPROJ-023 says (inferred).
+- **NEWPROJ-003** (stage 1) — **The dialog** is one window over the main window, which cannot be used meanwhile. It has a cross and a button
+  for maximizing, and no title text. Its pages follow each other in the same window with "Back" and "Next"; the last page has
+  "Create" in the place of "Next" (observed). Esc closes it on every page without creating anything (observed on the last page).
+
+### First page: the kind of project
+
+- **NEWPROJ-010** (stage 1) — **Parts** (observed). At the left, under the heading, the kinds used last (NEWPROJ-018). At the right, from top to
+  bottom: a search box "Search for templates (Alt+S)" with a magnifier and, beside it, the link "Clear all"; three filters in a
+  row; the list; and at the lower right "Next".
+- **NEWPROJ-011** (stage 1) — **Which kinds are offered**: those of the .NET SDK that Rustide uses for the solution, as `dotnet new list` names them,
+  with those the user has installed there; only kinds of projects, not of single files or solutions (decision). Rustide keeps
+  no list of its own. For the usual kinds it has an icon and one sentence of its own; any other kind shows its name, the
+  author's description when it has one, and a general icon (decision).
+- **NEWPROJ-012** (stage 1) — **A row** (observed) has an icon at the left, the name, below it the description, which wraps to a second line when
+  it is long, and below that a line of small labels: the language, the platforms and the types of project. The name is not
+  bold. A kind that exists in several languages has one row for each, with the language in the icon and as the first label.
+- **NEWPROJ-013** (stage 1) — **No mark for "new" kinds.** The product marks every kind not used yet with a "New" badge at the right; it goes away
+  once the kind was used (observed). Rustide leaves the badge out: it stands at nearly every row and says nothing (decision).
+- **NEWPROJ-014** (stage 1) — **Search.** Typing filters the list while the user types, and marks each found part of the text in names,
+  descriptions and labels (observed). All words must be found, at any place, in any case (inferred: "class lib" finds rows
+  with "Class Library"). The first row found is selected. A cross in the box clears it. Alt+S goes to the box (observed).
+- **NEWPROJ-015** (stage 1) — **Filters** (observed): "All languages", "All platforms" and "All project types", each a drop-down list whose first row is
+  that text and whose other rows are the values that occur, by name. Filters and search apply together. "Clear all" empties
+  the search and sets all three back; afterwards the search box has the focus and the first row is selected.
+- **NEWPROJ-016** (stage 1) — **Nothing found**: the list is empty but for one short sentence that says so, with a thin line below it (observed).
+  "Next" is disabled then (decision; in the product it still looked enabled). The product adds a link for installing more parts of
+  itself, here and at the end of every list; Rustide has none.
+- **NEWPROJ-017** (stage 1) — **Choosing.** A click or the arrow keys select a row; Down also moves from "Next" into the list, onto the selected row. A
+  double click goes on to the next page (observed). Enter does the same (inferred). The selected row has a lighter fill, and
+  a dotted outline as well while the list has the focus; the row under the pointer has the same fill as a selected one with
+  the focus (observed).
+- **NEWPROJ-018** (stage 2) — **Kinds used last.** The list at the left holds the kinds that projects were created with, one row for each. Choosing one
+  there is the same as in the main list. (Its content was not looked at, since it is the operator's. Order, number and menu:
+  open question 1.) While the box is typed in, earlier searches that begin the same are offered in a list below it (observed).
+- **NEWPROJ-019** (stage 1) — **What the page remembers**: the three filters, for the next time the dialog is opened, in the same session and later;
+  not the search text (observed; it was not tried whether canceling keeps a changed filter: it does, decision).
+
+### Second page: name and place
+
+- **NEWPROJ-020** (stage 1) — **Parts** (observed). The heading is "Configure your new project"; below it the name of the kind in larger text with its labels.
+  Then, one below the other, each with its label above: "Project name"; "Location" with a drop-down arrow and a button "..."
+  (tooltip "Browse") for choosing a folder; "Solution"; "Solution name"; the check box "Place solution and project in the same
+  directory"; and a line that says in which folder the project will be created.
+- **NEWPROJ-021** (stage 1) — **The project name** has the focus and is selected, so typing replaces it. It is at first the short name of the kind with
+  the lowest number whose folder does not exist yet: `ConsoleApp1`, `ClassLibrary1` (observed for 1; the counting is inferred).
+- **NEWPROJ-022** (stage 1) — **The solution name follows the project name** with every key, until the user types into it. From then on it stays as
+  typed when the project name changes. Checking and unchecking the box for the same directory makes it follow again (observed).
+- **NEWPROJ-023** (stage 1) — **The folders** (observed):
+
+  | Case | Project folder | Solution file |
+  |---|---|---|
+  | new solution | `<location>\<solution name>\<project name>\` | `<location>\<solution name>\` |
+  | new solution, same directory | `<location>\<project name>\` | the same folder |
+  | added to the open solution | `<location>\<project name>\` | stays where it is |
+
+  The line below shows this folder and follows every key. While a name or the location is wrong the line is not shown.
+- **NEWPROJ-024** (stage 1) — **"Solution"** is a list with "Create new solution" and "Add to solution"; it is there only when the dialog was opened for a new
+  solution while one is open. With "Add to solution" the location becomes the folder of the open solution, the solution name shows
+  that solution's name and is disabled, and the check box is not shown; choosing "Create new solution" again brings them back
+  (observed). Without an open solution the list is left out (inferred).
+- **NEWPROJ-025** (stage 1) — **Adding to the open solution** shows only the project name, the location, which is the folder of the solution, and the
+  line with the folder (observed).
+- **NEWPROJ-026** (stage 1) — **With the box for the same directory checked**, the solution name is disabled and shows the project name (observed).
+- **NEWPROJ-027** (stage 1) — **What is checked, with every key** (observed). A wrong box gets a red border and below it, moving the rest down, a
+  round red mark with a short sentence in red; "Next" is disabled, and Enter does nothing. An error in a project name that the
+  solution name follows shows at both.
+
+  | Box | Wrong |
+  |---|---|
+  | project name, solution name | empty (a gray hint stands in the box); a character that a file name cannot have, such as `?` or `/`; a name the system keeps, such as `CON` |
+  | location | empty; not a full path; on a drive that does not exist |
+
+  Spaces, a leading digit, `#` and `&` are allowed, and so is a location that does not exist yet: it is made.
+- **NEWPROJ-028** (stage 1) — **Stricter than the product** (decision). The product also accepts a name that ends with a period, and a location with
+  `?` in it. Both cannot be created, so Rustide marks them as wrong. Rustide's sentence says which rule is broken.
+- **NEWPROJ-029** (stage 1) — **The folder is there already.** When the folder of the project exists and is not empty, a yellow triangle with a short
+  sentence stands below the line with the folder; an empty one is not mentioned. In the product "Next" stays enabled, and
+  only "Create" on the last page fails, with a message box, after which the dialog is still open (observed). In Rustide
+  the same sentence stands there and "Next" is disabled, so nobody fills in a page in vain (decision).
+- **NEWPROJ-030** (stage 1) — **What the page remembers** once a project was created: the location and the box for the same directory, for the next new
+  solution (observed). A location that was typed for a project added to a solution does not count (observed). The drop-down
+  list of the location holds the locations used before (inferred; not opened, since it is the operator's).
+
+### Third page: options of the kind
+
+- **NEWPROJ-035** (stage 1) — **Parts** (observed). The heading is "Additional information", then the kind and its labels as on the second page, then the options,
+  one below the other. The first is "Framework", a drop-down list. A round blue "i" beside an option has a tooltip that says
+  what it does. A kind without any option skips the page, and the second page has "Create" (inferred).
+- **NEWPROJ-036** (stage 1) — **Frameworks**: the versions that the installed SDKs can build and the kind allows, oldest first, with a remark behind a version
+  that is no longer supported. A console program offered the two .NET versions, a library also two versions of .NET Standard
+  in front of them (observed). At first the framework chosen last is selected, else the newest (the first is inferred, the second
+  observed: the newest one was selected).
+- **NEWPROJ-037** (stage 1) — **Other options** are those that the kind itself declares to `dotnet new`: a choice is a list, a yes or no is a check box
+  (decision). For a console program the product showed (observed): container support with the container's system and way of
+  building, both disabled while it is off; "Do not use top-level statements"; and "Enable native AOT publish". Rustide leaves the
+  options for containers out (decision). The value chosen last for an option is used the next time (inferred).
+- **NEWPROJ-038** (stage 1) — **Back** keeps everything that was typed and chosen, on every page, also the search (observed for the search, the names and
+  the location). Choosing another kind keeps the names only when the user has typed them (decision).
+
+### Creating
+
+- **NEWPROJ-040** (stage 1) — **"Create"** is disabled while the work goes on; then the dialog closes (observed). The main window is not blocked by it (rule 24): the
+  status bar says what is done (decision).
+- **NEWPROJ-041** (stage 1) — **Unsaved changes come first.** When a new solution replaces an open one that has unsaved changes, the question that is
+  asked when a solution is closed (RECENTSLN-012) comes over the dialog, with "Save", "Don't Save" and "Cancel" (observed). Cancel goes back to the dialog, and
+  nothing is created (inferred).
+- **NEWPROJ-042** (stage 1) — **On the disk afterwards** (observed): the project file and the files of its kind (`Program.cs` for a console program, `Class1.cs`
+  for a library), and for a new solution the solution file, with Debug and Release for Any CPU and the project in both. The packages
+  are restored at once. Rustide has the SDK create the files, so their content is the SDK's (decision). The namespace is the
+  project name (observed), with what an identifier cannot hold replaced as the SDK does it.
+- **NEWPROJ-043** (stage 1) — **In the window afterwards** (observed): a new solution replaces the open one, whose documents close. The project is expanded in
+  the tree and selected, and its main code file is open with the caret at its start. The first project of a new solution is
+  the startup project; adding another does not change that,
+  opens its code file as well and leaves the open documents open.
+- **NEWPROJ-044** (stage 1) — **The solution file of an open solution** is written with Save All, not earlier (on closing and before a build as well, inferred): right after adding, the project
+  was on the disk and not yet in the solution file (observed), as for the other changes of a solution (FILEOP-162). If the
+  user then closes without saving, the project's folder stays (inferred).
+- **NEWPROJ-045** (stage 1) — **When it fails** — the SDK says no, a folder cannot be written — a message in our own words with what the SDK said comes over
+  the dialog, which stays as it was, so the user can change something and try again (observed for a folder that exists). What was
+  created so far is taken away again, but never a file that was there before (decision).
+- **NEWPROJ-046** (stage 1) — **No SDK**: the first page says that the .NET SDK is needed to create projects and was not found, in the place of the list (decision).
+
+### Add > Existing Project
+
+- **NEWPROJ-050** (stage 1) — File > Add > Existing Project... and the same row in the menus of NEWPROJ-002 open the system's picker with the title "Add Existing
+  Project" and a filter for project files (observed). The chosen project is loaded, selected and expanded; no document opens and the
+  startup project stays. Its folder is not copied: it may lie outside the solution's folder, and the solution file then has a
+  relative path to it (observed). The solution file is written as NEWPROJ-044 says.
+- **NEWPROJ-051** (stage 1) — A project that is in the solution already is refused with a message that names it; the picker stays open for another choice
+  (observed).
+
+### Agents
+
+- **NEWPROJ-055** (stage 1) — **Commands** (AGENTS.md rules 22, 61 and 63; decision): `file.new-project` and `file.add-new-project` open the dialog without parameters, and
+  create without it when they are given the kind, the name, the location and the options. They check the same rules and give the reason
+  when one is broken. `file.add-existing-project` takes a path. The kinds with their options are a state that can be read.
+- **NEWPROJ-056** (stage 1) — **Limits for agents** (rule 63; decision). A new solution closes the open one and so needs Open Solutions, as opening one does
+  (RECENTSLN-007). A project is added only inside the folder of the solution or a folder that was passed on the command line. A kind of
+  project that would run a program of its own after it was created is created without running it, for people and agents alike, and the
+  result says so.
+
+## Measurements
+
+All at 100% display scale from captures; the dialog was 1464 × 818 px, 1 px border included, centered in the main window.
+
+| Item | Value | How measured |
+|---|---|---|
+| Dialog | fill #1F1F1F, border 1 px #7160E8 | pixel columns |
+| Heading | 24 px from the left edge, its line about 47 px below the upper edge | capture 23-19-47 |
+| Boxes of pages 2 and 3 | 552 × 24 px, 24 px from the left; one box every 61 px; label about 29 px above the middle of its box | same |
+| A box | fill #383838, border #424242; with the focus fill #1F1F1F, border #999999 | same |
+| Wrong box | border #FF99A4, text of the sentence the same red family; everything below moves 26 px down | capture 23-18-10 |
+| Buttons | 90 × 28 px, 6 px apart, 24 px from the lower and the right edge | capture 23-19-47 |
+| Main button | #403582; a plain button under the pointer #4D4D4D | same |
+| Left column / list | the list begins 541 px from the left edge and is 899 px wide, fill #242424 | capture 23-17-26 |
+| Search box | 357 px wide; filters below it, each about 166 px wide, 187 px from one to the next | capture 23-16-31 |
+| Row | 79 px high with one line of description, 94 with two; icon 28 px, text 52 px from the row's left | capture 23-17-23 |
+| Selected row | #2E2E2E without the focus; #3D3D3D with the focus or under the pointer | same |
+| Labels in a row | fill #3D3D3D on a plain and a selected row, about 17 px high, rounded, 10 px apart, 7 px padding | same |
+| Time | 4 s after "Create" the code file was open, its colors complete within 10 s, on a busy computer | captures one after another |
+
+Captures, in `plan/inspiration/observer-2026-12-25/`, with the operator's lists painted over: 2026-12-25-23-16-31.png (first page),
+2026-12-25-23-16-40.png, 2026-12-25-23-16-43.png and 2026-12-25-23-16-46.png (filters), 2026-12-25-23-17-01.png (search), 2026-12-25-23-17-06.png
+(nothing found), 2026-12-25-23-17-23.png, 2026-12-25-23-17-25.png and 2026-12-25-23-17-26.png (rows, focus and pointer), 2026-12-25-23-19-47.png (second page),
+2026-12-25-23-18-08.png and 2026-12-25-23-18-10.png (errors), 2026-12-25-23-18-50.png (folder not empty), 2026-12-25-23-18-58.png (location), 2026-12-25-23-19-21.png (add
+to the open solution), 2026-12-25-23-19-31.png and 2026-12-25-23-19-41.png (third page), 2026-12-25-23-21-29.png and 2026-12-25-23-21-37.png (adding a library),
+2026-12-25-23-22-36.png (the folder exists), 2026-12-25-23-24-51.png (unsaved changes), 2026-12-25-23-23-23.png (after adding an existing project).
+
+## Edge cases
+
+- **A project of the same name in the solution** at another location: refused like a folder that exists (decision; not tried).
+- **The location lies inside a Git repository**: nothing special; the new files are untracked.
+- **The solution was changed by another program while the dialog is open**: the project is added to what is loaded then (decision).
+- **The program is being debugged**: New Project is disabled (observed: dimmed in the toolbar), as during a build (BUILD-031).
+
+## Out of scope
+
+- The window that opens when the program starts without a solution, and cloning a repository.
+- Creating a repository together with the solution.
+- Export of a project as a template, and managing templates.
+- Web sites without a project file, and shared projects.
+
+## Open questions
+
+1. The kinds used last, at the left of the first page: how many, in which order, can one be pinned or removed, and what stands
+   there before any was used? Not looked at, since the list is the operator's. Default until it is seen: at most ten, the last used on top.
+2. For the operator: the product writes the older solution format (`.sln`) for a new solution. Rustide reads `.slnx` as well, and the newest SDKs
+   create it by default. Which one should a new solution have? Default: what the SDK in use creates.
