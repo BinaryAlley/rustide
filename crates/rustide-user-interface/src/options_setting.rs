@@ -14,6 +14,8 @@ pub struct OptionsSetting {
     control: OptionsControl,
     /// The text beside the control.
     label: &'static str,
+    /// What the number counts, for a number box.
+    unit: Option<&'static str>,
     /// The sentences below the label.
     description: Option<&'static str>,
     /// The name of the setting that must be on for this one to be enabled.
@@ -61,6 +63,7 @@ impl OptionsSetting {
             setting: None,
             control: OptionsControl::CheckBox,
             label,
+            unit: None,
             description: None,
             depends_on: None,
             requires_restart: false,
@@ -98,6 +101,14 @@ impl OptionsSetting {
     #[must_use]
     pub const fn indented(mut self) -> Self {
         self.is_indented = true;
+        self
+    }
+
+    /// Returns the number box with `unit`, what the number counts, behind it, such as "minutes", and with two arrows at its right end that add and take away
+    /// one, as Up and Down do (OPTIONS-044).
+    #[must_use]
+    pub const fn with_unit(mut self, unit: &'static str) -> Self {
+        self.unit = Some(unit);
         self
     }
 
@@ -182,6 +193,11 @@ impl OptionsSetting {
     /// Returns the label.
     pub(crate) const fn label(&self) -> &'static str {
         self.label
+    }
+
+    /// Returns what the number counts, for a number box with arrows.
+    pub(crate) const fn unit(&self) -> Option<&'static str> {
+        self.unit
     }
 
     /// Returns the description, if it has one.

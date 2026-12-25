@@ -16,7 +16,6 @@ const ENTRIES: &[(&str, &str)] = &[
     ("mcp.dangerous-actions", "Dangerous Actions"),
     ("environment", "Environment"),
     ("environment.general", "General"),
-    ("environment.autorecover", "AutoRecover"),
     ("environment.documents", "Documents"),
     ("environment.extensions", "Extensions"),
     ("environment.find-and-replace", "Find and Replace"),

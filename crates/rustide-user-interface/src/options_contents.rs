@@ -181,6 +181,14 @@ impl ShownNumber {
         text.parse::<i64>().ok().filter(|number| (minimum..=maximum).contains(number))
     }
 
+    /// Returns the number that is one more than the one in the box, or one less unless it `is_up`, and never outside the limits (OPTIONS-044). There is none
+    /// while the box has no arrows, cannot be changed or holds no number.
+    pub(crate) fn step(&self, is_up: bool) -> Option<i64> {
+        let (minimum, maximum) = self.limits.filter(|_| self.is_enabled && self.declared.unit().is_some())?;
+        let number = self.text.as_ref()?.parse::<i64>().ok()?;
+        Some(number.saturating_add(if is_up { 1 } else { -1 }).clamp(minimum, maximum))
+    }
+
     /// Returns what is said below the box while its input is wrong (OPTIONS-054).
     pub(crate) fn message(&self) -> Option<String> {
         let (minimum, maximum) = self.limits.filter(|_| self.is_wrong)?;
@@ -195,6 +203,7 @@ impl ShownNumber {
         if let Some(fields) = state.as_object_mut() {
             fields.insert("minimum".to_owned(), json!(self.limits.map(|(minimum, _)| minimum)));
             fields.insert("maximum".to_owned(), json!(self.limits.map(|(_, maximum)| maximum)));
+            fields.insert("unit".to_owned(), json!(self.declared.unit()));
         }
         state
     }

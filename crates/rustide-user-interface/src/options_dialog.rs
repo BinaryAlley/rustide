@@ -207,6 +207,7 @@ impl OptionsDialog {
                 move_focus(&controls, key == DialogKey::NextControl, window, context);
                 self.page.scroll_to_focus(window);
             }
+            None if self.press_step_key(event, window, context) => {}
             None if event.keystroke.modifiers.modified() || !self.tree_focus.is_focused(window) || !self.press_tree_key(&event.keystroke.key, context) => {
                 return;
             }
@@ -214,6 +215,21 @@ impl OptionsDialog {
         }
         context.stop_propagation();
         context.notify();
+    }
+
+    /// Takes a step in the number box that has the focus when `event` is Up or Down (OPTIONS-044). Returns `false` when nothing was changed.
+    fn press_step_key(&self, event: &KeyDownEvent, window: &Window, context: &mut Context<'_, Self>) -> bool {
+        let key = event.keystroke.key.as_str();
+        if event.keystroke.modifiers.modified() || !["up", "down"].contains(&key) {
+            return false;
+        }
+        let items = OptionsWindow::shown_items(context);
+        let Some(ShownControl::Number(number)) = self.page.focused_control(&items, window) else { return false };
+        let stepped = number.declared.setting().zip(number.step(key == "up"));
+        if let Some((setting, value)) = stepped {
+            set(setting, value.to_string(), context);
+        }
+        stepped.is_some()
     }
 
     /// Returns whether a box for a number has the focus.

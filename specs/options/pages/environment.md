@@ -162,8 +162,8 @@ as marked.
   | Group | Label | Kind | Value seen | Choices, limits, dependence | What it does (documentation) | Rustide today |
   |---|---|---|---|---|---|---|
   | none | Save AutoRecover information every: | check box | on | — | copies of unsaved files are written at this interval, to get them back after a crash | `recovery.keep-unsaved-work` (RECOVER-060) |
-  | none | ↳ (no label), unit "minutes" after the box | number with arrows (new) | 5 | stands under the check box; 1 to 60 | — | `recovery.interval-minutes` (RECOVER-060) |
-  | none | ↳ Keep AutoRecover information for: | number with arrows (new), unit "days" | 7 | stands under the check box; 1 to 365 | copies older than this are deleted | `recovery.days-kept`, counted as RECOVER-050 says |
+  | none | ↳ (no label; ours says "Interval:", so that it has a name, decision), unit "minutes" after the box | number with arrows (new) | 5 | stands under the check box; 1 to 60 | — | `recovery.interval-minutes` (RECOVER-060) |
+  | none | ↳ Keep AutoRecover information for: | number with arrows (new), unit "days" | 7 | stands under the check box, and stays enabled without it, because what was left behind is still kept (RECOVER-060); 1 to 365 | copies older than this are deleted | `recovery.days-kept`, counted as RECOVER-050 says |
 
 ### Environment > Documents
 
@@ -436,7 +436,7 @@ within 2 px.
 
 | Kind | Pages | Look |
 |---|---|---|
-| Number with arrows | AutoRecover | a number box, 55 × 23 px, the digits left-aligned, with two small arrow buttons above each other at its right end, 17 px wide; the unit stands after the box |
+| Number with arrows | AutoRecover | a number box, 55 × 23 px, the digits left-aligned (ours right-aligned, OPTIONS-041), with two small arrow buttons above each other at its right end, 17 px wide; the unit stands after the box |
 | List to edit | Extensions, Task List, Terminal | a framed list, one entry per row, with buttons beside it (86 × 23 px, 29 px apart) or below it; boxes for the parts of the selected entry, and an Apply button where it has several parts |
 | List that fills another one | Extensions | a drop-down box over a list to edit; its Add button puts the chosen entry into the list |
 | List of names to choose one from | Fonts and Colors, Keyboard | a framed list with scroll bars, rows 15 px tall, one row selected over the whole width; the controls beside or below belong to the selected row |

@@ -27,6 +27,7 @@ use crate::{
     outlined_check_box,
     text_measure::text_width,
     to_color, to_pixels,
+    triangle::triangle,
 };
 
 /// The icon before what is said about wrong input, which is the one of a warning in the Error List (THEMEDARK-341).
@@ -366,10 +367,11 @@ impl PageRenderer<'_> {
         };
         let frame = frame
             .debug_selector(move || format!("options-box-{name}"))
-            .w(to_pixels(metrics.options_number_box_width))
+            .w(to_pixels(if shown.declared.unit().is_some() { metrics.options_step_box_width } else { metrics.options_number_box_width }))
             .h(to_pixels(metrics.options_box_height))
             .text_color(self.text_color_of(&shown.declared, shown.is_enabled))
-            .when(message.is_some(), |wrong| wrong.border_color(to_color(colors.options_wrong_input_border)));
+            .when(message.is_some(), |wrong| wrong.border_color(to_color(colors.options_wrong_input_border)))
+            .when(shown.declared.unit().is_some(), |stepped| stepped.pr(to_pixels(metrics.options_step_width)).child(self.step_arrows(shown)));
         let line = message.map(|text| {
             div()
                 .debug_selector(move || format!("options-message-{name}"))
@@ -382,8 +384,46 @@ impl PageRenderer<'_> {
                 .child(icon(WRONG_INPUT_ICON, self.window))
                 .child(text)
         });
-        let control = div().relative().flex_none().child(frame).child(bounds);
+        let unit = shown.declared.unit().map(|unit| {
+            div()
+                .debug_selector(move || format!("options-unit-{name}"))
+                .flex_none()
+                .ml(to_pixels(metrics.options_box_label_gap))
+                .text_color(self.text_color_of(&shown.declared, shown.is_enabled))
+                .child(unit)
+        });
+        let number_box = div().relative().flex_none().child(frame).child(bounds);
+        let control = div().flex_none().flex().flex_row().items_center().child(number_box).children(unit);
         self.boxed_setting(&shown.declared, shown.is_enabled, box_start, control, line)
+    }
+
+    /// Returns the two arrows above each other at the right end of the number box `shown`. A click on one takes a step (OPTIONS-044).
+    fn step_arrows(&self, shown: &ShownNumber) -> Div {
+        let metrics = &self.theme.metrics;
+        let name = name_of(&shown.declared);
+        let color = self.text_color_of(&shown.declared, shown.is_enabled);
+        let arrow = |is_up: bool| {
+            let direction = if is_up { "up" } else { "down" };
+            let selector = format!("options-step-{direction}-{name}");
+            let shape = triangle(
+                move |bounds| {
+                    let (base, tip) = if is_up { (bounds.bottom(), bounds.top()) } else { (bounds.top(), bounds.bottom()) };
+                    [point(bounds.left(), base), point(bounds.center().x, tip), point(bounds.right(), base)]
+                },
+                color,
+            );
+            let stepped = shown.declared.setting().zip(shown.step(is_up));
+            div()
+                .id(ElementId::Name(selector.clone().into()))
+                .debug_selector(move || selector)
+                .flex_1()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(div().w(to_pixels(metrics.options_step_arrow_width)).h(to_pixels(metrics.options_step_arrow_height)).child(shape.size_full()))
+                .when_some(stepped, |enabled, (setting, value)| enabled.on_click(move |_, _, click_app| set(setting, value.to_string(), click_app)))
+        };
+        div().absolute().top_0().bottom_0().right_0().w(to_pixels(metrics.options_step_width)).flex().flex_col().children([arrow(true), arrow(false)])
     }
 
     /// Returns the list `shown` right of its label: a drop-down box with the name of the chosen entry, as wide as the longest entry needs. A click on it

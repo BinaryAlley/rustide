@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 use rustide_commands::CommandOutcome;
-use rustide_user_interface::{CommandDispatcher, SettingsRegistry};
+use rustide_user_interface::{CommandDispatcher, KEEP_UNSAVED_WORK, SettingsRegistry};
 use serde_json::{Value, json};
 
 use crate::edit_shell::EditShell;
@@ -436,6 +436,7 @@ fn options_window_when_opened_should_show_everything_in_red_that_does_not_work()
     let expected = [
         "Environment",
         "Environment > General",
+        "Environment > AutoRecover",
         "Environment > Documents",
         "Environment > Find and Replace",
         "Projects and Solutions",
@@ -742,7 +743,7 @@ fn options_settings_when_read_should_name_the_page_only_of_the_settings_that_are
         KEEP_RESULTS,
     ])
     .chain(QUICK_FIND_SETTINGS)
-    .chain([EXTERNAL_ITEMS])
+    .chain(["recovery.days-kept", "recovery.interval-minutes", KEEP_UNSAVED_WORK.name, EXTERNAL_ITEMS])
     .collect();
     assert_eq!(on_a_page.map(|setting| text(setting, "name")).collect::<Vec<_>>(), expected);
 }

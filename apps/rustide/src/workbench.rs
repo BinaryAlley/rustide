@@ -31,7 +31,7 @@ use rustide_user_interface::{
     ActiveTheme, DockingService, DocumentWell, ExitProgress, FloatingHost, LanguageHost, MainWindow, ProgramIcon, RecoveryService, SolutionDocuments,
     SolutionService, StatusMessage, SystemEncoding, UnsavedWork, WindowLayout, exit_progress, exit_rustide, install_key_bindings, program_window_options,
     register_application_menu_entry, register_docking_commands, register_documents_page, register_environment_general_page, register_mcp,
-    register_shell_commands, register_shell_states, register_unfinished_saves,
+    register_recovery_page, register_shell_commands, register_shell_states, register_unfinished_saves,
 };
 use rustide_variables_window::register_variables_windows;
 use rustide_workspace::{HostLaunchOptions, LanguageHostClient};
@@ -107,6 +107,7 @@ impl Workbench {
         register_unfinished_saves(app)?;
         register_mcp(app)?;
         announce_options(app)?;
+        register_recovery_page(app)?;
         register_documents_page(app)?;
         let edge_share = ActiveTheme::of(app).metrics.side_pane_width_fraction;
         let floating_host = FloatingHost::of(app);

@@ -812,6 +812,14 @@ pub struct ThemeMetrics {
     pub options_box_height: LogicalPixels,
     /// How wide a number box on a page is (THEMEDARK-341).
     pub options_number_box_width: LogicalPixels,
+    /// How wide a number box with arrows on a page is, the arrows included (OPTENV-003).
+    pub options_step_box_width: LogicalPixels,
+    /// How wide the area of the two arrows in such a box is (OPTENV-003).
+    pub options_step_width: LogicalPixels,
+    /// How wide one of these arrows is.
+    pub options_step_arrow_width: LogicalPixels,
+    /// How tall one of these arrows is.
+    pub options_step_arrow_height: LogicalPixels,
     /// The smallest width of a drop-down box on a page, which is wider when its longest entry needs more (THEMEDARK-341).
     pub options_choice_box_minimum_width: LogicalPixels,
     /// The space between the label of such a box, or the longest label of the rows around it, and the box (OPTENV-024).

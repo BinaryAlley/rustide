@@ -104,6 +104,7 @@ mod queued_work;
 mod quiet_moments;
 mod reading_turns;
 mod recent_solutions;
+mod recovery_page;
 mod refused_answers;
 mod refused_answers_in_the_dialog;
 mod remembering_document_view;
