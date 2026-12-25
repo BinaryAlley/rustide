@@ -2,6 +2,7 @@
 
 mod breakpoint_commands;
 mod breakpoint_exchange;
+mod breakpoint_exchange_limits;
 mod breakpoint_limits;
 mod breakpoint_margin;
 mod breakpoint_session;

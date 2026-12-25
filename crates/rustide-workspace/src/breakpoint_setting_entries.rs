@@ -52,6 +52,11 @@ pub(crate) fn write_settings(settings: &BreakpointSettings, places: &OtherPlaces
     fields.extend(awaited.map(|place| (WAITS_FOR.to_owned(), json!(place.get()))));
 }
 
+/// Returns whether `value` has a field for what runs code of the program, whether or not that makes sense.
+pub(crate) fn has_code(value: &Value) -> bool {
+    value.get(EXPRESSION).is_some() || value.get(MESSAGE).is_some()
+}
+
 /// Returns the settings that `value` holds, without those that make no sense. What the breakpoint waits for is named by its place in the file.
 pub(crate) fn settings_of(value: &Value) -> BreakpointSettings {
     let text = |name: &str| value.get(name).and_then(Value::as_str);

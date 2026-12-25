@@ -333,7 +333,7 @@ pub use column_list::{ColumnList, ColumnListContent, ColumnListEvent, ColumnList
 pub use column_sorting::{ColumnSorting, SortDirection, SortValue};
 pub use command_dispatcher::{
     CommandAgentNeeds, CommandDispatcher, CommandEnablement, CommandHandler, CommandLabel, CommandRunCheck, CommandVisibility, MaybeStartingCommandHandler,
-    StartingCommandHandler, ToolWindowCommandEnablement, UserCommandListener, agent_refusal,
+    StartingCommandHandler, ToolWindowCommandEnablement, UserCommandListener, agent_refusal, permission_refusal,
 };
 pub use compared_content::ComparedContent;
 pub use compared_version::ComparedVersion;

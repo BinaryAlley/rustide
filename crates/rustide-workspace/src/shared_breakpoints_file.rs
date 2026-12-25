@@ -12,7 +12,7 @@ use serde_json::{Map, Value};
 
 use crate::{
     Breakpoint, KeptBreakpoints, SharedBreakpointsFileError,
-    breakpoint_entries::{EntryLimits, entries_in, put_entries},
+    breakpoint_entries::{EntryLimits, entries_in, have_code, put_entries},
 };
 
 /// The field that says what the file is.
@@ -96,6 +96,17 @@ impl SharedBreakpointsFile {
     /// [`SharedBreakpointsFileError::TooLarge`]; [`SharedBreakpointsFileError::NotBreakpoints`] when it is another kind of file; and
     /// [`SharedBreakpointsFileError::UnknownFormat`].
     pub fn read(&self) -> Result<SharedBreakpoints, SharedBreakpointsFileError> {
+        self.read_limited(true, |_, _| true)
+    }
+
+    /// Does what [`SharedBreakpointsFile::read`] does for somebody who may not do everything (BREAKPOINT-078). An entry is left out when `may_use` says no to
+    /// its file, which it gets with the place where that leads. Unless `may_run_code`, a file in which any entry has an expression or a message is refused as a
+    /// whole, also when that entry would be left out or its text makes no sense.
+    ///
+    /// # Errors
+    ///
+    /// Returns what [`SharedBreakpointsFile::read`] does, and [`SharedBreakpointsFileError::RunsCode`].
+    pub fn read_limited(&self, may_run_code: bool, may_use: impl Fn(&Path, &PathDestination) -> bool) -> Result<SharedBreakpoints, SharedBreakpointsFileError> {
         let content = self.content()?;
         let text = content.strip_prefix(BYTE_ORDER_MARK).unwrap_or(&content);
         let fields: Value = serde_json::from_slice(text).map_err(|_| SharedBreakpointsFileError::NotBreakpoints)?;
@@ -105,13 +116,20 @@ impl SharedBreakpointsFile {
         if fields.get(FORMAT).and_then(Value::as_u64) != Some(CURRENT_FORMAT) {
             return Err(SharedBreakpointsFileError::UnknownFormat);
         }
+        if !may_run_code && have_code(&fields) {
+            return Err(SharedBreakpointsFileError::RunsCode);
+        }
         let folder = PathDestination::of(&self.solution_folder);
+        let is_open = |path: &PathBuf| {
+            let destination = PathDestination::of(path);
+            folder.path().is_some_and(|inside| destination.lies_in(inside)) && may_use(path, &destination)
+        };
         let mut paths: HashMap<String, Option<PathBuf>> = HashMap::new();
         let (kept, left_out) = entries_in(&fields, LIMITS, |file| {
             if let Some(known) = paths.get(file) {
                 return known.clone();
             }
-            let path = self.path_of(file).filter(|path| folder.path().is_some_and(|inside| PathDestination::of(path).lies_in(inside)));
+            let path = self.path_of(file).filter(is_open);
             paths.insert(file.to_owned(), path.clone());
             path
         });

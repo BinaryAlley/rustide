@@ -556,24 +556,34 @@ impl CommandDispatcher {
     }
 }
 
+/// Where the user finds the permissions.
+const PERMISSIONS_PLACE: &str = "in Tools > Options > MCP > Dangerous Actions";
+
 /// Checks that each of `needs` is among the permissions called `names_on`.
 ///
 /// # Errors
 ///
 /// Returns what the agent is told. It names only the permissions that are missing (MCPOPTIONS-043).
 fn check_permissions(needs: &[&'static AgentPermission], names_on: &BTreeSet<&'static str>) -> Result<(), String> {
-    const PLACE: &str = "in Tools > Options > MCP > Dangerous Actions";
-    let missing: Vec<&str> = needs.iter().map(|permission| permission.name).filter(|name| !names_on.contains(name)).collect();
+    let missing: Vec<&AgentPermission> = needs.iter().copied().filter(|permission| !names_on.contains(permission.name)).collect();
     match missing.as_slice() {
         [] => Ok(()),
-        [name] => Err(agent_refusal(&format!("It needs the permission {name}, which is off for AI agents. Only the user can turn it on, {PLACE}."))),
-        [names @ .., last] => {
-            let first_names = names.join(", ");
+        [permission] => Err(permission_refusal(permission)),
+        [permissions @ .., last] => {
+            let first_names = permissions.iter().map(|permission| permission.name).collect::<Vec<_>>().join(", ");
             Err(agent_refusal(&format!(
-                "It needs the permissions {first_names} and {last}, which are off for AI agents. Only the user can turn them on, {PLACE}."
+                "It needs the permissions {first_names} and {}, which are off for AI agents. Only the user can turn them on, {PERMISSIONS_PLACE}.",
+                last.name
             )))
         }
     }
+}
+
+/// Returns what an agent is told for whom something did not run because `permission` is off. [`CommandDispatcher::run`] says it by itself. A feature needs this
+/// only where the command finds out in the background that it needs the permission, such as from what a file holds.
+pub fn permission_refusal(permission: &AgentPermission) -> String {
+    let name = permission.name;
+    agent_refusal(&format!("It needs the permission {name}, which is off for AI agents. Only the user can turn it on, {PERMISSIONS_PLACE}."))
 }
 
 /// Returns what an agent is told about a command that is for the user only, for `reason` ([`CommandDispatcher::agent_needs`]).

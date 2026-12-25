@@ -386,6 +386,9 @@ pub enum SharedBreakpointsFileError {
     /// The file is something else.
     #[error("the file does not hold breakpoints that Rustide exported")]
     NotBreakpoints,
+    /// An entry of the file runs code of the program, and whoever reads it may not have it do so.
+    #[error("a breakpoint in the file has an expression or a message")]
+    RunsCode,
     /// Another Rustide wrote the file, in a way that this one would misread.
     #[error("the file has a format that this Rustide does not know")]
     UnknownFormat,

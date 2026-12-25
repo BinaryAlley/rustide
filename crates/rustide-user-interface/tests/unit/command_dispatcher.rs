@@ -22,7 +22,7 @@ use tracing::{
 
 use crate::{
     CommandDispatcher, CommandHandler, READ_PROGRAM_OUTPUT, StatusMessage, ToolWindowId,
-    command_dispatcher::{not_available_message, not_enabled_message},
+    command_dispatcher::{not_available_message, not_enabled_message, permission_refusal},
 };
 
 #[test]
@@ -875,6 +875,23 @@ fn run_when_an_agent_is_behind_it_should_refuse_what_is_for_the_user_only() {
             assert_eq!(protected.get(), 0, "{agent:?}, {access:?}");
         }
     }
+}
+
+/// Covers MCPOPTIONS-043: a feature that finds out later that a permission is missing tells the agent the same as a command that is refused at once.
+#[test]
+fn permission_refusal_when_called_should_say_what_a_refused_command_says() {
+    // Arrange
+    let context = TestAppContext::single();
+    context.update(|app| register_detour(app, AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&READ_PROGRAM_OUTPUT)])));
+
+    // Act
+    let message = permission_refusal(&READ_PROGRAM_OUTPUT);
+
+    // Assert
+    let [agent, _] = AGENTS;
+    let run = |app: &mut App| CommandDispatcher::run(PROTECTED, &CommandArguments::default(), app);
+    assert!(message.contains(READ_PROGRAM_OUTPUT.name), "{message}");
+    assert_eq!(context.update(|app| CommandDispatcher::run_for(app, agent, run)), CommandOutcome::Failed { message });
 }
 
 /// Covers OPTIONS-080: a refusal belongs to the command that led to it. The next one goes on as usual, and the user's status bar says nothing.

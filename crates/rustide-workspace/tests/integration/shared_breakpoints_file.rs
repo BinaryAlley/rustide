@@ -256,6 +256,49 @@ fn read_when_a_link_leads_out_of_the_folder_should_leave_its_files_out() {
     assert_eq!((taken, left_out), (vec![folder.solution().join("Source").join("Cart.cs")], 1));
 }
 
+/// Covers BREAKPOINT-078: for somebody who may not have code of the program run, a file is refused as a whole when any entry has an expression or a message,
+/// also one that would be left out and one whose text makes no sense. Another file is taken.
+#[test]
+fn read_limited_when_an_entry_has_code_should_refuse_the_file_without_the_right_to_run_it() {
+    // Arrange
+    let folder = SharedFolder::new().expect("the folders can be created");
+    let coded = [
+        json!([entry("Cart.cs"), { "file": "../Cart.cs", "expression": "total" }]),
+        json!([{ "message": null }]),
+        json!([{ "file": "Cart.cs", "line": 5, "column": 9, "endLine": 5, "endColumn": 20, "message": "{" }]),
+    ];
+    let read = |entries: &Value, may_run_code| {
+        fs::write(folder.path(), exported(entries).to_string()).expect("the file can be written");
+        folder.file().read_limited(may_run_code, |_, _| true)
+    };
+
+    for entries in coded {
+        // Act
+        let (refused, taken) = (read(&entries, false), read(&entries, true));
+
+        // Assert
+        assert_eq!(refused, Err(SharedBreakpointsFileError::RunsCode), "{entries}");
+        assert!(taken.is_ok(), "{entries}: {taken:?}");
+    }
+    assert_eq!(read(&json!([entry("Cart.cs")]), false).map(|read| read.kept.breakpoints.len()), Ok(1));
+}
+
+/// Covers BREAKPOINT-078: an entry whose file may not be used is left out and counted as one that leads out of the folder is.
+#[test]
+fn read_limited_when_a_file_may_not_be_used_should_leave_its_breakpoints_out() {
+    // Arrange
+    let folder = SharedFolder::new().expect("the folders can be created");
+    let entries = json!([entry("Cart.cs"), entry("Closed/Till.cs"), entry("Closed/Till.cs"), entry("../Cart.cs")]);
+    fs::write(folder.path(), exported(&entries).to_string()).expect("the file can be written");
+
+    // Act
+    let read = folder.file().read_limited(false, |path, _| !path.starts_with(folder.solution().join("Closed")));
+
+    // Assert
+    let read = read.expect("the file can be read");
+    assert_eq!((read.kept.breakpoints, read.left_out), (vec![breakpoint(folder.solution().join("Cart.cs"))], 3));
+}
+
 /// Covers BREAKPOINT-073: another kind of file, another format, a broken one and one that is too large are refused as a whole.
 #[test]
 fn read_when_it_is_no_file_with_breakpoints_should_refuse_it() {

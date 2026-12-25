@@ -6,7 +6,7 @@ use serde_json::{Map, Value, json};
 
 use crate::{
     Breakpoint, BreakpointId, KeptBreakpoints, SourcePosition,
-    breakpoint_setting_entries::{OtherPlaces, settings_of, settle_waits, write_settings},
+    breakpoint_setting_entries::{OtherPlaces, has_code, settings_of, settle_waits, write_settings},
     breakpoint_words::add_label,
 };
 
@@ -49,6 +49,11 @@ pub(crate) fn put_entries(fields: &mut Map<String, Value>, kept: &KeptBreakpoint
         fields.insert(GROUPS.to_owned(), json!(groups));
     }
     left_out
+}
+
+/// Returns whether an entry in `fields` has something that runs code of the program, also one that [`entries_in`] would leave out.
+pub(crate) fn have_code(fields: &Value) -> bool {
+    fields.get(BREAKPOINTS).and_then(Value::as_array).is_some_and(|entries| entries.iter().any(has_code))
 }
 
 /// Returns the breakpoints and groups in `fields`, with the path that `path_of` returns for the text of each file, and how many entries were left out: those
