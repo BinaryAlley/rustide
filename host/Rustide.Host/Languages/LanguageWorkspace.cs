@@ -28,6 +28,7 @@ internal sealed class LanguageWorkspace : IDisposable
     private readonly Dictionary<string, LatestCompletionList> _completionLists = new(StringComparer.Ordinal);
     private readonly Dictionary<string, CancellationTokenSource> _warmUps = new(StringComparer.Ordinal);
     private uint _nextCompletionEntryId;
+    private ulong _nextOpening;
     private bool _isCompletionLoaded;
     private MSBuildWorkspace? _solutionWorkspace;
     private Solution? _solution;
@@ -358,6 +359,7 @@ internal sealed class LanguageWorkspace : IDisposable
     {
         using IDisposable waiting = _backgroundWork.GiveWay();
         Document? roslynDocument;
+        ulong opening;
         lock (_lock)
         {
             if (!_documents.TryGetValue(path, out MirroredDocument? document) || document.Version != version)
@@ -368,6 +370,7 @@ internal sealed class LanguageWorkspace : IDisposable
             {
                 return new CompletionOutcome.Failed($"the position {position} is outside the text, which is {document.Text.Length} code units long");
             }
+            opening = document.Opening;
             roslynDocument = (document.IsLoose ? _looseSolution : _solution)?.GetDocument(document.Id);
         }
         if (roslynDocument is null)
@@ -413,7 +416,8 @@ internal sealed class LanguageWorkspace : IDisposable
                     items[id] = item;
                     entries.Add(CompletionEntries.EntryOf(item, id));
                 }
-                if (_documents.ContainsKey(path))
+                // A document that was closed meanwhile, also one that is open again, has no list from before (COMPLETION-183).
+                if (_documents.TryGetValue(path, out MirroredDocument? current) && current.Opening == opening)
                 {
                     _completionLists[path] = new LatestCompletionList(version, roslynDocument, list.Span, items);
                 }
@@ -457,18 +461,18 @@ internal sealed class LanguageWorkspace : IDisposable
 
     /// <summary>Makes the edits that commit an entry of the latest completion list of the open document at <paramref name="path"/>.</summary>
     /// <param name="path">The document's absolute path.</param>
-    /// <param name="version">The version of the text the edits are to apply to.</param>
+    /// <param name="version">The version of the text the list was asked for, whatever was typed since (COMPLETION-183).</param>
     /// <param name="entryId">The entry's identifier.</param>
     /// <param name="commitCharacter">The character typed to commit, or <see langword="null"/>.</param>
     /// <param name="cancellationToken">Cancels the request.</param>
     /// <returns>
-    /// The edits, in that version's offsets, and the caret; or cancelled when the document is not open at that
-    /// version, the entry is not in the latest list, or the request was cancelled.
+    /// The edits, in that version's offsets, and the caret; or cancelled when the document is not open, the
+    /// entry is not in its latest list, that list is of another version, or the request was cancelled.
     /// </returns>
     public async Task<CompletionCommitOutcome> CommitCompletionAsync(string path, ulong version, uint entryId, string? commitCharacter, CancellationToken cancellationToken)
     {
         using IDisposable waiting = _backgroundWork.GiveWay();
-        if (!TryGetLatestEntry(path, entryId, out LatestCompletionList? list, out CompletionItem? item) || list.Version != version || !IsOpenAt(path, version))
+        if (!TryGetLatestEntry(path, entryId, out LatestCompletionList? list, out CompletionItem? item) || list.Version != version)
         {
             return new CompletionCommitOutcome.Cancelled();
         }
@@ -690,7 +694,6 @@ internal sealed class LanguageWorkspace : IDisposable
             return new InheritanceMarginOutcome.Cancelled();
         }
     }
-
 
     /// <summary>
     /// Finds the source places for the symbol at <paramref name="position"/> of the open document at <paramref name="path"/>
@@ -970,6 +973,7 @@ internal sealed class LanguageWorkspace : IDisposable
     /// <summary>Puts the text of the document at <paramref name="path"/> where it belongs now, moving it from <paramref name="previous"/>'s place.</summary>
     private MirroredDocument Place(string path, ulong version, SourceText text, MirroredDocument? previous)
     {
+        ulong opening = previous?.Opening ?? _nextOpening++;
         DocumentId[] inSolution = _solution?.GetDocumentIdsWithFilePath(path).ToArray() ?? [];
         if (inSolution.Length > 0 && _solution is not null)
         {
@@ -978,12 +982,12 @@ internal sealed class LanguageWorkspace : IDisposable
                 _looseSolution = _looseSolution.RemoveProject(previous.Id.ProjectId);
             }
             _solution = _solution.WithDocumentText(inSolution, text);
-            return new MirroredDocument(version, text, inSolution[0], IsLoose: false);
+            return new MirroredDocument(version, text, inSolution[0], IsLoose: false, opening);
         }
         if (previous is { IsLoose: true } && _looseSolution.GetDocument(previous.Id) is not null)
         {
             _looseSolution = _looseSolution.WithDocumentText(previous.Id, text);
-            return new MirroredDocument(version, text, previous.Id, IsLoose: true);
+            return new MirroredDocument(version, text, previous.Id, IsLoose: true, opening);
         }
         ProjectId projectId = ProjectId.CreateNewId(path);
         DocumentId documentId = DocumentId.CreateNewId(projectId, path);
@@ -995,7 +999,7 @@ internal sealed class LanguageWorkspace : IDisposable
             // The syntax of a script is another one (DIAG-009).
             _looseSolution = _looseSolution.WithDocumentSourceCodeKind(documentId, SourceCodeKind.Script);
         }
-        return new MirroredDocument(version, text, documentId, IsLoose: true);
+        return new MirroredDocument(version, text, documentId, IsLoose: true, opening);
     }
 
     /// <summary>Adds the file at <paramref name="path"/> to the project at <paramref name="projectPath"/>, where it is missing.</summary>
@@ -1195,14 +1199,6 @@ internal sealed class LanguageWorkspace : IDisposable
     // An empty list at the position: nothing is offered there.
     private static CompletionOutcome.Completed Empty(uint position) => new(position, position, [], false);
 
-    private bool IsOpenAt(string path, ulong version)
-    {
-        lock (_lock)
-        {
-            return _documents.TryGetValue(path, out MirroredDocument? document) && document.Version == version;
-        }
-    }
-
     /// <summary>
     /// Finds an entry of the latest completion list of the document at <paramref name="path"/>. The returned item is a copy
     /// that nobody else has, with the span of that list: Roslyn shares its items for types that are not imported between
@@ -1228,5 +1224,6 @@ internal sealed class LanguageWorkspace : IDisposable
     // A document's latest completion list: the version and document it was made for, the span it replaces, and its items by entry id.
     private sealed record LatestCompletionList(ulong Version, Document Document, TextSpan Span, Dictionary<uint, CompletionItem> Items);
 
-    private sealed record MirroredDocument(ulong Version, SourceText Text, DocumentId Id, bool IsLoose);
+    // An open document. `Opening` stays the same until it is closed, also when its whole text is given anew.
+    private sealed record MirroredDocument(ulong Version, SourceText Text, DocumentId Id, bool IsLoose, ulong Opening);
 }
