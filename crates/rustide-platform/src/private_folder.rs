@@ -1,8 +1,12 @@
 //! Folders that only the user can look into.
 
 #[cfg(unix)]
-use std::os::unix::fs::DirBuilderExt as _;
-use std::{fs::DirBuilder, io, path::Path};
+use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
+use std::{
+    fs::{self, DirBuilder},
+    io,
+    path::Path,
+};
 
 /// Creates the folder `path`, into which only this user can look. Its parent must be there.
 ///
@@ -22,6 +26,21 @@ pub fn create_new_private_folder(path: &Path) -> io::Result<()> {
 /// Returns the error of the operating system when that is not possible.
 pub fn create_private_folder(path: &Path) -> io::Result<()> {
     private_folder_builder().recursive(true).create(path)
+}
+
+/// Returns whether nobody but the owner has rights in the folder `path`, which can be a link to one. On Windows its rights come from the folder that it is
+/// in, so there a folder that exists counts as private: whoever asks has to choose one of the user's own.
+///
+/// # Errors
+///
+/// Returns the error of the operating system when nobody can say, also when nothing is there.
+pub fn is_private_folder(path: &Path) -> io::Result<bool> {
+    let metadata = fs::metadata(path)?;
+    #[cfg(unix)]
+    let has_foreign_rights = metadata.permissions().mode() & 0o077 != 0;
+    #[cfg(windows)]
+    let has_foreign_rights = false;
+    Ok(metadata.is_dir() && !has_foreign_rights)
 }
 
 /// Returns what creates folders that only this user can look into.

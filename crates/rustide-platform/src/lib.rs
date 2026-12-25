@@ -118,7 +118,7 @@ pub use path_map::PathMap;
 pub use path_set::PathSet;
 pub use path_spelling::{is_same_path, plain_path, plain_path_on_disk, small_letter};
 pub use private_file::write_private_file;
-pub use private_folder::{create_new_private_folder, create_private_folder};
+pub use private_folder::{create_new_private_folder, create_private_folder, is_private_folder};
 pub use process_meter::ProcessMeter;
 pub use process_tree::{ProcessStreams, ProcessTree};
 pub use process_usage::ProcessUsage;

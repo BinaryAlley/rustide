@@ -16,6 +16,7 @@ async-channel.workspace = true
 gpui.workspace = true
 parking_lot.workspace = true
 rustide-commands.workspace = true
+rustide-platform.workspace = true
 rustide-testkit = { workspace = true, optional = true }
 rustide-user-interface.workspace = true
 serde.workspace = true

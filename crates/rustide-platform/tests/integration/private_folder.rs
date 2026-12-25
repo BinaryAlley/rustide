@@ -1,8 +1,8 @@
-//! Integration tests for [`create_new_private_folder`].
+//! Tests for the folders that only the user can look into.
 
 use std::{fs, io};
 
-use rustide_platform::create_new_private_folder;
+use rustide_platform::{create_new_private_folder, create_private_folder, is_private_folder};
 use tempfile::TempDir;
 
 /// Covers MEMPROF-100: nobody else can look into the folder with what a runtime tells.
@@ -55,4 +55,55 @@ fn create_new_private_folder_when_its_parent_is_missing_should_return_not_found(
 
     // Assert
     assert_eq!(result.map_err(|error| error.kind()), Err(io::ErrorKind::NotFound));
+}
+
+/// Covers MCPOPTIONS-063: what is made for the user alone is known as that, however it was made.
+#[test]
+fn is_private_folder_when_the_folder_was_made_private_should_return_true() {
+    // Arrange
+    let root = TempDir::new().expect("a temporary folder can be created");
+    let (new, deep) = (root.path().join("new"), root.path().join("deeper").join("folder"));
+    create_new_private_folder(&new).expect("the folder can be created");
+    create_private_folder(&deep).expect("the folders can be created");
+
+    // Act
+    let found = [&new, &deep].map(|folder| is_private_folder(folder).ok());
+
+    // Assert
+    assert_eq!(found, [Some(true); 2]);
+}
+
+/// Covers MCPOPTIONS-063: nothing and a file are no such folder.
+#[test]
+fn is_private_folder_when_there_is_no_folder_should_not_return_true() {
+    // Arrange
+    let root = TempDir::new().expect("a temporary folder can be created");
+    let file = root.path().join("file");
+    fs::write(&file, "text").expect("the file can be written");
+
+    // Act
+    let (missing, of_file) = (is_private_folder(&root.path().join("missing")), is_private_folder(&file));
+
+    // Assert
+    assert!(missing.is_err());
+    assert_eq!(of_file.ok(), Some(false));
+}
+
+/// Covers MCPOPTIONS-063: any right of anybody else makes the folder one that others can use.
+#[cfg(unix)]
+#[test]
+fn is_private_folder_when_others_have_a_right_should_return_false() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    for mode in [0o710, 0o701, 0o740, 0o777] {
+        // Arrange
+        let folder = TempDir::new().expect("a temporary folder can be created");
+        fs::set_permissions(folder.path(), fs::Permissions::from_mode(mode)).expect("the folder is there");
+
+        // Act
+        let is_private = is_private_folder(folder.path());
+
+        // Assert
+        assert_eq!(is_private.ok(), Some(false), "mode: {mode:o}");
+    }
 }
