@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!-- The .NET runtime loads this assembly into the program that is debugged. A program whose runtime is older than what the assembly needs would end
+         before its own code, so this is the first version that runs startup hooks at all. It is only compiled for, never run or shipped. -->
+    <TargetFramework>netcoreapp3.0</TargetFramework>
+    <CheckEolTargetFramework>false</CheckEolTargetFramework>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <!-- What the compiler adds for debugging needs another library than System.Runtime. -->
+    <Optimize>true</Optimize>
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Rustide.Host.Tests" />
+  </ItemGroup>
+
+</Project>

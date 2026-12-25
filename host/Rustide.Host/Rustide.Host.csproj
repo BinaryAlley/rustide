@@ -23,6 +23,8 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- The host does not use it. It is built and published with the host, because Rustide looks for it beside the host. -->
+    <ProjectReference Include="../Rustide.ConsoleHook/Rustide.ConsoleHook.csproj" />
     <ProjectReference Include="../Rustide.Host.WorkerLogging/Rustide.Host.WorkerLogging.csproj" />
   </ItemGroup>
 
