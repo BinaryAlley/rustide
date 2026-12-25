@@ -33,8 +33,8 @@ library `River.Core`.
 - **PROJPROP-004** (stage 1) — **Navigation** (observed). It lists the categories; one is open and shows its sections,
   the others are closed. A click on a category opens it, closes the one before, and scrolls to its first section; a
   click on a section scrolls to it (inferred). While the settings are scrolled, the navigation follows: the section at
-  the top is bold, and another category opens by itself (the second half inferred). The row that was clicked has a background until the scroll
-  leaves its section.
+  the top is bold, and another category opens by itself (the second half inferred). The row that was clicked has a
+  background until the scroll leaves its section.
 - **PROJPROP-005** (stage 1) — **The end of the page** has so much empty space that the short last categories can also
   scroll to the top (observed for "Debug", with "Resources" and empty space below it).
 
