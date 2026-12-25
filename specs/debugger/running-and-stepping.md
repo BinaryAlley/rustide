@@ -308,6 +308,10 @@ The stages are shared by the three specs of this folder.
     together, so an endless recursion marks its call once. The marks lie under the next statement and under the matches
     of a search. Which frame is the current one changes only with the Call Stack (DEBUGRUN-052); until then it is the
     newest.
+  - **The call of the current frame** (decision, 2026-12-25) has black text on its fill (observed) and lies over the gray
+    marks and under the next statement. It gets its mark when it is chosen, and again when its document is closed and
+    opened. Its fill stays when statements are not highlighted, as the gray one does (OPTDEBUG-026), and its file is not
+    compared with the built one (OPTDEBUG-025). What keeps the file from being opened is told in the status bar.
 - **DEBUGRUN-042** (stage 1) — **How long the last step took** stands after the next statement, small and gray, such as
   "≤ 2ms elapsed" (observed; option of OPTDEBUG-001; colors and sizes in THEMEDARK-620).
   - **What is measured** (decision, 2026-12-24): the time from the moment Rustide asks the debugger for a step, or to let the
@@ -366,10 +370,13 @@ The stages are shared by the three specs of this folder.
   parameters (observed).
 - **DEBUGRUN-051** (stage 1) — **At the left of a row** (observed): a yellow arrow at the newest frame, a bent green
   arrow at the current one if it is another, and a red dot where a breakpoint is at the call.
+  - An arrow takes the place of the dot, and a breakpoint that is switched off has its hollow dot (decision, 2026-12-25).
+    The breakpoint counts by the line that it has in the running program.
 - **DEBUGRUN-052** (stage 1) — **A double click** on a frame, or Enter, makes it the current one (observed for the
   click): its source is shown, and Locals, Autos and Watch show its values (inferred).
-- **DEBUGRUN-053** (stage 1) — **Code without a source** is one gray row "[External Code]" (inferred); the button Show
-  External Code shows these frames (observed for the button).
+- **DEBUGRUN-053** (stage 1) — **Code without a source** is one row "[External Code]" for each run of such frames, in the
+  white of the other rows (observed); the button Show External Code shows these frames in its place, in gray, and stays
+  pressed (observed). A row "[External Code]" that holds the newest frame has no arrow (observed).
 - **DEBUGRUN-054** (stage 3) — The toolbar also has a search box with "previous" and "next", and "View all Threads"
   (observed).
 - **DEBUGRUN-055** (stage 1) — While the program runs the window is empty (inferred).
@@ -383,6 +390,47 @@ The stages are shared by the three specs of this folder.
     Rustide does not correct it: the Call Stack says how many frames it does not list only when the total is larger
     than the number it lists, so a total that cannot be right says nothing. A total that is no count of frames, such as
     a negative one or one with a fraction, is no message of the protocol (DEBUGRUN-026).
+- **DEBUGRUN-110** (stage 1) — **The window** (decision, 2026-12-25) stands below the documents, before Breakpoints, and is
+  open at the first session (DEBUGRUN-003). At the left of Name is a narrow column without a heading for the marks of
+  DEBUGRUN-051 (observed), then come Name and Language. All three can be moved and resized
+  ([../shell/list-columns.md](../shell/list-columns.md)), and the setting `debug.call-stack-columns` keeps that.
+  Language is told by the ending of the source file: C#, F# or Visual Basic; it is empty for any other and for code
+  without a source. The module stands before the name when the debugger has told of it. Every word of the debugger is
+  told in one line (DEBUGRUN-083).
+- **DEBUGRUN-111** (stage 1) — **The toolbar** (observed): the search box, previous and next; a line; View all Threads; a
+  line; Show External Code. The first four are not implemented (DEBUGRUN-054) and are red. Show External Code is the
+  setting `debug.show-external-code`, off by default, and a change counts at once (decision, 2026-12-25).
+- **DEBUGRUN-112** (stage 1) — **One current frame** (decision, 2026-12-25): the debugging session has it, and every
+  window that shows something of a frame follows that one. It is the newest one at each pause and none while the program is
+  not paused. Choosing the current one again shows its source again. The command fails and changes nothing without a
+  pause, for a frame that is not listed, and for one without a source.
+- **DEBUGRUN-113** (stage 1) — **External code opens nothing** (decision, 2026-12-25): a double click or Enter on such a
+  row selects it (observed), and the status bar says that the debugger knows no source of it. The current frame stays.
+- **DEBUGRUN-114** (stage 1) — **One row is selected** at a time. A new pause selects none (decision, 2026-12-25). The row
+  that says how many frames are not listed cannot be selected.
+- **DEBUGRUN-115** (stage 1) — **Commands** (decision, 2026-12-25). All work without a window, and none needs a permission:
+  they change only what is shown.
+
+  | Id | Arguments | What it does |
+  |---|---|---|
+  | `view.call-stack` | | shows the window |
+  | `debug.set-current-frame` | `frame` | makes the frame with this number the current one; the newest is 1 |
+  | `call-stack.select-row` | `frame` | selects the row that shows this frame |
+  | `call-stack.show-external-code` | | shows the frames without a source, or one row for them again |
+  | `call-stack.move-column`, `call-stack.set-column-width` | as LISTCOL-011 | arrange the columns |
+  | `call-stack.search`, `call-stack.find-previous`, `call-stack.find-next`, `call-stack.view-all-threads` | | not implemented |
+
+- **DEBUGRUN-116** (stage 1) — **States** (decision, 2026-12-25). `debug.call-stack` has, while the program is paused and
+  the debugger has answered, `frames`, or `reason` when it refused. A frame has `frame` (its number), `name` as the window
+  shows it, `language`, `isExternal`, `isNewest`, `isCurrent` and `hasBreakpoint`, and with a source `path` and `line`.
+  `notListedCount` is there when frames are not listed. `call-stack.window` tells what the window shows: the toolbar,
+  whether external code is shown, the columns with their widths, the rows on the screen and the text in place of rows.
+- **DEBUGRUN-117** (stage 1) — **What an agent gets** (decision, 2026-12-25). A frame whose source lies outside the folders
+  that the agent may use is left out of both states, with its name, its line and that it is the current one. As long as
+  Rustide has not found out where the path leads, and for a path that is not that of an ordinary file on this computer
+  (DEBUGRUN-081), it counts as outside. When any frame is left out, `notListedCount` is left out too, and so is the row
+  for it. The numbers of the others stay. `debug.set-current-frame` and `call-stack.select-row` refuse such a frame in the
+  same words as one that is not there, before anything happens. The frames of external code are told: they name no file.
 
 ### Exceptions
 
@@ -669,6 +717,8 @@ THEMEDARK-308 to THEMEDARK-312.
 | Exception window | 414 × 110 px, 180 px with its settings open; its tip is 12 px | capture |
 | Rows of Exception Settings | 17 px, without lines between them; the box of a row is 12 px | operator's capture, 2026-12-24 |
 | Rows of Call Stack | 17 px, separated by lines of 1 px | row pitch |
+| Toolbar of Call Stack | search box 222 px wide, at the left | capture 2026-12-23-23-07-57.png |
+| Column of the marks in Call Stack | 17 px wide | capture 2026-12-23-23-07-57.png |
 
 ## Edge cases
 
