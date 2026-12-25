@@ -3,12 +3,13 @@
 use std::rc::Rc;
 
 use gpui::{App, AppContext as _, SharedString, Task};
-use jiff::{Timestamp, tz::TimeZone};
 use rustide_platform::PathDestination;
 use rustide_text::{ComparedRow, LineComparison, LineEnding, LineIndex, TextSnapshot};
 use serde_json::{Value, json};
 
-use crate::{ComparedVersion, FileAccess, QuestionService, StatePart, VersionComparison, asked_question::on_one_line, comparison_line::drawn_columns};
+use crate::{
+    ComparedVersion, FileAccess, QuestionService, StatePart, VersionComparison, asked_question::on_one_line, comparison_line::drawn_columns, local_time_text,
+};
 
 /// What an agent is told before it is known whether it may read the file.
 const NOT_KNOWN_YET: &str = "Rustide is still finding out whether AI agents may read this file. Read the state again.";
@@ -194,8 +195,7 @@ fn compare(versions: &VersionComparison) -> ComparedLines {
 
 /// Returns the heading of `version` with its date and time, and with the names in `written` of what it is written in.
 fn dated_heading(version: &ComparedVersion, written: [Option<&'static str>; 2]) -> SharedString {
-    let time = Timestamp::try_from(version.modified).map(|modified| modified.to_zoned(TimeZone::system()).strftime("%Y-%m-%d %H:%M:%S").to_string());
-    let parts = [Some(version.heading.to_string()), time.ok()].into_iter().flatten();
+    let parts = [Some(version.heading.to_string()), local_time_text(version.modified)].into_iter().flatten();
     parts.chain(written.into_iter().flatten().map(str::to_owned)).collect::<Vec<_>>().join(", ").into()
 }
 

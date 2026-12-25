@@ -11,17 +11,21 @@ use parking_lot::Mutex;
 use crate::process_tree::job_object::JobObject as ProgramGroup;
 #[cfg(unix)]
 use crate::process_tree::process_group::ProcessGroup as ProgramGroup;
+use crate::process_tree::running_mark::RunningMark;
 
 #[cfg(windows)]
 mod job_object;
 #[cfg(unix)]
 mod process_group;
+mod running_mark;
 
 /// A program that Rustide runs in the background, together with everything it starts in turn, such as Git with the hooks it runs.
 ///
 /// Dropping the tree ends nothing: the programs run on until they are done.
 #[derive(Debug)]
 pub struct ProcessTree {
+    /// What lists the program among those of all trees. It goes first, before the operating system can give the number to the program of another tree.
+    mark: RunningMark,
     /// The program itself. While the lock is held, its process identifier cannot be given to another program.
     program: Mutex<Child>,
     /// The program and everything it started, as the operating system keeps them together.
@@ -37,7 +41,19 @@ impl ProcessTree {
     pub fn spawn(command: &mut Command) -> io::Result<(Self, ProcessStreams)> {
         let (mut program, group) = ProgramGroup::spawn(command)?;
         let streams = ProcessStreams { stdin: program.stdin.take(), stdout: program.stdout.take(), stderr: program.stderr.take() };
-        Ok((Self { program: Mutex::new(program), group }, streams))
+        let mark = RunningMark::new(program.id());
+        Ok((Self { mark, program: Mutex::new(program), group }, streams))
+    }
+
+    /// Returns the number of the program's process.
+    pub const fn id(&self) -> u32 {
+        self.mark.id()
+    }
+
+    /// Returns the numbers of the programs of all trees that there are in this process, whether they have ended or not. What the programs started in turn is
+    /// not among them.
+    pub fn running_ids() -> Vec<u32> {
+        RunningMark::all()
     }
 
     /// Waits until the program has ended and returns how. What it started may still be running then. This can be called more than once, and while another

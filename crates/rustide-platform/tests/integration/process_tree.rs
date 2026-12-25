@@ -182,6 +182,26 @@ fn end_when_another_tree_runs_should_leave_it_alone() {
     assert_eq!(last_words(other.input, other.output).trim(), "still alive");
 }
 
+/// Covers MEMPROF-011: the Memory Profiler leaves out the programs that Rustide runs in the background, which are those of its trees.
+#[test]
+fn running_ids_when_a_tree_is_there_should_have_its_program_until_the_tree_is_dropped() {
+    // Arrange
+    let RunningTree { tree, input, output } = RunningTree::start(Outer::Waits).expect("the shells run");
+
+    // Act
+    let id = tree.id();
+    let during = ProcessTree::running_ids();
+    let ended = tree.end_by_force();
+    let status = tree.wait();
+    drop(tree);
+    let after = ProcessTree::running_ids();
+
+    // Assert
+    assert!(ended.is_ok() && status.is_ok(), "{ended:?}, {status:?}");
+    assert_eq!((during.contains(&id), after.contains(&id)), (true, false));
+    drop((input, output));
+}
+
 #[test]
 fn spawn_when_there_is_no_such_program_should_fail() {
     // Arrange

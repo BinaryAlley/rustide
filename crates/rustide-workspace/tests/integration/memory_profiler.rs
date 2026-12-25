@@ -1,6 +1,6 @@
 //! Integration tests for [`rustide_workspace::MemoryProfiler`] and [`rustide_workspace::ProgramListing`].
 
-use std::{fs, io, iter, process};
+use std::{fs, io, iter, process, time::SystemTime};
 
 use rustide_process_diagnostics::{
     SessionClock,
@@ -31,6 +31,24 @@ fn list_programs_when_programs_run_should_list_all_but_those_of_rustide_by_name(
 
     // Assert
     assert_eq!(events, [ProgramListingEvent::Listed(vec![bakery, second_shop, shop])]);
+}
+
+/// Covers MEMPROF-028 and MEMPROF-039: a program has ended when its process is gone, and also when another program has got its number.
+#[test]
+fn has_ended_when_the_program_is_gone_or_another_has_its_number_should_say_so() {
+    // Arrange
+    let computer = FakeMemoryProfiler::new();
+    let shop = computer.add_program(20, "Shop", FakeHeapRuntime::telling(&[]));
+    let earlier = ProfiledProgram { start: Some(SystemTime::UNIX_EPOCH), ..shop.clone() };
+    let profiler = computer.start();
+
+    // Act
+    let while_it_runs = (profiler.has_ended(&shop), profiler.has_ended(&earlier));
+    computer.end_program(20);
+    let afterwards = profiler.has_ended(&shop);
+
+    // Assert
+    assert_eq!((while_it_runs, afterwards), ((false, true), true));
 }
 
 /// Covers MEMPROF-011: a program that was started with `dotnet` gets the name of its own file.

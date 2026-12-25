@@ -9,12 +9,17 @@ use std::{
 use parking_lot::Mutex;
 use rustide_process_diagnostics::SessionClock;
 
-use crate::{MemorySession, ProfiledProgram, ProgramListing, memory_tools::MemoryTools, snapshot_budget::SnapshotBudget, snapshot_folder::delete_leftovers};
+use crate::{
+    MemorySession, ProfiledProgram, ProgramListing,
+    memory_tools::{MemoryTools, ProcessMemory},
+    snapshot_budget::SnapshotBudget,
+    snapshot_folder::delete_leftovers,
+};
 
 /// The Memory Profiler: lists the running .NET programs and begins a session for one. Clones are the same profiler, and there is one for each running Rustide,
 /// because all sessions share the limits and take one snapshot at a time (MEMPROF-039, MEMPROF-124).
 ///
-/// Nothing here waits: whatever takes time happens on background threads.
+/// Nothing here waits, except for [`Self::has_ended`]: whatever else takes time happens on background threads.
 #[derive(Debug, Clone)]
 pub struct MemoryProfiler {
     /// What the sessions share.
@@ -60,6 +65,12 @@ impl MemoryProfiler {
     /// goes.
     pub fn begin_session(&self, program: ProfiledProgram, clock: &SessionClock) -> MemorySession {
         MemorySession::new(Arc::clone(&self.core), program, clock.clone())
+    }
+
+    /// Returns whether `program` has ended, also when another program has got its number since. This asks the operating system, so it belongs on a background
+    /// thread. A program of which the system tells nothing is taken to run on.
+    pub fn has_ended(&self, program: &ProfiledProgram) -> bool {
+        self.core.tools.memory_of(program) == ProcessMemory::Ended
     }
 
     /// Returns whether a snapshot of any session is being worked on, so that no other can be taken (MEMPROF-039).

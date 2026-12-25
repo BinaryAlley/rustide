@@ -1,5 +1,7 @@
 //! How session times and durations are written, which differs from place to place as observed.
 
+use rustide_user_interface::group_digits;
+
 use crate::{session_time::SessionTime, time_span::TimeSpan};
 
 /// The milliseconds of a second.
@@ -60,15 +62,7 @@ pub(crate) fn long_duration(milliseconds: f64) -> String {
 
 /// Returns `number` rounded to a whole one, with a comma before each three digits.
 pub(crate) fn grouped(number: f64) -> String {
-    let digits = format!("{:.0}", number.max(0.0));
-    let mut text = String::with_capacity(digits.len().saturating_mul(2));
-    for (place, digit) in digits.chars().enumerate() {
-        if place > 0 && digits.len().saturating_sub(place).is_multiple_of(3) {
-            text.push(',');
-        }
-        text.push(digit);
-    }
-    text
+    group_digits(&format!("{:.0}", number.max(0.0)))
 }
 
 /// Returns how long `stretch` is, in the unit that fits.
