@@ -14,9 +14,9 @@ use crate::{GitProgram, OperationRunner, history_read::run};
 /// How the names of the examples end that Git puts beside the hooks. Git never runs them.
 const EXAMPLE_ENDING: &str = "sample";
 
-/// Returns the folder from which `runner` would take the hooks for an operation in the repository with the top folder `top_folder`, when the agent that
-/// `access` belongs to can change none of them: the folder itself, without links, for [`OperationRunner::with_hooks_from`]. Returns `None` when the agent
-/// could change one, or when nobody can say where they lie.
+/// Returns the folder from which `runner` would take the hooks for an operation in the repository with the top folder `top_folder`, when it holds none and the
+/// agent that `access` belongs to can put none there: the folder itself, without links, for [`OperationRunner::with_hooks_from`]. Returns `None` when there is
+/// a hook, wherever that is, because a hook often calls files of the work tree, when the agent could add one, or when nobody can say either.
 ///
 /// Every folder in the work tree counts as one that the agent can change, because an operation such as a checkout changes it. Git's own data folder does not.
 /// This runs Git and reads the disk, so it belongs on a background thread.
@@ -34,25 +34,22 @@ pub(crate) fn hooks_kept_from_agent(runner: &dyn OperationRunner, top_folder: &P
     let folder = ordinary_path(destination.path()?);
     // The path is written in another way than it was found, so it has to lead to the same place.
     let is_same = PathDestination::of(&folder).path() == destination.path();
-    (is_same && is_kept(&destination) && linked_hooks(&folder).ok()?.iter().all(|hook| is_kept(&PathDestination::of(hook)))).then_some(folder)
+    (is_same && is_kept(&destination) && !holds_hook(&folder).ok()?).then_some(folder)
 }
 
-/// Returns the hooks in `folder` that are links. A folder that is not there holds none.
-fn linked_hooks(folder: &Path) -> io::Result<Vec<PathBuf>> {
+/// Returns whether there is anything in `folder` that is not one of Git's examples. A folder that is not there holds nothing.
+fn holds_hook(folder: &Path) -> io::Result<bool> {
     let entries = match fs::read_dir(folder) {
         Ok(entries) => entries,
-        Err(error) if matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => return Ok(Vec::new()),
+        Err(error) if matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => return Ok(false),
         Err(error) => return Err(error),
     };
-    let mut links = Vec::new();
     for entry in entries {
-        let entry = entry?;
-        let path = entry.path();
-        if entry.file_type()?.is_symlink() && path.extension().is_none_or(|ending| ending != EXAMPLE_ENDING) {
-            links.push(path);
+        if entry?.path().extension().is_none_or(|ending| ending != EXAMPLE_ENDING) {
+            return Ok(true);
         }
     }
-    Ok(links)
+    Ok(false)
 }
 
 /// Returns `path` as people and Git write it: without the beginning `\\?\` that Windows gives a path which was followed to its end.

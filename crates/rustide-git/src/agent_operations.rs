@@ -50,8 +50,8 @@ pub(crate) struct AgentLookUp {
 }
 
 impl AgentLookUp {
-    /// Finds out whether the agent may use what is at the places and could change no hook. Returns what runs the operation with the hooks that were found, or
-    /// `None` when none were looked up. This reads the disk and can run Git, so it belongs on a background thread.
+    /// Finds out whether the agent may use what is at the places, and that no hook is there and the agent can add none. Returns what runs the operation with
+    /// the folder of the hooks that was found, or `None` when none was looked up. This reads the disk and can run Git, so it belongs on a background thread.
     ///
     /// # Errors
     ///

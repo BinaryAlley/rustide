@@ -196,6 +196,37 @@ fn answer_question_when_an_agent_could_change_the_hooks_should_save_nothing_and_
     assert_eq!(repository.git(["diff", "--cached", "--name-only"]).expect("git works").trim(), "a.txt", "the person's answer goes on");
 }
 
+/// Covers GITBASE-101, "An agent's answer", for a hook in Git's own data folder: no agent can change it, but it often calls files of the work tree. So an
+/// agent's Save is refused as well, and the question is open again.
+#[test]
+fn answer_question_when_a_hook_lies_in_the_data_folder_of_git_should_save_nothing_and_ask_the_person_again() {
+    // Arrange
+    let repository = repository_with_two_branches();
+    repository.write("a.txt", "changed\n").expect("the folder is writable");
+    let marker = repository.root().join("hook-ran");
+    write_hook(&repository.path(".git/hooks"), &marker).expect("the hook can be written");
+    let mut shell = shell_with_repository(&repository);
+    let document = shell.open_document(&repository.path("a.txt"));
+    document.update(&mut shell.context, |view, context| view.set_dirty(true, context));
+    shell.run("git.stage-all", &[]);
+    let asked = question(&shell);
+
+    // Act
+    let _answered = answer_as_agent(&shell, &[], "save");
+    shell.wait_until("the answer has come to its end", |waiting| {
+        message_text(waiting).contains(NEEDS_RUN_PROGRAMS) || !waiting.context.read(|app| document.read(app).has_unsaved_changes())
+    });
+    finish_all(&mut shell);
+    let again = question(&shell);
+
+    // Assert
+    assert!(shell.context.read(|app| document.read(app).has_unsaved_changes()), "a document was saved for the agent");
+    assert_eq!(repository.git(["diff", "--cached", "--name-only"]).expect("git works"), "", "something was staged for the agent");
+    assert!(!marker.exists(), "the hook ran for the agent");
+    assert_eq!([again.get("kind"), again.get("causedBy")], [asked.get("kind"), Some(&json!("user"))], "{again}");
+    assert_ne!(again.get("id"), asked.get("id"), "the question was closed and asked again");
+}
+
 /// Covers GITBASE-101, "An agent's answer", for the question before commits are left on no branch (GITBRANCH-033): without Run Programs the person is asked
 /// again and the commit stays checked out.
 #[test]
@@ -224,8 +255,8 @@ fn answer_question_when_an_agent_leaves_commits_and_could_change_the_hooks_shoul
     assert_eq!(window.repo.git(["rev-parse", "HEAD"]).ok(), Some(commit), "nothing was checked out");
 }
 
-/// Covers GITBASE-101, "An agent's answer", from its other side: hooks in Git's own data folder do not stand in the way of an agent's answer, and no question
-/// comes again.
+/// Covers GITBASE-101, "An agent's answer", from its other side: Git's own data folder without a hook does not stand in the way of an agent's answer, and no
+/// question comes again.
 #[test]
 fn answer_question_when_no_agent_can_change_the_hooks_should_go_on() {
     // Arrange

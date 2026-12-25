@@ -37,7 +37,7 @@ fn folders() -> TempDir {
     root
 }
 
-/// Returns the folder of the hooks in the work tree `Shop` of `root` when Git names `hooks` for it and the agent cannot change them.
+/// Returns the folder of the hooks in the work tree `Shop` of `root` when Git names `hooks` for it, it holds none and the agent cannot put any there.
 fn kept(root: &TempDir, hooks: Result<PathBuf, String>) -> Option<PathBuf> {
     let work_tree = root.path().join("Shop");
     let access = access_of_an_agent_given(&[&work_tree.join("App"), &root.path().join("given")]);
@@ -84,10 +84,53 @@ fn hooks_kept_from_agent_when_git_does_not_answer_should_return_none() {
     assert_eq!(folder, None);
 }
 
-/// Covers GITBASE-101, "A hook that is itself a link counts as lying where the link leads", and that the examples are no hooks.
+/// Covers GITBASE-101, "when a hook lies where Git takes them from, wherever that is": any hook counts, and Git's examples, a missing folder and a file in
+/// place of the folder are none.
 #[test]
-fn hooks_kept_from_agent_when_a_hook_is_a_link_should_go_by_where_it_leads() {
-    for (name, target, is_kept) in [("pre-commit", "Shop/hooks", false), ("pre-commit", "beside", true), ("pre-commit.sample", "Shop/hooks", true)] {
+fn hooks_kept_from_agent_when_the_folder_holds_something_should_return_it_only_without_a_hook() {
+    for place in ["Shop/.git/hooks", "beside"] {
+        for (names, is_kept) in [
+            ([].as_slice(), true),
+            (&["pre-commit.sample", "pre-push.sample"], true),
+            (&["pre-commit.sample", "pre-push"], false),
+            (&["pre-commit"], false),
+            (&["pre-commit.exe"], false),
+        ] {
+            // Arrange
+            let root = folders();
+            let hooks = root.path().join(place);
+            for name in names {
+                fs::write(hooks.join(name), "#!/bin/sh\n").expect("the file can be written");
+            }
+
+            // Act
+            let folder = kept(&root, Ok(hooks));
+
+            // Assert
+            assert_eq!(folder.is_some(), is_kept, "case: {names:?} in {place}");
+        }
+    }
+}
+
+/// Covers GITBASE-101: a file where the folder of the hooks would be holds none.
+#[test]
+fn hooks_kept_from_agent_when_a_file_is_in_place_of_the_folder_should_return_it() {
+    // Arrange
+    let root = folders();
+    let file = root.path().join("beside").join("hooks");
+    fs::write(&file, "").expect("the file can be written");
+
+    // Act
+    let folder = kept(&root, Ok(file));
+
+    // Assert
+    assert!(folder.is_some());
+}
+
+/// Covers GITBASE-101 for a hook that is a link: it counts wherever it leads, and an example does not.
+#[test]
+fn hooks_kept_from_agent_when_a_hook_is_a_link_should_return_none_wherever_it_leads() {
+    for (name, target, is_kept) in [("pre-commit", "Shop/hooks", false), ("pre-commit", "beside", false), ("pre-commit.sample", "Shop/hooks", true)] {
         // Arrange
         let root = folders();
         let hooks = root.path().join("Shop").join(".git").join("hooks");
