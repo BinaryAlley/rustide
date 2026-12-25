@@ -57,6 +57,12 @@ fn program_of((process_id, start_ticks): (u32, u64), boot: SystemTime) -> Option
     Some(RuntimeProgram { process_id, name, start })
 }
 
+/// Returns when the process with the number `process_id` started, in ticks since the start of the system, or `None` when it does not run.
+pub(crate) fn start_of(process_id: u32) -> Option<u64> {
+    let stat = parse_stat(&fs::read(format!("/proc/{process_id}/stat")).ok()?)?;
+    (!stat.has_ended).then_some(stat.start_ticks)
+}
+
 /// Returns the name of the program's file at `path`, as `/proc/<number>/exe` gives it.
 pub(crate) fn name_of(path: &Path) -> Option<&OsStr> {
     let name = path.file_name()?.as_bytes();

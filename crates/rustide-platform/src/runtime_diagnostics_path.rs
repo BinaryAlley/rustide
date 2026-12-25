@@ -1,8 +1,11 @@
 //! The function [`runtime_diagnostics_path`].
 
 use std::path::PathBuf;
-#[cfg(any(unix, test))]
+#[cfg(unix)]
 use std::{fs, path::Path};
+
+#[cfg(unix)]
+use crate::runtime_programs::{diagnostics_sockets::is_socket_of, start_of};
 
 /// Returns where the .NET runtime of the process with the number `process_id` listens for diagnostics, as the documentation of its diagnostics protocol names
 /// it, or `None` when it does not listen. A [`LocalConnection`](crate::LocalConnection) can be opened to it.
@@ -17,10 +20,13 @@ pub fn runtime_diagnostics_path(process_id: u32) -> Option<PathBuf> {
 /// Returns where the .NET runtime of the process with the number `process_id` listens for diagnostics, as the documentation of its diagnostics protocol names
 /// it, or `None` when it does not listen. A [`LocalConnection`](crate::LocalConnection) can be opened to it.
 ///
-/// Elsewhere than on Windows that is a socket in the temporary folder, which this looks through.
+/// Elsewhere than on Windows that is a socket in the temporary folder, to which everybody can write. So only a real socket of this user counts that is called
+/// after the start of this very process.
 #[cfg(unix)]
 pub fn runtime_diagnostics_path(process_id: u32) -> Option<PathBuf> {
-    newest_socket(&diagnostics_folder(), process_id)
+    use rustix::process::geteuid;
+
+    socket_in(&diagnostics_folder(), (process_id, start_of(process_id)?), geteuid().as_raw())
 }
 
 /// Returns the folder in which .NET runtimes put their diagnostics sockets, as the documentation of the diagnostics protocol names it.
@@ -30,16 +36,15 @@ pub(crate) fn diagnostics_folder() -> PathBuf {
 
     env::var_os("TMPDIR").filter(|folder| !folder.is_empty()).map_or_else(|| PathBuf::from("/tmp"), PathBuf::from)
 }
-/// Returns the newest diagnostics socket in `folder` for the process with the number `process_id`. An older one was left by a process that had the same number
-/// and did not end by itself.
-#[cfg(any(unix, test))]
-pub(crate) fn newest_socket(folder: &Path, process_id: u32) -> Option<PathBuf> {
-    let beginning = format!("dotnet-diagnostic-{process_id}-");
-    let sockets = fs::read_dir(folder).ok()?.flatten().filter(|entry| {
-        let name = entry.file_name();
-        name.to_str().is_some_and(|name| name.starts_with(&beginning) && name.ends_with("-socket"))
-    });
-    sockets.max_by_key(|entry| entry.metadata().and_then(|metadata| metadata.modified()).ok()).map(|entry| entry.path())
+
+/// Returns the socket in `folder` of the process with this number and start, or `None` when there is none that belongs to `user` and is no link. The start is
+/// counted as in the names of the sockets: in ticks since the start of the system on Linux and in seconds since 1970 on macOS.
+#[cfg(unix)]
+pub(crate) fn socket_in(folder: &Path, (process_id, start): (u32, u64), user: u32) -> Option<PathBuf> {
+    let path = folder.join(format!("dotnet-diagnostic-{process_id}-{start}-socket"));
+    // This looks at the entry itself, not at where a link leads.
+    let metadata = fs::symlink_metadata(&path).ok()?;
+    is_socket_of(&metadata, user).then_some(path)
 }
 
 #[cfg(test)]

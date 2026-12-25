@@ -2,7 +2,7 @@
 
 use std::{fmt::Debug, io, time::Duration};
 
-use rustide_platform::{LocalConnection, ProcessMeter, ProcessUsage, runtime_diagnostics_path};
+use rustide_platform::{LocalConnection, ProcessMeter, ProcessUsage, connect_to_runtime};
 
 /// A process whose numbers are collected.
 pub(crate) trait MeasuredProcess: Debug + Send + Sync {
@@ -77,7 +77,6 @@ impl MeasuredProcess for RunningProcess {
     }
 
     fn connect(&self) -> io::Result<Box<dyn RuntimeConnection>> {
-        let path = runtime_diagnostics_path(self.process_id).ok_or(io::ErrorKind::NotFound)?;
-        Ok(Box::new(LocalConnection::open(&path)?))
+        Ok(Box::new(connect_to_runtime(self.process_id)?))
     }
 }

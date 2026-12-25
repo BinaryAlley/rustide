@@ -53,4 +53,14 @@ impl LocalConnection {
     pub fn write_all(&mut self, bytes: &[u8], wait: Duration) -> io::Result<()> {
         self.connection.write_all(bytes, wait)
     }
+
+    /// Returns the number of the process that has made the other side of the connection.
+    ///
+    /// # Errors
+    ///
+    /// Returns the operating system's error when it does not tell.
+    #[cfg(windows)]
+    pub(crate) fn server_process_id(&self) -> io::Result<u32> {
+        self.connection.server_process_id()
+    }
 }

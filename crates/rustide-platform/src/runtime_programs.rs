@@ -2,6 +2,9 @@
 
 use std::io;
 
+#[cfg(unix)]
+pub(crate) use system::start_of;
+
 use crate::RuntimeProgram;
 #[cfg(target_os = "linux")]
 use crate::runtime_programs::linux as system;

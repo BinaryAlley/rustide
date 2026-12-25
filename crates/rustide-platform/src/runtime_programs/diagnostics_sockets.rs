@@ -2,7 +2,8 @@
 
 use std::{
     collections::BTreeSet,
-    fs, io,
+    fs::{self, Metadata},
+    io,
     os::unix::fs::{FileTypeExt as _, MetadataExt as _},
     path::Path,
 };
@@ -28,9 +29,14 @@ pub(crate) fn listening_processes(folder: &Path) -> io::Result<BTreeSet<(u32, u6
         let process = process_of_socket(entry.file_name().to_str()?)?;
         // This looks at the entry itself, not at where a link leads. A socket that goes meanwhile is no failure.
         let metadata = entry.metadata().ok()?;
-        (metadata.file_type().is_socket() && metadata.uid() == user).then_some(process)
+        is_socket_of(&metadata, user).then_some(process)
     });
     Ok(processes.collect())
+}
+
+/// Returns whether `metadata` is that of a socket which belongs to `user`.
+pub(crate) fn is_socket_of(metadata: &Metadata, user: u32) -> bool {
+    metadata.file_type().is_socket() && metadata.uid() == user
 }
 
 #[cfg(test)]

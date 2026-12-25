@@ -17,6 +17,7 @@ use windows_sys::Win32::{
     Storage::FileSystem::{FILE_FLAG_OVERLAPPED, ReadFile, SECURITY_IDENTIFICATION, WriteFile},
     System::{
         IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED},
+        Pipes::GetNamedPipeServerProcessId,
         Threading::CreateEventW,
     },
 };
@@ -42,6 +43,19 @@ impl NamedPipe {
         let finished = create_event()?;
         let pipe = OpenOptions::new().read(true).write(true).custom_flags(FILE_FLAG_OVERLAPPED).security_qos_flags(SECURITY_IDENTIFICATION).open(path)?;
         Ok(Self { pipe, finished })
+    }
+
+    /// Returns the number of the process that has made the pipe.
+    ///
+    /// # Errors
+    ///
+    /// Returns the operating system's error when it does not tell.
+    #[expect(unsafe_code, reason = "asking who has made a pipe is a call into kernel32, which Rust can only make as unsafe code")]
+    pub(crate) fn server_process_id(&self) -> io::Result<u32> {
+        let mut process_id = 0;
+        // SAFETY: `self` owns the pipe, so it stays open during the call, and `process_id` is writable.
+        let is_done = unsafe { GetNamedPipeServerProcessId(self.pipe.as_raw_handle(), &raw mut process_id) };
+        if is_done == 0 { Err(io::Error::last_os_error()) } else { Ok(process_id) }
     }
 
     /// Reads what has arrived into `buffer`, as [`LocalConnection::read`](crate::LocalConnection::read) describes.

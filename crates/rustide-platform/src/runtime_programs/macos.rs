@@ -40,6 +40,12 @@ fn program_of((process_id, start_second): (u32, u64)) -> Option<RuntimeProgram> 
     Some(RuntimeProgram { process_id, name, start: SystemTime::UNIX_EPOCH.checked_add(since_1970)? })
 }
 
+/// Returns the second since 1970 in which the process with the number `process_id` started, or `None` when it does not run.
+pub(crate) fn start_of(process_id: u32) -> Option<u64> {
+    let process = process_of(c_int::try_from(process_id).ok()?)?;
+    (process.pbi_status != SZOMB).then_some(process.pbi_start_tvsec)
+}
+
 /// Returns the path of the program that the process with the number `process_id` runs, or `None` when the system does not tell.
 #[expect(unsafe_code, reason = "asking for the program of a process is a call into libproc, which Rust can only make as unsafe code")]
 fn path_of(process_id: c_int) -> Option<Vec<u8>> {
