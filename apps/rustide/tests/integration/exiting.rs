@@ -2,8 +2,9 @@
 
 use gpui::{AnyWindowHandle, TestAppContext, VisualContext as _};
 use rustide::{main_window_bounds, start_desktop};
-use rustide_git::GitServiceOptions;
 use rustide_user_interface::{ExitProgress, exit_progress};
+
+use crate::workbench::git_that_reads_nothing;
 
 /// Starts the desktop app with nothing open and returns its main window.
 ///
@@ -16,7 +17,7 @@ fn start(context: &TestAppContext) -> Result<AnyWindowHandle, String> {
     context
         .update(|app| {
             let bounds = main_window_bounds(app, false);
-            start_desktop(app, None, &endpoint_file, bounds, GitServiceOptions::for_installed_git(None))
+            start_desktop(app, None, &endpoint_file, bounds, git_that_reads_nothing())
         })
         .map_err(|error| error.to_string())?;
     context.run_until_parked();
