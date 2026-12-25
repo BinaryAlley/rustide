@@ -9,7 +9,7 @@ use std::{
 
 use gpui::Task;
 use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome};
-use rustide_user_interface::{ANSWER_QUESTION, ChangedFilesHook, CommandDispatcher, register_changed_files};
+use rustide_user_interface::{ANSWER_QUESTION, ChangedFilesHook, CommandDispatcher, register_changed_files, save_document};
 
 use crate::{
     asked_questions::answer_arguments,
@@ -150,6 +150,30 @@ fn save_all_when_an_agent_saves_only_a_file_of_a_feature_should_say_that_it_has_
     // Assert
     assert!(matches!(outcome, CommandOutcome::Started { .. }), "{outcome:?}");
     assert_eq!(shell.status(), "App.csproj could not be written", "the result is read in the status bar");
+}
+
+/// Covers FILECMD-045 and PEEK-028: a feature that saves a named document for an agent gets the number of the save while there is something to write, and none
+/// afterwards.
+#[test]
+fn save_document_when_an_agent_asks_for_it_should_give_a_number_only_while_there_is_something_to_write() {
+    // Arrange
+    let shell = FileCommandShell::new().expect("the shell can be set up");
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    shell.open_solution_in(folder.path()).expect("the solution can be written");
+    let document = shell.open(&folder.path().join("a.txt").to_string_lossy());
+    shell.change(&document);
+    let save = || {
+        let started = shell.context.update(|app| CommandDispatcher::run_for(app, AGENT, |agent_app| save_document(&document, agent_app)));
+        shell.context.run_until_parked();
+        started
+    };
+
+    // Act
+    let numbers = [save(), save()];
+
+    // Assert
+    assert!(matches!(numbers, [Ok(Some(_)), Ok(None)]), "{numbers:?}");
+    assert_eq!(shell.changes_and_saves(&document), Some((false, 1)));
 }
 
 /// Covers FILECMD-045: the commands say where an agent finds how a save went, by the names of states that exist.

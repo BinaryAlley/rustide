@@ -56,7 +56,7 @@ pub const DISMISS_TAB_OVERFLOW_HINT: CommandId = CommandId::new("window.dismiss-
 pub(crate) const SAVED_MESSAGE: &str = "Item(s) Saved";
 
 /// What the save commands tell an agent about where it reads how a save went (FILECMD-045).
-const SAVE_RESULT_NOTE: &str = "\"Started\" means that the files are still being saved, and \"completed\" that nothing had to be saved. How the save went is read as state: shell.documents tells which documents still have unsaved changes, shell.status-bar has the message that all is saved or what could not be, and shell.question has the question that is asked before a file is written over that another program has changed.";
+pub const SAVE_RESULT_NOTE: &str = "\"Started\" means that the files are still being saved, and \"completed\" that nothing had to be saved. How the save went is read as state: shell.documents tells which documents still have unsaved changes, shell.status-bar has the message that all is saved or what could not be, and shell.question has the question that is asked before a file is written over that another program has changed.";
 
 /// The input of File > Open > File...: without a path it asks for one with the platform's dialog.
 const OPEN_FILE_PARAMETERS: &[CommandParameter] =
@@ -364,15 +364,17 @@ pub fn save_changed_documents(documents: &Entity<DocumentWell>, purpose: SavePur
 }
 
 /// Starts saving the open document at `path` when it has unsaved changes, as Save does for the active document (FILECMD-021, FILECMD-024), for a feature that
-/// shows the file of another document, such as a peek view (PEEK-028). The status bar shows how it went.
+/// shows the file of another document, such as a peek view (PEEK-028). The status bar shows how it went. For an agent it returns the number of the save while
+/// there is something to write, with which the feature's command has to say that it has started, with [`SAVE_RESULT_NOTE`] in its description (FILECMD-045).
 ///
 /// # Errors
 ///
 /// Returns why nothing is saved: no document at `path` is open, or it is closed to the agent that wants this.
-pub fn save_document(path: &Path, app: &mut App) -> Result<(), String> {
+pub fn save_document(path: &Path, app: &mut App) -> Result<Option<u64>, String> {
     let entry = open_document(app, path).ok_or_else(|| DocumentError::NotOpen { path: path.display().to_string() }.to_string())?;
     let changed: Vec<DocumentEntry> = Some(entry).filter(|open| open.is_dirty(app)).into_iter().collect();
-    start_saving_with(changed, &[], Vec::new(), app)
+    let number = SaveService::global(app).and_then(|service| SaveService::number_for_agent(&service, !changed.is_empty(), app));
+    start_saving_with(changed, &[], Vec::new(), app).map(|()| number)
 }
 
 /// Starts saving `entries` and the changed files `files` of other features, whose saving those have started as `extra`, and reports what the access of

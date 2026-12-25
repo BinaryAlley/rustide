@@ -34,6 +34,9 @@ const ANSWER_ACCESS: AgentAccess = AgentAccess::DependsOnState {
     explanation: "What an AI agent needs for it depends on the open question: read the state shell.question, which lists the permissions of each answer and whether an agent may give it now.",
 };
 
+/// What the command tells an agent about what follows an answer (FILECMD-045).
+const ANSWER_RESULT_NOTE: &str = "\"Completed\" means that the answer was taken. What it leads to, such as saving files, goes on afterwards and is read as state: shell.documents tells which documents still have unsaved changes, shell.status-bar has what could not be saved, and shell.question has the next question.";
+
 /// Registers the command that answers the open question, those that go through the differences between two versions that it shows, and the state
 /// `shell.question`. The shell does this with its other commands, before any feature registers its kinds of questions.
 ///
@@ -45,7 +48,10 @@ pub fn register_question_commands(app: &mut App) -> Result<(), CommandError> {
         let (question, answer) = (arguments.get("question").unwrap_or_default(), arguments.get("answer").unwrap_or_default());
         QuestionService::answer(handler_app, question, answer).map_err(|error| error.to_string())
     });
-    let command = Command::new(ANSWER_QUESTION, "Answer Question").with_parameters(ANSWER_PARAMETERS).with_agent_access(ANSWER_ACCESS);
+    let command = Command::new(ANSWER_QUESTION, "Answer Question")
+        .with_parameters(ANSWER_PARAMETERS)
+        .with_agent_access(ANSWER_ACCESS)
+        .with_result_note(ANSWER_RESULT_NOTE);
     CommandDispatcher::register(app, command, Some(answer))?;
     CommandDispatcher::set_agent_needs(app, ANSWER_QUESTION, Rc::new(QuestionService::agent_needs));
     register_comparison_commands(app)?;

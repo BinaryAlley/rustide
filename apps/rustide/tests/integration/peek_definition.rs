@@ -236,7 +236,7 @@ fn answer_request_when_an_agent_uses_the_menu_of_the_tab_should_save_and_copy_th
 
     // Assert
     assert_eq!(labels, [json!("Save Target.cs"), json!("Copy Full Path"), json!("Open Containing Folder"), json!("Keep Tab Open")]);
-    assert!(is_completed(saved.as_ref()) && is_completed(copied.as_ref()), "{saved:?}, {copied:?}");
+    assert!(matches!(saved, Some(RunOutcome::Started { .. })) && is_completed(copied.as_ref()), "{saved:?}, {copied:?}");
     assert_eq!((was_saved, on_disk()), (false, true));
     assert_eq!(shell.context.read_from_clipboard().and_then(|item| item.text()), Some(target));
     assert!(!is_completed(opened.as_ref()), "a command that does nothing yet says so: {opened:?}");

@@ -380,7 +380,7 @@ fn save_document_when_a_document_is_named_should_save_that_one_alone() {
     let missing = save(&named.with_file_name("missing.txt"));
 
     // Assert
-    assert_eq!(outcomes, [Ok(()), Ok(())]);
+    assert_eq!(outcomes, [Ok(None), Ok(None)], "a person is given no number (FILECMD-045)");
     assert_eq!(shell.changes_and_saves(&named), Some((false, 1)), "the second time there was nothing to write (FILECMD-024)");
     assert_eq!(shell.changes_and_saves(&active), Some((true, 0)), "the active document is another one");
     assert!(missing.is_err_and(|message| message.contains("missing.txt")));

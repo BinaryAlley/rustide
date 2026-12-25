@@ -293,7 +293,7 @@ fn save_all_when_an_agent_changed_projects_inside_and_outside_its_folders_should
     assert_eq!(text_of(&tools), tools_before, "the project file outside the agent's folders was written");
     assert!(!has_configuration(&shell, "Tools", "Staging"), "the project outside the agent's folders was changed");
     assert_eq!(created.iter().map(answer_of).collect::<Vec<_>>(), ["Completed", REFUSED_AS_OUTSIDE, "Completed"]);
-    assert_eq!(saved, CommandOutcome::Completed);
+    assert!(matches!(saved, CommandOutcome::Started { .. }), "{saved:?}");
 }
 
 /// Covers BUILDCONFIG-050, BUILDCONFIG-052 and BUILDCONFIG-062: creating a configuration is harmless, so an agent without any permission changes a project
@@ -312,7 +312,8 @@ fn save_all_when_an_agent_changed_a_project_in_its_folders_should_write_it() {
 
     // Assert
     let is_written = shell.wait_until(|waiting| text_of(&app).contains("Staging") && has_unsaved_changes(waiting) == json!(false));
-    assert_eq!((created, saved), (CommandOutcome::Completed, CommandOutcome::Completed));
+    assert_eq!(created, CommandOutcome::Completed);
+    assert!(matches!(saved, CommandOutcome::Started { .. }), "{saved:?}");
     assert!(is_written, "the project file in the agent's folders was not written: {}", text_of(&app));
     assert_eq!(text_of(&tools), tools_before, "the project file that nothing changed was written");
 }
@@ -436,7 +437,8 @@ fn save_all_when_the_agent_was_given_the_folder_of_the_project_should_write_it()
 
     // Assert
     let is_written = shell.wait_until(|waiting| text_of(&tools).contains("Staging") && has_unsaved_changes(waiting) == json!(false));
-    assert_eq!((created, saved), (CommandOutcome::Completed, CommandOutcome::Completed));
+    assert_eq!(created, CommandOutcome::Completed);
+    assert!(matches!(saved, CommandOutcome::Started { .. }), "{saved:?}");
     assert!(is_written, "the project file in the folder that the agent was given was not written: {}", text_of(&tools));
 }
 

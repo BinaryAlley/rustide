@@ -275,14 +275,15 @@ in MAINWIN-003, recovered from the toolbar separators, and Customer.cs stands in
   which still have unsaved changes, and the status bar's state carries the message about a file that could not be
   written (FILECMD-035).
 - **FILECMD-045** — **An agent is never told that a save is complete when that is not known** (AGENTS.md rule 30; decision,
-  2026-12-25). Save Selected Items and Save All answer an agent with "started" and a number as soon as there is something to
-  write, and with "completed" only when nothing has to be saved. A file that the agent may not save is named in the result,
-  as before (MCPOPTIONS-054).
+  2026-12-25). Save Selected Items, Save All and the save command of the peek view (PEEK-028) answer an agent with "started"
+  and a number as soon as there is something to write, and with "completed" only when nothing has to be saved. A file that
+  the agent may not save is named in the result, as before (MCPOPTIONS-054).
   - How it ended is read as state: `shell.documents` tells which documents still have unsaved changes, `shell.status-bar`
     has the message that all is saved or what could not be written and why (FILECMD-035), and `shell.question` has the
     question that is asked when another program has changed a file (OUTSIDE-041); nothing is written to that file before
     the answer. The number only tells one save from another.
-  - The descriptions of both commands say so, so that an agent learns there where to look.
+  - The descriptions of these commands say so, so that an agent learns there where to look. The answer to a question is
+    completed once it is taken; the description of `window.answer-question` says that saving goes on afterwards.
   - For people nothing changes: they see the same as before.
 - **FILECMD-041** — The toolbar's state lists the four buttons with their command, tooltip, whether each is enabled and
   `isImplemented` (NOTDONE-006), and the New Project list's rows. The File menu's state carries the Save row's current

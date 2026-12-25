@@ -13,8 +13,8 @@ use rustide_language::{LanguageServiceError, SymbolLocation, SymbolLocations, Sy
 use rustide_text::{ByteOffset, LineIndex, TextVersion};
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, AgentConnections, CommandDispatcher, FileAccess, Setting, SettingsRegistry, StatusMessage, TooltipView, main_document_well, menu_rows_state,
-    open_at_place, open_document, save_document, text_width, to_color,
+    ActiveTheme, AgentConnections, CommandDispatcher, FileAccess, SAVE_RESULT_NOTE, Setting, SettingsRegistry, StatusMessage, TooltipView, main_document_well,
+    menu_rows_state, open_at_place, open_document, save_document, text_width, to_color,
 };
 use rustide_workspace::SourcePosition;
 use serde_json::{Value, json};
@@ -246,8 +246,12 @@ fn register_tab_menu(app: &mut App) -> Result<(), CommandError> {
         let location = peeked_file(run_app)?;
         save_document(&location.path, run_app)
     });
-    let save_command = Command::new(PEEK_SAVE, SAVE_LABEL).with_shortcut("Ctrl+S").with_shortcut_context(CLOSE_KEY_CONTEXT).with_icon("save");
-    CommandDispatcher::register(app, save_command, Some(save))?;
+    let save_command = Command::new(PEEK_SAVE, SAVE_LABEL)
+        .with_shortcut("Ctrl+S")
+        .with_shortcut_context(CLOSE_KEY_CONTEXT)
+        .with_icon("save")
+        .with_result_note(SAVE_RESULT_NOTE);
+    CommandDispatcher::register_maybe_starting(app, save_command, save)?;
     enable_with_view(app, PEEK_COPY_FULL_PATH, |_| true);
     let copy = Rc::new(|_: &CommandArguments, run_app: &mut App| {
         let text = peeked_file(run_app)?.path.display().to_string();

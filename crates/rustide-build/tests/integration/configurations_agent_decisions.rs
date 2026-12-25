@@ -171,7 +171,8 @@ fn set_project_context_when_an_agent_names_a_project_outside_its_folders_should_
     // Assert
     let has_unsaved_changes = |waiting: &ConfigShell| waiting.state("build.configurations").get("hasUnsavedChanges").cloned();
     let is_saved = shell.wait_until(|waiting| text_of(&solution) != solution_before && has_unsaved_changes(waiting) == Some(json!(false)));
-    assert_eq!((set, saved), (CommandOutcome::Completed, CommandOutcome::Completed));
+    assert_eq!(set, CommandOutcome::Completed);
+    assert!(matches!(saved, CommandOutcome::Started { .. }), "{saved:?}");
     assert!(is_saved, "the solution file was not written: {}", text_of(&solution));
     assert_eq!(text_of(&tools), tools_before, "the project file outside the agent's folders was written");
 }

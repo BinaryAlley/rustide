@@ -11,7 +11,7 @@ use std::{
     path::{Path, PathBuf},
     sync::Arc,
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use gpui::{Modifiers, TestAppContext, VisualTestContext};
@@ -33,6 +33,9 @@ use rustide_workspace::{
     HostLaunchOptions,
     fixtures::{FakeHostProgram, FakeLanguageHost, FakeSolutionLoad, SampleSolutionFolder, SolutionFileFixture, SolutionFileOverrides},
 };
+
+/// How long a test waits for the state to say that files were saved. It only keeps a broken test from hanging.
+const SAVE_LIMIT: Duration = Duration::from_secs(60);
 
 /// Every state that the built-in features register, in the order in which the registry lists them.
 const STATES: &[&str] = &[
@@ -781,6 +784,17 @@ fn has_unsaved_changes(context: &TestAppContext, path: &Path) -> Option<bool> {
     documents.get("documents")?.as_array()?.iter().find(|document| document.get("path") == Some(&path))?.get("isDirty")?.as_bool()
 }
 
+/// Waits until the state `shell.documents` says that none of the open documents at `paths` has unsaved changes, where an agent reads how its save went
+/// (FILECMD-045).
+fn wait_until_saved(context: &TestAppContext, paths: &[&PathBuf]) {
+    let deadline = Instant::now() + SAVE_LIMIT;
+    while paths.iter().any(|path| has_unsaved_changes(context, path) != Some(false)) {
+        assert!(Instant::now() < deadline, "not every file was saved: {}", read_state(context, "shell.documents"));
+        thread::park_timeout(Duration::from_millis(5));
+        context.run_until_parked();
+    }
+}
+
 /// Returns whether the toolbar button that runs `command` is enabled.
 fn is_button_enabled(context: &TestAppContext, command: &str) -> Option<bool> {
     let toolbar = read_state(context, "shell.toolbar");
@@ -810,7 +824,8 @@ fn answer_request_when_save_is_run_in_a_document_should_write_the_active_documen
     let saved = run_command(&context, "file.save", &[]);
 
     // Assert
-    assert!(matches!(saved, AutomationResponse::CommandRun { outcome: RunOutcome::Completed { .. } }), "saved: {saved:?}");
+    assert!(matches!(saved, AutomationResponse::CommandRun { outcome: RunOutcome::Started { .. } }), "saved: {saved:?}");
+    wait_until_saved(&context, &[&files.readme]);
     assert_eq!((is_written(&files.readme), has_unsaved_changes(&context, &files.readme)), (true, Some(false)));
     assert_eq!((is_written(&files.guide), has_unsaved_changes(&context, &files.guide)), (false, Some(true)), "still selected, but the document is in use");
 }
@@ -831,7 +846,8 @@ fn answer_request_when_save_is_run_in_the_solution_explorer_should_write_the_sel
     let saved = run_command(&context, "file.save", &[]);
 
     // Assert
-    assert!(matches!(saved, AutomationResponse::CommandRun { outcome: RunOutcome::Completed { .. } }), "saved: {saved:?}");
+    assert!(matches!(saved, AutomationResponse::CommandRun { outcome: RunOutcome::Started { .. } }), "saved: {saved:?}");
+    wait_until_saved(&context, &[&files.guide]);
     assert_eq!((is_written(&files.guide), has_unsaved_changes(&context, &files.guide)), (true, Some(false)));
     assert_eq!((is_written(&files.readme), has_unsaved_changes(&context, &files.readme)), (false, Some(true)));
     assert_eq!(tabs(&context), tabs_before, "saving opens, closes and activates nothing");
@@ -862,7 +878,8 @@ fn answer_request_when_a_project_or_the_solution_is_selected_should_save_the_cha
         let saved = run_command(&context, "file.save", &[]);
 
         // Assert
-        assert!(matches!(saved, AutomationResponse::CommandRun { outcome: RunOutcome::Completed { .. } }), "case: {case}: {saved:?}");
+        assert!(matches!(saved, AutomationResponse::CommandRun { outcome: RunOutcome::Started { .. } }), "case: {case}: {saved:?}");
+        wait_until_saved(&context, &files.files().into_iter().filter(|path| expected.iter().any(|name| path.ends_with(name))).collect::<Vec<_>>());
         assert_eq!(files.written(), expected, "case: {case}");
         assert_eq!(has_unsaved_changes(&context, &files.outside), Some(true), "case: {case}");
     }
@@ -899,7 +916,8 @@ fn answer_request_when_the_selected_item_changes_should_enable_save_exactly_when
         assert_eq!(changed_files.len(), changed.len(), "case: {case}: every file is found");
         assert_ne!(key, "", "case: {case}: the row is shown");
         assert_eq!(is_enabled, Some(expected), "case: {case}");
-        assert_eq!(matches!(saved, AutomationResponse::CommandRun { outcome: RunOutcome::Completed { .. } }), expected, "case: {case}: {saved:?}");
+        assert_eq!(matches!(saved, AutomationResponse::CommandRun { outcome: RunOutcome::Started { .. } }), expected, "case: {case}: {saved:?}");
+        wait_until_saved(&context, if expected { &changed_files } else { &[] });
         assert_eq!(files.written().is_empty(), !expected, "case: {case}: written: {:?}", files.written());
     }
 }
@@ -921,7 +939,8 @@ fn answer_request_when_save_all_is_run_should_write_every_changed_document_and_n
     let saved = run_command(&context, "file.save-all", &[]);
 
     // Assert
-    assert!(matches!(saved, AutomationResponse::CommandRun { outcome: RunOutcome::Completed { .. } }), "saved: {saved:?}");
+    assert!(matches!(saved, AutomationResponse::CommandRun { outcome: RunOutcome::Started { .. } }), "saved: {saved:?}");
+    wait_until_saved(&context, &[&files.project, &files.solution, &files.notes, &files.outside]);
     for path in [&files.project, &files.solution, &files.notes, &files.outside] {
         assert_eq!((is_written(path), has_unsaved_changes(&context, path)), (true, Some(false)), "{}", path.display());
     }

@@ -93,12 +93,11 @@ fn save_all_when_an_agent_runs_it_should_name_the_changed_documents_it_left_out(
         let outcome = run_as_an_agent(&shell.context, CommandId::new("file.save-all"), &CommandArguments::default());
 
         // Assert
-        let expected = if is_closed_one_changed {
-            CommandOutcome::Failed { message: format!("{} could not be saved: {REFUSAL}", closed.display()) }
+        if is_closed_one_changed {
+            assert_eq!(outcome, CommandOutcome::Failed { message: format!("{} could not be saved: {REFUSAL}", closed.display()) });
         } else {
-            CommandOutcome::Completed
-        };
-        assert_eq!(outcome, expected);
+            assert!(matches!(outcome, CommandOutcome::Started { .. }), "{outcome:?}");
+        }
         assert_eq!(shell.changes_and_saves(&ordinary), Some((false, 1)), "the closed one is changed: {is_closed_one_changed}");
         assert_eq!(shell.changes_and_saves(&closed), Some((is_closed_one_changed, 0)));
     }
