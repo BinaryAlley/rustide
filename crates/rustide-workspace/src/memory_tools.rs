@@ -1,0 +1,89 @@
+//! The [`MemoryTools`] and [`ProcessMemory`] types.
+
+use std::{fmt, io, path::PathBuf};
+
+use rustide_heap_snapshot::{MAXIMUM_OBJECT_COUNT, MAXIMUM_REFERENCE_COUNT};
+use rustide_platform::{ProcessMeter, RuntimeProgram, free_memory, runtime_programs};
+use rustide_process_diagnostics::{HeapSnapshotCapture, HeapSnapshotEvents, SessionClock, entry_assembly_file};
+
+use crate::ProfiledProgram;
+
+/// Starts to take a heap snapshot of the process with a number, by a clock, into a new file.
+type StartCapture = Box<dyn Fn(u32, &SessionClock, PathBuf) -> (HeapSnapshotCapture, HeapSnapshotEvents) + Send + Sync>;
+
+/// What the Memory Profiler asks the operating system and the runtimes of other programs, and how much it may keep. All of these calls block.
+pub(crate) struct MemoryTools {
+    /// Starts to take a heap snapshot.
+    pub(crate) start_capture: StartCapture,
+    /// Lists the running .NET programs of the user.
+    pub(crate) running_programs: Box<dyn Fn() -> io::Result<Vec<RuntimeProgram>> + Send + Sync>,
+    /// Returns the file with which the program with a number began.
+    pub(crate) entry_assembly: Box<dyn Fn(u32) -> Option<String> + Send + Sync>,
+    /// Returns how much memory the process with a number has.
+    pub(crate) process_memory: Box<dyn Fn(u32) -> ProcessMemory + Send + Sync>,
+    /// Returns how many bytes of memory are free.
+    pub(crate) free_memory: Box<dyn Fn() -> io::Result<u64> + Send + Sync>,
+    /// How many objects all kept snapshots have at most (MEMPROF-124).
+    pub(crate) maximum_objects: u64,
+    /// How many references all kept snapshots have at most.
+    pub(crate) maximum_references: u64,
+}
+
+/// How much memory a process has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ProcessMemory {
+    /// It has this many private bytes.
+    Known(u64),
+    /// The operating system does not tell.
+    Unknown,
+    /// There is no such process any more.
+    Ended,
+}
+
+impl MemoryTools {
+    /// Returns how much memory the process of `program` has, which has ended when another one has its number.
+    pub(crate) fn memory_of(&self, program: &ProfiledProgram) -> ProcessMemory {
+        let is_another = program.start.is_some_and(|start| match (self.running_programs)() {
+            Ok(programs) => programs.iter().any(|running| running.process_id == program.process_id && running.start != start),
+            Err(error) => {
+                tracing::warn!(%error, "it is not known whether a program still has its process");
+                false
+            }
+        });
+        if is_another { ProcessMemory::Ended } else { (self.process_memory)(program.process_id) }
+    }
+}
+
+impl Default for MemoryTools {
+    fn default() -> Self {
+        Self {
+            start_capture: Box::new(HeapSnapshotCapture::start),
+            running_programs: Box::new(runtime_programs),
+            entry_assembly: Box::new(entry_assembly_file),
+            process_memory: Box::new(memory_of_process),
+            free_memory: Box::new(free_memory),
+            maximum_objects: u64::try_from(MAXIMUM_OBJECT_COUNT).unwrap_or(u64::MAX),
+            maximum_references: u64::try_from(MAXIMUM_REFERENCE_COUNT).unwrap_or(u64::MAX),
+        }
+    }
+}
+
+impl fmt::Debug for MemoryTools {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut tools = formatter.debug_struct("MemoryTools");
+        tools.field("maximum_objects", &self.maximum_objects).field("maximum_references", &self.maximum_references).finish_non_exhaustive()
+    }
+}
+
+/// Returns how much memory the process with the number `process_id` has, as the operating system tells it.
+fn memory_of_process(process_id: u32) -> ProcessMemory {
+    match ProcessMeter::open(process_id).and_then(|meter| meter.read()) {
+        Ok(Some(usage)) => ProcessMemory::Known(usage.private_bytes),
+        Ok(None) => ProcessMemory::Ended,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => ProcessMemory::Ended,
+        Err(error) => {
+            tracing::debug!(%error, "the operating system does not tell how much memory a program has");
+            ProcessMemory::Unknown
+        }
+    }
+}

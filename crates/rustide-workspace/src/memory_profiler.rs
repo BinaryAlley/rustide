@@ -1,0 +1,80 @@
+//! The [`MemoryProfiler`] type.
+
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+    thread::{self, JoinHandle},
+};
+
+use parking_lot::Mutex;
+use rustide_process_diagnostics::SessionClock;
+
+use crate::{MemorySession, ProfiledProgram, ProgramListing, memory_tools::MemoryTools, snapshot_budget::SnapshotBudget, snapshot_folder::delete_leftovers};
+
+/// The Memory Profiler: lists the running .NET programs and begins a session for one. Clones are the same profiler, and there is one for each running Rustide,
+/// because all sessions share the limits and take one snapshot at a time (MEMPROF-039, MEMPROF-124).
+///
+/// Nothing here waits: whatever takes time happens on background threads.
+#[derive(Debug, Clone)]
+pub struct MemoryProfiler {
+    /// What the sessions share.
+    core: Arc<ProfilerCore>,
+}
+
+/// What all sessions of a [`MemoryProfiler`] share.
+#[derive(Debug)]
+pub(crate) struct ProfilerCore {
+    /// What asks the operating system and the runtimes.
+    pub(crate) tools: MemoryTools,
+    /// What the sessions may keep and do together.
+    pub(crate) budget: Arc<SnapshotBudget>,
+    /// The folder for temporary files.
+    temporary_folder: PathBuf,
+    /// The thread that deletes what a crash has left, until somebody has waited for it.
+    cleaning: Mutex<Option<JoinHandle<()>>>,
+}
+
+impl MemoryProfiler {
+    /// Starts the profiler, which puts what runtimes tell into new folders in `temporary_folder`, that of the operating system. What a Rustide that crashed has
+    /// left there is deleted in the background (MEMPROF-100).
+    pub fn start(temporary_folder: PathBuf) -> Self {
+        Self::start_with(MemoryTools::default(), temporary_folder)
+    }
+
+    /// Starts the profiler with `tools`.
+    pub(crate) fn start_with(tools: MemoryTools, temporary_folder: PathBuf) -> Self {
+        let budget = Arc::new(SnapshotBudget::new(tools.maximum_objects, tools.maximum_references));
+        let folder = temporary_folder.clone();
+        let cleaning = thread::Builder::new().name("snapshot leftovers".to_owned()).spawn(move || delete_leftovers(&folder));
+        let cleaning = cleaning.inspect_err(|error| tracing::warn!(%error, "leftovers of heap snapshots stay")).ok();
+        Self { core: Arc::new(ProfilerCore { tools, budget, temporary_folder, cleaning: Mutex::new(cleaning) }) }
+    }
+
+    /// Starts to list the running .NET programs of the user. This Rustide is not among them, and neither are the processes with the numbers `left_out`, which
+    /// are the others of Rustide, such as the language host.
+    pub fn list_programs(&self, left_out: Vec<u32>) -> ProgramListing {
+        ProgramListing::start(Arc::clone(&self.core), left_out)
+    }
+
+    /// Begins a session for `program`. Whoever controls the program pauses `clock` when the program pauses; one that nobody debugs has a clock that always
+    /// goes.
+    pub fn begin_session(&self, program: ProfiledProgram, clock: &SessionClock) -> MemorySession {
+        MemorySession::new(Arc::clone(&self.core), program, clock.clone())
+    }
+
+    /// Returns whether a snapshot of any session is being worked on, so that no other can be taken (MEMPROF-039).
+    pub fn is_busy(&self) -> bool {
+        self.core.budget.is_working()
+    }
+}
+
+impl ProfilerCore {
+    /// Returns the folder for temporary files, after what a crash has left there is gone. This waits for that.
+    pub(crate) fn clean_temporary_folder(&self) -> &Path {
+        let cleaning = self.cleaning.lock().take();
+        if cleaning.is_some_and(|cleaning| cleaning.join().is_err()) {
+            tracing::warn!("leftovers of heap snapshots may be left");
+        }
+        &self.temporary_folder
+    }
+}

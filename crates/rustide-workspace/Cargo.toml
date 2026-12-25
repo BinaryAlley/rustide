@@ -9,7 +9,7 @@ publish.workspace = true
 autotests = false
 
 [features]
-fixtures = ["dep:rustide-testkit", "dep:tempfile"]
+fixtures = ["dep:rustide-testkit", "dep:tempfile", "rustide-process-diagnostics/fixtures"]
 
 [dependencies]
 async-channel.workspace = true
@@ -20,8 +20,10 @@ parking_lot.workspace = true
 quick-xml.workspace = true
 rustide-debug-adapter.workspace = true
 rustide-editor.workspace = true
+rustide-heap-snapshot.workspace = true
 rustide-host-protocol.workspace = true
 rustide-platform.workspace = true
+rustide-process-diagnostics.workspace = true
 rustide-text.workspace = true
 rustide-testkit = { workspace = true, optional = true }
 serde_json = { workspace = true, features = ["float_roundtrip"] }

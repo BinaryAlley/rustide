@@ -1,6 +1,9 @@
 //! The session: the open solution, its projects as MSBuild evaluates them, the language host that evaluates them and
 //! answers the language services' requests, and the debugging session of a program that runs under the debugger.
 
+mod arrived_links;
+mod arrived_objects;
+mod background_drop;
 mod breakpoint;
 mod breakpoint_binding;
 mod breakpoint_decision;
@@ -47,6 +50,8 @@ mod file_nesting;
 mod file_place;
 mod file_presence;
 mod folder_lock;
+mod heap_type;
+mod heap_types;
 mod hidden_folder;
 mod hit_condition;
 mod host_connection;
@@ -54,6 +59,7 @@ mod host_launch_options;
 mod host_messages;
 mod host_session;
 mod kept_breakpoints;
+mod kept_heap;
 mod known_text;
 mod language_host_client;
 mod language_host_event;
@@ -61,6 +67,15 @@ mod left_copies;
 mod left_copy;
 mod line_breakpoint;
 mod loaded_project;
+mod memory_comparison;
+mod memory_profiler;
+mod memory_session;
+mod memory_session_news;
+mod memory_snapshot;
+mod memory_snapshot_id;
+mod memory_snapshot_progress;
+mod memory_tools;
+mod memory_watch;
 mod name_order;
 mod navigation_history;
 mod navigation_place;
@@ -84,6 +99,8 @@ mod pending_debug_answer;
 mod pending_evaluation;
 mod pending_response;
 mod placed_selection;
+mod profiled_program;
+mod program_listing;
 mod project_change;
 mod project_configurations;
 mod project_index;
@@ -110,6 +127,10 @@ mod shared_breakpoints_file;
 mod shared_error_list;
 mod sln_reader;
 mod slnx_reader;
+mod snapshot_budget;
+mod snapshot_folder;
+mod snapshot_taker;
+mod snapshot_work;
 mod solution_configurations;
 mod solution_entry;
 mod solution_file;
@@ -163,9 +184,9 @@ pub use entry_place::EntryPlace;
 pub use entry_project::EntryProject;
 pub(crate) use error::ConfigurationFileError;
 pub use error::{
-    BreakpointSettingsError, BreakpointsFileError, DebugSessionError, FileOperationError, HostMessageError, NewItemNameError, RecentSolutionsFileError,
-    RecoveryError, RememberedConfigurationsFileError, SettingsFileError, SharedBreakpointsFileError, SolutionStateError, TextFileError, WindowLayoutFileError,
-    WorkspaceError,
+    BreakpointSettingsError, BreakpointsFileError, DebugSessionError, FileOperationError, HostMessageError, MemoryQueryError, MemorySessionError,
+    MemorySnapshotError, NewItemNameError, RecentSolutionsFileError, RecoveryError, RememberedConfigurationsFileError, SettingsFileError,
+    SharedBreakpointsFileError, SolutionStateError, TextFileError, WindowLayoutFileError, WorkspaceError,
 };
 pub use error_list::ErrorList;
 pub use error_list_entry::ErrorListEntry;
@@ -176,11 +197,13 @@ pub use file_fingerprint::FileFingerprint;
 pub use file_kind::FileKind;
 pub use file_place::FilePlace;
 pub use file_presence::FilePresence;
+pub use heap_type::{HeapStaticField, HeapType};
 pub use hit_condition::{HitComparison, HitCondition};
 pub use host_connection::HostConnection;
 pub use host_launch_options::HostLaunchOptions;
 pub use host_messages::{read_host_message, read_host_ready, write_host_message};
 pub use kept_breakpoints::KeptBreakpoints;
+pub use kept_heap::{KeptHeap, ObjectListColumn};
 pub use known_text::KnownText;
 pub use language_host_client::LanguageHostClient;
 pub use language_host_event::LanguageHostEvent;
@@ -188,6 +211,13 @@ pub use left_copies::LeftCopies;
 pub use left_copy::{LeftCopy, LeftCopyId};
 pub use line_breakpoint::LineBreakpoint;
 pub use loaded_project::LoadedProject;
+pub use memory_comparison::{MemoryComparison, MemoryComparisonState};
+pub use memory_profiler::MemoryProfiler;
+pub use memory_session::MemorySession;
+pub use memory_session_news::MemorySessionNews;
+pub use memory_snapshot::{MemorySnapshot, MemorySnapshotState};
+pub use memory_snapshot_id::MemorySnapshotId;
+pub use memory_snapshot_progress::{MemorySnapshotProgress, MemorySnapshotStage};
 pub use navigation_history::NavigationHistory;
 pub use navigation_place::NavigationPlace;
 pub use new_item::NewItem;
@@ -207,6 +237,8 @@ pub use pending_debug_answer::{DebugAnswer, PendingDebugAnswer};
 pub use pending_evaluation::PendingEvaluation;
 pub use pending_response::PendingResponse;
 pub use placed_selection::PlacedSelection;
+pub use profiled_program::ProfiledProgram;
+pub use program_listing::{ProgramListing, ProgramListingEvent};
 pub use project_change::ProjectChange;
 pub use project_configurations::ProjectConfigurations;
 pub use project_index::ProjectIndex;

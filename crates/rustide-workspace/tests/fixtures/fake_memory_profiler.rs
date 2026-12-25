@@ -1,0 +1,212 @@
+//! The [`FakeMemoryProfiler`] type.
+
+use std::{
+    collections::{BTreeMap, BTreeSet, VecDeque},
+    io,
+    path::Path,
+    sync::Arc,
+    time::{Duration, SystemTime},
+};
+
+use parking_lot::{Condvar, Mutex};
+use rustide_platform::RuntimeProgram;
+use rustide_process_diagnostics::fixtures::FakeHeapRuntime;
+use tempfile::TempDir;
+
+use crate::{
+    MemoryComparisonState, MemoryProfiler, MemorySession, MemorySnapshotState, ProfiledProgram,
+    memory_tools::{MemoryTools, ProcessMemory},
+};
+
+/// How many bytes each process has, unless a test says otherwise.
+const PROCESS_BYTES: u64 = 50_000_000;
+
+/// A computer with .NET programs whose runtimes tell what a test wants, for a [`MemoryProfiler`] that works with the same threads and files as the real one.
+///
+/// The profiler asks how much memory is free before it reads the objects, before it links them and before it works out what holds them, in this order. A test
+/// can hold the answer back, to look at the session in the middle of the work.
+#[derive(Debug)]
+pub struct FakeMemoryProfiler {
+    /// The folder for temporary files.
+    folder: TempDir,
+    /// The computer.
+    computer: Arc<FakeComputer>,
+}
+
+/// What the threads of the profiler ask.
+#[derive(Debug, Default)]
+struct FakeComputer {
+    /// What there is.
+    content: Mutex<ComputerContent>,
+    /// Wakes whoever waits for a change of it.
+    changed: Condvar,
+}
+
+/// What a [`FakeComputer`] has.
+#[derive(Debug, Default)]
+struct ComputerContent {
+    /// The running programs.
+    programs: Vec<RuntimeProgram>,
+    /// The runtime of each.
+    runtimes: BTreeMap<u32, FakeHeapRuntime>,
+    /// The files with which programs began.
+    entry_assemblies: BTreeMap<u32, String>,
+    /// The programs that have ended.
+    ended: BTreeSet<u32>,
+    /// How much memory is free each time that this is asked for. The last one stays; without any it is without end.
+    free_memory: VecDeque<u64>,
+    /// How many more questions about the memory are answered before one is held back, if one is.
+    questions_until_hold: Option<usize>,
+    /// Whether a question is held back now.
+    is_holding: bool,
+    /// Why the programs cannot be listed, if they cannot.
+    listing_failure: Option<io::ErrorKind>,
+    /// How many objects and references all snapshots have at most.
+    maximum: Option<(u64, u64)>,
+}
+
+impl FakeMemoryProfiler {
+    /// Creates a computer without programs.
+    ///
+    /// # Panics
+    ///
+    /// Panics when no temporary folder can be created.
+    #[expect(clippy::expect_used, reason = "A test cannot go on without its folder.")]
+    pub fn new() -> Self {
+        Self { folder: TempDir::new().expect("a temporary folder can be created"), computer: Arc::default() }
+    }
+
+    /// Adds the running program `name` with the number `process_id`, whose runtime is `runtime`, or gives it another runtime.
+    pub fn add_program(&self, process_id: u32, name: &str, runtime: FakeHeapRuntime) -> ProfiledProgram {
+        let start = SystemTime::UNIX_EPOCH + Duration::from_secs(u64::from(process_id));
+        let mut content = self.computer.content.lock();
+        content.programs.retain(|program| program.process_id != process_id);
+        content.programs.push(RuntimeProgram { process_id, name: name.to_owned(), start });
+        content.runtimes.insert(process_id, runtime);
+        ProfiledProgram { process_id, name: name.to_owned(), start: Some(start) }
+    }
+
+    /// Lets the runtime of the program `process_id` say that it began with the file at `path`.
+    pub fn set_entry_assembly(&self, process_id: u32, path: &str) {
+        self.computer.content.lock().entry_assemblies.insert(process_id, path.to_owned());
+    }
+
+    /// Ends the program `process_id`.
+    pub fn end_program(&self, process_id: u32) {
+        self.computer.content.lock().ended.insert(process_id);
+    }
+
+    /// Makes it impossible to list the programs, for the reason `kind`.
+    pub fn fail_listing(&self, kind: io::ErrorKind) {
+        self.computer.content.lock().listing_failure = Some(kind);
+    }
+
+    /// Lets as many bytes of memory be free as `answers` say, one each time that it is asked for. The last one stays.
+    pub fn set_free_memory(&self, answers: impl IntoIterator<Item = u64>) {
+        self.computer.content.lock().free_memory = answers.into_iter().collect();
+    }
+
+    /// Lets all snapshots together have at most `objects` objects and `references` references, in a profiler that is started after this.
+    pub fn set_maximum(&self, objects: u64, references: u64) {
+        self.computer.content.lock().maximum = Some((objects, references));
+    }
+
+    /// Holds back the answer to the question about the memory that is the `number`th from now on, counted from one.
+    pub fn hold_memory_question(&self, number: usize) {
+        self.computer.content.lock().questions_until_hold = Some(number.saturating_sub(1));
+    }
+
+    /// Waits until the question is asked whose answer is held back.
+    pub fn wait_until_held(&self) {
+        let mut content = self.computer.content.lock();
+        while !content.is_holding {
+            self.computer.changed.wait(&mut content);
+        }
+    }
+
+    /// Gives the answer that was held back.
+    pub fn answer_memory_question(&self) {
+        self.computer.content.lock().is_holding = false;
+        self.computer.changed.notify_all();
+    }
+
+    /// Returns the folder for temporary files.
+    pub fn temporary_folder(&self) -> &Path {
+        self.folder.path()
+    }
+
+    /// Starts a profiler on this computer.
+    pub fn start(&self) -> MemoryProfiler {
+        let of = || Arc::clone(&self.computer);
+        let (runtimes, programs, files, processes, memory) = (of(), of(), of(), of(), of());
+        let mut tools = MemoryTools {
+            start_capture: Box::new(move |process_id, clock, path| runtimes.runtime_of(process_id).start(clock, path)),
+            running_programs: Box::new(move || programs.running_programs()),
+            entry_assembly: Box::new(move |process_id| files.content.lock().entry_assemblies.get(&process_id).cloned()),
+            process_memory: Box::new(move |process_id| {
+                if processes.content.lock().ended.contains(&process_id) { ProcessMemory::Ended } else { ProcessMemory::Known(PROCESS_BYTES) }
+            }),
+            free_memory: Box::new(move || Ok(memory.next_free_memory())),
+            ..MemoryTools::default()
+        };
+        if let Some((objects, references)) = self.computer.content.lock().maximum {
+            (tools.maximum_objects, tools.maximum_references) = (objects, references);
+        }
+        MemoryProfiler::start_with(tools, self.folder.path().to_owned())
+    }
+
+    /// Gives `session` its news until nothing goes on in it any more. It has to be the only session of `profiler` that does anything.
+    pub fn settle(profiler: &MemoryProfiler, session: &mut MemorySession) {
+        Self::take_news_until(session, |session| {
+            let is_working = session.snapshots().iter().any(|snapshot| snapshot.state == MemorySnapshotState::Working);
+            let is_comparing = session.comparison().is_some_and(|comparison| comparison.state == MemoryComparisonState::Working);
+            !(profiler.is_busy() || is_working || is_comparing)
+        });
+    }
+
+    /// Gives `session` its news until it is as `is_reached` wants it.
+    pub fn take_news_until(session: &mut MemorySession, is_reached: impl Fn(&MemorySession) -> bool) {
+        let news = session.news();
+        while !is_reached(session) {
+            let Ok(next) = news.recv_blocking() else { return };
+            session.take_news(next);
+        }
+    }
+}
+
+impl Default for FakeMemoryProfiler {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl FakeComputer {
+    /// Returns the runtime of the program `process_id`, or one that refuses everything.
+    fn runtime_of(&self, process_id: u32) -> FakeHeapRuntime {
+        self.content.lock().runtimes.get(&process_id).cloned().unwrap_or_else(|| FakeHeapRuntime::refusing(1))
+    }
+
+    /// Returns the running programs.
+    fn running_programs(&self) -> io::Result<Vec<RuntimeProgram>> {
+        let content = self.content.lock();
+        content.listing_failure.map_or_else(|| Ok(content.programs.clone()), |kind| Err(kind.into()))
+    }
+
+    /// Returns how much memory is free, after it was allowed to.
+    fn next_free_memory(&self) -> u64 {
+        let mut content = self.content.lock();
+        match content.questions_until_hold {
+            Some(0) => {
+                (content.questions_until_hold, content.is_holding) = (None, true);
+                self.changed.notify_all();
+            }
+            Some(count) => content.questions_until_hold = Some(count.saturating_sub(1)),
+            None => {}
+        }
+        while content.is_holding {
+            self.changed.wait(&mut content);
+        }
+        let next = if content.free_memory.len() > 1 { content.free_memory.pop_front() } else { content.free_memory.front().copied() };
+        next.unwrap_or(u64::MAX)
+    }
+}

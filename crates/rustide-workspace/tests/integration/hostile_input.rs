@@ -1,7 +1,8 @@
 //! Hostile-input tests for [`rustide_workspace::SolutionFile`], [`rustide_workspace::LanguageHostClient`], [`rustide_workspace::NavigationHistory`],
 //! [`rustide_workspace::SearchQuery`], [`rustide_workspace::SettingsFile`], [`rustide_workspace::DebugSession`],
-//! [`rustide_workspace::SolutionStateFolder`] and [`rustide_workspace::RecoveryStore`]: solution files, host output, places, search texts, settings files,
-//! debugger events, things remembered about a solution and copies of unsaved work that no well-behaved tool, editor or user produces.
+//! [`rustide_workspace::SolutionStateFolder`], [`rustide_workspace::RecoveryStore`] and [`rustide_workspace::MemorySession`]: solution files, host output,
+//! places, search texts, settings files, debugger events, things remembered about a solution, copies of unsaved work and heaps that no well-behaved tool,
+//! editor or user produces.
 
 use std::{
     collections::BTreeMap,
@@ -15,14 +16,18 @@ use std::{
 
 use rustide_debug_adapter::{DebugAdapterEvent, DebuggedThreadId, LaunchRequest, OutputCategory, PauseReason, fixtures::FakeDebugAdapter};
 use rustide_host_protocol::{ClassifyOutcome, ClassifyRequest, ClassifyResponse, MessageFromHost, MessageToHost, PROTOCOL_VERSION, Utf16Offset};
+use rustide_process_diagnostics::{
+    HeapPart, ObjectAddress, RuntimeModuleId, RuntimeTypeId, SessionClock, ToldGeneration, ToldObject, ToldStaticField, ToldType,
+    fixtures::{FakeHeapRuntime, FakeHeapStep},
+};
 use rustide_testkit::link_folder;
 use rustide_text::{ByteOffset, LineIndex, TextPosition};
 use rustide_workspace::{
-    CopyCondition, DebugSession, DebugSessionEnd, DebugSessionEvent, DebugSessionState, EntryPlace, ErrorList, ErrorListEntry, LanguageHostEvent,
-    NavigationHistory, NavigationPlace, OutputEntry, OutputLimits, OutputText, RecoveryStore, RememberedDocument, RememberedDocuments, SearchQuery,
-    SearchedTree, SettingsFile, SettingsFileError, Severity, SolutionFile, SolutionStateError, SolutionStateFolder, SourcePosition, StateFileName,
+    CopyCondition, DebugSession, DebugSessionEnd, DebugSessionEvent, DebugSessionState, EntryPlace, ErrorList, ErrorListEntry, KeptHeap, LanguageHostEvent,
+    MemorySnapshotState, NavigationHistory, NavigationPlace, OutputEntry, OutputLimits, OutputText, RecoveryStore, RememberedDocument, RememberedDocuments,
+    SearchQuery, SearchedTree, SettingsFile, SettingsFileError, Severity, SolutionFile, SolutionStateError, SolutionStateFolder, SourcePosition, StateFileName,
     WorkspaceError,
-    fixtures::{CopiedDocumentFixture, FakeLanguageHost, SampleSolutionLoad, SolutionOnDisk},
+    fixtures::{CopiedDocumentFixture, FakeLanguageHost, FakeMemoryProfiler, SampleSolutionLoad, SolutionOnDisk},
 };
 use serde_json::{Map, Value, json};
 
@@ -1246,5 +1251,56 @@ fn find_left_when_a_copy_is_hostile_should_offer_only_the_good_one_and_change_no
         assert_eq!(bad.condition() == &CopyCondition::Newer, is_newer, "{case}: {:?}", bad.condition());
         assert!(left.text(bad.id()).is_err(), "{case}");
         assert_eq!(fs::read(&hostile).expect("the copy is there"), bytes, "{case}");
+    }
+}
+
+/// Covers MEMPROF-124: whatever a program tells of its heap ends in a snapshot or a reason, and leaves no file.
+#[test]
+fn take_snapshot_when_the_heap_is_hostile_should_complete_or_fail_with_a_reason() {
+    // Arrange
+    let address = ObjectAddress::new;
+    let object = |place, size, type_id, reference_count| ToldObject { address: address(place), size, type_id: RuntimeTypeId::new(type_id), reference_count };
+    let (type_id, module_id) = (RuntimeTypeId::new(u64::MAX), RuntimeModuleId::new(0));
+    let strange_type = ToldType { id: type_id, module_id, name: "\u{202e}\u{7}\r\n".repeat(1_000), is_array: true, is_delegate: true, has_finalizer: true };
+    let field = ToldStaticField { object: address(0x3000), type_id, name: "\u{7}".repeat(4_000), is_of_thread: true };
+    let whole_memory = |start| FakeHeapStep::Generation(ToldGeneration { part: HeapPart::Unknown(9), start: address(start), length: u64::MAX });
+    let chain: Vec<ToldObject> = (0..20_000).map(|place| object(0x10_0000 + place * 8, 8, place, 1)).collect();
+    let to_next: Vec<ObjectAddress> = (1..=20_000).map(|place| address(0x10_0000 + place * 8)).collect();
+    let cases: [(&str, bool, Vec<FakeHeapStep>); 7] = [
+        ("sizes beyond any memory", false, vec![FakeHeapStep::Objects(2, vec![object(1, u64::MAX, 1, 0), object(2, u64::MAX, 1, 0)])]),
+        ("objects at the ends of the memory", true, vec![FakeHeapStep::Objects(2, vec![object(u64::MAX, 1, 1, 0), object(0, 1, 1, 0)])]),
+        (
+            "an object that refers to itself",
+            true,
+            vec![FakeHeapStep::Objects(2, vec![object(0x9000, 8, 1, 2)]), FakeHeapStep::References(2, vec![address(0x9000), address(0x9000)])],
+        ),
+        (
+            "references to nowhere",
+            true,
+            vec![FakeHeapStep::Objects(2, vec![object(0x9000, 8, 1, 2)]), FakeHeapStep::References(2, vec![address(1), address(u64::MAX)])],
+        ),
+        ("strange names", true, vec![FakeHeapStep::Types(vec![strange_type]), FakeHeapStep::StaticFields(vec![field])]),
+        ("a heap that is larger than the memory", true, vec![whole_memory(0), whole_memory(u64::MAX)]),
+        ("a long chain of objects of 20,000 types", true, vec![FakeHeapStep::Objects(2, chain), FakeHeapStep::References(2, to_next)]),
+    ];
+
+    for (case, is_complete, steps) in cases {
+        let computer = FakeMemoryProfiler::new();
+        let steps = FakeHeapStep::small_heap_with(&steps, FakeHeapStep::is_collection_end);
+        let program = computer.add_program(1, "Hostile", FakeHeapRuntime::telling(&steps));
+        let profiler = computer.start();
+        let mut session = profiler.begin_session(program, &SessionClock::start());
+
+        // Act
+        let id = session.take_snapshot().expect("a snapshot can be taken");
+        FakeMemoryProfiler::settle(&profiler, &mut session);
+
+        // Assert
+        let snapshot = session.snapshot(id).expect("the snapshot is in the list");
+        assert_eq!(matches!(snapshot.state(), MemorySnapshotState::Complete), is_complete, "case: {case}: {:?}", snapshot.state());
+        assert!(is_complete || matches!(snapshot.state(), MemorySnapshotState::Failed(_)), "case: {case}");
+        let names = snapshot.heap().into_iter().flat_map(KeptHeap::types).filter_map(|kind| kind.name.as_deref());
+        assert!(names.into_iter().all(|name| !name.contains(char::is_control)), "case: {case}");
+        assert_eq!(fs::read_dir(computer.temporary_folder()).map(Iterator::count).ok(), Some(0), "case: {case}");
     }
 }

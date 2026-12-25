@@ -4,6 +4,7 @@ mod copied_document;
 mod error_list_entry;
 mod fake_host_program;
 mod fake_language_host;
+mod fake_memory_profiler;
 mod fake_solution_load;
 mod fake_test_host_program;
 mod plain_breakpoints;
@@ -19,6 +20,7 @@ pub use fake_host_program::FakeHostProgram;
 #[cfg(test)]
 pub(crate) use fake_host_program::project_of;
 pub use fake_language_host::{FakeHostProcess, FakeLanguageHost};
+pub use fake_memory_profiler::FakeMemoryProfiler;
 pub use fake_solution_load::FakeSolutionLoad;
 pub use fake_test_host_program::FakeTestHostProgram;
 pub use plain_breakpoints::plain_breakpoints;

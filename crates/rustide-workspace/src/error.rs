@@ -1,6 +1,6 @@
 //! The [`WorkspaceError`], [`HostMessageError`], [`TextFileError`], [`ConfigurationFileError`], [`SettingsFileError`], [`WindowLayoutFileError`],
 //! [`RecentSolutionsFileError`], [`BreakpointsFileError`], [`SharedBreakpointsFileError`], [`BreakpointSettingsError`], [`SolutionStateError`],
-//! [`NewItemNameError`], [`FileOperationError`] and [`DebugSessionError`] types.
+//! [`NewItemNameError`], [`FileOperationError`], [`DebugSessionError`], [`MemorySnapshotError`], [`MemorySessionError`] and [`MemoryQueryError`] types.
 
 use std::{
     io::{self, ErrorKind},
@@ -55,6 +55,98 @@ impl From<HostMessageError> for WorkspaceError {
     fn from(error: HostMessageError) -> Self {
         Self::HostFailed { reason: error.to_string() }
     }
+}
+
+/// Why there is no snapshot of the memory of a program, or a step on one gave no result. The messages can be shown to the user (MEMPROF-039).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum MemorySnapshotError {
+    /// The program ended before it had told everything.
+    #[error("the program ended before it had told all of its objects")]
+    ProgramEnded,
+    /// The runtime of the program did not tell its objects.
+    #[error("{error}")]
+    NotTold {
+        /// What went wrong.
+        #[from]
+        error: rustide_process_diagnostics::HeapSnapshotError,
+    },
+    /// What the runtime has told contradicts itself or is too much.
+    #[error("what the program told of its objects cannot be used: {error}")]
+    Unusable {
+        /// What is wrong with it.
+        #[from]
+        error: rustide_heap_snapshot::HeapSnapshotError,
+    },
+    /// All kept snapshots would have too many objects or references (MEMPROF-124).
+    #[error("all snapshots together can have {maximum_objects} objects and {maximum_references} references; delete one that is no longer needed and try again")]
+    TooManyTogether {
+        /// How many objects they can have.
+        maximum_objects: u64,
+        /// How many references they can have.
+        maximum_references: u64,
+    },
+    /// Too little memory is free (MEMPROF-125).
+    #[error("too little memory is free: {} MB more are needed", missing.div_ceil(1024 * 1024))]
+    NotEnoughMemory {
+        /// How many bytes are missing.
+        missing: u64,
+    },
+    /// The folder for the file with what the runtime tells could not be created.
+    #[error("no folder for the snapshot can be created among the temporary files: {reason}")]
+    NoFolder {
+        /// What the operating system reported.
+        reason: String,
+    },
+}
+
+/// Why a command of a memory session did nothing.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum MemorySessionError {
+    /// A snapshot is being worked on, in this or another session (MEMPROF-039).
+    #[error("another snapshot is still being worked on, and only one is at a time")]
+    Busy,
+    /// The program is paused, so that its runtime tells nothing (MEMPROF-037).
+    #[error("the program is paused; a snapshot can be taken while it runs")]
+    ProgramPaused,
+    /// The program has ended.
+    #[error("the program has ended")]
+    ProgramEnded,
+    /// The session is no longer attached to the program.
+    #[error("the session is no longer attached to the program")]
+    Detached,
+    /// The session has no such snapshot.
+    #[error("there is no such snapshot")]
+    UnknownSnapshot,
+    /// The snapshot has no list of types yet.
+    #[error("the snapshot is not ready to be opened")]
+    NotOpen,
+    /// A snapshot cannot be compared with itself.
+    #[error("two different snapshots are needed for a comparison")]
+    SameSnapshot,
+    /// There is nothing to work out: the retained sizes are known, or are being worked out.
+    #[error("the retained sizes of the snapshot are not missing")]
+    NothingMissing,
+    /// The operating system gave no thread to work on.
+    #[error("no thread could be started: {reason}")]
+    NoThread {
+        /// What the operating system reported.
+        reason: String,
+    },
+}
+
+/// Why a question about the objects of a snapshot has no answer.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum MemoryQueryError {
+    /// What the answer needs is still being worked out, or could not be (MEMPROF-034, MEMPROF-125).
+    #[error("the snapshot does not know that yet")]
+    NotReady,
+    /// The question was canceled, or the snapshot contradicts itself.
+    #[error("{error}")]
+    Analysis {
+        /// What went wrong.
+        #[from]
+        error: rustide_heap_snapshot::HeapSnapshotError,
+    },
 }
 
 /// Why a command of a debugging session did nothing (DEBUGRUN-075).

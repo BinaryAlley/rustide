@@ -557,6 +557,12 @@ this list (see `docs/technical/templates/RustConventions.md`).
 - **Retained size** of an object: its own size and that of everything it dominates.
 - **Way**: a path from the end of the stretch that all paths to an object share up to a root (`HoldingPaths`).
 - **Set**: objects that belong together, such as all of one type (`ObjectSet`).
+- **Memory session**: the snapshots of the memory of one program, and the comparison of two of them (`MemorySession`).
+  All of a running Rustide share one `MemoryProfiler`.
+- **Memory snapshot**: a heap snapshot as the user sees it: with a name, and either still worked on, ready or failed
+  (`MemorySnapshot`). Its **kept heap** (`KeptHeap`) is in memory.
+- **News** of a memory session: what a background thread has finished for it (`MemorySessionNews`).
+- **Leftover**: the folder of a heap snapshot that a Rustide has not deleted, because it crashed.
 
 ## Tests
 
