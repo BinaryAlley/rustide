@@ -1,15 +1,16 @@
 //! [`CallStackLimitsShell`]: a workbench whose debugged program is paused in calls that the test gives, for the tests of what an agent learns from the Call Stack
 //! and of what a hostile debugger can do to it.
 
-use std::collections::BTreeSet;
+use std::{cell::RefCell, collections::BTreeSet, fs, rc::Rc};
 
-use gpui::ClipboardItem;
+use gpui::{App, ClipboardItem, Subscription};
 use rustide_commands::{CommandId, CommandOrigin, CommandOutcome};
 use rustide_debug_adapter::fixtures::FakeDebuggedProgram;
-use rustide_user_interface::{CommandDispatcher, StateRegistry};
+use rustide_testkit::link_folder;
+use rustide_user_interface::{CommandDispatcher, DebugService, StateRegistry};
 use serde_json::{Value, json};
 
-use crate::debug_limits_shell::{AGENT, DebugLimitsShell, OUTSIDE_LINE, holds_number, read_whole};
+use crate::debug_limits_shell::{AGENT, DebugLimitsShell, OUTSIDE, OUTSIDE_LINE, holds_number, read_whole};
 
 /// The state with the frames.
 pub(crate) const FRAMES: &str = "debug.call-stack";
@@ -31,6 +32,26 @@ pub(crate) const SWITCH: &str = "call-stack.switch-to-frame";
 
 /// The words that only a frame outside the folders of an agent has: in its name and its module, in the name of its file, and in the folder of that.
 pub(crate) const HIDDEN_WORDS: [&str; 3] = ["walrus", "zebra", "elsewhere"];
+
+/// The values that were read of some states, each with how often the program had paused by then and with its state.
+type StateReads = RefCell<Vec<(u64, &'static str, Value)>>;
+
+/// What an agent has read of some states at many moments.
+pub(crate) struct WatchedStates {
+    /// The states that are read.
+    states: &'static [&'static str],
+    /// The values that were read, in their order.
+    reads: Rc<StateReads>,
+    /// What reads them each time that something of the session changes.
+    _reading: Subscription,
+}
+
+impl WatchedStates {
+    /// Returns what was read after the program had paused more than `pause_count` times, each with its state.
+    pub(crate) fn since(&self, pause_count: u64) -> Vec<(&'static str, Value)> {
+        self.reads.borrow().iter().filter(|(count, ..)| *count > pause_count).map(|(_, state, value)| (*state, value.clone())).collect()
+    }
+}
 
 /// The workbench with a program that is paused.
 pub(crate) struct CallStackLimitsShell {
@@ -119,10 +140,53 @@ impl CallStackLimitsShell {
     ///
     /// Returns that the pause does not come.
     pub(crate) fn begin_pause(&self) -> Result<(), String> {
-        let count = |waiting: &Self| waiting.shell.state("debug.session").get("pauseCount").and_then(Value::as_u64).unwrap_or_default();
-        let before = count(self);
+        let before = self.pause_count();
         self.program.pause("breakpoint");
-        if self.wait_until(|waiting| count(waiting) > before) { Ok(()) } else { Err(format!("no pause: {}", self.shell.state("debug.session"))) }
+        if self.wait_until(|waiting| waiting.pause_count() > before) { Ok(()) } else { Err(format!("no pause: {}", self.shell.state("debug.session"))) }
+    }
+
+    /// Returns how often the program has paused so far.
+    pub(crate) fn pause_count(&self) -> u64 {
+        pauses_in(&self.shell.state("debug.session"))
+    }
+
+    /// Makes the folder `link` of the solution's folder lead to the folder at `place` below the folder of both folders, wherever it has led before.
+    ///
+    /// # Errors
+    ///
+    /// Returns why it could not be linked.
+    pub(crate) fn turn_link(&self, place: &str) -> Result<(), String> {
+        let link = self.shell.path("work/link");
+        if fs::symlink_metadata(&link).is_ok() {
+            fs::remove_dir(&link).or_else(|_| fs::remove_file(&link)).map_err(|error| error.to_string())?;
+        }
+        link_folder(&self.shell.path(place), &link).map_err(|error| error.to_string())
+    }
+
+    /// Creates the folder `work/inner` in the solution's folder, with a file that is called like the one outside.
+    ///
+    /// # Errors
+    ///
+    /// Returns why it could not be written.
+    pub(crate) fn create_inner_folder(&self) -> Result<(), String> {
+        let inner = self.shell.path("work/inner");
+        fs::create_dir_all(&inner).and_then(|()| fs::write(inner.join(OUTSIDE), "class Inner;\n")).map_err(|error| error.to_string())
+    }
+
+    /// Lets an agent without a permission read `states` each time that something of the session changes, for as long as the result is kept.
+    pub(crate) fn watch(&self, states: &'static [&'static str]) -> WatchedStates {
+        let reads = Rc::default();
+        let kept = Rc::clone(&reads);
+        let reading = self.shell.context.update(|app| {
+            let service = DebugService::global(app);
+            app.observe(&service, move |_, app| read_for_an_agent(app, states, &kept))
+        });
+        WatchedStates { states, reads, _reading: reading }
+    }
+
+    /// Reads the states of `watched` once more.
+    pub(crate) fn read_watched(&self, watched: &WatchedStates) {
+        self.shell.context.update(|app| read_for_an_agent(app, watched.states, &watched.reads));
     }
 
     /// Waits as [`DebugLimitsShell::wait_until`] does.
@@ -149,7 +213,7 @@ impl CallStackLimitsShell {
 
     /// Returns whether each of the commands `ids` can run right now as an agent sees it.
     pub(crate) fn enablement_for_an_agent(&self, ids: &[&'static str]) -> Vec<bool> {
-        let read = |app: &mut gpui::App| ids.iter().map(|id| CommandDispatcher::is_enabled(app, CommandId::new(id))).collect();
+        let read = |app: &mut App| ids.iter().map(|id| CommandDispatcher::is_enabled(app, CommandId::new(id))).collect();
         self.shell.context.update(|app| CommandDispatcher::run_for(app, AGENT, read))
     }
 
@@ -192,6 +256,19 @@ impl CallStackLimitsShell {
     pub(crate) fn copy_elsewhere(&self, text: &str) {
         self.shell.context.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
     }
+}
+
+/// Returns how often the program has paused by the state `session` of the session.
+fn pauses_in(session: &Value) -> u64 {
+    session.get("pauseCount").and_then(Value::as_u64).unwrap_or_default()
+}
+
+/// Adds the value of each of `states` as an agent without a permission reads it to `reads`, with how often the program has paused.
+fn read_for_an_agent(app: &mut App, states: &[&'static str], reads: &StateReads) {
+    let pause_count = pauses_in(&read_whole(app, "debug.session"));
+    let values =
+        CommandDispatcher::run_for(app, AGENT, |agent_app| states.iter().map(|state| (pause_count, *state, read_whole(agent_app, state))).collect::<Vec<_>>());
+    reads.borrow_mut().extend(values);
 }
 
 /// Returns a frame as the protocol writes it, at the line `line` of the file that the debugger names `path`.

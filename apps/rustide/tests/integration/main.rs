@@ -9,6 +9,7 @@ mod call_stack_and_agents;
 mod call_stack_from_a_hostile_debugger;
 mod call_stack_limits_for_agents;
 mod call_stack_limits_shell;
+mod call_stack_places_and_agents;
 mod changing_large_texts;
 mod choosing_versions;
 mod closed_folders;

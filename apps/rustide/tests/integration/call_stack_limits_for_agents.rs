@@ -2,11 +2,10 @@
 //! (specs/debugger/running-and-stepping.md, DEBUGRUN-112 to DEBUGRUN-118 with DEBUGRUN-081; MCPOPTIONS-059; ADR 0006), written from the specification by a
 //! session that knows no implementation.
 
-use std::{cell::RefCell, fs, rc::Rc};
+use std::{cell::RefCell, rc::Rc};
 
 use rustide_automation::{AutomationRequest, answer_request};
 use rustide_commands::{AgentConnectionId, CommandOrigin, CommandOutcome};
-use rustide_testkit::link_folder;
 use rustide_user_interface::{
     AgentConnections, AgentFolders, CommandDispatcher, DebugService, FolderPlace, READ_PROGRAM_OUTPUT, READ_THE_CLIPBOARD, RUN_PROGRAMS,
 };
@@ -261,15 +260,13 @@ fn frames_when_a_connection_was_given_a_folder_should_be_told_to_it_alone_and_un
 /// Returns what could not be set up or did not happen.
 fn paused_with_a_link_that_was_turned() -> Result<CallStackLimitsShell, String> {
     let paused = CallStackLimitsShell::new()?;
-    let (inner, link) = (paused.shell.path("work/inner"), paused.shell.path("work/link"));
-    fs::create_dir_all(&inner).and_then(|()| fs::write(inner.join(OUTSIDE), "class Inner;\n")).map_err(|error| error.to_string())?;
-    link_folder(&inner, &link).map_err(|error| error.to_string())?;
+    paused.create_inner_folder()?;
+    paused.turn_link("work/inner")?;
     paused.pause_in(vec![paused.frame("Harbor.Nail()", "work/Pier.cs", 6), paused.frame("Harbor.Turn()", "work/link/Zebra.cs", 1)])?;
     if !paused.wait_until(|waiting| numbers(&waiting.shell.state_for(AGENT, FRAMES)) == [1, 2]) {
         return Err("the agent is not told of the frame inside".to_owned());
     }
-    fs::remove_dir(&link).or_else(|_| fs::remove_file(&link)).map_err(|error| error.to_string())?;
-    paused.shell.link_outside()?;
+    paused.turn_link("elsewhere")?;
     Ok(paused)
 }
 
