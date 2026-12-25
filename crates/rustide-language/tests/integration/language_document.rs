@@ -4,7 +4,7 @@
 use std::task::{Context, Poll, Waker};
 
 use rustide_language::{
-    CompletionItemId, CompletionTrigger, GlobalImports, LanguageDocument, LanguageServiceError, SymbolLocations, SymbolRelation,
+    CompletionItemId, CompletionTrigger, DocumentDiagnostics, GlobalImports, LanguageDocument, LanguageServiceError, SymbolLocations, SymbolRelation,
     fixtures::FakeLanguageDocumentWithoutCompletion,
 };
 use rustide_text::{ByteOffset, TextSnapshot, TextVersion};
@@ -134,4 +134,34 @@ fn find_symbol_locations_when_the_language_finds_no_places_should_answer_no_symb
         let answer = pending.as_mut().poll(&mut Context::from_waker(Waker::noop()));
         assert_eq!(answer, Poll::Ready(Ok(SymbolLocations::default())), "relation: {relation:?}");
     }
+}
+
+/// Covers SYNTAX-087: a language that finds no unnecessary code says so at once.
+#[test]
+fn find_unnecessary_code_when_the_language_finds_nothing_should_answer_an_empty_list_at_once() {
+    // Arrange
+    let mut document = FakeLanguageDocumentWithoutCompletion;
+    let snapshot = TextSnapshot::new("class Garden\n", TextVersion::new(1));
+
+    // Act
+    let mut pending = document.find_unnecessary_code(&snapshot);
+
+    // Assert
+    let answer = pending.as_mut().poll(&mut Context::from_waker(Waker::noop()));
+    assert_eq!(answer, Poll::Ready(Ok(Vec::new())));
+}
+
+/// Covers DIAG-010: a language that finds nothing wrong says so at once.
+#[test]
+fn find_diagnostics_when_the_language_finds_nothing_should_answer_none_at_once() {
+    // Arrange
+    let mut document = FakeLanguageDocumentWithoutCompletion;
+    let snapshot = TextSnapshot::new("class Garden\n", TextVersion::new(1));
+
+    // Act
+    let mut pending = document.find_diagnostics(&snapshot);
+
+    // Assert
+    let answer = pending.as_mut().poll(&mut Context::from_waker(Waker::noop()));
+    assert_eq!(answer, Poll::Ready(Ok(DocumentDiagnostics::default())));
 }

@@ -41,7 +41,7 @@ pub(crate) struct FoundTask {
 pub(crate) struct TokenFinder {
     /// The tokens that are looked for.
     tokens: TaskTokens,
-    /// Which tokens these are, counted up each time the user changes them, so that what was found with others can be told apart.
+    /// Which tokens these are, counted up each time the user changes them or how files are read, so that what was found with others can be told apart.
     generation: u64,
     /// The name and the priority of each token, the longest name first: the order of the groups of `at_start`.
     by_group: Vec<(Arc<str>, TaskPriority)>,

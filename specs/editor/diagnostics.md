@@ -1,0 +1,183 @@
+# Errors, warnings and messages in the text
+
+Observed in: nothing yet; only the option was seen, in the operator's capture of Tools > Options > Text Editor > General
+Observer: none
+Sources: public documentation of the option "Show error squiggles" and of the Error List; the C# compiler's messages as
+Roslyn's public interface gives them; decisions of 2026-12-24
+
+## Summary
+
+While a C# file is edited, everything that the compiler finds wrong in it is underlined with a wavy line: errors, warnings
+and messages. Resting the pointer on such a place tells what is wrong.
+
+The compiler's errors, warnings and messages are together called **diagnostics** here. Each requirement names its source:
+**documented**, **measured** (what the pinned Roslyn reports for texts of our own, 2026-12-24) or **decision**. All
+decisions are of 2026-12-24.
+
+The work comes in stages:
+
+| Stage | What | Requirements |
+|---|---|---|
+| 1 | the lines in the text, the box, the setting and the state | DIAG-001 to DIAG-043 |
+| 2 | the same diagnostics in the Error List | DIAG-050 to DIAG-056 |
+| 3 | marks in the scroll bar | OPTEDITOR-008, "Show errors" |
+| 4 | the file health indicator | EDITOR-045 |
+| 5 | what the analyzers of the project's packages find | none yet |
+
+## Requirements
+
+### What is found (stage 1)
+
+- **DIAG-001** — The language host finds the diagnostics of one open document in the frontend's text, saved or not: what the
+  compiler says about its syntax and about its meaning (documented for the option; the division is a decision). It uses
+  Roslyn's public interface. Analyzers do not run before stage 5.
+- **DIAG-002** — **The project decides**, as in a build (decision): warnings that the project treats as errors are errors; what the
+  project, an `.editorconfig` file or a `#pragma warning` switches off is left out; a severity that an `.editorconfig` file sets
+  counts. Roslyn's "info" is a **message**. What is hidden, such as an unused `using`, and what is suppressed is left out.
+- **DIAG-003** — Only what lies in the document itself is found, at its real place there: a `#line` directive changes nothing
+  (decision). An error without a place, or in another file, is not this document's.
+- **DIAG-004** — Each diagnostic has its **place**, which may be empty (measured: a missing `;` at the end of a line, or a missing `}`
+  at the end of the file); its **id**, such as `CS0103`; its **severity**: error, warning or message; the compiler's **message**,
+  unchanged; and the **address of its help**, if it has one that starts with `http://` or `https://`.
+- **DIAG-005** — The same diagnostic is there once, also when the compiler reports it twice (measured for a missing `}`): the
+  same place, id, severity and message.
+- **DIAG-006** — A file that belongs to several projects, or to a project with several target frameworks, has the diagnostics of all of
+  them, each once by DIAG-005 (decision: each of them would stop a build).
+- **DIAG-007** — **No false errors** (decision). A file outside a project has only errors of syntax, because nobody knows what it may refer to.
+  So has every file until its solution has been loaded for the first time, and a file of a project whose core library, the one with
+  `System.Object`, is not known. A project that is loaded but lacks another project or package has the errors that this
+  causes, as in a build. An answer says whether it is about syntax only, and so does the state, so that nobody takes the silence
+  about the rest for a clean file (AGENTS.md rule 30).
+
+### When it is asked for (stage 1)
+
+- **DIAG-010** — The diagnostics are asked for as unnecessary code is (SYNTAX-087), with the same quiet time and by a request of their own
+  (decision): for one document in one version, when it is shown, and again when its text has changed or the language
+  services know something else than before (SYNTAX-083). An answered text is not asked for again without such a reason.
+- **DIAG-011** — An edit in **another open document** can change what is wrong in this one. A document on screen is therefore asked for again
+  when another one was edited, after the quiet time, and a hidden one when it is shown (decision).
+- **DIAG-012** — A request whose answer is no longer needed is cancelled: when the text has changed, when the document is closed, and
+  when a newer request takes its place (AGENTS.md rule 26). There is at most one at a time for a document.
+- **DIAG-013** — A request that fails is repeated by the rules of SYNTAX-083: three failures in a row are the last. What is shown stays.
+- **DIAG-014** — Nothing waits for diagnostics: not typing, colors, fading, completion or the box of a symbol, in the frontend or in the
+  language host (AGENTS.md rule 24). The host finds them in the background, and gives way to requests that somebody waits for
+  (REFHINT-014). When the host is slow, hangs or has ended, the document is edited as usual.
+
+### Edits (stage 1)
+
+- **DIAG-020** — **Diagnostics move with their text**, in the same frame as the edit, and stay until the next answer (decision). Unlike fading
+  (SYNTAX-088), an edited piece keeps its line: while a wrong name is being corrected, the line must not flicker with every
+  key.
+  - Text typed inside a piece belongs to it. Text typed directly before or behind it does not.
+  - When a part of a piece is deleted, the rest keeps the line.
+  - When all of a piece is deleted or replaced, its diagnostic goes at once.
+  - An empty one stays at its place, and text typed there comes behind it. It goes when text on both sides of it is deleted in one edit.
+- **DIAG-021** — When an answer comes, it replaces all diagnostics of the document in one frame. An answer for an older version is moved
+  forward by the rule of DIAG-020 or dropped (AGENTS.md rule 25), and never takes the place of one for a newer version. Undo and Redo
+  are edits like any other.
+
+### The lines (stage 1)
+
+- **DIAG-022** — **A wavy line** runs under the text of each diagnostic (documented). On a place of several lines it runs under each
+  of them, from the first character of the line that is not white space to the last one (decision).
+- **DIAG-023** — **An empty place**, or one that holds only white space or a line break, is shown under the character before it on
+  its line; at the beginning of a line under the one behind it; on an empty line under the width of one character (decision).
+- **DIAG-024** — **Colors** are tokens of our own: errors THEMEDARK-590, warnings THEMEDARK-591, messages THEMEDARK-592. Where several
+  diagnostics cover the same text, only the line of the worst is drawn: an error over a warning, a warning over a message.
+  Two of the same severity give one line (decision).
+- **DIAG-025** — The lines are drawn only for the rows in view (AGENTS.md rule 24). Selection, marks and fading do not change them
+  (SYNTAX-090). They take no room, so no text moves. Text in a collapsed region has none (decision).
+- **DIAG-026** — Both panes of a split editor and an embedded editor of a definition show the lines of their document (decision).
+
+### The box (stage 1)
+
+- **DIAG-030** — When the pointer rests on text that has a line, the box of the symbol (SYMINFO-001) tells every diagnostic there, the worst
+  first and then in the order of DIAG-041, each in a section of its own behind those of the symbol: the id, a colon, a space and the message,
+  such as `CS0103: …` (decision). The section's kind is `diagnostic`.
+- **DIAG-031** — Where there is no symbol, or the language host cannot tell about it, the box has the diagnostics alone. Its `kind` is `null`, and its `start`
+  and `end` are those of the smallest place among them (decision). It opens after the same rest and does not wait for the host: the
+  symbol's sections come before those of the diagnostics when they arrive.
+- **DIAG-032** — What applies to the box of a symbol applies here: when it closes, its place and its look (SYMINFO-002, SYMINFO-003, SYMINFO-020 to
+  SYMINFO-022). It also closes when a new answer changes the diagnostics there (decision). `edit.quick-info` opens it at the
+  caret. The option of SYMINFO-030 switches it off for the pointer.
+- **DIAG-033** — Text that counts as having a line is the text over the line as it is drawn, so an empty place can be reached at the
+  character of DIAG-023. The box shows at most the first 1,000 characters of a message, then "…", and at most ten
+  diagnostics (decision).
+
+### Setting and state (stage 1)
+
+- **DIAG-035** — **The setting** `editor.show-error-squiggles`, on by default (the operator's value), is the row "Show error squiggles" of
+  Text Editor > General (OPTEDITOR-001). It hides the lines and nothing else (decision): asking, the box and the state go on, so the lines
+  are there at once when it is switched on again. It takes effect at once in all open editors. Agents may change it.
+- **DIAG-036** — **The state** of a document has `diagnostics`, whatever the setting says: `{ items: [{ start, end, id, severity, message,
+  helpAddress }], omittedCount, isSyntaxOnly, isCurrent }`, with places in bytes of the current text and in the order of DIAG-041. `helpAddress` is `null`
+  when there is none. The whole field is `null` until the first answer, so that an agent can tell "nothing is wrong" from "not
+  known yet". `isCurrent` says whether they are the answer for the current text and for what the
+  language services know now: it is `false` from an edit until the next answer (AGENTS.md rule 61).
+
+### Messages to the language host (stage 1)
+
+They come with version 17 of the protocol (AGENTS.md rule 26).
+
+- **DIAG-040** — `diagnosticsRequest` has `requestId`, `path` and `version`.
+- **DIAG-041** — `diagnosticsResponse` has `requestId` and an `outcome`, whose `kind` is one of:
+  - `completed`, with `diagnostics`, `omittedCount` and `isSyntaxOnly` (DIAG-007);
+  - `cancelled`, also for a version that the host does not have and for a document that is not open;
+  - `failed`, with a `message`.
+
+  Each of the `diagnostics` has `start` and `length` in UTF-16 units, `id`, `severity` (`error`, `warning` or `message`),
+  `message` and `helpAddress`, which is `null` when there is none. No field is ever left out. They come in the order of the text; of two that start at the
+  same place the longer is first, then the worse, then the one whose id comes first.
+  Every request is answered exactly once, a cancelled one too.
+- **DIAG-042** — **Limits** (decision). They hold on both sides: the host keeps to them, and the frontend applies them again to what it gets.
+  - An answer has at most **1,000** diagnostics. Of more, errors are kept before warnings and warnings before messages, and of the
+    same severity those that come first in the text. `omittedCount` is the number of those left out by the host; the frontend adds what it
+    leaves out for this limit.
+  - A message has at most **10,000** UTF-16 units. A longer one is cut, not inside a character, and ends with "…", which
+    counts.
+- **DIAG-043** — **Hostile answers** (AGENTS.md rule 26). The frontend leaves out a diagnostic whose place does not fit the text of its version, because
+  it ends past the text or lies inside a character, and keeps the others; these do not count as omitted. A help address that does not
+  start with `http://` or `https://` is `null`. An answer nobody asked for is ignored.
+
+### The Error List (stage 2)
+
+- **DIAG-050** — The diagnostics of open documents are entries of the Error List with the source "Live Analysis" (ERRORLIST-050). They come from the same
+  answers as the lines, through the extension point for entries, and nothing is asked for a second time. The setting of DIAG-035 does
+  not touch them.
+- **DIAG-051** — An answer replaces the live entries of its document and no others. They move with edits as the lines do (DIAG-020), and go when the
+  document is closed (decision: a file that is not open has only the entries of the build).
+- **DIAG-052** — **One error, one entry** (decision). A live entry and one of the build are the same when severity, code and file are equal and
+  both begin on the same line of the current text (ERRORLIST-033). The project of a live entry is that of its file, or none when the file
+  is in several. The text is not compared, since languages and versions of
+  the compiler differ. The live entry is shown, and the build's is hidden, not removed.
+- **DIAG-053** — **The build's entries give way** (decision). While a document has an answer for its current text with meaning, the entries of the build
+  for it that the C# compiler made (`CS` and digits) are hidden: what the compiler says now is newer. All others stay, such as
+  those of analyzers and of MSBuild, and so do all of a file whose diagnostics are only those of syntax (DIAG-007) or were cut off by the limit of
+  DIAG-042.
+- **DIAG-054** — When the document is closed, the entries of the build are shown again as ERRORLIST-033 has them.
+- **DIAG-055** — The Source box chooses "Build + Live Analysis" (the default from this stage on), "Build Only" or "Live Analysis Only". DIAG-052 and DIAG-053
+  hide something only with the first; "Build Only" shows all entries of the build. The counts are those of what the source shows.
+- **DIAG-056** — Live entries come at most four times a second into the list and keep the selection, as those of a running build do (ERRORLIST-032).
+  The limits of ERRORLIST-041 count both sources together, and what a build found is left out last.
+
+## Measurements
+
+| Item | Value | How measured |
+|---|---|---|
+| Place of a missing `;` | the `}` behind it on the same line; empty at the end of the line otherwise | Roslyn 5.12.0 with texts of our own |
+| Place of a missing `}` at the end of the file | empty, at the end of the text, and reported twice | the same |
+| Longest message seen | 20,049 characters, for a name of 20,000 | the same |
+
+## Edge cases
+
+- An empty document has no diagnostics. A document that is not C# at all has many, by the rules above.
+- A diagnostic of a whole file, such as a missing `*/`, begins where the comment begins or ends, as the compiler says; Rustide does not
+  move it.
+- A line that holds only a line break has no visible character, so DIAG-023 gives it the width of one.
+
+## Out of scope
+
+- Links in the box that fix the problem, the light bulb, and opening the help from the box.
+- Diagnostics of files that are not open, and those of other languages.
+- Analyzers and their settings "Run background code analysis for" and "Show compiler errors and warnings for" (OPTCSHARP-004): stage 5.
+- Moving from one diagnostic to the next in the text.

@@ -117,7 +117,7 @@ impl SymbolMarks {
     }
 }
 
-/// Registers the settings of the marks of a symbol and of a selected text, and the page of the options window with the latter.
+/// Registers the settings of the marks of a symbol and of a selected text.
 ///
 /// # Errors
 ///
@@ -134,11 +134,12 @@ impl EditorView {
         context.observe_global::<SettingsRegistry>(Self::follow_highlights)
     }
 
-    /// Brings the marks of the symbol at the caret and those of the selected text up to date with the text, the caret and the settings. Costs next to nothing
-    /// when none of them has changed.
+    /// Brings the marks of the symbol at the caret, those of the selected text and those of the brackets at the carets up to date with the text, the carets and
+    /// the settings. Costs next to nothing when none of them has changed.
     pub(crate) fn follow_highlights(&mut self, context: &mut Context<'_, Self>) {
         self.follow_symbol(context);
         self.follow_selected_text(context);
+        self.follow_brackets(context);
     }
 
     /// Gives up the request for the symbol, if there is one, because the document is not on the screen any more. It is asked for again when it is.

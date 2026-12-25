@@ -12,6 +12,7 @@ use std::{
 };
 
 use rustide_platform::{RecycleBin, hide_console_window, ignores_letter_case};
+use rustide_text::EncodingDetection;
 
 use crate::{
     CommitFile, CommitSets, GitMessage, GitOperation, HistoryReading, HistoryRequest, OperationRunner, RefsReading, RepositoryPath, RepositoryReader,
@@ -228,11 +229,15 @@ impl RepositoryReader for GitProgram {
     }
 
     fn read_committed_file(&self, top_folder: &Path, commit: &str, path: &RepositoryPath) -> Option<String> {
+        self.read_committed_file_as(top_folder, commit, path, EncodingDetection::default())
+    }
+
+    fn read_committed_file_as(&self, top_folder: &Path, commit: &str, path: &RepositoryPath, detection: EncodingDetection) -> Option<String> {
         if ignores_letter_case() {
             let resolved = committed_file::resolve_path(self, top_folder, commit, path)?;
-            committed_file::read(self, top_folder, commit, &resolved)
+            committed_file::read(self, top_folder, commit, (&resolved, detection))
         } else {
-            committed_file::read(self, top_folder, commit, path)
+            committed_file::read(self, top_folder, commit, (path, detection))
         }
     }
 

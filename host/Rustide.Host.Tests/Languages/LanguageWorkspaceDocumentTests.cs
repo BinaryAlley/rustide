@@ -166,7 +166,7 @@ public sealed class LanguageWorkspaceDocumentTests : IDisposable
         // Assert
         Assert.False(changed, kind);
         Assert.IsType<ClassifyOutcome.Cancelled>(await ClassifyWholeAsync(1, SampleCode.ShelfAndUse));
-        Assert.IsType<ClassifyOutcome.Cancelled>(await _workspace.ClassifyAsync(DocumentPath, 2, 0, 0, TestContext.Current.CancellationToken));
+        Assert.IsType<ClassifyOutcome.Cancelled>(await _workspace.ClassifyAsync(DocumentPath, 2, 0, 0, true, true, TestContext.Current.CancellationToken));
     }
 
     [Fact]
@@ -181,7 +181,7 @@ public sealed class LanguageWorkspaceDocumentTests : IDisposable
         // Assert
         Assert.False(changed);
         Assert.IsType<ClassifyOutcome.Cancelled>(await ClassifyWholeAsync(1, SampleCode.ShelfAndUse));
-        Assert.IsType<ClassifyOutcome.Cancelled>(await _workspace.ClassifyAsync(DocumentPath, 2, 0, 0, TestContext.Current.CancellationToken));
+        Assert.IsType<ClassifyOutcome.Cancelled>(await _workspace.ClassifyAsync(DocumentPath, 2, 0, 0, true, true, TestContext.Current.CancellationToken));
     }
 
     [Fact]
@@ -254,7 +254,7 @@ public sealed class LanguageWorkspaceDocumentTests : IDisposable
         _workspace.OpenDocument(DocumentPath, 1, SampleCode.ShelfAndUse);
 
         // Act
-        ClassifyOutcome outcome = await _workspace.ClassifyAsync(DocumentPath, version, 0, 1, TestContext.Current.CancellationToken);
+        ClassifyOutcome outcome = await _workspace.ClassifyAsync(DocumentPath, version, 0, 1, true, true, TestContext.Current.CancellationToken);
 
         // Assert
         Assert.IsType<ClassifyOutcome.Cancelled>(outcome);
@@ -268,7 +268,7 @@ public sealed class LanguageWorkspaceDocumentTests : IDisposable
         string otherPath = Path.Combine(Path.GetDirectoryName(DocumentPath)!, "Other.cs");
 
         // Act
-        ClassifyOutcome outcome = await _workspace.ClassifyAsync(otherPath, 1, 0, 1, TestContext.Current.CancellationToken);
+        ClassifyOutcome outcome = await _workspace.ClassifyAsync(otherPath, 1, 0, 1, true, true, TestContext.Current.CancellationToken);
 
         // Assert
         Assert.IsType<ClassifyOutcome.Cancelled>(outcome);
@@ -283,7 +283,7 @@ public sealed class LanguageWorkspaceDocumentTests : IDisposable
         await cancellation.CancelAsync();
 
         // Act
-        ClassifyOutcome outcome = await _workspace.ClassifyAsync(DocumentPath, 1, 0, (uint)SampleCode.ShelfAndUse.Length, cancellation.Token);
+        ClassifyOutcome outcome = await _workspace.ClassifyAsync(DocumentPath, 1, 0, (uint)SampleCode.ShelfAndUse.Length, true, true, cancellation.Token);
 
         // Assert
         Assert.IsType<ClassifyOutcome.Cancelled>(outcome);
@@ -300,7 +300,7 @@ public sealed class LanguageWorkspaceDocumentTests : IDisposable
         _workspace.OpenDocument(DocumentPath, 1, SampleCode.ShelfAndUse);
 
         // Act
-        ClassifyOutcome outcome = await _workspace.ClassifyAsync(DocumentPath, 1, start, end, TestContext.Current.CancellationToken);
+        ClassifyOutcome outcome = await _workspace.ClassifyAsync(DocumentPath, 1, start, end, true, true, TestContext.Current.CancellationToken);
 
         // Assert
         ClassifyOutcome.Failed failed = Assert.IsType<ClassifyOutcome.Failed>(outcome);
@@ -317,7 +317,7 @@ public sealed class LanguageWorkspaceDocumentTests : IDisposable
         _workspace.OpenDocument(DocumentPath, 1, SampleCode.ShelfAndUse);
 
         // Act
-        ClassifyOutcome outcome = await _workspace.ClassifyAsync(DocumentPath, 1, offset, offset, TestContext.Current.CancellationToken);
+        ClassifyOutcome outcome = await _workspace.ClassifyAsync(DocumentPath, 1, offset, offset, true, true, TestContext.Current.CancellationToken);
 
         // Assert
         Assert.Empty(ClassifiedText.RangesOf(outcome));
@@ -332,7 +332,7 @@ public sealed class LanguageWorkspaceDocumentTests : IDisposable
         uint end = (uint)ClassifiedText.OffsetOf(SampleCode.Orchard, "return fruit", "fruit") + 3;
 
         // Act
-        ClassifyOutcome outcome = await _workspace.ClassifyAsync(DocumentPath, 1, start, end, TestContext.Current.CancellationToken);
+        ClassifyOutcome outcome = await _workspace.ClassifyAsync(DocumentPath, 1, start, end, true, true, TestContext.Current.CancellationToken);
 
         // Assert
         IReadOnlyList<ClassifiedRange> ranges = ClassifiedText.RangesOf(outcome);
@@ -343,7 +343,7 @@ public sealed class LanguageWorkspaceDocumentTests : IDisposable
     }
 
     private Task<ClassifyOutcome> ClassifyWholeAsync(ulong version, string text) =>
-        _workspace.ClassifyAsync(DocumentPath, version, 0, (uint)text.Length, TestContext.Current.CancellationToken);
+        _workspace.ClassifyAsync(DocumentPath, version, 0, (uint)text.Length, true, true, TestContext.Current.CancellationToken);
 
     private static string? ClassificationOf(ClassifyOutcome outcome, string text, string context, string piece) =>
         ClassifiedText.ClassificationOf(ClassifiedText.RangesOf(outcome), text, context, piece);

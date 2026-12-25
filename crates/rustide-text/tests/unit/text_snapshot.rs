@@ -1,6 +1,6 @@
 //! Unit tests for [`TextSnapshot`].
 
-use std::borrow::Cow;
+use std::{borrow::Cow, ops::Range};
 
 use proptest::{collection, prelude::*, sample::select};
 
@@ -168,6 +168,30 @@ fn utf16_of_and_offset_of_utf16_when_text_has_wide_characters_should_convert_bot
     assert_eq!(units, [0, 1, 2, 4, 5, 5]);
     assert_eq!(offsets, [0, 1, 3, 3, 7, 8, 8]);
     assert_eq!(snapshot.utf16_length(), 5);
+}
+
+/// Covers SELCOUNT-002.
+#[test]
+fn character_count_in_when_called_should_count_characters_and_stay_inside_the_text() {
+    // Arrange
+    let snapshot = snapshot("a\u{e9}\u{1f600}\r\nb");
+    let cases = [
+        ("everything", 0..10, 6),
+        ("nothing", 3..3, 0),
+        ("characters of several bytes", 1..7, 2),
+        ("a line break of two characters", 7..9, 2),
+        ("past the end", 9..99, 1),
+        ("an end inside a character", 0..5, 2),
+        ("an inverted range", Range { start: 7, end: 1 }, 0),
+    ];
+
+    for (case, range, expected) in cases {
+        // Act
+        let count = snapshot.character_count_in(ByteOffset::new(range.start)..ByteOffset::new(range.end));
+
+        // Assert
+        assert_eq!(count, expected, "{case}");
+    }
 }
 
 #[test]

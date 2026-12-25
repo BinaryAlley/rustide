@@ -23,11 +23,13 @@ impl ClassificationToUpdate {
         Self { map, buffer }
     }
 
-    /// Works `update` into the classifications, which was worked out for the text at `version`. This takes time in proportion to the text it is about.
+    /// Works `update` into the classifications, which was worked out for the text at `version`, and finds the brackets of the text that it is about
+    /// (BRACKET-031). This takes time in proportion to that text.
     pub fn update(mut self, update: &ClassificationUpdate, version: TextVersion) -> UpdatedClassification {
         if let Some(moved) = moved_to_current(Cow::Borrowed(update), version, &self.buffer) {
             self.map.apply_moved_update(&moved, version, &self.buffer.snapshot());
         }
+        self.map.find_brackets(&self.buffer.snapshot());
         UpdatedClassification { map: self.map, version: self.buffer.version(), classified_version: version }
     }
 }

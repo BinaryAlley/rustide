@@ -8,7 +8,7 @@ use gpui::{
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandOrigin, CommandParameter, MenuCommandRow, MenuItem, ParameterKind};
-use rustide_editor::{DisplayRow, EditorModel};
+use rustide_editor::EditorModel;
 use rustide_language::{LanguageServiceError, SymbolLocation, SymbolLocations, SymbolRelation};
 use rustide_text::{ByteOffset, LineIndex, TextVersion};
 use rustide_theme::Theme;
@@ -25,6 +25,7 @@ use crate::{
     editor_commands::{KEY_CONTEXT, document_editor, target_editor},
     editor_view::report,
     embedded_editor::{EmbeddedEditor, EmbeddedStrip},
+    selection_count::with_selection_count,
     split_editor::{EditorSplit, SplitPane},
 };
 
@@ -610,23 +611,25 @@ impl EditorView {
             };
         };
         let (snapshot, display) = (model.snapshot(), model.outlining().display_map());
-        let first_row = self.row_at_top().get();
-        let rows = first_row..first_row.saturating_add(self.rows_below_top().saturating_add(1)).min(display.row_count());
-        let visible: Vec<Cow<'_, str>> = rows.filter_map(|row| snapshot.line_text(display.line_of_row(DisplayRow::new(row)))).collect();
+        let visible: Vec<Cow<'_, str>> = self.lines_in_sight(model).into_iter().filter_map(|line| snapshot.line_text(line)).collect();
         let number = |line: LineIndex| line.get().saturating_add(1);
-        json!({
+        let state = json!({
             "path": path,
             "status": "ready",
             "textFrom": if self.follows_document() { "document" } else { "file" },
             "isReadOnly": true,
             "version": model.version().get(),
             "zoomPercent": model.zoom().get(),
+            "lineSpacing": self.line_spacing_state(),
             "caret": { "line": number(model.caret_line()), "character": model.caret_character_column().saturating_add(1) },
             "selection": { "anchor": model.selection().anchor.get(), "head": model.selection().head.get() },
-            "firstVisibleLine": number(display.line_of_row(self.row_at_top())),
+            "stickyLines": self.sticky_lines_state(),
+            "firstVisibleLine": number(display.line_of_row(self.first_uncovered_row())),
+            "matchingBrackets": self.matching_brackets_state(),
             "definitionLines": self.marked_block_lines().map(|(first, last)| json!([number(first), number(last)])),
             "visibleText": visible.join("\n"),
-        })
+        });
+        self.with_invisible_characters(with_selection_count(state, Some(model)))
     }
 }
 

@@ -7,7 +7,7 @@ use gpui::{App, AppContext as _, AsyncApp};
 use rustide_commands::{CommandError, CommandId, CommandOrigin};
 use rustide_editor::StepId;
 use rustide_text::TextSnapshot;
-use rustide_workspace::{FileChange, SolutionSaves, TextFile, TextFileError};
+use rustide_workspace::{FileChange, SolutionSaves, TextFileError};
 
 use crate::{
     CHANGE_CLOSED_FILES, CommandDispatcher, DocumentEdits, DocumentEntry, FileAccess, FileHold, FilesInChange, GlobalActions, OpenFiles, OpenSolutionSaves,
@@ -256,7 +256,7 @@ fn write_files(files: &[FileOnDisk], direction: UndoDirection, access: &FileAcce
     for file in files {
         let Some(first) = file.changes.first() else { continue };
         access.check_on_disk(file.file.path())?;
-        TextFile::check(file.file.real_path(), first.file.on_disk_change(direction).expected).map_err(|error| refusal(file, &error))?;
+        saves.check(file.file.real_path(), first.file.on_disk_change(direction).expected).map_err(|error| refusal(file, &error))?;
     }
     for (place, file) in files.iter().enumerate() {
         if let Err(message) = change_file(file, direction, direction, saves) {

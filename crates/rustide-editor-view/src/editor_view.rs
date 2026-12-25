@@ -21,26 +21,26 @@ use parking_lot::Mutex;
 use rustide_commands::CommandArguments;
 use rustide_editor::{
     BracketPair, CommentAction, CopiedText, DisplayRow, EditorModel, EditorSettings, Indentation, IndentationProvider, LetterCase, Movement, OpeningBraceStyle,
-    PreparedChange, ReferenceHints, RegionIndex, Selection, SelectionMode, Selections, StepId, StructureProvider, TextToChange, VirtualSpace, ZoomLevel,
-    offset_at_visual_column, visual_column,
+    PreparedChange, ReferenceHints, RegionIndex, Selection, SelectionMode, Selections, StepId, StructureProvider, TextToChange, TypingMode, VirtualSpace,
+    ZoomLevel, offset_at_visual_column, visual_column,
 };
 use rustide_language::{LanguageDocument, LanguageService, LanguageServiceError};
 use rustide_platform::PathDestination;
 use rustide_syntax::{ClassificationUpdate, DocumentClassifier};
-use rustide_text::{Bias, ByteOffset, LineEnding, LineIndex, ReversibleEdits, TextEncoding, TextPosition, TextSnapshot, TextVersion};
+use rustide_text::{Bias, ByteOffset, EncodingDetection, LineEnding, LineIndex, ReversibleEdits, TextEncoding, TextPosition, TextSnapshot, TextVersion};
 use rustide_user_interface::{
     ActiveTheme, CaretBlink, DocumentVisibility, FileAccess, FilesInChange, HeldRepeat, LanguageKnowledge, MenuPopup, OpenSolutionSaves, SettingsRegistry,
-    Span, StatusMessage, SurfaceCorner, TextField, TextFieldEvent, TextFieldStyle, TextFromDisk, TextStep, TextSurfaceFocus, TextSurfaceHandle, TypingReceiver,
-    UndoDirection, UnfinishedSaves, drop_in_background, first_beside_corner, first_to_show, menu_rows_state, to_color,
+    Span, StatusMessage, SurfaceCorner, SystemEncoding, TextField, TextFieldEvent, TextFieldStyle, TextFromDisk, TextStep, TextSurfaceFocus, TextSurfaceHandle,
+    TypingReceiver, UndoDirection, UnfinishedSaves, drop_in_background, first_beside_corner, first_to_show, menu_rows_state, to_color,
 };
 use rustide_workspace::{RecoveredSave, TextFile};
 use serde_json::{Value, json};
 
 use crate::{
-    caret_position::CaretPositionRoom,
     change_tracking::ChangeTracking,
     classified_ranges::ClassifiedRanges,
     completion_list_view::{EditorCompletion, completion_mode_name},
+    diagnostics::DiagnosticsRequests,
     editor_commands::{CaretAction, CaretTarget, EditAction, EditorAction, OutliningAction, ViewAction},
     editor_context_menu::editor_context_menu,
     editor_geometry::{EditorGeometry, hint_height_in_rows, to_float},
@@ -48,6 +48,7 @@ use crate::{
     editor_navigation::NavigationReport,
     embedded_editor::{Embedding, FollowedText},
     failed_requests::FailedRequests,
+    followed_settings::{EditorSwitch, FollowedSettings},
     go_to_line::GoToLineForm,
     horizontal_scroll_bar::{HeldThumb, HorizontalScrollBarPlace},
     inheritance_margin::InheritanceMargin,
@@ -60,10 +61,15 @@ use crate::{
     peek_definition::PeekSession,
     scroll_arrows::HeldArrow,
     scrolled_rows::TopRow,
+    selection_count::{CountedSelections, with_selection_count},
     shared_language_document::SharedLanguageDocument,
     split_drag::SplitDrag,
     split_editor::EditorSplit,
+    sticky_scroll::DrawnCaret,
     symbol_information::InformationBox,
+    text_drag::TextDrag,
+    text_room::TextRoom,
+    unnecessary_code::UnnecessaryCodeRequests,
 };
 
 /// How long the text must stay unchanged before its structure is worked out again, so typing does not start a new
@@ -109,8 +115,16 @@ pub struct EditorView {
     pub(crate) geometry: Option<EditorGeometry>,
     /// Where the horizontal scroll bar is (EDITOR-039).
     pub(crate) horizontal_scroll_bar: HorizontalScrollBarPlace,
-    /// The room of the caret position beside it.
-    pub(crate) caret_position_room: CaretPositionRoom,
+    /// What the last frame showed of the caret, which sticky lines must not come over (STICKY-021).
+    pub(crate) drawn_caret: DrawnCaret,
+    /// The room of the caret position beside the horizontal scroll bar.
+    pub(crate) caret_position_room: TextRoom,
+    /// How much is selected, as it was counted last.
+    pub(crate) counted_selections: CountedSelections,
+    /// How much of the bottom bar is left beside the items that are always in it, in logical pixels; less than 0 when they are too much.
+    pub(crate) bottom_bar_room: f32,
+    /// The settings that the editor follows by itself, as they are now.
+    pub(crate) followed_settings: FollowedSettings,
     /// What the pointer is dragging.
     pub(crate) drag: Option<PointerDrag>,
     /// Scrolls on while an arrow of a scroll bar is held (EDITOR-138).
@@ -131,7 +145,7 @@ pub struct EditorView {
     /// Works out the regions in the background; replacing it cancels the previous computation.
     structure_task: Option<Task<()>>,
     /// Measures the lines of a long text in the background (EDITOR-136); another text replaces it.
-    measuring_task: Option<Task<()>>,
+    pub(crate) measuring_task: Option<Task<()>>,
     /// Classifies the text for coloring; `None` for files no classifier serves.
     classification: Option<DocumentClassification>,
     /// The language's language service, until the file is open; `None` for files none serves.
@@ -140,11 +154,13 @@ pub struct EditorView {
     semantics: Option<DocumentSemantics>,
     /// Whether the document is on screen, as the active one, so that its answers are kept up to date without anyone asking (SYNTAX-083).
     visibility: DocumentVisibility,
-    /// Follows what the language services know, and the settings of the hints, of the marks, of the box about a symbol, of the inheritance margin and of the
-    /// navigation bar.
-    _subscriptions: [Subscription; 6],
+    /// Follows what the language services know, the edits of other documents, and the settings of the hints, of the marks, of the box about a symbol, of the
+    /// inheritance margin and of the navigation bar, and those that the editor follows by itself.
+    _subscriptions: [Subscription; 9],
     /// Loads the file.
     load_task: Option<Task<()>>,
+    /// How the encoding of the file was found when it was opened, which goes on to count for this editor (ENCODING-006); `None` until then.
+    pub(crate) detection: Option<EncodingDetection>,
     /// Closes when the save that was started last has ended. The next one waits for that.
     last_save: Option<Receiver<()>>,
     /// Where the path was found to lead when the file was read, which decides whether agents may change the document; `None` until then.
@@ -185,6 +201,10 @@ pub struct EditorView {
     pub(crate) inheritance: InheritanceMargin,
     /// The popup that shows the list open from an inheritance icon, while it has one.
     pub(crate) inheritance_menu: Option<(Entity<InheritanceMenu>, Subscription)>,
+    /// The request for the unnecessary code, which is faded, and the settings of that.
+    pub(crate) unnecessary_code: UnnecessaryCodeRequests,
+    /// The request for the errors, warnings and messages.
+    pub(crate) diagnostics: DiagnosticsRequests,
     /// The dialog that asks for a line number, while it is open.
     pub(crate) go_to_line: Option<GoToLineForm>,
     /// How often the user has clicked into the text.
@@ -206,6 +226,8 @@ pub struct EditorView {
     pub(crate) split: Option<EditorSplit>,
     /// What the pointer is dragging of the split: the split button or the divider (SPLIT-003, SPLIT-016).
     pub(crate) split_drag: Option<SplitDrag>,
+    /// The selected text that the pointer has taken, of this document or of the peek view in it (TEXTDRAG-001).
+    pub(crate) text_drag: Option<TextDrag>,
     /// The editor embedded between the lines of this one, and for an embedded editor what it is embedded in (PEEK-018).
     pub(crate) embedding: Embedding,
     /// The definitions peeked at from this document, while its peek view is open (PEEK-010).
@@ -389,7 +411,11 @@ impl EditorView {
                 text_bounds: Rc::new(Cell::new(None)),
                 geometry: None,
                 horizontal_scroll_bar: HorizontalScrollBarPlace::new(context),
-                caret_position_room: CaretPositionRoom::default(),
+                drawn_caret: DrawnCaret::default(),
+                caret_position_room: TextRoom::default(),
+                counted_selections: CountedSelections::default(),
+                bottom_bar_room: 0.0,
+                followed_settings: FollowedSettings::read(context),
                 drag: None,
                 arrow_repeat: HeldRepeat::default(),
                 marked: None,
@@ -406,6 +432,7 @@ impl EditorView {
                 visibility: DocumentVisibility::Hidden,
                 _subscriptions: Self::follow_surroundings(context),
                 load_task: None,
+                detection: None,
                 last_save: None,
                 destination: None,
                 is_refused: false,
@@ -425,6 +452,8 @@ impl EditorView {
                 information: InformationBox::default(),
                 inheritance: InheritanceMargin::new(context),
                 inheritance_menu: None,
+                unnecessary_code: UnnecessaryCodeRequests::new(context),
+                diagnostics: DiagnosticsRequests::default(),
                 go_to_line: None,
                 click_count: 0,
                 navigation: NavigationBarState::new(context),
@@ -435,6 +464,7 @@ impl EditorView {
                 loadings: HashMap::new(),
                 split: None,
                 split_drag: None,
+                text_drag: None,
                 embedding,
                 peek: None,
             };
@@ -535,12 +565,13 @@ impl EditorView {
         let path = self.path.clone();
         let access = self.embedding.access().cloned().unwrap_or_else(|| FileAccess::now(context));
         let files_in_change = FilesInChange::of(context);
+        let detection = *self.detection.get_or_insert_with(|| SystemEncoding::detection(context));
         let read = context.background_spawn(async move {
             let destination = access.follow(&path)?;
             files_in_change.settled(&destination).await;
             // A save that was cut off is finished first, so that its text is the one that is read (FILECMD-042).
             let saves = RecoveredSave::of_file(&path);
-            Ok((destination, TextFile::read(&path), saves))
+            Ok((destination, TextFile::read_as(&path, detection), saves))
         });
         let settings_loaded = if self.embedding.is_inside() { Task::ready(()) } else { SettingsRegistry::loaded(context) };
         self.load_task = Some(context.spawn(async move |view, task_context| {
@@ -605,10 +636,13 @@ impl EditorView {
     ) {
         // First, so that the language service hears of the closed document before the one that is opened for the same file.
         self.semantics = None;
+        self.unnecessary_code.reset();
+        self.diagnostics.reset();
         self.state = match opened {
             Ok((model, encoding)) => DocumentState::Ready { model: Box::new(model), encoding },
             Err(message) => DocumentState::Failed(message),
         };
+        self.apply_followed_settings(context);
         self.marks = EditorMarks::default();
         self.change_tracking_loaded(context);
         self.show_or_hide_hints(context);
@@ -647,6 +681,8 @@ impl EditorView {
     /// Closes the language service's view of the document, so that another editor can open the file there.
     pub(crate) fn close_language_document(&mut self) {
         self.semantics = None;
+        self.unnecessary_code.reset();
+        self.diagnostics.reset();
     }
 
     /// Returns a follower of the language service's view of the document, given the current text first.
@@ -677,14 +713,17 @@ impl EditorView {
     }
 
     /// Follows what changes outside the document, while the returned subscriptions are kept.
-    fn follow_surroundings(context: &mut Context<'_, Self>) -> [Subscription; 6] {
+    fn follow_surroundings(context: &mut Context<'_, Self>) -> [Subscription; 9] {
         [
             Self::follow_knowledge(context),
             Self::follow_hint_setting(context),
             Self::follow_highlight_settings(context),
             Self::follow_information_settings(context),
             Self::follow_inheritance_settings(context),
+            Self::follow_fading_settings(context),
+            Self::follow_other_documents(context),
             Self::follow_navigation_setting(context),
+            Self::follow_editor_settings(context),
         ]
     }
 
@@ -701,13 +740,15 @@ impl EditorView {
     /// text (SYNTAX-008): when the text changed, or the view shows text that is neither classified nor asked about,
     /// drops the request under way and asks for the lines in view after [`SEMANTIC_DELAY`]. When the language services
     /// know something else than for the last answers, it asks at once (SYNTAX-083). The counting of references, the marks of the symbol and the selected
-    /// text, and the box about a symbol follow too.
+    /// text, the box about a symbol, the fading of unnecessary code, and the errors, warnings and messages follow too.
     pub(crate) fn refresh_semantics(&mut self, context: &mut Context<'_, Self>) {
         self.request_semantics(SEMANTIC_DELAY, context);
         self.follow_counting(context);
         self.follow_highlights(context);
         self.follow_information(context);
         self.refresh_inheritance(context);
+        self.follow_unnecessary_code(context);
+        self.follow_diagnostics(context);
     }
 
     /// Returns whether the document is on screen.
@@ -814,6 +855,8 @@ impl EditorView {
                 if is_failure && self.visibility == DocumentVisibility::Shown {
                     self.request_semantics(Duration::ZERO, context);
                 }
+                self.follow_unnecessary_code(context);
+                self.follow_diagnostics(context);
                 return;
             }
         };
@@ -826,6 +869,8 @@ impl EditorView {
             semantics.failed = FailedRequests::default();
             self.request_semantics(Duration::ZERO, context);
         }
+        self.follow_unnecessary_code(context);
+        self.follow_diagnostics(context);
         context.notify();
     }
 
@@ -1032,8 +1077,9 @@ impl EditorView {
     /// Returns why the action could not run: the file is not open, an argument is missing or wrong, or the edit was
     /// rejected.
     pub(crate) fn run_editor_action(&mut self, action: EditorAction, arguments: &CommandArguments, context: &mut Context<'_, Self>) -> Result<(), String> {
-        let page = self.rows_of_caret_page();
-        let first_row = self.first_whole_row().get();
+        self.check_something_to_take(action)?;
+        let page = self.rows_beside_sticky_lines(action, self.rows_of_caret_page());
+        let first_row = self.first_whole_uncovered_row().get();
         let anchor = self.outlining_anchor(action, arguments);
         let line_comment = self.line_comment;
         let model = if action.changes_text() { self.model_to_change(context)? } else { self.model_mut()? };
@@ -1065,6 +1111,16 @@ impl EditorView {
         };
         self.follow_action(version, report, anchor, context);
         Ok(())
+    }
+
+    /// Refuses `action` when it is Cut or Copy, nothing is selected, and the setting does not let them take the line of the caret (EDITOR-071).
+    fn check_something_to_take(&self, action: EditorAction) -> Result<(), String> {
+        let takes_selection = matches!(action, EditorAction::Edit(EditAction::Cut | EditAction::Copy));
+        if !takes_selection || self.followed_settings.is_on(EditorSwitch::CutOrCopyLineWithoutSelection) {
+            return Ok(());
+        }
+        let is_nothing_selected = self.model().is_some_and(|model| model.selections().all().all(|selection| selection.is_empty()));
+        if is_nothing_selected { Err("Nothing is selected.".to_owned()) } else { Ok(()) }
     }
 
     /// Brings everything that follows the text and the caret up to date after an action that found the text at `version`: the navigation history, which hears
@@ -1106,7 +1162,8 @@ impl EditorView {
             OutliningAction::ToggleAtLine => line_argument(arguments).ok().map(|line| (line, offset_of(line))),
             OutliningAction::ToggleExpansion => {
                 let header = model.outlining().innermost_at(model.caret_line(), &snapshot)?.header_line(&snapshot);
-                Some((header, offset_of(header).max(0.0)))
+                let row = self.offset_of_row(display.row_of_line(header));
+                Some((header, row - self.top_showing_row(row, self.scroll_top.min(row))))
             }
             OutliningAction::ToggleAll | OutliningAction::Stop | OutliningAction::Start => {
                 let top_line = display.line_of_row(self.row_at_top());
@@ -1153,6 +1210,11 @@ impl EditorView {
     /// Returns the number of rows a page moves: the rows that fit in the view, or a default before it is drawn.
     pub(crate) fn page_rows(&self) -> usize {
         rows_of_page(self.geometry, self.text_bounds.get())
+    }
+
+    /// Returns how many whole rows fit in the view, or a default before it is drawn.
+    pub(crate) fn whole_rows(&self) -> usize {
+        whole_rows_in(self.geometry, self.text_bounds.get())
     }
 
     /// Scrolls to `top` rows and `left` columns, kept so that the last line can reach the top of the view
@@ -1202,7 +1264,7 @@ impl EditorView {
         if let (Some(model), Some(geometry), Some(bounds)) = (self.model(), self.geometry, self.text_bounds.get()) {
             let row = self.offset_of_row(model.outlining().display_map().row_of_line(model.caret_line()));
             let shown_rows = to_float(geometry.rows_in(f32::from(bounds.size.height)));
-            if also_when_in_view || row < self.scroll_top || row + 1.0 > self.scroll_top + shown_rows {
+            if also_when_in_view || row < self.scroll_top + self.covered_height() || row + 1.0 > self.scroll_top + shown_rows {
                 self.scroll_to((row - (shown_rows - 1.0) / 2.0).floor(), self.scroll_left);
             }
         }
@@ -1215,7 +1277,7 @@ impl EditorView {
         let snapshot = model.snapshot();
         let head = model.selection().head;
         let row = self.offset_of_row(model.outlining().display_map().row_of_line(snapshot.line_of(head)));
-        let column = to_float(visual_column(&snapshot, head, model.settings().tab_size));
+        let column = to_float(visual_column(&snapshot, head, model.settings().column_layout()));
         self.reveal(Span { start: row, end: row + 1.0 }, Span { start: column, end: column + 1.0 }, None);
     }
 
@@ -1227,7 +1289,7 @@ impl EditorView {
         let (snapshot, display) = (model.snapshot(), model.outlining().display_map());
         let (first_line, last_line) = (snapshot.line_of(start), snapshot.line_of(end));
         let (first_row, last_row) = (display.row_of_line(first_line), display.row_of_line(last_line));
-        let column_of = |offset: ByteOffset| to_float(visual_column(&snapshot, offset, model.settings().tab_size));
+        let column_of = |offset: ByteOffset| to_float(visual_column(&snapshot, offset, model.settings().column_layout()));
         let columns = if display.is_hidden(first_line) {
             Span { start: self.scroll_left, end: self.scroll_left + 1.0 }
         } else {
@@ -1263,7 +1325,7 @@ impl EditorView {
             ))
         });
         let place = beside_corner.unwrap_or(first);
-        self.scroll_to(place.0, place.1);
+        self.scroll_to(self.top_showing_row(rows.start, place.0), place.1);
     }
 
     /// Scrolls no further than it takes so that everything from `first` to `end`, in heights of a row below the beginning of the text, is inside the view,
@@ -1289,7 +1351,7 @@ impl EditorView {
     pub(crate) fn cell_of(&self, offset: ByteOffset) -> Option<(LineIndex, usize)> {
         let model = self.model()?;
         let snapshot = model.snapshot();
-        Some((snapshot.line_of(offset), visual_column(&snapshot, offset, model.settings().tab_size)))
+        Some((snapshot.line_of(offset), visual_column(&snapshot, offset, model.settings().column_layout())))
     }
 
     /// Returns the line and the visual column at `position` in the window, the column past the line's end when the
@@ -1311,10 +1373,10 @@ impl EditorView {
         let row = geometry.place_at(display, local_y.max(0.0), self.scroll_top).row;
         let line = display.line_of_row(row);
         let column = geometry.column_at(local_x, self.scroll_left);
-        let offset = offset_at_visual_column(&snapshot, line, column, model.settings().tab_size);
+        let offset = offset_at_visual_column(&snapshot, line, column, model.settings().column_layout());
         let line_end = snapshot.line_end(line).unwrap_or(offset);
         let collapsed = model.outlining().region_at_header(line, &snapshot).filter(|region| model.outlining().is_collapsed(region));
-        let past_text = column > visual_column(&snapshot, line_end, model.settings().tab_size);
+        let past_text = column > visual_column(&snapshot, line_end, model.settings().column_layout());
         Some(match collapsed {
             Some(region) if offset == line_end && past_text => rustide_editor::Outlining::collapsed_range(&region, &snapshot).end,
             _ => offset,
@@ -1373,10 +1435,8 @@ impl EditorView {
     /// line's 1-based number and its spans, each with its 1-based starting character, its length in characters and its
     /// classification's name.
     fn classified_lines(&self, model: &EditorModel, snapshot: &TextSnapshot) -> Vec<Value> {
-        let display = model.outlining().display_map();
-        let first_row = self.row_at_top().get();
-        let rows = first_row..first_row.saturating_add(self.rows_below_top().saturating_add(1)).min(display.row_count());
-        rows.map(|row| display.line_of_row(DisplayRow::new(row)))
+        self.lines_in_sight(model)
+            .into_iter()
             .filter_map(|line| {
                 let spans = model.colored_spans_on_line(line);
                 let text = snapshot.line_text(line)?;
@@ -1394,6 +1454,14 @@ impl EditorView {
             .collect()
     }
 
+    /// Returns the lines of `model` that can be seen, from top to bottom: the sticky lines and those below them (STICKY-040).
+    pub(crate) fn lines_in_sight(&self, model: &EditorModel) -> Vec<LineIndex> {
+        let display = model.outlining().display_map();
+        let end = self.row_at_top().get().saturating_add(self.rows_below_top().saturating_add(1)).min(display.row_count());
+        let below = (self.first_uncovered_row().get()..end).map(|row| display.line_of_row(DisplayRow::new(row)));
+        self.sticky_lines().into_iter().map(|sticky| sticky.line).chain(below).collect()
+    }
+
     /// Returns what automation shows about the document (AGENTS.md rule 61).
     fn document_state(&self, app: &App) -> Value {
         let path = self.path.display().to_string();
@@ -1403,6 +1471,7 @@ impl EditorView {
             DocumentState::Ready { model, encoding } => {
                 let snapshot = model.snapshot();
                 let outlining = model.outlining();
+                let first_row = self.first_uncovered_row();
                 let regions: Vec<Value> = outlining
                     .regions()
                     .iter()
@@ -1427,25 +1496,31 @@ impl EditorView {
                     "primarySelection": model.selections().primary_index(),
                     "caret": { "line": model.caret_line().get().saturating_add(1), "character": model.caret_character_column().saturating_add(1) },
                     "zoomPercent": model.zoom().get(),
+                    "lineSpacing": self.line_spacing_state(),
                     "encoding": encoding.name(),
                     "lineEnding": model.line_ending().name(),
                     "indentation": model.settings().indentation.short_name(),
+                    "isOverwriting": model.typing_mode() == TypingMode::Overwriting,
                     "isOutliningOn": model.settings().should_show_outlining,
                     "regions": regions,
                     "classifiedLines": self.classified_lines(model, &snapshot),
-                    "firstVisibleLine": outlining.display_map().line_of_row(self.row_at_top()).get().saturating_add(1),
+                    "firstVisibleLine": outlining.display_map().line_of_row(first_row).get().saturating_add(1),
+                    "stickyLines": self.sticky_lines_state(),
                     "referenceHints": self.hints_state(),
                     "symbolHighlights": self.highlights_state(),
+                    "matchingBrackets": self.matching_brackets_state(),
                     "symbolInformation": self.information_state(app),
                     "goToLine": self.go_to_line_state(),
-                    "visibleRowCount": self.rows_below_top().saturating_add(1),
+                    "visibleRowCount": self.rows_below_top().saturating_add(1).saturating_sub(first_row.get().saturating_sub(self.row_at_top().get())),
                     "completionMode": completion_mode_name(app),
                     "completionList": self.completion_state(),
                     "navigationBar": self.navigation_bar_state(app),
                 })
             }
         };
-        self.with_peek_view(self.with_split(self.with_change_tracking(self.with_inheritance(self.with_context_menu(state, app)))), app)
+        let state = self.with_invisible_characters(with_selection_count(state, self.model()));
+        let state = self.with_change_tracking(self.with_fading(self.with_diagnostics(self.with_inheritance(self.with_context_menu(state, app)), app)));
+        self.with_text_drag(self.with_peek_view(self.with_split(state), app), app)
     }
 
     /// Returns `state` with the inheritance margin's fields added (INHERIT-041).
@@ -1453,6 +1528,14 @@ impl EditorView {
         if let Some(fields) = state.as_object_mut() {
             fields.insert("inheritanceMargin".to_owned(), json!(self.inheritance_state()));
             fields.insert("inheritanceMarginMenu".to_owned(), self.inheritance_menu_state());
+        }
+        state
+    }
+
+    /// Returns `state` with the faded code added (SYNTAX-090).
+    fn with_fading(&self, mut state: Value) -> Value {
+        if let Some(fields) = state.as_object_mut() {
+            fields.insert("fadedCode".to_owned(), self.faded_code_state());
         }
         state
     }
@@ -1484,9 +1567,15 @@ pub(crate) const DEFAULT_PAGE_ROWS: usize = 30;
 /// Returns the number of rows that a page moves in a view that was drawn with `geometry` in `text_bounds`: the rows that fit in it, or a default before it
 /// is drawn.
 pub(crate) fn rows_of_page(geometry: Option<EditorGeometry>, text_bounds: Option<Bounds<Pixels>>) -> usize {
+    whole_rows_in(geometry, text_bounds).saturating_sub(1).max(1)
+}
+
+/// Returns how many whole rows fit in a view that was drawn with `geometry` in `text_bounds`, or as many as a page is by default and one more before it is
+/// drawn.
+pub(crate) fn whole_rows_in(geometry: Option<EditorGeometry>, text_bounds: Option<Bounds<Pixels>>) -> usize {
     match (geometry, text_bounds) {
-        (Some(geometry), Some(bounds)) => geometry.rows_in(f32::from(bounds.size.height)).saturating_sub(1).max(1),
-        _ => DEFAULT_PAGE_ROWS,
+        (Some(geometry), Some(bounds)) => geometry.rows_in(f32::from(bounds.size.height)),
+        _ => DEFAULT_PAGE_ROWS.saturating_add(1),
     }
 }
 
@@ -1641,7 +1730,8 @@ fn edit_lines(model: &mut EditorModel, action: EditAction, line_comment: Option<
         | EditAction::Cut
         | EditAction::Copy
         | EditAction::Paste
-        | EditAction::InsertText => return None,
+        | EditAction::InsertText
+        | EditAction::ToggleOverwriteMode => return None,
     };
     Some(match result {
         Ok(true) => Ok(()),
@@ -1692,6 +1782,10 @@ fn apply_edit(model: &mut EditorModel, action: EditAction, arguments: &CommandAr
             model.paste(&copied)
         }
         EditAction::InsertText => model.insert_text(arguments.get("text").ok_or_else(|| "The text to insert is missing.".to_owned())?),
+        EditAction::ToggleOverwriteMode => {
+            model.set_typing_mode(model.typing_mode().other());
+            Ok(())
+        }
         EditAction::MoveLinesUp
         | EditAction::MoveLinesDown
         | EditAction::Duplicate
@@ -1892,6 +1986,10 @@ impl rustide_user_interface::DocumentView for EditorView {
 
     fn text_to_change(&self) -> Option<TextToChange> {
         self.model().map(EditorModel::text_to_change)
+    }
+
+    fn encoding_detection(&self) -> Option<EncodingDetection> {
+        self.detection
     }
 
     fn takes_change(&self, change: &PreparedChange) -> bool {

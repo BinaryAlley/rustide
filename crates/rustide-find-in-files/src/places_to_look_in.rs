@@ -9,7 +9,7 @@ use gpui::{App, Entity};
 use rustide_platform::{PathDestination, is_same_path, normalize_lexically};
 use rustide_text::{Bias, ByteOffset, TextSnapshot};
 use rustide_text_search::SearchedParts;
-use rustide_user_interface::{DocumentEntry, DocumentWell, FileAccess, SolutionService};
+use rustide_user_interface::{DocumentEntry, DocumentWell, FileAccess, SolutionService, SystemEncoding};
 use rustide_workspace::{NodeId, SolutionTree};
 use serde_json::{Value, json};
 
@@ -150,7 +150,7 @@ impl PlacesToLookIn {
     /// Returns that it may not even look which files there are, as far as that is known without asking the disk: an agent does not reach another computer or a
     /// closed folder by it. [`FilesToSearch::check`] finds out the rest.
     pub(crate) fn access(&self, place: &SearchPlace, app: &App) -> Result<Arc<SearchAccess>, String> {
-        let access = SearchAccess::new(FileAccess::now(app));
+        let access = SearchAccess::new(FileAccess::now(app)).with_detection(SystemEncoding::detection(app));
         let is_closed = |folder: &PathBuf| {
             let destination = self.known_destination(folder, app);
             access.check_folder(folder).is_err() || destination.is_some_and(|known| SearchAccess::check_for(&FileAccess::now(app), folder, &known).is_err())

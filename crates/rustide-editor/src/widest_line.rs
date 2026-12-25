@@ -2,7 +2,7 @@
 
 use rustide_text::{TextEdit, TextSnapshot};
 
-use crate::{DisplayMap, LineMeasuring, LineWidths, line_widths::WidthChange};
+use crate::{ColumnLayout, DisplayMap, LineMeasuring, LineWidths, line_widths::WidthChange};
 
 /// How many characters are measured while a text is opened. A longer text is measured in the background.
 const MEASURED_WHEN_OPENED: usize = 64 * 1024;
@@ -15,8 +15,8 @@ pub(crate) struct WidestLine {
     widths: LineWidths,
     /// The columns of the widest one that shows.
     columns: usize,
-    /// How many columns a tab goes to the next multiple of.
-    tab_size: usize,
+    /// How many columns each character takes.
+    layout: ColumnLayout,
     /// What is missing while only the start of the text was measured.
     waiting: Option<Waiting>,
 }
@@ -31,12 +31,13 @@ struct Waiting {
 }
 
 impl WidestLine {
-    /// Measures `snapshot`, which was just opened and is shown as `display` says, or only its start when it is long.
-    pub(crate) fn new(snapshot: &TextSnapshot, tab_size: usize, display: &DisplayMap) -> Self {
-        let widths = LineWidths::measured_at_start(snapshot, MEASURED_WHEN_OPENED, tab_size);
+    /// Measures `snapshot`, which was just opened or is laid out in another way now, and is shown as `display` says, or only its start when it is long.
+    pub(crate) fn new(snapshot: &TextSnapshot, layout: impl Into<ColumnLayout>, display: &DisplayMap) -> Self {
+        let layout = layout.into();
+        let widths = LineWidths::measured_at_start(snapshot, MEASURED_WHEN_OPENED, layout);
         let is_long = snapshot.length().get() > MEASURED_WHEN_OPENED;
-        let waiting = is_long.then(|| Waiting { measuring: LineMeasuring::new(snapshot.clone(), tab_size), changes: Vec::new() });
-        Self { columns: widths.widest_shown(display), widths, tab_size, waiting }
+        let waiting = is_long.then(|| Waiting { measuring: LineMeasuring::new(snapshot.clone(), layout), changes: Vec::new() });
+        Self { columns: widths.widest_shown(display), widths, layout, waiting }
     }
 
     /// Returns the columns.
@@ -61,7 +62,7 @@ impl WidestLine {
 
     /// Follows `edits`, which made `after` from `before`. The rows follow with [`Self::follow_rows`].
     pub(crate) fn apply_edits(&mut self, edits: &[TextEdit], before: &TextSnapshot, after: &TextSnapshot) {
-        let changes = WidthChange::of_edits(edits, before, after, self.tab_size);
+        let changes = WidthChange::of_edits(edits, before, after, self.layout);
         self.widths.apply(&changes);
         if let Some(waiting) = &mut self.waiting {
             waiting.changes.push(changes);

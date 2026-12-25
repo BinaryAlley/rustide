@@ -28,7 +28,7 @@ impl ShownLine {
         let snapshot = text.snapshot();
         let line_text = snapshot.line_text(line)?;
         let line_start = snapshot.line_start(line)?.get();
-        let characters: Vec<ShownCharacter> = shown_characters(&line_text, columns, text.tab_size()).collect();
+        let characters: Vec<ShownCharacter> = shown_characters(&line_text, columns, text.column_layout()).collect();
         let (start, end, end_column) = match (characters.first(), characters.last()) {
             (Some(first), Some(last)) => {
                 let length = line_text.get(last.offset..).and_then(|rest| rest.chars().next()).map_or(0, char::len_utf8);

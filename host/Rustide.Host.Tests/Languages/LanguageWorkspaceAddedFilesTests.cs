@@ -131,7 +131,7 @@ public sealed class LanguageWorkspaceAddedFilesTests : IDisposable
 
     private async Task<string?> ClassificationAsync(string text, string context, string piece)
     {
-        ClassifyOutcome outcome = await _workspace.ClassifyAsync(_solution.UseDocumentPath, 1, 0, (uint)text.Length, TestContext.Current.CancellationToken);
+        ClassifyOutcome outcome = await _workspace.ClassifyAsync(_solution.UseDocumentPath, 1, 0, (uint)text.Length, true, true, TestContext.Current.CancellationToken);
         return ClassifiedText.ClassificationOf(ClassifiedText.RangesOf(outcome), text, context, piece);
     }
 }

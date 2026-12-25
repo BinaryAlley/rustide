@@ -142,6 +142,13 @@ impl TextSnapshot {
         ByteOffset::new(self.rope.try_char_to_byte(character).unwrap_or(clamped))
     }
 
+    /// Returns how many characters start in `range`, each of its ends moved to the start of its character and kept inside the text; none in an inverted range.
+    /// The text in it is not walked through, so this costs the same for the whole text as for a word.
+    pub fn character_count_in(&self, range: Range<ByteOffset>) -> usize {
+        let characters_before = |offset: ByteOffset| self.rope.try_byte_to_char(offset.get().min(self.rope.len_bytes())).unwrap_or_default();
+        characters_before(range.end).saturating_sub(characters_before(range.start))
+    }
+
     /// Returns the length of the text in UTF-16 code units, the unit platform text input counts in.
     pub fn utf16_length(&self) -> usize {
         self.rope.len_utf16_cu()

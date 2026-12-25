@@ -81,7 +81,8 @@ documentation), **roslyn** (the behavior of Roslyn's inheritance margin), **oper
 - **INHERIT-008** (documented option; decision for the look) — With **Combine inheritance margin with indicator margin**
   on, no separate strip exists and the icons are drawn centered in the indicator margin instead, with the same size,
   hover box, tooltip and click behavior. With **Show inheritance margin** off, no margin and no icons are shown, and
-  the language host is asked nothing.
+  the language host is asked nothing. While the indicator margin is not shown (EDITOR-003), icons that are combined with
+  it have a strip of their own, as without the option (decision).
 
 ### The list that opens from an icon
 

@@ -3,12 +3,13 @@
 use std::{path::Path, sync::OnceLock};
 
 use rustide_platform::PathDestination;
+use rustide_text::EncodingDetection;
 use rustide_user_interface::FileAccess;
 
 /// What an agent is told that wants to search a folder outside those it may use (FINDFILES-064).
 pub(crate) const FOLDER_REFUSAL: &str = "This did not run. AI agents cannot search that folder.";
 
-/// Which files a search may read for whoever started it (FINDFILES-064).
+/// Which files a search may read for whoever started it (FINDFILES-064), and how it reads them (ENCODING-020).
 ///
 /// [`FileAccess`] decides that, as for everything else in Rustide: an agent may read what is in its folders, and people everything. A search asks for many
 /// files, so this looks up once what is the same for all of them.
@@ -19,12 +20,25 @@ pub(crate) struct SearchAccess {
     /// The same, with its folders where their names led when the search went to the background. Following them again for every file would take most of
     /// the search's time.
     followed_files: OnceLock<FileAccess>,
+    /// How the encodings of the files are found.
+    detection: EncodingDetection,
 }
 
 impl SearchAccess {
-    /// Creates the access of somebody who may use `files`.
-    pub(crate) const fn new(files: FileAccess) -> Self {
-        Self { files, followed_files: OnceLock::new() }
+    /// Creates the access of somebody who may use `files`, which are read as UTF-8.
+    pub(crate) fn new(files: FileAccess) -> Self {
+        Self { files, followed_files: OnceLock::new(), detection: EncodingDetection::default() }
+    }
+
+    /// Returns the access to files whose encodings are found by `detection`.
+    pub(crate) const fn with_detection(mut self, detection: EncodingDetection) -> Self {
+        self.detection = detection;
+        self
+    }
+
+    /// Returns how the encodings of the files are found.
+    pub(crate) const fn detection(&self) -> EncodingDetection {
+        self.detection
     }
 
     /// Finds out where the folders lead, before the first file is asked for. Call it off the user interface thread.

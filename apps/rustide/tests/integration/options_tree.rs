@@ -15,6 +15,49 @@ const EXTERNAL_ITEMS: &str = "solution-explorer.search-within-external-items";
 /// The setting that switches off the question before an undo over several files (UNDOREDO-050).
 const ASK_BEFORE_GLOBAL_UNDO: &str = "edit.ask-before-global-undo-in-edited-files";
 
+/// The settings of the editor that have a page, in the order of their names.
+const EDITOR_SETTINGS: [&str; 39] = [
+    "editor.auto-detect-utf8-encoding",
+    "editor.automatic-delimiter-highlighting",
+    "editor.brace-pair-colorization",
+    "editor.change-tracking-mode",
+    "editor.combine-inheritance-margin-with-indicator-margin",
+    "editor.cut-or-copy-line-without-selection",
+    "editor.drag-and-drop-text-editing",
+    "editor.enable-go-to-definition-on-click",
+    "editor.go-to-definition-click-modifier",
+    "editor.highlight-current-line",
+    "editor.highlight-symbol-references",
+    "editor.include-global-imports-in-inheritance-margin",
+    "editor.indicator-margin",
+    "editor.line-spacing",
+    "editor.maximum-sticky-lines",
+    "editor.navigation-bar",
+    "editor.open-definition-in-peek-view",
+    "editor.select-subword-on-double-click",
+    "editor.selection-margin",
+    "editor.show-caret-position",
+    "editor.show-editing-context",
+    "editor.show-error-squiggles",
+    "editor.show-indentation",
+    "editor.show-inheritance-margin",
+    "editor.show-line-endings",
+    "editor.show-reference-hints",
+    "editor.show-remarks-in-symbol-information",
+    "editor.show-selection-count",
+    "editor.show-selection-matches",
+    "editor.show-structure-guide-lines",
+    "editor.show-symbol-information-on-hover",
+    "editor.show-typing-mode",
+    "editor.sticky-lines-to-prefer",
+    "editor.sticky-scroll",
+    "editor.surround-selections",
+    "editor.track-changes",
+    "editor.view-bidirectional-control-characters",
+    "editor.view-white-space",
+    "editor.view-zero-width-characters",
+];
+
 /// The settings of the debugger that work, in the order of their names (OPTDEBUG-001).
 const DEBUGGER_SETTINGS: [&str; 11] = [
     "debug.bring-to-front-on-pause",
@@ -670,23 +713,15 @@ fn options_settings_when_read_should_name_the_page_only_of_the_settings_that_are
         "containers.confirm-before-removing-a-container",
         "containers.confirm-before-removing-an-image",
         "containers.group-by-compose-project",
+        "csharp.colorize-json-strings",
+        "csharp.colorize-regular-expressions",
+        "csharp.fade-out-unreachable-code",
+        "csharp.fade-out-unused-usings",
     ]
     .into_iter()
     .chain(DEBUGGER_SETTINGS)
-    .chain([
-        "docking.close-button-affects-active-tool-window-only",
-        ASK_BEFORE_GLOBAL_UNDO,
-        "editor.combine-inheritance-margin-with-indicator-margin",
-        "editor.enable-go-to-definition-on-click",
-        "editor.highlight-symbol-references",
-        "editor.include-global-imports-in-inheritance-margin",
-        "editor.navigation-bar",
-        "editor.open-definition-in-peek-view",
-        "editor.show-inheritance-margin",
-        "editor.show-reference-hints",
-        "editor.show-remarks-in-symbol-information",
-    ])
-    .chain(["editor.show-selection-matches", "editor.show-symbol-information-on-hover"])
+    .chain(["docking.close-button-affects-active-tool-window-only", ASK_BEFORE_GLOBAL_UNDO])
+    .chain(EDITOR_SETTINGS)
     .chain([
         "environment.recent-item-count",
         "environment.title-case-menu-bar",

@@ -28,6 +28,8 @@ pub fn read_host_ready(reader: &mut dyn BufRead) -> Result<(), HostMessageError>
         | MessageFromHost::DescribeSymbolResponse(_)
         | MessageFromHost::InheritanceMarginResponse(_)
         | MessageFromHost::SymbolLocationResponse(_)
+        | MessageFromHost::UnnecessaryCodeResponse(_)
+        | MessageFromHost::DiagnosticsResponse(_)
         | MessageFromHost::BuildStartedNotification(_)
         | MessageFromHost::ProjectBuildStartedNotification(_)
         | MessageFromHost::BuildOutputNotification(_)

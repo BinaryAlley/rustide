@@ -175,7 +175,7 @@ impl ReplacementWork {
     /// Reads the closed file `file` and works out its new text. Returns `None` when there is nothing to write, after having taken note of why, or when the
     /// replacement is stopped.
     fn read(&self, file: &FileToReplace, (pattern, replacement): &(Regex, PatternReplacement)) -> Option<NewFile> {
-        let text = match FileText::read(file.real_path()) {
+        let text = match FileText::read(file.real_path(), self.access.detection()) {
             FileText::Text(text) => text,
             FileText::Binary => {
                 self.add(file.position, SearchedFile::LeftOut);

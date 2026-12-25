@@ -30,43 +30,46 @@ that. Each page is built in a round of its own. How to read the tables is explai
 
   | Group | Label | Kind | Value seen | Choices, limits, dependence | What it does (documentation) | Rustide today |
   |---|---|---|---|---|---|---|
-  | Settings | Drag and drop text editing | check box | on | — | selected text can be dragged to another place | **differs**: not there yet |
-  | Settings | Select subword on double click | check box | off | — | takes a part of a name with capitals inside it, not all of it | as off (EDITOR-060) |
-  | Settings | Cut or Copy the current line without selection | check box | on | — | — | as on (EDITOR-071) |
-  | Settings | Automatic delimiter highlighting | check box | on | — | marks the brackets that belong together | **differs**: not there yet |
-  | Settings | Track changes | check box as a heading | on | — | marks changed lines in the margin | as on (EDITOR-007) |
-  | Settings > Track changes | Tracking mode | list | Git changes | Git changes, File changes (documentation) | — | as "Git changes" (EDITOR-007, EDITOR-135) |
-  | Settings | Auto-detect UTF-8 encoding without signature | check box | on | — | looks at the bytes when a file does not say its encoding | not decided |
+  | Settings | Drag and drop text editing | check box | on | — | selected text can be dragged to another place | `editor.drag-and-drop-text-editing` (TEXTDRAG-043) |
+  | Settings | Select subword on double click | check box | off | — | takes a part of a name with capitals inside it, not all of it | `editor.select-subword-on-double-click` (EDITOR-060) |
+  | Settings | Cut or Copy the current line without selection | check box | on | — | — | `editor.cut-or-copy-line-without-selection` (EDITOR-071) |
+  | Settings | Automatic delimiter highlighting | check box | on | — | marks the brackets that belong together | `editor.automatic-delimiter-highlighting` (BRACKET-030) |
+  | Settings | Track changes | check box as a heading | on | — | marks changed lines in the margin | `editor.track-changes` (EDITOR-007) |
+  | Settings > Track changes | Tracking mode | list | Git changes | Git changes, File changes (documentation) | — | `editor.change-tracking-mode` (EDITOR-007, EDITOR-133 to EDITOR-135) |
+  | Settings | Auto-detect UTF-8 encoding without signature | check box | on | — | looks at the bytes when a file does not say its encoding | `editor.auto-detect-utf8-encoding` (ENCODING-002) |
   | Settings | Follow project coding conventions | check box | on | — | the project's `.editorconfig` goes before these options | not decided |
   | Settings | Enable audio cues | check box | off | — | a sound when the caret comes to a line with an error, a warning or a breakpoint | not decided |
   | Settings | Enable mouse click to perform Go to Definition | check box as a heading | on | — | — | `editor.enable-go-to-definition-on-click` (GODEF-007) |
-  | Settings > mouse click | Use modifier key: | list | Ctrl | Alt, Ctrl, Ctrl + Alt (documentation) | the key to hold for it | `editor.go-to-definition-click-modifier` (GODEF-007); the setting works, its list control is not in the options window yet (OPTIONS-041, OPTIONS-079) |
+  | Settings > mouse click | Use modifier key: | list | Ctrl | Alt, Ctrl, Ctrl + Alt (documentation) | the key to hold for it | `editor.go-to-definition-click-modifier` (GODEF-007) |
   | Settings > mouse click | Open definition in peek view | check box | off | — | shows the definition inside the document, without going there | `editor.open-definition-in-peek-view` (PEEK-014) |
   | Settings | Enable image hover preview | check box | on | — | shows the image a piece of text names while the pointer is over it | not decided |
-  | Settings > Sticky scroll | Group the current scopes within a scrollable region of the editor window | check box | off | — | the first lines of the surrounding blocks stay at the top while scrolling | as off |
-  | Settings > Sticky scroll | Maximum sticky lines: | number | 5 | — | — | not decided |
-  | Settings > Sticky scroll | a sentence: they never take more than half of the view | text | — | — | — | — |
-  | Settings > Sticky scroll | When number of scopes exceeds the maximum: | list | Prefer inner scopes | Prefer outer scopes, Prefer inner scopes (documentation) | which lines are left out | not decided |
-  | Display | View whitespace | check box | off | — | shows spaces and tabs | as off; the menu row exists (MENUBAR-031) |
+  | Settings > Sticky scroll | Group the current scopes within a scrollable region of the editor window | check box | off | — | the first lines of the surrounding blocks stay at the top while scrolling | `editor.sticky-scroll` (STICKY-030) |
+  | Settings > Sticky scroll | Maximum sticky lines: | number | 5 | 1 to 100 (decision) | how many of them there are at most | `editor.maximum-sticky-lines` (STICKY-031) |
+  | Settings > Sticky scroll | a sentence: they never take more than half of the view | text | — | — | — | in our own words (STICKY-031) |
+  | Settings > Sticky scroll | When number of scopes exceeds the maximum: | list | Prefer inner scopes | Prefer outer scopes, Prefer inner scopes (documentation) | which lines are left out | `editor.sticky-lines-to-prefer` (STICKY-032) |
+  | Display | View whitespace | check box | off | — | shows spaces and tabs | `editor.view-white-space` (INVISCHAR-004); also a menu row (MENUBAR-031) |
   | Display | Automatically indent when word wrap is enabled | check box | on | — | — | not decided |
-  | Display | View bidirectional text control characters | check box | on | — | shows characters that turn the direction of the text, with which code can be made to look like something else | not decided |
-  | Display | View zero-width characters | check box | off | — | — | not decided |
-  | Display | Enable brace pair colorization | check box | off | — | each level of braces in its own color | as off (THEMEDARK-069) |
-  | Display | Automatically surround selections when typing quotes or brackets | check box | on | — | — | as on (EDITOR-124 and question 35 there) |
-  | Display | Selection margin | check box | on | — | — | as on (EDITOR-009) |
-  | Display | Indicator margin | check box | on | — | the strip for breakpoints and bookmarks | as on (EDITOR-003) |
-  | Display | Highlight current line | check box | on | — | — | as on (EDITOR-032) |
-  | Display | Show structure guide lines | check box | on | — | — | as on (EDITOR-020) |
-  | Display | Show error squiggles | check box | on | — | — | planned (ERRORLIST-050) |
+  | Display | View bidirectional text control characters | check box | on | — | shows characters that turn the direction of the text, with which code can be made to look like something else | `editor.view-bidirectional-control-characters` (INVISCHAR-013) |
+  | Display | View zero-width characters | check box | off | — | shows characters that take no room of their own | `editor.view-zero-width-characters` (INVISCHAR-021) |
+  | Display | Enable brace pair colorization | check box | off | — | each level of braces in its own color | `editor.brace-pair-colorization` (BRACKET-030) |
+  | Display | Automatically surround selections when typing quotes or brackets | check box | on | — | — | `editor.surround-selections` (EDITOR-124 and question 35 there) |
+  | Display | Selection margin | check box | on | — | — | `editor.selection-margin` (EDITOR-009) |
+  | Display | Indicator margin | check box | on | — | the strip for breakpoints and bookmarks | `editor.indicator-margin` (EDITOR-003) |
+  | Display | Highlight current line | check box | on | — | — | `editor.highlight-current-line` (EDITOR-032) |
+  | Display | Show structure guide lines | check box | on | — | — | `editor.show-structure-guide-lines` (EDITOR-020) |
+  | Display | Show error squiggles | check box | on | — | — | `editor.show-error-squiggles` (DIAG-035) |
   | Display | Show selection matches | check box | on | — | marks the other places with the selected text | `editor.show-selection-matches` (SYMHIGH-021) |
-  | Display | Show file health indicator | check box | on | — | — | as on (EDITOR-045) |
-  | Display | Line spacing | list | 1.0 | — | — | as seen; other values are not decided |
-  | Display | Show editing context in the editor | check box as a heading | on | — | — | as on (EDITOR-041) |
-  | Display > editing context | Line/Col | check box | on | — | — | as on (EDITOR-046) |
-  | Display > editing context | Selections | check box | on | — | — | not decided |
-  | Display > editing context | Insert/Overwrite | check box | on | — | — | not decided |
-  | Display > editing context | Tab/Space | check box | on | — | — | as on (EDITOR-047) |
-  | Display > editing context | Line endings | check box | on | — | — | as on (EDITOR-048) |
+  | Display | Show file health indicator | check box | on | — | — | planned: there is no indicator yet (EDITOR-045) |
+  | Display | Line spacing | list | 1.0 | 1.0, 1.15, 1.5, 2.0, 2.5, 3.0 (documentation) | how high a row is, as a multiple | `editor.line-spacing` (LINESPACE-001) |
+  | Display | Show editing context in the editor | check box as a heading | on | — | — | `editor.show-editing-context` (EDITOR-041) |
+  | Display > editing context | Line/Col | check box | on | — | — | `editor.show-caret-position` (EDITOR-046) |
+  | Display > editing context | Selections | check box | on | — | — | `editor.show-selection-count` (SELCOUNT-006) |
+  | Display > editing context | Insert/Overwrite | check box | on | — | — | `editor.show-typing-mode` (OVERWRITE-031) |
+  | Display > editing context | Tab/Space | check box | on | — | — | `editor.show-indentation` (EDITOR-047) |
+  | Display > editing context | Line endings | check box | on | — | — | `editor.show-line-endings` (EDITOR-048) |
+
+  The page has all these rows, in this order (decision). A row whose setting Rustide does not have yet is shown as
+  not implemented (OPTIONS-033). "Sticky scroll" is a frame of its own inside "Settings"; the sentence in it is ours.
 
 ### Text Editor > Advanced
 

@@ -39,6 +39,7 @@ rustide-quick-find.workspace = true
 rustide-solution-explorer.workspace = true
 rustide-task-list-window.workspace = true
 rustide-test-explorer.workspace = true
+rustide-text.workspace = true
 rustide-theme.workspace = true
 rustide-user-interface.workspace = true
 rustide-variables-window.workspace = true

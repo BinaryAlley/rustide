@@ -592,3 +592,19 @@ fn top_edge_when_the_editor_is_split_should_scroll_the_pane_of_the_view_alone() 
         assert_eq!(shell.fixture.state().pointer("/split/focusedPane"), Some(&json!("lower")), "{case}");
     }
 }
+
+/// Covers PEEK-027 and LINESPACE-002: the height that is set counts rows as high as the line spacing makes them.
+#[test]
+fn set_height_when_the_lines_are_spaced_should_count_rows_of_that_height() {
+    // Arrange
+    let (mut shell, _service) = peeked_shell().expect("the shell can be set up");
+    shell.fixture.choose_setting("editor.line-spacing", json!("2.0"));
+    shell.draw();
+
+    // Act
+    let outcome = shell.fixture.run(SET_HEIGHT, &[("rows", "9")]);
+
+    // Assert
+    assert_eq!(outcome, CommandOutcome::Completed);
+    assert_eq!(rows(&shell), 9);
+}

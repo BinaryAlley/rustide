@@ -829,6 +829,44 @@ THEMEDARK-549 are kept for docking and not used yet.
   view only; between docked panes it is the same (decision). Beside a window slid into view at the left edge it is black
   at 25%, which gives #171717.
 
+### Unnecessary code
+
+- **THEMEDARK-550** — Faded text of unnecessary code (SYNTAX-085, SYNTAX-090): 67% opaque, whatever its color (decision,
+  2026-12-24, from the measured colors).
+
+### Sticky scroll
+
+- **THEMEDARK-560** — Line below the sticky lines (STICKY-010): #3D3D3D, 1 px thick, inside the lower edge of the last of
+  them (decision, not observed).
+
+### Brackets that belong together
+
+- **THEMEDARK-562** — Mark behind the bracket at the caret and its partner (BRACKET-013): #4B4B4B, border #8C8C8C, 1 px. That
+  it is a gray box is documented; the values are our own. Brackets in the color of punctuation can be read well on it.
+- **THEMEDARK-563** — Brackets by their level (BRACKET-020), from the outermost on: #FFC83D, #E060FF, #7CE03A and #00D7FF, then
+  the same again. Our own choice: strong colors, while those of code are pale, so that none looks like a kind of code.
+
+### Overwriting
+
+- **THEMEDARK-580** — Caret over the character that typing replaces (OVERWRITE-020): the color of the caret
+  (THEMEDARK-057) at 45% opacity, so that the character stays readable through it (decision, 2026-12-24).
+
+### Invisible characters
+
+- **THEMEDARK-595** — Dots and arrows of visible white space (INVISCHAR-001): #5A5A5A, darker than comments and line
+  numbers, so that code stays in front (decision, 2026-12-24).
+- **THEMEDARK-596** — Code and box of a placeholder for a character that cannot be seen (INVISCHAR-011): #D7A65A, a color
+  no kind of code has, so that it stands out (decision, 2026-12-24).
+
+### Errors, warnings and messages in the text
+
+The wavy lines of DIAG-024. The lines under errors and warnings have colors of their own, not those of the severity glyphs
+(THEMEDARK-216), as observed; the line under a message has the color of its glyph until it is observed (decision).
+
+- **THEMEDARK-590** — Line under an error: #FB3E37 (observed 2026-12-25).
+- **THEMEDARK-591** — Line under a warning: #95DA7C (observed 2026-12-25).
+- **THEMEDARK-592** — Line under a message: #51B4FF.
+
 ## Measurements
 
 | Item | Value | How measured |
@@ -867,6 +905,13 @@ THEMEDARK-549 are kept for docking and not used yet.
 | Exception Settings, THEMEDARK-640 to THEMEDARK-642 | as listed | pixel columns, operator's captures of 2026-12-24 |
 | Diagnostic Tools, THEMEDARK-730 to THEMEDARK-740 | as listed | pixel rows and columns of the observer's captures of 2026-12-25, but for what is marked as a decision |
 | Windows slid into view, THEMEDARK-540 and THEMEDARK-541 | as listed | pixel runs, the observer's captures of 2026-12-23; the opacities calculated |
+| Sticky scroll, THEMEDARK-560 | as listed | not measured; decision |
+| Faded text, THEMEDARK-550 | as listed | calculated: the one opacity over the editor's background that comes nearest to the five measured pairs of SYNTAX-085; no opacity gives them exactly, and single channels differ by up to 13 |
+| Brackets that belong together, THEMEDARK-562 and THEMEDARK-563 | as listed | not measured; decisions, checked by the contrast formula for web pages (WCAG 2) |
+| Caret while overwriting, THEMEDARK-580 | as listed | not measured; decision |
+| Invisible characters, THEMEDARK-595 and THEMEDARK-596 | as listed | not measured; decisions |
+| Lines under errors and warnings, THEMEDARK-590 and THEMEDARK-591 | as listed | measured in captures of 2026-12-25 |
+| Line under messages, THEMEDARK-592 | as listed | not measured: decided |
 
 ## Edge cases
 

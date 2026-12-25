@@ -190,10 +190,10 @@ public sealed class MessageCodecDecodeTests
     {
         // Act
         IMessageToHost message = MessageCodec.DecodeMessageToHost(
-            """{"type":"classifyRequest","body":{"requestId":6,"path":"C:/Sample/Program.cs","version":3,"start":10,"end":120}}""");
+            """{"type":"classifyRequest","body":{"requestId":6,"path":"C:/Sample/Program.cs","version":3,"start":10,"end":120,"colorizeRegularExpressions":true,"colorizeJson":false}}""");
 
         // Assert
-        Assert.Equal(new ClassifyRequest(6, "C:/Sample/Program.cs", 3, 10, 120), message);
+        Assert.Equal(new ClassifyRequest(6, "C:/Sample/Program.cs", 3, 10, 120, true, false), message);
     }
 
     [Theory]
@@ -327,12 +327,12 @@ public sealed class MessageCodecDecodeTests
     {
         // Act
         IMessageToHost classify = MessageCodec.DecodeMessageToHost(
-            """{"type":"classifyRequest","body":{"start":4294967295,"end":4294967295,"version":18446744073709551615,"path":"é𝄞","requestId":18446744073709551615}}""");
+            """{"type":"classifyRequest","body":{"colorizeJson":true,"colorizeRegularExpressions":false,"start":4294967295,"end":4294967295,"version":18446744073709551615,"path":"é𝄞","requestId":18446744073709551615}}""");
         IMessageToHost change = MessageCodec.DecodeMessageToHost(
             """{"body":{"changes":[{"text":"é𝄞","end":4294967295,"start":4294967295}],"version":18446744073709551615,"path":"p"},"type":"documentChangedNotification"}""");
 
         // Assert
-        Assert.Equal(new ClassifyRequest(ulong.MaxValue, "é𝄞", ulong.MaxValue, uint.MaxValue, uint.MaxValue), classify);
+        Assert.Equal(new ClassifyRequest(ulong.MaxValue, "é𝄞", ulong.MaxValue, uint.MaxValue, uint.MaxValue, false, true), classify);
         DocumentChangedNotification notification = Assert.IsType<DocumentChangedNotification>(change);
         Assert.Equal(ulong.MaxValue, notification.Version);
         Assert.Equal([new DocumentChange(uint.MaxValue, uint.MaxValue, "é𝄞")], notification.Changes);
@@ -348,7 +348,7 @@ public sealed class MessageCodecDecodeTests
     [InlineData("on a document changed notification", """{"type":"documentChangedNotification","body":{"path":"p","version":2,"changes":[],"extra":1}}""")]
     [InlineData("on a document change", """{"type":"documentChangedNotification","body":{"path":"p","version":2,"changes":[{"start":0,"end":0,"text":"","extra":1}]}}""")]
     [InlineData("on a document closed notification", """{"type":"documentClosedNotification","body":{"path":"p","extra":1}}""")]
-    [InlineData("on a classify request", """{"type":"classifyRequest","body":{"requestId":1,"path":"p","version":1,"start":0,"end":0,"extra":1}}""")]
+    [InlineData("on a classify request", """{"type":"classifyRequest","body":{"requestId":1,"path":"p","version":1,"start":0,"end":0,"colorizeRegularExpressions":true,"colorizeJson":true,"extra":1}}""")]
     [InlineData("on a highlight symbol request", """{"type":"highlightSymbolRequest","body":{"requestId":1,"path":"p","version":1,"position":0,"extra":1}}""")]
     [InlineData("on a describe symbol request", """{"type":"describeSymbolRequest","body":{"requestId":1,"path":"p","version":1,"position":0,"extra":1}}""")]
     [InlineData("on a count references request", """{"type":"countReferencesRequest","body":{"requestId":1,"path":"p","version":1,"position":0,"limit":0,"extra":1}}""")]
@@ -413,12 +413,12 @@ public sealed class MessageCodecDecodeTests
     [InlineData("document change with an offset too large", """{"type":"documentChangedNotification","body":{"path":"p","version":2,"changes":[{"start":4294967296,"end":0,"text":""}]}}""")]
     [InlineData("document change with a negative offset", """{"type":"documentChangedNotification","body":{"path":"p","version":2,"changes":[{"start":0,"end":-1,"text":""}]}}""")]
     [InlineData("document closed without its path", """{"type":"documentClosedNotification","body":{}}""")]
-    [InlineData("classify without its end", """{"type":"classifyRequest","body":{"requestId":1,"path":"p","version":1,"start":0}}""")]
-    [InlineData("classify with a null path", """{"type":"classifyRequest","body":{"requestId":1,"path":null,"version":1,"start":0,"end":0}}""")]
-    [InlineData("classify with an offset too large", """{"type":"classifyRequest","body":{"requestId":1,"path":"p","version":1,"start":0,"end":4294967296}}""")]
-    [InlineData("classify with a fractional offset", """{"type":"classifyRequest","body":{"requestId":1,"path":"p","version":1,"start":0.5,"end":1}}""")]
-    [InlineData("classify with an offset as text", """{"type":"classifyRequest","body":{"requestId":1,"path":"p","version":1,"start":"0","end":1}}""")]
-    [InlineData("classify with a field in another letter case", """{"type":"classifyRequest","body":{"requestId":1,"Path":"p","version":1,"start":0,"end":1}}""")]
+    [InlineData("classify without its end", """{"type":"classifyRequest","body":{"requestId":1,"path":"p","version":1,"start":0,"colorizeRegularExpressions":true,"colorizeJson":true}}""")]
+    [InlineData("classify with a null path", """{"type":"classifyRequest","body":{"requestId":1,"path":null,"version":1,"start":0,"end":0,"colorizeRegularExpressions":true,"colorizeJson":true}}""")]
+    [InlineData("classify with an offset too large", """{"type":"classifyRequest","body":{"requestId":1,"path":"p","version":1,"start":0,"end":4294967296,"colorizeRegularExpressions":true,"colorizeJson":true}}""")]
+    [InlineData("classify with a fractional offset", """{"type":"classifyRequest","body":{"requestId":1,"path":"p","version":1,"start":0.5,"end":1,"colorizeRegularExpressions":true,"colorizeJson":true}}""")]
+    [InlineData("classify with an offset as text", """{"type":"classifyRequest","body":{"requestId":1,"path":"p","version":1,"start":"0","end":1,"colorizeRegularExpressions":true,"colorizeJson":true}}""")]
+    [InlineData("classify with a field in another letter case", """{"type":"classifyRequest","body":{"requestId":1,"Path":"p","version":1,"start":0,"end":1,"colorizeRegularExpressions":true,"colorizeJson":true}}""")]
     [InlineData("highlight symbol response, a message from the host", """{"type":"highlightSymbolResponse","body":{"requestId":1,"outcome":{"kind":"cancelled"}}}""")]
     [InlineData("highlight symbol without its version", """{"type":"highlightSymbolRequest","body":{"requestId":1,"path":"p","position":0}}""")]
     [InlineData("highlight symbol without its position", """{"type":"highlightSymbolRequest","body":{"requestId":1,"path":"p","version":1}}""")]

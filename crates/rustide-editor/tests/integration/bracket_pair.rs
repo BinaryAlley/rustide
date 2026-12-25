@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use rustide_editor::{
     BraceIndentationProvider, BracketPair, EditorModel, EditorSettings, Indentation, IndentationProvider, Movement, Selection, SelectionMode, Selections,
+    TypingOverSelection,
 };
 use rustide_syntax::{Classification, ClassificationUpdate, ClassifiedSpan};
 use rustide_text::{ByteOffset, LineEnding};
@@ -325,6 +326,23 @@ fn insert_text_when_the_selection_is_in_a_comment_a_string_or_inactive_code_shou
             "case: {case}"
         );
     }
+}
+
+/// Covers EDITOR-124: a selection that is not to be surrounded is replaced, each of several too, while an empty one still gets the pair.
+#[test]
+fn insert_text_when_selections_are_not_to_be_surrounded_should_replace_them_and_still_pair_at_a_caret() {
+    // Arrange
+    let mut editor = EditorModel::new("one two ", LineEnding::LineFeed, EditorSettings::default());
+    editor.set_bracket_pairs(CSHARP_PAIRS);
+    editor.set_typing_over_selection(TypingOverSelection::Replaces);
+    let selections = [(0, 3), (4, 7), (8, 8)].map(|(anchor, head)| Selection::new(ByteOffset::new(anchor), ByteOffset::new(head)));
+    editor.set_selections(&Selections::from_selections(selections, 0));
+
+    // Act
+    editor.insert_text("(").expect("the edit applies");
+
+    // Assert
+    assert_eq!(editor.snapshot().to_text(), "( ( ()");
 }
 
 /// Covers EDITOR-124 and EDITOR-128.

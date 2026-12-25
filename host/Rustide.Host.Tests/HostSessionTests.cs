@@ -916,7 +916,7 @@ public sealed class HostSessionTests
         JsonSerializer.Serialize(new { type = "documentOpenedNotification", body = new { path, version, text } });
 
     private static string ClassifyLine(ulong requestId, string path, ulong version, uint start, uint end) =>
-        JsonSerializer.Serialize(new { type = "classifyRequest", body = new { requestId, path, version, start, end } });
+        JsonSerializer.Serialize(new { type = "classifyRequest", body = new { requestId, path, version, start, end, colorizeRegularExpressions = true, colorizeJson = true } });
 
     private static string CompletionLine(ulong requestId, string path, ulong version, uint position, object trigger) =>
         JsonSerializer.Serialize(new { type = "completionRequest", body = new { requestId, path, version, position, trigger } });

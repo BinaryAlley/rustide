@@ -7,7 +7,7 @@ use std::{
     str,
 };
 
-use rustide_text::TextEncoding;
+use rustide_text::EncodingDetection;
 
 /// How much of a file is read first, to tell from it whether the rest is worth reading: 8 KiB.
 const FIRST_PART_LENGTH: u64 = 8 * 1024;
@@ -27,18 +27,18 @@ pub(crate) enum FileText {
 }
 
 impl FileText {
-    /// Reads the file at `path`, of any size. It blocks, so it runs off the user interface thread.
-    pub(crate) fn read(path: &Path) -> Self {
+    /// Reads the file at `path`, of any size, in the encoding that `detection` finds. It blocks, so it runs off the user interface thread.
+    pub(crate) fn read(path: &Path, detection: EncodingDetection) -> Self {
         match read_bytes(path) {
-            Ok(Some(bytes)) => Self::decode(&bytes),
+            Ok(Some(bytes)) => Self::decode(&bytes, detection),
             Ok(None) => Self::Binary,
             Err(error) => Self::Unread(format!("It cannot be read: {error}.")),
         }
     }
 
     /// Returns the text of `bytes`, all that a file holds.
-    fn decode(bytes: &[u8]) -> Self {
-        match TextEncoding::decode(bytes) {
+    fn decode(bytes: &[u8], detection: EncodingDetection) -> Self {
+        match detection.decode(bytes) {
             Ok(decoded) => Self::Text(decoded.text),
             Err(_) if is_without_text(bytes) => Self::Binary,
             Err(error) => Self::Unread(format!("Its text does not fit its encoding: {error}.")),

@@ -17,7 +17,8 @@ impl EditorView {
     /// where a program can pause, and none while no feature has registered the margin.
     pub(crate) fn render_indicator_margin(&self, paint: &EditorPaint, theme: &Theme, window: &Window, context: &mut Context<'_, Self>) -> Vec<AnyElement> {
         let Some(margin) = IndicatorMargin::of(context) else { return Vec::new() };
-        if !self.structure_provider.as_ref().is_some_and(|provider| provider.knows_pause_places()) {
+        let is_shown = paint.geometry.has_indicator_margin() && self.structure_provider.as_ref().is_some_and(|provider| provider.knows_pause_places());
+        if !is_shown {
             return Vec::new();
         }
         let path: Rc<Path> = Rc::from(self.file_path());

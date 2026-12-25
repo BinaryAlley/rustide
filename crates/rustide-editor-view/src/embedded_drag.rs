@@ -6,13 +6,13 @@ use std::rc::Rc;
 use gpui::{
     AnyElement, App, Bounds, Context, Div, InteractiveElement as _, IntoElement as _, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Styled as _, div, px,
 };
-use rustide_editor::{EditorModel, ZoomLevel};
+use rustide_editor::ZoomLevel;
 use rustide_theme::ThemeMetrics;
 use rustide_user_interface::{ActiveTheme, pointer_capture, to_pixels};
 
 use crate::{
     EditorView,
-    editor_geometry::{height_of_rows, rows_to_hold, to_count, to_float},
+    editor_geometry::{RowSize, height_of_rows, rows_to_hold, to_count, to_float},
     editor_view::DEFAULT_PAGE_ROWS,
 };
 
@@ -79,9 +79,9 @@ impl EditorView {
     /// Returns why nothing changes: no editor is embedded, or the text of this editor is not open.
     pub fn set_embedded_rows(&mut self, rows: usize, context: &mut Context<'_, Self>) -> Result<(), String> {
         let metrics = ActiveTheme::of(context).metrics;
-        let zoom = self.zoom_of_embedded_pane().ok_or_else(|| format!("{} is not open.", self.file_path().display()))?;
-        let (least, greatest) = self.embedded_row_limits(&metrics, zoom, context).ok_or_else(|| "No editor is embedded here.".to_owned())?;
-        let height = height_of_rows(rows.clamp(least, greatest), &metrics, zoom);
+        let size = self.row_size_of_embedded_pane().ok_or_else(|| format!("{} is not open.", self.file_path().display()))?;
+        let (least, greatest) = self.embedded_row_limits(&metrics, size, context).ok_or_else(|| "No editor is embedded here.".to_owned())?;
+        let height = height_of_rows(rows.clamp(least, greatest), &metrics, size);
         if let Some(embedded) = self.embedded_mut() {
             embedded.height = height;
         }
@@ -94,16 +94,16 @@ impl EditorView {
         Ok(())
     }
 
-    /// Returns the least and the greatest height of the embedded editor, in rows of this editor at `zoom`: what holds everything around its text and
+    /// Returns the least and the greatest height of the embedded editor, in rows of this editor at `size`: what holds everything around its text and
     /// [`LEAST_TEXT_ROWS`] rows of that, and the whole rows that the text area shows, or a page before it was drawn. The greatest is never below the least.
-    fn embedded_row_limits(&self, metrics: &ThemeMetrics, zoom: ZoomLevel, app: &App) -> Option<(usize, usize)> {
+    fn embedded_row_limits(&self, metrics: &ThemeMetrics, size: RowSize, app: &App) -> Option<(usize, usize)> {
         let embedded = self.embedded()?;
         let inside = embedded.editor.read(app);
-        let text = height_of_rows(LEAST_TEXT_ROWS, metrics, inside.model().map_or(ZoomLevel::NORMAL, EditorModel::zoom));
+        let text = height_of_rows(LEAST_TEXT_ROWS, metrics, inside.model().map_or_else(|| ZoomLevel::NORMAL.into(), RowSize::of));
         let strip = embedded.strip.as_ref().map_or(0.0, |strip| strip.height);
         let bars = inside.scroll_bar_row_height() + metrics.editor_bottom_bar_height.get();
-        let least = rows_to_hold(strip + 2.0 * metrics.embedded_editor_frame.get() + text + bars, metrics, zoom);
-        let shown = |bounds: Bounds<Pixels>| to_count((f32::from(bounds.size.height) / height_of_rows(1, metrics, zoom)).floor());
+        let least = rows_to_hold(strip + 2.0 * metrics.embedded_editor_frame.get() + text + bars, metrics, size);
+        let shown = |bounds: Bounds<Pixels>| to_count((f32::from(bounds.size.height) / height_of_rows(1, metrics, size)).floor());
         Some((least, self.text_bounds_of_embedded_pane().map_or(DEFAULT_PAGE_ROWS, shown).max(least)))
     }
 
@@ -183,7 +183,7 @@ impl EditorView {
             EmbeddedEdge::Top => to_float(room.rows) - (rows_down - held.missing),
             EmbeddedEdge::Bottom => to_float(room.rows) + rows_down,
         };
-        let (least, greatest) = self.embedded_row_limits(&ActiveTheme::of(context).metrics, self.zoom_of_embedded_pane()?, context)?;
+        let (least, greatest) = self.embedded_row_limits(&ActiveTheme::of(context).metrics, self.row_size_of_embedded_pane()?, context)?;
         let within = to_count(dragged_to.round()).clamp(least, greatest);
         (within != room.rows).then_some((resize, room.rows, within))
     }

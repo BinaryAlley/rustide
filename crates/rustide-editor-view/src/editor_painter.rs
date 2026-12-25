@@ -1,7 +1,7 @@
 //! Painting an [`EditorFrame`]: margins, selection, text, structure guides, outlining marks, the caret and the
 //! vertical scroll bar.
 
-use std::{ops::Range, rc::Rc};
+use std::{borrow::Cow, ops::Range, rc::Rc};
 
 use gpui::{
     App, BorderStyle, Bounds, ContentMask, DispatchPhase, ElementInputHandler, Entity, FocusHandle, Font, Hsla, MouseMoveEvent, MouseUpEvent, PathBuilder,
@@ -13,21 +13,38 @@ use rustide_user_interface::{ChangeMarkKind, ColoredMarks, TypingReceiver, to_co
 use crate::{
     EditorView,
     change_tracking::{FrameChangeMark, ScrollBarChangeMark},
+    diagnostic_lines::{DiagnosticLine, paint_diagnostic_lines},
     editor_frame::{CollapsedBox, EditorFrame, FrameOutline, FrameRectangle, FrameRow},
-    editor_geometry::{EditorGeometry, mark_top, vertical_thumb},
+    editor_geometry::{EditorGeometry, mark_top, to_float, vertical_thumb},
+    invisible_characters::InvisibleCharacterMarks,
     scroll_arrows::VerticalArrows,
+    text_pieces::runs_within,
 };
 
 /// Everything a frame needs to be painted.
 pub(crate) struct EditorPaint {
     /// What to paint.
     pub(crate) frame: EditorFrame,
+    /// The lines that stay at the top, over all of that (STICKY-010).
+    pub(crate) sticky_lines: EditorFrame,
+    /// The marks of characters that cannot be seen in each of these lines (INVISCHAR-034).
+    pub(crate) sticky_invisible_characters: Vec<InvisibleCharacterMarks>,
+    /// The thickness of the line below them.
+    pub(crate) sticky_lines_border: f32,
     /// The lines of the part that a search is limited to (QUICKFIND-038).
     pub(crate) searched_area: Vec<FrameRectangle>,
     /// The marks behind the text, in the order in which they are painted.
     pub(crate) marks: Vec<ColoredMarks<FrameRectangle>>,
     /// The columns whose text has the color of a mark instead of its own, each with the number of its line, the later over the earlier (DEBUGRUN-040).
     pub(crate) text_colors: Vec<(usize, Range<usize>, ThemeColor)>,
+    /// The columns whose text is faded, each with the number of its line, none over another (SYNTAX-090).
+    pub(crate) faded: Vec<(usize, Range<usize>)>,
+    /// The marks of characters that cannot be seen, and the order in which text is drawn.
+    pub(crate) invisible_characters: InvisibleCharacterMarks,
+    /// The wavy lines under errors, warnings and messages (DIAG-022).
+    pub(crate) diagnostic_lines: Vec<DiagnosticLine>,
+    /// The thickness of their stroke, at the zoom.
+    pub(crate) diagnostic_line_thickness: f32,
     /// The marks in the vertical scroll bar, from their top to their bottom, in the order in which they are painted.
     pub(crate) scroll_bar_marks: Vec<ColoredMarks<Range<f32>>>,
     /// The change marks beside added, changed and deleted lines (EDITOR-007, EDITOR-133).
@@ -183,20 +200,20 @@ pub(crate) fn paint_editor(bounds: Bounds<Pixels>, paint: &EditorPaint, window: 
         window.with_content_mask(Some(ContentMask { bounds: text_bounds }), |window| paint_marks(paint, &at, window));
         window.with_content_mask(Some(ContentMask { bounds: text_bounds }), |window| {
             paint_rows(paint, &at, window, app);
+            paint.invisible_characters.paint(colors, &at, window);
+            paint_diagnostic_lines(paint, &at, window);
             paint_hints(paint, &at, window, app);
             paint_guides(paint, &at, window);
         });
         paint_change_marks(paint, &at, window);
         for row in &paint.frame.rows {
-            let color = if row.is_caret_line { colors.line_number_current } else { colors.line_number };
-            let number = row.number.to_string();
-            let width = shaped_width(&number, paint, window);
-            paint_text(&number, at(geometry.line_numbers_right - width, row.top), to_color(color), paint, window, app);
+            paint_line_number(row, &at, paint, window, app);
         }
         for outline in &paint.frame.outlines {
             paint_outline(*outline, &at, paint, window);
         }
         if paint.is_caret_shown {
+            paint_fills(&paint.frame.wide_carets, to_color(colors.overwrite_caret), &at, geometry.text_left, window);
             for (left, top) in paint.frame.carets.iter().copied().filter(|(left, _)| *left >= geometry.text_left) {
                 window.paint_quad(fill(rectangle(left, top, paint.caret_width, geometry.line_height), to_color(colors.caret)));
             }
@@ -259,9 +276,20 @@ fn paint_text(text: &str, origin: gpui::Point<Pixels>, color: Hsla, paint: &Edit
         return;
     }
     let run = TextRun { len: text.len(), font: paint.font.clone(), color, background_color: None, underline: None, strikethrough: None };
-    let line = window.text_system().shape_line(SharedString::from(text.to_owned()), paint.font_size, &[run], None);
-    if let Err(error) = line.paint(origin, px(paint.geometry.line_height), TextAlign::Left, None, window, app) {
-        tracing::warn!(%error, "a line of editor text could not be painted");
+    paint_runs(text, &[run], origin, paint, window, app);
+}
+
+/// Paints `text`, colored by `runs`, from `origin` on: each piece of it that is drawn by itself in the columns that it has in the text (INVISCHAR-012).
+fn paint_runs(text: &str, runs: &[TextRun], origin: gpui::Point<Pixels>, paint: &EditorPaint, window: &mut Window, app: &mut App) {
+    for piece in paint.invisible_characters.text_order.pieces(text) {
+        let column = text.get(..piece.start).map_or(0, |before| before.chars().count());
+        let drawn = SharedString::from(text.get(piece.clone()).unwrap_or_default().to_owned());
+        let of_piece = if piece.len() == text.len() { Cow::Borrowed(runs) } else { Cow::Owned(runs_within(runs, &piece)) };
+        let line = window.text_system().shape_line(drawn, paint.font_size, &of_piece, None);
+        let place = point(origin.x + px(to_float(column) * paint.geometry.character_width), origin.y);
+        if let Err(error) = line.paint(place, px(paint.geometry.line_height), TextAlign::Left, None, window, app) {
+            tracing::warn!(%error, "a line of editor text could not be painted");
+        }
     }
 }
 
@@ -273,6 +301,14 @@ fn paint_rows(paint: &EditorPaint, at: &impl Fn(f32, f32) -> gpui::Point<Pixels>
             paint_collapsed_box(collapsed, at, paint, window, app);
         }
     }
+}
+
+/// Paints the number of the line of `row` (EDITOR-004, EDITOR-005).
+pub(crate) fn paint_line_number(row: &FrameRow, at: &impl Fn(f32, f32) -> gpui::Point<Pixels>, paint: &EditorPaint, window: &mut Window, app: &mut App) {
+    let color = if row.is_caret_line { paint.colors.line_number_current } else { paint.colors.line_number };
+    let number = row.number.to_string();
+    let width = shaped_width(&number, paint, window);
+    paint_text(&number, at(paint.geometry.line_numbers_right - width, row.top), to_color(color), paint, window, app);
 }
 
 /// Paints the reference hints between the rows (REFHINT-003).
@@ -289,8 +325,9 @@ fn paint_hints(paint: &EditorPaint, at: &impl Fn(f32, f32) -> gpui::Point<Pixels
 
 /// Paints the text of `row` at `origin`, each of its runs in the color its classification has in the theme, or in the plain text color
 /// (specs/editor/syntax-coloring.md). Only the color changes, and links are underlined (SYNTAX-001). The text over a mark whose kind has a text color is
-/// in that color instead (DEBUGRUN-040).
-fn paint_classified_text(row: &FrameRow, origin: gpui::Point<Pixels>, paint: &EditorPaint, window: &mut Window, app: &mut App) {
+/// in that color instead (DEBUGRUN-040). The text of unnecessary code is drawn see-through in whichever color it has (SYNTAX-090), but not a placeholder in it
+/// (INVISCHAR-011).
+pub(crate) fn paint_classified_text(row: &FrameRow, origin: gpui::Point<Pixels>, paint: &EditorPaint, window: &mut Window, app: &mut App) {
     if row.text.is_empty() {
         return;
     }
@@ -302,6 +339,17 @@ fn paint_classified_text(row: &FrameRow, origin: gpui::Point<Pixels>, paint: &Ed
     let of_marks: Vec<(Range<usize>, ThemeColor)> =
         paint.text_colors.iter().filter(|(line, ..)| *line == row.number).map(|(_, columns, color)| (columns.clone(), *color)).collect();
     let colored = if of_marks.is_empty() { classified.collect() } else { with_text_colors(&row.text, row.first_column, classified.collect(), &of_marks) };
+    let of_unnecessary: Vec<&Range<usize>> = paint.faded.iter().filter(|(line, _)| *line == row.number).map(|(_, columns)| columns).collect();
+    let colored = with_fading(&row.text, row.first_column, colored, &of_unnecessary, paint.colors.faded_text_opacity);
+    let of_placeholders: Vec<(Range<usize>, ThemeColor)> = paint
+        .invisible_characters
+        .placeholders
+        .text_colors
+        .iter()
+        .filter(|(line, ..)| *line == row.number)
+        .map(|(_, columns, color)| (columns.clone(), *color))
+        .collect();
+    let colored = if of_placeholders.is_empty() { colored } else { with_text_colors(&row.text, row.first_column, colored, &of_placeholders) };
     let text_runs: Vec<TextRun> = colored
         .into_iter()
         .map(|run| {
@@ -310,33 +358,44 @@ fn paint_classified_text(row: &FrameRow, origin: gpui::Point<Pixels>, paint: &Ed
             TextRun { len: run.length, font: paint.font.clone(), color, background_color: None, underline, strikethrough: None }
         })
         .collect();
-    let line = window.text_system().shape_line(SharedString::from(row.text.clone()), paint.font_size, &text_runs, None);
-    if let Err(error) = line.paint(origin, px(paint.geometry.line_height), TextAlign::Left, None, window, app) {
-        tracing::warn!(%error, "a line of editor text could not be painted");
-    }
+    paint_runs(&row.text, &text_runs, origin, paint, window, app);
 }
 
 /// Returns `runs` of the visible `text` of a row, which begins at the column `first_column` of its line, with the text in each of the `colored` columns
 /// in the color given for them, the later over the earlier. What is underlined stays so.
-fn with_text_colors(text: &str, first_column: usize, mut runs: Vec<ColoredRun>, colored: &[(Range<usize>, ThemeColor)]) -> Vec<ColoredRun> {
-    // The visible text has one character for each column, as tabs are drawn as spaces.
-    let offset_of = |column: usize| text.char_indices().nth(column.saturating_sub(first_column)).map_or(text.len(), |(offset, _)| offset);
-    for (columns, mark_color) in colored {
-        let (start, end) = (offset_of(columns.start), offset_of(columns.end));
-        let mut recolored = Vec::with_capacity(runs.len().saturating_add(2));
-        let mut run_start = 0_usize;
-        for run in runs {
-            let run_end = run_start.saturating_add(run.length);
-            let (from, to) = (start.clamp(run_start, run_end), end.clamp(run_start, run_end));
-            let parts = [(from.saturating_sub(run_start), run.color), (to.saturating_sub(from), *mark_color), (run_end.saturating_sub(to), run.color)];
-            recolored.extend(parts.into_iter().filter(|(length, _)| *length > 0).map(|(length, color)| ColoredRun { length, color, ..run }));
-            run_start = run_end;
-        }
-        runs = recolored;
-    }
-    runs
+fn with_text_colors(text: &str, first_column: usize, runs: Vec<ColoredRun>, colored: &[(Range<usize>, ThemeColor)]) -> Vec<ColoredRun> {
+    colored.iter().fold(runs, |runs, (columns, mark_color)| with_other_color(text, first_column, runs, columns, |_| *mark_color))
 }
 
+/// Returns `runs` of the visible `text` of a row, which begins at the column `first_column` of its line, with the text in each of the `faded` columns, none of
+/// which are over another, as see-through as `opacity` says. Its colors stay otherwise, and what is underlined stays so.
+fn with_fading(text: &str, first_column: usize, runs: Vec<ColoredRun>, faded: &[&Range<usize>], opacity: u8) -> Vec<ColoredRun> {
+    faded.iter().fold(runs, |runs, columns| with_other_color(text, first_column, runs, columns, |color| color.faded(opacity)))
+}
+
+/// Returns `runs` of the visible `text` of a row, which begins at the column `first_column` of its line, with the text in `columns` in the color that
+/// `other_color` makes of the one it has.
+fn with_other_color(
+    text: &str,
+    first_column: usize,
+    runs: Vec<ColoredRun>,
+    columns: &Range<usize>,
+    other_color: impl Fn(ThemeColor) -> ThemeColor,
+) -> Vec<ColoredRun> {
+    // The visible text has one character for each column, as tabs are drawn as spaces.
+    let offset_of = |column: usize| text.char_indices().nth(column.saturating_sub(first_column)).map_or(text.len(), |(offset, _)| offset);
+    let (start, end) = (offset_of(columns.start), offset_of(columns.end));
+    let mut recolored = Vec::with_capacity(runs.len().saturating_add(2));
+    let mut run_start = 0_usize;
+    for run in runs {
+        let run_end = run_start.saturating_add(run.length);
+        let (from, to) = (start.clamp(run_start, run_end), end.clamp(run_start, run_end));
+        let parts = [(from.saturating_sub(run_start), run.color), (to.saturating_sub(from), other_color(run.color)), (run_end.saturating_sub(to), run.color)];
+        recolored.extend(parts.into_iter().filter(|(length, _)| *length > 0).map(|(length, color)| ColoredRun { length, color, ..run }));
+        run_start = run_end;
+    }
+    recolored
+}
 /// Returns the width of `text` in the editor font.
 fn shaped_width(text: &str, paint: &EditorPaint, window: &Window) -> f32 {
     let run = TextRun { len: text.len(), font: paint.font.clone(), color: Hsla::default(), background_color: None, underline: None, strikethrough: None };

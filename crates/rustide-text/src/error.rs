@@ -1,6 +1,6 @@
 //! The [`TextError`] type.
 
-use crate::{ByteOffset, TextVersion};
+use crate::{ByteOffset, LineIndex, TextVersion};
 
 /// Why a text operation was rejected.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -58,4 +58,20 @@ pub enum TextError {
     /// The bytes are not valid UTF-16 text.
     #[error("the file is not valid UTF-16 text")]
     InvalidUtf16,
+    /// The bytes are not text in the encoding of the system, or not text that would be written as the same bytes.
+    #[error("the file is neither UTF-8 nor {encoding} text that can be read without loss")]
+    NotInCodePage {
+        /// The name of the encoding.
+        encoding: &'static str,
+    },
+    /// The encoding does not have a character of the text.
+    #[error("{encoding} has no character {character:?}, which is in line {}", .line.get().saturating_add(1))]
+    MissingCharacter {
+        /// The character.
+        character: char,
+        /// The first line that has it.
+        line: LineIndex,
+        /// The name of the encoding.
+        encoding: &'static str,
+    },
 }

@@ -8,8 +8,8 @@ use std::{
 
 use parking_lot::Mutex;
 use rustide_language::{
-    GlobalImports, LanguageDocument, LanguageServiceError, PendingHighlights, PendingInformation, PendingInheritanceMargin, PendingSymbolLocations,
-    SemanticClassification, SymbolRelation,
+    GlobalImports, LanguageDocument, LanguageServiceError, PendingDiagnostics, PendingHighlights, PendingInformation, PendingInheritanceMargin,
+    PendingSymbolLocations, PendingUnnecessaryCode, SemanticClassification, SymbolRelation,
 };
 use rustide_text::{ByteOffset, TextChange, TextSnapshot};
 
@@ -124,6 +124,14 @@ impl LanguageDocument for SharedLanguageDocument {
     fn find_symbol_locations(&mut self, snapshot: &TextSnapshot, position: ByteOffset, relation: SymbolRelation) -> PendingSymbolLocations {
         self.ask(snapshot, |document, text| document.find_symbol_locations(text, position, relation))
             .unwrap_or_else(|| Box::pin(ready(Err(LanguageServiceError::Outdated))))
+    }
+
+    fn find_unnecessary_code(&mut self, snapshot: &TextSnapshot) -> PendingUnnecessaryCode {
+        self.ask(snapshot, |document, text| document.find_unnecessary_code(text)).unwrap_or_else(|| Box::pin(ready(Err(LanguageServiceError::Outdated))))
+    }
+
+    fn find_diagnostics(&mut self, snapshot: &TextSnapshot) -> PendingDiagnostics {
+        self.ask(snapshot, |document, text| document.find_diagnostics(text)).unwrap_or_else(|| Box::pin(ready(Err(LanguageServiceError::Outdated))))
     }
 
     fn describe_completion(&mut self, item: rustide_language::CompletionItemId) -> rustide_language::PendingDescription {

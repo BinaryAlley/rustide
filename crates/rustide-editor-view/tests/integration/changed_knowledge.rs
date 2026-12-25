@@ -58,6 +58,10 @@ fn state_without_colors(fixture: &EditorFixture) -> Value {
     if let Some(fields) = state.as_object_mut() {
         fields.remove("classifiedLines");
     }
+    // What is wrong stays too, but is not known for the new knowledge before the next answer (DIAG-036).
+    if let Some(diagnostics) = state.get_mut("diagnostics").and_then(Value::as_object_mut) {
+        diagnostics.remove("isCurrent");
+    }
     state
 }
 

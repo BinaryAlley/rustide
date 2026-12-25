@@ -1,7 +1,7 @@
 //! Unit tests for the columns that characters take.
 
 use crate::{
-    ShownCharacter,
+    ColumnLayout, InvisibleCharacters, ShownCharacter,
     visual_columns::{next_column, offset_at_column, shown_characters, text_columns},
 };
 
@@ -37,6 +37,30 @@ fn offset_at_column_when_a_column_is_inside_a_tab_should_give_the_nearer_side() 
         // Assert
         assert_eq!(offset, expected, "column: {column}");
     }
+}
+
+/// Covers INVISCHAR-030 and INVISCHAR-031: a placeholder takes a column for each letter, a tab behind it goes on from where it ends, no place inside it can be
+/// reached, and of one that is partly in view the letters in view are shown.
+#[test]
+fn columns_when_a_character_has_a_placeholder_should_go_by_its_letters() {
+    // Arrange: the placeholder takes the columns 1 to 7.
+    let text = "a\u{202e}\tb";
+    let layout = ColumnLayout::new(4, InvisibleCharacters { should_show_bidirectional_controls: true, ..InvisibleCharacters::default() });
+
+    // Act
+    let columns = text_columns(text, layout);
+    let offsets = [1, 2, 4, 5, 7, 8].map(|column| offset_at_column(text, column, layout));
+    let shown: Vec<ShownCharacter> = shown_characters(text, 5..8, layout).collect();
+
+    // Assert
+    assert_eq!(columns, 9);
+    assert_eq!(offsets, [1, 1, 1, 4, 4, 5]);
+    let expected = [
+        ShownCharacter { offset: 1, column: 5, glyph: '2', count: 1 },
+        ShownCharacter { offset: 1, column: 6, glyph: 'E', count: 1 },
+        ShownCharacter { offset: 4, column: 7, glyph: ' ', count: 1 },
+    ];
+    assert_eq!(shown, expected);
 }
 
 #[test]

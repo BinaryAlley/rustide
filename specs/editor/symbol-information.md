@@ -75,5 +75,7 @@ Each requirement names its source: **observed**, **documented**, or **decision**
 
 ## Out of scope
 
-- Errors and warnings at the place, links to fix them, links from the types in the box, and the hidden text of collapsed
+- Errors and warnings at the place are in [diagnostics.md](diagnostics.md) (DIAG-030 to DIAG-033), which adds sections of the
+  kind `diagnostic` to the box, also where there is no symbol.
+- Links to fix errors, links from the types in the box, and the hidden text of collapsed
   regions (EDITOR-018).
