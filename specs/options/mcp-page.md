@@ -93,14 +93,14 @@ Each requirement names its **stage** (the stages of options-window.md) and its s
   | Group | Permission | Description | Setting |
   |---|---|---|---|
   | Your Files | Discard Unsaved Work | "Agents may throw away work that is not saved or not committed: close documents without saving them, undo changes to files, delete stashes, and clear text such as the build output. Nothing brings it back." | `mcp.allow-discard-unsaved-work` |
-  | Your Files | Delete Files | "Agents may delete files and folders, replace a file with another one, and remove projects and build configurations. Rustide cannot bring them back." | `mcp.allow-delete-files` |
+  | Your Files | Delete Files | "Agents may delete files and folders, replace a file with another one, remove projects and build configurations, and throw away snapshots of the memory of programs. Rustide cannot bring them back." | `mcp.allow-delete-files-and-snapshots` |
   | Your Files | Rename and Move Files | "Agents may rename and move files, folders and projects, and take files out of a project. Nothing is deleted, but Rustide cannot undo it, and code that uses the old names may stop working." | `mcp.allow-rename-and-move-files` |
   | Your Files | Change Closed Files | "Agents may replace text in files that are not open, many at once, without showing them to you. Rustide can take this back only until it is closed." | `mcp.allow-change-closed-files` |
   | Git | Commit | "Agents may make, change and remove commits in your name. This includes merging, rebasing, resetting, pulling from a server, and deleting branches and tags on this computer. A removed commit is hard to get back." | `mcp.allow-commit` |
   | Git | Push | "Agents may send commits, branches and tags to a server, and replace or delete what is there. Other people can see it at once, and you may not be able to take it back." | `mcp.allow-push` |
   | Programs | Open Solutions | "Agents may open and close solutions, projects and folders, also ones you have never seen. A solution decides what runs on this computer when it is opened, built or started. Switch this on only if you trust the folders your agents may use." | `mcp.allow-open-solutions` |
-  | Programs | Run Programs | "Agents may build, run, test and debug, install packages, open a terminal and open web addresses. A program can do everything you can do on this computer, even what the other switches on this page forbid. Switch this on only if you trust the agent and the solution." | `mcp.allow-run-programs` |
-  | Programs | Read Program Output | "Agents may read what a program writes while it is debugged. That can hold passwords and other private text." | `mcp.allow-read-program-output` |
+  | Programs | Run Programs | "Agents may build, run, test and debug, install packages, open a terminal and open web addresses. They may also attach to your running programs, take snapshots of their memory and make them collect garbage, which stops them for a while, and end them. A program can do everything you can do on this computer, even what the other switches on this page forbid. Switch this on only if you trust the agent and the solution." | `mcp.allow-run-and-profile-programs` |
+  | Programs | Read Program Output | "Agents may read what a program writes while it is debugged, which programs run on this computer, and which types and objects are in the memory of a program. That can hold passwords and other private text, and tells what you work on." | `mcp.allow-read-program-contents` |
   | Rustide | Exit Rustide | "Agents may close Rustide while you are working in it. This also stops what is still running, such as a build." | `mcp.allow-exit-rustide` |
   | Rustide | Read the Clipboard | "Agents may read and paste what you copied, also in other programs. That can be private, such as a password." | `mcp.allow-read-the-clipboard` |
   | Containers | Run Containers | "Agents may start and stop containers, make new ones from images, and download images. A container runs programs on this computer with whatever its image and its settings give it, such as your files and your network." | `mcp.allow-run-containers` |
@@ -109,6 +109,12 @@ Each requirement names its **stage** (the stages of options-window.md) and its s
 
   The group Containers belongs to the Containers window, which registers its permissions itself (CONTAINERS-100); it
   stands below Rustide's own groups, as the group of any feature does.
+
+  The descriptions of Delete Files, Run Programs and Read Program Output grew with the Memory Profiler (MEMPROF-142,
+  MEMPROF-143). So these three have new setting names, as MCPOPTIONS-037 asks, and are off for everyone until the user
+  switches them on again. The old names, `mcp.allow-delete-files`, `mcp.allow-run-programs` and
+  `mcp.allow-read-program-output`, switch nothing on any more, and stay in the settings file as every unknown one does
+  (decision, 2026-12-25).
 
 - **MCPOPTIONS-023** (stage 1) — **What a permission covers** is decided by the command that names it (ADR 0006); the
   specs of the features say which. A command that needs two permissions runs only with both on (ADR 0006). One
@@ -141,14 +147,14 @@ Each requirement names its **stage** (the stages of options-window.md) and its s
   | Question | "Do you want to let AI agents do all of this without asking you?" |
   | List | one line for each permission that can be switched on, in the order of the page, its name and its risk: |
   | Discard Unsaved Work | "throw away work you have not saved or committed" |
-  | Delete Files | "delete and replace files and projects" |
+  | Delete Files | "delete and replace files and projects, and throw away memory snapshots" |
   | Rename and Move Files | "rename and move files and projects" |
   | Change Closed Files | "replace text in many files that are not open" |
   | Commit | "make, change and remove commits in your name" |
   | Push | "send your work to a server, where others see it, and delete what is there" |
   | Open Solutions | "open and close solutions, which can run programs on this computer" |
   | Run Programs | "run any program on this computer, with everything you are allowed to do" |
-  | Read Program Output | "read what a debugged program writes, such as a password" |
+  | Read Program Output | "read what a debugged program writes, such as a password, which programs run, and what is in their memory" |
   | Exit Rustide | "close Rustide while you are working" |
   | Read the Clipboard | "read what you copied, also in other programs, such as a password" |
   | Run Containers | "start and stop containers, which run programs on this computer" |

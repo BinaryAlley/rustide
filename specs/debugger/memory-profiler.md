@@ -261,7 +261,8 @@ Each stage is useful by itself.
   also when it is not saved. A type that the runtime tells without a namespace can be a nested one (MEMPROF-053), so
   without a declaration of exactly that name one inside of another type is taken. Of several, as a partial type has them, the first in
   the order of the files is opened, and the status bar says how many there are. When there is none, it says that. Another
-  search, or closing a document of the Memory Profiler, ends the search (decisions).
+  search, or closing a document of the Memory Profiler, ends the search (decisions). For an agent only the files that it may
+  use are looked through (MEMPROF-149).
 - **MEMPROF-053** (stage 1) — **Names of types** are written as in C#: `List<string>`, `Order[]`, `Outer.Inner` (decision). A type whose name the
   runtime did not tell is "Unknown type" with its number. The runtime tells a nested type without the type around it, so
   until stage 2 it is `Inner` and not `Outer.Inner`. It tells no names of modules and methods either: until then no module
@@ -604,23 +605,56 @@ Each stage is useful by itself.
   ([../shell/reading-long-state.md](../shell/reading-long-state.md)). Paths are told as lists of type, field and address
   with the root at the end, so that an agent can find a leak without a picture. They are the rows while What Holds It is
   shown, those of the shared stretch first, each with the name by which the commands call it (decision).
-- **MEMPROF-142** (stage 1) — **Run Programs** is needed by an agent to attach, start, detach, collect, take or cancel a
-  snapshot, set a condition and end a program (DIAGTOOLS-147, DEBUGRUN-073; decision). Deleting a snapshot, closing a
-  document whose snapshots go with it, and replacing a file need **Delete Files**. The descriptions in MCPOPTIONS-022 must
-  cover this before the commands name the permissions (MCPOPTIONS-037). Until they do, only the user can do these things,
-  and an agent is told so (decision). Working out retained sizes although too little memory is free (MEMPROF-125) is for
-  the user alone in any case, because it can slow down the whole computer (decision).
-- **MEMPROF-143** (stage 1) — **What an agent reads without a permission** (decision): names of types, methods and fields,
-  numbers, sizes, addresses and paths. They come from the code of the program, not from its data.
+- **MEMPROF-142** (stage 1) — **What an agent does with a program** (DIAGTOOLS-147, DEBUGRUN-073; decision, 2026-12-25) needs
+  **Run Programs**: to attach, start, detach, collect, take or cancel a snapshot, set a condition and end a program.
+  Deleting a snapshot, closing a document whose snapshots go with it, and replacing a file need **Delete Files**. The
+  descriptions in MCPOPTIONS-022 cover this. Working out retained sizes although too little memory is free (MEMPROF-125) is
+  for the user alone in any case, because it can slow down the whole computer (decision). A snapshot that an agent has begun
+  goes on when the permission is switched off meanwhile (MCPOPTIONS-041), but the agent cannot cancel it any more. Its answer
+  to a question that is open then is refused (decision).
+- **MEMPROF-143** (stage 1) — **What an agent reads** (decision, 2026-12-25): the names of the running programs, and the types,
+  objects, numbers, sizes, addresses and paths of a snapshot, are what programs hold, and tell what a person works on.
+  They need **Read Program Output**.
+  - Without it both states of MEMPROF-141, `debug.memory-profiler` and `memory-profiler.rows`, have the one field
+    `withheld`, which says so and names the permission. It is the same text whatever is open, listed, taken or searched for,
+    also without a document, and in every part that is asked for.
+  - Nothing else tells it either: no other state, no question, no message of a command and not the status bar. The tab of
+    the document is "Memory Profiler" for such an agent, without the name of the program. The questions of MEMPROF-038 and
+    MEMPROF-100 leave out the names and sizes of the snapshots.
+  - A person sees everything all the time.
 - **MEMPROF-144** (stage 4) — **Read Program Memory**, a new permission in the group Programs, off by default,
   `mcp.allow-read-program-memory`: values of fields, texts of strings, elements of arrays, and everything worked out from
   them, such as the texts in Equal strings or how many objects a filter by text finds (ADR 0006, point 6; decision). The
   memory of a program can hold passwords and the data of people. Without it an agent is told that this is withheld and by
   which permission.
-- **MEMPROF-145** (stage 1) — **Running programs that an agent sees**: name, number and start time, never the command line, which
-  can hold secrets (decision). MEMPROF-011 shows none to a person either.
+- **MEMPROF-145** (stage 1) — **Running programs that an agent sees**, with Read Program Output: name, number and start time,
+  never the command line, which can hold secrets, nor the folder of the program (decision). MEMPROF-011 shows none to a
+  person either.
 - **MEMPROF-146** (stage 2) — **Files of an agent** are only in the folders it may use, for opening and saving (AGENTS.md rule
   63). The folder of MEMPROF-101 is closed to it as a folder; it reaches those snapshots through the commands (decision).
+
+- **MEMPROF-147** (stage 1) — **What each command needs from an agent** (decision, 2026-12-25). The permission is looked at before
+  anything else, so a refusal is the same whatever the arguments are and whatever is open (MCPOPTIONS-040).
+
+  | Commands | For an agent |
+  |---|---|
+  | `debug.memory-profiler`, `memory-profiler.refresh-programs`, `memory-profiler.move-splitter` | harmless: they give away nothing |
+  | `memory-profiler.attach`, `memory-profiler.detach`, `memory-profiler.take-snapshot`, `memory-profiler.cancel-snapshot`, `diagnostic-tools.take-snapshot` | Run Programs |
+  | `memory-profiler.delete-snapshot`; the answer "Delete" to its question; the answer that closes a document with its snapshots | Delete Files; before exiting also Exit Rustide |
+  | `memory-profiler.work-out-retained-sizes` | not possible, user only |
+  | every other command of the feature: what shows, searches, filters, sorts, selects, chooses, compares or renames | Read Program Output, because what comes of it tells what there is |
+
+  Attaching without a process number takes the selected row. An agent without Read Program Output has to give the number then
+  and is told so, because the row is what a person or another agent has chosen (decision).
+- **MEMPROF-148** (stage 1) — **Names are not believed** (decision, 2026-12-25; MEMPROF-124). A program chooses the names of its types
+  and fields, and its own. In all that Rustide shows and tells, control characters, line breaks among them, and characters
+  that change the direction of writing are shown as the replacement character U+FFFD, as in QUESTION-068. The name of a
+  program has at most 4,096 characters, as that of a type. In the states a name stands only in the fields for names and in
+  the texts that a person reads; a row is known by its number and never by a name of the program.
+- **MEMPROF-149** (stage 1) — **Go to Source Code for an agent** (decision, 2026-12-25) looks only through files that the agent may
+  use: those in its folders, links followed, and not in the folders that are closed to agents (MCPOPTIONS-054,
+  MCPOPTIONS-059). A declaration elsewhere is as if there were none: no document opens, and neither the status bar nor the
+  number of declarations tells of it.
 
 ### Extras
 

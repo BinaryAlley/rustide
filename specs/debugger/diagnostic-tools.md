@@ -221,10 +221,15 @@ Requirements are marked **observed**, **public documentation** with the number o
 ### Memory Usage
 
 - **DIAGTOOLS-080** (stage 2) — **Toolbar** (observed): Take Snapshot, View Heap, Delete; the last two are dimmed
-  without a selected snapshot. Without any, a text in the middle says so, with a link that takes one (observed).
+  without a selected snapshot. Without any, a text in the middle says so, with a link that takes one (observed). For an
+  agent View Heap needs Read Program Output and Delete needs Delete Files, as in the Memory Profiler (MEMPROF-147; decision).
 - **DIAGTOOLS-081** (stage 2) — **Take Snapshot** works while the program runs and while it is paused (observed). It
   puts a mark on the time line, and causes a garbage collection first (inferred: the heap was small right after it). At
   a pause it is dimmed until stage 4 of the Memory Profiler (MEMPROF-037).
+  - **Until this stage is built** (decision, 2026-12-25) `diagnostic-tools.take-snapshot` does what
+    `memory-profiler.take-snapshot` does for the program that is debugged, and shows its document (MEMPROF-004). So it is
+    implemented, for a person and for an agent. Without a session and at a pause it fails, changes nothing and says why.
+    The list and the reports of DIAGTOOLS-082 and DIAGTOOLS-083 stay marked as not implemented.
 - **DIAGTOOLS-082** (stage 2) — **The list** (observed) has ID, Time ("251.46s"), Objects (Diff) ("4,001 (-240)"), Heap
   Size (Diff) ("367.89 KB (-78,133.13 KB)"), Label. The part in parentheses is the difference to the snapshot before,
   "n/a" for the first, with a green arrow down or a red one up (observed for green; public documentation 2 for red). In
@@ -379,7 +384,10 @@ All of these are decisions. DIAGTOOLS-149 is kept for this window and not used y
   the next session drops it. Agents may change the option, because it harms nothing; the question of DIAGTOOLS-006 may be
   answered by them for the same reason.
 - **DIAGTOOLS-147** (stage 1) — **Agents and stage 2**: Take Snapshot and Record CPU Profile need the permission Run Programs
-  from the start, because a snapshot stops the program for a while and recording slows it down.
+  from the start, because a snapshot stops the program for a while and recording slows it down. That is the rule of
+  MEMPROF-142. What the snapshot holds, in the document that opens and everywhere else, an agent reads only with Read
+  Program Output (MEMPROF-143). Record CPU Profile is not implemented and says so once the permission is on (decision,
+  2026-12-25).
 - **DIAGTOOLS-148** (stage 1) — **Events of places outside** (decision, 2026-12-25; DEBUGRUN-117). An agent gets an event whose place lies in a file outside the folders that it may use without the
   file, the line, the name of the code and anything that says that there is a source, as if the debugger had told no place. What is searched for is not looked for in them, neither in the list nor in its
   number. The same holds for the box beside the pointer in the state of the window, and `diagnostic-tools.go-to-source` refuses such an event in the words for one without a place. Where the path led when
