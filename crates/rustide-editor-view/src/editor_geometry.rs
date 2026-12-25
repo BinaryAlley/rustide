@@ -1,6 +1,6 @@
 //! The [`EditorGeometry`] type.
 
-use rustide_editor::{DisplayMap, DisplayRow, EditorSettings, RowPlace, ZoomLevel};
+use rustide_editor::{DisplayMap, DisplayRow, EditorModel, EditorSettings, LineSpacing, RowPlace, ZoomLevel};
 use rustide_theme::ThemeMetrics;
 use rustide_user_interface::ScrollThumb;
 pub(crate) use rustide_user_interface::{to_count, to_float};
@@ -93,7 +93,7 @@ impl EditorGeometry {
         let outlining_left = change_mark_left + change_mark_width;
         let outlining_width = if settings.should_show_outlining { scaled(metrics.editor_outlining_margin.get()) } else { 0.0 };
         let text_left = outlining_left + outlining_width + scaled(metrics.editor_text_inset.get());
-        let (line_height, hint_height) = heights(metrics, zoom);
+        let (line_height, hint_height) = heights(metrics, RowSize::new(zoom, settings.line_spacing));
         Self {
             line_height,
             hint_height,
@@ -110,6 +110,40 @@ impl EditorGeometry {
             text_left,
             scale,
         }
+    }
+
+    /// Returns this geometry without the indicator margin: everything right of it moves left by its width (EDITOR-003).
+    pub(crate) fn without_indicator_margin(self) -> Self {
+        let width = self.indicator_right;
+        let moved = Self {
+            indicator_right: 0.0,
+            inheritance_left: self.inheritance_left - width,
+            line_numbers_right: self.line_numbers_right - width,
+            change_mark_left: self.change_mark_left - width,
+            ..self
+        };
+        moved.with_outlining_moved_left(width)
+    }
+
+    /// Returns this geometry without the selection margin: the outlining margin and the text move left to the line numbers (EDITOR-009).
+    pub(crate) fn without_selection_margin(self) -> Self {
+        let width = self.outlining_left - self.line_numbers_right;
+        Self { change_mark_left: self.line_numbers_right, change_mark_width: 0.0, ..self }.with_outlining_moved_left(width)
+    }
+
+    /// Returns this geometry with the outlining margin and the text moved left by `width`.
+    fn with_outlining_moved_left(self, width: f32) -> Self {
+        Self { outlining_left: self.outlining_left - width, outlining_center: self.outlining_center - width, text_left: self.text_left - width, ..self }
+    }
+
+    /// Returns whether there is an indicator margin, in which marks have icons.
+    pub(crate) fn has_indicator_margin(&self) -> bool {
+        self.indicator_right > 0.0
+    }
+
+    /// Returns whether there is a selection margin, in which changed lines have marks.
+    pub(crate) fn has_selection_margin(&self) -> bool {
+        self.change_mark_width > 0.0
     }
 
     /// Returns the area `x` falls in.
@@ -146,6 +180,11 @@ impl EditorGeometry {
     /// Returns the column boundary nearest to `x` when the view is scrolled `scroll_left` columns right.
     pub(crate) fn column_at(&self, x: f32, scroll_left: f32) -> usize {
         to_count(((x - self.text_left) / self.character_width + scroll_left).round())
+    }
+
+    /// Returns the column whose character cell `x` is in when the view is scrolled `scroll_left` columns right.
+    pub(crate) fn column_under(&self, x: f32, scroll_left: f32) -> usize {
+        to_count(((x - self.text_left) / self.character_width + scroll_left).floor())
     }
 
     /// Returns the left edge of `column` when the view is scrolled `scroll_left` columns right.
@@ -188,26 +227,53 @@ impl EditorGeometry {
     }
 }
 
-/// Returns the heights of a row and of a hint at `zoom`, each rounded to whole pixels (REFHINT-003).
-fn heights(metrics: &ThemeMetrics, zoom: ZoomLevel) -> (f32, f32) {
-    let scaled = |length: f32| (length * zoom.factor()).round().max(1.0);
-    (scaled(metrics.editor_line_height.get()), scaled(metrics.editor_reference_hint_height.get()))
+/// What makes the rows of an editor higher or lower than the theme says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct RowSize {
+    /// How large everything is drawn.
+    zoom: ZoomLevel,
+    /// How much higher a row is than its text needs.
+    spacing: LineSpacing,
 }
 
-/// Returns how high a hint is at `zoom`, in heights of a row.
-pub(crate) fn hint_height_in_rows(metrics: &ThemeMetrics, zoom: ZoomLevel) -> f32 {
-    let (line_height, hint_height) = heights(metrics, zoom);
+impl RowSize {
+    /// Returns the size of the rows at `zoom` with `spacing`.
+    pub(crate) const fn new(zoom: ZoomLevel, spacing: LineSpacing) -> Self {
+        Self { zoom, spacing }
+    }
+
+    /// Returns the size of the rows in which `model` is shown.
+    pub(crate) const fn of(model: &EditorModel) -> Self {
+        Self::new(model.zoom(), model.settings().line_spacing)
+    }
+}
+
+impl From<ZoomLevel> for RowSize {
+    fn from(zoom: ZoomLevel) -> Self {
+        Self::new(zoom, LineSpacing::Single)
+    }
+}
+
+/// Returns the heights of a row and of a hint at `size`, each rounded to whole pixels (REFHINT-003). The spacing makes only the row higher (LINESPACE-002).
+fn heights(metrics: &ThemeMetrics, size: RowSize) -> (f32, f32) {
+    let scaled = |length: f32, spacing: LineSpacing| (length * size.zoom.factor() * spacing.factor()).round().max(1.0);
+    (scaled(metrics.editor_line_height.get(), size.spacing), scaled(metrics.editor_reference_hint_height.get(), LineSpacing::Single))
+}
+
+/// Returns how high a hint is at `size`, in heights of a row.
+pub(crate) fn hint_height_in_rows(metrics: &ThemeMetrics, size: impl Into<RowSize>) -> f32 {
+    let (line_height, hint_height) = heights(metrics, size.into());
     hint_height / line_height
 }
 
-/// Returns how many whole rows at `zoom` it takes to hold `height` pixels, at least one (PEEK-004).
-pub(crate) fn rows_to_hold(height: f32, metrics: &ThemeMetrics, zoom: ZoomLevel) -> usize {
-    to_count((height / heights(metrics, zoom).0).ceil()).max(1)
+/// Returns how many whole rows at `size` it takes to hold `height` pixels, at least one (PEEK-004).
+pub(crate) fn rows_to_hold(height: f32, metrics: &ThemeMetrics, size: impl Into<RowSize>) -> usize {
+    to_count((height / heights(metrics, size.into()).0).ceil()).max(1)
 }
 
-/// Returns how high `rows` rows are at `zoom`, in pixels.
-pub(crate) fn height_of_rows(rows: usize, metrics: &ThemeMetrics, zoom: ZoomLevel) -> f32 {
-    to_float(rows) * heights(metrics, zoom).0
+/// Returns how high `rows` rows are at `size`, in pixels.
+pub(crate) fn height_of_rows(rows: usize, metrics: &ThemeMetrics, size: impl Into<RowSize>) -> f32 {
+    to_float(rows) * heights(metrics, size.into()).0
 }
 
 /// The shortest the vertical scroll bar's thumb gets, so it can still be grabbed.

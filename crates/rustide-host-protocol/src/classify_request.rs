@@ -20,6 +20,10 @@ pub struct ClassifyRequest {
     pub start: Utf16Offset,
     /// Where the range ends.
     pub end: Utf16Offset,
+    /// Whether the parts of regular expressions are colored; without it, they are strings like any other (SYNTAX-091).
+    pub colorize_regular_expressions: bool,
+    /// Whether the parts of JSON in strings are colored; without it, they are strings like any other (SYNTAX-091).
+    pub colorize_json: bool,
 }
 
 #[cfg(test)]

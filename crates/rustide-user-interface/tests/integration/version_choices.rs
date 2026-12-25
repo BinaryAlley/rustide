@@ -19,8 +19,8 @@ use rustide_platform::{
 };
 use rustide_text::{LineEnding, TextEncoding};
 use rustide_user_interface::{
-    DocumentEditorFactory, DocumentEntry, DocumentView, RecycleBinInUse, StateRegistry, StatusMessage, TextFromDisk, UnfinishedSaves, register_document_editor,
-    register_unfinished_saves,
+    DocumentEditorFactory, DocumentEntry, DocumentView, RecycleBinInUse, StateRegistry, StatusMessage, SystemEncoding, TextFromDisk, UnfinishedSaves,
+    register_document_editor, register_unfinished_saves,
 };
 use rustide_workspace::RecoveredSave;
 use serde_json::{Value, json};
@@ -304,6 +304,24 @@ fn answer_question_when_the_chosen_version_is_no_text_should_leave_the_document_
     assert_eq!(note.document(), (THEIRS.to_owned(), false, Vec::new()));
     let status = note.shell.context.read(StatusMessage::text);
     assert!(status.contains("Shelf.note could not be loaded again"), "{status}");
+}
+
+/// Covers ENCODING-020: both versions are compared and loaded as the document reads its file.
+#[test]
+fn answer_question_when_the_chosen_version_is_in_the_code_page_should_show_and_load_its_text() {
+    // Arrange
+    let note = NoteShell::new(b"caf\xE9\n").expect("the file opens");
+    note.shell.context.update(|app| SystemEncoding::set(app, TextEncoding::of_code_page(1252)));
+
+    // Act
+    let is_asked = note.is_asked();
+    let question = question_state(&note.shell.context).to_string();
+    let is_taken = note.answer("use-saved-text");
+
+    // Assert
+    assert!(is_asked && is_taken);
+    assert!(question.contains("caf\u{e9}"), "{question}");
+    assert_eq!(note.document(), ("caf\u{e9}\n".to_owned(), false, vec!["Load from Disk"]));
 }
 
 /// Covers FILECMD-043: what the user decides later is not asked again when the same save is found again, and stays in the state.

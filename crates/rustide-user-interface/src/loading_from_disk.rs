@@ -5,7 +5,7 @@ use std::{path::Path, rc::Rc, sync::Arc};
 use gpui::{App, AppContext as _, AsyncApp, Task};
 use rustide_editor::TextToChange;
 use rustide_platform::PathDestination;
-use rustide_text::{LineComparison, LineIndex, TextSnapshot, edits_between};
+use rustide_text::{EncodingDetection, LineComparison, LineIndex, TextSnapshot, edits_between};
 use rustide_workspace::TextFile;
 
 use crate::{CommandDispatcher, DocumentEntry, FilesInChange, TextFromDisk};
@@ -66,10 +66,10 @@ fn load(document: DocumentEntry, unsaved: UnsavedEdits, app: &mut App) -> Task<R
         loop {
             let Some(text) = task_app.update(|read_app| document.text_to_change(read_app)) else { return Ok(()) };
             let path = document.path().to_path_buf();
-            let files = task_app.update(FilesInChange::of);
+            let (files, detection) = task_app.update(|read_app| (FilesInChange::of(read_app), document.encoding_detection(read_app)));
             let read = task_app.background_spawn(async move {
                 files.settled(&PathDestination::of(&path)).await;
-                read_for(&path, text)
+                read_for(&path, detection, text)
             });
             let read = read.await?;
             let take_text = |origin_app: &mut App| take(&document, read.from_disk, unsaved, origin_app);
@@ -96,13 +96,14 @@ async fn opened(document: &DocumentEntry, app: &mut AsyncApp) {
     }
 }
 
-/// Reads the file at `path` and works out how the document's `text` becomes that of the file, with the text of the file. This takes time.
+/// Reads the file at `path`, whose encoding `detection` finds, and works out how the document's `text` becomes that of the file, with the text of the file.
+/// This takes time.
 ///
 /// # Errors
 ///
 /// Returns why the file cannot be read.
-pub(crate) fn read_for(path: &Path, text: TextToChange) -> Result<DiskText, String> {
-    let file = TextFile::read(path).map_err(|error| error.to_string())?;
+pub(crate) fn read_for(path: &Path, detection: EncodingDetection, text: TextToChange) -> Result<DiskText, String> {
+    let file = TextFile::read_as(path, detection).map_err(|error| error.to_string())?;
     let before = text.snapshot().clone();
     let after = TextSnapshot::new(&file.text, before.version());
     let comparison = LineComparison::new(&before, &after);

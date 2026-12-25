@@ -3,7 +3,7 @@
 use std::{collections::BTreeSet, ffi::OsString, fs, io, path::Path};
 
 use rustide_testkit::link_folder;
-use rustide_text::{ByteOffset, LineEnding, TextEdit, TextEncoding, TextError};
+use rustide_text::{ByteOffset, EncodingDetection, LineEnding, TextEdit, TextEncoding, TextError};
 
 use crate::{FileChange, KnownText, TextFile, TextFileError};
 
@@ -440,4 +440,44 @@ fn reason_when_something_failed_should_leave_out_the_file() {
         // Assert
         assert_eq!(reason, expected);
     }
+}
+
+/// Covers ENCODING-002, ENCODING-003, ENCODING-004 and ENCODING-010: the file is found in its encoding, and saving it gives the same bytes.
+#[test]
+fn read_as_when_the_file_is_in_the_code_page_should_read_it_and_write_the_same_bytes() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let path = folder.path().join("Program.cs");
+    let system = TextEncoding::of_code_page(1252);
+    let bytes = b"caf\xE9\r\n\x80".as_slice();
+    fs::write(&path, bytes).expect("the file can be written");
+
+    for detects_utf8 in [true, false] {
+        // Act
+        let file = TextFile::read_as(&path, EncodingDetection::new(system, detects_utf8)).expect("the file is text");
+        let written = TextFile::write(&path, &file.text, file.encoding);
+
+        // Assert
+        assert_eq!((file.text.as_str(), file.encoding), ("caf\u{e9}\r\n\u{20ac}", system));
+        assert_eq!(written, Ok(()));
+        assert_eq!(fs::read(&path).ok().as_deref(), Some(bytes));
+    }
+}
+
+/// Covers ENCODING-011.
+#[test]
+fn write_when_the_encoding_lacks_a_character_should_say_which_and_leave_the_file() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let path = folder.path().join("notes.txt");
+    fs::write(&path, b"caf\xE9").expect("the file can be written");
+
+    // Act
+    let written = TextFile::write(&path, "caf\u{e9}\n\u{4e2d}", TextEncoding::of_code_page(1252));
+
+    // Assert
+    let reason = "windows-1252 has no character '\u{4e2d}', which is in line 2".to_owned();
+    assert_eq!(written, Err(TextFileError::Unwritable { path: path.clone(), reason }));
+    assert_eq!(fs::read(&path).ok().as_deref(), Some(b"caf\xE9".as_slice()));
+    assert_eq!(names_in(folder.path()), BTreeSet::from(["notes.txt".into()]));
 }

@@ -72,7 +72,8 @@ fn information_box(information: &SymbolInformation, sections: &[&InformationSect
         .text_size(to_pixels(theme.fonts.user_interface_size))
         .line_height(to_pixels(metrics.symbol_information_line_height))
         .children(sections.iter().enumerate().map(|(index, section)| {
-            let has_gap = index > 0 && matches!(section.kind, InformationSectionKind::Remarks | InformationSectionKind::More);
+            let has_gap =
+                index > 0 && matches!(section.kind, InformationSectionKind::Remarks | InformationSectionKind::More | InformationSectionKind::Diagnostic);
             let element = if section.kind == InformationSectionKind::Signature {
                 signature(information, section, text_room, theme, window)
             } else {
@@ -115,5 +116,6 @@ pub(crate) const fn section_name(kind: InformationSectionKind) -> &'static str {
         InformationSectionKind::Documentation => "documentation",
         InformationSectionKind::Remarks => "remarks",
         InformationSectionKind::More => "more",
+        InformationSectionKind::Diagnostic => "diagnostic",
     }
 }

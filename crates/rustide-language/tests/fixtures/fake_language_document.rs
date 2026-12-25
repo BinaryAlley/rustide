@@ -1,7 +1,7 @@
 //! The [`FakeLanguageDocument`] type.
 
 use std::{
-    future::Future,
+    future::{Future, ready},
     ops::Range,
     pin::Pin,
     sync::Arc,
@@ -13,7 +13,8 @@ use rustide_text::{ByteOffset, TextChange, TextSnapshot};
 
 use crate::{
     CompletionItemId, CompletionTrigger, GlobalImports, LanguageDocument, LanguageServiceError, PendingCommit, PendingCompletion, PendingDescription,
-    PendingHighlights, PendingInformation, PendingInheritanceMargin, PendingReferenceCount, PendingSymbolLocations, SemanticClassification, SymbolRelation,
+    PendingDiagnostics, PendingHighlights, PendingInformation, PendingInheritanceMargin, PendingReferenceCount, PendingSymbolLocations, SemanticClassification,
+    SymbolRelation,
     fixtures::fake_language_service::{
         FakeCall, FakeCallKind, FakeClassifyRequest, FakeCommitRequest, FakeCompleteRequest, FakeCountRequest, FakeHighlightRequest, FakeInformationRequest,
         FakeInheritanceRequest, FakeLanguageServiceShared, FakeSymbolLocationRequest,
@@ -94,6 +95,12 @@ impl LanguageDocument for FakeLanguageDocument {
         let call = shared.information_calls.len();
         shared.information_calls.push(FakeCall::new(self.document, FakeInformationRequest { snapshot: snapshot.clone(), position }, answer));
         Box::pin(FakeAnswer { shared: Arc::clone(&self.shared), calls: FakeLanguageServiceShared::information_calls_mut, call })
+    }
+
+    fn find_diagnostics(&mut self, snapshot: &TextSnapshot) -> PendingDiagnostics {
+        let mut found = self.shared.lock().diagnostics.clone();
+        found.diagnostics.retain(|diagnostic| diagnostic.range.end <= snapshot.length());
+        Box::pin(ready(Ok(found)))
     }
 
     fn find_symbol_locations(&mut self, snapshot: &TextSnapshot, position: ByteOffset, relation: SymbolRelation) -> PendingSymbolLocations {

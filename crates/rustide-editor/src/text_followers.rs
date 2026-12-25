@@ -2,7 +2,10 @@
 
 use rustide_text::{Bias, ByteOffset, EditedText, TextBuffer, TextEdit, TextSnapshot, TextVersion};
 
-use crate::{ClassificationMap, Outlining, undo_history::RegionReach, widest_line::WidestLine};
+use crate::{
+    ClassificationMap, ColumnLayout, Outlining, diagnostics_map::DiagnosticsMap, undo_history::RegionReach, unnecessary_code_map::UnnecessaryCodeMap,
+    widest_line::WidestLine,
+};
 
 /// What is worked out from a text and moves along with its edits: the regions and rows, the width of the lines, and the classifications.
 ///
@@ -19,20 +22,26 @@ pub(crate) struct TextFollowers {
     pub(crate) is_classified: bool,
     /// The classifications of the semantic pass, which color over the syntax pass's.
     pub(crate) semantic_classifications: ClassificationMap,
+    /// The pieces that do nothing, which are faded.
+    pub(crate) unnecessary_code: UnnecessaryCodeMap,
+    /// The errors, warnings and messages, which are underlined.
+    pub(crate) diagnostics: DiagnosticsMap,
 }
 
 impl TextFollowers {
     /// Works out the rows and widths of `snapshot`, which was just opened and has no regions and colors yet.
-    pub(crate) fn new(snapshot: &TextSnapshot, tab_size: usize) -> Self {
+    pub(crate) fn new(snapshot: &TextSnapshot, layout: ColumnLayout) -> Self {
         let mut outlining = Outlining::default();
         outlining.rebuild(snapshot);
-        let widest_line = WidestLine::new(snapshot, tab_size, outlining.display_map());
+        let widest_line = WidestLine::new(snapshot, layout, outlining.display_map());
         Self {
             outlining,
             widest_line,
             classifications: ClassificationMap::default(),
             is_classified: false,
             semantic_classifications: ClassificationMap::default(),
+            unnecessary_code: UnnecessaryCodeMap::default(),
+            diagnostics: DiagnosticsMap::default(),
         }
     }
 
@@ -42,6 +51,8 @@ impl TextFollowers {
         self.classifications.apply_edits(edits, before, after);
         self.is_classified = false;
         self.semantic_classifications.apply_edits_by_meaning(edits, before, after);
+        self.unnecessary_code.apply_edits(edits);
+        self.diagnostics.apply_edits(edits);
         let ranges: Vec<_> = edited.new_ranges().collect();
         match reach {
             RegionReach::Expands => self.outlining.map_forward(buffer, before.version(), &ranges),
@@ -49,6 +60,11 @@ impl TextFollowers {
         }
         self.widest_line.apply_edits(edits, before, after);
         self.follow_rows();
+    }
+
+    /// Measures the lines of `snapshot`, the text as it is now, anew after `layout` changed how many columns the characters take.
+    pub(crate) fn lay_out(&mut self, snapshot: &TextSnapshot, layout: ColumnLayout) {
+        self.widest_line = WidestLine::new(snapshot, layout, self.outlining.display_map());
     }
 
     /// Finds the widest line again after other rows show.

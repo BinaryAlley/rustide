@@ -92,6 +92,8 @@ fn request_when_called_should_send_the_message_made_with_the_identifier_it_retur
             version: 1,
             start: Utf16Offset::new(0),
             end: Utf16Offset::new(0),
+            colorize_regular_expressions: true,
+            colorize_json: true,
         })
     });
 
@@ -115,6 +117,8 @@ fn request_when_called_twice_should_give_each_request_its_own_identifier() {
             version: 1,
             start: Utf16Offset::new(0),
             end: Utf16Offset::new(0),
+            colorize_regular_expressions: true,
+            colorize_json: true,
         })
     });
 
@@ -126,6 +130,8 @@ fn request_when_called_twice_should_give_each_request_its_own_identifier() {
             version: 1,
             start: Utf16Offset::new(0),
             end: Utf16Offset::new(0),
+            colorize_regular_expressions: true,
+            colorize_json: true,
         })
     });
 
@@ -145,6 +151,8 @@ fn request_when_responses_arrive_out_of_order_should_match_each_to_its_request()
             version: 1,
             start: Utf16Offset::new(0),
             end: Utf16Offset::new(1),
+            colorize_regular_expressions: true,
+            colorize_json: true,
         })
     });
     let second = client.request(|request_id| {
@@ -154,6 +162,8 @@ fn request_when_responses_arrive_out_of_order_should_match_each_to_its_request()
             version: 1,
             start: Utf16Offset::new(1),
             end: Utf16Offset::new(2),
+            colorize_regular_expressions: true,
+            colorize_json: true,
         })
     });
     let first_response = ClassifyResponse { request_id: first.request_id(), outcome: ClassifyOutcome::Failed { message: "first".to_owned() } };
@@ -198,6 +208,8 @@ fn request_when_host_has_not_announced_itself_should_return_without_waiting_for_
                 version: 2,
                 start: Utf16Offset::new(0),
                 end: Utf16Offset::new(11),
+                colorize_regular_expressions: true,
+                colorize_json: true,
             })
         });
         caller_client.close_document(&document_path);
@@ -333,6 +345,8 @@ fn request_when_host_stops_before_answering_should_fail_with_host_failed() {
             version: 1,
             start: Utf16Offset::new(0),
             end: Utf16Offset::new(0),
+            colorize_regular_expressions: true,
+            colorize_json: true,
         })
     });
     let mut host = fake_host.next_start().expect("the first message starts a host");
@@ -361,6 +375,8 @@ fn request_when_host_fails_to_start_should_fail_and_send_stopped() {
             version: 1,
             start: Utf16Offset::new(0),
             end: Utf16Offset::new(0),
+            colorize_regular_expressions: true,
+            colorize_json: true,
         })
     });
 
@@ -486,6 +502,8 @@ fn request_when_host_stopped_should_start_a_new_host_that_first_gets_the_workspa
             version: 2,
             start: Utf16Offset::new(0),
             end: Utf16Offset::new(15),
+            colorize_regular_expressions: true,
+            colorize_json: true,
         })
     });
 
@@ -568,6 +586,8 @@ fn close_document_when_host_restarts_later_should_not_send_the_closed_document_a
             version: 1,
             start: Utf16Offset::new(0),
             end: Utf16Offset::new(0),
+            colorize_regular_expressions: true,
+            colorize_json: true,
         })
     });
     let mut second_host = fake_host.next_start().expect("the next message starts a new host");
@@ -601,6 +621,8 @@ fn close_workspace_when_host_restarts_later_should_not_open_the_workspace_again(
             version: 1,
             start: Utf16Offset::new(0),
             end: Utf16Offset::new(0),
+            colorize_regular_expressions: true,
+            colorize_json: true,
         })
     });
     let mut second_host = fake_host.next_start().expect("the next message starts a new host");
@@ -626,6 +648,8 @@ fn events_when_host_stops_three_times_without_answering_should_say_the_client_ga
                 version: 1,
                 start: Utf16Offset::new(0),
                 end: Utf16Offset::new(0),
+                colorize_regular_expressions: true,
+                colorize_json: true,
             })
         });
         let mut host = fake_host.next_start().expect("each message after a stop starts a new host");
@@ -662,6 +686,8 @@ fn request_when_client_gave_up_should_fail_at_once_without_starting_a_host() {
                 version: 1,
                 start: Utf16Offset::new(0),
                 end: Utf16Offset::new(0),
+                colorize_regular_expressions: true,
+                colorize_json: true,
             })
         });
         let mut host = fake_host.next_start().expect("each message after a stop starts a new host");
@@ -679,6 +705,8 @@ fn request_when_client_gave_up_should_fail_at_once_without_starting_a_host() {
             version: 1,
             start: Utf16Offset::new(0),
             end: Utf16Offset::new(0),
+            colorize_regular_expressions: true,
+            colorize_json: true,
         })
     }));
 
@@ -701,6 +729,8 @@ fn events_when_host_answered_since_the_last_stops_should_not_give_up() {
                 version: 1,
                 start: Utf16Offset::new(0),
                 end: Utf16Offset::new(0),
+                colorize_regular_expressions: true,
+                colorize_json: true,
             })
         });
         let mut host = fake_host.next_start().expect("each message after a stop starts a new host");
@@ -716,6 +746,8 @@ fn events_when_host_answered_since_the_last_stops_should_not_give_up() {
             version: 1,
             start: Utf16Offset::new(0),
             end: Utf16Offset::new(0),
+            colorize_regular_expressions: true,
+            colorize_json: true,
         })
     });
     let mut answering_host = fake_host.next_start().expect("the next message starts a new host");
@@ -749,6 +781,8 @@ fn open_workspace_when_client_gave_up_should_start_a_new_host() {
                 version: 1,
                 start: Utf16Offset::new(0),
                 end: Utf16Offset::new(0),
+                colorize_regular_expressions: true,
+                colorize_json: true,
             })
         });
         let mut host = fake_host.next_start().expect("each message after a stop starts a new host");
@@ -831,6 +865,8 @@ fn request_when_completion_answers_arrive_interleaved_with_others_should_match_e
             version: 1,
             start: Utf16Offset::new(0),
             end: Utf16Offset::new(2),
+            colorize_regular_expressions: true,
+            colorize_json: true,
         })
     });
     let description = client.request(|request_id| {

@@ -2,7 +2,7 @@
 
 use rustide_theme::ThemeColor;
 
-use crate::editor_painter::{ColoredRun, with_text_colors};
+use crate::editor_painter::{ColoredRun, with_fading, with_text_colors};
 
 /// The color of a keyword in these tests.
 const KEYWORD: ThemeColor = ThemeColor::rgb(0x56, 0x9C, 0xD6);
@@ -75,4 +75,27 @@ fn with_text_colors_when_a_run_is_underlined_should_keep_the_underline() {
 
     // Assert
     assert_eq!(recolored, [ColoredRun { length: 2, color: BLACK, is_underlined: true }, ColoredRun { length: 2, color: KEYWORD, is_underlined: true }]);
+}
+
+/// Covers SYNTAX-090: unnecessary code keeps the color of its kind, is seen through by the one step whatever that is, and only where it is.
+#[test]
+fn with_fading_when_columns_are_faded_should_keep_the_colors_and_change_only_how_opaque_they_are() {
+    // Arrange
+    let link = ColoredRun { length: 4, color: KEYWORD, is_underlined: true };
+    let runs = vec![link, run(6, PLAIN), run(2, BLACK)];
+
+    // Act
+    let faded = with_fading("link = 12;ab", 0, runs, &[&(2..6), &(8..11)], 0xAB);
+
+    // Assert
+    let expected = [
+        ColoredRun { length: 2, ..link },
+        ColoredRun { length: 2, color: KEYWORD.faded(0xAB), ..link },
+        run(2, PLAIN.faded(0xAB)),
+        run(2, PLAIN),
+        run(2, PLAIN.faded(0xAB)),
+        run(1, BLACK.faded(0xAB)),
+        run(1, BLACK),
+    ];
+    assert_eq!(faded, expected);
 }

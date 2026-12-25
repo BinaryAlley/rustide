@@ -10,12 +10,12 @@ use std::{
 use gpui::{App, AppContext as _, AsyncApp, Global, SharedString};
 use rustide_commands::CommandOrigin;
 use rustide_platform::{ChoiceOutcome, FileVersion, PathDestination, RecycleBin, SaveRecovery, SavedVersion, TwoVersions, is_same_path};
-use rustide_text::{TextEncoding, TextSnapshot, TextVersion};
+use rustide_text::{EncodingDetection, TextSnapshot, TextVersion};
 use rustide_workspace::RecoveredSave;
 
 use crate::{
     ComparedContent, ComparedVersion, ExitWork, FilesInChange, OpenFiles, PreparedQuestion, Question, QuestionAnswer, QuestionKind, QuestionService,
-    RecycleBinInUse, RegistrationError, StatusMessage, UnfinishedSaves, VersionComparison, WorkInProgress, loading_from_disk::load_from_disk,
+    RecycleBinInUse, RegistrationError, StatusMessage, SystemEncoding, UnfinishedSaves, VersionComparison, WorkInProgress, loading_from_disk::load_from_disk,
     register_exit_work,
 };
 
@@ -159,12 +159,12 @@ impl VersionChoices {
 
     /// Reads both versions of the first file that nobody has decided about in the background.
     fn examine_first(app: &mut App) {
-        let bin = RecycleBinInUse::of(app);
+        let (bin, detection) = (RecycleBinInUse::of(app), SystemEncoding::detection(app));
         let this = app.default_global::<Self>();
         let Some(save) = this.undecided.first().cloned() else { return };
         this.stage = ChoiceStage::Examining;
         let round = this.round;
-        let examining = app.background_spawn(async move { examine(save, &bin) });
+        let examining = app.background_spawn(async move { examine(save, &bin, detection) });
         app.spawn(async move |later_app| {
             let found = examining.await;
             later_app.update(|update_app| Self::take_examined(update_app, round, found));
@@ -297,27 +297,27 @@ fn is_same_save(first: &RecoveredSave, second: &RecoveredSave) -> bool {
     is_same_path(&first.temporary_path, &second.temporary_path) && is_same_path(&first.target, &second.target)
 }
 
-/// Reads both versions of the file of `save` again, and finds out whether `bin` is there for it. This takes time.
+/// Reads both versions of the file of `save` again, whose encoding `detection` finds, and finds out whether `bin` is there for it. This takes time.
 ///
 /// # Errors
 ///
 /// Returns what became of the save when there is nothing to choose any more.
-fn examine(save: RecoveredSave, bin: &RecycleBin) -> Result<Box<ExaminedSave>, Box<RecoveredSave>> {
+fn examine(save: RecoveredSave, bin: &RecycleBin, detection: EncodingDetection) -> Result<Box<ExaminedSave>, Box<RecoveredSave>> {
     let recovery = if let SaveRecovery::Changed(versions) = &save.recovery { versions.look_again() } else { save.recovery.clone() };
     let SaveRecovery::Changed(versions) = recovery else { return Err(Box::new(RecoveredSave { recovery, ..save })) };
     let has_bin = bin.serves(versions.target()).unwrap_or_else(|error| {
         tracing::debug!(%error, "nobody can tell whether there is a recycle bin for a file");
         false
     });
-    let current = compared_version("The file as it is now", versions.version(SavedVersion::Current));
-    let new = compared_version("The text that was being saved", versions.version(SavedVersion::New));
+    let current = compared_version("The file as it is now", versions.version(SavedVersion::Current), detection);
+    let new = compared_version("The text that was being saved", versions.version(SavedVersion::New), detection);
     Ok(Box::new(ExaminedSave { versions, current, new, has_bin, read_at: Instant::now() }))
 }
 
-/// Returns `version` as it is compared, under `heading`.
-fn compared_version(heading: &'static str, version: &FileVersion) -> ComparedVersion {
+/// Returns `version`, whose encoding `detection` finds, as it is compared, under `heading`.
+fn compared_version(heading: &'static str, version: &FileVersion, detection: EncodingDetection) -> ComparedVersion {
     let bytes = version.content();
-    let content = match TextEncoding::decode(bytes) {
+    let content = match detection.decode(bytes) {
         Ok(decoded) => ComparedContent::Text { text: TextSnapshot::new(&decoded.text, TextVersion::default()), encoding: decoded.encoding },
         Err(error) => ComparedContent::NotShown { reason: format!("This version cannot be shown as text: {error}.").into() },
     };

@@ -17,10 +17,10 @@ use std::{
 use gpui::{App, AppContext as _, ClipboardItem, Context, Entity, Subscription, Task as BackgroundTask};
 use rustide_commands::CommandOrigin;
 use rustide_editor_view::StructureProviders;
-use rustide_text::TextVersion;
+use rustide_text::{EncodingDetection, TextVersion};
 use rustide_user_interface::{
     AgentFolders, ClosedFolders, ColumnSorting, DocumentEdits, DocumentEditsEvent, DocumentEntry, DocumentWell, FileAccess, ListRows as _, ListSelection,
-    SelectionChange, SettingsRegistry, SolutionService, StatePart, drop_in_background,
+    SelectionChange, SettingsRegistry, SolutionService, StatePart, SystemEncoding, drop_in_background,
 };
 use rustide_workspace::{EditLog, SolutionTree};
 use serde_json::{Value, json};
@@ -139,6 +139,8 @@ pub(crate) struct TaskListService {
     given_current: Option<TaskRowKey>,
     /// What finds the tasks in a text, with the tokens of now.
     finder: Arc<TokenFinder>,
+    /// How the encodings of the files on the disk are found, as `finder` goes with.
+    detection: EncodingDetection,
     /// What gives the new tasks their ids.
     ids: Arc<TaskIds>,
     /// The files that looks have finished since the last one that came to its end (TASKLIST-025).
@@ -260,6 +262,7 @@ impl TaskListService {
             selection: ListSelection::default(),
             given_current: None,
             finder: Arc::new(TokenFinder::new(&SettingsRegistry::get(context, &TOKENS_SETTING), 0)),
+            detection: SystemEncoding::detection(context),
             ids: Arc::default(),
             finished: Arc::default(),
             scope: TaskScope::default(),
@@ -408,10 +411,7 @@ impl TaskListService {
             // What happened while nobody had asked was not followed.
             self.open = open_states(&self.documents, context);
             self.tree_seen = self.solution.read(context).tree().as_ref().map(Arc::downgrade);
-            let tokens = SettingsRegistry::get(context, &TOKENS_SETTING);
-            if tokens != *self.finder.tokens() {
-                self.finder = Arc::new(TokenFinder::new(&tokens, self.finder.generation().saturating_add(1)));
-            }
+            self.take_settings(context);
         }
         match origin {
             // Rustide itself may use every file, as a person may.
@@ -739,14 +739,26 @@ impl TaskListService {
         context.notify();
     }
 
-    /// Looks through every file again when the tokens have changed (TASKLIST-013), and works out the rows again when the columns or the grouping have.
+    /// Takes the tokens and the way to find encodings as they are now, and returns whether that makes what was found so far count no more (TASKLIST-013,
+    /// ENCODING-020).
+    fn take_settings(&mut self, app: &App) -> bool {
+        let tokens = SettingsRegistry::get(app, &TOKENS_SETTING);
+        let detection = SystemEncoding::detection(app);
+        let is_change = tokens != *self.finder.tokens() || detection != self.detection;
+        if is_change {
+            self.finder = Arc::new(TokenFinder::new(&tokens, self.finder.generation().saturating_add(1)));
+            self.detection = detection;
+        }
+        is_change
+    }
+
+    /// Looks through every file again when the tokens or the way to find encodings have changed ([`Self::take_settings`]), and works out the rows again when
+    /// the columns or the grouping have.
     fn follow_settings(&mut self, context: &mut Context<'_, Self>) {
         if self.readers == Readers::Nobody {
             return;
         }
-        let tokens = SettingsRegistry::get(context, &TOKENS_SETTING);
-        if tokens != *self.finder.tokens() {
-            self.finder = Arc::new(TokenFinder::new(&tokens, self.finder.generation().saturating_add(1)));
+        if self.take_settings(context) {
             self.look_again(context);
             context.notify();
         }
@@ -874,6 +886,7 @@ impl TaskListService {
             first_edit: self.edits.next_number(),
             known: Arc::clone(&self.records),
             finder: Arc::clone(&self.finder),
+            detection: self.detection,
             providers: StructureProviders::now(context),
             agents,
             reads_everything: self.reads_everything(),

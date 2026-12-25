@@ -219,7 +219,7 @@ Dark theme (THEMEDARK-215 to THEMEDARK-218).
     Only" can be chosen, and the other two rows are in the red.
 
   When the same error comes from both, what is shown, and when entries of the build give way to newer ones, is for that
-  spec to say.
+  spec to say: DIAG-050 to DIAG-056 in [diagnostics.md](../editor/diagnostics.md).
 
 ### Automation
 

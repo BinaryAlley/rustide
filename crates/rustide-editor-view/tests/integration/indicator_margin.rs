@@ -10,7 +10,7 @@ use gpui::{
 use rustide_commands::{CommandId, MenuItem};
 use rustide_editor::fixtures::FakeStructureProvider;
 use rustide_user_interface::{IndicatorMargin, RegistrationError, register_indicator_margin};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::text_surface_shell::SurfaceShell;
 
@@ -144,6 +144,24 @@ fn margin_when_the_language_knows_no_pause_places_should_not_be_there() {
     // Assert
     assert!(in_known_language);
     assert_eq!(cell(&mut shell, 1), None);
+}
+
+/// Covers EDITOR-003: with its setting off there is no margin that takes the pointer, and it is back when the setting is on again.
+#[test]
+fn margin_when_its_setting_is_off_should_not_be_there() {
+    // Arrange
+    let (mut shell, _, _) = shell_with_margin().expect("the shell can be set up");
+
+    // Act
+    let mut is_there = |is_on: bool| {
+        shell.fixture.choose_setting("editor.indicator-margin", json!(is_on));
+        shell.draw();
+        cell(&mut shell, 1).is_some()
+    };
+    let (off, on) = (is_there(false), is_there(true));
+
+    // Assert
+    assert_eq!((off, on), (false, true));
 }
 
 /// Covers [`register_indicator_margin`]: a press can mean only one thing, so a second feature is refused.

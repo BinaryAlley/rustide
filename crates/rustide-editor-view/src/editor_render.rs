@@ -19,7 +19,7 @@ use rustide_user_interface::{
 
 use crate::{
     EditorView,
-    caret_position::caret_position_text,
+    caret_position::{caret_position_text, longest_caret_position},
     change_tracking::{FrameChangeMark, ScrollBarChangeMark, ScrollBarLayout},
     completion_commands::OPEN_LIST_KEY_CONTEXT,
     editor_commands::{KEY_CONTEXT, ZOOM_PRESET_COMMANDS},
@@ -28,6 +28,8 @@ use crate::{
     editor_geometry::{EditorGeometry, horizontal_thumb, marked_part, to_float},
     editor_painter::{ChangeMarkMetrics, EditorPaint, paint_editor, text_area},
     embedded_editor::EMBEDDED_KEY_CONTEXT,
+    followed_settings::EditorSwitch,
+    invisible_characters::InvisibleCharacterMarks,
     symbol_information::{OPEN_INFORMATION_KEY_CONTEXT, watch_pointer},
 };
 
@@ -38,20 +40,18 @@ impl EditorView {
     /// Returns the text area and its margins, painted from the model.
     fn render_text_area(&mut self, theme: &Theme, window: &mut Window, context: &mut Context<'_, Self>) -> AnyElement {
         self.follow_scroll_bar_marks(theme, window, context);
+        self.uncover_caret();
         let Some(model) = self.model() else { return div().into_any_element() };
         let font = editor_font(&theme.fonts, window, context);
         let zoom = model.zoom();
         let font_size = px(theme.fonts.editor_size.get() * zoom.factor());
         let cell_width = character_width(&font, font_size, window);
         let snapshot = model.snapshot();
-        let geometry = EditorGeometry::new(&theme.metrics, model.settings(), zoom, cell_width, snapshot.line_count(), self.inheritance.place());
+        let geometry = self.geometry_of(model, &theme.metrics, cell_width);
         let scroll_bar_width = theme.metrics.editor_scroll_bar_width.get();
-        let size_now = self.text_area_size(theme, window);
-        let viewport =
-            Viewport { scroll_top: self.scroll_top, scroll_left: self.scroll_left, width: f32::from(size_now.width), height: f32::from(size_now.height) };
-        let frame = EditorFrame::build(model, &geometry, viewport);
-        let display = model.outlining().display_map();
-        let caret_row = display.row_of_line(snapshot.line_of(model.selection().head));
+        let viewport = self.viewport(theme, window);
+        let frame = self.frame_of(model, &geometry, viewport);
+        let caret_row = model.outlining().display_map().row_of_line(snapshot.line_of(model.selection().head));
         let metrics = &theme.metrics;
         let scroll_arrows = self.vertical_arrows(metrics, context);
         let scroll_bar_rows = (geometry.rows_in(viewport.height), scroll_arrows.track(viewport.height).length);
@@ -60,13 +60,20 @@ impl EditorView {
         let paint = EditorPaint {
             searched_area: self.marks.searched_area(model, &frame, (&geometry, viewport)),
             marks: self.marks.behind_text(model, &frame, (&geometry, viewport), metrics.editor_caret_width.get(), &theme.colors),
-            text_colors: self.marks.text_colors(model, &frame, (&geometry, viewport), &theme.colors),
+            text_colors: self.text_colors(model, &frame, (&geometry, viewport), &theme.colors),
+            faded: self.faded_columns(model, &frame, geometry.columns_in(viewport.width).saturating_add(2)),
+            invisible_characters: InvisibleCharacterMarks::in_frame(model, &frame, (&geometry, viewport), theme),
+            diagnostic_lines: self.diagnostic_lines(model, &frame, geometry.columns_in(viewport.width).saturating_add(2)),
+            diagnostic_line_thickness: metrics.editor_diagnostic_line_thickness.get() * geometry.scale,
             scroll_bar_marks: self.marks.in_scroll_bar(&theme.colors),
             scroll_bar_mark_place: (metrics.editor_scroll_mark_left.get(), metrics.editor_scroll_mark_width.get()),
             change_marks,
             scroll_bar_change_marks,
             change_mark_metrics: ChangeMarkMetrics::of(metrics),
             frame,
+            sticky_lines: EditorFrame::default(),
+            sticky_invisible_characters: Vec::new(),
+            sticky_lines_border: metrics.sticky_lines_border.get(),
             geometry,
             colors: theme.colors.clone(),
             classification_styles: theme.classification_styles.clone(),
@@ -88,20 +95,56 @@ impl EditorView {
             typing_receiver: self.typing_receiver.clone(),
             focus_handle: self.focus_handle.clone(),
         };
-        let mut icons = self.render_indicator_margin(&paint, theme, window, context);
-        icons.extend(self.render_inheritance_icons(&paint, theme, window, context));
-        icons.extend(self.render_mark_icons(model, &paint, theme, window));
-        icons.extend(self.render_line_notes(model, &paint, theme));
-        icons.extend(self.render_marked_block(&paint.geometry, theme));
-        icons.extend(self.render_vertical_arrows(scroll_bar_width, theme, context));
-        icons.extend(self.render_embedded(&paint.geometry, scroll_bar_width, theme, window, context));
-        self.render_text_container(paint, scroll_bar_width, mark_tooltips, icons, context)
+        let paint = Rc::new(self.with_sticky_lines(paint, model, viewport, theme));
+        let over_text = self.render_over_text(model, &paint, theme, window, context);
+        self.render_text_container(paint, scroll_bar_width, mark_tooltips, over_text, context)
+    }
+
+    /// Returns the part of the text that the text area shows now, and how large that area is.
+    fn viewport(&self, theme: &Theme, window: &Window) -> Viewport {
+        let size = self.text_area_size(theme, window);
+        Viewport { scroll_top: self.scroll_top, scroll_left: self.scroll_left, width: f32::from(size.width), height: f32::from(size.height) }
+    }
+
+    /// Returns what of `model` is in `viewport`, with the line of the caret marked only while the setting for that is on.
+    fn frame_of(&self, model: &EditorModel, geometry: &EditorGeometry, viewport: Viewport) -> EditorFrame {
+        let mut frame = EditorFrame::build(model, geometry, viewport);
+        if !self.followed_settings.is_on(EditorSwitch::HighlightCurrentLine) {
+            frame.caret_line_top = None;
+        }
+        frame
+    }
+
+    /// Returns what lies over the text canvas, from the lowest to the uppermost: icons, the notes behind lines, the marked block, the arrows of the scroll bar,
+    /// the embedded editor, the sticky lines and the caret that shows where dragged text would go.
+    fn render_over_text(
+        &self,
+        model: &EditorModel,
+        paint: &Rc<EditorPaint>,
+        theme: &Theme,
+        window: &mut Window,
+        context: &mut Context<'_, Self>,
+    ) -> Vec<AnyElement> {
+        let scroll_bar_width = theme.metrics.editor_scroll_bar_width.get();
+        let mut elements = self.render_indicator_margin(paint, theme, window, context);
+        elements.extend(self.render_inheritance_icons(paint, theme, window, context));
+        elements.extend(self.render_mark_icons(model, paint, theme, window));
+        elements.extend(self.render_line_notes(model, paint, theme));
+        elements.extend(self.render_marked_block(&paint.geometry, theme));
+        elements.extend(self.render_vertical_arrows(scroll_bar_width, theme, context));
+        elements.extend(self.render_embedded(&paint.geometry, scroll_bar_width, theme, window, context));
+        elements.extend(self.render_sticky_lines(paint, scroll_bar_width, context));
+        elements.extend(self.render_drop_caret(&paint.geometry, theme));
+        elements
     }
 
     /// Returns the icons that marks have in the margin left of the line numbers, over the text canvas: each in the middle of that margin and of the row of
     /// the line in which its mark begins (DEBUGRUN-040).
     fn render_mark_icons(&self, model: &EditorModel, paint: &EditorPaint, theme: &Theme, window: &Window) -> Vec<AnyElement> {
         let geometry = &paint.geometry;
+        if !geometry.has_indicator_margin() {
+            return Vec::new();
+        }
         let side = theme.metrics.icon_size.get() * geometry.scale;
         let left = (geometry.indicator_right - side) / 2.0;
         let in_margin = self.marks.margin_icons(model, &paint.frame);
@@ -135,7 +178,7 @@ impl EditorView {
         let gap = theme.metrics.editor_line_note_gap.get() * geometry.scale;
         let notes = told.into_iter().filter_map(|(row, words)| {
             let line_end = snapshot.line_end(LineIndex::new(row.number.saturating_sub(1)))?;
-            let end_column = to_float(visual_column(&snapshot, line_end, model.settings().tab_size));
+            let end_column = to_float(visual_column(&snapshot, line_end, model.settings().column_layout()));
             let left = geometry.x_of_column(end_column, self.scroll_left) - geometry.text_left + gap;
             let selector = format!("editor-line-note-{}", row.number);
             let note = div().debug_selector(move || selector).absolute().left(px(left)).top(px(row.top)).h(px(geometry.line_height));
@@ -159,7 +202,11 @@ impl EditorView {
         let metrics = &theme.metrics;
         let display = model.outlining().display_map();
         let triangle_height = metrics.editor_change_mark_triangle_height.get() * geometry.scale;
-        let marks = self.change_tracking.frame_marks(model, frame, geometry, self.scroll_top, triangle_height);
+        let marks = if geometry.has_selection_margin() {
+            self.change_tracking.frame_marks(model, frame, geometry, self.scroll_top, triangle_height)
+        } else {
+            Vec::new()
+        };
         let layout = ScrollBarLayout { rows: display.row_count().max(1), visible, track, minimum: metrics.editor_change_mark_scroll_min_height.get() };
         let scroll_bar = self.change_tracking.scroll_bar_marks(display, model.snapshot().line_count(), layout);
         let tooltips = change_mark_tooltips(&marks, geometry);
@@ -171,7 +218,7 @@ impl EditorView {
     /// text of either pane gives the editor the keyboard focus, and the keys are bound in the same contexts whichever pane the focus came through.
     fn render_text_container(
         &mut self,
-        paint: EditorPaint,
+        paint: Rc<EditorPaint>,
         scroll_bar_width: f32,
         mark_tooltips: Vec<AnyElement>,
         icons: Vec<AnyElement>,
@@ -209,6 +256,7 @@ impl EditorView {
     pub(crate) fn render_pane(&mut self, theme: &Theme, window: &mut Window, context: &mut Context<'_, Self>) -> Vec<AnyElement> {
         let mut pane = vec![self.render_text_area(theme, window, context)];
         self.place_horizontal_scroll_bar(theme, window);
+        self.follow_selection_count(theme, window);
         if let Some(model) = self.model() {
             pane.extend(self.render_bars(model, theme, window, context));
         }
@@ -299,7 +347,8 @@ impl EditorView {
     }
 
     /// Returns the room the bottom bar has for the horizontal scroll bar. It depends on the width of the editor only, never on the text, so that the scroll bar
-    /// does not jump while the user types: the caret position counts as wide as [`WIDEST_CARET_POSITION`] (EDITOR-039).
+    /// does not jump while the user types or selects: the caret position counts as wide as [`WIDEST_CARET_POSITION`] (EDITOR-039), and what is there only for a
+    /// while, how much is selected and that typing overwrites, does not count (SELCOUNT-003).
     fn room_in_bottom_bar(&self, model: &EditorModel, theme: &Theme, window: &Window) -> f32 {
         let metrics = &theme.metrics;
         let width = self
@@ -308,9 +357,15 @@ impl EditorView {
             .map_or_else(|| f32::from(window.viewport_size().width), |bounds| f32::from(bounds.size.width) + metrics.editor_scroll_bar_width.get());
         let text = |text: &str| f32::from(text_width(window, theme, text));
         let boxed = |item: &str| text(item) + 2.0 * (metrics.editor_bottom_bar_item_padding.get() + 1.0);
-        let items =
-            metrics.zoom_box_width.get() + text(WIDEST_CARET_POSITION) + boxed(model.settings().indentation.short_name()) + boxed(model.line_ending().name());
-        width - items - 4.0 * metrics.editor_bottom_bar_gap.get()
+        let gap = metrics.editor_bottom_bar_gap.get();
+        let items = [
+            (EditorSwitch::ShowCaretPosition, text(WIDEST_CARET_POSITION)),
+            (EditorSwitch::ShowIndentation, boxed(model.settings().indentation.short_name())),
+            (EditorSwitch::ShowLineEndings, boxed(model.line_ending().name())),
+        ];
+        let context: f32 =
+            items.into_iter().filter(|(item, _)| self.followed_settings.shows_in_bottom_bar(*item)).map(|(_, item_width)| item_width + gap).sum();
+        width - metrics.zoom_box_width.get() - gap - context
     }
 
     /// Decides whether the horizontal scroll bar is in this frame, where, and how much room the caret position beside it takes (EDITOR-039, EDITOR-136).
@@ -319,8 +374,9 @@ impl EditorView {
         let room = self.room_in_bottom_bar(model, theme, window);
         let is_shown = self.needs_horizontal_scroll_bar(model, self.scroll_left);
         let (line_count, widest_columns) = (model.snapshot().line_count(), model.widest_columns());
+        self.bottom_bar_room = room;
         self.horizontal_scroll_bar.draw(is_shown, room, &theme.metrics);
-        self.caret_position_room.fit(line_count, widest_columns, theme, window);
+        self.caret_position_room.fit(longest_caret_position(line_count, widest_columns), theme, window);
     }
 
     /// Returns what is under the text: the horizontal scroll bar, while it is shown, in a row of its own when the setting or the room says so, and the bottom
@@ -344,19 +400,10 @@ impl EditorView {
         vec![row.into_any_element(), self.render_bottom_bar(empty(), model, theme, window, context)]
     }
 
-    /// Returns the bottom bar with `middle` between its left items and the caret position.
+    /// Returns the bottom bar with `middle` between its left items and those that tell about the text.
     fn render_bottom_bar(&self, middle: AnyElement, model: &EditorModel, theme: &Theme, window: &Window, context: &mut Context<'_, Self>) -> AnyElement {
         let colors = &theme.colors;
         let metrics = &theme.metrics;
-        let position = caret_position_text(model.caret_line().get().saturating_add(1), model.caret_character_column().saturating_add(1));
-        let boxed = |text: &'static str| {
-            div()
-                .px(to_pixels(metrics.editor_bottom_bar_item_padding))
-                .border_1()
-                .border_color(to_color(colors.zoom_box_border))
-                .text_color(to_color(colors.editor_bottom_bar_text))
-                .child(text)
-        };
         // An embedded editor zooms with the wheel and the commands, and has no zoom box (PEEK-005).
         let zoom_box = (!self.embedding.is_inside()).then(|| {
             div()
@@ -392,10 +439,39 @@ impl EditorView {
             .text_color(to_color(colors.editor_bottom_bar_text))
             .children(zoom_box)
             .child(middle)
-            .child(div().debug_selector(|| "editor-caret-position".to_owned()).min_w(self.caret_position_room.width()).flex().justify_end().child(position))
-            .child(boxed(model.settings().indentation.short_name()))
-            .child(boxed(model.line_ending().name()))
+            .children(self.render_editing_context(model, theme, window))
             .into_any_element()
+    }
+
+    /// Returns the items at the right end of the bottom bar that the settings ask for: the caret position, what typing does, the indentation and the line
+    /// ending (EDITOR-041).
+    fn render_editing_context(&self, model: &EditorModel, theme: &Theme, window: &Window) -> Vec<AnyElement> {
+        let shows = |item: EditorSwitch| self.followed_settings.shows_in_bottom_bar(item);
+        let boxed = |selector: &'static str, text: &'static str| {
+            div()
+                .debug_selector(move || selector.to_owned())
+                .px(to_pixels(theme.metrics.editor_bottom_bar_item_padding))
+                .border_1()
+                .border_color(to_color(theme.colors.zoom_box_border))
+                .text_color(to_color(theme.colors.editor_bottom_bar_text))
+                .child(text)
+                .into_any_element()
+        };
+        let position = shows(EditorSwitch::ShowCaretPosition).then(|| {
+            let text = caret_position_text(model.caret_line().get().saturating_add(1), model.caret_character_column().saturating_add(1));
+            div()
+                .debug_selector(|| "editor-caret-position".to_owned())
+                .min_w(self.caret_position_room.width())
+                .flex()
+                .justify_end()
+                .child(text)
+                .into_any_element()
+        });
+        let selection_count = self.render_selection_count(model, theme, window);
+        let typing_mode = self.render_typing_mode(theme, window);
+        let indentation = shows(EditorSwitch::ShowIndentation).then(|| boxed("editor-indentation", model.settings().indentation.short_name()));
+        let line_ending = shows(EditorSwitch::ShowLineEndings).then(|| boxed("editor-line-ending", model.line_ending().name()));
+        selection_count.into_iter().chain(position).chain(typing_mode).chain(indentation).chain(line_ending).collect()
     }
 
     /// Opens the zoom list under the zoom box (EDITOR-042).
@@ -458,9 +534,12 @@ impl Render for EditorView {
         let completion_list = self.render_completion_list(&theme, window, context);
         let information = self.render_information(&theme, window, context);
         let inheritance_menu = self.inheritance_menu.as_ref().map(|(popup, _)| popup.clone());
-        root.children(navigation_bar)
+        let text_drag = self.render_text_drag(&theme, window, context);
+        self.with_drag_keys(root, context)
+            .children(navigation_bar)
             .children(panes)
             .children(self.render_split_drag(context))
+            .children(text_drag)
             .children(self.render_embedded_drag(context))
             .children(self.zoom_menu.as_ref().map(|(popup, _)| popup.clone()))
             .children(self.context_menu.as_ref().map(|(popup, _)| popup.clone()))
@@ -473,7 +552,7 @@ impl Render for EditorView {
 
 /// Returns the canvas that paints the text area from `paint`, records where the text area is in `recorded`, and shows
 /// the text pointer over the text but not over the margins (EDITOR-059).
-fn text_canvas(paint: EditorPaint, recorded: Rc<Cell<Option<Bounds<Pixels>>>>, scroll_bar_width: f32) -> impl IntoElement {
+fn text_canvas(paint: Rc<EditorPaint>, recorded: Rc<Cell<Option<Bounds<Pixels>>>>, scroll_bar_width: f32) -> impl IntoElement {
     let text_left = paint.geometry.text_left;
     let (view, watched_view) = (paint.view.clone(), paint.is_pane_with_focus.then(|| paint.view.clone()));
     let (hint_tops, hint_height) = (paint.frame.hints.iter().map(|hint| hint.top).collect::<Vec<f32>>(), paint.geometry.hint_height);

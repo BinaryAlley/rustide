@@ -12,14 +12,14 @@ use gpui::{
 };
 use rustide_editor::{DisplayRow, EditorModel, EditorSettings, RegionIndex, Selection};
 use rustide_platform::{PathDestination, is_same_path};
-use rustide_text::{Bias, ByteOffset, LineEnding, LineIndex, TextEncoding, TextSnapshot, TextVersion};
+use rustide_text::{Bias, ByteOffset, EncodingDetection, LineEnding, LineIndex, TextEncoding, TextSnapshot, TextVersion};
 use rustide_theme::{Theme, ThemeMetrics};
 use rustide_user_interface::{ActiveTheme, DocumentView as _, DocumentVisibility, FileAccess, TextSurfaceFocus, open_document, to_color};
 use rustide_workspace::SourcePosition;
 
 use crate::{
     EditorView,
-    editor_geometry::{EditorGeometry, rows_to_hold, to_float},
+    editor_geometry::{EditorGeometry, RowSize, rows_to_hold, to_float},
     editor_view::STRUCTURE_DELAY,
     embedded_drag::EmbeddedEdges,
     kept_view::KeptView,
@@ -153,6 +153,8 @@ pub(crate) struct FollowedText {
     snapshot: TextSnapshot,
     /// What the file is written like.
     written_as: (TextEncoding, LineEnding),
+    /// How the encoding of the file was found.
+    detection: Option<EncodingDetection>,
     /// The document's settings.
     settings: EditorSettings,
     /// Where the document's path was found to lead.
@@ -273,7 +275,7 @@ impl EditorView {
         let visibility = self.visibility();
         let model = self.model_mut()?;
         let line = embedded.line.min(model.snapshot().last_line());
-        model.set_row_gap(Some((line, rows_to_hold(embedded.height, &metrics, model.zoom()))));
+        model.set_row_gap(Some((line, rows_to_hold(embedded.height, &metrics, RowSize::of(model)))));
         if let Some(before) = self.embedding.slot.take().filter(|before| before.embedded.editor != embedded.editor) {
             before.embedded.editor.update(context, |view, view_context| view.set_visibility(DocumentVisibility::Hidden, view_context));
         }
@@ -387,6 +389,7 @@ impl EditorView {
             is_document: !self.embedding.is_inside(),
             snapshot: model.snapshot(),
             written_as,
+            detection: self.detection,
             settings: *model.settings(),
             destination: self.path_destination().cloned(),
             language_document,
@@ -418,6 +421,7 @@ impl EditorView {
     /// must be allowed to see the file; otherwise the editor says why not.
     pub(crate) fn follow(&mut self, text: FollowedText, context: &mut Context<'_, Self>) {
         self.stop_loading();
+        self.detection = text.detection;
         let refusal = self.embedding.access().and_then(|access| access.check(self.file_path(), text.destination.as_ref()).err());
         let subscriptions = text.source.upgrade().map(|source| {
             [
@@ -609,17 +613,24 @@ impl EditorView {
         self.fit_embedded(metrics);
     }
 
-    /// Keeps the room of the embedded editor as many rows high as its height takes at the zoom of this editor (PEEK-004), which in a split editor is the
-    /// zoom of the pane that shows the embedded editor (SPLIT-022).
+    /// Keeps the room of the embedded editor as many rows high as its height takes at the line spacing and the zoom of this editor (PEEK-004), which in a split
+    /// editor is the zoom of the pane that shows the embedded editor (SPLIT-022).
     pub(crate) fn fit_embedded(&mut self, metrics: &ThemeMetrics) {
         let Some(height) = self.embedding.slot.as_ref().map(|slot| slot.embedded.height) else { return };
-        let Some(zoom) = self.zoom_of_embedded_pane() else { return };
+        let Some(size) = self.row_size_of_embedded_pane() else { return };
         let Ok(model) = self.model_mut() else { return };
-        let rows = rows_to_hold(height, metrics, zoom);
+        let rows = rows_to_hold(height, metrics, size);
         if let Some((line, _)) = model.row_gap().filter(|(_, known)| *known != rows) {
             model.set_row_gap(Some((line, rows)));
             self.follow_rows();
         }
+    }
+
+    /// Returns the top and the height of the room between the rows for the embedded editor, from the top of the text area, wherever the view is scrolled.
+    pub(crate) fn embedded_room(&self, geometry: &EditorGeometry) -> Option<(f32, f32)> {
+        let display = self.model()?.outlining().display_map();
+        let gap = display.gap()?;
+        Some((geometry.y_of_shown_row(display, gap.row, self.scroll_top) + geometry.line_height, to_float(gap.rows) * geometry.line_height))
     }
 
     /// Returns the embedded editor with its strip, where its room is, and what keeps the pointer in the margins beside it from reaching the rows. Nothing
@@ -632,11 +643,8 @@ impl EditorView {
         window: &mut Window,
         context: &mut Context<'_, Self>,
     ) -> Vec<AnyElement> {
-        let (Some(slot), Some(model)) = (self.embedding.slot.as_ref(), self.model()) else { return Vec::new() };
-        let display = model.outlining().display_map();
-        let Some(gap) = display.gap() else { return Vec::new() };
-        let top = geometry.y_of_shown_row(display, gap.row, self.scroll_top) + geometry.line_height;
-        let height = to_float(gap.rows) * geometry.line_height;
+        let Some(slot) = self.embedding.slot.as_ref() else { return Vec::new() };
+        let Some((top, height)) = self.embedded_room(geometry) else { return Vec::new() };
         let view_height = self.text_bounds.get().map_or(f32::INFINITY, |bounds| f32::from(bounds.size.height));
         if top + height <= 0.0 || top >= view_height {
             return Vec::new();

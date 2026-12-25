@@ -100,7 +100,7 @@ const SUBMENU_ROWS: [(&str, &[Row]); 8] = [
             Row::Runs("edit.expand-selection-to-containing-block", "Expand Selection to Containing Block", Some("Shift+Alt+]"), None),
             Row::Runs("edit.expand-selection", "Expand Selection", Some("Shift+Alt+="), None),
             Row::Runs("edit.contract-selection", "Contract Selection", Some("Shift+Alt+-"), None),
-            Row::Red("edit.view-white-space", "View White Space", Some("Ctrl+E, S"), None),
+            Row::Runs("edit.view-white-space", "View White Space", Some("Ctrl+E, S"), None),
             Row::Red("edit.word-wrap", "Word Wrap", Some("Ctrl+E, W"), None),
             Row::Runs("edit.incremental-search", "Incremental Search", Some("Ctrl+I"), None),
             Row::Runs("edit.toggle-line-comment", "Toggle Line Comment", Some("Ctrl+/"), None),

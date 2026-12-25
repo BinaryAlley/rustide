@@ -34,39 +34,41 @@ A setting that depends on one whose behavior is missing has no row of its own; i
 |---|---|---|---|---|---|---|---|
 | Editor | Font | [Environment > Fonts and Colors](pages/environment.md), OPTENV-007 | EDITOR-026 | Cascadia Mono | Cascadia Mono | fixed in the spec | — |
 | Editor | Font size | [Environment > Fonts and Colors](pages/environment.md), OPTENV-007 | EDITOR-026 | 10 | 10 | fixed in the spec | — |
-| Editor | Drag and drop text editing | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | — | — | on | behavior missing | out of scope in text-editor.md |
-| Editor | Select subword on double click | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-060 | off | off | fixed in the spec | — |
-| Editor | Cut or Copy the current line without selection | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-071 | on | on | fixed in the spec | — |
+| Editor | Drag and drop text editing | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | TEXTDRAG-043 | on | on | setting exists | `editor.drag-and-drop-text-editing` |
+| Editor | Select subword on double click | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-060 | off | off | setting exists | `editor.select-subword-on-double-click` |
+| Editor | Cut or Copy the current line without selection | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-071 | on | on | setting exists | `editor.cut-or-copy-line-without-selection` |
 | Editor | Apply Cut or Copy to blank lines when there is no selection | [Text Editor > All Languages > General](pages/text-editor.md), OPTEDITOR-007 | EDITOR-071 | on | on | fixed in the spec | for each language |
-| Editor | Automatic delimiter highlighting | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | — | — | on | behavior missing | — |
-| Editor | Track changes | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-007 | on | on | fixed in the spec | — |
-| Editor | Tracking mode | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-007, EDITOR-133 to EDITOR-135 | Git changes | Git changes | fixed in the spec | `editor.change-tracking-mode`; until the Git feature reads committed files, compares with the saved file and says so |
-| Editor | Auto-detect UTF-8 encoding without signature | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | — | — | on | behavior missing | text-editor.md puts detecting encodings out of scope |
+| Editor | Automatic delimiter highlighting | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | BRACKET-010 to BRACKET-015, BRACKET-030 | on | on | setting exists | `editor.automatic-delimiter-highlighting` |
+| Editor | Track changes | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-007 | on | on | setting exists | `editor.track-changes` |
+| Editor | Tracking mode | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-007, EDITOR-133 to EDITOR-135 | Git changes | Git changes | setting exists | `editor.change-tracking-mode` |
+| Editor | Auto-detect UTF-8 encoding without signature | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | ENCODING-002 | on | on | setting exists | `editor.auto-detect-utf8-encoding` |
 | Editor | Follow project coding conventions | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | — | — | on | behavior missing | the project's `.editorconfig` |
-| Editor | Sticky scroll | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | — | — | off | behavior missing | out of scope in text-editor.md |
-| Editor | View whitespace | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | MENUBAR-031 | — | off | behavior missing | the menu row exists and is red |
-| Editor | View bidirectional text control characters | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | — | — | on | behavior missing | protects against code that looks like something else |
-| Editor | View zero-width characters | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | — | — | off | behavior missing | — |
-| Editor | Automatically surround selections when typing quotes or brackets | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-124 | on | on | fixed in the spec | — |
-| Editor | Selection margin | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-009 | on | on | fixed in the spec | — |
-| Editor | Indicator margin | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-003 | on | on | fixed in the spec | — |
-| Editor | Highlight current line | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-032 | on | on | fixed in the spec | — |
-| Editor | Show structure guide lines | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-020 | on | on | fixed in the spec | — |
+| Editor | Sticky scroll | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | STICKY-030 | off | off | setting exists | `editor.sticky-scroll` |
+| Editor | Maximum sticky lines | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | STICKY-031 | 5 | 5 | setting exists | `editor.maximum-sticky-lines` |
+| Editor | When number of scopes exceeds the maximum | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | STICKY-032 | Prefer inner scopes | Prefer inner scopes | setting exists | `editor.sticky-lines-to-prefer` |
+| Editor | View whitespace | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | INVISCHAR-001 to INVISCHAR-004 | off | off | setting exists | `editor.view-white-space`; also the menu row of MENUBAR-031 |
+| Editor | View bidirectional text control characters | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | INVISCHAR-010 to INVISCHAR-013 | on | on | setting exists | `editor.view-bidirectional-control-characters`; protects against code that looks like something else |
+| Editor | View zero-width characters | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | INVISCHAR-020, INVISCHAR-021 | off | off | setting exists | `editor.view-zero-width-characters` |
+| Editor | Automatically surround selections when typing quotes or brackets | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-124 | on | on | setting exists | `editor.surround-selections` |
+| Editor | Selection margin | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-009 | on | on | setting exists | `editor.selection-margin` |
+| Editor | Indicator margin | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-003 | on | on | setting exists | `editor.indicator-margin` |
+| Editor | Highlight current line | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-032 | on | on | setting exists | `editor.highlight-current-line` |
+| Editor | Show structure guide lines | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-020 | on | on | setting exists | `editor.show-structure-guide-lines` |
 | Editor | Show guides for declaration level constructs | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | EDITOR-020 | on | on | fixed in the spec | — |
 | Editor | Show guides for code level constructs | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | EDITOR-020 | on | on | fixed in the spec | — |
 | Editor | Show guides for comments and preprocessor regions | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | EDITOR-020 | off | off | fixed in the spec | — |
 | Editor | Show selection matches | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | SYMHIGH-021 | on | on | setting exists | `editor.show-selection-matches` |
 | Editor | Enable mouse click to perform Go to Definition | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | GODEF-007 | on | on | setting exists | `editor.enable-go-to-definition-on-click` |
-| Editor | Use modifier key for mouse-click navigation | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | GODEF-007 | Ctrl | Ctrl | setting exists | `editor.go-to-definition-click-modifier`; not on its page yet, which can use the list control now (OPTENV-024, OPTIONS-079) |
+| Editor | Use modifier key for mouse-click navigation | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | GODEF-007 | Ctrl | Ctrl | setting exists | `editor.go-to-definition-click-modifier` |
 | Editor | Open definition in peek view | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | PEEK-014 | off | off | setting exists | `editor.open-definition-in-peek-view` |
 | Editor | Show file health indicator | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-045 | on | on | fixed in the spec | shown only once there are diagnostics |
-| Editor | Line spacing | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-026 | 1.0 | 1.0 | fixed in the spec | other values are out of scope in text-editor.md |
-| Editor | Show editing context in the editor | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-041 | on | on | fixed in the spec | — |
-| Editor | Line/Col | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-046 | on | on | fixed in the spec | — |
-| Editor | Selections | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | — | — | on | behavior missing | out of scope in text-editor.md |
-| Editor | Insert/Overwrite | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | — | — | on | behavior missing | out of scope in text-editor.md |
-| Editor | Tab/Space | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-047 | on | on | fixed in the spec | — |
-| Editor | Line endings | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-048 | on | on | fixed in the spec | — |
+| Editor | Line spacing | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | LINESPACE-001 | 1.0 | 1.0 | setting exists | `editor.line-spacing` |
+| Editor | Show editing context in the editor | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-041 | on | on | setting exists | `editor.show-editing-context` |
+| Editor | Line/Col | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-046 | on | on | setting exists | `editor.show-caret-position` |
+| Editor | Selections | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | SELCOUNT-006 | on | on | setting exists | `editor.show-selection-count` |
+| Editor | Insert/Overwrite | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | OVERWRITE-031 | on | on | setting exists | `editor.show-typing-mode` |
+| Editor | Tab/Space | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-047 | on | on | setting exists | `editor.show-indentation` |
+| Editor | Line endings | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-048 | on | on | setting exists | `editor.show-line-endings` |
 | Editor | Use box selection | [Text Editor > Advanced](pages/text-editor.md), OPTEDITOR-002 | EDITOR-103 | off | off | fixed in the spec | what it does when on was not observed |
 | Editor | Use adaptive formatting | [Text Editor > Advanced](pages/text-editor.md), OPTEDITOR-002 | EDITOR-067 | on | on | fixed in the spec | the file's own kind of indentation is used |
 | Editor | Copy rich text on copy/cut | [Text Editor > Advanced](pages/text-editor.md), OPTEDITOR-002 | — | — | on | behavior missing | — |
@@ -125,13 +127,13 @@ A setting that depends on one whose behavior is missing has no row of its own; i
 | Completion list | Show completion list (in regular expressions) | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | COMPLETION-182 | on | on | fixed in the spec | `csharp.show-completion-in-regular-expressions`; the language host does not offer the items yet |
 | Coloring | Color Theme | [Environment > General](pages/environment.md), OPTENV-001 | OPTIONS-075 | Dark | Dark | fixed in the spec | only one theme exists |
 | Coloring | Item foreground, item background, Bold (for each display item) | [Environment > Fonts and Colors](pages/environment.md), OPTENV-007 | SYNTAX-001 | from the theme | from the theme | fixed in the spec | — |
-| Coloring | Enable brace pair colorization | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | THEMEDARK-069 | off | off | fixed in the spec | — |
-| Coloring | Colorize regular expressions | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | SYNTAX-070 | on | on | fixed in the spec | — |
-| Coloring | Colorize JSON strings | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | SYNTAX-071 | on | on | fixed in the spec | — |
+| Coloring | Enable brace pair colorization | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | BRACKET-020 to BRACKET-023, BRACKET-030 | off | off | setting exists | `editor.brace-pair-colorization` |
+| Coloring | Colorize regular expressions | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | SYNTAX-070, SYNTAX-091 | on | on | fixed in the spec | `csharp.colorize-regular-expressions` |
+| Coloring | Colorize JSON strings | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | SYNTAX-071, SYNTAX-091 | on | on | fixed in the spec | `csharp.colorize-json-strings` |
 | Coloring | Strike out obsolete symbols | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | SYNTAX-073 | on | on | fixed in the spec | `csharp.strike-out-obsolete-symbols`; the language host does not report obsolete names yet |
-| Coloring | Fade out unused usings | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | — | — | on | behavior missing | syntax-coloring.md asks for a capture |
-| Coloring | Fade out unused members | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | — | — | on | behavior missing | as above |
-| Coloring | Fade out unreachable code | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | — | — | on | behavior missing | as above |
+| Coloring | Fade out unused usings | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | SYNTAX-089 | on | on | fixed in the spec | `csharp.fade-out-unused-usings` |
+| Coloring | Fade out unused members | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | — | — | on | behavior missing | not observed; in the not-implemented red (SYNTAX-089) |
+| Coloring | Fade out unreachable code | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | SYNTAX-089 | on | on | fixed in the spec | `csharp.fade-out-unreachable-code` |
 | Tabs | Set tab layout | [Environment > Tabs and Windows](pages/environment.md), OPTENV-014 | DOCWELL-001 | Top | Top | fixed in the spec | tabs at the left or right are out of scope |
 | Tabs | Insert new tabs to the right of existing tabs | [Environment > Tabs and Windows](pages/environment.md), OPTENV-014 | DOCWELL-004 | off | off | setting exists | `document-well.insert-new-tabs-to-the-right` |
 | Tabs | Show tabs in multiple rows | [Environment > Tabs and Windows](pages/environment.md), OPTENV-014 | DOCWELL-034 | off, then as chosen last | off | fixed in the spec | the spec asks for it to be remembered (OPTIONS-079) |
@@ -187,7 +189,7 @@ A setting that depends on one whose behavior is missing has no row of its own; i
 | File operations | Enable namespace update when moving files | [Projects and Solutions > General](pages/projects-and-solutions.md), OPTPROJ-001 | FILEOP-128 | on | on | fixed in the spec | — |
 | File operations | Prompt to update namespace when moving files | [Projects and Solutions > General](pages/projects-and-solutions.md), OPTPROJ-001 | FILEOP-128 | off | off | fixed in the spec | — |
 | File operations | Namespace declarations | [Text Editor > C# > Code Style > General](pages/text-editor-csharp.md), OPTCSHARP-005 | FILEOP-029 | file-scoped | Block scoped | fixed in the spec | **differs from the value seen**; file-scoped is the operator's decision |
-| Language services | Show error squiggles | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | ERRORLIST-050 | — | on | behavior missing | — |
+| Language services | Show error squiggles | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | DIAG-035 | on | on | setting exists | `editor.show-error-squiggles` |
 | Language services | Run background code analysis for | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | ERRORLIST-050 | not given | Current document | behavior missing | — |
 | Language services | Show compiler errors and warnings for | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | ERRORLIST-050 | not given | Open documents | behavior missing | — |
 | Language services | Source generator execution | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | — | — | Balanced | behavior missing | decides when code of the solution's generators runs |

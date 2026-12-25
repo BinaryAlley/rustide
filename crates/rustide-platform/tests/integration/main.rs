@@ -14,6 +14,7 @@ mod hidden_folder;
 mod named_files;
 mod process_tree;
 mod recycle_bin;
+mod system_code_page;
 mod taskbar_progress;
 mod unfinished_saves;
 mod watched_folders;

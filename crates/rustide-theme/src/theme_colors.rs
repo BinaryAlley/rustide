@@ -188,6 +188,18 @@ pub struct ThemeColors {
     pub document_tab_list_text: ThemeColor,
     /// Editor text without coloring (THEMEDARK-050).
     pub editor_text: ThemeColor,
+    /// How opaque the text of unnecessary code is, from 0 to 255, whatever its color (THEMEDARK-550).
+    pub faded_text_opacity: u8,
+    /// The dots and arrows of visible white space (THEMEDARK-595).
+    pub white_space_mark: ThemeColor,
+    /// The code of a character that cannot be seen, and the box around it (THEMEDARK-596).
+    pub character_placeholder: ThemeColor,
+    /// The wavy line under an error (THEMEDARK-590).
+    pub error_line: ThemeColor,
+    /// The wavy line under a warning (THEMEDARK-591).
+    pub warning_line: ThemeColor,
+    /// The wavy line under a message (THEMEDARK-592).
+    pub message_line: ThemeColor,
     /// Line numbers (THEMEDARK-051).
     pub line_number: ThemeColor,
     /// The caret line's number (THEMEDARK-051).
@@ -208,6 +220,8 @@ pub struct ThemeColors {
     pub selection_fill: ThemeColor,
     /// The caret (THEMEDARK-057; the capture is likely darkened, so a lighter value).
     pub caret: ThemeColor,
+    /// The caret over the character that typing would replace, while overwriting (THEMEDARK-580).
+    pub overwrite_caret: ThemeColor,
     /// The fill of a collapsed region's row (THEMEDARK-058).
     pub collapsed_row_fill: ThemeColor,
     /// The border of a collapsed region's box (THEMEDARK-058).
@@ -254,6 +268,12 @@ pub struct ThemeColors {
     pub selected_text_match: ThemeColor,
     /// The mark of such a place in the vertical scroll bar (THEMEDARK-332).
     pub selected_text_match_scroll_bar: ThemeColor,
+    /// The mark behind the bracket at the caret and its partner (THEMEDARK-562).
+    pub matching_bracket: ThemeColor,
+    /// The border of that mark (THEMEDARK-562).
+    pub matching_bracket_border: ThemeColor,
+    /// The brackets by how many pairs are around them, the first color again after the last (THEMEDARK-563).
+    pub bracket_levels: [ThemeColor; 4],
     /// The mark behind a match of a search in the Output window (QUICKFIND-036).
     pub output_find_match: ThemeColor,
     /// The mark behind the match there that is selected, in place of [`Self::output_find_match`] (QUICKFIND-036).
@@ -645,6 +665,8 @@ pub struct ThemeColors {
     pub embedded_editor_surface: ThemeColor,
     /// The lines that close an embedded editor at the top and at the bottom (THEMEDARK-401).
     pub embedded_editor_frame: ThemeColor,
+    /// The line below the sticky lines at the top of an editor (THEMEDARK-560).
+    pub sticky_lines_border: ThemeColor,
     /// The fill of the file tab of the peek view (THEMEDARK-402).
     pub peek_tab_fill: ThemeColor,
     /// The text of the file tab of the peek view (THEMEDARK-402).

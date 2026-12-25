@@ -39,4 +39,6 @@ pub enum InformationSectionKind {
     Remarks,
     /// Anything else, such as what it returns and whether it may be null (SYMINFO-012).
     More,
+    /// An error, a warning or a message about the name, which the editor adds behind everything that a language service tells (DIAG-030).
+    Diagnostic,
 }

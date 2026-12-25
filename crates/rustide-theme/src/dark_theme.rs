@@ -119,6 +119,12 @@ const fn dark_colors() -> ThemeColors {
         document_tab_list_shadow: ThemeColor::rgb(0x16, 0x16, 0x16),
         document_tab_list_text: ThemeColor::rgb(0xD6, 0xD6, 0xD6),
         editor_text: ThemeColor::rgb(0xDC, 0xDC, 0xDC),
+        faded_text_opacity: 0xAB,
+        white_space_mark: ThemeColor::rgb(0x5A, 0x5A, 0x5A),
+        character_placeholder: ThemeColor::rgb(0xD7, 0xA6, 0x5A),
+        error_line: ThemeColor::rgb(0xFB, 0x3E, 0x37),
+        warning_line: ThemeColor::rgb(0x95, 0xDA, 0x7C),
+        message_line: ThemeColor::rgb(0x51, 0xB4, 0xFF),
         line_number: ThemeColor::rgb(0x8A, 0x8A, 0x8A),
         line_number_current: ThemeColor::rgb(0xE0, 0xE0, 0xE0),
         indicator_margin: ThemeColor::rgb(0x33, 0x33, 0x33),
@@ -129,6 +135,7 @@ const fn dark_colors() -> ThemeColors {
         caret_line_border: ThemeColor::rgb(0x46, 0x46, 0x46),
         selection_fill: ThemeColor::rgb(0x26, 0x4F, 0x78),
         caret: ThemeColor::rgb(0xDC, 0xDC, 0xDC),
+        overwrite_caret: ThemeColor::rgba(0xDC, 0xDC, 0xDC, 0x73), // THEMEDARK-580
         collapsed_row_fill: ThemeColor::rgb(0x23, 0x23, 0x23),
         collapsed_box_border: ThemeColor::rgb(0x74, 0x74, 0x74),
         collapsed_box_text: ThemeColor::rgb(0x80, 0x80, 0x80),
@@ -143,15 +150,24 @@ const fn dark_colors() -> ThemeColors {
         zoom_box_border: ThemeColor::rgb(0x42, 0x42, 0x42),
         editor_bottom_bar_text: ThemeColor::rgb(0xF6, 0xF6, 0xF6),
         scroll_bar_caret_mark: ThemeColor::rgb(0xDC, 0xDC, 0xDC),
-        find_match: ThemeColor::rgba(0x77, 0x38, 0x00, 0xCC),                   // THEMEDARK-324, 80% of 255
-        find_match_scroll_bar: ThemeColor::rgb(0x77, 0x38, 0x00),               // THEMEDARK-325
-        find_match_selected: ThemeColor::rgb(0x26, 0x4F, 0x78),                 // THEMEDARK-326
-        symbol_definition: ThemeColor::rgb(0x40, 0x6F, 0x11),                   // THEMEDARK-329
-        symbol_definition_border: ThemeColor::rgb(0x7C, 0x97, 0x61),            // THEMEDARK-329
-        symbol_reference: ThemeColor::rgb(0x11, 0x3D, 0x6F),                    // THEMEDARK-330
-        symbol_reference_border: ThemeColor::rgb(0x53, 0x72, 0x94),             // THEMEDARK-330
-        selected_text_match: ThemeColor::rgba(0x3D, 0x3D, 0x3D, 0xCC),          // THEMEDARK-331, 80% of 255
-        selected_text_match_scroll_bar: ThemeColor::rgb(0xB2, 0xB2, 0xB2),      // THEMEDARK-332
+        find_match: ThemeColor::rgba(0x77, 0x38, 0x00, 0xCC),              // THEMEDARK-324, 80% of 255
+        find_match_scroll_bar: ThemeColor::rgb(0x77, 0x38, 0x00),          // THEMEDARK-325
+        find_match_selected: ThemeColor::rgb(0x26, 0x4F, 0x78),            // THEMEDARK-326
+        symbol_definition: ThemeColor::rgb(0x40, 0x6F, 0x11),              // THEMEDARK-329
+        symbol_definition_border: ThemeColor::rgb(0x7C, 0x97, 0x61),       // THEMEDARK-329
+        symbol_reference: ThemeColor::rgb(0x11, 0x3D, 0x6F),               // THEMEDARK-330
+        symbol_reference_border: ThemeColor::rgb(0x53, 0x72, 0x94),        // THEMEDARK-330
+        selected_text_match: ThemeColor::rgba(0x3D, 0x3D, 0x3D, 0xCC),     // THEMEDARK-331, 80% of 255
+        selected_text_match_scroll_bar: ThemeColor::rgb(0xB2, 0xB2, 0xB2), // THEMEDARK-332
+        matching_bracket: ThemeColor::rgb(0x4B, 0x4B, 0x4B),               // THEMEDARK-562
+        matching_bracket_border: ThemeColor::rgb(0x8C, 0x8C, 0x8C),        // THEMEDARK-562
+        // THEMEDARK-563
+        bracket_levels: [
+            ThemeColor::rgb(0xFF, 0xC8, 0x3D),
+            ThemeColor::rgb(0xE0, 0x60, 0xFF),
+            ThemeColor::rgb(0x7C, 0xE0, 0x3A),
+            ThemeColor::rgb(0x00, 0xD7, 0xFF),
+        ],
         output_find_match: ThemeColor::rgb(0x9E, 0x72, 0x25),                   // QUICKFIND-036
         output_find_match_selected: ThemeColor::rgb(0x0E, 0x2E, 0x66),          // QUICKFIND-036, chosen so that the text can be read
         searched_area: ThemeColor::rgba(0x0F, 0x20, 0x2D, 0xCC),                // THEMEDARK-328, 80% of 255
@@ -346,6 +362,7 @@ const fn dark_colors() -> ThemeColors {
         navigation_scroll_arrow: ThemeColor::rgb(0x99, 0x99, 0x99),             // THEMEDARK-335, THEMEDARK-017
         embedded_editor_surface: ThemeColor::rgb(0x00, 0x1F, 0x33),             // THEMEDARK-400
         embedded_editor_frame: ThemeColor::rgb(0x00, 0x7A, 0xCC),               // THEMEDARK-401
+        sticky_lines_border: ThemeColor::rgb(0x3D, 0x3D, 0x3D),                 // THEMEDARK-560
         peek_tab_fill: ThemeColor::rgb(0x3D, 0x3D, 0x3D),                       // THEMEDARK-402
         peek_tab_text: ThemeColor::rgb(0xFA, 0xFA, 0xFA),                       // THEMEDARK-402
         peek_dot: ThemeColor::rgb(0x66, 0x66, 0x66),                            // THEMEDARK-403
@@ -500,7 +517,10 @@ const fn dark_metrics() -> ThemeMetrics {
         zoom_box_width: LogicalPixels::new(60.0),
         editor_guide_dash: LogicalPixels::new(4.0),
         editor_guide_gap: LogicalPixels::new(2.0),
+        editor_space_dot: LogicalPixels::new(2.0),
+        editor_tab_arrow_head: LogicalPixels::new(3.0),
         editor_caret_width: LogicalPixels::new(1.0),
+        editor_diagnostic_line_thickness: LogicalPixels::new(1.0),
         editor_caret_line_border: LogicalPixels::new(2.0),
         editor_line_height: LogicalPixels::new(17.0),
         editor_reference_hint_height: LogicalPixels::new(12.75),
@@ -965,6 +985,7 @@ const fn dark_metrics() -> ThemeMetrics {
         navigation_list_scroll_arrow_height: LogicalPixels::new(5.0),
         navigation_list_scroll_arrow_inset: LogicalPixels::new(6.0),
         embedded_editor_frame: LogicalPixels::new(1.0),
+        sticky_lines_border: LogicalPixels::new(1.0),
         peek_view_height: LogicalPixels::new(366.0),
         peek_strip_height: LogicalPixels::new(21.0),
         peek_tab_text_inset: LogicalPixels::new(4.0),

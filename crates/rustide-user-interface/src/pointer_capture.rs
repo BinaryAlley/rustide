@@ -29,7 +29,7 @@ pub fn pointer_capture(
 }
 
 /// Returns the element of [`pointer_capture`] for a drag that Esc takes back: `on_escape` is called then in place of `on_up`.
-pub(crate) fn cancellable_pointer_capture(
+pub fn cancellable_pointer_capture(
     on_move: impl Fn(&MouseMoveEvent, &mut Window, &mut App) + 'static,
     on_up: impl Fn(&MouseUpEvent, &mut Window, &mut App) + 'static,
     on_escape: impl Fn(&mut Window, &mut App) + 'static,

@@ -13,7 +13,7 @@ use gpui::{App, AppContext as _, Context, Entity, TestAppContext};
 use rustide_commands::CommandOrigin;
 use rustide_editor::fixtures::FakeStructureProvider;
 use rustide_editor_view::{LanguageSupport, StructureProviders, register_language};
-use rustide_text::{TextSnapshot, TextVersion};
+use rustide_text::{EncodingDetection, TextSnapshot, TextVersion};
 use rustide_user_interface::{CommandDispatcher, DocumentWell, FileAccess, ListRows as _, SelectionChange, SettingsRegistry, SolutionService, StatePart};
 use rustide_workspace::{HostLaunchOptions, fixtures::SolutionOnDisk};
 use serde_json::{Value, json};
@@ -496,6 +496,7 @@ fn round_after(text: &str, is_view_same: bool) -> (TaskRows, RoundResult) {
         first_edit: 0,
         known: Arc::clone(known),
         finder: Arc::new(TokenFinder::new(&TaskTokens::DEFAULT, 0)),
+        detection: EncodingDetection::default(),
         providers: context.read(StructureProviders::now),
         agents: context.read(FileAccess::now),
         reads_everything: true,

@@ -72,10 +72,14 @@ this list (see `docs/technical/templates/RustConventions.md`).
   when its answer arrives.
 - **Syntax extension**: what a language adds to a grammar-based classifier (`SyntaxExtension`): the text the grammar
   must not see, such as preprocessor directives and inactive code, and finer spans inside the query's spans.
+- **Diagnostic**: an error, a warning or a message of the compiler about a place in a text (`Diagnostic`), drawn as a wavy
+  line. It moves along with edits until the language service has looked at the text again.
 - **Inactive code**: code that conditional compilation leaves out, shown dimmed.
 - **Display row**: a row the editor shows, counted from 0 (`DisplayRow`). Rows differ from lines where collapsed
   regions hide lines; the **display map** turns one into the other.
 - **Zoom**: how large the editor draws its text and margins, in percent of the normal size (`ZoomLevel`).
+- **Line spacing**: how high a row is, as a multiple of the height that its text needs (`LineSpacing`).
+- **Typing mode**: whether a typed character is inserted or takes the place of the one behind the caret (`TypingMode`).
 - **Step**: one thing Undo takes back and Redo makes again, with a name such as "Typing" (`UndoEntry`). Characters typed
   in one go are one step.
 - **Undo history**: the steps of one document or text field, those that can be undone and those that can be redone

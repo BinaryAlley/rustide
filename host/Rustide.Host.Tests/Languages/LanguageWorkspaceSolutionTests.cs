@@ -68,7 +68,7 @@ public sealed class LanguageWorkspaceSolutionTests : IDisposable
         // Assert
         Assert.True(changed);
         string after = Before + "internal sealed class Other(Shelf shelf);\n";
-        ClassifyOutcome outcome = await _workspace.ClassifyAsync(_solution.UseDocumentPath, 2, 0, (uint)after.Length, TestContext.Current.CancellationToken);
+        ClassifyOutcome outcome = await _workspace.ClassifyAsync(_solution.UseDocumentPath, 2, 0, (uint)after.Length, true, true, TestContext.Current.CancellationToken);
         Assert.Equal("type.class", ClassifiedText.ClassificationOf(ClassifiedText.RangesOf(outcome), after, "(Shelf shelf)", "Shelf"));
     }
 
@@ -118,7 +118,7 @@ public sealed class LanguageWorkspaceSolutionTests : IDisposable
     private async Task<string?> ClassificationOfAsync(ulong version, string context, string piece)
     {
         string text = SampleSolution.UseDocumentText;
-        ClassifyOutcome outcome = await _workspace.ClassifyAsync(_solution.UseDocumentPath, version, 0, (uint)text.Length, TestContext.Current.CancellationToken);
+        ClassifyOutcome outcome = await _workspace.ClassifyAsync(_solution.UseDocumentPath, version, 0, (uint)text.Length, true, true, TestContext.Current.CancellationToken);
         return ClassifiedText.ClassificationOf(ClassifiedText.RangesOf(outcome), text, context, piece);
     }
 }

@@ -8,7 +8,7 @@ use std::{
 
 use rustide_platform::is_hidden_folder;
 use rustide_testkit::link_folder;
-use rustide_text::TextEncoding;
+use rustide_text::{ByteOffset, EncodingDetection, TextEdit, TextEncoding};
 use tempfile::TempDir;
 
 use crate::{FileChange, KnownText, SolutionSaves, TextFileError};
@@ -127,4 +127,51 @@ fn change_when_the_file_holds_another_text_should_leave_it_alone() {
     assert_eq!(changed, Err(TextFileError::Changed { path: path.clone() }));
     assert_eq!(fs::read_to_string(path).ok().as_deref(), Some("old"));
     assert_eq!(names_in(&shop), ["notes.txt"]);
+}
+
+/// Covers ENCODING-022: the option was switched between finding the text and changing it, one way or the other.
+#[test]
+fn change_when_the_text_was_read_with_the_other_option_should_change_that_text() {
+    // Arrange
+    let (_folder, shop) = folder_with_shop().expect("the files can be written");
+    let path = shop.join("notes.txt");
+    let detection = EncodingDetection::new(TextEncoding::of_code_page(1252), true);
+    let edits = [TextEdit::insert(ByteOffset::new(0), "x")];
+    let cases = [(detection, "\u{c3}\u{a9}"), (detection.switched(), "\u{e9}"), (detection, "\u{e9}")];
+
+    for (now, found) in cases {
+        fs::write(&path, [0xC3, 0xA9]).expect("the file can be written");
+        let saves = SolutionSaves::default().with_detection(now);
+        let expected = KnownText::of(found);
+
+        // Act
+        let (checked, changed) = (saves.check(&path, &expected), saves.change(&path, &[FileChange { expected: &expected, edits: &edits }]));
+
+        // Assert
+        assert_eq!((checked, changed), (Ok(()), Ok(())), "{found}");
+        assert_eq!(fs::read(&path).ok(), Some(vec![b'x', 0xC3, 0xA9]), "{found}");
+    }
+}
+
+/// Covers ENCODING-011 and ENCODING-022: a file that is not open keeps its encoding, and stays as it was when the new text does not fit in it.
+#[test]
+fn change_when_the_file_is_in_the_code_page_should_keep_it_or_refuse() {
+    // Arrange
+    let (_folder, shop) = folder_with_shop().expect("the files can be written");
+    let path = shop.join("notes.txt");
+    let saves = SolutionSaves::default().with_detection(EncodingDetection::new(TextEncoding::of_code_page(1252), true));
+    let expected = KnownText::of("caf\u{e9}");
+    let cases = [("\u{fc}", Ok(()), b"\xFCcaf\xE9".as_slice()), ("\u{4e2d}", Err("windows-1252 has no character '\u{4e2d}', which is in line 1"), b"caf\xE9")];
+
+    for (inserted, outcome, bytes) in cases {
+        fs::write(&path, b"caf\xE9").expect("the file can be written");
+        let edits = [TextEdit::insert(ByteOffset::new(0), inserted)];
+
+        // Act
+        let changed = saves.change(&path, &[FileChange { expected: &expected, edits: &edits }]);
+
+        // Assert
+        assert_eq!(changed.map_err(|error| error.reason()), outcome.map_err(str::to_owned));
+        assert_eq!(fs::read(&path).ok().as_deref(), Some(bytes));
+    }
 }

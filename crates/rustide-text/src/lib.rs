@@ -2,10 +2,12 @@
 
 mod bias;
 mod byte_offset;
+mod code_page;
 mod compared_row;
 mod edit_composition;
 mod edited_text;
 mod edits_between;
+mod encoding_detection;
 mod error;
 mod line_comparison;
 mod line_ending;
@@ -22,10 +24,12 @@ mod text_version;
 
 pub use bias::Bias;
 pub use byte_offset::ByteOffset;
+pub use code_page::CodePage;
 pub use compared_row::ComparedRow;
 pub use edit_composition::compose_edits;
 pub use edited_text::EditedText;
 pub use edits_between::edits_between;
+pub use encoding_detection::EncodingDetection;
 pub use error::TextError;
 pub use line_comparison::LineComparison;
 pub use line_ending::LineEnding;

@@ -9,7 +9,7 @@ use rustide_theme::ThemeMetrics;
 
 use crate::{
     EditorView,
-    editor_geometry::{EditorGeometry, hint_height_in_rows},
+    editor_geometry::{EditorGeometry, RowSize, hint_height_in_rows},
 };
 
 /// The row at the top of the view.
@@ -32,6 +32,8 @@ pub(crate) struct ScrolledView<'model> {
     pub(crate) hint_height: f32,
     /// How many rows a page moves in the view.
     pub(crate) page_rows: usize,
+    /// How many whole rows fit in the view.
+    pub(crate) whole_rows: usize,
 }
 
 impl ScrolledView<'_> {
@@ -75,7 +77,7 @@ impl EditorView {
     /// Returns what the view shows that the editor's own fields are about, with `model`, which is the editor's.
     pub(crate) fn own_view<'model>(&self, model: &'model EditorModel) -> ScrolledView<'model> {
         let display = model.outlining().display_map();
-        ScrolledView { display, scroll_top: self.scroll_top, hint_height: self.hint_height, page_rows: self.page_rows() }
+        ScrolledView { display, scroll_top: self.scroll_top, hint_height: self.hint_height, page_rows: self.page_rows(), whole_rows: self.whole_rows() }
     }
 
     /// Returns what each view of the text shows, the one that the editor's own fields are about first: whatever is worked out for the lines in view is
@@ -154,10 +156,11 @@ impl EditorView {
         }
     }
 
-    /// Takes over how high a hint is at the zoom, which is a whole number of pixels, with `metrics` of the theme, and keeps the row at the top there.
+    /// Takes over how high a hint is at the zoom and the line spacing, which is a whole number of pixels, with `metrics` of the theme, and keeps the row at the
+    /// top there.
     pub(crate) fn follow_hint_height(&mut self, metrics: &ThemeMetrics) {
-        let zoom = self.model().map_or(ZoomLevel::NORMAL, EditorModel::zoom);
-        self.hint_height = hint_height_in_rows(metrics, zoom);
+        let size = self.model().map_or_else(|| RowSize::from(ZoomLevel::NORMAL), RowSize::of);
+        self.hint_height = hint_height_in_rows(metrics, size);
         self.follow_rows();
     }
 

@@ -182,7 +182,7 @@ pub(crate) fn text_of(file: &FileToSearch, access: &SearchAccess, edited_files: 
         if let Some(text) = in_the_editor {
             return CurrentText { text: FileText::Text(text.to_text()), first_edit, destination };
         }
-        let read = FileText::read(path);
+        let read = FileText::read(path, access.detection());
         // When somebody edited the file meanwhile, nobody knows whether the edit is in what was read.
         if edited_files.get(&file.key).map(|known| known.first_edit) == first_edit {
             return CurrentText { text: read, first_edit, destination };

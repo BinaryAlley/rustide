@@ -35,7 +35,13 @@ fn register_text_editor_when_called_should_register_its_settings() {
 
     // Assert
     let registered = fixture.setting_names();
-    for name in ["editor.horizontal-scroll-bar-location", "completion-list.default-mode", "completion-list.last-mode"] {
+    for name in [
+        "editor.horizontal-scroll-bar-location",
+        "editor.line-spacing",
+        "completion-list.default-mode",
+        "completion-list.last-mode",
+        "editor.auto-detect-utf8-encoding",
+    ] {
         assert!(registered.contains(&name), "{name} is registered with a description: {registered:?}");
     }
 }

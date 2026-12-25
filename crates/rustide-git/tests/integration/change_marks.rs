@@ -8,8 +8,10 @@ use rustide_git::{
     fixtures::{RepositorySnapshotFixture, RepositorySnapshotOverrides, TestRepository},
 };
 use rustide_testkit::Override;
-use rustide_text::{TextSnapshot, TextVersion};
-use rustide_user_interface::{ChangeMarkKind, ChangeMarkProvider, ChangeMarks, ChangeMarksReading, MAXIMUM_CHANGE_MARK_BYTES};
+use rustide_text::{TextEncoding, TextSnapshot, TextVersion};
+use rustide_user_interface::{
+    ChangeMarkKind, ChangeMarkProvider, ChangeMarks, ChangeMarksReading, DETECT_UTF8, MAXIMUM_CHANGE_MARK_BYTES, SettingsRegistry, SystemEncoding,
+};
 
 use crate::git_shell::{GitShell, work_folder, work_path};
 
@@ -113,6 +115,36 @@ fn change_marks_when_the_committed_file_has_a_byte_order_mark_should_compare_the
 
     // Assert
     assert_eq!(reading, ChangeMarksReading::Marks { version: TextVersion::new(1), changes: Vec::new() });
+}
+
+/// Covers ENCODING-020: the committed version is read as the editor reads the file, also after the user turned the detection off or on.
+#[test]
+fn change_marks_when_the_committed_file_is_in_the_code_page_should_compare_the_text_that_the_editor_shows() {
+    // Arrange
+    let repository = TestRepository::new().expect("git works");
+    fs::write(repository.path("Old.txt"), b"caf\xE9\n").expect("the file is written");
+    fs::write(repository.path("New.txt"), b"caf\xC3\xA9\n").expect("the file is written");
+    repository.git(["add", "--all"]).expect("the files are staged");
+    repository.git(["commit", "--quiet", "--message", "encodings"]).expect("the files are committed");
+    let shell = shell_with_repository(&repository).expect("the shell reads the repository");
+    let choose = |detects_utf8: bool| {
+        shell.context.update(|app| {
+            SystemEncoding::set(app, TextEncoding::of_code_page(1252));
+            SettingsRegistry::set(app, &DETECT_UTF8, detects_utf8);
+        });
+        shell.context.run_until_parked();
+    };
+    let unchanged = ChangeMarksReading::Marks { version: TextVersion::new(1), changes: Vec::new() };
+
+    for (detects_utf8, shown) in [(false, "caf\u{c3}\u{a9}\n"), (true, "caf\u{e9}\n")] {
+        // Act
+        choose(detects_utf8);
+        let old = reading_of(&shell, &repository.path("Old.txt"), "caf\u{e9}\n").expect("the provider answers");
+        let new = reading_of(&shell, &repository.path("New.txt"), shown).expect("the provider answers");
+
+        // Assert
+        assert_eq!((&old, &new), (&unchanged, &unchanged), "detection {detects_utf8}");
+    }
 }
 
 /// Covers GITLINK-034 and EDITOR-134: a file whose committed version Git cannot give as text within the size marks cover has no committed version.
