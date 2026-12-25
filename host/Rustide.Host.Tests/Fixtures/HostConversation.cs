@@ -70,8 +70,8 @@ internal sealed class HostConversation : IAsyncDisposable
         _fromHost.Dispose();
     }
 
-    // Waiting for a message that never comes ends as a failure. No test asserts how long anything takes.
-    private async Task<(string Type, JsonNode Body)> ReceiveNextAsync()
+    /// <summary>Waits for the next message, whatever its type is. Waiting for one that never comes ends as a failure. No test asserts how long anything takes.</summary>
+    public async Task<(string Type, JsonNode Body)> ReceiveNextAsync()
     {
         string? line = await _fromHost.ReadLineAsync(TestContext.Current.CancellationToken).AsTask().WaitAsync(TimeSpan.FromMinutes(1)).ConfigureAwait(false);
         Assert.NotNull(line);
