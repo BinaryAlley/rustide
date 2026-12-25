@@ -12,6 +12,7 @@ use rustide_workspace::LanguageHostClient;
 
 use crate::{
     CSharpClassifier, CSharpLanguageService,
+    automatic_formatting::{AutomaticFormatting, register_automatic_formatting},
     csharp_indentation::CSharpIndentationProvider,
     csharp_new_file::csharp_new_file,
     csharp_structure::CSharpStructureProvider,
@@ -38,7 +39,8 @@ const CSHARP_BRACKET_PAIRS: &[BracketPair] = &[
 /// `{` on a line of its own (EDITOR-127). A new file ending in `.cs` gets its namespace and a type named after it (FILEOP-026), in the form that the setting
 /// `csharp.namespace-declarations` chooses. Its declarations are the blocks that a search can be limited to (QUICKFIND-038).
 /// With a language host, the settings `csharp.colorize-regular-expressions` and `csharp.colorize-json-strings` choose which languages inside of strings are
-/// colored (SYNTAX-091).
+/// colored (SYNTAX-091), and the settings on the page Text Editor > C# > Code Style > Formatting > General of the options window what is formatted while the
+/// user types (FORMAT-010).
 ///
 /// # Errors
 ///
@@ -82,22 +84,28 @@ pub fn register_csharp(app: &mut App) -> Result<(), SyntaxError> {
 
 /// Returns the language service over `host`, which colors regular expressions and JSON in strings as the settings say that are registered with it. When these
 /// change, the language service says something else about the same text, so all colors are asked for anew (SYNTAX-091).
+/// What it formats without being asked follows its own settings, which are registered here too, with their page of the options window.
 fn language_service(host: LanguageHostClient, app: &mut App) -> Arc<dyn LanguageService> {
     for setting in [&COLORIZE_REGULAR_EXPRESSIONS, &COLORIZE_JSON_STRINGS] {
         if let Err(name) = SettingsRegistry::register(app, setting) {
             tracing::debug!(name, "the C# language service is created again");
         }
     }
-    let coloring = Arc::new(EmbeddedColoring::default());
+    if let Err(error) = register_automatic_formatting(app) {
+        tracing::debug!(%error, "the C# language service is created again");
+    }
+    let (coloring, formatting) = (Arc::new(EmbeddedColoring::default()), Arc::new(AutomaticFormatting::default()));
     coloring.follow_settings(app);
-    let followed = Arc::clone(&coloring);
+    formatting.follow_settings(app);
+    let (followed, followed_formatting) = (Arc::clone(&coloring), Arc::clone(&formatting));
     app.observe_global::<SettingsRegistry>(move |settings_app| {
+        followed_formatting.follow_settings(settings_app);
         if followed.follow_settings(settings_app) {
             LanguageKnowledge::mark_changed(settings_app);
         }
     })
     .detach();
-    Arc::new(CSharpLanguageService::with_coloring(host, coloring))
+    Arc::new(CSharpLanguageService::with_settings(host, coloring, formatting))
 }
 
 /// Returns what is in a new C# file at `place`, as the user's settings say.

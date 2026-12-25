@@ -1376,7 +1376,7 @@ impl EditorModel {
         if change.edits.is_empty() || !change.changes_text {
             return Ok(());
         }
-        self.take_over(change, |edits, _, offset| place_beside(edits, offset))?;
+        self.take_over(change, |made, _, offset| place_beside(made, offset))?;
         Ok(())
     }
 

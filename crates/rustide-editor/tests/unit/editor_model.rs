@@ -3780,7 +3780,7 @@ fn put_formatting_when_undone_should_bring_back_the_text_and_the_caret_in_one_st
     // Arrange
     let mut editor = model("a=1");
     editor.set_selection(caret(1));
-    let prepare = |editor: &EditorModel, edits| editor.text_to_change().change(edits).expect("the edits are valid");
+    let prepare = |document: &EditorModel, edits| document.text_to_change().change(edits).expect("the edits are valid");
     let nothing = prepare(&editor, Vec::new());
     let outdated = prepare(&editor, vec![replacing(1, 1, " ")]);
 

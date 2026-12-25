@@ -250,23 +250,23 @@ that. Each page is built in a round of its own. How to read the tables is explai
 
 **Proposal:** keep.
 
-- **OPTCSHARP-006** (stage: its own round) — Below the text and link of OPTCSHARP-005, the page holds these settings.
-  Rustide does not format code yet; COMPLETION-066 expects the second one:
+- **OPTCSHARP-006** — Below the text and link of OPTCSHARP-005, the page holds these settings. What they do is FORMAT-010:
 
   | Group | Label | Kind | Value seen | Choices, limits, dependence | Rustide today |
   |---|---|---|---|---|---|
-  | General | Automatically format when typing | check box | on | — | not decided |
-  | General | ↳ Automatically format statement on ; | check box | on | depends on the one above (inferred) | planned as on (COMPLETION-066) |
-  | General | ↳ Automatically format block on } | check box | on | as above | not decided |
-  | General | Automatically format on return | check box | on | — | not decided |
-  | General | Automatically format on paste | check box | on | — | not decided |
+  | General | Automatically format when typing | check box | on | — | `csharp.format-when-typing` |
+  | General | ↳ Automatically format statement on ; | check box | on | depends on the one above (inferred) | `csharp.format-statement-on-semicolon` |
+  | General | ↳ Automatically format block on } | check box | on | as above | `csharp.format-block-on-closing-brace` |
+  | General | Automatically format on return | check box | on | — | `csharp.format-on-return` |
+  | General | Automatically format on paste | check box | on | — | `csharp.format-on-paste` |
 
 ### Text Editor > C# > Code Style > Formatting > Indentation
 
 **Proposal:** keep.
 
 - **OPTCSHARP-007** (stage: its own round) — Below the text and link of OPTCSHARP-005, the page has a list of settings
-  over an example that shows the selected one (a new kind of control). Rustide does not format code yet:
+  over an example that shows the selected one (a new kind of control). Until the page exists, code is formatted with the
+  values below (FORMAT-009):
 
   | Group | Label | Kind | Value seen |
   |---|---|---|---|
