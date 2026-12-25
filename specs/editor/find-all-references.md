@@ -83,7 +83,8 @@ Each requirement names its source: **observed**, **documented** (public document
   Searching one method does not find the uses of its overloads (observed).
 - **FINDREF-011** — **The code around a result** (observed). While the pointer rests on a result's row, a box shows the line
   with up to three lines before and after it, in the editor's font and colors, the found name marked. It stands below the
-  pointer, and goes when the pointer leaves the row. For a heading no box shows (inferred).
+  pointer, and goes when the pointer leaves the row. For a heading no box shows (inferred). The lines are those of the open
+  document, or of the file on the disk when it is not open; when neither can be read no box shows (decision, 2026-12-25).
 - **FINDREF-012** — **Nothing found** (observed). For a symbol without uses the list has a heading "Not applicable (1)", below
   it, with an information icon and folded away, "Symbols without references (1)", and in that a row that names the symbol. For a
   caret on no symbol the window opens as well, named "Find References", with a row that says so. Rustide opens the window with
@@ -99,12 +100,15 @@ Each requirement names its source: **observed**, **documented** (public document
   keys moves nothing (observed for the project; decision for the definition).
 - **FINDREF-014** — **Enter or a double click** on a result does the same and moves the focus into the document, which gets an
   ordinary tab (observed). On a definition's heading they go to the declaration (observed for the double click); on a
-  project's heading they fold it (GODEF-004). A click on the arrow of a definition's heading folds that one (observed).
+  project's heading they fold it (GODEF-004). A click on the arrow of a definition's heading folds that one (observed), and so
+  does one on the arrow of a project's heading (decision, 2026-12-25). A definition of a library has no declaration to go to, and
+  the status bar says so (decision, 2026-12-25).
 - **FINDREF-015** — **F8 and Shift+F8** (observed) go to the next and previous row wherever the focus is, move the selection of
   the list along, and put the focus into the document. They stop at the results and at the headings of definitions, where they
   go to the declaration, and pass over the headings of projects. They belong to the list that was used last: after a click into
   the Error List they go through the errors (observed; FINDFILES-035). At the end they begin again at the other end (decision,
-  as FINDFILES-035).
+  as FINDFILES-035). A search uses its list, and so does a click into it. Only the keys go to the list that was used last: the
+  commands of each list always act on their own (decision, 2026-12-25).
 - **FINDREF-016** — **After an edit** the rows keep pointing at their place, as FINDFILES-039; the list is not searched again by
   itself (decision).
 
@@ -124,9 +128,14 @@ Each requirement names its source: **observed**, **documented** (public document
 
   Copy and the two buttons for locations, the scope, Group by with the first three choices, "No Grouping" and "Project only"
   come first; the choices with containing types and paths may stay red (decision; AGENTS.md rule 30).
+  - Copy needs a selected result; the headings among the selected rows are left out. The documents of the scopes are followed: a
+    scope shows other results when another document becomes active, opens, closes or changes (decision, 2026-12-25).
+  - For implementations Group by has "No Grouping" and "Project only", since they have no definitions (decision, 2026-12-25).
 - **FINDREF-018** — **Keep Results** (observed). The button stays pressed for this window, and the next search opens another
   window with its own results. The new window opened below the documents, docked, although the first one was hidden at the edge.
-  Limits are those of FINDFILES-073 (decision).
+  Limits are those of FINDFILES-073 (decision). The commands act on the window that was used last. The state
+  `symbol-results.windows` lists the windows, and the command `symbol-results.show-window` shows one of them by its number
+  (decision, 2026-12-25).
 - **FINDREF-019** — **Search box** (observed). What is typed filters the list while typing, without regard to capitals, by the
   code and the file (seen: "mark" leaves the lines of `Market.cs`, one of which does not have the word in its code); it looks in
   all columns (inferred). Headings without results go, the others count what is left. Esc or the cross in the box empties
@@ -135,7 +144,8 @@ Each requirement names its source: **observed**, **documented** (public document
   To Previous Location (Shift+F8), Go To Next Location (F8), as FINDFILES-040.
 - **FINDREF-021** — **Settings** (decision). Group by is remembered between runs, one for references and one for
   implementations (`references.grouping`, `project-then-definition` by default); the scope begins as "Entire solution" with
-  every search. No row of `specs/options/` belongs to this feature.
+  every search. No row of `specs/options/` belongs to this feature. The setting for implementations is
+  `implementations.grouping`, `project-only` by default (decision, 2026-12-25).
 - **FINDREF-022** — **Automation** (decision; AGENTS.md rules 22, 61 and 62). `edit.find-all-references` takes the optional
   `path` of GODEF-001. The state is `symbol-results.window` (GODEF-014), which gets for this feature: what was searched
   (`references` or `implementations`), whether a search runs, the definitions with their numbers, and for each place its
@@ -144,6 +154,10 @@ Each requirement names its source: **observed**, **documented** (public document
   - The names of the new fields (decision, 2026-12-25): `searched`, `isSearching`, `hasMore`, `problem` (the sentence when the search failed or did not finish) and `definitions` with
     `number`, `code`, `codeParts`, `locationCount` and, with a place, `path`, `line` and `column`; a place gets `definition`, `kind`, `codeStart` and `codeEnd`. When there is more, the window says in a line
     below the results that only the first 100,000 are shown.
+  - Every group has an `id`, which the arguments of `symbol-results.toggle-group` and `symbol-results.select` take: the name of
+    the project, `definition 3`, or `Orchard.App > definition 3` for a definition in a project; its `level` begins at 0. The
+    places of references stand in the order in which they were found, whatever the list sorts by, and `isShown` says of each
+    whether the scope and the search box leave it in the list (decision, 2026-12-25).
   - **What an agent reads of a search**, also of a person's (decision, 2026-12-25): places outside the folders that it may read are left out, and every number counts only what this agent is told. A definition
     whose file is outside is told without `path`, `line` and `column`, and only when a place of it is told; when it is the one that was searched and nothing of it is told, only the name of the symbol is.
 - **FINDREF-023** — **Other ways here** (decision). A click on a reference hint keeps its own list (REFHINT-050).
