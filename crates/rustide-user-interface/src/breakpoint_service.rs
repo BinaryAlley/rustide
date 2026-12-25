@@ -12,7 +12,7 @@ use std::{
 
 use gpui::{App, AppContext as _, Context, Entity, Global, Subscription, Task};
 use rustide_debug_adapter::SourceFile;
-use rustide_platform::{PathDestination, is_same_path};
+use rustide_platform::PathDestination;
 use rustide_workspace::{
     Breakpoint, BreakpointBinding, BreakpointGroups, BreakpointId, BreakpointSettings, BreakpointSettingsError, DocumentEdit, EditLog, KeptBreakpoints,
     LineBreakpoint, SourcePosition, add_label, has_label, would_wait_for_itself,
@@ -20,7 +20,9 @@ use rustide_workspace::{
 
 use crate::{
     DebugService, DocumentEdits, DocumentEditsEvent, ExitWork, FileAccess, ListedBreakpoint, RegistrationError, RenamedFiles, SolutionService, StatusMessage,
-    breakpoint_store::BreakpointStore, register_exit_work,
+    breakpoint_store::BreakpointStore,
+    register_exit_work,
+    unsaved_breakpoints::{LeftBreakpoints, as_in_documents, as_in_files, have_unsaved_edits, is_in, move_breakpoints},
 };
 
 /// The longest time that an exiting Rustide waits for the file of the breakpoints.
@@ -60,8 +62,8 @@ impl Global for MainBreakpoints {}
 /// - Breakpoints follow every edit of an open document by themselves, and go back when the document is closed without saving (BREAKPOINT-018). They follow a
 ///   file that is renamed in Rustide.
 /// - They belong to the open solution: they come with it and go with it, and the service keeps them in the user's own file (BREAKPOINT-017). While they are
-///   read, the list is empty, and what the user sets meanwhile stays. When they cannot be read, the status bar says so once, the file stays as it is, and
-///   they are read again until they can be.
+///   read, the list is empty, and what the user sets meanwhile stays. When they cannot be read, the status bar says so once, the file stays as it is, and they
+///   are read again until they can be.
 /// - Nothing waits: the debugger and the disk answer later, and the observers are told then (AGENTS.md rule 24).
 ///
 /// # What a feature must do
@@ -91,6 +93,8 @@ pub struct BreakpointService {
     store: Option<BreakpointStore>,
     /// Whether a breakpoint has moved since they were written.
     has_moved: bool,
+    /// The breakpoints of closed solutions whose documents have edits that are not saved.
+    left: Vec<LeftBreakpoints>,
     /// The edits that are not in a file yet, and those since the session began.
     edits: EditLog,
     /// What is known of the debugging session, while there is one.
@@ -149,6 +153,7 @@ impl BreakpointService {
                 solution_path: None,
                 store,
                 has_moved: false,
+                left: Vec::new(),
                 edits: EditLog::default(),
                 session: None,
                 reading: None,
@@ -392,6 +397,7 @@ impl BreakpointService {
         self.sort();
         added
     }
+
     /// Returns those of `listed` as a file keeps them, where one that waits names the other by its place among them, counted from one. One that waits for a
     /// breakpoint that is not among them waits for none.
     fn as_kept(listed: &[&ListedBreakpoint]) -> KeptBreakpoints {
@@ -473,32 +479,68 @@ impl BreakpointService {
         if self.reading.is_none()
             && let (Some(store), Some(solution_path)) = (&self.store, &self.solution_path)
         {
-            store.write(solution_path.clone(), self.to_keep());
+            store.write(solution_path.clone(), Self::to_keep(&self.breakpoints, &self.groups));
         }
     }
 
-    /// Returns all breakpoints and groups as the file keeps them.
-    fn to_keep(&self) -> KeptBreakpoints {
+    /// Returns all of `breakpoints` and `groups` as the file keeps them.
+    fn to_keep(breakpoints: &[ListedBreakpoint], groups: &BreakpointGroups) -> KeptBreakpoints {
         // In the order in which they were set, which the numbers have again when they are read.
-        let mut listed: Vec<&ListedBreakpoint> = self.breakpoints.iter().collect();
+        let mut listed: Vec<&ListedBreakpoint> = breakpoints.iter().collect();
         listed.sort_unstable_by_key(|one| one.id);
-        KeptBreakpoints { groups: self.groups.clone(), ..Self::as_kept(&listed) }
+        KeptBreakpoints { groups: groups.clone(), ..Self::as_kept(&listed) }
     }
 
-    /// Keeps what is not kept yet, because the solution is about to close or Rustide to end. While the kept breakpoints are not known, what was set is added
-    /// to them.
-    fn keep_at_end(&mut self) {
-        if self.reading.is_none() {
-            self.write_if_moved();
-        } else if let (Some(store), Some(solution_path)) = (&self.store, &self.solution_path)
-            && !(self.breakpoints.is_empty() && self.groups.is_empty())
-        {
-            store.add(solution_path.clone(), self.to_keep());
+    /// Keeps where the breakpoints stand in the files on the disk, because the solution is about to close or Rustide to end, and what is not saved can be
+    /// thrown away. While the kept breakpoints are not known, what was set is added to them.
+    fn keep_at_end(&self) {
+        let (Some(store), Some(solution_path)) = (&self.store, &self.solution_path) else { return };
+        let kept = || Self::to_keep(&as_in_files(&self.breakpoints, &self.edits), &self.groups);
+        if self.reading.is_some() {
+            if !(self.breakpoints.is_empty() && self.groups.is_empty()) {
+                store.add(solution_path.clone(), kept());
+            }
+        } else if self.has_moved || have_unsaved_edits(&self.breakpoints, &self.edits) {
+            store.write(solution_path.clone(), kept());
         }
+    }
+
+    /// Takes the breakpoints of the open solution away once they are kept. They go on following their text while a document with some of them is not saved.
+    fn leave_solution(&mut self) {
+        self.keep_at_end();
+        let (breakpoints, groups) = (mem::take(&mut self.breakpoints), mem::take(&mut self.groups));
+        let is_known = self.store.is_some() && self.reading.take().is_none();
+        if let Some(solution_path) = self.solution_path.take()
+            && is_known
+            && have_unsaved_edits(&breakpoints, &self.edits)
+        {
+            self.left.push(LeftBreakpoints { solution_path, breakpoints, groups });
+        }
+    }
+
+    /// Moves the breakpoints of closed solutions in the file at `path` as `edits` do.
+    fn move_left(&mut self, path: &Path, edits: &[DocumentEdit]) {
+        for left in &mut self.left {
+            move_breakpoints(&mut left.breakpoints, path, edits);
+        }
+    }
+
+    /// Writes the breakpoints of the closed solutions that have some in the file at `path`, which was just saved.
+    fn write_left(&self, path: &Path) {
+        let Some(store) = &self.store else { return };
+        for left in self.left.iter().filter(|left| left.breakpoints.iter().any(|listed| is_in(listed, path))) {
+            store.write(left.solution_path.clone(), Self::to_keep(&as_in_files(&left.breakpoints, &self.edits), &left.groups));
+        }
+    }
+
+    /// Forgets the closed solutions whose breakpoints are kept where they stand.
+    fn forget_left(&mut self) {
+        let edits = &self.edits;
+        self.left.retain(|left| have_unsaved_edits(&left.breakpoints, edits));
     }
 
     /// Keeps what is not kept yet, and returns what ends when the file has everything.
-    fn finish(&mut self, context: &Context<'_, Self>) -> Task<Result<(), String>> {
+    fn finish(&self, context: &Context<'_, Self>) -> Task<Result<(), String>> {
         self.keep_at_end();
         let written = self.store.as_ref().map(BreakpointStore::finish);
         context.background_spawn(async move {
@@ -522,12 +564,18 @@ impl BreakpointService {
             return;
         }
         if self.solution_path.is_some() {
-            self.keep_at_end();
-            self.breakpoints.clear();
-            self.groups = BreakpointGroups::default();
+            self.leave_solution();
         }
         self.has_untold_failure = false;
+        self.has_moved = false;
         self.solution_path = path;
+        if let Some(index) = self.left.iter().position(|left| Some(&left.solution_path) == self.solution_path.as_ref()) {
+            // They are known better than from the file, which has them where they were saved.
+            let LeftBreakpoints { breakpoints, groups, .. } = self.left.remove(index);
+            self.reading = None;
+            self.take_kept(Self::to_keep(&breakpoints, &groups), context);
+            return;
+        }
         self.reading = self.store.clone().zip(self.solution_path.clone()).map(|(store, solution_path)| Self::read(store, solution_path, context));
         self.tell_debugger(context);
         context.notify();
@@ -541,7 +589,7 @@ impl BreakpointService {
             while let Ok(read) = store.read(solution_path.clone()).await {
                 let taken = service.update(task_context, |this, update_context| match read {
                     Ok(kept) => {
-                        this.take_kept(kept, update_context);
+                        this.take_kept(this.in_documents(kept), update_context);
                         true
                     }
                     Err(error) => {
@@ -570,7 +618,15 @@ impl BreakpointService {
         }
     }
 
-    /// Takes `kept`, what the file has for the open solution, beside what was set while it was read.
+    /// Returns `kept`, which the file has where the statements stand on the disk, where they stand in the open documents.
+    fn in_documents(&self, kept: KeptBreakpoints) -> KeptBreakpoints {
+        // What waits for another one names it by its place, so the places are the identifiers here.
+        let places = (1_u64..).map(BreakpointId::new);
+        let listed: Vec<ListedBreakpoint> = places.zip(kept.breakpoints).map(|(id, breakpoint)| ListedBreakpoint { id, breakpoint }).collect();
+        Self::to_keep(&as_in_documents(&listed, &self.edits), &kept.groups)
+    }
+
+    /// Takes `kept`, what is known of the open solution, beside what was set before that was known.
     fn take_kept(&mut self, kept: KeptBreakpoints, context: &mut Context<'_, Self>) {
         self.reading = None;
         let has_new = !self.breakpoints.is_empty() || !self.groups.is_empty();
@@ -578,6 +634,8 @@ impl BreakpointService {
         if has_new {
             self.write();
         }
+        // With the next save the file gets them where they stand now.
+        self.has_moved |= have_unsaved_edits(&self.breakpoints, &self.edits);
         self.follow_paths(context);
         self.tell_debugger(context);
         context.notify();
@@ -588,10 +646,13 @@ impl BreakpointService {
         match event {
             DocumentEditsEvent::Edited { path, edit, .. } => {
                 self.edits.record(path, slice::from_ref(edit));
+                self.move_left(path, slice::from_ref(edit));
                 self.move_in(path, slice::from_ref(edit), context);
             }
             DocumentEditsEvent::Saved { path, unsaved_count } => {
                 self.edits.mark_saved(path, unsaved_count);
+                self.write_left(path);
+                self.forget_left();
                 if self.session.is_none() {
                     self.edits.forget_saved_in(path, self.edits.next_number());
                 }
@@ -601,6 +662,8 @@ impl BreakpointService {
                 let before = self.edits.next_number();
                 self.edits.take_back_unsaved(path);
                 let steps: Vec<DocumentEdit> = self.edits.steps(path, before..self.edits.next_number()).collect();
+                self.move_left(path, &steps);
+                self.forget_left();
                 self.move_in(path, &steps, context);
                 if self.session.is_none() {
                     self.edits.forget_saved_in(path, self.edits.next_number());
@@ -612,25 +675,7 @@ impl BreakpointService {
 
     /// Moves the breakpoints in the file at `path` as `edits` do, one after the other. Two that come together at one place become one.
     fn move_in(&mut self, path: &Path, edits: &[DocumentEdit], context: &mut Context<'_, Self>) {
-        let mut has_changed = false;
-        self.breakpoints.retain_mut(|listed| {
-            if !is_in(listed, path) {
-                return true;
-            }
-            for edit in edits {
-                let Some(statement) = listed.breakpoint.statement_after(edit) else {
-                    has_changed = true;
-                    return false;
-                };
-                has_changed |= statement != listed.breakpoint.statement;
-                listed.breakpoint.statement = statement;
-            }
-            true
-        });
-        if has_changed {
-            self.breakpoints.dedup_by(|later, earlier| {
-                later.breakpoint.path == earlier.breakpoint.path && later.breakpoint.statement.start == earlier.breakpoint.statement.start
-            });
+        if move_breakpoints(&mut self.breakpoints, path, edits) {
             self.free_waiting();
             self.has_moved = true;
             // A breakpoint whose statement is gone is gone for the debugger too. The others keep their lines.
@@ -712,11 +757,6 @@ impl BreakpointService {
         }
         changed
     }
-}
-
-/// Returns whether the breakpoint `listed` is in the file at `path`.
-fn is_in(listed: &ListedBreakpoint, path: &Path) -> bool {
-    listed.breakpoint.path == path || is_same_path(&listed.breakpoint.path, path)
 }
 
 /// Returns the file at `path` as the debugger is told it.

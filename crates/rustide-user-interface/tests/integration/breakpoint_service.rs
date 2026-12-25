@@ -63,6 +63,15 @@ impl BreakpointShell {
         })
     }
 
+    /// Answers the open question with `answer`, if there is one.
+    fn answer_if_asked(&self, answer: &str) {
+        let question = self.shell().state("shell.question")["id"].clone();
+        if !question.is_null() {
+            self.shell().run("window.answer-question", &[("question", &question.to_string()), ("answer", answer)]);
+        }
+        self.shell().settle();
+    }
+
     /// Returns the lines that the user's own file has for the solution in `folder`, in order.
     fn kept_lines(&self, folder: &Path) -> Vec<u32> {
         let kept = BreakpointsFile::new(self.settings.path()).read(&folder.join("Sample.slnx")).unwrap_or_default();
@@ -272,6 +281,89 @@ fn follow_solution_when_it_goes_before_the_kept_ones_are_read_should_keep_what_w
         assert_eq!(closed, usize::from(command == "file.exit"), "{command}, can be read: {can_be_read}");
         assert_eq!(shell.kept_lines(folder.path()), [4, 8], "{command}, can be read: {can_be_read}");
     }
+}
+
+/// Covers BREAKPOINT-017 and BREAKPOINT-018: what is kept when Rustide exits or the solution closes is where the statements stand in the file on the disk, also
+/// for a breakpoint that was changed after the edit.
+#[test]
+fn follow_solution_when_edits_are_not_saved_should_keep_the_lines_of_the_file() {
+    for command in ["file.exit", "file.close-solution"] {
+        // Arrange
+        let shell = BreakpointShell::new().expect("the shell can be set up");
+        let folder = tempfile::tempdir().expect("a temporary folder can be created");
+        shell.shell().open_solution_in(folder.path()).expect("the solution opens");
+        let path = shell.shell().open("Cart.txt");
+        shell.set(&path, 4);
+        shell.shell().change(&path);
+        shell.shell().insert_lines(&path, 0, 2);
+
+        // Act
+        shell.set(&path, 12);
+        shell.shell().run(command, &[]);
+        shell.answer_if_asked("dont-save");
+
+        // Assert
+        assert_eq!(shell.kept_lines(folder.path()), [4, 10], "{command}");
+    }
+}
+
+/// Covers BREAKPOINT-017: a document that stays open when its solution closes puts the lines right when it is saved later, whether or not the solution is open
+/// again by then. A breakpoint in text that is in no file yet is not lost.
+#[test]
+fn follow_edits_when_a_document_is_saved_after_its_solution_closed_should_put_the_lines_right() {
+    for is_opened_again in [false, true] {
+        // Arrange
+        let shell = BreakpointShell::new().expect("the shell can be set up");
+        let folder = tempfile::tempdir().expect("a temporary folder can be created");
+        shell.shell().open_solution_in(folder.path()).expect("the solution opens");
+        let path = shell.shell().open("Cart.txt");
+        shell.set(&path, 4);
+        shell.shell().change(&path);
+        shell.shell().insert_lines(&path, 0, 2);
+        shell.set(&path, 2);
+        shell.shell().close_solution();
+        let closed = shell.kept_lines(folder.path());
+
+        // Act
+        shell.shell().insert_lines(&path, 0, 1);
+        if is_opened_again {
+            shell.shell().open_solution_in(folder.path()).expect("the solution opens");
+            shell.shell().settle();
+        }
+        let shown = shell.list();
+        shell.shell().run("file.save", &[]);
+        shell.shell().settle();
+
+        // Assert
+        let expected = if is_opened_again { vec![("Cart.txt".to_owned(), 3, true), ("Cart.txt".to_owned(), 7, true)] } else { Vec::new() };
+        assert_eq!((closed, shown), (vec![4], expected), "opened again: {is_opened_again}");
+        assert_eq!(shell.kept_lines(folder.path()), [3, 7], "opened again: {is_opened_again}");
+    }
+}
+
+/// Covers BREAKPOINT-017 and BREAKPOINT-018: a solution that opens while a document has edits that are not saved shows its breakpoints where their text is now.
+#[test]
+fn follow_solution_when_a_document_has_unsaved_edits_should_show_the_breakpoints_at_their_text() {
+    // Arrange
+    let shell = BreakpointShell::new().expect("the shell can be set up");
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let path = shell.shell().open("Cart.txt");
+    shell.shell().open_solution_in(folder.path()).expect("the solution opens");
+    shell.set(&path, 4);
+    shell.shell().close_solution();
+    shell.shell().change(&path);
+    shell.shell().insert_lines(&path, 0, 2);
+
+    // Act
+    shell.shell().open_solution_in(folder.path()).expect("the solution opens");
+    shell.shell().settle();
+    let shown = shell.list();
+    shell.shell().run("file.save", &[]);
+    shell.shell().settle();
+
+    // Assert
+    assert_eq!(shown, [("Cart.txt".to_owned(), 6, true)]);
+    assert_eq!(shell.kept_lines(folder.path()), [6]);
 }
 
 /// Covers GITCHANGES-066 for breakpoints: they stay with a file that is renamed.

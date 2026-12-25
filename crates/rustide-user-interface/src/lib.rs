@@ -301,6 +301,7 @@ mod undo_direction;
 mod undo_list_popup;
 mod undo_service;
 mod unfinished_saves;
+mod unsaved_breakpoints;
 mod utf16_offsets;
 mod value_filter_list;
 mod version_choices;
