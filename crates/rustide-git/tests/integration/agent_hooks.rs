@@ -1,6 +1,6 @@
-//! Hostile-input tests for the hooks of a repository that lie where an agent can change them (specs/git/shared-behavior.md, GITBASE-101): Git runs them for
-//! staging and checking out too, so an agent could have any program run without the permission Run Programs. Every hook of these tests only writes a file into
-//! the temporary folder around the repository.
+//! Hostile-input tests for the hooks of a repository (specs/git/shared-behavior.md, GITBASE-101): Git runs them for staging and checking out too, and they
+//! often call files of the work tree, so an agent could have any program run without the permission Run Programs. Every hook of these tests only writes a file
+//! into the temporary folder around the repository.
 
 use std::{fs, path::Path};
 
@@ -17,17 +17,35 @@ use crate::{
     untrusted_repository::{make_executable, marker_path, was_started},
 };
 
-/// What an agent is told whose Git operation could run a hook that it can change (MCPOPTIONS-043).
+/// What an agent is told whose Git operation could run a hook (MCPOPTIONS-043).
 const REFUSAL: &str = "This did not run. It needs the permission Run Programs, which is off for AI agents.";
 
 /// The hooks that Git runs for the commands of these tests.
 const HOOKS: [&str; 3] = ["post-checkout", "post-index-change", "pre-commit"];
+
+/// A hook that Git runs for none of the commands of these tests.
+const HOOK_OF_ANOTHER_COMMAND: &str = "pre-push";
 
 /// A command that has Git run one of [`HOOKS`], with the permissions that it needs anyway.
 type Case = (&'static str, &'static [&'static str]);
 
 /// The commands of these tests.
 const CASES: [Case; 3] = [("git.checkout-branch", &[]), ("git.commit-all", &[COMMIT.name]), ("git.stage", &[])];
+
+/// What lies in a folder for hooks that no agent can change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FolderContent {
+    /// All of [`HOOKS`].
+    Hooks,
+    /// Only [`HOOK_OF_ANOTHER_COMMAND`].
+    HookOfAnotherCommand,
+    /// Only the examples that Git puts there, one for each of [`HOOKS`].
+    Samples,
+    /// Nothing.
+    Nothing,
+    /// The folder itself is not there.
+    NoFolder,
+}
 
 /// Where a repository says that its hooks lie.
 #[derive(Debug, Clone, Copy)]
@@ -41,9 +59,9 @@ enum HooksPlace {
     /// In a folder of the work tree that does not exist yet, so that there is no hook either.
     NotThereYet,
     /// In Git's own data folder, as in every repository that says nothing.
-    DataFolder,
+    DataFolder(FolderContent),
     /// In a folder beside the work tree.
-    Outside,
+    Outside(FolderContent),
 }
 
 /// The places in which an agent can change a hook.
@@ -62,12 +80,24 @@ struct Effect {
     tells_refusal: [bool; 3],
 }
 
-/// Writes [`HOOKS`] into `folder`. Each leaves the file that [`was_started`] looks for.
+/// Makes `folder` anew with `content`. Each hook, and each example of one, leaves the file that [`was_started`] looks for.
 #[expect(clippy::expect_used, reason = "hooks that cannot be written must fail the test that needs them")]
-fn write_hooks(repository: &TestRepository, folder: &Path) {
+fn write_hooks(repository: &TestRepository, folder: &Path, content: FolderContent) {
+    if folder.exists() {
+        fs::remove_dir_all(folder).expect("the folder can be removed");
+    }
+    if content == FolderContent::NoFolder {
+        return;
+    }
     fs::create_dir_all(folder).expect("the folder can be made");
-    for hook in HOOKS {
-        let path = folder.join(hook);
+    let names = match content {
+        FolderContent::Hooks => HOOKS.map(str::to_owned).to_vec(),
+        FolderContent::HookOfAnotherCommand => vec![HOOK_OF_ANOTHER_COMMAND.to_owned()],
+        FolderContent::Samples => HOOKS.map(|hook| format!("{hook}.sample")).to_vec(),
+        FolderContent::Nothing | FolderContent::NoFolder => Vec::new(),
+    };
+    for name in names {
+        let path = folder.join(name);
         fs::write(&path, format!("#!/bin/sh\ntouch '{}'\n", marker_path(repository))).expect("the hook can be written");
         make_executable(&path);
     }
@@ -84,17 +114,17 @@ fn repository_with_hooks(place: HooksPlace, has_change: bool) -> TestRepository 
     let configured = match place {
         HooksPlace::WorkTree => Some("hooks".to_owned()),
         HooksPlace::WorkTreeByWholePath => Some(in_work_tree.to_string_lossy().replace('\\', "/")),
-        HooksPlace::BehindLink | HooksPlace::Outside => Some(beside.to_string_lossy().replace('\\', "/")),
+        HooksPlace::BehindLink | HooksPlace::Outside(_) => Some(beside.to_string_lossy().replace('\\', "/")),
         HooksPlace::NotThereYet => Some("later".to_owned()),
-        HooksPlace::DataFolder => None,
+        HooksPlace::DataFolder(_) => None,
     };
     match place {
         HooksPlace::WorkTree | HooksPlace::WorkTreeByWholePath | HooksPlace::BehindLink => {
-            write_hooks(&repository, &in_work_tree);
+            write_hooks(&repository, &in_work_tree, FolderContent::Hooks);
             repository.git(["add", "--all"]).expect("git works");
             repository.git(["commit", "--quiet", "--message", "hooks"]).expect("git works");
         }
-        HooksPlace::NotThereYet | HooksPlace::DataFolder | HooksPlace::Outside => {}
+        HooksPlace::NotThereYet | HooksPlace::DataFolder(_) | HooksPlace::Outside(_) => {}
     }
     repository.git(["checkout", "--quiet", "-b", "feature"]).expect("git works");
     repository.commit_file("b.txt", "b\n").expect("git works");
@@ -104,8 +134,8 @@ fn repository_with_hooks(place: HooksPlace, has_change: bool) -> TestRepository 
     }
     match place {
         HooksPlace::BehindLink => link_folder(&in_work_tree, &beside).expect("the link can be made"),
-        HooksPlace::DataFolder => write_hooks(&repository, &repository.path(".git/hooks")),
-        HooksPlace::Outside => write_hooks(&repository, &beside),
+        HooksPlace::DataFolder(content) => write_hooks(&repository, &repository.path(".git/hooks"), content),
+        HooksPlace::Outside(content) => write_hooks(&repository, &beside, content),
         HooksPlace::WorkTree | HooksPlace::WorkTreeByWholePath | HooksPlace::NotThereYet => {}
     }
     if let Some(configured) = configured {
@@ -165,6 +195,28 @@ fn effect_of(place: HooksPlace, command: &'static str, agent_permissions: Option
     }
 }
 
+/// Runs each of [`CASES`] with the hooks at each of `places`, as [`effect_of`] does with what `permissions_on` makes of the permissions that the command needs
+/// anyway, and returns those that did something else than `expected`.
+fn others_than(
+    expected: &Effect,
+    places: &[HooksPlace],
+    permissions_on: impl Fn(&[&'static str]) -> Option<Vec<&'static str>>,
+) -> Vec<(HooksPlace, &'static str, Effect)> {
+    let runs = places.iter().flat_map(|place| CASES.map(|(command, permissions)| (*place, command, permissions_on(permissions))));
+    let effects = runs.map(|(place, command, names_on)| (place, command, effect_of(place, command, names_on.as_deref())));
+    effects.filter(|(_, _, effect)| effect != expected).collect()
+}
+
+/// Returns what a command does that was refused with [`REFUSAL`] and ran nothing.
+fn refused() -> Effect {
+    Effect { result: json!("failed"), has_run_hook: false, is_unchanged: true, tells_refusal: [true; 3] }
+}
+
+/// Returns what a command does that worked where there is no hook to run.
+fn worked_without_hook() -> Effect {
+    Effect { has_run_hook: false, ..worked_with_hook() }
+}
+
 /// Returns what a command does that worked and had Git run a hook.
 fn worked_with_hook() -> Effect {
     Effect { result: json!("succeeded"), has_run_hook: true, is_unchanged: false, tells_refusal: [false; 3] }
@@ -180,8 +232,7 @@ fn commands_when_an_agent_could_change_the_hooks_should_run_nothing_and_name_run
             let effect = effect_of(place, command, Some(permissions));
 
             // Assert
-            let refused = Effect { result: json!("failed"), has_run_hook: false, is_unchanged: true, tells_refusal: [true; 3] };
-            assert_eq!(effect, refused, "case: {command}, {place:?}");
+            assert_eq!(effect, refused(), "case: {command}, {place:?}");
         }
     }
 }
@@ -213,16 +264,82 @@ fn commands_when_a_person_runs_them_should_work_and_run_the_hooks_of_the_work_tr
     }
 }
 
-/// Covers GITBASE-101: hooks in Git's own data folder and in a folder outside the agent's folders stand in the way of nothing, and they run.
+/// Covers GITBASE-101, "wherever that is, because a hook often calls files of the work tree": a hook in Git's own data folder or outside the agent's folders
+/// needs Run Programs like any other, and the refusal is told in the same three places.
 #[test]
-fn commands_when_no_agent_can_change_the_hooks_should_work_without_run_programs() {
-    for place in [HooksPlace::DataFolder, HooksPlace::Outside] {
-        for (command, permissions) in CASES {
-            // Act
-            let effect = effect_of(place, command, Some(permissions));
+fn commands_when_a_hook_lies_where_no_agent_can_change_it_should_run_nothing_and_name_run_programs() {
+    // Arrange
+    let places = [HooksPlace::DataFolder(FolderContent::Hooks), HooksPlace::Outside(FolderContent::Hooks)];
 
-            // Assert
-            assert_eq!(effect, worked_with_hook(), "case: {command}, {place:?}");
-        }
-    }
+    // Act
+    let others = others_than(&refused(), &places, |permissions| Some(permissions.to_vec()));
+
+    // Assert
+    assert!(others.is_empty(), "not refused as they should be: {others:#?}");
+}
+
+/// Covers GITBASE-101, "Any hook counts, whether or not this operation would run it".
+#[test]
+fn commands_when_the_only_hook_is_one_of_another_command_should_run_nothing_and_name_run_programs() {
+    // Arrange
+    let places = [HooksPlace::DataFolder(FolderContent::HookOfAnotherCommand), HooksPlace::Outside(FolderContent::HookOfAnotherCommand)];
+
+    // Act
+    let others = others_than(&refused(), &places, |permissions| Some(permissions.to_vec()));
+
+    // Assert
+    assert!(others.is_empty(), "not refused as they should be: {others:#?}");
+}
+
+/// Covers GITBASE-101: with Run Programs the agent's operations work and run the hooks that no agent can change too.
+#[test]
+fn commands_when_run_programs_is_on_should_run_the_hooks_that_no_agent_can_change() {
+    // Arrange
+    let places = [HooksPlace::DataFolder(FolderContent::Hooks), HooksPlace::Outside(FolderContent::Hooks)];
+
+    // Act
+    let others = others_than(&worked_with_hook(), &places, |permissions| Some(permissions.iter().copied().chain([RUN_PROGRAMS.name]).collect()));
+
+    // Assert
+    assert!(others.is_empty(), "did not work with the hooks: {others:#?}");
+}
+
+/// Covers GITBASE-101: Git's own data folder and a folder outside the agent's folders stand in the way of nothing while they hold no hook, or are not there.
+#[test]
+fn commands_when_the_folder_of_the_hooks_holds_none_should_work_without_run_programs() {
+    // Arrange
+    let contents = [FolderContent::Nothing, FolderContent::NoFolder];
+    let places: Vec<HooksPlace> = contents.into_iter().flat_map(|content| [HooksPlace::DataFolder(content), HooksPlace::Outside(content)]).collect();
+
+    // Act
+    let others = others_than(&worked_without_hook(), &places, |permissions| Some(permissions.to_vec()));
+
+    // Assert
+    assert!(others.is_empty(), "did not work: {others:#?}");
+}
+
+/// Covers GITBASE-101, "The examples that Git puts beside the hooks (`*.sample`) are no hooks".
+#[test]
+fn commands_when_the_folder_of_the_hooks_holds_only_samples_should_work_without_run_programs() {
+    // Arrange
+    let places = [HooksPlace::DataFolder(FolderContent::Samples), HooksPlace::Outside(FolderContent::Samples)];
+
+    // Act
+    let others = others_than(&worked_without_hook(), &places, |permissions| Some(permissions.to_vec()));
+
+    // Assert
+    assert!(others.is_empty(), "did not work: {others:#?}");
+}
+
+/// Covers GITBASE-101, "People are not affected", for the hooks that no agent can change: the same commands of a person work and run them.
+#[test]
+fn commands_when_a_person_runs_them_should_work_and_run_the_hooks_that_no_agent_can_change() {
+    // Arrange
+    let places = [HooksPlace::DataFolder(FolderContent::Hooks), HooksPlace::Outside(FolderContent::Hooks)];
+
+    // Act
+    let others = others_than(&worked_with_hook(), &places, |_| None);
+
+    // Assert
+    assert!(others.is_empty(), "did not work with the hooks: {others:#?}");
 }
