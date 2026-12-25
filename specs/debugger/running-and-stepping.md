@@ -881,7 +881,7 @@ runtime runs in the program before any code of the program.
   no message or not UTF-8; another version; a secret that is not known or was used; a message out of its order, a second one of
   those that come once, or one that belongs to the other side; and an end in the middle of a line.
   - **A program that writes without end** cannot fill Rustide: of screens that it has not looked at yet, Rustide keeps the newest
-    alone. The host sends a screen, never what scrolled past.
+    and at most one that was already on its way. The host sends a screen, never what scrolled past.
   - **What a screen may hold**: the last 300 lines, and of each the first 1,000 characters; Rustide drops the rest. Control
     characters and the separators of lines and paragraphs of Unicode become spaces, and marks that change the direction of the text are left out (DEBUGRUN-125). Spaces at the end
     of a line and empty lines at the end of the screen are left out. In the window itself all shows as the console shows it.

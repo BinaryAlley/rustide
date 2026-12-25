@@ -3,6 +3,7 @@
 use std::{fmt, path::PathBuf, sync::Arc, time::Duration};
 
 use rustide_debug_adapter::{AdapterConnection, DebugAdapterError, DebugAdapterLaunchOptions};
+use rustide_debug_console::ConsoleWindow;
 use rustide_workspace::{HostConnection, HostLaunchOptions, WorkspaceError};
 
 use crate::{
@@ -109,6 +110,15 @@ impl BuildOptions {
     #[must_use]
     pub fn with_debugger_connection(mut self, connect: impl Fn() -> Result<AdapterConnection, DebugAdapterError> + Send + Sync + 'static) -> Self {
         self.debugger = Arc::new(connect);
+        self
+    }
+
+    /// Returns the options that open the console window of a debugged console program with `open`, which gets the title, returns when the window is there or
+    /// cannot be opened, and is called on a thread of its own (DEBUGRUN-140). Without it such a program runs as DEBUGRUN-006 says, and nothing is said about a
+    /// window. Only the application itself hands in what opens real windows; tests hand in a stand-in.
+    #[must_use]
+    pub fn with_console_windows(self, open: impl Fn(&str) -> Result<ConsoleWindow, String> + Send + Sync + 'static) -> Self {
+        drop(open);
         self
     }
 

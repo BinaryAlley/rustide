@@ -14,6 +14,7 @@ gpui.workspace = true
 parking_lot.workspace = true
 rustide-commands.workspace = true
 rustide-debug-adapter.workspace = true
+rustide-debug-console.workspace = true
 rustide-editor.workspace = true
 rustide-host-protocol.workspace = true
 rustide-platform.workspace = true
@@ -30,6 +31,7 @@ tracing.workspace = true
 gpui = { workspace = true, features = ["test-support"] }
 proptest.workspace = true
 rustide-debug-adapter = { workspace = true, features = ["fixtures"] }
+rustide-debug-console = { workspace = true, features = ["fixtures"] }
 rustide-editor-view.workspace = true
 rustide-user-interface = { workspace = true, features = ["fixtures"] }
 rustide-workspace = { workspace = true, features = ["fixtures"] }
