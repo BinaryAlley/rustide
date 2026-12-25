@@ -428,3 +428,22 @@ fn run_when_exceptions_are_nested_twenty_deep_should_say_a_line_for_each() {
     // Assert
     assert_eq!(wrong, Ok(None));
 }
+
+/// Covers DEBUGRUN-125 with DEBUGRUN-083: what the debugger says of a pause whose exception it does not tell has a million characters. The window has it in one
+/// line that is no longer than a line of a debugger can be.
+#[test]
+fn run_when_the_debugger_says_a_million_characters_of_the_pause_should_cut_the_line() {
+    // Arrange
+    let hostile = HostileShell::running().expect("the program runs");
+    hostile.adapter.refuse("exceptionInfo", "not now");
+    hostile.program.pause_saying("exception", &"0123456789".repeat(100_000));
+    let is_told = hostile.wait_until(|waiting| waiting.state().get("reason").is_some());
+
+    // Act
+    let copied = hostile.copied();
+
+    // Assert
+    let lengths: Vec<usize> = copied.expect("what is shown can be copied").lines().map(|line| line.chars().count()).collect();
+    assert!(is_told && lengths.len() == 2, "lines with these numbers of characters: {lengths:?}");
+    assert!(lengths.iter().all(|length| *length <= PART_LENGTH), "lines with these numbers of characters: {lengths:?}");
+}
