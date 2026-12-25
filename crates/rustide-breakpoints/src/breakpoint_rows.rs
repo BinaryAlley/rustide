@@ -27,7 +27,7 @@ pub(crate) enum BreakpointRow {
     /// A breakpoint.
     Breakpoint {
         /// The breakpoint.
-        listed: ListedBreakpoint,
+        listed: Box<ListedBreakpoint>,
         /// The icon that its dot has in the margin.
         icon: &'static str,
         /// How often the program has paused there, during a session.
@@ -224,7 +224,7 @@ impl ListRows for BreakpointRows {
 impl PlacedRows {
     /// Adds the row of `shown` at the end, below a group when it `is_member` of one.
     fn push_breakpoint(&mut self, shown: &ShownBreakpoint<'_>, is_member: bool) {
-        let row = BreakpointRow::Breakpoint { listed: shown.listed.clone(), icon: shown.icon, hits: shown.hits };
+        let row = BreakpointRow::Breakpoint { listed: Box::new(shown.listed.clone()), icon: shown.icon, hits: shown.hits };
         self.rows.push((BreakpointRowKey::Breakpoint(shown.listed.id), row, is_member));
     }
 }

@@ -70,7 +70,8 @@ fn rows_when_there_are_breakpoints_should_stand_by_file_and_place() {
 /// Covers BREAKPOINT-060: the conditions of a breakpoint are said in words in their columns.
 #[test]
 fn rows_when_a_breakpoint_has_conditions_should_say_them() {
-    let cases: [(&[(&str, &str)], &str, &str); 5] = [
+    type Arguments = [(&'static str, &'static str)];
+    let cases: [(&Arguments, &str, &str); 5] = [
         (&[("expression", "round == 3")], "when 'round == 3' is true", "break always"),
         (&[("expression", "total"), ("when", "hasChanged")], "when 'total' has changed", "break always"),
         (&[("hits", "equal"), ("count", "3")], "", "break at hit 3"),

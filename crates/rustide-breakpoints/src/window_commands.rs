@@ -269,10 +269,10 @@ fn register_selected_commands(app: &mut App, view: &Entity<BreakpointsView>) -> 
     });
     let switch_command = in_window(SWITCH_SELECTED, "Enable or Disable Selected Breakpoints", "Space").with_agent_access(SWITCHES_ON);
     CommandDispatcher::register(app, switch_command, Some(switch))?;
-    let asked = view.clone();
+    let shown = view.clone();
     // The command switches them off when all are on, and then none of them is off here.
     let needs = move |_: &CommandArguments, asked_app: &App| {
-        let this = asked.read(asked_app);
+        let this = shown.read(asked_app);
         Ok(this.needed_to_switch_on(&this.selected_with_members(asked_app), asked_app))
     };
     CommandDispatcher::set_agent_needs(app, SWITCH_SELECTED, Rc::new(needs));

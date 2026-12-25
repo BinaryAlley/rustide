@@ -8,12 +8,12 @@ use crate::{Breakpoint, BreakpointId, SourcePosition};
 /// Returns breakpoints of which each waits for the place, counted from one, that `awaited` has for it.
 fn waiting(awaited: &[Option<u64>]) -> Vec<Breakpoint> {
     let at = |line| SourcePosition { line, column: Some(1) };
-    let waiting = |awaited: &Option<u64>| {
+    let of_place = |place: &Option<u64>| {
         let mut breakpoint = Breakpoint::new(PathBuf::from("Cart.cs"), at(1)..at(2));
-        breakpoint.settings.waits_for = awaited.map(BreakpointId::new);
+        breakpoint.settings.waits_for = place.map(BreakpointId::new);
         breakpoint
     };
-    awaited.iter().map(waiting).collect()
+    awaited.iter().map(of_place).collect()
 }
 
 /// Returns what each of `breakpoints` waits for.

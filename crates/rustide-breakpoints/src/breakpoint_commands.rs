@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use gpui::{App, Entity};
 use rustide_commands::{AgentAccess, AgentPermission, Command, CommandArguments, CommandId};
-use rustide_user_interface::{BreakpointId, BreakpointService, CommandDispatcher, DocumentWell, RUN_PROGRAMS, RegistrationError};
+use rustide_user_interface::{BreakpointId, BreakpointService, CommandDispatcher, DocumentWell, ListedBreakpoint, RUN_PROGRAMS, RegistrationError};
 
 use crate::{
     breakpoint_target::{BreakpointTarget, PLACE_PARAMETERS},

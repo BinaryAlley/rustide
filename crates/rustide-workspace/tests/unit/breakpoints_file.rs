@@ -71,18 +71,18 @@ fn write_when_breakpoints_have_settings_should_keep_them() {
         is_disabled_once_hit: true,
         waits_for: Some(BreakpointId::new(3)),
     };
-    let kept = [
+    let written = kept(&[
         with(5, all),
         with(6, BreakpointSettings { expression: expression(ExpressionKind::HasChanged, "total"), ..BreakpointSettings::default() }),
         with(7, BreakpointSettings { hit_condition: hits(HitComparison::Equal, 1), action: action("here", false), ..BreakpointSettings::default() }),
         with(8, BreakpointSettings { hit_condition: hits(HitComparison::AtLeast, u64::MAX), ..BreakpointSettings::default() }),
-    ];
+    ]);
 
     // Act
-    file.write(&shop, &kept).expect("the file can be written");
+    file.write(&shop, &written).expect("the file can be written");
 
     // Assert
-    assert_eq!(file.read(&shop), Ok(kept.to_vec()));
+    assert_eq!(file.read(&shop), Ok(written));
 }
 
 /// Covers BREAKPOINT-080 and BREAKPOINT-086: what makes no sense in the settings is left out while the breakpoint stays, and a breakpoint that waits for one
@@ -121,10 +121,10 @@ fn read_when_settings_make_no_sense_should_leave_them_out_and_keep_the_breakpoin
     let read = file.read(&shop).expect("the file reads");
 
     // Assert
-    let lines: Vec<u32> = read.iter().map(Breakpoint::line).collect();
+    let lines: Vec<u32> = read.breakpoints.iter().map(Breakpoint::line).collect();
     assert_eq!(lines, (1..=10).collect::<Vec<u32>>());
     let kept: Vec<(u32, &BreakpointSettings)> =
-        read.iter().map(|found| (found.line(), &found.settings)).filter(|(_, settings)| **settings != BreakpointSettings::default()).collect();
+        read.breakpoints.iter().map(|found| (found.line(), &found.settings)).filter(|(_, settings)| **settings != BreakpointSettings::default()).collect();
     let expected = BreakpointSettings { is_disabled_once_hit: true, waits_for: Some(BreakpointId::new(1)), ..BreakpointSettings::default() };
     let waiting = BreakpointSettings { waits_for: Some(BreakpointId::new(1)), ..BreakpointSettings::default() };
     assert_eq!(kept, [(3, &waiting), (10, &expected)]);

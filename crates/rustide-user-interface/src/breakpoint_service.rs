@@ -296,7 +296,7 @@ impl BreakpointService {
     pub fn kept(&self, ids: &[BreakpointId]) -> KeptBreakpoints {
         let wanted: HashSet<BreakpointId> = ids.iter().copied().collect();
         let listed: Vec<&ListedBreakpoint> = self.breakpoints.iter().filter(|listed| wanted.contains(&listed.id)).collect();
-        let mut kept = self.as_kept(&listed);
+        let mut kept = Self::as_kept(&listed);
         for group in listed.iter().filter_map(|one| one.breakpoint.group.as_ref()) {
             kept.groups.add(group);
         }
@@ -405,7 +405,7 @@ impl BreakpointService {
 
     /// Returns those of `listed` as a file keeps them, where one that waits names the other by its place among them, counted from one. One that waits for a
     /// breakpoint that is not among them waits for none.
-    fn as_kept(&self, listed: &[&ListedBreakpoint]) -> KeptBreakpoints {
+    fn as_kept(listed: &[&ListedBreakpoint]) -> KeptBreakpoints {
         let places: HashMap<BreakpointId, BreakpointId> = listed.iter().map(|one| one.id).zip((1_u64..).map(BreakpointId::new)).collect();
         let kept = |one: &&ListedBreakpoint| {
             let mut breakpoint = one.breakpoint.clone();
@@ -487,7 +487,7 @@ impl BreakpointService {
             // In the order in which they were set, which the numbers have again when they are read.
             let mut listed: Vec<&ListedBreakpoint> = self.breakpoints.iter().collect();
             listed.sort_unstable_by_key(|one| one.id);
-            store.write(solution_path.clone(), KeptBreakpoints { groups: self.groups.clone(), ..self.as_kept(&listed) });
+            store.write(solution_path.clone(), KeptBreakpoints { groups: self.groups.clone(), ..Self::as_kept(&listed) });
         }
     }
 
