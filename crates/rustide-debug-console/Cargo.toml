@@ -26,6 +26,7 @@ tracing.workspace = true
 proptest.workspace = true
 rustide-debug-console = { workspace = true, features = ["fixtures"] }
 rustide-platform = { workspace = true, features = ["fixtures"] }
+tempfile.workspace = true
 
 [[test]]
 name = "integration"
