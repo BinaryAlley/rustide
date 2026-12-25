@@ -39,7 +39,16 @@ impl Session {
     ///
     /// Returns why it could not be started or does not answer.
     fn start(folder: &Path, arguments: &[&OsStr]) -> io::Result<Self> {
-        write_settings(&folder.join("configuration"), &json!({ "mcp.enabled": true }))?;
+        Self::start_with(folder, &json!({ "mcp.enabled": true }), arguments)
+    }
+
+    /// Does what [`Session::start`] does with `settings` as all that the user has chosen.
+    ///
+    /// # Errors
+    ///
+    /// Returns what [`Session::start`] returns.
+    fn start_with(folder: &Path, settings: &Value, arguments: &[&OsStr]) -> io::Result<Self> {
+        write_settings(&folder.join("configuration"), settings)?;
         let mut command = rustide_cli();
         command.args(["mcp", "--allow"]).arg(folder).args(arguments);
         command.env("XDG_CONFIG_HOME", folder.join("configuration")).env("XDG_STATE_HOME", folder.join("state"));
@@ -109,14 +118,16 @@ fn rustide_cli_when_its_input_ends_with_unsaved_changes_should_name_the_document
     assert_eq!(fs::read_to_string(saved).ok().as_deref(), Some("new one\n"), "what was asked to be written is");
 }
 
-/// Covers EXITING-021 with BUILDCONFIG-052: a changed solution file is not written either, and the error output names it.
+/// Covers EXITING-021 with BUILDCONFIG-052: a changed solution file is not written either, and the error output names it. The agent may open solutions, since
+/// the new configuration becomes the active one (BUILDCONFIG-062).
 #[test]
 fn rustide_cli_when_its_input_ends_with_a_changed_solution_file_should_name_it_on_its_error_output() {
     // Arrange
     let folder = tempfile::tempdir().expect("a temporary folder can be created");
     let solution = folder.path().join("Shop.slnx");
     fs::write(&solution, "<Solution />").expect("the file can be written");
-    let mut session = Session::start(folder.path(), &[OsStr::new("--solution"), solution.as_os_str()]).expect("the program starts");
+    let settings = json!({ "mcp.enabled": true, "mcp.allow-open-solutions": true });
+    let mut session = Session::start_with(folder.path(), &settings, &[OsStr::new("--solution"), solution.as_os_str()]).expect("the program starts");
     let create = tool_call(1, "command_build_create-configuration", &json!({ "name": "Staging", "createInProjects": "false" }));
     let deadline = Instant::now() + LOAD_LIMIT;
     let mut response = session.request(&create).expect("the program answers");
