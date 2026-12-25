@@ -31,6 +31,10 @@ const ACTIVITY_LENGTH: usize = 16;
 pub(crate) struct TraceEvent<'block> {
     /// The number of its kind, which a description before it has explained. Descriptions themselves have 0.
     pub(crate) kind: u32,
+    /// The number of the thread that wrote it; 0 when no event of the block has named one yet.
+    pub(crate) writer_id: u64,
+    /// Which event of that thread it is. A runtime counts also those that it could not send.
+    pub(crate) number: u32,
     /// The number of the thread that it is about; 0 when no event of the block has named one yet.
     pub(crate) thread_id: u64,
     /// When it happened, in ticks of the runtime's clock.
@@ -44,30 +48,32 @@ pub(crate) struct TraceEvent<'block> {
 /// # Errors
 ///
 /// Returns [`TraceEnd::Unreadable`] when the block is not as the format describes it, and what `take` returns.
-pub(crate) fn for_each_event(block: &[u8], mut take: impl FnMut(TraceEvent<'_>) -> Result<(), TraceEnd>) -> Result<(), TraceEnd> {
+pub(crate) fn for_each_event<End: From<TraceEnd>>(block: &[u8], mut take: impl FnMut(TraceEvent<'_>) -> Result<(), End>) -> Result<(), End> {
     let mut start = ByteCursor::new(block);
     let header_length = usize::from(start.short()?);
     let is_compressed = start.short()? & COMPRESSED != 0;
     if header_length < SHORTEST_HEADER {
-        return Err(TraceEnd::Unreadable("a header is too short"));
+        return Err(TraceEnd::Unreadable("a header is too short").into());
     }
     if !is_compressed {
         // The format allows this, but no runtime that has a diagnostics connection writes it.
-        return Err(TraceEnd::Unreadable("its events have an unknown form"));
+        return Err(TraceEnd::Unreadable("its events have an unknown form").into());
     }
     let mut cursor = ByteCursor::new(block);
     cursor.bytes(header_length)?;
     let (mut kind, mut thread_id, mut ticks, mut length) = (0, 0, 0_i64, 0);
+    let (mut writer_id, mut number) = (0, 0_u32);
     while !cursor.is_at_end() {
         let flags = cursor.byte()?;
         if flags & HAS_KIND != 0 {
             kind = cursor.variable_number()?;
         }
         if flags & HAS_WRITER != 0 {
-            cursor.variable_number()?;
-            cursor.variable_long()?;
+            number = number.wrapping_add(cursor.variable_number()?);
+            writer_id = cursor.variable_long()?;
             cursor.variable_number()?;
         }
+        number = number.wrapping_add(1);
         if flags & HAS_THREAD != 0 {
             thread_id = cursor.variable_long()?;
         }
@@ -83,7 +89,7 @@ pub(crate) fn for_each_event(block: &[u8], mut take: impl FnMut(TraceEvent<'_>) 
         if flags & HAS_LENGTH != 0 {
             length = usize::try_from(cursor.variable_number()?).map_err(|_| TraceEnd::Unreadable("an event is too large"))?;
         }
-        take(TraceEvent { kind, thread_id, ticks, payload: cursor.bytes(length)? })?;
+        take(TraceEvent { kind, writer_id, number, thread_id, ticks, payload: cursor.bytes(length)? })?;
     }
     Ok(())
 }

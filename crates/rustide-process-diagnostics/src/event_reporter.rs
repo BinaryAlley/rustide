@@ -34,6 +34,11 @@ impl EventReporter {
         self.is_wanted.load(Ordering::Relaxed)
     }
 
+    /// Returns what tells the same to others.
+    pub(crate) fn wanted_mark(&self) -> &AtomicBool {
+        &self.is_wanted
+    }
+
     /// Reports `events` together. When too many wait already, those that have no room are left out.
     pub(crate) fn report(&self, events: impl IntoIterator<Item = ProcessDiagnosticsEvent>) {
         let mut waiting = self.waiting.lock();

@@ -3,7 +3,7 @@
 mod byte_cursor;
 mod collected_generation;
 mod collection_limits;
-
+mod described_event;
 mod diagnostic_source;
 mod diagnostics_message;
 mod error;
@@ -18,6 +18,7 @@ mod process_diagnostics;
 mod process_diagnostics_event;
 mod process_diagnostics_events;
 mod processor_share;
+mod runtime_access;
 mod runtime_stream;
 mod runtime_topic;
 mod runtime_watch;
@@ -25,6 +26,8 @@ mod session_clock;
 mod thrown_exception;
 mod trace_clock;
 mod trace_end;
+mod trace_object;
+mod trace_object_reader;
 mod trace_reader;
 mod usage_calculator;
 mod usage_measurement;

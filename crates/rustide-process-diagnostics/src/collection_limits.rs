@@ -2,6 +2,8 @@
 
 use std::time::Duration;
 
+use crate::runtime_access::AccessLimits;
+
 /// How often the numbers of a process are asked for, and how long is waited for what may never come.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct CollectionLimits {
@@ -20,6 +22,13 @@ pub(crate) struct CollectionLimits {
     pub(crate) ending_limit: Duration,
     /// How long the runtime may take to stop after it was asked to.
     pub(crate) stopping_limit: Duration,
+}
+
+impl CollectionLimits {
+    /// Returns those of them that hold for each access to the runtime.
+    pub(crate) const fn access(self) -> AccessLimits {
+        AccessLimits { retry_interval: self.retry_interval, longest_read: self.longest_read, stopping_limit: self.stopping_limit }
+    }
 }
 
 impl Default for CollectionLimits {
