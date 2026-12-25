@@ -2,6 +2,7 @@
 
 mod debugged_program;
 mod diagnostic_events;
+mod diagnostic_events_and_agents;
 mod diagnostic_session;
 mod diagnostic_shell;
 mod diagnostic_window;

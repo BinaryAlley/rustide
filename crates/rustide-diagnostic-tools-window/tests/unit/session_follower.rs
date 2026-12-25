@@ -500,3 +500,114 @@ fn place_of_when_given_a_frame_should_return_only_places_that_may_be_opened() {
         assert_eq!(place.map(|found| found.line), expected, "{path:?} {line}");
     }
 }
+
+/// The most events that are kept, and the most characters of the text of one (DIAGTOOLS-135).
+const EVENT_LIMITS: (usize, usize) = (10_000, 1_000);
+
+/// Returns a program that is followed, whose runtime does `answer` when it is asked for exceptions, with the process that stands for it.
+///
+/// # Errors
+///
+/// Returns what could not be registered.
+fn throwing_program(answer: FakeRuntimeAnswer) -> Result<(FollowedProgram, FakeMeasuredProcess), &'static str> {
+    let process = FakeMeasuredProcess::with_answers([answer]);
+    let started = process.clone();
+    Ok((FollowedProgram::new(NAMING_LIMIT, move |clock| started.start_for_exceptions(clock))?, process))
+}
+
+/// Covers DIAGTOOLS-076, DIAGTOOLS-110, DIAGTOOLS-114 and DIAGTOOLS-135: a program that throws without an end keeps no more than the limited number of events,
+/// says how many were left out, is measured on, and can be paused and ended, after which nothing of it is left running.
+#[test]
+fn follow_when_the_program_throws_without_an_end_should_stay_limited_and_come_to_its_end() {
+    // Arrange
+    let thrown: Vec<FakeTraceEvent> = (0..1_000).map(|ticks| FakeTraceEvent::exception(ticks, "System.FormatException", "no number")).collect();
+    let (first, again) = FakeTrace::new(0, 1_000).with_exception_kind().into_endless_answer(&thrown);
+    let (program, process) = throwing_program(FakeRuntimeAnswer::SendsWithoutEnd(first, again)).expect("the names are free");
+    let users_before = process.user_count();
+
+    // Act
+    program.tell([DebuggedProgramEvent::SessionBegan, PROCESS, RAN]);
+    let is_full = program.wait_until(|tools| tools.events().left_out() > 0);
+    let count = program.read(|tools| value_count(tools, GraphKind::Memory));
+    let is_measured_on = program.wait_until(|tools| value_count(tools, GraphKind::Memory) > count);
+    let kept = program.read(|tools| tools.events().count_in(None));
+    program.tell([DebuggedProgramEvent::Paused { reason: PauseReason::Requested, thread_id: None }]);
+    let paused = program.read(DiagnosticTools::status);
+    program.tell([DebuggedProgramEvent::SessionEnded]);
+    let ended = program.read(DiagnosticTools::status);
+
+    // Assert
+    assert!(is_full && is_measured_on, "{kept} events are kept");
+    assert!(kept <= EVENT_LIMITS.0, "{kept} events are kept");
+    assert_eq!((paused, ended), (CollectionStatus::Paused, CollectionStatus::Ended));
+    assert!(program.wait_until(|_| process.user_count() == users_before), "{} users are left", process.user_count());
+}
+
+/// Covers DIAGTOOLS-020, DIAGTOOLS-114 and DIAGTOOLS-145: exceptions whose times go backwards or lie beyond every limit stand in the list in the order of their
+/// times, none of them after the present, and do not move the session time.
+#[test]
+fn follow_when_exceptions_have_impossible_times_should_keep_the_order_and_the_present() {
+    // Arrange
+    let ticks = [i64::MAX, 3_000, 2_000, i64::MIN, 1_000, i64::MAX, 0];
+    let thrown = ticks.map(|time| FakeTraceEvent::exception(time, "System.FormatException", "no number"));
+    let trace = FakeTrace::new(0, 1_000).with_exception_kind().with_events(&thrown).with_events(&thrown);
+    let (program, _process) = throwing_program(FakeRuntimeAnswer::Sends(trace.into_answer())).expect("the names are free");
+    let begin = Instant::now();
+
+    // Act
+    program.tell([DebuggedProgramEvent::SessionBegan, PROCESS, RAN]);
+    let has_come = program.wait_until(|tools| tools.events().count_in(None) == thrown.len() * 2 || tools.runtime_problem().is_some());
+
+    // Assert
+    let (times, now) = program.read(|tools| ((0..).map_while(|number| tools.events().event(number)).map(SessionEvent::time).collect::<Vec<_>>(), tools.now()));
+    assert!(has_come && times.is_sorted_by(|earlier, later| earlier <= later), "{times:?}");
+    assert!(times.iter().all(|time| *time <= now), "{times:?} at {now:?}");
+    assert!(u128::from(now.whole_milliseconds()) <= begin.elapsed().as_millis() + 1, "{now:?}");
+}
+
+/// Covers DIAGTOOLS-135: of a type, a message and a line of output that are far too long, an event keeps no more than the limited number of characters, with at
+/// most one sign for what is missing.
+#[test]
+fn follow_when_texts_are_very_long_should_keep_a_limited_part_of_each() {
+    // Arrange
+    let long = "\u{1F600}".repeat(100_000);
+    let thrown = [FakeTraceEvent::exception(1, &long, "short"), FakeTraceEvent::exception(2, "short", &long), FakeTraceEvent::exception(3, &long, &long)];
+    let trace = FakeTrace::new(0, 1_000).with_exception_kind().with_events(&thrown);
+    let (program, _process) = throwing_program(FakeRuntimeAnswer::Sends(trace.into_answer())).expect("the names are free");
+    let wrote = |text: String| DebuggedProgramEvent::Wrote { category: OutputCategory::StandardOutput, text };
+
+    // Act
+    program.tell([DebuggedProgramEvent::SessionBegan, PROCESS, RAN]);
+    program.tell((0..20).map(|_| wrote(long.clone())).chain([wrote("\n".to_owned())]));
+    let has_come = program.wait_until(|tools| tools.events().count_in(None) == 4);
+
+    // Assert
+    let lengths: Vec<usize> = program.events().iter().map(|title| title.chars().count()).collect();
+    assert!(has_come, "{lengths:?}");
+    assert!(lengths.iter().all(|length| *length <= "Exception: ".len() + EVENT_LIMITS.1 + 1), "{lengths:?}");
+}
+
+/// Covers DIAGTOOLS-008, DIAGTOOLS-114 and DIAGTOOLS-142: nonsense in place of the exceptions is told in one line of the output and in the information, and
+/// the output of the program, its pauses and the numbers of memory and processor go on.
+#[test]
+fn follow_when_the_runtime_sends_nonsense_should_say_so_once_and_go_on_with_the_session() {
+    // Arrange
+    let nonsense = FakeTrace::new(0, 1_000).with_object_of_size("EventBlock", i32::MAX, &[]).into_answer();
+    let (program, _process) = throwing_program(FakeRuntimeAnswer::Sends(nonsense)).expect("the names are free");
+
+    // Act
+    program.tell([DebuggedProgramEvent::SessionBegan, PROCESS, RAN]);
+    let is_told = program.wait_until(|tools| tools.runtime_problem().is_some());
+    let count = program.read(|tools| [GraphKind::Memory, GraphKind::Processor].map(|graph| value_count(tools, graph)));
+    let goes_on = program.wait_until(|tools| value_count(tools, GraphKind::Memory) > count[0] + 1 && value_count(tools, GraphKind::Processor) > count[1] + 1);
+    program.tell([
+        DebuggedProgramEvent::Wrote { category: OutputCategory::StandardOutput, text: "3 items\n".to_owned() },
+        DebuggedProgramEvent::Paused { reason: PauseReason::Breakpoint, thread_id: None },
+    ]);
+
+    // Assert
+    assert!(is_told && goes_on);
+    assert_eq!(program.reported(), [program.read(|tools| tools.runtime_problem().map(str::to_owned)).unwrap_or_default()]);
+    assert_eq!(program.events(), ["Output: 3 items", "Breakpoint"]);
+    assert_eq!(program.read(|tools| [GraphKind::Memory, GraphKind::Processor].map(|graph| problem(tools, graph))), [None, None]);
+}
