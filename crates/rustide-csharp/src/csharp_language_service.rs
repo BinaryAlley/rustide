@@ -371,9 +371,10 @@ fn answer<Output: Send + 'static>(
 /// Returns the name of the kind of `message`, at the same cost however much is in it.
 fn message_kind(message: &MessageFromHost) -> String {
     let mut kind = FirstWord::default();
-    // An error only says that there was more than the first word.
-    let _: fmt::Result = write!(kind, "{message:?}");
-    kind.0
+    match write!(kind, "{message:?}") {
+        // An error only says that there was more than the first word.
+        Ok(()) | Err(fmt::Error) => kind.0,
+    }
 }
 
 /// Keeps the first word of what is written to it and refuses the rest, which ends the writing.
