@@ -163,6 +163,53 @@ fn stage_all_when_mcp_is_switched_off_before_its_turn_should_save_nothing_and_sa
     }
 }
 
+/// Covers MCPOPTIONS-043 with GITBASE-101 and GITBASE-102: when MCP is off by the turn of an agent's Stage All, that is the reason it gets, also where a hook
+/// that it could change would need Run Programs. While MCP is on, it is told of the permission.
+#[test]
+fn stage_all_when_mcp_is_off_by_its_turn_and_there_are_hooks_should_say_that_mcp_was_switched_off() {
+    for (is_on, expected) in [(false, "This did not run. MCP was switched off meanwhile."), (true, NEEDS_RUN_PROGRAMS)] {
+        // Arrange
+        let repository = repository_with_two_branches();
+        repository.write("a.txt", "changed\n").expect("the folder is writable");
+        take_hooks_from_the_work_tree(&repository);
+        let shell = shell_with_repository(&repository);
+
+        // Act
+        let outcome = start_as_agent(&shell, "git.stage-all", &[]);
+        shell.context.update(|app| switch_mcp(app, is_on));
+        shell.wait_until("the operation has ended", |waiting| !problem_of(waiting, &outcome).is_empty());
+
+        // Assert
+        assert!(problem_of(&shell, &outcome).contains(expected), "MCP on: {is_on}: {}", problem_of(&shell, &outcome));
+        assert_eq!(repository.git(["diff", "--cached", "--name-only"]).expect("git works"), "", "MCP on: {is_on}: something was staged for the agent");
+    }
+}
+
+/// Covers MCPOPTIONS-043 with GITBASE-101, "An agent's answer": when MCP is off once it is known that the hooks lie in the work tree, the agent whose answer is
+/// not followed is told that, and not of a permission.
+#[test]
+fn answer_question_when_mcp_is_switched_off_while_the_hooks_are_looked_up_should_say_so_and_save_nothing() {
+    // Arrange
+    let repository = repository_with_two_branches();
+    repository.write("a.txt", "changed\n").expect("the folder is writable");
+    take_hooks_from_the_work_tree(&repository);
+    let mut shell = shell_with_repository(&repository);
+    let document = shell.open_document(&repository.path("a.txt"));
+    document.update(&mut shell.context, |view, context| view.set_dirty(true, context));
+    shell.run("git.stage-all", &[]);
+    let number = question(&shell).get("id").map_or_default(Value::to_string);
+
+    // Act
+    let outcome = start_as_agent(&shell, "window.answer-question", &[("question", &number), ("answer", "save")]);
+    shell.context.update(|app| switch_mcp(app, false));
+    shell.wait_until("the answer was refused", |waiting| message_text(waiting).contains("This did not run."));
+
+    // Assert
+    assert_eq!(outcome, CommandOutcome::Completed);
+    assert!(message_text(&shell).contains("MCP was switched off meanwhile."), "{}", message_text(&shell));
+    assert!(shell.context.read(|app| document.read(app).has_unsaved_changes()), "a document was saved for the agent");
+}
+
 /// Covers GITBASE-101, "An agent's answer": an agent's Save to a person's question is refused before anything is saved while the hooks lie in the work tree,
 /// and the question is open again, so that the person's Save goes on.
 #[test]

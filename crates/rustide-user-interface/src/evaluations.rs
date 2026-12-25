@@ -42,7 +42,7 @@ impl Evaluations {
     pub fn clear(app: &mut App, work: EvaluationWork) -> Result<EvaluationClearance, String> {
         let cause = Self::cause(app);
         let is_a_persons = cause == EvaluationCause::Person;
-        let clearance = Self::gate(app).decide(cause, work).map_err(Self::refusal_text)?;
+        let clearance = Self::gate(app).decide(cause, work).map_err(|refusal| Self::refusal_now(app, refusal))?;
         if is_a_persons {
             clearance.accept_changes();
             // After the work that the person wants, which comes first.
@@ -98,6 +98,17 @@ impl Evaluations {
             EvaluationRefusal::NeedsOpenSolutions => permission_refusal(&OPEN_SOLUTIONS),
             EvaluationRefusal::Waits => WAITING_MESSAGE.to_owned(),
         }
+    }
+
+    /// Returns what whoever is behind what runs right now is told about `refusal`, which was decided just now. An agent can have waited until then, so what it
+    /// lacks is said by the one place for that, which knows whether MCP itself was switched off (MCPOPTIONS-043).
+    fn refusal_now(app: &App, refusal: EvaluationRefusal) -> String {
+        let missing = match refusal {
+            EvaluationRefusal::NeedsRunPrograms => &RUN_PROGRAMS,
+            EvaluationRefusal::NeedsOpenSolutions => &OPEN_SOLUTIONS,
+            EvaluationRefusal::Waits => return Self::refusal_text(refusal),
+        };
+        AgentPermissions::check_waiting(app, &[missing]).err().unwrap_or_else(|| Self::refusal_text(refusal))
     }
 
     /// Returns who is behind what runs right now.

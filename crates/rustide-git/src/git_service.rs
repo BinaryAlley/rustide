@@ -2117,6 +2117,8 @@ impl GitService {
             self.look_up(look_up, places_now, None, context);
             return;
         }
+        // When MCP itself is off by now, that is the reason, and not a permission that is off with it (MCPOPTIONS-043).
+        let refusal = AgentPermissions::check_going_on(context, &[]).err().or(refusal);
         let LookUp { number, wanted, after, turn } = look_up;
         self.operations.end_look_up(number);
         if !self.is_wanted_current(&wanted) {

@@ -82,6 +82,8 @@ impl GitService {
     ) -> Result<Option<Arc<dyn OperationRunner>>, String> {
         // The user, or another Rustide, can have switched something off in the settings file (MCPOPTIONS-044).
         context.update(AgentPermissions::follow_settings_file).await;
+        // Before the hooks, which would only tell of a permission that is off with it (MCPOPTIONS-043).
+        context.update(|app| AgentPermissions::check_waiting(app, &[]))?;
         let look_up = service
             .update(context, |this, update_context| AgentLookUp {
                 access: FileAccess::of(update_context, claim.origin),

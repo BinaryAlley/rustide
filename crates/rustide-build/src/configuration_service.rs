@@ -21,7 +21,7 @@ use rustide_user_interface::{
     ActiveTheme, AgentPermissions, ChangedFileLister, ChangedFileSaver, ChangedFilesHook, ColumnSorting, CommandDispatcher, CommandEnablement, CommandHandler,
     DELETE_FILES, DebugService, DialogError, FileAccess, GroupPlace, ModalDialog, OPEN_SOLUTIONS, OpenSolutionSaves, Question, QuestionAnswer, QuestionItem,
     QuestionKind, QuestionService, RegistrationError, SolutionService, SortValue, StatePart, StateRegistry, StatusMessage, ToolbarButton, ToolbarButtonBounds,
-    ToolbarDropDownBox, ToolbarGroup, ToolbarItem, permission_refusal, register_changed_files, register_toolbar_group,
+    ToolbarDropDownBox, ToolbarGroup, ToolbarItem, register_changed_files, register_toolbar_group,
 };
 use rustide_workspace::{
     FileChange, KnownText, ProjectConfigurations, ProjectState, RememberedConfiguration, RememberedConfigurationsFile, SolutionEntry, SolutionFile, TextFile,
@@ -1769,9 +1769,7 @@ fn is_other_pair(current: &ConfigurationModel, changed: &ConfigurationModel) -> 
 ///
 /// Returns what an agent is told while Open Solutions is off (BUILDCONFIG-062).
 fn check_pair_change(current: &ConfigurationModel, changed: &ConfigurationModel, app: &App) -> Result<(), String> {
-    let is_refused =
-        is_other_pair(current, changed) && matches!(CommandDispatcher::origin(app), CommandOrigin::Agent(_)) && !AgentPermissions::is_on(app, &OPEN_SOLUTIONS);
-    if is_refused { Err(permission_refusal(&OPEN_SOLUTIONS)) } else { Ok(()) }
+    if is_other_pair(current, changed) { AgentPermissions::check_going_on(app, &[&OPEN_SOLUTIONS]) } else { Ok(()) }
 }
 
 /// What agents need for a command that creates or renames a configuration or platform.

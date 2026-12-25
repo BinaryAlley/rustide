@@ -5,13 +5,13 @@ use std::{collections::VecDeque, num::NonZeroU32, rc::Rc, sync::Arc, time::Durat
 use async_channel::{Receiver, Sender};
 use gpui::{App, AppContext as _, BackgroundExecutor, Context, Entity, Subscription, Task};
 use parking_lot::Mutex;
-use rustide_commands::{Command, CommandError, CommandOrigin};
+use rustide_commands::{Command, CommandError};
 use rustide_host_protocol::{BuildSolutionRequest, RequestId};
 use rustide_user_interface::{
     AgentPermissions, CommandDispatcher, CommandEnablement, DebugService, DockingService, DocumentWell, ErrorListService, Evaluations, ExitWork, GroupPlace,
     OutputService, RUN_PROGRAMS, RegistrationError, SavePurpose, SettingsRegistry, SolutionBuildEvent, SolutionBuilds, SolutionService, StatePart,
-    StateRegistry, StatusBarGroup, StatusBarItem, StatusBarSide, StatusMessage, TaskbarButton, WindowActivation, drop_in_background, permission_refusal,
-    register_exit_work, register_status_bar_group, save_changed_documents,
+    StateRegistry, StatusBarGroup, StatusBarItem, StatusBarSide, StatusMessage, TaskbarButton, WindowActivation, drop_in_background, register_exit_work,
+    register_status_bar_group, save_changed_documents,
 };
 use rustide_workspace::{EvaluationClearance, EvaluationWork, OutputText};
 use serde_json::{Value, json};
@@ -641,8 +641,7 @@ pub fn register_build(
 
 /// Checks that the one who answers a question before a build may let the build go on, which runs programs: an agent needs the permission for that.
 fn check_may_run_programs(app: &mut App) -> Result<(), String> {
-    let is_agent = matches!(CommandDispatcher::origin(app), CommandOrigin::Agent(_));
-    if is_agent && !AgentPermissions::is_on(app, &RUN_PROGRAMS) { Err(permission_refusal(&RUN_PROGRAMS)) } else { Ok(()) }
+    AgentPermissions::check_going_on(app, &[&RUN_PROGRAMS])
 }
 
 /// Publishes the entries that `reporter` got whenever `unpublished` says that there are some, but not too often.

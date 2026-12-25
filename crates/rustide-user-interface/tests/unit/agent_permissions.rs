@@ -230,6 +230,25 @@ fn check_needs_when_something_is_from_a_closed_file_should_refuse_every_agent() 
     }
 }
 
+/// Covers MCPOPTIONS-043 with MCPOPTIONS-066: what goes on later is stopped for an agent only, and it is told whether a permission or MCP itself is off.
+#[test]
+fn check_going_on_when_something_is_off_should_stop_an_agent_only_and_say_what() {
+    for (is_mcp_on, reason) in [(true, "It needs the permission Push, which is off for AI agents."), (false, "MCP was switched off meanwhile.")] {
+        // Arrange
+        let context = TestAppContext::single();
+        context.update(register_agent_permissions).expect("the names are new");
+        context.update(|app| switch_mcp(app, is_mcp_on));
+
+        // Act
+        let [agent, person, rustide] = [CommandOrigin::Agent(None), CommandOrigin::User, CommandOrigin::Rustide]
+            .map(|origin| context.update(|app| CommandDispatcher::run_for(app, origin, |asked| AgentPermissions::check_going_on(asked, &[&PUSH]))));
+
+        // Assert
+        assert!(agent.as_ref().is_err_and(|told| told.starts_with("This did not run.") && told.contains(reason)), "MCP on: {is_mcp_on}: {agent:?}");
+        assert_eq!((person, rustide), (Ok(()), Ok(())), "MCP on: {is_mcp_on}");
+    }
+}
+
 /// Whether MCP is on, the names of the permissions that are on, those that are needed, and what an agent is told, if it is refused.
 type WaitingCase = (bool, &'static [&'static str], &'static [&'static AgentPermission], Option<&'static str>);
 

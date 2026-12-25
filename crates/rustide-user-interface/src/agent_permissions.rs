@@ -189,14 +189,27 @@ impl AgentPermissions {
     /// Checks whether something that waited since an agent asked for it may still begin: MCP is on, and so are the permissions `needs`, which it needs now. A
     /// feature asks this right before what waited begins, because [`CommandDispatcher::run`] checked the moment of the command only (MCPOPTIONS-041).
     ///
+    /// Everything that checks an agent again comes here, also through [`Self::check_going_on`] and [`crate::Evaluations::clear`], so the reason is the same
+    /// everywhere.
+    ///
     /// # Errors
     ///
-    /// Returns what the agent is told. It names only the permissions that are missing (MCPOPTIONS-043).
+    /// Returns what the agent is told. It names only the permissions that are missing, and none when it is MCP itself that is off (MCPOPTIONS-043).
     pub fn check_waiting(app: &App, needs: &[&'static AgentPermission]) -> Result<(), String> {
-        if !Self::is_mcp_on(app) {
+        if Self::is_everything_off(app) {
             return Err(agent_refusal("MCP was switched off meanwhile."));
         }
         check_permissions(needs, &Self::names_on(app))
+    }
+
+    /// Checks whether something may go on now that needs `needs` of an agent, for whoever is behind what runs right now. Only an agent may not, and it is told
+    /// what [`Self::check_waiting`] says, so a person is never affected.
+    ///
+    /// # Errors
+    ///
+    /// Returns what the agent is told.
+    pub fn check_going_on(app: &App, needs: &[&'static AgentPermission]) -> Result<(), String> {
+        if matches!(CommandDispatcher::origin(app), CommandOrigin::Agent(_)) { Self::check_waiting(app, needs) } else { Ok(()) }
     }
 
     /// Checks whether whoever asks right now may read what is kept from agents while `permission` is off. Only an agent may not, so a person is never affected.
@@ -308,6 +321,15 @@ impl AgentPermissions {
         let before = permissions.given.take();
         permissions.given = names;
         before
+    }
+
+    /// Returns whether it is MCP itself that is off. Permissions that a test gives stand for those of a user who has it on.
+    fn is_everything_off(app: &App) -> bool {
+        #[cfg(any(test, feature = "fixtures"))]
+        if app.try_global::<Self>().is_some_and(|permissions| permissions.given.is_some()) {
+            return false;
+        }
+        !Self::is_mcp_on(app)
     }
 
     /// Returns whether the permission of `entry` is in force.
