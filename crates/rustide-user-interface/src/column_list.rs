@@ -1013,7 +1013,8 @@ impl<R: ListRows> ColumnList<R> {
             let id = column.id;
             let place = self.column_box(column, theme).overflow_hidden().px(px(metrics.list_cell_inset.get()));
             let content = match cell.shown_icon() {
-                Some(icon_name) => div().flex_1().flex().justify_center().child(icon(icon_name, window)).into_any_element(),
+                // Without the insets a narrow column can have less room than the icon, which stays in the middle then.
+                Some(icon_name) => div().flex_1().min_w_0().flex().justify_center().child(icon(icon_name, window)).into_any_element(),
                 None => self.render_text(entity, (position, key, is_selected), column, cell, theme),
             };
             // The expander of a group stands where the cell begins, and the guide of the rows under it over the whole height of the row.
