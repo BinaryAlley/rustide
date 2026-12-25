@@ -18,14 +18,44 @@ Each requirement names its source: **observed** or **decision**.
 - **RECENTSLN-002** — A solution comes to the top when it has been opened, by whatever way, also the one that is open now. Each is there once,
   compared as the operating system compares paths. One that could not be read is not added (decision).
 - **RECENTSLN-003** — The list holds the last 10 (observed), or as many as a setting in `specs/options/` says when there is one.
-- **RECENTSLN-004** — A click opens the solution as File > Open does; open documents stay open, with what is not saved in them. When its file is gone, a
-  dialog says so and offers to take it off the list; the open solution stays (decision).
+- **RECENTSLN-004** — A click opens the solution as File > Open does, which closes the open one with its documents (RECENTSLN-008). When its file is gone,
+  a dialog says so and offers to take it off the list; the open solution and all documents stay (decision, revised by the operator 2026-12-25).
 - **RECENTSLN-005** — The list is kept for the user between runs, beside the settings, and is written in the background and as a whole. When several
   Rustide windows run, none loses what another added. A list that cannot be read counts as empty and never stops the start
   (decision).
 - **RECENTSLN-006** — While the list is empty the submenu has one disabled row "(None)" (decision).
 - **RECENTSLN-007** — The command `file.open-recent-solution` with `place` (1 is the top) opens one. It needs the same permission for agents as opening a
   solution does (ADR 0006). The list is in the state `shell.recentSolutions` (AGENTS.md rule 61).
+
+### Closing the open solution
+
+- **RECENTSLN-008** — **The documents close with their solution** (operator, 2026-12-25). File > Close Solution, File > Open > Project/Solution and a row
+  of the recent ones close every open document. That includes files that were opened without a solution: they belong to none, and go with the next
+  opening. Tabs that show no file, such as the Git Repository window, are no documents in this sense: they stay, and show what their specs say for
+  the time without a solution (decision). What was open comes back with the solution (SOLSTATE-020). Files on Rustide's command line stay beside the
+  solution there, because they are opened with it (SOLSTATE-029).
+- **RECENTSLN-009** — **One question for everything that is not saved**, the save prompt (EDITOR-121), of the kind `documents.save-changes`. It lists the
+  documents with unsaved changes, new files that were never saved among them, and after them the changed solution and project files (BUILDCONFIG-052).
+  When nothing is unsaved, nothing is asked. It is asked anew as QUESTION-022 and QUESTION-023 say (decision, 2026-12-25).
+- **RECENTSLN-010** — **The order** (decision, 2026-12-25): find out whether the other solution can be opened; ask; save, which asks about files that
+  another program has changed (OUTSIDE-040); remember which documents are open (SOLSTATE-024); close the documents and the solution; open the other one.
+  - Until everything is saved nothing is closed. After Cancel in either question, and when something could not be saved, all documents, the solution,
+    a build and a debugging session are as they were, except that files that were written before stay written. The status bar says what could not be
+    saved.
+  - Another solution whose file is not there, cannot be read or makes no sense is noticed first: nothing is asked or closed, and the status bar gives
+    the reason. A solution file whose last save was cut off counts as one that can be opened, since opening it finishes the save (FILECMD-042). What
+    goes wrong only later, such as a project that cannot be loaded, is shown in the solution that is open then. While Rustide looks, the status bar
+    says which solution is being opened, and Close Solution gives that up together with the open one, as for one that loads.
+  - When another solution is there by the time an answer comes, the answer is about nothing any more, and nothing happens.
+- **RECENTSLN-011** — **What runs** (decision, 2026-12-25). A build is cancelled without a question (BUILD-043). During a debugging session Close Solution
+  asks first whether to stop it, and asks about unsaved changes after Stop Debugging; Cancel in that second question leaves the solution and the documents
+  open, but the session has ended then, as the first answer said (DEBUGRUN-028). Another solution cannot be opened during a session (DEBUGRUN-080), also
+  not when it began while the question was open.
+- **RECENTSLN-012** — **Agents** (decision, 2026-12-25). Closing and opening need Open Solutions, as ever. Unsaved changes are everybody's: "Don't Save"
+  needs Discard Unsaved Work, whoever made them. When a document with unsaved changes is one that the agent may not use, nothing is asked or closed, and
+  the command fails and names it, as before an exit (MCPOPTIONS-059, GITBASE-098). Changed project files outside its folders stay as BUILDCONFIG-054
+  says. An agent that answers a person's question so that another solution is opened needs Open Solutions for that, and must be allowed to use the file
+  of that solution; otherwise its answer is refused and the question stays (QUESTION-062, QUESTION-070).
 
 ## Out of scope
 

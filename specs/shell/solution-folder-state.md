@@ -99,10 +99,11 @@ project, 2026-12-19).
 - **SOLSTATE-028** (stage 1) — **The order of use comes back too**: closing the active document leads to the one that was
   used before it, as before the solution was closed. If the document that was active does not come back, the one used
   before it is active (decision, 2026-12-24).
-- **SOLSTATE-029** (stage 1) — **Which documents belong to a solution.** Closing a solution leaves its documents open
-  (RECENTSLN-004), so documents of another solution can still be there when the next one opens. Remembered with a
-  solution are the documents that were opened or activated since it was opened, those that came back with it, and those
-  inside its folder. One that only stayed open from before is not (decision, 2026-12-24).
+- **SOLSTATE-029** (stage 1) — **Which documents belong to a solution.** Closing a solution closes all documents
+  (RECENTSLN-008), so only files that Rustide was started with can be open already when a solution opens, or files that
+  the user opens while it is being read. Remembered with a solution are the documents that were opened or activated since
+  it was opened, those that came back with it, and those inside its folder. One that only stayed open from before is not
+  (decision, 2026-12-24, revised 2026-12-25).
 - **SOLSTATE-030** (stage 1) — **Beside documents that are open already**, those that come back keep their order among
   themselves. The others stand where new tabs go (DOCWELL-004): in front of them, or after them when new tabs go to the
   right. That holds for the pinned ones and for the unpinned ones, each on their side. A document that is open already

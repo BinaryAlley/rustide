@@ -125,8 +125,9 @@ a service that Rustide does not have yet; each such requirement says what is mis
   program changes in between shows its new tasks at the next of these moments. The file of a document that is closed
   is read again at once, and no other file for it; a document that is saved stays open, so its text counts as before
   (TASKLIST-021; decision, revised 2026-12-22).
-- **TASKLIST-023** (stage 1) — When the solution closes, its tasks go; those of documents that stay open stay
-  (decision). Tasks of a file that leaves the solution go, and those of a new one come.
+- **TASKLIST-023** (stage 1) — When the solution closes, its tasks go; those of a document that is open without a solution
+  stay (decision; RECENTSLN-008 closes the documents too). Tasks of a file that leaves the solution go, and those of a new
+  one come.
 - **TASKLIST-024** (stage 1) — **Speed.** A file in which no token occurs at all, as plain text, is not parsed (decision);
   so the first look costs little more than reading the files. Only what changed is looked through again
   (TASKLIST-021, TASKLIST-022), and while the tasks of an edited document stay as they are, the list and its rows are

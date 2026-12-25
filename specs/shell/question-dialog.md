@@ -95,6 +95,10 @@ Each requirement names its **stage** in brackets after its id, and its source: *
   close; another document with changes stays open and asks nothing. When Rustide exits, every document counts, and it
   does not exit before. A document that could not be saved stays open with its changes, the status bar says why, and
   Rustide does not exit; the question does not come back by itself, since the same failure would follow.
+  Closing a solution follows this rule and QUESTION-022 too (decision, 2026-12-25). The changed solution and project files
+  (BUILDCONFIG-052) count like documents. When one has changed that the question did not list, whether it was open or its
+  files were being saved, the answer closes nothing and throws nothing away, and the question is shown again with all that
+  is unsaved now.
 
 ### Keyboard and mouse
 
