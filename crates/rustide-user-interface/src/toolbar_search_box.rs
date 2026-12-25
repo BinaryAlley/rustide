@@ -2,7 +2,7 @@
 
 use gpui::{
     App, Div, ElementId, Entity, Focusable as _, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, RenderOnce, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    StatefulInteractiveElement as _, Styled, Window, div, prelude::FluentBuilder as _, px,
 };
 use rustide_commands::{CommandArguments, CommandId};
 use rustide_theme::{LogicalPixels, Theme};
@@ -10,8 +10,8 @@ use serde_json::{Value, json};
 
 use crate::{ActiveTheme, CommandDispatcher, TextField, ToolWindowId, icon, to_color, to_pixels};
 
-/// The search box at the right end of a toolbar: a text, and a magnifier. In a narrow window it is the first control to shrink, and the only one
-/// (ERRORLIST-002).
+/// The search box at the right end of a toolbar, or at its place among the others ([`Self::in_its_place`]): a text, and a magnifier. In a narrow window it is
+/// the first control to shrink, and the only one (ERRORLIST-002).
 ///
 /// The text is that of a [`TextField`] of the window, which runs the command with what is typed ([`Self::with_field`]). Without one the box shows its
 /// placeholder only, in the not-implemented red while its command is not implemented (NOTDONE-003), and a click runs the command.
@@ -25,6 +25,8 @@ pub struct ToolbarSearchBox {
     width: LogicalPixels,
     /// The text.
     field: Option<Entity<TextField>>,
+    /// Whether the box stands where it is among the controls, and not at the right end.
+    is_in_its_place: bool,
     /// The tool window whose toolbar it is in, if its command acts on that one of several.
     pub(crate) tool_window: Option<ToolWindowId>,
 }
@@ -32,13 +34,21 @@ pub struct ToolbarSearchBox {
 impl ToolbarSearchBox {
     /// Creates a box up to `width` wide that says `placeholder` and runs `command`.
     pub fn new(command: CommandId, placeholder: impl Into<SharedString>, width: LogicalPixels) -> Self {
-        Self { command, placeholder: placeholder.into(), width, field: None, tool_window: None }
+        Self { command, placeholder: placeholder.into(), width, field: None, is_in_its_place: false, tool_window: None }
     }
 
     /// Returns the box as one that the user types into: with the text of `field`, which belongs to the window and tells it what is typed.
     #[must_use]
     pub fn with_field(mut self, field: Entity<TextField>) -> Self {
         self.field = Some(field);
+        self
+    }
+
+    /// Returns the box as one that stands right behind the control before it, or at the left end when it is the first, for a toolbar that begins with it
+    /// (DEBUGRUN-111).
+    #[must_use]
+    pub const fn in_its_place(mut self) -> Self {
+        self.is_in_its_place = true;
         self
     }
 
@@ -80,7 +90,7 @@ impl RenderOnce for ToolbarSearchBox {
         div()
             .id(ElementId::Name(format!("{command}-button").into()))
             .debug_selector(move || format!("{command}-button"))
-            .ml_auto()
+            .when(!self.is_in_its_place, Styled::ml_auto)
             .flex_shrink(1.0)
             .w(px(self.width.get()))
             .min_w(px(metrics.toolbar_search_box_minimum_width.get()))

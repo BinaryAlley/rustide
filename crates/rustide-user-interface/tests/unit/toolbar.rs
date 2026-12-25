@@ -31,6 +31,19 @@ impl Render for BoxToolbar {
     }
 }
 
+/// A wide toolbar that begins with a search box, which has a button behind it.
+struct LeadingSearchBox;
+
+impl Render for LeadingSearchBox {
+    fn render(&mut self, _window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
+        let items = vec![
+            ToolbarItem::SearchBox(ToolbarSearchBox::new(CommandId::new("test.search"), "Search", LogicalPixels::new(200.0)).in_its_place()),
+            ToolbarItem::Button(ToolbarButton::new(CommandId::new("test.next"), "refresh", "Next")),
+        ];
+        div().w(px(600.0)).child(tool_window_toolbar(items, context))
+    }
+}
+
 /// What a toolbar button is drawn in, such as a tool window, which is told of the presses that reach it.
 struct ButtonOwner {
     /// The button.
@@ -247,6 +260,24 @@ fn tool_window_toolbar_when_it_has_boxes_should_run_their_commands_and_shrink_th
         assert_eq!(narrow_choose.size.width, choose.size.width);
         assert!(narrow_search.size.width < search.size.width && narrow_search.size.width > px(0.0), "{narrow_search:?} is narrower than {search:?}");
     }
+}
+
+/// Covers DEBUGRUN-111: a search box that is the first control of a toolbar stands at its left end when it is to stay in its place, with the next control right
+/// behind it.
+#[test]
+fn in_its_place_when_the_search_box_is_the_first_control_should_leave_it_at_the_left() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    context.update(|app| app.set_global(ActiveTheme(Theme::dark())));
+
+    // Act
+    let (_toolbar, window) = context.add_window_view(|_, _| LeadingSearchBox);
+    let bounds = ["test.search-button", "test.next-button"].map(|selector| window.debug_bounds(selector));
+
+    // Assert
+    let [Some(search), Some(next)] = bounds else { panic!("both are drawn: {bounds:?}") };
+    assert!(search.left() < search.size.width, "the box begins at the left: {search:?}");
+    assert!(next.left() >= search.right() && next.left() - search.right() < next.size.width, "{next:?} is right behind {search:?}");
 }
 
 /// Covers NOTDONE-003: a box whose command does nothing yet is marked without being touched.
