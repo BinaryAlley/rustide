@@ -132,7 +132,8 @@ fn locals_when_the_debugger_refuses_with_a_hostile_text_should_say_it_in_one_sho
 
     // Assert
     assert!(opened.1, "{}", paused.told(LOCALS));
-    let status = paused.shell.state("shell.status-bar").get("message").and_then(Value::as_str).unwrap_or_default().to_owned();
+    let status = text_in(&paused.shell.state("shell.status-bar"), "text").to_owned();
+    assert!(!status.is_empty(), "the status bar has no text");
     for (place, text, is_expected) in [("row", note.as_str(), true), ("message", text_in(&state, "message"), true), ("status bar", &status, false)] {
         assert!(!is_expected || text.contains("no pears"), "{place}: {}", paused.told(LOCALS));
         assert!(!has_control_characters(text), "{place}: {:?}", text.chars().take(100).collect::<String>());
