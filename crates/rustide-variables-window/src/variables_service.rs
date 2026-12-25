@@ -42,6 +42,9 @@ const MAXIMUM_GROUP_COUNT: usize = 100;
 /// What Autos says while it does not know the statement.
 const NO_STATEMENT: &str = "The variables of the statement are listed when its file is open as code that Rustide can read.";
 
+/// Why a row cannot be opened while the program runs.
+const ONLY_WHILE_PAUSED: &str = "What is inside can be fetched only while the program is paused.";
+
 /// The frame whose variables are shown, as the debugger told it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ShownFrame {
@@ -285,18 +288,19 @@ impl VariablesService {
     ///
     /// # Errors
     ///
-    /// Returns why nothing happened: there is no such row, nothing is inside, what is inside cannot be fetched because the program is not paused, or the next
-    /// part is being fetched already.
+    /// Returns why nothing happened: there is no such row, nothing is inside, the row is of the pause before, what is inside cannot be fetched because the
+    /// program is not paused, or the next part is being fetched already.
     pub(crate) fn toggle(&mut self, kind: VariablesWindowKind, text: &str, context: &mut Context<'_, Self>) -> Result<(), String> {
-        let VariableRow { key, is_expanded, .. } = *self.view(kind).row_called(text)?;
+        let VariableRow { key, is_expanded, is_dimmed, .. } = *self.view(kind).row_called(text)?;
         let id = match (key, is_expanded) {
             (VariableRowKey::Variable(id), Some(_)) | (VariableRowKey::More(id), _) => id,
             (VariableRowKey::Variable(_) | VariableRowKey::Note(_) | VariableRowKey::FrameNote, _) => return Err("This row has nothing inside.".to_owned()),
         };
+        self.check_can_change(is_dimmed)?;
         let is_known = self.shown.list(Some(id)).is_some_and(|list| list.is_listed);
         let needs_debugger = matches!(key, VariableRowKey::More(_)) || (is_expanded == Some(false) && !is_known);
         if needs_debugger && !self.is_paused {
-            return Err("What is inside can be fetched only while the program is paused.".to_owned());
+            return Err(ONLY_WHILE_PAUSED.to_owned());
         }
         let given = self.shown.list(Some(id)).map_or(0, |list| list.parts);
         if matches!(key, VariableRowKey::More(_)) && self.view(kind).expanded.get(&id).is_some_and(|wanted| *wanted > given) {
@@ -324,15 +328,33 @@ impl VariablesService {
         Ok(())
     }
 
+    /// Checks whether a row, which `is_dimmed` or not, can be opened and closed. A row of the pause before cannot while the variables of the present one are
+    /// awaited: the change would show only once they have come, or never (VARIABLES-062).
+    ///
+    /// # Errors
+    ///
+    /// Returns why not.
+    fn check_can_change(&self, is_dimmed: bool) -> Result<(), String> {
+        if self.is_paused && is_dimmed {
+            return Err("This row is of the pause before. The variables of this one are still being fetched.".to_owned());
+        }
+        if !self.is_paused && !self.shown.has_answer() {
+            return Err(ONLY_WHILE_PAUSED.to_owned());
+        }
+        Ok(())
+    }
+
     /// Closes the row that the selected one of the window `kind` is inside of, and selects it (VARIABLES-067).
     ///
     /// # Errors
     ///
-    /// Returns that no row is selected, or that the selected one is inside of none.
+    /// Returns that no row is selected, that the selected one is inside of none, or that the rows are of the pause before.
     pub(crate) fn collapse_parent(&mut self, kind: VariablesWindowKind, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let shown = self.view(kind);
+        let selected = shown.selection.current_selected(&shown.rows).ok_or("No variable is selected.")?;
+        let (parent, is_dimmed) = shown.rows.parent_of(selected).map(|row| (row.key, row.is_dimmed)).ok_or("The selected row is inside of no other.")?;
+        self.check_can_change(is_dimmed)?;
         let view = self.view_mut(kind);
-        let selected = view.selection.current_selected(&view.rows).ok_or("No variable is selected.")?;
-        let parent = view.rows.parent_of(selected).map(|row| row.key).ok_or("The selected row is inside of no other.")?;
         if let VariableRowKey::Variable(id) = parent {
             view.expanded.remove(&id);
         }

@@ -344,6 +344,34 @@ fn locals_when_the_session_ends_before_the_frames_came_should_fetch_nothing() {
     assert_eq!(is_fetching(&shell), [false, false]);
 }
 
+/// Covers VARIABLES-062 with AGENTS.md rule 30: while the rows are those of the pause before, because the variables of the present one have not come, a row
+/// neither opens nor closes and says why, and nothing changes that would show only later.
+#[test]
+fn toggle_row_when_the_rows_are_of_the_pause_before_should_refuse() {
+    // Arrange
+    let (shell, program) = VariablesShell::paused_with(vec![with_members("cart", "Cart", 2, 1)]).expect("the program pauses");
+    shell.fake_adapter.set_variables(2, vec![plain("Count", "1", "int")]);
+    shell.toggle("cart");
+    shell.run("variables.select-row", &[("row", &shell.id_of("Count"))]);
+    shell.fake_adapter.hold_next_answer(1, json!({"variables": []}));
+    program.pause("breakpoint");
+    let is_waiting = shell.wait_until(|waiting| waiting.names_with("isDimmed").len() == 2 && parts_asked(&program, 1).len() == 2);
+
+    // Act
+    let while_paused = shell.refusal("variables.toggle-row", &[("row", &shell.id_of("cart"))]);
+    let of_parent = shell.refusal("variables.collapse-parent", &[]);
+    program.report("continued", json!({"threadId": 1, "allThreadsContinued": true}));
+    let is_running = shell.wait_until(|waiting| waiting.state("debug.session").get("state") == Some(&json!("running")));
+    let while_running = shell.refusal("variables.toggle-row", &[("row", &shell.id_of("cart"))]);
+    shell.pause(&program).expect("the program pauses");
+
+    // Assert
+    assert_eq!((is_waiting, is_running), (true, true));
+    assert!(while_paused.contains("fetched") && of_parent == while_paused, "{while_paused} {of_parent}");
+    assert!(while_running.contains("only while the program is paused"), "{while_running}");
+    assert_eq!((shell.names(LOCALS), shell.names_with("isSelected")), (vec!["cart".to_owned(), "Count".to_owned()], vec!["Count".to_owned()]));
+}
+
 /// Covers VARIABLES-062: when the debugger refuses to list the variables, Autos gives its reason too, also while the file of the statement is not open.
 #[test]
 fn autos_when_the_debugger_refuses_should_say_why() {
