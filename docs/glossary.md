@@ -224,7 +224,7 @@ this list (see `docs/technical/templates/RustConventions.md`).
   (`NamedToolbar`). It is made up of toolbar groups; those that no other one names belong to Standard. Which are hidden
   (`ShownToolbars`) is kept with the window layout.
 - **Selected kind**: what is selected in the tool window that the user works in, as far as the menus go by it: files,
-  projects or something else (`SelectedKind`).
+  projects, references to projects or something else (`SelectedKind`).
 - **Status bar item**: a text, an icon or a progress bar in the status bar, beside its message, with an optional tooltip
   and an optional command that a click on it runs (`StatusBarItem`).
 - **Priority** of a status bar item: the number that says which items are **left out** first when the window is too narrow
@@ -372,6 +372,9 @@ this list (see `docs/technical/templates/RustConventions.md`).
   project whose patterns take a new file contains it without a change to the project file.
 - **New file contents**: what a language puts in a new file (`LanguageSupport::new_file_contents`), from the file's name
   and its place in the project (`NewFilePlace`).
+- **Reference** between projects: an entry in a project file by which a project uses the types of another one
+  (`ProjectReferences`). A project **depends on** another one when it references it, directly or through others
+  (`DependentProjects`); a reference that would make two projects depend on one another closes a **circle** and is refused.
 
 ## Find in Files
 

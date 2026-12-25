@@ -75,6 +75,14 @@ choice of this project). Labels in quotes are the observed ones. The examples us
   question `solution-explorer.save-project-file`, whose answer `save` is harmless.
 - **REFS-014** (stage 1) — **The table** (decision) has its columns resized and arranged like every other table. "Name"
   stays the first. Up, Down, Home, End and the page keys move the selection; Ctrl+E goes to the search box; Enter is OK.
+- **REFS-015** (stage 1) — **What the dialog knows when** (decision). It opens at once with what the solution has in
+  memory. What the project file itself names, the circles and the missing files follow from the background, and again
+  after each change of the solution. While other projects are still loading, their references are not known yet, and so are the
+  circles through them; OK looks at everything again before it writes. A project file that is none is told in the dialog.
+  The dialog closes when its project is no longer in the solution.
+- **REFS-016** (stage 1) — **Which project** (decision). A node inside a project counts for its project. Without a node
+  it is the one selected in the tree, also while a document has the focus. A project that is still loading, or could not be
+  loaded, gets no references, and the command says so.
 
 ### Removing references
 
@@ -159,7 +167,9 @@ choice of this project). Labels in quotes are the observed ones. The examples us
   changed and for every project that is added to it: each has to lie in the agent's folders. A reference to a project
   elsewhere can be removed, since only the project's own file changes. In the state of the dialog a project outside has
   neither name nor path, and no command takes it. When the way of a circle leads through such a project, an agent reads
-  "a project outside the folders AI agents may use" in place of its name.
+  "a project outside the folders AI agents may use" in place of its name. While the text that an agent searches for is not
+  empty, its state leaves such rows out altogether, so that a search cannot find out their names. A message of the dialog
+  that may name such a project reads "The references could not be changed." for an agent.
 
 ## Measurements
 
