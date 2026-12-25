@@ -2828,3 +2828,55 @@ fn handle_answer_when_a_command_comes_before_the_calls_are_known_should_know_the
     assert_eq!((has_answered, stopped.session.frames()), (Some(()), &PausedFrames::Unknown));
     assert_eq!(stopped.session.state(), &DebugSessionState::Ended(DebugSessionEnd::Stopped));
 }
+
+/// Covers DEBUGRUN-129 with BREAKPOINT-081: a command that lets the program run from an exception does not wait for the search for its calls, because there is
+/// no breakpoint to look at, also when one is set on that line. The search ends with the pause.
+#[test]
+fn resume_when_the_calls_of_the_stopped_program_are_searched_should_be_asked_at_once() {
+    for (command, let_run) in run_commands() {
+        // Arrange
+        let mut played = PlayedSession::start_running().expect("the program runs");
+        let step = played.session.set_breakpoints(cart(), plain_breakpoints([7]));
+        played.take(step);
+        played.answer_breakpoints(&json!([{"id": 1, "line": 7, "endLine": 7, "verified": true}])).expect("the debugger takes the breakpoint");
+        played.report(paused(PauseReason::Exception, Some(MAIN_THREAD)));
+        played.list_frames(&calls_from_text()).expect("the debugger lists the calls of the text");
+        let (exception_sequence, exception_request) = played.receive().expect("the session asks for the exception");
+        played.answer(exception_sequence, &exception_request, &thrown("the cart is empty")).expect("the debugger tells the exception");
+        let (_, search) = played.receive().expect("the session asks for the calls of the stopped program");
+
+        // Act
+        let outcome = played.run(let_run);
+        // The answer to the search comes last.
+        played.pending.rotate_left(1);
+        let (sequence, written) = receive_run(&mut played).expect("the debugger is asked to let the program run");
+        played.answer(sequence, &written, &json!({})).expect("the debugger lets the program run");
+        let is_search_over = played.deliver();
+
+        // Assert
+        assert!(matches!(search, AdapterRequest::StackTrace { first_frame: 1, .. }), "{command}: {search:?}");
+        assert_eq!((outcome, written.command(), is_search_over), (Ok(()), command, Some(())));
+        assert_eq!((played.session.state(), played.session.frames()), (&DebugSessionState::Running, &PausedFrames::Unknown), "{command}");
+        assert_eq!(played.session.hit_counts().count(), 0, "{command}");
+    }
+}
+
+/// Covers DEBUGRUN-129 with BREAKPOINT-081: calls that look like those of a text are searched for at an exception only. At a breakpoint they are the ones that a
+/// command waits for, so the hit counts and the program runs on after the first answer.
+#[test]
+fn resume_when_the_calls_at_a_breakpoint_look_like_those_of_a_text_should_wait_for_one_answer() {
+    // Arrange
+    let mut played = start_at_breakpoint(BreakpointSettings::default()).expect("the program is paused");
+    played.run(DebugSession::resume).expect("a paused program can run on");
+    let source = json!({"name": "Cart.cs", "path": "shop/Cart.cs"});
+    let call = json!({"id": 0, "name": "Total()", "line": 22, "column": 0, "endLine": 22, "endColumn": 0, "moduleId": "", "source": source});
+
+    // Act
+    played.list_frames(&json!([call])).expect("the debugger lists the frames");
+    let next = played.answer_next();
+
+    // Assert
+    assert_eq!(next, Some(AdapterRequest::Resume { thread_id: MAIN_THREAD }));
+    assert_eq!(played.session.hit_count(BreakpointId::new(1)), 1);
+    assert_eq!(played.session.state(), &DebugSessionState::Running);
+}
