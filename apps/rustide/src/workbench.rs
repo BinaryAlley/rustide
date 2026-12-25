@@ -127,7 +127,7 @@ impl Workbench {
         register_breakpoints(app, &solution, &documents, &docking, configuration_folder)?;
         register_exception_settings_window(app, &docking)?;
         register_variables_windows(app, &documents, &docking)?;
-        // Nothing gives it numbers yet, and it says so.
+        // It follows the debugging sessions by itself.
         register_diagnostic_tools_window(app, &docking)?;
         register_test_explorer(app, &solution, &docking, TestExplorerOptions::new(host_options))?;
         let find_in_files = FindInFiles::create(&solution, &documents, app)?;
