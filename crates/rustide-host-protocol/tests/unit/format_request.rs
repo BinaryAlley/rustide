@@ -29,8 +29,8 @@ fn serialize_when_called_should_produce_the_wire_format() {
         let json = serde_json::to_string(&request).expect("a request always serializes");
 
         // Assert
-        let style = r#"{"indentSize":4,"tabSize":8,"usesTabs":true,"lineEnding":"\r\n"}"#;
-        assert_eq!(json, format!(r#"{{"requestId":9,"path":"C:/Sample/Shelf.cs","version":4,"scope":{expected},"style":{style}}}"#));
+        let expected_style = r#"{"indentSize":4,"tabSize":8,"usesTabs":true,"lineEnding":"\r\n"}"#;
+        assert_eq!(json, format!(r#"{{"requestId":9,"path":"C:/Sample/Shelf.cs","version":4,"scope":{expected},"style":{expected_style}}}"#));
     }
 }
 
