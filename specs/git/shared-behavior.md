@@ -428,13 +428,25 @@ All of this is a decision of 2026-12-18.
     together with where its paths lead. It does not matter whether the folder exists or holds a hook yet.
   - No hook is left out silently, for nobody. A folder outside the agent's folders and the one in Git's own data folder,
     which is closed to agents (GITBASE-098), stand in the way of nothing.
+  - **What the agent may change** (decision, 2026-12-25). Every folder in the work tree counts as one, also outside the
+    agent's folders or closed to it, because checking out and pulling change what is in it. Only Git's own data folder
+    does not. A hook that is itself a link counts as lying where the link leads. The examples that Git puts beside the
+    hooks (`*.sample`) are no hooks. When Rustide cannot find out where the hooks lie, the operation needs Run Programs
+    as well. What a hook in a folder that stands in the way of nothing starts in its turn is not looked at.
+  - **What was looked at is what counts** (decision, 2026-12-25). Git is told to take the hooks of that operation from
+    the folder that was found, so that a configuration file or a link that changes meanwhile leads to no other hooks.
+  - **An agent's answer** (decision, 2026-12-25) to a person's question is refused for this reason before anything is
+    saved, and the question is asked again, as GITBASE-085 says of a path that leads outside.
   - People are not affected.
 - **GITBASE-102** (stage 1) — **An agent's operation that waits is checked again** (decision, 2026-12-25; MCPOPTIONS-041).
   When its turn comes, before a document is saved for it and before Git starts, everything is checked as if the agent ran
   the command at that moment: whether MCP is on, the permissions it needs now, and the folders. This holds for one that
   waits behind another operation (GITBASE-030), and for one that waited until it was known where its paths lead
   (GITBASE-085). A checkout that was harmless when it was asked for needs Discard Unsaved Work when there are changes by
-  then. A refused one ends as failed with the text of MCPOPTIONS-043, and those behind it go on.
+  then. A refused one ends as failed with the text of MCPOPTIONS-043, and those behind it go on. The folders are checked
+  with what has changed in the repository since: a folder that the operation names and that holds a changed file outside
+  the agent's folders by then is refused (GITBASE-085). When another solution or repository is shown by then, nothing is
+  done either (GITBASE-015) (decision, 2026-12-25).
 - **GITBASE-099** (stage 1) — **Temporary files of a save stay out of Git** (decision, 2026-12-20). When a save was cut off,
   its temporary file can lie in the repository, where it could not be in `.rt` (FILECMD-044). It is not listed as a change, and no operation of Rustide
   takes it: Commit All does not commit it, and says that there is nothing to commit when it is the only new file; Stage

@@ -82,7 +82,8 @@ Each requirement names its **stage** in brackets after its id, and its source: *
   where every answer except giving up loses something, it is "Cancel" (capture for Save, decision for the rest, as
   GITBASE-061). An answer that needs the permission Discard Unsaved Work or Delete Files loses something (ADR 0006). So the
   questions about saving before a stash is applied or popped and before a checkout, whose answers need Discard Unsaved
-  Work (GITBASE-084), have "Cancel" as the default (decision, 2026-12-25).
+  Work (GITBASE-084), have "Cancel" as the default, and so has the one before a branch change is undone, because undoing
+  moves the branch (decision, 2026-12-25).
 - **QUESTION-021** (stage 1) — **One answer is the way out**: it changes nothing and loses nothing. Esc and the title
   bar's close button give it. It is called "Cancel", unless the question is not about something the user has started, so
   that there is nothing to cancel; then its button says what stays, such as "Keep My Edits" (decision). Wherever another
