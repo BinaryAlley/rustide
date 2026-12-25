@@ -8,6 +8,7 @@ use std::{
 };
 
 use rustide_commands::CommandOutcome;
+use rustide_user_interface::StatusMessage;
 use serde_json::{Value, json};
 
 use crate::saving_shell::{CHANGED_ON_DISK, FIRST, Noticed, OPENED, SAVE_OVER_CHANGES, SECOND, SavingShell, Seen, THEIRS, THEIRS_AGAIN, THIRD, Way, mine};
@@ -446,10 +447,13 @@ fn saving_when_a_folder_has_taken_the_place_of_the_file_should_leave_it_and_say_
         shell.open_and_type(FIRST);
         shell.replace_by_a_folder(FIRST);
         let before = shell.everything_on_disk();
+        shell.context.update(|app| StatusMessage::set(app, "nothing yet".to_owned()));
 
         // Act
         let asked = shell.save_by(way);
-        let told = format!("{} {asked:?}", shell.status());
+        // Git and a build say it in their own windows too, whose states hold the message (GITBASE-050, BUILD-021).
+        let messages = [shell.state("git.repository")["message"].take(), shell.state("build.status")];
+        let told = format!("{} {asked:?} {messages:?}", shell.status());
 
         // Assert
         if asked.is_some() {
