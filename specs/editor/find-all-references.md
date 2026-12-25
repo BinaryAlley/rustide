@@ -137,6 +137,33 @@ Each requirement names its source: **observed**, **documented** (public document
   of the toolbar are those of GODEF-016.
 - **FINDREF-023** — **Other ways here** (decision). A click on a reference hint keeps its own list (REFHINT-050).
 
+### Messages of the language host
+
+All of this is a decision (2026-12-25; AGENTS.md rules 25, 26, 46 and 48). Places in a request are UTF-16 offsets; lines and columns in an answer are counted
+from 1, columns in UTF-16 code units, as in GODEF-010. All messages refuse fields that they do not know.
+
+- **FINDREF-024** — `findReferencesRequest` has `requestId`, `path`, `version` and `position`, as `symbolLocationRequest` has. The host searches the solution as it is
+  when the request comes, with the texts that it was sent, and goes on when a text changes afterwards (FINDREF-005). A cancellation ends the search at once.
+- **FINDREF-025** — `referencesFound` is a notification with a batch of what was found: `requestId`, `definitions` and `places`.
+  - A definition has `number`, counted from 0 in the order in which they are told, `code` (parts as in GODEF-015), `icon` (the names that the completion list has for kinds
+    of symbols), and `path`, `line` and `column` of its declaration, all three `null` for a symbol of a library. It is told before the first of its places, or in the same
+    batch, and only once. The symbol at the caret is always told, also when nothing uses it.
+  - A place has `definition` (the number), `project` (the name), `path`, `startLine`, `startColumn`, `endLine`, `endColumn`, `kind`, `code`, `codeStart` and
+    `codeEnd`. `kind` is `read`, `write`, `readWrite`, `constructor`, `name` or `other` (FINDREF-010; open question 1: `name`). `code` is the line without the
+    white space at its beginning, in parts, and `codeStart` and `codeEnd` are where the name stands in it, in UTF-16 code units.
+  - A line of more than 1,000 code units is told as the 1,000 around the name.
+- **FINDREF-026** — **Batches.** One holds at most 200 places, and is sent when it is full or 200 ms after its first place. At most 4 may be under way: the frontend says with
+  `referencesTaken` (`requestId` and `batchCount`, as `buildOutputTaken` has them) how many it has taken, and until then the host holds back and does not search on. No batch
+  comes after the response.
+- **FINDREF-027** — `findReferencesResponse` has `requestId` and an `outcome`, whose `kind` is `completed` with `symbol` (its short name, empty where no symbol is at the
+  position) and `hasMore`, `cancelled`, or `failed` with a `message`. After 100,000 places the host stops and says `hasMore`. A version that the host does not have or a
+  document that is not open is `cancelled`; a position outside the text or inside a character is `failed`.
+- **FINDREF-028** — **What the frontend refuses.** A place whose definition was not told, one that ends before it starts, a mark outside its code, a number that was told
+  already and a place after the limit are left out, and the log says so; the rest is shown. A batch or a response that nobody waits for is ignored. When the host stops
+  before the response, what was found stays, and the window says that the search did not finish.
+- **FINDREF-029** — **Mapping.** Each place belongs to the text that its file had when the search began. The frontend maps it forward through the changes since, as for
+  other results, and leaves out one whose name was changed (FINDREF-016). For a file that is not open the place is taken as it is.
+
 ## Measurements
 
 By pixel runs in 2026-12-25-02-41-56.png, from the left edge of the window's content; what is not named is as in GODEF.
