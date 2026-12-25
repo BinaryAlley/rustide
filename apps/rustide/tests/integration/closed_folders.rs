@@ -889,6 +889,31 @@ fn answer_request_when_an_agent_works_with_ordinary_files_should_let_it() {
     }
 }
 
+/// Covers FILECMD-052 with GITBASE-098: Save As lets an agent write a new file where it may write, and refuses a file that is closed to it, one outside its
+/// folders, and one that is there.
+#[test]
+fn answer_request_when_an_agent_saves_a_document_to_another_file_should_write_only_where_it_may() {
+    for (name, is_written) in [("copies.txt", true), ("there.txt", false), (".git/hooks/post-merge", false), ("../outside.txt", false)] {
+        // Arrange
+        let shell = ClosedFolderShell::new().expect("the workbench opens");
+        for file in [ORDINARY, "there.txt"] {
+            shell.write(file).expect("the file can be written");
+        }
+        run_as_an_agent(&shell, "file.open-file", &[("path", &shell.argument(ORDINARY))]);
+        run_as_an_agent(&shell, "editor.insert-text", &[("text", "changed ")]);
+        let before = fs::read_to_string(shell.path(name)).ok();
+
+        // Act
+        let outcome = run_as_an_agent(&shell, "file.save-as", &[("path", &shell.argument(name))]);
+        shell.settle();
+
+        // Assert
+        let expected = if is_written { Some(format!("changed {TEXT}")) } else { before };
+        assert_eq!(fs::read_to_string(shell.path(name)).ok(), expected, "case: {name}, outcome: {outcome:?}");
+        assert_eq!(shell.document(ORDINARY).is_some(), !is_written, "case: {name}, outcome: {outcome:?}");
+        assert!(!shell.shell.context.did_prompt_for_new_path(), "case: {name}");
+    }
+}
 /// The text of the document that the tests of Peek Definition peek from: a use of a name at byte 12. It shares no word with [`TEXT`].
 const PEEKING: &str = "class Use { Target target; }\n";
 

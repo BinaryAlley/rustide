@@ -122,7 +122,7 @@ fn save_as_when_the_file_cannot_be_written_should_change_nothing() {
             _ => fixture.file("protected.txt", "theirs").expect("the file can be written"),
         };
         if case == "a folder" {
-            fs::create_dir(&new).expect("the folder can be made");
+            fs::create_dir_all(&new).expect("the folder can be made");
         }
         set_write_protected(&new, case == "write-protected");
 
@@ -142,6 +142,7 @@ fn save_as_when_the_file_cannot_be_written_should_change_nothing() {
 }
 
 /// Makes the file at `path`, if there is one, write-protected or not.
+#[expect(clippy::expect_used, reason = "a protection that cannot be changed must fail the test")]
 fn set_write_protected(path: &Path, is_protected: bool) {
     let Ok(metadata) = fs::metadata(path) else { return };
     let mut permissions = metadata.permissions();

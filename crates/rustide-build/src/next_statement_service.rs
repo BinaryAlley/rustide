@@ -287,7 +287,10 @@ impl NextStatementService {
         let Ok(statement) = &shown.statement else { return };
         let Some(entry) = self.documents.read(context).find(statement.path()) else {
             shown.looked_at = None;
-            shown.marked = None;
+            // The document may have become that of another file, which has no statement to mark (FILECMD-049).
+            if let Some(left) = shown.marked.take() {
+                left.surface.set_marks(self.kind, None, context);
+            }
             return;
         };
         let view = entry.view().entity_id();

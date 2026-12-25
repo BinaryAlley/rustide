@@ -21,18 +21,18 @@ use parking_lot::Mutex;
 use rustide_commands::CommandArguments;
 use rustide_editor::{
     BracketPair, CommentAction, CopiedText, DisplayRow, EditorModel, EditorSettings, Indentation, IndentationProvider, LetterCase, Movement, OpeningBraceStyle,
-    PreparedChange, ReferenceHints, RegionIndex, SavePoint, Selection, SelectionMode, Selections, StepId, StructureProvider, TextToChange, TypingMode, VirtualSpace,
-    ZoomLevel, offset_at_visual_column, visual_column,
+    PreparedChange, ReferenceHints, RegionIndex, SavePoint, Selection, SelectionMode, Selections, StepId, StructureProvider, TextToChange, TypingMode,
+    VirtualSpace, ZoomLevel, offset_at_visual_column, visual_column,
 };
 use rustide_language::{DocumentDiagnostics, FormattingTrigger, LanguageDocument, LanguageService, LanguageServiceError};
 use rustide_platform::PathDestination;
 use rustide_syntax::{ClassificationUpdate, DocumentClassifier};
 use rustide_text::{Bias, ByteOffset, EncodingDetection, LineEnding, LineIndex, ReversibleEdits, TextEncoding, TextPosition, TextSnapshot, TextVersion};
 use rustide_user_interface::{
-    ActiveTheme, CaretBlink, DocumentSave, DocumentSaveAs, DocumentVisibility, FileAccess, FilesInChange, HeldRepeat, LanguageKnowledge, MenuPopup, OpenSolutionSaves,
-    ReadingTurns, RecoveredText, SaveTarget, SettingsRegistry, Span, StatusMessage, SurfaceCorner, SystemEncoding, TextField, TextFieldEvent, TextFieldStyle, TextFromDisk,
-    TextStep, TextSurfaceFocus, TextSurfaceHandle, TypingReceiver, UndoDirection, UnfinishedSaves, UnsavedText, drop_in_background, first_beside_corner,
-    first_to_show, menu_rows_state, to_color,
+    ActiveTheme, CaretBlink, DocumentSave, DocumentSaveAs, DocumentVisibility, FileAccess, FilesInChange, HeldRepeat, LanguageKnowledge, MenuPopup,
+    OpenSolutionSaves, ReadingTurns, RecoveredText, SaveTarget, SettingsRegistry, Span, StatusMessage, SurfaceCorner, SystemEncoding, TextField,
+    TextFieldEvent, TextFieldStyle, TextFromDisk, TextStep, TextSurfaceFocus, TextSurfaceHandle, TypingReceiver, UndoDirection, UnfinishedSaves, UnsavedText,
+    drop_in_background, first_beside_corner, first_to_show, menu_rows_state, to_color,
 };
 use rustide_workspace::{DocumentPlace, FileFingerprint, FileSave, RecoveredSave, TextFile, TextFileError};
 use serde_json::{Value, json};
@@ -274,6 +274,7 @@ pub(crate) struct SavedText {
     /// The text as the document has it.
     pub(crate) snapshot: TextSnapshot,
 }
+
 /// How a file is written: its encoding and its line breaks.
 pub(crate) type WrittenAs = (TextEncoding, LineEnding);
 
@@ -766,7 +767,7 @@ impl EditorView {
         self.destination = written.destination;
         // The content of the old file is no longer about this document, also when a save of it still goes on.
         self.disk_content = Arc::new(Mutex::new(Some(written.fingerprint)));
-        self.release_embedded_on(&old_path, context);
+        Self::release_embedded_on(&old_path, context);
         self.take_file_from_embedded(context);
         self.take_language_of_path(context);
         if let Ok(model) = self.model_mut() {
@@ -816,6 +817,7 @@ impl EditorView {
         self.schedule_structure(Duration::ZERO, context);
         self.schedule_classification(context);
     }
+
     /// Starts the coloring by syntax anew, for a text that is not the one colored so far.
     pub(crate) fn restart_classification(&mut self, context: &mut Context<'_, Self>) {
         self.classification = DocumentClassification::start(context, &self.path);
@@ -1661,6 +1663,7 @@ impl EditorView {
             })
         })
     }
+
     /// Returns the classified spans of the visible lines that have any, for automation (AGENTS.md rule 61): each
     /// line's 1-based number and its spans, each with its 1-based starting character, its length in characters and its
     /// classification's name.

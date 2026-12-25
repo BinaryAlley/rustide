@@ -217,6 +217,30 @@ fn continue_and_stop_when_the_program_is_not_paused_any_more_should_take_the_mar
     assert_eq!((painted_running, painted_ended), ((0, false), (0, false)));
 }
 
+/// Covers FILECMD-049 for the mark: a document that is saved to another file while the program is paused is not about the statement any more, so the mark goes
+/// and does not stay behind when the program runs on.
+#[test]
+fn save_as_when_the_document_has_the_mark_should_take_it_away() {
+    // Arrange
+    let mut shell = StatementShell::new().expect("the shell can be set up");
+    let mut window = shell.debugging.shell.open_window();
+    let fill: fn(&ThemeColors) -> ThemeColor = |colors| colors.next_statement_fill;
+    shell.set_place(SEVENTH);
+    shell.debugging.start_paused().expect("the program pauses");
+    let was_marked = shell.wait_for(&shell.told(SEVENTH, true));
+    let painted_before = painted_in(&mut window, fill);
+    let copy = shell.cart.with_file_name("Copy.cs");
+
+    // Act
+    shell.debugging.shell.run_with("file.save-as", &CommandArguments::default().with("path", copy.to_string_lossy()));
+    let is_unmarked = shell.wait_for(&shell.told(SEVENTH, false));
+    let painted_after = painted_in(&mut window, fill);
+
+    // Assert
+    assert_eq!(shell.caret().map(|(path, ..)| path), Some(copy));
+    assert_eq!((was_marked, painted_before, is_unmarked, painted_after), (true, 1, true, 0));
+}
+
 /// Covers DEBUGRUN-044 with DEBUGRUN-035: the mark is set on the text and moves with it, so a line that the user inserts above the statement moves the
 /// arrow down by one line, while the state goes on telling the place as the debugger told it.
 #[test]

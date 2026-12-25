@@ -29,6 +29,7 @@ fn shell_with_names() -> PointerShell {
 }
 
 /// Opens the File menu as a click on its title does.
+#[expect(clippy::expect_used, reason = "a main menu that is not drawn must fail the test")]
 fn open_menu(shell: &mut PointerShell) {
     let title = shell.drawn("menu-strip-File").expect("the main menu is drawn").center();
     shell.shell.window.simulate_click(title, Modifiers::none());

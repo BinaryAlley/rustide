@@ -1014,6 +1014,8 @@ const DEPENDS_ON_STATE: &[&str] = &[
     "edit.undo",
     "edit.undo-last-global-action",
     "edit.undo-steps",
+    // Writing over a file that is there needs Delete Files, which is only known once somebody looks at the disk (FILECMD-052).
+    "file.save-as",
     "find-in-files.replace-all",
     "git.checkout-branch",
     "git.delete-branch",
@@ -1163,7 +1165,6 @@ const UNDECIDED: &[(&str, &str)] = &[
     ("file.clone-repository", "contacts a server and writes many files; it also needs Open Solutions if it opens what it cloned"),
     ("file.new-project", "it writes files and can run the program of a template; it also needs Open Solutions if it opens what it made"),
     ("file.print", "paper cannot be taken back"),
-    ("file.save-as", "it can replace another file"),
     ("git.create-repository", "it writes Git data into the solution's folder, and GITMENU-004 leaves its dialog to a spec of its own"),
     ("solution-explorer.add-com-reference", "changes a project file"),
     ("solution-explorer.add-existing-project", "it loads a project, which runs what its files say, so it may need Open Solutions"),

@@ -114,7 +114,7 @@ pub(crate) fn choose_file(document: &DocumentEntry, app: &mut App) -> Result<Tas
     if PathDialog::is_any_open(app) {
         return Err("A dialog for a file or folder is open already. Close it first.".to_owned());
     }
-    let own_file = Some(document.path()).filter(|_| document.is_file_document());
+    let own_file = document.is_file_document().then(|| document.path());
     let of_solution = || Some(SolutionService::main(app)?.read(app).session()?.solution().path().parent()?.to_path_buf());
     let folder = own_file.and_then(Path::parent).map(Path::to_path_buf).or_else(of_solution).or_else(env::home_dir).unwrap_or_default();
     let name = own_file.and_then(Path::file_name).map_or_else(|| document.title(app).to_string(), |name| name.to_string_lossy().into_owned());
@@ -126,12 +126,10 @@ pub(crate) fn choose_file(document: &DocumentEntry, app: &mut App) -> Result<Tas
 /// file this is an ordinary save. The status bar is left to the caller. The task ends with why nothing was changed, if so (FILECMD-050).
 pub(crate) fn save_to_file(document: DocumentEntry, target: SaveTarget, app: &mut App) -> Task<Result<(), SaveProblem>> {
     let origin = CommandDispatcher::origin(app);
-    let asked = target.path.clone();
-    let failed = move |reason: &str| SaveProblem::Failed(save_failure_message(asked.display(), reason));
-    let looking = app.background_spawn({
-        let path = target.path.clone();
-        async move { plain_path(&path).or_else(|| plain_path_on_disk(&path)) }
-    });
+    let SaveTarget { path: asked, may_replace } = target;
+    let named = asked.clone();
+    let failed = move |reason: &str| SaveProblem::Failed(save_failure_message(named.display(), reason));
+    let looking = app.background_spawn(async move { plain_path(&asked).or_else(|| plain_path_on_disk(&asked)) });
     app.spawn(async move |task_app| {
         let path = looking.await.ok_or_else(|| failed("its links lead to each other, or cannot be read"))?;
         if document.is_file_document() && is_same_path(document.path(), &path) {
@@ -142,7 +140,7 @@ pub(crate) fn save_to_file(document: DocumentEntry, target: SaveTarget, app: &mu
         let started = task_app.update(|start_app| {
             CommandDispatcher::run_for(start_app, origin, |origin_app| {
                 check_is_free(&document, &path, origin_app)?;
-                Ok(document.save_as(SaveTarget { path: path.clone(), ..target }, origin_app))
+                Ok(document.save_as(SaveTarget { path: path.clone(), may_replace }, origin_app))
             })
         });
         match started.map_err(|reason: String| failed(&reason))?.await.map_err(|reason| failed(&reason))? {

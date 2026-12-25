@@ -118,3 +118,24 @@ fn close_when_no_box_is_open_should_refuse() {
     assert!(matches!(outcome, CommandOutcome::Failed { .. }), "{outcome:?}");
     assert_ne!(shell.active_box(), Value::Null);
 }
+
+/// Covers FILECMD-049 for the box: it stays open over a document that is saved to another file, with what it looks for and the matches.
+#[test]
+fn save_as_when_the_box_is_open_should_keep_it_with_the_document() {
+    // Arrange
+    let shell = QuickFindShell::new().expect("the shell can be set up");
+    let old = shell.open("a.txt", "one two one").expect("the file opens");
+    shell.find("one");
+    let mut before = shell.box_of(&old);
+    let new = shell.folder().join("b.txt").to_string_lossy().into_owned();
+
+    // Act
+    shell.run("file.save-as", &[("path", &new)]);
+    let after = shell.box_of(&new);
+    shell.run(FIND_NEXT, &[]);
+
+    // Assert
+    before["path"] = new.as_str().into();
+    assert_eq!((&after, before["isOpen"].as_bool()), (&before, Some(true)));
+    assert_eq!(shell.box_of(&old), Value::Null);
+}

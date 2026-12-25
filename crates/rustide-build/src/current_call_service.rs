@@ -168,7 +168,10 @@ impl CurrentCallService {
         let Some(shown) = &mut self.shown else { return };
         let Some(entry) = self.documents.read(context).find(shown.call.path()) else {
             shown.looked_at = None;
-            shown.marked = None;
+            // The document may have become that of another file, which has no call to mark (FILECMD-049).
+            if let Some(left) = shown.marked.take() {
+                left.set_marks(&CURRENT_CALL, None, context);
+            }
             return;
         };
         let view = entry.view().entity_id();

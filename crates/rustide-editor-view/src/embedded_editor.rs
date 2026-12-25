@@ -619,9 +619,9 @@ impl EditorView {
     }
 
     /// Lets the embedded editors that show the file at `old_path` read it again, because this document is that of another file now (FILECMD-049).
-    pub(crate) fn release_embedded_on(&self, old_path: &Path, context: &mut Context<'_, Self>) {
+    pub(crate) fn release_embedded_on(old_path: &Path, context: &mut Context<'_, Self>) {
         for editor in embedded_on(old_path, context) {
-            editor.update(context, |view, view_context| view.read_file_again(view_context));
+            editor.update(context, Self::read_file_again);
         }
     }
 

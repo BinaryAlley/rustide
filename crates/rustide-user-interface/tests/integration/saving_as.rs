@@ -358,7 +358,7 @@ fn answer_question_when_the_document_has_no_file_should_close_it_only_once_it_is
 
         // Act
         answer_question(&shell, "save");
-        answer_dialog(&shell, Some(folder.path().join("named.txt").as_path()).filter(|_| is_saved));
+        answer_dialog(&shell, is_saved.then_some(folder.path().join("named.txt").as_path()));
 
         // Assert
         let expected = if is_saved { Vec::new() } else { vec![identifier] };
@@ -427,10 +427,10 @@ fn save_as_when_an_agent_runs_it_should_stay_within_what_the_agent_may_do() {
         }
 
         // Act
-        let outcome = run_as_agent(&shell, folder.path(), permitted, SAVE_AS, Some(target.as_path()).filter(|_| !name.is_empty()));
+        let outcome = run_as_agent(&shell, folder.path(), permitted, SAVE_AS, (!name.is_empty()).then_some(target.as_path()));
 
         // Assert
-        let expected = if is_saved { target.clone() } else { path.clone() };
+        let expected = if is_saved { target } else { path };
         assert_eq!(shell.tabs().0, [expected], "case: {case}, {outcome:?}");
         assert!(!shell.context.did_prompt_for_new_path(), "case: {case}");
         let is_started = matches!(outcome, CommandOutcome::Started { .. });
@@ -452,7 +452,7 @@ fn save_when_an_agent_wants_a_document_without_a_file_should_leave_it_unsaved() 
         let target = folder.path().join("named.txt");
 
         // Act
-        let outcome = run_as_agent(&shell, folder.path(), &[DELETE_FILES.name], command, Some(target.as_path()).filter(|_| command == SAVE_AS));
+        let outcome = run_as_agent(&shell, folder.path(), &[DELETE_FILES.name], command, (command == SAVE_AS).then_some(target.as_path()));
 
         // Assert
         assert!(matches!(outcome, CommandOutcome::Failed { .. }), "{command}: {outcome:?}");

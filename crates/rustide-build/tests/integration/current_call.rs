@@ -92,6 +92,24 @@ impl CallShell {
     }
 }
 
+/// Covers FILECMD-049 for the mark: a document that is saved to another file is not about the call any more, so the mark goes.
+#[test]
+fn save_as_when_the_document_has_the_mark_of_the_call_should_take_it_away() {
+    // Arrange
+    let mut shell = CallShell::new().expect("the shell can be set up");
+    let chosen = shell.choose_for(CommandOrigin::User, 1);
+    let was_marked = shell.wait_for_marks(1);
+    let copy = shell.order.with_file_name("Copy.cs");
+
+    // Act
+    shell.statements.debugging.shell.run_with("file.save-as", &CommandArguments::default().with("path", copy.to_string_lossy()));
+    let is_unmarked = shell.wait_for_marks(0);
+
+    // Assert
+    assert_eq!((chosen, was_marked, is_unmarked), (Ok(()), true, true));
+    assert_eq!(shell.statements.caret().map(|(path, ..)| path), Some(copy));
+}
+
 /// Covers DEBUGRUN-041, DEBUGRUN-112 and DEBUGRUN-043: the call of a chosen frame is shown with the caret at it and marked, choosing it again shows it again,
 /// and the newest frame brings the next statement back and takes the mark away.
 #[test]

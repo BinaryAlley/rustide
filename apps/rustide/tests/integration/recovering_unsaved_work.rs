@@ -238,31 +238,38 @@ fn recover_when_the_file_is_gone_should_open_it_and_write_it_again_only_when_it_
     assert_eq!(fs::read_to_string(&path).ok().as_deref(), Some("mine\n"));
 }
 
-/// Covers RECOVER-042 for documents that were never saved: each comes back under its name, saving says that there is no file, and it is copied again. Two with
-/// the same name are two documents, and an empty one comes back too.
+/// Covers RECOVER-042 for documents that were never saved: each comes back under its name, and saving asks for a file (FILECMD-051), without which it
+/// is copied again. Two with the same name are two documents, and an empty one comes back too.
 #[test]
 fn recover_when_the_documents_were_never_saved_should_open_new_ones() {
     // Arrange
     let files = SolutionOnDisk::new();
     leave(&files, &[(new_document("New 1.txt"), "first\n"), (new_document("New 1.txt"), "second\n"), (new_document("a/b:c"), "")]);
     let shell = CrashShell::start(&files).expect("the desktop starts");
+    let named = files.key_folder().join("named.txt");
 
     // Act
     shell.run("recovery.recover", &[]);
     settle(&shell);
+    let opened = documents(&shell);
     shell.run("file.save-all", &[]);
-    settle(&shell);
+    for chosen in [Some(named.clone()), None, None] {
+        shell.context.simulate_new_path_selection(|_| chosen);
+        settle(&shell);
+    }
 
     // Assert
-    let mut texts: Vec<(String, bool)> = documents(&shell).into_iter().map(|(_, text, is_dirty)| (text, is_dirty)).collect();
+    let mut texts: Vec<(String, bool)> = opened.into_iter().map(|(_, text, is_dirty)| (text, is_dirty)).collect();
     texts.sort();
     assert_eq!(texts, [(String::new(), true), ("first\n".to_owned(), true), ("second\n".to_owned(), true)]);
+    let after = documents(&shell);
+    let saved: Vec<_> = after.iter().filter(|(_, _, is_dirty)| !is_dirty).cloned().collect();
+    let written = fs::read_to_string(&named).expect("the chosen file is written");
+    assert_eq!((after.len(), saved), (3, vec![("named.txt".to_owned(), written, false)]));
     let shown = shell.state("shell.status-bar").to_string();
-    assert!(shown.contains("New 1.txt could not be saved: it has no file yet"), "shown: {shown}");
     assert!(!shown.contains("recovery"), "the identifier means nothing to the user: {shown}");
     let kept = after_a_crash(&files).expect("the copies can be read");
-    let kept: Vec<_> = kept.iter().map(|(document, _)| (document.name.as_str(), document.path.is_none())).collect();
-    assert_eq!(kept, [("New 1.txt", true), ("New 1.txt", true), ("a/b:c", true)]);
+    assert_eq!((kept.len(), kept.iter().all(|(document, _)| document.path.is_none())), (2, true), "those that stay unsaved keep their copies: {kept:?}");
 }
 
 /// Covers RECOVER-043 and RECOVER-047: what the user does not recover is kept, is not offered at the next start, and comes back from the menu.
