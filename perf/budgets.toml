@@ -48,6 +48,18 @@ unit = "frames"
 platforms = ["windows", "linux", "macos"]
 status = "measured"
 
+# --- BRACKET-031: a line that is much wider than the view ---
+
+[[budget]]
+id = "editor.long_line.frame_p99"
+description = "Scrolling to the right in a C# line of 1,000,000 characters while brackets are colored by their level: time of a frame, at the 99th percentile, in a release build."
+source = "BRACKET-031"
+measurement = "editor.long_line.frame_p99_ms"
+target = 16
+unit = "ms"
+platforms = ["windows", "linux", "macos"]
+status = "measured"
+
 # --- TASKLIST-024: typing while the Task List follows the document ---
 
 [[budget]]

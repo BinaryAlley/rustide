@@ -35,7 +35,7 @@ const HARNESS_EXAMPLE: &str = "perf";
 
 /// The harness modes, each named by the measurements it reports.
 const HARNESS_MODES: [(&str, &[&str]); 12] = [
-    ("editor", &["editor.typing.p99_ms", "editor.scrolling.dropped_frames"]),
+    ("editor", &["editor.typing.p99_ms", "editor.scrolling.dropped_frames", "editor.long_line.frame_p99_ms"]),
     ("editor-host", &["editor.typing.unresponsive_host_p99_ms"]),
     ("task-list", &["task_list.typing_p99_ms"]),
     ("breakpoints", &["breakpoints.typing_p99_ms", "breakpoints.typing_in_session_p99_ms"]),

@@ -69,7 +69,7 @@ work Rustide itself does — event handling, state updates, layout, prepaint and
 GPU rasterization or presentation. Background executor tasks run on the test scheduler in the same process; each measurement
 says below how background work is kept apart from what is timed.
 
-### `editor` — `editor.typing.p99_ms`, `editor.scrolling.dropped_frames`
+### `editor` — `editor.typing.p99_ms`, `editor.scrolling.dropped_frames`, `editor.long_line.frame_p99_ms`
 
 - **Typing.** The harness opens the large file and each typical file in the real text editor view with the real C# syntax support
   (`register_csharp`, no language host), settles structure and syntax classification, and then sends one keystroke (`a`) at
@@ -82,6 +82,10 @@ says below how background work is kept apart from what is timed.
   per step: 120 steps on `large.cs` and 20 on each typical file (280 steps). Each step is timed from `simulate_event` until the
   resulting frame has been drawn, including the event's dispatch and draw; the scroll position is checked to have moved on the
   large file. A step drops a frame when it takes longer than one 60 Hz frame (16.67 ms); the budget is zero dropped frames.
+- **A long line.** In a fresh shell with `editor.brace-pair-colorization` on, the harness writes `long_line.cs` beside `large.cs`, a
+  C# file whose only line has 1,000,000 characters, nearly half of them brackets, opens and settles it, puts the caret into the
+  middle of the line and sends 120 wheel events that scroll 10 columns to the right. Each is timed as the other scroll steps are, and
+  the 99th percentile is compared with 16 ms (BRACKET-031). Typing in such a line is not measured.
 
 ### `editor-host` — `editor.typing.unresponsive_host_p99_ms`
 
