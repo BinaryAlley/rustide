@@ -10,7 +10,7 @@ use rustide_commands::{CommandArguments, CommandId};
 use rustide_user_interface::{
     ActiveTheme, AgentPermissions, ColumnList, ColumnListEvent, CommandDispatcher, DefaultPlace, DockingService, DocumentWell, GroupPlace, ListRows as _,
     MenuPopup, MenuPopupEvent, READ_PROGRAM_OUTPUT, RegistrationError, SettingsRegistry, StatePart, StateRegistry, ToolWindowEntry, dim_headings_while_running,
-    follow_column_setting, menu_rows_state, register_tool_window, tool_window, tool_window_toolbar, toolbar_state,
+    follow_column_setting, is_context_menu_key, menu_rows_state, register_tool_window, tool_window, tool_window_toolbar, toolbar_state,
 };
 use serde_json::{Map, Value, json};
 
@@ -70,7 +70,7 @@ struct VariablesWindow {
     selected: Option<VariableRowKey>,
     /// The open context menu and the subscription to its events.
     context_menu: Option<(Entity<MenuPopup>, Subscription)>,
-    /// Where a context menu was asked for by a right-click. It is opened at the next render, where a window is at hand.
+    /// Where a context menu was asked for by a right-click or a key. It is opened at the next render, where a window is at hand.
     pending_context_menu: Option<Point<Pixels>>,
     /// The focus handle of the window.
     focus_handle: FocusHandle,
@@ -184,12 +184,20 @@ impl VariablesWindow {
         self.list.update(context, |list, list_context| list.set_context_menu_open(true, list_context));
     }
 
-    /// Handles a key pressed in the window: Right and Left open and close the row that was selected last, and the list has the others.
+    /// Handles a key pressed in the window: Right and Left open and close the row that was selected last, Shift+F10 and the menu key open the context menu, and
+    /// the list has the others.
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, context: &mut Context<'_, Self>) {
         if !self.focus_handle.is_focused(window) {
             return;
         }
         let view = self.view(context);
+        if is_context_menu_key(&event.keystroke) {
+            let place = self.list.read(context).menu_place(view.selection.current_selected(&view.rows), context);
+            self.pending_context_menu = Some(place);
+            context.notify();
+            context.stop_propagation();
+            return;
+        }
         let selected = view.selection.current_selected(&view.rows).and_then(|key| view.rows.row_of(key));
         let turned = match (event.keystroke.key.as_str(), selected.and_then(|row| row.is_expanded)) {
             ("right", Some(false)) | ("left", Some(true)) if !event.keystroke.modifiers.modified() => selected.map(|row| row.key),

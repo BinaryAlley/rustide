@@ -10,7 +10,7 @@ use rustide_commands::{CommandArguments, CommandId};
 use rustide_user_interface::{
     ActiveTheme, CheckState, ColumnList, ColumnListEvent, ColumnSorting, CommandDispatcher, DefaultPlace, DockingService, GroupPlace, ListRows as _, MenuPopup,
     MenuPopupEvent, RegistrationError, StateRegistry, TextField, TextFieldEvent, ToolWindowEntry, ToolWindowId, dialog_text_field_style, follow_column_setting,
-    menu_rows_state, register_tool_window, tool_window, tool_window_toolbar, toolbar_state,
+    is_context_menu_key, menu_rows_state, register_tool_window, tool_window, tool_window_toolbar, toolbar_state,
 };
 use serde_json::{Map, Value, json};
 
@@ -79,7 +79,7 @@ struct BreakpointsWindow {
     drawn_menu: Option<(OpenMenu, Entity<MenuPopup>, Subscription)>,
     /// The open menu of a row and the subscription to its events.
     row_menu: Option<(Entity<MenuPopup>, Subscription)>,
-    /// Where a menu was asked for by a right click. It is opened at the next render, where a window is at hand.
+    /// Where a menu was asked for by a right click or a key. It is opened at the next render, where a window is at hand.
     pending_row_menu: Option<Point<Pixels>>,
     /// The focus handle of the whole window.
     focus_handle: FocusHandle,
@@ -250,9 +250,18 @@ impl BreakpointsWindow {
         self.drawn_menu = Some((menu, popup, subscription));
     }
 
-    /// Handles a key pressed in the window, but not in its search box: Right and Left open and close a group, and the list has the others that are no shortcut.
+    /// Handles a key pressed in the window, but not in its search box: Right and Left open and close a group, Shift+F10 and the menu key open the menu of what
+    /// is selected, and the list has the others that are no shortcut.
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, context: &mut Context<'_, Self>) {
         if !self.focus_handle.is_focused(window) {
+            return;
+        }
+        if is_context_menu_key(&event.keystroke) {
+            let view = self.view.read(context);
+            let selected = view.selection().current_selected(&view.rows(context));
+            self.pending_row_menu = selected.map(|key| self.list.read(context).menu_place(Some(key), context));
+            context.notify();
+            context.stop_propagation();
             return;
         }
         let is_handled = !event.keystroke.modifiers.modified() && self.fold_key_down(&event.keystroke.key, context);

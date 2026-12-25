@@ -155,6 +155,28 @@ fn right_click_when_on_a_row_should_select_it_and_open_the_menu() {
     assert_eq!((selected(), field(&shell, "/isContextMenuOpen")), (vec![0], json!(true)));
 }
 
+/// Covers BREAKPOINT-062: Shift+F10 and the menu key open the menu for the selected rows, and do nothing while none is selected.
+#[test]
+fn context_menu_when_opened_with_the_keyboard_should_act_on_the_selected_rows() {
+    for key in ["shift-f10", "menu"] {
+        // Arrange
+        let (shell, mut window) = shell_with_window().expect("the shell can be set up");
+
+        // Act
+        keys(&mut window, key);
+        let without_selection = field(&shell, "/isContextMenuOpen");
+        press(&mut window, "breakpoints-row-0-name-text", MouseButton::Left, 1);
+        keys(&mut window, key);
+        let with_selection = field(&shell, "/isContextMenuOpen");
+        keys(&mut window, "down");
+        keys(&mut window, "enter");
+
+        // Assert
+        assert_eq!((without_selection, with_selection), (json!(false), json!(true)), "{key}");
+        assert_eq!(shell.lines(), [(7, true)], "{key}: the first row of the menu deletes");
+    }
+}
+
 /// Covers BREAKPOINT-041 and BREAKPOINT-063: the button New opens its menu and closes it, and a click on a heading sorts.
 #[test]
 fn toolbar_and_headings_when_clicked_should_open_and_sort() {

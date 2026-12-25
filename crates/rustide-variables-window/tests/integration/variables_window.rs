@@ -121,6 +121,33 @@ fn context_menu_when_opened_on_a_row_should_have_the_observed_rows() {
     assert_eq!((is_checked(&opened), switched, is_checked(&after)), (Some(json!(false)), CommandOutcome::Completed, Some(json!(true))));
 }
 
+/// Covers VARIABLES-032: Shift+F10 and the menu key open the context menu in both windows, for the row that is selected.
+#[test]
+fn context_menu_when_opened_with_the_keyboard_should_act_on_the_selected_row() {
+    for key in ["shift-f10", "menu"] {
+        // Arrange
+        let (mut shell, _program) = VariablesShell::paused_with(vec![plain("name", "null", "string"), plain("price", "4", "int")]).expect("the program pauses");
+        let mut window = shell.open_window();
+        let is_open = |shown: &VariablesShell, state: &str| shown.state(state).get("isContextMenuOpen").cloned();
+        press_on(&mut window, "locals-row-1", MouseButton::Left, 1);
+
+        // Act
+        window.simulate_keystrokes(key);
+        window.run_until_parked();
+        let in_locals = is_open(&shell, LOCALS);
+        window.simulate_keystrokes("down enter");
+        window.run_until_parked();
+        window.simulate_keystrokes("ctrl-d a");
+        window.run_until_parked();
+        window.simulate_keystrokes(key);
+        window.run_until_parked();
+
+        // Assert
+        assert_eq!((in_locals, is_open(&shell, AUTOS)), (Some(json!(true)), Some(json!(true))), "{key}");
+        assert_eq!(shell.clipboard(), "price\t4\tint", "{key}: the first row of the menu copies");
+    }
+}
+
 /// Covers VARIABLES-002 and VARIABLES-068: both windows share the arrangement of their columns, which is kept as a setting.
 #[test]
 fn column_commands_when_run_should_arrange_the_columns_of_both_windows() {

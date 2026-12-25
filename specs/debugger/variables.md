@@ -65,7 +65,8 @@ editor with the pointer on a name. Stages, words and the marks of sources are th
   (Ctrl+C); — Edit Value (2), Copy Value, Add Watch (2), Select All (Ctrl+A); — Insert Conditional Breakpoint (3),
   Insert Tracepoint (3), Break When Value Changes (3); — Pin Member as Favorite, Show Only Pinned Members, Show Pinned
   Member Names in Values (3); — Hexadecimal Display; — Collapse Parent; — Go To Source Code (2). Rows for an assistant,
-  parallel watches, object ids and disassembly are left out (decision).
+  parallel watches, object ids and disassembly are left out (decision). Shift+F10 and the menu key open it in Locals and
+  Autos below the row that was selected last, as in the other lists (decision, 2026-12-25).
 
 ### Watch and changing values in detail
 

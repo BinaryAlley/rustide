@@ -342,7 +342,8 @@ those of [running-and-stepping.md](running-and-stepping.md).
   hides its column. Filter, When Hit, Language, Function, Address, Data and Process say what Rustide does not know of a
   breakpoint yet; their rows are red and do nothing.
 - **BREAKPOINT-062** (stage 1) — **Menu of a row** (operator's captures; "—" marks a separator before the row). It acts on
-  the selected rows; a right click on a row that is not selected selects it alone.
+  the selected rows; a right click on a row that is not selected selects it alone. Shift+F10 and the menu key open it below the
+  row that was selected last, as in the other lists, and do nothing while no row is selected (decision, 2026-12-25).
 
   | Row | Command | Shortcut |
   |---|---|---|
