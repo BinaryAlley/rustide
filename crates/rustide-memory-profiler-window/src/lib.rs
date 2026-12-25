@@ -17,7 +17,6 @@ mod shown_table;
 mod snapshot_commands;
 mod snapshot_facts;
 mod snapshot_list;
-mod snapshots_split;
 mod table_cells;
 mod table_kind;
 mod table_rows;

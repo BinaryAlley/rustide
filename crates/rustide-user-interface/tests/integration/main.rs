@@ -166,6 +166,7 @@ mod value_filter_list;
 mod value_text;
 mod version_choices;
 mod version_comparison;
+mod view_split;
 mod waiting_questions;
 mod window_activation;
 mod window_layout;

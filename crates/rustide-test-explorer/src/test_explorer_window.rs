@@ -16,9 +16,9 @@ use rustide_theme::Theme;
 use rustide_user_interface::{
     ActiveTheme, ColumnList, ColumnListEvent, CommandDispatcher, CommandHandler, DefaultPlace, DockingService, FileAccess, GroupPlace, ListRows as _,
     MenuPopup, MenuPopupEvent, NavigationService, RegistrationError, RowExpansion, SelectionChange, SettingsRegistry, SolutionService, SplitAxis,
-    StateRegistry, ToolWindowEntry, ToolWindowId, ToolWindowNavigation, follow_column_setting, icon, menu_rows_state, moving_line, open_main_at_place,
-    pointer_capture, register_column_commands, register_tool_window, severity_icon, share_argument, share_number, to_color, to_pixels, tool_window,
-    tool_window_toolbar, toolbar_state,
+    StateRegistry, ToolWindowEntry, ToolWindowId, ToolWindowNavigation, ViewSplit, ViewSplitBorder, ViewSplitLayout, ViewSplitStyle, follow_column_setting,
+    icon, menu_rows_state, moving_line, open_main_at_place, pointer_capture, register_column_commands, register_tool_window, severity_icon, share_argument,
+    share_number, to_color, to_pixels, tool_window, tool_window_toolbar, toolbar_state,
 };
 use rustide_workspace::{Severity, SourcePosition};
 use serde_json::{Value, json};
@@ -27,7 +27,6 @@ use crate::{
     TestExplorerOptions, TestExplorerService,
     detail_line::DetailLine,
     details_selection::{DetailsSelection, ShownTexts},
-    details_split::DetailsSplit,
     open_menu::OpenMenu,
     stack_trace::{ShownStackTrace, is_solution_file},
     test_columns::{ARRANGED_COLUMNS, COLUMNS_SETTING, test_content},
@@ -49,6 +48,15 @@ pub const TEST_EXPLORER_WINDOW: ToolWindowId = ToolWindowId::new("test-explorer"
 
 /// Where the Test Explorer's tab stands below the documents: after the windows that are there already (TESTEXP-001).
 const PLACE: DefaultPlace = DefaultPlace::BelowDocuments(GroupPlace::new(500));
+
+/// How the list and the details of the selected row divide the window: side by side, or one below the other while the window is narrow (TESTEXP-001,
+/// TESTEXP-006).
+const DETAILS_SPLIT: ViewSplitStyle = ViewSplitStyle {
+    selector: "test-explorer-details-border",
+    command: MOVE_DETAILS_BORDER,
+    layout: ViewSplitLayout::SideBySideFrom(|metrics| metrics.test_explorer_narrow_width),
+    border: |theme| ViewSplitBorder { thickness: theme.metrics.test_explorer_details_border, color: theme.colors.pane_border, upper_line: None },
+};
 
 /// The state of the window.
 const WINDOW_STATE: &str = "test-explorer.window";
@@ -132,7 +140,7 @@ struct TestExplorerWindow {
     /// The list control.
     list: Entity<ColumnList<TestRows>>,
     /// How the window is divided between the list and the details.
-    split: DetailsSplit,
+    split: ViewSplit,
     /// The menu that is open, as the commands left it. It is open also while the window is not drawn.
     open_menu: Option<OpenMenu>,
     /// The open menu as it is drawn, with the subscription to its events. It follows `open_menu` when the window is drawn.
@@ -183,7 +191,7 @@ impl TestExplorerWindow {
             solution: solution.clone(),
             docking: docking.clone(),
             list,
-            split: DetailsSplit::new(&metrics),
+            split: ViewSplit::new(DETAILS_SPLIT, metrics.test_explorer_list_fraction),
             open_menu: None,
             popup: None,
             context_menu_position: None,

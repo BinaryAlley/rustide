@@ -10,9 +10,10 @@ use rustide_commands::{CommandArguments, CommandError, CommandId};
 use rustide_theme::Theme;
 use rustide_user_interface::{
     ActiveTheme, AgentPermissions, ColumnList, ColumnListEvent, CommandDispatcher, CommandHandler, DefaultPlace, DockSide, DockingService, FileAccess,
-    ListRows as _, MenuPopup, MenuPopupEvent, OutputService, READ_PROGRAM_OUTPUT, RegistrationError, SettingsRegistry, StateRegistry, TextField,
-    TextFieldEvent, ToolWindowEntry, ToolWindowId, dialog_text_field_style, follow_column_setting, icon, menu_rows_state, register_tool_window, share_argument,
-    share_number, to_color, to_pixels, tool_window, tool_window_tabs, tool_window_tabs_state, tool_window_toolbar, toolbar_state,
+    ListRows as _, MenuPopup, MenuPopupEvent, OutputService, READ_PROGRAM_OUTPUT, RegistrationError, SettingsRegistry, SplitAxis, StateRegistry, TextField,
+    TextFieldEvent, ToolWindowEntry, ToolWindowId, ViewSplit, ViewSplitBorder, ViewSplitLayout, ViewSplitStyle, dialog_text_field_style, follow_column_setting,
+    icon, menu_rows_state, register_tool_window, share_argument, share_number, to_color, to_pixels, tool_window, tool_window_tabs, tool_window_tabs_state,
+    tool_window_toolbar, toolbar_state,
 };
 use serde_json::{Value, json};
 
@@ -23,7 +24,6 @@ use crate::{
     event_column::COLUMNS_SETTING,
     event_list::event_list_content,
     event_rows::{EventRowKey, EventRows},
-    height_split::HeightSplit,
     numbers::from_count,
     open_menu::OpenMenu,
     session_follower::{Measuring, SessionFollower},
@@ -43,6 +43,18 @@ pub const DIAGNOSTIC_TOOLS_WINDOW: ToolWindowId = ToolWindowId::new("diagnostic-
 
 /// What the tab and the title bar say, and the name of the output in which the tools report their problems (DIAGTOOLS-014).
 pub(crate) const TITLE: &str = "Diagnostic Tools";
+
+/// How the graphs and the tabs divide the height of the window (DIAGTOOLS-011).
+const HEIGHT_SPLIT: ViewSplitStyle = ViewSplitStyle {
+    selector: "diagnostic-tools-splitter",
+    command: MOVE_SPLITTER,
+    layout: ViewSplitLayout::Fixed(SplitAxis::Column),
+    border: |theme| ViewSplitBorder {
+        thickness: theme.metrics.diagnostic_splitter_height,
+        color: theme.colors.diagnostic_splitter,
+        upper_line: Some(theme.colors.diagnostic_line),
+    },
+};
 
 /// The state of the window (DIAGTOOLS-121).
 const WINDOW_STATE: &str = "diagnostic-tools.window";
@@ -94,7 +106,7 @@ struct DiagnosticToolsWindow {
     /// The ruler and the graphs.
     time_area: Entity<TimeArea>,
     /// How the height is divided between the graphs and the tabs.
-    split: HeightSplit,
+    split: ViewSplit,
     /// The tab in view.
     tab: ShownTab,
     /// What the bar with information said when it was closed.
@@ -164,7 +176,7 @@ impl DiagnosticToolsWindow {
             tools: tools.clone(),
             docking: docking.clone(),
             time_area,
-            split: HeightSplit::new(&metrics),
+            split: ViewSplit::new(HEIGHT_SPLIT, metrics.diagnostic_graphs_fraction),
             tab: ShownTab::Summary,
             closed_information: None,
             list,

@@ -8,20 +8,28 @@ use gpui::{
 };
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, DocumentView, ToolWindowTab, ToolbarButton, ToolbarItem, command_tooltip, to_color, to_pixels, tool_window_tabs, tool_window_toolbar,
+    ActiveTheme, DocumentView, SplitAxis, ToolWindowTab, ToolbarButton, ToolbarItem, ViewSplit, ViewSplitBorder, ViewSplitLayout, ViewSplitStyle,
+    command_tooltip, to_color, to_pixels, tool_window_tabs, tool_window_toolbar,
 };
 use serde_json::{Value, json};
 
 use crate::{
     memory_analysis::{MemoryAnalysis, NO_SESSION},
     profiled_session::{ProfiledSession, SessionConnection},
-    profiler_commands::DETACH,
+    profiler_commands::{DETACH, MOVE_SPLITTER},
     program_list::{NOT_LISTED, ProgramList},
     snapshot_commands::{SHOW_COMPARISON, SHOW_OBJECTS, SHOW_TYPES, SHOW_WHAT_HOLDS_IT, TAKE_SNAPSHOT},
     snapshot_list::SnapshotList,
-    snapshots_split::SnapshotsSplit,
     table_kind::TableKind,
     table_view::TableView,
+};
+
+/// How the snapshots and the view beside them divide the width of the document (MEMPROF-003).
+const SNAPSHOTS_SPLIT: ViewSplitStyle = ViewSplitStyle {
+    selector: "memory-profiler-splitter",
+    command: MOVE_SPLITTER,
+    layout: ViewSplitLayout::Fixed(SplitAxis::Row),
+    border: |theme| ViewSplitBorder { thickness: theme.metrics.test_explorer_details_border, color: theme.colors.pane_border, upper_line: None },
 };
 
 /// The document of the Memory Profiler in the tabs of the editor (MEMPROF-002). What it shows belongs to its [`MemoryAnalysis`].
@@ -36,8 +44,8 @@ pub(crate) struct ProfilerDocument {
     table: Entity<TableView>,
     /// The list of the snapshots at the left.
     snapshots: Entity<SnapshotList>,
-    /// The border between both.
-    split: SnapshotsSplit,
+    /// The border between both. The share that it has is the one of the analysis.
+    split: ViewSplit,
     /// The subscription that draws the document again when the analysis changes.
     _observation: Subscription,
 }
@@ -46,14 +54,16 @@ impl ProfilerDocument {
     /// Creates the document that shows `analysis`.
     pub(crate) fn new(analysis: &Entity<MemoryAnalysis>, context: &mut Context<'_, Self>) -> Self {
         let observation = context.observe(analysis, |this, observed, observer_context| {
-            this.title = observed.read(observer_context).title().into();
+            let shown = observed.read(observer_context);
+            this.title = shown.title().into();
+            this.split.set_share(shown.snapshots_share());
             observer_context.notify();
         });
         let table = context.new(|table_context| TableView::new(analysis, table_context));
         let snapshots = context.new(|list_context| SnapshotList::new(analysis, list_context));
         let shown = analysis.read(context);
-        let (path, title) = (shown.path().to_path_buf(), shown.title().into());
-        Self { path, title, analysis: analysis.clone(), table, snapshots, split: SnapshotsSplit::default(), _observation: observation }
+        let (path, title, split) = (shown.path().to_path_buf(), shown.title().into(), ViewSplit::new(SNAPSHOTS_SPLIT, shown.snapshots_share()));
+        Self { path, title, analysis: analysis.clone(), table, snapshots, split, _observation: observation }
     }
 
     /// Returns the snapshots and the view beside them (MEMPROF-003).
@@ -66,7 +76,7 @@ impl ProfilerDocument {
         let table = analysis.table().map(|_| div().flex_1().min_h_0().child(self.table.clone()));
         let view = div().size_full().flex().flex_col().child(tool_window_tabs(view_tabs(analysis), context)).children(line).children(table);
         let parts = (self.snapshots.clone().into_any_element(), view.into_any_element());
-        self.split.render(analysis.snapshots_share(), parts, |this: &mut Self| &mut this.split, theme, context)
+        self.split.render(parts, |this: &mut Self| &mut this.split, theme, context)
     }
 
     /// Returns the choice of a program: what this is for, the list, and what is not in it (MEMPROF-004, MEMPROF-011, MEMPROF-012).

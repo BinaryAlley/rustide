@@ -15,7 +15,6 @@ mod event_log;
 mod event_rows;
 mod graph_kind;
 mod graph_pointer;
-mod height_split;
 mod numbers;
 mod open_menu;
 mod output_lines;

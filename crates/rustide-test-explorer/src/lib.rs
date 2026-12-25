@@ -7,7 +7,6 @@ pub mod fixtures;
 
 mod detail_line;
 mod details_selection;
-mod details_split;
 mod ended_run;
 mod left_out_tests;
 mod open_menu;
