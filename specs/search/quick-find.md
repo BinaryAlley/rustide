@@ -482,7 +482,8 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
   and `message`, which is `"text" was not found.` or null. If it is known already that there is nothing, the command may
   fail at once with the same sentence. It never says "completed" when nothing was found (AGENTS.md rule 30). The search
   text and the new text in the box are the user's: Cut, Paste, Delete, Undo and Redo there are refused to an agent, with
-  the reason, and change nothing (decision, 2026-12-24).
+  the reason, and change nothing (decision, 2026-12-24). A search text that a person took from a file in a closed folder is
+  withheld from agents, and so is what the search found there (MCPOPTIONS-054).
 
 ## Measurements
 

@@ -324,7 +324,11 @@ of which can be undone and some redone. A **global action** is one action that c
   with its name; `stepCount` is the number of steps there are and `firstStep` the position of the first one returned.
   Each also holds what the history belongs to (a document's path, a text field, or nothing), whether the list is open,
   and how many rows are selected in it. They can be read whether or not the list is open. Of the steps of a text field
-  that are kept from an agent (DEBUGRUN-082) it gets only words that say so.
+  that are kept from an agent (DEBUGRUN-082) it gets only words that say so. The same words stand in the place of the
+  name of a global action that has changed a file in a folder which is closed to agents (MCPOPTIONS-054), whether the
+  file is open or not: as `globalAction`, among the steps of every document that the action has changed, and in the
+  question of UNDOREDO-050. The label of its menu row is the one without a name for an agent (UNDOREDO-055), and the
+  status bar tells the agent nothing of the action. The number of steps is told as always (decision, 2026-12-25).
 - **UNDOREDO-064** — The toolbar's state lists both buttons with command, tooltip, whether each is enabled and
   `isImplemented`, as FILECMD-041 says. The Edit menu's state shows the rows with their current labels.
 - **UNDOREDO-065** — An undo by an agent takes back the last step whoever made it: people and agents share one history

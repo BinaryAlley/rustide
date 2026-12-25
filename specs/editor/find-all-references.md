@@ -160,6 +160,7 @@ Each requirement names its source: **observed**, **documented** (public document
     whether the scope and the search box leave it in the list (decision, 2026-12-25).
   - **What an agent reads of a search**, also of a person's (decision, 2026-12-25): places outside the folders that it may read are left out, and every number counts only what this agent is told. A definition
     whose file is outside is told without `path`, `line` and `column`, and only when a place of it is told; when it is the one that was searched and nothing of it is told, only the name of the symbol is.
+    When the search was asked for in a file of a folder that is closed to agents, that name is withheld too, wherever it stands (MCPOPTIONS-054, GODEF-014).
 - **FINDREF-023** — **Other ways here** (decision). A click on a reference hint keeps its own list (REFHINT-050).
 
 ### Messages of the language host

@@ -79,7 +79,8 @@ project, 2026-12-19).
   not there, is left out too, but remembered until the solution is closed with other documents. **The message names files
   to people only.** An agent that reads the status bar gets it for the files in its own folders (MCPOPTIONS-059), as if
   no others had been open. When there are none, it gets nothing of it, not even a number: it reads the message before.
-  The same holds for files that can no longer be shown (decision, 2026-12-25).
+  The same holds for files that can no longer be shown, also when no editor shows them any more, so that none of them was
+  begun to be read: where such a file leads was found out when Rustide looked whether it is there (decision, 2026-12-25).
 - **SOLSTATE-024** (stage 1) — **When it is remembered**: when the solution is closed, when Rustide exits, and within ten
   seconds after documents were opened, closed, moved or activated, so that a crash or a power cut loses little
   (decision). Scrolling and moving the caret alone are written with the next of these.

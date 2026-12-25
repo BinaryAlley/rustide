@@ -545,7 +545,8 @@ All of this is decision, 2026-12-19, except where marked.
   sentence and without names or numbers; it takes the place of the results before it (decision, 2026-12-19). An agent cannot go to a result
   outside its folders that a person's search found; the next and the previous result skip those. What an agent leaves out is as the user chose last, but what it
   chooses does not change the user's choices and earlier texts. For the same reason Cut, Paste, Delete, Undo and Redo in
-  the boxes of the window are refused to an agent, with the reason, and change nothing (decision, 2026-12-24).
+  the boxes of the window are refused to an agent, with the reason, and change nothing (decision, 2026-12-24). A search text that a person
+  took from a file in a closed folder is withheld from agents (MCPOPTIONS-054).
 
 ## Measurements
 

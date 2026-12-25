@@ -267,6 +267,15 @@ Each requirement names its **stage** (the stages of options-window.md) and its s
   line, the steps of Undo and Redo are withheld, a peek view on such a file is withheld, and lists with lines of files or
   words about them, such as the Error List, the results of a search and the places of a symbol, have `withheld` in the
   place of the text. An agent cannot copy from such a document either. People are not affected.
+
+  **Words that come from such a file are withheld elsewhere too** (decision, 2026-12-25), because they give away some of
+  its text. No permission opens them:
+  - the text of a search that a person took from a selection or from the word at the caret there, in every search box, as
+    the last search, and what a search in such a document found or did not find; what somebody types in its place counts as
+    in DEBUGRUN-082;
+  - the name of the symbol over results that were asked for there (FINDREF-022, GODEF-014), in the title and on the tab of
+    their window as well: an agent reads the name that the window has without results;
+  - the name of a global action that has changed such a file (UNDOREDO-063), wherever it stands.
 - **MCPOPTIONS-055** (stage 1) — **This holds wherever an agent comes in:** with a window or without, through the
   command-line program or directly. The check is in the Rustide that carries the command out, at the one place that
   answers agents (ADR 0006, point 5), not in a program the agent starts itself (decision). What is in force can only come
