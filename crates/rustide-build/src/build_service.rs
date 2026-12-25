@@ -29,6 +29,8 @@ use crate::{
     build_taskbar::taskbar_progress,
     build_windows::{BuildWindows, SHOW_ERROR_LIST_ON_FAILURE, SHOW_OUTPUT_WINDOW_ON_START},
     configuration_service::{self, ConfigurationService},
+    console_service::register_consoles,
+    console_windows::ConsoleWindows,
     current_call_service::follow_current_frame,
     debug_menu::register_debug_menu,
     debugger_options::register_debugger_settings,
@@ -37,7 +39,7 @@ use crate::{
     maximum_parallel_projects::MAXIMUM_PARALLEL_PROJECTS,
     next_statement_service::register_next_statement,
     session_arrangement::follow_sessions,
-    start_service::register_starts,
+    start_service::{ProgramRunners, register_starts},
 };
 
 /// The name of the output and of the source of entries that builds write to.
@@ -592,7 +594,8 @@ struct Writers {
 /// solution and then starts the startup project as `options` say, as a process that runs on by itself. While a program is paused under the debugger, the
 /// statement that it runs next is shown and marked in `documents`, and so is the call of another frame that is made the current one. The state
 /// `debug.next-statement` tells where the program is, and Rustide comes to the front when it pauses, if the setting says so. The page Debugging > General of
-/// the options window has the options of a session. While there is a session, the tool windows of `docking` are in the arrangement `debugging`, which sessions
+/// the options window has the options of a session. A console program under the debugger gets a console window, when `options` or
+/// [`use_console_windows`](crate::use_console_windows) say what opens it, and the state `debug.console` tells what that shows. While there is a session, the tool windows of `docking` are in the arrangement `debugging`, which sessions
 /// have for themselves.
 ///
 /// A build brings the tool windows `output` and `error-list` of `docking` forward, and its text in the status bar runs `view.output` or `view.error-list`.
@@ -622,13 +625,15 @@ pub fn register_build(
     register_build_menu(app, &BuildService::build_enablement(&service))?;
     BuildService::register_status_bar(&service, app)?;
     BuildService::register_states(&service, app).map_err(|id| RegistrationError::DuplicateState { id })?;
-    let (starter, debugger) = {
+    let (starter, debugger, console_opener) = {
         let chosen = &service.read(app).options;
-        (chosen.program_starter(), chosen.debugger_connector())
+        (chosen.program_starter(), chosen.debugger_connector(), chosen.console_opener())
     };
     let configuration = configuration_service::register_configuration(app, solution, &service, folder)?;
     register_debugger_settings(app)?;
-    register_starts(app, solution, &service, &configuration, starter, debugger)?;
+    let console_opener = console_opener.or_else(|| ConsoleWindows::of(app));
+    let consoles = register_consoles(app, console_opener)?;
+    register_starts(app, solution, &service, &configuration, ProgramRunners { starter, debugger, consoles })?;
     let next_statement = register_next_statement(app, documents)?;
     follow_current_frame(app, documents, next_statement);
     follow_sessions(app, docking);

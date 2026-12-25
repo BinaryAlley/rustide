@@ -24,6 +24,7 @@ mod debugging_closing_edges;
 mod debugging_commands;
 mod debugging_console;
 mod debugging_console_for_agents;
+mod debugging_console_life;
 mod debugging_controls;
 mod debugging_crashes;
 mod debugging_failure_reason;

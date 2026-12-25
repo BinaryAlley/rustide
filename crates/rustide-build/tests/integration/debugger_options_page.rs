@@ -42,7 +42,7 @@ const ROWS: [(&str, bool); 34] = [
     ("Show elapsed time in the editor while debugging", true),
     ("Enable Hot Reload", false),
     ("Show Run To Click button while debugging", false),
-    ("Automatically close the console when debugging stops", false),
+    ("Automatically close the console when debugging stops", cfg!(windows)),
     ("Bring Rustide to the foreground when breaking in the debugger", true),
     ("Enable fast expression evaluation", false),
     ("Enable the External Sources node in Solution Explorer", false),
@@ -127,6 +127,28 @@ fn options_window_when_the_page_is_shown_should_have_the_rows_of_the_specificati
     let expected: Vec<(String, Value, Value)> =
         ROWS.into_iter().chain([LAST_ROW]).map(|(label, works)| (label.to_owned(), json!(works), json!(works))).collect();
     assert_eq!(shown, expected);
+}
+
+/// Covers OPTDEBUG-033 and OPTDEBUG-028: the option that closes the console window can be changed at its page with both values, and agents may change it.
+#[cfg(windows)]
+#[test]
+fn options_window_when_closing_the_console_is_chosen_should_change_the_setting() {
+    // Arrange
+    let debugging = shell_with_section().expect("the shell can be set up");
+    debugging.shell.run(OPTIONS);
+    let label = "Automatically close the console when debugging stops";
+    let name = "debug.close-console-when-stopped";
+    let mut shown = vec![row(&debugging, label)["value"].clone()];
+
+    // Act
+    for value in ["true", "false"] {
+        debugging.shell.run_with("options.set-value", &CommandArguments::default().with("setting", name).with("value", value));
+        shown.push(row(&debugging, label)["value"].clone());
+    }
+
+    // Assert
+    assert_eq!(shown, [json!(false), json!(true), json!(false)]);
+    assert_eq!(entry(&debugging, name)["isForUserOnly"], json!(false));
 }
 
 /// Covers OPTDEBUG-022: the warning cannot be changed while My Code Only is off, also before the change is confirmed.

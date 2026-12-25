@@ -8,6 +8,12 @@ mod console_host_window;
 mod containers_limits_over_mcp;
 mod containers_over_mcp;
 mod dangerous_actions_over_mcp;
+#[cfg(windows)]
+mod debugged_console;
+#[cfg(windows)]
+mod debugged_console_host;
+#[cfg(windows)]
+mod debugged_console_program;
 mod debugging_over_mcp;
 mod debugging_session_over_mcp;
 mod docking_over_mcp;
@@ -35,6 +41,8 @@ mod output_over_mcp;
 mod peek_definition_limits_over_mcp;
 mod peek_definition_over_mcp;
 mod quick_find_over_mcp;
+#[cfg(windows)]
+mod real_debugged_console;
 mod rustide_cli_program;
 mod session_end;
 mod split_editor_over_mcp;

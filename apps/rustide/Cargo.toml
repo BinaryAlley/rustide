@@ -28,6 +28,7 @@ rustide-call-stack-window.workspace = true
 rustide-containers-window.workspace = true
 rustide-csharp.workspace = true
 rustide-debug-adapter.workspace = true
+rustide-debug-console.workspace = true
 rustide-diagnostic-tools-window.workspace = true
 rustide-editor-view.workspace = true
 rustide-error-list-window.workspace = true

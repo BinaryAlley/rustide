@@ -8,11 +8,12 @@ use std::{
 use gpui::{App, AppContext as _, Bounds, Context, Entity, Focusable as _, QuitMode, Task, WindowBounds, WindowOptions, px, size};
 use rustide_automation::start_automation;
 use rustide_breakpoints::register_breakpoints;
-use rustide_build::{BuildOptions, register_build};
+use rustide_build::{BuildOptions, register_build, use_console_windows};
 use rustide_call_stack_window::register_call_stack_window;
 use rustide_containers_window::register_containers_window;
 use rustide_csharp::register_csharp;
 use rustide_debug_adapter::{AdapterConnection, DebugAdapterError};
+use rustide_debug_console::ConsoleWindowOpener;
 use rustide_diagnostic_tools_window::register_diagnostic_tools_window;
 use rustide_editor_view::{register_symbol_results_window, register_text_editor};
 use rustide_error_list_window::register_error_list_window;
@@ -21,7 +22,7 @@ use rustide_find_in_files::{FindInFiles, register_find_windows};
 use rustide_git::{GitService, GitServiceOptions, register_git_changes_window, register_git_repository_window};
 use rustide_memory_profiler_window::{MemoryProfilerService, register_memory_profiler};
 use rustide_output_window::OutputWindow;
-use rustide_platform::{system_code_page, windows_bring_an_icon};
+use rustide_platform::{can_show_console_window, show_console_window, system_code_page, windows_bring_an_icon};
 use rustide_quick_find::{register_quick_find, register_quick_find_options};
 use rustide_solution_explorer::{SOLUTION_EXPLORER_WINDOW, SolutionExplorer};
 use rustide_task_list_window::register_task_list_window;
@@ -184,6 +185,18 @@ fn real_profiler() -> MemoryProfiler {
 fn console_host() -> Option<PathBuf> {
     let executable = env::current_exe().ok()?;
     Some(executable.with_file_name(format!("rustide-cli{}", env::consts::EXE_SUFFIX)))
+}
+
+/// The name of the startup hook that moves a debugged program into its console window. It stands beside the language host, with which it is built.
+const CONSOLE_HOOK: &str = "Rustide.ConsoleHook.dll";
+
+/// Lets the console programs that are debugged in `app` have real windows, where the system has them (DEBUGRUN-140). The console host is `rustide-cli` beside
+/// this executable, and the startup hook stands beside the language host. Only the two executables call this, before anything else is set up, so that no test
+/// opens a window.
+pub fn use_real_console_windows(app: &mut App) {
+    let Some(host) = console_host().filter(|_| can_show_console_window()) else { return };
+    let hook = HostLaunchOptions::from_environment().host_assembly_path().with_file_name(CONSOLE_HOOK);
+    use_console_windows(app, ConsoleWindowOpener::new(host, hook, show_console_window));
 }
 
 /// Starts the desktop Rustide in `app`: creates the workbench, listens for agents attaching while the user has MCP on (publishing where in `endpoint_file`),

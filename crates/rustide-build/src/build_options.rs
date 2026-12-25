@@ -20,6 +20,9 @@ pub(crate) type BuildConnector = Arc<dyn Fn() -> Result<HostConnection, Workspac
 /// Starts the debugger of one debugging session and returns the connection to it. It is called on a thread of the debugger's client.
 pub(crate) type DebuggerConnector = Arc<dyn Fn() -> Result<AdapterConnection, DebugAdapterError> + Send + Sync>;
 
+/// Opens a console window with the given title, or says why it cannot, as a part of a sentence. It is called on a thread of the debugger's client.
+pub(crate) type ConsoleOpener = Arc<dyn Fn(&str) -> Result<ConsoleWindow, String> + Send + Sync>;
+
 /// How builds are run, and how the programs that they build are started and debugged.
 #[derive(Clone)]
 pub struct BuildOptions {
@@ -35,6 +38,8 @@ pub struct BuildOptions {
     program_starter: Option<ProgramStarter>,
     /// What starts the debugger of a debugging session.
     debugger: DebuggerConnector,
+    /// What opens the console windows of debugged programs, or `None` when these get none.
+    console_windows: Option<ConsoleOpener>,
 }
 
 impl BuildOptions {
@@ -53,6 +58,7 @@ impl BuildOptions {
             console_host: None,
             program_starter: None,
             debugger: spawning(DebugAdapterLaunchOptions::from_environment()),
+            console_windows: None,
         }
     }
 
@@ -114,12 +120,17 @@ impl BuildOptions {
     }
 
     /// Returns the options that open the console window of a debugged console program with `open`, which gets the title, returns when the window is there or
-    /// cannot be opened, and is called on a thread of its own (DEBUGRUN-140). Without it such a program runs as DEBUGRUN-006 says, and nothing is said about a
-    /// window. Only the application itself hands in what opens real windows; tests hand in a stand-in.
+    /// cannot be opened, and is called on a background thread (DEBUGRUN-140). Without it, and without [`use_console_windows`](crate::use_console_windows), such a
+    /// program runs as DEBUGRUN-006 says, and nothing is said about a window. Tests hand in a stand-in here.
     #[must_use]
-    pub fn with_console_windows(self, open: impl Fn(&str) -> Result<ConsoleWindow, String> + Send + Sync + 'static) -> Self {
-        drop(open);
+    pub fn with_console_windows(mut self, open: impl Fn(&str) -> Result<ConsoleWindow, String> + Send + Sync + 'static) -> Self {
+        self.console_windows = Some(Arc::new(open));
         self
+    }
+
+    /// Returns what opens the console windows of debugged programs as these options say.
+    pub(crate) fn console_opener(&self) -> Option<ConsoleOpener> {
+        self.console_windows.clone()
     }
 
     /// Returns what starts the debugger of a debugging session as these options say.

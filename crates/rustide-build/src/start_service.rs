@@ -15,10 +15,11 @@ use rustide_commands::CommandOrigin;
 use rustide_debug_adapter::LaunchRequest;
 use rustide_host_protocol::StartTarget;
 use rustide_user_interface::{
-    CommandDispatcher, DebugProgress, DebugService, DebugStart, DebuggerStarter, DocumentEdits, DocumentEditsEvent, Evaluations, PlaceStarter,
-    RegistrationError, RunPlace, SettingsRegistry, SolutionService, StateRegistry, StatusMessage, refresh_main_window_overlays, register_place_starter,
+    CommandDispatcher, DebugProgress, DebugService, DebugServiceError, DebugStart, DebuggerStarter, DocumentEdits, DocumentEditsEvent, Evaluations,
+    PlaceStarter, RegistrationError, RunPlace, SettingsRegistry, SolutionService, StateRegistry, StatusMessage, refresh_main_window_overlays,
+    register_place_starter,
 };
-use rustide_workspace::{EvaluationWork, ProjectState};
+use rustide_workspace::{EvaluationWork, LateEnvironment, ProjectState};
 use serde_json::{Value, json};
 
 use crate::{
@@ -26,6 +27,7 @@ use crate::{
     build_options::DebuggerConnector,
     build_state::BuildState,
     configuration_service::ConfigurationService,
+    console_service::ConsoleService,
     debug_commands::{START_WITHOUT_DEBUGGING, start_without_debugging_command},
     debugger_options::{MY_CODE_ONLY, STEP_OVER_PROPERTIES, environment_of_start},
     program_start::{ProgramStart, ProgramStarter},
@@ -48,6 +50,16 @@ pub(crate) enum StartKind {
     },
 }
 
+/// What runs the programs that are started.
+pub(crate) struct ProgramRunners {
+    /// What starts the programs that run without the debugger.
+    pub(crate) starter: ProgramStarter,
+    /// What starts the debugger of a start that runs under it.
+    pub(crate) debugger: DebuggerConnector,
+    /// The console windows of the programs that run under the debugger.
+    pub(crate) consoles: Entity<ConsoleService>,
+}
+
 /// The starts of the startup project: each builds the solution first and then starts the project's program, either as a process of its own, which
 /// Rustide does not follow as a debugging session, or under the debugger (STARTBAR-006, STARTBAR-022, DEBUGRUN-020).
 pub(crate) struct StartService {
@@ -57,10 +69,8 @@ pub(crate) struct StartService {
     build: Entity<BuildService>,
     /// What knows the startup project.
     configuration: Entity<ConfigurationService>,
-    /// What starts the programs that run without the debugger.
-    starter: ProgramStarter,
-    /// What starts the debugger of a start that runs under it.
-    debugger: DebuggerConnector,
+    /// What runs the programs.
+    runners: ProgramRunners,
     /// The debugging session, which a start under the debugger begins.
     debug: Entity<DebugService>,
     /// The number of the last start.
@@ -72,14 +82,12 @@ pub(crate) struct StartService {
 }
 
 impl StartService {
-    /// Creates the service that starts the startup project of `configuration`, after a build of `build`: with `starter`, or under the debugger that
-    /// `debugger` starts.
+    /// Creates the service that starts the startup project of `configuration`, after a build of `build`, with `runners`.
     fn new(
         solution: &Entity<SolutionService>,
         build: &Entity<BuildService>,
         configuration: &Entity<ConfigurationService>,
-        starter: ProgramStarter,
-        debugger: DebuggerConnector,
+        runners: ProgramRunners,
         context: &mut Context<'_, Self>,
     ) -> Self {
         let debug = DebugService::global(context);
@@ -92,8 +100,7 @@ impl StartService {
             solution: solution.clone(),
             build: build.clone(),
             configuration: configuration.clone(),
-            starter,
-            debugger,
+            runners,
             debug,
             last_number: 0,
             starts: VecDeque::new(),
@@ -226,6 +233,8 @@ impl StartService {
     /// Returns why the program was not ended or nothing is built.
     fn end_and_build(&mut self, item: &StartItem, debugged_number: u64, context: &mut Context<'_, Self>) -> Result<u64, String> {
         self.check_may_restart(item, context)?;
+        // The new start opens a window of its own (DEBUGRUN-143).
+        self.runners.consoles.update(context, |consoles, consoles_context| consoles.let_go(debugged_number, consoles_context));
         if self.starts.iter().any(|start| start.number == debugged_number && start.is_followed_by_debugger()) {
             self.debug.update(context, DebugService::stop).map_err(|error| format!("The program could not be ended: {error}."))?;
             self.follow_debugger(context);
@@ -371,26 +380,42 @@ impl StartService {
                     is_limited_to_user_code: SettingsRegistry::get(context, &MY_CODE_ONLY),
                     should_step_over_properties: SettingsRegistry::get(context, &STEP_OVER_PROPERTIES),
                 };
-                self.start_debugging(DebugStart { number, project, name, launch, connect: self.debugger_starter() }, place, origin, context);
+                let debug_start = DebugStart { number, project, name, launch, connect: self.debugger_starter() };
+                let (prepared, environment) = self
+                    .runners
+                    .consoles
+                    .update(context, |consoles, consoles_context| consoles.prepare(debug_start, target.is_console_program, consoles_context));
+                self.start_debugging((prepared, environment), place, origin, context);
             }
         }
     }
 
     /// Returns what starts the debugger of one start.
     fn debugger_starter(&self) -> DebuggerStarter {
-        let connect = Arc::clone(&self.debugger);
+        let connect = Arc::clone(&self.runners.debugger);
         Box::new(move || connect())
     }
 
     /// Begins the debugging session of `start` for `origin`, which starts the debugger and hands it the program (DEBUGRUN-020), which runs to `place`, if there
-    /// is one. What comes of it, the service of the session tells ([`Self::follow_debugger`]).
-    fn start_debugging(&mut self, start: DebugStart, place: Option<RunPlace>, origin: CommandOrigin, context: &mut Context<'_, Self>) {
+    /// is one, and gets the variables too that are in the environment once the debugger was started. What comes of it, the service of the session tells
+    /// ([`Self::follow_debugger`]).
+    fn start_debugging(
+        &mut self,
+        (start, environment): (DebugStart, LateEnvironment),
+        place: Option<RunPlace>,
+        origin: CommandOrigin,
+        context: &mut Context<'_, Self>,
+    ) {
         let number = start.number;
         let debug = self.debug.clone();
         let begun = CommandDispatcher::run_for(context, origin, |app| {
-            debug.update(app, |service, service_context| match place {
-                Some(place) => service.begin_to(start, &place, service_context),
-                None => service.begin(start, service_context),
+            debug.update(app, |service, service_context| {
+                match place {
+                    Some(place) => service.begin_to(start, &place, service_context),
+                    None => service.begin(start, service_context),
+                }?;
+                service.set_late_environment(environment);
+                Ok::<(), DebugServiceError>(())
             })
         });
         match begun {
@@ -400,7 +425,10 @@ impl StartService {
                 }
                 Self::tell(context);
             }
-            Err(error) => self.refuse(number, &error.to_string(), context),
+            Err(error) => {
+                self.runners.consoles.update(context, |consoles, consoles_context| consoles.let_go(number, consoles_context));
+                self.refuse(number, &error.to_string(), context);
+            }
         }
     }
 
@@ -431,7 +459,7 @@ impl StartService {
             is_console_program: target.is_console_program,
         };
         let (events, received) = async_channel::unbounded();
-        let starter = Arc::clone(&self.starter);
+        let starter = Arc::clone(&self.runners.starter);
         let thread = thread::Builder::new().name(format!("start-{number}")).spawn(move || run_program(&starter, &program, &events));
         if let Err(error) = thread {
             return self.give_up(number, format!("{name} could not be started: {error}"), context);
@@ -654,8 +682,8 @@ fn register_starting_to_a_place(app: &mut App, starts: &Entity<StartService>) ->
     )
 }
 
-/// Adds the starts to `app`: Start Without Debugging, which builds with `build` and starts the startup project of `configuration` with `starter`; the
-/// commands of a debugging session, which start it under the debugger that `debugger` starts; and the state `debug.starts` (STARTBAR-022,
+/// Adds the starts to `app`: Start Without Debugging, which builds with `build` and starts the startup project of `configuration` with `runners`; the
+/// commands of a debugging session, which start it under the debugger; and the state `debug.starts` (STARTBAR-022,
 /// STARTBAR-043, DEBUGRUN-075).
 ///
 /// # Errors
@@ -666,10 +694,9 @@ pub(crate) fn register_starts(
     solution: &Entity<SolutionService>,
     build: &Entity<BuildService>,
     configuration: &Entity<ConfigurationService>,
-    starter: ProgramStarter,
-    debugger: DebuggerConnector,
+    runners: ProgramRunners,
 ) -> Result<(), RegistrationError> {
-    let service = app.new(|context| StartService::new(solution, build, configuration, starter, debugger, context));
+    let service = app.new(|context| StartService::new(solution, build, configuration, runners, context));
     let of_command = service.clone();
     CommandDispatcher::register_starting(
         app,

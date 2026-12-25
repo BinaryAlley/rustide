@@ -71,8 +71,10 @@ The stages are shared by the three specs of this folder.
 - **DEBUGRUN-006** (stage 1) — **A debugged console program without a window**, which is every one on Linux and macOS, and
   one on Windows when something of the window fails (DEBUGRUN-145): what
   the program writes to its standard output and standard error goes to the Output window's source "Debug"
-  (DEBUGRUN-025), in the order it comes, and the program gets no input: reading from its standard input finds it at its
-  end. No console window opens. Start Without Debugging keeps its console window (STARTBAR-023). (decision: the debugger
+  (DEBUGRUN-025), in the order it comes, and the program gets no input: reading from its standard input waits until the
+  session ends, which Stop Debugging does at any time (decision, 2026-12-25; tried with the pinned debugger: it gives the
+  program an input of its own, keeps that open, and has no option to end it). No console window opens. Start Without
+  Debugging keeps its console window (STARTBAR-023). (decision: the debugger
   starts the program itself and hands on what it writes, and has no way to start it in a window of ours.) Text without
   a line end, such as a question to the user, shows as it is when nothing has followed it for 100 ms, or when 65,536
   characters of it are held, whichever comes first; what follows goes on in the same line. What is held is looked
@@ -814,7 +816,7 @@ runtime runs in the program before any code of the program.
     debugger passes on: when code took its streams before the hook ran, what it writes comes there, as without a window.
   - **Ctrl+C** goes to the program, as in every console. It does not end the host.
   - **Closing the window by hand** ends the program, as Windows does it for every program in a console, and the session ends
-    as in DEBUGRUN-023 (to be tried; the trial did not).
+    as in DEBUGRUN-023. The host goes a moment before the program then, which is no failure (DEBUGRUN-145).
 - **DEBUGRUN-142** (stage 1) — **The end of the session**, however it ends. The window says below what the program wrote with
   which exit code it ended, or only that it has ended when nobody knows the code (DEBUGRUN-063), and that Enter closes it.
   Then it stays until Enter. What was typed before that sentence does not count. With the option of OPTDEBUG-033 on it closes at
@@ -850,7 +852,8 @@ runtime runs in the program before any code of the program.
 
   The hook lets no exception out, waits at most 5 seconds for the connection, and leaves the program's streams as they were
   unless all of them can be replaced. When the host goes later, the line says that Rustide cannot follow the window any more, and
-  the session goes on. The time in which the window opens counts as that in which the debugger is being started, so Stop
+  the session goes on. That line comes only when the program still runs 2 seconds later, because closing the window by hand ends
+  both (decision, 2026-12-25). The time in which the window opens counts as that in which the debugger is being started, so Stop
   Debugging gives the start up (DEBUGRUN-085).
 - **DEBUGRUN-146** (stage 1) — **Who may connect.** Rustide listens at a named pipe for one window. Its name is drawn at random
   for each, it did not exist before, it takes no connection from another computer, and only the user has rights to it.
@@ -889,7 +892,7 @@ runtime runs in the program before any code of the program.
 
   | When | Fields |
   |---|---|
-  | no window was opened yet, or it has closed | `isOpen`: false |
+  | no window was opened yet, the last start needed none, or its window has closed | `isOpen`: false |
   | the last start should have had one, and something failed | `isOpen`: false, and `reason`, the words of DEBUGRUN-145 |
   | the window of the last start is there | `isOpen`: true, `startNumber`, `hasProgramEnded`, and `lines`: what the window shows |
 

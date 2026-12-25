@@ -11,6 +11,7 @@ use rustide_user_interface::{
 };
 
 use crate::{
+    console_service::CLOSE_CONSOLE,
     debugger_options::{MY_CODE_ONLY, PREVENT_PRECOMPILED_CODE, STEP_OVER_PROPERTIES, SUPPRESS_OPTIMIZATION, WARN_WITHOUT_MY_CODE},
     front_on_pause::BRING_TO_FRONT_ON_PAUSE,
 };
@@ -21,7 +22,7 @@ const GENERAL_PAGE: OptionsEntry = OptionsEntry {
     name: "General",
     parent: Some("debugging"),
     place: Some(GroupPlace::new(100)),
-    search_words: &["debugger", "breakpoint", "step", "my code", "symbols", "optimization", "source", "highlight", "foreground"],
+    search_words: &["debugger", "breakpoint", "step", "my code", "symbols", "optimization", "source", "highlight", "foreground", "console"],
 };
 
 /// Opens the options window at the page (OPTDEBUG-029).
@@ -37,7 +38,8 @@ enum Row {
     Protecting(&'static Setting<bool>, &'static str),
     /// A setting that protects the user and depends on another one.
     ProtectingBelow(&'static Setting<bool>, &'static str, &'static Setting<bool>),
-    /// The setting with this name, which another feature brings and agents may change; planned while it is not there (OPTDEBUG-027).
+    /// The setting with this name, which another feature brings, or this one only on some systems, and agents may change; planned while it is not there
+    /// (OPTDEBUG-027, OPTDEBUG-033).
     HarmlessOfOther(&'static str, &'static str),
     /// The setting with this name, which another feature brings and which protects the user; planned while it is not there.
     ProtectingOfOther(&'static str, &'static str),
@@ -76,7 +78,7 @@ const ROWS: [Row; 35] = [
     Row::HarmlessOfOther("debug.show-elapsed-time", "Show elapsed time in the editor while debugging"),
     Row::Planned("Enable Hot Reload"),
     Row::HarmlessOfOther("debug.show-run-to-click", "Show Run To Click button while debugging"),
-    Row::Planned("Automatically close the console when debugging stops"),
+    Row::HarmlessOfOther(CLOSE_CONSOLE.name, "Automatically close the console when debugging stops"),
     Row::Harmless(&BRING_TO_FRONT_ON_PAUSE, "Bring Rustide to the foreground when breaking in the debugger"),
     Row::Planned("Enable fast expression evaluation"),
     Row::Planned("Enable the External Sources node in Solution Explorer"),
