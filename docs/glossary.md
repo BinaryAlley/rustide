@@ -342,7 +342,12 @@ this list (see `docs/technical/templates/RustConventions.md`).
   program by itself or hands it to the debugger (`StartKind`); a start under the debugger follows its debugging session
   from then on.
 - **Console host**: `rustide-cli console`, under which a console program runs in a console window of its own, so that
-  the window stays open when the program has ended and says how it ended.
+  the window stays open when the program has ended and says how it ended. For a program under the debugger it opens the
+  **console window** (`ConsoleWindow`), into which the program moves by itself: the **startup hook**, a small library of
+  ours that the .NET runtime runs before the program's own code, does that. Host and hook reach Rustide over the pipe of a
+  `ConsoleServer` and prove with a **console secret** each (`ConsoleSecret`) that they belong to the window.
+- **Console screen**: what a console window shows, as its host tells Rustide (`ConsoleScreen`): lines of text, cleaned and
+  no more than the last 300.
 
 ## Solution Explorer
 

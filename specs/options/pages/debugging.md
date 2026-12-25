@@ -81,7 +81,7 @@ about application domains and partial trust, which only the old .NET Framework h
   | General | ↳ Automatically apply changes on continue (Native only) | check box in a list (new) | on | depends on the one above (inferred) | — | left out: native only |
   | General | ↳ Warn about stale code (Native only) | check box in a list (new) | on | as above | — | left out: native only |
   | General | Show Run To Click button while debugging | check box in a list (new) | off | — | a green arrow beside the statement under the pointer runs the program to it | `debug.show-run-to-click` (OPTDEBUG-030) |
-  | General | Automatically close the console when debugging stops | check box in a list (new) | off | — | — | planned: a debugged program has no console yet (DEBUGRUN-006) |
+  | General | Automatically close the console when debugging stops | check box in a list (new) | off | — | — | `debug.close-console-when-stopped` (OPTDEBUG-033) |
   | General | Load debug symbols in external process (Native only) | check box in a list (new) | on | — | saves memory | left out: native only |
   | General | Bring Rustide to the foreground when breaking in the debugger | check box in a list (new) | on | — | — | `debug.bring-to-front-on-pause` (DEBUGRUN-004) |
   | General | Enable fast expression evaluation (Managed only) | check box in a list (new) | on | — | works out simple properties without running them in the program | planned: Rustide evaluates no expressions |
@@ -161,6 +161,12 @@ about application domains and partial trust, which only the old .NET Framework h
 - **OPTDEBUG-032** (stage 1) — **Keep expanded data tips open until clicked away**, `debug.keep-expanded-values-open`,
   off by default (observed). On, the box with the value at the pointer stays while a row in it is open, until the user
   clicks elsewhere (VARIABLES-105). A change counts at once. Agents may change it (decision, 2026-12-25).
+- **OPTDEBUG-033** (stage 1) — **Automatically close the console when debugging stops**,
+  `debug.close-console-when-stopped`, off by default (observed). On, the console window of a debugged program closes when
+  its session ends, however it ends; off, it waits for Enter (DEBUGRUN-142). The value at the end of the session counts, so
+  a window that waits already stays. It holds for programs under the debugger only (STARTBAR-023). On Linux and macOS,
+  where there is no such window, the row is there and works on nothing yet, so it is in the not-implemented red. Agents may
+  change it (decision, 2026-12-25).
 
 ### Debugging > .NET / C++ Hot Reload
 

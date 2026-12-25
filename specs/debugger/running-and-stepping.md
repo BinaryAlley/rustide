@@ -66,8 +66,10 @@ The stages are shared by the three specs of this folder.
     nothing changes: the user is working there. An operating system that lets no program come forward by itself shows
     only that Rustide asks for attention.
 - **DEBUGRUN-005** (stage 1) — **A console program** runs in a console window of its own. After the session ends it
-  stays open until the user closes it, unless the option closes it (OPTDEBUG-001; observed with the option off).
-- **DEBUGRUN-006** (stage 1) — **Until Rustide can give a debugged console program a window** (open question 4): what
+  stays open until the user closes it, unless the option closes it (OPTDEBUG-033; observed with the option off).
+  DEBUGRUN-140 to DEBUGRUN-149 say how; on Windows only so far.
+- **DEBUGRUN-006** (stage 1) — **A debugged console program without a window**, which is every one on Linux and macOS, and
+  one on Windows when something of the window fails (DEBUGRUN-145): what
   the program writes to its standard output and standard error goes to the Output window's source "Debug"
   (DEBUGRUN-025), in the order it comes, and the program gets no input: reading from its standard input finds it at its
   end. No console window opens. Start Without Debugging keeps its console window (STARTBAR-023). (decision: the debugger
@@ -791,6 +793,117 @@ The stages are shared by the three specs of this folder.
   checked is shown, whether the line for a name is open, the columns with their widths, the rows on the screen, the text in
   place of rows, and the context menu.
 
+### The console window of a debugged program
+
+Decisions of 2026-12-25, except where marked. The way was tried with the pinned debugger on Windows 10 that day. **Host** is
+Rustide's console host, `rustide-cli console`, which STARTBAR-023 uses too; **hook** is a small library of ours that the .NET
+runtime runs in the program before any code of the program.
+
+- **DEBUGRUN-140** (stage 1) — **When a window comes.** On Windows, every start under the debugger (`debug.start`, a step or a
+  run to a place without a session, `debug.restart`) of a program whose start target says that it is a console program
+  (STARTBAR-015) opens one console window, after the build has succeeded and before the debugger starts. No window comes
+  - for a program with windows of its own;
+  - for a run of tests, with the debugger or without;
+  - when the build fails, or the start is given up before (STARTBAR-022, DEBUGRUN-085);
+  - on Linux and macOS, where DEBUGRUN-006 holds. Nothing is said there, since nothing failed.
+- **DEBUGRUN-141** (stage 1) — **What the window is.** Its title is at first the path of the program, as when the program is
+  started by itself; the program may change it. The program reads what is typed there, and its standard output and standard
+  error show there and nowhere else.
+  - **Output "Debug"** still gets everything that the debugger reports: modules, threads, exceptions, messages of
+    breakpoints, and what the program writes for a debugger, such as with `Debug.WriteLine`. Rustide hides nothing that the
+    debugger passes on: when code took its streams before the hook ran, what it writes comes there, as without a window.
+  - **Ctrl+C** goes to the program, as in every console. It does not end the host.
+  - **Closing the window by hand** ends the program, as Windows does it for every program in a console, and the session ends
+    as in DEBUGRUN-023 (to be tried; the trial did not).
+- **DEBUGRUN-142** (stage 1) — **The end of the session**, however it ends. The window says below what the program wrote with
+  which exit code it ended, or only that it has ended when nobody knows the code (DEBUGRUN-063), and that Enter closes it.
+  Then it stays until Enter. What was typed before that sentence does not count. With the option of OPTDEBUG-033 on it closes at
+  once instead.
+- **DEBUGRUN-143** (stage 1) — **What is left behind.** A window lives no longer than the Rustide that opened it, and no program
+  runs on in it:
+
+  | What happens | The program | The window |
+  |---|---|---|
+  | The program ends, Stop Debugging, the debugger breaks down | is ended (DEBUGRUN-029) | as in DEBUGRUN-142 |
+  | Restart | is ended | closes; the new start opens a new one |
+  | A start is given up, or fails, before the program runs | there is none | closes at once, also when it comes only later |
+  | Rustide exits, or its solution closes with it | is ended | closes at once, also one that waits for Enter |
+  | Rustide crashes or is ended by force | is ended with the debugger | closes at once: the host sees that the connection is gone |
+  | The host breaks down | goes on, and the session with it | stays as long as the program is in it, and closes with it |
+  | The hook breaks down | goes on without the window | closes at once (DEBUGRUN-145) |
+
+  A window that waits for Enter does not hinder the next start, which opens one of its own.
+- **DEBUGRUN-144** (stage 1) — **How the program comes into the window.** The debugger starts the program as always. In the
+  program's environment Rustide sets `DOTNET_STARTUP_HOOKS` to the hook, followed by what the user has there, and
+  `RUSTIDE_CONSOLE_PIPE`, `RUSTIDE_CONSOLE_SECRET` and `RUSTIDE_CONSOLE_PROCESS`, the number of the host's process. The hook
+  first takes its own four traces away, so that neither the program nor what it starts sees them and the user's own hooks run as
+  always. Then it leaves the console that the program has, joins that of the host, and opens the three standard streams there.
+  It loads no library into the program that would not be there without it.
+- **DEBUGRUN-145** (stage 1) — **Whatever fails, the program runs**, as DEBUGRUN-006 says, and one line in the Output "Debug"
+  names the project and says that it runs without a console window, and why. No question comes, no start fails for it, and
+  the breakpoints, the exit code and the end of the session are as always. It counts as failed when
+  - the host or the hook is not where Rustide stands, or cannot be started;
+  - the host has not greeted Rustide (DEBUGRUN-147) after 10 seconds. It is ended by force then;
+  - the hook says that it could not move the program, or has said nothing 10 seconds after the debugger said that the program
+    runs, such as in a program that was built without startup hooks. The window closes then;
+  - either breaks the rules of DEBUGRUN-147 and DEBUGRUN-148.
+
+  The hook lets no exception out, waits at most 5 seconds for the connection, and leaves the program's streams as they were
+  unless all of them can be replaced. When the host goes later, the line says that Rustide cannot follow the window any more, and
+  the session goes on. The time in which the window opens counts as that in which the debugger is being started, so Stop
+  Debugging gives the start up (DEBUGRUN-085).
+- **DEBUGRUN-146** (stage 1) — **Who may connect.** Rustide listens at a named pipe for one window. Its name is drawn at random
+  for each, it did not exist before, it takes no connection from another computer, and only the user has rights to it.
+  - **Two secrets**, one for the host and one for the hook, each of 256 random bits of the operating system, written as 64
+    small hexadecimal digits. They are handed over in the environment of the process alone, which no other user can read:
+    never on a command line, in a file, a state, an Output or a log.
+  - **Each counts once.** Whoever greets with the host's secret must also be the process that Rustide started as the host, as the
+    operating system tells it. The hook's is worth nothing any more once the hook was given up or the session has ended.
+  - **A stranger** gets no answer, and its connection is closed. It takes nothing away: the real host and hook still come
+    through, also while strangers hold connections and say nothing. A connection that has not greeted after 10 seconds is closed.
+- **DEBUGRUN-147** (stage 1) — **The messages**, version 1. Each is one line of JSON in UTF-8, ended by a line feed, as between
+  Rustide and an attached `rustide-cli mcp`; an unknown field or `type` makes it invalid. The first of every connection is the
+  greeting.
+
+  | From | Message | When |
+  |---|---|---|
+  | host, hook | `{"type":"hello","version":1,"secret":"…"}` | first, once |
+  | Rustide to the host | `{"type":"welcome","version":1,"title":"…"}` | after its greeting, once |
+  | host | `{"type":"screen","lines":["…"]}` | when what the window shows has changed, at most 10 times a second, and once more at the end |
+  | Rustide to the host | `{"type":"ended","exitCode":3,"closes":false}` | when the session has ended, once; `exitCode` is null when it is not known, and `closes` says whether the window closes at once |
+  | hook | `{"type":"moved"}` | when all three streams are those of the window |
+  | hook | `{"type":"notMoved","step":"joinConsole","systemError":5}` | otherwise; `step` is `leaveConsole`, `joinConsole`, `openStreams` or `other`, and `systemError` is the number of the operating system, or null |
+
+  The hook sends its two messages and closes the connection. Rustide never answers it. The host closes its window when the connection ends,
+  whatever was said before.
+- **DEBUGRUN-148** (stage 1) — **What is wrong with a message.** A connection that breaks one of these is closed, nothing of what
+  was wrong is taken, and nothing after it is read: a greeting of more than 1,024 bytes; another message of more than 2 MiB; a line that is
+  no message or not UTF-8; another version; a secret that is not known or was used; a message out of its order, a second one of
+  those that come once, or one that belongs to the other side; and an end in the middle of a line.
+  - **A program that writes without end** cannot fill Rustide: of screens that it has not looked at yet, Rustide keeps the newest
+    alone. The host sends a screen, never what scrolled past.
+  - **What a screen may hold**: the last 300 lines, and of each the first 1,000 characters; Rustide drops the rest. Control
+    characters and the separators of lines and paragraphs of Unicode become spaces, and marks that change the direction of the text are left out (DEBUGRUN-125). Spaces at the end
+    of a line and empty lines at the end of the screen are left out. In the window itself all shows as the console shows it.
+- **DEBUGRUN-149** (stage 1) — **What an agent gets.** The state `debug.console`, which works without a window of Rustide too:
+
+  | When | Fields |
+  |---|---|
+  | no window was opened yet, or it has closed | `isOpen`: false |
+  | the last start should have had one, and something failed | `isOpen`: false, and `reason`, the words of DEBUGRUN-145 |
+  | the window of the last start is there | `isOpen`: true, `startNumber`, `hasProgramEnded`, and `lines`: what the window shows |
+
+  - **`lines` needs Read Program Output**, for it is what the program writes and what the user types (DEBUGRUN-082). Without the permission
+    `withheld` stands in its place, with the words that every other state has for that. Nothing else changes with what the
+    program writes: not the length, not that something came. It stays so after the program has ended. No other state, no answer of a
+    command, no message in the status bar and no log holds any of it. A person reads all of it.
+  - **`reason`** is told without a permission: Rustide's own words, and the number and the words of the operating system. It holds nothing that
+    the program, the host or the hook wrote.
+  - **Typing** into the window is not offered to agents, with whatever permission, because it is where a user types passwords:
+    no command does it, and Rustide has no message for it. The description of the state says so.
+  - **Run Programs** is what a start needs, as before (DEBUGRUN-078), and it is asked again when the build has ended (MCPOPTIONS-066). When the
+    answer is no by then, no window opens and no debugger starts.
+
 ### Settings and automation
 
 - **DEBUGRUN-070** (stage 1) — The options of [../options/pages/debugging.md](../options/pages/debugging.md) that a
@@ -1049,6 +1162,9 @@ arrangement of windows during the session was the operator's. The captures named
    DEBUGRUN-006 says what Rustide does until this is answered. Ways that were looked at: starting the program in the
    console host and attaching the debugger to it afterwards, which misses breakpoints in what runs first; a debugger
    that can start the program in a console that the IDE gives it, which the pinned one cannot.
+   *Answered (tried 2026-12-25 with the pinned debugger):* on Windows the program moves into the window by itself, before
+   any of its own code runs (DEBUGRUN-144). On Linux and macOS it stays open, together with question 5 of
+   [../build/start-toolbar.md](../build/start-toolbar.md).
 5. How does an agent wait for the next pause or the end of a session with a limit of time (DEBUGRUN-071)? Nothing in
    Rustide lets an agent wait for a state to change yet; a build is followed by reading its state again, too.
    DEBUGRUN-079 says what an agent does until then.
