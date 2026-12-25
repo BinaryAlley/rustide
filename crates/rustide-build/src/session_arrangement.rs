@@ -21,11 +21,10 @@ const EXCEPTION_SETTINGS_WINDOW: ToolWindowId = ToolWindowId::new("exception-set
 const DIAGNOSTIC_TOOLS_WINDOW: ToolWindowId = ToolWindowId::new("diagnostic-tools");
 
 /// The arrangement of debugging sessions. It names each window that DEBUGRUN-003 has open at first and that exists.
-static SESSION_ARRANGEMENT: ToolWindowArrangement =
-    ToolWindowArrangement {
-        name: "debugging",
-        opens: &[AUTOS_WINDOW, LOCALS_WINDOW, CALL_STACK_WINDOW, EXCEPTION_SETTINGS_WINDOW, OUTPUT_WINDOW, DIAGNOSTIC_TOOLS_WINDOW],
-    };
+static SESSION_ARRANGEMENT: ToolWindowArrangement = ToolWindowArrangement {
+    name: "debugging",
+    opens: &[AUTOS_WINDOW, LOCALS_WINDOW, CALL_STACK_WINDOW, EXCEPTION_SETTINGS_WINDOW, OUTPUT_WINDOW, DIAGNOSTIC_TOOLS_WINDOW],
+};
 
 /// Lets the tool windows of `docking` be in the arrangement of debugging sessions from the beginning of each session to its end. A pause changes nothing, and
 /// neither does a start that is given up before there is a session (DEBUGRUN-076, DEBUGRUN-085).

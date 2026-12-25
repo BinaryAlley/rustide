@@ -46,6 +46,8 @@ pub(crate) enum ProgramDirective {
     Report(String, Value),
     /// The program ends with the exit code.
     Exit(i64),
+    /// The debugger gives the answers that it has held back so far.
+    AnswerLate,
     /// The debugger ends without a word.
     Crash,
     /// The debugger answers nothing more by itself and goes to the test, which plays it from here on.
@@ -96,6 +98,11 @@ impl FakeDebuggedProgram {
     /// Makes the program end by itself with `exit_code`.
     pub fn exit(&self, exit_code: i64) {
         self.tell(ProgramDirective::Exit(exit_code));
+    }
+
+    /// Makes the debugger give every answer that it has held back so far ([`crate::fixtures::FakeDebugAdapter::hold_next_answer`]), the oldest first.
+    pub fn answer_late(&self) {
+        self.tell(ProgramDirective::AnswerLate);
     }
 
     /// Makes the debugger end without a word, as one that breaks down does.
@@ -167,7 +174,7 @@ pub(crate) fn serve(mut process: FakeAdapterProcess, behavior: &Mutex<FakeBehavi
                 }
                 return;
             }
-            Served::Directive(directive) => follow(&mut process, directive),
+            Served::Directive(directive) => follow(&mut process, directive, &mut program),
             Served::Closed => None,
         };
         if is_going_on.is_none() {
@@ -187,6 +194,8 @@ struct ServedProgram {
     last_breakpoint_id: i64,
     /// The breakpoints that were set before the program started, each with its identifier, its line and its file: they wait for their code.
     waiting_breakpoints: Vec<(i64, u32, SourceFile)>,
+    /// The answers about variables that are held back, each with the number of its request, the oldest first.
+    late_answers: Vec<(u64, Value)>,
 }
 
 /// Returns the breakpoint `id` at `line` of `source` as a debugger writes one whose code is loaded.
@@ -244,11 +253,7 @@ fn answer(
             let locals = json!({"name": "Locals", "variablesReference": LOCALS_SET, "namedVariables": count, "expensive": false});
             process.respond(sequence, command, &json!({"scopes": [locals]})).ok()
         }
-        AdapterRequest::Variables { set, first, count } => {
-            let all = behavior.lock().variables.get(&set.get()).cloned().unwrap_or_default();
-            let listed = part_of(&all, *first, *count);
-            process.respond(sequence, command, &json!({"variables": listed})).ok()
-        }
+        AdapterRequest::Variables { set, first, count } => list_variables(process, behavior, sequence, (set.get(), *first, *count), program),
         AdapterRequest::Evaluate { expression, .. } => evaluate(process, behavior, sequence, expression),
         AdapterRequest::SetBreakpoints { source, breakpoints } => take_breakpoints(process, sequence, (source, breakpoints), program),
         AdapterRequest::Disconnect { .. } => {
@@ -309,6 +314,27 @@ fn next_value(behavior: &Mutex<FakeBehavior>, expression: &str) -> Option<String
     if values.len() > 1 { values.pop_front() } else { values.front().cloned() }
 }
 
+/// Answers the request `sequence` for the variables of the set with the number `set` from `first` on, at most `limit` of them or all for zero, as `behavior`
+/// says: with a body that the test gave, or with those that it holds. An answer that is to come late is left to `program`.
+fn list_variables(
+    process: &mut FakeAdapterProcess,
+    behavior: &Mutex<FakeBehavior>,
+    sequence: u64,
+    (set, first, limit): (u32, u32, u32),
+    program: &mut ServedProgram,
+) -> Option<()> {
+    let (late, given, all) = {
+        let mut behavior = behavior.lock();
+        (behavior.late_bodies.remove(&set), behavior.set_bodies.get(&set).cloned(), behavior.variables.get(&set).cloned().unwrap_or_default())
+    };
+    if let Some(body) = late {
+        program.late_answers.push((sequence, body));
+        return Some(());
+    }
+    let body = given.unwrap_or_else(|| json!({"variables": part_of(&all, first, limit)}));
+    process.respond(sequence, "variables", &body).ok()
+}
+
 /// Returns the part of `all` that begins after the first `first` and holds at most `limit` of them, or all the rest for zero.
 fn part_of(all: &[Value], first: u32, limit: u32) -> Vec<&Value> {
     let first = usize::try_from(first).unwrap_or(usize::MAX);
@@ -339,9 +365,9 @@ fn take_breakpoints(
     process.respond(sequence, "setBreakpoints", &json!({"breakpoints": statuses})).ok()
 }
 
-/// Makes what `directive` says happen. Returns `None` when the debugger is done: it was made to end, or the client no
+/// Makes what `directive` says happen to `program`. Returns `None` when the debugger is done: it was made to end, or the client no
 /// longer reads.
-fn follow(process: &mut FakeAdapterProcess, directive: ProgramDirective) -> Option<()> {
+fn follow(process: &mut FakeAdapterProcess, directive: ProgramDirective, program: &mut ServedProgram) -> Option<()> {
     match directive {
         ProgramDirective::Pause(reason, text) => {
             let mut body = json!({"reason": reason, "threadId": MAIN_THREAD, "allThreadsStopped": true});
@@ -355,6 +381,9 @@ fn follow(process: &mut FakeAdapterProcess, directive: ProgramDirective) -> Opti
         ProgramDirective::Exit(exit_code) => {
             process.send_event("exited", &json!({"exitCode": exit_code})).ok()?;
             process.send_event("terminated", &json!({})).ok()
+        }
+        ProgramDirective::AnswerLate => {
+            mem::take(&mut program.late_answers).iter().try_for_each(|(sequence, body)| process.respond(*sequence, "variables", body).ok())
         }
         ProgramDirective::Crash | ProgramDirective::HandOver(_) => None,
     }

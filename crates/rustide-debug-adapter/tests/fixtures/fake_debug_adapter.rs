@@ -79,6 +79,10 @@ pub(crate) struct FakeBehavior {
     pub(crate) variables: BTreeMap<u32, Vec<Value>>,
     /// The values that a debugger which answers by itself gives each expression, the next one first; the last one stays.
     pub(crate) values: HashMap<String, VecDeque<String>>,
+    /// The bodies with which a debugger that answers by itself answers every request about a set, by the set's number, whatever part was asked for.
+    pub(crate) set_bodies: BTreeMap<u32, Value>,
+    /// The bodies of the answers to the next request about a set, by the set's number, which come only when the test says so.
+    pub(crate) late_bodies: BTreeMap<u32, Value>,
     /// The exception that a debugger which answers by itself says its thread is paused at, as the protocol writes it; `None` when it is at none.
     pub(crate) exception: Option<Value>,
 }
@@ -141,6 +145,18 @@ impl FakeDebugAdapter {
     /// a test says so they refuse to evaluate it.
     pub fn set_values(&self, expression: &str, values: &[&str]) {
         self.behavior.lock().values.insert(expression.to_owned(), values.iter().map(|value| (*value).to_owned()).collect());
+    }
+
+    /// Makes the debuggers that answer by themselves answer every request about the set with the number `set` with `body` as it is, whatever part was
+    /// asked for: for a debugger that tells more than it was asked, or what is no list of variables.
+    pub fn answer_set_with(&self, set: u32, body: Value) {
+        self.behavior.lock().set_bodies.insert(set, body);
+    }
+
+    /// Makes the debuggers that answer by themselves hold back the answer to the next request about the set with the number `set`, and only to that one.
+    /// It is `body`, and comes when the test calls [`FakeDebuggedProgram::answer_late`]. Every other request is answered meanwhile.
+    pub fn hold_next_answer(&self, set: u32, body: Value) {
+        self.behavior.lock().late_bodies.insert(set, body);
     }
 
     /// Makes the debuggers that answer by themselves say that their thread is paused at `exception`, as the protocol writes the answer about an

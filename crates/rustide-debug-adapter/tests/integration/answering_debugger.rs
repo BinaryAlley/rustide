@@ -467,6 +467,47 @@ fn request_when_an_expression_is_evaluated_should_return_the_values_of_the_test_
     assert!(matches!(unknown, Some(Err(DebugAdapterError::RequestRefused { .. }))), "unexpected answer: {unknown:?}");
 }
 
+/// A debugger that answers by itself answers about a set with the body that the test gave, whatever part was asked for.
+#[test]
+fn answer_set_with_when_a_part_is_asked_for_should_give_the_whole_body() {
+    // Arrange
+    let fake_adapter = FakeDebugAdapter::answering();
+    let variable = |name: &str| json!({"name": name, "value": "1", "type": "int", "evaluateName": name, "variablesReference": 0});
+    let client = fake_adapter.client();
+    let set = VariableSetId::from_reference(2).expect("a reference that is not zero names a set");
+
+    // Act
+    fake_adapter.answer_set_with(2, json!({"variables": [variable("price"), variable("total")]}));
+    let answer = ask(&fake_adapter, &client, AdapterRequest::Variables { set, first: 0, count: 1 });
+
+    // Assert
+    assert!(matches!(&answer, Some(Ok(AdapterResponse::Variables(listed))) if listed.len() == 2), "answer: {answer:?}");
+}
+
+/// A debugger that answers by itself holds back one answer about a set until the test says so, and answers the next request about it meanwhile.
+#[test]
+fn hold_next_answer_when_the_set_is_asked_for_twice_should_give_the_first_answer_last() {
+    // Arrange
+    let fake_adapter = FakeDebugAdapter::answering();
+    let variable = |name: &str| json!({"name": name, "value": "1", "type": "int", "evaluateName": name, "variablesReference": 0});
+    fake_adapter.set_variables(1, vec![variable("fresh")]);
+    fake_adapter.hold_next_answer(1, json!({"variables": [variable("stale")]}));
+    let client = fake_adapter.client();
+    let set = VariableSetId::from_reference(1).expect("a reference that is not zero names a set");
+    let request = AdapterRequest::Variables { set, first: 0, count: 0 };
+
+    // Act
+    let held = client.request(request.clone());
+    let meanwhile = ask(&fake_adapter, &client, request);
+    fake_adapter.next_program().expect("the debugger that was started has a program").answer_late();
+    let late = fake_adapter.wait_for(held);
+
+    // Assert
+    let is_only = |answer: &Option<Result<AdapterResponse, DebugAdapterError>>, name: &str| matches!(answer, Some(Ok(AdapterResponse::Variables(listed))) if matches!(listed.as_slice(), [only] if only.name == name));
+    assert!(is_only(&meanwhile, "fresh"), "answer: {meanwhile:?}");
+    assert!(is_only(&late, "stale"), "answer: {late:?}");
+}
+
 /// A debugger that answers by itself tells of the exception that the test gave it, and refuses to tell of one until then.
 #[test]
 fn request_when_the_exception_is_asked_for_should_tell_what_the_test_gave_or_refuse() {
