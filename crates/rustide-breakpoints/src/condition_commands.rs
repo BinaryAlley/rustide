@@ -3,11 +3,11 @@
 //!
 //! No message repeats an expression or names a file, since everyone who reads the status bar gets it.
 
-use std::rc::Rc;
+use std::{collections::BTreeSet, path::Path, rc::Rc};
 
 use gpui::{App, Entity};
-use rustide_commands::{AgentAccess, Command, CommandArguments, CommandId, CommandParameter, ParameterKind};
-use rustide_user_interface::{BreakpointId, BreakpointService, CommandDispatcher, DocumentWell, RegistrationError};
+use rustide_commands::{AgentAccess, AgentPermission, Command, CommandArguments, CommandId, CommandParameter, ParameterKind, PermissionNeed};
+use rustide_user_interface::{BreakpointId, BreakpointService, CommandDispatcher, DocumentWell, RUN_PROGRAMS, RegistrationError};
 use rustide_workspace::{BreakpointAction, BreakpointExpression, BreakpointMessage, BreakpointSettings, ExpressionKind, HitComparison, HitCondition};
 
 use crate::breakpoint_target::{BreakpointTarget, FILE, FILE_PARAMETER, LINE, LINE_PARAMETER};
@@ -58,8 +58,15 @@ const ONCE_HIT_PARAMETERS: &[CommandParameter] = &[FILE_PARAMETER, LINE_PARAMETE
 /// The parameters of [`SET_DEPENDENCY`].
 const DEPENDENCY_PARAMETERS: &[CommandParameter] = &[FILE_PARAMETER, LINE_PARAMETER, AWAITED_FILE, AWAITED_LINE];
 
-/// Agents run none of these commands until the limits of BREAKPOINT-088 have the tests of a Test author (AGENTS.md rule 48).
-const USER_ONLY: AgentAccess = AgentAccess::UserOnly { reason: "Only the user can change what a breakpoint does." };
+/// What an agent needs to say what makes a breakpoint run code of the program (BREAKPOINT-088).
+const RUNS_CODE: AgentAccess = AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS)]);
+
+/// What an agent needs for the rest, which counts only when the breakpoint runs code already (BREAKPOINT-088).
+const CAN_RUN_CODE: AgentAccess =
+    AgentAccess::DependsOnState { explanation: "It needs the permission Run Programs to change a breakpoint that has an expression or a message." };
+
+/// What an agent is told when a breakpoint that it may not use has to do with what the breakpoint waits for. It names nothing (BREAKPOINT-088).
+const WAITS_FOR_HIDDEN: &str = "Only the user can change what this breakpoint waits for.";
 
 /// Changes one part of the settings of a breakpoint.
 type SettingsChange = Box<dyn Fn(&mut BreakpointSettings)>;
@@ -142,7 +149,7 @@ fn read_once_hit(arguments: &CommandArguments, _: &BreakpointCommandContext, _: 
 ///
 /// # Errors
 ///
-/// Returns that none begins there, or that whoever runs the command may not use the file (BREAKPOINT-055).
+/// Returns that none begins there, that whoever runs the command may not use the file (BREAKPOINT-055), or that only the user can change it.
 fn read_dependency(arguments: &CommandArguments, known: &BreakpointCommandContext, app: &App) -> Result<SettingsChange, String> {
     let awaited = match (arguments.get(AWAITED_FILE.name), arguments.get(AWAITED_LINE.name)) {
         (Some(file), Some(line)) => {
@@ -154,7 +161,30 @@ fn read_dependency(arguments: &CommandArguments, known: &BreakpointCommandContex
         (None, None) => None,
         (Some(_), None) | (None, Some(_)) => return Err("The file and the line of the other breakpoint go together: give both or neither.".to_owned()),
     };
+    check_waits_are_shown(&BreakpointTarget::of(arguments, &known.documents, app)?, awaited, known.service.read(app))?;
     Ok(Box::new(move |settings| settings.waits_for = awaited))
+}
+
+/// Checks that whoever runs the command may use what the breakpoints of `target` wait for now, and every breakpoint of a circle that would come of it if they
+/// waited for `awaited` (BREAKPOINT-088). A person may use all of them.
+///
+/// # Errors
+///
+/// Returns that only the user can change it.
+fn check_waits_are_shown(target: &BreakpointTarget, awaited: Option<BreakpointId>, service: &BreakpointService) -> Result<(), String> {
+    let changed = target.breakpoints(service);
+    let is_hidden = |id: BreakpointId| service.get(id).is_some_and(|listed| !service.may_use(listed, &target.access));
+    let mut is_refused = changed.iter().filter_map(|listed| listed.breakpoint.settings.waits_for).any(is_hidden);
+    let (mut next, mut seen, mut has_met_hidden) = (awaited, BTreeSet::new(), false);
+    while let Some(id) = next.filter(|id| seen.insert(*id)) {
+        if changed.iter().any(|listed| listed.id == id) {
+            is_refused |= has_met_hidden;
+            break;
+        }
+        has_met_hidden |= is_hidden(id);
+        next = service.get(id).and_then(|listed| listed.breakpoint.settings.waits_for);
+    }
+    if is_refused { Err(WAITS_FOR_HIDDEN.to_owned()) } else { Ok(()) }
 }
 
 /// Returns whether the argument `name` of `arguments` is true or false; `None` when it is not there.
@@ -188,6 +218,18 @@ impl BreakpointCommandContext {
         let changes: Vec<(BreakpointId, BreakpointSettings)> = there.iter().map(|listed| (listed.id, with_change(&listed.breakpoint.settings))).collect();
         self.service.update(app, |this, context| this.set_settings(changes, context)).map_err(|error| error.to_string())
     }
+
+    /// Returns the permissions that an agent needs to change the breakpoints on the line that `arguments` name in something that runs no code by itself: one of
+    /// them that has an expression or a message does, whether or not it is on (BREAKPOINT-088). `awaited_file` is the file of the breakpoint that they are to
+    /// wait for. A file that the agent may not use needs none here, since the command refuses it, and that comes first.
+    fn needs(&self, arguments: &CommandArguments, awaited_file: Option<&str>, app: &App) -> Vec<&'static AgentPermission> {
+        let Ok(target) = BreakpointTarget::of(arguments, &self.documents, app) else { return Vec::new() };
+        if awaited_file.is_some_and(|file| target.access.check(Path::new(file), None).is_err()) {
+            return Vec::new();
+        }
+        let runs_code = target.breakpoints(self.service.read(app)).iter().any(|listed| listed.breakpoint.settings.runs_code());
+        if runs_code { vec![&RUN_PROGRAMS] } else { Vec::new() }
+    }
 }
 
 /// Registers the commands for what the breakpoints of `service` do, which without a file and a line act at the caret of the active one of `documents`.
@@ -201,15 +243,20 @@ pub(crate) fn register_condition_commands(
     documents: &Entity<DocumentWell>,
 ) -> Result<(), RegistrationError> {
     let commands: [(Command, &'static [CommandParameter], ReadChange); 4] = [
-        (Command::new(SET_CONDITIONS, "Set Breakpoint Conditions"), CONDITION_PARAMETERS, read_conditions),
-        (Command::new(SET_ACTION, "Set Breakpoint Message"), ACTION_PARAMETERS, read_action),
-        (Command::new(SET_ONCE_HIT, "Disable Breakpoint Once Hit"), ONCE_HIT_PARAMETERS, read_once_hit),
-        (Command::new(SET_DEPENDENCY, "Set Breakpoint to Wait For"), DEPENDENCY_PARAMETERS, read_dependency),
+        (Command::new(SET_CONDITIONS, "Set Breakpoint Conditions").with_agent_access(RUNS_CODE), CONDITION_PARAMETERS, read_conditions),
+        (Command::new(SET_ACTION, "Set Breakpoint Message").with_agent_access(RUNS_CODE), ACTION_PARAMETERS, read_action),
+        (Command::new(SET_ONCE_HIT, "Disable Breakpoint Once Hit").with_agent_access(CAN_RUN_CODE), ONCE_HIT_PARAMETERS, read_once_hit),
+        (Command::new(SET_DEPENDENCY, "Set Breakpoint to Wait For").with_agent_access(CAN_RUN_CODE), DEPENDENCY_PARAMETERS, read_dependency),
     ];
+    let known = BreakpointCommandContext { service: service.clone(), documents: documents.clone() };
     for (command, parameters, read) in commands {
-        let known = BreakpointCommandContext { service: service.clone(), documents: documents.clone() };
-        let handler = Rc::new(move |arguments: &CommandArguments, run_app: &mut App| known.change(read, arguments, run_app));
-        CommandDispatcher::register(app, command.with_parameters(parameters).with_agent_access(USER_ONLY), Some(handler))?;
+        let changing = known.clone();
+        let handler = Rc::new(move |arguments: &CommandArguments, run_app: &mut App| changing.change(read, arguments, run_app));
+        CommandDispatcher::register(app, command.with_parameters(parameters), Some(handler))?;
     }
+    let asked = known.clone();
+    CommandDispatcher::set_agent_needs(app, SET_ONCE_HIT, Rc::new(move |arguments, asked_app| Ok(asked.needs(arguments, None, asked_app))));
+    let needs = move |arguments: &CommandArguments, asked_app: &App| Ok(known.needs(arguments, arguments.get(AWAITED_FILE.name), asked_app));
+    CommandDispatcher::set_agent_needs(app, SET_DEPENDENCY, Rc::new(needs));
     Ok(())
 }

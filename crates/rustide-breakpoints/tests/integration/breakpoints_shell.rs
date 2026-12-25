@@ -99,6 +99,22 @@ impl BreakpointsShell {
         outcome
     }
 
+    /// Runs the command `id` with the arguments `pairs` for an agent, to which the user has given exactly the permissions called `names_on`.
+    pub(crate) fn run_as_agent(&self, names_on: &[&'static str], id: &'static str, pairs: &[(&str, &str)]) -> CommandOutcome {
+        let arguments = pairs.iter().fold(CommandArguments::default(), |arguments, (name, value)| arguments.with(*name, *value));
+        let given = names_on.iter().copied().collect();
+        let run = |app: &mut App| CommandDispatcher::run(CommandId::new(id), &arguments, app);
+        let outcome = self.context.update(|app| CommandDispatcher::run_with_permissions(app, CommandOrigin::Agent(None), given, run));
+        self.context.run_until_parked();
+        outcome
+    }
+
+    /// Returns the value of the state `state` as an agent reads it, or null when it is not registered.
+    pub(crate) fn state_for_agent(&self, state: &str) -> Value {
+        let read = |app: &mut App| StateRegistry::read(app, state);
+        self.context.update(|app| CommandDispatcher::run_for(app, CommandOrigin::Agent(None), read)).unwrap_or_default()
+    }
+
     /// Runs the command `id` for `line` of the file at `path`.
     pub(crate) fn run_at(&self, id: &'static str, path: &Path, line: u32) -> CommandOutcome {
         self.run(id, &[("file", &path.to_string_lossy()), ("line", &line.to_string())])
