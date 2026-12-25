@@ -317,16 +317,7 @@ fn write_messages(queue: &Receiver<Outgoing>, state: &Arc<Mutex<ClientState>>, c
     let mut writer: Option<(u64, Box<dyn Write + Send>)> = None;
     let mut mirror = Mirror::default();
     while let Ok(outgoing) = queue.recv_blocking() {
-        match &outgoing {
-            Outgoing::Plain(_) | Outgoing::OnlyWhenRunning(_) | Outgoing::Evaluation(..) => {}
-            Outgoing::Workspace(workspace, _) => mirror.workspace.clone_from(workspace),
-            Outgoing::Document(path, Some(snapshot), _) => {
-                mirror.documents.insert(path.clone(), snapshot.clone());
-            }
-            Outgoing::Document(path, None, _) => {
-                mirror.documents.remove(path);
-            }
-        }
+        note_in_mirror(&mut mirror, &outgoing);
         let message = outgoing.message();
         if state.lock().is_given_up {
             fail_request(state, message, given_up);
@@ -377,6 +368,20 @@ fn write_messages(queue: &Receiver<Outgoing>, state: &Arc<Mutex<ClientState>>, c
     }
     let process = state.lock().process.take();
     end_host(process.as_ref());
+}
+
+/// Changes `mirror` to what a host has after `outgoing`.
+fn note_in_mirror(mirror: &mut Mirror, outgoing: &Outgoing) {
+    match outgoing {
+        Outgoing::Plain(_) | Outgoing::OnlyWhenRunning(_) | Outgoing::Evaluation(..) => {}
+        Outgoing::Workspace(workspace, _) => mirror.workspace.clone_from(workspace),
+        Outgoing::Document(path, Some(snapshot), _) => {
+            mirror.documents.insert(path.clone(), snapshot.clone());
+        }
+        Outgoing::Document(path, None, _) => {
+            mirror.documents.remove(path);
+        }
+    }
 }
 
 /// Starts a host with `connect` and its reader thread; returns the connection's number and where to write.

@@ -2,7 +2,7 @@
 //! itself waits for a person once an agent has written what the projects are made from (specs/options/mcp-page.md, MCPOPTIONS-061, MCPOPTIONS-065 and
 //! MCPOPTIONS-066).
 
-use std::{fs, path::Path};
+use std::{fs, io, path::Path};
 
 use gpui::App;
 use rustide_commands::CommandOrigin;
@@ -44,9 +44,13 @@ struct EvaluatedSolution {
 
 impl EvaluatedSolution {
     /// Opens the solution.
-    fn new() -> Self {
-        let shell = FileCommandShell::new().expect("the shell can be set up");
-        let files = SampleSolutionFolder::new(0).expect("the files can be written");
+    ///
+    /// # Errors
+    ///
+    /// Returns why the shell could not be set up or the files could not be written.
+    fn new() -> Result<Self, String> {
+        let shell = FileCommandShell::new()?;
+        let files = SampleSolutionFolder::new(0).map_err(|error| error.to_string())?;
         let host = FakeLanguageHost::default();
         expect_other_threads(&shell.context);
         let load = files.load();
@@ -56,7 +60,7 @@ impl EvaluatedSolution {
         });
         files.finish_everything();
         shell.context.run_until_parked();
-        Self { shell, files, host }
+        Ok(Self { shell, files, host })
     }
 
     /// Notes that an agent has written the file of the library.
@@ -73,17 +77,22 @@ impl EvaluatedSolution {
     }
 
     /// Adds a file to `project` on behalf of `origin`, as a file operation does.
-    fn add_file(&self, origin: CommandOrigin, project: &str) {
+    ///
+    /// # Errors
+    ///
+    /// Returns why the file could not be written.
+    fn add_file(&self, origin: CommandOrigin, project: &str) -> io::Result<()> {
         let path = self.files.path(&format!("{project}/Order.cs"));
-        fs::write(&path, "").expect("the file can be written");
+        fs::write(&path, "")?;
         self.run_for(origin, |app| self.shell.solution.update(app, |service, context| service.add_items(&[path], &[], context)));
+        Ok(())
     }
 
     /// Returns the host that was started, ready to answer.
-    fn ready_host(&self) -> FakeHostProcess {
-        let mut host = self.host.next_start().expect("a message starts a host");
-        host.send_ready().expect("the client reads the host's messages");
-        host
+    fn ready_host(&self) -> Option<FakeHostProcess> {
+        let mut host = self.host.next_start()?;
+        host.send_ready().ok()?;
+        Some(host)
     }
 
     /// Returns what the status bar says.
@@ -128,7 +137,7 @@ fn next_evaluation(host: &mut FakeHostProcess) -> Option<(RequestId, String)> {
 #[test]
 fn clear_when_an_agent_has_written_a_project_file_should_ask_who_is_behind_it() {
     // Arrange
-    let solution = EvaluatedSolution::new();
+    let solution = EvaluatedSolution::new().expect("the solution can be opened");
     solution.write_library_as_an_agent();
     let build = |names_on: &[&'static str]| {
         let names_on = names_on.iter().copied().collect();
@@ -154,17 +163,17 @@ fn clear_when_an_agent_has_written_a_project_file_should_ask_who_is_behind_it() 
 #[test]
 fn add_items_when_an_agent_has_written_a_project_file_should_wait_until_a_person_does_something_that_evaluates() {
     // Arrange
-    let solution = EvaluatedSolution::new();
+    let solution = EvaluatedSolution::new().expect("the solution can be opened");
     solution.write_library_as_an_agent();
 
     // Act
-    solution.add_file(CommandOrigin::Rustide, LIBRARY);
+    solution.add_file(CommandOrigin::Rustide, LIBRARY).expect("the file can be written");
     let waiting = solution.status();
     let has_started = solution.host.try_next_start().is_some();
-    solution.add_file(CommandOrigin::User, STANDARD);
+    solution.add_file(CommandOrigin::User, STANDARD).expect("the file can be written");
 
     // Assert
-    let mut host = solution.ready_host();
+    let mut host = solution.ready_host().expect("a message starts a host");
     let evaluated = [(); 2].map(|()| next_evaluation(&mut host).map(|(_, project)| project));
     assert_eq!((waiting.as_str(), has_started), (WAITING, false));
     assert_eq!(evaluated, [STANDARD, LIBRARY].map(|project| Some(solution.project_text(project))));
@@ -175,7 +184,7 @@ fn add_items_when_an_agent_has_written_a_project_file_should_wait_until_a_person
 #[test]
 fn set_configuration_pair_when_an_agent_has_written_a_project_file_should_load_nothing_until_a_person_builds() {
     // Arrange
-    let solution = EvaluatedSolution::new();
+    let solution = EvaluatedSolution::new().expect("the solution can be opened");
     solution.write_library_as_an_agent();
     let choose = |app: &mut App| solution.shell.solution.update(app, |service, context| service.set_configuration_pair("Release", "x64", context));
 
@@ -186,7 +195,7 @@ fn set_configuration_pair_when_an_agent_has_written_a_project_file_should_load_n
     solution.run_for(CommandOrigin::User, |app| Evaluations::clear(app, EvaluationWork::Build).map(drop)).expect("a person may always");
 
     // Assert
-    let mut host = solution.ready_host();
+    let mut host = solution.ready_host().expect("a message starts a host");
     let opened = host.receive_until(|message| matches!(message, MessageToHost::OpenWorkspaceRequest(_)));
     let pair = solution.shell.context.read(|app| solution.shell.solution.read(app).configuration_pair().map(|(name, platform)| format!("{name}|{platform}")));
     assert_eq!((waiting.as_str(), has_started), (WAITING, false));
@@ -198,9 +207,9 @@ fn set_configuration_pair_when_an_agent_has_written_a_project_file_should_load_n
 #[test]
 fn add_items_when_an_agent_writes_the_project_file_during_the_evaluation_should_drop_what_it_found() {
     // Arrange
-    let solution = EvaluatedSolution::new();
-    solution.add_file(CommandOrigin::Rustide, LIBRARY);
-    let mut host = solution.ready_host();
+    let solution = EvaluatedSolution::new().expect("the solution can be opened");
+    solution.add_file(CommandOrigin::Rustide, LIBRARY).expect("the file can be written");
+    let mut host = solution.ready_host().expect("a message starts a host");
     let (request_id, project_path) = next_evaluation(&mut host).expect("the project is read again");
     solution.write_library_as_an_agent();
 
@@ -213,7 +222,7 @@ fn add_items_when_an_agent_writes_the_project_file_during_the_evaluation_should_
 
     // Assert
     assert_eq!(solution.status(), WAITING);
-    solution.add_file(CommandOrigin::User, STANDARD);
+    solution.add_file(CommandOrigin::User, STANDARD).expect("the file can be written");
     let evaluated = [(); 2].map(|()| next_evaluation(&mut host).map(|(_, project)| project));
     assert_eq!(evaluated, [STANDARD, LIBRARY].map(|project| Some(solution.project_text(project))), "it is read again for the person");
 }
@@ -225,7 +234,7 @@ fn save_when_an_agent_has_edited_the_document_should_count_as_written_by_it_whoe
     for (editor, saver, is_noted) in [(AGENT, CommandOrigin::User, true), (CommandOrigin::User, AGENT, true), (CommandOrigin::User, CommandOrigin::User, false)]
     {
         // Arrange
-        let solution = EvaluatedSolution::new();
+        let solution = EvaluatedSolution::new().expect("the solution can be opened");
         let path = solution.files.path("Directory.Build.targets.txt");
         fs::write(&path, "text").expect("the file can be written");
         solution.shell.run("file.open-file", &[("path", &path.to_string_lossy())]);
@@ -250,8 +259,8 @@ fn save_when_an_agent_has_edited_the_document_should_count_as_written_by_it_whoe
 fn now_when_an_agent_is_behind_it_should_note_what_is_written() {
     for (origin, is_noted) in [(AGENT, true), (CommandOrigin::User, false), (CommandOrigin::Rustide, false)] {
         // Arrange
-        let solution = EvaluatedSolution::new();
-        let saves = solution.run_for(origin, |app| OpenSolutionSaves::now(app));
+        let solution = EvaluatedSolution::new().expect("the solution can be opened");
+        let saves = solution.run_for(origin, OpenSolutionSaves::now);
 
         // Act
         saves.write(&solution.files.path("Shared.props"), "<Project />", TextEncoding::Utf8).expect("the file can be written");

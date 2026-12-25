@@ -2096,7 +2096,6 @@ const CHOOSE_PROJECT_PARAMETERS_FIRST: &[CommandParameter] =
     &[CommandParameter { name: "project", description: "The absolute path of the project file.", kind: ParameterKind::Path, is_required: true }];
 
 /// Registers the commands that change the model without a dialog (BUILDCONFIG-061).
-#[expect(clippy::too_many_lines, reason = "every command that changes the model without a dialog is registered together, which reads best in order")]
 fn register_model_commands(app: &mut App, service: &Entity<ConfigurationService>) -> Result<(), RegistrationError> {
     CommandDispatcher::register(
         app,

@@ -7,6 +7,7 @@ use crate::{EvaluationCause, EvaluationClearance, EvaluationGate, EvaluationWork
 /// # Panics
 ///
 /// Never: a person may always have everything evaluated.
+#[expect(clippy::expect_used, reason = "the gate never refuses a person")]
 pub fn persons_clearance() -> EvaluationClearance {
     EvaluationGate::default().decide(EvaluationCause::Person, EvaluationWork::Load).expect("a person may always")
 }
