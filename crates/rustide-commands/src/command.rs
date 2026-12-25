@@ -34,6 +34,9 @@ pub struct Command {
     pub availability: CommandAvailability,
     /// Whether AI agents may run the command. People always may.
     pub agent_access: AgentAccess,
+    /// Sentences that tell an agent where it reads how the command's work ended, for a command whose work goes on after it has returned
+    /// ([`crate::CommandOutcome::Started`]). `None` for a command that says so itself, or has no such work.
+    pub result_note: Option<&'static str>,
 }
 
 impl Command {
@@ -52,6 +55,7 @@ impl Command {
             icon: None,
             availability: CommandAvailability::Available,
             agent_access: AgentAccess::Harmless,
+            result_note: None,
         }
     }
 
@@ -140,6 +144,13 @@ impl Command {
     #[must_use]
     pub const fn with_agent_access(mut self, agent_access: AgentAccess) -> Self {
         self.agent_access = agent_access;
+        self
+    }
+
+    /// Returns the command that tells agents with the sentences `result_note` where they read how its work ended.
+    #[must_use]
+    pub const fn with_result_note(mut self, result_note: &'static str) -> Self {
+        self.result_note = Some(result_note);
         self
     }
 

@@ -105,6 +105,71 @@ fn save_when_a_selected_changed_file_of_a_feature_is_outside_the_folders_of_the_
     assert_eq!(*calls.borrow(), [(Some(vec![selected]), AGENT)]);
 }
 
+/// Covers FILECMD-045: a save goes on after its command has returned, so an agent is told that it has started as long as there is something to write, each
+/// time with another number, and that all is done only when nothing has to be saved. A person's save is answered as before.
+#[test]
+fn save_when_an_agent_runs_it_should_say_that_it_is_done_only_when_nothing_has_to_be_saved() {
+    for id in ["file.save", "file.save-all"] {
+        // Arrange
+        let shell = FileCommandShell::new().expect("the shell can be set up");
+        let folder = tempfile::tempdir().expect("a temporary folder can be created");
+        shell.open_solution_in(folder.path()).expect("the solution can be written");
+        let document = shell.open(&folder.path().join("a.txt").to_string_lossy());
+        let save = || run_as_the_agent(&shell, CommandId::new(id), &CommandArguments::default());
+
+        // Act
+        shell.change(&document);
+        let first = save();
+        let without_changes = save();
+        shell.change(&document);
+        let second = save();
+        shell.change(&document);
+        let by_a_person = shell.run(id, &[]);
+
+        // Assert
+        let number_of = |outcome: &CommandOutcome| if let CommandOutcome::Started { operation } = outcome { Some(*operation) } else { None };
+        assert!(number_of(&first).is_some() && number_of(&second).is_some(), "{id}: {first:?}, {second:?}");
+        assert_ne!(number_of(&first), number_of(&second), "{id}");
+        assert_eq!((without_changes, by_a_person), (CommandOutcome::Completed, CommandOutcome::Completed), "{id}");
+        assert_eq!(shell.changes_and_saves(&document), Some((false, 3)), "{id}");
+    }
+}
+
+/// Covers FILECMD-045 for the files of a feature that are not documents: Save All of an agent has started when only such a file is written.
+#[test]
+fn save_all_when_an_agent_saves_only_a_file_of_a_feature_should_say_that_it_has_started() {
+    // Arrange
+    let shell = FileCommandShell::new().expect("the shell can be set up");
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    shell.open_solution_in(folder.path()).expect("the solution can be written");
+    register_feature(&shell, &[&folder.path().join("App.csproj")], Err("App.csproj could not be written".to_owned()));
+
+    // Act
+    let outcome = run_as_the_agent(&shell, CommandId::new("file.save-all"), &CommandArguments::default());
+
+    // Assert
+    assert!(matches!(outcome, CommandOutcome::Started { .. }), "{outcome:?}");
+    assert_eq!(shell.status(), "App.csproj could not be written", "the result is read in the status bar");
+}
+
+/// Covers FILECMD-045: the commands say where an agent finds how a save went, by the names of states that exist.
+#[test]
+fn save_commands_when_described_should_name_the_states_that_tell_how_a_save_went() {
+    // Arrange
+    let shell = FileCommandShell::new().expect("the shell can be set up");
+
+    for id in ["file.save", "file.save-all"] {
+        // Act
+        let note = shell.context.read(|app| CommandDispatcher::command(app, CommandId::new(id))).and_then(|command| command.result_note).unwrap_or_default();
+
+        // Assert
+        for state in ["shell.documents", "shell.status-bar", "shell.question"] {
+            assert!(note.contains(state), "{id}: {note}");
+            assert!(!shell.state(state).is_null() || state == "shell.question", "{state} is no state");
+        }
+    }
+}
+
 /// Covers BUILDCONFIG-054 for the answer Save before a solution closes: when an agent gives it to the question of a person, the features save on behalf of
 /// that agent, so that they leave out what it may not change. The solution stays open when a file was left out, and the status bar says why.
 #[test]

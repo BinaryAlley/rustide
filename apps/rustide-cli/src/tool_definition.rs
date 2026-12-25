@@ -38,7 +38,8 @@ impl ToolDefinition {
             AgentAccessDescription::DependsOnState { explanation } => format!(" {explanation}"),
             AgentAccessDescription::UserOnly { reason } => format!(" It never runs for an AI agent. {reason}"),
         };
-        let description = format!("Runs the command \"{}\".{shortcut_sentence}{implementation_sentence}{access_sentences}", command.label);
+        let result_sentences = command.result_note.as_ref().map_or_default(|note| format!(" {note}"));
+        let description = format!("Runs the command \"{}\".{shortcut_sentence}{implementation_sentence}{access_sentences}{result_sentences}", command.label);
         let mut properties = Map::new();
         for parameter in &command.parameters {
             let parameter_description = match parameter.parameter_type {

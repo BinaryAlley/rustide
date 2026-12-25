@@ -72,7 +72,8 @@ fn answer_request_when_listing_should_describe_commands_and_states() {
                     shortcut: None,
                     is_implemented: false,
                     parameters: Vec::new(),
-                    agent_access: AgentAccessDescription::Harmless
+                    agent_access: AgentAccessDescription::Harmless,
+                    result_note: None,
                 },
                 CommandDescription {
                     id: "test.run".to_owned(),
@@ -86,6 +87,7 @@ fn answer_request_when_listing_should_describe_commands_and_states() {
                         is_required: false
                     }],
                     agent_access: AgentAccessDescription::Harmless,
+                    result_note: None,
                 },
             ],
         }
@@ -94,6 +96,25 @@ fn answer_request_when_listing_should_describe_commands_and_states() {
         states,
         AutomationResponse::States { states: vec![StateDescription { id: "test.state".to_owned(), description: "A state.".to_owned(), is_long: false }] }
     );
+}
+
+/// Covers FILECMD-045: agents see where a command says that its result is read.
+#[test]
+fn answer_request_when_a_command_says_where_its_result_is_read_should_pass_that_on() {
+    // Arrange
+    let context = TestAppContext::single();
+    let command = Command::new(CommandId::new("test.save"), "Save").with_result_note("Read the state test.saves.");
+    context.update(|app| CommandDispatcher::register(app, command, Some(Rc::new(|_, _| Ok(()))))).expect("the id is new");
+
+    // Act
+    let listed = context.update(|app| answer_request(AutomationRequest::ListCommands, app));
+
+    // Assert
+    let AutomationResponse::Commands { commands } = &listed else { panic!("unexpected response: {listed:?}") };
+    let notes: Vec<Option<&str>> = commands.iter().map(|described| described.result_note.as_deref()).collect();
+    assert_eq!(notes, [Some("Read the state test.saves.")]);
+    let text = serde_json::to_string(&listed).expect("responses can be written");
+    assert_eq!(serde_json::from_str::<AutomationResponse>(&text).ok(), Some(listed));
 }
 
 #[test]

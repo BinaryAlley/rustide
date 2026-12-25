@@ -30,6 +30,7 @@ fn from_command_when_command_has_parameters_should_give_one_string_property_each
             },
         ],
         agent_access: AgentAccessDescription::Harmless,
+        result_note: None,
     };
 
     // Act
@@ -58,6 +59,7 @@ fn from_command_when_command_has_a_label_and_a_shortcut_should_describe_both() {
         is_implemented: true,
         parameters: Vec::new(),
         agent_access: AgentAccessDescription::Harmless,
+        result_note: None,
     };
 
     // Act
@@ -79,6 +81,7 @@ fn from_command_when_command_is_not_implemented_should_say_so() {
         is_implemented: false,
         parameters: Vec::new(),
         agent_access: AgentAccessDescription::Harmless,
+        result_note: None,
     };
 
     // Act
@@ -98,6 +101,7 @@ fn from_command_when_command_has_no_parameters_should_take_an_empty_object_and_r
         is_implemented: true,
         parameters: Vec::new(),
         agent_access: AgentAccessDescription::Harmless,
+        result_note: None,
     };
 
     // Act
@@ -132,6 +136,7 @@ fn from_command_when_the_command_needs_permissions_should_say_so_in_the_descript
             is_implemented: true,
             parameters: Vec::new(),
             agent_access: AgentAccessDescription::NeedsPermissions { permissions },
+            result_note: None,
         };
 
         // Act
@@ -154,6 +159,7 @@ fn from_command_when_the_needs_depend_on_the_state_should_explain_that_in_the_de
         is_implemented: true,
         parameters: Vec::new(),
         agent_access: AgentAccessDescription::DependsOnState { explanation: explanation.to_owned() },
+        result_note: None,
     };
 
     // Act
@@ -161,6 +167,28 @@ fn from_command_when_the_needs_depend_on_the_state_should_explain_that_in_the_de
 
     // Assert
     assert!(tool.description.contains(explanation), "unexpected description: {}", tool.description);
+}
+
+/// Covers FILECMD-045: the tool of a command whose work goes on after it has returned says where its result is read.
+#[test]
+fn from_command_when_the_command_says_where_its_result_is_read_should_say_so_in_the_description() {
+    // Arrange
+    let note = "The state shell.documents tells what is saved.";
+    let command = CommandDescription {
+        id: "file.save".to_owned(),
+        label: "Save".to_owned(),
+        shortcut: None,
+        is_implemented: true,
+        parameters: Vec::new(),
+        agent_access: AgentAccessDescription::Harmless,
+        result_note: Some(note.to_owned()),
+    };
+
+    // Act
+    let tool = ToolDefinition::from_command(&command).expect("the identifier is valid");
+
+    // Assert
+    assert!(tool.description.contains(note), "unexpected description: {}", tool.description);
 }
 
 /// Covers ADR 0006, points 6 and 7: the tool says that the command never runs for an agent, and does not speak of a permission that would change it.
@@ -174,6 +202,7 @@ fn from_command_when_the_command_is_for_the_user_only_should_say_so_in_the_descr
         is_implemented: true,
         parameters: Vec::new(),
         agent_access: AgentAccessDescription::UserOnly { reason: "Only the user can change what AI agents may do.".to_owned() },
+        result_note: None,
     };
 
     // Act
@@ -194,6 +223,7 @@ fn from_command_when_the_command_needs_no_permission_should_not_speak_of_any() {
         is_implemented: true,
         parameters: Vec::new(),
         agent_access: AgentAccessDescription::Harmless,
+        result_note: None,
     };
 
     // Act
@@ -214,6 +244,7 @@ fn from_command_when_id_cannot_be_a_tool_name_should_return_none() {
         is_implemented: true,
         parameters: Vec::new(),
         agent_access: AgentAccessDescription::Harmless,
+        result_note: None,
     };
 
     // Act

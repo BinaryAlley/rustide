@@ -127,6 +127,7 @@ fn describe_command(command: &Command, names_on: &BTreeSet<&'static str>) -> Com
             })
             .collect(),
         agent_access: describe_access(command.agent_access, names_on),
+        result_note: command.result_note.map(str::to_owned),
     }
 }
 

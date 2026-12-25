@@ -23,6 +23,7 @@ fn list_when_commands_and_states_are_registered_should_return_one_tool_each_comm
             is_implemented: true,
             parameters: Vec::new(),
             agent_access: AgentAccessDescription::Harmless,
+            result_note: None,
         }],
     }));
     client.push_response(Ok(AutomationResponse::States {
@@ -51,6 +52,7 @@ fn list_when_an_identifier_cannot_be_a_tool_name_should_leave_it_out() {
             is_implemented: true,
             parameters: Vec::new(),
             agent_access: AgentAccessDescription::Harmless,
+            result_note: None,
         }],
     }));
     client.push_response(Ok(AutomationResponse::States {
@@ -148,6 +150,7 @@ fn call_when_command_completes_should_return_its_outcome_and_send_the_arguments(
                 is_required: true,
             }],
             agent_access: AgentAccessDescription::Harmless,
+            result_note: None,
         }],
     }));
     client.push_response(Ok(AutomationResponse::CommandRun { outcome: RunOutcome::Completed { status_message: "Ready".to_owned() } }));
@@ -205,6 +208,7 @@ fn call_when_arguments_do_not_match_the_parameters_should_return_invalid_params_
                     is_required: true,
                 }],
                 agent_access: AgentAccessDescription::Harmless,
+                result_note: None,
             }],
         }));
         let toolset = AutomationToolset::new(&client, &[]);
@@ -241,6 +245,7 @@ fn call_when_command_does_not_do_its_work_should_return_an_error_result() {
                 is_implemented: true,
                 parameters: Vec::new(),
                 agent_access: AgentAccessDescription::Harmless,
+                result_note: None,
             }],
         }));
         client.push_response(run_response);
@@ -288,6 +293,7 @@ fn call_when_path_is_inside_an_allowed_folder_should_run_without_reading_the_sol
                 is_required: true,
             }],
             agent_access: AgentAccessDescription::Harmless,
+            result_note: None,
         }],
     }));
     client.push_response(Ok(AutomationResponse::CommandRun { outcome: RunOutcome::Completed { status_message: "Ready".to_owned() } }));
@@ -328,6 +334,7 @@ fn call_when_path_is_inside_the_solution_folder_should_read_the_solution_and_run
                 is_required: true,
             }],
             agent_access: AgentAccessDescription::Harmless,
+            result_note: None,
         }],
     }));
     client.push_response(Ok(AutomationResponse::State {
@@ -391,6 +398,7 @@ fn call_when_path_is_not_accessible_should_return_an_error_result_without_runnin
                     is_required: true,
                 }],
                 agent_access: AgentAccessDescription::Harmless,
+                result_note: None,
             }],
         }));
         client.push_response(solution_response);
@@ -436,6 +444,7 @@ fn call_when_a_solution_outside_the_folders_is_opened_with_the_permission_on_sho
                     is_required: false,
                 }],
                 agent_access: AgentAccessDescription::NeedsPermissions { permissions: vec![permission] },
+                result_note: None,
             }],
         }));
         if is_refused {
@@ -487,6 +496,7 @@ fn call_when_path_is_in_gits_folder_should_say_so_without_running_the_command() 
                 is_implemented: true,
                 parameters: vec![parameter("source"), parameter("target")],
                 agent_access: AgentAccessDescription::NeedsPermissions { permissions: vec![permission.clone()] },
+                result_note: None,
             }],
         }));
         if !is_folder_allowed {
@@ -529,6 +539,7 @@ fn call_when_a_text_argument_looks_like_a_path_outside_should_not_check_it() {
                 is_required: true,
             }],
             agent_access: AgentAccessDescription::Harmless,
+            result_note: None,
         }],
     }));
     client.push_response(Ok(AutomationResponse::CommandRun { outcome: RunOutcome::Completed { status_message: "Ready".to_owned() } }));

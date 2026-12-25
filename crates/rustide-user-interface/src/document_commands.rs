@@ -11,8 +11,8 @@ use rustide_commands::{Command, CommandArguments, CommandError, CommandId, Comma
 use rustide_platform::{plain_path, plain_path_on_disk};
 
 use crate::{
-    CommandDispatcher, CommandHandler, DocumentEntry, DocumentError, DocumentFocus, DocumentWell, ExitWork, FileAccess, NavigationService, PathDialog,
-    StateRegistry, StatusMessage, TabLayout,
+    CommandDispatcher, CommandHandler, DocumentEntry, DocumentError, DocumentFocus, DocumentWell, ExitWork, FileAccess, MaybeStartingCommandHandler,
+    NavigationService, PathDialog, StateRegistry, StatusMessage, TabLayout,
     changed_files::{changed_files, save_changed_files, save_changed_files_only},
     document_editors::{editor_for, open_document, set_main_document_well},
     options_window::OptionsWindow,
@@ -54,6 +54,9 @@ pub const DISMISS_TAB_OVERFLOW_HINT: CommandId = CommandId::new("window.dismiss-
 
 /// The status bar message once documents are saved.
 pub(crate) const SAVED_MESSAGE: &str = "Item(s) Saved";
+
+/// What the save commands tell an agent about where it reads how a save went (FILECMD-045).
+const SAVE_RESULT_NOTE: &str = "\"Started\" means that the files are still being saved, and \"completed\" that nothing had to be saved. How the save went is read as state: shell.documents tells which documents still have unsaved changes, shell.status-bar has the message that all is saved or what could not be, and shell.question has the question that is asked before a file is written over that another program has changed.";
 
 /// The input of File > Open > File...: without a path it asks for one with the platform's dialog.
 const OPEN_FILE_PARAMETERS: &[CommandParameter] =
@@ -130,30 +133,35 @@ pub(crate) fn register_document_commands(app: &mut App, documents: &Entity<Docum
 }
 
 /// Registers Save Selected Items, which is named after what it applies to (FILECMD-025) and enabled as the [`SaveService`] says (FILECMD-023), and Save All,
-/// which is always enabled (FILECMD-031).
+/// which is always enabled (FILECMD-031). An agent is told that a save has started, never that it is complete (FILECMD-045).
 fn register_save_commands(app: &mut App, documents: &Entity<DocumentWell>) -> Result<(), CommandError> {
     let service = SaveService::create(app, documents);
     let save_service = service.clone();
-    let save: CommandHandler = Rc::new(move |_, handler_app| {
+    let save: MaybeStartingCommandHandler = Rc::new(move |_, handler_app| {
         let (entries, scope) = {
             let read_service = save_service.read(handler_app);
             (read_service.documents_to_save(handler_app), read_service.selected_changed_file_paths(handler_app))
         };
         let extra = save_changed_files_only(handler_app, &scope);
-        start_saving_with(entries, &scope, extra, handler_app)
+        let number = SaveService::number_for_agent(&save_service, !entries.is_empty() || !extra.is_empty(), handler_app);
+        start_saving_with(entries, &scope, extra, handler_app).map(|()| number)
     });
-    CommandDispatcher::register(app, Command::new(SAVE, SaveService::LABEL).with_shortcut("Ctrl+S").with_icon("save"), Some(save))?;
+    let save_command = Command::new(SAVE, SaveService::LABEL).with_shortcut("Ctrl+S").with_icon("save").with_result_note(SAVE_RESULT_NOTE);
+    CommandDispatcher::register_maybe_starting(app, save_command, save)?;
     let label_service = service.clone();
     CommandDispatcher::set_label(app, SAVE, Rc::new(move |label_app| label_service.read(label_app).label(label_app)));
-    CommandDispatcher::set_enablement(app, SAVE, Rc::new(move |enabled_app| service.read(enabled_app).can_save(enabled_app)));
+    let enabled_service = service.clone();
+    CommandDispatcher::set_enablement(app, SAVE, Rc::new(move |enabled_app| enabled_service.read(enabled_app).can_save(enabled_app)));
     let save_all_documents = documents.clone();
-    let save_all: CommandHandler = Rc::new(move |_, handler_app| {
+    let save_all: MaybeStartingCommandHandler = Rc::new(move |_, handler_app| {
         let entries = changed_documents(&save_all_documents, handler_app);
         let files = changed_files(handler_app);
         let extra = save_changed_files(handler_app);
-        start_saving_with(entries, &files, extra, handler_app)
+        let number = SaveService::number_for_agent(&service, !entries.is_empty() || !extra.is_empty(), handler_app);
+        start_saving_with(entries, &files, extra, handler_app).map(|()| number)
     });
-    CommandDispatcher::register(app, Command::new(SAVE_ALL, "Save All").with_shortcut("Ctrl+Shift+S").with_icon("save-all"), Some(save_all))
+    let save_all_command = Command::new(SAVE_ALL, "Save All").with_shortcut("Ctrl+Shift+S").with_icon("save-all").with_result_note(SAVE_RESULT_NOTE);
+    CommandDispatcher::register_maybe_starting(app, save_all_command, save_all)
 }
 
 /// Registers the commands that close, activate and pin documents, and the `shell.documents` state.

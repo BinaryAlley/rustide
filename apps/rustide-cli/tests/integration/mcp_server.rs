@@ -28,6 +28,7 @@ fn serve_mcp_when_an_agent_initializes_lists_and_calls_tools_should_drive_a_comm
             is_required: true,
         }],
         agent_access: AgentAccessDescription::Harmless,
+        result_note: None,
     };
     client.push_response(Ok(AutomationResponse::Commands { commands: vec![open_command.clone()] }));
     client.push_response(Ok(AutomationResponse::States {
@@ -96,6 +97,7 @@ fn serve_mcp_when_a_path_is_outside_every_accessible_folder_should_answer_an_err
                 is_required: true,
             }],
             agent_access: AgentAccessDescription::Harmless,
+            result_note: None,
         }],
     }));
     client.push_response(Ok(AutomationResponse::State { state: "workspace.solution".to_owned(), value: Value::Null }));

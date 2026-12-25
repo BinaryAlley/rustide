@@ -41,6 +41,19 @@ fn full_label_when_there_is_a_long_label_should_return_that_and_otherwise_the_la
     assert_eq!((without, with_one), ("Reference...", "Add Reference..."));
 }
 
+/// Covers FILECMD-045: a command whose work goes on after it has returned says where its result is read, and any other says nothing.
+#[test]
+fn with_result_note_when_called_should_say_where_the_result_is_read() {
+    // Arrange
+    let command = Command::new(CommandId::new("test.save"), "Save");
+
+    // Act
+    let with_one = command.clone().with_result_note("Read the state test.saves.");
+
+    // Assert
+    assert_eq!((command.result_note, with_one.result_note), (None, Some("Read the state test.saves.")));
+}
+
 /// The parameters of the test command: a required path and an optional node.
 const PARAMETERS: &[CommandParameter] = &[
     CommandParameter { name: "path", description: "The solution file.", kind: ParameterKind::Path, is_required: true },

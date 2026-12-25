@@ -21,4 +21,7 @@ pub struct CommandDescription {
     pub parameters: Vec<ParameterDescription>,
     /// Whether agents may run the command.
     pub agent_access: AgentAccessDescription,
+    /// Sentences that tell where to read how the command's work ended, when that goes on after the command has returned; left out when there are none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result_note: Option<String>,
 }

@@ -879,11 +879,12 @@ fn answer_request_when_an_agent_works_with_ordinary_files_should_let_it() {
             run_as_an_agent(&shell, "editor.insert-text", &[("text", "wrong ")]),
             run_as_an_agent(&shell, "edit.undo", &[]),
             run_as_an_agent(&shell, "editor.insert-text", &[("text", "changed ")]),
-            run_as_an_agent(&shell, "file.save", &[]),
         ];
+        let saved = run_as_an_agent(&shell, "file.save", &[]);
 
         // Assert
         assert!(outcomes.iter().all(|outcome| matches!(outcome, RunOutcome::Completed { .. })), "case: {name}, outcomes: {outcomes:?}");
+        assert!(matches!(saved, RunOutcome::Started { .. }), "case: {name}, saved: {saved:?} (FILECMD-045)");
         assert_eq!(shell.content(name).on_disk, Some(format!("changed {TEXT}")), "case: {name}");
     }
 }

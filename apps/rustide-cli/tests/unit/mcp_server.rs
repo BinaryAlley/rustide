@@ -269,6 +269,7 @@ fn answer_line_when_tools_list_succeeds_should_list_every_generated_tool() {
             is_implemented: true,
             parameters: Vec::new(),
             agent_access: AgentAccessDescription::Harmless,
+            result_note: None,
         }],
     }));
     client.push_response(Ok(AutomationResponse::States {

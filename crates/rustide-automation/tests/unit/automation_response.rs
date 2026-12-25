@@ -57,6 +57,7 @@ fn serialize_when_called_should_write_the_documented_wire_format() {
                             for_argument: None,
                         }],
                     },
+                    result_note: None,
                 }],
             },
             r#"{"type":"commands","body":{"commands":[{"id":"file.open-project-solution","label":"Project/Solution...","shortcut":"Ctrl+Shift+O","isImplemented":true,"parameters":[{"name":"path","description":"d","type":"path","isRequired":false}],"agentAccess":{"kind":"needsPermissions","permissions":[{"name":"Run Programs","description":"d","isOn":false,"forArgument":null}]}}]}}"#,

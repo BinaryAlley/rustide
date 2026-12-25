@@ -3,10 +3,11 @@
 use std::{collections::BTreeMap, fmt, path::PathBuf, rc::Rc};
 
 use gpui::{App, AppContext as _, Context, Entity, Global, SharedString, Subscription};
+use rustide_commands::CommandOrigin;
 
 use crate::{
-    DocumentEntry, DocumentWell, RegisteredToolWindow, SavableCheck, SelectedItems, ToolWindowId, ToolWindowSaving, changed_files::changed_files,
-    tool_window_in_use::ToolWindowInUse,
+    CommandDispatcher, DocumentEntry, DocumentWell, RegisteredToolWindow, SavableCheck, SelectedItems, ToolWindowId, ToolWindowSaving,
+    changed_files::changed_files, tool_window_in_use::ToolWindowInUse,
 };
 
 /// The main window's save service, which registering a tool window finds.
@@ -25,6 +26,8 @@ pub(crate) struct SaveService {
     documents: Entity<DocumentWell>,
     /// The tool windows whose selected items can be saved, by identifier.
     tool_windows: BTreeMap<ToolWindowId, SavingToolWindow>,
+    /// How many saves agents have started.
+    agent_saves: u64,
     /// What the observers were last told.
     shown: ShownSaving,
     /// Follow the documents and the tool window in use.
@@ -45,8 +48,13 @@ impl SaveService {
         let service = app.new(|context: &mut Context<'_, Self>| {
             let subscriptions =
                 vec![context.observe(documents, |this, _, context| this.refresh(context)), context.observe_global::<ToolWindowInUse>(Self::refresh)];
-            let mut created =
-                Self { documents: documents.clone(), tool_windows: BTreeMap::new(), shown: ShownSaving::default(), _subscriptions: subscriptions };
+            let mut created = Self {
+                documents: documents.clone(),
+                tool_windows: BTreeMap::new(),
+                agent_saves: 0,
+                shown: ShownSaving::default(),
+                _subscriptions: subscriptions,
+            };
             created.shown = created.current(context);
             created
         });
@@ -111,6 +119,18 @@ impl SaveService {
             Some(tool_window) => changed_files(app).into_iter().filter(|path| (tool_window.saving.saves_file)(path, app)).collect(),
             None => Vec::new(),
         }
+    }
+
+    /// Returns the number of the save that a command starts now when an agent runs it and `has_work` says that something is written: saving goes on after the
+    /// command has returned, and an agent is told so (FILECMD-045). `None` for people, and when nothing has to be saved.
+    pub(crate) fn number_for_agent(service: &Entity<Self>, has_work: bool, app: &mut App) -> Option<u64> {
+        if !has_work || !matches!(CommandDispatcher::origin(app), CommandOrigin::Agent(_)) {
+            return None;
+        }
+        service.update(app, |this, _| {
+            this.agent_saves = this.agent_saves.saturating_add(1);
+            Some(this.agent_saves)
+        })
     }
 
     /// Returns the tool window in use when its selected items can be saved.
