@@ -6,6 +6,8 @@ use gpui::{App, AppContext as _, BackgroundExecutor};
 
 /// Drops `value` off the UI thread, because freeing something as large as a solution's tree takes long. It waits until the
 /// observers that are notified in the current update have let go of what they share with it.
+///
+/// `rustide-workspace` has one of its own for what a session lets go of, because it knows neither updates nor executors.
 pub fn drop_in_background<T: Send + 'static>(value: T, app: &mut App) {
     app.defer(move |deferred_app| deferred_app.background_spawn(async move { drop(value) }).detach());
 }
