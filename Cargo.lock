@@ -5097,6 +5097,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustide-heap-snapshot"
+version = "0.0.0"
+dependencies = [
+ "proptest",
+ "rustide-heap-snapshot",
+ "rustide-testkit",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "rustide-host-protocol"
 version = "0.0.0"
 dependencies = [

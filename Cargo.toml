@@ -20,6 +20,7 @@ members = [
     "crates/rustide-exception-settings-window",
     "crates/rustide-find-in-files",
     "crates/rustide-git",
+    "crates/rustide-heap-snapshot",
     "crates/rustide-host-protocol",
     "crates/rustide-language",
     "crates/rustide-output-window",
@@ -97,6 +98,7 @@ rustide-diagnostic-tools-window = { path = "crates/rustide-diagnostic-tools-wind
 rustide-exception-settings-window = { path = "crates/rustide-exception-settings-window" }
 rustide-find-in-files = { path = "crates/rustide-find-in-files" }
 rustide-git = { path = "crates/rustide-git" }
+rustide-heap-snapshot = { path = "crates/rustide-heap-snapshot" }
 rustide-host-protocol = { path = "crates/rustide-host-protocol" }
 rustide-output-window = { path = "crates/rustide-output-window" }
 rustide-platform = { path = "crates/rustide-platform" }

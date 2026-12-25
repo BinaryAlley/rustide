@@ -1,0 +1,65 @@
+//! The [`HeapRoots`] type.
+
+use crate::{HeapSnapshotError, ObjectNumber, RootKind, SnapshotPart, numbers::to_place, object_bits::ObjectBits};
+
+/// The roots of a snapshot: what holds objects from outside of the heap. Weak handles hold nothing and are not among them (MEMPROF-058).
+#[derive(Debug, Clone)]
+pub struct HeapRoots {
+    /// The roots in the order of the objects that they hold, and then of their kinds.
+    roots: Vec<HeapRoot>,
+    /// The objects that roots hold, in order, each once.
+    held_objects: Vec<u32>,
+    /// The same objects, to look one up.
+    held_bits: ObjectBits,
+}
+
+impl HeapRoots {
+    /// Creates the roots of a snapshot with `object_count` objects from `roots`, which can be in any order.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HeapSnapshotError::OutOfRange`] when a root holds an object that is not there.
+    pub fn new(object_count: usize, mut roots: Vec<HeapRoot>) -> Result<Self, HeapSnapshotError> {
+        if let Some((place, root)) = roots.iter().enumerate().find(|(_, root)| to_place(root.object.get()) >= object_count) {
+            return Err(HeapSnapshotError::OutOfRange { part: SnapshotPart::Roots, place, number: root.object.get(), count: object_count });
+        }
+        roots.retain(|root| root.kind.holds());
+        roots.sort_unstable();
+        let mut held_bits = ObjectBits::new(object_count);
+        let held_objects = roots.iter().map(|root| root.object.get()).filter(|object| held_bits.insert(*object)).collect();
+        Ok(Self { roots, held_objects, held_bits })
+    }
+
+    /// Returns the objects that roots hold, in order, each once.
+    pub fn held_objects(&self) -> &[u32] {
+        &self.held_objects
+    }
+
+    /// Returns whether a root holds `object`.
+    #[inline]
+    pub fn holds(&self, object: ObjectNumber) -> bool {
+        self.held_bits.contains(object.get())
+    }
+
+    /// Returns the roots that hold `object`, in the order of their kinds.
+    pub fn roots_of(&self, object: ObjectNumber) -> &[HeapRoot] {
+        let start = self.roots.partition_point(|root| root.object < object);
+        let end = self.roots.partition_point(|root| root.object <= object);
+        self.roots.get(start..end).unwrap_or_default()
+    }
+}
+
+/// One thing outside of the heap that refers to an object.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct HeapRoot {
+    /// The object.
+    pub object: ObjectNumber,
+    /// What kind of thing it is.
+    pub kind: RootKind,
+    /// A number by which whoever made the root finds its name again, such as that of the static field.
+    pub number: u32,
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/heap_roots.rs"]
+mod tests;
