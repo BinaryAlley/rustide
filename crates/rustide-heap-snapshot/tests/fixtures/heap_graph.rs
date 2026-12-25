@@ -1,7 +1,7 @@
 //! The [`HeapGraphFixture`] type.
 
 #[cfg(test)]
-use proptest::prelude::*;
+use proptest::{collection::vec, prelude::*};
 use rustide_testkit::{DeterministicRandom, Override};
 
 use crate::{
@@ -271,10 +271,10 @@ pub struct HeapGraphOverrides {
 pub(crate) fn small_heap_graphs() -> impl Strategy<Value = HeapGraph> {
     (1_u32..=14).prop_flat_map(|count| {
         let length = usize::try_from(count).unwrap_or(1);
-        let sizes = proptest::collection::vec(0_u64..=1_000, length);
-        let types = proptest::collection::vec(0_u32..3, length);
-        let references = proptest::collection::vec(proptest::collection::vec(0..count, 0..=3), length);
-        let roots = proptest::collection::vec(0..count, 0..=4);
+        let sizes = vec(0_u64..=1_000, length);
+        let types = vec(0_u32..3, length);
+        let references = vec(vec(0..count, 0..=3), length);
+        let roots = vec(0..count, 0..=4);
         (sizes, types, references, roots).prop_map(|(sizes, types, references, roots)| HeapGraph { sizes, types, type_count: 3, references, roots })
     })
 }

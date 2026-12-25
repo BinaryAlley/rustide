@@ -22,7 +22,9 @@ fn insert_when_object_is_new_known_or_not_there_should_say_whether_it_was_added(
 fn numbers_when_called_should_return_the_objects_in_order() {
     // Arrange
     let mut bits = ObjectBits::new(200);
-    [199, 0, 64, 63].into_iter().for_each(|object| assert!(bits.insert(object), "{object} was in it already"));
+    for object in [199, 0, 64, 63] {
+        assert!(bits.insert(object), "{object} was in it already");
+    }
 
     // Act
     let numbers: Vec<u32> = bits.numbers().collect();

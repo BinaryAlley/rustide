@@ -11,6 +11,9 @@ use crate::{
 /// What stands in the arrays for an object that nothing holds.
 const UNHELD: u32 = u32::MAX;
 
+/// What a case of a wrong tree is about, its dominators, order and ends, and the error.
+type WrongTree = (&'static str, &'static [u32], &'static [u32], &'static [u32], HeapSnapshotError);
+
 #[test]
 fn work_out_when_two_objects_hold_a_third_should_put_it_below_what_holds_both() {
     // Arrange
@@ -116,7 +119,7 @@ fn new_when_arrays_are_no_tree_should_say_where() {
     // Arrange
     let part = SnapshotPart::Dominators;
     let wrong = |place| HeapSnapshotError::Contradiction { part, place };
-    let cases: [(&str, &[u32], &[u32], &[u32], HeapSnapshotError); 9] = [
+    let cases: [WrongTree; 9] = [
         ("a circle", &[1, 0], &[0, 1], &[2, 2], wrong(0)),
         ("its own dominator", &[0, 2], &[0, 1], &[1, 2], wrong(0)),
         ("another dominator than the order says", &[2, 2], &[0, 1], &[2, 2], wrong(1)),

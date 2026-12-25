@@ -23,7 +23,9 @@ fn from_bits_when_set_is_small_or_large_should_hold_the_same_objects() {
 
     for (case, members) in cases {
         let mut bits = ObjectBits::new(1_000);
-        members.iter().for_each(|member| assert!(bits.insert(*member), "{member} was in it already"));
+        for member in &members {
+            assert!(bits.insert(*member), "{member} was in it already");
+        }
 
         // Act
         let set = ObjectSet::from_bits(bits);

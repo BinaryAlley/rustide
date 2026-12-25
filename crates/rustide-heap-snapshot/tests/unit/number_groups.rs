@@ -95,7 +95,7 @@ proptest! {
         let progress = AnalysisProgress::default();
         let count = graph.references.len();
         let holders = graph.reference_arrays().as_groups().reversed(count, &progress).expect("nobody cancels");
-        let mut expected = graph.clone();
+        let mut expected = graph;
         expected.references.iter_mut().for_each(|targets| targets.sort_unstable());
 
         // Act

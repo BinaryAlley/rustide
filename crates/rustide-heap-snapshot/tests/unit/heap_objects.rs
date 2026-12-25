@@ -2,6 +2,9 @@
 
 use crate::{AnalysisProgress, HeapObjects, HeapSnapshotError, MAXIMUM_TYPE_COUNT, ObjectNumber, ObjectSizesBuffer, SnapshotPart, TypeNumber};
 
+/// What a case of arrays that do not fit is about, the addresses, the types, how many of these there are, and the error.
+type WrongObjects = (&'static str, &'static [u64], &'static [u32], usize, HeapSnapshotError);
+
 #[test]
 fn new_when_arrays_fit_together_should_tell_everything_about_an_object() {
     // Arrange
@@ -22,7 +25,7 @@ fn new_when_arrays_do_not_fit_together_should_say_what_is_wrong() {
     // Arrange
     let sizes = ObjectSizesBuffer::new(&[24, 32], &AnalysisProgress::default()).expect("the sizes are allowed");
     let (addresses, types) = (SnapshotPart::Addresses, SnapshotPart::Types);
-    let cases: [(&str, &[u64], &[u32], usize, HeapSnapshotError); 6] = [
+    let cases: [WrongObjects; 6] = [
         ("too few addresses", &[1], &[0, 0], 1, HeapSnapshotError::LengthMismatch { part: addresses, expected: 2, actual: 1 }),
         ("too many types", &[1, 2], &[0, 0, 0], 1, HeapSnapshotError::LengthMismatch { part: types, expected: 2, actual: 3 }),
         ("the same address twice", &[7, 7], &[0, 0], 1, HeapSnapshotError::NotRising { part: addresses, place: 1 }),
@@ -31,9 +34,9 @@ fn new_when_arrays_do_not_fit_together_should_say_what_is_wrong() {
         ("more types than allowed", &[1, 2], &[0, 0], MAXIMUM_TYPE_COUNT + 1, HeapSnapshotError::TooMany { part: types, limit: 1_000_000, count: 1_000_001 }),
     ];
 
-    for (case, addresses, types, type_count, expected) in cases {
+    for (case, addresses_of_case, types_of_case, type_count, expected) in cases {
         // Act
-        let result = HeapObjects::new(addresses, types, sizes.as_sizes(), type_count, &AnalysisProgress::default());
+        let result = HeapObjects::new(addresses_of_case, types_of_case, sizes.as_sizes(), type_count, &AnalysisProgress::default());
 
         // Assert
         assert_eq!(result.err(), Some(expected), "case: {case}");

@@ -8,12 +8,15 @@ use crate::{
     fixtures::{HeapGraphFixture, HeapGraphOverrides, small_heap_graphs},
 };
 
+/// What a case is about, the references, the objects that roots hold, and what holds the first object.
+type HeldObject = (&'static str, Vec<Vec<u32>>, Vec<u32>, HoldingPaths);
+
 #[test]
 fn find_when_called_should_show_the_shared_stretch_and_the_ways_beyond_it() {
     // Arrange
     let mut graph_fixture = HeapGraphFixture::default();
     let numbers = |objects: &[u32]| objects.iter().copied().map(ObjectNumber::new).collect::<Vec<_>>();
-    let cases: [(&str, Vec<Vec<u32>>, Vec<u32>, HoldingPaths); 7] = [
+    let cases: [HeldObject; 7] = [
         ("nothing holds it", vec![vec![], vec![0]], vec![], HoldingPaths { shared: numbers(&[0]), ways: vec![], has_more: false }),
         ("a root holds it", vec![vec![]], vec![0], HoldingPaths { shared: numbers(&[0]), ways: vec![vec![]], has_more: false }),
         (
