@@ -90,10 +90,7 @@ async fn examine(document: &DocumentEntry, differing: &mut Vec<ChangedFile>, app
             app.update(|update_app| forget_waiting(document, update_app));
             mark_missing(document, app);
         }
-        Some(Err(problem)) => {
-            let message = app.update(|read_app| format!("{} could not be read from disk: {problem}", document.title(read_app)));
-            app.update(|status_app| StatusMessage::set(status_app, message));
-        }
+        Some(Err(problem)) => report_unreadable(document, &problem, app),
         Some(Ok(DiskText { from_disk, contents })) => {
             if !is_dirty || from_disk.change.is_empty() {
                 app.update(|update_app| forget_waiting(document, update_app));
@@ -126,12 +123,18 @@ async fn load_and_report(document: DocumentEntry, app: &mut AsyncApp) {
     let loading = app.update(|update_app| load_from_disk(document.clone(), update_app));
     match loading.await {
         Ok(()) => document.set_disk_state(DiskState::Same),
-        Err(problem) => {
-            document.set_disk_state(DiskState::Differs);
-            let message = app.update(|read_app| format!("{} could not be read from disk: {problem}", document.title(read_app)));
-            app.update(|status_app| StatusMessage::set(status_app, message));
-        }
+        Err(problem) => report_unreadable(&document, &problem, app),
     }
+}
+
+/// Leaves `document` as it is, whose file cannot be shown any more because of `problem`: its versions differ from then on, and the status bar says why
+/// (OUTSIDE-017).
+fn report_unreadable(document: &DocumentEntry, problem: &str, app: &mut AsyncApp) {
+    document.set_disk_state(DiskState::Differs);
+    app.update(|update_app| {
+        let message = format!("{} could not be read from disk: {problem}", document.title(update_app));
+        StatusMessage::set(update_app, message);
+    });
 }
 
 /// Remembers the files in `differing` as waiting for the question, and makes the question wait for a quiet moment (OUTSIDE-021, QUESTION-041).
@@ -269,11 +272,7 @@ fn load_replacing(documents: Vec<DocumentEntry>, app: &mut App) {
             let loading = task_app.update(|update_app| CommandDispatcher::run_for(update_app, origin, start_loading));
             match loading.await {
                 Ok(()) => document.set_disk_state(DiskState::Same),
-                Err(problem) => {
-                    document.set_disk_state(DiskState::Differs);
-                    let message = task_app.update(|read_app| format!("{} could not be read from disk: {problem}", document.title(read_app)));
-                    task_app.update(|status_app| StatusMessage::set(status_app, message));
-                }
+                Err(problem) => report_unreadable(&document, &problem, task_app),
             }
         }
     })
