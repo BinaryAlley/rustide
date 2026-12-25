@@ -3,9 +3,12 @@
 mod going_to_source;
 mod held_objects;
 mod memory_profiler_service;
+mod profiler_limits_for_agents;
+mod profiler_limits_shell;
 mod profiler_shell;
 mod profiler_window;
 mod programs;
 mod shop_language;
 mod snapshots;
+mod source_limits_for_agents;
 mod tables;
