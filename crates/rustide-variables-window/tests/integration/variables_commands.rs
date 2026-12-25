@@ -88,8 +88,8 @@ fn state_when_a_row_is_too_long_for_an_answer_should_give_it_cut_off() {
 
     // Assert
     let names = |answer: &Value| answer.get("rows").and_then(Value::as_array).map_or_default(|rows| rows.iter().map(|row| text_in(row, "name")).collect());
-    let named: [Vec<String>; 3] = answers.each_ref().map(names);
-    assert_eq!(named, [vec!["first".to_owned()], vec!["long".to_owned()], vec!["last".to_owned()]]);
+    let rows_of_answers: [Vec<String>; 3] = answers.each_ref().map(names);
+    assert_eq!(rows_of_answers, [vec!["first".to_owned()], vec!["long".to_owned()], vec!["last".to_owned()]]);
     assert_eq!(answers.each_ref().map(|answer| answer.pointer("/rows/0/isCutOff").cloned()), [None, Some(json!(true)), None]);
     assert!(answers.iter().all(|answer| answer.get("rowCount") == Some(&json!(3)) && answer.to_string().len() < long.len()));
     let id = answers.get(1).and_then(|answer| answer.pointer("/rows/0")).map_or_default(|row| text_in(row, "id"));
