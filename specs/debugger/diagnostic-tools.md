@@ -68,8 +68,9 @@ Requirements are marked **observed**, **public documentation** with the number o
   product supports programs for .NET, ASP.NET, ASP.NET Core and native code (public documentation 2 and 3). A program
   that Rustide attaches to is supported as well (public documentation 5).
 - **DIAGTOOLS-008** (stage 1) — **When a tool cannot collect** (the runtime does not answer, the system refuses the
-  numbers), its graph stays, empty, with one line that says why; the other graphs and the session go on (decision;
-  AGENTS.md rule 30).
+  numbers), its graph stays, empty, with one sentence that says why; the other graphs and the session go on (decision;
+  AGENTS.md rule 30). This sentence, and the one of a window without data (DIAGTOOLS-101), break into lines where they
+  have less room (decision, 2026-12-25).
 
 ### Where it is and what it holds
 

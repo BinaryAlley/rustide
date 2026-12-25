@@ -18,6 +18,7 @@ use crate::{
     time_painter::{TimePainter, paint_labels},
     time_press::{TimePress, handle_times, page_towards, scroll_thumb, track_width},
     time_text::grouped,
+    time_view::TimeView,
     window_commands::{TOGGLE_GRAPH, run},
 };
 
@@ -183,7 +184,8 @@ impl TimeArea {
         let (recorded, read, painted) = (Rc::clone(&self.ruler), self.tools.clone(), self.tools.clone());
         let record = move |bounds: Bounds<Pixels>, _: &mut Window, app: &mut App| {
             recorded.set(Some(bounds));
-            let width = f64::from(bounds.size.width);
+            // The view is never narrower than that. Telling it less would change nothing, and be told again with every frame.
+            let width = f64::from(bounds.size.width).max(TimeView::LEAST_WIDTH);
             if (read.read(app).view().width() - width).abs() > 0.5 {
                 app.defer(move |later_app| read.update(later_app, |collected, tools_context| collected.set_width(width, tools_context)));
             }
@@ -273,10 +275,11 @@ impl TimeArea {
         let paint = move |bounds: Bounds<Pixels>, (): (), painted_window: &mut Window, app: &mut App| {
             TimePainter { tools: painted.read(app), theme: &paint_theme, bounds }.paint_graph(graph, pointer, painted_window);
         };
-        let problem = tools
-            .measurement(graph)
-            .and_then(|measurement| measurement.problem.clone())
-            .map(|text| div().absolute().size_full().flex().items_center().justify_center().text_color(to_color(theme.colors.text_secondary)).child(text));
+        let problem = tools.measurement(graph).and_then(|measurement| measurement.problem.clone()).map(|text| {
+            let sentence = div().debug_selector(move || format!("diagnostic-tools-problem-{name}")).min_w_0().text_center().child(text);
+            let room = div().absolute().size_full().overflow_hidden().flex().items_center().justify_center();
+            room.text_color(to_color(theme.colors.text_secondary)).child(sentence)
+        });
         let plot = div()
             .debug_selector(move || format!("diagnostic-tools-graph-{name}"))
             .absolute()

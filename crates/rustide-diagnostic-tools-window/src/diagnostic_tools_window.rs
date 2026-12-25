@@ -495,8 +495,9 @@ impl DiagnosticToolsWindow {
         let tools = self.tools.read(context);
         let gap = to_pixels(theme.metrics.list_cell_inset);
         if let Some(text) = tools.message() {
-            let message = div().debug_selector(|| "diagnostic-tools-message".to_owned()).p(gap).text_center().child(text);
-            return div().flex_1().min_h_0().flex().items_center().justify_center().child(message).into_any_element();
+            let message = div().debug_selector(|| "diagnostic-tools-message".to_owned()).min_w_0().p(gap).text_center().child(text);
+            let room = div().debug_selector(|| "diagnostic-tools-without-data".to_owned()).flex_1().min_h_0().flex().items_center().justify_center();
+            return room.child(message).into_any_element();
         }
         let text = session_text(tools.now(), tools.selection());
         let line = div().debug_selector(|| "diagnostic-tools-session".to_owned()).flex_none().px(gap).whitespace_nowrap().overflow_hidden().child(text);

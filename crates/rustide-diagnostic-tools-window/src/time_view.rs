@@ -39,9 +39,12 @@ pub(crate) struct TimeView {
 }
 
 impl TimeView {
+    /// How many pixels wide it is at least, also where nothing has room.
+    pub(crate) const LEAST_WIDTH: f64 = 1.0;
+
     /// Makes it `width` pixels wide, at the same scale, for a session that has come to `now`.
     pub(crate) fn set_width(&mut self, width: f64, now: SessionTime) {
-        self.width = width.max(1.0);
+        self.width = width.max(Self::LEAST_WIDTH);
         match self.mode {
             ViewMode::Following => {
                 self.start = 0.0;

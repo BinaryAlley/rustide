@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use gpui::{point, px, size};
-use rustide_diagnostic_tools_window::{PauseKind, Resumption};
+use rustide_diagnostic_tools_window::{DiagnosticTool, PauseKind, Resumption};
 use serde_json::{Value, json};
 
 use crate::diagnostic_shell::{DiagnosticShell, click, drag, drawn, hover};
@@ -20,6 +20,48 @@ fn window_when_shown_without_a_session_should_say_that_nothing_was_collected() {
     // Assert
     drawn(&mut window, "diagnostic-tools-message");
     assert!(window.debug_bounds("diagnostic-tools-ruler").is_none());
+}
+
+/// Covers DIAGTOOLS-101, DIAGTOOLS-008: in a narrow window the sentence in place of the data, and the one in place of a graph, break into lines, so that
+/// neither is cut off.
+#[test]
+fn sentences_when_the_window_is_narrow_should_break_into_lines() {
+    // Arrange
+    let mut shell = DiagnosticShell::new().expect("the shell opens");
+    let mut window = shell.open_window();
+    let on_one_line = drawn(&mut window, "diagnostic-tools-message");
+
+    // Act
+    window.simulate_resize(size(px(800.0), px(900.0)));
+    window.run_until_parked();
+    let without_data = (drawn(&mut window, "diagnostic-tools-message"), drawn(&mut window, "diagnostic-tools-without-data"));
+    shell.run_session(1_000);
+    let reason = "The system does not say how much memory the program uses, and nothing else on this computer knows it.";
+    shell.collect(|tools, context| tools.cannot_collect(DiagnosticTool::MemoryUsage, reason, context));
+    let at_the_graph = (drawn(&mut window, "diagnostic-tools-problem-memory"), drawn(&mut window, "diagnostic-tools-graph-memory"));
+
+    // Assert
+    assert!(on_one_line.size.width > without_data.1.size.width, "{on_one_line:?} {without_data:?}");
+    for (sentence, room) in [without_data, at_the_graph] {
+        assert!(sentence.left() >= room.left() && sentence.right() <= room.right(), "{sentence:?} {room:?}");
+    }
+}
+
+/// Covers DIAGTOOLS-110: a window that is so narrow that the graphs have no room at all is drawn once, and not again and again without an end.
+#[test]
+fn window_when_the_graphs_have_no_room_should_come_to_rest() {
+    // Arrange
+    let mut shell = DiagnosticShell::new().expect("the shell opens");
+    shell.run_session(1_000);
+    let mut window = shell.open_window();
+
+    // Act
+    window.simulate_resize(size(px(250.0), px(900.0)));
+    window.run_until_parked();
+
+    // Assert
+    let ruler = drawn(&mut window, "diagnostic-tools-ruler");
+    assert!(ruler.size.width < px(1.0), "{ruler:?}");
 }
 
 /// Covers DIAGTOOLS-011, DIAGTOOLS-016: from top to bottom stand the information, the toolbar, the session time, the ruler, the graphs, the scroll bar, the
