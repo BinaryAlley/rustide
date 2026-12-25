@@ -8,6 +8,12 @@ pub enum HeapSnapshotError {
     /// Somebody canceled the step.
     #[error("the step was canceled")]
     Canceled,
+    /// The operating system did not give the memory that the step needs (MEMPROF-125).
+    #[error("there is no memory for {bytes} bytes")]
+    OutOfMemory {
+        /// How many bytes were asked for.
+        bytes: u64,
+    },
     /// An array is longer or shorter than those that it belongs to.
     #[error("there are {actual} entries of the {part} where {expected} belong")]
     LengthMismatch {

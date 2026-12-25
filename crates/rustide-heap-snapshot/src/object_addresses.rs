@@ -1,7 +1,7 @@
 //! The [`ObjectAddresses`] type.
 
 /// The address of each object of a snapshot by its number. The numbering of the objects and whoever keeps the snapshot share them.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ObjectAddresses(Vec<u64>);
 
 impl ObjectAddresses {

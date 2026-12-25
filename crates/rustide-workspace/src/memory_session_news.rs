@@ -23,7 +23,7 @@ pub(crate) enum NewsKind {
     /// Something about the snapshot that the work with this number is for.
     Snapshot(u64, SnapshotNews),
     /// The comparison with this number is finished.
-    Compared(u64, Result<Vec<TypeComparison>, MemorySnapshotError>),
+    Compared(u64, Result<Arc<[TypeComparison]>, MemorySnapshotError>),
 }
 
 /// What is new about a snapshot.
@@ -49,7 +49,7 @@ pub(crate) enum SnapshotNews {
 pub(crate) enum SnapshotEnd {
     /// Everything is known.
     Complete(Arc<KeptTree>),
-    /// The retained sizes were not worked out, because so many bytes of memory are missing (MEMPROF-125).
+    /// The retained sizes were not worked out, because so many bytes of memory are missing or were refused (MEMPROF-125).
     WithoutRetainedSizes(u64),
     /// It has failed or was canceled.
     Failed(MemorySnapshotError),

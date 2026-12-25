@@ -22,13 +22,13 @@ fn from_bits_when_set_is_small_or_large_should_hold_the_same_objects() {
         [("none", vec![]), ("few", vec![0, 63, 64, 999]), ("many", (0..1_000).step_by(3).collect()), ("all", (0..1_000).collect())];
 
     for (case, members) in cases {
-        let mut bits = ObjectBits::new(1_000);
+        let mut bits = ObjectBits::new(1_000).expect("there is memory");
         for member in &members {
             assert!(bits.insert(*member), "{member} was in it already");
         }
 
         // Act
-        let set = ObjectSet::from_bits(bits);
+        let set = ObjectSet::from_bits(bits).expect("there is memory");
 
         // Assert
         assert_eq!(set.object_count(), members.len(), "case: {case}");

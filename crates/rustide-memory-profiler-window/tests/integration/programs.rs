@@ -334,6 +334,30 @@ fn close_document_when_it_has_a_snapshot_of_the_debugged_program_should_free_it(
     assert!(is_there_room_again(&shell, &[]), "{}", shell.state("/snapshots/0/problem"));
 }
 
+/// Covers MEMPROF-035 and MEMPROF-100: closing the document of the program that is debugged cancels the snapshot that is being taken, so that there can be one
+/// of another program, although the runtime of the first never ends it.
+#[test]
+fn close_document_when_a_snapshot_of_the_debugged_program_is_being_taken_should_cancel_it() {
+    // Arrange
+    let computer = two_programs();
+    computer.add_program(30, "Shop", FakeHeapRuntime::telling(&FakeHeapStep::unfinished_small_heap()));
+    let shell = ProfilerShell::new(computer).expect("the shell starts");
+    shell.debugger_tells([DebuggedProgramEvent::SessionBegan, DebuggedProgramEvent::ProcessKnown { process_id: 30 }, DebuggedProgramEvent::Ran { step: None }]);
+    shell.run("memory-profiler.take-snapshot", &[("program", "debugged")]);
+    shell.open_with_programs(2);
+    shell.run("debug.memory-profiler", &[]);
+    let front = shell.state("/snapshots/0/state");
+
+    // Act
+    let closed = shell.run("window.close-document", &[]);
+
+    // Assert
+    assert_eq!((front, closed, shell.titles()), (json!("working"), CommandOutcome::Completed, vec!["Memory Profiler".to_owned()]));
+    shell.run("memory-profiler.attach", &[("process", "31")]);
+    shell.wait_until(|waiting| waiting.state("/takeSnapshot/isEnabled") == true);
+    assert_eq!(end_of_snapshot(&shell, &[]), "complete");
+}
+
 /// Covers MEMPROF-028, MEMPROF-039 and MEMPROF-124: also when the program that is debugged was chosen in the list while its document was open, no document says
 /// after its end that it can still be asked (finding 2 of the sweep of the Memory Profiler).
 #[test]

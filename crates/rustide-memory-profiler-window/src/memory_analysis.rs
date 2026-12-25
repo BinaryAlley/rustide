@@ -2,19 +2,20 @@
 
 use std::{
     collections::BTreeMap,
+    mem,
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
 };
 
-use gpui::{AppContext as _, Context, Task};
-use rustide_heap_snapshot::{ObjectNumber, TypeNumber};
+use gpui::{App, AppContext as _, Context, Task};
+use rustide_heap_snapshot::{HeapSnapshotError, ObjectNumber, TypeNumber};
 use rustide_platform::ProcessTree;
 use rustide_process_diagnostics::SessionClock;
 use rustide_user_interface::{ActiveTheme, BackgroundDrop, ColumnSorting, ListRows as _, ListSelection, SortDirection, StatePart, group_digits, share_number};
 use rustide_workspace::{
-    KeptHeap, MemoryComparison, MemoryComparisonState, MemoryProfiler, MemorySession, MemorySessionError, MemorySessionNews, MemorySnapshot, MemorySnapshotId,
-    ProfiledProgram, ProgramListingEvent,
+    KeptHeap, MemoryComparison, MemoryComparisonState, MemoryProfiler, MemoryQueryError, MemorySession, MemorySessionError, MemorySessionNews, MemorySnapshot,
+    MemorySnapshotId, ProfiledProgram, ProgramListingEvent,
 };
 use serde_json::{Value, json};
 
@@ -79,6 +80,7 @@ pub(crate) struct MemoryAnalysis {
 impl MemoryAnalysis {
     /// Creates the analysis of the document `path`, without a session, and lists the running programs that `profiler` finds.
     pub(crate) fn new(path: PathBuf, profiler: MemoryProfiler, context: &mut Context<'_, Self>) -> Self {
+        context.on_release(Self::release_tables).detach();
         let programs = ProgramList::new(Self::list(&profiler, context));
         let tables = BTreeMap::from([(TableKind::Programs, ShownTable::new(TableContent::Programs(Arc::clone(programs.programs()))))]);
         Self {
@@ -95,6 +97,24 @@ impl MemoryAnalysis {
             no_selection: ListSelection::default(),
             last_revision: 0,
             snapshots_share: ActiveTheme::of(context).metrics.memory_profiler_snapshots_fraction,
+        }
+    }
+
+    /// Lets go of all tables, because the document was closed or began something else.
+    fn release_tables(&mut self, app: &mut App) {
+        for table in mem::take(&mut self.tables).into_values() {
+            table.release(app);
+        }
+    }
+
+    /// Puts `table` in the place of the one with rows of `kind`, or takes that away.
+    fn replace_table(&mut self, kind: TableKind, table: Option<ShownTable>, app: &mut App) {
+        let old = match table {
+            Some(new) => self.tables.insert(kind, new),
+            None => self.tables.remove(&kind),
+        };
+        if let Some(old) = old {
+            old.release(app);
         }
     }
 
@@ -178,7 +198,7 @@ impl MemoryAnalysis {
         });
         self.session = Some(ProfiledSession { memory, origin, _news: news, watching });
         self.programs = None;
-        self.tables.clear();
+        self.release_tables(context);
         self.view = None;
         context.notify();
     }
@@ -318,6 +338,15 @@ impl MemoryAnalysis {
         Ok(())
     }
 
+    /// Ends the work on whichever snapshot is worked on, because Rustide exits (MEMPROF-100).
+    pub(crate) fn cancel_work(&mut self, context: &mut Context<'_, Self>) {
+        let Some(session) = &mut self.session else { return };
+        let worked_on = session.memory.snapshots().iter().find(|snapshot| snapshot.progress().is_some()).map(MemorySnapshot::id);
+        if worked_on.is_some_and(|id| session.memory.cancel_snapshot(id)) {
+            self.follow_session(context);
+        }
+    }
+
     /// Deletes the snapshot `id` and what is shown of it (MEMPROF-038).
     ///
     /// # Errors
@@ -432,7 +461,7 @@ impl MemoryAnalysis {
     pub(crate) fn compare(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
         let [before, after] = self.check_can_compare()?;
         self.session_to_change()?.compare(before, after).map_err(|error| sentence(&error))?;
-        self.tables.remove(&TableKind::Comparison);
+        self.replace_table(TableKind::Comparison, None, context);
         self.view = Some(ProfilerView::Table(TableKind::Comparison));
         context.notify();
         Ok(())
@@ -490,8 +519,8 @@ impl MemoryAnalysis {
         if self.opened != Some(id) {
             self.opened = Some(id);
             self.object = None;
-            self.tables.remove(&TableKind::Objects);
-            self.tables.insert(TableKind::Types, ShownTable::new(TableContent::Types(heap)));
+            self.replace_table(TableKind::Objects, None, context);
+            self.replace_table(TableKind::Types, Some(ShownTable::new(TableContent::Types(heap))), context);
             self.arrange(TableKind::Types, context);
         }
         self.view = Some(ProfilerView::Table(TableKind::Types));
@@ -528,7 +557,7 @@ impl MemoryAnalysis {
         };
         let heap = self.open_heap(id)?;
         self.open_snapshot(id, context)?;
-        self.tables.insert(TableKind::Objects, ShownTable::new(TableContent::Objects(heap, kind)));
+        self.replace_table(TableKind::Objects, Some(ShownTable::new(TableContent::Objects(heap, kind))), context);
         self.view = Some(ProfilerView::Table(TableKind::Objects));
         self.arrange(TableKind::Objects, context);
         Ok(())
@@ -599,10 +628,10 @@ impl MemoryAnalysis {
         });
         match (compared, self.tables.contains_key(&TableKind::Comparison)) {
             (Some(finished), false) => {
-                self.tables.insert(TableKind::Comparison, ShownTable::new(finished));
+                self.replace_table(TableKind::Comparison, Some(ShownTable::new(finished)), context);
                 self.arrange(TableKind::Comparison, context);
             }
-            (None, true) => drop(self.tables.remove(&TableKind::Comparison)),
+            (None, true) => self.replace_table(TableKind::Comparison, None, context),
             _ => {}
         }
         if let Some(known) = heap {
@@ -610,8 +639,8 @@ impl MemoryAnalysis {
         } else {
             self.opened = None;
             self.object = None;
-            self.tables.remove(&TableKind::Types);
-            self.tables.remove(&TableKind::Objects);
+            self.replace_table(TableKind::Types, None, context);
+            self.replace_table(TableKind::Objects, None, context);
         }
         let is_gone = match self.view {
             Some(ProfilerView::Table(TableKind::Comparison)) => !has_comparison,
@@ -878,13 +907,19 @@ impl MemoryAnalysis {
         let (progress, executor) = (request.progress(), context.background_executor().clone());
         let arranging = context.background_spawn(async move { request.arrange().map(|rows| BackgroundDrop::new(rows, executor)) });
         let task = context.spawn(async move |analysis, task_context| {
-            let Some(mut rows) = arranging.await else { return };
+            let outcome = arranging.await;
+            if outcome.as_ref().is_err_and(|error| *error == MemoryQueryError::from(HeapSnapshotError::Canceled)) {
+                return;
+            }
             let is_open = analysis.update(task_context, |this, rows_context| {
-                if let Some((arranged, new_rows)) = this.tables.get_mut(&kind).zip(rows.take()) {
-                    this.last_revision = this.last_revision.saturating_add(1);
-                    arranged.finish(new_rows, this.last_revision, rows_context);
-                    rows_context.notify();
+                let Some(arranged) = this.tables.get_mut(&kind) else { return };
+                this.last_revision = this.last_revision.saturating_add(1);
+                match outcome.map(|mut rows| rows.take()) {
+                    Ok(Some(rows)) => arranged.finish(rows, this.last_revision, rows_context),
+                    Ok(None) => {}
+                    Err(error) => arranged.fail(&error, this.last_revision, rows_context),
                 }
+                rows_context.notify();
             });
             if is_open.is_err() {
                 tracing::debug!("the document was closed while its rows were worked out");

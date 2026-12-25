@@ -2,9 +2,9 @@
 
 use std::{cmp::Ordering, collections::BTreeMap, ops::Range, sync::Arc, time::UNIX_EPOCH};
 
-use rustide_heap_snapshot::{AnalysisProgress, ObjectNumber, TypeComparison, TypeNumber, TypeTotal};
+use rustide_heap_snapshot::{AnalysisProgress, HeapSnapshotError, ObjectNumber, TypeComparison, TypeNumber, TypeTotal, room_for};
 use rustide_user_interface::{ColumnSorting, ListRows, SortDirection, group_digits, local_time_text};
-use rustide_workspace::{KeptHeap, ObjectListColumn, ProfiledProgram};
+use rustide_workspace::{KeptHeap, MemoryQueryError, ObjectListColumn, ProfiledProgram};
 use serde_json::{Map, Value, json};
 
 use crate::{
@@ -141,9 +141,12 @@ impl TableContent {
         }
     }
 
-    /// Returns the rows that `filter` lets through in the order `sorting`, or `None` when `progress` was canceled. This takes long, so it runs in the
-    /// background (MEMPROF-130).
-    pub(crate) fn arrange(self, filter: NameFilter, sorting: ColumnSorting, progress: &AnalysisProgress) -> Option<TableRows> {
+    /// Returns the rows that `filter` lets through in the order `sorting`. This takes long, so it runs in the background (MEMPROF-130).
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`MemoryQueryError`] when `progress` was canceled or there is too little memory to sort the objects of a type.
+    pub(crate) fn arrange(self, filter: NameFilter, sorting: ColumnSorting, progress: &AnalysisProgress) -> Result<TableRows, MemoryQueryError> {
         let column = self.kind().column(sorting.column).unwrap_or(TableColumn::Name);
         let numbers = match &self {
             Self::Objects(heap, kind) => arranged_objects(heap, *kind, (column, sorting.direction), &filter, progress)?,
@@ -155,21 +158,25 @@ impl TableContent {
             Self::Comparison { types, .. } => self.arranged(0..to_number(types.len()), (column, sorting.direction), &filter, progress)?,
         };
         let order = OrderedKeys::new(numbers);
-        (!progress.is_canceled()).then_some(TableRows { content: self, filter, order })
+        if progress.is_canceled() { Err(HeapSnapshotError::Canceled.into()) } else { Ok(TableRows { content: self, filter, order }) }
     }
 
     /// Returns those of the rows `numbers` that `filter` lets through, sorted by `column` in `direction`, and equal ones by their numbers.
+    ///
+    /// # Errors
+    ///
+    /// Returns that `progress` was canceled.
     fn arranged(
         &self,
         numbers: impl Iterator<Item = u32>,
         (column, direction): (TableColumn, SortDirection),
         filter: &NameFilter,
         progress: &AnalysisProgress,
-    ) -> Option<Vec<u32>> {
+    ) -> Result<Vec<u32>, MemoryQueryError> {
         let mut found = Vec::new();
         for number in numbers {
             if progress.is_canceled() {
-                return None;
+                return Err(HeapSnapshotError::Canceled.into());
             }
             let key = self.key(number);
             if self.find(key, filter).is_some() {
@@ -177,7 +184,7 @@ impl TableContent {
             }
         }
         found.sort_unstable_by(|(left, left_number), (right, right_number)| in_direction(left.cmp(right), direction).then(left_number.cmp(right_number)));
-        Some(found.into_iter().map(|(_, number)| number).collect())
+        Ok(found.into_iter().map(|(_, number)| number).collect())
     }
 
     /// Returns what the row `key` is sorted by in `column`. What is not known yet counts as its nearest neighbor: the own size for the retained one.
@@ -385,15 +392,19 @@ const fn in_direction(order: Ordering, direction: SortDirection) -> Ordering {
     }
 }
 
-/// Returns the objects of the type `kind` in `heap` whose address matches `filter`, sorted, or `None` when `progress` was canceled. While the retained sizes
-/// are not known, the own sizes take their place.
+/// Returns the objects of the type `kind` in `heap` whose address matches `filter`, sorted. While the retained sizes are not known, the own sizes take their
+/// place.
+///
+/// # Errors
+///
+/// Returns a [`MemoryQueryError`] when `progress` was canceled or there is too little memory.
 fn arranged_objects(
     heap: &KeptHeap,
     kind: TypeNumber,
     (column, direction): (TableColumn, SortDirection),
     filter: &NameFilter,
     progress: &AnalysisProgress,
-) -> Option<Vec<u32>> {
+) -> Result<Vec<u32>, MemoryQueryError> {
     let sorted_by = if column == TableColumn::RetainedBytes && heap.type_retained_sizes().is_some() {
         ObjectListColumn::RetainedSize
     } else if matches!(column, TableColumn::Bytes | TableColumn::RetainedBytes) {
@@ -405,19 +416,19 @@ fn arranged_objects(
         SortDirection::Up => rustide_heap_snapshot::SortDirection::Ascending,
         SortDirection::Down => rustide_heap_snapshot::SortDirection::Descending,
     };
-    let objects = heap.objects_of_type(kind, sorted_by, order, progress).ok()?;
+    let objects = heap.objects_of_type(kind, sorted_by, order, progress)?;
     let is_found =
         |object: &ObjectNumber| filter.is_empty() || heap.address_of(*object).is_some_and(|address| filter.find(&format!("0x{address:X}")).is_some());
-    let mut found = Vec::with_capacity(objects.len());
+    let mut found = room_for(objects.len())?;
     for object in objects {
         if progress.is_canceled() {
-            return None;
+            return Err(HeapSnapshotError::Canceled.into());
         }
         if is_found(&object) {
             found.push(object.get());
         }
     }
-    Some(found)
+    Ok(found)
 }
 
 /// Returns what a row with `total` and the retained size `retained` says in `column`.

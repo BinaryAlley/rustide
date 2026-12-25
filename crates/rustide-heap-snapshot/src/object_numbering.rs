@@ -6,6 +6,7 @@ use crate::{
     AnalysisProgress, HeapSnapshotError, NumberGroupsBuffer, ObjectAddresses, ObjectNumber, SnapshotPart,
     analysis_progress::WorkMeter,
     heap_objects::check_object_count,
+    memory_room::{collected, room_for},
     merge_sort::merge_sort,
     number_groups::check_reference_count,
     numbers::{to_number, to_place},
@@ -32,12 +33,12 @@ impl ObjectNumbering {
     ///
     /// # Errors
     ///
-    /// Returns a [`HeapSnapshotError`] when an address is there twice, there are too many, or `progress` is canceled.
+    /// Returns a [`HeapSnapshotError`] when an address is there twice, there are too many, there is too little memory, or `progress` is canceled.
     pub fn new(arrived: &[u64], progress: &AnalysisProgress) -> Result<Self, HeapSnapshotError> {
         check_object_count(arrived.len())?;
-        let sorted = merge_sort(arrived.iter().copied().zip(0_u32..).collect(), progress)?;
+        let sorted = merge_sort(collected(arrived.iter().copied().zip(0_u32..), arrived.len())?, progress)?;
         let mut meter = progress.begin(sorted.len())?;
-        let (mut addresses, mut arrivals) = (Vec::with_capacity(sorted.len()), Vec::with_capacity(sorted.len()));
+        let (mut addresses, mut arrivals) = (room_for(sorted.len())?, room_for(sorted.len())?);
         for (place, (address, arrival)) in sorted.into_iter().enumerate() {
             if addresses.last() == Some(&address) {
                 return Err(HeapSnapshotError::NotRising { part: SnapshotPart::Addresses, place });
@@ -47,7 +48,7 @@ impl ObjectNumbering {
             meter.advance(1)?;
         }
         meter.finish();
-        let landmarks = addresses.iter().copied().step_by(OBJECTS_BETWEEN_LANDMARKS).collect();
+        let landmarks = collected(addresses.iter().copied().step_by(OBJECTS_BETWEEN_LANDMARKS), addresses.len().div_ceil(OBJECTS_BETWEEN_LANDMARKS))?;
         Ok(Self { addresses: Arc::new(ObjectAddresses::new(addresses)), arrivals, landmarks })
     }
 
@@ -65,13 +66,13 @@ impl ObjectNumbering {
     ///
     /// # Errors
     ///
-    /// Returns a [`HeapSnapshotError`] when there are not as many values as objects, or `progress` is canceled.
+    /// Returns a [`HeapSnapshotError`] when there are not as many values as objects, there is too little memory, or `progress` is canceled.
     pub fn in_order<Value: Copy>(&self, values: &[Value], progress: &AnalysisProgress) -> Result<Vec<Value>, HeapSnapshotError> {
         if values.len() != self.arrivals.len() {
             return Err(HeapSnapshotError::LengthMismatch { part: SnapshotPart::Addresses, expected: self.arrivals.len(), actual: values.len() });
         }
         let mut meter = progress.begin(values.len())?;
-        let mut ordered = Vec::with_capacity(values.len());
+        let mut ordered = room_for(values.len())?;
         for arrival in &self.arrivals {
             ordered.extend(values.get(to_place(*arrival)).copied());
             meter.advance(1)?;
@@ -93,18 +94,20 @@ impl ObjectNumbering {
     ///
     /// # Errors
     ///
-    /// Returns a [`HeapSnapshotError`] when the counts do not fit to the objects or to the targets, there are too many references, or `progress` is canceled.
+    /// Returns a [`HeapSnapshotError`] when the counts do not fit to the objects or to the targets, there are too many references or too little memory, or
+    /// `progress` is canceled.
     pub fn references(&self, arrived: &ArrivedReferences<'_>, progress: &AnalysisProgress) -> Result<ResolvedReferences, HeapSnapshotError> {
         let (part, count) = (SnapshotPart::References, self.arrivals.len());
         if arrived.counts.len() != count {
             return Err(HeapSnapshotError::LengthMismatch { part, expected: count, actual: arrived.counts.len() });
         }
-        check_reference_count(arrived.targets.len().saturating_add(arrived.pairs.len()))?;
+        let most_references = arrived.targets.len().saturating_add(arrived.pairs.len());
+        check_reference_count(most_references)?;
         let (pairs, mut unknown_address_count) = self.resolved_pairs(arrived.pairs, progress)?;
         let mut meter = progress.begin(count.saturating_mul(2).saturating_add(arrived.targets.len()))?;
         let starts = arrived_starts(arrived, &mut meter)?;
         let mut pairs = pairs.into_iter().peekable();
-        let mut references = NumberGroupsBuffer { starts: Vec::with_capacity(count.saturating_add(1)), members: Vec::with_capacity(arrived.targets.len()) };
+        let mut references = NumberGroupsBuffer { starts: room_for(count.saturating_add(1))?, members: room_for(most_references)? };
         references.starts.push(0);
         for (arrival, number) in self.arrivals.iter().zip(0_u32..) {
             let place = to_place(*arrival);
@@ -129,7 +132,7 @@ impl ObjectNumbering {
     /// Returns the numbers of the objects in `pairs`, in the order of the keys, and how many of the pairs have an address that is no object.
     fn resolved_pairs(&self, pairs: &[(u64, u64)], progress: &AnalysisProgress) -> Result<(Vec<(u32, u32)>, u64), HeapSnapshotError> {
         let mut meter = progress.begin(pairs.len())?;
-        let (mut resolved, mut unknown_count) = (Vec::with_capacity(pairs.len()), 0_u64);
+        let (mut resolved, mut unknown_count) = (room_for(pairs.len())?, 0_u64);
         for (key, value) in pairs {
             match self.object_at(*key).zip(self.object_at(*value)) {
                 Some((holder, held)) => resolved.push((holder.get(), held.get())),
@@ -164,7 +167,7 @@ pub struct ResolvedReferences {
 
 /// Returns where the targets of each arrived object start, and at last where those of the last one end.
 fn arrived_starts(arrived: &ArrivedReferences<'_>, meter: &mut WorkMeter<'_>) -> Result<Vec<u32>, HeapSnapshotError> {
-    let mut starts = Vec::with_capacity(arrived.counts.len().saturating_add(1));
+    let mut starts = room_for(arrived.counts.len().saturating_add(1))?;
     let mut total = 0_usize;
     starts.push(0);
     for count in arrived.counts {

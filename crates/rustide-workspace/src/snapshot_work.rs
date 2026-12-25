@@ -59,10 +59,14 @@ impl SnapshotWork {
     }
 
     /// Ends the work as soon as possible, without waiting for that. The runtime is told to stop.
+    ///
+    /// The capture stays for the thread that works, which lets go of it in [`Self::release`]. Whoever cancels can be the UI thread, and must not be the last
+    /// owner of a file that the runtime has just finished, because deleting that waits for the drive.
     pub(crate) fn cancel(&self) {
         self.analysis.cancel();
-        let capture = self.state.lock().capture.take();
-        drop(capture);
+        if let Some(capture) = &self.state.lock().capture {
+            capture.cancel();
+        }
     }
 
     /// Checks that nobody has canceled.
@@ -77,7 +81,7 @@ impl SnapshotWork {
     /// Keeps `capture` until it is finished or somebody cancels, or drops it at once when somebody already has.
     pub(crate) fn hold(&self, capture: HeapSnapshotCapture) {
         let mut state = self.state.lock();
-        // Whoever cancels says so before looking for the capture, so that it is dropped here or there.
+        // Whoever cancels says so before looking for the capture, so that it is canceled here or there.
         if !self.analysis.is_canceled() {
             state.capture = Some(capture);
         }

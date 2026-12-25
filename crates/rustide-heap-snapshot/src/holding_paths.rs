@@ -29,7 +29,7 @@ impl HoldingPaths {
     ///
     /// # Errors
     ///
-    /// Returns [`HeapSnapshotError::Canceled`] when `progress` is canceled.
+    /// Returns [`HeapSnapshotError::Canceled`] when `progress` is canceled, and [`HeapSnapshotError::OutOfMemory`] when there is too little memory.
     pub fn find(
         object: ObjectNumber,
         holders: &NumberGroups<'_>,
@@ -47,7 +47,7 @@ impl HoldingPaths {
         if roots.holds(last) {
             paths.ways.push(Vec::new());
         }
-        let mut search = WaySearch::new(last, holders, tree, distances);
+        let mut search = WaySearch::new(last, holders, tree, distances)?;
         while paths.ways.len() <= MAXIMUM_WAY_COUNT {
             let Some(way) = search.next_way(&mut meter)? else { break };
             paths.ways.push(way);
@@ -68,7 +68,7 @@ impl HoldingPaths {
     ) -> Result<ObjectNumber, HeapSnapshotError> {
         let mut last = object;
         // What the stretch dominates. It only grows on the way up, so that no object is looked at twice.
-        let mut below = BlockedObjects::new(holders.group_count());
+        let mut below = BlockedObjects::new(holders.group_count())?;
         while let DirectDominator::Object(dominator) = tree.direct_dominator(last) {
             below.block(last);
             for holder in holders.members_of(last.get()) {

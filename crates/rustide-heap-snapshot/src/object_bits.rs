@@ -2,10 +2,10 @@
 
 use std::iter;
 
-use crate::numbers::to_place;
+use crate::{HeapSnapshotError, memory_room::filled, numbers::to_place};
 
 /// A set of objects with one bit for each object of the snapshot.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct ObjectBits {
     /// The bits, 64 objects in each word.
     words: Vec<u64>,
@@ -15,8 +15,12 @@ pub(crate) struct ObjectBits {
 
 impl ObjectBits {
     /// Creates an empty set for a snapshot with `object_count` objects.
-    pub(crate) fn new(object_count: usize) -> Self {
-        Self { words: vec![0; object_count.div_ceil(64)], object_count }
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HeapSnapshotError::OutOfMemory`] when there is too little memory.
+    pub(crate) fn new(object_count: usize) -> Result<Self, HeapSnapshotError> {
+        Ok(Self { words: filled(0, object_count.div_ceil(64))?, object_count })
     }
 
     /// Adds `object` and returns whether it was not in the set before. One that the snapshot does not have is not added.

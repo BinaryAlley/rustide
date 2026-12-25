@@ -74,8 +74,13 @@ pub enum MemorySnapshotError {
     #[error("what the program told of its objects cannot be used: {error}")]
     Unusable {
         /// What is wrong with it.
-        #[from]
         error: rustide_heap_snapshot::HeapSnapshotError,
+    },
+    /// The operating system did not give memory that was needed, although so much was free before or nobody had looked (MEMPROF-125).
+    #[error("the operating system did not give the memory that this needs: {} MB more", bytes.div_ceil(1024 * 1024))]
+    MemoryRefused {
+        /// How many bytes were asked for.
+        bytes: u64,
     },
     /// All kept snapshots would have too many objects or references (MEMPROF-124).
     #[error("all snapshots together can have {maximum_objects} objects and {maximum_references} references; delete one that is no longer needed and try again")]
@@ -97,6 +102,12 @@ pub enum MemorySnapshotError {
         /// What the operating system reported.
         reason: String,
     },
+}
+
+impl From<rustide_heap_snapshot::HeapSnapshotError> for MemorySnapshotError {
+    fn from(error: rustide_heap_snapshot::HeapSnapshotError) -> Self {
+        if let rustide_heap_snapshot::HeapSnapshotError::OutOfMemory { bytes } = error { Self::MemoryRefused { bytes } } else { Self::Unusable { error } }
+    }
 }
 
 /// Why a command of a memory session did nothing.

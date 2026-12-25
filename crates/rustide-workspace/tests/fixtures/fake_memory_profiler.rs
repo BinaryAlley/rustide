@@ -53,6 +53,8 @@ struct ComputerContent {
     entry_assemblies: BTreeMap<u32, String>,
     /// The programs that have ended.
     ended: BTreeSet<u32>,
+    /// The program whose number goes to another process as soon as the programs were listed once more, if there is one.
+    replaced_after_listing: Option<u32>,
     /// How much memory is free each time that this is asked for. The last one stays; without any it is without end.
     free_memory: VecDeque<u64>,
     /// How many more questions about the memory are answered before one is held back, if one is.
@@ -94,6 +96,11 @@ impl FakeMemoryProfiler {
     /// Ends the program `process_id`.
     pub fn end_program(&self, process_id: u32) {
         self.computer.content.lock().ended.insert(process_id);
+    }
+
+    /// Lets the program `process_id` end right after somebody has listed the programs the next time, and another one get its number.
+    pub fn replace_program_after_listing(&self, process_id: u32) {
+        self.computer.content.lock().replaced_after_listing = Some(process_id);
     }
 
     /// Makes it impossible to list the programs, for the reason `kind`.
@@ -190,9 +197,16 @@ impl FakeComputer {
 
     /// Returns the running programs.
     fn running_programs(&self) -> io::Result<Vec<RuntimeProgram>> {
-        let content = self.content.lock();
-        let running = || content.programs.iter().filter(|program| !content.ended.contains(&program.process_id)).cloned().collect();
-        content.listing_failure.map_or_else(|| Ok(running()), |kind| Err(kind.into()))
+        let mut content = self.content.lock();
+        if let Some(kind) = content.listing_failure {
+            return Err(kind.into());
+        }
+        let running = content.programs.iter().filter(|program| !content.ended.contains(&program.process_id)).cloned().collect();
+        let replaced = content.replaced_after_listing.take();
+        for program in content.programs.iter_mut().filter(|program| Some(program.process_id) == replaced) {
+            program.start += Duration::from_secs(1);
+        }
+        Ok(running)
     }
 
     /// Returns how much memory is free, after it was allowed to.

@@ -1,8 +1,11 @@
 //! The [`SnapshotBudget`], [`SnapshotReservation`] and [`WorkSlot`] types.
 
-use std::sync::Arc;
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
-use parking_lot::Mutex;
+use parking_lot::{Condvar, Mutex};
 
 use crate::MemorySnapshotError;
 
@@ -15,6 +18,8 @@ pub(crate) struct SnapshotBudget {
     maximum_references: u64,
     /// What is taken of it.
     used: Mutex<UsedBudget>,
+    /// Wakes whoever waits until nobody works on a snapshot any more.
+    idle: Condvar,
 }
 
 /// What is taken of a [`SnapshotBudget`].
@@ -31,12 +36,24 @@ struct UsedBudget {
 impl SnapshotBudget {
     /// Creates a budget of which nothing is taken.
     pub(crate) fn new(maximum_objects: u64, maximum_references: u64) -> Self {
-        Self { maximum_objects, maximum_references, used: Mutex::default() }
+        Self { maximum_objects, maximum_references, used: Mutex::default(), idle: Condvar::new() }
     }
 
     /// Returns whether a snapshot is being worked on.
     pub(crate) fn is_working(&self) -> bool {
         self.used.lock().is_working
+    }
+
+    /// Waits until nobody works on a snapshot, but not longer than `limit`, and returns whether that is so.
+    pub(crate) fn wait_until_idle(&self, limit: Duration) -> bool {
+        let deadline = Instant::now() + limit;
+        let mut used = self.used.lock();
+        while used.is_working {
+            if self.idle.wait_until(&mut used, deadline).timed_out() {
+                return !used.is_working;
+            }
+        }
+        true
     }
 
     /// Takes the right to work on a snapshot, or returns `None` when somebody has it.
@@ -93,6 +110,7 @@ pub(crate) struct WorkSlot(Arc<SnapshotBudget>);
 impl Drop for WorkSlot {
     fn drop(&mut self) {
         self.0.used.lock().is_working = false;
+        self.0.idle.notify_all();
     }
 }
 

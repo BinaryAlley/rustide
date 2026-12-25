@@ -104,8 +104,8 @@ impl<'snapshot> HeapObjects<'snapshot> {
     }
 }
 
-/// The arrays of [`HeapObjects`] for whoever keeps them in memory. They were checked once, so looking at them costs nothing.
-#[derive(Debug, Clone)]
+/// The arrays of [`HeapObjects`] for whoever keeps them in memory. They were checked once, so looking at them costs nothing. The default has no objects.
+#[derive(Debug, Clone, Default)]
 pub struct HeapObjectsBuffer {
     /// The address of each object.
     addresses: Arc<ObjectAddresses>,

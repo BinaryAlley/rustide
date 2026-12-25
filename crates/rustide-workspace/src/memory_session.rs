@@ -147,6 +147,7 @@ impl MemorySession {
             heap: None,
             work: Some(work),
             missing_before: None,
+            attempt_error: None,
         });
         self.next_id = self.next_id.saturating_add(1);
         self.next_name = self.next_name.saturating_add(1);
@@ -156,14 +157,17 @@ impl MemorySession {
     /// Cancels the work on the snapshot `id`, which removes it (MEMPROF-035). When only its retained sizes are worked out all the same, it stays as it was
     /// before that. Returns whether there was any work.
     pub fn cancel_snapshot(&mut self, id: MemorySnapshotId) -> bool {
+        let is_last = self.snapshots.last().is_some_and(|last| last.id == id);
         let Some(snapshot) = self.snapshots.iter_mut().find(|snapshot| snapshot.id == id) else { return false };
         let Some(work) = snapshot.work.take() else { return false };
         work.cancel();
         if let Some(missing) = snapshot.missing_before.take() {
             snapshot.state = MemorySnapshotState::WithoutRetainedSizes { missing };
         } else {
-            // Only one is worked on at a time, so it was the last to get a name.
-            self.next_name = self.next_name.saturating_sub(1);
+            // A later one can have the next number already, while the news that this one has ended are still on their way.
+            if is_last {
+                self.next_name = self.next_name.saturating_sub(1);
+            }
             self.remove(id);
         }
         true
@@ -207,6 +211,7 @@ impl MemorySession {
         spawn("retained sizes", move || taker.work_out_retained_sizes(&objects, &links))?;
         if let Some(changed) = self.snapshots.iter_mut().find(|other| other.id == id) {
             (changed.state, changed.work, changed.missing_before) = (MemorySnapshotState::Working, Some(work), Some(missing));
+            changed.attempt_error = None;
         }
         Ok(())
     }
@@ -234,13 +239,16 @@ impl MemorySession {
             send(&news, NewsKind::Compared(number, result.map_err(Into::into)));
         })?;
         self.next_comparison = number.saturating_add(1);
+        self.clear_comparison();
         self.comparison = Some(MemoryComparison { before, after, state: MemoryComparisonState::Working, number, progress });
         Ok(())
     }
 
     /// Ends and forgets the comparison.
     pub fn clear_comparison(&mut self) {
-        self.comparison = None;
+        if let Some(comparison) = self.comparison.take() {
+            drop_in_background(comparison);
+        }
     }
 
     /// Takes note that the program has ended. No more snapshots can be taken; one that is being taken goes on, and fails if the program had not told
@@ -276,7 +284,7 @@ impl MemorySession {
             NewsKind::Compared(number, result) => {
                 if let Some(comparison) = self.comparison.as_mut().filter(|comparison| comparison.number == number) {
                     comparison.state = match result {
-                        Ok(rows) => MemoryComparisonState::Finished(rows.into()),
+                        Ok(rows) => MemoryComparisonState::Finished(rows),
                         Err(error) => MemoryComparisonState::Failed(error),
                     };
                 }
@@ -307,7 +315,7 @@ impl MemorySession {
             work.cancel();
         }
         if self.comparison.as_ref().is_some_and(|comparison| comparison.before == id || comparison.after == id) {
-            self.comparison = None;
+            self.clear_comparison();
         }
         drop_in_background(snapshot);
         true
@@ -317,6 +325,7 @@ impl MemorySession {
 impl Drop for MemorySession {
     fn drop(&mut self) {
         self.news.close();
+        self.clear_comparison();
         for work in self.snapshots.iter().filter_map(|snapshot| snapshot.work.as_ref()) {
             work.cancel();
         }
@@ -350,7 +359,9 @@ fn take_snapshot_news(snapshot: &mut MemorySnapshot, news: SnapshotNews) {
                     }
                     MemorySnapshotState::Complete
                 }
-                (SnapshotEnd::WithoutRetainedSizes(missing), _) | (SnapshotEnd::Failed(_), Some(missing)) => {
+                (SnapshotEnd::WithoutRetainedSizes(missing), _) => MemorySnapshotState::WithoutRetainedSizes { missing },
+                (SnapshotEnd::Failed(error), Some(missing)) => {
+                    snapshot.attempt_error = Some(error);
                     MemorySnapshotState::WithoutRetainedSizes { missing }
                 }
                 (SnapshotEnd::Failed(error), None) => {
@@ -367,3 +378,7 @@ fn spawn(name: &str, work: impl FnOnce() + Send + 'static) -> Result<(), MemoryS
     let spawned = thread::Builder::new().name(name.to_owned()).spawn(work);
     spawned.map(drop).map_err(|error| MemorySessionError::NoThread { reason: error.to_string() })
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/memory_session.rs"]
+mod tests;

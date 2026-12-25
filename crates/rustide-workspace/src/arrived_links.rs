@@ -2,6 +2,7 @@
 
 use rustide_heap_snapshot::{
     AnalysisProgress, ArrivedReferences, HeapRoot, HeapRoots, HeapSnapshotError, NumberGroupsBuffer, ObjectNumber, ObjectNumbering, RootDistances, RootKind,
+    push_into, room_for,
 };
 use rustide_process_diagnostics::{HeapBlock, ObjectAddress, ToldHeap, ToldRoot, ToldRootKind, ToldStaticField};
 
@@ -49,7 +50,7 @@ impl ArrivedLinks {
         work: &SnapshotWork,
     ) -> Result<Self, MemorySnapshotError> {
         let count = usize::try_from(told.reference_count()).unwrap_or(usize::MAX);
-        let mut arrived = Self { targets: Vec::with_capacity(count), ..Self::default() };
+        let mut arrived = Self { targets: room_for(count)?, ..Self::default() };
         let mut blocks = told.open()?;
         while let Some(block) = blocks.next_block()? {
             match block {
@@ -58,19 +59,21 @@ impl ArrivedLinks {
                     work.advance_reading(targets.len())?;
                 }
                 HeapBlock::WeakPairs(pairs) => {
-                    arrived.pairs.extend(pairs.iter().map(|pair| (pair.key.get(), pair.value.get())));
+                    for pair in &pairs {
+                        push_into(&mut arrived.pairs, (pair.key.get(), pair.value.get()))?;
+                    }
                     watch.note(size_of_val(&*pairs))?;
                 }
                 HeapBlock::Roots(roots) => {
                     for root in &roots {
-                        arrived.take_in_root(root, objects, numbering);
+                        arrived.take_in_root(root, objects, numbering)?;
                     }
                     watch.note(size_of_val(&*roots))?;
                 }
                 HeapBlock::StaticFields(fields) => {
                     for field in fields {
                         watch.note(size_of::<HeapStaticField>().saturating_add(field.name.len()))?;
-                        arrived.take_in_field(&field, numbering, type_numbers);
+                        arrived.take_in_field(&field, numbering, type_numbers)?;
                     }
                 }
                 HeapBlock::Types(_) | HeapBlock::Objects(_) | HeapBlock::Generation(_) => work.check()?,
@@ -105,32 +108,35 @@ impl ArrivedLinks {
     }
 
     /// Takes in `root`, unless it holds nothing.
-    fn take_in_root(&mut self, root: &ToldRoot, objects: &KeptObjects, numbering: &ObjectNumbering) {
+    fn take_in_root(&mut self, root: &ToldRoot, objects: &KeptObjects, numbering: &ObjectNumbering) -> Result<(), HeapSnapshotError> {
         let object = if root.is_interior { objects.objects.as_objects().object_around(root.object.get()) } else { numbering.object_at(root.object.get()) };
         let kind = kind_of(root);
         if kind.holds() {
-            self.push_root(root.object, object, kind, 0);
+            self.push_root(root.object, object, kind, 0)?;
         }
+        Ok(())
     }
 
     /// Takes in the static field `field`, unless it holds nothing.
-    fn take_in_field(&mut self, field: &ToldStaticField, numbering: &ObjectNumbering, type_numbers: &TypeNumbers) {
+    fn take_in_field(&mut self, field: &ToldStaticField, numbering: &ObjectNumbering, type_numbers: &TypeNumbers) -> Result<(), HeapSnapshotError> {
         let kind = if field.is_of_thread { RootKind::ThreadStaticField } else { RootKind::StaticField };
         let number = u32::try_from(self.static_fields.len()).unwrap_or(u32::MAX);
-        if self.push_root(field.object, numbering.object_at(field.object.get()), kind, number) {
-            self.static_fields.push(HeapStaticField { name: shown_program_name(&field.name), type_number: type_numbers.find(field.type_id) });
+        if self.push_root(field.object, numbering.object_at(field.object.get()), kind, number)? {
+            let known = HeapStaticField { name: shown_program_name(&field.name), type_number: type_numbers.find(field.type_id) };
+            push_into(&mut self.static_fields, known)?;
         }
+        Ok(())
     }
 
     /// Adds a root of `kind` with `number` that leads to `address`, where `object` is, and returns whether there is one. One that leads to no object is
     /// counted, but not one without an address.
-    fn push_root(&mut self, address: ObjectAddress, object: Option<ObjectNumber>, kind: RootKind, number: u32) -> bool {
+    fn push_root(&mut self, address: ObjectAddress, object: Option<ObjectNumber>, kind: RootKind, number: u32) -> Result<bool, HeapSnapshotError> {
         if let Some(object) = object {
-            self.roots.push(HeapRoot { object, kind, number });
+            push_into(&mut self.roots, HeapRoot { object, kind, number })?;
         } else if address.get() != 0 {
             self.lost_root_count = self.lost_root_count.saturating_add(1);
         }
-        object.is_some()
+        Ok(object.is_some())
     }
 }
 

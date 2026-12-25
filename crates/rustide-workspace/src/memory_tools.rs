@@ -43,14 +43,19 @@ pub(crate) enum ProcessMemory {
 impl MemoryTools {
     /// Returns how much memory the process of `program` has, which has ended when another one has its number.
     pub(crate) fn memory_of(&self, program: &ProfiledProgram) -> ProcessMemory {
-        let is_another = program.start.is_some_and(|start| match (self.running_programs)() {
+        if self.is_replaced(program) { ProcessMemory::Ended } else { (self.process_memory)(program.process_id) }
+    }
+
+    /// Returns whether another process has the number of `program` now, as far as the operating system tells (MEMPROF-039). One whose start nobody knows is
+    /// held by the debugger, so that its number goes to no other.
+    pub(crate) fn is_replaced(&self, program: &ProfiledProgram) -> bool {
+        program.start.is_some_and(|start| match (self.running_programs)() {
             Ok(programs) => programs.iter().any(|running| running.process_id == program.process_id && running.start != start),
             Err(error) => {
                 tracing::warn!(%error, "it is not known whether a program still has its process");
                 false
             }
-        });
-        if is_another { ProcessMemory::Ended } else { (self.process_memory)(program.process_id) }
+        })
     }
 }
 

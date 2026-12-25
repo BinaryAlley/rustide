@@ -3,6 +3,7 @@
 use crate::{
     AnalysisProgress, HeapSnapshotError, SnapshotPart,
     analysis_progress::WorkMeter,
+    memory_room::filled,
     numbers::{read, to_count, to_number, to_place, write},
 };
 
@@ -62,11 +63,11 @@ impl<'snapshot> NumberGroups<'snapshot> {
     ///
     /// # Errors
     ///
-    /// Returns [`HeapSnapshotError::Canceled`] when `progress` is canceled.
+    /// Returns [`HeapSnapshotError::Canceled`] when `progress` is canceled, and [`HeapSnapshotError::OutOfMemory`] when there is too little memory.
     pub fn reversed(&self, member_count: usize, progress: &AnalysisProgress) -> Result<NumberGroupsBuffer, HeapSnapshotError> {
         let mut meter = progress.begin(self.members.len().saturating_mul(2))?;
         let mut starts = counted_ends(self.members, member_count, &mut meter)?;
-        let mut members = vec![0; self.members.len()];
+        let mut members = filled(0, self.members.len())?;
         for group in (0..to_number(self.group_count())).rev() {
             for member in self.members_of(group).iter().rev() {
                 put_before(&mut starts, &mut members, *member, group);
@@ -83,8 +84,8 @@ impl<'snapshot> NumberGroups<'snapshot> {
     }
 }
 
-/// The arrays of [`NumberGroups`] as they were worked out, to be written to a file or used from memory.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// The arrays of [`NumberGroups`] as they were worked out, to be written to a file or used from memory. The default has no groups.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct NumberGroupsBuffer {
     /// Where the members of each group start, and at last where those of the last one end.
     pub starts: Vec<u32>,
@@ -97,12 +98,12 @@ impl NumberGroupsBuffer {
     ///
     /// # Errors
     ///
-    /// Returns a [`HeapSnapshotError`] when a key is not below `key_count` or `progress` is canceled.
+    /// Returns a [`HeapSnapshotError`] when a key is not below `key_count`, there is too little memory, or `progress` is canceled.
     pub fn by_key(keys: &[u32], key_count: usize, progress: &AnalysisProgress) -> Result<Self, HeapSnapshotError> {
         let mut meter = progress.begin(keys.len().saturating_mul(3))?;
         check_numbers(SnapshotPart::Types, keys, key_count, &mut meter)?;
         let mut starts = counted_ends(keys, key_count, &mut meter)?;
-        let mut members = vec![0; keys.len()];
+        let mut members = filled(0, keys.len())?;
         for (place, key) in keys.iter().enumerate().rev() {
             put_before(&mut starts, &mut members, *key, to_number(place));
             meter.advance(1)?;
@@ -146,7 +147,7 @@ pub(crate) fn check_numbers(part: SnapshotPart, numbers: &[u32], count: usize, m
 
 /// Returns where the group of each of `key_count` keys ends when equal `keys` stand together, and at last how many keys there are.
 fn counted_ends(keys: &[u32], key_count: usize, meter: &mut WorkMeter<'_>) -> Result<Vec<u32>, HeapSnapshotError> {
-    let mut ends = vec![0_u32; key_count.saturating_add(1)];
+    let mut ends = filled(0_u32, key_count.saturating_add(1))?;
     for key in keys {
         let count = read(&ends, *key).saturating_add(1);
         write(&mut ends, *key, count);

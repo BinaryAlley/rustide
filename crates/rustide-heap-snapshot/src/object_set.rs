@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 
-use crate::{ObjectNumber, object_bits::ObjectBits};
+use crate::{HeapSnapshotError, ObjectNumber, memory_room::collected, object_bits::ObjectBits};
 
 /// A set of more objects than this part of the snapshot, one in so many, takes less memory as bits than as a list (MEMPROF-121).
 const OBJECTS_FOR_EACH_LISTED: usize = 32;
@@ -46,9 +46,14 @@ impl<'snapshot> ObjectSet<'snapshot> {
 
 impl ObjectSet<'static> {
     /// Creates the set of the objects in `bits`, as a list when it is small.
-    pub(crate) fn from_bits(bits: ObjectBits) -> Self {
-        let is_large = bits.count() > bits.object_count() / OBJECTS_FOR_EACH_LISTED;
-        Self(if is_large { Members::Marked(bits) } else { Members::Listed(Cow::Owned(bits.numbers().collect())) })
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HeapSnapshotError::OutOfMemory`] when there is too little memory for the list.
+    pub(crate) fn from_bits(bits: ObjectBits) -> Result<Self, HeapSnapshotError> {
+        let count = bits.count();
+        let is_large = count > bits.object_count() / OBJECTS_FOR_EACH_LISTED;
+        Ok(Self(if is_large { Members::Marked(bits) } else { Members::Listed(Cow::Owned(collected(bits.numbers(), count)?)) }))
     }
 }
 

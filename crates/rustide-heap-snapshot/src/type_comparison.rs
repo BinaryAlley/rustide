@@ -4,6 +4,7 @@ use std::{cmp::Reverse, collections::HashMap, hash::Hash};
 
 use crate::{
     AnalysisProgress, HeapSnapshotError, SnapshotPart, TypeNumber, TypeTotal,
+    memory_room::{collected, filled, refused, room_for},
     merge_sort::merge_sort,
     numbers::{to_number, to_place},
 };
@@ -30,7 +31,7 @@ impl TypeComparison {
     ///
     /// # Errors
     ///
-    /// Returns a [`HeapSnapshotError`] when a snapshot has not as many keys as totals, or `progress` is canceled.
+    /// Returns a [`HeapSnapshotError`] when a snapshot has not as many keys as totals, there is too little memory, or `progress` is canceled.
     pub fn compare<Key: Eq + Hash>(
         before: (&[Key], &[TypeTotal]),
         after: (&[Key], &[TypeTotal]),
@@ -43,8 +44,8 @@ impl TypeComparison {
         }
         let rows = Self::paired(before, after, progress)?;
         let order = rows.iter().zip(0_u32..).map(|(row, place)| (Reverse(row.byte_difference()), Reverse(row.object_difference()), place));
-        let sorted = merge_sort(order.collect(), progress)?;
-        Ok(sorted.into_iter().filter_map(|(_, _, place)| rows.get(to_place(place)).copied()).collect())
+        let sorted = merge_sort(collected(order, rows.len())?, progress)?;
+        collected(sorted.into_iter().filter_map(|(_, _, place)| rows.get(to_place(place)).copied()), rows.len())
     }
 
     /// Returns by how many objects the type has grown, or shrunk when it is negative.
@@ -64,14 +65,16 @@ impl TypeComparison {
         progress: &AnalysisProgress,
     ) -> Result<Vec<Self>, HeapSnapshotError> {
         let mut meter = progress.begin(before.0.len().saturating_mul(2).saturating_add(after.0.len()))?;
-        let mut rows: Vec<Self> = Vec::with_capacity(before.0.len());
+        // At most, when no type is in both.
+        let mut rows: Vec<Self> = room_for(before.0.len().saturating_add(after.0.len()))?;
         for (total, number) in before.1.iter().zip(0_u32..) {
             rows.push(Self { type_before: Some(TypeNumber::new(number)), type_after: None, before: *total, after: TypeTotal::default() });
             meter.advance(1)?;
         }
         // For each key the first type of the older snapshot that has no partner yet, and for each of these types the next with the same key.
-        let mut first_with_key: HashMap<&Key, u32> = HashMap::with_capacity(before.0.len());
-        let mut next_with_key = vec![None; before.0.len()];
+        let mut first_with_key: HashMap<&Key, u32> = HashMap::new();
+        first_with_key.try_reserve(before.0.len()).map_err(|_| refused::<(&Key, u32)>(before.0.len()))?;
+        let mut next_with_key = filled(None, before.0.len())?;
         for (place, (key, next)) in before.0.iter().zip(&mut next_with_key).enumerate().rev() {
             *next = first_with_key.insert(key, to_number(place));
             meter.advance(1)?;

@@ -5,6 +5,7 @@ use std::mem;
 use crate::{
     HeapRoots, HeapSnapshotError, NumberGroups, ObjectNumber,
     analysis_progress::WorkMeter,
+    memory_room::{collected, filled},
     numbers::{read, to_number, write},
     search_order::SearchOrder,
 };
@@ -37,16 +38,17 @@ impl DominatorSearch {
         roots: &HeapRoots,
         meter: &mut WorkMeter<'_>,
     ) -> Result<Vec<u32>, HeapSnapshotError> {
-        let entry_count = to_number(order.objects.len());
+        let count = order.objects.len();
+        let entry_count = to_number(count);
         let mut dominators = mem::take(&mut order.unused);
-        dominators.truncate(order.objects.len());
+        dominators.truncate(count);
         dominators.fill(0);
         let mut search = Self {
             ancestors: mem::take(&mut order.parents),
-            semidominators: (0..entry_count).collect(),
-            labels: (0..entry_count).collect(),
+            semidominators: collected(0..entry_count, count)?,
+            labels: collected(0..entry_count, count)?,
             dominators,
-            buckets: vec![0; order.objects.len()],
+            buckets: filled(0, count)?,
         };
         let numbers = mem::take(&mut order.numbers);
         for present in (1..entry_count).rev() {

@@ -1,18 +1,20 @@
 //! The [`KeptHeap`] and [`ObjectListColumn`] types.
 
-use std::sync::Arc;
+use std::{mem, sync::Arc};
 
 use rustide_heap_snapshot::{
     AnalysisProgress, DirectDominator, DominatorTreeBuffer, HeapObjectsBuffer, HeapRoot, HeapRoots, HeapSnapshotError, HoldingPaths, NumberGroupsBuffer,
     ObjectColumn, ObjectNumber, ObjectSet, RootDistances, RootKind, SortDirection, TypeNumber, TypeTotal,
 };
 
-use crate::{HeapStaticField, HeapType, MemoryQueryError, snapshot_budget::SnapshotReservation};
+use crate::{HeapStaticField, HeapType, MemoryQueryError, background_drop::drop_in_background, snapshot_budget::SnapshotReservation};
 
 /// The heap of a program as it was at a snapshot. Clones are the same heap, and cost nothing.
 ///
 /// It can be read as soon as the types are counted, and learns the rest later (MEMPROF-034): what needs that is `None` or [`MemoryQueryError::NotReady`] until
 /// then. What returns single values returns at once. The methods with a progress go through many objects and belong on a background thread.
+///
+/// The last clone can be dropped anywhere, also on the UI thread: the arrays and names, which can have some gigabytes, are freed on another thread.
 ///
 /// All names in it were chosen by the program.
 #[derive(Debug, Clone)]
@@ -34,6 +36,8 @@ pub(crate) struct KeptObjects {
     pub(crate) types: Vec<HeapType>,
     /// How many objects of each type there are.
     pub(crate) totals: Vec<TypeTotal>,
+    /// How many there are of all types together, which is shown again and again.
+    pub(crate) total: TypeTotal,
     /// The objects of each type.
     pub(crate) by_type: NumberGroupsBuffer,
     /// How many bytes of the heap have objects.
@@ -123,7 +127,7 @@ impl KeptHeap {
 
     /// Returns how many objects there are and how many bytes they take.
     pub fn total(&self) -> TypeTotal {
-        TypeTotal::sum(&self.objects.totals)
+        self.objects.total
     }
 
     /// Returns how many bytes of the heap have objects, as the runtime tells it.
@@ -218,12 +222,31 @@ impl KeptHeap {
     }
 }
 
+impl Drop for KeptObjects {
+    fn drop(&mut self) {
+        drop_in_background((mem::take(&mut self.objects), mem::take(&mut self.types), mem::take(&mut self.totals), mem::take(&mut self.by_type)));
+    }
+}
+
+impl Drop for KeptLinks {
+    fn drop(&mut self) {
+        let arrays = (mem::take(&mut self.holders), mem::take(&mut self.roots), mem::take(&mut self.static_fields), mem::take(&mut self.distances));
+        drop_in_background(arrays);
+    }
+}
+
+impl Drop for KeptTree {
+    fn drop(&mut self) {
+        drop_in_background((mem::take(&mut self.tree), mem::take(&mut self.retained_by_type)));
+    }
+}
+
 impl KeptTree {
     /// Works out what each of `objects` holds alone. `references` are the objects that each refers to.
     ///
     /// # Errors
     ///
-    /// Returns a [`HeapSnapshotError`] when `progress` is canceled.
+    /// Returns a [`HeapSnapshotError`] when `progress` is canceled or there is too little memory.
     pub(crate) fn work_out(
         objects: &KeptObjects,
         links: &KeptLinks,

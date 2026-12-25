@@ -47,9 +47,14 @@ impl SharedHeapSnapshot {
         &self.is_wanted
     }
 
+    /// Ends the snapshot, but keeps an outcome that nobody has read, which cannot be read any more, until [`Self::cancel`].
+    pub(crate) fn stop(&self) {
+        self.is_wanted.store(false, Ordering::Relaxed);
+    }
+
     /// Ends the snapshot. An outcome that nobody has read goes with it, and so does its file.
     pub(crate) fn cancel(&self) {
-        self.is_wanted.store(false, Ordering::Relaxed);
+        self.stop();
         // The lock makes sure that an outcome that comes later sees the change. The file is deleted after the lock is open again.
         let unread = self.waiting.lock().outcome.take();
         drop(unread);

@@ -5,6 +5,7 @@ use std::{cmp::Reverse, collections::BinaryHeap};
 use crate::{
     DirectDominator, DominatorTree, HeapSnapshotError, NumberGroups, ObjectNumber, RootDistances,
     analysis_progress::WorkMeter,
+    memory_room::filled,
     numbers::{read, write},
     object_bits::ObjectBits,
 };
@@ -35,29 +36,33 @@ pub(crate) struct WaySearch<'search> {
 
 impl<'search> WaySearch<'search> {
     /// Creates the search from `start`, which something holds.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HeapSnapshotError::OutOfMemory`] when there is too little memory.
     pub(crate) fn new(
         start: ObjectNumber,
         holders: &'search NumberGroups<'search>,
         tree: &'search DominatorTree<'search>,
         distances: &'search RootDistances<'search>,
-    ) -> Self {
-        let mut shared_by_all = ObjectBits::new(holders.group_count());
+    ) -> Result<Self, HeapSnapshotError> {
+        let mut shared_by_all = ObjectBits::new(holders.group_count())?;
         let mut present = start;
         while let DirectDominator::Object(dominator) = tree.direct_dominator(present) {
             shared_by_all.insert(dominator.get());
             present = dominator;
         }
-        Self { start, holders, tree, distances, shared_by_all, used: vec![start], has_begun_with_dominator: false }
+        Ok(Self { start, holders, tree, distances, shared_by_all, used: vec![start], has_begun_with_dominator: false })
     }
 
     /// Returns the objects of the shortest way that is left, without the one where the search starts, or `None` when there is none.
     pub(crate) fn next_way(&mut self, meter: &mut WorkMeter<'_>) -> Result<Option<Vec<ObjectNumber>>, HeapSnapshotError> {
-        let mut blocked = BlockedObjects::new(self.holders.group_count());
+        let mut blocked = BlockedObjects::new(self.holders.group_count())?;
         self.used.iter().for_each(|object| blocked.block(*object));
         // For each object how many steps the shortest way to it has; 0 for one that was not reached.
-        let mut steps = vec![0_u32; self.holders.group_count()];
+        let mut steps = filled(0_u32, self.holders.group_count())?;
         let mut waiting = BinaryHeap::from([Reverse((0_u32, self.start.get()))]);
-        let mut passed = ObjectBits::new(self.holders.group_count());
+        let mut passed = ObjectBits::new(self.holders.group_count())?;
         let mut shortest = None;
         while let Some(Reverse((length, object))) = waiting.pop() {
             if shortest.is_some_and(|shortest| length > shortest) {
@@ -100,7 +105,7 @@ impl<'search> WaySearch<'search> {
     /// Returns the way with `length` objects that has the lower address where it first differs from another. `steps` are exact for every object on such a way.
     /// It is empty when the distances from the roots are not those of this snapshot.
     fn first_way_of_length(&self, length: u32, steps: &[u32], meter: &mut WorkMeter<'_>) -> Result<Vec<ObjectNumber>, HeapSnapshotError> {
-        let mut passed = ObjectBits::new(steps.len());
+        let mut passed = ObjectBits::new(steps.len())?;
         let mut way: Vec<ObjectNumber> = Vec::new();
         // The holders of the object where the way starts, and of each object on it, that were not tried yet.
         let mut untried = vec![self.holders.members_of(self.start.get()).iter()];
@@ -141,8 +146,12 @@ pub(crate) struct BlockedObjects {
 
 impl BlockedObjects {
     /// Creates an empty set for a snapshot with `object_count` objects.
-    pub(crate) fn new(object_count: usize) -> Self {
-        Self { cut_off: ObjectBits::new(object_count), free: ObjectBits::new(object_count) }
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HeapSnapshotError::OutOfMemory`] when there is too little memory.
+    pub(crate) fn new(object_count: usize) -> Result<Self, HeapSnapshotError> {
+        Ok(Self { cut_off: ObjectBits::new(object_count)?, free: ObjectBits::new(object_count)? })
     }
 
     /// Blocks `object`. It must not have been found free before.

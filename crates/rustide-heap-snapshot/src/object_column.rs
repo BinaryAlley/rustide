@@ -1,6 +1,10 @@
 //! The [`ObjectColumn`] type.
 
-use crate::{AnalysisProgress, DominatorTree, HeapObjects, HeapSnapshotError, ObjectNumber, ObjectSet, merge_sort::merge_sort};
+use crate::{
+    AnalysisProgress, DominatorTree, HeapObjects, HeapSnapshotError, ObjectNumber, ObjectSet,
+    memory_room::{collected, room_for},
+    merge_sort::merge_sort,
+};
 
 /// What a list of objects is sorted by (MEMPROF-055).
 #[derive(Debug, Clone, Copy)]
@@ -29,7 +33,7 @@ impl ObjectColumn<'_> {
     ///
     /// # Errors
     ///
-    /// Returns [`HeapSnapshotError::Canceled`] when `progress` is canceled.
+    /// Returns [`HeapSnapshotError::Canceled`] when `progress` is canceled, and [`HeapSnapshotError::OutOfMemory`] when there is too little memory.
     pub fn sort(
         &self,
         set: &ObjectSet<'_>,
@@ -39,7 +43,7 @@ impl ObjectColumn<'_> {
     ) -> Result<Vec<ObjectNumber>, HeapSnapshotError> {
         let count = set.object_count();
         let mut meter = progress.begin(count)?;
-        let mut keyed = Vec::with_capacity(count);
+        let mut keyed = room_for(count)?;
         for object in set.objects() {
             let value = match self {
                 Self::Address => u64::from(object.get()),
@@ -54,7 +58,7 @@ impl ObjectColumn<'_> {
             meter.advance(1)?;
         }
         meter.finish();
-        Ok(merge_sort(keyed, progress)?.into_iter().map(|(_, object)| object).collect())
+        collected(merge_sort(keyed, progress)?.into_iter().map(|(_, object)| object), count)
     }
 }
 

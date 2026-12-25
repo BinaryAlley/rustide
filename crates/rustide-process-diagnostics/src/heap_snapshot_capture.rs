@@ -84,12 +84,28 @@ impl HeapSnapshotCapture {
     }
 }
 
-impl Drop for HeapSnapshotCapture {
-    fn drop(&mut self) {
-        self.shared.cancel();
+impl HeapSnapshotCapture {
+    /// Cancels the snapshot if it is not finished, as dropping this does, and returns at once.
+    ///
+    /// Only an outcome that nobody has read stays until this is dropped. With it goes a file, and deleting that waits for the drive. So a thread that may not
+    /// wait cancels, and leaves the dropping to another.
+    pub fn cancel(&self) {
+        self.shared.stop();
+        self.wake_all();
+    }
+
+    /// Wakes whoever waits for something that a canceled snapshot does not bring any more.
+    fn wake_all(&self) {
         if let Some(signal) = self.signal.upgrade() {
             signal.close();
         }
         self.clock.wake();
+    }
+}
+
+impl Drop for HeapSnapshotCapture {
+    fn drop(&mut self) {
+        self.shared.cancel();
+        self.wake_all();
     }
 }

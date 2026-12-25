@@ -2,7 +2,7 @@
 
 use std::mem;
 
-use crate::{AnalysisProgress, HeapSnapshotError, analysis_progress::WorkMeter};
+use crate::{AnalysisProgress, HeapSnapshotError, analysis_progress::WorkMeter, memory_room::collected};
 
 /// How many items are sorted in one go, which takes some milliseconds.
 const RUN_LENGTH: usize = 1 << 17;
@@ -11,7 +11,7 @@ const RUN_LENGTH: usize = 1 << 17;
 ///
 /// # Errors
 ///
-/// Returns [`HeapSnapshotError::Canceled`] when `progress` is canceled.
+/// Returns [`HeapSnapshotError::Canceled`] when `progress` is canceled, and [`HeapSnapshotError::OutOfMemory`] when there is too little memory.
 pub(crate) fn merge_sort<Item: Copy + Ord>(mut items: Vec<Item>, progress: &AnalysisProgress) -> Result<Vec<Item>, HeapSnapshotError> {
     let round_count = usize::try_from(items.len().div_ceil(RUN_LENGTH).max(1).next_power_of_two().ilog2()).unwrap_or(0);
     let mut meter = progress.begin(items.len().saturating_mul(round_count.saturating_add(1)))?;
@@ -24,7 +24,7 @@ pub(crate) fn merge_sort<Item: Copy + Ord>(mut items: Vec<Item>, progress: &Anal
         meter.advance(run.len())?;
     }
     let mut run_length = RUN_LENGTH;
-    let mut merged = if run_length < items.len() { items.clone() } else { Vec::new() };
+    let mut merged = if run_length < items.len() { collected(items.iter().copied(), items.len())? } else { Vec::new() };
     while run_length < items.len() {
         let pair_length = run_length.saturating_mul(2);
         for (pair, target) in items.chunks(pair_length).zip(merged.chunks_mut(pair_length)) {

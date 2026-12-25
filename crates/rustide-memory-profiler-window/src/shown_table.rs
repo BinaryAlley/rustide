@@ -5,10 +5,12 @@ use std::{mem, sync::Arc};
 use gpui::{App, Task};
 use rustide_heap_snapshot::AnalysisProgress;
 use rustide_user_interface::{ColumnSorting, ListRows as _, ListSelection, SelectionChange, drop_in_background};
+use rustide_workspace::MemoryQueryError;
 use serde_json::{Value, json};
 
 use crate::{
     name_filter::NameFilter,
+    profiled_session::sentence,
     table_kind::TableKind,
     table_rows::{RowKey, TableContent, TableRows},
 };
@@ -32,6 +34,8 @@ pub(crate) struct ShownTable {
     revision: u64,
     /// The work on new rows.
     work: Option<Arranging>,
+    /// Why the rows could not be worked out, if they could not.
+    problem: Option<String>,
 }
 
 /// The work on the rows of a table. Dropping it cancels the work.
@@ -63,8 +67,12 @@ impl Drop for Arranging {
 }
 
 impl ArrangementRequest {
-    /// Works the rows out, or returns `None` when that was canceled. This takes long.
-    pub(crate) fn arrange(self) -> Option<TableRows> {
+    /// Works the rows out. This takes long.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`MemoryQueryError`] when that was canceled or there is too little memory.
+    pub(crate) fn arrange(self) -> Result<TableRows, MemoryQueryError> {
         self.content.arrange(self.filter, self.sorting, &self.progress)
     }
 }
@@ -74,7 +82,13 @@ impl ShownTable {
     pub(crate) fn new(content: TableContent) -> Self {
         let sorting = content.kind().first_sorting();
         let selection = ListSelection::default();
-        Self { content, filter: NameFilter::default(), sorting, rows: TableRows::none(), has_rows: false, selection, revision: 0, work: None }
+        Self { content, filter: NameFilter::default(), sorting, rows: TableRows::none(), has_rows: false, selection, revision: 0, work: None, problem: None }
+    }
+
+    /// Lets go of the table, whose rows can be millions, off the UI thread, and cancels the work on it.
+    pub(crate) fn release(self, app: &mut App) {
+        let Self { content, rows, selection, .. } = self;
+        drop_in_background((content, rows, selection), app);
     }
 
     /// Returns what the rows are.
@@ -153,7 +167,13 @@ impl ShownTable {
 
     /// Takes note of the `task` that waits for the rows of `request`.
     pub(crate) fn begin(&mut self, progress: Arc<AnalysisProgress>, task: Task<()>) {
-        self.work = Some(Arranging { progress, _task: task });
+        (self.work, self.problem) = (Some(Arranging { progress, _task: task }), None);
+    }
+
+    /// Takes note that the rows could not be worked out because of `error`. Those from before are of something else, so they go.
+    pub(crate) fn fail(&mut self, error: &MemoryQueryError, revision: u64, app: &mut App) {
+        self.finish(TableRows::none(), revision, app);
+        self.problem = Some(sentence(error));
     }
 
     /// Takes the rows that were worked out, as those with the number `revision`, which no table of the document had before.
@@ -171,9 +191,12 @@ impl ShownTable {
     }
 
     /// Returns the text in place of rows when there are none.
-    pub(crate) fn message(&self) -> Option<&'static str> {
+    pub(crate) fn message(&self) -> Option<&str> {
         if self.rows.found_count() > 0 {
             return None;
+        }
+        if self.problem.is_some() {
+            return self.problem.as_deref();
         }
         if !self.has_rows {
             return Some("The rows are being worked out...");
@@ -205,3 +228,7 @@ impl ArrangementRequest {
         Arc::clone(&self.progress)
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/shown_table.rs"]
+mod tests;

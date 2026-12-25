@@ -12,8 +12,8 @@ use gpui::{App, AppContext as _, AsyncApp, Context, Entity, Task, WeakEntity};
 use rustide_commands::{CommandOrigin, Guarded};
 use rustide_process_diagnostics::SessionClock;
 use rustide_user_interface::{
-    AgentConnections, AgentPermissions, CommandDispatcher, DebugService, DebuggedProgramEvent, DocumentEntry, DocumentWell, DocumentWellEvent,
-    READ_PROGRAM_OUTPUT, RegistrationError, SolutionService, StatePart, StateRegistry, StatusMessage, open_at_name, tool_window_tabs_state,
+    AgentConnections, AgentPermissions, CommandDispatcher, DebugService, DebuggedProgramEvent, DocumentEntry, DocumentWell, DocumentWellEvent, ExitWork,
+    READ_PROGRAM_OUTPUT, RegistrationError, SolutionService, StatePart, StateRegistry, StatusMessage, open_at_name, register_exit_work, tool_window_tabs_state,
 };
 use rustide_workspace::{MemoryProfiler, MemorySessionError, ProfiledProgram, shown_program_name};
 use serde_json::{Value, json};
@@ -40,6 +40,9 @@ const NOT_STARTED: &str = "The program that is debugged does not run yet. A snap
 
 /// How long it takes until the documents show again how far the work on a snapshot is.
 const PROGRESS_PAUSE: Duration = Duration::from_millis(100);
+
+/// How long Rustide waits for a canceled snapshot when it exits. It takes the runtime and the operating system a moment to let go of the file (MEMPROF-100).
+const EXIT_PATIENCE: Duration = Duration::from_secs(2);
 
 /// Starts the profiler.
 type StartProfiler = Box<dyn FnOnce() -> MemoryProfiler>;
@@ -71,7 +74,7 @@ struct DebuggedProgram {
     clock: SessionClock,
     /// The number of its process, once the debugger has told it.
     process_id: Option<u32>,
-    /// What the document shows that is about it, once there is one.
+    /// What the document shows that is about it, as long as one is open.
     analysis: Option<Entity<MemoryAnalysis>>,
 }
 
@@ -107,6 +110,9 @@ pub fn register_memory_profiler(
         Rc::new(move |reader_app, part| listed.read(reader_app).rows_state(part, reader_app)),
     )
     .map_err(|id| RegistrationError::DuplicateState { id })?;
+    let ending = service.clone();
+    let finish = Rc::new(move |exiting_app: &mut App| ending.update(exiting_app, MemoryProfilerService::finish_work));
+    register_exit_work(app, ExitWork { name: "Memory Profiler", limit: EXIT_PATIENCE, finish })?;
     Ok(service)
 }
 
@@ -122,6 +128,22 @@ impl MemoryProfilerService {
     /// Starts the profiler if it was not needed yet. That deletes what a Rustide that crashed has left (MEMPROF-100).
     pub fn start(&self) {
         LazyCell::force(&self.profiler);
+    }
+
+    /// Cancels the work on every snapshot because Rustide exits, and returns what is ready once its file is gone (MEMPROF-100, EXITING-010).
+    fn finish_work(&mut self, context: &mut Context<'_, Self>) -> Task<Result<(), String>> {
+        // Only a document takes snapshots, so without any the profiler does not have to start for this.
+        if self.last_number == 0 || !self.profiler.is_busy() {
+            return Task::ready(Ok(()));
+        }
+        for analysis in &self.analyses {
+            analysis.update(context, MemoryAnalysis::cancel_work);
+        }
+        let profiler = self.profiler.clone();
+        context.background_spawn(async move {
+            // It waits here and not for a timer, because timers may not go on any more when the operating system ends Rustide.
+            if profiler.wait_until_idle(EXIT_PATIENCE) { Ok(()) } else { Err("a heap snapshot was not canceled in time".to_owned()) }
+        })
     }
 
     /// Shows the Memory Profiler (MEMPROF-004, MEMPROF-010): the document of the program that is debugged. When there is none, or it is in front already, that
@@ -141,9 +163,10 @@ impl MemoryProfilerService {
 
     /// Returns what the document of the debugged program shows, which is opened if it is not yet, or `None` while no process is debugged.
     fn debugged_analysis(&mut self, context: &mut Context<'_, Self>) -> Option<Entity<MemoryAnalysis>> {
-        let process_id = self.debugged.as_ref()?.process_id?;
-        if let Some(open) = self.debugged.as_ref()?.analysis.clone().filter(|analysis| self.analyses.contains(analysis)) {
-            return Some(open);
+        let debugged = self.debugged.as_ref()?;
+        let process_id = debugged.process_id?;
+        if let Some(open) = &debugged.analysis {
+            return Some(open.clone());
         }
         let name = DebugService::global(context).read(context).program_name().map(shown_program_name);
         // The debugger holds the process, so its number cannot go to another one.
@@ -175,7 +198,7 @@ impl MemoryProfilerService {
         if debugged.process_id.is_none() {
             return Err(NOT_STARTED.to_owned());
         }
-        if let Some(open) = debugged.analysis.as_ref().filter(|analysis| self.analyses.contains(analysis)) {
+        if let Some(open) = &debugged.analysis {
             return open.read(app).check_can_take();
         }
         if !debugged.clock.is_running() {
@@ -192,7 +215,8 @@ impl MemoryProfilerService {
         analysis.update(context, |this, analysis_context| this.begin_session(program, SessionOrigin::Debugged, &clock, analysis_context));
     }
 
-    /// Begins a session with the listed program of the process `process_id`, or with the selected one, in the document that lists it (MEMPROF-011).
+    /// Begins a session with the listed program of the process `process_id`, or with the selected one, in the document that lists it (MEMPROF-011). The program
+    /// that is debugged has one document, which is put in front when it is open already (MEMPROF-010).
     ///
     /// # Errors
     ///
@@ -200,7 +224,10 @@ impl MemoryProfilerService {
     pub(crate) fn attach(&mut self, process_id: Option<u32>, context: &mut Context<'_, Self>) -> Result<(), String> {
         let analysis = self.without_session(context).ok_or("The list of the running programs is not open.")?;
         let program = analysis.read(context).chosen_program(process_id)?;
-        if self.debugged.as_ref().is_some_and(|debugged| debugged.process_id == Some(program.process_id)) {
+        if let Some(debugged) = self.debugged.as_ref().filter(|debugged| debugged.process_id == Some(program.process_id)) {
+            if let Some(open) = debugged.analysis.clone() {
+                return self.bring_to_front(&open, context);
+            }
             self.debug_in(&analysis, program, context);
         } else {
             analysis.update(context, |this, analysis_context| this.begin_session(program, SessionOrigin::Attached, &SessionClock::start(), analysis_context));
@@ -343,7 +370,10 @@ impl MemoryProfilerService {
             }
             DocumentWellEvent::Closed(path) => {
                 if let Some(place) = self.place_of(path, context) {
-                    self.analyses.remove(place);
+                    let closed = self.analyses.remove(place);
+                    if let Some(debugged) = self.debugged.as_mut().filter(|debugged| debugged.analysis.as_ref() == Some(&closed)) {
+                        debugged.analysis = None;
+                    }
                     self.source_search = None;
                     context.notify();
                 }

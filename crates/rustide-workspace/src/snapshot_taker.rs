@@ -96,6 +96,8 @@ impl SnapshotTaker {
         events.wait_until_gone();
         self.work.release();
         match outcome {
+            // Between the first look at the program and the request the process could have ended and its number gone to another one.
+            Some(Ok(_)) if self.core.tools.is_replaced(program) => Err(MemorySnapshotError::ProgramEnded),
             Some(Ok(heap)) => Ok(ToldFile { heap, folder }),
             Some(Err(_)) if self.core.tools.memory_of(program) == ProcessMemory::Ended => Err(MemorySnapshotError::ProgramEnded),
             Some(Err(error)) => Err(error.into()),
@@ -150,7 +152,7 @@ impl SnapshotTaker {
             Err(MemorySnapshotError::NotEnoughMemory { missing }) => return Ok(SnapshotEnd::WithoutRetainedSizes(missing)),
             Err(error) => return Err(error),
         }
-        Ok(SnapshotEnd::Complete(Arc::new(KeptTree::work_out(objects, links, references, self.work.analysis())?)))
+        end_with(KeptTree::work_out(objects, links, references, self.work.analysis()))
     }
 
     /// Ends the work and then tells the session about `end`, so that it can take the next snapshot when it knows.
@@ -171,6 +173,20 @@ impl SnapshotTaker {
     }
 }
 
+/// Returns how a snapshot ends of which everything but `tree` is known. The memory that was free before can be gone when it is needed, and then the snapshot
+/// stays without the retained sizes too (MEMPROF-125).
+///
+/// # Errors
+///
+/// Returns what else has kept the tree from being worked out.
+fn end_with(tree: Result<KeptTree, HeapSnapshotError>) -> Result<SnapshotEnd, MemorySnapshotError> {
+    match tree {
+        Ok(tree) => Ok(SnapshotEnd::Complete(Arc::new(tree))),
+        Err(HeapSnapshotError::OutOfMemory { bytes }) => Ok(SnapshotEnd::WithoutRetainedSizes(bytes)),
+        Err(error) => Err(error.into()),
+    }
+}
+
 /// Returns how many bytes are needed to link the objects of `told`.
 const fn memory_for_links(told: &ToldHeap) -> u64 {
     let for_objects = told.object_count().saturating_mul(ArrivedLinks::BYTES_FOR_EACH_OBJECT);
@@ -183,3 +199,7 @@ pub(crate) fn send(news: &Sender<MemorySessionNews>, kind: NewsKind) {
         tracing::debug!("the memory session is gone");
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/snapshot_taker.rs"]
+mod tests;

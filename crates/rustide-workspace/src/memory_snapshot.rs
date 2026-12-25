@@ -23,6 +23,8 @@ pub struct MemorySnapshot {
     pub(crate) work: Option<Arc<SnapshotWork>>,
     /// While the retained sizes are worked out all the same, how many bytes of memory were missing for them.
     pub(crate) missing_before: Option<u64>,
+    /// Why the last attempt to work out the retained sizes all the same has failed, if it has.
+    pub(crate) attempt_error: Option<MemorySnapshotError>,
 }
 
 /// Whether a snapshot is ready.
@@ -65,6 +67,11 @@ impl MemorySnapshot {
     /// Returns whether it is ready.
     pub const fn state(&self) -> &MemorySnapshotState {
         &self.state
+    }
+
+    /// Returns why the last attempt to work out the retained sizes all the same has failed, which leaves the snapshot as it was (MEMPROF-125).
+    pub const fn attempt_error(&self) -> Option<&MemorySnapshotError> {
+        self.attempt_error.as_ref()
     }
 
     /// Returns the heap, as soon as the snapshot can be opened.

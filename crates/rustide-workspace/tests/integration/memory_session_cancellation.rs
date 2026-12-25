@@ -210,6 +210,24 @@ fn take_snapshot_when_another_process_has_the_number_should_say_that_the_program
     assert_eq!(runtime.requests(), []);
 }
 
+/// Covers MEMPROF-039: when the number of the program goes to another process between the first look at it and the request, what that one told is not taken for
+/// the program's.
+#[test]
+fn take_snapshot_when_another_process_gets_the_number_meanwhile_should_say_that_the_program_has_ended() {
+    // Arrange
+    let (computer, profiler, mut session) = session_with(&FakeHeapStep::small_heap());
+    computer.replace_program_after_listing(1);
+
+    // Act
+    let id = take(&profiler, &mut session);
+
+    // Assert
+    let snapshot = session.snapshot(id).expect("a failed snapshot stays in the list");
+    assert_eq!(snapshot.state(), &MemorySnapshotState::Failed(MemorySnapshotError::ProgramEnded));
+    assert!(snapshot.heap().is_none());
+    assert_eq!(fs::read_dir(computer.temporary_folder()).map(Iterator::count).ok(), Some(0));
+}
+
 #[test]
 fn detach_when_a_snapshot_is_being_taken_should_cancel_it_and_keep_the_finished_ones() {
     // Arrange

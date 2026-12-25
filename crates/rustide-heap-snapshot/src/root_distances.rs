@@ -2,6 +2,7 @@
 
 use crate::{
     AnalysisProgress, HeapRoots, HeapSnapshotError, NumberGroups, ObjectNumber, SnapshotPart,
+    memory_room::{collected, filled, push_into},
     numbers::{read, to_place, write},
 };
 
@@ -42,15 +43,15 @@ impl<'snapshot> RootDistances<'snapshot> {
     ///
     /// # Errors
     ///
-    /// Returns a [`HeapSnapshotError`] when `roots` are those of another snapshot, or `progress` is canceled.
+    /// Returns a [`HeapSnapshotError`] when `roots` are those of another snapshot, there is too little memory, or `progress` is canceled.
     pub fn work_out(references: &NumberGroups<'_>, roots: &HeapRoots, progress: &AnalysisProgress) -> Result<Vec<u32>, HeapSnapshotError> {
         let count = references.group_count();
         if roots.object_count() != count {
             return Err(HeapSnapshotError::LengthMismatch { part: SnapshotPart::Roots, expected: count, actual: roots.object_count() });
         }
         let mut meter = progress.begin(references.total_member_count())?;
-        let mut distances = vec![UNHELD; count];
-        let mut level = roots.held_objects().to_vec();
+        let mut distances = filled(UNHELD, count)?;
+        let mut level = collected(roots.held_objects().iter().copied(), roots.held_objects().len())?;
         for object in &level {
             write(&mut distances, *object, 0);
         }
@@ -62,7 +63,7 @@ impl<'snapshot> RootDistances<'snapshot> {
                 for target in references.members_of(object) {
                     if read(&distances, *target) == UNHELD {
                         write(&mut distances, *target, distance);
-                        next_level.push(*target);
+                        push_into(&mut next_level, *target)?;
                     }
                     meter.advance(1)?;
                 }

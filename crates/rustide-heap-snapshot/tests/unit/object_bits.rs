@@ -5,7 +5,7 @@ use crate::object_bits::ObjectBits;
 #[test]
 fn insert_when_object_is_new_known_or_not_there_should_say_whether_it_was_added() {
     // Arrange
-    let mut bits = ObjectBits::new(65);
+    let mut bits = ObjectBits::new(65).expect("there is memory");
     let cases = [("new", 64, true), ("known", 64, false), ("not there", 65, false), ("far away", u32::MAX, false)];
 
     for (case, object, expected) in cases {
@@ -21,7 +21,7 @@ fn insert_when_object_is_new_known_or_not_there_should_say_whether_it_was_added(
 #[test]
 fn numbers_when_called_should_return_the_objects_in_order() {
     // Arrange
-    let mut bits = ObjectBits::new(200);
+    let mut bits = ObjectBits::new(200).expect("there is memory");
     for object in [199, 0, 64, 63] {
         assert!(bits.insert(object), "{object} was in it already");
     }

@@ -4,6 +4,7 @@ use std::{
     path::{Path, PathBuf},
     sync::Arc,
     thread::{self, JoinHandle},
+    time::Duration,
 };
 
 use parking_lot::Mutex;
@@ -19,7 +20,7 @@ use crate::{
 /// The Memory Profiler: lists the running .NET programs and begins a session for one. Clones are the same profiler, and there is one for each running Rustide,
 /// because all sessions share the limits and take one snapshot at a time (MEMPROF-039, MEMPROF-124).
 ///
-/// Nothing here waits, except for [`Self::has_ended`]: whatever else takes time happens on background threads.
+/// Nothing here waits, except for [`Self::has_ended`] and [`Self::wait_until_idle`]: whatever else takes time happens on background threads.
 #[derive(Debug, Clone)]
 pub struct MemoryProfiler {
     /// What the sessions share.
@@ -76,6 +77,12 @@ impl MemoryProfiler {
     /// Returns whether a snapshot of any session is being worked on, so that no other can be taken (MEMPROF-039).
     pub fn is_busy(&self) -> bool {
         self.core.budget.is_working()
+    }
+
+    /// Waits until no snapshot is being worked on any more, but not longer than `limit`, and returns whether that is so. Then no thread, connection or file of
+    /// one is left. The work has to be canceled before, and this belongs on a background thread.
+    pub fn wait_until_idle(&self, limit: Duration) -> bool {
+        self.core.budget.wait_until_idle(limit)
     }
 }
 

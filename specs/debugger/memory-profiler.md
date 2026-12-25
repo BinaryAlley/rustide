@@ -123,7 +123,8 @@ Each stage is useful by itself.
 
 - **MEMPROF-010** (stage 1) — **The program of the debugging session** is used when there is one (decision). Its snapshots belong to the
   session and stay after its end. A program that is chosen from the list while it is debugged is that program too, so
-  Take Snapshot is dimmed at its pauses (decision).
+  Take Snapshot is dimmed at its pauses. Attaching to a program that has its document already as the debugged one brings
+  that to the front, so that there is never a second one which would miss its pauses and its end (decisions).
 - **MEMPROF-011** (stage 1) — **Attach to a running program** (documented P17). A list shows the running .NET programs of the user: name,
   process number and start time (columns: decision). A program counts as one of .NET when its runtime offers the diagnostics connection
   (N5). A box above filters the list. Double-click or Attach begins the session (decision). A program that was started
@@ -218,7 +219,8 @@ Each stage is useful by itself.
   All memory sessions together work on one snapshot at a time, from the request until its last step has ended, so that two
   never need memory at once. Meanwhile Take Snapshot is dimmed and says so (decision). When the program ends before it has
   told everything, the tile says that. A process that has got the number of a program which has ended is not taken for it:
-  it has started at another time (decision).
+  it has started at another time. That is looked at once more after the objects were told, because the number can change
+  hands meanwhile (decisions).
 
 ### Comparing two snapshots
 
@@ -441,8 +443,10 @@ Each stage is useful by itself.
   that crashed has left goes at the next start: only folders and files with Rustide's names for them, and only when no
   running Rustide uses them. Closing the document drops its snapshots, after a question that names their size. Exiting
   Rustide asks the same; both questions do nothing by default, and without a snapshot that can be opened nothing is asked
-  (decision). From stage 2 on snapshots are in files, in `Rustide/memory-snapshots` in the user's cache folder, because they
-  can be larger than the memory (decision).
+  (decision). A snapshot that is still being worked on is canceled when its document closes, also that of the program that is
+  debugged, and when Rustide exits; exiting waits up to two seconds for its file to be deleted (decision). From stage 2 on
+  snapshots are in files, in `Rustide/memory-snapshots` in the user's cache folder, because they can be larger than the
+  memory (decision).
   - **Beside unsaved changes** (decision, 2026-12-25) there are two questions, one after the other: first the save prompt
     (EXITING-005), and once that is settled the one about the snapshots. They are not one question, because Save cannot
     keep a snapshot. Until the second is answered nothing has closed and no change was thrown away, so its Cancel leaves
@@ -577,12 +581,16 @@ Each stage is useful by itself.
   (decision). As long as snapshots are in memory, Rustide also compares before it reads the file and before it links the
   objects, and looks again after each 64 MB that it has taken for something whose amount the program did not tell before,
   such as names and roots. 512 MB have to stay free. If they would not, the snapshot fails and says how much is missing
-  (decision).
+  (decision). The memory can still go between such a look and the work. When the operating system refuses some, Rustide goes
+  on: a snapshot that can be opened stays as it is without retained sizes, one that cannot be opened yet fails, and a
+  comparison, a sorted table or What Holds It says so in its place. After an attempt with the button the tile also says why
+  it has failed, until the next attempt (decisions).
 
 ### Speed
 
 - **MEMPROF-130** (stage 1) — **The window never waits** (AGENTS.md rule 24): lists ask for the rows in view only. Sorting and
-  filtering run in the background, and a new one cancels the one before (decision).
+  filtering run in the background, and a new one cancels the one before (decision). Nor is anything that grows with the heap
+  freed there, when a snapshot, a table or a document goes (decision).
 - **MEMPROF-131** (stage 1) — **Budgets** (decision). They are targets, not results: nothing was measured yet.
 
   | What | 1 million objects | 10 million | 50 million |

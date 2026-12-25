@@ -3,6 +3,7 @@
 use crate::{
     HeapRoots, HeapSnapshotError, NumberGroups,
     analysis_progress::WorkMeter,
+    memory_room::{filled, room_for},
     numbers::{read, to_number, to_place, write},
 };
 
@@ -30,8 +31,7 @@ impl SearchOrder {
     pub(crate) fn search(references: &NumberGroups<'_>, roots: &HeapRoots, meter: &mut WorkMeter<'_>) -> Result<Self, HeapSnapshotError> {
         let count = references.group_count();
         let entry_count = count.saturating_add(1);
-        let mut order =
-            Self { objects: Vec::with_capacity(entry_count), numbers: vec![0; count], parents: Vec::with_capacity(entry_count), unused: vec![0; entry_count] };
+        let mut order = Self { objects: room_for(entry_count)?, numbers: filled(0, count)?, parents: room_for(entry_count)?, unused: filled(0, entry_count)? };
         order.objects.push(0);
         order.parents.push(0);
         for root in roots.held_objects() {

@@ -1,10 +1,12 @@
 //! The [`ArrivedObjects`] and [`CountedObjects`] types.
 
-use rustide_heap_snapshot::{AnalysisProgress, HeapObjectsBuffer, HeapSnapshotError, NumberGroupsBuffer, ObjectNumbering, ObjectSizesBuffer, TypeTotal};
-use rustide_process_diagnostics::{HeapBlock, ToldHeap, ToldObject};
+use rustide_heap_snapshot::{
+    AnalysisProgress, HeapObjectsBuffer, HeapSnapshotError, NumberGroupsBuffer, ObjectNumbering, ObjectSizesBuffer, TypeTotal, room_for,
+};
+use rustide_process_diagnostics::{HeapBlock, RuntimeTypeId, ToldHeap, ToldObject};
 
 use crate::{
-    MemorySnapshotError,
+    HeapType, MemorySnapshotError,
     heap_types::{HeapTypes, TypeNumbers},
     kept_heap::KeptObjects,
     memory_watch::MemoryWatch,
@@ -56,10 +58,10 @@ impl ArrivedObjects {
     pub(crate) fn read(told: &ToldHeap, watch: &mut MemoryWatch<'_>, work: &SnapshotWork) -> Result<Self, MemorySnapshotError> {
         let count = usize::try_from(told.object_count()).unwrap_or(usize::MAX);
         let mut arrived = Self {
-            addresses: Vec::with_capacity(count),
-            sizes: Vec::with_capacity(count),
-            type_numbers: Vec::with_capacity(count),
-            reference_counts: Vec::with_capacity(count),
+            addresses: room_for(count)?,
+            sizes: room_for(count)?,
+            type_numbers: room_for(count)?,
+            reference_counts: room_for(count)?,
             types: HeapTypes::default(),
             heap_bytes: 0,
         };
@@ -69,7 +71,9 @@ impl ArrivedObjects {
                 HeapBlock::Types(types) => {
                     for told_type in &types {
                         arrived.types.tell(told_type)?;
-                        watch.note(told_type.name.len())?;
+                        // The type itself, how it is found by its number, and its name.
+                        let entry_length = size_of::<HeapType>().saturating_add(size_of::<(RuntimeTypeId, u32)>());
+                        watch.note(entry_length.saturating_add(told_type.name.len()))?;
                     }
                 }
                 HeapBlock::Objects(objects) => {
@@ -103,7 +107,8 @@ impl ArrivedObjects {
         let totals = TypeTotal::of_all(&objects.as_objects(), progress)?;
         let by_type = NumberGroupsBuffer::by_key(objects.types(), type_count, progress)?;
         let (types, numbers_of_types) = self.types.into_parts();
-        let objects = KeptObjects { objects, types, totals, by_type, heap_bytes: self.heap_bytes, reservation };
+        let total = TypeTotal::sum(&totals);
+        let objects = KeptObjects { objects, types, totals, total, by_type, heap_bytes: self.heap_bytes, reservation };
         Ok(CountedObjects { objects, numbering, reference_counts: self.reference_counts, type_numbers: numbers_of_types })
     }
 

@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, hash_map::Entry};
 
-use rustide_heap_snapshot::{HeapSnapshotError, MAXIMUM_TYPE_COUNT, SnapshotPart, TypeNumber};
+use rustide_heap_snapshot::{HeapSnapshotError, MAXIMUM_TYPE_COUNT, SnapshotPart, TypeNumber, push_into};
 use rustide_process_diagnostics::{RuntimeTypeId, ToldType};
 
 use crate::{HeapType, shown_program_name};
@@ -23,7 +23,8 @@ impl HeapTypes {
     ///
     /// # Errors
     ///
-    /// Returns [`HeapSnapshotError::TooMany`] when there are more types than a snapshot may have.
+    /// Returns [`HeapSnapshotError::TooMany`] when there are more types than a snapshot may have, and [`HeapSnapshotError::OutOfMemory`] when there is too
+    /// little memory for one more.
     pub(crate) fn number_of(&mut self, id: RuntimeTypeId) -> Result<u32, HeapSnapshotError> {
         if let Some((_, number)) = self.last.filter(|(last, _)| *last == id) {
             return Ok(number);
@@ -36,7 +37,7 @@ impl HeapTypes {
                     let limit = u64::try_from(MAXIMUM_TYPE_COUNT).unwrap_or(u64::MAX);
                     return Err(HeapSnapshotError::TooMany { part: SnapshotPart::Types, limit, count: limit.saturating_add(1) });
                 }
-                self.types.push(HeapType { id, name: None, is_array: false, is_delegate: false, has_finalizer: false });
+                push_into(&mut self.types, HeapType { id, name: None, is_array: false, is_delegate: false, has_finalizer: false })?;
                 *entry.insert(u32::try_from(count).unwrap_or(u32::MAX))
             }
         };
@@ -48,7 +49,7 @@ impl HeapTypes {
     ///
     /// # Errors
     ///
-    /// Returns [`HeapSnapshotError::TooMany`] as [`Self::number_of`] does.
+    /// Returns the errors of [`Self::number_of`].
     pub(crate) fn tell(&mut self, told: &ToldType) -> Result<(), HeapSnapshotError> {
         let number = self.number_of(told.id)?;
         if let Some(known) = usize::try_from(number).ok().and_then(|place| self.types.get_mut(place)) {

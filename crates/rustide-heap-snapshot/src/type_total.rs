@@ -2,6 +2,7 @@
 
 use crate::{
     AnalysisProgress, HeapObjects, HeapSnapshotError, ObjectNumber, ObjectSet,
+    memory_room::filled,
     numbers::{to_number, to_place},
 };
 
@@ -19,7 +20,7 @@ impl TypeTotal {
     ///
     /// # Errors
     ///
-    /// Returns [`HeapSnapshotError::Canceled`] when `progress` is canceled.
+    /// Returns [`HeapSnapshotError::Canceled`] when `progress` is canceled, and [`HeapSnapshotError::OutOfMemory`] when there is too little memory.
     pub fn of_all(objects: &HeapObjects<'_>, progress: &AnalysisProgress) -> Result<Vec<Self>, HeapSnapshotError> {
         let count = objects.object_count();
         Self::of_each(objects, (0..to_number(count)).map(ObjectNumber::new), count, progress)
@@ -29,7 +30,7 @@ impl TypeTotal {
     ///
     /// # Errors
     ///
-    /// Returns [`HeapSnapshotError::Canceled`] when `progress` is canceled.
+    /// Returns [`HeapSnapshotError::Canceled`] when `progress` is canceled, and [`HeapSnapshotError::OutOfMemory`] when there is too little memory.
     pub fn of_set(objects: &HeapObjects<'_>, set: &ObjectSet<'_>, progress: &AnalysisProgress) -> Result<Vec<Self>, HeapSnapshotError> {
         Self::of_each(objects, set.objects(), set.object_count(), progress)
     }
@@ -47,7 +48,7 @@ impl TypeTotal {
         progress: &AnalysisProgress,
     ) -> Result<Vec<Self>, HeapSnapshotError> {
         let mut meter = progress.begin(count)?;
-        let mut totals = vec![Self::default(); objects.type_count()];
+        let mut totals = filled(Self::default(), objects.type_count())?;
         for object in chosen {
             if let Some(total) = objects.type_of(object).and_then(|number| totals.get_mut(to_place(number.get()))) {
                 *total = total.plus(1, objects.size_of(object));

@@ -2,6 +2,7 @@
 
 use crate::{
     AnalysisProgress, HeapSnapshotError, ObjectNumber, SnapshotPart,
+    memory_room::{push_into, room_for},
     numbers::{to_number, to_place},
 };
 
@@ -91,8 +92,8 @@ impl<'snapshot> ObjectSizes<'snapshot> {
     }
 }
 
-/// The arrays of [`ObjectSizes`] as they were worked out, to be written to a file or used from memory.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// The arrays of [`ObjectSizes`] as they were worked out, to be written to a file or used from memory. The default has no objects.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ObjectSizesBuffer {
     /// The size of each object, or the largest number for a large one.
     pub sizes: Vec<u32>,
@@ -107,16 +108,16 @@ impl ObjectSizesBuffer {
     ///
     /// # Errors
     ///
-    /// Returns a [`HeapSnapshotError`] when all sizes together are too large or `progress` is canceled.
+    /// Returns a [`HeapSnapshotError`] when all sizes together are too large, there is too little memory, or `progress` is canceled.
     pub fn new(sizes: &[u64], progress: &AnalysisProgress) -> Result<Self, HeapSnapshotError> {
         let mut meter = progress.begin(sizes.len())?;
-        let mut buffer = Self { sizes: Vec::with_capacity(sizes.len()), large_objects: Vec::new(), large_sizes: Vec::new() };
+        let mut buffer = Self { sizes: room_for(sizes.len())?, large_objects: Vec::new(), large_sizes: Vec::new() };
         let mut total = 0_u64;
         for (place, size) in sizes.iter().enumerate() {
             let short = u32::try_from(*size).unwrap_or(LARGE);
             if short == LARGE {
-                buffer.large_objects.push(to_number(place));
-                buffer.large_sizes.push(*size);
+                push_into(&mut buffer.large_objects, to_number(place))?;
+                push_into(&mut buffer.large_sizes, *size)?;
             }
             buffer.sizes.push(short);
             total = total.saturating_add(*size);

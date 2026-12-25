@@ -2,7 +2,7 @@
 
 use std::{collections::HashMap, sync::Arc};
 
-use rustide_heap_snapshot::{AnalysisProgress, HeapSnapshotError, TypeComparison};
+use rustide_heap_snapshot::{AnalysisProgress, HeapSnapshotError, TypeComparison, room_for};
 
 use crate::{HeapType, KeptHeap, MemorySnapshotError, MemorySnapshotId};
 
@@ -55,19 +55,21 @@ impl Drop for MemoryComparison {
     }
 }
 
-/// Compares the heap `before` with the later heap `after` of the same program by type.
+/// Compares the heap `before` with the later heap `after` of the same program by type. There can be two million rows, so that the session gets them as it
+/// shows them, and copies nothing on the UI thread.
 ///
 /// # Errors
 ///
-/// Returns [`HeapSnapshotError::Canceled`] when `progress` is canceled.
-pub(crate) fn compare_types(before: &KeptHeap, after: &KeptHeap, progress: &AnalysisProgress) -> Result<Vec<TypeComparison>, HeapSnapshotError> {
+/// Returns [`HeapSnapshotError::Canceled`] when `progress` is canceled, and [`HeapSnapshotError::OutOfMemory`] when there is too little memory.
+pub(crate) fn compare_types(before: &KeptHeap, after: &KeptHeap, progress: &AnalysisProgress) -> Result<Arc<[TypeComparison]>, HeapSnapshotError> {
     let names: HashMap<_, _> = before.types().iter().map(|kind| (kind.id, kind.name.as_deref())).collect();
     // The runtime can use the number of a type again after it was unloaded, which shows only by the name.
     let is_another = |kind: &HeapType| {
         let earlier = names.get(&kind.id).copied().flatten();
         earlier.zip(kind.name.as_deref()).is_some_and(|(earlier, later)| earlier != later)
     };
-    let keys_before: Vec<_> = before.types().iter().map(|kind| (kind.id, false)).collect();
-    let keys_after: Vec<_> = after.types().iter().map(|kind| (kind.id, is_another(kind))).collect();
-    TypeComparison::compare((&keys_before, before.type_totals()), (&keys_after, after.type_totals()), progress)
+    let (mut keys_before, mut keys_after) = (room_for(before.types().len())?, room_for(after.types().len())?);
+    keys_before.extend(before.types().iter().map(|kind| (kind.id, false)));
+    keys_after.extend(after.types().iter().map(|kind| (kind.id, is_another(kind))));
+    TypeComparison::compare((&keys_before, before.type_totals()), (&keys_after, after.type_totals()), progress).map(Arc::from)
 }

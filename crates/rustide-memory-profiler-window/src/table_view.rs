@@ -2,7 +2,7 @@
 
 use gpui::{
     AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Point, Render,
-    Styled as _, Subscription, Window, div,
+    SharedString, Styled as _, Subscription, Window, div,
 };
 use rustide_commands::{CommandArguments, CommandId, MenuItem};
 use rustide_user_interface::{
@@ -28,7 +28,7 @@ pub(crate) struct TableView {
     /// The list control.
     list: Entity<ColumnList<TableRows>>,
     /// Which table the list has, the number of its rows and the text in place of them.
-    listed: Option<(TableKind, u64, Option<&'static str>)>,
+    listed: Option<(TableKind, u64, Option<SharedString>)>,
     /// The filter box.
     filter_field: Entity<TextField>,
     /// The open menu of a row and the subscription to its events.
@@ -105,13 +105,14 @@ impl TableView {
     fn refresh_list(&mut self, context: &mut Context<'_, Self>) {
         let Some(table) = self.analysis.read(context).table() else { return };
         let (kind, sorting) = (table.kind(), Some(table.sorting()));
-        let listed = Some((kind, table.revision(), table.message()));
+        let message: Option<SharedString> = table.message().map(|text| text.to_owned().into());
+        let listed = Some((kind, table.revision(), message.clone()));
         if self.listed == listed {
             self.list.update(context, |list, list_context| list.set_sorting(sorting, list_context));
             return;
         }
-        let (rows, message) = (table.rows().clone(), table.message().map(Into::into));
-        let is_other_kind = self.listed.is_none_or(|(before, ..)| before != kind);
+        let rows = table.rows().clone();
+        let is_other_kind = self.listed.as_ref().is_none_or(|(before, ..)| *before != kind);
         self.listed = listed;
         let columns = is_other_kind.then(|| table_content(kind, &ActiveTheme::of(context).metrics));
         self.list.update(context, |list, list_context| {

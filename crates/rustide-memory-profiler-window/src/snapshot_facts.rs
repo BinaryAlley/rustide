@@ -1,7 +1,7 @@
 //! What the tile of a snapshot says, as values and as state (MEMPROF-030, MEMPROF-033, MEMPROF-034, MEMPROF-141).
 
 use rustide_user_interface::group_digits;
-use rustide_workspace::{MemorySnapshot, MemorySnapshotProgress, MemorySnapshotStage, MemorySnapshotState};
+use rustide_workspace::{MemorySnapshot, MemorySnapshotError, MemorySnapshotProgress, MemorySnapshotStage, MemorySnapshotState};
 use serde_json::{Value, json};
 
 use crate::profiled_session::sentence;
@@ -90,11 +90,19 @@ pub(crate) fn progress_text(progress: &MemorySnapshotProgress) -> String {
 pub(crate) fn problem_text(snapshot: &MemorySnapshot) -> Option<String> {
     match snapshot.state() {
         MemorySnapshotState::Working | MemorySnapshotState::Complete => None,
-        MemorySnapshotState::WithoutRetainedSizes { missing } => {
-            let megabytes = group_digits(&missing.div_ceil(1024 * 1024).to_string());
-            Some(format!("Too little memory is free to work out the retained sizes: {megabytes} MB more are needed."))
-        }
+        MemorySnapshotState::WithoutRetainedSizes { missing } => Some(missing_text(*missing, snapshot.attempt_error())),
         MemorySnapshotState::Failed(error) => Some(sentence(error)),
+    }
+}
+
+/// Returns why there are no retained sizes: `missing` bytes were not free, and when somebody has tried it all the same, `attempt_error` says why that has
+/// failed.
+fn missing_text(missing: u64, attempt_error: Option<&MemorySnapshotError>) -> String {
+    let megabytes = group_digits(&missing.div_ceil(1024 * 1024).to_string());
+    let text = format!("Too little memory is free to work out the retained sizes: {megabytes} MB more are needed.");
+    match attempt_error {
+        None => text,
+        Some(error) => format!("{text} Trying it all the same has failed. {}", sentence(error)),
     }
 }
 
@@ -166,3 +174,7 @@ const fn stage_name(stage: MemorySnapshotStage) -> &'static str {
         MemorySnapshotStage::FindingHolders => "findingHolders",
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/snapshot_facts.rs"]
+mod tests;

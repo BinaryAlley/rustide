@@ -540,6 +540,26 @@ fn drop_when_the_snapshot_is_not_finished_should_end_it_without_a_file() {
     }
 }
 
+/// Covers MEMPROF-035: canceling ends it as dropping does, but leaves deleting a file that has just been finished to whoever drops the capture.
+#[test]
+fn cancel_when_the_heap_was_told_and_nobody_has_read_that_should_leave_the_file_to_the_drop() {
+    // Arrange
+    let runtime = FakeHeapRuntime::telling(&FakeHeapStep::small_heap());
+    let (_folder, path) = place();
+    let (capture, mut events) = runtime.start(&SessionClock::start(), path.clone());
+    events.wait_until_gone();
+
+    // Act
+    capture.cancel();
+    let was_there = path.exists();
+    let next = events.next_blocking();
+    drop(capture);
+
+    // Assert
+    assert!(was_there && next.is_none(), "{was_there} {next:?}");
+    assert!(!path.exists());
+}
+
 /// Covers MEMPROF-035: the runtime is told to stop, so that the program does not wait for room that nobody makes.
 #[test]
 fn drop_when_the_runtime_tells_the_heap_should_ask_it_to_stop() {
