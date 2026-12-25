@@ -15,7 +15,7 @@ use rustide_debug_adapter::{
 
 use crate::{
     BreakpointBinding, BreakpointId, BreakpointSettings, DebugSessionEnd, DebugSessionError, DebugSessionEvent, DebugSessionState, DebugSessionStep,
-    DebugStepKind, LineBreakpoint, PausedFrames, PendingDebugAnswer, SessionBreakpoint, UnhandledException,
+    DebugStepKind, LineBreakpoint, PausedFrames, PendingDebugAnswer, RunDestination, SessionBreakpoint, UnhandledException,
     breakpoint_decision::{BreakpointDecision, DecisionNeed, ProgressByBreakpoint, StopPlace},
     debugger_words::in_one_line,
     file_breakpoints::{FileBreakpoints, binding_of},
@@ -80,6 +80,8 @@ pub struct DebugSession {
     unhandled_exception: Option<UnhandledException>,
     /// The breakpoints of each source file that has any, by the file's path.
     breakpoints: BTreeMap<String, FileBreakpoints>,
+    /// The place that the program is to run to, until it pauses (DEBUGRUN-120). Its file is among those of the breakpoints for as long.
+    destination: Option<RunDestination>,
     /// How often breakpoints of a source file were set in this session.
     breakpoint_revision: u64,
     /// How many answers to breakpoints the debugger still owes.
@@ -134,6 +136,7 @@ impl DebugSession {
             exception: None,
             unhandled_exception: None,
             breakpoints: BTreeMap::new(),
+            destination: None,
             breakpoint_revision: 0,
             awaited_breakpoint_answers: 0,
             early_bindings: Vec::new(),
@@ -237,7 +240,7 @@ impl DebugSession {
     /// Returns the source files that have breakpoints in this session, each with what is known of them, in the order of the files' paths
     /// (BREAKPOINT-051). There are none once the session has ended.
     pub fn breakpoints(&self) -> impl Iterator<Item = (&SourceFile, &[SessionBreakpoint])> {
-        self.breakpoints.values().map(|file| (file.source(), file.lines()))
+        self.breakpoints.values().filter(|file| !file.all().is_empty()).map(|file| (file.source(), file.lines()))
     }
 
     /// Returns what is known of the breakpoints of the source file at `path`, in the order in which they were set; none when the file has none.
@@ -255,6 +258,7 @@ impl DebugSession {
         }
         let path = source.path.clone();
         let mut file = FileBreakpoints::new(source, breakpoints);
+        file.set_destination(self.destination.as_ref().filter(|destination| destination.source.path == path).map(|destination| destination.line));
         if self.handover == Handover::Done {
             self.tell_breakpoints(&mut file, &mut step);
         }
@@ -264,7 +268,7 @@ impl DebugSession {
                 self.progress.entry(gone.id).and_modify(|progress| progress.is_spent = false);
             }
         }
-        if !file.all().is_empty() {
+        if !file.is_empty() {
             self.breakpoints.insert(path, file);
         }
         step.events.push(DebugSessionEvent::BreakpointsChanged);
@@ -423,6 +427,39 @@ impl DebugSession {
         Ok(step)
     }
 
+    /// Asks the debugger to let the paused program run on as [`Self::resume`] does, and to pause it when it comes to `destination` (DEBUGRUN-120). The pause
+    /// there is one of a step. The place is no breakpoint: nothing lists it, and it is forgotten as soon as the program pauses anywhere.
+    ///
+    /// # Errors
+    ///
+    /// Returns what [`Self::resume`] returns in the same cases. Nothing changes then.
+    pub fn run_to(&mut self, destination: RunDestination) -> Result<DebugSessionStep, DebugSessionError> {
+        self.thread_to_run_by()?;
+        let mut step = self.set_destination(destination);
+        let resumed = self.resume()?;
+        step.pending.extend(resumed.pending);
+        step.events.extend(resumed.events);
+        Ok(step)
+    }
+
+    /// Makes the program pause when it comes to `destination`, in place of the place that it was to run to before, for a program that is about to be started
+    /// (DEBUGRUN-120). The debugger is told as it is told breakpoints. Nothing happens once the session has ended.
+    pub fn set_destination(&mut self, mut destination: RunDestination) -> DebugSessionStep {
+        let mut step = DebugSessionStep::default();
+        if self.has_ended() {
+            return step;
+        }
+        // The debugger is told the file by the name that it knows it by already.
+        if let Some(file) = self.breakpoints.values().find(|file| file.is_of(&destination.source.path)) {
+            destination.source = file.source().clone();
+        }
+        let source = destination.source.clone();
+        self.breakpoints.entry(source.path.clone()).or_insert_with(|| FileBreakpoints::new(source, Vec::new()));
+        self.destination = Some(destination);
+        self.follow_destination(&mut step);
+        step
+    }
+
     /// Asks the debugger to let the paused program take a step of `kind` (DEBUGRUN-030, DEBUGRUN-075). The session stays paused until the debugger says
     /// that the program runs, and is paused again once the debugger says that the step has ended, or that something else paused the program before.
     ///
@@ -456,7 +493,7 @@ impl DebugSession {
         }
         let mut step = DebugSessionStep::default();
         // The program may stand at a breakpoint, or come to one before the debugger pauses it. It does not go on from there then (BREAKPOINT-082).
-        self.is_pause_wanted = self.decision.is_some() || self.has_settings();
+        self.is_pause_wanted = self.decision.is_some() || self.can_go_on_by_itself();
         if self.decision.as_ref().is_some_and(|open| !matches!(open.stage, DecisionStage::GoingOn)) {
             return Ok(step);
         }
@@ -537,8 +574,26 @@ impl DebugSession {
         self.ask(request, AnswerPurpose::SettingBreakpoints { revision: self.breakpoint_revision }, step);
     }
 
-    /// Tells the debugger the breakpoints that have waited for one that has taken effect by now (BREAKPOINT-086).
-    fn tell_released(&mut self, step: &mut DebugSessionStep) {
+    /// Puts the place that the program is to run to among the breakpoints of its file and nowhere else, and tells the debugger what has changed.
+    fn follow_destination(&mut self, step: &mut DebugSessionStep) {
+        let destination = self.destination.as_ref();
+        for (path, file) in &mut self.breakpoints {
+            file.set_destination(destination.filter(|destination| destination.source.path == *path).map(|destination| destination.line));
+        }
+        self.tell_changed(step);
+        self.breakpoints.retain(|_, file| !file.is_empty());
+    }
+
+    /// Forgets the place that the program was to run to, for the debugger too.
+    fn forget_destination(&mut self, step: &mut DebugSessionStep) {
+        if self.destination.take().is_some() {
+            self.follow_destination(step);
+        }
+    }
+
+    /// Tells the debugger the breakpoints of each file of which it has to know something else than it was told, such as those that have waited for one that has
+    /// taken effect by now (BREAKPOINT-086).
+    fn tell_changed(&mut self, step: &mut DebugSessionStep) {
         if self.handover != Handover::Done {
             return;
         }
@@ -762,6 +817,7 @@ impl DebugSession {
                 if pause_count == self.pause_count {
                     self.is_resuming = false;
                     self.asked_to_run_at = None;
+                    self.forget_destination(step);
                 }
                 step.events.push(DebugSessionEvent::CommandRefused { reason: format!("The program could not run on: {message}") });
             }
@@ -851,6 +907,7 @@ impl DebugSession {
         step.events.push(DebugSessionEvent::StateChanged);
         self.forget_pause(step);
         self.early_bindings.clear();
+        self.destination = None;
         if !self.breakpoints.is_empty() {
             self.breakpoints.clear();
             step.events.push(DebugSessionEvent::BreakpointsChanged);
@@ -865,12 +922,17 @@ impl DebugSession {
         self.breakpoints.values().flat_map(FileBreakpoints::all).any(|breakpoint| breakpoint.settings != BreakpointSettings::default())
     }
 
+    /// Returns whether the session has to find out where the program stands when the debugger pauses it at a breakpoint, before it tells of the pause.
+    fn can_go_on_by_itself(&self) -> bool {
+        self.destination.is_some() || self.has_settings()
+    }
+
     /// Takes that the debugger has paused the program. The session tells of it at once, unless the program may go on from there.
     fn take_stop(&mut self, stopped: DebuggerStop, step: &mut DebugSessionStep) {
         self.threads.extend(stopped.thread_id);
         self.drop_decision(step);
         let is_undecided = match stopped.reason {
-            PauseReason::Breakpoint => self.has_settings(),
+            PauseReason::Breakpoint => self.can_go_on_by_itself(),
             PauseReason::Step => self.step_goal.is_some_and(StepGoal::is_way_back),
             PauseReason::Exception | PauseReason::Requested | PauseReason::Entry => false,
         };
@@ -890,6 +952,7 @@ impl DebugSession {
         self.state = DebugSessionState::Paused { reason, thread_id, text };
         step.events.push(DebugSessionEvent::StateChanged);
         self.leave_pause(step);
+        self.forget_destination(step);
         self.elapsed_time = self.asked_to_run_at.take().map(|asked_at| asked_at.elapsed());
         self.should_look_around = should_look_around && matches!(reason, PauseReason::Breakpoint | PauseReason::Step);
         if !self.should_look_around {
@@ -923,14 +986,14 @@ impl DebugSession {
     /// Begins to find out about the breakpoints where the program stands, and returns the number of that decision.
     fn open_decision(&mut self, stopped: DebuggerStop, is_hidden: bool, stage: DecisionStage) -> u64 {
         self.decision_count = self.decision_count.saturating_add(1);
-        self.decision = Some(OpenDecision { number: self.decision_count, stopped, is_hidden, call_count: None, stage });
+        self.decision = Some(OpenDecision { number: self.decision_count, stopped, is_hidden, is_at_destination: false, call_count: None, stage });
         self.decision_count
     }
 
     /// Takes that nothing more is to be found out about the breakpoints where the program stood. What has taken effect by then has.
     fn drop_decision(&mut self, step: &mut DebugSessionStep) {
         if self.decision.take().is_some() {
-            self.tell_released(step);
+            self.tell_changed(step);
         }
     }
 
@@ -974,7 +1037,11 @@ impl DebugSession {
             self.follow_goal(open, false, step);
             return;
         }
+        open.is_at_destination = self.is_at_destination(frames.first());
         let Some((breakpoints, told_condition)) = self.breakpoints_at(frames.first()) else {
+            if open.is_at_destination {
+                open.stopped.reason = PauseReason::Step;
+            }
             self.show_stop(open.stopped, false, step);
             return;
         };
@@ -1001,6 +1068,12 @@ impl DebugSession {
         if let Some(open) = self.decision.take() {
             self.advance_decision(open, step);
         }
+    }
+
+    /// Returns whether `frame` is at the place that the program is to run to.
+    fn is_at_destination(&self, frame: Option<&CallFrame>) -> bool {
+        let place = frame.and_then(|frame| frame.source.as_ref().map(|source| (&source.path, frame.line)));
+        place.is_some_and(|(path, line)| self.breakpoints.values().any(|file| file.is_destination(path, line)))
     }
 
     /// Returns the breakpoints that can be hit where `frame` is, with what the debugger has said of the expression of the only one, or `None` when there is
@@ -1052,7 +1125,7 @@ impl DebugSession {
 
     /// Takes what has come of `finished`: tells it, and pauses the program for the user or lets it go on when the user knows of no pause yet.
     fn finish_decision(&mut self, finished: OpenDecision, step: &mut DebugSessionStep) {
-        let OpenDecision { number, mut stopped, is_hidden, call_count, stage } = finished;
+        let OpenDecision { number, mut stopped, is_hidden, is_at_destination, call_count, stage } = finished;
         let DecisionStage::Deciding(decision) = stage else { return };
         let outcome = decision.into_outcome();
         step.events.extend(outcome.messages.into_iter().map(|text| DebugSessionEvent::BreakpointMessage { text }));
@@ -1060,18 +1133,18 @@ impl DebugSession {
         if outcome.has_hits {
             step.events.push(DebugSessionEvent::BreakpointsChanged);
         }
-        self.tell_released(step);
+        self.tell_changed(step);
         if !is_hidden {
             return;
         }
-        if outcome.should_pause || self.is_pause_wanted {
+        if outcome.should_pause || is_at_destination || self.is_pause_wanted {
             if !outcome.should_pause {
-                stopped.reason = PauseReason::Requested;
+                stopped.reason = if is_at_destination { PauseReason::Step } else { PauseReason::Requested };
             }
             self.show_stop(stopped, false, step);
             return;
         }
-        let mut open = OpenDecision { number, stopped, is_hidden, call_count, stage: DecisionStage::GoingOn };
+        let mut open = OpenDecision { number, stopped, is_hidden, is_at_destination, call_count, stage: DecisionStage::GoingOn };
         match self.step_goal {
             Some(goal) if Some(goal.thread_id()) == open.stopped.thread_id => self.follow_goal(open, true, step),
             Some(goal) => {

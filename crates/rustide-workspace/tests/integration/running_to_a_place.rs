@@ -1,0 +1,235 @@
+//! Integration tests for a [`DebugSession`] whose program runs to a place in the source, with a debugger that answers by itself (DEBUGRUN-120).
+
+use rustide_debug_adapter::{AdapterRequest, BreakpointLine, PauseReason, SourceFile, fixtures::FakeDebugAdapter};
+use rustide_workspace::{
+    BreakpointExpression, BreakpointId, BreakpointSettings, DebugSession, DebugSessionError, DebugSessionState, ExpressionKind, LineBreakpoint, RunDestination,
+    fixtures::plain_breakpoints,
+};
+
+use crate::{
+    breakpoint_settings::{CART, DebuggedCart, LINE, frames_at, is_paused, launch},
+    debug_session::DrivenSession,
+};
+
+/// The line that the program is to run to.
+const PLACE: u32 = 30;
+
+/// The path of a source file without breakpoints.
+const PRICES: &str = "shop/Prices.cs";
+
+/// Returns the place on `line` of the source file at `path`.
+fn place(path: &str, line: u32) -> RunDestination {
+    RunDestination { source: SourceFile { name: path.trim_start_matches("shop/").to_owned(), path: path.to_owned() }, line }
+}
+
+/// Returns `line` as the debugger is told it without a condition.
+fn plain(line: u32) -> BreakpointLine {
+    BreakpointLine { line, condition: None }
+}
+
+/// Starts a program that has come to its breakpoint on [`LINE`], where it is paused.
+fn paused_cart(settings: BreakpointSettings) -> Option<DebuggedCart> {
+    let breakpoints = vec![LineBreakpoint { id: BreakpointId::new(1), line: LINE, settings }];
+    let mut cart = DebuggedCart::start(breakpoints, |fake_adapter| fake_adapter.set_values("total", &["7"]))?;
+    cart.program.pause("breakpoint");
+    cart.driven.drive_until(is_paused).then_some(cart)
+}
+
+/// Lets the paused program of `cart` run to `destination`, and returns whether it runs then.
+fn run_to(cart: &mut DebuggedCart, destination: RunDestination) -> bool {
+    let asked = cart.driven.session.run_to(destination).map(|step| cart.driven.take(step));
+    asked.is_ok() && cart.driven.drive_until(|session| session.state() == &DebugSessionState::Running)
+}
+
+/// Lets the debugger pause the program of `cart` for `reason` on `line`, and returns why the session says that it is paused; `None` when it went on.
+fn come_to(cart: &mut DebuggedCart, line: u32, reason: &str) -> Option<PauseReason> {
+    let resumed_before = cart.resume_count();
+    cart.driven.fake_adapter.set_frames(frames_at(line));
+    cart.program.pause(reason);
+    let DebuggedCart { driven, program } = cart;
+    let resume_count = || program.requests().iter().filter(|request| matches!(request, AdapterRequest::Resume { .. })).count();
+    driven.drive_until(|session| is_paused(session) || resume_count() > resumed_before);
+    pause_reason(&driven.session)
+}
+
+/// Returns what the debugger was told for [`CART`], one time after the other, once it was told `count` times.
+fn told_times(cart: &DebuggedCart, count: usize) -> Vec<Vec<BreakpointLine>> {
+    cart.driven.fake_adapter.wait_until(|| cart.told().len() >= count);
+    cart.told()
+}
+
+/// Returns why the program of `session` is paused, when it is.
+fn pause_reason(session: &DebugSession) -> Option<PauseReason> {
+    if let DebugSessionState::Paused { reason, .. } = session.state() { Some(*reason) } else { None }
+}
+
+/// Covers DEBUGRUN-120: the debugger is told the place beside the breakpoints and before the program runs on, the pause there is one of a step, and the place
+/// is taken away again. The session never lists it among the breakpoints.
+#[test]
+fn run_to_when_the_program_comes_to_the_place_should_pause_as_a_step_and_forget_the_place() {
+    // Arrange
+    let mut cart = paused_cart(BreakpointSettings::default()).expect("the program comes to its breakpoint");
+
+    // Act
+    let has_run = run_to(&mut cart, place(CART, PLACE));
+    let lines_on_the_way: Vec<u32> = cart.driven.session.breakpoints_of(CART).iter().map(|breakpoint| breakpoint.line).collect();
+    let reason = come_to(&mut cart, PLACE, "breakpoint");
+
+    // Assert
+    assert_eq!((has_run, reason), (true, Some(PauseReason::Step)));
+    assert_eq!(told_times(&cart, 3), [vec![plain(LINE)], vec![plain(LINE), plain(PLACE)], vec![plain(LINE)]]);
+    assert_eq!(lines_on_the_way, [LINE]);
+    assert_eq!(cart.driven.session.hit_count(BreakpointId::new(1)), 1, "only the first pause was at the breakpoint");
+    assert!(cart.driven.session.elapsed_time().is_some(), "the time from Run To Cursor to the pause is known (DEBUGRUN-042)");
+    let requests = cart.program.requests();
+    let resumed_at = requests.iter().position(|request| matches!(request, AdapterRequest::Resume { .. }));
+    let is_place = |request: &AdapterRequest| matches!(request, AdapterRequest::SetBreakpoints { breakpoints, .. } if breakpoints.contains(&plain(PLACE)));
+    assert!(requests.iter().position(is_place) < resumed_at, "requests: {requests:?}");
+}
+
+/// Covers DEBUGRUN-120: a pause elsewhere, whatever its reason, takes the place away, and is told with its own reason.
+#[test]
+fn run_to_when_the_program_pauses_elsewhere_should_forget_the_place() {
+    let cases = [("breakpoint", LINE, PauseReason::Breakpoint), ("exception", 25, PauseReason::Exception), ("pause", 25, PauseReason::Requested)];
+
+    for (said, line, expected) in cases {
+        // Arrange
+        let mut cart = paused_cart(BreakpointSettings::default()).expect("the program comes to its breakpoint");
+        let has_run = run_to(&mut cart, place(CART, PLACE));
+
+        // Act
+        let reason = come_to(&mut cart, line, said);
+
+        // Assert
+        assert_eq!((has_run, reason), (true, Some(expected)), "the debugger said {said}");
+        assert_eq!(told_times(&cart, 3).last(), Some(&vec![plain(LINE)]), "the debugger said {said}");
+    }
+}
+
+/// Covers DEBUGRUN-120: a breakpoint on the way whose condition does not hold lets the program go on, and the place stays.
+#[test]
+fn run_to_when_a_breakpoint_on_the_way_goes_on_should_keep_the_place() {
+    // Arrange
+    let expression = BreakpointExpression::new(ExpressionKind::HasChanged, "total".to_owned()).ok();
+    let mut cart = paused_cart(BreakpointSettings { expression, ..BreakpointSettings::default() }).expect("an expression has changed at first");
+    let has_run = run_to(&mut cart, place(CART, PLACE));
+
+    // Act
+    let on_the_way = come_to(&mut cart, LINE, "breakpoint");
+    let at_the_place = come_to(&mut cart, PLACE, "breakpoint");
+
+    // Assert
+    assert_eq!((has_run, on_the_way, at_the_place), (true, None, Some(PauseReason::Step)));
+}
+
+/// Covers DEBUGRUN-120: a breakpoint of the user on the line of the place keeps its behavior: the program pauses for it when it holds, and for the place when
+/// it does not. The debugger evaluates no condition there, since the program has to pause either way.
+#[test]
+fn run_to_when_a_breakpoint_is_on_the_line_should_pause_for_it_or_for_the_place() {
+    for (value, expected, hit_count) in [("true", PauseReason::Breakpoint, 2), ("false", PauseReason::Step, 1)] {
+        // Arrange
+        let expression = BreakpointExpression::new(ExpressionKind::IsTrue, "isFull".to_owned()).ok();
+        let mut cart = paused_cart(BreakpointSettings { expression, ..BreakpointSettings::default() }).expect("the debugger says that it holds");
+        cart.driven.fake_adapter.set_values("isFull", &[value]);
+        let has_run = run_to(&mut cart, place(CART, LINE));
+
+        // Act
+        let reason = come_to(&mut cart, LINE, "breakpoint");
+
+        // Assert
+        assert_eq!((has_run, reason), (true, Some(expected)), "value: {value}");
+        assert_eq!(cart.driven.session.hit_count(BreakpointId::new(1)), hit_count, "value: {value}");
+        let with_condition = vec![BreakpointLine { line: LINE, condition: Some("isFull".to_owned()) }];
+        assert_eq!(told_times(&cart, 3), [with_condition.clone(), vec![plain(LINE)], with_condition], "value: {value}");
+    }
+}
+
+/// Covers DEBUGRUN-120: a file without breakpoints has none again afterwards, for the debugger as for the session, and changes of the user on the way keep the
+/// place.
+#[test]
+fn run_to_when_the_file_has_no_breakpoints_should_leave_none_there() {
+    // Arrange
+    let mut cart = paused_cart(BreakpointSettings::default()).expect("the program comes to its breakpoint");
+    let source = SourceFile { name: "Prices.cs".to_owned(), path: PRICES.to_owned() };
+    let has_run = run_to(&mut cart, place(PRICES, PLACE));
+    let files_on_the_way = cart.driven.session.breakpoints().count();
+
+    // Act
+    for breakpoints in [plain_breakpoints([7]), Vec::new()] {
+        let set = cart.driven.session.set_breakpoints(source.clone(), breakpoints);
+        cart.driven.take(set);
+    }
+    let reason = come_to(&mut cart, LINE, "breakpoint");
+
+    // Assert
+    assert_eq!(reason, Some(PauseReason::Breakpoint));
+    assert_eq!((has_run, files_on_the_way, cart.driven.session.breakpoints().count()), (true, 1, 1));
+    let told = |request| if let AdapterRequest::SetBreakpoints { source, breakpoints } = request { Some((source.path, breakpoints)) } else { None };
+    let of_prices = || -> Vec<Vec<BreakpointLine>> {
+        cart.program.requests().into_iter().filter_map(told).filter(|(path, _)| path == PRICES).map(|(_, breakpoints)| breakpoints).collect()
+    };
+    cart.driven.fake_adapter.wait_until(|| of_prices().len() >= 4);
+    assert_eq!(of_prices(), [vec![plain(PLACE)], vec![plain(7), plain(PLACE)], vec![plain(PLACE)], Vec::new()]);
+}
+
+/// Covers DEBUGRUN-120: a debugger that refuses to let the program run on leaves it paused, and the place is forgotten.
+#[test]
+fn run_to_when_the_debugger_refuses_should_stay_paused_and_forget_the_place() {
+    // Arrange
+    let mut cart = paused_cart(BreakpointSettings::default()).expect("the program comes to its breakpoint");
+    cart.driven.fake_adapter.refuse("continue", "not now");
+
+    // Act
+    let asked = cart.driven.session.run_to(place(CART, PLACE)).map(|step| cart.driven.take(step));
+    let has_refused = cart.driven.drive_until(|session| !session.is_resuming());
+
+    // Assert
+    assert_eq!((asked, has_refused, pause_reason(&cart.driven.session)), (Ok(()), true, Some(PauseReason::Breakpoint)));
+    assert_eq!(told_times(&cart, 3).last(), Some(&vec![plain(LINE)]));
+}
+
+/// Covers DEBUGRUN-120: a program that runs, or whose session has ended, cannot be sent to a place, and the debugger is told nothing.
+#[test]
+fn run_to_when_the_program_is_not_paused_should_fail_and_change_nothing() {
+    // Arrange
+    let mut cart = DebuggedCart::start(plain_breakpoints([LINE]), |_| {}).expect("the program runs");
+
+    // Act
+    let while_running = cart.driven.session.run_to(place(CART, PLACE)).map(drop);
+    let stopped = cart.driven.session.stop();
+    cart.driven.take(stopped);
+    let after_the_end = cart.driven.session.run_to(place(CART, PLACE)).map(drop);
+    let set_after_the_end = cart.driven.session.set_destination(place(CART, PLACE));
+
+    // Assert
+    assert_eq!(while_running, Err(DebugSessionError::NotPaused { state: DebugSessionState::Running }));
+    assert!(matches!(after_the_end, Err(DebugSessionError::NotPaused { .. })), "{after_the_end:?}");
+    assert!(set_after_the_end.pending.is_empty());
+    assert_eq!(cart.told(), [[plain(LINE)]]);
+}
+
+/// Covers DEBUGRUN-120: a place that is set while the debugger is being started is told before the program runs, and the program pauses there.
+#[test]
+fn set_destination_when_the_program_does_not_run_yet_should_pause_it_there() {
+    // Arrange
+    let fake_adapter = FakeDebugAdapter::answering();
+    fake_adapter.set_frames(frames_at(PLACE));
+    let client = fake_adapter.client();
+    let program = fake_adapter.next_program().expect("the client starts its debugger");
+    let mut driven = DrivenSession::start(fake_adapter, client, launch());
+
+    // Act
+    let set = driven.session.set_destination(place(CART, PLACE));
+    driven.take(set);
+    let has_started = driven.drive_until(|session| session.state() == &DebugSessionState::Running);
+    program.pause("breakpoint");
+    let has_paused = driven.drive_until(is_paused);
+
+    // Assert
+    assert_eq!((has_started, has_paused, pause_reason(&driven.session)), (true, true, Some(PauseReason::Step)));
+    let requests = program.requests();
+    let told_at = requests.iter().position(|request| matches!(request, AdapterRequest::SetBreakpoints { breakpoints, .. } if breakpoints == &[plain(PLACE)]));
+    let begun_at = requests.iter().position(|request| matches!(request, AdapterRequest::ConfigurationDone));
+    assert!(told_at.is_some() && told_at < begun_at, "requests: {requests:?}");
+    assert_eq!(driven.session.breakpoints().count(), 0);
+}

@@ -16,10 +16,10 @@ use serde_json::{Value, json};
 use crate::debug_session::DrivenSession;
 
 /// The path of the source file of these tests.
-const CART: &str = "shop/Cart.cs";
+pub(crate) const CART: &str = "shop/Cart.cs";
 
 /// The line of the breakpoint that most tests are about.
-const LINE: u32 = 22;
+pub(crate) const LINE: u32 = 22;
 
 /// Its identifier.
 const FIRST: BreakpointId = BreakpointId::new(1);
@@ -28,32 +28,23 @@ const FIRST: BreakpointId = BreakpointId::new(1);
 const SECOND: BreakpointId = BreakpointId::new(2);
 
 /// A running program whose session has breakpoints.
-struct DebuggedCart {
+pub(crate) struct DebuggedCart {
     /// The session.
-    driven: DrivenSession,
+    pub(crate) driven: DrivenSession,
     /// The program.
-    program: FakeDebuggedProgram,
+    pub(crate) program: FakeDebuggedProgram,
 }
 
 impl DebuggedCart {
     /// Starts a program with `breakpoints` in [`CART`] and with the debugger that `prepare` has said more to, and lets it run until the debugger was told
     /// them. The program is in the function `Total` on [`LINE`] whenever it pauses.
-    fn start(breakpoints: Vec<LineBreakpoint>, prepare: impl FnOnce(&FakeDebugAdapter)) -> Option<Self> {
+    pub(crate) fn start(breakpoints: Vec<LineBreakpoint>, prepare: impl FnOnce(&FakeDebugAdapter)) -> Option<Self> {
         let fake_adapter = FakeDebugAdapter::answering();
         fake_adapter.set_frames(frames_at(LINE));
         prepare(&fake_adapter);
         let client = fake_adapter.client();
         let program = fake_adapter.next_program()?;
-        let launch = LaunchRequest {
-            program: "Shop.App.dll".to_owned(),
-            arguments: Vec::new(),
-            working_directory: "shop".to_owned(),
-            environment: BTreeMap::new(),
-            should_stop_at_entry: false,
-            is_limited_to_user_code: true,
-            should_step_over_properties: true,
-        };
-        let mut driven = DrivenSession::start(fake_adapter, client, launch);
+        let mut driven = DrivenSession::start(fake_adapter, client, launch());
         let set = driven.session.set_breakpoints(SourceFile { name: "Cart.cs".to_owned(), path: CART.to_owned() }, breakpoints);
         driven.take(set);
         let is_ready = |session: &DebugSession| {
@@ -106,7 +97,7 @@ impl DebuggedCart {
     }
 
     /// Returns how often the debugger was asked to let the program run on.
-    fn resume_count(&self) -> usize {
+    pub(crate) fn resume_count(&self) -> usize {
         resume_count_of(&self.program)
     }
 
@@ -124,14 +115,27 @@ impl DebuggedCart {
     }
 
     /// Returns what the debugger was told for [`CART`], one time after the other.
-    fn told(&self) -> Vec<Vec<BreakpointLine>> {
+    pub(crate) fn told(&self) -> Vec<Vec<BreakpointLine>> {
         let told = |request| if let AdapterRequest::SetBreakpoints { breakpoints, .. } = request { Some(breakpoints) } else { None };
         self.program.requests().into_iter().filter_map(told).collect()
     }
 }
 
+/// Returns the program that these tests debug.
+pub(crate) fn launch() -> LaunchRequest {
+    LaunchRequest {
+        program: "Shop.App.dll".to_owned(),
+        arguments: Vec::new(),
+        working_directory: "shop".to_owned(),
+        environment: BTreeMap::new(),
+        should_stop_at_entry: false,
+        is_limited_to_user_code: true,
+        should_step_over_properties: true,
+    }
+}
+
 /// Returns the frames of a program that is on `line` of the function `Total`, which `Main` has called.
-fn frames_at(line: u32) -> Vec<Value> {
+pub(crate) fn frames_at(line: u32) -> Vec<Value> {
     let frame = |id: u32, name: &str, frame_line: u32| {
         let source = json!({ "name": "Cart.cs", "path": CART });
         json!({ "id": id, "name": name, "line": frame_line, "column": 9, "source": source })
@@ -140,7 +144,7 @@ fn frames_at(line: u32) -> Vec<Value> {
 }
 
 /// Returns whether the program of `session` is paused, as far as the session tells.
-fn is_paused(session: &DebugSession) -> bool {
+pub(crate) fn is_paused(session: &DebugSession) -> bool {
     matches!(session.state(), DebugSessionState::Paused { .. })
 }
 

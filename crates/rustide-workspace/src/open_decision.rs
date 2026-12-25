@@ -13,6 +13,8 @@ pub(crate) struct OpenDecision {
     pub(crate) stopped: DebuggerStop,
     /// Whether the session does not tell of the pause, because the program may go on.
     pub(crate) is_hidden: bool,
+    /// Whether the program stands at the place that it was to run to, where it pauses whatever the breakpoints say (DEBUGRUN-120).
+    pub(crate) is_at_destination: bool,
     /// How many calls are on the call stack of the thread that paused, as far as the debugger told.
     pub(crate) call_count: Option<u64>,
     /// How far it has come.

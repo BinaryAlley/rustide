@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use rustide_debug_adapter::{DebugAdapterClient, DebugAdapterLaunchOptions, PauseReason, SourceFile, fixtures::FakeDebugAdapter};
 use rustide_workspace::{
     BreakpointAction, BreakpointExpression, BreakpointId, BreakpointMessage, BreakpointPart, BreakpointSettings, DebugSession, DebugSessionEvent,
-    DebugSessionState, DebugStepKind, ExpressionKind, HitComparison, HitCondition, LineBreakpoint, PausedFrames,
+    DebugSessionState, DebugStepKind, ExpressionKind, HitComparison, HitCondition, LineBreakpoint, PausedFrames, RunDestination,
 };
 use tempfile::TempDir;
 
@@ -54,7 +54,7 @@ const FIRST: BreakpointId = BreakpointId::new(1);
 const SECOND: BreakpointId = BreakpointId::new(2);
 
 /// The built program.
-struct BuiltProgram {
+pub(crate) struct BuiltProgram {
     /// The folder with it.
     folder: TempDir,
     /// The source file.
@@ -66,17 +66,31 @@ struct BuiltProgram {
 impl BuiltProgram {
     /// Builds [`PROGRAM`].
     fn new() -> Result<Self, String> {
+        Self::of(PROGRAM)
+    }
+
+    /// Builds the program with the source `text`.
+    pub(crate) fn of(text: &str) -> Result<Self, String> {
         let folder = tempfile::tempdir().map_err(|error| error.to_string())?;
-        let (source, assembly) = build_program_of(PROGRAM, folder.path())?;
+        let (source, assembly) = build_program_of(text, folder.path())?;
         Ok(Self { folder, source, assembly })
     }
 
+    /// Returns the source file as a session is told it.
+    fn source_file(&self) -> SourceFile {
+        SourceFile { name: "Program.cs".to_owned(), path: self.source.to_string_lossy().into_owned() }
+    }
+
+    /// Returns the place on `line` of the source file.
+    pub(crate) fn destination(&self, line: u32) -> RunDestination {
+        RunDestination { source: self.source_file(), line }
+    }
+
     /// Starts a session of the program with `breakpoints`.
-    fn start(&self, breakpoints: Vec<LineBreakpoint>) -> DrivenSession {
+    pub(crate) fn start(&self, breakpoints: Vec<LineBreakpoint>) -> DrivenSession {
         let client = DebugAdapterClient::start(DebugAdapterLaunchOptions::from_environment());
         let mut driven = DrivenSession::start(FakeDebugAdapter::default(), client, launch_of(self.folder.path(), &self.assembly, &[]));
-        let source = SourceFile { name: "Program.cs".to_owned(), path: self.source.to_string_lossy().into_owned() };
-        let set = driven.session.set_breakpoints(source, breakpoints);
+        let set = driven.session.set_breakpoints(self.source_file(), breakpoints);
         driven.take(set);
         driven
     }
@@ -99,7 +113,7 @@ fn messages(driven: &DrivenSession) -> Vec<&str> {
 }
 
 /// Lets the program of `driven` run on after each pause until it has ended, and returns whether it did.
-fn run_to_the_end(driven: &mut DrivenSession) -> bool {
+pub(crate) fn run_to_the_end(driven: &mut DrivenSession) -> bool {
     let has_ended = |session: &DebugSession| matches!(session.state(), DebugSessionState::Ended(_));
     let is_paused = |session: &DebugSession| matches!(session.state(), DebugSessionState::Paused { .. });
     while driven.drive_until(|session| has_ended(session) || (is_paused(session) && !session.is_resuming())) {
