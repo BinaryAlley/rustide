@@ -8,9 +8,9 @@ use rustide_process_diagnostics::{HeapBlock, ObjectAddress, ToldHeap, ToldRoot, 
 use crate::{
     HeapStaticField, MemorySnapshotError,
     heap_types::TypeNumbers,
-    in_one_line,
     kept_heap::{KeptLinks, KeptObjects},
     memory_watch::MemoryWatch,
+    shown_program_name,
     snapshot_work::SnapshotWork,
 };
 
@@ -118,7 +118,7 @@ impl ArrivedLinks {
         let kind = if field.is_of_thread { RootKind::ThreadStaticField } else { RootKind::StaticField };
         let number = u32::try_from(self.static_fields.len()).unwrap_or(u32::MAX);
         if self.push_root(field.object, numbering.object_at(field.object.get()), kind, number) {
-            self.static_fields.push(HeapStaticField { name: in_one_line(&field.name), type_number: type_numbers.find(field.type_id) });
+            self.static_fields.push(HeapStaticField { name: shown_program_name(&field.name), type_number: type_numbers.find(field.type_id) });
         }
     }
 

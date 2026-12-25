@@ -77,7 +77,7 @@ fn list_programs_when_some_were_started_with_dotnet_should_name_them_by_their_fi
         })
         .collect();
     names.sort_unstable();
-    assert_eq!(names, [(1, "Shop.dll"), (2, "Bakery.dll"), (3, "Two lines.dll")]);
+    assert_eq!(names, [(1, "Shop.dll"), (2, "Bakery.dll"), (3, "Two\u{FFFD}lines.dll")]);
     assert!(matches!(events.first(), Some(ProgramListingEvent::Listed(programs)) if programs.len() == 6), "{events:?}");
 }
 

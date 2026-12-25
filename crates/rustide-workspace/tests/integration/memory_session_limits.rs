@@ -222,7 +222,7 @@ fn take_snapshot_when_roots_lead_into_objects_or_nowhere_should_link_or_count_th
     let roots = heap.roots_of(array).expect("the roots are known");
     assert_eq!(roots.iter().map(|root| root.kind).collect::<Vec<_>>(), [RootKind::LocalVariable, RootKind::StaticField]);
     let field = roots.iter().find_map(|root| heap.static_field_of(root)).expect("the static field is there");
-    assert_eq!((field.name.as_str(), field.type_number), ("two lines", None));
+    assert_eq!((field.name.as_str(), field.type_number), ("two\u{FFFD}lines", None));
     assert_eq!(heap.unknown_address_count(), Some(3));
     let paths = heap.what_holds(array, &AnalysisProgress::default()).expect("the dominators are known");
     assert_eq!(paths.ways.first(), Some(&Vec::new()));

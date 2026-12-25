@@ -3,8 +3,7 @@
 use std::ops::Range;
 
 use rustide_editor::{EditorSettings, shown_characters};
-
-use crate::asked_question::is_disguising;
+use rustide_text::disguises;
 
 /// The most columns of a line that are drawn. Lines that are longer were not written by people.
 const MOST_COLUMNS: usize = 2_000;
@@ -34,7 +33,7 @@ impl ComparisonLine {
                 shown.text.push(ELLIPSIS);
                 break;
             }
-            let glyph = if is_disguising(character.glyph) { REPLACEMENT } else { character.glyph };
+            let glyph = if disguises(character.glyph) { REPLACEMENT } else { character.glyph };
             shown.text.extend((0..character.count).map(|_| glyph));
         }
         shown.places.push((line.len(), shown.text.len()));

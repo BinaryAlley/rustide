@@ -5,7 +5,7 @@ use std::{process, sync::Arc, thread};
 use async_channel::{Receiver, Sender};
 use parking_lot::Mutex;
 
-use crate::{ProfiledProgram, in_one_line, memory_profiler::ProfilerCore, memory_tools::MemoryTools};
+use crate::{ProfiledProgram, memory_profiler::ProfilerCore, memory_tools::MemoryTools, shown_program_name};
 
 /// How many runtimes are asked for the names of their programs at the same time. Each has a second to answer.
 const ASKING_THREAD_COUNT: usize = 4;
@@ -78,7 +78,7 @@ fn list(core: &ProfilerCore, is_left_out: impl Fn(u32) -> bool, events: &Sender<
     let mut programs: Vec<_> = running
         .into_iter()
         .filter(|program| !is_own(program.process_id))
-        .map(|program| ProfiledProgram { process_id: program.process_id, name: in_one_line(&program.name), start: Some(program.start) })
+        .map(|program| ProfiledProgram { process_id: program.process_id, name: shown_program_name(&program.name), start: Some(program.start) })
         .collect();
     programs.sort_by_cached_key(|program| (program.name.to_lowercase(), program.process_id));
     let has_general_name = |program: &&ProfiledProgram| GENERAL_NAMES.iter().any(|name| program.name.eq_ignore_ascii_case(name));
@@ -104,7 +104,7 @@ fn ask_for_names(tools: &MemoryTools, waiting: &Mutex<impl Iterator<Item = u32>>
         let Some(process_id) = next else { return };
         let file = (tools.entry_assembly)(process_id).unwrap_or_default();
         // The path is one of the system on which the program runs, which can be in a container.
-        let name = in_one_line(file.rsplit(['/', '\\']).next().unwrap_or_default());
+        let name = shown_program_name(file.rsplit(['/', '\\']).next().unwrap_or_default());
         if !name.is_empty() {
             send(events, ProgramListingEvent::Named { process_id, name });
         }

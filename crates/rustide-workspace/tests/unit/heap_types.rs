@@ -28,7 +28,7 @@ fn into_parts_when_types_were_seen_in_any_order_should_give_each_one_number_and_
     // Assert
     assert_eq!(numbers, [Ok(1), Ok(0), Ok(1), Ok(2)]);
     let names: Vec<_> = types.iter().map(|kind| (kind.id.get(), kind.name.as_deref(), kind.is_array)).collect();
-    assert_eq!(names, [(7, Some("Before"), true), (9, Some("New line"), true), (8, None, false)]);
+    assert_eq!(names, [(7, Some("Before"), true), (9, Some("New\u{FFFD}\u{FFFD}line"), true), (8, None, false)]);
     assert_eq!((found.find(RuntimeTypeId::new(9)), found.find(RuntimeTypeId::new(1))), (Some(TypeNumber::new(1)), None));
 }
 

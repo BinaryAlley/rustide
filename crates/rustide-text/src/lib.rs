@@ -38,7 +38,7 @@ pub use line_index::LineIndex;
 pub use reversible_edits::{ReversibleEdits, apply_edits};
 pub use text_buffer::TextBuffer;
 pub use text_change::TextChange;
-pub use text_direction::turns_direction;
+pub use text_direction::{disguises, turns_direction};
 pub use text_edit::TextEdit;
 pub use text_encoding::{DecodedText, TextEncoding};
 pub use text_position::TextPosition;

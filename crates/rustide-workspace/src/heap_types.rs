@@ -5,7 +5,7 @@ use std::collections::{HashMap, hash_map::Entry};
 use rustide_heap_snapshot::{HeapSnapshotError, MAXIMUM_TYPE_COUNT, SnapshotPart, TypeNumber};
 use rustide_process_diagnostics::{RuntimeTypeId, ToldType};
 
-use crate::{HeapType, in_one_line};
+use crate::{HeapType, shown_program_name};
 
 /// The types of a snapshot while it is read. Each gets the next number when it is first seen, with an object or with its name.
 #[derive(Debug, Default)]
@@ -52,7 +52,7 @@ impl HeapTypes {
     pub(crate) fn tell(&mut self, told: &ToldType) -> Result<(), HeapSnapshotError> {
         let number = self.number_of(told.id)?;
         if let Some(known) = usize::try_from(number).ok().and_then(|place| self.types.get_mut(place)) {
-            let name = Some(in_one_line(&told.name)).filter(|name| !name.is_empty()).or_else(|| known.name.take());
+            let name = Some(shown_program_name(&told.name)).filter(|name| !name.is_empty()).or_else(|| known.name.take());
             *known = HeapType { id: told.id, name, is_array: told.is_array, is_delegate: told.is_delegate, has_finalizer: told.has_finalizer };
         }
         Ok(())
