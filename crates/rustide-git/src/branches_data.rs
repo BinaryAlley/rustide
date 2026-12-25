@@ -57,7 +57,7 @@ impl BranchesData {
     pub(crate) fn branches_json(&self, snapshot: Option<&RepositorySnapshot>, part: StatePart) -> Value {
         let branches = self.branches();
         let start = part.start();
-        let listed: Vec<Value> = branches.iter().skip(start).take(part.count()).map(|branch| branch_json(branch, snapshot)).collect();
+        let listed = part.read_items(branches.iter().skip(start).map(|branch| branch_json(branch, snapshot)));
         json!({
             "branchCount": branches.len(),
             "firstBranch": start,

@@ -2348,12 +2348,8 @@ impl GitRepositoryWindow {
     fn tags_json(&self, part: StatePart, app: &App) -> serde_json::Value {
         let service = self.service.read(app);
         let tags = service.state().snapshot().map_or(&[][..], |snapshot| snapshot.tags.as_slice());
-        let list: Vec<serde_json::Value> = tags
-            .iter()
-            .skip(part.start())
-            .take(part.count())
-            .map(|tag| serde_json::json!({ "name": tag.name, "commit": tag.commit, "message": tag.message }))
-            .collect();
+        let listed = tags.iter().skip(part.start());
+        let list = part.read_items(listed.map(|tag| serde_json::json!({ "name": tag.name, "commit": tag.commit, "message": tag.message })));
         serde_json::json!({ "tags": list, "tagCount": tags.len(), "firstTag": part.start() })
     }
 
@@ -2373,36 +2369,31 @@ impl GitRepositoryWindow {
         if end > count && self.has_more && !self.is_loading_history {
             let _is_sent = self.request_sender.try_send(WindowRequest::LoadMore).is_ok();
         }
-        let commits: Vec<serde_json::Value> = shown
-            .iter()
-            .skip(part.start())
-            .take(part.count())
-            .filter_map(|index| self.commits.get(*index).map(|commit| (*index, commit)))
-            .map(|(index, commit)| {
-                let labels: Vec<serde_json::Value> = self
-                    .labels_for(&commit.id)
-                    .iter()
-                    .map(|label| serde_json::json!({ "kind": label.kind.name(), "name": label.name, "tooltip": label.tooltip() }))
-                    .collect();
-                let color = self.graph.get(index).map_or(0, |row| row.node_color);
-                serde_json::json!({
-                    "id": commit.id,
-                    "parents": commit.parents,
-                    "labels": labels,
-                    "message": commit.message,
-                    "author": { "name": commit.author.name, "email": commit.author.email },
-                    "committer": { "name": commit.committer.name, "email": commit.committer.email },
-                    "date": commit.author_date,
-                    "committerDate": commit.committer_date,
-                    "isOutgoing": commit.is_outgoing,
-                    "isIncoming": commit.is_incoming,
-                    "isMerge": commit.is_merge(),
-                    "isSelected": self.selected_commit.as_deref() == Some(commit.id.as_str()),
-                    "isDetails": self.details_commit.as_deref() == Some(commit.id.as_str()),
-                    "graphColor": GRAPH_COLOR_NAMES.get(color).copied().unwrap_or("first"),
-                })
+        let asked_for = shown.iter().skip(part.start()).take(part.count());
+        let commits = part.read_items(asked_for.filter_map(|index| self.commits.get(*index).map(|commit| (*index, commit))).map(|(index, commit)| {
+            let labels: Vec<serde_json::Value> = self
+                .labels_for(&commit.id)
+                .iter()
+                .map(|label| serde_json::json!({ "kind": label.kind.name(), "name": label.name, "tooltip": label.tooltip() }))
+                .collect();
+            let color = self.graph.get(index).map_or(0, |row| row.node_color);
+            serde_json::json!({
+                "id": commit.id,
+                "parents": commit.parents,
+                "labels": labels,
+                "message": commit.message,
+                "author": { "name": commit.author.name, "email": commit.author.email },
+                "committer": { "name": commit.committer.name, "email": commit.committer.email },
+                "date": commit.author_date,
+                "committerDate": commit.committer_date,
+                "isOutgoing": commit.is_outgoing,
+                "isIncoming": commit.is_incoming,
+                "isMerge": commit.is_merge(),
+                "isSelected": self.selected_commit.as_deref() == Some(commit.id.as_str()),
+                "isDetails": self.details_commit.as_deref() == Some(commit.id.as_str()),
+                "graphColor": GRAPH_COLOR_NAMES.get(color).copied().unwrap_or("first"),
             })
-            .collect();
+        }));
         let (incoming, outgoing) = self.band_counts(app);
         let names = self.shown_names(app);
         let names_label = if names.len() > 1 { "Branches / Tags:" } else { "Branch / Tag:" };

@@ -3643,7 +3643,7 @@ impl GitService {
     fn stashes_json(&self, part: StatePart) -> Value {
         let snapshot = self.state.snapshot();
         let stashes = snapshot.map_or(&[][..], |snapshot| &snapshot.stashes);
-        let listed: Vec<Value> = stashes.iter().skip(part.start()).take(part.count()).map(Stash::to_json).collect();
+        let listed = part.read_items(stashes.iter().skip(part.start()).map(Stash::to_json));
         let details = self.viewed_stash.as_ref().filter(|viewed| snapshot.is_some_and(|snapshot| snapshot.top_folder == viewed.top_folder)).map(|viewed| {
             let place = snapshot
                 .and_then(|snapshot| snapshot.stashes.iter().position(|stash| stash.id == viewed.stash.id))

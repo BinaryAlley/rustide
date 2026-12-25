@@ -197,7 +197,7 @@ impl ErrorListService {
         let rows = self.rows(app);
         let snapshot = rows.snapshot();
         let positions = (part.start()..rows.row_count()).take(part.count());
-        let entries: Vec<Value> = positions.filter_map(|position| rows.entry_at(position)).map(|listed| self.entry_state(listed)).collect();
+        let entries = part.read_items(positions.filter_map(|position| rows.entry_at(position)).map(|listed| self.entry_state(listed)));
         json!({
             "entries": entries,
             "entryCount": rows.row_count(),

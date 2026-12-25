@@ -225,6 +225,7 @@ mod solution_explorer_provider;
 mod solution_service;
 mod splitter_drag;
 mod splitter_share;
+mod state_item;
 mod state_part;
 mod state_registry;
 mod statement_highlighting;

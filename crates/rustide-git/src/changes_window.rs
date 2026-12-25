@@ -1225,32 +1225,22 @@ impl GitChangesWindow {
             };
         let shown_stashes: &[Stash] = if self.view.is_stashes_expanded() { stashes } else { &[] };
         let row_count: usize = tree_rows.iter().map(Vec::len).sum::<usize>() + shown_stashes.len();
-        let mut rows = Vec::new();
-        let start = part.start();
-        let end = start.saturating_add(part.count());
-        let mut offset: usize = 0;
-        if let Some(trees) = trees {
-            for section in TREE_SECTIONS {
-                let Some(section_rows) = tree_rows.get(section_index(section)) else { continue };
-                let section_start = offset;
-                offset = offset.saturating_add(section_rows.len());
-                if part.count() == 0 || start >= offset || end <= section_start {
-                    continue;
-                }
-                let from = start.saturating_sub(section_start);
-                let until = end.min(offset).saturating_sub(section_start);
-                for row in section_rows.get(from..until).unwrap_or_default() {
-                    rows.push(row_state(section, *row, &self.view, trees));
-                }
-            }
-        }
-        let stash_start = offset;
-        for (index, stash) in shown_stashes.iter().enumerate() {
-            let position = stash_start.saturating_add(index);
-            if part.count() == 0 || position < start || position >= end {
-                continue;
-            }
-            rows.push(serde_json::json!({
+        // How many rows of the part's start are before the section that is looked at.
+        let mut left_out = part.start();
+        let mut from_start = |length: usize| {
+            let first = left_out.min(length);
+            left_out = left_out.saturating_sub(length);
+            first
+        };
+        let sections: Vec<(ChangeSection, &[VisibleNode])> = TREE_SECTIONS
+            .into_iter()
+            .filter_map(|section| tree_rows.get(section_index(section)).map(|rows| (section, rows.get(from_start(rows.len())..).unwrap_or_default())))
+            .collect();
+        let of_trees = trees
+            .into_iter()
+            .flat_map(|shown| sections.iter().flat_map(move |(section, rows)| rows.iter().map(move |row| row_state(*section, *row, &self.view, shown))));
+        let of_stashes = shown_stashes.iter().skip(from_start(shown_stashes.len())).map(|stash| {
+            serde_json::json!({
                 "section": "stashes",
                 "kind": "stash",
                 "name": stash.first_line(),
@@ -1261,9 +1251,9 @@ impl GitChangesWindow {
                 "conflict": null,
                 "isExpanded": false,
                 "isSelected": self.selected_stash.as_deref() == Some(stash.id.as_str()),
-            }));
-        }
-        (row_count, rows)
+            })
+        });
+        (row_count, part.read_items(of_trees.chain(of_stashes)))
     }
 
     /// Returns the state of `info` as automation shows it.

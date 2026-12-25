@@ -176,7 +176,7 @@ impl UndoService {
             "history": target.map(|owner| owner.to_json()),
             "stepCount": step_count,
             "firstStep": part.start(),
-            "steps": names.iter().map(|name| json!({ "name": name.as_ref() })).collect::<Vec<Value>>(),
+            "steps": part.read_items(names.iter().map(|name| json!({ "name": name.as_ref() }))),
             "isListOpen": self.is_list_open(direction),
             "selectedCount": self.selected_count(direction),
             "countLine": self.count_line(direction),

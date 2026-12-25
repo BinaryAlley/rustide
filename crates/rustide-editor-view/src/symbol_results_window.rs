@@ -252,22 +252,20 @@ impl Render for SymbolResultsWindow {
 
 /// Returns the places of `part` as the state shows them. Only these are looked at, however many places there are (GODEF-014).
 fn locations_state(results: &SymbolResults, part: StatePart) -> Vec<Value> {
-    let places = results.entries().iter().enumerate().skip(part.start()).take(part.count());
-    places
-        .map(|(index, entry)| {
-            let code_parts = entry.code_parts.iter().map(|code| json!({ "text": code.text, "classification": code.classification.map(Classification::name) }));
-            json!({
-                "code": entry.code,
-                "codeParts": code_parts.collect::<Vec<Value>>(),
-                "file": entry.file_name,
-                "line": entry.start_line,
-                "column": entry.start_column,
-                "project": entry.project,
-                "path": entry.path_text,
-                "isSelected": results.is_selected(SymbolResultKey::Location(index)),
-            })
+    let places = results.entries().iter().enumerate().skip(part.start());
+    part.read_items(places.map(|(index, entry)| {
+        let code_parts = entry.code_parts.iter().map(|code| json!({ "text": code.text, "classification": code.classification.map(Classification::name) }));
+        json!({
+            "code": entry.code,
+            "codeParts": code_parts.collect::<Vec<Value>>(),
+            "file": entry.file_name,
+            "line": entry.start_line,
+            "column": entry.start_column,
+            "project": entry.project,
+            "path": entry.path_text,
+            "isSelected": results.is_selected(SymbolResultKey::Location(index)),
         })
-        .collect()
+    }))
 }
 
 /// Returns the toolbar's controls, left to right, in the order and the places of the capture. All of them are placeholders until their own stage, and

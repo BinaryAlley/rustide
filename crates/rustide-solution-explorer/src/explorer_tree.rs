@@ -252,11 +252,8 @@ impl ExplorerTree {
     /// Returns the visible rows of `part` as state, and whether each is a match with its highlighted parts (SESEARCH-082), asking `status_of` for each row's
     /// status (GITLINK-023).
     pub(crate) fn rows_state(&self, part: StatePart, status_of: &impl Fn(NodeId, &SolutionNode) -> Option<TreeStatus>) -> Vec<Value> {
-        self.rows
-            .rows_from(part.start())
-            .take(part.count())
-            .filter_map(|row| self.node(row.node_id).map(|node| self.row_state(row, node, status_of(row.node_id, node))))
-            .collect()
+        let rows = self.rows.rows_from(part.start()).take(part.count());
+        part.read_items(rows.filter_map(|row| self.node(row.node_id).map(|node| self.row_state(row, node, status_of(row.node_id, node)))))
     }
 
     /// Returns the row `row`, which shows `node`, as the tree control draws it.

@@ -82,19 +82,13 @@ impl AskedQuestion {
                 })
             })
             .collect();
-        let items: Vec<Value> = self
-            .items
-            .iter()
-            .skip(part.start())
-            .take(part.count())
-            .map(|item| {
-                json!({
-                    "text": item.text.as_ref(),
-                    "detail": item.detail.as_ref().map(SharedString::as_ref),
-                    "path": item.path.as_ref().map(|path| path.to_string_lossy()),
-                })
+        let items = part.read_items(self.items.iter().skip(part.start()).map(|item| {
+            json!({
+                "text": item.text.as_ref(),
+                "detail": item.detail.as_ref().map(SharedString::as_ref),
+                "path": item.path.as_ref().map(|path| path.to_string_lossy()),
             })
-            .collect();
+        }));
         json!({
             "id": self.id.get(),
             "kind": self.kind.id,

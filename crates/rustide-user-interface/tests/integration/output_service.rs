@@ -230,6 +230,30 @@ fn output_text_when_a_line_is_very_long_should_cut_it_and_say_so() {
     assert_eq!(read, [(Some(10_000), Some(false)), (Some(10_000), Some(true))]);
 }
 
+/// Covers OUTPUT-060 and LONGSTATE-012: a thousand of the longest lines are too much for one answer. Each answer has 4 MiB of lines at most, and reading on
+/// from its end gives every line.
+#[test]
+fn output_text_when_the_lines_are_too_much_for_an_answer_should_return_those_that_fit() {
+    // Arrange
+    let shell = FileCommandShell::new().expect("the shell can be set up");
+    let output = register(&shell, "Build").expect("the name is new");
+    output.append((0..500).map(|index| plain(&format!("{index} {}", "ð„ž".repeat(9_000)))));
+    shell.settle();
+    let mut starts = Vec::new();
+
+    // Act
+    while starts.len() < 500 {
+        let part = StatePart::new(Some(starts.len()), Some(1_000));
+        let state = shell.context.read(|app| StateRegistry::read_part(app, "output.text", part)).expect("the state is long");
+        let lines = state["lines"].as_array().expect("the state lists the lines");
+        assert!(!lines.is_empty() && state["lines"].to_string().len() <= 4 * 1024 * 1024, "{} lines from {} on", lines.len(), part.start());
+        starts.extend(lines.iter().filter_map(|line| line["text"].as_str()?.split(' ').next()?.parse::<usize>().ok()));
+    }
+
+    // Assert
+    assert_eq!(starts, (0..500).collect::<Vec<usize>>());
+}
+
 /// Covers OUTPUT-013: outputs live until the solution is closed. The feature can write again afterwards.
 #[test]
 fn output_text_when_the_solution_is_closed_should_be_empty() {

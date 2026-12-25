@@ -578,10 +578,10 @@ impl TaskListService {
     /// TASKLIST-064). The work for it depends on the number of those tasks only (LONGSTATE-030).
     pub(crate) fn entries_state(&self, part: StatePart) -> Value {
         let list = self.given_rows.list();
-        let tasks = list.tasks().iter().skip(part.start()).take(part.count());
+        let tasks = list.tasks().iter().skip(part.start());
         let tokens = self.finder.tokens().tokens().iter().map(|token| json!({ "name": token.name, "priority": token.priority.name() }));
         json!({
-            "entries": tasks.map(|task| self.entry_state(task)).collect::<Vec<Value>>(),
+            "entries": part.read_items(tasks.map(|task| self.entry_state(task))),
             "entryCount": list.tasks().len(),
             "firstEntry": part.start(),
             "hasBegun": self.readers != Readers::Nobody,

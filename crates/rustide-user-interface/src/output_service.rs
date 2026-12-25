@@ -413,7 +413,7 @@ impl OutputService {
         let (snapshot, reading) = self.chosen_text();
         let caret = reading.caret(&snapshot);
         let character = snapshot.line(caret.line).and_then(|line| line.text.get(..caret.offset)).map_or(0, |before| before.chars().count());
-        let lines: Vec<Value> = (part.start()..snapshot.line_count()).take(part.count()).filter_map(|index| snapshot.line(index)).map(line_state).collect();
+        let lines = part.read_items((part.start()..snapshot.line_count()).take(part.count()).filter_map(|index| snapshot.line(index)).map(line_state));
         json!({
             "outputs": self.listed_names(),
             "selected": self.chosen,

@@ -14,6 +14,7 @@ pub type StateReader = Rc<dyn Fn(&App) -> Value>;
 ///
 /// The value holds the items of that part, as many as there are, and next to them the number of items of the whole list, the start of the part as it was asked
 /// for, and every other field in full (LONGSTATE-020). The work for it must not grow with the length of the list or the position of the part (LONGSTATE-030).
+/// It makes its list with [`StatePart::read_items`], which keeps the answer small enough to send (LONGSTATE-012).
 pub type LongStateReader = Rc<dyn Fn(&App, StatePart) -> Value>;
 
 /// Every piece of state that features show to the user, readable by identifier, so that agents and tests can see

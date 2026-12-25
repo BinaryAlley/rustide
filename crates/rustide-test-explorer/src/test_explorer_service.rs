@@ -314,7 +314,7 @@ impl TestExplorerService {
     /// Returns the long state `test-explorer.tests`: the rows of `part` with all that the list shows of each (TESTEXP-112).
     fn tests_state(&self, part: StatePart) -> Value {
         let rows = self.rows.rows();
-        let listed: Vec<Value> = rows.iter().skip(part.start()).take(part.count()).map(|row| self.row_state(row)).collect();
+        let listed = part.read_items(rows.iter().skip(part.start()).map(|row| self.row_state(row)));
         json!({ "rows": listed, "rowCount": rows.len(), "firstRow": part.start(), "testCount": self.rows.test_count() })
     }
 

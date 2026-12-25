@@ -21,20 +21,8 @@ use crate::{
     searched_file::{FoundFile, UnreadFile},
 };
 
-/// The most bytes that the results in one answer take as JSON: 8 MiB. An answer can have 16, and the rest of it needs some too.
-const MAXIMUM_PART_SIZE: usize = 8 * 1024 * 1024;
-
 /// The most deletions of places in one file that are remembered for when they are undone. Each edit that follows has to move them all.
 const MAXIMUM_DELETION_COUNT: usize = 1_000;
-
-/// The most bytes that one byte of a text takes as JSON: those of `\u0001`.
-const JSON_SIZE_OF_A_BYTE: usize = 6;
-
-/// The most bytes that a result takes as JSON beside its text, path and highlights.
-const JSON_SIZE_OF_A_RESULT: usize = 300;
-
-/// The most bytes that a highlight takes as JSON.
-const JSON_SIZE_OF_A_HIGHLIGHT: usize = 40;
 
 /// The results of a search in their order, and where they are after the edits made since (FINDFILES-039, FINDFILES-041).
 ///
@@ -298,20 +286,14 @@ impl ResultList {
     }
 
     /// Returns the results of `part` with the numbers and the unread files, as automation shows them after `edits` while the rows of `selection` are selected
-    /// (FINDFILES-062). When the results of `part` are too much for one answer, it holds those that fit, and at least one (LONGSTATE-012).
+    /// (FINDFILES-062).
     pub(crate) fn to_json(&self, part: StatePart, edits: &EditLog, selection: &ListSelection<ResultRows>) -> Value {
-        let mut results = Vec::new();
-        let mut size = 0_usize;
         let mut file_index = self.rows.file_index(part.start());
-        for position in (part.start()..self.count()).take(part.count()) {
+        let results = part.read_items((part.start()..self.count()).map_while(|position| {
             file_index = if self.rows.file(file_index).is_some_and(|file| position < file.end()) { file_index } else { file_index.saturating_add(1) };
-            let Some(listed) = self.rows.file(file_index).and_then(|file| self.in_file(file, position)) else { break };
-            size = size.saturating_add(listed.json_size());
-            if size > MAXIMUM_PART_SIZE && !results.is_empty() {
-                break;
-            }
-            results.push(listed.to_json(edits, selection.contains(ResultRowKey::Result(listed.id))));
-        }
+            let listed = self.rows.file(file_index).and_then(|file| self.in_file(file, position))?;
+            Some(listed.to_json(edits, selection.contains(ResultRowKey::Result(listed.id))))
+        }));
         let unread_files: Vec<Value> = self.unread_files.iter().map(|file| json!({ "path": file.path.display().to_string(), "reason": file.reason })).collect();
         let mut state = json!({
             "results": results,
@@ -423,12 +405,6 @@ impl ListedResult<'_> {
     /// Returns where the first match is after `edits`.
     pub(crate) fn place(&self, edits: &EditLog) -> SourcePosition {
         edits.map(self.file.key.as_path(), self.position, self.first_edit)
-    }
-
-    /// Returns the most bytes that the result takes as JSON.
-    fn json_size(&self) -> usize {
-        let text_size = self.result.text.len().saturating_add(self.file.path.as_os_str().len()).saturating_mul(JSON_SIZE_OF_A_BYTE);
-        self.result.highlights.len().saturating_mul(JSON_SIZE_OF_A_HIGHLIGHT).saturating_add(text_size).saturating_add(JSON_SIZE_OF_A_RESULT)
     }
 
     /// Returns what automation shows of the result after `edits`, and whether it `is_selected`.

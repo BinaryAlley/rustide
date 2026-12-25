@@ -129,8 +129,7 @@ impl OpenComparison {
     /// Returns the part `comparison` of the state of the question, with the rows of `part`. Who may not read the file gets none, and why (SOLSTATE-006).
     pub(crate) fn to_json(&self, part: StatePart, app: &App) -> Value {
         let refusal = self.refusal(app);
-        let rows: Vec<Value> =
-            if refusal.is_some() { Vec::new() } else { self.rows().iter().skip(part.start()).take(part.count()).map(|row| self.row_to_json(row)).collect() };
+        let rows = if refusal.is_some() { Vec::new() } else { part.read_items(self.rows().iter().skip(part.start()).map(|row| self.row_to_json(row))) };
         let side = |side: ComparisonSide| {
             let version = self.version(side);
             json!({ "heading": self.heading(side).as_ref(), "size": version.size, "reason": version.content.reason().map(SharedString::as_ref) })

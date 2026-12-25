@@ -160,7 +160,7 @@ impl RepositoryState {
             "stateNumber": number,
             "fileCount": files.len(),
             "firstFile": part.start(),
-            "files": files.get(part.start()..).unwrap_or_default().iter().take(part.count()).map(file_json).collect::<Vec<_>>(),
+            "files": part.read_items(files.iter().skip(part.start()).map(file_json)),
         })
     }
 

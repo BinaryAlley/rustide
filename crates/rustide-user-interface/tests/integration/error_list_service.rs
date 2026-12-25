@@ -134,6 +134,24 @@ fn entries_when_read_in_parts_should_return_those_asked_for() {
     assert_eq!(lines, [json!(1_501), json!(1_502)]);
 }
 
+/// Covers ERRORLIST-060 and LONGSTATE-012: an entry whose description is too long for an answer is given alone, cut off, and says so.
+#[test]
+fn entries_when_a_description_is_too_long_for_an_answer_should_return_it_cut_off() {
+    // Arrange
+    let long = "a".repeat(5 * 1024 * 1024);
+    let added = [long.as_str(), "short"].map(|text| homeless(Severity::Error, text)).to_vec();
+
+    // Act
+    let (shell, _source) = shell_with(added).expect("the shell can be set up");
+
+    // Assert
+    let state = shell.state("error-list.entries");
+    let shown = entries(&shell);
+    let [cut] = shown.as_slice() else { panic!("{} entries", shown.len()) };
+    assert_eq!((&cut["isCutOff"], &cut["severity"], &state["entryCount"]), (&json!(true), &json!("error"), &json!(2)));
+    assert!(description(cut).is_some_and(|text| !text.is_empty() && text.len() < long.len() && long.starts_with(text)));
+}
+
 /// Covers ERRORLIST-010 and ERRORLIST-011: the buttons hide entries. Being off counts as a filter: none of the severity is shown, and the total stays.
 #[test]
 fn toggle_when_a_severity_is_switched_off_should_hide_its_entries_only() {

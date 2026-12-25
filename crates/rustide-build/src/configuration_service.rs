@@ -813,19 +813,14 @@ impl ConfigurationService {
     fn startup_items_state(&self, part: StatePart) -> Value {
         let startup = self.startup_project();
         let items = startup_items(&self.startup_candidates);
-        let listed: Vec<Value> = items
-            .iter()
-            .skip(part.start())
-            .take(part.count())
-            .map(|item| {
-                json!({
-                    "project": item.path.to_string_lossy(),
-                    "name": item.name,
-                    "label": item.label,
-                    "isChosen": startup.is_some_and(|project| project.path == item.path),
-                })
+        let listed = part.read_items(items.iter().skip(part.start()).map(|item| {
+            json!({
+                "project": item.path.to_string_lossy(),
+                "name": item.name,
+                "label": item.label,
+                "isChosen": startup.is_some_and(|project| project.path == item.path),
             })
-            .collect();
+        }));
         json!({
             "startupProject": startup.map(|project| project.path.to_string_lossy()),
             "isListOpen": self.open_list == Some(ToolbarListKind::StartupItem),
@@ -924,27 +919,22 @@ impl ConfigurationService {
             });
         };
         let order = self.manager_project_order();
-        let rows: Vec<Value> = order
-            .iter()
-            .skip(part.start())
-            .take(part.count())
-            .filter_map(|path| model.project(path))
-            .map(|project| {
-                let selection = model.selection_for(&project.path);
-                json!({
-                    "path": project.path.to_string_lossy(),
-                    "name": project.name,
-                    "configuration": selection.configuration,
-                    "platform": selection.platform,
-                    "isBuilt": selection.is_built,
-                    "deploy": false,
-                    "isDeployable": false,
-                    "isUsable": project.is_usable,
-                    "configurations": project.own.configurations(),
-                    "platforms": project.own.platforms(),
-                })
+        let projects = order.iter().skip(part.start()).take(part.count()).filter_map(|path| model.project(path));
+        let rows = part.read_items(projects.map(|project| {
+            let selection = model.selection_for(&project.path);
+            json!({
+                "path": project.path.to_string_lossy(),
+                "name": project.name,
+                "configuration": selection.configuration,
+                "platform": selection.platform,
+                "isBuilt": selection.is_built,
+                "deploy": false,
+                "isDeployable": false,
+                "isUsable": project.is_usable,
+                "configurations": project.own.configurations(),
+                "platforms": project.own.platforms(),
             })
-            .collect();
+        }));
         let sort = self.manager.as_ref().and_then(|manager| manager.sort);
         json!({
             "isOpen": self.manager.is_some(),

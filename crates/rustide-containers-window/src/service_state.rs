@@ -35,8 +35,8 @@ impl ContainersService {
     /// Returns what the left pane shows: the list tabs, the toolbar, the rows of `part` of the selected list, the selection and the actions that ran last.
     pub(crate) fn window_state(&self, app: &App, part: StatePart) -> Value {
         let selected = self.selected_row();
-        let shown = self.rows().iter().enumerate().skip(part.start()).take(part.count());
-        let rows: Vec<Value> = shown.map(|(position, row)| self.row_state(row, selected == Some(position))).collect();
+        let shown = self.rows().iter().enumerate().skip(part.start());
+        let rows = part.read_items(shown.map(|(position, row)| self.row_state(row, selected == Some(position))));
         let has_item = matches!(self.selection(), Some(Selection::Container { .. } | Selection::Image { .. }));
         let filter = match self.list_tab {
             ListTab::Containers => json!({ "selected": SHOW_ALL_CONTAINERS.as_str(), "rows": menu_rows_state(&filter_rows(), app) }),
@@ -70,7 +70,7 @@ impl ContainersService {
         let has_rows = !is_withheld || tab == DetailTab::Environment;
         let shown = self.detail_rows();
         let table_rows = shown.table().filter(|_| has_rows).map_or(&[][..], |table| table.rows.as_slice());
-        let rows: Vec<Value> = table_rows.iter().skip(part.start()).take(part.count()).map(|cells| detail_row_state(tab, cells, is_withheld)).collect();
+        let rows = part.read_items(table_rows.iter().skip(part.start()).map(|cells| detail_row_state(tab, cells, is_withheld)));
         let subject = match &self.subject {
             Some(Selection::Container { id, .. } | Selection::Image { id, .. }) => Some(id.as_str()),
             Some(Selection::Group(_)) | None => None,

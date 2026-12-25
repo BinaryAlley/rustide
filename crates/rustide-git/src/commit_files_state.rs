@@ -23,19 +23,13 @@ pub(crate) struct CommitFilesState {
 impl CommitFilesState {
     /// Returns the part `part` of the state `git.commit-files` (GITHISTORY-091).
     pub(crate) fn to_json(&self, part: StatePart) -> Value {
-        let files: Vec<Value> = self
-            .files
-            .iter()
-            .skip(part.start())
-            .take(part.count())
-            .map(|file| {
-                json!({
-                    "path": file.path.to_text(),
-                    "letter": file.letter(),
-                    "oldPath": file.old_path.as_ref().map(RepositoryPath::to_text),
-                })
+        let files = part.read_items(self.files.iter().skip(part.start()).map(|file| {
+            json!({
+                "path": file.path.to_text(),
+                "letter": file.letter(),
+                "oldPath": file.old_path.as_ref().map(RepositoryPath::to_text),
             })
-            .collect();
+        }));
         json!({
             "commit": self.commit,
             "isLoading": self.is_loading,

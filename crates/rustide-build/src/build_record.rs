@@ -309,7 +309,7 @@ impl BuildRecord {
     /// Returns the projects of `part` and how many there are. The work for it depends on the number of those projects only (LONGSTATE-030).
     pub(crate) fn projects_json(&self, part: StatePart) -> (Vec<Value>, usize) {
         let content = self.content.lock();
-        (content.projects.iter().skip(part.start()).take(part.count()).map(ProjectRecord::to_json).collect(), content.projects.len())
+        (part.read_items(content.projects.iter().skip(part.start()).map(ProjectRecord::to_json)), content.projects.len())
     }
 
     /// Returns how many milliseconds the build took, or runs already.

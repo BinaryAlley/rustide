@@ -215,8 +215,7 @@ impl VariablesWindow {
         }
         let view = self.view(app);
         let count = view.rows.row_count();
-        let end = part.start().saturating_add(part.count()).min(count);
-        state.insert("rows".to_owned(), (part.start()..end).filter_map(|position| row_state(view, position)).collect());
+        state.insert("rows".to_owned(), Value::Array(part.read_items((part.start()..count).map_while(|position| row_state(view, position)))));
         state.insert("rowCount".to_owned(), json!(count));
         state.insert("firstRow".to_owned(), json!(part.start()));
         state.insert("message".to_owned(), json!(view.message));
