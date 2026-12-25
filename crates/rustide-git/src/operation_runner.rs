@@ -2,7 +2,7 @@
 
 use std::{
     fmt,
-    path::Path,
+    path::{Path, PathBuf},
     sync::{Arc, atomic::AtomicBool},
 };
 
@@ -21,6 +21,17 @@ pub trait OperationRunner: fmt::Debug + Send + Sync {
     fn start_confirmed_operation(&self, top_folder: &Path, operation: GitOperation) -> RunningOperation {
         self.start_operation(top_folder, operation)
     }
+
+    /// Returns the folder from which the operations take the hooks of the repository whose top folder is `top_folder`, whether it is there or not
+    /// (GITBASE-101). This can start a program and wait for it, so it belongs on a background thread.
+    ///
+    /// # Errors
+    ///
+    /// Returns why nobody can say where the hooks lie.
+    fn hooks_folder(&self, top_folder: &Path) -> Result<PathBuf, String>;
+
+    /// Returns a runner that does the same, only that its operations take the hooks from `folder`, whatever the configuration says by then (GITBASE-101).
+    fn with_hooks_from(&self, folder: &Path) -> Arc<dyn OperationRunner>;
 }
 
 /// An operation that was started. Unlike a read it goes on when this is dropped, because nothing may be ended halfway (GITBASE-095).

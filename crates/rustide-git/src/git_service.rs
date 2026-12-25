@@ -16,11 +16,11 @@ use rustide_platform::{FolderDepth, FolderWatch, FolderWatchEvents};
 use rustide_user_interface::{
     AgentPermissions, BackgroundDrop, CHANGE_CLOSED_FILES, ClosedFolder, ClosedFolders, CommandAgentNeeds, CommandDispatcher, CommandHandler, CommandRunCheck,
     DocumentEntry, DocumentWell, Evaluations, ExitWork, FileAccess, GIT_FOLDER_REFUSAL, MaybeStartingCommandHandler, OutputService, Question, QuestionId,
-    QuestionService, RUN_PROGRAMS, RecentSolutions, RenamedFiles, SaveProblem, SavePurpose, Setting, SettingsRegistry, SolutionService, StatePart,
-    StateRegistry, StatusMessage, ToolbarButtonBounds, agent_refusal, drop_in_background, follow_changed_files, refresh_main_window_overlays,
+    QuestionService, RUN_PROGRAMS, RecentSolutions, RenamedFiles, SaveProblem, SavePurpose, SavedDocuments, Setting, SettingsRegistry, SolutionService,
+    StatePart, StateRegistry, StatusMessage, ToolbarButtonBounds, agent_refusal, drop_in_background, follow_changed_files, refresh_main_window_overlays,
     register_exit_work, save_documents,
 };
-use rustide_workspace::{OutputEntry, OutputText};
+use rustide_workspace::{AgentWriting, OutputEntry, OutputText};
 use serde_json::{Value, json};
 
 use crate::{
@@ -28,6 +28,7 @@ use crate::{
     DOWNLOAD_AUTHOR_IMAGES, FailureReason, GitOperation, GitServiceOptions, OngoingOperationKind, OperationOutcome, OperationProgress, OperationReport,
     OperationRunner, RepositoryPath, RepositoryReader, RepositoryReading, RepositorySnapshot, ResetMode, SHOW_TOOLBAR_FETCH, SHOW_TOOLBAR_PULL,
     SHOW_TOOLBAR_PUSH, SHOW_TOOLBAR_SYNC, Stash, StashKind, StashReapply, SwitchKind,
+    agent_operations::{AgentClaim, AgentLookUp},
     author_image_downloader::AuthorImageDownloader,
     author_picture_url::{PictureAddress, normalized_email},
     author_pictures::{AuthorPictureCommit, AuthorPictures, picture_from_bytes},
@@ -36,7 +37,7 @@ use crate::{
     branch_dialog_form::BranchDialogForm,
     branch_picker::{BranchPicker, register_overlay as register_branch_picker_overlay},
     branch_picker_state::BranchPickerState,
-    branch_question::{CANCEL_ANSWER as BRANCH_CANCEL_ANSWER, DELETE_ANSWER, DeleteFacts, NoBranchCount, delete_question},
+    branch_question::{CANCEL_ANSWER as BRANCH_CANCEL_ANSWER, DELETE_ANSWER, DeleteFacts, LeavingCommitsFacts, NoBranchCount, delete_question},
     branches_data::BranchesData,
     change_marks,
     changes_commands::{MANAGE_REMOTES, OPEN_IN_BROWSER, STAGE_RENAME},
@@ -61,7 +62,7 @@ use crate::{
     identity::{IdentityState, register_identity_commands},
     identity_form::PendingCommit,
     known_repository::{KnownRepository, is_same_repository, scan_known_repositories},
-    named_places::{NamedPlaces, refusal_on_disk},
+    named_places::NamedPlaces,
     operation_command::{OperationCommand, OperationContext, OperationProblem, delete_branch_agent_needs, find_stash, is_newest_commit},
     operation_kind::OperationKind,
     operation_list::{BranchOutcome, OperationList, RequestedOperation, StartedOperation},
@@ -118,7 +119,7 @@ const READ_PROGRESS_DELAY: Duration = Duration::from_secs(1);
 const BAR_NAMING_DELAY: Duration = Duration::from_secs(2);
 
 /// Why an operation that waited for its turn or for an answer is dropped when its solution or repository is no longer shown (GITBASE-015).
-const STALE_OPERATION_PROBLEM: &str = "Nothing was done, because another solution or repository was opened meanwhile.";
+pub(crate) const STALE_OPERATION_PROBLEM: &str = "Nothing was done, because another solution or repository was opened meanwhile.";
 
 /// The name of the output that holds everything Git, the user's hooks and the servers wrote (GITBASE-035).
 pub(crate) const OUTPUT_NAME: &str = "Git";
@@ -167,7 +168,7 @@ pub struct GitService {
     /// The open documents.
     pub(crate) documents: Entity<DocumentWell>,
     /// What changes the repository. Without it, Rustide only reads.
-    operation_runner: Option<Arc<dyn OperationRunner>>,
+    pub(crate) operation_runner: Option<Arc<dyn OperationRunner>>,
     /// The operations.
     operations: OperationList,
     /// How many operations start once the documents are saved that the user wanted to save for them.
@@ -489,7 +490,7 @@ struct LookUp {
 }
 
 /// What goes on once it is known that an agent may use the files that its paths lead to (GITBASE-085).
-enum AfterLookUp {
+pub(crate) enum AfterLookUp {
     /// The command starts its operation, or asks first.
     Start {
         /// The documents with unsaved changes that are not saved.
@@ -504,16 +505,63 @@ enum AfterLookUp {
     },
     /// The answer to the question before an operation is followed.
     Confirm(AnsweredConfirmation),
+    /// A branch is checked out although commits are on no branch, as the answer to the question about them says (GITBRANCH-033).
+    LeaveCommits {
+        /// What the question named.
+        asked: LeavingCommitsFacts,
+        /// Whether documents are saved before the operation.
+        saves_documents: bool,
+    },
 }
 
 /// A question before an operation (GITBASE-060) and the answer that somebody gave.
-struct AnsweredConfirmation {
+pub(crate) struct AnsweredConfirmation {
     /// What the question named.
     asked: ConfirmationFacts,
     /// Whether documents are saved before the operation.
     saves_documents: bool,
     /// The answer.
     answer: &'static str,
+}
+
+/// An operation whose turn has come.
+struct OperationTurn {
+    /// Its number.
+    number: u64,
+    /// What to do.
+    operation: GitOperation,
+    /// The top folder of the repository.
+    top_folder: PathBuf,
+    /// The documents that have to be saved first.
+    documents: Vec<DocumentEntry>,
+    /// On whose behalf that is done: whoever wants it, or the agent that is responsible for it.
+    origin: CommandOrigin,
+    /// What runs it.
+    runner: Option<Arc<dyn OperationRunner>>,
+    /// Whether the user confirmed staging conflict markers (GITCONFLICT-021).
+    allows_conflict_markers: bool,
+}
+
+/// What goes on before an operation runs.
+struct OperationPreparation {
+    /// Says for as long as it is there that files of the solution are written ([`Evaluations::note_writing`]).
+    writing: Option<AgentWriting>,
+    /// The saving of the documents.
+    saving: Task<Result<SavedDocuments, SaveProblem>>,
+}
+
+impl OperationTurn {
+    /// Notes that the operation is going to write files, and begins to save its documents.
+    fn prepare(&mut self, app: &mut App) -> OperationPreparation {
+        let writing = self
+            .operation
+            .work_tree_change(&self.top_folder)
+            .and_then(|change| CommandDispatcher::run_for(app, self.origin, |writing_app| Evaluations::note_writing(writing_app, change)));
+        let (origin, documents) = (self.origin, mem::take(&mut self.documents));
+        let purpose = SavePurpose::before(move |check_app| check_may_let_go_on(origin, check_app));
+        let saving = CommandDispatcher::run_for(app, origin, |save_app| save_documents(documents, purpose, save_app));
+        OperationPreparation { writing, saving }
+    }
 }
 
 /// The remote and branch that a push-like operation pushes to (GITREMOTE-042).
@@ -1253,13 +1301,9 @@ impl GitService {
         match command {
             OperationCommand::IgnoreAndUntrack | OperationCommand::IgnoreFile | OperationCommand::IgnoreExtension => {
                 let needing = service.downgrade();
-                let needs: CommandAgentNeeds = Rc::new(move |_, needs_app| {
-                    let is_open = needing.upgrade().is_some_and(|git| {
-                        let git = git.read(needs_app);
-                        let Some(top_folder) = git.state.snapshot().map(|snapshot| snapshot.top_folder.clone()) else { return false };
-                        git.documents.read(needs_app).find(&top_folder.join(".gitignore")).is_some()
-                    });
-                    Ok(if is_open { Vec::new() } else { vec![&CHANGE_CLOSED_FILES] })
+                let needs: CommandAgentNeeds = Rc::new(move |arguments, needs_app| {
+                    let Some(git) = needing.upgrade() else { return Ok(vec![&CHANGE_CLOSED_FILES]) };
+                    git.read(needs_app).agent_needs(command, arguments, needs_app)
                 });
                 CommandDispatcher::set_agent_needs(app, command.command().id, needs);
             }
@@ -1276,10 +1320,7 @@ impl GitService {
                 let needing = service.downgrade();
                 let needs: CommandAgentNeeds = Rc::new(move |arguments, needs_app| {
                     let Some(git) = needing.upgrade() else { return Ok(Vec::new()) };
-                    let git = git.read(needs_app);
-                    let target = git.conflict_target_path(arguments.get("path"));
-                    let is_edited = target.is_some_and(|path| git.is_conflict_edited(&path));
-                    Ok(if is_edited { vec![&rustide_user_interface::DISCARD_UNSAVED_WORK] } else { Vec::new() })
+                    git.read(needs_app).agent_needs(command, arguments, needs_app)
                 });
                 CommandDispatcher::set_agent_needs(app, command.command().id, needs);
             }
@@ -1338,7 +1379,7 @@ impl GitService {
 
     /// Returns the path in conflict that Keep Current or Take Incoming acts on, from the `path` argument or the selected row of Unmerged Changes
     /// (GITCONFLICT-022, GITCONFLICT-050).
-    fn conflict_target_path(&self, path: Option<&str>) -> Option<RepositoryPath> {
+    pub(crate) fn conflict_target_path(&self, path: Option<&str>) -> Option<RepositoryPath> {
         let snapshot = self.state.snapshot()?;
         match path {
             Some(text) => snapshot.named_place(text).ok().flatten(),
@@ -1839,7 +1880,7 @@ impl GitService {
     }
 
     /// Returns whether the file `path` in conflict was edited since the conflict arose (GITCONFLICT-022).
-    fn is_conflict_edited(&self, path: &RepositoryPath) -> bool {
+    pub(crate) fn is_conflict_edited(&self, path: &RepositoryPath) -> bool {
         let Some(baseline) = self.conflict_baseline.get(path) else { return false };
         let current = self.state.snapshot().and_then(|snapshot| snapshot.conflict_hashes.get(path).copied());
         *baseline != current
@@ -2011,9 +2052,10 @@ impl GitService {
     }
 
     /// Returns whether it has to be looked up on disk where `places` lead before what `wanted` says goes on: only for an agent, when its command or answer
-    /// names paths, or when it comes after one whose paths are looked up, so that they stay in order (GITBASE-030, GITBASE-085).
+    /// names paths, or when it comes after one whose paths are looked up, so that they stay in order (GITBASE-030, GITBASE-085). An answer to a
+    /// person's question waits as well until it is known where the hooks lie, so that nothing is saved for one that is refused (GITBASE-101).
     fn needs_look_up(&self, wanted: &WantedOperation, places: &BTreeSet<PathBuf>, app: &App) -> bool {
-        is_for_agent(wanted, app) && (!places.is_empty() || self.operations.is_looking_up())
+        is_for_agent(wanted, app) && (!places.is_empty() || self.operations.is_looking_up() || needs_hooks_for_answer(wanted, app))
     }
 
     /// Looks up in the background where `places` lead for the agent that is responsible for `wanted`, which stands for `operation` now, and goes on with
@@ -2029,21 +2071,23 @@ impl GitService {
         let number = self.operations.begin_look_up(OperationKind::of(operation), &wanted.top_folder);
         let (turn, is_over) = async_channel::bounded(1);
         let earlier = self.last_look_up.replace(is_over);
-        Self::look_up(LookUp { number, wanted, after, turn }, places, earlier, context);
+        self.look_up(LookUp { number, wanted, after, turn }, places, earlier, context);
         number
     }
 
     /// Finds out where `places` lead, waits until the look-up is over that `earlier` closes with, and hands `look_up` on. What follows is done on behalf of
     /// the agent, whose folders are those of now.
-    fn look_up(look_up: LookUp, places: BTreeSet<PathBuf>, earlier: Option<Receiver<()>>, context: &mut Context<'_, Self>) {
+    fn look_up(&self, look_up: LookUp, places: BTreeSet<PathBuf>, earlier: Option<Receiver<()>>, context: &mut Context<'_, Self>) {
         let origin = responsible_origin(&look_up.wanted, context);
-        let access = CommandDispatcher::run_for(context, origin, |agent_app| FileAccess::now(agent_app));
+        // The hooks matter to an operation, whose turn comes later. Only an answer to a person's question must not be followed at all without them.
+        let hooks_of = if needs_hooks_for_answer(&look_up.wanted, context) { self.hooks_to_look_up(&look_up.wanted.top_folder, context) } else { None };
+        let found_out = AgentLookUp { access: FileAccess::of(context, origin), places, state: Arc::clone(&self.state), hooks_of };
         context
             .spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
-                let (places, refusal) = task_context
+                let (looked_up, refusal) = task_context
                     .background_spawn(async move {
-                        let refusal = refusal_on_disk(&access, &places);
-                        (places, refusal)
+                        let refusal = found_out.finish().err();
+                        (found_out.places, refusal)
                     })
                     .await;
                 if let Some(earlier) = earlier {
@@ -2051,7 +2095,7 @@ impl GitService {
                 }
                 let handed_on = task_context.update(|app| {
                     CommandDispatcher::run_for(app, origin, |agent_app| {
-                        service.update(agent_app, |this, update_context| this.finish_look_up(look_up, &places, refusal, update_context))
+                        service.update(agent_app, |this, update_context| this.finish_look_up(look_up, &looked_up, refusal, update_context))
                     })
                 });
                 if handed_on.is_err() {
@@ -2070,31 +2114,66 @@ impl GitService {
             && !places_now.is_subset(places)
         {
             // The repository was read meanwhile, and there is more at the named place now.
-            Self::look_up(look_up, places_now, None, context);
+            self.look_up(look_up, places_now, None, context);
             return;
         }
         let LookUp { number, wanted, after, turn } = look_up;
         self.operations.end_look_up(number);
         if !self.is_wanted_current(&wanted) {
             self.operations.record(number, None, Some(STALE_OPERATION_PROBLEM.to_owned()));
-        } else if let Some(refusal) = refusal {
+        } else if let Some(refusal) = refusal.or_else(|| self.check_after_look_up(&wanted, &after, context).err()) {
             let kind = wanted.command.kind();
             self.ask_again_after_refusal(wanted, after, context);
             self.conclude(Some(number), kind, Err(refusal), context);
         } else {
-            match after {
-                AfterLookUp::Start { left_out } => self.go_on_as(Some(number), wanted, left_out.as_ref(), context),
-                AfterLookUp::Answer { asked, answer } => self.carry_out_answer(Some(number), wanted, &asked, answer, context),
-                AfterLookUp::Confirm(answered) => {
-                    let kind = wanted.command.kind();
-                    let outcome = self.carry_out_confirmation(Some(number), wanted, &answered, context);
-                    self.conclude(Some(number), kind, outcome, context);
-                }
-            }
+            self.go_on_with(Some(number), wanted, after, context);
         }
         drop(turn);
         self.release_waiters();
         context.notify();
+    }
+
+    /// Checks whether the agent that is responsible for `wanted` still may have what comes `after` its look-up: MCP and the permissions can have been switched
+    /// off meanwhile (GITBASE-102).
+    fn check_after_look_up(&self, wanted: &WantedOperation, after: &AfterLookUp, app: &App) -> Result<(), String> {
+        match after {
+            // Another question about the operation itself can follow, so only the answer counts here (GITBASE-084).
+            AfterLookUp::Answer { answer, .. } => AgentPermissions::check_waiting(app, wanted.answer_needs(answer)),
+            AfterLookUp::Start { .. } | AfterLookUp::Confirm(_) | AfterLookUp::LeaveCommits { .. } => self.check_agent(wanted.command, &wanted.arguments, app),
+        }
+    }
+
+    /// Does what comes `after` the look-up for `wanted`, or after an answer for which nothing has to be looked up. What follows has the number `number` if
+    /// there is one.
+    pub(crate) fn go_on_with(&mut self, number: Option<u64>, wanted: WantedOperation, after: AfterLookUp, context: &mut Context<'_, Self>) {
+        let kind = wanted.command.kind();
+        let outcome = match after {
+            AfterLookUp::Start { left_out } => {
+                self.go_on_as(number, wanted, left_out.as_ref(), context);
+                return;
+            }
+            AfterLookUp::Answer { asked, answer } => {
+                self.carry_out_answer(number, wanted, &asked, answer, context);
+                return;
+            }
+            AfterLookUp::Confirm(answered) => self.carry_out_confirmation(number, wanted, &answered, context),
+            AfterLookUp::LeaveCommits { asked, saves_documents } => self.carry_out_leaving_commits(number, wanted, &asked, saves_documents, context),
+        };
+        self.conclude(number, kind, outcome, context);
+    }
+
+    /// Follows an answer to a question before what `wanted` says, as `after` has it, for an agent once it is known where the paths lead that the operation
+    /// names (GITBASE-085).
+    pub(crate) fn follow_answered(&mut self, wanted: WantedOperation, after: AfterLookUp, context: &mut Context<'_, Self>) {
+        if is_for_agent(&wanted, context)
+            && self.is_wanted_current(&wanted)
+            && let Ok((requested, places)) = self.request(&wanted, context)
+            && self.needs_look_up(&wanted, &places, context)
+        {
+            self.begin_look_up(wanted, &requested.operation, places, after, context);
+            return;
+        }
+        self.go_on_with(None, wanted, after, context);
     }
 
     /// Asks a person's question again as it was when an agent's answer to it was refused after it had closed, so that the person can still answer it
@@ -2113,6 +2192,7 @@ impl GitService {
                 }
             }
             AfterLookUp::Confirm(answered) => self.ask_confirmation(wanted, answered.asked, answered.saves_documents, context),
+            AfterLookUp::LeaveCommits { asked, saves_documents } => self.ask_leaving_commits(wanted, asked, saves_documents, context),
         };
         if let Err(problem) = asked_again {
             tracing::debug!(%problem, "a question could not be asked again after an agent's answer to it was refused");
@@ -2178,10 +2258,11 @@ impl GitService {
         self.check_command(wanted.command, context).and_then(|()| self.request(wanted, context)).map(|(requested, _)| requested)
     }
 
-    /// Starts `requested`, whose question was answered and whose facts did not change (GITBASE-063).
-    pub(crate) fn start_requested(&mut self, requested: RequestedOperation, context: &mut Context<'_, Self>) {
-        self.operations.add(requested);
+    /// Starts `requested`, whose question was answered and whose facts did not change (GITBASE-063), under `number` if it has one. Returns its number.
+    pub(crate) fn start_requested(&mut self, number: Option<u64>, requested: RequestedOperation, context: &mut Context<'_, Self>) -> u64 {
+        let started = self.operations.add_as(number, requested);
         self.start_next_operation(context);
+        started
     }
 
     /// Returns the cached number of commits a reset to `commit` takes off the branch, when it was read for the branch's present head (GITHISTORY-061).
@@ -2441,16 +2522,7 @@ impl GitService {
             StatusMessage::set(context, "Nothing was done, because another solution or repository was opened meanwhile.");
             return;
         }
-        if is_for_agent(&wanted, context)
-            && let Ok((requested, places)) = self.request(&wanted, context)
-            && self.needs_look_up(&wanted, &places, context)
-        {
-            self.begin_look_up(wanted, &requested.operation, places, AfterLookUp::Confirm(answered), context);
-            return;
-        }
-        let kind = wanted.command.kind();
-        let outcome = self.carry_out_confirmation(None, wanted, &answered, context);
-        self.conclude(None, kind, outcome, context);
+        self.follow_answered(wanted, AfterLookUp::Confirm(answered), context);
     }
 
     /// Carries out the answer to a question before an operation, which starts under `number` if it has one: what the question named is checked again, and when
@@ -2602,6 +2674,14 @@ impl GitService {
             .flatten();
         let success_message = success_message_of(&operation, snapshot);
         let branch_outcome = RequestedOperation::branch_outcome_of(&operation);
+        let places = places.into_allowed();
+        let claim = is_for_agent(wanted, context).then(|| AgentClaim {
+            origin: responsible_origin(wanted, context),
+            command: wanted.command,
+            arguments: wanted.arguments.clone(),
+            folder: wanted.folder.clone(),
+            places: places.clone(),
+        });
         let requested = RequestedOperation {
             documents: self.unsaved_documents_for(&operation, snapshot, context),
             operation,
@@ -2613,8 +2693,9 @@ impl GitService {
             is_from_dialog: wanted.from_dialog,
             branch_outcome,
             undo_commit,
+            claim,
         };
-        Ok((requested, places.into_allowed()))
+        Ok((requested, places))
     }
 
     /// Notes what the Git Repository window has read of the references and history, for checks of a commit before it asks
@@ -2819,15 +2900,7 @@ impl GitService {
         if answer == CANCEL.id {
             return;
         }
-        if is_for_agent(&wanted, context)
-            && self.is_wanted_current(&wanted)
-            && let Ok((requested, places)) = self.request(&wanted, context)
-            && self.needs_look_up(&wanted, &places, context)
-        {
-            self.begin_look_up(wanted, &requested.operation, places, AfterLookUp::Answer { asked, answer }, context);
-            return;
-        }
-        self.carry_out_answer(None, wanted, &asked, answer, context);
+        self.follow_answered(wanted, AfterLookUp::Answer { asked, answer }, context);
     }
 
     /// Carries out `answer` to the question that named the documents at `asked`; what follows has the number `number` if there is one. When others are unsaved
@@ -2987,14 +3060,15 @@ impl GitService {
     }
 
     /// Starts the operation that waits first, unless one runs, and holds those that wait while a solution is read so that it can drop those of another
-    /// repository (GITBASE-015, GITBASE-030). The documents an operation reads are saved before.
+    /// repository (GITBASE-015, GITBASE-030). The documents an operation reads are saved before. One of an agent is checked again before all that
+    /// (GITBASE-102).
     fn start_next_operation(&mut self, context: &mut Context<'_, Self>) {
         if self.state.snapshot().is_none() {
             return;
         }
         let Some((number, requested)) = self.operations.start_next() else { return };
         let allows_conflict_markers = self.confirmed_marker_stages.remove(&number);
-        let RequestedOperation { operation, top_folder, documents, origin, .. } = requested;
+        let RequestedOperation { operation, top_folder, documents, origin, claim, .. } = requested;
         self.dropped_stash = None;
         self.pending_deleted_branch = None;
         self.pending_undo = None;
@@ -3007,43 +3081,79 @@ impl GitService {
         let kind = OperationKind::of(&operation);
         self.name_after_pause(number, kind, context);
         self.name_bar_after_pause(number, kind, context);
-        let writing = operation
-            .work_tree_change(&top_folder)
-            .and_then(|change| CommandDispatcher::run_for(context, origin, |writing_app| Evaluations::note_writing(writing_app, change)));
-        let purpose = SavePurpose::before(move |check_app| check_may_let_go_on(origin, check_app));
-        let saving = CommandDispatcher::run_for(context, origin, |save_app| save_documents(documents, purpose, save_app));
+        let origin = claim.as_ref().map_or(origin, |claim| claim.origin);
+        let mut turn = OperationTurn { number, operation, top_folder, documents, origin, runner: self.operation_runner.clone(), allows_conflict_markers };
+        let preparation = claim.is_none().then(|| turn.prepare(context));
         self.operation_task = Some(context.spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
-            if let Err(problem) = saving.await.map_err(SaveProblem::into_message) {
-                if service.update(task_context, |this, update_context| this.refuse_operation(number, &problem, update_context)).is_err() {
-                    tracing::debug!("a document could not be saved after the Git service was gone");
-                }
-                return;
-            }
-            let Ok(running) =
-                service.update(task_context, |this, update_context| this.run_operation(&top_folder, operation, allows_conflict_markers, update_context))
-            else {
-                return;
+            let preparation = match (preparation, claim) {
+                (Some(preparation), _) => Some(preparation),
+                (None, Some(claim)) => Self::prepare_for_agent(&service, &mut turn, &claim, task_context).await,
+                (None, None) => None,
             };
-            let outcome = match running {
-                Some(outcome) => outcome.recv().await.ok(),
-                None => None,
-            };
-            drop(writing);
-            if service.update(task_context, |this, update_context| this.finish_operation(outcome, update_context)).is_err() {
-                tracing::debug!("an operation ended after the Git service was gone");
+            if let Some(preparation) = preparation {
+                Self::take_turn(&service, turn, preparation, task_context).await;
             }
         }));
         context.notify();
     }
 
-    /// Has `operation` done in the repository with the top folder `top_folder`, and returns where its outcome arrives.
-    fn run_operation(
-        &mut self,
-        top_folder: &Path,
-        operation: GitOperation,
-        allows_conflict_markers: bool,
-        context: &mut Context<'_, Self>,
-    ) -> Option<Receiver<OperationOutcome>> {
+    /// Checks the operation of `turn` once more for the agent of `claim` (GITBASE-101, GITBASE-102) and prepares it at the same moment. When something speaks
+    /// against it, the operation ends as failed, those behind it go on, and this returns `None`.
+    async fn prepare_for_agent(
+        service: &WeakEntity<Self>,
+        turn: &mut OperationTurn,
+        claim: &AgentClaim,
+        context: &mut AsyncApp,
+    ) -> Option<OperationPreparation> {
+        let looked_up = Self::look_up_turn(service, claim, &turn.top_folder, context).await;
+        let prepared = service.update(context, |this, update_context| {
+            let checked = looked_up.and_then(|runner| {
+                this.check_turn(claim, &turn.top_folder, runner.is_some(), update_context)?;
+                Ok(runner)
+            });
+            match checked {
+                Ok(runner) => {
+                    turn.runner = runner.or_else(|| turn.runner.take());
+                    Some(turn.prepare(update_context))
+                }
+                Err(problem) => {
+                    this.refuse_operation(turn.number, &problem, update_context);
+                    StatusMessage::set(update_context, problem);
+                    None
+                }
+            }
+        });
+        prepared.unwrap_or_else(|error| {
+            tracing::debug!(%error, "an agent's operation was checked after the Git service was gone");
+            None
+        })
+    }
+
+    /// Runs the operation of `turn` once `preparation` is done, and takes over how it ended.
+    async fn take_turn(service: &WeakEntity<Self>, turn: OperationTurn, preparation: OperationPreparation, context: &mut AsyncApp) {
+        let OperationPreparation { writing, saving } = preparation;
+        let number = turn.number;
+        if let Err(problem) = saving.await.map_err(SaveProblem::into_message) {
+            if service.update(context, |this, update_context| this.refuse_operation(number, &problem, update_context)).is_err() {
+                tracing::debug!("a document could not be saved after the Git service was gone");
+            }
+            return;
+        }
+        let Ok(running) = service.update(context, |this, update_context| this.run_operation(turn, update_context)) else { return };
+        let outcome = match running {
+            Some(outcome) => outcome.recv().await.ok(),
+            None => None,
+        };
+        drop(writing);
+        if service.update(context, |this, update_context| this.finish_operation(outcome, update_context)).is_err() {
+            tracing::debug!("an operation ended after the Git service was gone");
+        }
+    }
+
+    /// Has the operation of `turn` done, and returns where its outcome arrives.
+    fn run_operation(&mut self, turn: OperationTurn, context: &mut Context<'_, Self>) -> Option<Receiver<OperationOutcome>> {
+        let OperationTurn { operation, top_folder: folder, runner, allows_conflict_markers, .. } = turn;
+        let top_folder = folder.as_path();
         let commit = pending_commit_of(&operation);
         self.running_push_target = push_target_of(&operation);
         self.pending_drop = None;
@@ -3070,7 +3180,7 @@ impl GitService {
                 Some(PendingSwitch { top_folder: top_folder.to_path_buf(), branch: branch.clone(), kind: SwitchKind::Rebase, local_branch: None });
         }
         self.running_changed_paths = operation.changed_paths(top_folder);
-        let runner = self.operation_runner.as_ref()?;
+        let runner = runner?;
         let running =
             if allows_conflict_markers { runner.start_confirmed_operation(top_folder, operation) } else { runner.start_operation(top_folder, operation) };
         self.identity.running_commit = commit;
@@ -3470,6 +3580,11 @@ impl GitService {
             return;
         }
         let origin = CommandDispatcher::origin(context);
+        let command = match switch.kind {
+            SwitchKind::Checkout => OperationCommand::CheckoutBranch,
+            SwitchKind::Rebase => OperationCommand::RebaseBranch,
+        };
+        let arguments = CommandArguments::default().with("branch", switch.branch.clone());
         let next = {
             let Ok(snapshot) = self.state.usable_snapshot() else {
                 StatusMessage::set(context, "No solution is open.");
@@ -3528,13 +3643,19 @@ impl GitService {
             is_from_dialog: false,
             branch_outcome: None,
             undo_commit: None,
+            claim: matches!(origin, CommandOrigin::Agent(_)).then(|| AgentClaim {
+                origin,
+                command,
+                arguments,
+                folder: self.folder.clone(),
+                places: BTreeSet::new(),
+            }),
         };
-        self.operations.add(requested);
-        self.start_next_operation(context);
+        self.start_requested(None, requested, context);
     }
 
     /// Returns whether `top_folder` is the repository that is shown now; a result of another one is dropped (GITBASE-015).
-    fn is_current_repository(&self, top_folder: &Path) -> bool {
+    pub(crate) fn is_current_repository(&self, top_folder: &Path) -> bool {
         self.state.snapshot().is_some_and(|snapshot| snapshot.top_folder == top_folder)
     }
 
@@ -4194,6 +4315,12 @@ fn responsible_origin(wanted: &WantedOperation, app: &App) -> CommandOrigin {
 /// Returns whether what `wanted` says goes on now on behalf of an agent.
 fn is_for_agent(wanted: &WantedOperation, app: &App) -> bool {
     matches!(responsible_origin(wanted, app), CommandOrigin::Agent(_))
+}
+
+/// Returns whether what `wanted` says goes on now as an agent's answer to a person's question while agents may not run programs, so that it has to be known
+/// first where the hooks lie (GITBASE-101).
+fn needs_hooks_for_answer(wanted: &WantedOperation, app: &App) -> bool {
+    is_for_agent(wanted, app) && !matches!(wanted.origin, CommandOrigin::Agent(_)) && !AgentPermissions::is_on(app, &RUN_PROGRAMS)
 }
 
 /// Returns the access to files of a person, who may use every file, whoever runs a command now.

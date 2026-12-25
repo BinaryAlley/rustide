@@ -4,6 +4,7 @@
 //! [`RepositoryReader`] and [`OperationRunner`] are where the rest of the crate meets Git. Everything that shows something about the repository takes it from
 //! one [`RepositorySnapshot`], so all parts show the same state (GITBASE-010).
 
+mod agent_operations;
 mod author_image_downloader;
 mod author_picture_url;
 mod author_pictures;
@@ -80,6 +81,7 @@ mod program_starter;
 mod remote;
 mod remote_ahead;
 mod remotes_dialog;
+mod repository_hooks;
 mod repository_path;
 mod repository_picker;
 mod repository_read;

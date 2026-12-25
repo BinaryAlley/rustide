@@ -20,12 +20,14 @@ pub struct FakeOperationRunner {
     started: Sender<FakeOperation>,
     /// The operations that were started and that the test has not taken yet.
     operations: Receiver<FakeOperation>,
+    /// Where it says that the hooks lie, or why it does not know, and `None` for Git's own folder of each repository.
+    hooks_folder: Option<Result<PathBuf, String>>,
 }
 
 impl Default for FakeOperationRunner {
     fn default() -> Self {
         let (started, operations) = async_channel::unbounded();
-        Self { started, operations }
+        Self { started, operations, hooks_folder: None }
     }
 }
 
@@ -33,6 +35,12 @@ impl FakeOperationRunner {
     /// Returns the next operation that was started, or `None` when none was since the last call.
     pub fn next_operation(&self) -> Option<FakeOperation> {
         self.operations.try_recv().ok()
+    }
+
+    /// Returns the runner that says `hooks_folder` when it is asked where the hooks of a repository lie.
+    #[must_use]
+    pub fn with_hooks_folder(self, hooks_folder: Result<PathBuf, String>) -> Self {
+        Self { hooks_folder: Some(hooks_folder), ..self }
     }
 }
 
@@ -64,6 +72,14 @@ impl OperationRunner for FakeOperationRunner {
             .is_ok();
         let canceller = can_cancel.then(|| -> Box<dyn FnOnce() + Send> { Box::new(move || signal.store(true, Ordering::SeqCst)) });
         RunningOperation { outcome, canceller, progress, is_cancellable: can_cancel.then_some(can_be_cancelled) }
+    }
+
+    fn hooks_folder(&self, top_folder: &Path) -> Result<PathBuf, String> {
+        self.hooks_folder.clone().unwrap_or_else(|| Ok(top_folder.join(".git").join("hooks")))
+    }
+
+    fn with_hooks_from(&self, folder: &Path) -> Arc<dyn OperationRunner> {
+        Arc::new(self.clone().with_hooks_folder(Ok(folder.to_path_buf())))
     }
 }
 

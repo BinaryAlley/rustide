@@ -6,7 +6,7 @@ use std::{
 };
 
 use gpui::App;
-use rustide_commands::{CommandArguments, CommandError, CommandId, CommandOrigin};
+use rustide_commands::{AgentPermission, CommandArguments, CommandError, CommandId, CommandOrigin};
 use rustide_user_interface::{DISCARD_UNSAVED_WORK, DocumentEntry, PUSH, Question, QuestionAnswer, QuestionItem, QuestionKind, QuestionService};
 
 use crate::{COMMIT, operation_command::OperationCommand};
@@ -197,6 +197,11 @@ impl WantedOperation {
     /// Returns whether it is still about what is shown: the solution in `folder` and the repository with the top folder `top_folder`.
     pub(crate) fn is_for(&self, folder: Option<&Path>, top_folder: &Path) -> bool {
         self.folder.as_deref() == folder && self.top_folder == top_folder
+    }
+
+    /// Returns the permissions that an agent needs for `answer` to the question whether documents are saved first.
+    pub(crate) fn answer_needs(&self, answer: &str) -> &'static [&'static AgentPermission] {
+        question_words(self.command).kind.answers.iter().find(|known| known.id == answer).map_or(&[], |known| known.permissions)
     }
 
     /// Returns the question whether `unsaved` are saved first.

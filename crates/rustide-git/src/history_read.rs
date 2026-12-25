@@ -258,7 +258,7 @@ fn parse_count(output: &[u8]) -> Result<u64, String> {
 }
 
 /// Runs `program` with `arguments` in `top_folder`, reading only, and returns what it printed, or what it said when it did not succeed.
-fn run(program: &GitProgram, top_folder: &Path, arguments: &[&str]) -> Result<Vec<u8>, String> {
+pub(crate) fn run(program: &GitProgram, top_folder: &Path, arguments: &[&str]) -> Result<Vec<u8>, String> {
     let mut command = program.reading_command(arguments);
     command.current_dir(top_folder).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let output = command.output().map_err(|error| format!("Git could not be run: {error}"))?;

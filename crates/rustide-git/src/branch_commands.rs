@@ -31,7 +31,7 @@ use crate::{
         SET_BRANCH_DIALOG_FILTER, SET_BRANCH_DIALOG_NAME, SET_BRANCH_FILTER, SHOW_BRANCH_PICKER, TOGGLE_BRANCH_DIALOG_BASE_LIST, TOGGLE_BRANCH_DIALOG_CHECKOUT,
         TOGGLE_BRANCH_DIALOG_TRACK,
     },
-    git_service::{handler, set_check},
+    git_service::{AfterLookUp, handler, set_check},
     operation_command::{
         BRANCH as BRANCH_ARGUMENTS, NEW_BRANCH as NEW_BRANCH_ARGUMENTS, OperationCommand, RENAME_BRANCH as RENAME_BRANCH_ARGUMENTS, delete_branch_agent_needs,
     },
@@ -1060,8 +1060,7 @@ impl GitService {
         let service = context.weak_entity();
         let check = Self::answer_check(&wanted, move |answer| saves_documents && answer == CHECKOUT_LEAVING_ANSWER, context);
         let answered = move |answer: &'static str, answer_app: &mut App| {
-            if service.update(answer_app, |this, update_context| this.follow_leaving_commits(wanted, &asked, saves_documents, answer, update_context)).is_err()
-            {
+            if service.update(answer_app, |this, update_context| this.follow_leaving_commits(wanted, asked, saves_documents, answer, update_context)).is_err() {
                 tracing::debug!("a question was answered after the Git service was gone");
             }
         };
@@ -1073,7 +1072,7 @@ impl GitService {
     fn follow_leaving_commits(
         &mut self,
         wanted: WantedOperation,
-        asked: &LeavingCommitsFacts,
+        asked: LeavingCommitsFacts,
         saves_documents: bool,
         answer: &str,
         context: &mut Context<'_, Self>,
@@ -1087,31 +1086,40 @@ impl GitService {
             StatusMessage::set(context, "Nothing was done, because another solution or repository was opened meanwhile.");
             return;
         }
-        let mut requested = match self.requested_now(&wanted, context) {
-            Ok(requested) => requested,
-            Err(problem) => {
-                StatusMessage::set(context, problem);
-                return;
+        if answer == CHECKOUT_LEAVING_ANSWER {
+            self.follow_answered(wanted, AfterLookUp::LeaveCommits { asked, saves_documents }, context);
+        } else if answer == NEW_BRANCH_ANSWER {
+            match self.requested_now(&wanted, context) {
+                Ok(requested) => {
+                    let current = self.leaving_commits_facts(&requested.operation);
+                    self.continue_with_new_branch(wanted, &asked, current, saves_documents, context);
+                }
+                Err(problem) => StatusMessage::set(context, problem),
             }
-        };
+        }
+    }
+
+    /// Checks out the branch of `wanted`, under `number` if the operation has one, after the question that named `asked` was answered so. What it named is
+    /// checked again, and when that has changed nothing happens and the question comes again (GITBASE-063). Returns what [`Self::start_or_ask`] does.
+    ///
+    /// # Errors
+    ///
+    /// Returns why it cannot be checked out now.
+    pub(crate) fn carry_out_leaving_commits(
+        &mut self,
+        number: Option<u64>,
+        wanted: WantedOperation,
+        asked: &LeavingCommitsFacts,
+        saves_documents: bool,
+        context: &mut Context<'_, Self>,
+    ) -> Result<Option<u64>, String> {
+        let mut requested = self.requested_now(&wanted, context)?;
         if !saves_documents {
             requested.documents.clear();
         }
-        let current = self.leaving_commits_facts(&requested.operation);
-        if answer == NEW_BRANCH_ANSWER {
-            self.continue_with_new_branch(wanted, asked, current, saves_documents, context);
-            return;
-        }
-        if answer != CHECKOUT_LEAVING_ANSWER {
-            return;
-        }
-        match current {
-            Some(current) if current != *asked => {
-                if let Err(problem) = self.ask_leaving_commits(wanted, current, saves_documents, context) {
-                    StatusMessage::set(context, problem);
-                }
-            }
-            Some(_) | None => self.start_requested(requested, context),
+        match self.leaving_commits_facts(&requested.operation) {
+            Some(current) if current != *asked => self.ask_leaving_commits(wanted, current, saves_documents, context).map(|()| None),
+            Some(_) | None => Ok(Some(self.start_requested(number, requested, context))),
         }
     }
 

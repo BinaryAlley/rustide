@@ -14,7 +14,7 @@ use rustide_commands::CommandOrigin;
 use rustide_user_interface::DocumentEntry;
 use serde_json::{Value, json};
 
-use crate::{GitOperation, OperationOutcome, OperationProgress, operation_kind::OperationKind};
+use crate::{GitOperation, OperationOutcome, OperationProgress, agent_operations::AgentClaim, operation_kind::OperationKind};
 
 /// How many operations automation can read about (GITBASE-082).
 const RECORD_COUNT: usize = 20;
@@ -72,6 +72,8 @@ pub(crate) struct RequestedOperation {
     pub(crate) branch_outcome: Option<BranchOutcome>,
     /// The commit the branch was at before a reset, a squash or an amend, which Undo moves it back to (GITHISTORY-063).
     pub(crate) undo_commit: Option<String>,
+    /// What is checked again when its turn comes, when an agent is responsible for it (GITBASE-102).
+    pub(crate) claim: Option<AgentClaim>,
 }
 
 impl RequestedOperation {

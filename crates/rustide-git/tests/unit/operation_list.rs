@@ -33,6 +33,7 @@ fn requested(operation: GitOperation) -> RequestedOperation {
         is_from_dialog: false,
         branch_outcome: None,
         undo_commit: None,
+        claim: None,
     }
 }
 

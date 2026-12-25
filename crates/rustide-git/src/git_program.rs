@@ -21,6 +21,7 @@ use crate::{
     commit_cancellation::CommitCancellation,
     commit_files, committed_file, history_read,
     operation_run::OperationRun,
+    repository_hooks::{hooks_setting, read_hooks_folder},
     repository_read::RepositoryRead,
     running_program::{EndOnDrop, RunningProgram},
 };
@@ -61,12 +62,14 @@ pub struct GitProgram {
     is_new_enough: Arc<AtomicBool>,
     /// Where new files go when an operation deletes them (GITCHANGES-062, GITCHANGES-083).
     recycle_bin: RecycleBin,
+    /// The folder from which operations take the hooks, in place of the one that the configuration names (GITBASE-101).
+    hooks_folder: Option<PathBuf>,
 }
 
 impl GitProgram {
     /// Creates the program at `path`.
     pub fn new(path: impl Into<PathBuf>) -> Self {
-        Self { path: path.into(), variables: Vec::new(), is_new_enough: Arc::default(), recycle_bin: RecycleBin::of_the_system() }
+        Self { path: path.into(), variables: Vec::new(), is_new_enough: Arc::default(), recycle_bin: RecycleBin::of_the_system(), hooks_folder: None }
     }
 
     /// Returns the program whose operations delete new files into `recycle_bin`.
@@ -105,7 +108,11 @@ impl GitProgram {
     pub(crate) fn changing_command(&self, arguments: &[&str]) -> Command {
         let (name, value) = CHANGING_VARIABLE;
         let mut command = self.command();
-        command.env(name, value).args(CHANGING_SETTINGS).args(arguments);
+        command.env(name, value).args(CHANGING_SETTINGS);
+        if let Some(folder) = &self.hooks_folder {
+            command.arg("-c").arg(hooks_setting(folder));
+        }
+        command.args(arguments);
         command
     }
 
@@ -193,6 +200,14 @@ impl OperationRunner for GitProgram {
 
     fn start_confirmed_operation(&self, top_folder: &Path, operation: GitOperation) -> RunningOperation {
         self.start_operation_with(top_folder, operation, true)
+    }
+
+    fn hooks_folder(&self, top_folder: &Path) -> Result<PathBuf, String> {
+        read_hooks_folder(self, top_folder)
+    }
+
+    fn with_hooks_from(&self, folder: &Path) -> Arc<dyn OperationRunner> {
+        Arc::new(Self { hooks_folder: Some(folder.to_path_buf()), ..self.clone() })
     }
 }
 

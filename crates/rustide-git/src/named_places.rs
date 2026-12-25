@@ -18,8 +18,8 @@ use crate::{ChangeKind, GitOperation, RepositoryPath, RepositorySnapshot, change
 ///
 /// A command takes the value while it runs, with the [`FileAccess`] of whoever runs it, and gets the places of the paths it was given from
 /// [`NamedPlaces::named`], before it starts or asks anything. A place that it has from somewhere else, such as the selected row, it checks with
-/// [`NamedPlaces::check`]. An operation that then waits behind another one (GITBASE-030) was checked when its command ran, and is not checked again when its
-/// turn comes: it names the same files then.
+/// [`NamedPlaces::check`]. An operation that then waits behind another one (GITBASE-030) keeps the places that were allowed, and when its turn comes they are
+/// checked again with what is changed by then ([`refusal_by_name`], GITBASE-102).
 ///
 /// The names decide here, not the disk, because this runs on the user interface thread, which never waits for a disk. A link in a folder that the agent may
 /// use can lead out of it. So the value keeps what it has checked for an agent, and a command that changes something hands that to [`refusal_on_disk`] in the
@@ -112,6 +112,20 @@ impl<'command> NamedPlaces<'command> {
         self.allowed.borrow_mut().insert(path);
         Ok(())
     }
+}
+
+/// Returns why the agent that `access` belongs to may not name `places` in the repository as it is in `snapshot`, or `None` when it may: a place itself, or a
+/// changed file at it or below it, with the name it had before a rename too, lies where the agent may not go. The sentence is the one that the agent gets.
+pub(crate) fn refusal_by_name(access: &FileAccess, places: &BTreeSet<PathBuf>, snapshot: &RepositorySnapshot) -> Option<String> {
+    if places.is_empty() {
+        return None;
+    }
+    let top_folder = &snapshot.top_folder;
+    let old_paths = snapshot.files.iter().filter(|file| file.kind == ChangeKind::Renamed).filter_map(|file| Some((&file.path, file.old_path.as_ref()?)));
+    let changed = snapshot.files.iter().map(|file| (&file.path, &file.path)).chain(old_paths);
+    let below = changed.map(|(path, named)| (absolute_path(top_folder, path), named)).filter(|(path, _)| path.ancestors().any(|above| places.contains(above)));
+    let named_below = below.map(|(_, named)| absolute_path(top_folder, named));
+    places.iter().cloned().chain(named_below).find_map(|path| access.check(&path, None).err())
 }
 
 /// Follows each of `paths` on disk and returns why the agent that `access` belongs to may not use the first one that a link leads where it may not go: the
