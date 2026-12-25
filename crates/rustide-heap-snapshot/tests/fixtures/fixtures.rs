@@ -4,4 +4,4 @@ mod heap_graph;
 
 #[cfg(test)]
 pub(crate) use heap_graph::small_heap_graphs;
-pub use heap_graph::{HeapGraph, HeapGraphFixture, HeapGraphOverrides};
+pub use heap_graph::{AnalyzedHeap, HeapGraph, HeapGraphFixture, HeapGraphOverrides};

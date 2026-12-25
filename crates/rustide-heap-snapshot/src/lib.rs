@@ -1,31 +1,40 @@
 //! Works out from plain arrays what fills the memory of a program and what holds it: types, dominators, retained sizes, paths to the roots and comparisons.
 
 mod analysis_progress;
+mod dominator_search;
+mod dominator_tree;
 mod error;
 #[cfg(any(test, feature = "fixtures"))]
 #[path = "../tests/fixtures/fixtures.rs"]
 pub mod fixtures;
 mod heap_objects;
 mod heap_roots;
+mod holding_paths;
 mod number_groups;
 mod numbers;
 mod object_bits;
 mod object_number;
 mod object_set;
 mod object_sizes;
+mod root_distances;
 mod root_kind;
+mod search_order;
 mod snapshot_part;
 mod type_number;
 mod type_total;
+mod way_search;
 
 pub use analysis_progress::AnalysisProgress;
+pub use dominator_tree::{DirectDominator, DominatorTree, DominatorTreeBuffer};
 pub use error::HeapSnapshotError;
 pub use heap_objects::{HeapObjects, MAXIMUM_OBJECT_COUNT, MAXIMUM_TYPE_COUNT};
 pub use heap_roots::{HeapRoot, HeapRoots};
+pub use holding_paths::HoldingPaths;
 pub use number_groups::{MAXIMUM_REFERENCE_COUNT, NumberGroups, NumberGroupsBuffer};
 pub use object_number::ObjectNumber;
 pub use object_set::ObjectSet;
 pub use object_sizes::{MAXIMUM_TOTAL_SIZE, ObjectSizes, ObjectSizesBuffer};
+pub use root_distances::RootDistances;
 pub use root_kind::RootKind;
 pub use snapshot_part::SnapshotPart;
 pub use type_number::TypeNumber;

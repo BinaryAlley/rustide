@@ -4,7 +4,10 @@
 use proptest::prelude::*;
 use rustide_testkit::{DeterministicRandom, Override};
 
-use crate::{AnalysisProgress, HeapRoot, HeapRoots, NumberGroupsBuffer, ObjectNumber, ObjectSizesBuffer, RootKind};
+use crate::{
+    AnalysisProgress, DominatorTreeBuffer, HeapRoot, HeapRoots, HeapSnapshotError, HoldingPaths, NumberGroupsBuffer, ObjectNumber, ObjectSizesBuffer,
+    RootDistances, RootKind, numbers::to_number,
+};
 
 /// The objects of a made-up program as lists that are easy to write down, from which the arrays of this crate are made.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -75,6 +78,129 @@ impl HeapGraph {
             }
         }
         is_held
+    }
+
+    /// Returns all that is worked out about this graph.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the arrays of the graph do not fit together, which those of a fixture always do.
+    #[expect(clippy::expect_used, reason = "A fixture creates valid values only.")]
+    pub fn analyzed(&self) -> AnalyzedHeap {
+        let progress = AnalysisProgress::default();
+        let (references, sizes, roots) = (self.reference_arrays(), self.size_arrays(), self.heap_roots());
+        let holders = references.as_groups().reversed(self.sizes.len(), &progress).expect("nobody cancels");
+        let tree = DominatorTreeBuffer::work_out(&references.as_groups(), &holders.as_groups(), &roots, &sizes.as_sizes(), &progress);
+        let distances = RootDistances::work_out(&references.as_groups(), &roots, &progress);
+        let (tree, distances) = (tree.expect("the arrays fit together"), distances.expect("the arrays fit together"));
+        AnalyzedHeap { references, holders, roots, tree, distances }
+    }
+
+    /// Returns the objects other than `object` that every path to it goes through.
+    pub fn dominators_of(&self, object: u32) -> Vec<u32> {
+        let is_lost_without = |other: u32| !contains(&self.held_without(&[other]), object);
+        (0..to_number(self.sizes.len())).filter(|other| *other != object && is_lost_without(*other)).collect()
+    }
+
+    /// Returns how many references each object is away from the nearest object that a root holds, over paths without the objects `removed`.
+    pub fn distances_without(&self, removed: &[u32]) -> Vec<Option<u32>> {
+        let mut distances = vec![None; self.sizes.len()];
+        let mut level: Vec<u32> = self.roots.clone();
+        let mut distance = 0;
+        while !level.is_empty() {
+            let mut next = Vec::new();
+            for object in level.into_iter().filter(|object| !removed.contains(object)) {
+                let index = usize::try_from(object).unwrap_or(usize::MAX);
+                if let Some(entry) = distances.get_mut(index).filter(|entry| entry.is_none()) {
+                    *entry = Some(distance);
+                    next.extend(self.references.get(index).into_iter().flatten());
+                }
+            }
+            level = next;
+            distance += 1;
+        }
+        distances
+    }
+
+    /// Returns what holds `object` as MEMPROF-057 says it, worked out in a slow and simple way.
+    pub fn holding_paths(&self, object: u32) -> HoldingPaths {
+        let mut paths = HoldingPaths { shared: vec![ObjectNumber::new(object)], ways: Vec::new(), has_more: false };
+        if !contains(&self.held_without(&[]), object) {
+            return paths;
+        }
+        let mut last = object;
+        while !self.roots.contains(&last) {
+            let held = self.held_without(&[last]);
+            let holders: Vec<u32> = self.holders_of(last).into_iter().filter(|holder| contains(&held, *holder)).collect();
+            let [only] = holders[..] else { break };
+            paths.shared.push(ObjectNumber::new(only));
+            last = only;
+        }
+        if self.roots.contains(&last) {
+            paths.ways.push(Vec::new());
+        }
+        let shared_by_all = self.dominators_of(last);
+        let (mut removed, mut first_objects) = (vec![last], Vec::new());
+        while paths.ways.len() <= 5 {
+            let Some(way) = self.shortest_way(last, &removed, &first_objects) else { break };
+            removed.extend(way.iter().filter(|passed| !shared_by_all.contains(passed)));
+            first_objects.extend(way.first());
+            paths.ways.push(way.into_iter().map(ObjectNumber::new).collect());
+        }
+        paths.has_more = paths.ways.len() > 5;
+        paths.ways.truncate(5);
+        paths
+    }
+
+    /// Returns the objects that refer to `object`, in order, each once.
+    fn holders_of(&self, object: u32) -> Vec<u32> {
+        (0_u32..).zip(&self.references).filter(|(_, targets)| targets.contains(&object)).map(|(holder, _)| holder).collect()
+    }
+
+    /// Returns the objects behind `object` on the shortest path to a root that has none of `removed` and begins with none of `first_objects`: at each step the
+    /// first of those that are equally near.
+    fn shortest_way(&self, object: u32, removed: &[u32], first_objects: &[u32]) -> Option<Vec<u32>> {
+        let distances = self.distances_without(removed);
+        let distance_of = |holder: u32| usize::try_from(holder).ok().and_then(|index| distances.get(index).copied().flatten());
+        let mut way = Vec::new();
+        let mut present = object;
+        loop {
+            let holders = self.holders_of(present).into_iter().filter(|holder| !way.is_empty() || !first_objects.contains(holder));
+            let nearest = holders.filter_map(|holder| Some((distance_of(holder)?, holder))).min();
+            let (distance, holder) = nearest?;
+            way.push(holder);
+            if distance == 0 {
+                return Some(way);
+            }
+            present = holder;
+        }
+    }
+}
+
+/// All that is worked out about a [`HeapGraph`].
+#[derive(Debug, Clone)]
+pub struct AnalyzedHeap {
+    /// The references.
+    pub references: NumberGroupsBuffer,
+    /// The references backwards.
+    pub holders: NumberGroupsBuffer,
+    /// The roots.
+    pub roots: HeapRoots,
+    /// The dominators and retained sizes.
+    pub tree: DominatorTreeBuffer,
+    /// The distances from the roots.
+    pub distances: Vec<u32>,
+}
+
+impl AnalyzedHeap {
+    /// Returns what holds `object`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HeapSnapshotError::Canceled`] when `progress` is canceled.
+    pub fn holding_paths(&self, object: u32, progress: &AnalysisProgress) -> Result<HoldingPaths, HeapSnapshotError> {
+        let distances = RootDistances::new(&self.distances, self.distances.len(), &AnalysisProgress::default())?;
+        HoldingPaths::find(ObjectNumber::new(object), &self.holders.as_groups(), &self.roots, &self.tree.as_tree(), &distances, progress)
     }
 }
 
@@ -151,4 +277,9 @@ pub(crate) fn small_heap_graphs() -> impl Strategy<Value = HeapGraph> {
         let roots = proptest::collection::vec(0..count, 0..=4);
         (sizes, types, references, roots).prop_map(|(sizes, types, references, roots)| HeapGraph { sizes, types, type_count: 3, references, roots })
     })
+}
+
+/// Returns whether `object` is marked in `marks`.
+fn contains(marks: &[bool], object: u32) -> bool {
+    usize::try_from(object).ok().and_then(|index| marks.get(index)).copied().unwrap_or(false)
 }

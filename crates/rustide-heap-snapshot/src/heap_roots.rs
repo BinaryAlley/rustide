@@ -41,6 +41,11 @@ impl HeapRoots {
         self.held_bits.contains(object.get())
     }
 
+    /// Returns how many objects the snapshot has.
+    pub(crate) const fn object_count(&self) -> usize {
+        self.held_bits.object_count()
+    }
+
     /// Returns the roots that hold `object`, in the order of their kinds.
     pub fn roots_of(&self, object: ObjectNumber) -> &[HeapRoot] {
         let start = self.roots.partition_point(|root| root.object < object);
