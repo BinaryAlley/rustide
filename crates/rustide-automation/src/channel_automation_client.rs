@@ -131,17 +131,15 @@ pub fn start_automation(app: &mut App) -> (ChannelAutomationClient, Task<()>) {
 /// Answers the `request` that came through `connection`. Before a command runs and before a state is read, the settings file is consulted in the background, so
 /// that what the user has switched off in another Rustide is off here too (MCPOPTIONS-044). That is one look at a small file for each of them, and none while
 /// MCP is off. The whole update is the agent's (MCPOPTIONS-055), also one that only reads a state: what is kept from agents is kept by whom it is read for
-/// (DEBUGRUN-082). Returns nothing when the connection has ended, or MCP has been switched off meanwhile.
+/// (DEBUGRUN-082). Returns nothing when the connection has ended, or MCP is off, whether it was when the request came or has been switched off meanwhile.
 async fn answer_agent(connection: AgentConnectionId, request: AutomationRequest, app: &mut AsyncApp) -> Option<AutomationResponse> {
     let agent = CommandOrigin::Agent(Some(connection));
-    let was_on = app.update(|update_app| AgentPermissions::is_mcp_on(update_app));
     if matches!(request, AutomationRequest::RunCommand { .. } | AutomationRequest::ReadState { .. }) {
         app.update(AgentPermissions::follow_settings_file).await;
     }
     CommandDispatcher::update_for(app, agent, |update_app| {
-        let is_switched_off = was_on && !AgentPermissions::is_mcp_on(update_app);
         let has_ended = AgentConnections::has_ended(update_app, agent);
-        (!is_switched_off && !has_ended).then(|| answer_request_of(connection, request, update_app))
+        (AgentPermissions::is_mcp_on(update_app) && !has_ended).then(|| answer_request_of(connection, request, update_app))
     })
 }
 
