@@ -6,7 +6,7 @@ use gpui::{App, AppContext as _, AsyncApp, Task};
 use rustide_editor::TextToChange;
 use rustide_platform::PathDestination;
 use rustide_text::{EncodingDetection, LineComparison, LineIndex, TextSnapshot, edits_between};
-use rustide_workspace::{FileMark, TextFile};
+use rustide_workspace::{FileFingerprint, TextFile};
 
 use crate::{CommandDispatcher, DocumentEntry, FilesInChange, TextFromDisk};
 
@@ -16,8 +16,8 @@ pub(crate) struct DiskText {
     pub(crate) from_disk: TextFromDisk,
     /// The text that the file holds, with its line breaks as they are on the disk.
     pub(crate) contents: Arc<str>,
-    /// The mark of the content of the file.
-    pub(crate) mark: FileMark,
+    /// The fingerprint of the content of the file.
+    pub(crate) fingerprint: FileFingerprint,
 }
 
 /// What is to be done with a document whose file was read.
@@ -105,7 +105,7 @@ async fn opened(document: &DocumentEntry, app: &mut AsyncApp) {
 ///
 /// Returns why the file cannot be read.
 pub(crate) fn read_for(path: &Path, detection: EncodingDetection, text: TextToChange) -> Result<DiskText, String> {
-    let (file, mark) = TextFile::read_marked(path, detection).map_err(|error| error.to_string())?;
+    let (file, fingerprint) = TextFile::read_marked(path, detection).map_err(|error| error.to_string())?;
     let before = text.snapshot().clone();
     let after = TextSnapshot::new(&file.text, before.version());
     let comparison = LineComparison::new(&before, &after);
@@ -117,7 +117,7 @@ pub(crate) fn read_for(path: &Path, detection: EncodingDetection, text: TextToCh
     }
     let change = text.change(edits_between(&before, &after, &comparison)).map_err(|error| error.to_string())?;
     let from_disk = TextFromDisk { change, encoding: file.encoding, line_ending: file.line_ending, kept_lines: Arc::from(kept_lines) };
-    Ok(DiskText { from_disk, contents: Arc::from(file.text), mark })
+    Ok(DiskText { from_disk, contents: Arc::from(file.text), fingerprint })
 }
 
 /// Puts `text` into `document` if it still fits and takes no edits away.
@@ -126,13 +126,13 @@ pub(crate) fn read_for(path: &Path, detection: EncodingDetection, text: TextToCh
 ///
 /// Returns why the document does not take it, also when it is closed to whoever this is done for ([`DocumentEntry::check_access`]).
 fn take(document: &DocumentEntry, text: DiskText, unsaved: UnsavedEdits, app: &mut App) -> Result<LoadingStep, String> {
-    let DiskText { from_disk, mark, .. } = text;
+    let DiskText { from_disk, fingerprint, .. } = text;
     if !document.takes_change(&from_disk.change, app) {
         return Ok(LoadingStep::Again);
     }
     if unsaved == UnsavedEdits::Replace || !document.is_dirty(app) || from_disk.change.is_empty() {
         document.take_from_disk(from_disk, app)?;
-        document.set_disk_content(mark, app);
+        document.set_disk_content(fingerprint, app);
     }
     Ok(LoadingStep::Done)
 }

@@ -5,7 +5,7 @@ use std::{fmt, mem, rc::Rc};
 
 use gpui::{App, AsyncApp, Task};
 use rustide_commands::CommandOrigin;
-use rustide_workspace::FileMark;
+use rustide_workspace::FileFingerprint;
 
 use crate::{
     CommandDispatcher, DELETE_FILES, DocumentEntry, DocumentSave, EXIT_RUSTIDE, Question, QuestionAnswer, QuestionError, QuestionId, QuestionKind,
@@ -121,7 +121,7 @@ pub fn save_documents(documents: Vec<DocumentEntry>, purpose: SavePurpose, app: 
             match round.ask(&changed, task_app).await? {
                 Answer::SaveMine => {
                     // What has no unsaved edits any more needs no saving.
-                    let decided = changed.into_iter().map(|(document, mark)| (document, Some(mark)));
+                    let decided = changed.into_iter().map(|(document, fingerprint)| (document, Some(fingerprint)));
                     saving = task_app.update(|save_app| {
                         let unsaved = decided.filter(|(document, _)| document.is_dirty(save_app)).collect();
                         round.start(unsaved, save_app)
@@ -166,8 +166,8 @@ struct SavingRound {
 }
 
 impl SavingRound {
-    /// Starts saving `documents`, each over the version with the mark beside it too, if there is one.
-    fn start(&self, documents: Vec<(DocumentEntry, Option<FileMark>)>, app: &mut App) -> Vec<SavingDocument> {
+    /// Starts saving `documents`, each over the version with the fingerprint beside it too, if there is one.
+    fn start(&self, documents: Vec<(DocumentEntry, Option<FileFingerprint>)>, app: &mut App) -> Vec<SavingDocument> {
         let start = |save_app: &mut App| {
             documents
                 .into_iter()
@@ -181,13 +181,13 @@ impl SavingRound {
     }
 
     /// Waits until everything in `saving` has ended, and returns the documents that were not saved because another program has changed their files, with the
-    /// marks of what those hold.
-    async fn finish(&mut self, saving: Vec<SavingDocument>) -> Vec<(DocumentEntry, FileMark)> {
+    /// fingerprints of what those hold.
+    async fn finish(&mut self, saving: Vec<SavingDocument>) -> Vec<(DocumentEntry, FileFingerprint)> {
         let mut changed = Vec::new();
         for (document, task) in saving {
             match task.await {
                 Ok(DocumentSave::Saved) => self.is_any_saved = true,
-                Ok(DocumentSave::ChangedOnDisk(mark)) => changed.push((document, mark)),
+                Ok(DocumentSave::ChangedOnDisk(fingerprint)) => changed.push((document, fingerprint)),
                 Err(reason) => self.failures.push(save_failure_message(document.path(), &reason)),
             }
         }
@@ -199,7 +199,7 @@ impl SavingRound {
     /// # Errors
     ///
     /// Returns that the answer is Cancel, or why Rustide cannot ask now, such as because another question is open.
-    async fn ask(&mut self, changed: &[(DocumentEntry, FileMark)], app: &mut AsyncApp) -> Result<Answer, SaveProblem> {
+    async fn ask(&mut self, changed: &[(DocumentEntry, FileFingerprint)], app: &mut AsyncApp) -> Result<Answer, SaveProblem> {
         let (sender, receiver) = async_channel::bounded(1);
         let documents: Vec<DocumentEntry> = changed.iter().map(|(document, _)| document.clone()).collect();
         let answered = move |answer: &'static str, answer_app: &mut App| {

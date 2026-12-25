@@ -10,7 +10,7 @@ use std::{
 use gpui::{App, AppContext as _, AsyncApp, Entity, Global, Task};
 use rustide_commands::CommandOrigin;
 use rustide_text::TextVersion;
-use rustide_workspace::FileMark;
+use rustide_workspace::FileFingerprint;
 
 use crate::{
     CommandDispatcher, DocumentEntry, DocumentWell, PreparedQuestion, Question, QuestionItem, QuestionService, StatusMessage,
@@ -26,8 +26,8 @@ struct ChangedFile {
     document: DocumentEntry,
     /// The text that the file had on disk when it was read.
     disk_text: Arc<str>,
-    /// The mark of what the file held then, which the edits are kept over when the user says so.
-    disk_mark: FileMark,
+    /// The fingerprint of what the file held then, which the edits are kept over when the user says so.
+    disk_fingerprint: FileFingerprint,
     /// The version of the document's text at which it was seen to differ from `disk_text`, or `None` when it was edited while the file was read.
     differing_version: Option<TextVersion>,
 }
@@ -97,7 +97,7 @@ async fn examine(document: &DocumentEntry, differing: &mut Vec<ChangedFile>, app
             mark_missing(document, app);
         }
         Some(Err(problem)) => report_unreadable(document, &problem, app),
-        Some(Ok(DiskText { from_disk, contents, mark })) => {
+        Some(Ok(DiskText { from_disk, contents, fingerprint })) => {
             if !is_dirty || from_disk.change.is_empty() {
                 app.update(|update_app| forget_waiting(document, update_app));
                 load_and_report(document.clone(), app).await;
@@ -105,7 +105,7 @@ async fn examine(document: &DocumentEntry, differing: &mut Vec<ChangedFile>, app
                 let current_version = app.update(|read_app| document.text_to_change(read_app).map(|current| current.snapshot().version()));
                 let differing_version = (current_version == Some(version)).then_some(version);
                 document.set_disk_state(DiskState::Differs);
-                differing.push(ChangedFile { document: document.clone(), disk_text: contents, disk_mark: mark, differing_version });
+                differing.push(ChangedFile { document: document.clone(), disk_text: contents, disk_fingerprint: fingerprint, differing_version });
             } else {
                 app.update(|update_app| forget_waiting(document, update_app));
                 load_and_report(document.clone(), app).await;
@@ -195,7 +195,7 @@ fn prepare_question(documents: &Entity<DocumentWell>, app: &mut App) -> Option<P
         return None;
     }
     let answered_documents: Vec<DocumentEntry> = asking.iter().map(|file| file.document.clone()).collect();
-    let kept_versions = asking.iter().map(|file| (file.document.clone(), file.disk_mark)).collect();
+    let kept_versions = asking.iter().map(|file| (file.document.clone(), file.disk_fingerprint)).collect();
     let question = question_about(&asking, app);
     Some(PreparedQuestion::new(question, move |answer, answer_app| {
         if answer == "load" {
@@ -206,12 +206,12 @@ fn prepare_question(documents: &Entity<DocumentWell>, app: &mut App) -> Option<P
     }))
 }
 
-/// Records that the edits are kept, so that saving writes over the versions with these marks without asking again (OUTSIDE-023). When an agent answered, it
-/// only closes the question, so the versions go on differing (OUTSIDE-023, OUTSIDE-102).
-fn keep_edits(versions: Vec<(DocumentEntry, FileMark)>, app: &mut App) {
+/// Records that the edits are kept, so that saving writes over the versions with these fingerprints without asking again (OUTSIDE-023). When an agent answered,
+/// it only closes the question, so the versions go on differing (OUTSIDE-023, OUTSIDE-102).
+fn keep_edits(versions: Vec<(DocumentEntry, FileFingerprint)>, app: &mut App) {
     if !matches!(CommandDispatcher::origin(app), CommandOrigin::Agent(_)) {
-        for (document, mark) in versions {
-            document.set_disk_content(mark, app);
+        for (document, fingerprint) in versions {
+            document.set_disk_content(fingerprint, app);
             document.set_disk_state(DiskState::Same);
         }
     }

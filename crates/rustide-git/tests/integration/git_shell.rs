@@ -20,7 +20,7 @@ use rustide_user_interface::{
     CommandDispatcher, DocumentEditorFactory, DocumentEntry, DocumentOpener, DocumentSave, DocumentView, DocumentWell, SolutionService, StatePart,
     StateRegistry, StatusMessage, register_document_editor, register_shell_commands,
 };
-use rustide_workspace::{FileMark, HostLaunchOptions, SolutionFile, SolutionLoad, SolutionLoadEvent};
+use rustide_workspace::{FileFingerprint, HostLaunchOptions, SolutionFile, SolutionLoad, SolutionLoadEvent};
 use serde_json::Value;
 
 /// The parts that only some tests of a shell give it.
@@ -62,7 +62,7 @@ pub(crate) struct FakeDocumentView {
     /// What saving returns.
     save_outcome: Result<(), String>,
     /// The mark of what another program has written into its file, over which it is only saved when that was decided.
-    disk_mark: Option<FileMark>,
+    disk_mark: Option<FileFingerprint>,
     /// Its focus handle.
     focus_handle: FocusHandle,
 }
@@ -86,7 +86,7 @@ impl FakeDocumentView {
 
     /// Lets another program write `content` into the file, as the document finds out when it is saved.
     pub(crate) fn change_on_disk(&mut self, content: &str) {
-        self.disk_mark = Some(FileMark::of(content.as_bytes()));
+        self.disk_mark = Some(FileFingerprint::of(content.as_bytes()));
     }
 }
 
@@ -122,7 +122,7 @@ impl DocumentView for FakeDocumentView {
         Task::ready(self.save_outcome.clone())
     }
 
-    fn save_over(&mut self, decided: Option<FileMark>, context: &mut Context<'_, Self>) -> Task<Result<DocumentSave, String>> {
+    fn save_over(&mut self, decided: Option<FileFingerprint>, context: &mut Context<'_, Self>) -> Task<Result<DocumentSave, String>> {
         if let Some(mark) = self.disk_mark.filter(|mark| Some(*mark) != decided) {
             return Task::ready(Ok(DocumentSave::ChangedOnDisk(mark)));
         }

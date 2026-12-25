@@ -6,7 +6,7 @@ use futures_channel::oneshot;
 use gpui::{App, AppContext as _, Context, FocusHandle, Focusable, InteractiveElement as _, IntoElement, Render, SharedString, Styled as _, Task, Window, div};
 use rustide_text::{ByteOffset, LineIndex, TextChange, TextPosition, TextSnapshot, TextVersion};
 use rustide_user_interface::{DocumentSave, DocumentView, NavigationService};
-use rustide_workspace::FileMark;
+use rustide_workspace::FileFingerprint;
 use serde_json::{Value, json};
 
 /// A document view whose dirty flag, save outcome, caret and lines a test sets, and which counts its saves.
@@ -22,7 +22,7 @@ pub(crate) struct FakeDocumentView {
     /// How many times it was saved.
     pub(crate) saves: usize,
     /// The mark of what another program has written into its file, over which it is only saved when that was decided, or `None` when nobody has.
-    pub(crate) disk_mark: Option<FileMark>,
+    pub(crate) disk_mark: Option<FileFingerprint>,
     /// What its next save waits for before it ends, or `None` when it ends at once. What was there when the save began is what is written.
     pub(crate) save_gate: Option<oneshot::Receiver<()>>,
     /// Its focus handle.
@@ -95,7 +95,7 @@ impl DocumentView for FakeDocumentView {
         })
     }
 
-    fn save_over(&mut self, decided: Option<FileMark>, context: &mut Context<'_, Self>) -> Task<Result<DocumentSave, String>> {
+    fn save_over(&mut self, decided: Option<FileFingerprint>, context: &mut Context<'_, Self>) -> Task<Result<DocumentSave, String>> {
         if let Some(mark) = self.disk_mark.filter(|mark| Some(*mark) != decided) {
             return Task::ready(Ok(DocumentSave::ChangedOnDisk(mark)));
         }

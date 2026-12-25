@@ -4,7 +4,7 @@ use std::{fs, path::Path};
 
 use rustide_text::{EncodingDetection, LineEnding, TextEdit, TextEncoding, apply_edits};
 
-use crate::{FileMark, KnownText, SolutionSaves, TextFileError};
+use crate::{FileFingerprint, KnownText, SolutionSaves, TextFileError};
 
 /// A text file as read from disk: its text, and the encoding and line ending that saving keeps.
 ///
@@ -50,15 +50,15 @@ impl TextFile {
         Self::read_marked(path, detection).map(|(file, _)| file)
     }
 
-    /// Reads the file at `path` as [`Self::read_as`] does, and returns the mark of what it holds too, by which [`SolutionSaves::save`] knows later whether
-    /// another program has changed the file.
+    /// Reads the file at `path` as [`Self::read_as`] does, and returns the fingerprint of what it holds too, by which [`SolutionSaves::save`] knows later
+    /// whether another program has changed the file.
     ///
     /// # Errors
     ///
     /// Returns what [`Self::read`] returns.
-    pub fn read_marked(path: &Path, detection: EncodingDetection) -> Result<(Self, FileMark), TextFileError> {
+    pub fn read_marked(path: &Path, detection: EncodingDetection) -> Result<(Self, FileFingerprint), TextFileError> {
         let bytes = bytes_of(path)?;
-        Ok((Self::decode(path, &bytes, detection)?, FileMark::of(&bytes)))
+        Ok((Self::decode(path, &bytes, detection)?, FileFingerprint::of(&bytes)))
     }
 
     /// Reads the file at `path`, which holds `expected`, as [`Self::read_as`] does, and returns its bytes too. When it holds another text, it is read with the

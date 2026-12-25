@@ -6,7 +6,7 @@ use gpui::{App, AppContext as _, Context, Entity, Focusable, Render, SharedStrin
 use rustide_editor::{PreparedChange, StepId, TextToChange};
 use rustide_platform::PathDestination;
 use rustide_text::{EncodingDetection, LineIndex, ReversibleEdits, TextPosition, TextSnapshot};
-use rustide_workspace::{DocumentPlace, FileMark};
+use rustide_workspace::{DocumentPlace, FileFingerprint};
 use serde_json::Value;
 
 use crate::{DocumentSave, DocumentVisibility, TextFromDisk, TextStep, TextSurfaceHandle, UndoDirection};
@@ -73,17 +73,17 @@ pub trait DocumentView: Render + Focusable {
 
     /// Starts saving the document as [`Self::save`] does, unless another program has changed its file. This is how the shell saves every document. Right before
     /// writing, in the background, the editor compares what the file holds with what it held when the document last read or wrote it, byte for byte. When that
-    /// is something else and not the content with the mark `decided` either, which the user has decided to replace, nothing is written, and the task ends with
-    /// [`DocumentSave::ChangedOnDisk`] (OUTSIDE-040). A file that is gone is written again (OUTSIDE-031), and one that holds the document's text already counts
-    /// as saved (OUTSIDE-025). An editor whose document is no file that another program could change keeps the default.
-    fn save_over(&mut self, _decided: Option<FileMark>, context: &mut Context<'_, Self>) -> Task<Result<DocumentSave, String>> {
+    /// is something else and not the content with the fingerprint `decided` either, which the user has decided to replace, nothing is written, and the task
+    /// ends with [`DocumentSave::ChangedOnDisk`] (OUTSIDE-040). A file that is gone is written again (OUTSIDE-031), and one that holds the document's text
+    /// already counts as saved (OUTSIDE-025). An editor whose document is no file that another program could change keeps the default.
+    fn save_over(&mut self, _decided: Option<FileFingerprint>, context: &mut Context<'_, Self>) -> Task<Result<DocumentSave, String>> {
         let saving = self.save(context);
         context.background_spawn(async move { saving.await.map(|()| DocumentSave::Saved) })
     }
 
-    /// Records that saving may replace the content of the file with the mark `mark` from now on, and no other: the document has just taken it over, or the user
-    /// has decided to keep the edits over it (OUTSIDE-023). An editor that keeps the default of [`Self::save_over`] keeps this one too.
-    fn set_disk_content(&mut self, _mark: FileMark, _context: &mut Context<'_, Self>) {}
+    /// Records that saving may replace the content of the file with the fingerprint `fingerprint` from now on, and no other: the document has just taken it
+    /// over, or the user has decided to keep the edits over it (OUTSIDE-023). An editor that keeps the default of [`Self::save_over`] keeps this one too.
+    fn set_disk_content(&mut self, _fingerprint: FileFingerprint, _context: &mut Context<'_, Self>) {}
 
     /// Returns what automation shows about the document.
     fn state(&self, app: &App) -> Value;

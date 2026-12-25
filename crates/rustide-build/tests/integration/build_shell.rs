@@ -28,7 +28,7 @@ use rustide_user_interface::{
     register_shell_commands, register_shell_states,
 };
 use rustide_workspace::{
-    FileMark, HostLaunchOptions,
+    FileFingerprint, HostLaunchOptions,
     fixtures::{FakeHostProcess, FakeHostProgram, FakeLanguageHost},
 };
 use serde_json::{Value, json};
@@ -58,7 +58,7 @@ pub(crate) struct FakeDocument {
     /// How saving ends, as soon as the test sends it.
     save_outcomes: Option<Receiver<Result<(), String>>>,
     /// The mark of what another program has written into its file, over which it is only saved when that was decided, or `None` when nobody has.
-    disk_mark: Option<FileMark>,
+    disk_mark: Option<FileFingerprint>,
     /// Its focus handle.
     focus_handle: FocusHandle,
 }
@@ -99,7 +99,7 @@ impl DocumentView for FakeDocument {
         })
     }
 
-    fn save_over(&mut self, decided: Option<FileMark>, context: &mut Context<'_, Self>) -> Task<Result<DocumentSave, String>> {
+    fn save_over(&mut self, decided: Option<FileFingerprint>, context: &mut Context<'_, Self>) -> Task<Result<DocumentSave, String>> {
         if let Some(mark) = self.disk_mark.filter(|mark| Some(*mark) != decided) {
             return Task::ready(Ok(DocumentSave::ChangedOnDisk(mark)));
         }
@@ -317,7 +317,7 @@ impl BuildShell {
         let (_path, saved) = self.open_changed_document(name);
         let document = self.opened.borrow().last().cloned();
         if let Some(document) = document {
-            self.context.update(|app| document.update(app, |changed, _| changed.disk_mark = Some(FileMark::of(b"written by another program"))));
+            self.context.update(|app| document.update(app, |changed, _| changed.disk_mark = Some(FileFingerprint::of(b"written by another program"))));
         }
         assert!(saved.try_send(Ok(())).is_ok(), "the document {name} is not open");
     }

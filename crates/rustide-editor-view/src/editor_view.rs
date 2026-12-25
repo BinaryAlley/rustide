@@ -34,7 +34,7 @@ use rustide_user_interface::{
     TextSurfaceFocus, TextSurfaceHandle, TypingReceiver, UndoDirection, UnfinishedSaves, drop_in_background, first_beside_corner, first_to_show,
     menu_rows_state, to_color,
 };
-use rustide_workspace::{DocumentPlace, FileMark, FileSave, RecoveredSave, TextFile, TextFileError};
+use rustide_workspace::{DocumentPlace, FileFingerprint, FileSave, RecoveredSave, TextFile, TextFileError};
 use serde_json::{Value, json};
 
 use crate::{
@@ -168,9 +168,9 @@ pub struct EditorView {
     pub(crate) detection: Option<EncodingDetection>,
     /// Closes when the save that was started last has ended. The next one waits for that.
     last_save: Option<Receiver<()>>,
-    /// The mark of the content that the file had when the document last read or wrote it, over which it can be saved without asking (OUTSIDE-040). A save
-    /// changes it on its background thread, so that the save that waits for it knows what it wrote.
-    disk_content: Arc<Mutex<Option<FileMark>>>,
+    /// The fingerprint of the content that the file had when the document last read or wrote it, over which it can be saved without asking (OUTSIDE-040). A
+    /// save changes it on its background thread, so that the save that waits for it knows what it wrote.
+    disk_content: Arc<Mutex<Option<FileFingerprint>>>,
     /// Where the path was found to lead when the file was read, which decides whether agents may change the document; `None` until then.
     destination: Option<PathDestination>,
     /// Whether the file was not read because it is closed to the agent that opened it.
@@ -613,8 +613,8 @@ impl EditorView {
                         UnfinishedSaves::report(update_context, save);
                     }
                     this.is_no_text = matches!(file, Err(TextFileError::NotText { .. }));
-                    let (text, mark) = file.map_err(|error| error.to_string())?;
-                    *this.disk_content.lock() = Some(mark);
+                    let (text, fingerprint) = file.map_err(|error| error.to_string())?;
+                    *this.disk_content.lock() = Some(fingerprint);
                     Ok(text)
                 });
                 this.finish_load(file, update_context);
@@ -1459,8 +1459,8 @@ impl EditorView {
 
     /// Starts saving the text to its file on a background thread, keeping the file's encoding and line endings. It waits for the save before it, so that the
     /// newest text is the last one to reach the file (FILECMD-037). Nothing is written when another program has changed the file, unless to the content with
-    /// the mark `decided` (OUTSIDE-040).
-    fn start_save(&mut self, decided: Option<FileMark>, context: &mut Context<'_, Self>) -> Task<Result<DocumentSave, String>> {
+    /// the fingerprint `decided` (OUTSIDE-040).
+    fn start_save(&mut self, decided: Option<FileFingerprint>, context: &mut Context<'_, Self>) -> Task<Result<DocumentSave, String>> {
         let (text, encoding, point, saved_snapshot) = match &self.state {
             DocumentState::Ready { model, encoding } => {
                 let snapshot = model.snapshot();
@@ -1480,18 +1480,18 @@ impl EditorView {
             if let Some(earlier_ended) = earlier_save {
                 let _closed = earlier_ended.recv().await;
             }
-            let known: Vec<FileMark> = disk_content.lock().iter().copied().chain(decided).collect();
+            let known: Vec<FileFingerprint> = disk_content.lock().iter().copied().chain(decided).collect();
             let written = access.place_to_write(&path).and_then(|place| saves.save(&place, (&text, encoding), &known).map_err(|error| error.to_string()));
-            if let Ok(FileSave::Saved(mark)) = written {
-                *disk_content.lock() = Some(mark);
+            if let Ok(FileSave::Saved(fingerprint)) = written {
+                *disk_content.lock() = Some(fingerprint);
             }
             drop(writing);
             written
         });
         context.spawn(async move |view, task_context| {
             let _marking = marking;
-            if let FileSave::Changed(mark) = write.await? {
-                return Ok(DocumentSave::ChangedOnDisk(mark));
+            if let FileSave::Changed(fingerprint) = write.await? {
+                return Ok(DocumentSave::ChangedOnDisk(fingerprint));
             }
             view.update(task_context, |this, update_context| {
                 if let Ok(saved) = this.model_mut() {
@@ -1967,12 +1967,12 @@ impl rustide_user_interface::DocumentView for EditorView {
         })
     }
 
-    fn save_over(&mut self, decided: Option<FileMark>, context: &mut Context<'_, Self>) -> Task<Result<DocumentSave, String>> {
+    fn save_over(&mut self, decided: Option<FileFingerprint>, context: &mut Context<'_, Self>) -> Task<Result<DocumentSave, String>> {
         self.start_save(decided, context)
     }
 
-    fn set_disk_content(&mut self, mark: FileMark, _: &mut Context<'_, Self>) {
-        *self.disk_content.lock() = Some(mark);
+    fn set_disk_content(&mut self, fingerprint: FileFingerprint, _: &mut Context<'_, Self>) {
+        *self.disk_content.lock() = Some(fingerprint);
     }
 
     fn state(&self, app: &App) -> Value {

@@ -22,7 +22,7 @@ use rustide_user_interface::{
     SelectedItems, SolutionService, StateRegistry, StatusMessage, ToolWindowEntry, ToolWindowId, ToolWindowSaving, install_key_bindings,
     register_docking_commands, register_document_editor, register_shell_commands, register_shell_states, register_tool_window, tool_window,
 };
-use rustide_workspace::{FileMark, HostLaunchOptions};
+use rustide_workspace::{FileFingerprint, HostLaunchOptions};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -166,7 +166,7 @@ impl FileCommandShell {
 
     /// Lets another program write `content` into the file of the document at `path`, as the document finds out when it is saved.
     pub(crate) fn change_on_disk(&self, path: &Path, content: &str) {
-        self.update_document(path, |view| view.disk_mark = Some(FileMark::of(content.as_bytes())));
+        self.update_document(path, |view| view.disk_mark = Some(FileFingerprint::of(content.as_bytes())));
     }
 
     /// Makes the next save of the document at `path` last until the returned sender is used or dropped.

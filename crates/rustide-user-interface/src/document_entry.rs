@@ -12,7 +12,7 @@ use gpui::{AnyView, App, AppContext as _, Context, Entity, FocusHandle, Global, 
 use rustide_editor::{PreparedChange, StepId, TextToChange};
 use rustide_platform::PathDestination;
 use rustide_text::{EncodingDetection, LineIndex, ReversibleEdits, TextPosition, TextSnapshot};
-use rustide_workspace::{DocumentPlace, FileMark};
+use rustide_workspace::{DocumentPlace, FileFingerprint};
 use serde_json::{Value, json};
 
 use crate::{
@@ -24,22 +24,10 @@ use crate::{
 type DocumentReader<T> = Rc<dyn Fn(&App) -> T>;
 
 /// Starts saving a document over the contents of its file that are known or decided about, and returns the task that ends with the outcome.
-type DocumentSaver = Rc<dyn Fn(Option<FileMark>, &mut App) -> Task<Result<DocumentSave, String>>>;
+type DocumentSaver = Rc<dyn Fn(Option<FileFingerprint>, &mut App) -> Task<Result<DocumentSave, String>>>;
 
-/// Records which content of its file the document replaces when it is saved.
-type DocumentContentSetter = Rc<dyn Fn(FileMark, &mut App)>;
-
-/// Puts the document's caret at a position.
-type DocumentPositioner = Rc<dyn Fn(TextPosition, &mut App)>;
-
-/// Puts the document at a place.
-type DocumentPlacer = Rc<dyn Fn(DocumentPlace, &mut App)>;
-
-/// Tells the document's view whether it is on screen.
-type DocumentVisibilitySetter = Rc<dyn Fn(DocumentVisibility, &mut App)>;
-
-/// Selects a range of the document's text.
-type DocumentSelector = Rc<dyn Fn(Range<TextPosition>, &mut App)>;
+/// Gives the document's view a value, such as a place to go to.
+type DocumentSetter<T> = Rc<dyn Fn(T, &mut App)>;
 
 /// Reads the text of one of the document's lines.
 type DocumentLineReader = Rc<dyn Fn(LineIndex, &App) -> Option<String>>;
@@ -88,9 +76,9 @@ pub struct DocumentEntry {
     /// Starts saving.
     save: DocumentSaver,
     /// Records the content of the file that saving may replace.
-    set_disk_content: DocumentContentSetter,
+    set_disk_content: DocumentSetter<FileFingerprint>,
     /// Tells the view whether it is on screen.
-    set_visibility: DocumentVisibilitySetter,
+    set_visibility: DocumentSetter<DocumentVisibility>,
     /// Reads whether the document is still being read.
     is_loading: DocumentReader<bool>,
     /// Reads where the document's path leads.
@@ -100,13 +88,13 @@ pub struct DocumentEntry {
     /// Reads where the user is in the document.
     place: DocumentReader<Option<DocumentPlace>>,
     /// Puts the document at a place.
-    put_place: DocumentPlacer,
+    put_place: DocumentSetter<DocumentPlace>,
     /// Reads whether the file turned out to be none that the editor can show.
     is_not_showable: DocumentReader<bool>,
     /// Reads where the main caret is.
     caret_position: DocumentReader<Option<TextPosition>>,
     /// Puts a single caret at a position.
-    go_to_position: DocumentPositioner,
+    go_to_position: DocumentSetter<TextPosition>,
     /// Reads a line's text.
     line_text: DocumentLineReader,
     /// Reads the whole text.
@@ -114,9 +102,9 @@ pub struct DocumentEntry {
     /// Reads what is selected at the main caret.
     selected_range: DocumentReader<Option<Range<TextPosition>>>,
     /// Selects a range.
-    select_range: DocumentSelector,
+    select_range: DocumentSetter<Range<TextPosition>>,
     /// Puts a single caret at a position and shows its line in the middle of the view.
-    go_to_position_in_middle: DocumentPositioner,
+    go_to_position_in_middle: DocumentSetter<TextPosition>,
     /// The text for features that mark it or put a box over it, or `None` when the editor shows none.
     text_surface: Option<TextSurfaceHandle>,
     /// Reads how many steps can be undone or redone.
@@ -152,10 +140,7 @@ impl DocumentEntry {
         let dirty_view = view.clone();
         let state_view = view.clone();
         let save_view = view.clone();
-        let content_view = view.clone();
-        let visible_view = view.clone();
         let followed_view = view.clone();
-        let placed_view = view.clone();
         let caret_view = view.clone();
         let line_view = view.clone();
         let text_view = view.clone();
@@ -176,23 +161,21 @@ impl DocumentEntry {
             is_dirty: Rc::new(move |reader_app| dirty_view.read(reader_app).is_dirty()),
             state: Rc::new(move |reader_app| state_view.read(reader_app).state(reader_app)),
             save: Rc::new(move |decided, save_app| save_view.update(save_app, |saved, context| saved.save_over(decided, context))),
-            set_disk_content: Rc::new(move |mark, content_app| content_view.update(content_app, |known, context| known.set_disk_content(mark, context))),
-            set_visibility: Rc::new(move |visibility, setter_app| {
-                visible_view.update(setter_app, |visible, context| visible.set_visibility(visibility, context));
-            }),
+            set_disk_content: setter(view, V::set_disk_content),
+            set_visibility: setter(view, V::set_visibility),
             is_loading: reader(view, V::is_loading),
             destination: Rc::new(move |reader_app| followed_view.read(reader_app).destination().cloned()),
             is_refused: reader(view, V::is_refused),
             place: reader(view, V::place),
-            put_place: Rc::new(move |place, place_app| placed_view.update(place_app, |placed, context| placed.put_place(place, context))),
+            put_place: setter(view, V::put_place),
             is_not_showable: reader(view, V::is_not_showable),
             caret_position: Rc::new(move |reader_app| caret_view.read(reader_app).caret_position()),
-            go_to_position: positioner(view, V::go_to_position),
+            go_to_position: setter(view, V::go_to_position),
             line_text: Rc::new(move |line, reader_app| line_view.read(reader_app).line_text(line)),
             text_snapshot: Rc::new(move |reader_app| text_view.read(reader_app).text_snapshot()),
             selected_range: Rc::new(move |reader_app| selection_view.read(reader_app).selected_range()),
-            select_range: selector(view, V::select_range),
-            go_to_position_in_middle: positioner(view, V::go_to_position_in_middle),
+            select_range: setter(view, V::select_range),
+            go_to_position_in_middle: setter(view, V::go_to_position_in_middle),
             text_surface: V::text_surface(view),
             step_count: Rc::new(move |direction, reader_app| counted_view.read(reader_app).step_count(direction)),
             step_names: Rc::new(move |direction, range, reader_app| named_view.read(reader_app).step_names(direction, range)),
@@ -294,9 +277,9 @@ impl DocumentEntry {
         })
     }
 
-    /// Starts saving the document as [`Self::save`] does, over the content that its file held last and the one with the mark `decided`, as
+    /// Starts saving the document as [`Self::save`] does, over the content that its file held last and the one with the fingerprint `decided`, as
     /// [`DocumentView::save_over`] says. When the file holds something else, its versions differ from then on.
-    pub(crate) fn save_over(&self, decided: Option<FileMark>, app: &mut App) -> Task<Result<DocumentSave, String>> {
+    pub(crate) fn save_over(&self, decided: Option<FileFingerprint>, app: &mut App) -> Task<Result<DocumentSave, String>> {
         if let Err(refusal) = self.check_access(app) {
             return Task::ready(Err(refusal));
         }
@@ -320,9 +303,10 @@ impl DocumentEntry {
         })
     }
 
-    /// Records that saving may replace the content of the file with the mark `mark` from now on, and no other ([`DocumentView::set_disk_content`]).
-    pub(crate) fn set_disk_content(&self, mark: FileMark, app: &mut App) {
-        (self.set_disk_content)(mark, app);
+    /// Records that saving may replace the content of the file with the fingerprint `fingerprint` from now on, and no other
+    /// ([`DocumentView::set_disk_content`]).
+    pub(crate) fn set_disk_content(&self, fingerprint: FileFingerprint, app: &mut App) {
+        (self.set_disk_content)(fingerprint, app);
     }
 
     /// Returns the saves of all documents, for whoever has to wait until those that are under way have ended.
@@ -528,14 +512,8 @@ fn reader<V: DocumentView, T: 'static>(view: &Entity<V>, read: fn(&V) -> T) -> D
     Rc::new(move |app| read(read_view.read(app)))
 }
 
-/// Returns what puts the caret at a position in the document of `view` by `go`, one of the ways in which a [`DocumentView`] goes to a position.
-fn positioner<V: DocumentView>(view: &Entity<V>, go: fn(&mut V, TextPosition, &mut Context<'_, V>)) -> DocumentPositioner {
-    let positioned_view = view.clone();
-    Rc::new(move |position, app| positioned_view.update(app, |positioned, context| go(positioned, position, context)))
-}
-
-/// Returns what selects a range in the document of `view` by `select`, one of the ways in which a [`DocumentView`] selects a range.
-fn selector<V: DocumentView>(view: &Entity<V>, select: fn(&mut V, Range<TextPosition>, &mut Context<'_, V>)) -> DocumentSelector {
-    let selecting_view = view.clone();
-    Rc::new(move |range, app| selecting_view.update(app, |selecting, context| select(selecting, range, context)))
+/// Returns what gives the document of `view` a value by `set`, one of the functions of a [`DocumentView`], such as one that goes to a position.
+fn setter<V: DocumentView, T: 'static>(view: &Entity<V>, set: fn(&mut V, T, &mut Context<'_, V>)) -> DocumentSetter<T> {
+    let set_view = view.clone();
+    Rc::new(move |value, app| set_view.update(app, |changed, context| set(changed, value, context)))
 }

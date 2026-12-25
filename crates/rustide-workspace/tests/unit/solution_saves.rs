@@ -11,7 +11,7 @@ use rustide_testkit::link_folder;
 use rustide_text::{ByteOffset, EncodingDetection, TextEdit, TextEncoding};
 use tempfile::TempDir;
 
-use crate::{FileChange, FileMark, FileSave, KnownText, SolutionSaves, TextFile, TextFileError};
+use crate::{FileChange, FileFingerprint, FileSave, KnownText, SolutionSaves, TextFile, TextFileError};
 
 /// Returns a folder with the folder `Shop` for a solution, in which the file `notes.txt` holds "old", and the path of `Shop`.
 ///
@@ -180,7 +180,7 @@ fn change_when_the_file_is_in_the_code_page_should_keep_it_or_refuse() {
 /// holds the text already.
 #[test]
 fn save_when_the_file_is_there_should_write_over_a_known_content_only() {
-    let (base, decided, new) = (FileMark::of(b"old"), FileMark::of(b"theirs"), FileMark::of(b"new"));
+    let (base, decided, new) = (FileFingerprint::of(b"old"), FileFingerprint::of(b"theirs"), FileFingerprint::of(b"new"));
     for (case, present, known, outcome, after) in [
         ("the base", "old", vec![base], FileSave::Saved(new), "new"),
         ("another version", "theirs", vec![base], FileSave::Changed(decided), "theirs"),
@@ -213,7 +213,7 @@ fn save_when_the_file_is_gone_should_write_it_again_with_its_folders() {
     let saved = SolutionSaves::new(&shop.join("Shop.slnx")).save(&path, ("new", TextEncoding::Utf8), &[]);
 
     // Assert
-    assert_eq!(saved, Ok(FileSave::Saved(FileMark::of(b"new"))));
+    assert_eq!(saved, Ok(FileSave::Saved(FileFingerprint::of(b"new"))));
     assert_eq!(fs::read_to_string(&path).ok().as_deref(), Some("new"));
 }
 
@@ -228,7 +228,7 @@ fn save_when_the_file_cannot_be_read_or_the_text_not_encoded_should_say_why_and_
 
     // Act
     let unreadable = saves.save(&in_the_way, ("new", TextEncoding::Utf8), &[]);
-    let not_encoded = saves.save(&shop.join("notes.txt"), ("\u{4e2d}", TextEncoding::of_code_page(1252)), &[FileMark::of(b"old")]);
+    let not_encoded = saves.save(&shop.join("notes.txt"), ("\u{4e2d}", TextEncoding::of_code_page(1252)), &[FileFingerprint::of(b"old")]);
 
     // Assert
     assert!(matches!(&unreadable, Err(TextFileError::Unreadable { path, .. }) if *path == in_the_way), "{unreadable:?}");
@@ -249,5 +249,5 @@ fn read_marked_when_the_file_is_saved_afterwards_should_give_the_mark_that_it_is
     let saved = SolutionSaves::default().save(&path, ("new", file.encoding), &[mark]);
 
     // Assert
-    assert_eq!((file.text.as_str(), saved), ("old", Ok(FileSave::Saved(FileMark::of(b"new")))));
+    assert_eq!((file.text.as_str(), saved), ("old", Ok(FileSave::Saved(FileFingerprint::of(b"new")))));
 }
