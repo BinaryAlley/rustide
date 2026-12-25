@@ -39,6 +39,7 @@ fn decode_when_the_event_is_one_rustide_uses_should_return_it() {
             "module",
             Some(json!({"reason": "new", "module": module})),
             DebugAdapterEvent::ModuleLoaded {
+                id: "{0d7e1a}".to_owned(),
                 name: "Shop.App.dll".to_owned(),
                 path: "C:\\shop\\Shop.App.dll".to_owned(),
                 symbol_status: Some("Symbols loaded.".to_owned()),
@@ -70,6 +71,21 @@ fn decode_when_the_event_is_one_rustide_uses_should_return_it() {
 
         // Assert
         assert_eq!(decoded, Ok(Some(expected)), "case: {event}");
+    }
+}
+
+/// Covers DEBUGRUN-050: the protocol lets a debugger name a module by a number or a text, and a frame names it by the text. Anything else names none.
+#[test]
+fn decode_when_a_module_is_loaded_should_return_its_identifier_as_the_frames_have_it() {
+    for (told, expected) in [(json!("{0d7e1a}"), "{0d7e1a}"), (json!(7), "7"), (json!(null), ""), (json!(["a"]), "")] {
+        // Arrange
+        let body = json!({"reason": "new", "module": {"id": told, "name": "Shop.App.dll", "path": "shop/Shop.App.dll"}});
+
+        // Act
+        let decoded = DebugAdapterEvent::decode("module", Some(body));
+
+        // Assert
+        assert!(matches!(&decoded, Ok(Some(DebugAdapterEvent::ModuleLoaded { id, .. })) if id == expected), "case: {expected}, {decoded:?}");
     }
 }
 

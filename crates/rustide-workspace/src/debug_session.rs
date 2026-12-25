@@ -30,6 +30,9 @@ use crate::{
 /// (DEBUGRUN-056).
 pub const LISTED_FRAME_LIMIT: u32 = 1_000;
 
+/// How many modules of the program a session knows by name at most. Programs have a few hundred; the limit bounds what a debugger can make a session keep.
+pub const KNOWN_MODULE_LIMIT: usize = 10_000;
+
 /// How long text without a line end is held back for the rest of its line before it is shown as it is (DEBUGRUN-006).
 pub const HELD_OUTPUT_PATIENCE: Duration = Duration::from_millis(100);
 
@@ -60,6 +63,8 @@ pub struct DebugSession {
     process_id: Option<u32>,
     /// The threads of the program that have started and not ended, as far as the debugger told.
     threads: BTreeSet<DebuggedThreadId>,
+    /// The names of the modules that the program has loaded, by the identifiers that the frames have, [`KNOWN_MODULE_LIMIT`] of them at most.
+    module_names: BTreeMap<String, String>,
     /// How often the program has paused.
     pause_count: u64,
     /// Tells the answers that were asked for about the present pause when it is over (DEBUGRUN-027).
@@ -119,6 +124,7 @@ impl DebugSession {
             process_name: None,
             process_id: None,
             threads: BTreeSet::new(),
+            module_names: BTreeMap::new(),
             pause_count: 0,
             pause_watch: PauseWatch::new(),
             frames: PausedFrames::Unknown,
@@ -204,6 +210,12 @@ impl DebugSession {
     /// the debugger has listed them.
     pub const fn frames(&self) -> &PausedFrames {
         &self.frames
+    }
+
+    /// Returns the name of the module that the frames call `module_id`, in one line (DEBUGRUN-050); `None` when the debugger has not told of it. A module that
+    /// the program has unloaded keeps its name.
+    pub fn module_name(&self, module_id: &str) -> Option<&str> {
+        self.module_names.get(module_id).map(String::as_str)
     }
 
     /// Returns the exception that the program paused at (DEBUGRUN-060, DEBUGRUN-072): `None` while the program is not paused at one, and until the
@@ -334,7 +346,10 @@ impl DebugSession {
                 self.threads.remove(&thread_id);
                 step.events.push(DebugSessionEvent::ThreadEnded { thread_id });
             }
-            DebugAdapterEvent::ModuleLoaded { name, path, symbol_status } => {
+            DebugAdapterEvent::ModuleLoaded { id, name, path, symbol_status } => {
+                if !id.is_empty() && (self.module_names.len() < KNOWN_MODULE_LIMIT || self.module_names.contains_key(&id)) {
+                    self.module_names.insert(id, in_one_line(&name));
+                }
                 step.events.push(DebugSessionEvent::ModuleLoaded { name, path, symbol_status });
             }
             DebugAdapterEvent::ModuleUnloaded { .. } => {}

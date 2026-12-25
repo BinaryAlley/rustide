@@ -571,7 +571,7 @@ fn handle_event_when_the_debugger_reports_what_cannot_be_should_stay_in_a_report
         DebugAdapterEvent::Exited { exit_code: i64::MIN },
         DebugAdapterEvent::Output { category: OutputCategory::StandardOutput, text: long_line.clone() },
         DebugAdapterEvent::Output { category: OutputCategory::Debugger, text: String::new() },
-        DebugAdapterEvent::ModuleLoaded { name: String::new(), path: "\u{0}".to_owned(), symbol_status: None },
+        DebugAdapterEvent::ModuleLoaded { id: String::new(), name: String::new(), path: "\u{0}".to_owned(), symbol_status: None },
         DebugAdapterEvent::Paused {
             reason: PauseReason::Exception,
             thread_id: Some(thread_id),

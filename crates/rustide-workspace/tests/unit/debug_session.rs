@@ -12,8 +12,8 @@ use serde_json::{Value, json};
 
 use crate::{
     BreakpointAction, BreakpointBinding, BreakpointId, BreakpointMessage, BreakpointSettings, DebugSession, DebugSessionEnd, DebugSessionError,
-    DebugSessionEvent, DebugSessionState, DebugSessionStep, DebugStepKind, LISTED_FRAME_LIMIT, LineBreakpoint, PausedFrames, PendingDebugAnswer,
-    SessionBreakpoint, fixtures::plain_breakpoints,
+    DebugSessionEvent, DebugSessionState, DebugSessionStep, DebugStepKind, KNOWN_MODULE_LIMIT, LISTED_FRAME_LIMIT, LineBreakpoint, PausedFrames,
+    PendingDebugAnswer, SessionBreakpoint, fixtures::plain_breakpoints,
 };
 
 /// A command of the session that lets the paused program run.
@@ -466,6 +466,7 @@ fn handle_event_when_a_module_is_loaded_or_a_thread_ends_should_report_it() {
 
     // Act
     played.report(DebugAdapterEvent::ModuleLoaded {
+        id: "{5f1c}".to_owned(),
         name: "System.Runtime.dll".to_owned(),
         path: path.to_owned(),
         symbol_status: Some("Symbols not found.".to_owned()),
@@ -2035,4 +2036,39 @@ fn pause_when_the_program_was_just_let_go_on_should_pause_it_at_the_next_breakpo
     assert_eq!((has_paused, requests), (Ok(()), [Some(AdapterRequest::Resume { thread_id }), Some(AdapterRequest::Pause { thread_id })]));
     assert_eq!(played.session.state(), &paused_state(PauseReason::Requested, Some(MAIN_THREAD)));
     assert_eq!(message_count(&played), 2);
+}
+
+/// Covers DEBUGRUN-050 and DEBUGRUN-110: the session knows the name of each module by the identifier that the frames have, in one line, and none for an
+/// identifier that the debugger has not told.
+#[test]
+fn module_name_when_the_debugger_told_of_the_module_should_return_its_name() {
+    // Arrange
+    let mut played = PlayedSession::start_running().expect("the program runs");
+    let load = |id: &str, name: &str| DebugAdapterEvent::ModuleLoaded { id: id.to_owned(), name: name.to_owned(), path: String::new(), symbol_status: None };
+
+    // Act
+    played.report(load("{5f1c}", "Shop.App.dll"));
+    played.report(load("{77aa}", "Shop\nCart.dll"));
+    played.report(load("", "Nameless.dll"));
+
+    // Assert
+    let names = ["{5f1c}", "{77aa}", "", "{0000}"].map(|id| played.session.module_name(id));
+    assert_eq!(names, [Some("Shop.App.dll"), Some("Shop Cart.dll"), None, None]);
+}
+
+/// Covers DEBUGRUN-110: a debugger that tells of modules without end does not fill the memory. Those beyond the limit stay without a name.
+#[test]
+fn module_name_when_the_debugger_tells_of_too_many_modules_should_know_the_first_ones() {
+    // Arrange
+    let mut played = PlayedSession::start_running().expect("the program runs");
+
+    // Act
+    for number in 0..=KNOWN_MODULE_LIMIT {
+        let (id, name) = (number.to_string(), "Shop.App.dll".to_owned());
+        played.report(DebugAdapterEvent::ModuleLoaded { id, name, path: String::new(), symbol_status: None });
+    }
+
+    // Assert
+    let names = [KNOWN_MODULE_LIMIT - 1, KNOWN_MODULE_LIMIT].map(|number| played.session.module_name(&number.to_string()));
+    assert_eq!(names, [Some("Shop.App.dll"), None]);
 }

@@ -122,7 +122,7 @@ pub use breakpoint_settings::{BreakpointAction, BreakpointSettings, would_wait_f
 pub use breakpoint_words::{add_label, breakpoint_labels, group_name, has_label};
 pub use breakpoints_file::BreakpointsFile;
 pub use created_item::CreatedItem;
-pub use debug_session::{DebugSession, HELD_OUTPUT_PATIENCE, LISTED_FRAME_LIMIT};
+pub use debug_session::{DebugSession, HELD_OUTPUT_PATIENCE, KNOWN_MODULE_LIMIT, LISTED_FRAME_LIMIT};
 pub use debug_session_end::DebugSessionEnd;
 pub use debug_session_event::{BreakpointPart, DebugSessionEvent};
 pub use debug_session_state::DebugSessionState;

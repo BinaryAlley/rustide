@@ -45,6 +45,8 @@ pub enum DebugAdapterEvent {
     },
     /// The debugged program loaded a module.
     ModuleLoaded {
+        /// The debugger's identifier of the module, as the frames have it ([`crate::CallFrame::module_id`]); empty when it is neither a text nor a number.
+        id: String,
         /// The module's name.
         name: String,
         /// The module's file.
@@ -178,9 +180,8 @@ enum ModuleChange {
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ModuleDescription {
-    /// The debugger's identifier of the module; not used.
-    #[serde(rename = "id")]
-    _id: IgnoredAny,
+    /// The debugger's identifier of the module, for which the protocol allows a text and a number.
+    id: Value,
     /// The module's name.
     name: String,
     /// The module's file.
@@ -287,9 +288,14 @@ impl DebugAdapterEvent {
 
     /// Returns the event for what `fields` say happened to a module.
     fn module_changed(fields: ModuleFields) -> Self {
-        let ModuleDescription { name, path, symbol_status, .. } = fields.module;
+        let ModuleDescription { id, name, path, symbol_status } = fields.module;
+        let id = match id {
+            Value::String(text) => text,
+            Value::Number(number) => number.to_string(),
+            Value::Null | Value::Bool(_) | Value::Array(_) | Value::Object(_) => String::new(),
+        };
         match fields.reason {
-            ModuleChange::New | ModuleChange::Changed => Self::ModuleLoaded { name, path, symbol_status },
+            ModuleChange::New | ModuleChange::Changed => Self::ModuleLoaded { id, name, path, symbol_status },
             ModuleChange::Removed => Self::ModuleUnloaded { name, path },
         }
     }

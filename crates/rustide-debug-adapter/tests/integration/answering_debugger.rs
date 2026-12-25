@@ -174,6 +174,7 @@ fn fake_debugged_program_when_told_to_report_an_event_should_send_it_as_the_debu
     assert_eq!(start_event_count, 3);
     let reported = [fake_adapter.next_event(&events), fake_adapter.next_event(&events)];
     let loaded = DebugAdapterEvent::ModuleLoaded {
+        id: "7".to_owned(),
         name: "Shop.App.dll".to_owned(),
         path: "shop/Shop.App.dll".to_owned(),
         symbol_status: Some("Symbols loaded.".to_owned()),
