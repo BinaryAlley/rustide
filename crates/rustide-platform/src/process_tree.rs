@@ -3,6 +3,7 @@
 use std::{
     io,
     process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus},
+    sync::Arc,
 };
 
 use parking_lot::Mutex;
@@ -11,25 +12,26 @@ use parking_lot::Mutex;
 use crate::process_tree::job_object::JobObject as ProgramGroup;
 #[cfg(unix)]
 use crate::process_tree::process_group::ProcessGroup as ProgramGroup;
-use crate::process_tree::running_mark::RunningMark;
+use crate::process_tree::started_programs::{ProgramOwner, StartedMark, has_started};
 
 #[cfg(windows)]
 mod job_object;
 #[cfg(unix)]
 mod process_group;
-mod running_mark;
+mod started_programs;
 
 /// A program that Rustide runs in the background, together with everything it starts in turn, such as Git with the hooks it runs.
 ///
 /// Dropping the tree ends nothing: the programs run on until they are done.
 #[derive(Debug)]
 pub struct ProcessTree {
-    /// What lists the program among those of all trees. It goes first, before the operating system can give the number to the program of another tree.
-    mark: RunningMark,
+    /// What lists the programs among those that Rustide has started. It goes first, before the operating system can give the number to the program of another
+    /// tree.
+    mark: StartedMark,
     /// The program itself. While the lock is held, its process identifier cannot be given to another program.
     program: Mutex<Child>,
     /// The program and everything it started, as the operating system keeps them together.
-    group: ProgramGroup,
+    group: Arc<ProgramGroup>,
 }
 
 impl ProcessTree {
@@ -39,9 +41,25 @@ impl ProcessTree {
     ///
     /// Returns the operating system's error when the program cannot be started.
     pub fn spawn(command: &mut Command) -> io::Result<(Self, ProcessStreams)> {
+        Self::spawn_owned(command, ProgramOwner::Rustide)
+    }
+
+    /// Starts `command` as [`Self::spawn`] does. It is a program that runs those of the user, such as a debugger, so only the program itself counts as started
+    /// by Rustide in [`Self::has_started`].
+    ///
+    /// # Errors
+    ///
+    /// Returns the operating system's error when the program cannot be started.
+    pub fn spawn_for_user(command: &mut Command) -> io::Result<(Self, ProcessStreams)> {
+        Self::spawn_owned(command, ProgramOwner::User)
+    }
+
+    /// Starts `command`, whose own programs belong to `owner`.
+    fn spawn_owned(command: &mut Command, owner: ProgramOwner) -> io::Result<(Self, ProcessStreams)> {
         let (mut program, group) = ProgramGroup::spawn(command)?;
         let streams = ProcessStreams { stdin: program.stdin.take(), stdout: program.stdout.take(), stderr: program.stderr.take() };
-        let mark = RunningMark::new(program.id());
+        let group = Arc::new(group);
+        let mark = StartedMark::new(program.id(), Arc::clone(&group), owner);
         Ok((Self { mark, program: Mutex::new(program), group }, streams))
     }
 
@@ -50,10 +68,12 @@ impl ProcessTree {
         self.mark.id()
     }
 
-    /// Returns the numbers of the programs of all trees that there are in this process, whether they have ended or not. What the programs started in turn is
-    /// not among them.
-    pub fn running_ids() -> Vec<u32> {
-        RunningMark::all()
+    /// Returns whether the process `process_id` was started by this process as a tree, or by a program of one in turn, also when that and the tree are gone.
+    ///
+    /// This asks the operating system what belongs together, so it belongs on a background thread. On Linux and macOS a program that has begun a process group
+    /// of its own is not known any more once the program that started it has ended.
+    pub fn has_started(process_id: u32) -> bool {
+        has_started(process_id)
     }
 
     /// Waits until the program has ended and returns how. What it started may still be running then. This can be called more than once, and while another

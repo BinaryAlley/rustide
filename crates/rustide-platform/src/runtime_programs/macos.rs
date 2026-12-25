@@ -46,6 +46,13 @@ pub(crate) fn start_of(process_id: u32) -> Option<u64> {
     (process.pbi_status != SZOMB).then_some(process.pbi_start_tvsec)
 }
 
+/// Returns the number of the process that has started the one with the number `process_id`, or of the one that has taken it over since, or `None` when it does
+/// not run.
+pub(crate) fn parent_of(process_id: u32) -> Option<u32> {
+    let process = process_of(c_int::try_from(process_id).ok()?)?;
+    (process.pbi_status != SZOMB).then_some(process.pbi_ppid)
+}
+
 /// Returns the path of the program that the process with the number `process_id` runs, or `None` when the system does not tell.
 #[expect(unsafe_code, reason = "asking for the program of a process is a call into libproc, which Rust can only make as unsafe code")]
 fn path_of(process_id: c_int) -> Option<Vec<u8>> {

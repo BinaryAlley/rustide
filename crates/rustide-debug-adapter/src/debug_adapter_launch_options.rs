@@ -53,7 +53,7 @@ impl DebugAdapterLaunchOptions {
     /// Returns [`DebugAdapterError::StartFailed`] when the debugger cannot be started.
     pub fn spawn(&self) -> Result<AdapterConnection, DebugAdapterError> {
         let start_failed = |reason: &dyn Display| DebugAdapterError::StartFailed { reason: format!("{}: {reason}", self.adapter_path.display()) };
-        let (process, streams) = ProcessTree::spawn(&mut self.command()).map_err(|error| start_failed(&error))?;
+        let (process, streams) = ProcessTree::spawn_for_user(&mut self.command()).map_err(|error| start_failed(&error))?;
         let (Some(stdout), Some(stdin), Some(stderr)) = (streams.stdout, streams.stdin, streams.stderr) else {
             end_adapter(Some(&process));
             return Err(start_failed(&"its standard streams are not available"));

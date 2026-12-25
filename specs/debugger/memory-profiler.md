@@ -128,7 +128,11 @@ Each stage is useful by itself.
   process number and start time (columns: decision). A program counts as one of .NET when its runtime offers the diagnostics connection
   (N5). A box above filters the list. Double-click or Attach begins the session (decision). A program that was started
   with `dotnet app.dll` has the name of its own file, `app.dll`, and not that of `dotnet`; its runtime tells it (N5), and is asked
-  only while the list is shown (decision). The programs of Rustide itself are not in the list (decision).
+  only while the list is shown (decision). The programs of Rustide itself are not in the list, and neither is what they have started in
+  turn, such as the processes that MSBuild keeps for the next build and the server of the compiler, also when the program that started
+  them has ended. What a person starts from Rustide to debug or to run stays in the list. This holds as far as the operating system tells
+  what belongs together: on Linux and macOS a program that has begun a process group of its own is not known any more once the one that started it has
+  ended, and on no system is what an earlier Rustide has left (decision).
 - **MEMPROF-012** (stage 1) — **What cannot be attached to** is told in one line (decision): a program of another user (N7: the same user is
   needed), a program of .NET Framework before stage 4, one whose diagnostics are switched off. The product offers a
   button that asks for administrator's rights to show more (documented P17); Rustide does not, because it never runs with more rights

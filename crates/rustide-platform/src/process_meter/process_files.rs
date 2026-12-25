@@ -5,6 +5,9 @@ use std::time::Duration;
 /// The place of the state among the fields behind the name of the program in `/proc/<number>/stat`. The manual counts it as field 3.
 const STATE_PLACE: usize = 0;
 
+/// The place of the number of the process that has started this one, field 4 of the manual.
+const PARENT_PLACE: usize = 1;
+
 /// The place of the time in the program's own code, field 14 of the manual. The time in the system's code follows it.
 const USER_TIME_PLACE: usize = 11;
 
@@ -19,6 +22,8 @@ const START_PLACE: usize = 19;
 pub(crate) struct ProcessStat {
     /// Whether the process has ended and is only kept until its parent asks how.
     pub(crate) has_ended: bool,
+    /// The number of the process that has started this one, or of the one that has taken it over since.
+    pub(crate) parent: u32,
     /// How long the threads of the process have run on processors.
     pub(crate) processor_ticks: u64,
     /// When the process started, counted from the start of the system. It tells two processes with the same number apart.
@@ -33,6 +38,7 @@ pub(crate) fn parse_stat(contents: &[u8]) -> Option<ProcessStat> {
     let number = |place: usize| fields.get(place)?.parse::<u64>().ok();
     Some(ProcessStat {
         has_ended: matches!(*fields.get(STATE_PLACE)?, "Z" | "X" | "x"),
+        parent: u32::try_from(number(PARENT_PLACE)?).ok()?,
         processor_ticks: number(USER_TIME_PLACE)?.checked_add(number(SYSTEM_TIME_PLACE)?)?,
         start_ticks: number(START_PLACE)?,
     })

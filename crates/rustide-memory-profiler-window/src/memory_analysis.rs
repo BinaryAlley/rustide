@@ -123,7 +123,7 @@ impl MemoryAnalysis {
 
     /// Returns the task that lists the running programs but those that belong to Rustide itself.
     fn list(profiler: &MemoryProfiler, context: &Context<'_, Self>) -> Task<()> {
-        let listing = profiler.list_programs(ProcessTree::running_ids());
+        let listing = profiler.list_programs(ProcessTree::has_started);
         context.spawn(async move |analysis, task_context| {
             while let Ok(event) = listing.events().recv().await {
                 if analysis.update(task_context, |this, event_context| this.take_programs(event, event_context)).is_err() {

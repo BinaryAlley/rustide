@@ -3,7 +3,7 @@
 use std::io;
 
 #[cfg(unix)]
-pub(crate) use system::start_of;
+pub(crate) use system::{parent_of, start_of};
 
 use crate::RuntimeProgram;
 #[cfg(target_os = "linux")]

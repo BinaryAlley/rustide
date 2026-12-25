@@ -63,6 +63,13 @@ pub(crate) fn start_of(process_id: u32) -> Option<u64> {
     (!stat.has_ended).then_some(stat.start_ticks)
 }
 
+/// Returns the number of the process that has started the one with the number `process_id`, or of the one that has taken it over since, or `None` when it does
+/// not run.
+pub(crate) fn parent_of(process_id: u32) -> Option<u32> {
+    let stat = parse_stat(&fs::read(format!("/proc/{process_id}/stat")).ok()?)?;
+    (!stat.has_ended).then_some(stat.parent)
+}
+
 /// Returns the name of the program's file at `path`, as `/proc/<number>/exe` gives it.
 pub(crate) fn name_of(path: &Path) -> Option<&OsStr> {
     let name = path.file_name()?.as_bytes();

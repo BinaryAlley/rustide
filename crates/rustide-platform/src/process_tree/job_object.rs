@@ -1,18 +1,21 @@
 //! The [`JobObject`] type.
 
 use std::{
-    io,
+    io, iter,
     os::windows::io::{AsHandle as _, AsRawHandle as _, BorrowedHandle, FromRawHandle as _, OwnedHandle},
     process::{Child, Command},
     ptr,
 };
 
 use windows_sys::Win32::System::{
-    JobObjects::{AssignProcessToJobObject, CreateJobObjectW, TerminateJobObject},
+    JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, IsProcessInJob, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JobObjectBasicAccountingInformation,
+        QueryInformationJobObject, TerminateJobObject,
+    },
     Threading::INFINITE,
 };
 
-use crate::{background_process::hide_console_window, handle_wait::wait_for_handle};
+use crate::{background_process::hide_console_window, handle_wait::wait_for_handle, process_handle::open_process};
 
 /// The exit code of programs that were ended. Like every code other than 0 it means that they did not succeed.
 const ENDED_EXIT_CODE: u32 = 1;
@@ -79,6 +82,34 @@ impl JobObject {
     /// Returns the operating system's error when the programs cannot be ended.
     pub(crate) fn end_by_force(&self) -> io::Result<()> {
         self.end()
+    }
+
+    /// Returns the process `process_id` alone: a job keeps everything together that its programs start, so nobody has to look for whoever started one.
+    pub(crate) fn line_of(process_id: u32) -> impl Iterator<Item = u32> {
+        iter::once(process_id)
+    }
+
+    /// Returns whether the process `process_id` is one of the job. One that nobody can ask about is none.
+    #[expect(unsafe_code, reason = "asking for the job of a program is a call into kernel32, which Rust can only make as unsafe code")]
+    pub(crate) fn includes(&self, process_id: u32) -> bool {
+        let Ok(process) = open_process(process_id) else { return false };
+        let mut is_included = 0;
+        // SAFETY: Both handles are owned here or by `self`, so they stay open during the call, and the result is valid and writable.
+        let result = unsafe { IsProcessInJob(process.as_raw_handle(), self.job.as_raw_handle(), &raw mut is_included) };
+        result != 0 && is_included != 0
+    }
+
+    /// Returns whether any program of the job runs, also when Windows does not tell.
+    #[expect(unsafe_code, reason = "counting the programs of a job is a call into kernel32, which Rust can only make as unsafe code")]
+    pub(crate) fn has_programs(&self) -> bool {
+        let mut accounting = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
+        let Ok(size) = u32::try_from(size_of_val(&accounting)) else { return true };
+        // SAFETY: `self` owns the handle, so it stays open during the call. The buffer is valid and writable for the struct that belongs to what is asked for,
+        // and `size` is its size. The last pointer may be null.
+        let result = unsafe {
+            QueryInformationJobObject(self.job.as_raw_handle(), JobObjectBasicAccountingInformation, (&raw mut accounting).cast(), size, ptr::null_mut())
+        };
+        result == 0 || accounting.ActiveProcesses > 0
     }
 
     /// Puts the running `program` into `job`. A program that has ended meanwhile needs no job.

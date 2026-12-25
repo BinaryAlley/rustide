@@ -11,6 +11,7 @@ use std::{
 use rustide_debug_adapter::{
     DebugAdapterClient, DebugAdapterLaunchOptions, ExceptionBreakMode, LaunchRequest, OutputCategory, PauseReason, SourceFile, fixtures::FakeDebugAdapter,
 };
+use rustide_platform::ProcessTree;
 use rustide_workspace::{
     BreakpointBinding, DebugSession, DebugSessionEnd, DebugSessionEvent, DebugSessionState, DebugStepKind, PausedFrames, SessionBreakpoint,
     fixtures::plain_breakpoints,
@@ -176,7 +177,7 @@ fn debug_session_when_a_real_program_runs_to_a_breakpoint_steps_and_ends_should_
 
 /// Covers DEBUGRUN-060 and DEBUGRUN-072 with the debugger that Rustide ships: an exception that nothing handles pauses the program at the statement that
 /// threw it, without the debugger having been told anything about exceptions, and the debugger tells its type and its message. Stop Debugging ends it,
-/// and nothing is left of the debugger afterwards (DEBUGRUN-029).
+/// and nothing is left of the debugger afterwards (DEBUGRUN-029). Covers MEMPROF-011 too: the debugged program is the user's, not one that Rustide has started.
 #[test]
 fn debug_session_when_a_real_program_throws_an_exception_that_nothing_handles_should_pause_there_and_know_the_exception() {
     // Arrange
@@ -191,6 +192,7 @@ fn debug_session_when_a_real_program_throws_an_exception_that_nothing_handles_sh
     let state = driven.session.state().clone();
     let exception = driven.session.exception().cloned();
     let frame = newest_frame(&driven.session);
+    let is_of_rustide = driven.session.process_id().map(ProcessTree::has_started);
     let stopped = driven.session.stop();
     driven.take(stopped);
     let is_debugger_gone = driven.wait_until_debugger_is_gone();
@@ -201,6 +203,7 @@ fn debug_session_when_a_real_program_throws_an_exception_that_nothing_handles_sh
     let told = exception.map(|thrown| (thrown.details.full_type_name, thrown.details.message, thrown.break_mode));
     assert_eq!(told, Some(("System.InvalidOperationException".to_owned(), Some("the cart is empty".to_owned()), ExceptionBreakMode::Unhandled)));
     assert!(matches!(&frame, Some((name, THROW_LINE, Some(file))) if name.contains("Main") && file == "Program.cs"), "frame: {frame:?}");
+    assert_eq!(is_of_rustide, Some(false));
     assert_eq!(driven.session.state(), &DebugSessionState::Ended(DebugSessionEnd::Stopped));
     assert_eq!(driven.session.exception(), None);
     assert!(is_debugger_gone, "the test does not end before the debugger's process is gone (DEBUGRUN-029)");

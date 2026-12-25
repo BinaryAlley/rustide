@@ -40,11 +40,12 @@ pub enum ProgramListingEvent {
 }
 
 impl ProgramListing {
-    /// Starts to list the programs of which the tools of `core` tell, apart from this one and those with the numbers `left_out`.
-    pub(crate) fn start(core: Arc<ProfilerCore>, left_out: Vec<u32>) -> Self {
+    /// Starts to list the programs of which the tools of `core` tell, apart from this one and those for whose numbers `is_left_out` holds. That is asked on the
+    /// thread that lists them.
+    pub(crate) fn start(core: Arc<ProfilerCore>, is_left_out: impl Fn(u32) -> bool + Send + 'static) -> Self {
         let (sender, events) = async_channel::unbounded();
         let thread_sender = sender.clone();
-        let spawned = thread::Builder::new().name("program listing".to_owned()).spawn(move || list(&core, &left_out, &thread_sender));
+        let spawned = thread::Builder::new().name("program listing".to_owned()).spawn(move || list(&core, is_left_out, &thread_sender));
         if let Err(error) = spawned {
             send(&sender, ProgramListingEvent::Failed { reason: error.to_string() });
         }
@@ -64,7 +65,7 @@ impl Drop for ProgramListing {
 }
 
 /// Lists the programs and then asks for the names of those that have only a general one.
-fn list(core: &ProfilerCore, left_out: &[u32], events: &Sender<ProgramListingEvent>) {
+fn list(core: &ProfilerCore, is_left_out: impl Fn(u32) -> bool, events: &Sender<ProgramListingEvent>) {
     let tools = &core.tools;
     let running = match (tools.running_programs)() {
         Ok(running) => running,
@@ -73,7 +74,7 @@ fn list(core: &ProfilerCore, left_out: &[u32], events: &Sender<ProgramListingEve
             return;
         }
     };
-    let is_own = |process_id: u32| process_id == process::id() || left_out.contains(&process_id);
+    let is_own = |process_id: u32| process_id == process::id() || is_left_out(process_id);
     let mut programs: Vec<_> = running
         .into_iter()
         .filter(|program| !is_own(program.process_id))

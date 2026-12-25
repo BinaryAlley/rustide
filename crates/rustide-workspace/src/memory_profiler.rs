@@ -55,10 +55,10 @@ impl MemoryProfiler {
         Self { core: Arc::new(ProfilerCore { tools, budget, temporary_folder, cleaning: Mutex::new(cleaning) }) }
     }
 
-    /// Starts to list the running .NET programs of the user. This Rustide is not among them, and neither are the processes with the numbers `left_out`, which
-    /// are the others of Rustide, such as the language host.
-    pub fn list_programs(&self, left_out: Vec<u32>) -> ProgramListing {
-        ProgramListing::start(Arc::clone(&self.core), left_out)
+    /// Starts to list the running .NET programs of the user. This Rustide is not among them, and neither are the processes for whose numbers `is_left_out`
+    /// holds, which are the others of Rustide, such as the language host. It is asked on a background thread, so it may wait.
+    pub fn list_programs(&self, is_left_out: impl Fn(u32) -> bool + Send + 'static) -> ProgramListing {
+        ProgramListing::start(Arc::clone(&self.core), is_left_out)
     }
 
     /// Begins a session for `program`. Whoever controls the program pauses `clock` when the program pauses; one that nobody debugs has a clock that always

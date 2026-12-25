@@ -27,7 +27,7 @@ fn list_programs_when_programs_run_should_list_all_but_those_of_rustide_by_name(
     computer.add_program(process::id(), "rustide", runtime());
 
     // Act
-    let events = all_events(&computer.start().list_programs(vec![40]));
+    let events = all_events(&computer.start().list_programs(|process_id| process_id == 40));
 
     // Assert
     assert_eq!(events, [ProgramListingEvent::Listed(vec![bakery, second_shop, shop])]);
@@ -66,7 +66,7 @@ fn list_programs_when_some_were_started_with_dotnet_should_name_them_by_their_fi
     computer.set_entry_assembly(6, "/ends/with/slash/");
 
     // Act
-    let events = all_events(&computer.start().list_programs(Vec::new()));
+    let events = all_events(&computer.start().list_programs(|_| false));
 
     // Assert
     let mut names: Vec<_> = events
@@ -89,7 +89,7 @@ fn list_programs_when_the_system_does_not_tell_should_say_why() {
     computer.fail_listing(io::ErrorKind::PermissionDenied);
 
     // Act
-    let events = all_events(&computer.start().list_programs(Vec::new()));
+    let events = all_events(&computer.start().list_programs(|_| false));
 
     // Assert
     assert!(matches!(&events[..], [ProgramListingEvent::Failed { reason }] if !reason.is_empty()), "{events:?}");

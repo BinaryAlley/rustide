@@ -9,6 +9,7 @@ use std::{
 };
 
 use rustide_heap_snapshot::{AnalysisProgress, RootKind, SortDirection};
+use rustide_platform::ProcessTree;
 use rustide_process_diagnostics::SessionClock;
 use rustide_workspace::{
     MemoryComparisonState, MemoryProfiler, MemorySnapshotState, ObjectListColumn, ProfiledProgram, ProgramListingEvent, fixtures::FakeMemoryProfiler,
@@ -53,7 +54,7 @@ fn compare_when_a_real_program_has_grown_should_show_what_has_grown_and_what_hol
     let mut lines = BufReader::new(child.stdout.take().expect("the output is a pipe")).lines();
     assert!(matches!(lines.next(), Some(Ok(line)) if line == "ready"));
     let profiler = MemoryProfiler::start(temporary.path().to_owned());
-    let listing = profiler.list_programs(Vec::new());
+    let listing = profiler.list_programs(ProcessTree::has_started);
     let mut program: Option<ProfiledProgram> = None;
     while let Ok(event) = listing.events().recv_blocking() {
         match event {

@@ -5,13 +5,21 @@
 //! time to pass.
 
 use std::{
+    env,
     io::{self, BufRead as _, BufReader, Read as _, Write as _},
-    process::{ChildStdin, ChildStdout, Command, ExitStatus, Stdio},
+    path::Path,
+    process::{self, ChildStdin, ChildStdout, Command, ExitStatus, Stdio},
     sync::Arc,
     thread,
 };
 
-use rustide_platform::ProcessTree;
+use rustide_platform::{ProcessStreams, ProcessTree};
+
+/// The environment variable that makes this test program one that tells its number and waits for the end of its input.
+const TELLS_ITS_NUMBER: &str = "RUSTIDE_TEST_TELLS_ITS_NUMBER";
+
+/// What stands before that number.
+const NUMBER_START: &str = "number:";
 
 /// How the outer shell runs the inner one.
 #[derive(Debug, Clone, Copy)]
@@ -47,6 +55,68 @@ fn nested_shells(outer: Outer) -> Command {
     // A shell gives a program in the background an empty input, so the real one is handed over as number 3.
     command.arg("-c").arg(format!("exec 3<&0\nsh -c 'echo ready; cat <&3; exit' &\n{wait}"));
     command
+}
+
+/// Returns a shell that starts `program`, this test program, as one that tells its number.
+#[cfg(windows)]
+fn shell_around(program: &Path, outer: Outer) -> Command {
+    use std::os::windows::process::CommandExt as _;
+
+    let start = match outer {
+        Outer::Waits => "",
+        Outer::Leaves => r#"start /b "" "#,
+    };
+    let mut command = Command::new("cmd");
+    command.raw_arg(format!(r#"/d /s /c "{start}"{}" --exact {TELLING_TEST} --nocapture""#, program.display()));
+    command
+}
+
+/// Returns a shell that starts `program`, this test program, as one that tells its number.
+#[cfg(not(windows))]
+fn shell_around(program: &Path, outer: Outer) -> Command {
+    let wait = match outer {
+        Outer::Waits => "wait",
+        Outer::Leaves => "",
+    };
+    let mut command = Command::new("sh");
+    command.arg("-c").arg(format!("exec 3<&0\n\"$0\" --exact {TELLING_TEST} --nocapture <&3 &\n{wait}")).arg(program);
+    command
+}
+
+/// The name of the test that is the program which tells its number.
+const TELLING_TEST: &str = "process_tree::other_process_when_asked_should_tell_its_number_and_wait";
+
+/// This is no test of its own: in the process that [`shell_around`] starts it tells the number of that.
+#[test]
+#[expect(clippy::print_stdout, reason = "the test that started this process reads its number there")]
+fn other_process_when_asked_should_tell_its_number_and_wait() {
+    if env::var_os(TELLS_ITS_NUMBER).is_none() {
+        return;
+    }
+    println!("{NUMBER_START}{}", process::id());
+    io::stdin().read_to_end(&mut Vec::new()).expect("the input can be read");
+}
+
+/// Starts [`shell_around`] this test program with `spawn`, and returns the tree with its input and output and the number of the inner program.
+///
+/// # Errors
+///
+/// Returns why the programs could not be started, or that the inner one did not tell its number.
+fn start_telling(outer: Outer, spawn: fn(&mut Command) -> io::Result<(ProcessTree, ProcessStreams)>) -> Result<(RunningTree, u32), String> {
+    let mut command = shell_around(&env::current_exe().map_err(|error| error.to_string())?, outer);
+    command.env(TELLS_ITS_NUMBER, "1").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+    let (tree, streams) = spawn(&mut command).map_err(|error| error.to_string())?;
+    let input = streams.stdin.ok_or("there is no input")?;
+    let mut output = BufReader::new(streams.stdout.ok_or("there is no output")?);
+    let mut line = String::new();
+    while output.read_line(&mut line).map_err(|error| error.to_string())? > 0 {
+        if let Some((_, number)) = line.split_once(NUMBER_START) {
+            let number = number.trim().parse().map_err(|_| format!("the program wrote {line:?}"))?;
+            return Ok((RunningTree { tree, input, output }, number));
+        }
+        line.clear();
+    }
+    Err("the program has not told its number".to_owned())
 }
 
 /// A running tree, and its input and output.
@@ -184,22 +254,58 @@ fn end_when_another_tree_runs_should_leave_it_alone() {
 
 /// Covers MEMPROF-011: the Memory Profiler leaves out the programs that Rustide runs in the background, which are those of its trees.
 #[test]
-fn running_ids_when_a_tree_is_there_should_have_its_program_until_the_tree_is_dropped() {
+fn has_started_when_a_tree_is_there_should_know_its_program_until_the_tree_is_dropped() {
     // Arrange
     let RunningTree { tree, input, output } = RunningTree::start(Outer::Waits).expect("the shells run");
 
     // Act
     let id = tree.id();
-    let during = ProcessTree::running_ids();
+    let during = ProcessTree::has_started(id);
     let ended = tree.end_by_force();
     let status = tree.wait();
     drop(tree);
-    let after = ProcessTree::running_ids();
+    let after = ProcessTree::has_started(id);
 
     // Assert
     assert!(ended.is_ok() && status.is_ok(), "{ended:?}, {status:?}");
-    assert_eq!((during.contains(&id), after.contains(&id)), (true, false));
+    assert_eq!((during, after, ProcessTree::has_started(process::id())), (true, false, false));
     drop((input, output));
+}
+
+/// Covers MEMPROF-011: what a build has started, such as a process that MSBuild keeps for the next one, belongs to Rustide too, also when the program in
+/// between and the tree are gone.
+#[test]
+fn has_started_when_the_program_started_another_should_know_that_as_long_as_it_runs() {
+    for outer in [Outer::Waits, Outer::Leaves] {
+        // Arrange
+        let (RunningTree { tree, input, output }, inner) = start_telling(outer, ProcessTree::spawn).expect("the programs run");
+        if matches!(outer, Outer::Leaves) {
+            assert!(tree.wait().is_ok_and(|status| status.success()), "the shell ends at once");
+        }
+
+        // Act
+        let with_tree = ProcessTree::has_started(inner);
+        drop(tree);
+        let without_tree = ProcessTree::has_started(inner);
+
+        // Assert
+        assert_eq!((with_tree, without_tree), (true, true), "{outer:?}");
+        last_words(input, output);
+    }
+}
+
+/// Covers MEMPROF-011: a program that is debugged was started by the debugger, but it is the user's.
+#[test]
+fn has_started_when_the_program_runs_one_of_the_user_should_know_only_itself() {
+    // Arrange
+    let (RunningTree { tree, input, output }, inner) = start_telling(Outer::Waits, ProcessTree::spawn_for_user).expect("the programs run");
+
+    // Act
+    let known = (ProcessTree::has_started(tree.id()), ProcessTree::has_started(inner));
+
+    // Assert
+    assert_eq!(known, (true, false));
+    last_words(input, output);
 }
 
 #[test]

@@ -13,7 +13,7 @@ fn parse_stat_when_the_name_has_parentheses_should_read_the_fields_behind_it() {
     let stat = parse_stat(STAT.as_bytes());
 
     // Assert
-    assert_eq!(stat, Some(ProcessStat { has_ended: false, processor_ticks: 290, start_ticks: 987_654 }));
+    assert_eq!(stat, Some(ProcessStat { has_ended: false, parent: 1, processor_ticks: 290, start_ticks: 987_654 }));
 }
 
 #[test]
