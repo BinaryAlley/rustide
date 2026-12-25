@@ -99,8 +99,11 @@ underscores around the caret (empty right after a `.` or a space). The *filter t
   all other items in alphabetical order (observed with `greetin` and `plo`). Command label and key from the public
   documentation.
 - **COMPLETION-012** — Deleting a character while the list is closed does not open it (observed). The product has an
-  option to change this, off by default (public documentation). Rustide gets it as a setting (AGENTS.md rule 57; see
-  ../options/settings-index.md).
+  option to change this, off by default (public documentation). In Rustide it is the setting
+  `completion-list.show-after-deleting` (options page, "Show completion list after a character is deleted"), which agents
+  may change. On, Backspace and Delete open the list, filtered by what is left of the word, when the caret is then in or
+  beside a word; deleting a whole word at once does not, nor does deleting while the edits of an item are awaited
+  (COMPLETION-185) (decision).
 
 ### What the list contains
 

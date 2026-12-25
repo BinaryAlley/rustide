@@ -21,6 +21,13 @@ pub(crate) const LAST_COMPLETION_MODE: Setting<CompletionMode> = Setting {
     description: "The mode completion lists opened in when Rustide was last closed, completion or suggestion, kept for the default mode last-used.",
 };
 
+/// Whether deleting a character opens a completion list (COMPLETION-012).
+pub(crate) const SHOW_AFTER_DELETING: Setting<bool> = Setting {
+    name: "completion-list.show-after-deleting",
+    default: false,
+    description: "Whether deleting a character beside or in a word opens the completion list for what is left of the word.",
+};
+
 /// Whether completion lists offer the items of namespaces that the file does not import (COMPLETION-162).
 pub(crate) const SHOW_UNIMPORTED_ITEMS: Setting<bool> = Setting {
     name: "completion-list.show-unimported-items",
@@ -77,11 +84,16 @@ pub(crate) fn register_completion_settings(app: &mut App) -> Result<(), CommandE
     let duplicate = |name| CommandError::DuplicateId { id: CommandId::new(name) };
     SettingsRegistry::register(app, &DEFAULT_COMPLETION_MODE).map_err(duplicate)?;
     SettingsRegistry::register(app, &LAST_COMPLETION_MODE).map_err(duplicate)?;
+    SettingsRegistry::register(app, &SHOW_AFTER_DELETING).map_err(duplicate)?;
     SettingsRegistry::register(app, &SHOW_ITEM_FILTERS).map_err(duplicate)?;
     SettingsRegistry::register(app, &SHOW_UNIMPORTED_ITEMS).map_err(duplicate)?;
-    let items = [(&SHOW_ITEM_FILTERS, "Show completion item filters"), (&SHOW_UNIMPORTED_ITEMS, "Show items from unimported namespaces")]
-        .map(|(setting, label)| OptionsItem::Setting(OptionsSetting::check_box(setting, label).harmless_for_agents()))
-        .into();
+    let items = [
+        (&SHOW_AFTER_DELETING, "Show completion list after a character is deleted"),
+        (&SHOW_ITEM_FILTERS, "Show completion item filters"),
+        (&SHOW_UNIMPORTED_ITEMS, "Show items from unimported namespaces"),
+    ]
+    .map(|(setting, label)| OptionsItem::Setting(OptionsSetting::check_box(setting, label).harmless_for_agents()))
+    .into();
     let contents = vec![OptionsItem::Group { heading: Some(OptionsHeading::Text("Completion")), items }];
     register_options_page(app, OptionsPage { entry: COMPLETION_PAGE, contents })
         .map_err(|_| CommandError::DuplicateId { id: CommandId::new(COMPLETION_PAGE.id) })

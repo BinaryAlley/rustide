@@ -133,7 +133,7 @@ that. Each page is built in a round of its own. How to read the tables is explai
   | Regular Expressions | Colorize regular expressions | check box | on | — | — | `csharp.colorize-regular-expressions` (SYNTAX-070, SYNTAX-091) |
   | Regular Expressions | Report invalid regular expressions | check box | on | — | — | not decided |
   | Regular Expressions | Highlight related components under cursor | check box | on | — | — | not decided |
-  | Regular Expressions | Show completion list | check box | on | — | — | as on (COMPLETION-182) |
+  | Regular Expressions | Show completion list | check box | on | — | — | in the not-implemented red until the language host offers the items (COMPLETION-182) |
   | JSON strings | Colorize JSON strings | check box | on | — | — | `csharp.colorize-json-strings` (SYNTAX-071, SYNTAX-091) |
   | JSON strings | Report invalid JSON strings | check box | on | — | — | not decided |
   | JSON strings | Highlight related components under cursor | check box | on | — | — | not decided |
@@ -375,7 +375,7 @@ that. Each page is built in a round of its own. How to read the tables is explai
   | Group | Label | Kind | Value seen | Choices, limits, dependence | What it does (documentation) | Rustide today |
   |---|---|---|---|---|---|---|
   | Completion | Show completion list after a character is typed | check box | on | — | off leaves Ctrl+Space as the way to open it | as on (COMPLETION-001) |
-  | Completion | ↳ Show completion list after a character is deleted | check box | off | depends on the one above (inferred) | — | as off (COMPLETION-012) |
+  | Completion | ↳ Show completion list after a character is deleted | check box | off | depends on the one above (inferred) | — | `completion-list.show-after-deleting` (COMPLETION-012) |
   | Completion | Automatically show completion list in argument lists | check box | on | — | — | as on (COMPLETION-005) |
   | Completion | Highlight matching portions of completion list items | check box | on | — | — | as on (COMPLETION-041) |
   | Completion | Show completion item filters | check box | on | — | — | `completion-list.show-item-filters` (COMPLETION-165) |

@@ -32,6 +32,9 @@ const SHOW_UNIMPORTED_ITEMS: &str = "completion-list.show-unimported-items";
 /// The setting that says whether lists have the filter bar.
 const SHOW_ITEM_FILTERS: &str = "completion-list.show-item-filters";
 
+/// The setting that decides whether deleting a character opens a list.
+const SHOW_AFTER_DELETING: &str = "completion-list.show-after-deleting";
+
 /// The page of the options window with the settings of the completion list.
 const COMPLETION_PAGE: &str = "text-editor.c-sharp.completion-list";
 
@@ -449,6 +452,53 @@ fn delete_backward_when_no_list_is_open_should_not_open_one() {
     assert_eq!(fixture.text(), garden_with("plo"));
     assert_eq!(complete_requests(&service), []);
     assert_eq!(fixture.state().get("completionList"), Some(&Value::Null));
+}
+
+/// Covers COMPLETION-012: with the setting on, deleting beside or in a word opens the list for what is left of it, and elsewhere not.
+#[test]
+fn delete_when_lists_open_after_deleting_should_open_one_at_a_word() {
+    // Arrange
+    let cases = [
+        ("behind the word", "plot¦", "editor.delete-backward", Some("plo")),
+        ("before the word", "¦aplot", "edit.delete", Some("plot")),
+        ("the last letter", "p¦", "editor.delete-backward", None),
+        ("behind a sign", "plot;;¦", "editor.delete-backward", None),
+        ("a word at once", "plot¦", "editor.delete-word-backward", None),
+    ];
+
+    for (case, marked, command, expected) in cases {
+        let fixture = EditorFixture::new().expect("the shell can be set up");
+        let service = service_offering(garden_items(&mut CompletionItemFixture::default()));
+        let caret = body() + marked.find('¦').unwrap_or_default();
+        open_with_caret(&fixture, &service, &garden_with(&marked.replace('¦', "")), caret).expect("the file opens");
+        fixture.choose_setting(SHOW_AFTER_DELETING, json!(true));
+
+        // Act
+        fixture.run(command, &[]);
+
+        // Assert
+        let filter_text = fixture.completion_list().get("filterText").cloned();
+        assert_eq!(filter_text, expected.map(|text| json!(text)), "case: {case}");
+        assert_eq!(complete_requests(&service).len(), usize::from(expected.is_some()), "case: {case}");
+    }
+}
+
+/// Covers COMPLETION-012: a list that is open already is filtered, not asked for again.
+#[test]
+fn delete_backward_when_lists_open_after_deleting_and_one_is_open_should_filter_it() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    let service = service_offering(garden_items(&mut CompletionItemFixture::default()));
+    open_with_caret(&fixture, &service, GARDEN, body()).expect("the file opens");
+    fixture.choose_setting(SHOW_AFTER_DELETING, json!(true));
+    fixture.type_text("plo");
+
+    // Act
+    fixture.run("editor.delete-backward", &[]);
+
+    // Assert
+    assert_eq!(fixture.completion_list().get("filterText"), Some(&json!("pl")));
+    assert_eq!(complete_requests(&service).len(), 1);
 }
 
 /// Covers COMPLETION-010.
@@ -1931,11 +1981,15 @@ fn options_page_should_show_the_completion_settings_in_their_group() {
     let window = fixture.context.read(|app| StateRegistry::read(app, "options.window")).unwrap_or(Value::Null);
     assert_eq!(window.pointer("/contents/0/heading"), Some(&json!("Completion")));
     let settings = fixture.context.read(|app| StateRegistry::read(app, "options.settings")).unwrap_or(Value::Null);
-    let labels = [(SHOW_ITEM_FILTERS, "Show completion item filters"), (SHOW_UNIMPORTED_ITEMS, "Show items from unimported namespaces")];
-    for (index, (name, label)) in labels.into_iter().enumerate() {
+    let labels = [
+        (SHOW_AFTER_DELETING, "Show completion list after a character is deleted", false),
+        (SHOW_ITEM_FILTERS, "Show completion item filters", true),
+        (SHOW_UNIMPORTED_ITEMS, "Show items from unimported namespaces", true),
+    ];
+    for (index, (name, label, default)) in labels.into_iter().enumerate() {
         let item = window.pointer(&format!("/contents/0/items/{index}")).cloned().unwrap_or(Value::Null);
         let shown = ["setting", "label", "value"].map(|field| item.get(field).cloned().unwrap_or(Value::Null));
-        assert_eq!(shown, [json!(name), json!(label), json!(true)], "{item}");
+        assert_eq!(shown, [json!(name), json!(label), json!(default)], "{item}");
         let listed = settings.as_array().and_then(|all| all.iter().find(|setting| setting.get("name") == Some(&json!(name)))).cloned().unwrap_or(Value::Null);
         assert_eq!((listed.get("page"), listed.get("isForUserOnly")), (Some(&json!(COMPLETION_PAGE)), Some(&json!(false))), "{listed}");
     }

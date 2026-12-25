@@ -23,8 +23,10 @@ use crate::{
     awaited_commits::AwaitedCommits,
     committed_edits::ListOrigin,
     completion_commands::CompletionAction,
-    completion_settings::{DEFAULT_COMPLETION_MODE, DefaultCompletionMode, LAST_COMPLETION_MODE, SHOW_UNIMPORTED_ITEMS, register_completion_settings},
-    completion_words::{CompletedWords, WordStart, is_name_character, word_start_before},
+    completion_settings::{
+        DEFAULT_COMPLETION_MODE, DefaultCompletionMode, LAST_COMPLETION_MODE, SHOW_AFTER_DELETING, SHOW_UNIMPORTED_ITEMS, register_completion_settings,
+    },
+    completion_words::{CompletedWords, WordStart, is_name_character, word_end_after, word_start_before},
     editor_commands::{CaretAction, CaretTarget, EditAction, EditorAction},
     editor_view::report,
 };
@@ -261,8 +263,11 @@ impl EditorView {
                     self.after_typing(character, previous, has_committed, context);
                 }
             }
-            EditorAction::Caret(CaretAction::Move(CaretTarget::Left | CaretTarget::Right))
-            | EditorAction::Edit(EditAction::DeleteBackward | EditAction::DeleteForward) => self.follow_word(context),
+            EditorAction::Caret(CaretAction::Move(CaretTarget::Left | CaretTarget::Right)) => self.follow_word(context),
+            EditorAction::Edit(EditAction::DeleteBackward | EditAction::DeleteForward) => {
+                self.follow_word(context);
+                self.after_deleting(context);
+            }
             EditorAction::View(_) | EditorAction::Outlining(_) => {}
             EditorAction::Caret(_) | EditorAction::Edit(_) => self.close_completion(context),
         }
@@ -304,6 +309,25 @@ impl EditorView {
             && let Err(message) = self.ask_for_completion(CompletionTrigger::Typed(character), CompletionOpening::Typed, context)
         {
             tracing::debug!(%message, "no completion list was asked for");
+        }
+    }
+
+    /// Asks for a list after a character was deleted, when the user wants that, none is open or on its way, no item is awaited, and the caret is beside or in
+    /// a word (COMPLETION-012).
+    fn after_deleting(&mut self, context: &mut Context<'_, Self>) {
+        if self.completion.open.is_some()
+            || self.completion.pending.is_some()
+            || !self.completion.commits.is_empty()
+            || !SettingsRegistry::get(context, &SHOW_AFTER_DELETING)
+        {
+            return;
+        }
+        let is_at_word = self.model().is_some_and(|model| {
+            let (snapshot, selection) = (model.snapshot(), model.selection());
+            selection.is_empty() && word_start_before(&snapshot, selection.head) != word_end_after(&snapshot, selection.head)
+        });
+        if is_at_word && let Err(message) = self.ask_for_completion(CompletionTrigger::Invoked, CompletionOpening::Typed, context) {
+            tracing::debug!(%message, "no completion list was asked for after deleting");
         }
     }
 
