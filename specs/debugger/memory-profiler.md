@@ -223,6 +223,7 @@ Each stage is useful by itself.
 
 - **MEMPROF-050** (stage 1) — **The columns** (documented P5): Type, with the namespace after the name in a dimmer color (picture P22); Objects; Bytes, the sum of their own sizes;
   Retained Bytes, what would at least be freed if all of them were gone. The first row sums up all. It is sorted by Retained Bytes at first (documented P1).
+  Objects that nothing holds any more count in Objects and Bytes, but retain nothing (decision).
 - **MEMPROF-051** (stage 1) — **Retained Bytes of a type** counts each object once: the retained sizes of those of its objects that no other object of
   the type dominates (decision). It is a lower limit: what several objects of the type hold only together is not in it,
   which the description of the column says. The product counts that in as well (worked example on a picture of P5), and so
@@ -241,7 +242,8 @@ Each stage is useful by itself.
   below a line with the number of ways that are left, the ways side by side, each down to its root, whose kind and name
   stand at the end (picture P2).
 - **MEMPROF-057** (stage 1) — **Which paths** (documented P13: those that differ most, near copies left out; the rule is a decision). The first is the shortest path to
-  a root. Each next one is the shortest that shares no object with the ways before it beyond the stretch that all share. At most five are
+  a root. Each next one is the shortest that begins with another object than the ways before it and shares no object with
+  them, except those that every path to the object goes through (decision). At most five are
   shown, with a line that says when there are more. Equally short ones are taken in the order of their addresses, so
   that the same snapshot always gives the same picture. References from an object that is kept only by what it holds itself lead to no root
   and are no path.
@@ -476,7 +478,7 @@ Each stage is useful by itself.
   | direct dominator | 4 | 200 MB |
   | retained size | 8 | 400 MB |
   | order and end in the tree of dominators | 4 + 4 | 400 MB |
-  | next object on the shortest path to a root | 4 | 200 MB |
+  | distance to the nearest root, from which the shortest path follows | 4 | 200 MB |
 
   Together 3.4 GB on the drive. The arriving events need about 3.1 GB more until they are worked on (32 bytes for an object
   and 12 for a reference, N3).
@@ -493,7 +495,9 @@ Each stage is useful by itself.
   file before it is used, every number of an object or a type against how many there are; the starts of references must
   rise, and the tree of dominators must have no circle. Limits: 1,000 million objects, 4,000 million references, 1 million
   types, 4,096 characters for a name, 4 MB for one block of events. Beyond them the file is refused, or the snapshot ends,
-  with a line that says which limit it was. Memory is taken only for bytes that are there.
+  with a line that says which limit it was. Memory is taken only for bytes that are there. All objects together have at most 2^62 bytes.
+  A reference to an address where no object begins is left out and counted. It does not make the snapshot incomplete, but the
+  snapshot says how many there were (decision).
 - **MEMPROF-125** (stage 1) — **Too little memory**: before the dominators Rustide compares what they need with what is free. If
   it is not enough, the snapshot opens without retained sizes and says so, with a button that tries it all the same
   (decision).
