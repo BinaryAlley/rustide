@@ -266,6 +266,9 @@ fn find_when_the_user_continues_should_cancel_the_request_first() {
         let (resting, answer) = shell.rest_on("Label");
         assert!(shell.shell.wait_until(|_| counts(&shell) == [1, 0, 0]), "stays: {stays}");
         let kept = stays.then_some(resting);
+        // The application lets go of a request in its next turn, which comes before anything that the debugger answers later. The scheduler of the tests
+        // takes the turns in any order.
+        shell.shell.context.run_until_parked();
 
         // Act
         let resumed = shell.shell.context.update(|app| DebugService::global(app).update(app, DebugService::resume));
