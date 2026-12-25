@@ -8,7 +8,7 @@ use gpui::{
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Styled as _, Window, anchored, canvas, deferred, div, point, px,
 };
 use rustide_commands::CommandArguments;
-use rustide_editor::{EditorModel, Selection, TextTransfer};
+use rustide_editor::{EditorModel, Selection, Selections, TextTransfer};
 use rustide_text::{ByteOffset, TextVersion};
 use rustide_theme::{LogicalPixels, Theme};
 use rustide_user_interface::{CommandDispatcher, DRAG_THRESHOLD, DocumentVisibility, cancellable_pointer_capture, icon_of_size, to_color};
@@ -44,12 +44,14 @@ pub(crate) struct TextDrag {
 }
 
 /// What a drag relies on: the places that it knows are of these texts, in these panes (TEXTDRAG-014).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct DragBasis {
     /// The version of the text of the document.
     document: Option<TextVersion>,
     /// The version of the text of the peek view, when the text is from there.
     peek_view: Option<TextVersion>,
+    /// What is selected in the text that is dragged from. Copies of selections share them, so that this costs the same for many.
+    selections: Option<Selections>,
     /// The pane with the focus of a split editor.
     focused_pane: Option<SplitPane>,
 }
@@ -139,11 +141,11 @@ impl EditorView {
         }
         let goes_to_definition = Self::is_go_to_definition_click(event.modifiers, context) && self.language_document().is_some();
         let click = if goes_to_definition { SelectionClick::GoesToDefinition } else { SelectionClick::PlacesCaret };
-        let own_version = self.model().map(EditorModel::version);
         let pressed_at = event.position;
         if let Some(host) = self.embedding.host() {
+            let own_model = self.model();
             host.update(context, |view, host_context| {
-                let basis = view.drag_basis(own_version);
+                let basis = view.drag_basis(own_model);
                 view.text_drag = Some(TextDrag { source: DragSource::PeekView, pressed_at, click, basis, moving: None });
                 host_context.notify();
             });
@@ -167,18 +169,23 @@ impl EditorView {
         is_in_row && is_selected_at(model, (display.line_of_row(row), geometry.column_under(local_x, self.scroll_left)))
     }
 
-    /// Returns what a drag relies on right now. `peek_view` is the version of the text of the peek view when the text is from there.
-    fn drag_basis(&self, peek_view: Option<TextVersion>) -> DragBasis {
-        DragBasis { document: self.model().map(EditorModel::version), peek_view, focused_pane: self.split().map(EditorSplit::focused) }
+    /// Returns what a drag relies on right now. `peek_view` has the text of the peek view when the text is from there.
+    fn drag_basis(&self, peek_view: Option<&EditorModel>) -> DragBasis {
+        DragBasis {
+            document: self.model().map(EditorModel::version),
+            peek_view: peek_view.map(EditorModel::version),
+            selections: peek_view.or_else(|| self.model()).map(|source| source.selections().clone()),
+            focused_pane: self.split().map(EditorSplit::focused),
+        }
     }
 
-    /// Returns the drag while what it relies on is as it was at the press: the texts, the panes, the keyboard, the setting, and the document on the screen
-    /// (TEXTDRAG-014, TEXTDRAG-043).
+    /// Returns the drag while what it relies on is as it was at the press: the texts, what is selected, the panes, the keyboard, the setting, and the document
+    /// on the screen (TEXTDRAG-014, TEXTDRAG-043).
     fn current_text_drag(&self, app: &App) -> Option<&TextDrag> {
         let drag = self.text_drag.as_ref()?;
         let peek_view = match drag.source {
             DragSource::Document => None,
-            DragSource::PeekView if self.has_keyboard_inside() => self.embedded()?.editor.read(app).model().map(EditorModel::version),
+            DragSource::PeekView if self.has_keyboard_inside() => self.embedded()?.editor.read(app).model(),
             DragSource::PeekView => return None,
         };
         let is_wanted = self.visibility() == DocumentVisibility::Shown && self.followed_settings.is_on(EditorSwitch::DragAndDropTextEditing);

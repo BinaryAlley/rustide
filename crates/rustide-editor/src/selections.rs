@@ -1,6 +1,6 @@
 //! The [`Selections`] type.
 
-use std::{cmp::Ordering, ops::Range};
+use std::{cmp::Ordering, ops::Range, sync::Arc};
 
 use rustide_text::ByteOffset;
 
@@ -9,10 +9,12 @@ use crate::Selection;
 /// Every selection of a document, one per caret, in text order and never overlapping, and which of them is the
 /// primary one: the caret the bottom bar's position shows and the one that stays when the others are removed
 /// (EDITOR-096 to EDITOR-104).
+///
+/// Clones share the carets, so cloning them, and comparing them with a clone, costs the same however many there are.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Selections {
     /// The carets, in text order; never empty.
-    carets: Vec<Caret>,
+    carets: Arc<[Caret]>,
     /// The index of the primary caret in `carets`.
     primary: usize,
 }
@@ -20,7 +22,8 @@ pub struct Selections {
 impl Selections {
     /// Creates the selections of a document with one caret, selecting `selection`.
     pub fn new(selection: Selection) -> Self {
-        Self { carets: vec![Caret { selection, goal_column: None, virtual_space: VirtualSpace::default(), padding: Padding::Spaces }], primary: 0 }
+        let caret = Caret { selection, goal_column: None, virtual_space: VirtualSpace::default(), padding: Padding::Spaces };
+        Self { carets: Arc::from([caret]), primary: 0 }
     }
 
     /// Creates the selections `selections`, with the one at `primary` as the primary one. Selections that touch or
