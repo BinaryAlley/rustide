@@ -17,7 +17,8 @@ over 16 MiB are refused. An agent has to be able to read any row a human can scr
   fields that every answer holds in full. Every feature with a list that can grow with the solution registers its state
   this way; there is one mechanism for all of them (AGENTS.md rule 58).
 - **LONGSTATE-002** — `solution-explorer.tree` is a long state. Its list is `rows`, for the full tree and for the
-  results of a search alike. So is `symbol-results.window`, whose list is `locations` (GODEF-014, 2026-12-24).
+  results of a search alike. So is `symbol-results.window`, whose list is `locations` (GODEF-014, 2026-12-24). And `debug.call-stack`, whose list is `frames`
+  (DEBUGRUN-116, 2026-12-25).
 - **LONGSTATE-003** — All other states are read as before: whole, and without arguments.
 
 ### Asking for a part

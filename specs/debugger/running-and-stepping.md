@@ -398,6 +398,7 @@ The stages are shared by the three specs of this folder.
   Language is told by the ending of the source file: C#, F# or Visual Basic; it is empty for any other and for code
   without a source. The module stands before the name when the debugger has told of it. Every word of the debugger is
   told in one line (DEBUGRUN-083).
+  A path of more than 4,096 characters counts as one that is not known, as for an ordinary file that Rustide cannot open (decision, 2026-12-25).
 - **DEBUGRUN-111** (stage 1) — **The toolbar** (observed): the search box, previous and next; a line; View all Threads; a
   line; Show External Code. The first four are not implemented (DEBUGRUN-054) and are red. Show External Code is the
   setting `debug.show-external-code`, off by default, and a change counts at once (decision, 2026-12-25).
@@ -442,12 +443,19 @@ The stages are shared by the three specs of this folder.
   `notListedCount` is there when frames are not listed. `call-stack.window` tells what the window shows: the toolbar,
   whether external code is shown, the columns with their widths, whether their headings are dimmed (`areHeadingsDimmed`),
   the rows on the screen, the text in place of rows, and the `contextMenu` with `isContextMenuOpen`.
+  `debug.call-stack` is a long state with the list `frames` (LONGSTATE-001; decision, 2026-12-25), read in parts by the place in what the agent is told.
 - **DEBUGRUN-117** (stage 1) — **What an agent gets** (decision, 2026-12-25). A frame whose source lies outside the folders
   that the agent may use is left out of both states, with its name, its line and that it is the current one. As long as
   Rustide has not found out where the path leads, and for a path that is not that of an ordinary file on this computer
   (DEBUGRUN-081), it counts as outside. When any frame is left out, `notListedCount` is left out too, and so is the row
   for it. The numbers of the others stay. `debug.set-current-frame` and `call-stack.select-row` refuse such a frame in the
   same words as one that is not there, before anything happens. The frames of external code are told: they name no file.
+  - This holds for everything that an agent can read or is answered, not for the two states alone (decision, 2026-12-25). When the newest frame is left out, `debug.next-statement`
+    has no fields but `elapsedMilliseconds`, as if the debugger had not listed the frames yet. When the text of the status bar names the file of such a frame, an agent
+    gets the text that stood there before.
+  - Where a path leads is found out again at each pause, before an agent is told anything of its frames, because the program can have turned a link meanwhile
+    (decision, 2026-12-25).
+  - The variables of a frame that is left out are told to an agent with Read Program Output: they are what the program holds, and name no place (decision, 2026-12-25).
 
 ### Exceptions
 
