@@ -407,7 +407,8 @@ The stages are shared by the three specs of this folder.
   pause, for a frame that is not listed, and for one without a source.
 - **DEBUGRUN-113** (stage 1) — **External code opens nothing** (decision, 2026-12-25): a double click or Enter on such a
   row selects it (observed), and the status bar says that the debugger knows no source of it. The current frame stays.
-- **DEBUGRUN-114** (stage 1) — **One row is selected** at a time. A new pause selects none (decision, 2026-12-25). The row
+- **DEBUGRUN-114** (stage 1) — **Selecting.** A single click only selects (observed). Ctrl adds and removes single rows, Shift selects up to a row, and
+  Ctrl+A selects all, as in Locals (VARIABLES-066). A new pause selects none (decision, 2026-12-25). The row
   that says how many frames are not listed cannot be selected.
 - **DEBUGRUN-115** (stage 1) — **Commands** (decision, 2026-12-25). All work without a window, and none needs a permission:
   they change only what is shown.
@@ -416,11 +417,23 @@ The stages are shared by the three specs of this folder.
   |---|---|---|
   | `view.call-stack` | | shows the window |
   | `debug.set-current-frame` | `frame` | makes the frame with this number the current one; the newest is 1 |
-  | `call-stack.select-row` | `frame` | selects the row that shows this frame |
+  | `call-stack.select-row` | `frame`, `selection` | selects the row that shows this frame; `selection` is `only`, `toggle` or `range`, and `only` when it is left out |
+  | `call-stack.select-all` | | selects every row that can be selected |
+  | `call-stack.copy` | | copies the selected rows (DEBUGRUN-118) |
+  | `call-stack.switch-to-frame` | | makes the frame of the row that was selected last the current one, as Enter does |
   | `call-stack.show-external-code` | | shows the frames without a source, or one row for them again |
   | `call-stack.move-column`, `call-stack.set-column-width` | as LISTCOL-011 | arrange the columns |
   | `call-stack.search`, `call-stack.find-previous`, `call-stack.find-next`, `call-stack.view-all-threads` | | not implemented |
 
+- **DEBUGRUN-118** (stage 1) — **Context menu** (observed for the names; decision for which of them, 2026-12-25): Copy (Ctrl+C), Select All (Ctrl+A); a
+  separator; Switch To Frame; a separator; Show External Code, with a check mark while it is on. A right click on a row that is not selected
+  selects it first. Copy puts a line for each selected row on the clipboard, in the order of the list, with name and language separated by a tab;
+  it is disabled while nothing is selected. For an agent it needs what `variables.copy` needs, and it is refused when one of the selected rows is one that the
+  agent is not told of (DEBUGRUN-117), in the words that it has when nothing is selected. Switch To Frame is disabled without a selected row, and
+  for external code it does what DEBUGRUN-113 says. The menu can be opened with the keys that open other context menus.
+- **DEBUGRUN-119** (stage 1) — **While the program runs** the list is empty (observed; this confirms DEBUGRUN-055) and the headings of the columns are
+  dimmed; Show External Code and the search box are not (observed). View all Threads stays red while it is not implemented. Locals and Autos dim their
+  headings by the same means (VARIABLES-089).
 - **DEBUGRUN-116** (stage 1) — **States** (decision, 2026-12-25). `debug.call-stack` has, while the program is paused and
   the debugger has answered, `frames`, or `reason` when it refused. A frame has `frame` (its number), `name` as the window
   shows it, `language`, `isExternal`, `isNewest`, `isCurrent` and `hasBreakpoint`, and with a source `path` and `line`.
