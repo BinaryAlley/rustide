@@ -189,7 +189,9 @@ Positions are main window coordinates as in MAINWIN-003, recovered from the conf
 - **STARTBAR-043** (stage R1) — **State `debug.starts`** (decision): `isStarting`, whether a start still waits for its
   build or for its program to start; and `starts`, the last 20 starts, the newest first. Each has its `number`, the
   `project` (the path of the project file) and its `name`, `withDebugger` (false in stage R1), the `buildNumber` of its
-  build, and its `state`: `building`, `starting`, `running`, `ended` or `notStarted`. A start that is `notStarted` has
+  build, and its `state`: `building`, `starting`, `running`, `ended` or `notStarted`. A start by Restart begins as `saving`,
+  while the debugged program still runs and the files are saved, and has no build, so `buildNumber` is null, until that is
+  done (DEBUGRUN-124). A start that is `notStarted` has
   the `reason` as a sentence; one that is `running` or `ended` has the `processId` of what was started; one that is
   `ended` has the `exitCode` when it is known. No start is `running` before its program has really been started
   (AGENTS.md rule 30). The state is read whole, since it never has more than 20 starts; without a solution, and before

@@ -149,20 +149,86 @@ impl StartService {
         self.start_item(StartKind::WithDebugger { should_stop_at_entry: false }, Some(WaitingPlace::new(place)), context)
     }
 
-    /// Ends the debugging session and starts the project whose program it has debugged again, as [`Self::start`] does, whichever is the startup project by now
-    /// (DEBUGRUN-124). Returns the number of the new start.
+    /// Saves the changed files, and once all of them are saved ends the debugging session and starts the project whose program it has debugged again, as
+    /// [`Self::start`] does, whichever is the startup project by now (DEBUGRUN-124). Returns the number of the new start. The session goes on when a file is
+    /// not saved.
     ///
     /// # Errors
     ///
-    /// Returns why the project cannot be started again. The session goes on then.
+    /// Returns why the project cannot be started again. Nothing is saved then, and the session goes on.
     pub(crate) fn restart(&mut self, context: &mut Context<'_, Self>) -> Result<u64, String> {
         let debugged = self.starts.iter().find(|start| start.is_followed_by_debugger());
-        let item = debugged.map(|start| start.item.clone()).ok_or("The program that is debugged was not started by Start, so it cannot be started again.")?;
-        self.start_target_of(&item.project, &item.name, context)?;
-        self.build.read(context).check_may_build_after_session(context)?;
-        self.debug.update(context, DebugService::stop).map_err(|error| format!("The program could not be ended: {error}."))?;
-        self.follow_debugger(context);
-        self.build_for(item, StartKind::WithDebugger { should_stop_at_entry: false }, None, context)
+        let (debugged_number, item) = debugged
+            .map(|start| (start.number, start.item.clone()))
+            .ok_or("The program that is debugged was not started by Start, so it cannot be started again.")?;
+        self.check_may_restart(&item, context)?;
+        let number = self.add_start(item, StartKind::WithDebugger { should_stop_at_entry: false }, None, None, context);
+        let origin = CommandDispatcher::origin(context);
+        let saving = self.build.update(context, BuildService::save_files);
+        context
+            .spawn(async move |service, task_context| {
+                let saved = saving.await;
+                let goes_on = CommandDispatcher::update_for(task_context, origin, |app| {
+                    service.update(app, |this, update_context| this.restart_saved(number, debugged_number, saved, update_context))
+                });
+                if goes_on.is_err() {
+                    tracing::debug!("the files were saved for a restart after the starts were gone");
+                }
+            })
+            .detach();
+        Ok(number)
+    }
+
+    /// Returns whether a restart waits until the files are saved. The program that it will end is still debugged then.
+    pub(crate) fn is_restarting(&self) -> bool {
+        self.starts.iter().any(|start| start.state == StartState::Saving)
+    }
+
+    /// Checks what is known of the project `item`, whose program is debugged, before that is ended to start it again.
+    ///
+    /// # Errors
+    ///
+    /// Returns why it cannot be started again, or why nothing can be built.
+    fn check_may_restart(&self, item: &StartItem, app: &App) -> Result<(), String> {
+        self.start_target_of(&item.project, &item.name, app)?;
+        self.build.read(app).check_may_build_after_session(app)
+    }
+
+    /// Goes on with the start `number` of a restart after the files were saved, as `saved` says: ends the program of the start `debugged_number`, unless it has
+    /// ended by itself, and builds. When a file was not saved, the program is left as it is (DEBUGRUN-124).
+    fn restart_saved(&mut self, number: u64, debugged_number: u64, saved: Result<(), String>, context: &mut Context<'_, Self>) {
+        // The solution may have been closed meanwhile.
+        let Some(item) = self.starts.iter().find(|start| start.number == number && start.state == StartState::Saving).map(|start| start.item.clone()) else {
+            return;
+        };
+        let built = saved
+            .map_err(|reason| format!("not every file was saved: {}", reason.trim_end_matches('.')))
+            .and_then(|()| self.end_and_build(&item, debugged_number, context).map_err(|reason| reason.trim_end_matches('.').to_owned()));
+        match built {
+            Ok(build_number) => {
+                if let Some(start) = self.starts.iter_mut().find(|start| start.number == number) {
+                    start.state = StartState::Building;
+                    start.build_number = Some(build_number);
+                }
+                Self::tell(context);
+            }
+            Err(cause) => self.give_up(number, format!("{} was not started again: {cause}.", item.name), context),
+        }
+    }
+
+    /// Ends the program of the start `debugged_number`, if it has not ended yet, and builds the solution, whose files are saved. Returns the number of the
+    /// build.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the program was not ended or nothing is built.
+    fn end_and_build(&mut self, item: &StartItem, debugged_number: u64, context: &mut Context<'_, Self>) -> Result<u64, String> {
+        self.check_may_restart(item, context)?;
+        if self.starts.iter().any(|start| start.number == debugged_number && start.is_followed_by_debugger()) {
+            self.debug.update(context, DebugService::stop).map_err(|error| format!("The program could not be ended: {error}."))?;
+            self.follow_debugger(context);
+        }
+        self.build.update(context, BuildService::build_saved_solution)
     }
 
     /// Checks everything that is known of the startup project before a build, and returns it.
@@ -200,13 +266,19 @@ impl StartService {
     /// Returns why the build cannot start.
     fn build_for(&mut self, item: StartItem, kind: StartKind, place: Option<WaitingPlace>, context: &mut Context<'_, Self>) -> Result<u64, String> {
         let build_number = self.build.update(context, BuildService::build_solution)?;
+        Ok(self.add_start(item, kind, place, Some(build_number), context))
+    }
+
+    /// Adds the start of `item` for whoever runs the command, which waits for the build `build_number`, or for the files to be saved when there is none yet,
+    /// and returns its number.
+    fn add_start(&mut self, item: StartItem, kind: StartKind, place: Option<WaitingPlace>, build_number: Option<u64>, context: &mut Context<'_, Self>) -> u64 {
         self.last_number = self.last_number.saturating_add(1);
         let origin = CommandDispatcher::origin(context);
-        let state = StartState::Building;
+        let state = if build_number.is_some() { StartState::Building } else { StartState::Saving };
         self.starts.push_front(StartRecord { number: self.last_number, kind, item, place, build_number, origin, state });
         self.starts.truncate(RECENT_START_COUNT);
         Self::tell(context);
-        Ok(self.last_number)
+        self.last_number
     }
 
     /// Moves the place that the program of a waiting start runs to with the text of its file, to which `event` happened (DEBUGRUN-120).
@@ -228,7 +300,7 @@ impl StartService {
     fn follow_build(&mut self, context: &mut Context<'_, Self>) {
         let Some(waiting) = self.starts.iter().find(|start| start.state == StartState::Building) else { return };
         let number = waiting.number;
-        match self.build.read(context).state_of(waiting.build_number) {
+        match waiting.build_number.and_then(|build_number| self.build.read(context).state_of(build_number)) {
             Some((BuildState::Waiting | BuildState::Running | BuildState::Cancelling, _)) => {}
             Some((BuildState::Succeeded, _)) => self.start_program(number, context),
             Some((BuildState::Failed, _)) => self.refuse(number, "the build failed", context),
@@ -241,13 +313,15 @@ impl StartService {
         }
     }
 
-    /// Drops the start that waits for the build of a solution that is not open any more (STARTBAR-022).
+    /// Drops the start that waits for the files or the build of a solution that is not open any more (STARTBAR-022).
     fn follow_solution(&mut self, context: &mut Context<'_, Self>) {
         let open_path = self.solution.read(context).session().map(|session| session.solution().path().to_path_buf());
         let dropped: Vec<u64> = self
             .starts
             .iter()
-            .filter(|start| start.state == StartState::Building && open_path.as_deref() != Some(start.item.solution_path.as_path()))
+            .filter(|start| {
+                matches!(start.state, StartState::Saving | StartState::Building) && open_path.as_deref() != Some(start.item.solution_path.as_path())
+            })
             .map(|start| start.number)
             .collect();
         for number in dropped {
@@ -404,6 +478,8 @@ impl StartService {
 /// How far a start has come (STARTBAR-043).
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum StartState {
+    /// The files are being saved, before the program that is debugged is ended to start it again (DEBUGRUN-124).
+    Saving,
     /// The solution is being built for it.
     Building,
     /// The build has succeeded, and the program is being started.
@@ -431,6 +507,7 @@ impl StartState {
     /// Returns what automation calls the state.
     const fn name(&self) -> &'static str {
         match self {
+            Self::Saving => "saving",
             Self::Building => "building",
             Self::Starting => "starting",
             Self::Running { .. } => "running",
@@ -439,9 +516,9 @@ impl StartState {
         }
     }
 
-    /// Returns whether the start still waits for its build or for its program to start.
+    /// Returns whether the start still waits for the files, for its build or for its program to start.
     const fn is_waiting(&self) -> bool {
-        matches!(self, Self::Building | Self::Starting)
+        matches!(self, Self::Saving | Self::Building | Self::Starting)
     }
 }
 
@@ -467,8 +544,8 @@ struct StartRecord {
     item: StartItem,
     /// The place that its program runs to, when there is one.
     place: Option<WaitingPlace>,
-    /// The number of the build that the start waits for or has waited for.
-    build_number: u64,
+    /// The number of the build that the start waits for or has waited for; `None` until there is one.
+    build_number: Option<u64>,
     /// For whom it was started. The session that follows the build is begun for the same one (DEBUGRUN-081).
     origin: CommandOrigin,
     /// How far it has come.
@@ -489,7 +566,7 @@ impl StartRecord {
     /// Returns the start as the state `debug.starts` lists it.
     fn to_json(&self) -> Value {
         let (reason, process_id, exit_code) = match &self.state {
-            StartState::Building | StartState::Starting => (None, None, None),
+            StartState::Saving | StartState::Building | StartState::Starting => (None, None, None),
             StartState::Running { process_id } => (None, *process_id, None),
             StartState::Ended { process_id, exit_code } => (None, *process_id, *exit_code),
             StartState::NotStarted { reason } => (Some(reason.as_str()), None, None),
@@ -601,7 +678,7 @@ pub(crate) fn register_starts(
     StateRegistry::register(
         app,
         "debug.starts",
-        "Whether a start still waits for its build or for its program to start; and the last 20 starts of the startup project, the newest first, each with its number, the project's path and name, whether it runs with the debugger, the number of its build, its state (building, starting, running, ended or notStarted), the reason when it was not started, the process id of what was started, and the exit code when it has ended and the code is known.",
+        "Whether a start still waits for its build or for its program to start; and the last 20 starts of the startup project, the newest first, each with its number, the project's path and name, whether it runs with the debugger, the number of its build, which is null while there is none yet, its state (saving, building, starting, running, ended or notStarted), the reason when it was not started, the process id of what was started, and the exit code when it has ended and the code is known.",
         Rc::new(move |reader_app| service.read(reader_app).state()),
     )
     .map_err(|id| RegistrationError::DuplicateState { id })

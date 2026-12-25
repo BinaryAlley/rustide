@@ -184,6 +184,7 @@ pub(crate) fn register_session_commands(app: &mut App, starts: &Entity<StartServ
         CommandDispatcher::set_enablement(app, id, Rc::new(is_enabled));
         CommandDispatcher::set_run_check(app, id, Rc::new(move |checked_app| check_has_work(checked_app, id, has_work(DebugService::phase(checked_app)))));
     }
+    refuse_second_restart(app, starts);
     CommandDispatcher::set_enablement(app, STOP_DEBUGGING, Rc::new(DebugService::can_stop));
     CommandDispatcher::set_run_check(
         app,
@@ -197,6 +198,24 @@ pub(crate) fn register_session_commands(app: &mut App, starts: &Entity<StartServ
         )?;
     }
     register_named_toolbar(app, NamedToolbar { command: DEBUG_TOOLBAR, groups: DEBUG_TOOLBAR_GROUPS, presence: Some(Rc::new(check_toolbar)) })
+}
+
+/// Lets Restart run only while there is a program and no restart waits for the files to be saved, so that pressed twice it starts once (DEBUGRUN-124).
+fn refuse_second_restart(app: &mut App, starts: &Entity<StartService>) {
+    let (of_enablement, of_check) = (starts.clone(), starts.clone());
+    let is_enabled = move |enabled_app: &App| has_program(DebugService::phase(enabled_app)) && !of_enablement.read(enabled_app).is_restarting();
+    CommandDispatcher::set_enablement(app, RESTART, Rc::new(is_enabled));
+    CommandDispatcher::set_run_check(
+        app,
+        RESTART,
+        Rc::new(move |checked_app| {
+            check_has_work(checked_app, RESTART, has_program(DebugService::phase(checked_app)))?;
+            if of_check.read(checked_app).is_restarting() {
+                return Err("Restart cannot run now: it is already saving the files before it starts the program again.".to_owned());
+            }
+            Ok(())
+        }),
+    );
 }
 
 #[cfg(test)]

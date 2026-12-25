@@ -201,9 +201,12 @@ The stages are shared by the three specs of this folder.
   - The new session pauses at breakpoints as every start does, and not at the first statement, whichever command began the
     one before. A place of DEBUGRUN-120 is not run to again.
   - **When the build fails** nothing starts: the program stays ended, and the user is told as after `debug.start`.
-  - The files are saved before the build as at every start, so when another program has changed one of them, the user is asked
-    first (BUILD-021, OUTSIDE-041). The program is ended by then, and after Cancel it stays ended.
-  - **Pressed twice** it starts once: until the new session is there, the command is not enabled and fails.
+  - **The files are saved first** (decision, 2026-12-25): what has unsaved changes is saved as before every start, with the
+    question when another program has changed one of the files (BUILD-021, OUTSIDE-041). Only when all of it is saved the
+    program is ended, and then the build begins. After Cancel, or when a file cannot be saved, the program runs on or stays
+    paused where it was, nothing is built, and the start is `notStarted` with a reason that names the file. Until then the
+    start is `saving` (STARTBAR-043). When the program ends by itself meanwhile, the start goes on once the files are saved.
+  - **Pressed twice** it starts once: from then until the new session is there, the command is not enabled and fails.
   - It returns the number of the new start. An agent needs Run Programs for it, as for DEBUGRUN-078.
 - **DEBUGRUN-023** (stage 1) — **The program ends by itself**: the session ends, and the Output window says with which
   exit code (inferred).

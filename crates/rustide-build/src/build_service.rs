@@ -307,6 +307,26 @@ impl BuildService {
 
     /// Starts to build the solution, once the changed files are saved, and returns the number of the build (BUILD-010, BUILD-020).
     pub(crate) fn build_solution(&mut self, context: &mut Context<'_, Self>) -> Result<u64, String> {
+        self.build_after(Self::save_files, context)
+    }
+
+    /// Starts to build the solution as [`Self::build_solution`] does, but does not save again what [`Self::save_files`] has just saved (DEBUGRUN-124).
+    pub(crate) fn build_saved_solution(&mut self, context: &mut Context<'_, Self>) -> Result<u64, String> {
+        self.build_after(|_, _| Task::ready(Ok(())), context)
+    }
+
+    /// Starts saving the changed files before a build (BUILD-020), and asks first when another program has changed one of them. The task ends with why not all
+    /// of them were saved, if so (BUILD-021).
+    pub(crate) fn save_files(&mut self, context: &mut Context<'_, Self>) -> Task<Result<(), String>> {
+        save_changed_documents(&self.documents, SavePurpose::before(check_may_run_programs), context)
+    }
+
+    /// Starts to build the solution once the files are saved, which `save` starts, and returns the number of the build.
+    fn build_after(
+        &mut self,
+        save: impl FnOnce(&mut Self, &mut Context<'_, Self>) -> Task<Result<(), String>>,
+        context: &mut Context<'_, Self>,
+    ) -> Result<u64, String> {
         self.check_may_build(context)?;
         let Some(solution_path) = self.solution.read(context).session().map(|session| session.solution().path().to_path_buf()) else {
             return Err("There is no solution to build.".to_owned());
@@ -331,7 +351,7 @@ impl BuildService {
         self.current = Some(ActiveBuild::new(Arc::clone(&record), BuildWindows::of_started_build(context), clock));
         SolutionBuilds::report(context, SolutionBuildEvent::Started { number: self.last_number });
         self.show_status(true, context);
-        let saving = save_changed_documents(&self.documents, SavePurpose::before(check_may_run_programs), context);
+        let saving = save(self, context);
         // This goes on when the build is cancelled, so that no file is left half saved.
         let starting = context.spawn(async move |service, task_context| {
             let saved = saving.await;
