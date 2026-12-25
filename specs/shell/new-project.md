@@ -59,6 +59,43 @@ of this project). Labels in quotes are the observed ones. The examples use a sol
 - **NEWPROJ-012** (stage 1) — **A row** (observed) has an icon at the left, the name, below it the description, which wraps to a second line when
   it is long, and below that a line of small labels: the language, the platforms and the types of project. The name is not
   bold. A kind that exists in several languages has one row for each, with the language in the icon and as the first label.
+- **NEWPROJ-070** (stage 1) — **Pictures and sentences of the usual kinds** (decision, 2026-12-26). A kind is known by the short name that it has for
+  `dotnet new`; its row shows the picture and, in the place of the author's description, the sentence of the table below. The language is
+  a mark that is laid over the lower right corner of the picture: "C#" on green, "F#" on blue, "VB" on violet. Another language has
+  no mark; its label says which it is. A kind that is not in the table has the picture "other".
+
+  | Kind (short name) | Picture | Sentence |
+  |---|---|---|
+  | Console App (`console`) | console | A program that runs in a terminal and talks to its user in text. |
+  | Class Library (`classlib`) | class-library | Code without a program of its own, for other projects to share. |
+  | Razor Class Library (`razorclasslib`) | control-library | Pages and components that several web sites can share. |
+  | MSTest Test Project (`mstest`) | test | Automatic tests for your code, written with MSTest. |
+  | NUnit Test Project (`nunit`) | test | Automatic tests for your code, written with NUnit. |
+  | xUnit Test Project (`xunit`) | test | Automatic tests for your code, written with xUnit. |
+  | MSTest Playwright Test Project (`mstest-playwright`) | test | Tests that use a web site in a real browser, written with MSTest and Playwright. |
+  | NUnit Playwright Test Project (`nunit-playwright`) | test | Tests that use a web site in a real browser, written with NUnit and Playwright. |
+  | ASP.NET Core Empty (`web`) | web-site | A web server that answers with one line of text, to build on from nothing. |
+  | ASP.NET Core Web App, Razor Pages (`webapp`, `razor`) | web-site | A web site in which each page has its own file and the code that belongs to it. |
+  | ASP.NET Core Web App, Model-View-Controller (`mvc`) | web-site | A web site that keeps its data, its pages and the handling of requests apart. |
+  | Blazor Web App (`blazor`) | web-site | A web site with interactive pages, on the server or in the browser, without writing JavaScript. |
+  | Blazor WebAssembly Standalone App (`blazorwasm`) | web-site | A web site whose code runs wholly in the browser, so any server for files can host it. |
+  | ASP.NET Core Web API (`webapi`) | web-api | A server that other programs ask for data over HTTP. |
+  | ASP.NET Core Web API, native AOT (`webapiaot`) | web-api | A server for data over HTTP that is compiled to machine code, to start fast and stay small. |
+  | ASP.NET Core gRPC Service (`grpc`) | web-api | A server whose functions other programs call over gRPC, with messages in a compact form. |
+  | Worker Service (`worker`) | service | A program without a window that keeps working in the background. |
+  | MCP Server App (`mcpserver`) | service | A server that gives AI agents tools to work with. |
+  | Windows Forms App (`winforms`) | desktop | A desktop program for Windows whose windows are put together from ready controls. |
+  | WPF Application (`wpf`) | desktop | A desktop program for Windows whose windows are described in XAML. |
+  | Windows Forms Class Library (`winformslib`) | class-library | Code for Windows Forms programs to share, such as whole windows. |
+  | WPF Class Library (`wpflib`) | class-library | Code for WPF programs to share, such as whole windows. |
+  | Windows Forms Control Library (`winformscontrollib`) | control-library | Controls of your own for the windows of Windows Forms programs. |
+  | WPF Custom Control Library (`wpfcustomcontrollib`) | control-library | New controls for WPF programs whose look can be exchanged. |
+  | WPF User Control Library (`wpfusercontrollib`) | control-library | Controls for WPF programs, put together from those that exist. |
+
+  - A picture is 28 px (see Measurements) and is there for every display scale, so that it is never enlarged or reduced.
+  - There is a picture "empty-solution" too, for the row of an empty solution. No row uses it as long as NEWPROJ-011 offers only projects.
+  - Parts for Blazor that are not a program of their own (`blazorwebworker`, `blazorwasm-servicedefaults`) have the picture "class-library"
+    and the author's description: they are rare.
 - **NEWPROJ-013** (stage 1) — **No mark for "new" kinds.** The product marks every kind not used yet with a "New" badge at the right; it goes away
   once the kind was used (observed). Rustide leaves the badge out: it stands at nearly every row and says nothing (decision).
 - **NEWPROJ-014** (stage 1) — **Search.** Typing filters the list while the user types, and marks each found part of the text in names,

@@ -103,6 +103,8 @@ Each stage is useful by itself.
   colors of the product are not used. All colors, sizes and fonts come from the theme.
 - **MEMPROF-002** (stage 1) — **A document**, "Memory Profiler", in the tabs of the editor, one for each memory session (decision; the
   product has a window with a tab for each analysis, P22). Snapshots need the width of a document, not of a tool window.
+  Its glyph, a memory chip with a curve in it, stands at the row in the Debug menu and in the list of open documents
+  (DOCWELL-030); that of Take Snapshot is a camera (decision, 2026-12-26).
 - **MEMPROF-003** (stage 1) — **Its areas** (picture P22): at the left, over the whole height, the trail (MEMPROF-060); right of it, from top
   to bottom, a row of buttons with the views of the present subject, of which the chosen one is highlighted; one line of
   text that says what the view shows; a row with a filter box and Clear; and the view. The trail is about a quarter of the

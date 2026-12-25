@@ -272,7 +272,9 @@ drop-downs".
   the stripes of all rows join into one line (it stops 2 px short of the list's top and bottom borders); a file type
   glyph, 14 px wide in the capture, 4 px after the stripe (a green "C#" for C# files); and, 15 px after the glyph, the
   document's file name in the UI font, near-white, with "*" after it when the document has unsaved changes (capture). Names are not shortened in the list (capture: names shortened in
-  their tabs appear whole). Rustide draws its own file type glyphs (AGENTS.md rule 16).
+  their tabs appear whole). Rustide draws its own file type glyphs (AGENTS.md rule 16). A document that shows no file can
+  have a glyph of its own here, as the Memory Profiler has (MEMPROF-002); any other has the one of a plain file (decision,
+  2026-12-26).
 - **DOCWELL-031** — The list holds every open document, visible tabs and hidden ones alike, sorted alphabetically by
   name, ignoring case, independent of the order of the tabs in the strip (capture: 24 rows in alphabetical order
   while the strip's order is not alphabetical). Hidden documents look the same as visible ones (capture; the product
