@@ -2438,6 +2438,59 @@ fn replace_text_when_the_caret_is_not_a_position_of_the_new_text_should_put_it_a
     assert_eq!((text_of(&editor), editor.selection()), ("x\u{e9}b".to_owned(), caret(1)), "past the end of the text");
 }
 
+/// Covers COMPLETION-184 and EDITOR-100: every caret and selection goes where the caller says, in one step.
+#[test]
+fn replace_text_around_carets_when_there_are_several_should_keep_all_of_them() {
+    // Arrange
+    let mut editor = model("Pl Pl\nab");
+    let before = Selections::from_selections([caret(2), caret(5), Selection::new(ByteOffset::new(8), ByteOffset::new(6))], 1);
+    editor.set_selections(&before);
+    let edits = [(0, 2), (3, 5)].map(|(start, end)| TextEdit::new(ByteOffset::new(start)..ByteOffset::new(end), "Plane")).to_vec();
+
+    // Act
+    let replaced = editor.replace_text_around_carets(edits, |offset| ByteOffset::new(offset.get() + if offset.get() < 5 { 3 } else { 6 }));
+    let (text, selections) = (text_of(&editor), editor.selections().clone());
+    editor.undo().expect("the undo applies");
+
+    // Assert
+    let expected = Selections::from_selections([caret(5), caret(11), Selection::new(ByteOffset::new(14), ByteOffset::new(12))], 1);
+    assert_eq!((replaced, text.as_str(), selections), (Ok(()), "Plane Plane\nab", expected));
+    assert_eq!((text_of(&editor).as_str(), editor.selections()), ("Pl Pl\nab", &before), "one undo takes everything back");
+}
+
+/// Covers EDITOR-130: a caret at the indentation of an empty line that no edit is at stays there, and a place that the new text does not have is its end.
+#[test]
+fn replace_text_around_carets_when_a_caret_is_past_the_end_of_its_line_should_keep_it_there() {
+    // Arrange
+    let mut editor = model("    call();");
+    editor.set_selection(caret(11));
+    editor.insert_newline().expect("the edit applies");
+    let place = |offset: ByteOffset| ByteOffset::new(offset.get() + 1);
+
+    // Act
+    editor.replace_text_around_carets(vec![TextEdit::insert(ByteOffset::new(0), "x")], place).expect("the edit applies");
+    let kept = (editor.selection(), virtual_heads_of(&editor));
+    editor.replace_text_around_carets(vec![TextEdit::insert(ByteOffset::new(0), "x")], |_| ByteOffset::new(99)).expect("the edit applies");
+
+    // Assert
+    assert_eq!(kept, (caret(13), vec![4]));
+    assert_eq!(editor.selection(), caret(14));
+}
+
+#[test]
+fn replace_text_around_carets_when_the_edits_overlap_should_fail_and_leave_the_text() {
+    // Arrange
+    let mut editor = model("abcdef");
+    let edits = vec![TextEdit::new(ByteOffset::new(0)..ByteOffset::new(3), "x"), TextEdit::new(ByteOffset::new(2)..ByteOffset::new(4), "y")];
+
+    // Act
+    let replaced = editor.replace_text_around_carets(edits, |offset| offset);
+
+    // Assert
+    assert_eq!(replaced, Err(crate::EditorError::EditRejected { source: TextError::OverlappingEdits { offset: ByteOffset::new(2) } }));
+    assert_eq!(text_of(&editor), "abcdef");
+}
+
 #[test]
 fn replace_text_when_the_edits_overlap_should_fail_and_leave_the_text() {
     // Arrange

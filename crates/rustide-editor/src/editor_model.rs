@@ -1358,6 +1358,42 @@ impl EditorModel {
         })
     }
 
+    /// Replaces the text as `edits` say, together as one undoable step, as [`Self::replace_text`] does, and keeps every caret and selection: `place` says for
+    /// each end of them where it goes in the new text. An end for which that is no position goes to the end of the text, and a caret past the end of a line
+    /// that no edit is at stays as far past it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EditorError::EditRejected`] when a range is inverted, outside the text or inside a character, or when the edits overlap or are out of order;
+    /// the text is then unchanged.
+    pub fn replace_text_around_carets(&mut self, edits: Vec<TextEdit>, place: impl Fn(ByteOffset) -> ByteOffset) -> Result<(), EditorError> {
+        let is_edited = |offset: ByteOffset| {
+            let first = edits.partition_point(|edit| edit.range.end < offset);
+            edits.get(first).is_some_and(|edit| edit.range.start <= offset)
+        };
+        let carets: Vec<Caret> = self
+            .selections
+            .carets()
+            .iter()
+            .map(|caret| {
+                let is_at_edit = is_edited(caret.selection.anchor) || is_edited(caret.selection.head);
+                Caret {
+                    selection: Selection::new(place(caret.selection.anchor), place(caret.selection.head)),
+                    goal_column: None,
+                    virtual_space: if is_at_edit { VirtualSpace::default() } else { caret.virtual_space },
+                    padding: if is_at_edit { Padding::Spaces } else { caret.padding },
+                }
+            })
+            .collect();
+        let primary = self.selections.primary_index();
+        self.apply_edits(edits, EditRecord::step("Completion"), |buffer| {
+            let snapshot = buffer.snapshot();
+            let at_position = |offset: ByteOffset| if snapshot.text_in(offset..offset).is_ok() { offset } else { snapshot.length() };
+            let placed = |caret: Caret| Caret { selection: Selection::new(at_position(caret.selection.anchor), at_position(caret.selection.head)), ..caret };
+            Selections::from_carets(carets.into_iter().map(placed).collect(), primary)
+        })
+    }
+
     /// Changes the text as `edits` say, together as one undoable step called `name`, as a feature does that replaces text in many places. The carets and
     /// selections stay at their text: an end right before text that is replaced stays before the new text, and one inside of it goes behind that. Collapsed
     /// regions stay collapsed. Returns which step it is, or `None` when the text was that already and there is none (UNDOREDO-016).
