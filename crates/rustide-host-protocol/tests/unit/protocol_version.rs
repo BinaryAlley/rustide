@@ -2,12 +2,12 @@
 
 use crate::PROTOCOL_VERSION;
 
-/// Covers FINDREF-024 to FINDREF-027: version 19 adds the messages that find references.
+/// Covers DIAG-044: version 20 adds the message about files that were changed on the disk.
 #[test]
-fn protocol_version_when_read_should_be_the_version_that_finds_references() {
+fn protocol_version_when_read_should_be_the_version_that_tells_of_changed_files() {
     // Act
     let version = PROTOCOL_VERSION;
 
     // Assert
-    assert_eq!(version, 19);
+    assert_eq!(version, 20);
 }

@@ -29,6 +29,7 @@ namespace Rustide.Host.Protocol;
 [JsonSerializable(typeof(DocumentChangedNotification))]
 [JsonSerializable(typeof(DocumentClosedNotification))]
 [JsonSerializable(typeof(SourceFilesAddedNotification))]
+[JsonSerializable(typeof(SourceFilesChangedNotification))]
 [JsonSerializable(typeof(ClassifyRequest))]
 [JsonSerializable(typeof(ClassifyResponse))]
 [JsonSerializable(typeof(CompletionRequest))]

@@ -2,9 +2,10 @@
 
 use std::{
     collections::HashMap,
-    fmt,
+    env, fmt,
     future::Future,
     io::{self, BufRead, BufReader, PipeReader, PipeWriter, Write},
+    path::Path,
     pin::pin,
     sync::{
         Arc,
@@ -18,8 +19,9 @@ use std::{
 use async_channel::Receiver as EventReceiver;
 use parking_lot::Mutex;
 use rustide_host_protocol::{DocumentChange, HostReadyNotification, MessageFromHost, MessageToHost, PROTOCOL_VERSION, encode_message_line};
+use rustide_text::{TextSnapshot, TextVersion};
 
-use crate::{HostConnection, LanguageHostClient, LanguageHostEvent, WorkspaceError};
+use crate::{HostConnection, LanguageHostClient, LanguageHostEvent, WorkspaceError, fixtures::persons_clearance};
 
 /// How long the fake waits for something a client should do before it reports that it did not happen. It only guards
 /// against a test hanging, and is generous enough that a correct client always makes it, on a machine that is busy with
@@ -65,6 +67,16 @@ impl FakeLanguageHost {
     /// starts in time.
     pub fn next_start(&self) -> Option<FakeHostProcess> {
         self.started.recv_timeout(self.wait_limit).ok()
+    }
+
+    /// Opens a solution that is nowhere on the disk at the host of `client`, and returns that host once it was told of it and speaks with the client; `None`
+    /// when that does not happen in time.
+    pub fn start_with_workspace(&self, client: &LanguageHostClient) -> Option<FakeHostProcess> {
+        let _opened = client.open_workspace(&env::temp_dir().join("Sample.slnx"), persons_clearance());
+        let mut host = self.next_start()?;
+        host.send_ready().ok()?;
+        host.receive_until(|message| matches!(message, MessageToHost::OpenWorkspaceRequest(_)))?;
+        Some(host)
     }
 
     /// Returns a host a client started that the test has not taken yet, without waiting.
@@ -124,6 +136,8 @@ pub struct FakeHostProcess {
     messages: Receiver<MessageToHost>,
     /// Every message the test has received from the client so far, oldest first.
     received: Vec<MessageToHost>,
+    /// How many of them [`FakeHostProcess::told_changes`] has gone through.
+    told_count: usize,
     /// The thread the client started this host on.
     connecting_thread: ThreadId,
     /// How long to wait for the client's messages before reporting that they did not come.
@@ -179,6 +193,19 @@ impl FakeHostProcess {
         }
     }
 
+    /// Returns the paths of each message about changed files that `client` has sent and that no earlier call has returned, oldest first (DIAG-044); `None`
+    /// when what it sent does not arrive in time. A document that is opened and closed at once shows that everything before it has arrived.
+    pub fn told_changes(&mut self, client: &LanguageHostClient) -> Option<Vec<Vec<String>>> {
+        let marker = env::temp_dir().join("the end of what was sent.txt");
+        client.open_document(&marker, &TextSnapshot::new("", TextVersion::default()));
+        client.close_document(&marker);
+        self.receive_until(|message| matches!(message, MessageToHost::DocumentClosedNotification(closed) if Path::new(&closed.path) == marker))?;
+        let new = self.received.get(self.told_count..).unwrap_or_default();
+        self.told_count = self.received.len();
+        let changes = new.iter().filter_map(|message| if let MessageToHost::SourceFilesChangedNotification(changed) = message { Some(changed) } else { None });
+        Some(changes.map(|changed| changed.paths.clone()).collect())
+    }
+
     /// Returns every message received so far, oldest first.
     pub fn received(&self) -> &[MessageToHost] {
         &self.received
@@ -218,6 +245,7 @@ impl FakeHostProcess {
                 | MessageToHost::OpenWorkspaceRequest(_)
                 | MessageToHost::WorkspaceClosedNotification(_)
                 | MessageToHost::SourceFilesAddedNotification(_)
+                | MessageToHost::SourceFilesChangedNotification(_)
                 | MessageToHost::ClassifyRequest(_)
                 | MessageToHost::CountReferencesRequest(_)
                 | MessageToHost::HighlightSymbolRequest(_)
@@ -283,7 +311,7 @@ fn connect(started_sender: &Sender<FakeHostProcess>, failing_start_count: &Mutex
     let (host_reader, client_writer) = io::pipe().map_err(start_failed)?;
     let (message_sender, messages) = mpsc::channel();
     thread::spawn(move || read_client_messages(host_reader, &message_sender));
-    let process = FakeHostProcess { writer: host_writer, messages, received: Vec::new(), connecting_thread: thread::current().id(), wait_limit };
+    let process = FakeHostProcess { writer: host_writer, messages, received: Vec::new(), told_count: 0, connecting_thread: thread::current().id(), wait_limit };
     started_sender.send(process).map_err(|_| WorkspaceError::HostStartFailed { reason: "the test no longer takes started hosts".to_owned() })?;
     Ok(HostConnection { reader: Box::new(BufReader::new(client_reader)), writer: Box::new(client_writer), process: None })
 }

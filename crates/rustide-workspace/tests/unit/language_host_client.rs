@@ -1,6 +1,10 @@
 //! Unit tests for [`LanguageHostClient`].
 
-use std::{env, iter, path::Path, slice, thread};
+use std::{
+    env, iter,
+    path::{Path, PathBuf},
+    slice, thread,
+};
 
 use rustide_host_protocol::{
     CancelRequestNotification, ClassifyOutcome, ClassifyRequest, ClassifyResponse, CompletionCommitOutcome, CompletionCommitRequest, CompletionCommitResponse,
@@ -1119,6 +1123,157 @@ fn add_source_files_when_no_host_is_running_should_not_start_one() {
     let mut host = fake_host.next_start().expect("opening the workspace starts a host");
     host.send_ready().expect("the client reads the host's messages");
     assert!(matches!(host.receive(), Some(MessageToHost::OpenWorkspaceRequest(_))), "{host:?}");
+}
+
+/// Returns the paths of `count` files in the temporary folder, none of which is there, and how the protocol names them.
+fn changed_files(count: usize) -> (Vec<PathBuf>, Vec<String>) {
+    let paths: Vec<PathBuf> = (0..count).map(|number| env::temp_dir().join(format!("File{number}.cs"))).collect();
+    let names = paths.iter().map(|path| path.to_string_lossy().into_owned()).collect();
+    (paths, names)
+}
+
+/// Covers DIAG-044: 1,000 paths go in one message, and more in several, each path once and in the order given.
+#[test]
+fn tell_of_changed_files_when_there_are_many_should_send_at_most_a_thousand_in_one_message() {
+    for (count, expected) in [(1, vec![1]), (1_000, vec![1_000]), (1_001, vec![1_000, 1]), (2_500, vec![1_000, 1_000, 500])] {
+        // Arrange
+        let fake_host = FakeLanguageHost::default();
+        let client = fake_host.client();
+        let mut host = fake_host.start_with_workspace(&client).expect("the host starts");
+        let (paths, names) = changed_files(count);
+
+        // Act
+        client.tell_of_changed_files(&paths);
+
+        // Assert
+        let told = host.told_changes(&client).expect("the client's messages arrive");
+        assert_eq!(told.iter().map(Vec::len).collect::<Vec<_>>(), expected, "{count} files");
+        assert_eq!(told.concat(), names, "{count} files");
+    }
+}
+
+/// Covers DIAG-044: a path that is there twice is named once, and one that is not absolute is left out.
+#[test]
+fn tell_of_changed_files_when_paths_are_repeated_or_relative_should_name_each_absolute_one_once() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let client = fake_host.client();
+    let mut host = fake_host.start_with_workspace(&client).expect("the host starts");
+    let (paths, names) = changed_files(2);
+    let [first, second] = paths.as_slice() else { panic!("two files were asked for") };
+
+    // Act
+    client.tell_of_changed_files(&[second.clone(), PathBuf::from("Order.cs"), first.clone(), PathBuf::new(), second.clone(), first.clone()]);
+
+    // Assert
+    assert_eq!(host.told_changes(&client), Some(vec![names.into_iter().rev().collect()]));
+}
+
+/// Covers DIAG-044: more than a thousand paths of which many are the same are counted without the repeated ones.
+#[test]
+fn tell_of_changed_files_when_only_repeated_paths_exceed_the_limit_should_send_one_message() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let client = fake_host.client();
+    let mut host = fake_host.start_with_workspace(&client).expect("the host starts");
+    let (paths, names) = changed_files(600);
+
+    // Act
+    client.tell_of_changed_files(&[paths.clone(), paths].concat());
+
+    // Assert
+    assert_eq!(host.told_changes(&client), Some(vec![names]));
+}
+
+/// Covers DIAG-044: no message is sent when no path is left to name.
+#[test]
+fn tell_of_changed_files_when_there_is_nothing_to_name_should_send_nothing() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let client = fake_host.client();
+    let mut host = fake_host.start_with_workspace(&client).expect("the host starts");
+
+    // Act
+    client.tell_of_changed_files(&[]);
+    client.tell_of_changed_files(&[PathBuf::from("Order.cs")]);
+
+    // Assert
+    assert_eq!(host.told_changes(&client), Some(Vec::new()));
+}
+
+/// Covers DIAG-016: the host has the text of an open document from the editor. Once the document is closed, its file counts, and a change of it is told.
+#[test]
+fn tell_of_changed_files_when_a_document_is_open_should_leave_it_out_until_it_is_closed() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let client = fake_host.client();
+    let mut host = fake_host.start_with_workspace(&client).expect("the host starts");
+    let (paths, names) = changed_files(2);
+    let [open, closed] = paths.as_slice() else { panic!("two files were asked for") };
+    client.open_document(open, &TextSnapshot::new("class Order;", TextVersion::default()));
+
+    // Act
+    client.tell_of_changed_files(slice::from_ref(open));
+    client.tell_of_changed_files(&[open.clone(), closed.clone()]);
+    let while_open = host.told_changes(&client);
+    client.close_document(open);
+    client.tell_of_changed_files(slice::from_ref(open));
+
+    // Assert
+    let [open_name, closed_name] = names.as_slice() else { panic!("two files were asked for") };
+    assert_eq!(while_open, Some(vec![vec![closed_name.clone()]]));
+    assert_eq!(host.told_changes(&client), Some(vec![vec![open_name.clone()]]));
+}
+
+/// Covers DIAG-015 and DIAG-016: a host that has not announced itself yet, and loads the solution then, is told once it listens, after it was told of the
+/// solution. Nothing waits for it.
+#[test]
+fn tell_of_changed_files_when_the_host_has_not_announced_itself_should_return_and_tell_it_later() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let client = fake_host.client();
+    let _workspace = client.open_workspace(&env::temp_dir().join("Sample.slnx"), persons_clearance());
+    let mut host = fake_host.next_start().expect("the first message starts a host");
+    let (paths, names) = changed_files(3_000);
+    let (returned_sender, returned) = async_channel::bounded(1);
+    let caller = client.clone();
+
+    // Act
+    thread::spawn(move || {
+        caller.tell_of_changed_files(&paths);
+        returned_sender.send_blocking(())
+    });
+    let has_returned = fake_host.wait_for(returned.recv()).is_some_and(|received| received.is_ok());
+
+    // Assert
+    assert!(has_returned, "telling waits for the host");
+    host.send_ready().expect("the client reads the host's messages");
+    assert_eq!(host.told_changes(&client).map(|told| told.concat()), Some(names));
+    assert!(matches!(host.received().first(), Some(MessageToHost::OpenWorkspaceRequest(_))), "the solution comes first");
+}
+
+/// Covers DIAG-016: without a running host nothing is told, none is started, and nothing is kept for the next one, which reads all files anew.
+#[test]
+fn tell_of_changed_files_when_no_host_is_running_should_start_none_and_keep_nothing() {
+    for has_stopped in [false, true] {
+        // Arrange
+        let fake_host = FakeLanguageHost::default();
+        let client = fake_host.client();
+        let events = client.events();
+        if has_stopped {
+            fake_host.start_with_workspace(&client).expect("the host starts").exit();
+            fake_host.next_stop(&events).expect("the client notices the stop");
+        }
+
+        // Act
+        client.tell_of_changed_files(&changed_files(2).0);
+        let is_started = fake_host.try_next_start().is_some();
+        let mut host = fake_host.start_with_workspace(&client).expect("opening the workspace starts a host");
+
+        // Assert
+        assert!(!is_started, "has stopped before: {has_stopped}");
+        assert_eq!(host.told_changes(&client), Some(Vec::new()), "has stopped before: {has_stopped}");
+    }
 }
 
 /// Returns the identifier of the evaluation request that `message` is, if it is one for `project` alone.

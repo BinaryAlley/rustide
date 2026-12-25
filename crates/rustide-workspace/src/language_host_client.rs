@@ -235,6 +235,13 @@ impl LanguageHostClient {
         self.send(Outgoing::OnlyWhenRunning(MessageToHost::SourceFilesAddedNotification(notification)));
     }
 
+    /// Tells the host that Rustide changed, made, replaced or deleted the files at `paths` on the disk, so that the language services go by the files as they
+    /// are now (DIAG-015, DIAG-016). Call it after the last of them was written. Documents that are open for the host are left out, as it has their text from
+    /// the editor, and so are paths that are not absolute and those named before. More than [`SourceFilesChangedNotification::MAXIMUM_PATH_COUNT`] go in
+    /// several messages, in the same order. It never waits for the host. Without a running host it does nothing and starts none.
+    #[expect(clippy::unused_self, reason = "the signature that the tests need; the implementation of DIAG-016 follows")]
+    pub const fn tell_of_changed_files(&self, _paths: &[PathBuf]) {}
+
     /// Asks the host to evaluate the project at `project` as it is on the disk now, with the .NET SDK that its solution's folder `solution_folder` chooses, as
     /// `clearance` allows.
     pub fn evaluate_project(&self, solution_folder: &Path, project: &Path, clearance: EvaluationClearance) -> PendingEvaluation {
@@ -588,6 +595,7 @@ const fn has_projects_evaluated(message: &MessageToHost) -> bool {
         | MessageToHost::DocumentClosedNotification(_)
         | MessageToHost::WorkspaceClosedNotification(_)
         | MessageToHost::SourceFilesAddedNotification(_)
+        | MessageToHost::SourceFilesChangedNotification(_)
         | MessageToHost::BuildOutputTakenNotification(_) => false,
     }
 }
@@ -619,6 +627,7 @@ fn fail_request(state: &Mutex<ClientState>, message: &MessageToHost, error: impl
         | MessageToHost::DocumentClosedNotification(_)
         | MessageToHost::WorkspaceClosedNotification(_)
         | MessageToHost::SourceFilesAddedNotification(_)
+        | MessageToHost::SourceFilesChangedNotification(_)
         | MessageToHost::ReferencesTakenNotification(_)
         | MessageToHost::BuildOutputTakenNotification(_) => return,
     };

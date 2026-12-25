@@ -6,7 +6,7 @@ use crate::{
     BuildOutputTakenNotification, BuildSolutionRequest, CancelRequestNotification, ClassifyRequest, CompletionCommitRequest, CompletionDescriptionRequest,
     CompletionRequest, CompletionTrigger, CountReferencesRequest, DescribeSymbolRequest, DocumentChange, DocumentChangedNotification,
     DocumentClosedNotification, DocumentOpenedNotification, EvaluateProjectsRequest, HighlightSymbolRequest, MessageToHost, OpenWorkspaceRequest, RequestId,
-    SourceFilesAddedNotification, SymbolLocationRequest, SymbolRelation, Utf16Offset, WorkspaceClosedNotification,
+    SourceFilesAddedNotification, SourceFilesChangedNotification, SymbolLocationRequest, SymbolRelation, Utf16Offset, WorkspaceClosedNotification,
 };
 
 #[test]
@@ -86,6 +86,10 @@ fn serialize_when_message_is_about_the_workspace_or_a_document_should_name_its_t
                 paths: vec!["C:/a.cs".to_owned()],
             }),
             r#"{"type":"sourceFilesAddedNotification","body":{"projectPath":"C:/a.csproj","paths":["C:/a.cs"]}}"#,
+        ),
+        (
+            MessageToHost::SourceFilesChangedNotification(SourceFilesChangedNotification { paths: vec!["C:/a.cs".to_owned(), "C:/b.cs".to_owned()] }),
+            r#"{"type":"sourceFilesChangedNotification","body":{"paths":["C:/a.cs","C:/b.cs"]}}"#,
         ),
         (
             MessageToHost::ClassifyRequest(ClassifyRequest {
