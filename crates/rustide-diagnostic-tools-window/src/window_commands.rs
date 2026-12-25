@@ -5,13 +5,15 @@
 use std::rc::Rc;
 
 use gpui::{App, Context, Entity};
-use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandParameter, ParameterKind, PermissionNeed};
-use rustide_user_interface::{CommandDispatcher, CommandHandler, FileAccess, RUN_PROGRAMS, SettingsRegistry, open_main_at_place, register_column_commands};
+use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandOutcome, CommandParameter, ParameterKind, PermissionNeed};
+use rustide_user_interface::{
+    CommandDispatcher, CommandHandler, FileAccess, OutputService, RUN_PROGRAMS, SettingsRegistry, open_main_at_place, register_column_commands,
+};
 use rustide_workspace::SourcePosition;
 
 use crate::{
-    diagnostic_tool::DiagnosticTool, diagnostic_tools::DiagnosticTools, event_column::arranged_columns, graph_kind::GraphKind, session_time::SessionTime,
-    time_span::TimeSpan,
+    diagnostic_tool::DiagnosticTool, diagnostic_tools::DiagnosticTools, diagnostic_tools_window::TITLE, event_column::arranged_columns, graph_kind::GraphKind,
+    session_time::SessionTime, time_span::TimeSpan,
 };
 
 /// Debug > Windows > Show Diagnostic Tools: shows the window (DIAGTOOLS-003).
@@ -38,7 +40,7 @@ pub(crate) const TOGGLE_MEMORY_USAGE: CommandId = CommandId::new("diagnostic-too
 pub(crate) const TOGGLE_COUNTERS: CommandId = CommandId::new("diagnostic-tools.toggle-counters");
 /// Select Tools: Settings..., which stage 2 brings (DIAGTOOLS-013).
 pub(crate) const SETTINGS: CommandId = CommandId::new("diagnostic-tools.settings");
-/// Toolbar: Output, which comes with what the tools report (DIAGTOOLS-014).
+/// Toolbar: Output, which shows what the tools reported (DIAGTOOLS-014).
 pub(crate) const SHOW_OUTPUT: CommandId = CommandId::new("diagnostic-tools.show-output");
 /// The tab Counters, which stage 2 brings (DIAGTOOLS-095).
 pub(crate) const SHOW_COUNTERS: CommandId = CommandId::new("diagnostic-tools.show-counters");
@@ -66,6 +68,8 @@ pub(crate) const SHOW_SUMMARY: CommandId = CommandId::new("diagnostic-tools.show
 pub(crate) const SHOW_EVENTS: CommandId = CommandId::new("diagnostic-tools.show-events");
 /// Closes the bar with information (DIAGTOOLS-016, DIAGTOOLS-142).
 pub(crate) const CLOSE_INFORMATION: CommandId = CommandId::new("diagnostic-tools.close-information");
+/// Shows the Output window, which is another feature's.
+const VIEW_OUTPUT: CommandId = CommandId::new("view.output");
 /// Toolbar: Select Tools (DIAGTOOLS-013).
 pub(crate) const OPEN_TOOLS_MENU: CommandId = CommandId::new("diagnostic-tools.open-tools-menu");
 /// Opens the context menu of the graphs (DIAGTOOLS-028).
@@ -78,10 +82,9 @@ pub(crate) const CLOSE_MENU: CommandId = CommandId::new("diagnostic-tools.close-
 pub(crate) const MOVE_SPLITTER: CommandId = CommandId::new("diagnostic-tools.move-splitter");
 
 /// The commands that a later stage brings, with their names.
-const LATER: [(CommandId, &str); 6] = [
+const LATER: [(CommandId, &str); 5] = [
     (TOGGLE_COUNTERS, ".NET Counters"),
     (SETTINGS, "Settings..."),
-    (SHOW_OUTPUT, "Output"),
     (SHOW_COUNTERS, "View Performance Counters"),
     (SHOW_MEMORY_USAGE, "Show Memory Usage"),
     (SHOW_CPU_USAGE, "Show CPU Usage"),
@@ -151,6 +154,7 @@ pub(crate) fn register_commands(app: &mut App, tools: &Entity<DiagnosticTools>) 
         });
         CommandDispatcher::register(app, Command::new(id, label), Some(toggle))?;
     }
+    CommandDispatcher::register(app, Command::new(SHOW_OUTPUT, "Output"), Some(Rc::new(|_, handler_app| show_output(handler_app))))?;
     for (id, label) in LATER {
         CommandDispatcher::register(app, Command::new(id, label).not_implemented(), None)?;
     }
@@ -158,6 +162,22 @@ pub(crate) fn register_commands(app: &mut App, tools: &Entity<DiagnosticTools>) 
         CommandDispatcher::register(app, Command::new(id, label).not_implemented().with_agent_access(RUNS_PROGRAMS), None)?;
     }
     register_column_commands(app, arranged_columns(), |_| {})
+}
+
+/// Shows the Output window with what the tools reported (DIAGTOOLS-014). That window is not this feature's, so it is asked with its command.
+///
+/// # Errors
+///
+/// Returns what kept the window from being shown.
+fn show_output(app: &mut App) -> Result<(), String> {
+    if !OutputService::choose(app, TITLE) {
+        return Err("Diagnostic Tools has no output.".to_owned());
+    }
+    match CommandDispatcher::run(VIEW_OUTPUT, &CommandArguments::default(), app) {
+        CommandOutcome::Completed | CommandOutcome::Started { .. } | CommandOutcome::Asked { .. } => Ok(()),
+        CommandOutcome::Failed { message } | CommandOutcome::NotImplemented { message } => Err(message),
+        CommandOutcome::Unknown => Err("Rustide runs without the Output window here.".to_owned()),
+    }
 }
 
 /// Returns the commands of the window itself: which tab and which menu it shows, and how it is divided.

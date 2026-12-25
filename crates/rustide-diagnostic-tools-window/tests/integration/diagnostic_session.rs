@@ -1,10 +1,10 @@
 //! What the window has of a session, without the window: DIAGTOOLS-012 to DIAGTOOLS-061 and DIAGTOOLS-100 to DIAGTOOLS-121.
 
-use std::time::Duration;
+use std::{cell::Cell, rc::Rc, time::Duration};
 
-use rustide_commands::CommandOutcome;
+use rustide_commands::{Command, CommandId, CommandOutcome};
 use rustide_diagnostic_tools_window::{DiagnosticTool, DiagnosticTools, EventPlace, Pause, PauseKind, Resumption};
-use rustide_user_interface::{Setting, SettingsRegistry};
+use rustide_user_interface::{CommandDispatcher, CommandHandler, OutputService, Setting, SettingsRegistry, StateRegistry};
 use serde_json::{Value, json};
 
 use crate::diagnostic_shell::{DiagnosticShell, texts};
@@ -339,6 +339,47 @@ fn toggle_tool_when_run_should_count_from_the_next_session_on() {
     assert!(!shell.context.read(|app| shell.tools.read(app).collects(DiagnosticTool::CpuUsage)));
 }
 
+/// Covers DIAGTOOLS-014: Output chooses the source of the tools and shows the Output window, also before there was a session.
+#[test]
+fn show_output_when_run_should_show_the_source_of_the_tools() {
+    // Arrange
+    let shell = DiagnosticShell::new().expect("the shell opens");
+    let shown_count: Rc<Cell<usize>> = Rc::default();
+    let counted = Rc::clone(&shown_count);
+    let show: CommandHandler = Rc::new(move |_, _| {
+        counted.set(counted.get().saturating_add(1));
+        Ok(())
+    });
+    shell
+        .context
+        .update(|app| CommandDispatcher::register(app, Command::new(CommandId::new("view.output"), "Output"), Some(show)))
+        .expect("nothing else shows the Output window");
+    shell.context.update(|app| OutputService::register(app, "Build").map(drop)).expect("nothing else has the name");
+    let is_other_chosen = shell.context.update(|app| OutputService::choose(app, "Build"));
+
+    // Act
+    let outcome = shell.run("diagnostic-tools.show-output", &[]);
+
+    // Assert
+    let output = shell.context.update(|app| StateRegistry::read(app, "output.text")).unwrap_or_default();
+    assert!(is_other_chosen);
+    assert_eq!((outcome, shown_count.get()), (CommandOutcome::Completed, 1));
+    assert_eq!(output.get("selected"), Some(&json!("Diagnostic Tools")));
+}
+
+/// Covers DIAGTOOLS-014: where Rustide runs without the Output window, the command says so and does not answer as if it had worked.
+#[test]
+fn show_output_when_there_is_no_output_window_should_fail() {
+    // Arrange
+    let shell = DiagnosticShell::new().expect("the shell opens");
+
+    // Act
+    let outcome = shell.run("diagnostic-tools.show-output", &[]);
+
+    // Assert
+    assert!(matches!(&outcome, CommandOutcome::Failed { message } if message.contains("Output")), "{outcome:?}");
+}
+
 /// Covers DIAGTOOLS-013, DIAGTOOLS-060 (AGENTS.md rule 30): what a later stage brings is there and marked as not implemented.
 #[test]
 fn later_commands_when_run_should_say_that_they_are_not_implemented() {
@@ -346,7 +387,6 @@ fn later_commands_when_run_should_say_that_they_are_not_implemented() {
     for command in [
         "diagnostic-tools.toggle-counters",
         "diagnostic-tools.settings",
-        "diagnostic-tools.show-output",
         "diagnostic-tools.show-counters",
         "diagnostic-tools.show-memory-usage",
         "diagnostic-tools.show-cpu-usage",

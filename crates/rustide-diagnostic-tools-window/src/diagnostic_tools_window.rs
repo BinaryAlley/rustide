@@ -41,8 +41,8 @@ use crate::{
 /// The tool window identifier of Diagnostic Tools.
 pub const DIAGNOSTIC_TOOLS_WINDOW: ToolWindowId = ToolWindowId::new("diagnostic-tools");
 
-/// What the tab and the title bar say.
-const TITLE: &str = "Diagnostic Tools";
+/// What the tab and the title bar say, and the name of the output in which the tools report their problems (DIAGTOOLS-014).
+pub(crate) const TITLE: &str = "Diagnostic Tools";
 
 /// The state of the window (DIAGTOOLS-121).
 const WINDOW_STATE: &str = "diagnostic-tools.window";

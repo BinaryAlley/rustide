@@ -88,7 +88,9 @@ Requirements are marked **observed**, **public documentation** with the number o
   CPU Usage, .NET Counters, Memory Usage; and below a line Settings... (observed). A tool whose box is cleared has no
   graph and no tab from the next session on (inferred from DIAGTOOLS-016). .NET Counters and Settings... are stage 2.
 - **DIAGTOOLS-014** (stage 1) — **Output** shows the Output window with a source of its own, in which the tools report
-  their problems (observed).
+  their problems (observed). The command is `diagnostic-tools.show-output`. It chooses the source "Diagnostic Tools" and
+  shows the window whether or not a session runs, also when the tools have reported nothing yet: then the source is
+  empty (decision, 2026-12-25). It changes nothing in Diagnostic Tools.
 - **DIAGTOOLS-015** (stage 1) — **The line with the session time** reads "Diagnostics session: 25 seconds", from one
   minute on "Diagnostics session: 1:01 minutes" (observed). With a selection its length follows in parentheses, in the
   unit that fits: "(1 ms selected)", "(7.151 s selected)", "(5:36 min selected)" (observed). It counts on every second
