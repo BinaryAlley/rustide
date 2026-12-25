@@ -24,10 +24,10 @@ use crate::crash_shell::{CrashShell, after_a_crash};
 const WRITTEN_AT: u64 = 1_700_000_000;
 
 /// The state with the copies.
-const STATE: &str = "files.unsaved-work";
+pub(crate) const STATE: &str = "files.unsaved-work";
 
 /// Returns a document at `path` whose changes were made to a file that held `base`.
-fn changed_file(path: &Path, base: &str) -> CopiedDocument {
+pub(crate) fn changed_file(path: &Path, base: &str) -> CopiedDocument {
     CopiedDocument {
         path: Some(path.to_path_buf()),
         name: path.file_name().unwrap_or_default().to_string_lossy().into_owned(),
@@ -39,7 +39,7 @@ fn changed_file(path: &Path, base: &str) -> CopiedDocument {
 }
 
 /// Returns a document called `name` that was never saved.
-fn new_document(name: &str) -> CopiedDocument {
+pub(crate) fn new_document(name: &str) -> CopiedDocument {
     CopiedDocument { path: None, name: name.to_owned(), encoding: TextEncoding::Utf8, line_ending: Some(LineEnding::LineFeed), base: None, solution: None }
 }
 
@@ -61,7 +61,7 @@ fn run_with_copies(files: &SolutionOnDisk, documents: &[(CopiedDocument, &str)])
 }
 
 /// Leaves a copy of each of `documents` behind, as a crash does.
-fn leave(files: &SolutionOnDisk, documents: &[(CopiedDocument, &str)]) {
+pub(crate) fn leave(files: &SolutionOnDisk, documents: &[(CopiedDocument, &str)]) {
     drop(run_with_copies(files, documents));
 }
 
@@ -88,7 +88,7 @@ fn documents(shell: &CrashShell) -> Vec<(String, String, bool)> {
 }
 
 /// Lets the real files be read and the copies be written.
-fn settle(shell: &CrashShell) {
+pub(crate) fn settle(shell: &CrashShell) {
     shell.pass(5);
 }
 
@@ -665,7 +665,7 @@ fn answer_request_when_an_agent_asks_about_unsaved_work_should_tell_only_what_it
 ///
 /// Panics when that is not possible, which makes the test fail.
 #[expect(clippy::expect_used, reason = "copies that cannot be damaged must fail the test that needs them")]
-fn damage_copies(files: &SolutionOnDisk) {
+pub(crate) fn damage_copies(files: &SolutionOnDisk) {
     for folder in fs::read_dir(RecoveryStore::new(&files.key_folder()).folder()).expect("there are copies").filter_map(Result::ok) {
         let entries = fs::read_dir(folder.path()).expect("the folder can be read").filter_map(Result::ok).map(|entry| entry.path());
         for copy in entries.filter(|path| path.extension().is_some_and(|extension| extension == "copy")) {
