@@ -104,6 +104,12 @@ impl FormattingFixture {
         steps.iter().filter_map(|step| step.get("name")?.as_str().map(str::to_owned)).collect()
     }
 
+    /// Returns the regions of the document, each as the line of its header and whether it is collapsed.
+    fn regions(&self) -> Vec<(u64, bool)> {
+        let regions = self.editor.state().get("regions").and_then(Value::as_array).cloned().unwrap_or_default();
+        regions.iter().filter_map(|region| Some((region.get("headerLine")?.as_u64()?, region.get("isCollapsed")?.as_bool()?))).collect()
+    }
+
     /// Returns whether the command `id` can run now.
     fn is_enabled(&self, id: &'static str) -> bool {
         self.editor.context.read(|app| CommandDispatcher::is_enabled(app, CommandId::new(id)))
@@ -234,6 +240,67 @@ fn format_document_when_lines_are_added_above_should_keep_the_caret_and_the_view
     // Assert
     assert!(fixture.marked_text().contains("    int la¦st = 1;\n"), "{}", fixture.marked_text());
     assert_eq!(first_line(&fixture.editor.state()), Some(before + 1), "the line that was the first is one further down now");
+}
+
+/// Covers FORMAT-002: a region that was collapsed stays collapsed where its code is still there, both at once and when the regions were found anew, and the
+/// other regions stay open.
+#[test]
+fn format_document_when_a_region_is_collapsed_should_leave_it_collapsed() {
+    // Arrange
+    let text = "class Use {\n    void Read()\n    {\n        int  first=1;\n    }\n    void Write()\n    {\n        int  second=2;\n    }\n}\n";
+    let cases = [
+        ("code in the region changes", vec![], [(1, false), (2, true), (6, false)]),
+        ("a line is added above", vec![("Use {", "Use\n{")], [(1, false), (3, true), (7, false)]),
+        ("the header changes", vec![("Read()", "Read( )")], [(1, false), (2, true), (6, false)]),
+    ];
+
+    for (case, replacements, expected) in cases {
+        let fixture = FormattingFixture::open(text).unwrap_or_else(|reason| panic!("{case}: {reason}"));
+        for (old, new) in replacements {
+            fixture.service.replace_when_formatting(old, new);
+        }
+        fixture.editor.run("editor.toggle-outlining-at-line", &[("line", "2")]);
+        let before = fixture.regions();
+
+        // Act
+        fixture.editor.run(FORMAT_DOCUMENT, &[]);
+
+        // Assert
+        let at_once = fixture.regions();
+        fixture.editor.wait_for_structure();
+        assert_eq!(before, [(1, false), (2, true), (6, false)], "{case}");
+        assert_ne!(fixture.editor.text(), text, "{case}");
+        let collapsed = |regions: Vec<(u64, bool)>| -> Vec<(u64, bool)> { regions.into_iter().filter(|(_, is_collapsed)| *is_collapsed).collect() };
+        assert_eq!(collapsed(at_once), collapsed(expected.to_vec()), "{case}: at once");
+        assert_eq!(fixture.regions(), expected, "{case}: once the regions were found anew");
+    }
+}
+
+/// Covers FORMAT-002 and FORMAT-006: a collapsed region whose opening brace goes to a line of its own stays collapsed, since its code is still there. The edit
+/// is the one that the language host sends: of white space only.
+#[test]
+fn format_document_when_the_brace_of_a_collapsed_region_moves_should_leave_it_collapsed() {
+    // Arrange
+    let text = "class Use\n{\n    void Read() {\n        int first;\n    }\n}\n";
+    let fixture = FormattingFixture::open(text).expect("the file opens");
+    fixture.editor.run("editor.toggle-outlining-at-line", &[("line", "3")]);
+    let before = fixture.regions();
+    fixture.service.hold_formatting();
+    fixture.editor.run(FORMAT_DOCUMENT, &[]);
+    let version = fixture.service.format_calls().pop().expect("the language was asked").0.version();
+    let space = place_of(text, " {\n        int");
+    let edits = vec![TextEdit::new(range(space, space + 1), "\n    ")];
+
+    // Act
+    fixture.service.answer_format_with(0, Ok(FormattedCode { version, edits }));
+    fixture.editor.settle();
+
+    // Assert
+    let at_once = fixture.regions();
+    fixture.editor.wait_for_structure();
+    assert_eq!(before, [(1, false), (3, true)]);
+    assert_eq!(fixture.editor.text(), text.replace("Read() {", "Read()\n    {"));
+    assert_eq!((at_once, fixture.regions()), (vec![(1, false), (3, true)], vec![(1, false), (3, true)]), "at once, and once the regions were found anew");
 }
 
 /// Covers FORMAT-003: one Undo takes everything back, with the caret where it was.
