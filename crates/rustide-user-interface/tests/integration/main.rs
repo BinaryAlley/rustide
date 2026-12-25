@@ -12,6 +12,7 @@ mod checked_question;
 mod chosen_settings;
 mod close_button;
 mod closed_files;
+mod closing_solution;
 mod column_commands;
 mod column_list;
 mod column_list_check;

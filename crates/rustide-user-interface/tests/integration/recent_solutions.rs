@@ -320,6 +320,29 @@ fn open_recent_solution_when_its_file_is_gone_should_offer_to_take_it_off_the_li
     }
 }
 
+/// Covers RECENTSLN-004 with RECENTSLN-008 and RECENTSLN-009: a solution chosen from the list takes the place of the open one and its documents, after the
+/// question about unsaved changes, and Cancel leaves everything.
+#[test]
+fn open_recent_solution_when_a_document_is_unsaved_should_ask_and_close_all_documents() {
+    for (answer, expected) in [("cancel", ("One", 2)), ("dont-save", ("Two", 0))] {
+        // Arrange
+        let recent = RecentShell::new(&["Two"]).expect("the shell can be set up");
+        recent.open("One").expect("the solution can be opened");
+        let [changed, _clean] = ["a.txt", "b.txt"].map(|name| recent.shell.open(name));
+        recent.shell.change(&changed);
+
+        // Act
+        recent.shell.run(OPEN_RECENT, &[("place", "2")]);
+        let question = recent.shell.state("shell.question");
+        recent.shell.run("window.answer-question", &[("question", &question["id"].to_string()), ("answer", answer)]);
+
+        // Assert
+        recent.wait_for(&recent.path(expected.0));
+        assert_eq!(question["kind"], "documents.save-changes", "{answer}");
+        assert_eq!((recent.open_solution(), recent.shell.tabs().0.len()), (Some(recent.path(expected.0)), expected.1), "{answer}");
+    }
+}
+
 /// Covers RECENTSLN-001 and RECENTSLN-004: the menu follows the list, and the digit chooses a row as a click does.
 #[test]
 fn press_key_when_the_submenu_is_open_should_open_the_solution_with_that_digit() {

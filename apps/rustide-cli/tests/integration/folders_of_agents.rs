@@ -21,12 +21,14 @@ use rustide_automation::{
 };
 use rustide_commands::{Command, CommandArguments, CommandId, CommandOutcome, ParameterKind};
 use rustide_testkit::link_folder;
-use rustide_user_interface::{CommandDispatcher, CommandHandler, ErrorListService, FileAccess, OutputService, StateRegistry, follow_changed_files};
+use rustide_user_interface::{
+    CommandDispatcher, CommandHandler, ErrorListService, FileAccess, OutputService, SolutionService, StateRegistry, follow_changed_files,
+};
 use rustide_workspace::{EntryPlace, ErrorListEntry, FilePlace, HostLaunchOptions, OutputEntry, OutputMessage, Severity, SourcePosition};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
-use crate::workbench_over_mcp::{git_that_reads_nothing, mcp_session, open_solution_as_a_person, row_key, tool_call, tool_result};
+use crate::workbench_over_mcp::{git_that_reads_nothing, mcp_session, open_solution_as_a_person, row_key, start_with_solution, tool_call, tool_result};
 
 /// What an agent is told about a file outside its folders.
 const REFUSAL: &str = "This did not run. The file is outside the folders AI agents may use.";
@@ -555,9 +557,10 @@ fn listen_for_automation_when_another_solution_is_opened_should_follow_it() {
 
     // Act
     let with_the_first = shell.send_lines(&endpoint, &lines).expect("the listener answers");
-    shell.open_solution("other/Other.slnx").expect("the other solution opens");
+    // The commands of a person would close the documents (RECENTSLN-008), so this goes past them.
+    start_with_solution(&shell.context, &shell.workbench, &shell.path("other/Other.slnx"));
     let with_the_other = shell.send_lines(&endpoint, &lines).expect("the listener answers");
-    shell.run("file.close-solution", &[]);
+    shell.context.update(|app| shell.workbench.solution.update(app, SolutionService::close));
     let without = shell.send_lines(&endpoint, &lines).expect("the listener answers");
 
     // Assert

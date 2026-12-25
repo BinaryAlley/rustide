@@ -1,0 +1,116 @@
+//! Closing the solution with its documents, and opening another one in its place (RECENTSLN-008 to RECENTSLN-012).
+
+use std::path::PathBuf;
+
+use gpui::{App, Entity};
+use rustide_commands::CommandOrigin;
+
+use crate::{
+    AgentPermissions, CommandDispatcher, DocumentWell, FileAccess, OPEN_SOLUTIONS, SolutionDocuments, SolutionService, check_no_program_is_debugged,
+    main_document_well, permission_refusal, saving_before_closing::Leaving, saving_documents::SavePurpose,
+};
+
+/// The solution that is to close, with what follows. The documents close with it, also those that are open without a solution.
+#[derive(Debug, Clone)]
+pub(crate) struct ClosingSolution {
+    /// Where it is open.
+    solution: Entity<SolutionService>,
+    /// What [`SolutionService::closing_count`] was when somebody wanted to close it.
+    closing_count: u64,
+    /// The solution that is opened in its place, if any.
+    next: Option<PathBuf>,
+}
+
+/// Closes the solution and all documents when nothing is unsaved; otherwise asks first whether to save it, documents and changed solution and project files in
+/// one question (RECENTSLN-009, BUILDCONFIG-052, EDITOR-121).
+///
+/// # Errors
+///
+/// Returns why nothing happened: a question is open, or an agent may not use a document with unsaved changes.
+pub(crate) fn close_solution_or_ask(solution: &Entity<SolutionService>, app: &mut App) -> Result<(), String> {
+    ClosingSolution::new(solution, None, app).leaving(app)?.leave_or_ask(app)
+}
+
+/// Opens the solution at `path`, unless it is closed to the agent that wants it (GITBASE-098, MCPOPTIONS-054). When a solution or a document is open, Rustide
+/// first looks in the background whether the other one can be opened, and then closes them as [`close_solution_or_ask`] does (RECENTSLN-010). A dialog or a
+/// look at the disk can come before this, so a debugging session that began meanwhile is noticed here (DEBUGRUN-080).
+///
+/// # Errors
+///
+/// Returns why nothing happens: an agent may not open it or may not use a document with unsaved changes, a program is being debugged, or something is unsaved
+/// while another question is open.
+pub(crate) fn open_solution_at(solution: &Entity<SolutionService>, path: PathBuf, app: &mut App) -> Result<(), String> {
+    check_no_program_is_debugged(app)?;
+    FileAccess::now(app).check(&path, None)?;
+    let closing = ClosingSolution::new(solution, Some(path.clone()), app);
+    let leaving = closing.leaving(app)?;
+    let service = solution.read(app);
+    if service.session().is_none() && !service.is_loading() && !leaving.has_files(app) {
+        solution.update(app, |opened, context| opened.open(path, context));
+        return Ok(());
+    }
+    leaving.check_can_go_on(app)?;
+    solution.update(app, |looking, context| looking.look_before_opening(path, |found_app| leaving.leave_or_show_why_not(found_app), context));
+    Ok(())
+}
+
+impl ClosingSolution {
+    /// Names what is open in `solution` now as what is to close before `next` is opened, if there is a next one.
+    fn new(solution: &Entity<SolutionService>, next: Option<PathBuf>, app: &App) -> Self {
+        Self { solution: solution.clone(), closing_count: solution.read(app).closing_count(), next }
+    }
+
+    /// Returns the leaving of this solution, for whoever wants it now.
+    ///
+    /// # Errors
+    ///
+    /// Returns that there is no document well.
+    fn leaving(self, app: &App) -> Result<Leaving, String> {
+        let documents = main_document_well(app).ok_or_else(|| "No document well is open.".to_owned())?;
+        Ok(Leaving::of_solution(documents, self, app))
+    }
+
+    /// Returns whether it is still the one that is open. What somebody answers about another one is about nothing any more.
+    pub(crate) fn is_still_open(&self, app: &App) -> bool {
+        self.solution.read(app).closing_count() == self.closing_count
+    }
+
+    /// Checks that whoever things happen for now may have what follows. Opening a solution can run commands, so an agent that lets it go on needs what it needs
+    /// for opening it itself, whoever wanted it (RECENTSLN-012, QUESTION-062). Closing needs nothing more here: the answers say what they need.
+    ///
+    /// # Errors
+    ///
+    /// Returns the sentence for the agent that may not.
+    pub(crate) fn check_may_go_on(&self, app: &App) -> Result<(), String> {
+        let Some(path) = &self.next else { return Ok(()) };
+        if matches!(CommandDispatcher::origin(app), CommandOrigin::Agent(_)) && !AgentPermissions::is_on(app, &OPEN_SOLUTIONS) {
+            return Err(permission_refusal(&OPEN_SOLUTIONS));
+        }
+        FileAccess::now(app).check(path, None)
+    }
+
+    /// Returns what documents are saved for before this closes.
+    pub(crate) fn save_purpose(&self) -> SavePurpose {
+        let closing = self.clone();
+        SavePurpose::before(move |app| closing.check_may_go_on(app))
+    }
+
+    /// Remembers what is open in `documents`, closes it with the solution, and begins to open the next one (RECENTSLN-010).
+    ///
+    /// # Errors
+    ///
+    /// Returns that a debugging session has begun meanwhile, which keeps the solution when another one is to take its place (DEBUGRUN-080).
+    pub(crate) fn leave(&self, documents: &Entity<DocumentWell>, app: &mut App) -> Result<(), String> {
+        if self.next.is_some() {
+            check_no_program_is_debugged(app)?;
+        }
+        SolutionDocuments::solution_closes(app);
+        documents.update(app, DocumentWell::close_files);
+        // Opening closes the open solution itself, and only then: an agent can owe its access to the next one to the folder of the open one.
+        self.solution.update(app, |service, context| match &self.next {
+            Some(path) => service.open(path.clone(), context),
+            None => service.close(context),
+        });
+        Ok(())
+    }
+}

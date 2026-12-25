@@ -53,8 +53,9 @@ those of [running-and-stepping.md](running-and-stepping.md).
     can be read. The same holds for what is set before they have been read. Closing the solution, opening another one and the
     exit do not wait for that.
   - **Unsaved edits** (decision, 2026-12-25). When Rustide exits or the solution closes, what is kept is where the statement
-    stands in the file on the disk: edits that are not saved are taken back first. A document that stays open and is saved
-    later puts the lines right again.
+    stands in the file on the disk: edits that are not saved are taken back first. The documents close with their solution
+    (RECENTSLN-008), but one that Rustide was started with can be changed before its solution opens (SOLSTATE-029): the
+    breakpoints then show where their text is now, and saving it puts the lines right.
 - **BREAKPOINT-018** (stage 1) — **Edits** (decision). A breakpoint moves with the text before it, grows with text typed
   inside its statement, and stays at the text that replaces its statement. When its statement is deleted and nothing takes
   its place, it goes. Closing a document without saving moves its breakpoints back to where they are in the file. The debugged

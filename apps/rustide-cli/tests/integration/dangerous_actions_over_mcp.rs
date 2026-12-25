@@ -15,7 +15,7 @@ use rustide_user_interface::{AgentFolders, CommandDispatcher, FolderPlace, State
 use rustide_workspace::{HostLaunchOptions, fixtures::SolutionFileFixture};
 use serde_json::{Value, json};
 
-use crate::workbench_over_mcp::{git_that_reads_nothing, mcp_session, open_solution_as_a_person, tool_call, tool_result};
+use crate::workbench_over_mcp::{git_that_reads_nothing, mcp_session, start_with_solution, tool_call, tool_result};
 
 /// What a person copied in another program.
 const SECRET: &str = "hunter2-secret";
@@ -239,7 +239,7 @@ fn serve_mcp_when_an_agent_opens_a_solution_should_refuse_and_keep_the_open_one(
 
     // Act
     let without_solution = session.call(&opening);
-    let opened = open_solution_as_a_person(&session.context, &session.workbench, person_solution.path());
+    start_with_solution(&session.context, &session.workbench, person_solution.path());
     let before = session.call(&[("state_workspace_solution", json!({}))]);
     let beside_open_one = session.call(&opening);
     let after = session.call(&[("state_workspace_solution", json!({}))]);
@@ -250,7 +250,6 @@ fn serve_mcp_when_an_agent_opens_a_solution_should_refuse_and_keep_the_open_one(
         assert!(is_refused(results.get(1), "Open Solutions"), "without a path: {results:?}");
     }
     assert_eq!(without_solution.get(2), Some(&(Value::Null, false)), "nothing opened");
-    assert_eq!(opened, Ok(()));
     let person_path = json!(person_solution.path().display().to_string());
     assert_eq!(before.first().and_then(|(solution, _)| solution.get("path")), Some(&person_path), "{before:?}");
     assert_eq!(beside_open_one.get(2), before.first(), "the open solution stays");

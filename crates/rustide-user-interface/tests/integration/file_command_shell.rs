@@ -248,6 +248,29 @@ impl FileCommandShell {
     ///
     /// Returns why the solution's file could not be written.
     pub(crate) fn open_solution_in(&self, folder: &Path) -> Result<(), String> {
+        self.open_solution_by(folder, |path| {
+            self.run("file.open-project-solution", &[("path", &path.to_string_lossy())]);
+        })
+    }
+
+    /// Opens an empty solution in `folder` beside the documents that are open, which stay, as the start of Rustide does (RECENTSLN-008), and waits until it has
+    /// loaded.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the solution's file could not be written.
+    pub(crate) fn start_with_solution_in(&self, folder: &Path) -> Result<(), String> {
+        self.open_solution_by(folder, |path| {
+            self.context.update(|app| self.solution.update(app, |service, context| service.open(path.to_path_buf(), context)));
+        })
+    }
+
+    /// Writes an empty solution in `folder`, lets `open` open it and waits until it has loaded.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the solution's file could not be written.
+    fn open_solution_by(&self, folder: &Path, open: impl FnOnce(&Path)) -> Result<(), String> {
         let path = folder.join("Sample.slnx");
         fs::write(&path, "<Solution />").map_err(|error| error.to_string())?;
         let (signal, loaded) = async_channel::bounded::<()>(1);
@@ -258,7 +281,7 @@ impl FileCommandShell {
                 }
             })
         });
-        self.run("file.open-project-solution", &[("path", &path.to_string_lossy())]);
+        open(&path);
         self.context.executor().allow_parking();
         let _closed = self.context.foreground_executor().block_test(loaded.recv());
         self.context.run_until_parked();

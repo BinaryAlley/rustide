@@ -6,7 +6,7 @@ use std::{fs, path::Path};
 use gpui::TestAppContext;
 use rustide::{Workbench, main_window_bounds, start_desktop};
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
-use rustide_user_interface::{CommandDispatcher, SolutionState, StateRegistry, WindowLayout, exit_rustide};
+use rustide_user_interface::{CommandDispatcher, SolutionService, SolutionState, StateRegistry, WindowLayout, exit_rustide};
 use rustide_workspace::fixtures::SolutionOnDisk;
 use serde_json::{Value, json};
 
@@ -87,9 +87,9 @@ fn start_desktop_when_documents_were_open_with_the_solution_should_bring_them_ba
     assert_eq!(documents(&second), before);
 }
 
-/// Covers OUTSIDE-040 for documents that were open with a solution (SOLSTATE-020, SOLSTATE-030, RECENTSLN-004): one that stayed open with unsaved text while
-/// its solution was closed and opened again, and one that came back and was edited then. When another program has written the file meanwhile, saving asks and
-/// writes nothing, as for any other document.
+/// Covers OUTSIDE-040 for documents that are open with a solution (SOLSTATE-020, SOLSTATE-029, SOLSTATE-030): one that had unsaved text when its solution
+/// opened, as at the start of Rustide, and one that came back and was edited then. When another program has written the file meanwhile, saving asks and writes
+/// nothing, as for any other document.
 #[test]
 fn save_when_the_file_of_a_document_that_came_back_was_changed_by_others_should_ask_and_write_nothing() {
     for is_exited in [false, true] {
@@ -111,7 +111,7 @@ fn save_when_the_file_of_a_document_that_came_back_was_changed_by_others_should_
             &second
         } else {
             run(&first, "editor.insert-text", &[("text", "mine ")]);
-            run(&first, "file.close-solution", &[]);
+            first.update(|app| workbench.solution.update(app, SolutionService::close));
             files.write("Shop/notes.txt", "theirs\n");
             open_solution(&first, &workbench, &files);
             &first

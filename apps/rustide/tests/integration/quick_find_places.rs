@@ -5,7 +5,7 @@
 use std::{error::Error, fs, ops::Range};
 
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
-use rustide_user_interface::{CommandDispatcher, StatusMessage};
+use rustide_user_interface::{CommandDispatcher, SolutionService, StatusMessage};
 use rustide_workspace::fixtures::SolutionOnDisk;
 use serde_json::{Value, json};
 
@@ -85,6 +85,12 @@ impl PlacesShell {
     pub(crate) fn open_solution(&self, files: &SolutionOnDisk) {
         let (load, solution) = (files.load(), self.shell.workbench.solution.clone());
         self.shell.context.update(|app| solution.update(app, |service, context| service.open_load(load, context)));
+        self.settle();
+    }
+
+    /// Closes the solution and leaves the documents, which then are open without one, as those that were opened before any solution (RECENTSLN-008).
+    fn close_solution(&self) {
+        self.shell.context.update(|app| self.shell.workbench.solution.update(app, SolutionService::close));
         self.settle();
     }
 
@@ -219,7 +225,7 @@ fn places_when_a_document_has_no_project_or_no_solution_should_offer_only_what_i
     let with_solution = ["Shop/App/Cart.cs", "Outside/Loose.txt"].map(|name| shell.offered(name));
 
     // Act
-    shell.run("file.close-solution", &[]);
+    shell.close_solution();
 
     // Assert
     let all_of = |names: &[&str]| names.iter().map(|name| ((*name).to_owned(), true)).collect::<Vec<_>>();
@@ -310,7 +316,7 @@ fn set_choice_when_the_place_is_not_offered_should_refuse() {
 
     for (place, closes_the_solution) in [("current-project", false), ("nowhere", false), ("entire-solution", true), ("current-project", true)] {
         if closes_the_solution {
-            shell.run("file.close-solution", &[]);
+            shell.close_solution();
         }
 
         // Act
@@ -325,7 +331,7 @@ fn set_choice_when_the_place_is_not_offered_should_refuse() {
 /// Covers QUICKFIND-035: a chosen place that is gone becomes the document, and one that is still there stays.
 #[test]
 fn place_when_it_is_gone_should_become_the_document() {
-    let close: fn(&PlacesShell) = |open_shell| drop(open_shell.run("file.close-solution", &[]));
+    let close: fn(&PlacesShell) = PlacesShell::close_solution;
     let open_another: fn(&PlacesShell) = |open_shell| {
         let mut others = SolutionOnDisk::new();
         others.write("Shop/Other/Other.cs", "cart\n");

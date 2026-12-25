@@ -95,6 +95,12 @@ pub(crate) fn open_solution_as_a_person(context: &TestAppContext, workbench: &Wo
     Ok(())
 }
 
+/// Opens the solution at `path` in `workbench` beside the documents that are open, as the start of Rustide does (RECENTSLN-008), and waits until it has loaded.
+pub(crate) fn start_with_solution(context: &TestAppContext, workbench: &Workbench, path: &Path) {
+    context.update(|app| workbench.solution.update(app, |service, solution_context| service.open(path.to_path_buf(), solution_context)));
+    wait_until_loaded(context, workbench);
+}
+
 /// Waits until the solution of `workbench` has loaded: its tree exists and nothing is loading.
 pub(crate) fn wait_until_loaded(context: &TestAppContext, workbench: &Workbench) {
     let is_loaded = |service: &SolutionService| service.tree().is_some() && !service.is_loading();

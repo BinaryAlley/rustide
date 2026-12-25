@@ -265,14 +265,18 @@ fn close_solution_when_configuration_files_are_unsaved_should_ask_and_act_on_the
         saving_shell.open_solution().expect("the solution opens");
         let saving_calls = Rc::new(RefCell::new(Vec::new()));
         let saving_recorded = Rc::clone(&saving_calls);
-        let saving_listed = changed.clone();
+        let saving_listed = Rc::new(RefCell::new(changed.clone()));
+        let written = Rc::clone(&saving_listed);
         saving_shell.context.update(|app| {
             register_changed_files(
                 app,
                 ChangedFilesHook {
-                    changed_files: Rc::new(move |_| saving_listed.clone()),
+                    changed_files: Rc::new(move |_| saving_listed.borrow().clone()),
                     save: Rc::new(move |_, only| {
                         saving_recorded.borrow_mut().push(only.map(<[PathBuf]>::to_vec));
+                        if outcome.is_ok() {
+                            written.borrow_mut().clear();
+                        }
                         Some(Task::ready(outcome.clone()))
                     }),
                 },

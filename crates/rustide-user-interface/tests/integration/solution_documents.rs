@@ -500,6 +500,28 @@ fn close_when_the_question_is_cancelled_should_change_nothing_that_is_remembered
     assert_eq!(remembered(&files), names(&["B.cs", "A.cs"]), "the solution is still open and remembered");
 }
 
+/// Covers RECENTSLN-008 and RECENTSLN-010 with SOLSTATE-020: the documents are remembered before File > Close Solution closes them, those outside the folder of
+/// the solution too, and are back, with the same one active, when the solution is opened again.
+#[test]
+fn close_solution_when_the_command_closes_the_documents_should_remember_them_first() {
+    // Arrange
+    let (files, [first, second]) = shop(["A.cs", "B.cs"]);
+    let outside = files.write("Outside/C.cs", "");
+    let shell = opened(&files);
+    shell.open(&[&outside, &first, &second]);
+    shell.open(&[&first]);
+    let before = shell.tabs();
+
+    // Act
+    shell.run("file.close-solution", &[]);
+
+    // Assert
+    assert_eq!(shell.tabs(), (Vec::new(), String::new()), "the documents close with their solution");
+    assert_eq!(remembered(&files), names(&["B.cs", "A.cs", "C.cs"]));
+    shell.open_solution(&files);
+    assert_eq!(shell.tabs(), before);
+}
+
 /// Covers SOLSTATE-051: automation shows the documents that came back like all others.
 #[test]
 fn state_when_documents_came_back_should_show_them_like_others() {

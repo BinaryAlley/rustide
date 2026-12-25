@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 
 use crate::{
     CommandDispatcher, ExitWork, FileAccess, Question, QuestionAnswer, QuestionKind, QuestionService, Setting, SettingsRegistry, SolutionService,
-    StateRegistry, StatusMessage, listed_item_count::ListedItemCount, register_exit_work, register_submenu_rows, shell_commands::open_solution_at,
+    StateRegistry, StatusMessage, closing_solution::open_solution_at, listed_item_count::ListedItemCount, register_exit_work, register_submenu_rows,
     shorten_in_middle,
 };
 

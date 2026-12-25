@@ -23,6 +23,7 @@ mod check_state;
 mod chosen_frame;
 mod closed_folder;
 mod closed_folders;
+mod closing_solution;
 mod color_tabs_by;
 mod column_arrangement;
 mod column_commands;

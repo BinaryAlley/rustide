@@ -269,27 +269,45 @@ impl DocumentWell {
     /// Returns [`DocumentError::NotOpen`] when no document has this path.
     pub fn close(&mut self, path: &Path, context: &mut Context<'_, Self>) -> Result<(), DocumentError> {
         let index = self.require(path)?;
-        let own_path = self.own_path(path)?;
         let closed = self.documents.remove(index);
-        self.arrangement += 1;
-        if closed.entry.is_dirty(context) {
-            context.emit(DocumentWellEvent::ChangesDiscarded(own_path.clone()));
+        self.forget(&[closed], context);
+        Ok(())
+    }
+
+    /// Closes every document that shows a file, whatever is unsaved in it, as their solution closes (RECENTSLN-008). The other tabs stay; the one of them that
+    /// was active last becomes the active one.
+    pub(crate) fn close_files(&mut self, context: &mut Context<'_, Self>) {
+        let (closed, kept): (Vec<_>, Vec<_>) = mem::take(&mut self.documents).into_iter().partition(|document| document.entry.is_file_document());
+        self.documents = kept;
+        if !closed.is_empty() {
+            self.forget(&closed, context);
         }
-        let was_active = self.recent.first().is_some_and(|active| *active == own_path);
-        self.recent.retain(|recent| *recent != own_path);
-        self.drawn.hidden.retain(|hidden| *hidden != own_path);
+    }
+
+    /// Takes in that the documents `closed` were just taken out, and tells it. When the active one is among them, the one active before it is active again.
+    fn forget(&mut self, closed: &[OpenDocument], context: &mut Context<'_, Self>) {
+        self.arrangement += 1;
+        for OpenDocument { entry, .. } in closed {
+            if entry.is_dirty(context) {
+                context.emit(DocumentWellEvent::ChangesDiscarded(entry.path().to_path_buf()));
+            }
+            context.emit(DocumentWellEvent::Closed(entry.path().to_path_buf()));
+        }
+        let paths: HashSet<&Path> = closed.iter().map(|document| document.entry.path()).collect();
+        let is_open = |path: &PathBuf| !paths.contains(path.as_path());
+        let was_active = self.recent.first().is_some_and(|active| !is_open(active));
+        self.recent.retain(is_open);
+        self.drawn.hidden.retain(is_open);
         for row in &mut self.drawn.rows {
-            row.retain(|drawn| *drawn != own_path);
+            row.retain(is_open);
         }
         self.drawn.rows.retain(|row| !row.is_empty());
         self.is_tab_list_open &= !self.documents.is_empty();
-        context.emit(DocumentWellEvent::Closed(own_path));
         if was_active && let Some(next) = self.recent.first().cloned() {
             Self::request_focus(next, context);
             self.tell_active(DocumentVisibility::Shown, context);
         }
         context.notify();
-        Ok(())
     }
 
     /// Pins the tab of the document at `path`, or unpins it when it is pinned. A pinned tab moves to the end of the

@@ -307,8 +307,8 @@ fn follow_solution_when_edits_are_not_saved_should_keep_the_lines_of_the_file() 
     }
 }
 
-/// Covers BREAKPOINT-017: a document that stays open when its solution closes puts the lines right when it is saved later, whether or not the solution is open
-/// again by then. A breakpoint in text that is in no file yet is not lost.
+/// Covers BREAKPOINT-017: a document that is open without its solution, as when Rustide starts with it, puts the lines right when it is saved, whether or not
+/// the solution is open by then. A breakpoint in text that is in no file yet is not lost.
 #[test]
 fn follow_edits_when_a_document_is_saved_after_its_solution_closed_should_put_the_lines_right() {
     for is_opened_again in [false, true] {
@@ -327,7 +327,7 @@ fn follow_edits_when_a_document_is_saved_after_its_solution_closed_should_put_th
         // Act
         shell.shell().insert_lines(&path, 0, 1);
         if is_opened_again {
-            shell.shell().open_solution_in(folder.path()).expect("the solution opens");
+            shell.shell().start_with_solution_in(folder.path()).expect("the solution opens");
             shell.shell().settle();
         }
         let shown = shell.list();
@@ -341,21 +341,22 @@ fn follow_edits_when_a_document_is_saved_after_its_solution_closed_should_put_th
     }
 }
 
-/// Covers BREAKPOINT-017 and BREAKPOINT-018: a solution that opens while a document has edits that are not saved shows its breakpoints where their text is now.
+/// Covers BREAKPOINT-017 and BREAKPOINT-018: a solution that opens beside a document with edits that are not saved, as at the start of Rustide, shows its
+/// breakpoints where their text is now.
 #[test]
 fn follow_solution_when_a_document_has_unsaved_edits_should_show_the_breakpoints_at_their_text() {
     // Arrange
     let shell = BreakpointShell::new().expect("the shell can be set up");
     let folder = tempfile::tempdir().expect("a temporary folder can be created");
     let path = shell.shell().open("Cart.txt");
-    shell.shell().open_solution_in(folder.path()).expect("the solution opens");
+    shell.shell().start_with_solution_in(folder.path()).expect("the solution opens");
     shell.set(&path, 4);
     shell.shell().close_solution();
     shell.shell().change(&path);
     shell.shell().insert_lines(&path, 0, 2);
 
     // Act
-    shell.shell().open_solution_in(folder.path()).expect("the solution opens");
+    shell.shell().start_with_solution_in(folder.path()).expect("the solution opens");
     shell.shell().settle();
     let shown = shell.list();
     shell.shell().run("file.save", &[]);

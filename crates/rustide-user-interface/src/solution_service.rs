@@ -49,7 +49,8 @@ pub struct SolutionService {
     session: Option<SolutionSession>,
     /// The latest tree snapshot of the open solution.
     tree: Option<Arc<SolutionTree>>,
-    /// Finds out whether the agent that wants to open a solution may use its file, before anything else happens; dropping it gives up opening it.
+    /// Finds out whether a solution can be opened, and whether the agent that wants it may use its file, before anything else happens; dropping it gives up
+    /// opening it.
     access_task: Option<Task<()>>,
     /// The load in progress; dropping it stops the language host.
     load: Option<SolutionLoad>,
@@ -72,6 +73,8 @@ pub struct SolutionService {
     platform: Option<String>,
     /// Who opened the open solution, or the one that loads.
     opener: CommandOrigin,
+    /// How often [`Self::close`] has made room for something else, which tells whether the open solution is still the same one.
+    closing_count: u64,
 }
 
 impl SolutionService {
@@ -92,6 +95,7 @@ impl SolutionService {
             configuration: None,
             platform: None,
             opener: CommandOrigin::Rustide,
+            closing_count: 0,
         }
     }
 
@@ -201,6 +205,44 @@ impl SolutionService {
         context.notify();
     }
 
+    /// Finds out in the background whether the solution at `path` can be opened for whoever wants it now, and leaves the open one alone (RECENTSLN-010). When
+    /// it can, `go_on` runs on behalf of the same one; otherwise the status bar says why not. Until then [`Self::is_loading`] returns `true`, and closing the
+    /// solution, or another opening, gives it up.
+    pub(crate) fn look_before_opening(&mut self, path: PathBuf, go_on: impl FnOnce(&mut App) + 'static, context: &mut Context<'_, Self>) {
+        let (access, origin) = (FileAccess::now(context), CommandDispatcher::origin(context));
+        let message = opening_message(&path);
+        StatusMessage::set(context, message.clone());
+        let look = context.background_spawn(async move {
+            // An agent learns of a file that it may not use only that it may not use it.
+            access.check_on_disk(&path)?;
+            SolutionLoad::check(&path).map_err(|error| not_loaded_message(&error))
+        });
+        self.access_task = Some(context.spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
+            let found = look.await;
+            // One update, so that nobody who observes the service sees the old solution as the one that was wanted.
+            task_context.update(|app| {
+                let ended = service.update(app, |this, update_context| {
+                    this.access_task = None;
+                    update_context.notify();
+                });
+                match found {
+                    _ if ended.is_err() => tracing::debug!("a solution was to be opened after its service was gone"),
+                    Ok(()) => {
+                        StatusMessage::take_back(app, &message);
+                        CommandDispatcher::run_for(app, origin, go_on);
+                    }
+                    Err(reason) => StatusMessage::set(app, reason),
+                }
+            });
+        }));
+        context.notify();
+    }
+
+    /// Returns a number that differs once the solution that is open or loads now is closed, or another one was opened where there was none.
+    pub(crate) const fn closing_count(&self) -> u64 {
+        self.closing_count
+    }
+
     /// Closes the open solution, if any, and starts opening the solution at `path`, which `opener` may use, on behalf of `opener`.
     fn start(&mut self, path: PathBuf, opener: CommandOrigin, context: &mut Context<'_, Self>) {
         self.close(context);
@@ -241,6 +283,7 @@ impl SolutionService {
     /// (OUTPUT-013) and the Error List (ERRORLIST-036). A debugging session ends with the solution that its program belongs to, as by Stop Debugging,
     /// and so does a debugger that is still being started (DEBUGRUN-028).
     pub fn close(&mut self, context: &mut Context<'_, Self>) {
+        self.closing_count += 1;
         if let Some(debugging) = DebugService::existing(context) {
             debugging.update(context, DebugService::end_everything);
         }
@@ -397,7 +440,7 @@ impl SolutionService {
                     if let Some(session) = &mut self.session {
                         session.fail_loading_projects(&error.to_string());
                     }
-                    self.outcome = Some(format!("The solution could not be loaded: {error}").into());
+                    self.outcome = Some(not_loaded_message(&error).into());
                 }
             }
         }
@@ -451,6 +494,11 @@ impl SolutionService {
             drop_in_background(replaced, context);
         }
     }
+}
+
+/// Returns what the status bar says when a solution cannot be loaded because of `error`.
+fn not_loaded_message(error: &WorkspaceError) -> String {
+    format!("The solution could not be loaded: {error}")
 }
 
 /// Returns what the status bar says while the solution at `path` is opened.

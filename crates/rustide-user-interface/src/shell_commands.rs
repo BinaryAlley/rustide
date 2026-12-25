@@ -6,10 +6,11 @@ use gpui::{App, Entity, SharedString};
 use rustide_commands::{AgentAccess, Command, CommandError, CommandId, CommandParameter, MenuItem, ParameterKind, PermissionNeed};
 
 use crate::{
-    CommandDispatcher, CommandHandler, DocumentWell, EXIT_RUSTIDE, FileAccess, NAVIGATE_BACKWARD, NAVIGATE_FORWARD, NAVIGATION_HISTORY_LIST, NEW_PROJECT,
-    NEW_PROJECT_LIST, NavigationService, OPEN_FILE, OPEN_SOLUTIONS, PathDialog, RUN_PROGRAMS, SAVE, SAVE_ALL, SelectedKind, SolutionService, StatusMessage,
-    ToolbarButton, ToolbarItem, TopLevelMenu, active_document,
+    CommandDispatcher, CommandHandler, DocumentWell, EXIT_RUSTIDE, NAVIGATE_BACKWARD, NAVIGATE_FORWARD, NAVIGATION_HISTORY_LIST, NEW_PROJECT, NEW_PROJECT_LIST,
+    NavigationService, OPEN_FILE, OPEN_SOLUTIONS, PathDialog, RUN_PROGRAMS, SAVE, SAVE_ALL, SelectedKind, SolutionService, StatusMessage, ToolbarButton,
+    ToolbarItem, TopLevelMenu, active_document,
     agent_permissions::register_agent_permissions,
+    closing_solution::open_solution_at,
     document_commands::register_document_commands,
     document_well_settings::register_document_well_settings,
     edit_menu::{edit_menu, register_edit_menu_commands},
@@ -25,7 +26,7 @@ use crate::{
     recovery_commands::{RECOVER_UNSAVED_WORK, register_recovery_commands},
     recovery_settings::register_recovery_settings,
     solution_documents::register_solution_documents,
-    solution_during_session::{check_no_program_is_debugged, keep_solution_from_shell_commands},
+    solution_during_session::keep_solution_from_shell_commands,
     stopping_before_closing::{close_solution_or_ask_to_stop, exit_or_ask_to_stop, register_stopping_questions},
     toolbars_menu::register_toolbars_menu,
     tools_menu::{register_tools_menu_commands, tools_menu},
@@ -200,20 +201,6 @@ fn follow_what_is_open(app: &mut App, solution: &Entity<SolutionService>) {
     );
     let with_solution = solution.clone();
     set_submenu_visibility(app, ADD_MENU, Rc::new(move |listed_app| with_solution.read(listed_app).session().is_some()));
-}
-
-/// Opens the solution at `path`, unless it is closed to the agent that wants it (GITBASE-098, MCPOPTIONS-054). [`SolutionService::open`] also follows links,
-/// and says in the status bar when one leads to a closed folder. A dialog or a look at the disk can come before this, so a debugging session that began
-/// meanwhile is noticed here (DEBUGRUN-080).
-///
-/// # Errors
-///
-/// Returns why an agent may not open it, or that a program is being debugged.
-pub(crate) fn open_solution_at(solution: &Entity<SolutionService>, path: PathBuf, app: &mut App) -> Result<(), String> {
-    check_no_program_is_debugged(app)?;
-    FileAccess::now(app).check(&path, None)?;
-    solution.update(app, |service, context| service.open(path, context));
-    Ok(())
 }
 
 /// Asks for a solution with the platform's open dialog and opens the one chosen, for whoever wanted the dialog.

@@ -6,7 +6,8 @@ use rustide_commands::{CommandError, CommandId};
 use crate::{
     CommandDispatcher, DebugService, DocumentWell, EXIT_RUSTIDE, Question, QuestionAnswer, QuestionKind, QuestionService, RUN_PROGRAMS, SolutionService,
     StatusMessage,
-    saving_before_closing::{check_can_exit, close_solution_or_ask, exit_or_ask},
+    closing_solution::close_solution_or_ask,
+    saving_before_closing::{check_can_exit, exit_or_ask},
 };
 
 /// The answer that ends the debugging session with its program, and goes on. For an agent that is what Stop Debugging is (DEBUGRUN-078).

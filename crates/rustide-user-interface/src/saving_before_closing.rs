@@ -1,5 +1,5 @@
-//! Closing a document and exiting without losing unsaved changes: the save prompt, as a question, and what follows its answers (EDITOR-081, EDITOR-121,
-//! QUESTION-022, QUESTION-023).
+//! Closing a document or the solution and exiting without losing unsaved changes: the save prompt, as a question, and what follows its answers (EDITOR-081,
+//! EDITOR-121, RECENTSLN-009, QUESTION-022, QUESTION-023).
 
 use std::{
     collections::{BTreeSet, HashMap},
@@ -11,8 +11,9 @@ use rustide_commands::{CommandError, CommandId, CommandOrigin};
 
 use crate::{
     CommandDispatcher, DISCARD_UNSAVED_WORK, DocumentEntry, DocumentError, DocumentWell, EXIT_RUSTIDE, ModalDialog, Question, QuestionAnswer, QuestionItem,
-    QuestionKind, QuestionService, SolutionService, StatusMessage,
+    QuestionKind, QuestionService, StatusMessage,
     changed_files::{changed_files, save_changed_files},
+    closing_solution::ClosingSolution,
     document_commands::SAVED_MESSAGE,
     exiting::exit_rustide,
     options_window::OptionsWindow,
@@ -65,15 +66,64 @@ const SAVE_CHANGES_BEFORE_EXIT: QuestionKind = QuestionKind {
     user_only: None,
 };
 
-/// What the user or an agent wants to leave: a document, or Rustide.
+/// What closes, once nothing unsaved would be lost by it.
 #[derive(Debug, Clone)]
-struct Leaving {
+enum Left {
+    /// The document at this path.
+    Document(PathBuf),
+    /// The solution, with all documents.
+    Solution(ClosingSolution),
+    /// Rustide.
+    Rustide,
+}
+
+/// What the user or an agent wants to leave: a document, the solution, or Rustide.
+#[derive(Debug, Clone)]
+pub(crate) struct Leaving {
     /// The open documents.
     documents: Entity<DocumentWell>,
-    /// The path of the document that closes; `None` when Rustide exits.
-    document: Option<PathBuf>,
+    /// What closes.
+    left: Left,
     /// Who wants it, which a question that is asked again still says.
     origin: CommandOrigin,
+}
+
+/// What would be lost by leaving.
+#[derive(Debug, Clone)]
+struct Unsaved {
+    /// The documents with unsaved changes, in tab order.
+    documents: Vec<DocumentEntry>,
+    /// The other files with unsaved changes, such as project files (BUILDCONFIG-052).
+    files: Vec<PathBuf>,
+}
+
+impl Unsaved {
+    /// Returns whether nothing would be lost.
+    const fn is_empty(&self) -> bool {
+        self.documents.is_empty() && self.files.is_empty()
+    }
+
+    /// Returns the paths of everything.
+    fn paths(&self) -> BTreeSet<PathBuf> {
+        self.documents.iter().map(|entry| entry.path().to_path_buf()).chain(self.files.iter().cloned()).collect()
+    }
+
+    /// Returns the list items of a question about it.
+    fn items(&self, app: &App) -> Vec<QuestionItem> {
+        QuestionItem::for_documents(&self.documents, app).into_iter().chain(changed_file_items(&self.files)).collect()
+    }
+
+    /// Checks that whoever wants to go on now could save the documents. An agent cannot save what is closed to it, and what it starts must not lose the changes
+    /// either, so then nothing is done at all (GITBASE-098). The other files are left out when an agent saves, which keeps the solution open (BUILDCONFIG-054).
+    ///
+    /// # Errors
+    ///
+    /// Returns which documents are in the way, and why.
+    fn check_access(&self, app: &App) -> Result<(), String> {
+        let refusal = |entry: &DocumentEntry| Some(format!("{} has unsaved changes. {}", entry.full_name(app), entry.check_access(app).err()?));
+        let refused = self.documents.iter().filter_map(refusal).collect::<Vec<_>>().join(" ");
+        if refused.is_empty() { Ok(()) } else { Err(refused) }
+    }
 }
 
 /// Registers the questions about unsaved changes.
@@ -98,42 +148,7 @@ pub(crate) fn close_or_ask(documents: &Entity<DocumentWell>, path: &Path, app: &
         return Err(DocumentError::NotOpen { path: path.display().to_string() }.to_string());
     };
     let origin = CommandDispatcher::origin(app);
-    Leaving { documents: documents.clone(), document: Some(document), origin }.leave_or_ask(app)
-}
-
-/// Closes the solution when its configuration and project files have no unsaved changes; otherwise asks first whether to save them, as for documents
-/// (BUILDCONFIG-052, EDITOR-121).
-///
-/// # Errors
-///
-/// Returns why nothing happened: a question is open, or the origin may not open one.
-pub(crate) fn close_solution_or_ask(solution: &Entity<SolutionService>, app: &mut App) -> Result<(), String> {
-    let files = changed_files(app);
-    if files.is_empty() {
-        solution.update(app, SolutionService::close);
-        return Ok(());
-    }
-    QuestionService::check_can_ask(app).map_err(|error| error.to_string())?;
-    let origin = CommandDispatcher::origin(app);
-    let question = Question {
-        kind: SAVE_CHANGES.id,
-        origin,
-        title: "Rustide".into(),
-        text: "Do you want to save the changes to these items?".into(),
-        items: changed_file_items(&files),
-        note: None,
-        labels: vec![(SAVE.id, "Save".into()), (DO_NOT_SAVE.id, "Don't Save".into()), (CANCEL.id, "Cancel".into())],
-    };
-    let closing = solution.clone();
-    QuestionService::ask(app, question, move |answer, answer_app| {
-        if answer == DO_NOT_SAVE.id {
-            closing.update(answer_app, SolutionService::close);
-        } else if answer == SAVE.id {
-            save_changed_files_and_close(&closing, answer_app);
-        }
-    })
-    .map(drop)
-    .map_err(|error| error.to_string())
+    Leaving { documents: documents.clone(), left: Left::Document(document), origin }.leave_or_ask(app)
 }
 
 /// Returns the list items of a question about `files`: each file's name, with its folder when another file has the same name.
@@ -157,31 +172,6 @@ fn changed_file_items(files: &[PathBuf]) -> Vec<QuestionItem> {
         .collect()
 }
 
-/// Writes the changed files of other features and closes the solution when all were written; otherwise the status bar says why not and the solution stays open.
-/// The features start saving here, while the answer runs, so on behalf of whoever counts as giving it: a task would save as Rustide, which may write every
-/// file (BUILDCONFIG-054).
-fn save_changed_files_and_close(solution: &Entity<SolutionService>, app: &mut App) {
-    let solution = solution.clone();
-    let saving = save_changed_files(app);
-    app.spawn(async move |task_app| {
-        let mut failures = Vec::new();
-        for task in saving {
-            if let Err(error) = task.await {
-                failures.push(error);
-            }
-        }
-        task_app.update(|update_app| {
-            if failures.is_empty() {
-                StatusMessage::set(update_app, SAVED_MESSAGE);
-                solution.update(update_app, SolutionService::close);
-            } else {
-                StatusMessage::set(update_app, failures.join("; "));
-            }
-        });
-    })
-    .detach();
-}
-
 /// Exits Rustide when no document has unsaved changes; otherwise asks first whether to save those that have. File > Exit and closing the main window both
 /// come here. While a dialog waits for the user, nothing closes, and a user who wants to exit gets that dialog in front (OPTIONS-006).
 ///
@@ -191,7 +181,7 @@ fn save_changed_files_and_close(solution: &Entity<SolutionService>, app: &mut Ap
 pub(crate) fn exit_or_ask(documents: &Entity<DocumentWell>, app: &mut App) -> Result<(), String> {
     check_can_exit(app)?;
     let origin = CommandDispatcher::origin(app);
-    Leaving { documents: documents.clone(), document: None, origin }.leave_or_ask(app)
+    Leaving { documents: documents.clone(), left: Left::Rustide, origin }.leave_or_ask(app)
 }
 
 /// Checks that no dialog which waits for the user is in the way of exiting, or of a question before it. While one waits, nothing closes, and a user who
@@ -209,110 +199,170 @@ pub(crate) fn check_can_exit(app: &mut App) -> Result<(), String> {
 }
 
 impl Leaving {
-    /// Returns the documents whose unsaved changes would be lost, in tab order: the one that closes, or any when Rustide exits.
-    fn unsaved(&self, app: &App) -> Vec<DocumentEntry> {
-        let documents = self.documents.read(app).documents();
-        let is_left = |entry: &DocumentEntry| self.document.as_ref().is_none_or(|path| entry.path() == path);
-        documents.into_iter().filter(|entry| is_left(entry) && entry.is_dirty(app)).cloned().collect()
+    /// Returns the leaving of the solution `closing` with everything in `documents`, for whoever wants it now.
+    pub(crate) fn of_solution(documents: Entity<DocumentWell>, closing: ClosingSolution, app: &App) -> Self {
+        Self { documents, left: Left::Solution(closing), origin: CommandDispatcher::origin(app) }
     }
 
-    /// Checks that whoever wants to go on now could save `unsaved`. An agent cannot save what is closed to it, and what it starts must not lose the changes
-    /// either, so then nothing is done at all (GITBASE-098).
-    ///
-    /// # Errors
-    ///
-    /// Returns which documents are in the way, and why.
-    fn check_access(unsaved: &[DocumentEntry], app: &App) -> Result<(), String> {
-        let refusals = unsaved.iter().filter_map(|entry| Some(format!("{} has unsaved changes. {}", entry.full_name(app), entry.check_access(app).err()?)));
-        let refused = refusals.collect::<Vec<_>>().join(" ");
-        if refused.is_empty() { Ok(()) } else { Err(refused) }
+    /// Returns whether any document shows a file.
+    pub(crate) fn has_files(&self, app: &App) -> bool {
+        self.documents.read(app).documents().into_iter().any(DocumentEntry::is_file_document)
     }
 
-    /// Closes the document or exits when nothing unsaved would be lost, and asks otherwise.
+    /// Returns what has unsaved changes that would be lost: in the document that closes, in any document when the solution closes or Rustide exits, and with
+    /// the solution also in its own files.
+    fn unsaved(&self, app: &App) -> Unsaved {
+        let is_left = |entry: &DocumentEntry| match &self.left {
+            Left::Document(path) => entry.path() == path,
+            Left::Solution(_) | Left::Rustide => true,
+        };
+        let documents = self.documents.read(app).documents().into_iter().filter(|entry| is_left(entry) && entry.is_dirty(app)).cloned().collect();
+        let files = match &self.left {
+            Left::Solution(_) => changed_files(app),
+            Left::Document(_) | Left::Rustide => Vec::new(),
+        };
+        Unsaved { documents, files }
+    }
+
+    /// Checks that what [`Self::leave_or_ask`] would do now could be done, for a command that has to find out something else before it.
     ///
     /// # Errors
     ///
     /// Returns why it could not ask, or why an agent cannot go on.
-    fn leave_or_ask(self, app: &mut App) -> Result<(), String> {
+    pub(crate) fn check_can_go_on(&self, app: &mut App) -> Result<(), String> {
         let unsaved = self.unsaved(app);
         if unsaved.is_empty() {
-            self.leave(app);
             return Ok(());
         }
-        Self::check_access(&unsaved, app)?;
-        let kind = if self.document.is_some() { SAVE_CHANGES } else { SAVE_CHANGES_BEFORE_EXIT };
+        QuestionService::check_can_ask(app).map_err(|error| error.to_string())?;
+        unsaved.check_access(app)
+    }
+
+    /// Closes what is left when nothing unsaved would be lost, and asks otherwise.
+    ///
+    /// # Errors
+    ///
+    /// Returns why it could not ask, why an agent cannot go on, or why another solution cannot be opened now.
+    pub(crate) fn leave_or_ask(self, app: &mut App) -> Result<(), String> {
+        let unsaved = self.unsaved(app);
+        if unsaved.is_empty() {
+            return self.leave(app);
+        }
+        QuestionService::check_can_ask(app).map_err(|error| error.to_string())?;
+        unsaved.check_access(app)?;
+        let kind = match &self.left {
+            Left::Document(_) | Left::Solution(_) => SAVE_CHANGES,
+            Left::Rustide => SAVE_CHANGES_BEFORE_EXIT,
+        };
         let question = Question {
             kind: kind.id,
             origin: self.origin,
             title: "Rustide".into(),
             text: "Do you want to save the changes to these items?".into(),
-            items: QuestionItem::for_documents(&unsaved, app),
+            items: unsaved.items(app),
             note: None,
             labels: vec![(SAVE.id, "Save".into()), (DO_NOT_SAVE.id, "Don't Save".into()), (CANCEL.id, "Cancel".into())],
         };
-        let asked = paths_of(&unsaved);
-        QuestionService::ask(app, question, move |answer, answer_app| self.answered(&asked, answer, answer_app)).map(drop).map_err(|error| error.to_string())
+        let (asked, checked) = (unsaved.paths(), self.clone());
+        let check = move |_: &'static str, check_app: &mut App| checked.check_may_go_on(check_app);
+        let answered = move |answer: &'static str, answer_app: &mut App| self.answered(&asked, answer, answer_app);
+        QuestionService::ask_with_check(app, question, check, answered).map(drop).map_err(|error| error.to_string())
     }
 
-    /// Carries out `answer` to the question that named the documents at `asked`. When others are unsaved by now, nothing happens and the question comes again;
+    /// Checks that whoever answers may have what follows, apart from what the answer itself needs (QUESTION-070).
+    ///
+    /// # Errors
+    ///
+    /// Returns the sentence for the agent that may not.
+    fn check_may_go_on(&self, app: &App) -> Result<(), String> {
+        match &self.left {
+            Left::Solution(closing) => closing.check_may_go_on(app),
+            Left::Document(_) | Left::Rustide => Ok(()),
+        }
+    }
+
+    /// Returns whether what was to be left is still there. An answer about a solution in whose place there is another one is about nothing any more.
+    fn is_still_there(&self, app: &App) -> bool {
+        match &self.left {
+            Left::Solution(closing) => closing.is_still_open(app),
+            Left::Document(_) | Left::Rustide => true,
+        }
+    }
+
+    /// Carries out `answer` to the question that named the files at `asked`. When others are unsaved by now, nothing happens and the question comes again;
     /// when none is, there is nothing left to ask (QUESTION-022).
     fn answered(self, asked: &BTreeSet<PathBuf>, answer: &str, app: &mut App) {
-        if answer == CANCEL.id {
+        if answer == CANCEL.id || !self.is_still_there(app) {
             return;
         }
         let unsaved = self.unsaved(app);
-        if unsaved.is_empty() || paths_of(&unsaved) != *asked {
+        if unsaved.is_empty() || unsaved.paths() != *asked {
             self.leave_or_show_why_not(app);
-        } else if let Err(message) = Self::check_access(&unsaved, app) {
+        } else if let Err(message) = unsaved.check_access(app) {
             StatusMessage::set(app, message);
         } else if answer == SAVE.id {
             self.save_and_leave(unsaved, app);
-        } else {
-            self.leave(app);
+        } else if let Err(message) = self.leave(app) {
+            StatusMessage::set(app, message);
         }
     }
 
     /// Saves `unsaved`, then looks again: what was changed while the files were written is asked about, and nothing closes before (QUESTION-023). When a save
-    /// fails, or another program has changed a file and the answer is Cancel (OUTSIDE-041), the documents stay open, Rustide does not exit, and the status bar
-    /// says why. All of it happens on behalf of whoever wanted it, or of the agent that gave the answer.
-    fn save_and_leave(self, unsaved: Vec<DocumentEntry>, app: &mut App) {
-        let purpose = if self.document.is_some() { SavePurpose::SAVING } else { SavePurpose::EXITING };
-        let saving = save_documents(unsaved, purpose, app);
+    /// fails, or another program has changed a file and the answer is Cancel (OUTSIDE-041), everything stays open, Rustide does not exit, and the status bar
+    /// says why. All of it happens on behalf of whoever wanted it, or of the agent that gave the answer. The features start saving their files here, while the
+    /// answer runs, for the same reason: a task would save as Rustide, which may write every file (BUILDCONFIG-054).
+    fn save_and_leave(self, unsaved: Unsaved, app: &mut App) {
+        let purpose = match &self.left {
+            Left::Document(_) => SavePurpose::SAVING,
+            Left::Solution(closing) => closing.save_purpose(),
+            Left::Rustide => SavePurpose::EXITING,
+        };
+        let has_files = !unsaved.files.is_empty();
+        let saving_files = if has_files { save_changed_files(app) } else { Vec::new() };
+        let saving = save_documents(unsaved.documents, purpose, app);
         app.spawn(async move |task_app| {
-            let saved = saving.await;
-            task_app.update(|saved_app| match saved {
-                Ok(saved) => {
-                    if saved.is_any_saved {
+            let mut failures = Vec::new();
+            let saved = saving.await.map_err(|problem| failures.push(problem.into_message())).ok();
+            for task in saving_files {
+                failures.extend(task.await.err());
+            }
+            task_app.update(|saved_app| match saved.filter(|_| failures.is_empty()) {
+                Some(saved) => {
+                    if saved.is_any_saved || has_files {
                         StatusMessage::set(saved_app, SAVED_MESSAGE);
                     }
-                    CommandDispatcher::run_for(saved_app, saved.origin, |origin_app| self.leave_or_show_why_not(origin_app));
+                    if self.is_still_there(saved_app) {
+                        CommandDispatcher::run_for(saved_app, saved.origin, |origin_app| self.leave_or_show_why_not(origin_app));
+                    }
                 }
-                Err(problem) => StatusMessage::set(saved_app, problem.into_message()),
+                None => StatusMessage::set(saved_app, failures.join("; ")),
             });
         })
         .detach();
     }
 
     /// Does what [`Leaving::leave_or_ask`] does where no command is there to say that it could not ask; the status bar says it then.
-    fn leave_or_show_why_not(self, app: &mut App) {
+    pub(crate) fn leave_or_show_why_not(self, app: &mut App) {
         if let Err(message) = self.leave_or_ask(app) {
             StatusMessage::set(app, message);
         }
     }
 
-    /// Closes the document, or exits Rustide.
-    fn leave(&self, app: &mut App) {
-        let Some(path) = &self.document else {
-            exit_rustide(app);
-            return;
-        };
-        if let Err(error) = self.documents.update(app, |well, context| well.close(path, context)) {
-            tracing::debug!(%error, "the document was closed already");
+    /// Closes the document or the solution, or exits Rustide.
+    ///
+    /// # Errors
+    ///
+    /// Returns why another solution cannot be opened now, so that the open one stays.
+    fn leave(&self, app: &mut App) -> Result<(), String> {
+        match &self.left {
+            Left::Document(path) => {
+                if let Err(error) = self.documents.update(app, |well, context| well.close(path, context)) {
+                    tracing::debug!(%error, "the document was closed already");
+                }
+            }
+            Left::Solution(closing) => closing.leave(&self.documents, app)?,
+            Left::Rustide => exit_rustide(app),
         }
+        Ok(())
     }
-}
-
-/// Returns the paths of `entries`.
-fn paths_of(entries: &[DocumentEntry]) -> BTreeSet<PathBuf> {
-    entries.iter().map(|entry| entry.path().to_path_buf()).collect()
 }
