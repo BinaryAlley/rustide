@@ -22,8 +22,7 @@ use rustide_automation::{
 use rustide_commands::{Command, CommandArguments, CommandId, CommandOutcome, ParameterKind};
 use rustide_testkit::link_folder;
 use rustide_user_interface::{
-    CommandDispatcher, CommandHandler, ErrorListService, FileAccess, OutputService, SolutionService, StateRegistry, fixtures::with_mcp_on,
-    follow_changed_files,
+    CommandDispatcher, CommandHandler, ErrorListService, FileAccess, OutputService, SolutionService, StateRegistry, fixtures::with_mcp_on, follow_changed_files,
 };
 use rustide_workspace::{EntryPlace, ErrorListEntry, FilePlace, HostLaunchOptions, OutputEntry, OutputMessage, Severity, SourcePosition};
 use serde_json::{Value, json};

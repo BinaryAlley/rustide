@@ -7,8 +7,8 @@ use rustide_commands::CommandOrigin;
 use rustide_workspace::EvaluationWork;
 
 use crate::{
-    AgentPermissions, CommandDispatcher, DocumentWell, Evaluations, FileAccess, OPEN_SOLUTIONS, SolutionDocuments, SolutionService, check_no_program_is_debugged,
-    main_document_well, permission_refusal, saving_before_closing::Leaving, saving_documents::SavePurpose,
+    AgentPermissions, CommandDispatcher, DocumentWell, Evaluations, FileAccess, OPEN_SOLUTIONS, SolutionDocuments, SolutionService,
+    check_no_program_is_debugged, main_document_well, permission_refusal, saving_before_closing::Leaving, saving_documents::SavePurpose,
 };
 
 /// The solution that is to close, with what follows. The documents close with it, also those that are open without a solution.
