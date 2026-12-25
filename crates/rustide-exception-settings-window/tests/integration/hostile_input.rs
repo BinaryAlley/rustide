@@ -16,6 +16,7 @@ use rustide_debug_adapter::{
     fixtures::{FakeAdapterProcess, FakeDebugAdapter, FakeDebuggedProgram, ReceivedMessage},
 };
 use rustide_user_interface::{DebugService, DebugStart, StateRegistry, fixtures::expect_other_threads};
+use rustide_workspace::DebugStepKind;
 use serde_json::{Value, json};
 
 use crate::exception_settings_shell::{ExceptionShell, text_in};
@@ -28,6 +29,9 @@ const PART_LENGTH: usize = 4_096;
 
 /// The most bytes that the state of the window may have as JSON, whatever was thrown: a part of the text, and the few lines beside it.
 const STATE_LIMIT: usize = 32 * 1_024;
+
+/// How deep the lists and objects of a message may lie in each other (DEBUGRUN-026).
+const DEEPEST: usize = 128;
 
 /// The command that copies everything.
 const COPY: &str = "exception-window.copy-details";
@@ -62,23 +66,60 @@ fn gathering(count: usize) -> Value {
     unhandled(&details("Shop.Outer", "many", "Shop.App", "", &inner))
 }
 
-/// Returns the text of an exception as the protocol writes it with `depth` inner exceptions, each inside the one before. The text is put together by hand,
-/// because a value of that depth cannot be written or dropped on the stack of a thread.
-fn nested(depth: usize) -> String {
+/// Returns the body of an answer about an exception whose inner ones each lie inside the one before, so that the lists and objects of the whole answer lie
+/// `levels` deep in each other: the answer, its body and the details of the outermost are three, and each inner exception has a list and an object. The text
+/// is put together by hand, because a value of that depth cannot be written or dropped on the stack of a thread.
+fn nested(levels: usize) -> String {
     let beginning = |level: usize| {
         format!(
-            r#"{{"evaluateName":"$exception","formattedDescription":"","fullTypeName":"Nest.Level{level}","message":"m{level}","source":"Nest","stackTrace":"","typeName":""#
+            r#"{{"evaluateName":"$exception","formattedDescription":"","fullTypeName":"Nest.Level{level}","message":"m{level}","source":"Nest","stackTrace":"","typeName":"""#
         )
     };
-    let mut body = format!(r#"{{"breakMode":"unhandled","description":"","exceptionId":"CLR/Nest.Level0","details":{}""#, beginning(0));
+    let depth = inner_count(levels);
+    let mut body = format!(r#"{{"breakMode":"unhandled","description":"","exceptionId":"CLR/Nest.Level0","details":{}"#, beginning(0));
     for level in 1..=depth {
         body.push_str(r#","innerException":["#);
         body.push_str(&beginning(level));
-        body.push('"');
+    }
+    if levels.is_multiple_of(2) {
+        body.push_str(r#","innerException":[]"#);
     }
     body.push_str(&"}]".repeat(depth));
     body.push_str("}}");
     body
+}
+
+/// Returns how many inner exceptions an answer has that is `levels` deep ([`nested`]).
+const fn inner_count(levels: usize) -> usize {
+    levels.saturating_sub(3) / 2
+}
+
+/// Lets `debugger` answer on a thread of its own from now on, until its client is gone: the program runs on when it is told, and a step ends at `exception`.
+fn go_on_answering(mut debugger: FakeAdapterProcess, exception: Value) {
+    let continued = json!({"threadId": 1, "allThreadsContinued": true});
+    let stopped = json!({"reason": "exception", "threadId": 1, "allThreadsStopped": true});
+    let _answering = thread::spawn(move || {
+        while let Some((sequence, request)) = debugger.receive_request() {
+            let command = request.command();
+            let is_step = command == "next";
+            let body = match command {
+                "exceptionInfo" => exception.clone(),
+                "stackTrace" => json!({"stackFrames": [], "totalFrames": 0}),
+                "threads" => json!({"threads": [{"id": 1, "name": "Main Thread"}]}),
+                "scopes" => json!({"scopes": []}),
+                "continue" => continued.clone(),
+                _ => json!({}),
+            };
+            if is_step || command == "continue" {
+                debugger.send_event("continued", &continued).ok()?;
+            }
+            debugger.respond(sequence, command, &body).ok()?;
+            if is_step {
+                debugger.send_event("stopped", &stopped).ok()?;
+            }
+        }
+        Some(())
+    });
 }
 
 /// Returns the first of the characters in `text` that may not be shown: a mark of direction, or a control character that is no line break.
@@ -139,13 +180,13 @@ impl HostileShell {
         }
     }
 
-    /// Sets up the shell with a program that is paused at an exception with `depth` inner ones, each inside the one before, and returns it with the debugger,
+    /// Sets up the shell with a program that is paused at an exception of which the debugger tells in [`nested`] `levels`, and returns it with the debugger,
     /// which answers nothing more. Waits until the window is told of the exception or the session has ended.
     ///
     /// # Errors
     ///
     /// Returns what did not happen.
-    fn paused_at_nested(depth: usize) -> Result<(Self, FakeAdapterProcess), String> {
+    fn paused_at_nested(levels: usize) -> Result<(Self, FakeAdapterProcess), String> {
         let hostile = Self::running()?;
         hostile.adapter.leave_unanswered("exceptionInfo");
         hostile.program.pause("exception");
@@ -158,7 +199,7 @@ impl HostileShell {
             ReceivedMessage::Refusal { .. } => None,
         });
         let number = sequence.ok_or("the request has no number")?;
-        let body = nested(depth);
+        let body = nested(levels);
         let message = format!(r#"{{"seq":9999,"type":"response","request_seq":{number},"success":true,"command":"exceptionInfo","body":{body}}}"#);
         let framed = format!("Content-Length: {}\r\n\r\n{message}", message.len());
         debugger.send_bytes(framed.as_bytes()).map_err(|error| error.to_string())?;
@@ -226,6 +267,12 @@ impl HostileShell {
         let (_, window) = self.shell.context.add_window_view(|_, _| NoteHost);
         window.run_until_parked();
         window.debug_bounds("exception-window").map(|bounds| bounds.size)
+    }
+
+    /// Lets the program make a step, and returns whether it pauses then at an exception of the type `full_type_name`.
+    fn steps_to(&self, full_type_name: &str) -> bool {
+        let stepped = self.shell.context.update(|app| DebugService::global(app).update(app, |service, context| service.step(DebugStepKind::Over, context)));
+        stepped.is_ok() && self.wait_until(|waiting| waiting.state().get("type") == Some(&json!(full_type_name)))
     }
 
     /// Lets the program run on, and returns whether it does and the window has nothing to say any more.
@@ -400,33 +447,30 @@ fn run_when_an_exception_has_ten_thousand_inner_ones_should_open_the_window_and_
     assert!(hostile.runs_on());
 }
 
-/// Returns what is wrong with how the window says an exception with `depth` inner ones, each inside the one before, or nothing.
-///
-/// # Errors
-///
-/// Returns that the program did not pause or that nothing came of it.
-fn wrong_with_nested(depth: usize) -> Result<Option<String>, String> {
-    let (hostile, _debugger) = HostileShell::paused_at_nested(depth)?;
-    let state = hostile.state();
-    if state.get("isWindowOpen") != Some(&json!(true)) {
-        return Ok(Some(format!("no window: {}", hostile.read("debug.session"))));
-    }
-    let copied = hostile.copied().map_err(|outcome| format!("{outcome:?}"))?;
-    let named = copied.lines().filter(|line| line.starts_with("Inner exception:")).count();
-    let has_last = copied.contains(&format!("Nest.Level{depth}"));
-    let size = state.to_string().len();
-    let is_right = named == depth && has_last && size < STATE_LIMIT;
-    Ok((!is_right).then(|| format!("{named} lines for inner ones, the innermost: {has_last}, a state of {size} bytes, reason: {}", text_in(&state, "reason"))))
+/// Returns the lines of `text` that begin at the edge with what only Rustide writes there, whatever ends a line.
+fn lines_at_the_edge(text: &str) -> Vec<&str> {
+    text.split(['\r', '\n']).filter(|line| ["Inner exception:", "Module:", "Stack trace:"].iter().any(|words| line.starts_with(words))).collect()
 }
 
-/// Covers DEBUGRUN-125 with DEBUGRUN-026: 20 exceptions, each inside the one before, have a line each, from the outermost to the innermost.
+/// Covers DEBUGRUN-125 with DEBUGRUN-026: exceptions that lie inside each other have a line each, from the outermost to the innermost, up to an answer that is
+/// exactly as deep as is taken. A step and Continue work afterwards.
 #[test]
-fn run_when_exceptions_are_nested_twenty_deep_should_say_a_line_for_each() {
-    // Act
-    let wrong = wrong_with_nested(20);
+fn run_when_exceptions_are_nested_as_deep_as_is_taken_should_say_a_line_for_each() {
+    for levels in [43, DEEPEST - 1, DEEPEST] {
+        // Arrange
+        let (hostile, debugger) = HostileShell::paused_at_nested(levels).expect("something comes of the exception");
 
-    // Assert
-    assert_eq!(wrong, Ok(None));
+        // Act
+        let copied = hostile.copied();
+
+        // Assert
+        let text = copied.unwrap_or_default();
+        let named: Vec<&str> = text.lines().filter(|line| line.starts_with("Inner exception:")).collect();
+        assert_eq!(named.len(), inner_count(levels), "{levels} levels: {} {}", hostile.state(), hostile.read("debug.session"));
+        assert!(named.iter().zip(1..).all(|(line, number)| line.contains(&format!("Nest.Level{number}:"))), "{levels} levels: {named:?}");
+        go_on_answering(debugger, unhandled(&details("Shop.CartException", "empty", "Shop.App", "", &[])));
+        assert!(hostile.steps_to("Shop.CartException") && hostile.runs_on(), "{levels} levels: {}", hostile.read("debug.session"));
+    }
 }
 
 /// Covers DEBUGRUN-026: only lists and objects count, not brackets in a text. A message with thousands of them is told as every other.
@@ -441,11 +485,6 @@ fn run_when_the_message_is_full_of_brackets_should_show_it() {
 
     // Assert
     assert!(copied.is_ok_and(|text| text.contains(&message)), "{}", text_in(&hostile.state(), "reason"));
-}
-
-/// Returns the lines of `text` that begin at the edge with what only Rustide writes there, whatever ends a line.
-fn lines_at_the_edge(text: &str) -> Vec<&str> {
-    text.split(['\r', '\n']).filter(|line| ["Inner exception:", "Module:", "Stack trace:"].iter().any(|words| line.starts_with(words))).collect()
 }
 
 /// Covers DEBUGRUN-125 with DEBUGRUN-083: what the debugger says of a pause whose exception it does not tell has a million characters. The window has it in one
@@ -538,24 +577,27 @@ fn run_when_lines_of_the_program_look_like_those_of_rustide_should_indent_them()
     }
 }
 
-/// Covers DEBUGRUN-125 with DEBUGRUN-026: 100 exceptions, each inside the one before, are a message of the protocol as every other. The window opens and says a
-/// line for each, and the session goes on.
+/// Covers DEBUGRUN-026 and DEBUGRUN-125: the answer about an exception is nested more deeply than is taken: by one level, with 100 exceptions inside each
+/// other, and with 10,000. The session stays paused, the window says that too many exceptions are inside each other, and everything afterwards goes on: a step,
+/// the next pause at an exception that is told, and Continue.
 #[test]
-fn run_when_exceptions_are_nested_a_hundred_deep_should_say_a_line_for_each() {
-    // Act
-    let wrong = wrong_with_nested(100);
+fn run_when_exceptions_are_nested_too_deeply_should_say_so_and_go_on() {
+    for levels in [DEEPEST + 1, 203, 20_003] {
+        // Arrange
+        let (mut hostile, debugger) = HostileShell::paused_at_nested(levels).expect("something comes of the exception");
 
-    // Assert
-    assert_eq!(wrong, Ok(None));
-}
+        // Act
+        let state = hostile.state();
+        let copied = hostile.copied();
 
-/// Covers DEBUGRUN-125 with DEBUGRUN-026: 10,000 exceptions, each inside the one before, in a message of less than 2 MB. The window opens and says a line for
-/// each, and the session goes on.
-#[test]
-fn run_when_exceptions_are_nested_ten_thousand_deep_should_say_a_line_for_each() {
-    // Act
-    let wrong = wrong_with_nested(10_000);
-
-    // Assert
-    assert_eq!(wrong, Ok(None));
+        // Assert
+        assert_eq!(hostile.session_state(), "paused", "{levels} levels: {}", hostile.read("debug.session"));
+        let reason = text_in(&state, "reason");
+        assert!(reason.to_lowercase().contains("too many exceptions"), "{levels} levels: {state}");
+        assert_eq!((state.get("isWindowOpen"), state.get("type"), copied.is_ok_and(|text| text.contains(&reason))), (Some(&json!(true)), None, true));
+        assert!(hostile.drawn_size().is_some(), "{levels} levels: the window is not drawn");
+        go_on_answering(debugger, unhandled(&details("Shop.CartException", "empty", "Shop.App", "", &[])));
+        assert!(hostile.steps_to("Shop.CartException"), "{levels} levels: {} {}", hostile.state(), hostile.read("debug.session"));
+        assert!(hostile.runs_on(), "{levels} levels: {}", hostile.read("debug.session"));
+    }
 }
