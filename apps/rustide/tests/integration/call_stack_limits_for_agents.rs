@@ -16,7 +16,7 @@ use crate::{
     call_stack_limits_shell::{
         COPY, CallStackLimitsShell, FRAMES, SELECT_ROW, SET_CURRENT, SWITCH, WINDOW, beginning, frame_at, frames_in, numbers, tells_of_a_hidden_frame,
     },
-    debug_limits_shell::{AGENT, OUTSIDE, OUTSIDE_LINE, failure, whole_spellings},
+    debug_limits_shell::{AGENT, MISSING, OUTSIDE, OUTSIDE_LINE, failure, whole_spellings},
 };
 
 /// What the clipboard holds before an agent does something.
@@ -130,6 +130,49 @@ fn states_when_the_current_frame_is_outside_should_not_tell_an_agent_that_it_is(
     }
 }
 
+/// Covers DEBUGRUN-117 with DEBUGRUN-041 and DEBUGRUN-044 (what keeps the file from being opened is told in the status bar): the file of a frame outside the
+/// folders of an agent is gone. The person chooses the frame, or the program pauses in it. The status bar gives the agent neither the name of the file nor its
+/// folder, and so not that the current frame is one that is left out.
+#[test]
+fn status_bar_when_the_file_of_the_current_frame_outside_is_gone_should_not_name_it_to_an_agent() {
+    let mut told = Vec::new();
+    for is_newest in [false, true] {
+        // Arrange
+        let paused = CallStackLimitsShell::new().expect("the program pauses");
+        let gone = paused.frame("Walrus.Dive()", &format!("elsewhere/{MISSING}"), OUTSIDE_LINE);
+        let inside = paused.frame("Harbor.Nail()", "work/Pier.cs", 6);
+        let is_named = |status: &str| status.contains(MISSING);
+
+        // Act
+        let has_paused = paused.pause_in(if is_newest { vec![gone, inside] } else { vec![inside, gone] });
+        if !is_newest {
+            paused.shell.run_as_a_person(SET_CURRENT, &[("frame", "2")]);
+        }
+        let is_said = paused.wait_until(|waiting| is_named(&waiting.shell.state("shell.status-bar").to_string()));
+        let status = paused.status_for_an_agent();
+
+        // Assert
+        assert_eq!((has_paused, is_said), (Ok(()), true), "newest: {is_newest}: {}", paused.shell.state("shell.status-bar"));
+        if is_named(&status) || tells_of_a_hidden_frame(&json!(status)) {
+            told.push(format!("newest: {is_newest}: {status}"));
+        }
+    }
+    assert!(told.is_empty(), "what the status bar tells an agent:\n{}", told.join("\n"));
+}
+/// Covers DEBUGRUN-117 with AGENTS.md rule 63: a link that led inside at one pause leads outside at the next. Where the path leads is found out again then, and
+/// the agent is not told of the frame.
+#[test]
+fn frames_when_a_link_was_turned_outside_before_a_pause_should_leave_out_what_is_behind_it() {
+    // Arrange
+    let paused = paused_with_a_link_that_was_turned().expect("the program pauses");
+
+    // Act
+    paused.pause().expect("the program pauses");
+    let is_left_out = paused.wait_until(|waiting| numbers(&waiting.shell.state_for(AGENT, FRAMES)) == [1]);
+
+    // Assert
+    assert!(is_left_out, "{}", paused.shell.state_for(AGENT, FRAMES));
+}
 /// Covers DEBUGRUN-117: the program pauses in a frame outside the folders of an agent, which is the newest and the current one, and the person closes its
 /// document. Neither state of the Call Stack, nor the status bar, nor the session tells the agent of it.
 #[test]
