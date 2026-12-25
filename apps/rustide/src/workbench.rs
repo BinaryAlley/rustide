@@ -12,6 +12,7 @@ use rustide_build::{BuildOptions, register_build};
 use rustide_containers_window::register_containers_window;
 use rustide_csharp::register_csharp;
 use rustide_debug_adapter::{AdapterConnection, DebugAdapterError};
+use rustide_diagnostic_tools_window::register_diagnostic_tools_window;
 use rustide_editor_view::{register_symbol_results_window, register_text_editor};
 use rustide_error_list_window::register_error_list_window;
 use rustide_exception_settings_window::register_exception_settings_window;
@@ -126,6 +127,8 @@ impl Workbench {
         register_breakpoints(app, &solution, &documents, &docking, configuration_folder)?;
         register_exception_settings_window(app, &docking)?;
         register_variables_windows(app, &documents, &docking)?;
+        // Nothing gives it numbers yet, and it says so.
+        register_diagnostic_tools_window(app, &docking)?;
         register_test_explorer(app, &solution, &docking, TestExplorerOptions::new(host_options))?;
         let find_in_files = FindInFiles::create(&solution, &documents, app)?;
         register_find_windows(&find_in_files, &docking, app)?;

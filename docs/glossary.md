@@ -490,6 +490,12 @@ this list (see `docs/technical/templates/RustConventions.md`).
   whoever owns the session brings back to it.
 - **Step**: letting the paused program run to the next statement (`DebugStepKind`): into a method that the statement
   calls, over it, or out of the current method. A step ends in a pause. It is not a session step.
+- **Session time**: how long the debugged program has run (`SessionTime`). It stands still while the program is paused, so
+  the time line of Diagnostic Tools has no gaps for pauses.
+- **Stretch**: the time that the program ran between two pauses (`RunStretch`), drawn as a bar. The pause at its end
+  gives it its name and its color.
+- **Diagnostic event**: something that Diagnostic Tools lists at its session time: a pause, an exception or an output
+  (`SessionEvent`).
 
 ## Tests
 

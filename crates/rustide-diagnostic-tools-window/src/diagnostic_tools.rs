@@ -1,0 +1,541 @@
+//! The [`DiagnosticTools`] type.
+
+use std::{collections::HashSet, time::Duration};
+
+use gpui::{Context, Subscription};
+use rustide_user_interface::{ListSelection, SelectionChange, SettingsRegistry};
+
+use crate::{
+    collection_marks::CollectionMarks,
+    diagnostic_tool::DiagnosticTool,
+    event_log::EventLog,
+    event_rows::{EventRowKey, EventRows},
+    graph_kind::GraphKind,
+    pause::{Pause, PauseKind, Resumption},
+    run_stretches::{RunStretch, RunStretches},
+    session_event::{EventKind, FilterKind, NewEvent, SessionEvent},
+    session_time::SessionTime,
+    time_span::TimeSpan,
+    time_view::TimeView,
+    value_series::ValueSeries,
+};
+
+/// The kilobytes of a megabyte.
+const MEGABYTE: f64 = 1_024.0;
+
+/// The largest value of a scale until something is measured, and always that of the processor (DIAGTOOLS-042, DIAGTOOLS-045).
+const FIRST_SCALE: f64 = 100.0;
+
+/// How far a session has come.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CollectionStatus {
+    /// There was none yet.
+    NotStarted,
+    /// The program runs.
+    Running,
+    /// The program is paused.
+    Paused,
+    /// The session is over, and its data is kept.
+    Ended,
+}
+
+/// What a tool has measured.
+#[derive(Debug)]
+pub(crate) struct Measurement {
+    /// The values.
+    pub(crate) values: ValueSeries,
+    /// Whether the tool is part of the session.
+    pub(crate) is_collected: bool,
+    /// Why it cannot collect, when it cannot.
+    pub(crate) problem: Option<String>,
+}
+
+/// What Diagnostic Tools has collected in the last debugging session, and which part of it is looked at. It works without a window.
+///
+/// It does not know where the numbers come from. Whoever measures calls [`Self::begin_session`], then the other functions as things happen, each with the time
+/// that the program has run in this session, and [`Self::end_session`]. Outside a session they change nothing. A time that is earlier than the last one counts
+/// as that one. Each call costs the same however long the session is, so all of them can be made on the UI thread.
+#[derive(Debug)]
+pub struct DiagnosticTools {
+    /// How far the session has come.
+    status: CollectionStatus,
+    /// How long the program has run in the session.
+    now: SessionTime,
+    /// The memory in megabytes.
+    memory: Measurement,
+    /// The share of all processors in percent.
+    processor: Measurement,
+    /// The garbage collections.
+    collections: CollectionMarks,
+    /// The stretches that the program ran.
+    stretches: RunStretches,
+    /// When the program went on last, in whichever way.
+    ran_from: SessionTime,
+    /// When it went on last with Continue, where the selection of a pause begins.
+    continued_from: SessionTime,
+    /// The events.
+    events: EventLog,
+    /// The number of the pause that the program stands at.
+    present_event: Option<u64>,
+    /// The number of the selected event.
+    selected_event: Option<u64>,
+    /// The rows of the selected event.
+    selected_rows: ListSelection<EventRows>,
+    /// What is searched for in the events.
+    search: String,
+    /// Counts the changes of the rows, so that the window makes them anew only then.
+    rows_revision: u64,
+    /// The part of the session in view.
+    view: TimeView,
+    /// The selected stretch.
+    selection: Option<TimeSpan>,
+    /// Whether a pause has selected it, and not the user.
+    is_selected_by_pause: bool,
+    /// The graphs that are folded away.
+    folded: HashSet<GraphKind>,
+    /// The subscription to the settings.
+    _subscription: Subscription,
+}
+
+impl Measurement {
+    /// Returns one without values, of a tool that is part of the session if `is_collected`.
+    fn new(is_collected: bool) -> Self {
+        Self { values: ValueSeries::default(), is_collected, problem: None }
+    }
+}
+
+/// What the measuring and the debugger tell.
+impl DiagnosticTools {
+    /// Creates it before the first session.
+    pub(crate) fn new(context: &mut Context<'_, Self>) -> Self {
+        Self {
+            status: CollectionStatus::NotStarted,
+            now: SessionTime::default(),
+            memory: Measurement::new(false),
+            processor: Measurement::new(false),
+            collections: CollectionMarks::default(),
+            stretches: RunStretches::default(),
+            ran_from: SessionTime::default(),
+            continued_from: SessionTime::default(),
+            events: EventLog::default(),
+            present_event: None,
+            selected_event: None,
+            selected_rows: ListSelection::default(),
+            search: String::new(),
+            rows_revision: 0,
+            view: TimeView::default(),
+            selection: None,
+            is_selected_by_pause: false,
+            folded: HashSet::new(),
+            // Which tools are chosen shows in the window.
+            _subscription: context.observe_global::<SettingsRegistry>(|_, settings_context| settings_context.notify()),
+        }
+    }
+
+    /// Begins a session: the data of the one before is dropped, and the time begins at 0 (DIAGTOOLS-020, DIAGTOOLS-102). Afterwards [`Self::collects`] tells
+    /// what to measure.
+    pub fn begin_session(&mut self, context: &mut Context<'_, Self>) {
+        self.status = CollectionStatus::Running;
+        self.now = SessionTime::default();
+        self.memory = Measurement::new(DiagnosticTool::MemoryUsage.is_chosen(context));
+        self.processor = Measurement::new(DiagnosticTool::CpuUsage.is_chosen(context));
+        self.collections = CollectionMarks::default();
+        self.stretches = RunStretches::default();
+        self.ran_from = SessionTime::default();
+        self.continued_from = SessionTime::default();
+        self.events = EventLog::default();
+        self.events.search(&self.search);
+        self.present_event = None;
+        self.view.reset(self.now);
+        self.selection = None;
+        self.select_no_event();
+        self.changed_rows(context);
+    }
+
+    /// Returns whether the session collects what `tool` measures, which the user chose before it began.
+    pub const fn collects(&self, tool: DiagnosticTool) -> bool {
+        match tool {
+            DiagnosticTool::CpuUsage => self.processor.is_collected,
+            DiagnosticTool::MemoryUsage => self.memory.is_collected,
+        }
+    }
+
+    /// Says that the program has run for `time`, also when nothing was measured then. The line with the session time follows this (DIAGTOOLS-015).
+    pub fn advance(&mut self, time: Duration, context: &mut Context<'_, Self>) {
+        if self.reach(time).is_some() {
+            context.notify();
+        }
+    }
+
+    /// Adds that the process had `bytes` of private memory at `time` (DIAGTOOLS-041).
+    pub fn add_memory(&mut self, time: Duration, bytes: u64, context: &mut Context<'_, Self>) {
+        let Some(now) = self.reach(time).filter(|_| self.memory.is_collected) else { return };
+        let kilobytes = u32::try_from(bytes / 1_024).unwrap_or(u32::MAX);
+        self.memory.values.push(now, f64::from(kilobytes) / MEGABYTE);
+        context.notify();
+    }
+
+    /// Adds that the program used `percent` of all processors together at `time` (DIAGTOOLS-045).
+    pub fn add_processor_share(&mut self, time: Duration, percent: f64, context: &mut Context<'_, Self>) {
+        let Some(now) = self.reach(time).filter(|_| self.processor.is_collected) else { return };
+        // Rounding of the measured times can give a little more than all.
+        self.processor.values.push(now, percent.min(FIRST_SCALE));
+        context.notify();
+    }
+
+    /// Adds a garbage collection of `generation` at `time` (DIAGTOOLS-043).
+    pub fn add_collection(&mut self, time: Duration, generation: u8, context: &mut Context<'_, Self>) {
+        let Some(now) = self.reach(time).filter(|_| self.memory.is_collected) else { return };
+        self.collections.push(now, generation);
+        context.notify();
+    }
+
+    /// Says that the program has paused at `time`. What it ran since the last Continue is selected (DIAGTOOLS-033, DIAGTOOLS-050).
+    pub fn pause(&mut self, time: Duration, pause: Pause, context: &mut Context<'_, Self>) {
+        let Some(now) = self.reach(time) else { return };
+        self.status = CollectionStatus::Paused;
+        let span = TimeSpan::new(self.ran_from, now);
+        let Pause { kind, place, thread } = pause;
+        let event = NewEvent { kind: EventKind::Pause(kind), time: now, duration: Some(span.length()), place: place.clone(), thread, text: String::new() };
+        let number = self.events.push(event);
+        self.stretches.push(RunStretch { span, event: number, kind, place });
+        self.ran_from = now;
+        self.present_event = Some(number);
+        let selected = TimeSpan::new(self.continued_from, now);
+        if selected.length() > 0.0 {
+            self.selection = Some(selected);
+            self.is_selected_by_pause = true;
+            self.view.make_room_for(selected);
+        }
+        self.changed_rows(context);
+    }
+
+    /// Says that the paused program goes on. After Continue the view follows again, unless the user selected something (DIAGTOOLS-133).
+    pub fn go_on(&mut self, resumption: Resumption, context: &mut Context<'_, Self>) {
+        if self.status != CollectionStatus::Paused {
+            return;
+        }
+        self.status = CollectionStatus::Running;
+        self.present_event = None;
+        self.ran_from = self.now;
+        if resumption == Resumption::Continue {
+            self.continued_from = self.now;
+            if self.is_selected_by_pause && self.selection.take().is_some() {
+                self.view.follow(self.now);
+            }
+        }
+        self.changed_rows(context);
+    }
+
+    /// Adds an exception that the program threw at `time` in `thread` without pausing. `text` is its type and its message (DIAGTOOLS-073).
+    pub fn add_exception(&mut self, time: Duration, thread: Option<u64>, text: &str, context: &mut Context<'_, Self>) {
+        self.add_event(EventKind::Exception, time, thread, text, context);
+    }
+
+    /// Adds `text` that the program wrote at `time` in `thread` (DIAGTOOLS-073).
+    pub fn add_output(&mut self, time: Duration, thread: Option<u64>, text: &str, context: &mut Context<'_, Self>) {
+        self.add_event(EventKind::Output, time, thread, text, context);
+    }
+
+    /// Ends the session. Its data stays, and all of it is in view (DIAGTOOLS-100).
+    pub fn end_session(&mut self, context: &mut Context<'_, Self>) {
+        if self.is_in_session() {
+            self.status = CollectionStatus::Ended;
+            self.present_event = None;
+            self.view.show_whole(self.now);
+            self.changed_rows(context);
+        }
+    }
+
+    /// Says that `tool` cannot collect in this session, and why in one sentence, which stands in place of its graph (DIAGTOOLS-008).
+    pub fn cannot_collect(&mut self, tool: DiagnosticTool, reason: &str, context: &mut Context<'_, Self>) {
+        let measurement = match tool {
+            DiagnosticTool::CpuUsage => &mut self.processor,
+            DiagnosticTool::MemoryUsage => &mut self.memory,
+        };
+        measurement.problem = Some(reason.to_owned());
+        context.notify();
+    }
+
+    /// Takes note that the program has run for `time`, and returns the present, or `None` outside a session.
+    fn reach(&mut self, time: Duration) -> Option<SessionTime> {
+        if !self.is_in_session() {
+            return None;
+        }
+        self.now = self.now.later_of(time.into());
+        self.view.advance(self.now);
+        Some(self.now)
+    }
+
+    /// Adds an event that is no pause.
+    fn add_event(&mut self, kind: EventKind, time: Duration, thread: Option<u64>, text: &str, context: &mut Context<'_, Self>) {
+        let Some(now) = self.reach(time) else { return };
+        self.events.push(NewEvent { kind, time: now, duration: None, place: None, thread, text: text.to_owned() });
+        self.changed_rows(context);
+    }
+}
+
+/// What the commands do.
+impl DiagnosticTools {
+    /// Halves the time in the view (DIAGTOOLS-026).
+    pub(crate) fn zoom_in(&mut self, context: &mut Context<'_, Self>) {
+        self.view.zoom_in();
+        context.notify();
+    }
+
+    /// Doubles the time in the view (DIAGTOOLS-026).
+    pub(crate) fn zoom_out(&mut self, context: &mut Context<'_, Self>) {
+        self.view.zoom_out(self.now, self.selection.is_some());
+        context.notify();
+    }
+
+    /// Drops the selection and shows the present at the first scale (DIAGTOOLS-027), or the whole session after its end (DIAGTOOLS-138).
+    pub(crate) fn reset_view(&mut self, context: &mut Context<'_, Self>) {
+        self.selection = None;
+        if self.status == CollectionStatus::Ended {
+            self.view.show_whole(self.now);
+        } else {
+            self.view.reset(self.now);
+        }
+        self.changed_rows(context);
+    }
+
+    /// Fills the view with the selection (DIAGTOOLS-028).
+    pub(crate) fn zoom_to_selection(&mut self, context: &mut Context<'_, Self>) {
+        if let Some(selection) = self.selection {
+            self.view.show(selection);
+            context.notify();
+        }
+    }
+
+    /// Selects what of `stretch` lies in the session, and lets the view stand still (DIAGTOOLS-030, DIAGTOOLS-032).
+    ///
+    /// # Errors
+    ///
+    /// Returns that nothing of the session lies in it.
+    pub(crate) fn select_time(&mut self, stretch: TimeSpan, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let selected = TimeSpan::new(stretch.start().earlier_of(self.now), stretch.end().earlier_of(self.now));
+        if selected.length() <= 0.0 {
+            return Err("No time of the session lies between start and end.".to_owned());
+        }
+        self.selection = Some(selected);
+        self.is_selected_by_pause = false;
+        self.view.stand_still();
+        self.changed_rows(context);
+        Ok(())
+    }
+
+    /// Puts `time` at the left edge of the view (DIAGTOOLS-025).
+    pub(crate) fn scroll_to(&mut self, time: SessionTime, context: &mut Context<'_, Self>) {
+        self.view.scroll_to(time, self.now, self.selection.is_some());
+        context.notify();
+    }
+
+    /// Folds `graph` away, or unfolds it (DIAGTOOLS-040).
+    pub(crate) fn toggle_graph(&mut self, graph: GraphKind, context: &mut Context<'_, Self>) {
+        if !self.folded.remove(&graph) {
+            self.folded.insert(graph);
+        }
+        context.notify();
+    }
+
+    /// Selects the event `number` (DIAGTOOLS-072).
+    ///
+    /// # Errors
+    ///
+    /// Returns that there is no such event.
+    pub(crate) fn select_event(&mut self, number: u64, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let event = self.events.event(number).ok_or_else(|| format!("There is no event {number}."))?;
+        let has_link = event.place().is_some();
+        let rows = EventRows::default();
+        // The rows with the link come later, but selecting single rows needs none. The event itself is selected last, so that the keys go on from it.
+        if has_link {
+            drop(self.selected_rows.select(&rows, EventRowKey::Link(number), SelectionChange::Only));
+            drop(self.selected_rows.select(&rows, EventRowKey::Event(number), SelectionChange::Toggle));
+        } else {
+            drop(self.selected_rows.select(&rows, EventRowKey::Event(number), SelectionChange::Only));
+        }
+        self.selected_event = Some(number);
+        self.changed_rows(context);
+        Ok(())
+    }
+
+    /// Selects the stretch that the event `number` ended, and that event (DIAGTOOLS-052).
+    ///
+    /// # Errors
+    ///
+    /// Returns that no stretch ended with such an event, or that it took no time.
+    pub(crate) fn select_stretch(&mut self, number: u64, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let span = self.stretches.of_event(number).ok_or_else(|| format!("No stretch that the program ran ended with an event {number}."))?.span;
+        self.select_time(span, context)?;
+        self.select_event(number, context)
+    }
+
+    /// Shows or hides the events of `kind` (DIAGTOOLS-074).
+    ///
+    /// # Errors
+    ///
+    /// Returns that there are no events of that kind.
+    pub(crate) fn toggle_event_kind(&mut self, kind: &str, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let found = self.events.kinds().map(|(present, _, _)| present).find(|present| present.name() == kind);
+        self.events.toggle_kind(found.ok_or_else(|| format!("There are no events of a kind \"{kind}\" that can be filtered."))?);
+        self.changed_rows(context);
+        Ok(())
+    }
+
+    /// Lists only the events that have `text` (DIAGTOOLS-075).
+    pub(crate) fn search_events(&mut self, text: &str, context: &mut Context<'_, Self>) {
+        text.clone_into(&mut self.search);
+        self.events.search(text);
+        self.changed_rows(context);
+    }
+
+    /// Takes note that the graphs are `width` pixels wide.
+    pub(crate) fn set_width(&mut self, width: f64, context: &mut Context<'_, Self>) {
+        if (self.view.width() - width).abs() > 0.5 {
+            self.view.set_width(width, self.now);
+            context.notify();
+        }
+    }
+
+    /// Selects no event.
+    fn select_no_event(&mut self) {
+        self.selected_event = None;
+        drop(self.selected_rows.clear());
+    }
+
+    /// Takes note that other events are listed than before.
+    fn changed_rows(&mut self, context: &mut Context<'_, Self>) {
+        self.rows_revision = self.rows_revision.wrapping_add(1);
+        context.notify();
+    }
+}
+
+/// What the window and the states read.
+impl DiagnosticTools {
+    /// Returns how far the session has come.
+    pub(crate) const fn status(&self) -> CollectionStatus {
+        self.status
+    }
+
+    /// Returns whether a session goes on.
+    pub(crate) fn is_in_session(&self) -> bool {
+        matches!(self.status, CollectionStatus::Running | CollectionStatus::Paused)
+    }
+
+    /// Returns how long the program has run.
+    pub(crate) const fn now(&self) -> SessionTime {
+        self.now
+    }
+
+    /// Returns the part of the session in view.
+    pub(crate) const fn view(&self) -> &TimeView {
+        &self.view
+    }
+
+    /// Returns the selected stretch.
+    pub(crate) const fn selection(&self) -> Option<TimeSpan> {
+        self.selection
+    }
+
+    /// Returns what was measured for `graph`, which is nothing for the track with the events.
+    pub(crate) const fn measurement(&self, graph: GraphKind) -> Option<&Measurement> {
+        match graph {
+            GraphKind::Events => None,
+            GraphKind::Memory => Some(&self.memory),
+            GraphKind::Processor => Some(&self.processor),
+        }
+    }
+
+    /// Returns the largest value of the scale of `graph`: a tenth more than the largest value of the memory, and always 100 for the processor
+    /// (DIAGTOOLS-042, DIAGTOOLS-045).
+    pub(crate) fn scale(&self, graph: GraphKind) -> f64 {
+        let largest = self.memory.values.largest().filter(|_| graph == GraphKind::Memory);
+        largest.map_or(FIRST_SCALE, |value| (value * 11.0 / 10.0).round().max(1.0))
+    }
+
+    /// Returns the graphs that the session has.
+    pub(crate) fn graphs(&self) -> impl Iterator<Item = GraphKind> {
+        GraphKind::ALL.into_iter().filter(|graph| self.measurement(*graph).is_none_or(|measurement| measurement.is_collected))
+    }
+
+    /// Returns whether `graph` is folded away.
+    pub(crate) fn is_folded(&self, graph: GraphKind) -> bool {
+        self.folded.contains(&graph)
+    }
+
+    /// Returns the garbage collections.
+    pub(crate) const fn collections(&self) -> &CollectionMarks {
+        &self.collections
+    }
+
+    /// Returns the stretches that the program ran.
+    pub(crate) const fn stretches(&self) -> &RunStretches {
+        &self.stretches
+    }
+
+    /// Returns the events.
+    pub(crate) const fn events(&self) -> &EventLog {
+        &self.events
+    }
+
+    /// Returns the events to list, as rows.
+    pub(crate) fn event_rows(&self) -> EventRows {
+        self.events.rows(self.selection, self.selected_event).with_present(self.present_event)
+    }
+
+    /// Returns a number that is another one whenever other rows are listed.
+    pub(crate) const fn rows_revision(&self) -> u64 {
+        self.rows_revision
+    }
+
+    /// Returns the number of the pause that the program stands at.
+    pub(crate) const fn present_event(&self) -> Option<u64> {
+        self.present_event
+    }
+
+    /// Returns the number of the selected event.
+    pub(crate) const fn selected_event_number(&self) -> Option<u64> {
+        self.selected_event
+    }
+
+    /// Returns the selected event.
+    pub(crate) fn selected_event(&self) -> Option<&SessionEvent> {
+        self.events.event(self.selected_event?)
+    }
+
+    /// Returns which rows are selected.
+    pub(crate) const fn selected_rows(&self) -> &ListSelection<EventRows> {
+        &self.selected_rows
+    }
+
+    /// Returns what is searched for in the events.
+    pub(crate) fn search(&self) -> &str {
+        &self.search
+    }
+
+    /// Returns whether Reset View changes anything (DIAGTOOLS-012, DIAGTOOLS-138).
+    pub(crate) fn can_reset_view(&self) -> bool {
+        let is_reset = match self.status {
+            CollectionStatus::NotStarted => return false,
+            CollectionStatus::Ended => self.view.is_whole(),
+            CollectionStatus::Running | CollectionStatus::Paused => self.view.is_following() && self.view.is_at_first_scale(),
+        };
+        self.selection.is_some() || !is_reset
+    }
+
+    /// Returns whether the user chose other tools than those of the session that goes on (DIAGTOOLS-016).
+    pub(crate) fn has_other_tools_chosen(&self, [cpu_usage, memory_usage]: [bool; 2]) -> bool {
+        self.is_in_session() && (cpu_usage != self.processor.is_collected || memory_usage != self.memory.is_collected)
+    }
+
+    /// Returns what the filter's menu shows: each kind that has events, how many, and whether they are listed.
+    pub(crate) fn event_kinds(&self) -> impl Iterator<Item = (FilterKind, usize, bool)> {
+        self.events.kinds()
+    }
+
+    /// Returns why the pause at the end of `stretch` happened, as the window calls it.
+    pub(crate) const fn pause_label(stretch: &RunStretch) -> &'static str {
+        PauseKind::label(stretch.kind)
+    }
+}

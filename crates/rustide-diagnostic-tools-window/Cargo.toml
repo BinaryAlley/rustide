@@ -1,0 +1,30 @@
+[package]
+name = "rustide-diagnostic-tools-window"
+description = "The Diagnostic Tools window: the memory, the garbage collections and the use of the processor of a debugged program on one time line, with its pauses."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+autotests = false
+
+[dependencies]
+gpui.workspace = true
+rustide-commands.workspace = true
+rustide-theme.workspace = true
+rustide-user-interface.workspace = true
+rustide-workspace.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+proptest.workspace = true
+rustide-text.workspace = true
+
+[[test]]
+name = "integration"
+path = "tests/integration/main.rs"
+
+[lints]
+workspace = true

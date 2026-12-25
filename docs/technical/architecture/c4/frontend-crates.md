@@ -15,6 +15,7 @@ flowchart TB
         error_list_window["rustide-error-list-window<br/><i>Error List tool window</i>"]
         exception_settings_window["rustide-exception-settings-window<br/><i>Exception Settings tool window</i>"]
         variables_window["rustide-variables-window<br/><i>Locals and Autos tool windows</i>"]
+        diagnostic_tools_window["rustide-diagnostic-tools-window<br/><i>Diagnostic Tools tool window</i>"]
         output_window["rustide-output-window<br/><i>Output tool window</i>"]
         csharp["rustide-csharp<br/><i>C# language: grammar, coloring, language service</i>"]
     end
@@ -64,6 +65,11 @@ flowchart TB
     variables_window --> theme
     variables_window --> debug_adapter
     variables_window --> text
+    rustide --> diagnostic_tools_window
+    diagnostic_tools_window --> user_interface
+    diagnostic_tools_window --> workspace
+    diagnostic_tools_window --> commands
+    diagnostic_tools_window --> theme
     rustide --> output_window
     output_window --> user_interface
     output_window --> workspace
