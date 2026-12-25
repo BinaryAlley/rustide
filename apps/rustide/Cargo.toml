@@ -33,6 +33,7 @@ rustide-editor-view.workspace = true
 rustide-error-list-window.workspace = true
 rustide-exception-settings-window.workspace = true
 rustide-find-in-files.workspace = true
+rustide-memory-profiler-window.workspace = true
 rustide-output-window.workspace = true
 rustide-git.workspace = true
 rustide-platform.workspace = true

@@ -17,6 +17,7 @@ flowchart TB
         exception_settings_window["rustide-exception-settings-window<br/><i>Exception Settings tool window</i>"]
         variables_window["rustide-variables-window<br/><i>Locals and Autos tool windows</i>"]
         diagnostic_tools_window["rustide-diagnostic-tools-window<br/><i>Diagnostic Tools tool window</i>"]
+        memory_profiler_window["rustide-memory-profiler-window<br/><i>Memory Profiler document</i>"]
         output_window["rustide-output-window<br/><i>Output tool window</i>"]
         csharp["rustide-csharp<br/><i>C# language: grammar, coloring, language service</i>"]
     end
@@ -83,6 +84,13 @@ flowchart TB
     diagnostic_tools_window --> debug_adapter
     diagnostic_tools_window --> process_diagnostics
     diagnostic_tools_window --> platform
+    rustide --> memory_profiler_window
+    memory_profiler_window --> user_interface
+    memory_profiler_window --> workspace
+    memory_profiler_window --> commands
+    memory_profiler_window --> theme
+    memory_profiler_window --> process_diagnostics
+    memory_profiler_window --> heap_snapshot
     rustide --> output_window
     output_window --> user_interface
     output_window --> workspace

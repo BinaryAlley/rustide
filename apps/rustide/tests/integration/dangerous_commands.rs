@@ -189,6 +189,7 @@ const HARMLESS: &[&str] = &[
     "containers.show-volumes",
     "containers.toggle-group",
     "containers.toggle-log-stream",
+    "debug.memory-profiler",
     "diagnostic-tools.close-information",
     "diagnostic-tools.close-menu",
     "diagnostic-tools.go-to-source",

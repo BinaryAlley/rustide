@@ -57,6 +57,7 @@ mod mcp_pages;
 mod mcp_reading_permissions;
 mod mcp_shell;
 mod mcp_unseen_permissions;
+mod memory_profiler_over_mcp;
 mod menus_in_context;
 mod messages_and_entries;
 mod missing_files;

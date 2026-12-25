@@ -19,6 +19,7 @@ use rustide_error_list_window::register_error_list_window;
 use rustide_exception_settings_window::register_exception_settings_window;
 use rustide_find_in_files::{FindInFiles, register_find_windows};
 use rustide_git::{GitService, GitServiceOptions, register_git_changes_window, register_git_repository_window};
+use rustide_memory_profiler_window::{MemoryProfilerService, register_memory_profiler};
 use rustide_output_window::OutputWindow;
 use rustide_platform::{system_code_page, windows_bring_an_icon};
 use rustide_quick_find::{register_quick_find, register_quick_find_options};
@@ -34,7 +35,7 @@ use rustide_user_interface::{
     register_recovery_page, register_shell_commands, register_shell_states, register_unfinished_saves,
 };
 use rustide_variables_window::register_variables_windows;
-use rustide_workspace::{HostLaunchOptions, LanguageHostClient};
+use rustide_workspace::{HostLaunchOptions, LanguageHostClient, MemoryProfiler};
 
 use crate::{agent_access::follow_mcp_switch, announced_options::announce_options, taskbar_connection::connect_taskbar_button};
 
@@ -57,6 +58,8 @@ pub struct Workbench {
     pub documents: Entity<DocumentWell>,
     /// The Git repository of the open solution.
     pub git: Entity<GitService>,
+    /// The documents of the Memory Profiler.
+    pub memory_profiler: Entity<MemoryProfilerService>,
 }
 
 impl Workbench {
@@ -135,6 +138,7 @@ impl Workbench {
         register_variables_windows(app, &documents, &docking)?;
         // It follows the debugging sessions by itself.
         register_diagnostic_tools_window(app, &docking)?;
+        let memory_profiler = register_memory_profiler(app, &documents, || MemoryProfiler::start(env::temp_dir()))?;
         register_test_explorer(app, &solution, &docking, TestExplorerOptions::new(host_options))?;
         let find_in_files = FindInFiles::create(&solution, &documents, app)?;
         register_find_windows(&find_in_files, &docking, app)?;
@@ -146,7 +150,7 @@ impl Workbench {
         register_containers_window(app, &docking)?;
         let bound = install_key_bindings(app);
         tracing::debug!(bound, "key bindings installed");
-        Ok(Self { solution, explorer, docking, documents, git })
+        Ok(Self { solution, explorer, docking, documents, git, memory_profiler })
     }
 }
 
@@ -177,6 +181,7 @@ pub fn start_desktop(
     WindowLayout::follow(app, &workbench.docking);
     SolutionDocuments::start(app, &workbench.solution, &workbench.documents);
     UnsavedWork::start(app, &workbench.solution, &workbench.documents);
+    workbench.memory_profiler.read(app).start();
     let layout_loaded = WindowLayout::loaded(app);
     // Read while the layout is, so that the main window hardly ever waits for it.
     let icon_loaded = if windows_bring_an_icon() { ProgramIcon::load(app, assets_folder()) } else { Task::ready(()) };

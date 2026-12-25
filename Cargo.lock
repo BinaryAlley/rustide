@@ -4766,6 +4766,7 @@ dependencies = [
  "rustide-git",
  "rustide-host-protocol",
  "rustide-language",
+ "rustide-memory-profiler-window",
  "rustide-output-window",
  "rustide-platform",
  "rustide-quick-find",
@@ -5128,6 +5129,18 @@ dependencies = [
  "rustide-testkit",
  "rustide-text",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "rustide-memory-profiler-window"
+version = "0.0.0"
+dependencies = [
+ "gpui",
+ "rustide-commands",
+ "rustide-theme",
+ "rustide-user-interface",
+ "rustide-workspace",
+ "serde_json",
 ]
 
 [[package]]

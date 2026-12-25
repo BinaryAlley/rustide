@@ -23,6 +23,7 @@ members = [
     "crates/rustide-heap-snapshot",
     "crates/rustide-host-protocol",
     "crates/rustide-language",
+    "crates/rustide-memory-profiler-window",
     "crates/rustide-output-window",
     "crates/rustide-platform",
     "crates/rustide-process-diagnostics",
@@ -104,6 +105,7 @@ rustide-find-in-files = { path = "crates/rustide-find-in-files" }
 rustide-git = { path = "crates/rustide-git" }
 rustide-heap-snapshot = { path = "crates/rustide-heap-snapshot" }
 rustide-host-protocol = { path = "crates/rustide-host-protocol" }
+rustide-memory-profiler-window = { path = "crates/rustide-memory-profiler-window" }
 rustide-output-window = { path = "crates/rustide-output-window" }
 rustide-platform = { path = "crates/rustide-platform" }
 rustide-process-diagnostics = { path = "crates/rustide-process-diagnostics" }
