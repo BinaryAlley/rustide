@@ -10,7 +10,7 @@ use std::{
 use rustide_host_protocol::{PROTOCOL_VERSION, ProtocolError};
 use rustide_text::TextError;
 
-use crate::{DebugSessionState, FailureReason};
+use crate::{DebugSessionState, EvaluationRefusal, FailureReason};
 
 /// Why opening or loading a solution failed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -49,6 +49,9 @@ pub enum WorkspaceError {
         /// What went wrong, with the host's own message where it gave one.
         reason: String,
     },
+    /// The projects may not be evaluated by whoever is behind it (MCPOPTIONS-066).
+    #[error(transparent)]
+    NotCleared(#[from] EvaluationRefusal),
 }
 
 impl From<HostMessageError> for WorkspaceError {

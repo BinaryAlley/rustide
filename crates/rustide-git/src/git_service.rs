@@ -15,9 +15,10 @@ use rustide_commands::{Command, CommandArguments, CommandError, CommandId, Comma
 use rustide_platform::{FolderDepth, FolderWatch, FolderWatchEvents};
 use rustide_user_interface::{
     AgentPermissions, BackgroundDrop, CHANGE_CLOSED_FILES, ClosedFolder, ClosedFolders, CommandAgentNeeds, CommandDispatcher, CommandHandler, CommandRunCheck,
-    DocumentEntry, DocumentWell, ExitWork, FileAccess, GIT_FOLDER_REFUSAL, MaybeStartingCommandHandler, OutputService, Question, QuestionId, QuestionService,
-    RUN_PROGRAMS, RecentSolutions, RenamedFiles, SaveProblem, SavePurpose, Setting, SettingsRegistry, SolutionService, StatePart, StateRegistry, StatusMessage,
-    ToolbarButtonBounds, agent_refusal, drop_in_background, follow_changed_files, refresh_main_window_overlays, register_exit_work, save_documents,
+    DocumentEntry, DocumentWell, Evaluations, ExitWork, FileAccess, GIT_FOLDER_REFUSAL, MaybeStartingCommandHandler, OutputService, Question, QuestionId,
+    QuestionService, RUN_PROGRAMS, RecentSolutions, RenamedFiles, SaveProblem, SavePurpose, Setting, SettingsRegistry, SolutionService, StatePart,
+    StateRegistry, StatusMessage, ToolbarButtonBounds, agent_refusal, drop_in_background, follow_changed_files, refresh_main_window_overlays,
+    register_exit_work, save_documents,
 };
 use rustide_workspace::{OutputEntry, OutputText};
 use serde_json::{Value, json};
@@ -3006,6 +3007,9 @@ impl GitService {
         let kind = OperationKind::of(&operation);
         self.name_after_pause(number, kind, context);
         self.name_bar_after_pause(number, kind, context);
+        let writing = operation
+            .work_tree_change(&top_folder)
+            .and_then(|change| CommandDispatcher::run_for(context, origin, |writing_app| Evaluations::note_writing(writing_app, change)));
         let purpose = SavePurpose::before(move |check_app| check_may_let_go_on(origin, check_app));
         let saving = CommandDispatcher::run_for(context, origin, |save_app| save_documents(documents, purpose, save_app));
         self.operation_task = Some(context.spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
@@ -3024,6 +3028,7 @@ impl GitService {
                 Some(outcome) => outcome.recv().await.ok(),
                 None => None,
             };
+            drop(writing);
             if service.update(task_context, |this, update_context| this.finish_operation(outcome, update_context)).is_err() {
                 tracing::debug!("an operation ended after the Git service was gone");
             }

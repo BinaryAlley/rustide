@@ -15,10 +15,10 @@ use rustide_commands::CommandOrigin;
 use rustide_debug_adapter::LaunchRequest;
 use rustide_host_protocol::StartTarget;
 use rustide_user_interface::{
-    CommandDispatcher, DebugProgress, DebugService, DebugStart, DebuggerStarter, DocumentEdits, DocumentEditsEvent, PlaceStarter, RegistrationError, RunPlace,
-    SettingsRegistry, SolutionService, StateRegistry, StatusMessage, refresh_main_window_overlays, register_place_starter,
+    CommandDispatcher, DebugProgress, DebugService, DebugStart, DebuggerStarter, DocumentEdits, DocumentEditsEvent, Evaluations, PlaceStarter,
+    RegistrationError, RunPlace, SettingsRegistry, SolutionService, StateRegistry, StatusMessage, refresh_main_window_overlays, register_place_starter,
 };
-use rustide_workspace::ProjectState;
+use rustide_workspace::{EvaluationWork, ProjectState};
 use serde_json::{Value, json};
 
 use crate::{
@@ -189,9 +189,11 @@ impl StartService {
     /// # Errors
     ///
     /// Returns why it cannot be started again, or why nothing can be built.
-    fn check_may_restart(&self, item: &StartItem, app: &App) -> Result<(), String> {
+    fn check_may_restart(&self, item: &StartItem, app: &mut App) -> Result<(), String> {
         self.start_target_of(&item.project, &item.name, app)?;
-        self.build.read(app).check_may_build_after_session(app)
+        self.build.read(app).check_may_build_after_session(app)?;
+        // The session goes on when whoever is behind this may not start anything.
+        Evaluations::clear(app, EvaluationWork::Run).map(drop)
     }
 
     /// Goes on with the start `number` of a restart after the files were saved, as `saved` says: ends the program of the start `debugged_number`, unless it has
@@ -349,6 +351,10 @@ impl StartService {
         let Some(start) = self.starts.iter().find(|start| start.number == number) else { return };
         let (kind, project, name, origin) = (start.kind, start.item.project.clone(), start.item.name.clone(), start.origin);
         let place = start.place.as_ref().map(WaitingPlace::now);
+        // The build took a while, so whoever is behind it is looked at once more (MCPOPTIONS-066).
+        if let Err(refusal) = Evaluations::clear_for(context, origin, EvaluationWork::Run) {
+            return self.give_up(number, refusal, context);
+        }
         let target = match self.start_target_of(&project, &name, context) {
             Ok(target) => target,
             Err(reason) => return self.give_up(number, reason, context),

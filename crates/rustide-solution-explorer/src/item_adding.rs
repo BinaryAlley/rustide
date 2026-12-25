@@ -11,14 +11,17 @@ use std::{
 };
 
 use gpui::{App, AppContext as _, AsyncApp, Context, Entity, Task, WeakEntity};
-use rustide_commands::{CommandArguments, CommandOrigin};
+use rustide_commands::{AgentPermission, CommandArguments, CommandId, CommandOrigin};
 use rustide_editor_view::new_file_contents_for;
 use rustide_platform::PathDestination;
-use rustide_user_interface::{CommandDispatcher, DialogError, FileAccess, OPEN_FILE, StatusMessage, SystemEncoding, ToolWindowInUse, active_document};
-use rustide_workspace::{NewItem, NodeId, NodeKey, SolutionNode, SolutionTree};
+use rustide_user_interface::{
+    CommandDispatcher, DialogError, Evaluations, FileAccess, OPEN_FILE, OPEN_SOLUTIONS, StatusMessage, SystemEncoding, ToolWindowInUse, active_document,
+};
+use rustide_workspace::{AgentChange, EvaluationWork, NewItem, NodeId, NodeKey, SolutionNode, SolutionTree};
 
 use crate::{
     SolutionExplorer,
+    explorer_commands::{ADD_NEW_FOLDER, CONFIRM_NEW_ITEM},
     explorer_tree::ExplorerTree,
     file_operations::{FileOperationKind, OperationResult},
     item_creation::{CreationEnd, ItemCreation, WantedItems, first_free_name, first_taken},
@@ -109,6 +112,27 @@ impl SolutionExplorer {
             }
         };
         NewItemPlace::of_node(tree, session, node_id)
+    }
+
+    /// Returns what an agent needs to add what the command `id` with `arguments` names: Open Solutions for a file that the build reads, and for every item once
+    /// an agent has written what the project is made from, because the project is evaluated again afterwards (MCPOPTIONS-061). A command that cannot add
+    /// anything, or that opens the dialog only, needs nothing.
+    pub(crate) fn needs_to_add(&self, id: CommandId, arguments: &CommandArguments, app: &App) -> Vec<&'static AgentPermission> {
+        let wanted = if id == CONFIRM_NEW_ITEM {
+            self.new_item.as_ref().map(|form| (form.place().clone(), form.items().to_vec()))
+        } else {
+            let name = arguments.get("name");
+            let items = if id == ADD_NEW_FOLDER {
+                name.map_or_else(|| Some(first_folder()), |folder| NewItem::folder(folder).ok().map(|item| vec![item]))
+            } else {
+                name.and_then(|text| parse_items(text).ok())
+            };
+            self.place_to_add_to(arguments.get("node"), app).ok().zip(items)
+        };
+        let Some((place, items)) = wanted else { return Vec::new() };
+        let evaluation = EvaluationWork::Project(place.project_path().to_path_buf());
+        let is_open = Evaluations::is_open_to_agents(app, evaluation) && place.build_files(&items, app).is_empty();
+        if is_open { Vec::new() } else { vec![&OPEN_SOLUTIONS] }
     }
 
     /// Returns the node of the active document's file in the full tree, unless the user works in a tool window or chooses from the context menu of a node.
@@ -280,6 +304,8 @@ impl SolutionExplorer {
     fn start_operation(&mut self, kind: FileOperationKind, place: &NewItemPlace, wanted: WantedItems, context: &mut Context<'_, Self>) -> u64 {
         let stop = Arc::new(AtomicBool::new(false));
         let total = wanted.count();
+        let named = AgentChange::of_files(place.build_files(wanted.named(), context));
+        let writing = Evaluations::note_writing(context, named);
         let creation =
             ItemCreation::new(place.folder().to_path_buf(), wanted, FileAccess::now(context), Arc::clone(&stop), self.operations.under_way().clone())
                 .with_detection(SystemEncoding::detection(context));
@@ -291,7 +317,12 @@ impl SolutionExplorer {
                 tracing::debug!("the Solution Explorer was gone before its operation took long");
             }
         });
-        context.spawn(async move |explorer, task_context| run_operation(&explorer, creation, node, origin, task_context).await).detach();
+        context
+            .spawn(async move |explorer, task_context| {
+                run_operation(&explorer, creation, node, origin, task_context).await;
+                drop(writing);
+            })
+            .detach();
         context.notify();
         self.operations.start(kind, place.text(), total, stop, delay)
     }

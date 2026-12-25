@@ -12,7 +12,7 @@ use gpui::{Subscription, TestAppContext};
 use rustide_host_protocol::{EvaluationCompletion, LanguageKnowledgeChangedNotification, MessageFromHost, MessageToHost, OpenWorkspaceResponse, RequestId};
 use rustide_text::{TextSnapshot, TextVersion};
 use rustide_user_interface::{LanguageHost, LanguageKnowledge, StatusMessage, fixtures::expect_other_threads};
-use rustide_workspace::fixtures::{FakeHostProcess, FakeLanguageHost};
+use rustide_workspace::fixtures::{FakeHostProcess, FakeLanguageHost, persons_clearance};
 
 /// How long to wait for something the application should do. It only guards against a test hanging, also on a machine that is busy with other work; no
 /// test asserts how long anything takes.
@@ -89,7 +89,7 @@ fn set_when_the_host_says_that_it_knows_more_should_tell_whoever_observes_it_eac
 
     // Assert
     let client = context.read(LanguageHost::client).expect("a host was set");
-    let pending = client.open_workspace(&env::temp_dir().join("Sample.slnx"));
+    let pending = client.open_workspace(&env::temp_dir().join("Sample.slnx"), persons_clearance());
     let (mut host, request_id) = take_load_request(&fake_host).expect("the host is asked to load the solution");
     host.send(&loaded(request_id)).expect("the client reads the host's messages");
     assert!(matches!(fake_host.wait_for(pending), Some(Ok(_))), "the answer did not arrive");
@@ -118,7 +118,7 @@ fn set_when_a_new_host_says_that_it_knows_more_should_tell_whoever_observes_it()
 
     // Assert
     let client = context.read(LanguageHost::client).expect("a host was set");
-    let pending = client.open_workspace(&env::temp_dir().join("Sample.slnx"));
+    let pending = client.open_workspace(&env::temp_dir().join("Sample.slnx"), persons_clearance());
     let (first_host, _) = take_load_request(&fake_host).expect("the host is asked to load the solution");
     first_host.exit();
     assert!(matches!(fake_host.wait_for(pending), Some(Err(_))), "the stop was not noticed");

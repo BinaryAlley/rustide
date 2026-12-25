@@ -211,6 +211,9 @@ impl SolutionExplorer {
         for (id, check) in checks {
             let asked = explorer.clone();
             CommandDispatcher::set_run_check(app, id, Rc::new(move |asked_app| check(asked.read(asked_app), asked_app)));
+            let adding = explorer.clone();
+            let needs = Rc::new(move |arguments: &CommandArguments, needs_app: &App| Ok(adding.read(needs_app).needs_to_add(id, arguments, needs_app)));
+            CommandDispatcher::set_agent_needs(app, id, needs);
         }
         let enablements: [(CommandId, ExplorerEnablement); 5] = [
             // Without the feature that starts projects there is nothing that a startup project could be chosen for.

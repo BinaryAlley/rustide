@@ -4,8 +4,9 @@ use std::{fs, num::NonZeroU32};
 
 use rustide_host_protocol::{BuildOutcome, BuildSolutionRequest, MessageFromHost, MessageToHost, RequestId, StartTarget};
 use rustide_workspace::{
-    ProjectState, SolutionFile, SolutionLoad, SolutionLoadEvent, SolutionSession, fixtures::FakeHostProgram, read_host_message, read_host_ready,
-    write_host_message,
+    ProjectState, SolutionFile, SolutionLoad, SolutionLoadEvent, SolutionSession,
+    fixtures::{FakeHostProgram, persons_clearance},
+    read_host_message, read_host_ready, write_host_message,
 };
 
 #[test]
@@ -24,7 +25,7 @@ fn reporting_when_a_solution_is_loaded_should_give_each_project_its_files() {
     let program = FakeHostProgram::reporting(&projects).expect("the program can be written");
 
     // Assert
-    let load = SolutionLoad::start(path, program.launch_options());
+    let load = SolutionLoad::start(path, program.launch_options(), persons_clearance());
     let mut last = None;
     while let Ok(event) = load.events().recv_blocking() {
         match event {
@@ -66,7 +67,7 @@ fn reporting_programs_when_a_solution_is_loaded_should_tell_the_programs_from_th
     let program = FakeHostProgram::reporting_programs(&projects).expect("the program can be written");
 
     // Assert
-    let load = SolutionLoad::start(path, program.launch_options());
+    let load = SolutionLoad::start(path, program.launch_options(), persons_clearance());
     let mut last = None;
     while let Ok(event) = load.events().recv_blocking() {
         match event {
@@ -122,7 +123,7 @@ fn succeeding_at_builds_when_started_for_a_build_should_say_that_the_build_succe
     assert!(ready.is_ok() && asked.is_ok(), "ready: {ready:?}, asked: {asked:?}");
     let Ok(MessageFromHost::BuildSolutionResponse(response)) = answer else { panic!("unexpected answer: {answer:?}") };
     assert_eq!((response.request_id, response.outcome, response.failed_count, response.error_count), (RequestId::new(1), BuildOutcome::Succeeded, 0, 0));
-    let load = SolutionLoad::start(path, program.launch_options());
+    let load = SolutionLoad::start(path, program.launch_options(), persons_clearance());
     let mut evaluated_count = 0;
     let mut last = None;
     while let Ok(event) = load.events().recv_blocking() {

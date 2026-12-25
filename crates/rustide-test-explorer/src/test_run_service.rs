@@ -11,15 +11,15 @@ use std::{
 
 use async_channel::Receiver;
 use gpui::{App, AppContext as _, AsyncApp, Context, Entity, Subscription, Task, WeakEntity};
-use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
+use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome};
 use rustide_host_protocol::{
     DiscoverTestsRequest, RequestId, RunTestsRequest, RunTestsResponse, TestRequestOutcome, TestResultsNotification, TestsDiscoveredNotification,
 };
 use rustide_user_interface::{
-    CommandDispatcher, CommandHandler, ExitWork, OutputService, RegistrationError, SolutionBuildEvent, SolutionBuilds, SolutionService, StateRegistry,
-    StatusMessage, drop_in_background, register_exit_work,
+    CommandDispatcher, CommandHandler, Evaluations, ExitWork, OutputService, RegistrationError, SolutionBuildEvent, SolutionBuilds, SolutionService,
+    StateRegistry, StatusMessage, drop_in_background, register_exit_work,
 };
-use rustide_workspace::{OutputEntry, OutputLimits, OutputLineKind, OutputText, ProjectState};
+use rustide_workspace::{EvaluationClearance, EvaluationWork, OutputEntry, OutputLimits, OutputLineKind, OutputText, ProjectState};
 use serde_json::{Value, json};
 
 use crate::{
@@ -117,6 +117,8 @@ struct ActiveWork {
     serial: u64,
     /// The number of the run, or `None` when tests are only found.
     run_number: Option<u64>,
+    /// Who is behind it.
+    origin: CommandOrigin,
     /// What it is doing.
     phase: RunPhase,
     /// The number of the build that the run waits for.
@@ -144,11 +146,12 @@ struct ActiveWork {
 }
 
 impl ActiveWork {
-    /// Creates the work `serial`, which begins with `phase`: the run `run_number`, or finding tests.
-    const fn new(serial: u64, run_number: Option<u64>, phase: RunPhase) -> Self {
+    /// Creates the work `serial` for `origin`, which begins with `phase`: the run `run_number`, or finding tests.
+    const fn new(serial: u64, run_number: Option<u64>, origin: CommandOrigin, phase: RunPhase) -> Self {
         Self {
             serial,
             run_number,
+            origin,
             phase,
             build_number: None,
             asked: None,
@@ -459,7 +462,7 @@ impl TestRunService {
         self.give_up_active(context);
         let asked = self.tests.read(context).ask(move |model| ChosenTests::new(select(model)));
         self.last_number = self.last_number.saturating_add(1);
-        let mut work = ActiveWork::new(self.next_serial(), Some(self.last_number), RunPhase::Building);
+        let mut work = ActiveWork::new(self.next_serial(), Some(self.last_number), CommandDispatcher::origin(context), RunPhase::Building);
         work.build_number = build_number;
         work.asked = Some(asked);
         self.active = Some(work);
@@ -493,7 +496,7 @@ impl TestRunService {
     /// run, or when the run was cancelled meanwhile, the run ends instead.
     fn start_run_host(&mut self, serial: u64, chosen: ChosenTests, context: &mut Context<'_, Self>) -> Option<Receiver<TestHostEvent>> {
         let work = self.active.as_ref().filter(|active| active.serial == serial)?;
-        let (number, is_cancelling) = (work.run_number?, work.is_cancelling);
+        let (number, origin, is_cancelling) = (work.run_number?, work.origin, work.is_cancelling);
         let ChosenTests { selection, projects, searched } = chosen;
         drop_in_background(self.last_selection.replace(Arc::clone(&selection)), context);
         let target = self.solution_target(context);
@@ -509,25 +512,39 @@ impl TestRunService {
             self.end_run(early, context);
             return None;
         }
+        // The build took a while, so whoever is behind it is looked at once more (MCPOPTIONS-066).
+        let clearance = match Evaluations::clear_for(context, origin, EvaluationWork::Run) {
+            Ok(clearance) => clearance,
+            Err(refusal) => {
+                drop_in_background(projects, context);
+                self.end_run(RunEnding::BrokenOff(refusal), context);
+                return None;
+            }
+        };
         let (solution_path, configuration, platform) = target?;
         let request = RunTestsRequest { request_id: REQUEST_ID, solution_path, configuration, platform, projects };
         let heading = Some(format!("Test run {number} started."));
-        let events = self.start_host(TestHostRequest::Run(request), heading, context)?;
+        let events = self.start_host((TestHostRequest::Run(request), clearance), heading, context)?;
         let started = self.active.as_mut()?;
         started.selection = Some(selection);
         started.searched = Some(searched);
         Some(events)
     }
 
-    /// Starts a host for `request` as the process of what goes on, and returns what receives everything it says. The output is emptied first and begins
-    /// with `heading`, if there is one.
-    fn start_host(&mut self, request: TestHostRequest, heading: Option<String>, context: &mut Context<'_, Self>) -> Option<Receiver<TestHostEvent>> {
+    /// Starts a host for `asked`, a request and what allows it, as the process of what goes on, and returns what receives everything it says. The output is
+    /// emptied first and begins with `heading`, if there is one.
+    fn start_host(
+        &mut self,
+        (request, clearance): (TestHostRequest, EvaluationClearance),
+        heading: Option<String>,
+        context: &mut Context<'_, Self>,
+    ) -> Option<Receiver<TestHostEvent>> {
         let serial = self.active.as_ref()?.serial;
         self.warning_count = 0;
         self.error_count = 0;
         self.tests.read(context).change(move |model| model.begin_finding_for(serial));
         let output = TestHostOutput { text: self.written_output(context), heading, predecessors: mem::take(&mut self.retired) };
-        let (run, events) = self.started_hosts.start(request, Arc::clone(&self.options.connect), output)?;
+        let (run, events) = self.started_hosts.start(request, clearance, Arc::clone(&self.options.connect), output)?;
         let work = self.active.as_mut()?;
         work.host = Some(EndOnDrop::new(run));
         work.hosting_started = Some(Instant::now());
@@ -536,17 +553,22 @@ impl TestRunService {
     }
 
     /// Finds the tests of the open solution without a run, unless none of its projects is a test project (TESTEXP-010) or Rustide exits. Nothing is built for
-    /// it (TESTEXP-114).
+    /// it (TESTEXP-114). While an agent has changed what the projects are built from it waits until a person builds, and the status bar says so
+    /// (MCPOPTIONS-065).
     fn start_finding(&mut self, context: &mut Context<'_, Self>) {
         if self.active.is_some() || self.started_hosts.is_ending() || !self.has_test_project(context) {
             return;
         }
         let Some((solution_path, configuration, platform)) = self.solution_target(context) else { return };
+        let clearance = match Evaluations::clear_for_rustide(context, EvaluationWork::Run) {
+            Ok(clearance) => clearance,
+            Err(refusal) => return StatusMessage::set(context, refusal),
+        };
         let request = DiscoverTestsRequest { request_id: REQUEST_ID, solution_path, configuration, platform, project_paths: None };
         let serial = self.next_serial();
-        self.active = Some(ActiveWork::new(serial, None, RunPhase::Finding));
+        self.active = Some(ActiveWork::new(serial, None, CommandOrigin::Rustide, RunPhase::Finding));
         self.finding_problem = None;
-        let Some(events) = self.start_host(TestHostRequest::Discover(request), None, context) else { return };
+        let Some(events) = self.start_host((TestHostRequest::Discover(request), clearance), None, context) else { return };
         let following = context.spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
             Self::take_events(&service, serial, &events, task_context).await;
         });

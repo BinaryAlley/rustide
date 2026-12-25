@@ -32,7 +32,7 @@ use rustide_user_interface::{
 };
 use rustide_workspace::{
     HostLaunchOptions,
-    fixtures::{FakeHostProgram, FakeLanguageHost, FakeSolutionLoad, SampleSolutionFolder, SolutionFileFixture, SolutionFileOverrides},
+    fixtures::{FakeHostProgram, FakeLanguageHost, FakeSolutionLoad, SampleSolutionFolder, SolutionFileFixture, SolutionFileOverrides, persons_clearance},
 };
 
 /// How long a test waits for the state to say that files were saved. It only keeps a broken test from hanging.
@@ -1362,7 +1362,7 @@ fn add_new_item_when_a_language_host_runs_should_tell_it_of_the_file_before_its_
     workbench.solution.update(&mut context, |service, service_context| service.open_load(load, service_context));
     files.finish_everything();
     context.run_until_parked();
-    let _workspace = context.read(LanguageHost::client).expect("a host was set").open_workspace(&files.path("SampleSolution.slnx"));
+    let _workspace = context.read(LanguageHost::client).expect("a host was set").open_workspace(&files.path("SampleSolution.slnx"), persons_clearance());
     let request = AutomationRequest::RunCommand {
         command: "solution-explorer.add-new-item".to_owned(),
         arguments: [

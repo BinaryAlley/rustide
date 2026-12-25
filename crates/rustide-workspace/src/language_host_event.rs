@@ -7,6 +7,9 @@ pub enum LanguageHostEvent {
     Started,
     /// The host said that its language services know more or something else than before: what is asked from now on may be answered differently.
     KnowledgeChanged,
+    /// The host does not load the solution for its language services, because an agent has changed what the projects are built from and no person has asked
+    /// for it (MCPOPTIONS-065). It goes without until [`crate::LanguageHostClient::open_workspace`] is called again.
+    WorkspaceWaits,
     /// The host stopped, failed to start, or broke the protocol. The client starts it again when it is next needed,
     /// unless `is_given_up` says it stopped trying.
     Stopped {

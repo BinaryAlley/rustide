@@ -5,8 +5,9 @@ use std::{
     sync::Arc,
 };
 
+use gpui::App;
 use rustide_language::NewFilePlace;
-use rustide_user_interface::FileAccess;
+use rustide_user_interface::{Evaluations, FileAccess};
 use rustide_workspace::{LoadedProject, NewItem, NodeId, NodeKey, NodeKind, ProjectChange, ProjectModel as _, ProjectState, SolutionSession, SolutionTree};
 
 /// The project or the folder of a project that new files and folders go to (FILEOP-007, FILEOP-020).
@@ -14,6 +15,8 @@ use rustide_workspace::{LoadedProject, NewItem, NodeId, NodeKey, NodeKind, Proje
 pub(crate) struct NewItemPlace {
     /// The project, whose kind decides what can be added (FILEOP-010).
     project: Arc<LoadedProject>,
+    /// The path of the project's file.
+    project_path: PathBuf,
     /// The key of the place's node in the tree.
     node: NodeKey,
     /// The place on the disk.
@@ -55,6 +58,7 @@ impl NewItemPlace {
         let folder = if folder_names.is_empty() { project_path.parent() } else { place.path().map(PathBuf::as_path) };
         Ok(Self {
             project,
+            project_path: project_path.clone(),
             node: place.key().clone(),
             folder: folder.ok_or_else(refusal)?.to_path_buf(),
             project_name: project_node.text().to_owned(),
@@ -65,6 +69,17 @@ impl NewItemPlace {
     /// Returns the key of the place's node in the tree.
     pub(crate) const fn node(&self) -> &NodeKey {
         &self.node
+    }
+
+    /// Returns the path of the file of the project that is added to.
+    pub(crate) fn project_path(&self) -> &Path {
+        &self.project_path
+    }
+
+    /// Returns those files of `items` that the project is made from when they are there, as far as that is known (MCPOPTIONS-061).
+    pub(crate) fn build_files<'items>(&self, items: impl IntoIterator<Item = &'items NewItem>, app: &App) -> Vec<PathBuf> {
+        let files = items.into_iter().filter(|item| item.file_name().is_some()).map(|item| item.path_in(&self.folder));
+        files.filter(|path| Evaluations::is_read_by(app, &self.project_path, path)).collect()
     }
 
     /// Returns the place on the disk.

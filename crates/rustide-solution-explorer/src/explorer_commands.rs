@@ -252,6 +252,11 @@ const LONG_LABELS: [(&str, &str); 3] = [
 /// The identifier returned for a suffix that names no command; tests check that every menu resolves.
 const UNKNOWN: CommandId = CommandId::new("solution-explorer.unknown");
 
+/// What the commands need that add items: the project is evaluated again after them (MCPOPTIONS-061).
+const ADDS_ITEMS: AgentAccess = AgentAccess::DependsOnState {
+    explanation: "It needs the permission Open Solutions for a file that the build reads, and once an agent has changed what the project is made from.",
+};
+
 /// Returns the identifier of the Solution Explorer command `solution-explorer.<suffix>`.
 pub(crate) fn command_id(suffix: &str) -> CommandId {
     let known = [
@@ -301,10 +306,11 @@ pub(crate) fn explorer_commands() -> Vec<Command> {
             .with_shortcut("Ctrl+Shift+A")
             .with_more_shortcuts(&["Shift+F2"])
             .with_icon("new-item")
+            .with_agent_access(ADDS_ITEMS)
             .with_parameters(ADD_NEW_ITEM_PARAMETERS),
-        Command::new(ADD_NEW_FOLDER, "New Folder").with_icon("new-folder").with_parameters(ADD_NEW_FOLDER_PARAMETERS),
+        Command::new(ADD_NEW_FOLDER, "New Folder").with_agent_access(ADDS_ITEMS).with_icon("new-folder").with_parameters(ADD_NEW_FOLDER_PARAMETERS),
         Command::new(SET_NEW_ITEM_NAME, "Set New Item Name").with_parameters(NEW_ITEM_NAME_PARAMETERS),
-        Command::new(CONFIRM_NEW_ITEM, "Add New Item"),
+        Command::new(CONFIRM_NEW_ITEM, "Add New Item").with_agent_access(ADDS_ITEMS),
         Command::new(CANCEL_NEW_ITEM, "Cancel New Item"),
         Command::new(STOP_FILE_OPERATION, "Stop File Operation").with_parameters(STOP_FILE_OPERATION_PARAMETERS),
     ];

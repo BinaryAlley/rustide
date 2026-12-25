@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use rustide_platform::path_from_bytes;
+use rustide_workspace::AgentChange;
 
 use crate::{GitMessage, OngoingOperationKind, RepositoryPath};
 
@@ -506,6 +507,64 @@ impl GitOperation {
             | Self::UndoBranchChange { .. } => Vec::new(),
         };
         paths.into_iter().flatten().collect()
+    }
+
+    /// Returns the files of the work tree below `top_folder` that the operation changes: some, or all when nobody knows which ones before it has run. `None`
+    /// when it leaves the work tree alone (MCPOPTIONS-061).
+    pub(crate) fn work_tree_change(&self, top_folder: &Path) -> Option<AgentChange> {
+        match self {
+            Self::UndoChanges { .. } | Self::Ignore { .. } | Self::DeleteFile { .. } | Self::ResolveConflict { .. } => {
+                Some(AgentChange::of_files(self.changed_paths(top_folder)))
+            }
+            Self::Stage { .. }
+            | Self::Unstage { .. }
+            | Self::Commit { .. }
+            | Self::SetIdentity { .. }
+            | Self::Amend { .. }
+            | Self::DropStash { .. }
+            | Self::DropAllStashes
+            | Self::RestoreStash { .. }
+            | Self::CreateBranch { is_checked_out: false, .. }
+            | Self::RenameBranch { .. }
+            | Self::DeleteBranch { .. }
+            | Self::RestoreBranch { .. }
+            | Self::Fetch { .. }
+            | Self::Push { .. }
+            | Self::PushTags { .. }
+            | Self::ForcePush { .. }
+            | Self::CommitAndPush { .. }
+            | Self::AddRemote { .. }
+            | Self::EditRemote { .. }
+            | Self::RemoveRemote { .. }
+            | Self::DeleteRemoteBranch { .. }
+            | Self::NewTag { .. }
+            | Self::DeleteTag { .. }
+            | Self::PushTag { .. }
+            | Self::UnsetUpstream { .. }
+            | Self::AmendMessage { .. } => None,
+            Self::Stash { .. }
+            | Self::ApplyStash { .. }
+            | Self::PopStash { .. }
+            | Self::Merge { .. }
+            | Self::Rebase { .. }
+            | Self::SwitchWithStash { .. }
+            | Self::CheckoutRemoteWithStash { .. }
+            | Self::CheckoutBranch { .. }
+            | Self::CheckoutRemoteBranch { .. }
+            | Self::CreateBranch { is_checked_out: true, .. }
+            | Self::Pull { .. }
+            | Self::Sync { .. }
+            | Self::CommitAndSync { .. }
+            | Self::AbortOperation { .. }
+            | Self::ContinueOperation { .. }
+            | Self::SkipCommit { .. }
+            | Self::CheckoutCommit { .. }
+            | Self::RevertCommit { .. }
+            | Self::ResetBranch { .. }
+            | Self::CherryPickCommit { .. }
+            | Self::SquashCommits { .. }
+            | Self::UndoBranchChange { .. } => Some(AgentChange::of_unknown_files()),
+        }
     }
 
     /// Returns whether the operation can replace files of the working folder, so that open documents have to follow what changes (GITBRANCH-024).

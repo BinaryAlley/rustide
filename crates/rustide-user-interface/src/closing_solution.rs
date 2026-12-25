@@ -4,9 +4,10 @@ use std::path::PathBuf;
 
 use gpui::{App, Entity};
 use rustide_commands::CommandOrigin;
+use rustide_workspace::EvaluationWork;
 
 use crate::{
-    AgentPermissions, CommandDispatcher, DocumentWell, FileAccess, OPEN_SOLUTIONS, SolutionDocuments, SolutionService, check_no_program_is_debugged,
+    AgentPermissions, CommandDispatcher, DocumentWell, Evaluations, FileAccess, OPEN_SOLUTIONS, SolutionDocuments, SolutionService, check_no_program_is_debugged,
     main_document_well, permission_refusal, saving_before_closing::Leaving, saving_documents::SavePurpose,
 };
 
@@ -126,15 +127,19 @@ impl ClosingSolution {
     ///
     /// # Errors
     ///
-    /// Returns that a debugging session has begun meanwhile, which keeps the solution when another one is to take its place (DEBUGRUN-080).
+    /// Returns what keeps the solution when another one is to take its place: a debugging session has begun meanwhile (DEBUGRUN-080), or the projects of the
+    /// other one may not be evaluated for whoever this happens for (MCPOPTIONS-066).
     pub(crate) fn leave(&self, documents: &Entity<DocumentWell>, app: &mut App) -> Result<(), String> {
-        if self.next.is_some() {
+        let mut next = None;
+        if let Some(path) = &self.next {
             check_no_program_is_debugged(app)?;
+            // Before anything closes, and not sooner: for a person this accepts what agents have written.
+            next = Some((path.clone(), Evaluations::clear(app, EvaluationWork::Load)?));
         }
         SolutionDocuments::solution_closes(app);
         documents.update(app, DocumentWell::close_files);
-        self.solution.update(app, |service, context| match &self.next {
-            Some(path) => service.open_checked(path.clone(), context),
+        self.solution.update(app, |service, context| match next {
+            Some((path, clearance)) => service.open_checked(path, clearance, context),
             None => service.close(context),
         });
         Ok(())

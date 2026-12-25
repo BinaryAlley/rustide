@@ -8,12 +8,12 @@ use parking_lot::Mutex;
 use rustide_commands::{Command, CommandError, CommandOrigin};
 use rustide_host_protocol::{BuildSolutionRequest, RequestId};
 use rustide_user_interface::{
-    AgentPermissions, CommandDispatcher, CommandEnablement, DebugService, DockingService, DocumentWell, ErrorListService, ExitWork, GroupPlace, OutputService,
-    RUN_PROGRAMS, RegistrationError, SavePurpose, SettingsRegistry, SolutionBuildEvent, SolutionBuilds, SolutionService, StatePart, StateRegistry,
-    StatusBarGroup, StatusBarItem, StatusBarSide, StatusMessage, TaskbarButton, WindowActivation, drop_in_background, permission_refusal, register_exit_work,
-    register_status_bar_group, save_changed_documents,
+    AgentPermissions, CommandDispatcher, CommandEnablement, DebugService, DockingService, DocumentWell, ErrorListService, Evaluations, ExitWork, GroupPlace,
+    OutputService, RUN_PROGRAMS, RegistrationError, SavePurpose, SettingsRegistry, SolutionBuildEvent, SolutionBuilds, SolutionService, StatePart,
+    StateRegistry, StatusBarGroup, StatusBarItem, StatusBarSide, StatusMessage, TaskbarButton, WindowActivation, drop_in_background, permission_refusal,
+    register_exit_work, register_status_bar_group, save_changed_documents,
 };
-use rustide_workspace::OutputText;
+use rustide_workspace::{EvaluationClearance, EvaluationWork, OutputText};
 use serde_json::{Value, json};
 
 use crate::{
@@ -331,6 +331,7 @@ impl BuildService {
         let Some(solution_path) = self.solution.read(context).session().map(|session| session.solution().path().to_path_buf()) else {
             return Err("There is no solution to build.".to_owned());
         };
+        let clearance = Evaluations::clear(context, EvaluationWork::Build)?;
         self.last_number = self.last_number.saturating_add(1);
         let (configuration, platform) = ConfigurationService::main(context)
             .and_then(|service| {
@@ -355,7 +356,7 @@ impl BuildService {
         // This goes on when the build is cancelled, so that no file is left half saved.
         let starting = context.spawn(async move |service, task_context| {
             let saved = saving.await;
-            if service.update(task_context, |this, update_context| this.begin(&record, request, saved, update_context)).is_err() {
+            if service.update(task_context, |this, update_context| this.begin(&record, (request, clearance), saved, update_context)).is_err() {
                 tracing::debug!("the files for a build were saved after the build feature was gone");
             }
         });
@@ -366,7 +367,13 @@ impl BuildService {
 
     /// Goes on with the build of `record` after the changed files were saved, as `saved` says, unless it was cancelled meanwhile. When one could not be saved,
     /// the build does not start, and what is shown of the last one stays (BUILD-021).
-    fn begin(&mut self, record: &Arc<BuildRecord>, request: BuildSolutionRequest, saved: Result<(), String>, context: &mut Context<'_, Self>) {
+    fn begin(
+        &mut self,
+        record: &Arc<BuildRecord>,
+        (request, clearance): (BuildSolutionRequest, EvaluationClearance),
+        saved: Result<(), String>,
+        context: &mut Context<'_, Self>,
+    ) {
         if record.state() != BuildState::Waiting {
             return;
         }
@@ -381,7 +388,9 @@ impl BuildService {
         drop_in_background(self.output.clear(), context);
         OutputService::choose(context, SOURCE_NAME);
         build.windows.show_output_window(&self.docking, context);
-        let run = BuildRun::start(Arc::clone(record), Arc::clone(&self.reporter), request, Arc::clone(&self.options.connect));
+        // What was saved for the build is part of what a person builds.
+        clearance.accept_changes();
+        let run = BuildRun::start(Arc::clone(record), Arc::clone(&self.reporter), request, clearance, Arc::clone(&self.options.connect));
         build.run = Some(EndOnDrop::new(run));
         // Saving may have left a message of its own.
         self.show_status(true, context);

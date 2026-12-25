@@ -1,8 +1,8 @@
 //! The [`SolutionService`] type: the open solution, loaded in the background.
 
 use std::{
-    collections::HashMap,
-    iter,
+    collections::{HashMap, HashSet},
+    iter, mem,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -12,12 +12,12 @@ use rustide_commands::CommandOrigin;
 use rustide_host_protocol::ProjectEvaluationOutcome;
 use rustide_platform::{PathSet, SaveRecovery};
 use rustide_workspace::{
-    HostLaunchOptions, LanguageHostClient, PendingEvaluation, ProjectState, RecoveredSave, SolutionLoad, SolutionLoadEvent, SolutionSession, SolutionTree,
-    WorkspaceError,
+    EvaluationCause, EvaluationClearance, EvaluationGate, EvaluationRefusal, EvaluationWork, HostLaunchOptions, LanguageHostClient, PendingEvaluation,
+    ProjectState, RecoveredSave, SolutionLoad, SolutionLoadEvent, SolutionSession, SolutionTree, WorkspaceError,
 };
 
 use crate::{
-    AgentFolders, CommandDispatcher, DebugService, ErrorListService, FileAccess, FolderPlace, LanguageHost, LanguageKnowledge, NavigationService,
+    AgentFolders, CommandDispatcher, DebugService, ErrorListService, Evaluations, FileAccess, FolderPlace, LanguageHost, LanguageKnowledge, NavigationService,
     OpenSolutionSaves, OutputService, RecentSolutions, SolutionDocuments, SolutionState, StatusMessage, UnfinishedSaves, check_no_program_is_debugged,
     drop_in_background,
 };
@@ -62,11 +62,15 @@ pub struct SolutionService {
     build_task: Option<Task<()>>,
     /// The solution file that the language host is to load for its language services, until the load has read it: before that its text may be one of a save
     /// that was cut off (FILECMD-042).
-    unread_workspace: Option<PathBuf>,
+    unread_workspace: Option<(PathBuf, EvaluationClearance)>,
     /// The language host's load of the solution for its language services; dropping it cancels the load.
     workspace_task: Option<Task<()>>,
     /// The tasks that wait for the projects that the language host reads again, by the path of the project's file; dropping one cancels its request.
     readings: HashMap<PathBuf, Task<()>>,
+    /// Whether all projects are to be read again, and by the language services too, once a person goes on (MCPOPTIONS-065).
+    is_load_put_off: bool,
+    /// The projects that are to be read again once a person goes on.
+    put_off_projects: HashSet<PathBuf>,
     /// The active solution configuration told to the language services.
     configuration: Option<String>,
     /// The active solution platform told to the language services.
@@ -92,6 +96,8 @@ impl SolutionService {
             unread_workspace: None,
             workspace_task: None,
             readings: HashMap::new(),
+            is_load_put_off: false,
+            put_off_projects: HashSet::new(),
             configuration: None,
             platform: None,
             opener: CommandOrigin::Rustide,
@@ -142,7 +148,8 @@ impl SolutionService {
     }
 
     /// Makes `configuration` and `platform` active for the language services: the projects are evaluated again in the new pair and the code coloring follows
-    /// its symbols (BUILDCONFIG-021). Choosing another pair while one is under way drops that one.
+    /// its symbols (BUILDCONFIG-021). Choosing another pair while one is under way drops that one. When whoever is behind it may not have the projects
+    /// evaluated, the pair is active, and the projects are read once a person goes on (MCPOPTIONS-065).
     pub fn set_configuration_pair(&mut self, configuration: &str, platform: &str, context: &mut Context<'_, Self>) {
         if self.configuration.as_deref() == Some(configuration) && self.platform.as_deref() == Some(platform) {
             return;
@@ -154,22 +161,71 @@ impl SolutionService {
             return;
         };
         client.set_configuration(configuration, platform);
+        if self.session.is_some() {
+            match Evaluations::clear(context, EvaluationWork::Load) {
+                Ok(clearance) => self.load_again(&client, &clearance, context),
+                Err(refusal) => {
+                    self.readings.clear();
+                    self.put_off_load(context);
+                    StatusMessage::set(context, refusal);
+                }
+            }
+        }
+        context.notify();
+    }
+
+    /// Has the language host behind `client` load the open solution for its language services and read all its projects again, as `clearance` allows.
+    fn load_again(&mut self, client: &LanguageHostClient, clearance: &EvaluationClearance, context: &mut Context<'_, Self>) {
         let Some((path, project_paths)) = self.session.as_ref().map(|session| (session.solution().path().to_path_buf(), session.solution().project_paths()))
         else {
-            context.notify();
             return;
         };
-        let opened = client.open_workspace(&path);
+        self.is_load_put_off = false;
+        self.put_off_projects.clear();
+        let opened = client.open_workspace(&path, clearance.clone());
         self.workspace_task = Some(context.spawn(async move |_, task_context: &mut AsyncApp| {
             match opened.await {
-                Ok(response) => tracing::debug!(?response, "the language host loaded the solution for another configuration"),
-                Err(error) => tracing::warn!(%error, "the language host could not load the solution for another configuration"),
+                Ok(response) => tracing::debug!(?response, "the language host loaded the solution again"),
+                Err(error) => tracing::warn!(%error, "the language host could not load the solution again"),
             }
             task_context.update(|app| LanguageKnowledge::set_loading(app, false));
         }));
         self.readings.clear();
         for project in &project_paths {
-            self.read_again(project, &client, context);
+            self.evaluate(project, client, clearance.clone(), context);
+        }
+    }
+
+    /// Takes in that the language services go without the solution, or that its projects were not read, until a person goes on (MCPOPTIONS-065).
+    pub(crate) fn put_off_load(&mut self, context: &mut Context<'_, Self>) {
+        if self.session.is_none() {
+            return;
+        }
+        self.is_load_put_off = true;
+        LanguageKnowledge::set_loading(context, false);
+        StatusMessage::set(context, Evaluations::refusal_text(EvaluationRefusal::Waits));
+    }
+
+    /// Reads what was put off, because a person has just done something for which projects are evaluated (MCPOPTIONS-065). Only [`Evaluations::clear`] calls
+    /// this, for a person.
+    pub(crate) fn go_on(&mut self, context: &mut Context<'_, Self>) {
+        let is_load_put_off = mem::take(&mut self.is_load_put_off);
+        let projects = mem::take(&mut self.put_off_projects);
+        let Some(client) = LanguageHost::client(context) else { return };
+        if !is_load_put_off && projects.is_empty() {
+            return;
+        }
+        StatusMessage::take_back(context, &Evaluations::refusal_text(EvaluationRefusal::Waits));
+        let gate = Evaluations::gate(context);
+        let clear = |work| gate.decide(EvaluationCause::Person, work).ok();
+        if let Some(clearance) = is_load_put_off.then(|| clear(EvaluationWork::Load)).flatten() {
+            self.load_again(&client, &clearance, context);
+        } else {
+            for project in projects {
+                if let Some(clearance) = clear(EvaluationWork::Project(project.clone())) {
+                    self.evaluate(&project, &client, clearance, context);
+                }
+            }
         }
         context.notify();
     }
@@ -177,11 +233,18 @@ impl SolutionService {
     /// Closes the open solution, if any, and starts opening the solution at `path` in the background.
     ///
     /// For an agent it first looks in the background whether it may use the file (GITBASE-098, MCPOPTIONS-054, MCPOPTIONS-059). When it may not, the solution
-    /// that is open stays, and the status bar says why.
+    /// that is open stays, and the status bar says why. So it does when the projects may not be evaluated for whoever is behind it (MCPOPTIONS-066).
     pub fn open(&mut self, path: PathBuf, context: &mut Context<'_, Self>) {
+        let clearance = match Evaluations::clear(context, EvaluationWork::Load) {
+            Ok(clearance) => clearance,
+            Err(refusal) => {
+                StatusMessage::set(context, refusal);
+                return;
+            }
+        };
         let (access, origin) = (FileAccess::now(context), CommandDispatcher::origin(context));
         if access.is_unrestricted() {
-            self.start(path, origin, context);
+            self.start(path, clearance, origin, context);
             return;
         }
         StatusMessage::set(context, opening_message(&path));
@@ -193,7 +256,7 @@ impl SolutionService {
                 this.access_task = None;
                 // A debugging session can have begun while the disk was asked (DEBUGRUN-080).
                 match checked.and_then(|()| check_no_program_is_debugged(update_context)) {
-                    Ok(()) => this.start(path, origin, update_context),
+                    Ok(()) => this.start(path, clearance, origin, update_context),
                     Err(refusal) => StatusMessage::set(update_context, refusal),
                 }
                 update_context.notify();
@@ -239,9 +302,9 @@ impl SolutionService {
     }
 
     /// Closes the open solution, if any, and starts opening the solution at `path`, for whoever wants it now and was just found to be allowed to use it, as
-    /// [`Self::look_before_opening`] finds out.
-    pub(crate) fn open_checked(&mut self, path: PathBuf, context: &mut Context<'_, Self>) {
-        self.start(path, CommandDispatcher::origin(context), context);
+    /// [`Self::look_before_opening`] finds out. `clearance` allows evaluating its projects.
+    pub(crate) fn open_checked(&mut self, path: PathBuf, clearance: EvaluationClearance, context: &mut Context<'_, Self>) {
+        self.start(path, clearance, CommandDispatcher::origin(context), context);
     }
 
     /// Returns a number that differs once the solution that is open or loads now is closed, or another one was opened where there was none.
@@ -249,24 +312,24 @@ impl SolutionService {
         self.closing_count
     }
 
-    /// Closes the open solution, if any, and starts opening the solution at `path`, which `opener` may use, on behalf of `opener`.
-    fn start(&mut self, path: PathBuf, opener: CommandOrigin, context: &mut Context<'_, Self>) {
+    /// Closes the open solution, if any, and starts opening the solution at `path`, which `opener` may use, on behalf of `opener` and as `clearance` allows.
+    fn start(&mut self, path: PathBuf, clearance: EvaluationClearance, opener: CommandOrigin, context: &mut Context<'_, Self>) {
         self.close(context);
         self.opener = opener;
         StatusMessage::set(context, opening_message(&path));
-        self.unread_workspace = Some(path.clone());
+        self.unread_workspace = Some((path.clone(), clearance.clone()));
         let is_loading = LanguageHost::client(context).is_some();
         LanguageKnowledge::set_loading(context, is_loading);
-        self.follow(SolutionLoad::start(path, self.host_options.clone()), context);
+        self.follow(SolutionLoad::start(path, self.host_options.clone(), clearance), context);
     }
 
     /// Has the language host load the solution that was just read for its language services, unless that is not wanted.
     fn open_workspace(&mut self, context: &mut Context<'_, Self>) {
-        let Some((path, client)) = self.unread_workspace.take().zip(LanguageHost::client(context)) else { return };
+        let Some(((path, clearance), client)) = self.unread_workspace.take().zip(LanguageHost::client(context)) else { return };
         if let (Some(configuration), Some(platform)) = (&self.configuration, &self.platform) {
             client.set_configuration(configuration, platform);
         }
-        let opened = client.open_workspace(&path);
+        let opened = client.open_workspace(&path, clearance);
         self.workspace_task = Some(context.spawn(async move |_, task_context: &mut AsyncApp| {
             match opened.await {
                 Ok(response) => tracing::debug!(?response, "the language host loaded the solution"),
@@ -277,8 +340,12 @@ impl SolutionService {
     }
 
     /// Closes the open solution, if any, and follows `load`, which is under way already. The language host does not open the
-    /// solution for its language services, as it does for [`Self::open`]. Whoever runs this has opened the solution: a person or an agent.
+    /// solution for its language services, as it does for [`Self::open`]. Whoever runs this has opened the solution: a person or an agent. `load` has got its
+    /// clearance already.
     pub fn open_load(&mut self, load: SolutionLoad, context: &mut Context<'_, Self>) {
+        if let Err(refusal) = Evaluations::clear(context, EvaluationWork::Load) {
+            tracing::debug!(refusal, "a load goes on that was cleared before");
+        }
         self.close(context);
         self.opener = CommandDispatcher::origin(context);
         StatusMessage::set(context, "Opening a solution...");
@@ -307,6 +374,8 @@ impl SolutionService {
         self.load_task = None;
         self.build_task = None;
         self.readings.clear();
+        self.is_load_put_off = false;
+        self.put_off_projects.clear();
         self.load = None;
         self.outcome = None;
         self.unread_workspace = None;
@@ -358,18 +427,36 @@ impl SolutionService {
     }
 
     /// Has the language host behind `client` read the project at `project` again. While it does so already, that request is cancelled, because its answer may
-    /// lack the latest change.
+    /// lack the latest change. When whoever is behind it may not have the project evaluated, that is put off until a person goes on (MCPOPTIONS-065).
     fn read_again(&mut self, project: &Path, client: &LanguageHostClient, context: &mut Context<'_, Self>) {
+        match Evaluations::clear(context, EvaluationWork::Project(project.to_path_buf())) {
+            Ok(clearance) => self.evaluate(project, client, clearance, context),
+            Err(_) => self.put_off_reading(project, context),
+        }
+    }
+
+    /// Reads the project at `project` again only once a person goes on, and says so.
+    fn put_off_reading(&mut self, project: &Path, context: &mut Context<'_, Self>) {
+        // An answer that is still to come is about the project as it was before.
+        self.readings.remove(project);
+        self.put_off_projects.insert(project.to_path_buf());
+        StatusMessage::set(context, Evaluations::refusal_text(EvaluationRefusal::Waits));
+        context.notify();
+    }
+
+    /// Has the language host behind `client` read the project at `project` again, as `clearance` allows.
+    fn evaluate(&mut self, project: &Path, client: &LanguageHostClient, clearance: EvaluationClearance, context: &mut Context<'_, Self>) {
         let Some(folder) = self.session.as_ref().map(|session| session.solution().folder().to_path_buf()) else { return };
-        let evaluation = client.evaluate_project(&folder, project);
-        let task = Self::follow_reading(project.to_path_buf(), evaluation, context);
+        let evaluation = client.evaluate_project(&folder, project, clearance.clone());
+        let task = Self::follow_reading(project.to_path_buf(), evaluation, clearance, context);
         self.readings.insert(project.to_path_buf(), task);
     }
 
-    /// Returns the task that takes in what `evaluation` finds in the project at `project`.
-    fn follow_reading(project: PathBuf, evaluation: PendingEvaluation, context: &mut Context<'_, Self>) -> Task<()> {
+    /// Returns the task that takes in what `evaluation` finds in the project at `project`. When `clearance` does not hold any more by then, because an agent
+    /// has written meanwhile what the project is made from, it is dropped unread (MCPOPTIONS-066).
+    fn follow_reading(project: PathBuf, evaluation: PendingEvaluation, clearance: EvaluationClearance, context: &mut Context<'_, Self>) -> Task<()> {
         context.spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
-            let outcome = evaluation.await;
+            let outcome = evaluation.await.and_then(|found| clearance.still_holds().map(|()| found).map_err(WorkspaceError::from));
             let is_taken = service.update(task_context, |this, update_context| this.finish_reading(&project, outcome, update_context));
             if is_taken.is_err() {
                 tracing::debug!("a project was read again after its service was gone");
@@ -380,6 +467,7 @@ impl SolutionService {
     /// Takes in the `outcome` of reading the project at `project` again. One without an answer leaves what was expected.
     fn finish_reading(&mut self, project: &Path, outcome: Result<ProjectEvaluationOutcome, WorkspaceError>, context: &mut Context<'_, Self>) {
         self.readings.remove(project);
+        note_inputs(&Evaluations::gate(context), project, outcome.as_ref().ok());
         match outcome {
             Ok(evaluated @ ProjectEvaluationOutcome::Evaluated { .. }) => {
                 if let Some(session) = &mut self.session {
@@ -389,6 +477,7 @@ impl SolutionService {
                 }
             }
             Ok(ProjectEvaluationOutcome::Failed { message }) => tracing::warn!(?project, message, "a project with new files could not be read again"),
+            Err(WorkspaceError::NotCleared(_)) => self.put_off_reading(project, context),
             Err(error) => tracing::warn!(?project, %error, "a project with new files could not be read again"),
         }
     }
@@ -420,6 +509,7 @@ impl SolutionService {
                     StatusMessage::set(context, format!("Loading the projects of {}...", solution.name()));
                     let folder = FolderPlace::with_followed_path(solution.folder(), solution.followed_folder().map(Path::to_path_buf));
                     AgentFolders::set_solution(context, Some(folder));
+                    Evaluations::gate(context).set_projects(solution.project_paths());
                     OpenSolutionSaves::set_solution(context, Some(solution.path()));
                     SolutionState::set_solution(context, Some(solution.path()));
                     SolutionDocuments::solution_opened(context, self.opener);
@@ -431,6 +521,7 @@ impl SolutionService {
                     self.session = Some(SolutionSession::new(solution));
                 }
                 SolutionLoadEvent::ProjectEvaluated { project_path, outcome } => {
+                    note_inputs(&Evaluations::gate(context), &project_path, Some(&outcome));
                     if let Some(session) = &mut self.session {
                         session.apply_project_outcome(&project_path, outcome);
                     }
@@ -505,6 +596,15 @@ impl SolutionService {
 /// Returns what the status bar says when a solution cannot be loaded because of `error`.
 fn not_loaded_message(error: &WorkspaceError) -> String {
     format!("The solution could not be loaded: {error}")
+}
+
+/// Tells `gate` which files the evaluation of the project at `project` with `outcome` read. Without a result nobody knows them (MCPOPTIONS-061).
+fn note_inputs(gate: &EvaluationGate, project: &Path, outcome: Option<&ProjectEvaluationOutcome>) {
+    let inputs = match outcome {
+        Some(ProjectEvaluationOutcome::Evaluated { project: evaluated }) => evaluated.input_files.as_ref(),
+        Some(ProjectEvaluationOutcome::Failed { .. }) | None => None,
+    };
+    gate.set_inputs(project, inputs.map(|files| files.iter().map(PathBuf::from).collect()));
 }
 
 /// Returns what the status bar says while the solution at `path` is opened.

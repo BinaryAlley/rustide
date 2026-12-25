@@ -17,7 +17,7 @@ use rustide_host_protocol::{
 use rustide_user_interface::{LanguageHost, SolutionService, fixtures::expect_other_threads};
 use rustide_workspace::{
     HostLaunchOptions, LoadedProject, NodeKey, ProjectState,
-    fixtures::{FakeHostProcess, FakeLanguageHost, SampleSolutionFolder},
+    fixtures::{FakeHostProcess, FakeLanguageHost, SampleSolutionFolder, persons_clearance},
 };
 
 /// The project that the tests add to.
@@ -132,7 +132,7 @@ fn add_items_when_the_solution_has_a_thousand_projects_should_ask_the_host_for_t
     expect_other_threads(&context);
     context.update(|app| LanguageHost::set(app, fake_host.client()));
     let service = service_showing(&mut context, &files);
-    let workspace = context.read(LanguageHost::client).expect("a host was set").open_workspace(&files.path("SampleSolution.slnx"));
+    let workspace = context.read(LanguageHost::client).expect("a host was set").open_workspace(&files.path("SampleSolution.slnx"), persons_clearance());
     let new_files = ["Sample.Library/Order.cs", "Sample.Library/notes.txt"].map(|name| files.path(name));
 
     // Act

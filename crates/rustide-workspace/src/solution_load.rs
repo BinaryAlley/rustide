@@ -12,7 +12,7 @@ use rustide_host_protocol::{EvaluateProjectsRequest, RequestId};
 use rustide_platform::{PathDestination, ProcessTree};
 
 use crate::{
-    HostConnection, HostLaunchOptions, SolutionFile, SolutionLoadEvent, WorkspaceError,
+    EvaluationClearance, HostConnection, HostLaunchOptions, SolutionFile, SolutionLoadEvent, WorkspaceError,
     host_connection::end_host,
     host_session::run_host_session,
     save_finisher::{SaveFinisher, has_unfinished_save},
@@ -34,12 +34,13 @@ pub struct SolutionLoad {
 
 impl SolutionLoad {
     /// Starts loading the solution at `solution_path` on a background thread, with the language host `options`
-    /// describe.
-    pub fn start(solution_path: PathBuf, options: HostLaunchOptions) -> Self {
+    /// describe. `clearance` allows evaluating its projects; when it does not hold any more at that moment, the load fails.
+    pub fn start(solution_path: PathBuf, options: HostLaunchOptions, clearance: EvaluationClearance) -> Self {
         let (sender, events) = async_channel::unbounded();
         let host = Arc::new(Mutex::new(None));
         let thread_host = Arc::clone(&host);
-        let spawned = thread::Builder::new().name("solution load".to_owned()).spawn(move || load_solution(&solution_path, &options, &sender, &thread_host));
+        let spawned =
+            thread::Builder::new().name("solution load".to_owned()).spawn(move || load_solution(&solution_path, (&options, &clearance), &sender, &thread_host));
         if let Err(error) = spawned {
             tracing::error!(%error, "cannot start the solution load thread");
         }
@@ -79,7 +80,7 @@ impl Drop for SolutionLoad {
 
 /// Finishes the saves that were cut off in the solution, reads it and has the host evaluate its projects, sending every outcome to `events`. The other folders
 /// are looked through for such saves in the end, so that this holds up nothing.
-fn load_solution(solution_path: &Path, options: &HostLaunchOptions, events: &Sender<SolutionLoadEvent>, host: &Mutex<Option<ProcessTree>>) {
+fn load_solution(solution_path: &Path, way: (&HostLaunchOptions, &EvaluationClearance), events: &Sender<SolutionLoadEvent>, host: &Mutex<Option<ProcessTree>>) {
     let mut finisher = SaveFinisher::new(events);
     finisher.finish_before_reading(solution_path);
     let solution = match SolutionFile::read(solution_path) {
@@ -94,7 +95,7 @@ fn load_solution(solution_path: &Path, options: &HostLaunchOptions, events: &Sen
     let folders = folders_of(solution.folder(), &project_paths);
     let solution_folder = solution.folder().to_string_lossy().into_owned();
     send(events, SolutionLoadEvent::SolutionRead(solution));
-    let outcome = if project_paths.is_empty() { Ok(()) } else { evaluate_projects(solution_folder, &project_paths, options, events, host) };
+    let outcome = if project_paths.is_empty() { Ok(()) } else { evaluate_projects(solution_folder, &project_paths, way, events, host) };
     send(events, outcome.map_or_else(SolutionLoadEvent::Failed, |()| SolutionLoadEvent::Finished));
     finisher.finish_the_rest(folders);
 }
@@ -114,15 +115,16 @@ fn folders_of(solution_folder: &Path, project_paths: &[PathBuf]) -> Vec<PathBuf>
 ///
 /// # Errors
 ///
-/// Returns why the host could not be started or stopped early.
+/// Returns why the host could not be started or stopped early, or why the projects may not be evaluated.
 fn evaluate_projects(
     solution_folder: String,
     project_paths: &[PathBuf],
-    options: &HostLaunchOptions,
+    (options, clearance): (&HostLaunchOptions, &EvaluationClearance),
     events: &Sender<SolutionLoadEvent>,
     host: &Mutex<Option<ProcessTree>>,
 ) -> Result<(), WorkspaceError> {
     let outcome = start_host(options, host).and_then(|connection| {
+        clearance.still_holds()?;
         let request = EvaluateProjectsRequest {
             request_id: RequestId::new(1),
             solution_folder,

@@ -19,8 +19,8 @@ use rustide_platform::ProcessTree;
 use rustide_text::TextSnapshot;
 
 use crate::{
-    HostConnection, HostLaunchOptions, LanguageHostEvent, PendingAnswers, PendingEvaluation, PendingResponse, WorkspaceError, host_connection::end_host,
-    pending_response::ResponseSender, read_host_message, read_host_ready, write_host_message,
+    EvaluationClearance, EvaluationRefusal, HostConnection, HostLaunchOptions, LanguageHostEvent, PendingAnswers, PendingEvaluation, PendingResponse,
+    WorkspaceError, host_connection::end_host, pending_response::ResponseSender, read_host_message, read_host_ready, write_host_message,
 };
 
 /// How many stops in a row, without a response in between, make the client give up starting the host.
@@ -41,6 +41,9 @@ const STOPS_BEFORE_GIVING_UP: u32 = 3;
 /// restart are not sent twice. After three stops in a row without a single response from the host in between, the
 /// client gives up: messages are dropped and requests fail at once, until
 /// [`LanguageHostClient::open_workspace`] is called again. When the last clone is dropped, the host is stopped.
+///
+/// What evaluates projects needs an [`EvaluationClearance`], which is asked once more right before the host is told. A new host gets the workspace only when
+/// that may be repeated without anybody asking for it (MCPOPTIONS-065).
 #[derive(Debug, Clone)]
 pub struct LanguageHostClient {
     /// The queue of messages to write, which the writer thread empties; the thread ends when every clone is dropped.
@@ -84,8 +87,10 @@ enum Outgoing {
     /// A message that is only worth anything to a host that runs already: one that starts later reads the same from the disk, or knows nothing of what it is
     /// about.
     OnlyWhenRunning(MessageToHost),
-    /// A message that opens the solution at the path, or closes it.
-    Workspace(Option<PathBuf>, MessageToHost),
+    /// A message that has projects evaluated, as the clearance allows.
+    Evaluation(EvaluationClearance, MessageToHost),
+    /// A message that opens the solution at the path, as the clearance allows, or closes it.
+    Workspace(Option<(PathBuf, EvaluationClearance)>, MessageToHost),
     /// A message that gives a document's text, or closes it.
     Document(PathBuf, Option<TextSnapshot>, MessageToHost),
 }
@@ -94,7 +99,25 @@ impl Outgoing {
     /// Returns the message to write.
     const fn message(&self) -> &MessageToHost {
         match self {
-            Self::Plain(message) | Self::OnlyWhenRunning(message) | Self::Workspace(_, message) | Self::Document(_, _, message) => message,
+            Self::Plain(message)
+            | Self::OnlyWhenRunning(message)
+            | Self::Evaluation(_, message)
+            | Self::Workspace(_, message)
+            | Self::Document(_, _, message) => message,
+        }
+    }
+
+    /// Checks that the message may be written now. One that has something evaluated and brings no clearance never may.
+    ///
+    /// # Errors
+    ///
+    /// Returns why not.
+    fn check_clearance(&self) -> Result<(), EvaluationRefusal> {
+        match self {
+            Self::Evaluation(clearance, _) | Self::Workspace(Some((_, clearance)), _) => clearance.still_holds(),
+            Self::Plain(message) | Self::OnlyWhenRunning(message) | Self::Workspace(None, message) | Self::Document(_, _, message) => {
+                if has_projects_evaluated(message) { Err(EvaluationRefusal::Waits) } else { Ok(()) }
+            }
         }
     }
 }
@@ -102,8 +125,8 @@ impl Outgoing {
 /// The workspace and the documents as the host was told of them, in the order the messages were written.
 #[derive(Debug, Default)]
 struct Mirror {
-    /// The open solution.
-    workspace: Option<PathBuf>,
+    /// The open solution, with what allowed to load it.
+    workspace: Option<(PathBuf, EvaluationClearance)>,
     /// The open documents' latest text.
     documents: HashMap<PathBuf, TextSnapshot>,
 }
@@ -154,8 +177,8 @@ impl LanguageHostClient {
     }
 
     /// Asks the host to load the solution at `solution_path` for its language services, replacing any workspace opened
-    /// before; every new host gets it too. The response is an [`rustide_host_protocol::OpenWorkspaceResponse`].
-    pub fn open_workspace(&self, solution_path: &Path) -> PendingResponse {
+    /// before; every new host gets it too, unless `clearance` cannot be repeated then. The response is an [`rustide_host_protocol::OpenWorkspaceResponse`].
+    pub fn open_workspace(&self, solution_path: &Path, clearance: EvaluationClearance) -> PendingResponse {
         {
             let mut state = self.state.lock();
             state.is_given_up = false;
@@ -166,7 +189,8 @@ impl LanguageHostClient {
         let pair = self.state.lock().pair.clone();
         self.send_request(PendingResponse::new, |request_id| {
             let (configuration, platform) = pair.map_or((None, None), |(configuration, platform)| (Some(configuration), Some(platform)));
-            Outgoing::Workspace(Some(path), MessageToHost::OpenWorkspaceRequest(OpenWorkspaceRequest { request_id, solution_path, configuration, platform }))
+            let request = OpenWorkspaceRequest { request_id, solution_path, configuration, platform };
+            Outgoing::Workspace(Some((path, clearance)), MessageToHost::OpenWorkspaceRequest(request))
         })
     }
 
@@ -211,26 +235,23 @@ impl LanguageHostClient {
         self.send(Outgoing::OnlyWhenRunning(MessageToHost::SourceFilesAddedNotification(notification)));
     }
 
-    /// Asks the host to evaluate the project at `project` as it is on the disk now, with the .NET SDK that its solution's folder `solution_folder` chooses.
-    pub fn evaluate_project(&self, solution_folder: &Path, project: &Path) -> PendingEvaluation {
+    /// Asks the host to evaluate the project at `project` as it is on the disk now, with the .NET SDK that its solution's folder `solution_folder` chooses, as
+    /// `clearance` allows.
+    pub fn evaluate_project(&self, solution_folder: &Path, project: &Path, clearance: EvaluationClearance) -> PendingEvaluation {
         let solution_folder = solution_folder.to_string_lossy().into_owned();
         let project_paths = vec![project.to_string_lossy().into_owned()];
         let pair = self.state.lock().pair.clone();
         let request = |request_id| {
             let (configuration, platform) = pair.map_or((None, None), |(configuration, platform)| (Some(configuration), Some(platform)));
-            MessageToHost::EvaluateProjectsRequest(EvaluateProjectsRequest {
-                request_id,
-                solution_folder,
-                project_paths: project_paths.clone(),
-                configuration,
-                platform,
-            })
+            let request = EvaluateProjectsRequest { request_id, solution_folder, project_paths, configuration, platform };
+            Outgoing::Evaluation(clearance, MessageToHost::EvaluateProjectsRequest(request))
         };
-        PendingEvaluation::new(self.request(request))
+        PendingEvaluation::new(self.send_request(request))
     }
 
     /// Sends the request `make` builds with a new identifier, and returns its pending response. A request to evaluate projects is answered by the first project
-    /// that the host reports, or by the response when it reports none.
+    /// that the host reports, or by the response when it reports none. A request that has projects evaluated fails here: it needs a clearance, so
+    /// [`Self::open_workspace`] and [`Self::evaluate_project`] are the ways for it.
     pub fn request(&self, make: impl FnOnce(RequestId) -> MessageToHost) -> PendingResponse {
         self.send_request(PendingResponse::new, |request_id| Outgoing::Plain(make(request_id)))
     }
@@ -297,8 +318,8 @@ fn write_messages(queue: &Receiver<Outgoing>, state: &Arc<Mutex<ClientState>>, c
     let mut mirror = Mirror::default();
     while let Ok(outgoing) = queue.recv_blocking() {
         match &outgoing {
-            Outgoing::Plain(_) | Outgoing::OnlyWhenRunning(_) => {}
-            Outgoing::Workspace(path, _) => mirror.workspace.clone_from(path),
+            Outgoing::Plain(_) | Outgoing::OnlyWhenRunning(_) | Outgoing::Evaluation(..) => {}
+            Outgoing::Workspace(workspace, _) => mirror.workspace.clone_from(workspace),
             Outgoing::Document(path, Some(snapshot), _) => {
                 mirror.documents.insert(path.clone(), snapshot.clone());
             }
@@ -321,7 +342,7 @@ fn write_messages(queue: &Receiver<Outgoing>, state: &Arc<Mutex<ClientState>>, c
         if running.is_none() || writer.as_ref().map(|(connection, _)| *connection) != running {
             writer = None;
             match start_host(state, connect) {
-                Ok((connection, mut started)) => match replay(&mirror, &mut started, &outgoing, state.lock().pair.clone()) {
+                Ok((connection, mut started)) => match replay(&mirror, &mut started, &outgoing, state) {
                     Ok(()) => writer = Some((connection, started)),
                     Err(error) => {
                         stopped(state, connection, &error.to_string());
@@ -340,6 +361,13 @@ fn write_messages(queue: &Receiver<Outgoing>, state: &Arc<Mutex<ClientState>>, c
             }
         }
         let Some((connection, stream)) = writer.as_mut() else { continue };
+        if let Err(refusal) = outgoing.check_clearance() {
+            if matches!(outgoing, Outgoing::Workspace(..)) {
+                tell_that_the_workspace_waits(state);
+            }
+            fail_request(state, message, || refusal.into());
+            continue;
+        }
         if let Err(error) = write_host_message(stream, message) {
             let connection = *connection;
             writer = None;
@@ -382,15 +410,16 @@ fn start_host(
 }
 
 /// Sends the workspace and every open document of `mirror` to a new host on `writer`; the workspace is left to
-/// `trigger` when that is what opens it.
-fn replay(mirror: &Mirror, writer: &mut Box<dyn Write + Send>, trigger: &Outgoing, pair: Option<(String, String)>) -> Result<(), WorkspaceError> {
+/// `trigger` when that is what opens it, and left out while it may not be loaded without anybody asking for it.
+fn replay(mirror: &Mirror, writer: &mut Box<dyn Write + Send>, trigger: &Outgoing, state: &Mutex<ClientState>) -> Result<(), WorkspaceError> {
     let mut messages = Vec::new();
-    if let Some(workspace) = &mirror.workspace
-        && !matches!(trigger, Outgoing::Workspace(Some(_), _))
-    {
+    let repeated = mirror.workspace.as_ref().filter(|_| !matches!(trigger, Outgoing::Workspace(Some(_), _)));
+    if repeated.is_some_and(|(_, clearance)| clearance.for_repeating().is_err()) {
+        tell_that_the_workspace_waits(state);
+    } else if let Some((workspace, _)) = repeated {
         // The replayed request's answer has no listener: the client's own request for it was answered by an earlier host.
         let request_id = RequestId::new(0);
-        let (configuration, platform) = pair.map_or((None, None), |(configuration, platform)| (Some(configuration), Some(platform)));
+        let (configuration, platform) = state.lock().pair.clone().unzip();
         messages.push(MessageToHost::OpenWorkspaceRequest(OpenWorkspaceRequest {
             request_id,
             solution_path: workspace.to_string_lossy().into_owned(),
@@ -516,6 +545,43 @@ fn record_stop(state: &mut ClientState, reason: &str) {
     }
     for (_, sender) in state.pending.drain() {
         sender.fail(WorkspaceError::HostFailed { reason: reason.to_owned() });
+    }
+}
+
+/// Tells the listeners that the host does not load the open solution until somebody asks for it.
+fn tell_that_the_workspace_waits(state: &Mutex<ClientState>) {
+    if state.lock().events.try_send(LanguageHostEvent::WorkspaceWaits).is_err() {
+        tracing::debug!("nobody listens to the language host's events");
+    }
+}
+
+/// Returns whether `message` has a host evaluate projects, which runs what their files say.
+const fn has_projects_evaluated(message: &MessageToHost) -> bool {
+    match message {
+        MessageToHost::EvaluateProjectsRequest(_)
+        | MessageToHost::OpenWorkspaceRequest(_)
+        | MessageToHost::BuildSolutionRequest(_)
+        | MessageToHost::DiscoverTestsRequest(_)
+        | MessageToHost::RunTestsRequest(_) => true,
+        MessageToHost::ClassifyRequest(_)
+        | MessageToHost::CompletionRequest(_)
+        | MessageToHost::CompletionDescriptionRequest(_)
+        | MessageToHost::CompletionCommitRequest(_)
+        | MessageToHost::CountReferencesRequest(_)
+        | MessageToHost::HighlightSymbolRequest(_)
+        | MessageToHost::DescribeSymbolRequest(_)
+        | MessageToHost::InheritanceMarginRequest(_)
+        | MessageToHost::SymbolLocationRequest(_)
+        | MessageToHost::UnnecessaryCodeRequest(_)
+        | MessageToHost::DiagnosticsRequest(_)
+        | MessageToHost::FormatRequest(_)
+        | MessageToHost::CancelRequestNotification(_)
+        | MessageToHost::DocumentOpenedNotification(_)
+        | MessageToHost::DocumentChangedNotification(_)
+        | MessageToHost::DocumentClosedNotification(_)
+        | MessageToHost::WorkspaceClosedNotification(_)
+        | MessageToHost::SourceFilesAddedNotification(_)
+        | MessageToHost::BuildOutputTakenNotification(_) => false,
     }
 }
 

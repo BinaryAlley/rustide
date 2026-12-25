@@ -14,8 +14,10 @@ use rustide_host_protocol::{
     TestOutput, TestOutputSeverity, TestResultsNotification, TestsDiscoveredNotification,
 };
 use rustide_platform::ProcessTree;
+use rustide_user_interface::Evaluations;
 use rustide_workspace::{
-    HostConnection, HostMessageError, OutputEntry, OutputLineKind, OutputText, WorkspaceError, read_host_message, read_host_ready, write_host_message,
+    EvaluationClearance, HostConnection, HostMessageError, OutputEntry, OutputLineKind, OutputText, WorkspaceError, read_host_message, read_host_ready,
+    write_host_message,
 };
 
 use crate::test_explorer_options::TestHostConnector;
@@ -113,6 +115,8 @@ pub(crate) enum TestHostEnding {
 pub(crate) struct TestHostRun {
     /// What the process is asked for.
     request: TestHostRequest,
+    /// What allows that, asked once more right before the process is asked (MCPOPTIONS-066).
+    clearance: EvaluationClearance,
     /// Takes what the process said.
     events: Sender<TestHostEvent>,
     /// The way to the process. The lock is only held for a few steps.
@@ -150,18 +154,18 @@ struct HostLink {
 }
 
 impl TestHostRun {
-    /// Starts a process with `connect`, asks it for `request`, and returns the run with what receives everything the process says about the request. The last
-    /// thing received is [`TestHostEvent::Ended`]. The texts of the process go to `output`. `presence` is dropped when the process is gone, however the work
-    /// ended.
+    /// Starts a process with `connect`, asks it for `request` as `clearance` allows, and returns the run with what receives everything the process says about
+    /// the request. The last thing received is [`TestHostEvent::Ended`]. The texts of the process go to `output`. `presence` is dropped when the process is
+    /// gone, however the work ended.
     pub(crate) fn start(
-        request: TestHostRequest,
+        (request, clearance): (TestHostRequest, EvaluationClearance),
         connect: TestHostConnector,
         output: TestHostOutput,
         presence: Sender<()>,
     ) -> (Arc<Self>, Receiver<TestHostEvent>) {
         let (events, received) = async_channel::bounded(MAXIMUM_PENDING_EVENT_COUNT);
         let TestHostOutput { text, heading, predecessors } = output;
-        let run = Arc::new(Self { request, events, link: Mutex::default(), output: Mutex::new(Some(text)) });
+        let run = Arc::new(Self { request, clearance, events, link: Mutex::default(), output: Mutex::new(Some(text)) });
         let listening_run = Arc::clone(&run);
         run.spawn_or_fail("test host", move || {
             // What was given up writes nothing more, before this work empties the output and writes to it.
@@ -248,6 +252,9 @@ impl TestHostRun {
         }
         if let Err(error) = read_host_ready(&mut *reader) {
             return stopped(&error);
+        }
+        if let Err(refusal) = self.clearance.still_holds() {
+            return TestHostEnding::NotStarted(Evaluations::refusal_text(refusal));
         }
         if !self.ask() {
             return TestHostEnding::Cancelled;

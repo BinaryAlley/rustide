@@ -9,15 +9,15 @@ use std::{
 };
 
 use gpui::{AnyView, App, AppContext as _, Context, Entity, FocusHandle, Global, SharedString, Subscription, Task};
-use rustide_commands::Guarded;
+use rustide_commands::{CommandOrigin, Guarded};
 use rustide_editor::{PreparedChange, StepId, TextToChange};
 use rustide_platform::PathDestination;
 use rustide_text::{EncodingDetection, LineIndex, ReversibleEdits, TextPosition, TextSnapshot};
-use rustide_workspace::{DocumentPlace, FileFingerprint};
+use rustide_workspace::{AgentChange, AgentWriting, DocumentPlace, FileFingerprint};
 use serde_json::{Value, json};
 
 use crate::{
-    AgentPermissions, DocumentEdits, DocumentSave, DocumentSaveAs, DocumentView, DocumentVisibility, FileAccess, QuestionItem, RecoveredText, SaveTarget,
+    AgentPermissions, CommandDispatcher, DocumentEdits, DocumentSave, DocumentSaveAs, DocumentView, DocumentVisibility, Evaluations, FileAccess, QuestionItem, RecoveredText, SaveTarget,
     SystemEncoding, TextFromDisk, TextStep, TextSurfaceHandle, UndoDirection, UnsavedText, WorkInProgress, disk_state::DiskState,
     document_changer::DocumentChanger,
 };
@@ -334,6 +334,16 @@ impl DocumentEntry {
         if access.is_unrestricted() { Ok(()) } else { access.check(&self.path, self.destination(app).as_ref()) }
     }
 
+    /// Notes that the document is being saved until the returned value is dropped, when an agent wants that or has put text into it (MCPOPTIONS-061).
+    fn note_writing(&self, app: &mut App) -> Option<AgentWriting> {
+        let is_by_an_agent = matches!(CommandDispatcher::origin(app), CommandOrigin::Agent(_));
+        if !is_by_an_agent && !DocumentEdits::has_text_of_agents(app, &self.path) {
+            return None;
+        }
+        let destination = self.destination(app).and_then(|followed| followed.path().map(Path::to_path_buf));
+        Some(Evaluations::gate(app).begin_writing(AgentChange::of_files([self.path.clone()].into_iter().chain(destination))))
+    }
+
     /// Starts saving the document, unless it is closed to whoever wants that ([`DocumentEntry::check_access`]). The returned task ends with why it was not
     /// saved, also when another program has changed the file. A feature that saves documents before it goes on uses [`crate::save_documents`] instead, which
     /// asks the user then (OUTSIDE-040). Once it is saved, everybody who follows [`DocumentEdits`] is told. Rustide does not end while a document is being
@@ -355,13 +365,14 @@ impl DocumentEntry {
             return Task::ready(Err(refusal));
         }
         let under_way = Self::saves(app).begin();
+        let writing = self.note_writing(app);
         let saving = (self.save)(decided, app);
         let path = self.path().to_path_buf();
         let saved_count = DocumentEdits::edit_count(app, &path);
         let disk_state = Rc::clone(&self.disk_state);
         app.spawn(async move |task_app| {
             let outcome = saving.await;
-            drop(under_way);
+            drop((under_way, writing));
             match outcome {
                 Ok(DocumentSave::Saved) => {
                     disk_state.set(DiskState::Same);

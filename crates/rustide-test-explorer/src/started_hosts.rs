@@ -3,6 +3,7 @@
 use std::sync::{Arc, Weak};
 
 use async_channel::{Receiver, Sender};
+use rustide_workspace::EvaluationClearance;
 
 use crate::{
     test_explorer_options::TestHostConnector,
@@ -26,11 +27,12 @@ impl StartedHosts {
     pub(crate) fn start(
         &mut self,
         request: TestHostRequest,
+        clearance: EvaluationClearance,
         connect: TestHostConnector,
         output: TestHostOutput,
     ) -> Option<(Arc<TestHostRun>, Receiver<TestHostEvent>)> {
         let presence = self.presence.clone()?;
-        let (run, events) = TestHostRun::start(request, connect, output, presence);
+        let (run, events) = TestHostRun::start((request, clearance), connect, output, presence);
         self.runs.retain(|earlier| earlier.strong_count() > 0);
         self.runs.push(Arc::downgrade(&run));
         Some((run, events))

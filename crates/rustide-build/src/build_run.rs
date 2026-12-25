@@ -13,7 +13,8 @@ use rustide_host_protocol::{
     BuildOutputTakenNotification, BuildSolutionRequest, BuildSolutionResponse, CancelRequestNotification, MessageFromHost, MessageToHost,
 };
 use rustide_platform::ProcessTree;
-use rustide_workspace::{HostConnection, HostMessageError, WorkspaceError, read_host_message, read_host_ready, write_host_message};
+use rustide_user_interface::Evaluations;
+use rustide_workspace::{EvaluationClearance, HostConnection, HostMessageError, WorkspaceError, read_host_message, read_host_ready, write_host_message};
 
 use crate::{build_ending::BuildEnding, build_options::BuildConnector, build_record::BuildRecord, build_reporter::BuildReporter, build_state::BuildState};
 
@@ -27,6 +28,8 @@ pub(crate) struct BuildRun {
     reporter: Arc<Mutex<BuildReporter>>,
     /// What the process is asked to do.
     request: BuildSolutionRequest,
+    /// What allows the build, asked once more right before the process is asked (MCPOPTIONS-066).
+    clearance: EvaluationClearance,
     /// The way to the process. The lock is only held for a few steps.
     link: Mutex<HostLink>,
 }
@@ -45,9 +48,16 @@ struct HostLink {
 }
 
 impl BuildRun {
-    /// Starts the build of `record` in a process that `connect` starts and that is asked for `request`, and writes what it says to `reporter`.
-    pub(crate) fn start(record: Arc<BuildRecord>, reporter: Arc<Mutex<BuildReporter>>, request: BuildSolutionRequest, connect: BuildConnector) -> Arc<Self> {
-        let run = Arc::new(Self { record, reporter, request, link: Mutex::default() });
+    /// Starts the build of `record` in a process that `connect` starts and that is asked for `request` as `clearance` allows, and writes what it says to
+    /// `reporter`.
+    pub(crate) fn start(
+        record: Arc<BuildRecord>,
+        reporter: Arc<Mutex<BuildReporter>>,
+        request: BuildSolutionRequest,
+        clearance: EvaluationClearance,
+        connect: BuildConnector,
+    ) -> Arc<Self> {
+        let run = Arc::new(Self { record, reporter, request, clearance, link: Mutex::default() });
         let listening_run = Arc::clone(&run);
         run.spawn_or_fail("build", move || listening_run.build(&connect));
         run
@@ -88,6 +98,9 @@ impl BuildRun {
         }
         if let Err(error) = read_host_ready(&mut *reader) {
             return stopped(&error);
+        }
+        if let Err(refusal) = self.clearance.still_holds() {
+            return BuildEnding::Broken(Evaluations::refusal_text(refusal));
         }
         if !self.ask() {
             return BuildEnding::Cancelled;

@@ -97,6 +97,7 @@ mod error_list_commands;
 mod error_list_rows;
 mod error_list_service;
 mod error_list_source;
+mod evaluations;
 mod exit_progress;
 mod exit_work;
 mod exiting;
@@ -444,6 +445,7 @@ pub use error_list_commands::{ERROR_LIST_KEY_CONTEXT, OPEN_ENTRY, SELECT_ALL_ENT
 pub use error_list_rows::ErrorListRows;
 pub use error_list_service::{ErrorListService, severity_name};
 pub use error_list_source::ErrorListSource;
+pub use evaluations::Evaluations;
 pub use exit_progress::ExitProgress;
 pub use exit_work::{ExitFinisher, ExitWork};
 pub use exiting::{exit_progress, exit_rustide, exit_rustide_unasked, exit_works, register_exit_work};

@@ -12,7 +12,10 @@ use rustide_platform::{
     is_same_path,
 };
 use rustide_testkit::link_folder;
-use rustide_workspace::{HostLaunchOptions, SettingsFile, SolutionLoad, SolutionLoadEvent, WorkspaceError, fixtures::FakeHostProgram};
+use rustide_workspace::{
+    HostLaunchOptions, SettingsFile, SolutionLoad, SolutionLoadEvent, WorkspaceError,
+    fixtures::{FakeHostProgram, persons_clearance},
+};
 use serde_json::{Map, Value, json};
 use tempfile::TempDir;
 
@@ -271,7 +274,7 @@ impl Shop {
 
     /// Starts loading the solution.
     fn load(&self) -> SolutionLoad {
-        SolutionLoad::start(self.path("Shop.slnx"), self.host.launch_options())
+        SolutionLoad::start(self.path("Shop.slnx"), self.host.launch_options(), persons_clearance())
     }
 }
 
@@ -319,7 +322,7 @@ fn start_when_the_save_of_the_solution_file_was_cut_off_should_read_the_new_one(
         let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
 
         // Act
-        let load = SolutionLoad::start(path.clone(), options);
+        let load = SolutionLoad::start(path.clone(), options, persons_clearance());
 
         // Assert
         let events = all_events(&load);
@@ -503,7 +506,7 @@ fn start_when_the_solution_file_is_being_saved_should_wait_for_the_save() {
     let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
 
     // Act
-    let load = SolutionLoad::start(path.clone(), options);
+    let load = SolutionLoad::start(path.clone(), options, persons_clearance());
     drop(held);
 
     // Assert

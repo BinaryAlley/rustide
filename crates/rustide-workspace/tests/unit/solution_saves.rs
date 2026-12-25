@@ -11,7 +11,7 @@ use rustide_testkit::link_folder;
 use rustide_text::{ByteOffset, EncodingDetection, TextEdit, TextEncoding};
 use tempfile::TempDir;
 
-use crate::{FileChange, FileFingerprint, FileSave, KnownText, SolutionSaves, TextFile, TextFileError};
+use crate::{EvaluationCause, EvaluationGate, EvaluationWork, FileChange, FileFingerprint, FileSave, KnownText, SolutionSaves, TextFile, TextFileError};
 
 /// Returns a folder with the folder `Shop` for a solution, in which the file `notes.txt` holds "old", and the path of `Shop`.
 ///
@@ -250,4 +250,29 @@ fn read_marked_when_the_file_is_saved_afterwards_should_give_the_mark_that_it_is
 
     // Assert
     assert_eq!((file.text.as_str(), saved), ("old", Ok(FileSave::Saved(FileFingerprint::of(b"new")))));
+}
+
+/// Covers MCPOPTIONS-061: what an agent has written counts, however the file is written, and what a person has written does not.
+#[test]
+fn for_an_agent_when_a_build_file_is_written_should_note_it_at_the_gate() {
+    // Arrange
+    let (_folder, shop) = folder_with_shop().expect("the files can be written");
+    let project = shop.join("App.csproj");
+    let plain = SolutionSaves::new(&shop.join("Shop.slnx"));
+    plain.write(&project, "<Project />", TextEncoding::Utf8).expect("the project can be written");
+    let expected = KnownText::of("<Project />");
+    let edits = [TextEdit::insert(ByteOffset::new(0), " ")];
+    let is_noted = |write: &dyn Fn(&SolutionSaves) -> Result<(), TextFileError>| {
+        let gate = EvaluationGate::default();
+        let written = write(&plain.clone().for_an_agent(gate.clone()));
+        (written, gate.decide(EvaluationCause::Rustide, EvaluationWork::Load).is_err())
+    };
+
+    // Act
+    let changed = is_noted(&|saves| saves.change(&project, &[FileChange { expected: &expected, edits: &edits }]));
+    let written = is_noted(&|saves| saves.write(&project, "<Project />", TextEncoding::Utf8));
+    let source = is_noted(&|saves| saves.write(&shop.join("notes.txt"), "new", TextEncoding::Utf8));
+
+    // Assert
+    assert_eq!((changed, written, source), ((Ok(()), true), (Ok(()), true), (Ok(()), false)));
 }

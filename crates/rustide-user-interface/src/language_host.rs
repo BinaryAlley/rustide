@@ -3,7 +3,7 @@
 use gpui::{App, Global};
 use rustide_workspace::{LanguageHostClient, LanguageHostEvent};
 
-use crate::{LanguageKnowledge, StatusMessage};
+use crate::{LanguageKnowledge, SolutionService, StatusMessage};
 
 /// The application's language host, which language services send their requests to. The shell sets it at start;
 /// [`crate::SolutionService`] opens and closes the host's workspace with the solution, and the status bar shows when the
@@ -15,7 +15,8 @@ impl Global for LanguageHost {}
 
 impl LanguageHost {
     /// Makes `client` the application's language host, and shows in the status bar each time it stops: that it will be
-    /// started again when needed, or that the client gave up starting it. Each time the host says that it knows more, [`LanguageKnowledge`] changes.
+    /// started again when needed, or that the client gave up starting it. Each time the host says that it knows more, [`LanguageKnowledge`] changes. When the
+    /// host goes without the solution because of what an agent has changed, [`SolutionService`] loads it once a person goes on (MCPOPTIONS-065).
     pub fn set(app: &mut App, client: LanguageHostClient) {
         let events = client.events();
         app.set_global(Self(client));
@@ -25,6 +26,14 @@ impl LanguageHost {
                     LanguageHostEvent::Started => continue,
                     LanguageHostEvent::KnowledgeChanged => {
                         task_app.update(LanguageKnowledge::mark_changed);
+                        continue;
+                    }
+                    LanguageHostEvent::WorkspaceWaits => {
+                        task_app.update(|waiting_app| {
+                            if let Some(solution) = SolutionService::main(waiting_app) {
+                                solution.update(waiting_app, SolutionService::put_off_load);
+                            }
+                        });
                         continue;
                     }
                     LanguageHostEvent::Stopped { reason, is_given_up } => (reason, is_given_up),

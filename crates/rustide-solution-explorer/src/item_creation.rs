@@ -33,6 +33,15 @@ pub(crate) enum WantedItems {
 }
 
 impl WantedItems {
+    /// Returns the items that were named.
+    pub(crate) fn named(&self) -> impl Iterator<Item = &NewItem> {
+        let named = match self {
+            Self::Named(items) => items.as_slice(),
+            Self::FirstFreeFolder => &[],
+        };
+        named.iter().map(|(item, _)| item)
+    }
+
     /// Returns how many items there are.
     pub(crate) const fn count(&self) -> usize {
         match self {

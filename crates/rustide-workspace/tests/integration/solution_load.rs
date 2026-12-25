@@ -3,7 +3,10 @@
 use std::{fs, path::PathBuf};
 
 use rustide_host_protocol::ProjectEvaluationOutcome;
-use rustide_workspace::{HostLaunchOptions, SolutionLoad, SolutionLoadEvent, WorkspaceError};
+use rustide_workspace::{
+    AgentChange, EvaluationCause, EvaluationGate, EvaluationRefusal, EvaluationWork, HostLaunchOptions, SolutionLoad, SolutionLoadEvent, WorkspaceError,
+    fixtures::{FakeHostProgram, persons_clearance},
+};
 
 /// Returns every event of `load`, in order, until its last one.
 fn collect_events(load: &SolutionLoad) -> Vec<SolutionLoadEvent> {
@@ -27,7 +30,7 @@ fn start_when_solution_has_no_projects_should_read_it_and_finish_without_a_host(
     let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
 
     // Act
-    let load = SolutionLoad::start(path, options);
+    let load = SolutionLoad::start(path, options, persons_clearance());
 
     // Assert
     let events = collect_events(&load);
@@ -41,7 +44,7 @@ fn start_when_solution_file_is_missing_should_fail_at_once() {
     let options = HostLaunchOptions::new(PathBuf::from("dotnet"), PathBuf::from("Rustide.Host.dll"));
 
     // Act
-    let load = SolutionLoad::start(folder.path().join("Missing.slnx"), options);
+    let load = SolutionLoad::start(folder.path().join("Missing.slnx"), options, persons_clearance());
 
     // Assert
     let events = collect_events(&load);
@@ -75,7 +78,7 @@ fn start_when_host_cannot_start_should_read_the_solution_then_fail() {
     let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
 
     // Act
-    let load = SolutionLoad::start(path, options);
+    let load = SolutionLoad::start(path, options, persons_clearance());
 
     // Assert
     let events = collect_events(&load);
@@ -102,4 +105,25 @@ fn with_events_when_events_are_sent_should_hand_them_on_in_order_without_a_host(
 
     // Assert
     assert_eq!(collect_events(&load), [evaluated, stopped]);
+}
+
+/// Covers MCPOPTIONS-065 and MCPOPTIONS-066: the clearance is asked once more after the solution file was read and the host started.
+#[test]
+fn start_when_the_clearance_holds_no_longer_should_fail_without_evaluating() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a folder can be made");
+    let path = folder.path().join("Shop.slnx");
+    fs::write(&path, "<Solution><Project Path=\"App.csproj\" /></Solution>").expect("the solution can be written");
+    let program = FakeHostProgram::reporting(&[(&folder.path().join("App.csproj"), Vec::new())]).expect("the program can be written");
+    let gate = EvaluationGate::default();
+    let clearance = gate.decide(EvaluationCause::Rustide, EvaluationWork::Load).expect("no agent has written anything yet");
+    drop(gate.begin_writing(AgentChange::of_files([folder.path().join("App.csproj")])));
+
+    // Act
+    let load = SolutionLoad::start(path, program.launch_options(), clearance);
+
+    // Assert
+    let events = collect_events(&load);
+    assert_eq!(events.last(), Some(&SolutionLoadEvent::Failed(WorkspaceError::NotCleared(EvaluationRefusal::Waits))), "{events:?}");
+    assert!(!events.iter().any(|event| matches!(event, SolutionLoadEvent::ProjectEvaluated { .. })), "{events:?}");
 }

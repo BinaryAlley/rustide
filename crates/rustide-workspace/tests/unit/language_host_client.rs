@@ -12,8 +12,9 @@ use rustide_host_protocol::{
 use rustide_text::{TextSnapshot, TextVersion};
 
 use crate::{
-    LanguageHostClient, LanguageHostEvent, WorkspaceError,
-    fixtures::{FakeLanguageHost, project_of},
+    AgentChange, EvaluationCause, EvaluationClearance, EvaluationGate, EvaluationRefusal, EvaluationWork, LanguageHostClient, LanguageHostEvent,
+    WorkspaceError,
+    fixtures::{FakeLanguageHost, persons_clearance, project_of},
 };
 
 #[test]
@@ -24,7 +25,7 @@ fn open_workspace_when_no_host_is_running_should_start_one_on_another_thread() {
     let has_started_before_any_message = fake_host.try_next_start().is_some();
 
     // Act
-    let _pending = client.open_workspace(&env::temp_dir().join("Sample.slnx"));
+    let _pending = client.open_workspace(&env::temp_dir().join("Sample.slnx"), persons_clearance());
 
     // Assert
     let host = fake_host.next_start().expect("the first message starts a host");
@@ -40,7 +41,7 @@ fn open_workspace_when_host_is_ready_should_send_the_solution_path_with_the_requ
     let solution_path = env::temp_dir().join("Sample.slnx");
 
     // Act
-    let pending = client.open_workspace(&solution_path);
+    let pending = client.open_workspace(&solution_path, persons_clearance());
 
     // Assert
     let mut host = fake_host.next_start().expect("the first message starts a host");
@@ -62,7 +63,7 @@ fn open_workspace_when_host_answers_should_resolve_with_its_response() {
     // Arrange
     let fake_host = FakeLanguageHost::default();
     let client = fake_host.client();
-    let pending = client.open_workspace(&env::temp_dir().join("Sample.slnx"));
+    let pending = client.open_workspace(&env::temp_dir().join("Sample.slnx"), persons_clearance());
     let mut host = fake_host.next_start().expect("the first message starts a host");
     host.send_ready().expect("the client reads the host's messages");
     host.receive().expect("the client sends the request");
@@ -190,7 +191,7 @@ fn request_when_host_has_not_announced_itself_should_return_without_waiting_for_
     let document_path = env::temp_dir().join("Shelf.cs");
     let (returned_sender, returned) = async_channel::bounded(1);
     let caller_client = client.clone();
-    let _opened = client.open_workspace(&env::temp_dir().join("Sample.slnx"));
+    let _opened = client.open_workspace(&env::temp_dir().join("Sample.slnx"), persons_clearance());
     let _host = fake_host.next_start().expect("the first message starts a host");
 
     // Act
@@ -232,7 +233,7 @@ fn change_document_when_called_after_open_should_write_every_message_in_the_orde
     let path = document_path.to_string_lossy().into_owned();
     let first_change = DocumentChange { start: Utf16Offset::new(0), end: Utf16Offset::new(0), text: "é".to_owned() };
     let second_change = DocumentChange { start: Utf16Offset::new(1), end: Utf16Offset::new(2), text: "𝄞".to_owned() };
-    let opened = client.open_workspace(&solution_path);
+    let opened = client.open_workspace(&solution_path, persons_clearance());
     client.open_document(&document_path, &TextSnapshot::new("a", TextVersion::new(1)));
 
     // Act
@@ -294,7 +295,7 @@ fn change_document_when_document_is_not_open_should_send_nothing() {
     // Arrange
     let fake_host = FakeLanguageHost::default();
     let client = fake_host.client();
-    let _opened = client.open_workspace(&env::temp_dir().join("Sample.slnx"));
+    let _opened = client.open_workspace(&env::temp_dir().join("Sample.slnx"), persons_clearance());
     let mut host = fake_host.next_start().expect("the first message starts a host");
     host.send_ready().expect("the client reads the host's messages");
     host.receive().expect("the client opens the workspace");
@@ -394,7 +395,7 @@ fn events_when_host_announces_this_protocol_version_should_send_started() {
     let fake_host = FakeLanguageHost::default();
     let client = fake_host.client();
     let events = client.events();
-    let _opened = client.open_workspace(&env::temp_dir().join("Sample.slnx"));
+    let _opened = client.open_workspace(&env::temp_dir().join("Sample.slnx"), persons_clearance());
     let mut host = fake_host.next_start().expect("the first message starts a host");
     host.send_ready().expect("the client reads the host's messages");
 
@@ -412,7 +413,7 @@ fn events_when_host_says_that_it_knows_more_should_send_knowledge_changed_each_t
     let fake_host = FakeLanguageHost::default();
     let client = fake_host.client();
     let events = client.events();
-    let pending = client.open_workspace(&env::temp_dir().join("Sample.slnx"));
+    let pending = client.open_workspace(&env::temp_dir().join("Sample.slnx"), persons_clearance());
     let mut host = fake_host.next_start().expect("the first message starts a host");
     host.send_ready().expect("the client reads the host's messages");
     let notification = MessageFromHost::LanguageKnowledgeChangedNotification(LanguageKnowledgeChangedNotification {});
@@ -435,7 +436,7 @@ fn events_when_host_exits_should_send_stopped_without_giving_up() {
     let fake_host = FakeLanguageHost::default();
     let client = fake_host.client();
     let events = client.events();
-    let _opened = client.open_workspace(&env::temp_dir().join("Sample.slnx"));
+    let _opened = client.open_workspace(&env::temp_dir().join("Sample.slnx"), persons_clearance());
     let mut host = fake_host.next_start().expect("the first message starts a host");
     host.send_ready().expect("the client reads the host's messages");
     host.receive().expect("the client opens the workspace");
@@ -454,7 +455,7 @@ fn events_when_host_speaks_another_protocol_version_should_send_stopped_and_not_
     let fake_host = FakeLanguageHost::default();
     let client = fake_host.client();
     let events = client.events();
-    let opened = client.open_workspace(&env::temp_dir().join("Sample.slnx"));
+    let opened = client.open_workspace(&env::temp_dir().join("Sample.slnx"), persons_clearance());
     let mut host = fake_host.next_start().expect("the first message starts a host");
     let other_version = PROTOCOL_VERSION.saturating_add(1);
     host.send_bytes(format!("{{\"type\":\"hostReadyNotification\",\"body\":{{\"protocolVersion\":{other_version}}}}}\n").as_bytes())
@@ -478,7 +479,7 @@ fn request_when_host_stopped_should_start_a_new_host_that_first_gets_the_workspa
     let solution_path = env::temp_dir().join("Sample.slnx");
     let shelf_path = env::temp_dir().join("Shelf.cs");
     let crate_path = env::temp_dir().join("Crate.cs");
-    let _opened = client.open_workspace(&solution_path);
+    let _opened = client.open_workspace(&solution_path, persons_clearance());
     client.open_document(&shelf_path, &TextSnapshot::new("class Shelf { }", TextVersion::new(1)));
     client.change_document(
         &shelf_path,
@@ -603,7 +604,7 @@ fn close_workspace_when_host_restarts_later_should_not_open_the_workspace_again(
     let fake_host = FakeLanguageHost::default();
     let client = fake_host.client();
     let events = client.events();
-    let _opened = client.open_workspace(&env::temp_dir().join("Sample.slnx"));
+    let _opened = client.open_workspace(&env::temp_dir().join("Sample.slnx"), persons_clearance());
     let mut first_host = fake_host.next_start().expect("the first message starts a host");
     first_host.send_ready().expect("the client reads the host's messages");
 
@@ -666,7 +667,7 @@ fn events_when_host_stops_three_times_without_answering_should_say_the_client_ga
         .iter()
         .map(|stop| match stop {
             Some(LanguageHostEvent::Stopped { is_given_up, .. }) => Some(*is_given_up),
-            Some(LanguageHostEvent::Started | LanguageHostEvent::KnowledgeChanged) | None => None,
+            Some(LanguageHostEvent::Started | LanguageHostEvent::KnowledgeChanged | LanguageHostEvent::WorkspaceWaits) | None => None,
         })
         .collect();
     assert_eq!(given_up, [Some(false), Some(false), Some(true)]);
@@ -793,7 +794,7 @@ fn open_workspace_when_client_gave_up_should_start_a_new_host() {
     }
 
     // Act
-    let pending = client.open_workspace(&solution_path);
+    let pending = client.open_workspace(&solution_path, persons_clearance());
 
     // Assert
     let mut host = fake_host.next_start().expect("opening the workspace again starts a new host");
@@ -811,7 +812,7 @@ fn drop_when_last_clone_is_dropped_should_stop_the_host() {
     let fake_host = FakeLanguageHost::default();
     let client = fake_host.client();
     let remaining_client = client.clone();
-    let opened = client.open_workspace(&env::temp_dir().join("Sample.slnx"));
+    let opened = client.open_workspace(&env::temp_dir().join("Sample.slnx"), persons_clearance());
     let mut host = fake_host.next_start().expect("the first message starts a host");
     host.send_ready().expect("the client reads the host's messages");
     host.receive().expect("the client opens the workspace");
@@ -833,7 +834,7 @@ fn events_when_called_on_clones_should_share_the_events() {
     let fake_host = FakeLanguageHost::default();
     let client = fake_host.client();
     let clone = LanguageHostClient::clone(&client);
-    let _opened = clone.open_workspace(&env::temp_dir().join("Sample.slnx"));
+    let _opened = clone.open_workspace(&env::temp_dir().join("Sample.slnx"), persons_clearance());
     let mut host = fake_host.next_start().expect("the first message starts a host");
     host.send_ready().expect("the client reads the host's messages");
 
@@ -1085,7 +1086,7 @@ fn add_source_files_when_the_document_is_opened_next_should_tell_the_host_first(
     let fake_host = FakeLanguageHost::default();
     let client = fake_host.client();
     let (project, file) = (env::temp_dir().join("Sample.csproj"), env::temp_dir().join("Order.cs"));
-    let _workspace = client.open_workspace(&env::temp_dir().join("Sample.slnx"));
+    let _workspace = client.open_workspace(&env::temp_dir().join("Sample.slnx"), persons_clearance());
 
     // Act
     client.add_source_files(&project, slice::from_ref(&file));
@@ -1114,7 +1115,7 @@ fn add_source_files_when_no_host_is_running_should_not_start_one() {
     client.add_source_files(&env::temp_dir().join("Sample.csproj"), &[env::temp_dir().join("Order.cs")]);
 
     // Assert
-    let _workspace = client.open_workspace(&env::temp_dir().join("Sample.slnx"));
+    let _workspace = client.open_workspace(&env::temp_dir().join("Sample.slnx"), persons_clearance());
     let mut host = fake_host.next_start().expect("opening the workspace starts a host");
     host.send_ready().expect("the client reads the host's messages");
     assert!(matches!(host.receive(), Some(MessageToHost::OpenWorkspaceRequest(_))), "{host:?}");
@@ -1141,7 +1142,7 @@ fn evaluate_project_when_the_host_answers_should_resolve_with_what_it_found() {
     let evaluated = ProjectEvaluationOutcome::Evaluated { project: Box::new(project_of(&[&env::temp_dir().join("Order.cs")])) };
 
     // Act
-    let pending = client.evaluate_project(&env::temp_dir(), &project);
+    let pending = client.evaluate_project(&env::temp_dir(), &project, persons_clearance());
 
     // Assert
     let mut host = fake_host.next_start().expect("the first message starts a host");
@@ -1160,8 +1161,8 @@ fn evaluate_project_when_the_host_fails_or_stops_should_return_an_error() {
     let fake_host = FakeLanguageHost::default();
     let client = fake_host.client();
     let project = env::temp_dir().join("Sample.csproj");
-    let failed = client.evaluate_project(&env::temp_dir(), &project);
-    let stopped = client.evaluate_project(&env::temp_dir(), &project);
+    let failed = client.evaluate_project(&env::temp_dir(), &project, persons_clearance());
+    let stopped = client.evaluate_project(&env::temp_dir(), &project, persons_clearance());
     let mut host = fake_host.next_start().expect("the first message starts a host");
     host.send_ready().expect("the client reads the host's messages");
     let request_id = evaluation_request_for(host.receive(), &project).expect("the request names the project alone");
@@ -1184,7 +1185,7 @@ fn evaluate_project_when_the_pending_result_is_dropped_should_cancel_it_at_the_h
     let fake_host = FakeLanguageHost::default();
     let client = fake_host.client();
     let project = env::temp_dir().join("Sample.csproj");
-    let pending = client.evaluate_project(&env::temp_dir(), &project);
+    let pending = client.evaluate_project(&env::temp_dir(), &project, persons_clearance());
     let mut host = fake_host.next_start().expect("the first message starts a host");
     host.send_ready().expect("the client reads the host's messages");
     let request_id = evaluation_request_for(host.receive(), &project).expect("the request names the project alone");
@@ -1194,4 +1195,122 @@ fn evaluate_project_when_the_pending_result_is_dropped_should_cancel_it_at_the_h
 
     // Assert
     assert_eq!(host.receive(), Some(MessageToHost::CancelRequestNotification(CancelRequestNotification { request_id })));
+}
+
+/// Returns a gate and the clearance it gave Rustide itself for `work`, after which an agent has written a file of the build.
+fn outdated_clearance(work: EvaluationWork) -> (EvaluationGate, EvaluationClearance) {
+    let gate = EvaluationGate::default();
+    let clearance = gate.decide(EvaluationCause::Rustide, work).expect("no agent has written anything yet");
+    write_build_file(&gate);
+    (gate, clearance)
+}
+
+/// Notes at `gate` that an agent has written a file of the build.
+fn write_build_file(gate: &EvaluationGate) {
+    drop(gate.begin_writing(AgentChange::of_files([env::temp_dir().join("Directory.Build.props")])));
+}
+
+/// Covers MCPOPTIONS-065 and MCPOPTIONS-066: the clearance is asked once more right before the host is told, so nothing slips through while a host starts.
+#[test]
+fn open_workspace_when_the_clearance_holds_no_longer_should_fail_and_tell_that_the_workspace_waits() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let client = fake_host.client();
+    let events = client.events();
+    let (_gate, clearance) = outdated_clearance(EvaluationWork::Load);
+
+    // Act
+    let pending = client.open_workspace(&env::temp_dir().join("Sample.slnx"), clearance);
+
+    // Assert
+    let mut host = fake_host.next_start().expect("the first message starts a host");
+    host.send_ready().expect("the client reads the host's messages");
+    assert_eq!(fake_host.wait_for(pending), Some(Err(WorkspaceError::NotCleared(EvaluationRefusal::Waits))));
+    let has_told = iter::from_fn(|| fake_host.wait_for(events.recv()).and_then(Result::ok)).take(2).any(|event| event == LanguageHostEvent::WorkspaceWaits);
+    assert!(has_told, "the listeners learn why nothing is loaded");
+    let solution = client.open_workspace(&env::temp_dir().join("Next.slnx"), persons_clearance());
+    let is_the_next_one = matches!(host.receive(), Some(MessageToHost::OpenWorkspaceRequest(request)) if request.request_id == solution.request_id());
+    assert!(is_the_next_one, "the first message that the host gets is the one that was cleared");
+}
+
+/// Covers MCPOPTIONS-065 and MCPOPTIONS-066.
+#[test]
+fn evaluate_project_when_the_clearance_holds_no_longer_should_fail_without_telling_the_host() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let client = fake_host.client();
+    let project = env::temp_dir().join("Sample.csproj");
+    let (_gate, clearance) = outdated_clearance(EvaluationWork::Project(project.clone()));
+
+    // Act
+    let pending = client.evaluate_project(&env::temp_dir(), &project, clearance);
+
+    // Assert
+    let _host = fake_host.next_start().expect("the first message starts a host");
+    assert_eq!(fake_host.wait_for(pending), Some(Err(WorkspaceError::NotCleared(EvaluationRefusal::Waits))));
+}
+
+/// Covers MCPOPTIONS-066: a way that does not ask is closed.
+#[test]
+fn request_when_the_message_has_projects_evaluated_should_fail() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let client = fake_host.client();
+    let solution_path = env::temp_dir().join("Sample.slnx").to_string_lossy().into_owned();
+
+    // Act
+    let pending = client
+        .request(|request_id| MessageToHost::OpenWorkspaceRequest(OpenWorkspaceRequest { request_id, solution_path, configuration: None, platform: None }));
+
+    // Assert
+    let _host = fake_host.next_start().expect("the first message starts a host");
+    assert_eq!(fake_host.wait_for(pending), Some(Err(WorkspaceError::NotCleared(EvaluationRefusal::Waits))));
+}
+
+/// Covers MCPOPTIONS-065: a host that stopped is started again by itself, which must not run what an agent has written since, not even when a person had
+/// opened the solution.
+#[test]
+fn request_when_an_agent_wrote_a_build_file_before_the_host_stopped_should_start_a_new_host_without_the_workspace() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let client = fake_host.client();
+    let events = client.events();
+    let gate = EvaluationGate::default();
+    let clearance = gate.decide(EvaluationCause::Person, EvaluationWork::Load).expect("a person may always");
+    let path = env::temp_dir().join("Shelf.cs");
+    let _opened = client.open_workspace(&env::temp_dir().join("Sample.slnx"), clearance);
+    client.open_document(&path, &TextSnapshot::new("class Shelf { }", TextVersion::new(1)));
+    let mut first_host = fake_host.next_start().expect("the first message starts a host");
+    first_host.send_ready().expect("the client reads the host's messages");
+    first_host.receive_until(|message| matches!(message, MessageToHost::DocumentOpenedNotification(_))).expect("the client opens the document");
+    write_build_file(&gate);
+    first_host.exit();
+    fake_host.next_stop(&events).expect("the client notices the stop");
+
+    // Act
+    client.change_document(
+        &path,
+        &TextSnapshot::new("class Shelf {  }", TextVersion::new(2)),
+        vec![DocumentChange { start: Utf16Offset::new(13), end: Utf16Offset::new(13), text: " ".to_owned() }],
+    );
+    let _pending = client.request(|request_id| {
+        MessageToHost::ClassifyRequest(ClassifyRequest {
+            request_id,
+            path: path.to_string_lossy().into_owned(),
+            version: 2,
+            start: Utf16Offset::new(0),
+            end: Utf16Offset::new(16),
+            colorize_regular_expressions: true,
+            colorize_json: true,
+        })
+    });
+
+    // Assert
+    let mut second_host = fake_host.next_start().expect("the request starts a new host");
+    second_host.send_ready().expect("the client reads the host's messages");
+    second_host.receive_until(|message| matches!(message, MessageToHost::ClassifyRequest(_))).expect("the client asks its question");
+    let has_loaded = second_host.received().iter().any(|message| matches!(message, MessageToHost::OpenWorkspaceRequest(_)));
+    assert!(!has_loaded, "{:?}", second_host.received());
+    let has_told = iter::from_fn(|| fake_host.wait_for(events.recv()).and_then(Result::ok)).take(2).any(|event| event == LanguageHostEvent::WorkspaceWaits);
+    assert!(has_told, "the listeners learn why the language services are missing");
 }

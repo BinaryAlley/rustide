@@ -3,9 +3,12 @@
 use std::{fmt, path::Path, rc::Rc};
 
 use gpui::{App, Global};
+use rustide_commands::CommandOrigin;
 use rustide_platform::PathMap;
 use rustide_text::TextSnapshot;
 use rustide_workspace::DocumentEdit;
+
+use crate::CommandDispatcher;
 
 /// Tells whoever lists places in files that a document was edited, so that the places stay at their text.
 ///
@@ -25,6 +28,8 @@ pub struct DocumentEdits {
     followers: Vec<DocumentEditsFollower>,
     /// How many edits each document had so far, however its path is spelled.
     edit_counts: PathMap<usize>,
+    /// The documents that an agent has edited since they were saved last, however their paths are spelled.
+    edited_by_agents: PathMap<()>,
 }
 
 /// Something that happened to the text of a document.
@@ -69,14 +74,25 @@ impl DocumentEdits {
         app.try_global::<Self>().and_then(|edits| edits.edit_counts.get(path)).copied().unwrap_or_default()
     }
 
+    /// Returns whether an agent has edited the document at `path` since it was saved last, so that saving it writes the agent's text (MCPOPTIONS-061).
+    pub(crate) fn has_text_of_agents(app: &App, path: &Path) -> bool {
+        app.try_global::<Self>().is_some_and(|edits| edits.edited_by_agents.contains(path))
+    }
+
     /// Tells everybody who follows the edits that the document at `path` was saved as it was after its first `saved_count` edits.
     pub(crate) fn report_saved(app: &mut App, path: &Path, saved_count: usize) {
         let unsaved_count = Self::edit_count(app, path).saturating_sub(saved_count);
+        if unsaved_count == 0 {
+            app.default_global::<Self>().edited_by_agents.remove(path);
+        }
         Self::report(app, DocumentEditsEvent::Saved { path, unsaved_count });
     }
 
     /// Tells everybody who follows the edits that `edit` was made of the document at `path`, whose text is `after` now.
     pub(crate) fn report_edit(app: &mut App, path: &Path, edit: &DocumentEdit, after: &TextSnapshot) {
+        if matches!(CommandDispatcher::origin(app), CommandOrigin::Agent(_)) {
+            app.default_global::<Self>().edited_by_agents.insert(path, ());
+        }
         let counts = &mut app.default_global::<Self>().edit_counts;
         match counts.get_mut(path) {
             Some(count) => *count = count.saturating_add(1),
@@ -89,6 +105,7 @@ impl DocumentEdits {
 
     /// Tells everybody who follows the edits that the document at `path` was closed without saving.
     pub(crate) fn report_discarded(app: &mut App, path: &Path) {
+        app.default_global::<Self>().edited_by_agents.remove(path);
         Self::report(app, DocumentEditsEvent::Discarded { path });
     }
 

@@ -2,11 +2,11 @@
 
 use std::{fs, io, path::Path};
 
-use rustide_platform::{SavesFolder, replace_whole_file, write_whole_file, write_whole_file_through};
+use rustide_platform::{PathDestination, SavesFolder, replace_whole_file, write_whole_file, write_whole_file_through};
 use rustide_text::{EncodingDetection, TextEncoding};
 
 use crate::{
-    FileChange, FileFingerprint, KnownText, TextFile, TextFileError,
+    AgentChange, AgentWriting, EvaluationGate, FileChange, FileFingerprint, KnownText, TextFile, TextFileError,
     hidden_folder::{hidden_folder_in, prepare_hidden_folder},
 };
 
@@ -32,6 +32,8 @@ pub struct SolutionSaves {
     folder: Option<SavesFolder>,
     /// How the encoding of a file is found that is changed on the disk.
     detection: EncodingDetection,
+    /// Where every file is noted that is written, when an agent decides what is in it (MCPOPTIONS-061).
+    noting_gate: Option<EvaluationGate>,
 }
 
 impl SolutionSaves {
@@ -44,6 +46,13 @@ impl SolutionSaves {
     #[must_use]
     pub fn with_detection(self, detection: EncodingDetection) -> Self {
         Self { detection, ..self }
+    }
+
+    /// Returns the same saves for files whose content an agent decides: `gate` notes each of them right before it is written, under its own name as well as the
+    /// one it is given (MCPOPTIONS-061).
+    #[must_use]
+    pub fn for_an_agent(self, gate: EvaluationGate) -> Self {
+        Self { noting_gate: Some(gate), ..self }
     }
 
     /// Returns how the encoding of a file is found that is changed on the disk.
@@ -94,6 +103,7 @@ impl SolutionSaves {
             if !known.contains(&fingerprint) {
                 return Ok(FileSave::Changed(fingerprint));
             }
+            let _writing = self.note(path);
             if replace_whole_file(self.folder_for(path), path, (&present, &content)).map_err(|error| unwritable(path, &error))? {
                 return Ok(FileSave::Saved(FileFingerprint::of(&content)));
             }
@@ -107,6 +117,7 @@ impl SolutionSaves {
     ///
     /// Returns [`TextFileError::Unwritable`] when the file cannot be written.
     fn write_content(&self, path: &Path, content: &[u8]) -> Result<(), TextFileError> {
+        let _writing = self.note(path);
         let written = match self.folder_for(path) {
             Some(folder) => write_whole_file_through(folder, path, content),
             None => write_whole_file(path, content),
@@ -127,6 +138,7 @@ impl SolutionSaves {
         let (file, bytes) = TextFile::read_expected(path, self.detection, first.expected)?;
         let edited = file.with_changes(path, changes)?;
         let content = encoded(path, &edited.text, edited.encoding)?;
+        let _writing = self.note(path);
         match replace_whole_file(self.folder_for(path), path, (&bytes, &content)) {
             Ok(true) => Ok(()),
             Ok(false) => Err(TextFileError::Changed { path: path.to_path_buf() }),
@@ -141,6 +153,13 @@ impl SolutionSaves {
     /// Returns [`TextFileError::Changed`] when it holds another one, and what [`TextFile::read`] returns.
     pub fn check(&self, path: &Path, expected: &KnownText) -> Result<(), TextFileError> {
         TextFile::read_expected(path, self.detection, expected).map(drop)
+    }
+
+    /// Notes that the file at `path` is being written until the returned value is dropped, when an agent decides what is in it.
+    fn note(&self, path: &Path) -> Option<AgentWriting> {
+        let gate = self.noting_gate.as_ref()?;
+        let followed = PathDestination::of(path).path().map(Path::to_path_buf);
+        Some(gate.begin_writing(AgentChange::of_files([path.to_path_buf()].into_iter().chain(followed))))
     }
 
     /// Returns the folder for the temporary file of a save of the file at `path`, ready for that as far as possible, or `None` when it goes beside the file.

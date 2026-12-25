@@ -4,6 +4,7 @@ use std::{cell::Cell, path::PathBuf, rc::Rc};
 
 use async_channel::Sender;
 use gpui::{AppContext as _, Entity, Subscription, TestAppContext};
+use rustide_commands::CommandOrigin;
 use rustide_host_protocol::{TestOutcome, TestResult, TestResultsNotification};
 use rustide_user_interface::SolutionService;
 use rustide_workspace::{HostLaunchOptions, WorkspaceError};
@@ -49,7 +50,7 @@ impl RunningService {
             let service = app.new(|service_context| TestRunService::new(&solution, &tests, options, service_context));
             let counting = app.observe(&service, move |_, _| counted.set(counted.get().saturating_add(1)));
             service.update(app, |running, service_context| {
-                let mut work = ActiveWork::new(SERIAL, Some(RUN_NUMBER), RunPhase::Running);
+                let mut work = ActiveWork::new(SERIAL, Some(RUN_NUMBER), CommandOrigin::User, RunPhase::Running);
                 work.following = Some(service_context.spawn(async move |following, task_context| {
                     TestRunService::take_events(&following, SERIAL, &received, task_context).await;
                 }));

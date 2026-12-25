@@ -11,7 +11,10 @@ use std::{
 
 use rustide_host_protocol::{BuildOutcome, MessageFromHost, decode_message_from_host};
 use rustide_platform::ProcessTree;
-use rustide_workspace::{ProjectState, SolutionFile, SolutionLoad, SolutionLoadEvent, SolutionSession, fixtures::FakeTestHostProgram};
+use rustide_workspace::{
+    ProjectState, SolutionFile, SolutionLoad, SolutionLoadEvent, SolutionSession,
+    fixtures::{FakeTestHostProgram, persons_clearance},
+};
 
 /// How long a host gets to end. It only guards against a test hanging.
 const WAIT_LIMIT: Duration = Duration::from_secs(20);
@@ -104,7 +107,7 @@ fn answering_when_a_solution_is_loaded_should_report_each_project_as_a_test_proj
     let program = FakeTestHostProgram::answering(&[(project_paths[0].as_path(), vec![file.as_path()])], &[], &[]).expect("the program can be written");
 
     // Assert
-    let load = SolutionLoad::start(path, program.launch_options());
+    let load = SolutionLoad::start(path, program.launch_options(), persons_clearance());
     let mut last = None;
     while let Ok(event) = load.events().recv_blocking() {
         match event {

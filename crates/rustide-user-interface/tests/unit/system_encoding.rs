@@ -32,6 +32,6 @@ fn detection_when_the_option_is_switched_should_follow_it() {
 
         // Assert
         assert_eq!(context.read(SystemEncoding::detection), EncodingDetection::new(western, detects_utf8));
-        assert_eq!(context.read(OpenSolutionSaves::now).detection(), EncodingDetection::new(western, detects_utf8));
+        assert_eq!(context.update(|app| OpenSolutionSaves::now(app)).detection(), EncodingDetection::new(western, detects_utf8));
     }
 }

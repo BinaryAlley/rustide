@@ -12,7 +12,7 @@ use rustide::{Workbench, main_window_bounds, open_main_window};
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
 use rustide_git::GitServiceOptions;
 use rustide_user_interface::{CommandDispatcher, LanguageHost, SolutionService, SolutionState, StateRegistry};
-use rustide_workspace::HostLaunchOptions;
+use rustide_workspace::{HostLaunchOptions, fixtures::persons_clearance};
 use serde_json::{Value, json};
 
 use crate::workbench::git_that_reads_nothing;
@@ -252,7 +252,7 @@ pub(crate) fn told_by(outcome: &CommandOutcome) -> String {
 pub(crate) fn wait_for_the_end_of_the_language_host(context: &TestAppContext, folder: &Path) -> Result<(), &'static str> {
     let host = context.read(LanguageHost::client).ok_or("the workbench has no language host")?;
     let has_given_up = (0..MOST_STARTS).any(|_| {
-        let answer = context.foreground_executor().block_test(host.evaluate_project(folder, &folder.join("Missing.csproj")));
+        let answer = context.foreground_executor().block_test(host.evaluate_project(folder, &folder.join("Missing.csproj"), persons_clearance()));
         answer.is_err_and(|error| error.to_string().contains("no longer started"))
     });
     context.run_until_parked();

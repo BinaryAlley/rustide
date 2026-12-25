@@ -3,9 +3,10 @@
 use std::path::Path;
 
 use gpui::{App, Global};
+use rustide_commands::CommandOrigin;
 use rustide_workspace::SolutionSaves;
 
-use crate::SystemEncoding;
+use crate::{CommandDispatcher, Evaluations, SystemEncoding};
 
 /// Where the temporary files of saves go while the open solution is open (FILECMD-044). [`crate::SolutionService`] says which that is.
 ///
@@ -18,9 +19,14 @@ impl Global for OpenSolutionSaves {}
 
 impl OpenSolutionSaves {
     /// Returns how files are saved now: with the folder of the open solution, or without one when none is open. Files that are changed on the disk are read as
-    /// everything else reads them now ([`SystemEncoding::detection`]).
-    pub fn now(app: &App) -> SolutionSaves {
-        app.try_global::<Self>().map_or_default(|saves| saves.0.clone()).with_detection(SystemEncoding::detection(app))
+    /// everything else reads them now ([`SystemEncoding::detection`]). What is written with it counts as an agent's when an agent is behind what runs right now
+    /// (MCPOPTIONS-061).
+    pub fn now(app: &mut App) -> SolutionSaves {
+        let saves = app.try_global::<Self>().map_or_default(|saves| saves.0.clone()).with_detection(SystemEncoding::detection(app));
+        match CommandDispatcher::origin(app) {
+            CommandOrigin::Agent(_) => saves.for_an_agent(Evaluations::gate(app)),
+            CommandOrigin::User | CommandOrigin::Rustide => saves,
+        }
     }
 
     /// Takes the solution at `solution_path` as the open one, or none.
