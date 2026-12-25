@@ -379,7 +379,7 @@ pub use caret_blink::CaretBlink;
 pub use caret_keys::{TextKey, VisibleRows, text_key};
 pub use cell_tone::CellTone;
 pub use change_marks::{ChangeMarkKind, ChangeMarkProvider, ChangeMarks, ChangeMarksReading, LineChange, MAXIMUM_CHANGE_MARK_BYTES, line_changes};
-pub use changed_files::{ChangedFileLister, ChangedFileSaver, ChangedFilesHook, changed_files, register_changed_files};
+pub use changed_files::{ChangedFileLister, ChangedFileSaver, ChangedFilesHook, changed_files, register_changed_files, save_changed_files_only};
 pub use changed_on_disk::follow_changed_files;
 pub use check_box::{check_box, mixed_check_box, outlined_check_box, radio_button};
 pub use check_state::CheckState;
@@ -584,7 +584,7 @@ pub use solution_explorer_provider::{
     ChangedFilesFn, ContextMenuRowsFn, FileStatusFn, ObserveFn, SolutionExplorerProvider, SolutionExplorerProviders, TreeMenuNode,
     register_solution_explorer_provider,
 };
-pub use solution_service::SolutionService;
+pub use solution_service::{SolutionEvent, SolutionService};
 pub use solution_state::SolutionState;
 pub use splitter_share::{share_argument, share_number};
 pub use state_part::StatePart;

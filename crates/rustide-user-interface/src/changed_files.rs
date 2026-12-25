@@ -68,8 +68,9 @@ pub(crate) fn save_changed_files(app: &mut App) -> Vec<Task<Result<(), String>>>
     save_changed_files_in(app, None)
 }
 
-/// Starts saving only the changed files among `paths`, for Save Selected Items (BUILDCONFIG-052).
-pub(crate) fn save_changed_files_only(app: &mut App, paths: &[PathBuf]) -> Vec<Task<Result<(), String>>> {
+/// Starts saving only the changed files among `paths`, for Save Selected Items (BUILDCONFIG-052), and for a feature that is about to change one of them
+/// (FILEOP-094). Each returned task ends as [`ChangedFileSaver`] says.
+pub fn save_changed_files_only(app: &mut App, paths: &[PathBuf]) -> Vec<Task<Result<(), String>>> {
     save_changed_files_in(app, Some(paths))
 }
 

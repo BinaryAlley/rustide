@@ -7,19 +7,19 @@ use std::{
     sync::Arc,
 };
 
-use gpui::{App, AppContext as _, AsyncApp, Context, Entity, Global, SharedString, Task, WeakEntity};
+use gpui::{App, AppContext as _, AsyncApp, Context, Entity, EventEmitter, Global, SharedString, Task, WeakEntity};
 use rustide_commands::CommandOrigin;
 use rustide_host_protocol::ProjectEvaluationOutcome;
 use rustide_platform::{PathSet, SaveRecovery};
 use rustide_workspace::{
     EvaluationCause, EvaluationClearance, EvaluationGate, EvaluationRefusal, EvaluationWork, HostLaunchOptions, LanguageHostClient, PendingEvaluation,
-    ProjectState, RecoveredSave, SolutionLoad, SolutionLoadEvent, SolutionSession, SolutionTree, WorkspaceError,
+    ProjectState, RecoveredSave, SolutionFile, SolutionLoad, SolutionLoadEvent, SolutionSession, SolutionTree, WorkspaceError,
 };
 
 use crate::{
     AgentFolders, CommandDispatcher, DebugService, ErrorListService, Evaluations, FileAccess, FolderPlace, LanguageHost, LanguageKnowledge, NavigationService,
-    OpenSolutionSaves, OutputService, RecentSolutions, SolutionDocuments, SolutionState, StatusMessage, UnfinishedSaves, check_no_program_is_debugged,
-    drop_in_background,
+    OpenSolutionSaves, OutputService, RecentSolutions, SolutionBuilds, SolutionDocuments, SolutionState, StatusMessage, UnfinishedSaves,
+    check_no_program_is_debugged, drop_in_background,
 };
 
 /// How many events of a load the UI thread applies before it turns to input and painting, when many arrive at once.
@@ -33,6 +33,16 @@ struct MainSolution(Entity<SolutionService>);
 
 impl Global for MainSolution {}
 
+/// What [`SolutionService`] tells those who subscribe to it, besides that something changed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SolutionEvent {
+    /// Rustide itself added a project to the open solution. The session has it already, as one that is loading, and the tree shows it soon.
+    ProjectAdded {
+        /// The file of the project.
+        path: PathBuf,
+    },
+}
+
 /// The open solution, its latest tree snapshot and its load. Features observe it.
 ///
 /// Each event of the load changes the [`SolutionSession`] at once, on the UI thread. The tree follows: it is built from a
@@ -40,7 +50,8 @@ impl Global for MainSolution {}
 /// again starts the next one. So the tree may be older than the session while the solution loads, and it is complete once
 /// [`Self::is_loading`] returns `false`.
 ///
-/// What Rustide itself does to the solution's files goes in the same way, through [`Self::add_items`] and [`Self::change_references`].
+/// What Rustide itself does to the solution's files goes in the same way, through [`Self::add_items`], [`Self::change_references`] and
+/// [`Self::take_changed_solution`].
 #[derive(Debug)]
 pub struct SolutionService {
     /// How to start the language host.
@@ -80,6 +91,8 @@ pub struct SolutionService {
     /// How often [`Self::close`] has made room for something else, which tells whether the open solution is still the same one.
     closing_count: u64,
 }
+
+impl EventEmitter<SolutionEvent> for SolutionService {}
 
 impl SolutionService {
     /// Creates a service with no solution open, that starts the language host with `host_options`.
@@ -301,7 +314,7 @@ impl SolutionService {
     }
 
     /// Returns a number that differs once the solution that is open or loads now is closed, or another one was opened where there was none.
-    pub(crate) const fn closing_count(&self) -> u64 {
+    pub const fn closing_count(&self) -> u64 {
         self.closing_count
     }
 
@@ -362,6 +375,7 @@ impl SolutionService {
         OutputService::clear(context);
         UnfinishedSaves::clear(context);
         ErrorListService::clear(context);
+        SolutionBuilds::forget_running(context);
         if self.session.is_some() || self.load.is_some() {
             self.workspace_task = None;
             if let Some(client) = LanguageHost::client(context) {
@@ -427,13 +441,58 @@ impl SolutionService {
         let path = session.solution().path().to_path_buf();
         if let Some(client) = LanguageHost::client(context) {
             self.read_again(project, &client, context);
-            match Evaluations::clear(context, EvaluationWork::Load) {
-                Ok(clearance) => self.load_workspace(&path, &client, clearance, context),
-                Err(_) => self.put_off_load(context),
+            self.load_changed_workspace(&path, &client, context);
+        }
+        self.catch_up(context);
+        context.notify();
+    }
+
+    /// Has the language host behind `client` load the solution at `path` again for its language services, because Rustide has just changed what it is made
+    /// from. When whoever is behind it may not have that done, it is put off until a person goes on (MCPOPTIONS-065).
+    fn load_changed_workspace(&mut self, path: &Path, client: &LanguageHostClient, context: &mut Context<'_, Self>) {
+        match Evaluations::clear(context, EvaluationWork::Load) {
+            Ok(clearance) => self.load_workspace(path, client, clearance, context),
+            Err(_) => self.put_off_load(context),
+        }
+    }
+
+    /// Takes in `solution`, which is the solution file of the open solution as Rustide itself has just changed it. What is known of its projects stays. Those
+    /// that are new are there at once, as loading, and the tree follows (NEWPROJ-067); whoever subscribed hears of each ([`SolutionEvent::ProjectAdded`]).
+    /// The language host reads the new ones, and no others, and loads the solution again for its language services. When whoever is behind it may not have
+    /// that done, it is put off until a person goes on, and the new ones are loading until then (MCPOPTIONS-065). A project that cannot be read, or that no
+    /// language host is there to read, stays as one that failed.
+    pub fn take_changed_solution(&mut self, solution: SolutionFile, context: &mut Context<'_, Self>) {
+        let Some(session) = &mut self.session else { return };
+        let path = solution.path().to_path_buf();
+        let added = session.replace_solution(solution);
+        let gate = Evaluations::gate(context);
+        for project in &added {
+            // Nobody knows yet what is read for it, so every file that an agent writes counts for it (MCPOPTIONS-061).
+            gate.set_inputs(project, None);
+        }
+        if let Some(client) = LanguageHost::client(context) {
+            for project in &added {
+                self.read_again(project, &client, context);
+            }
+            self.load_changed_workspace(&path, &client, context);
+        } else {
+            for project in &added {
+                self.fail_loading(project, "There is no language host that could read the project.");
             }
         }
         self.catch_up(context);
         context.notify();
+        for project in added {
+            context.emit(SolutionEvent::ProjectAdded { path: project });
+        }
+    }
+
+    /// Records that the project at `project` could not be read because of `reason`, if it is still loading. One that was read before stays as it was then.
+    fn fail_loading(&mut self, project: &Path, reason: &str) {
+        let Some(session) = &mut self.session else { return };
+        if matches!(session.project_state(project), Some(ProjectState::Loading)) {
+            session.apply_project_outcome(project, ProjectEvaluationOutcome::Failed { message: reason.to_owned() });
+        }
     }
 
     /// Returns those of `files`, which were just added, that the project at `project` compiles.
@@ -482,7 +541,8 @@ impl SolutionService {
         })
     }
 
-    /// Takes in the `outcome` of reading the project at `project` again. One without an answer leaves what was expected.
+    /// Takes in the `outcome` of reading the project at `project` again. One without an answer leaves what was expected, and a project of which nothing was
+    /// known yet has failed then.
     fn finish_reading(&mut self, project: &Path, outcome: Result<ProjectEvaluationOutcome, WorkspaceError>, context: &mut Context<'_, Self>) {
         self.readings.remove(project);
         note_inputs(&Evaluations::gate(context), project, outcome.as_ref().ok());
@@ -494,10 +554,18 @@ impl SolutionService {
                     context.notify();
                 }
             }
-            Ok(ProjectEvaluationOutcome::Failed { message }) => tracing::warn!(?project, message, "a changed project could not be read again"),
+            Ok(ProjectEvaluationOutcome::Failed { message }) => self.keep_expected(project, &message, context),
             Err(WorkspaceError::NotCleared(_)) => self.put_off_reading(project, context),
-            Err(error) => tracing::warn!(?project, %error, "a changed project could not be read again"),
+            Err(error) => self.keep_expected(project, &error.to_string(), context),
         }
+    }
+
+    /// Leaves what was expected of the project at `project`, which could not be read because of `reason`.
+    fn keep_expected(&mut self, project: &Path, reason: &str, context: &mut Context<'_, Self>) {
+        tracing::warn!(?project, reason, "a changed project could not be read again");
+        self.fail_loading(project, reason);
+        self.catch_up(context);
+        context.notify();
     }
 
     /// Applies the events of `load` as they arrive.

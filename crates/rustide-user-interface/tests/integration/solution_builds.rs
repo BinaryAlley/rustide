@@ -3,7 +3,8 @@
 use std::{cell::Cell, path::PathBuf, rc::Rc, sync::Arc};
 
 use gpui::{AppContext as _, Entity, Subscription, TestAppContext};
-use rustide_user_interface::{SolutionBuildEvent, SolutionBuilds};
+use rustide_user_interface::{SolutionBuildEvent, SolutionBuilds, SolutionService};
+use rustide_workspace::HostLaunchOptions;
 
 /// Keeps what it is told about builds.
 struct Listener {
@@ -175,4 +176,38 @@ fn hold_when_the_first_hold_begins_or_the_last_one_ends_should_tell_the_observer
     // Assert
     assert_eq!(after_the_hold, 1);
     assert_eq!(changes.get(), 2);
+}
+
+/// Covers NEWPROJ-066: whoever must not change the solution during a build learns whether one runs, and those who observe hear when that changes. A build
+/// whose solution was closed runs no more, though nobody tells its end, and the end of an older build says nothing about a newer one.
+#[test]
+fn is_running_when_builds_start_and_end_or_the_solution_closes_should_say_whether_one_runs() {
+    // Arrange
+    let context = TestAppContext::single();
+    let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
+    let service = context.update(|app| app.new(|_| SolutionService::new(options)));
+    let report = |event: SolutionBuildEvent| {
+        context.update(|app| SolutionBuilds::report(app, event));
+        context.read(SolutionBuilds::is_running)
+    };
+    let ended = |number: u64| SolutionBuildEvent::Ended { number, has_succeeded: false, rebuilt_project_paths: Arc::default() };
+    let notices: Rc<Cell<usize>> = Rc::default();
+    let counted = Rc::clone(&notices);
+    let builds = context.update(SolutionBuilds::global);
+    context.update(|app| app.observe(&builds, move |_, _| counted.set(counted.get() + 1)).detach());
+
+    // Act
+    let at_first = context.read(SolutionBuilds::is_running);
+    let started = report(SolutionBuildEvent::Started { number: 1 });
+    let after_end = report(ended(1));
+    let notice_count = notices.get();
+    report(SolutionBuildEvent::Started { number: 2 });
+    let after_older_end = report(ended(1));
+    context.update(|app| service.update(app, SolutionService::close));
+    let after_closing = context.read(SolutionBuilds::is_running);
+
+    // Assert
+    assert_eq!((at_first, started, after_end), (false, true, false));
+    assert_eq!(notice_count, 2);
+    assert_eq!((after_older_end, after_closing), (true, false));
 }

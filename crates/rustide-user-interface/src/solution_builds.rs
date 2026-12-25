@@ -42,6 +42,8 @@ pub enum SolutionBuildEvent {
 /// - **Holding builds off.** A feature that uses the files of a build, such as a run of tests, calls [`Self::hold`] with a name of its own and a sentence that
 ///   says why, and [`Self::release`] when it is done. The feature that builds starts no build while [`Self::held_for`] returns a sentence, shows that sentence
 ///   to whoever asks for a build, and draws its commands as disabled. It observes the entity to hear when that changes.
+/// - **Waiting for a build.** A feature that must not change the solution while it is built, such as one that adds a project, asks [`Self::is_running`]. It
+///   observes the entity to hear when that changes.
 /// - **A build as a step.** A feature that builds as one step of its own work, such as a run of tests, runs the command inside [`Self::as_step`]. The feature
 ///   that builds looks at [`Self::is_step`] in the moment in which its command runs. Such a build shows no window when it starts, because the user waits for
 ///   something else. When it fails, that work is over, so the errors come to the front with the focus for a user, and without it for an agent (TESTEXP-032).
@@ -49,6 +51,8 @@ pub enum SolutionBuildEvent {
 pub struct SolutionBuilds {
     /// Whether a build that is started now is a step of something else.
     is_step: bool,
+    /// The number of the build that runs, while one does.
+    running: Option<u64>,
     /// Who holds builds off, each with the reason, in the order in which they began to.
     holds: Vec<(&'static str, &'static str)>,
 }
@@ -68,7 +72,29 @@ impl SolutionBuilds {
 
     /// Tells whoever subscribed what happened to a build. Only the feature that builds calls this.
     pub fn report(app: &mut App, event: SolutionBuildEvent) {
-        Self::global(app).update(app, |_, context| context.emit(event));
+        Self::global(app).update(app, |builds, context| {
+            match event {
+                SolutionBuildEvent::Started { number } => builds.running = Some(number),
+                SolutionBuildEvent::Ended { number, .. } if builds.running == Some(number) => builds.running = None,
+                SolutionBuildEvent::Ended { .. } => {}
+            }
+            context.notify();
+            context.emit(event);
+        });
+    }
+
+    /// Returns whether a build of the open solution runs now.
+    pub fn is_running(app: &App) -> bool {
+        app.try_global::<MainSolutionBuilds>().is_some_and(|main| main.0.read(app).running.is_some())
+    }
+
+    /// Takes the build that runs as over, because its solution was closed and nobody tells its end.
+    pub(crate) fn forget_running(app: &mut App) {
+        Self::global(app).update(app, |builds, context| {
+            if builds.running.take().is_some() {
+                context.notify();
+            }
+        });
     }
 
     /// Holds builds off for `holder`, a name that a feature uses for nothing else, because of `reason`, a sentence for the user. A holder has one hold: holding

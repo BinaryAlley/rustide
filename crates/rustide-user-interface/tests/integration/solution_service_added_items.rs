@@ -24,7 +24,7 @@ use rustide_workspace::{
 const LIBRARY: &str = "Sample.Library";
 
 /// Returns a service that has `files` open and loaded, with every project.
-fn service_showing(context: &mut TestAppContext, files: &SampleSolutionFolder) -> Entity<SolutionService> {
+pub(crate) fn service_showing(context: &mut TestAppContext, files: &SampleSolutionFolder) -> Entity<SolutionService> {
     let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
     let service = context.update(|app| app.new(|_| SolutionService::new(options)));
     let load = files.load();
@@ -43,7 +43,7 @@ fn write_and_add(context: &mut TestAppContext, service: &Entity<SolutionService>
 }
 
 /// Returns the loaded project `project` of `service`.
-fn loaded_project(service: &SolutionService, files: &SampleSolutionFolder, project: &str) -> Option<Arc<LoadedProject>> {
+pub(crate) fn loaded_project(service: &SolutionService, files: &SampleSolutionFolder, project: &str) -> Option<Arc<LoadedProject>> {
     match service.session()?.project_state(&files.project_path(project))? {
         ProjectState::Loaded(loaded) => Some(Arc::clone(loaded)),
         ProjectState::Loading | ProjectState::Failed { .. } => None,
@@ -62,7 +62,7 @@ fn shows(service: &SolutionService, files: &SampleSolutionFolder, name: &str) ->
 }
 
 /// Waits until `is_done` holds for `service`, whose changes are awaited.
-fn wait_until(context: &TestAppContext, service: &Entity<SolutionService>, is_done: impl Fn(&SolutionService) -> bool + 'static) {
+pub(crate) fn wait_until(context: &TestAppContext, service: &Entity<SolutionService>, is_done: impl Fn(&SolutionService) -> bool + 'static) {
     if context.read(|app| is_done(service.read(app))) {
         return;
     }
@@ -79,26 +79,30 @@ fn wait_until(context: &TestAppContext, service: &Entity<SolutionService>, is_do
 }
 
 /// Returns the host that the client of `fake_host` started, ready to answer.
-fn ready_host(fake_host: &FakeLanguageHost) -> Option<FakeHostProcess> {
+pub(crate) fn ready_host(fake_host: &FakeLanguageHost) -> Option<FakeHostProcess> {
     let mut host = fake_host.next_start()?;
     host.send_ready().ok()?;
     Some(host)
 }
 
 /// Receives messages of `host` until it is asked to evaluate projects, and returns the request's identifier and the projects it names.
-fn next_evaluation(host: &mut FakeHostProcess) -> Option<(RequestId, Vec<String>)> {
+pub(crate) fn next_evaluation(host: &mut FakeHostProcess) -> Option<(RequestId, Vec<String>)> {
     let message = host.receive_until(|message| matches!(message, MessageToHost::EvaluateProjectsRequest(_)))?;
     if let MessageToHost::EvaluateProjectsRequest(request) = message { Some((request.request_id, request.project_paths)) } else { None }
 }
 
 /// Answers the evaluation `request_id` of the library with `outcome`.
 fn answer_evaluation(host: &mut FakeHostProcess, request_id: RequestId, files: &SampleSolutionFolder, outcome: ProjectEvaluationOutcome) -> io::Result<()> {
-    let notification = ProjectEvaluatedNotification { request_id, project_path: files.project_path(LIBRARY).to_string_lossy().into_owned(), outcome };
+    answer_evaluation_of(host, request_id, &files.project_path(LIBRARY), outcome)
+}
+
+/// Answers the evaluation `request_id` of the project at `project` with `outcome`.
+pub(crate) fn answer_evaluation_of(host: &mut FakeHostProcess, request_id: RequestId, project: &Path, outcome: ProjectEvaluationOutcome) -> io::Result<()> {
+    let notification = ProjectEvaluatedNotification { request_id, project_path: project.to_string_lossy().into_owned(), outcome };
     host.send(&MessageFromHost::ProjectEvaluatedNotification(notification))?;
     let response = EvaluateProjectsResponse { request_id, completion: EvaluationCompletion::Completed };
     host.send(&MessageFromHost::EvaluateProjectsResponse(response))
 }
-
 /// Covers FILEOP-012: without a language host the expected change is all there is, and it is there at once; the tree follows in the background.
 #[test]
 fn add_items_when_there_is_no_language_host_should_change_the_session_at_once_and_the_tree_after() {
