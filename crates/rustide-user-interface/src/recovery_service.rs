@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 
 use crate::{
     DocumentWell, ExitProgress, FileAccess, ListRows as _, ModalDialog, SettingsRegistry, SolutionService, StatusMessage, UnsavedWork, WindowActivation,
+    closing_solution::open_solution_beside_documents,
     exit_progress,
     offered_copy::{CopyRemark, OfferedCopy},
     recovering_documents::recover_document,
@@ -20,7 +21,6 @@ use crate::{
     recovery_dialog::RecoveryDialog,
     recovery_keeper::{FoundCopies, KeptCopies},
     recovery_settings::DAYS_KEPT,
-    shell_commands::open_solution_at,
 };
 
 /// How long it takes at least until Rustide looks again for the copies of another one that seemed to run (RECOVER-022).
@@ -214,8 +214,8 @@ impl RecoveryService {
         Ok(())
     }
 
-    /// Opens the documents that are ticked with the texts of their copies, and the solution if it is ticked (RECOVER-042). Rows without a tick are treated as
-    /// by [`Self::decline`].
+    /// Opens the documents that are ticked with the texts of their copies, and the solution if it is ticked, beside all documents that are open (RECOVER-042).
+    /// Rows without a tick are treated as by [`Self::decline`].
     ///
     /// # Errors
     ///
@@ -231,7 +231,7 @@ impl RecoveryService {
             .spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
                 let mut failures = Vec::new();
                 if let Some(offered) = solution
-                    && let Err(reason) = task_context.update(|app| open_solution_at(&solution_service, offered.path.clone(), app))
+                    && let Err(reason) = task_context.update(|app| open_solution_beside_documents(&solution_service, offered.path.clone(), app))
                 {
                     failures.push(format!("{} could not be opened: {reason}", offered.path.display()));
                 }

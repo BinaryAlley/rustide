@@ -216,6 +216,12 @@ impl DocumentEntry {
         self.is_file
     }
 
+    /// Returns whether the document closes with the solution (RECENTSLN-008): one that shows a file, and a new one that was never saved while it has a text to
+    /// lose. Tabs that show something else never have unsaved changes.
+    pub(crate) fn closes_with_solution(&self, app: &App) -> bool {
+        self.is_file || self.is_dirty(app)
+    }
+
     /// Returns the view.
     pub const fn view(&self) -> &AnyView {
         &self.view

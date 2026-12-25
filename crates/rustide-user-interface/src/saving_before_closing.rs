@@ -205,9 +205,9 @@ impl Leaving {
         Self { documents, left: Left::Solution(closing), origin: CommandDispatcher::origin(app) }
     }
 
-    /// Returns whether any document shows a file.
+    /// Returns whether any document closes with the solution.
     pub(crate) fn has_files(&self, app: &App) -> bool {
-        self.documents.read(app).documents().into_iter().any(DocumentEntry::is_file_document)
+        self.documents.read(app).documents().into_iter().any(|entry| entry.closes_with_solution(app))
     }
 
     /// Returns what has unsaved changes that would be lost: in the document that closes, or, when the solution closes or Rustide exits, in any document and in

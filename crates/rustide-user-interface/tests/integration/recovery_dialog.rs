@@ -244,6 +244,65 @@ fn recover_when_an_editor_cannot_take_the_text_should_keep_the_copy_and_say_why(
     assert_eq!(rows(&shell), [("b.txt".to_owned(), false, false)]);
 }
 
+/// Covers RECOVER-042 and RECENTSLN-008: the solution that is recovered opens beside every document, whether one was open before or not and whether that one
+/// has changes. Nothing is asked, and nothing closes.
+#[test]
+fn recover_when_the_solution_is_ticked_should_ask_nothing_and_keep_every_document() {
+    for (was_open, is_changed) in [(false, false), (true, false), (true, true)] {
+        // Arrange
+        let files = SolutionOnDisk::new();
+        let [recovered, before] = ["Shop/a.note", "started-with.txt"].map(|name| files.write(name, "a line\n"));
+        fs::write(files.solution_path(), "<Solution />").expect("the solution can be written");
+        let with_solution = CopiedDocument { solution: Some(files.solution_path()), ..changed_file(&recovered, "a line\n") };
+        let new = CopiedDocument { path: None, name: "New 1".to_owned(), base: None, ..changed_file(&recovered, "") };
+        let shell = shell_after_a_crash(&files, &[(with_solution, "mine\n"), (new, "new\n")]);
+        if was_open {
+            shell.open(&before.to_string_lossy());
+        }
+        if is_changed {
+            shell.change(&before);
+        }
+
+        // Act
+        shell.run("recovery.recover", &[]);
+        shell.settle();
+
+        // Assert
+        let case = format!("a file was open: {was_open}, changed: {is_changed}");
+        let mut open = texts(&shell);
+        open.sort();
+        let expected = if was_open { vec!["", "mine\n", "new\n"] } else { vec!["mine\n", "new\n"] };
+        assert_eq!(open, expected, "{case}");
+        assert_eq!(shell.state("shell.question").get("id").filter(|id| !id.is_null()), None, "{case}: nothing is asked");
+        let is_open = shell.context.read(|app| shell.solution.read(app).session().is_some() || shell.solution.read(app).is_loading());
+        assert!(is_open, "{case}: the solution opens, status: {}", shell.status());
+        assert_eq!(shell.changes_and_saves(&before), was_open.then_some((is_changed, 0)), "{case}");
+    }
+}
+
+/// Covers RECENTSLN-008 and RECENTSLN-009 for a file that was never saved: another solution opens only after the question about it, and Don't Save closes it.
+#[test]
+fn open_project_solution_when_a_new_document_has_a_text_should_ask_and_close_it_after_dont_save() {
+    // Arrange
+    let files = SolutionOnDisk::new();
+    let new = CopiedDocument { path: None, name: "New 1".to_owned(), base: None, ..changed_file(Path::new("New 1"), "") };
+    let shell = shell_after_a_crash(&files, &[(new, "new\n")]);
+    shell.run("recovery.recover", &[]);
+    shell.settle();
+    let other = files.write("Other/Sample.slnx", "<Solution />");
+
+    // Act
+    shell.run("file.open-project-solution", &[("path", &other.to_string_lossy())]);
+    let question = shell.state("shell.question");
+    let open_while_asked = texts(&shell);
+    let number = question.get("id").map_or_default(Value::to_string);
+    shell.run("window.answer-question", &[("question", &number), ("answer", "dont-save")]);
+
+    // Assert
+    assert_eq!(question.pointer("/items/0/text"), Some(&json!("New 1*")), "{question}");
+    assert_eq!((open_while_asked, texts(&shell)), (vec!["new\n".to_owned()], Vec::new()));
+}
+
 /// Covers RECOVER-043, RECOVER-044 and RECOVER-062: the commands of the dialog say so when it is not open, and when what they name is not there.
 #[test]
 fn run_when_nothing_is_offered_should_fail_and_say_so() {

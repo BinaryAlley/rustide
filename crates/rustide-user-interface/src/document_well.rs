@@ -274,10 +274,10 @@ impl DocumentWell {
         Ok(())
     }
 
-    /// Closes every document that shows a file, whatever is unsaved in it, as their solution closes (RECENTSLN-008). The other tabs stay; the one of them that
-    /// was active last becomes the active one.
+    /// Closes every document that [closes with the solution](DocumentEntry::closes_with_solution), whatever is unsaved in it (RECENTSLN-008). The other tabs
+    /// stay; the one of them that was active last becomes the active one.
     pub(crate) fn close_files(&mut self, context: &mut Context<'_, Self>) {
-        let (closed, kept): (Vec<_>, Vec<_>) = mem::take(&mut self.documents).into_iter().partition(|document| document.entry.is_file_document());
+        let (closed, kept): (Vec<_>, Vec<_>) = mem::take(&mut self.documents).into_iter().partition(|document| document.entry.closes_with_solution(context));
         self.documents = kept;
         if !closed.is_empty() {
             self.forget(&closed, context);

@@ -54,6 +54,23 @@ pub(crate) fn open_solution_at(solution: &Entity<SolutionService>, path: PathBuf
     Ok(())
 }
 
+/// Opens the solution at `path` beside the documents that are open, as at the start of Rustide: nothing is asked, and every document stays open with its
+/// changes (RECENTSLN-008, SOLSTATE-029). This is for a solution that comes back with recovered documents (RECOVER-042), where none is open. When there is one
+/// by now, nothing happens, since only a question could take it away.
+///
+/// # Errors
+///
+/// Returns why nothing happens: a program is being debugged, or an agent may not open it.
+pub(crate) fn open_solution_beside_documents(solution: &Entity<SolutionService>, path: PathBuf, app: &mut App) -> Result<(), String> {
+    check_no_program_is_debugged(app)?;
+    FileAccess::now(app).check(&path, None)?;
+    let service = solution.read(app);
+    if service.session().is_none() && !service.is_loading() {
+        solution.update(app, |opened, context| opened.open(path, context));
+    }
+    Ok(())
+}
+
 impl ClosingSolution {
     /// Names what is open in `solution` now as what is to close before `next` is opened, if there is a next one.
     fn new(solution: &Entity<SolutionService>, next: Option<PathBuf>, app: &App) -> Self {

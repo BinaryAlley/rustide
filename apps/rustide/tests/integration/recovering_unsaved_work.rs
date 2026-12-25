@@ -419,6 +419,32 @@ fn recover_when_the_solution_is_ticked_should_open_it_and_keep_the_text_of_the_c
     assert!(second.state("solution-explorer.tree").pointer("/rows/0").is_some(), "the solution is open");
 }
 
+/// Covers RECOVER-042 and RECENTSLN-008 with the real editor: when a file was open before, the solution of the copies opens beside it and the recovered
+/// documents, asks nothing, and all of them stay open with their texts.
+#[test]
+fn recover_when_a_file_was_open_before_the_solution_should_keep_every_document() {
+    // Arrange
+    let files = SolutionOnDisk::new();
+    let [recovered, before] = ["Shop/a.txt", "started-with.txt"].map(|name| files.write(name, "a line\n"));
+    drop(files.load());
+    let document = CopiedDocument { solution: Some(files.solution_path()), ..changed_file(&recovered, "a line\n") };
+    leave(&files, &[(document, "mine\n"), (new_document("New 1.txt"), "new\n")]);
+    let shell = CrashShell::start(&files).expect("the desktop starts");
+    shell.run("file.open-file", &[("path", &before.to_string_lossy())]);
+    settle(&shell);
+
+    // Act
+    shell.run("recovery.recover", &[]);
+    settle(&shell);
+
+    // Assert
+    let mut open: Vec<(String, bool)> = documents(&shell).into_iter().map(|(_, text, is_dirty)| (text, is_dirty)).collect();
+    open.sort();
+    assert_eq!(open, [("a line\n".to_owned(), false), ("mine\n".to_owned(), true), ("new\n".to_owned(), true)]);
+    assert_eq!(shell.state("shell.question").get("id").filter(|id| !id.is_null()), None, "nothing is asked");
+    assert!(shell.state("solution-explorer.tree").pointer("/rows/0").is_some(), "the solution is open");
+}
+
 /// Covers RECOVER-022: a crashed Rustide that was not gone yet at the start is noticed when the main window becomes active again, but not at once.
 #[test]
 fn window_activation_when_the_other_rustide_is_gone_should_offer_its_copies() {
