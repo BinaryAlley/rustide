@@ -32,6 +32,8 @@ pub enum FakeRuntimeAnswer {
     Sends(Vec<u8>),
     /// It sends the bytes and then closes the connection.
     SendsAndCloses(Vec<u8>),
+    /// It sends the first bytes, and then the second ones over and over as fast as they are read, without an end.
+    SendsWithoutEnd(Vec<u8>, Vec<u8>),
 }
 
 /// What the operating system says of a [`FakeMeasuredProcess`].
@@ -55,6 +57,8 @@ pub struct FakeMeasuredProcess {
     answers: Arc<Mutex<VecDeque<FakeRuntimeAnswer>>>,
     /// What was written to its runtime.
     requests: Arc<Mutex<Vec<Vec<u8>>>>,
+    /// How many bytes were read from its runtime.
+    read_byte_count: Arc<Mutex<usize>>,
 }
 
 impl Default for FakeMeasuredProcess {
@@ -67,7 +71,12 @@ impl FakeMeasuredProcess {
     /// Creates a process whose runtime does `answers` with the connections to it, one after the other, and repeats the last one.
     pub fn with_answers(answers: impl IntoIterator<Item = FakeRuntimeAnswer>) -> Self {
         let usage = FakeUsage::Uses(ProcessUsage { private_bytes: 1_000, processor_time: Duration::ZERO });
-        Self { usage: Arc::new(Mutex::new(usage)), answers: Arc::new(Mutex::new(answers.into_iter().collect())), requests: Arc::default() }
+        Self {
+            usage: Arc::new(Mutex::new(usage)),
+            answers: Arc::new(Mutex::new(answers.into_iter().collect())),
+            requests: Arc::default(),
+            read_byte_count: Arc::default(),
+        }
     }
 
     /// Changes what the process uses.
@@ -93,6 +102,11 @@ impl FakeMeasuredProcess {
     /// Returns what was written to the runtime of the process so far, one entry for each request.
     pub fn requests(&self) -> Vec<Vec<u8>> {
         self.requests.lock().clone()
+    }
+
+    /// Returns how many bytes were read from the runtime of the process so far, over all connections.
+    pub fn read_byte_count(&self) -> usize {
+        *self.read_byte_count.lock()
     }
 
     /// Starts to collect the numbers of the process, on the same threads and with the same rules as for a real one, but with shorter waits. The runtime has an
@@ -141,13 +155,15 @@ impl MeasuredProcess for FakeMeasuredProcess {
         let mut answers = self.answers.lock();
         let answer = if answers.len() > 1 { answers.pop_front() } else { answers.front().cloned() };
         drop(answers);
-        let (bytes, closes) = match answer {
+        let (bytes, again, closes) = match answer {
             None | Some(FakeRuntimeAnswer::NotListening) => return Err(io::ErrorKind::NotFound.into()),
-            Some(FakeRuntimeAnswer::Silent) => (Vec::new(), false),
-            Some(FakeRuntimeAnswer::Sends(bytes)) => (bytes, false),
-            Some(FakeRuntimeAnswer::SendsAndCloses(bytes)) => (bytes, true),
+            Some(FakeRuntimeAnswer::Silent) => (Vec::new(), Vec::new(), false),
+            Some(FakeRuntimeAnswer::Sends(bytes)) => (bytes, Vec::new(), false),
+            Some(FakeRuntimeAnswer::SendsAndCloses(bytes)) => (bytes, Vec::new(), true),
+            Some(FakeRuntimeAnswer::SendsWithoutEnd(bytes, again)) => (bytes, again, false),
         };
-        Ok(Box::new(FakeRuntimeConnection { rest: bytes.into(), closes, requests: Arc::clone(&self.requests) }))
+        let (requests, read_byte_count) = (Arc::clone(&self.requests), Arc::clone(&self.read_byte_count));
+        Ok(Box::new(FakeRuntimeConnection { rest: bytes.into(), again, closes, requests, read_byte_count }))
     }
 }
 
@@ -156,14 +172,21 @@ impl MeasuredProcess for FakeMeasuredProcess {
 struct FakeRuntimeConnection {
     /// What it still sends.
     rest: VecDeque<u8>,
+    /// What it sends over and over after that, if there is anything.
+    again: Vec<u8>,
     /// Whether it closes the connection after that.
     closes: bool,
     /// Where what is written to it is kept.
     requests: Arc<Mutex<Vec<Vec<u8>>>>,
+    /// Where the bytes that are read from it are counted.
+    read_byte_count: Arc<Mutex<usize>>,
 }
 
 impl RuntimeConnection for FakeRuntimeConnection {
     fn read(&mut self, buffer: &mut [u8], wait: Duration) -> io::Result<usize> {
+        while !self.again.is_empty() && self.rest.len() <= 4_096 {
+            self.rest.extend(&self.again);
+        }
         // Small and uneven pieces, because a real connection cuts the stream anywhere too.
         let count = self.rest.len().min(buffer.len()).min(if self.rest.len() > 4_096 { 4_093 } else { 7 });
         if count == 0 && !self.closes {
@@ -176,6 +199,7 @@ impl RuntimeConnection for FakeRuntimeConnection {
         for (place, byte) in buffer.iter_mut().zip(self.rest.drain(..count)) {
             *place = byte;
         }
+        *self.read_byte_count.lock() += count;
         Ok(count)
     }
 

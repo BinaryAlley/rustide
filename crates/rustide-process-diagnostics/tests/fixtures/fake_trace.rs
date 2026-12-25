@@ -139,6 +139,17 @@ impl FakeTrace {
         answer
     }
 
+    /// Returns the answer as [`Self::into_answer`] does, with `events` behind it, and the bytes that tell of the same events again each time that they are
+    /// sent after it.
+    pub fn into_endless_answer(self, events: &[FakeTraceEvent]) -> (Vec<u8>, Vec<u8>) {
+        let once = self.with_events(events);
+        let length = once.bytes.len();
+        // Where a block begins decides how many bytes fill it up, so what is repeated is the second one: each one after it begins at a like place.
+        let mut twice = once.with_events(events);
+        let again = twice.bytes.split_off(length);
+        (twice.into_answer(), again)
+    }
+
     /// Writes what stands before the content of an object of the type `name`.
     fn begin_object(&mut self, name: &str, version: i32) {
         self.bytes.extend([5, 5, 1]);

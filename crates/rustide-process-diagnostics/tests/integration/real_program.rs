@@ -1,4 +1,4 @@
-//! An end-to-end test with the .NET SDK: a small program of our own is built and measured while it runs. It needs no network. Run `build/install-tools.ps1`
+//! End-to-end tests with the .NET SDK: small programs of our own are built and measured while they run. They need no network. Run `build/install-tools.ps1`
 //! first, which installs the SDK, and dot-source `build/environment.ps1`.
 
 use std::{
@@ -8,7 +8,10 @@ use std::{
     process::{Command, Stdio},
 };
 
-use rustide_process_diagnostics::{CollectedGeneration, ProcessDiagnostics, ProcessDiagnosticsEvent, SessionClock, UsageMeasurement, fixtures::DrivenEvents};
+use rustide_process_diagnostics::{
+    CollectedGeneration, DiagnosticSource, ProcessDiagnostics, ProcessDiagnosticsError, ProcessDiagnosticsEvent, SessionClock, UsageMeasurement,
+    fixtures::{DrivenEvents, FakeTrace, FakeTraceEvent},
+};
 
 /// How many bytes the program takes when it is told to.
 const TAKEN_BYTES: u64 = 128 * 1024 * 1024;
@@ -26,20 +29,74 @@ while (System.Console.ReadLine() is { } line)
 System.GC.KeepAlive(taken);
 "#;
 
+/// A program that listens in the place of its own runtime, which is switched off, and sends whoever connects the bytes of the file that its first argument
+/// names, and then those of the second one over and over, if there are any. It reads the first thing that it is asked and nothing later. It ends with its
+/// input.
+const HOSTILE_PROGRAM: &str = r#"
+using System.IO.Pipes;
+using System.Net.Sockets;
+
+var first = System.IO.File.ReadAllBytes(args[0]);
+var again = System.IO.File.ReadAllBytes(args[1]);
+var name = $"dotnet-diagnostic-{System.Environment.ProcessId}";
+Socket? listener = null;
+if (!System.OperatingSystem.IsWindows())
+{
+    listener = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
+    listener.Bind(new UnixDomainSocketEndPoint(System.IO.Path.Combine(System.IO.Path.GetTempPath(), name + "-1-socket")));
+    listener.Listen();
+}
+new System.Threading.Thread(Listen) { IsBackground = true }.Start();
+System.Console.ReadLine();
+listener?.Dispose();
+
+void Listen()
+{
+    while (true)
+    {
+        System.IO.Stream connection;
+        if (listener is null)
+        {
+            var pipe = new NamedPipeServerStream(name, PipeDirection.InOut, NamedPipeServerStream.MaxAllowedServerInstances);
+            pipe.WaitForConnection();
+            connection = pipe;
+        }
+        else
+        {
+            connection = new NetworkStream(listener.Accept(), true);
+        }
+        new System.Threading.Thread(() => Send(connection)) { IsBackground = true }.Start();
+    }
+}
+
+void Send(System.IO.Stream connection)
+{
+    try
+    {
+        connection.ReadAtLeast(new byte[4096], 1);
+        connection.Write(first);
+        while (again.Length > 0) connection.Write(again);
+        System.Threading.Thread.Sleep(System.Threading.Timeout.Infinite);
+    }
+    catch (System.IO.IOException) { }
+    connection.Dispose();
+}
+"#;
+
 /// Returns the .NET SDK's program: the one `RUSTIDE_DOTNET` names, or else `dotnet` on the search path.
 fn dotnet() -> PathBuf {
     env::var_os("RUSTIDE_DOTNET").map_or_else(|| PathBuf::from("dotnet"), PathBuf::from)
 }
 
-/// Writes [`PROGRAM`] as a console project into `folder`, builds it, and returns the built assembly.
+/// Writes `program` as a console project into `folder`, builds it, and returns the built assembly.
 ///
 /// # Errors
 ///
 /// Returns what went wrong, with what the build wrote.
-fn build_program(folder: &Path) -> Result<PathBuf, String> {
+fn build_program(folder: &Path, program: &str) -> Result<PathBuf, String> {
     let project = "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net11.0</TargetFramework>\
                    <Nullable>enable</Nullable></PropertyGroup></Project>";
-    fs::write(folder.join("Program.cs"), PROGRAM)
+    fs::write(folder.join("Program.cs"), program)
         .and_then(|()| fs::write(folder.join("Measured.csproj"), project))
         .and_then(|()| fs::write(folder.join("nuget.config"), "<configuration><packageSources><clear /></packageSources></configuration>"))
         .map_err(|error| format!("the project could not be written: {error}"))?;
@@ -67,7 +124,7 @@ const fn usage(event: &ProcessDiagnosticsEvent) -> Option<UsageMeasurement> {
 fn start_when_a_real_program_runs_should_report_its_collections_memory_and_work() {
     // Arrange
     let folder = tempfile::tempdir().expect("a folder for the program can be made");
-    let assembly = build_program(folder.path()).expect("the program is built");
+    let assembly = build_program(folder.path(), PROGRAM).expect("the program is built");
     let mut program = Command::new(dotnet()).arg(&assembly).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().expect("the program starts");
     let mut input = program.stdin.take().expect("the input is piped");
     let mut output = BufReader::new(program.stdout.take().expect("the output is piped"));
@@ -113,4 +170,64 @@ fn start_when_a_real_program_runs_should_report_its_collections_memory_and_work(
     assert!(read.iter().filter_map(usage).any(|value| value.processor_share.percent() > 0.5));
     let is_failure = |event: &&ProcessDiagnosticsEvent| matches!(event, ProcessDiagnosticsEvent::SourceFailed { .. });
     assert_eq!(read.iter().chain(&rest).find(is_failure), None);
+}
+
+/// Covers DIAGTOOLS-008, DIAGTOOLS-110, DIAGTOOLS-114 and DIAGTOOLS-144 with a real program that answers in the place of its runtime, over the connection that
+/// the system gives it. When it sends nonsense, collections and exceptions fail with that reason; when it throws without an end, its exceptions arrive.
+/// Either way it is measured on, the session ends when it is told to while the program goes on sending, and the program is none the worse.
+#[test]
+fn start_when_a_real_program_answers_for_its_runtime_should_go_on_with_memory_and_end_when_told() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a folder for the program can be made");
+    let assembly = build_program(folder.path(), HOSTILE_PROGRAM).expect("the program is built");
+    let thrown: Vec<FakeTraceEvent> = (0..1_000).map(|ticks| FakeTraceEvent::exception(ticks, "System.FormatException", "no number")).collect();
+    let nonsense = FakeTrace::new(0, 1_000).with_object("Surprise", &[]).into_answer();
+    let endless = FakeTrace::new(0, 1_000).with_exception_kind().into_endless_answer(&thrown);
+
+    for (case, (first, again)) in [("nonsense", (nonsense, Vec::new())), ("exceptions without an end", endless)] {
+        let files = [("first", first), ("again", again)].map(|(name, bytes)| {
+            let path = folder.path().join(name);
+            fs::write(&path, bytes).expect("the bytes can be written");
+            path
+        });
+        let mut program =
+            Command::new(dotnet()).arg(&assembly).args(files).env("DOTNET_EnableDiagnostics", "0").stdin(Stdio::piped()).spawn().expect("the program starts");
+        let is_wanted = |event: &ProcessDiagnosticsEvent| match event {
+            ProcessDiagnosticsEvent::ExceptionThrown(_) => true,
+            ProcessDiagnosticsEvent::SourceFailed { source, .. } => *source == DiagnosticSource::Exceptions,
+            ProcessDiagnosticsEvent::UsageMeasured(_) | ProcessDiagnosticsEvent::GarbageCollected(_) => false,
+        };
+
+        // Act
+        let (collection, events) = ProcessDiagnostics::start(program.id(), &SessionClock::start());
+        let mut driven = DrivenEvents::new(events);
+        let mut read = driven.until(is_wanted);
+        let later = driven.until(|event| usage(event).is_some());
+        let goes_on = later.iter().any(|event| usage(event).is_some());
+        read.extend(later);
+        drop(collection);
+        driven.read_rest();
+        let is_still_running = program.try_wait().expect("the program can be asked for").is_none();
+        drop(program.stdin.take());
+        let status = program.wait().expect("the program ends");
+
+        // Assert
+        let failure = |wanted: DiagnosticSource| {
+            read.iter().find_map(|event| match event {
+                ProcessDiagnosticsEvent::SourceFailed { source, error } if *source == wanted => Some(error),
+                ProcessDiagnosticsEvent::SourceFailed { .. }
+                | ProcessDiagnosticsEvent::UsageMeasured(_)
+                | ProcessDiagnosticsEvent::GarbageCollected(_)
+                | ProcessDiagnosticsEvent::ExceptionThrown(_) => None,
+            })
+        };
+        let is_expected = if case == "nonsense" {
+            matches!(failure(DiagnosticSource::Exceptions), Some(ProcessDiagnosticsError::Unreadable { .. }))
+        } else {
+            read.iter().any(|event| matches!(event, ProcessDiagnosticsEvent::ExceptionThrown(told) if told.message == "no number"))
+        };
+        assert!(is_expected, "case: {case}, {:?}", failure(DiagnosticSource::Exceptions));
+        assert_eq!(failure(DiagnosticSource::ProcessUsage), None, "case: {case}");
+        assert!(goes_on && is_still_running && status.success(), "case: {case}, {status}");
+    }
 }

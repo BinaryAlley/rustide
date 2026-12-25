@@ -1,12 +1,70 @@
 //! Hostile-input tests for [`rustide_process_diagnostics::ProcessDiagnostics`]: what no well-behaved runtime sends. The program that is debugged can be
 //! anything.
 
-use std::thread;
+use std::{
+    thread,
+    time::{Duration, Instant},
+};
 
+use rustide_platform::ProcessUsage;
 use rustide_process_diagnostics::{
-    DiagnosticSource, ProcessDiagnosticsError, ProcessDiagnosticsEvent, ProcessDiagnosticsEvents, SessionClock,
+    DiagnosticSource, ProcessDiagnosticsError, ProcessDiagnosticsEvent, ProcessDiagnosticsEvents, SessionClock, ThrownException,
     fixtures::{DrivenEvents, FakeMeasuredProcess, FakeRuntimeAnswer, FakeTrace, FakeTraceEvent},
 };
+/// How long a test waits for something that has to happen. It only keeps a broken test from hanging.
+const PATIENCE: Duration = Duration::from_secs(180);
+
+/// A word that only the program knows, in what its runtime sends.
+const SECRET: &str = "Quokka";
+
+/// How much session time a runtime has to answer in the tests of one that does not, so that they are quick.
+const SHORT_LIMIT: Duration = Duration::from_millis(10);
+
+/// Returns whether `event` is a value of memory and processor.
+const fn is_usage(event: &ProcessDiagnosticsEvent) -> bool {
+    matches!(event, ProcessDiagnosticsEvent::UsageMeasured(_))
+}
+
+/// Returns the sources that failed, by what `events` say, each with its reason.
+fn failures(events: &[ProcessDiagnosticsEvent]) -> Vec<(DiagnosticSource, &ProcessDiagnosticsError)> {
+    events.iter().filter_map(|event| if let ProcessDiagnosticsEvent::SourceFailed { source, error } = event { Some((*source, error)) } else { None }).collect()
+}
+
+/// Returns the numbers of the garbage collections among `events`.
+fn collection_numbers(events: &[ProcessDiagnosticsEvent]) -> Vec<u32> {
+    let number = |event: &ProcessDiagnosticsEvent| if let ProcessDiagnosticsEvent::GarbageCollected(told) = event { Some(told.number) } else { None };
+    events.iter().filter_map(number).collect()
+}
+
+/// Returns the exceptions among `events`.
+fn exceptions(events: &[ProcessDiagnosticsEvent]) -> Vec<&ThrownException> {
+    events.iter().filter_map(|event| if let ProcessDiagnosticsEvent::ExceptionThrown(thrown) = event { Some(thrown) } else { None }).collect()
+}
+
+/// Waits until `is_met` holds, which depends on other threads, and returns whether it ever does.
+fn wait_until(is_met: impl Fn() -> bool) -> bool {
+    let begin = Instant::now();
+    while begin.elapsed() < PATIENCE {
+        if is_met() {
+            return true;
+        }
+        thread::park_timeout(Duration::from_millis(1));
+    }
+    false
+}
+
+/// Returns `value` in UTF-16 without the zero that a runtime writes at its end.
+fn text_without_end(value: &str) -> Vec<u8> {
+    value.encode_utf16().flat_map(u16::to_le_bytes).collect()
+}
+
+/// Returns the stream of a runtime that tells of three collections, in two blocks.
+fn three_collections() -> FakeTrace {
+    FakeTrace::new(0, 1_000)
+        .with_collection_kind()
+        .with_events(&[FakeTraceEvent::collection(1, 1, 0), FakeTraceEvent::collection(2, 2, 1)])
+        .with_events(&[FakeTraceEvent::collection(3, 3, 2)])
+}
 
 /// Covers DIAGTOOLS-114: nonsense ends the garbage collections with a reason, once, and nothing else.
 #[test]
@@ -90,4 +148,209 @@ fn start_when_a_collection_lies_far_in_the_future_should_not_place_it_after_the_
     let now = clock.session_time();
     let is_in_the_past = |event: &ProcessDiagnosticsEvent| matches!(event, ProcessDiagnosticsEvent::GarbageCollected(collection) if collection.time <= now);
     assert!(read.iter().any(is_in_the_past), "{read:?}");
+}
+
+/// Covers DIAGTOOLS-008 and DIAGTOOLS-114: a runtime that closes the connection after any number of bytes has failed once, what it told before stays, and
+/// memory and processor go on.
+#[test]
+fn start_when_the_runtime_closes_after_any_byte_should_fail_once_and_go_on_with_memory() {
+    // Arrange
+    let answer = three_collections().into_answer();
+
+    for length in 0..=answer.len() {
+        let process = FakeMeasuredProcess::with_answers([FakeRuntimeAnswer::SendsAndCloses(answer[..length].to_vec())]);
+
+        // Act
+        let (collection, events) = process.start_with_answer_limit(&SessionClock::start(), SHORT_LIMIT);
+
+        // Assert
+        let mut driven = DrivenEvents::new(events);
+        let mut read = driven.until(|event| matches!(event, ProcessDiagnosticsEvent::SourceFailed { .. }));
+        let later = driven.until(is_usage);
+        let goes_on = later.iter().any(is_usage);
+        drop(collection);
+        read.extend(later);
+        read.extend(driven.read_rest());
+        let failed: Vec<DiagnosticSource> = failures(&read).into_iter().map(|(source, _)| source).collect();
+        assert_eq!((failed, goes_on), (vec![DiagnosticSource::GarbageCollections], true), "after {length} bytes");
+        assert!([1, 2, 3].starts_with(&collection_numbers(&read)), "after {length} bytes: {read:?}");
+    }
+}
+
+/// Covers DIAGTOOLS-008, DIAGTOOLS-110 and DIAGTOOLS-114: a runtime that sends a part of its answer, and then nothing more on a connection that stays open,
+/// is not waited for longer than it has time to begin, and memory and processor go on.
+#[test]
+fn start_when_the_runtime_sends_a_part_of_its_answer_should_stop_waiting_for_the_rest() {
+    // Arrange
+    let answer = FakeTrace::new(0, 1_000).into_answer();
+
+    // The answer itself has 28 bytes; what follows it is the stream.
+    for length in 0..28 {
+        let process = FakeMeasuredProcess::with_answers([FakeRuntimeAnswer::Sends(answer[..length].to_vec())]);
+
+        // Act
+        let (_collection, events) = process.start_with_answer_limit(&SessionClock::start(), SHORT_LIMIT);
+
+        // Assert
+        let mut driven = DrivenEvents::new(events);
+        let read = driven.until(|event| matches!(event, ProcessDiagnosticsEvent::SourceFailed { .. }));
+        let expected = [(DiagnosticSource::GarbageCollections, &ProcessDiagnosticsError::NoAnswer { limit: SHORT_LIMIT })];
+        assert_eq!(failures(&read), expected, "after {length} bytes");
+        assert!(driven.until(is_usage).iter().any(is_usage), "after {length} bytes");
+    }
+}
+
+/// Covers DIAGTOOLS-110 and DIAGTOOLS-114: a stream that stops in the middle of a block or of a number keeps neither memory and processor nor the end of the
+/// session waiting, and leaves no thread behind.
+#[test]
+fn drop_when_the_stream_stands_still_anywhere_should_end_with_no_thread_left() {
+    // Arrange
+    let answer = three_collections().into_answer();
+
+    for length in (28..answer.len()).step_by(5) {
+        let process = FakeMeasuredProcess::with_answers([FakeRuntimeAnswer::Sends(answer[..length].to_vec())]);
+        let (collection, events) = process.start(&SessionClock::start());
+        let mut driven = DrivenEvents::new(events);
+        let is_all_read = wait_until(|| process.read_byte_count() == length);
+        process.set_usage(ProcessUsage { private_bytes: 2_000, processor_time: Duration::ZERO });
+        let read = driven.until(|event| matches!(event, ProcessDiagnosticsEvent::UsageMeasured(usage) if usage.private_bytes == 2_000));
+
+        // Act
+        drop(collection);
+
+        // Assert
+        driven.read_rest();
+        assert!(is_all_read && read.last().is_some_and(is_usage), "after {length} bytes: {read:?}");
+        assert!(wait_until(|| process.user_count() == 1), "after {length} bytes, {} users are left", process.user_count());
+    }
+}
+
+/// Covers DIAGTOOLS-114 and DIAGTOOLS-144: exceptions whose texts have no end, or whose lengths reach beyond what was sent, end the exceptions with a reason,
+/// none of them is told, and memory and processor go on.
+#[test]
+fn start_when_an_exception_makes_no_sense_should_report_it_once_and_go_on_with_memory() {
+    // Arrange
+    let trace = || FakeTrace::new(0, 1_000).with_exception_kind();
+    let exception = |payload: Vec<u8>| trace().with_events(&[FakeTraceEvent { payload, ..FakeTraceEvent::exception(1, "", "") }]).into_answer();
+    let type_name = [text_without_end("System.FormatException"), vec![0, 0]].concat();
+    let block_with = |rest: &[u8]| trace().with_object("EventBlock", &[&[20, 0, 1, 0][..], &[0; 16], rest].concat()).into_answer();
+    let largest_number = [&[0xFF; 9][..], &[1]].concat();
+    let cases = [
+        ("no fields", exception(Vec::new())),
+        ("a type without an end", exception(text_without_end("System.FormatException"))),
+        ("a message without an end", exception([type_name.clone(), text_without_end("no number")].concat())),
+        ("half a character", exception([type_name.as_slice(), &[65]].concat())),
+        ("a type without an end, as long as a block may be", exception(vec![65; 60_000])),
+        ("fields of the largest length", block_with(&[&[0b1000_0001, 11, 0][..], &largest_number].concat())),
+        ("lengths that add up beyond the block", block_with(&[&[0b1000_0001, 11, 0, 2, 0, 0][..], &[0b1000_0000, 0], &largest_number].concat())),
+        ("a block that is larger than any", trace().with_object_of_size("EventBlock", i32::MAX, &[0; 64]).into_answer()),
+    ];
+
+    for (case, bytes) in cases {
+        let process = FakeMeasuredProcess::with_answers([FakeRuntimeAnswer::Sends(bytes)]);
+
+        // Act
+        let (collection, events) = process.start_for_exceptions(&SessionClock::start());
+
+        // Assert
+        let mut driven = DrivenEvents::new(events);
+        let mut read = driven.until(|event| matches!(event, ProcessDiagnosticsEvent::SourceFailed { .. }));
+        let later = driven.until(is_usage);
+        let goes_on = later.iter().any(is_usage);
+        drop(collection);
+        read.extend(later);
+        read.extend(driven.read_rest());
+        let failed = failures(&read);
+        assert!(matches!(failed.as_slice(), [(DiagnosticSource::Exceptions, ProcessDiagnosticsError::Unreadable { .. })]), "case: {case}, {failed:?}");
+        assert!(goes_on && exceptions(&read).is_empty(), "case: {case}, {read:?}");
+    }
+}
+
+/// Covers DIAGTOOLS-122 and DIAGTOOLS-139 with DIAGTOOLS-142: why the runtime is no longer listened to is told to everybody, so it does not repeat what the
+/// program sent.
+#[test]
+fn start_when_nonsense_holds_words_should_not_repeat_them_in_the_reason() {
+    // Arrange
+    let trace = || FakeTrace::new(0, 1_000);
+    let cut_off = FakeTraceEvent { payload: text_without_end(SECRET), ..FakeTraceEvent::exception(1, "", "") };
+    let cases = [
+        ("the name of an object", trace().with_object(SECRET, &[]).into_answer()),
+        ("the text of an exception", trace().with_exception_kind().with_events(&[cut_off]).into_answer()),
+        ("the place of the answer", format!("{SECRET} {SECRET} {SECRET} {SECRET}").into_bytes()),
+        ("the place of the stream", trace().into_answer()[..28].iter().copied().chain(SECRET.repeat(20).into_bytes()).collect()),
+    ];
+
+    for (case, bytes) in cases {
+        let process = FakeMeasuredProcess::with_answers([FakeRuntimeAnswer::Sends(bytes)]);
+
+        // Act
+        let (_collection, events) = process.start_for_exceptions(&SessionClock::start());
+
+        // Assert
+        let read = DrivenEvents::new(events).until(|event| matches!(event, ProcessDiagnosticsEvent::SourceFailed { .. }));
+        let told: Vec<String> = failures(&read).into_iter().map(|(_, error)| format!("{error} {error:?}")).collect();
+        assert_eq!(told.len(), 1, "case: {case}, {read:?}");
+        assert!(!told.concat().to_lowercase().contains(&SECRET.to_lowercase()), "case: {case}, {told:?}");
+    }
+}
+
+/// Covers DIAGTOOLS-114 and DIAGTOOLS-145: exceptions with times that go backwards or lie at the limits of what can be written get a time of the session, or
+/// end the exceptions as nonsense.
+#[test]
+fn start_when_times_are_impossible_should_tell_only_times_of_the_session() {
+    // Arrange
+    let clocks = [(0, 1), (0, 1_000), (0, i64::MAX), (i64::MIN, 1), (i64::MAX, 1), (i64::MIN, i64::MAX)];
+    let orders = [[3_000, 2_000, 1_000], [i64::MAX, 0, i64::MIN], [i64::MIN, i64::MAX, i64::MIN], [-1, -2, -3]];
+
+    for (sync_ticks, frequency) in clocks {
+        for ticks in orders {
+            let events = ticks.map(|time| FakeTraceEvent::exception(time, "System.FormatException", &time.to_string()));
+            let trace = FakeTrace::new(sync_ticks, frequency).with_exception_kind().with_events(&events);
+            let process = FakeMeasuredProcess::with_answers([FakeRuntimeAnswer::Sends(trace.into_answer())]);
+            let clock = SessionClock::start();
+            let last = ticks[2].to_string();
+
+            // Act
+            let (_collection, waiting) = process.start_for_exceptions(&clock);
+
+            // Assert
+            let read = DrivenEvents::new(waiting).until(|event| match event {
+                ProcessDiagnosticsEvent::ExceptionThrown(thrown) => thrown.message == last,
+                ProcessDiagnosticsEvent::SourceFailed { .. } => true,
+                ProcessDiagnosticsEvent::UsageMeasured(_) | ProcessDiagnosticsEvent::GarbageCollected(_) => false,
+            });
+            let now = clock.session_time();
+            let case = format!("a clock from {sync_ticks} with {frequency} ticks a second, {ticks:?}");
+            assert!(!exceptions(&read).is_empty() || !failures(&read).is_empty(), "case: {case}, {read:?}");
+            assert!(exceptions(&read).iter().all(|thrown| thrown.time <= now), "case: {case}, {read:?}");
+        }
+    }
+}
+
+/// Covers DIAGTOOLS-110, DIAGTOOLS-113 and DIAGTOOLS-114: a program that throws millions of exceptions without an end fills no more than the limited room when
+/// nobody reads, memory and processor go on meanwhile, and the end of the session ends all of it.
+#[test]
+fn start_when_the_program_throws_without_an_end_should_stay_limited_and_go_on_with_memory() {
+    // Arrange
+    let thrown: Vec<FakeTraceEvent> = (0..1_000).map(|ticks| FakeTraceEvent::exception(ticks, "System.FormatException", "no number")).collect();
+    let (first, again) = FakeTrace::new(0, 1_000).with_exception_kind().into_endless_answer(&thrown);
+    let enough = again.len() * ProcessDiagnosticsEvents::MAXIMUM_WAITING / thrown.len() * 3;
+    let process = FakeMeasuredProcess::with_answers([FakeRuntimeAnswer::SendsWithoutEnd(first, again)]);
+
+    // Act
+    let (collection, waiting) = process.start_for_exceptions(&SessionClock::start());
+
+    // Assert
+    let has_filled = wait_until(|| process.read_byte_count() > enough);
+    let mut driven = DrivenEvents::new(waiting);
+    let batch = driven.next_batch().unwrap_or_default();
+    process.set_usage(ProcessUsage { private_bytes: 2_000, processor_time: Duration::from_secs(1) });
+    let read = driven.until(|event| matches!(event, ProcessDiagnosticsEvent::UsageMeasured(usage) if usage.private_bytes == 2_000));
+    drop(collection);
+    let rest = driven.read_rest();
+    assert!(has_filled, "only {} bytes were read", process.read_byte_count());
+    assert!(batch.len() <= ProcessDiagnosticsEvents::MAXIMUM_WAITING + 2 && !exceptions(&batch).is_empty(), "{} events", batch.len());
+    assert!(read.iter().any(is_usage));
+    assert_eq!((failures(&batch), failures(&read), failures(&rest)), (Vec::new(), Vec::new(), Vec::new()));
+    assert!(wait_until(|| process.user_count() == 1), "{} users are left", process.user_count());
 }
