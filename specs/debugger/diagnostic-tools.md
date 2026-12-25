@@ -302,7 +302,7 @@ Requirements are marked **observed**, **public documentation** with the number o
 
 ### Decided while building stage 1
 
-All of these are decisions. DIAGTOOLS-148 and DIAGTOOLS-149 are kept for this window and not used yet.
+All of these are decisions. DIAGTOOLS-149 is kept for this window and not used yet.
 
 - **DIAGTOOLS-130** (stage 1) — **A gap**: where no value came for more than 3 seconds of session time, the graph has a gap
   and no line across it, and the pointer reads no value there.
@@ -360,6 +360,10 @@ All of these are decisions. DIAGTOOLS-148 and DIAGTOOLS-149 are kept for this wi
   answered by them for the same reason.
 - **DIAGTOOLS-147** (stage 1) — **Agents and stage 2**: Take Snapshot and Record CPU Profile need the permission Run Programs
   from the start, because a snapshot stops the program for a while and recording slows it down.
+- **DIAGTOOLS-148** (stage 1) — **Events of places outside** (decision, 2026-12-25; DEBUGRUN-117). An agent gets an event whose place lies in a file outside the folders that it may use without the
+  file, the line, the name of the code and anything that says that there is a source, as if the debugger had told no place. What is searched for is not looked for in them, neither in the list nor in its
+  number. The same holds for the box beside the pointer in the state of the window, and `diagnostic-tools.go-to-source` refuses such an event in the words for one without a place. Where the path led when
+  the program paused is kept with the event, links followed; until that is known, and when it could not be found out, the place counts as outside. A person sees everything.
 
 ## Measurements
 
