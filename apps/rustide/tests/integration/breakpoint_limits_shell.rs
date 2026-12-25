@@ -5,6 +5,7 @@ use std::{fs, ops::Deref};
 
 use rustide_automation::RunOutcome;
 use rustide_commands::{CommandOrigin, CommandOutcome};
+use rustide_debug_adapter::fixtures::FakeDebuggedProgram;
 use rustide_user_interface::RUN_PROGRAMS;
 use serde_json::{Value, json};
 
@@ -80,6 +81,16 @@ impl BreakpointLimitsShell {
         wait_for_the_end_of_the_language_host(&limits.context, &limits.path("work"))?;
         limits.settle();
         Ok(Self { limits })
+    }
+
+    /// Creates the workbench with a program that is paused, as [`DebugLimitsShell::paused_at`] does.
+    ///
+    /// # Errors
+    ///
+    /// Returns what could not be set up or did not happen.
+    pub(crate) fn paused_at(place: &str, line: u64, reason: &str) -> Result<(Self, FakeDebuggedProgram), String> {
+        let (limits, program) = DebugLimitsShell::paused_at(place, line, reason)?;
+        Ok((Self { limits }, program))
     }
 
     /// Runs the command `id` with `pairs` as a person does.

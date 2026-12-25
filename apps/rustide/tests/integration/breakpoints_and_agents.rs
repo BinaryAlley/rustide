@@ -50,7 +50,7 @@ const OUTSIDE_LINE_TEXT: &str = "937";
 
 /// Devices, pipes and files on other computers. No computer has a name that ends in `.invalid`, and nobody serves the pipe.
 #[cfg(windows)]
-const NO_FILES_OF_THIS_COMPUTER: [&str; 11] = [
+pub(crate) const NO_FILES_OF_THIS_COMPUTER: [&str; 11] = [
     r"\\.\NUL",
     "//./NUL",
     r"\\?\GLOBALROOT\Device\Null",
@@ -66,10 +66,10 @@ const NO_FILES_OF_THIS_COMPUTER: [&str; 11] = [
 
 /// Devices.
 #[cfg(not(windows))]
-const NO_FILES_OF_THIS_COMPUTER: [&str; 2] = ["/dev/null", "/dev/tty"];
+pub(crate) const NO_FILES_OF_THIS_COMPUTER: [&str; 2] = ["/dev/null", "/dev/tty"];
 
 /// Relative paths that lead out of whichever folder they begin in.
-const RELATIVE_WAYS_OUT: [&str; 2] = ["../elsewhere/", "./work/../../elsewhere/"];
+pub(crate) const RELATIVE_WAYS_OUT: [&str; 2] = ["../elsewhere/", "./work/../../elsewhere/"];
 
 /// Lines that no text has: not a number, or not one that counts lines from 1.
 const NO_LINES: [&str; 14] = ["", " ", "0", "-1", "-2147483648", "1.5", "five", "5;6", "5\n6", "0x5", "1e1", "NaN", "\u{665}", "99999999999999999999999999"];

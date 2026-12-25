@@ -2,6 +2,7 @@
 
 mod active_tool_window;
 mod breakpoint_limits_shell;
+mod breakpoint_settings_and_agents;
 mod breakpoints_and_agents;
 mod building;
 mod changing_large_texts;
