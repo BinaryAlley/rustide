@@ -1,5 +1,5 @@
 //! The [`StartService`] type: starting the startup project, without the debugger or under it (STARTBAR-020, STARTBAR-022, STARTBAR-023, STARTBAR-043,
-//! DEBUGRUN-020, DEBUGRUN-077).
+//! DEBUGRUN-020, DEBUGRUN-077, DEBUGRUN-124).
 
 use std::{
     collections::VecDeque,
@@ -149,6 +149,22 @@ impl StartService {
         self.start_item(StartKind::WithDebugger { should_stop_at_entry: false }, Some(WaitingPlace::new(place)), context)
     }
 
+    /// Ends the debugging session and starts the project whose program it has debugged again, as [`Self::start`] does, whichever is the startup project by now
+    /// (DEBUGRUN-124). Returns the number of the new start.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the project cannot be started again. The session goes on then.
+    pub(crate) fn restart(&mut self, context: &mut Context<'_, Self>) -> Result<u64, String> {
+        let debugged = self.starts.iter().find(|start| start.is_followed_by_debugger());
+        let item = debugged.map(|start| start.item.clone()).ok_or("The program that is debugged was not started by Start, so it cannot be started again.")?;
+        self.start_target_of(&item.project, &item.name, context)?;
+        self.build.read(context).check_may_build_after_session(context)?;
+        self.debug.update(context, DebugService::stop).map_err(|error| format!("The program could not be ended: {error}."))?;
+        self.follow_debugger(context);
+        self.build_for(item, StartKind::WithDebugger { should_stop_at_entry: false }, None, context)
+    }
+
     /// Checks everything that is known of the startup project before a build, and returns it.
     ///
     /// # Errors
@@ -174,6 +190,15 @@ impl StartService {
     /// Returns why nothing is built and nothing starts.
     fn start_item(&mut self, kind: StartKind, place: Option<WaitingPlace>, context: &mut Context<'_, Self>) -> Result<u64, String> {
         let item = self.check_item(context)?;
+        self.build_for(item, kind, place, context)
+    }
+
+    /// Builds the solution and lets the start of `item`, of which everything that is known was checked, wait for the build.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the build cannot start.
+    fn build_for(&mut self, item: StartItem, kind: StartKind, place: Option<WaitingPlace>, context: &mut Context<'_, Self>) -> Result<u64, String> {
         let build_number = self.build.update(context, BuildService::build_solution)?;
         self.last_number = self.last_number.saturating_add(1);
         let origin = CommandDispatcher::origin(context);

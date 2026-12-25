@@ -73,10 +73,9 @@ const ONLY_WITHOUT_A_SESSION: [CommandId; 2] = [START_WITHOUT_DEBUGGING, REATTAC
 /// cannot do (DEBUGRUN-034), and those of the Windows submenu (DEBUGRUN-010, DEBUGRUN-013, DEBUGRUN-014). The ones that name nothing an agent needs, and whose
 /// spec does not say yet what they will do, are decided at the latest when they are implemented (ADR 0006, point 8). A feature that
 /// brings the window of a row registers its command itself, which takes the place of the one here (DEBUGRUN-064).
-const LATER_COMMANDS: [Command; 39] = [
+const LATER_COMMANDS: [Command; 38] = [
     Command::new(DETACH_ALL, "Detach All").with_icon("detach-all").with_agent_access(RUNS_PROGRAMS),
     Command::new(TERMINATE_ALL, "Terminate All").with_agent_access(RUNS_PROGRAMS),
-    Command::new(RESTART, "Restart").with_icon("restart-debugging").with_shortcut("Ctrl+Shift+F5").with_agent_access(RUNS_PROGRAMS),
     Command::new(CommandId::new("debug.performance-profiler"), "Performance Profiler...")
         .with_icon("performance-profiler")
         .with_shortcut("Alt+F2")

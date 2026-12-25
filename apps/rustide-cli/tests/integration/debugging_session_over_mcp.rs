@@ -326,6 +326,42 @@ fn serve_mcp_when_a_session_pauses_should_let_an_agent_read_the_next_statement()
     }
 }
 
+/// Covers DEBUGRUN-120, DEBUGRUN-121, DEBUGRUN-123 and DEBUGRUN-124 through MCP (AGENTS.md rules 61 and 62): an agent names a statement and lets the paused
+/// program run to it, reads that the pause there is one of a step, and reads no breakpoint. It forces the program to another statement, and restarts it.
+#[test]
+fn serve_mcp_when_a_session_is_paused_should_let_an_agent_run_to_a_place_force_it_and_restart() {
+    // Arrange
+    let agent = DebuggingAgent::with_run_programs_on().expect("the agent can be set up");
+    let source = agent.project.with_file_name("Cart.cs");
+    fs::write(&source, CART).expect("the source file can be written");
+    agent.fake_adapter.set_frames(vec![frame_at(&source, SEVENTH)]);
+    let (_, program) = agent.start_debugging().expect("the session starts");
+    program.pause("breakpoint");
+    let is_paused = agent.wait_for_session("paused", 1);
+
+    // Act
+    let running = agent.call_with("command_editor_run-to-cursor", &json!({ "file": source, "line": "8" }));
+    let has_run = agent.wait_for_session("running", 1);
+    agent.fake_adapter.set_frames(vec![frame_at(&source, EIGHTH)]);
+    program.pause("breakpoint");
+    let at_place = (agent.wait_for_session("paused", 2), agent.session());
+    let breakpoints = agent.call("state_debug_breakpoints").0;
+    let forcing = agent.call_with("command_editor_force-run-to-cursor", &json!({ "file": source, "line": "7" }));
+    let has_run_again = agent.wait_for_session("running", 2);
+    let restarting = agent.call("command_debug_restart");
+    let has_restarted = agent.wait_until(|waiting| waiting.fake_adapter.start_count() == 2) && agent.wait_for_session("running", 0);
+
+    // Assert
+    assert!(is_paused && has_run && has_run_again, "{running:?} {forcing:?} {}", agent.session());
+    assert!(at_place.0 && at_place.1.get("pauseReason") == Some(&json!("step")), "{at_place:?}");
+    assert_eq!(breakpoints.get("breakpoints"), Some(&json!([])), "the place is no breakpoint: {breakpoints}");
+    for (name, result) in [("Run To Cursor", &running), ("Force Run To Cursor", &forcing)] {
+        assert_eq!((result.0.get("kind"), result.1), (Some(&json!("completed")), false), "{name}: {result:?}");
+    }
+    assert_eq!((restarting.0.get("kind"), restarting.1), (Some(&json!("started")), false), "{restarting:?}");
+    assert!(has_restarted, "the program runs again: {}", agent.newest_start());
+}
+
 /// Covers DEBUGRUN-028 with QUESTION-061, QUESTION-062 and MCPOPTIONS-043 through MCP (AGENTS.md rules 61 and 62): an agent reads in `shell.question` the
 /// question that closing during a session opens, and answers it with the tool of the answer. Before an exit, Stop Debugging is refused to an agent that
 /// has Run Programs but not Exit Rustide, the refusal names only what is missing, and Cancel leaves the session as it is. Before the solution closes, Stop

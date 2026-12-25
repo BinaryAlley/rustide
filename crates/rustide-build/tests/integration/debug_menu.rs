@@ -86,7 +86,7 @@ const ROWS_WHILE_PAUSED: &[Row] = &[
     Row::Runs(STOP_DEBUGGING, "Stop Debugging"),
     Row::Red("debug.detach-all", "Detach All"),
     Row::Red("debug.terminate-all", "Terminate All"),
-    Row::Red("debug.restart", "Restart"),
+    Row::Runs("debug.restart", "Restart"),
     Row::Red("debug.hot-reload", "Apply Code Changes"),
     Row::Red("debug.performance-profiler", "Performance Profiler..."),
     Row::Red("debug.relaunch-performance-profiler", "Relaunch Performance Profiler"),

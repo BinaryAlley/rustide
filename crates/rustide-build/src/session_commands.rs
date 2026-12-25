@@ -1,4 +1,4 @@
-//! The commands of a debugging session, and its controls on the toolbar (DEBUGRUN-010, DEBUGRUN-075).
+//! The commands of a debugging session, and its controls on the toolbar (DEBUGRUN-010, DEBUGRUN-075, DEBUGRUN-124).
 
 use std::rc::Rc;
 
@@ -13,7 +13,7 @@ use rustide_workspace::DebugStepKind;
 use crate::{
     debug_commands::{
         BREAK_ALL, CONTINUE, RESTART, SHOW_NEXT_STATEMENT, SHOW_THREADS_IN_SOURCE, START, STEP_INTO, STEP_OUT, STEP_OVER, STOP_DEBUGGING, break_all_command,
-        continue_command, start_command, step_into_command, step_out_command, step_over_command, stop_debugging_command,
+        continue_command, restart_command, start_command, step_into_command, step_out_command, step_over_command, stop_debugging_command,
     },
     start_service::{StartKind, StartService},
 };
@@ -30,10 +30,11 @@ type PhaseCheck = fn(DebugPhase) -> bool;
 /// The commands of a session, each with what says in which phases it has something to do. Without a session, the three that start one have something to do
 /// only when the startup item can be started (DEBUGRUN-075). Stop Debugging is not among them: it has something to do before there is a session as well
 /// (DEBUGRUN-085).
-const PHASES: [(CommandId, PhaseCheck); 7] = [
+const PHASES: [(CommandId, PhaseCheck); 8] = [
     (START, starts_or_resumes),
     (CONTINUE, is_paused),
     (BREAK_ALL, is_running),
+    (RESTART, has_program),
     (SHOW_NEXT_STATEMENT, is_paused),
     (STEP_INTO, starts_or_resumes),
     (STEP_OVER, starts_or_resumes),
@@ -79,6 +80,11 @@ const fn is_paused(phase: DebugPhase) -> bool {
 /// Returns whether the program runs in `phase`.
 const fn is_running(phase: DebugPhase) -> bool {
     matches!(phase, DebugPhase::Running)
+}
+
+/// Returns whether there is a program that runs or is paused in `phase`.
+const fn has_program(phase: DebugPhase) -> bool {
+    matches!(phase, DebugPhase::Running | DebugPhase::Paused)
 }
 
 /// Returns whether a command that starts a session, and lets the paused program of one go on, has something to do in `phase`.
@@ -166,6 +172,8 @@ pub(crate) fn register_session_commands(app: &mut App, starts: &Entity<StartServ
         let id = command.id;
         CommandDispatcher::register(app, command, Some(Rc::new(move |_, handler_app| ask_session(handler_app, id, ask))))?;
     }
+    let restarted = starts.clone();
+    CommandDispatcher::register_starting(app, restart_command(), Rc::new(move |_, handler_app| restarted.update(handler_app, StartService::restart)))?;
     CommandDispatcher::set_label(app, START, Rc::new(|label_app| start_label(DebugService::phase(label_app)).into()));
     for (id, has_work) in PHASES {
         let of_enablement = starts.clone();

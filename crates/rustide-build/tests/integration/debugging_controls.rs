@@ -33,7 +33,7 @@ const START_LIST: &str = "debug.start-list";
 const CONTROLS: [Option<(&str, &str, bool)>; 10] = [
     Some((BREAK_ALL, "Break All (Ctrl+Alt+Break)", true)),
     Some((STOP_DEBUGGING, "Stop Debugging (Shift+F5)", true)),
-    Some(("debug.restart", "Restart (Ctrl+Shift+F5)", false)),
+    Some(("debug.restart", "Restart (Ctrl+Shift+F5)", true)),
     None,
     Some((SHOW_NEXT_STATEMENT, "Show Next Statement (Alt+Num *)", true)),
     Some((STEP_INTO, "Step Into (F11)", true)),

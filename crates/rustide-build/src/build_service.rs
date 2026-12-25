@@ -256,6 +256,17 @@ impl BuildService {
         if DebugService::phase(app).is_session() {
             return Err("A program is being debugged, so nothing can be built until the debugging session has ended.".to_owned());
         }
+        Self::check_not_held(app)
+    }
+
+    /// Returns what would keep a build from starting if there were no debugging session, for what ends the session before it builds (DEBUGRUN-124).
+    pub(crate) fn check_may_build_after_session(&self, app: &App) -> Result<(), String> {
+        self.check_no_build_runs()?;
+        Self::check_not_held(app)
+    }
+
+    /// Returns the reason of the feature that holds builds off, if one does.
+    fn check_not_held(app: &App) -> Result<(), String> {
         SolutionBuilds::held_for(app).map_or(Ok(()), |reason| Err(reason.to_owned()))
     }
 

@@ -50,6 +50,7 @@ mod other_calls;
 mod output_lines;
 mod real_debugger_options;
 mod real_host;
+mod restarting;
 mod showing_next_statement;
 mod stand_in_windows;
 mod starting;

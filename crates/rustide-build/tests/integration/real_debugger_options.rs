@@ -232,6 +232,32 @@ fn step_into_when_an_option_has_a_value_should_stop_where_the_real_debugger_says
     }
 }
 
+/// Covers DEBUGRUN-124 with the debugger that Rustide ships: Restart ends the paused program, and after the build the same one runs again to its end, without a
+/// pause at its beginning.
+#[test]
+fn real_debugger_when_the_program_is_restarted_should_run_it_again_from_the_beginning() {
+    // Arrange
+    let shell = RealShell::new("Debug").expect("the program is built and the shell is set up");
+    let end_before = shell.start("debug.step-into").expect("the program starts");
+    let line = shell.paused_line(1, &end_before);
+    let first_process = shell.shell.state("debug.session")["processId"].clone();
+
+    // Act
+    let end_before_restart = shell.start("debug.restart").expect("the program is started again");
+    let has_ended = shell.shell.wait_until(|waiting| {
+        let end = last_end_in(waiting);
+        end != end_before_restart && end["startNumber"] == 2
+    });
+
+    // Assert
+    let starts = shell.shell.state("debug.starts");
+    assert!(line.is_some() && has_ended, "{}, {starts}", shell.shell.state("debug.session"));
+    let [next, first] = [0, 1].map(|index| starts["starts"][index].clone());
+    assert_eq!((&next["state"], &next["exitCode"]), (&json!("ended"), &json!(4)), "{starts}");
+    assert_eq!((&first["state"], &first["processId"]), (&json!("ended"), &first_process), "{starts}");
+    assert_ne!(next["processId"], first["processId"], "{starts}");
+}
+
 /// Covers OPTDEBUG-022 and OPTDEBUG-023 with the debugger that Rustide ships and a program without symbols: the program tells whether its code was optimized
 /// and whether the framework was compiled while it ran, and Rustide warns of the missing symbols.
 #[test]

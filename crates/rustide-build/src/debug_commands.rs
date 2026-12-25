@@ -142,7 +142,7 @@ pub(crate) const STEP_INTO: CommandId = CommandId::new("debug.step-into");
 pub(crate) const STEP_OVER: CommandId = CommandId::new("debug.step-over");
 /// Steps out of the method (DEBUGRUN-075).
 pub(crate) const STEP_OUT: CommandId = CommandId::new("debug.step-out");
-/// Ends the session and starts the startup item again; it does nothing yet (DEBUGRUN-010).
+/// Ends the session and starts its project again (DEBUGRUN-124).
 pub(crate) const RESTART: CommandId = CommandId::new("debug.restart");
 /// Brings the statement that the paused program runs next into view (DEBUGRUN-010, DEBUGRUN-046).
 pub(crate) const SHOW_NEXT_STATEMENT: CommandId = CommandId::new("debug.show-next-statement");
@@ -289,6 +289,11 @@ pub(crate) fn step_over_command() -> Command {
 /// Returns the command for Step Out (DEBUGRUN-075).
 pub(crate) fn step_out_command() -> Command {
     Command::new(STEP_OUT, "Step Out").with_shortcut("Shift+F11").with_icon("step-out").with_agent_access(RUNS_PROGRAMS)
+}
+
+/// Returns the command for Restart (DEBUGRUN-124).
+pub(crate) fn restart_command() -> Command {
+    Command::new(RESTART, "Restart").with_shortcut("Ctrl+Shift+F5").with_icon("restart-debugging").with_agent_access(RUNS_PROGRAMS)
 }
 
 /// Returns the command for Start Without Debugging (STARTBAR-001, STARTBAR-022).
