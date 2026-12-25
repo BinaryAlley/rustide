@@ -16,10 +16,12 @@ pub(crate) struct FollowedConsole {
     pub(crate) window: ConsoleWindow,
     /// What it shows.
     pub(crate) screen: ConsoleScreen,
+    /// Whether the host was told the process of the program.
+    pub(crate) is_process_told: bool,
     /// Whether the startup hook has said that the program is in the window.
     pub(crate) has_moved: bool,
     /// Gives the window up when the startup hook stays silent, from when the program runs (DEBUGRUN-145).
     pub(crate) hook_limit: Option<Task<()>>,
-    /// Whether the program has ended, so that the window waits for Enter.
+    /// Whether the program has ended, so that the window waits for a key.
     pub(crate) has_program_ended: bool,
 }

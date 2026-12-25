@@ -1,20 +1,17 @@
 //! The console of this process on Windows, as [`OwnConsole`](crate::OwnConsole) describes it.
 
-use std::{
-    fs::File,
-    io::{self, Read as _},
-    os::windows::io::AsRawHandle as _,
-    ptr,
-};
+use std::{fs::File, io, os::windows::io::AsRawHandle as _, ptr};
 
 use windows_sys::{
     Win32::{
-        Foundation::ERROR_OPERATION_ABORTED,
         System::Console::{
-            CHAR_INFO, COMMON_LVB_TRAILING_BYTE, CONSOLE_SCREEN_BUFFER_INFO, COORD, CTRL_BREAK_EVENT, CTRL_C_EVENT, ENABLE_ECHO_INPUT, ENABLE_EXTENDED_FLAGS,
-            ENABLE_INSERT_MODE, ENABLE_LINE_INPUT, ENABLE_PROCESSED_INPUT, ENABLE_PROCESSED_OUTPUT, ENABLE_QUICK_EDIT_MODE, ENABLE_WRAP_AT_EOL_OUTPUT,
-            FlushConsoleInputBuffer, GetConsoleScreenBufferInfo, ReadConsoleOutputW, SMALL_RECT, SetConsoleCtrlHandler, SetConsoleMode, SetConsoleTitleW,
-            WriteConsoleW,
+            CHAR_INFO, COMMON_LVB_TRAILING_BYTE, CONSOLE_SCREEN_BUFFER_INFO, COORD, CTRL_BREAK_EVENT, CTRL_C_EVENT, ENABLE_EXTENDED_FLAGS,
+            ENABLE_PROCESSED_OUTPUT, ENABLE_QUICK_EDIT_MODE, ENABLE_WRAP_AT_EOL_OUTPUT, FlushConsoleInputBuffer, GetConsoleScreenBufferInfo, INPUT_RECORD,
+            KEY_EVENT, ReadConsoleInputW, ReadConsoleOutputW, SMALL_RECT, SetConsoleCtrlHandler, SetConsoleMode, SetConsoleTitleW, WriteConsoleW,
+        },
+        UI::Input::KeyboardAndMouse::{
+            VIRTUAL_KEY, VK_CAPITAL, VK_CONTROL, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_MENU, VK_NUMLOCK, VK_RCONTROL, VK_RMENU, VK_RSHIFT, VK_RWIN,
+            VK_SCROLL, VK_SHIFT,
         },
     },
     core::BOOL,
@@ -22,8 +19,12 @@ use windows_sys::{
 
 use crate::console_window::open_console;
 
-/// How a console reads when nobody has changed it.
-const USUAL_INPUT: u32 = ENABLE_PROCESSED_INPUT | ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT | ENABLE_INSERT_MODE | ENABLE_QUICK_EDIT_MODE | ENABLE_EXTENDED_FLAGS;
+/// How a console reads single keys, Ctrl+C among them. The user can still mark and copy text with the mouse.
+const KEY_INPUT: u32 = ENABLE_QUICK_EDIT_MODE | ENABLE_EXTENDED_FLAGS;
+
+/// The keys that only change what other keys do.
+const CHANGING_KEYS: [VIRTUAL_KEY; 14] =
+    [VK_SHIFT, VK_LSHIFT, VK_RSHIFT, VK_CONTROL, VK_LCONTROL, VK_RCONTROL, VK_MENU, VK_LMENU, VK_RMENU, VK_LWIN, VK_RWIN, VK_CAPITAL, VK_NUMLOCK, VK_SCROLL];
 
 /// How a console writes when nobody has changed it.
 const USUAL_OUTPUT: u32 = ENABLE_PROCESSED_OUTPUT | ENABLE_WRAP_AT_EOL_OUTPUT;
@@ -90,7 +91,7 @@ fn read_row(output: &File, mut row: SMALL_RECT) -> io::Result<String> {
     Ok(String::from_utf16_lossy(&units))
 }
 
-/// Makes the console read and write as usual again, writes `text`, and forgets the keys that were typed before.
+/// Makes the console write as usual again and read single keys, writes `text`, and forgets the keys that were typed before.
 ///
 /// # Errors
 ///
@@ -99,7 +100,7 @@ fn read_row(output: &File, mut row: SMALL_RECT) -> io::Result<String> {
 pub(crate) fn ask(text: &str) -> io::Result<()> {
     let (input, output) = open_console()?;
     // SAFETY: The console is open during the call, which touches no memory of ours.
-    check(unsafe { SetConsoleMode(input.as_raw_handle(), USUAL_INPUT) })?;
+    check(unsafe { SetConsoleMode(input.as_raw_handle(), KEY_INPUT) })?;
     // SAFETY: The console is open during the call, which touches no memory of ours.
     check(unsafe { SetConsoleMode(output.as_raw_handle(), USUAL_OUTPUT) })?;
     let units: Vec<u16> = text.encode_utf16().collect();
@@ -111,26 +112,38 @@ pub(crate) fn ask(text: &str) -> io::Result<()> {
     check(unsafe { FlushConsoleInputBuffer(input.as_raw_handle()) })
 }
 
-/// Waits until the user has pressed Enter.
+/// Waits until the user has pressed a key.
 ///
 /// # Errors
 ///
 /// Returns the operating system's error when the console cannot be read.
-pub(crate) fn wait_for_enter() -> io::Result<()> {
-    let (mut input, _) = open_console()?;
-    let mut typed = [0; 256];
-    loop {
-        match input.read(&mut typed) {
-            Ok(count) if typed.iter().take(count).any(|byte| *byte == b'\n') => return Ok(()),
-            // Ctrl+C ends the call without a line, and what is longer than the buffer comes in pieces.
-            Ok(_) => {}
-            Err(error) if error.raw_os_error().map(i32::cast_unsigned) == Some(ERROR_OPERATION_ABORTED) => {}
-            Err(error) => return Err(error),
-        }
+#[expect(unsafe_code, reason = "reading single keys of a console is a call into kernel32, which Rust can only make as unsafe code")]
+pub(crate) fn wait_for_key() -> io::Result<()> {
+    let (input, _) = open_console()?;
+    let (mut record, mut count) = (INPUT_RECORD::default(), 0);
+    while !is_pressed_key(&record) {
+        // SAFETY: The console is open during the call, `record` is writable for the one record that is asked for, and `count` is writable.
+        check(unsafe { ReadConsoleInputW(input.as_raw_handle(), &raw mut record, 1, &raw mut count) })?;
     }
+    Ok(())
+}
+
+/// Returns whether `record` says that a key was pressed, other than one that only changes what other keys do.
+#[expect(unsafe_code, reason = "what a record of the console holds is a union, which Rust can only read as unsafe code")]
+fn is_pressed_key(record: &INPUT_RECORD) -> bool {
+    if u32::from(record.EventType) != KEY_EVENT {
+        return false;
+    }
+    // SAFETY: The type of the record says that it holds a key.
+    let key = unsafe { record.Event.KeyEvent };
+    key.bKeyDown != 0 && !CHANGING_KEYS.contains(&key.wVirtualKeyCode)
 }
 
 /// Turns the `result` of a Windows function, which is 0 when the function failed, into a [`Result`].
 fn check(result: BOOL) -> io::Result<()> {
     if result == 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/own_console/windows.rs"]
+mod tests;

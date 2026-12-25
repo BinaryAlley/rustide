@@ -20,7 +20,7 @@ use crate::{build_options::ConsoleOpener, followed_console::FollowedConsole};
 pub(crate) const CLOSE_CONSOLE: Setting<bool> = Setting {
     name: "debug.close-console-when-stopped",
     default: false,
-    description: "Whether the console window of a debugged program closes as soon as debugging stops, instead of waiting until you press Enter in it. The value counts that it has when debugging stops.",
+    description: "Whether the console window of a debugged program closes as soon as debugging stops, instead of waiting until you press a key in it. The value counts that it has when debugging stops.",
 };
 
 /// How long the startup hook may stay silent once the program runs (DEBUGRUN-145).
@@ -41,7 +41,8 @@ struct LastStart {
     failure: Option<String>,
 }
 
-/// The console windows of the programs that are and were debugged: the one of the last start, and earlier ones that wait for Enter.
+/// The console windows of the programs that are and were debugged: the one of the last start, and the one before it while it waits for a key and
+/// the next is not open yet.
 ///
 /// A window is opened by what starts the debugger, on its thread and before the debugger, so Stop Debugging gives both up in the same way (DEBUGRUN-085).
 /// What becomes of the window follows from the debugging session, which the service observes.
@@ -69,8 +70,8 @@ impl ConsoleService {
     }
 
     /// Takes note of `start`, and returns it so that it opens a window before its debugger starts when `is_console_program` says that the program needs one
-    /// (DEBUGRUN-140). The variables that the program needs for that are in the second value once the debugger was started. A window of an earlier start stays
-    /// as it is.
+    /// (DEBUGRUN-140). The variables that the program needs for that are in the second value once the debugger was started. A window of an earlier start
+    /// stays until that window is open.
     pub(crate) fn prepare(&mut self, start: DebugStart, is_console_program: bool, context: &mut Context<'_, Self>) -> (DebugStart, LateEnvironment) {
         let environment = LateEnvironment::default();
         self.last_start = Some(LastStart { number: start.number, failure: None });
@@ -110,6 +111,8 @@ impl ConsoleService {
         self.opening = None;
         match opened {
             Ok(window) => {
+                // One that still waits for a key would be the second that the user has to close (DEBUGRUN-143).
+                self.consoles.clear();
                 self.follow(number, name, window, context);
                 // The program can run by now, and even have ended.
                 self.follow_session(context);
@@ -137,6 +140,7 @@ impl ConsoleService {
             name,
             window,
             screen: ConsoleScreen::default(),
+            is_process_told: false,
             has_moved: false,
             hook_limit: None,
             has_program_ended: false,
@@ -225,10 +229,26 @@ impl ConsoleService {
         for (number, progress) in news {
             match progress {
                 Some(DebugProgress::Starting) => {}
-                Some(DebugProgress::Running { .. }) => self.wait_for_hook(number, context),
-                Some(DebugProgress::Ended { exit_code, .. }) => self.end(number, exit_code, context),
+                Some(DebugProgress::Running { process_id }) => {
+                    self.tell_process(number, process_id);
+                    self.wait_for_hook(number, context);
+                }
+                Some(DebugProgress::Ended { process_id, exit_code }) => {
+                    self.tell_process(number, process_id);
+                    self.end(number, exit_code, context);
+                }
                 Some(DebugProgress::NotStarted { .. }) | None => self.let_go(number, context),
             }
+        }
+    }
+
+    /// Tells the window of the start `number` the process of its program, once the debugger has told it, so that the window can name it at the end.
+    fn tell_process(&mut self, number: u64, process_id: Option<u32>) {
+        let console = self.consoles.iter_mut().find(|console| console.number == number && !console.is_process_told);
+        let (Some(followed), Some(process_id)) = (console, process_id) else { return };
+        followed.is_process_told = true;
+        if followed.window.messages.try_send(MessageToConsoleHost::Running { process_id }).is_err() {
+            tracing::debug!("the console host was gone before it heard of its program");
         }
     }
 
@@ -328,7 +348,7 @@ pub(crate) fn register_consoles(app: &mut App, open: Option<ConsoleOpener>) -> R
     StateRegistry::register(
         app,
         "debug.console",
-        "The console window of the program that was started last under the debugger: whether it is open. While it is: the number of its start in debug.starts, whether the program has ended, so that the window waits for Enter, and the lines that it shows, which hold what the program writes and what the user types: while they are kept from AI agents, withheld says so instead and names the permission that the user can switch on. While it is not, although the program should have one: the reason. Nobody but the user can type into the window; there is no command for it.",
+        "The console window of the program that was started last under the debugger: whether it is open. While it is: the number of its start in debug.starts, whether the program has ended, so that the window waits for a key, and the lines that it shows, which hold what the program writes and what the user types: while they are kept from AI agents, withheld says so instead and names the permission that the user can switch on. While it is not, although the program should have one: the reason. Nobody but the user can type into the window; there is no command for it.",
         Rc::new(move |reader_app| told.read(reader_app).state(reader_app)),
     )
     .map_err(|id| RegistrationError::DuplicateState { id })?;

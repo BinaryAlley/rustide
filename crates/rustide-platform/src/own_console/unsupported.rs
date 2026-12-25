@@ -28,6 +28,6 @@ pub(crate) fn ask(_text: &str) -> io::Result<()> {
 }
 
 /// Does not wait.
-pub(crate) fn wait_for_enter() -> io::Result<()> {
+pub(crate) fn wait_for_key() -> io::Result<()> {
     unsupported()
 }

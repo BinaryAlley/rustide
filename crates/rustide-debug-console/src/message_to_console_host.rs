@@ -11,11 +11,16 @@ pub enum MessageToConsoleHost {
         /// The title that the window has at first.
         title: String,
     },
+    /// The program runs, and the debugger has told its process.
+    Running {
+        /// The number of the process.
+        process_id: u32,
+    },
     /// The debugging session has ended, and the program with it.
     Ended {
         /// The program's exit code, when it is known.
         exit_code: Option<i64>,
-        /// Whether the window closes at once instead of waiting for Enter.
+        /// Whether the window closes at once instead of waiting for a key.
         closes: bool,
     },
 }

@@ -163,7 +163,7 @@ about application domains and partial trust, which only the old .NET Framework h
   clicks elsewhere (VARIABLES-105). A change counts at once. Agents may change it (decision, 2026-12-25).
 - **OPTDEBUG-033** (stage 1) — **Automatically close the console when debugging stops**,
   `debug.close-console-when-stopped`, off by default (observed). On, the console window of a debugged program closes when
-  its session ends, however it ends; off, it waits for Enter (DEBUGRUN-142). The value at the end of the session counts, so
+  its session ends, however it ends; off, it waits for a key (DEBUGRUN-142). The value at the end of the session counts, so
   a window that waits already stays. It holds for programs under the debugger only (STARTBAR-023). On Linux and macOS,
   where there is no such window, the row is there and works on nothing yet, so it is in the not-implemented red. Agents may
   change it (decision, 2026-12-25).

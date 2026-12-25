@@ -3,3 +3,4 @@
 #[cfg(windows)]
 mod console_server;
 mod hostile_input;
+mod running_message;

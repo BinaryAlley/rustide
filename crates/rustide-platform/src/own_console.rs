@@ -46,8 +46,8 @@ impl OwnConsole {
         system::visible_lines()
     }
 
-    /// Writes `text` behind what the console shows, and forgets every key that was typed before that. Whatever a program has done to the way in which the
-    /// console reads and writes is undone first.
+    /// Writes `text` behind what the console shows, for [`Self::wait_for_key`] to wait for the answer, and forgets every key that was typed before that.
+    /// Whatever a program has done to the way in which the console reads and writes is undone first.
     ///
     /// # Errors
     ///
@@ -56,12 +56,13 @@ impl OwnConsole {
         system::ask(text)
     }
 
-    /// Waits until the user has pressed Enter in the console. This blocks for as long as that takes.
+    /// Waits until the user has pressed a key in the console, after [`Self::ask`]. Ctrl+C is one, and keys that only change others are none: Shift, Ctrl, Alt,
+    /// the Windows key and the locks. This blocks for as long as that takes.
     ///
     /// # Errors
     ///
     /// Returns the operating system's error when the console cannot be read.
-    pub fn wait_for_enter() -> io::Result<()> {
-        system::wait_for_enter()
+    pub fn wait_for_key() -> io::Result<()> {
+        system::wait_for_key()
     }
 }

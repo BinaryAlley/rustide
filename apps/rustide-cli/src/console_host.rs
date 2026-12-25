@@ -99,8 +99,8 @@ pub fn host_console_program(
     exit_code
 }
 
-/// Returns what the window says below what the program wrote, once the program has ended as `ending` says (STARTBAR-023, DEBUGRUN-142).
-pub(crate) fn last_words(ending: &str) -> String {
+/// Returns what the window says below what the program wrote, once the program has ended as `ending` says (STARTBAR-023).
+fn last_words(ending: &str) -> String {
     format!("\n{ending}\nPress Enter to close this window.\n")
 }
 

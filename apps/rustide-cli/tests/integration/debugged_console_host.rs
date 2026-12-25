@@ -19,19 +19,26 @@ fn open_empty() -> Result<HostedConsole, String> {
     HostedConsole::open("C:\\Shop\\Shop.exe", Path::new("no-hook.dll"), None)
 }
 
-/// Covers DEBUGRUN-141 and DEBUGRUN-142: the window has the title that Rustide says. When the program has ended, it says with which code, tells Rustide that it
-/// shows this, and stays until Enter.
+/// Covers DEBUGRUN-141 and DEBUGRUN-142: the window has the title that Rustide says. When the program has ended, it says which process
+/// that was and with which code it ended, tells Rustide that it shows this, and stays until any key is pressed.
 #[test]
-fn main_when_the_program_has_ended_should_say_so_and_close_on_enter() {
-    for (exit_code, expected) in [(Some(3), "ended with exit code 3."), (Some(-1_073_741_510), "exit code -1073741510."), (None, "The program has ended.")] {
+fn main_when_the_program_has_ended_should_say_so_and_close_on_any_key() {
+    for (exit_code, key, expected) in [
+        (Some(3), "x", "(process 4711) has ended with exit code 3 (0x3)."),
+        (Some(-1_073_741_510), "\r", "exit code -1073741510 (0xc000013a)."),
+        (Some(-1), "\u{3}", "exit code -1 (0xffffffff)."),
+        (None, " ", "(process 4711) has ended."),
+    ] {
         // Arrange
         let mut hosted = open_empty().expect("the host greets");
 
         // Act
-        hosted.window.messages.try_send(MessageToConsoleHost::Ended { exit_code, closes: false }).expect("the window is open");
-        let is_told = hosted.wait_for_text(expected) && hosted.shows("Enter");
+        for message in [MessageToConsoleHost::Running { process_id: 4711 }, MessageToConsoleHost::Ended { exit_code, closes: false }] {
+            hosted.window.messages.try_send(message).expect("the window is open");
+        }
+        let is_told = hosted.wait_for_text(expected) && hosted.wait_for_text("Any key") && hosted.shows("Automatically close the console");
         let closed_before = hosted.console.wait(SHORT_WAIT).expect("the host can be asked");
-        hosted.console.type_keys("\r").expect("the console takes keys");
+        hosted.console.type_keys(key).expect("the console takes keys");
         let exit = hosted.wait_for_close();
 
         // Assert
@@ -41,7 +48,7 @@ fn main_when_the_program_has_ended_should_say_so_and_close_on_enter() {
     }
 }
 
-/// Covers DEBUGRUN-142: what was typed before the sentence does not count, also Enter, and Ctrl+C is not Enter.
+/// Covers DEBUGRUN-142: what was typed before the sentence does not count.
 #[test]
 fn main_when_keys_were_typed_before_the_end_should_not_take_them_for_the_answer() {
     // Arrange
@@ -53,23 +60,22 @@ fn main_when_keys_were_typed_before_the_end_should_not_take_them_for_the_answer(
     // Act
     hosted.window.messages.try_send(MessageToConsoleHost::Ended { exit_code: Some(0), closes: false }).expect("the window is open");
     let is_told = hosted.wait_for_text("exit code 0");
-    hosted.console.type_keys("\u{3}").expect("the console takes keys");
-    let closed_before_enter = hosted.console.wait(SHORT_WAIT).expect("the host can be asked");
+    let closed_before_key = hosted.console.wait(SHORT_WAIT).expect("the host can be asked");
     hosted.console.type_keys("\r").expect("the console takes keys");
     let exit = hosted.wait_for_close();
 
     // Assert
     assert!(is_open && is_told, "{:?}", hosted.told);
-    assert_eq!((closed_before_enter, exit), (None, Some(0)));
+    assert_eq!((closed_before_key, exit), (None, Some(0)));
 }
 
 /// Covers DEBUGRUN-143 and OPTDEBUG-033: the window closes at once when Rustide says so, when it lets go of the window, and also when the window waits for
-/// Enter then. A Rustide that crashes is the same to the host: its connection ends.
+/// a key then. A Rustide that crashes is the same to the host: its connection ends.
 #[test]
 fn main_when_rustide_lets_go_of_the_window_should_close_at_once() {
     for (case, ending) in [
         ("told to close", Some(MessageToConsoleHost::Ended { exit_code: Some(0), closes: true })),
-        ("let go while it waits for Enter", Some(MessageToConsoleHost::Ended { exit_code: Some(0), closes: false })),
+        ("let go while it waits for a key", Some(MessageToConsoleHost::Ended { exit_code: Some(0), closes: false })),
         ("let go before there is a program", None),
     ] {
         // Arrange
@@ -79,7 +85,7 @@ fn main_when_rustide_lets_go_of_the_window_should_close_at_once() {
         // Act
         let is_shown = ending.is_none_or(|message| {
             hosted.window.messages.try_send(message).expect("the window is open");
-            is_told_to_close || hosted.wait_for_text("Enter")
+            is_told_to_close || hosted.wait_for_text("Any key")
         });
         let HostedConsole { console, window, .. } = hosted;
         let kept = is_told_to_close.then_some(window);

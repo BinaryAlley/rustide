@@ -14,8 +14,6 @@ use rustide_debug_console::{
 };
 use rustide_platform::{LocalConnection, OwnConsole};
 
-use crate::console_host::last_words;
-
 /// How long the host waits for a message before it looks at the console again. So a screen is sent at most ten times a second (DEBUGRUN-147).
 const SCREEN_TURN: Duration = Duration::from_millis(100);
 
@@ -25,7 +23,10 @@ const PATIENCE: Duration = Duration::from_secs(10);
 /// How long the host waits before it tries to connect again.
 const CONNECTION_PAUSE: Duration = Duration::from_millis(10);
 
-/// Keeps the console of this process for a debugged program until Rustide lets go of it, or until the user has pressed Enter when the program has ended.
+/// The option that closes the window by itself, as its page calls it (OPTDEBUG-033).
+const CLOSING_OPTION: &str = "Automatically close the console when debugging stops";
+
+/// Keeps the console of this process for a debugged program until Rustide lets go of it, or until the user has pressed a key when the program has ended.
 ///
 /// # Errors
 ///
@@ -36,7 +37,7 @@ pub(crate) fn run_debugged_console_host() -> io::Result<()> {
     };
     // The console has to be there before Rustide hears of the host, because the program joins it from then on.
     OwnConsole::take()?;
-    let mut host = DebuggedConsoleHost { connection: connect(Path::new(&pipe))?, shown: ConsoleScreen::default(), enter: None };
+    let mut host = DebuggedConsoleHost { connection: connect(Path::new(&pipe))?, shown: ConsoleScreen::default(), process_id: None, key: None };
     host.send(&MessageFromConsole::Hello { version: CONSOLE_PROTOCOL_VERSION, secret: ConsoleSecret::new(secret) })?;
     host.run()
 }
@@ -58,8 +59,10 @@ struct DebuggedConsoleHost {
     connection: LocalConnection,
     /// What Rustide was told that the window shows.
     shown: ConsoleScreen,
-    /// Ends when the user has pressed Enter, once the program has ended.
-    enter: Option<JoinHandle<io::Result<()>>>,
+    /// The number of the program's process, once Rustide has told it.
+    process_id: Option<u32>,
+    /// Ends when the user has pressed a key, once the program has ended.
+    key: Option<JoinHandle<io::Result<()>>>,
 }
 
 impl DebuggedConsoleHost {
@@ -87,7 +90,7 @@ impl DebuggedConsoleHost {
                 Err(error) if error.kind() == io::ErrorKind::TimedOut => {}
                 Err(error) => return Err(error),
             }
-            if self.enter.as_ref().is_some_and(JoinHandle::is_finished) {
+            if self.key.as_ref().is_some_and(JoinHandle::is_finished) {
                 return Ok(());
             }
             self.send_screen()?;
@@ -104,9 +107,12 @@ impl DebuggedConsoleHost {
             }
             MessageToConsoleHost::Ended { closes: true, .. } => Ok(NextStep::Close),
             MessageToConsoleHost::Ended { exit_code, .. } => {
-                let ending = exit_code.map_or_else(|| "The program has ended.".to_owned(), |code| format!("The program ended with exit code {code}."));
-                OwnConsole::ask(&last_words(&ending))?;
-                self.enter = Some(thread::Builder::new().name("enter".to_owned()).spawn(OwnConsole::wait_for_enter)?);
+                OwnConsole::ask(&closing_words(self.process_id, exit_code))?;
+                self.key = Some(thread::Builder::new().name("key".to_owned()).spawn(OwnConsole::wait_for_key)?);
+                Ok(NextStep::GoOn)
+            }
+            MessageToConsoleHost::Running { process_id } => {
+                self.process_id = Some(process_id);
                 Ok(NextStep::GoOn)
             }
         }
@@ -142,3 +148,22 @@ enum NextStep {
     /// Its window closes at once.
     Close,
 }
+
+/// Returns what the window says below what the program wrote, once the program has ended (DEBUGRUN-142): the number of its process and its exit code, as far as
+/// they are known, the option that closes the window by itself, and what closes it now.
+fn closing_words(process_id: Option<u32>, exit_code: Option<i64>) -> String {
+    let process = process_id.map_or_else(String::new, |number| format!(" (process {number})"));
+    let code = exit_code.map_or_else(String::new, |number| {
+        // Windows has 32 bits for it, which are read as a number with a sign or without one.
+        let digits = i32::try_from(number).map_or_else(|_| format!("{number:#x}"), |signed| format!("{signed:#x}"));
+        format!(" with exit code {number} ({digits})")
+    });
+    format!(
+        "\nThe program{process} has ended{code}.\nTo have this window close by itself, turn on \"{CLOSING_OPTION}\"\nin Tools > Options > Debugging > General.\n\
+         Any key closes this window.\n"
+    )
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/debugged_console_host.rs"]
+mod tests;

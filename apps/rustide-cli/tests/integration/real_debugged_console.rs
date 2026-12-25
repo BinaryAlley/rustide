@@ -136,7 +136,7 @@ fn debug_start_when_a_real_program_runs_to_its_end_should_show_it_in_the_window(
 
     // Act
     let outcome = console.run("debug.start");
-    let is_told = console.wait_for_text("ended with exit code 7.");
+    let is_told = console.wait_for_text(") has ended with exit code 7 (0x7).");
     let has_ended = console.wait_until(|waiting| waiting.state("debug.session").get("state") == Some(&json!("stopped")));
     let (state, output) = (console.state("debug.console"), console.output());
     let without_permission = console.read_as_agent();
@@ -166,7 +166,7 @@ fn stop_debugging_when_a_real_program_waits_for_input_should_end_it_and_leave_th
 
     // Act
     let stopping = console.run("debug.stop-debugging");
-    let is_told = console.wait_for_text("The program has ended.");
+    let is_told = console.wait_for_text(") has ended.");
 
     // Assert
     assert!(is_asked && is_running, "{outcome:?}: {}\n{}", console.state("debug.console"), console.output());

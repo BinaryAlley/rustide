@@ -817,24 +817,28 @@ runtime runs in the program before any code of the program.
   - **Ctrl+C** goes to the program, as in every console. It does not end the host.
   - **Closing the window by hand** ends the program, as Windows does it for every program in a console, and the session ends
     as in DEBUGRUN-023. The host goes a moment before the program then, which is no failure (DEBUGRUN-145).
-- **DEBUGRUN-142** (stage 1) — **The end of the session**, however it ends. The window says below what the program wrote with
-  which exit code it ended, or only that it has ended when nobody knows the code (DEBUGRUN-063), and that Enter closes it.
-  Then it stays until Enter. What was typed before that sentence does not count. With the option of OPTDEBUG-033 on it closes at
-  once instead.
+- **DEBUGRUN-142** (stage 1) — **The end of the session**, however it ends. The window says below what the program wrote that the
+  program has ended, with the number of its process and its exit code, the code in decimal and in hexadecimal digits, each as
+  far as it is known (DEBUGRUN-063); then which option closes the window by itself (OPTDEBUG-033), and that any key closes it.
+  Then it stays until a key is pressed. Keys that only change others do not count: Shift, Ctrl, Alt, the Windows key and the
+  locks; Ctrl+C does. Neither does what was typed before those lines. With the option of OPTDEBUG-033 on the window closes at
+  once instead. (observed; decision, 2026-12-25.)
 - **DEBUGRUN-143** (stage 1) — **What is left behind.** A window lives no longer than the Rustide that opened it, and no program
   runs on in it:
 
   | What happens | The program | The window |
   |---|---|---|
   | The program ends, Stop Debugging, the debugger breaks down | is ended (DEBUGRUN-029) | as in DEBUGRUN-142 |
-  | Restart | is ended | closes; the new start opens a new one |
+  | Restart | is ended | closes, also one that waits for a key; the new start opens a new one |
   | A start is given up, or fails, before the program runs | there is none | closes at once, also when it comes only later |
-  | Rustide exits, or its solution closes with it | is ended | closes at once, also one that waits for Enter |
+  | Rustide exits, or its solution closes with it | is ended | closes at once, also one that waits for a key |
   | Rustide crashes or is ended by force | is ended with the debugger | closes at once: the host sees that the connection is gone |
   | The host breaks down | goes on, and the session with it | stays as long as the program is in it, and closes with it |
   | The hook breaks down | goes on without the window | closes at once (DEBUGRUN-145) |
 
-  A window that waits for Enter does not hinder the next start, which opens one of its own.
+  Windows do not pile up: one that waits for a key does not hinder the next start, and closes when that start opens its own, so
+  there are never two that Rustide has finished with. When the new one cannot be opened, the old one stays. (decision,
+  2026-12-25: the old window is not emptied and used again.)
 - **DEBUGRUN-144** (stage 1) — **How the program comes into the window.** The debugger starts the program as always. In the
   program's environment Rustide sets `DOTNET_STARTUP_HOOKS` to the hook, followed by what the user has there, and
   `RUSTIDE_CONSOLE_PIPE`, `RUSTIDE_CONSOLE_SECRET` and `RUSTIDE_CONSOLE_PROCESS`, the number of the host's process. The hook
@@ -873,6 +877,7 @@ runtime runs in the program before any code of the program.
   | host, hook | `{"type":"hello","version":1,"secret":"…"}` | first, once |
   | Rustide to the host | `{"type":"welcome","version":1,"title":"…"}` | after its greeting, once |
   | host | `{"type":"screen","lines":["…"]}` | when what the window shows has changed, at most 10 times a second, and once more at the end |
+  | Rustide to the host | `{"type":"running","processId":4711}` | when the debugger has told the process of the program, once, before the end |
   | Rustide to the host | `{"type":"ended","exitCode":3,"closes":false}` | when the session has ended, once; `exitCode` is null when it is not known, and `closes` says whether the window closes at once |
   | hook | `{"type":"moved"}` | when all three streams are those of the window |
   | hook | `{"type":"notMoved","step":"joinConsole","systemError":5}` | otherwise; `step` is `leaveConsole`, `joinConsole`, `openStreams` or `other`, and `systemError` is the number of the operating system, or null |

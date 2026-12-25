@@ -17,8 +17,8 @@ const REPORT_VARIABLE: &str = "RUSTIDE_TEST_OWN_CONSOLE_REPORT";
 /// How long a test waits for the program. It only guards against a test hanging.
 const PATIENCE: Duration = Duration::from_secs(60);
 
-/// What the program in the console writes when Enter was pressed.
-const ENTERED: &str = "entered";
+/// What the program in the console writes when a key was pressed.
+const PRESSED: &str = "pressed";
 
 /// Waits until the file at `report` holds `text`, and returns whether it does.
 fn wait_for_report(report: &Path, text: &str) -> bool {
@@ -40,15 +40,15 @@ fn console_program_when_started_by_a_test_should_use_its_console() {
     OwnConsole::set_title("Own\0 title").expect("the console takes a title");
     // Keys that came before do not count.
     thread::park_timeout(Duration::from_millis(500));
-    OwnConsole::ask("\r\nPress Enter \u{4E2D}.").expect("the console takes a text");
+    OwnConsole::ask("\r\nPress a key \u{4E2D}.").expect("the console takes a text");
     let lines = OwnConsole::visible_lines().expect("the console can be read");
     fs::write(&report, lines.join("\n")).expect("the report can be written");
-    OwnConsole::wait_for_enter().expect("the console can be read");
-    fs::write(&report, ENTERED).expect("the report can be written");
+    OwnConsole::wait_for_key().expect("the console can be read");
+    fs::write(&report, PRESSED).expect("the report can be written");
 }
 
-/// Covers DEBUGRUN-141 and DEBUGRUN-142: the program sees what its console shows, Ctrl+C does not end it, Enter that was pressed before the question does not
-/// count, and Enter after it does.
+/// Covers DEBUGRUN-141 and DEBUGRUN-142: the program sees what its console shows, and keys that were typed before the question do not count. One after
+/// it does, also Ctrl+C, which does not end the program.
 #[test]
 fn own_console_when_a_program_has_one_should_be_shown_written_to_and_read() {
     // Arrange
@@ -61,16 +61,15 @@ fn own_console_when_a_program_has_one_should_be_shown_written_to_and_read() {
     // Act
     let mut console = HiddenConsole::start(&program, &[test, "--exact", "--nocapture"], &variables).expect("the console can be made");
     console.type_keys("\r\r").expect("the console takes keys");
-    let is_asked = wait_for_report(&report, "Press Enter");
+    let is_asked = wait_for_report(&report, "Press a key");
     let shown = fs::read_to_string(&report).expect("the report can be read");
-    console.type_keys("\u{3}").expect("the console takes keys");
     let ended_early = console.wait(Duration::from_millis(500)).expect("the program can be asked");
-    let has_entered_early = fs::read_to_string(&report).is_ok_and(|content| content == ENTERED);
-    console.type_keys("\r").expect("the console takes keys");
-    let has_entered = wait_for_report(&report, ENTERED);
+    let has_pressed_early = fs::read_to_string(&report).is_ok_and(|content| content == PRESSED);
+    console.type_keys("\u{3}").expect("the console takes keys");
+    let has_pressed = wait_for_report(&report, PRESSED);
 
     // Assert
-    assert!(is_asked && shown.lines().any(|line| line.trim_end() == "Press Enter \u{4E2D}."), "{shown}");
-    assert_eq!((ended_early, has_entered_early, has_entered), (None, false, true));
+    assert!(is_asked && shown.lines().any(|line| line.trim_end() == "Press a key \u{4E2D}."), "{shown}");
+    assert_eq!((ended_early, has_pressed_early, has_pressed), (None, false, true));
     assert!(console.drawn().contains("Own title"), "{}", console.drawn().escape_debug());
 }
