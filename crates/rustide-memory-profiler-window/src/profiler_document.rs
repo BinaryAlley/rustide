@@ -6,16 +6,17 @@ use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
     Styled as _, Subscription, Task, Window, div,
 };
+use rustide_commands::Guarded;
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, DocumentView, SplitAxis, ToolWindowTab, ToolbarButton, ToolbarItem, ViewSplit, ViewSplitBorder, ViewSplitLayout, ViewSplitStyle,
-    command_tooltip, to_color, to_pixels, tool_window_tabs, tool_window_toolbar,
+    ActiveTheme, DocumentView, READ_PROGRAM_OUTPUT, SplitAxis, ToolWindowTab, ToolbarButton, ToolbarItem, ViewSplit, ViewSplitBorder, ViewSplitLayout,
+    ViewSplitStyle, command_tooltip, to_color, to_pixels, tool_window_tabs, tool_window_toolbar,
 };
 use serde_json::{Value, json};
 
 use crate::{
     holding_view::HoldingView,
-    memory_analysis::{MemoryAnalysis, NO_SESSION},
+    memory_analysis::{MemoryAnalysis, NO_SESSION, TITLE},
     profiled_session::{ProfiledSession, SessionConnection},
     profiler_commands::{DETACH, MOVE_SPLITTER},
     profiler_view::ProfilerView,
@@ -38,7 +39,7 @@ const SNAPSHOTS_SPLIT: ViewSplitStyle = ViewSplitStyle {
 pub(crate) struct ProfilerDocument {
     /// The identifier under which the document well keeps its tab.
     path: PathBuf,
-    /// What the tab says.
+    /// What the tab says to whoever may read which program is profiled.
     title: SharedString,
     /// What is shown.
     analysis: Entity<MemoryAnalysis>,
@@ -161,7 +162,11 @@ impl Focusable for ProfilerDocument {
 
 impl DocumentView for ProfilerDocument {
     fn title(&self) -> SharedString {
-        self.title.clone()
+        TITLE.into()
+    }
+
+    fn guarded_title(&self) -> Option<Guarded<SharedString>> {
+        Some(Guarded::new(self.title.clone(), Some(&READ_PROGRAM_OUTPUT)))
     }
 
     fn path(&self) -> &Path {

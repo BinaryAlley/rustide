@@ -4,8 +4,11 @@
 use std::rc::Rc;
 
 use gpui::{App, Context, Entity};
-use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandParameter, MenuItem, ParameterKind};
-use rustide_user_interface::{CommandDispatcher, CommandHandler, GroupPlace, MenuGroup, RegistrationError, SortDirection, register_menu_group, share_argument};
+use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandParameter, Guarded, MenuItem, ParameterKind, PermissionNeed};
+use rustide_user_interface::{
+    AgentPermissions, CommandDispatcher, CommandHandler, GroupPlace, MenuGroup, READ_PROGRAM_OUTPUT, RUN_PROGRAMS, RegistrationError, SortDirection,
+    register_menu_group, share_argument,
+};
 
 use crate::{memory_analysis::MemoryAnalysis, memory_profiler_service::MemoryProfilerService};
 
@@ -30,10 +33,12 @@ pub(crate) const MOVE_SPLITTER: CommandId = CommandId::new("memory-profiler.move
 /// Where the row stands in the Debug menu: behind the group about starting and attaching.
 const MENU_PLACE: GroupPlace = GroupPlace::new(250);
 
-/// Who may act on a program. The descriptions of the permissions do not name the Memory Profiler yet, and a permission must not grow silently (MEMPROF-142,
-/// MCPOPTIONS-037), so for now that is the user alone.
-pub(crate) const ACTS_ON_PROGRAMS: AgentAccess =
-    AgentAccess::UserOnly { reason: "Only the user can let the Memory Profiler act on a running program, because no permission for AI agents covers it yet." };
+/// What an agent needs to act on a program (MEMPROF-142).
+pub(crate) const ACTS_ON_PROGRAMS: AgentAccess = AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS)]);
+
+/// What an agent needs for everything that shows, searches, chooses or names something of a program, because what comes of it tells what there is
+/// (MEMPROF-147).
+const READS_PROGRAMS: AgentAccess = AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&READ_PROGRAM_OUTPUT)]);
 
 /// Returns an argument of a command.
 pub(crate) const fn parameter(name: &'static str, description: &'static str) -> CommandParameter {
@@ -84,6 +89,11 @@ pub(crate) fn register_commands(app: &mut App, service: &Entity<MemoryProfilerSe
 fn register_program_commands(app: &mut App, service: &Entity<MemoryProfilerService>) -> Result<(), CommandError> {
     let attached = service.clone();
     let attach: CommandHandler = Rc::new(move |arguments, handler_app| {
+        if arguments.get("process").is_none() {
+            // Which row is selected is nothing for an agent that may not read the rows, and neither is whether one is (MEMPROF-147).
+            let refusal = |withheld| format!("The argument process has to be given, because the selected program is not told. {withheld}");
+            AgentPermissions::check_reading(handler_app, &READ_PROGRAM_OUTPUT).map_err(refusal)?;
+        }
         let process = arguments.get("process").map(|text| text.parse().map_err(|_| "process must be the number of a process, in digits.".to_owned()));
         let process = process.transpose()?;
         attached.update(handler_app, |this, context| this.attach(process, context))
@@ -92,7 +102,11 @@ fn register_program_commands(app: &mut App, service: &Entity<MemoryProfilerServi
     CommandDispatcher::register(app, command.with_agent_access(ACTS_ON_PROGRAMS), Some(attach))?;
     // With an argument it needs no selected row, so that this is no run check.
     let selecting = service.clone();
-    let is_selected = move |enabled_app: &App| selecting.read(enabled_app).current().is_some_and(|this| this.read(enabled_app).chosen_program(None).is_ok());
+    let is_selected = move |enabled_app: &App| {
+        // An agent that may not read the rows gets the same answer whether one is selected or not, which is the handler's.
+        AgentPermissions::check_reading(enabled_app, &READ_PROGRAM_OUTPUT).is_err()
+            || selecting.read(enabled_app).current().is_some_and(|this| this.read(enabled_app).chosen_program(None).is_ok())
+    };
     CommandDispatcher::set_enablement(app, ATTACH, Rc::new(is_selected));
     let refresh = acting(service, |this, _, context| {
         this.list_programs(context);
@@ -110,19 +124,33 @@ fn register_program_commands(app: &mut App, service: &Entity<MemoryProfilerServi
 /// Registers the commands for the table in view.
 fn register_table_commands(app: &mut App, service: &Entity<MemoryProfilerService>) -> Result<(), CommandError> {
     let filter = acting(service, |this, arguments, context| this.filter(argument(arguments, "text")?, context));
-    CommandDispatcher::register(app, Command::new(FILTER, "Filter Memory Profiler").with_parameters(TEXT_PARAMETERS), Some(filter))?;
+    register_reading(app, Command::new(FILTER, "Filter Memory Profiler").with_parameters(TEXT_PARAMETERS), filter)?;
     let sort = acting(service, |this, arguments, context| {
         let direction = SortDirection::from_name(argument(arguments, "direction")?).ok_or("direction must be up or down.")?;
         this.sort(argument(arguments, "column")?, direction, context)
     });
-    CommandDispatcher::register(app, Command::new(SORT, "Sort Memory Profiler").with_parameters(SORT_PARAMETERS), Some(sort))?;
+    register_reading(app, Command::new(SORT, "Sort Memory Profiler").with_parameters(SORT_PARAMETERS), sort)?;
     let select = acting(service, |this, arguments, context| this.select_row(argument(arguments, "row")?, context));
-    CommandDispatcher::register(app, Command::new(SELECT_ROW, "Select Row in Memory Profiler").with_parameters(ROW_PARAMETERS), Some(select))?;
+    register_reading(app, Command::new(SELECT_ROW, "Select Row in Memory Profiler").with_parameters(ROW_PARAMETERS), select)?;
     let divide = acting(service, |this, arguments, context| {
         this.set_snapshots_share(share_argument(arguments)?, context);
         Ok(())
     });
     CommandDispatcher::register(app, Command::new(MOVE_SPLITTER, "Move Memory Profiler Splitter").with_parameters(SHARE_PARAMETERS), Some(divide))
+}
+
+/// Registers `command`, which an agent may run only when it may read what is in the memory of programs. Why `handler` could not do it can name something of
+/// that too, so another agent does not find it in the status bar after a person ran the command (MEMPROF-143).
+///
+/// # Errors
+///
+/// Returns [`CommandError::DuplicateId`] when the command is registered already.
+pub(crate) fn register_reading(app: &mut App, command: Command, handler: CommandHandler) -> Result<(), CommandError> {
+    let guarded: CommandHandler = Rc::new(move |arguments, handler_app| {
+        let outcome = handler(arguments, handler_app);
+        outcome.map_err(|reason| CommandDispatcher::reason_for(handler_app, Guarded::new(reason, Some(&READ_PROGRAM_OUTPUT))))
+    });
+    CommandDispatcher::register(app, command.with_agent_access(READS_PROGRAMS), Some(guarded))
 }
 
 /// Returns a handler that does `work` on what the document in front shows, with the arguments.
@@ -153,7 +181,7 @@ pub(crate) fn enable(app: &mut App, id: CommandId, service: &Entity<MemoryProfil
 /// # Errors
 ///
 /// Returns what `check` does, or that no document is open.
-fn check_current(service: &Entity<MemoryProfilerService>, check: Check, app: &App) -> Result<(), String> {
+pub(crate) fn check_current(service: &Entity<MemoryProfilerService>, check: Check, app: &App) -> Result<(), String> {
     let analysis = service.read(app).current().ok_or_else(|| NOT_OPEN.to_owned())?;
     check(analysis.read(app))
 }

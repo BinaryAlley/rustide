@@ -440,10 +440,16 @@ Each stage is useful by itself.
   into. File and folder are deleted as soon as the file was read, and also after a failure or a cancellation. What a Rustide
   that crashed has left goes at the next start: only folders and files with Rustide's names for them, and only when no
   running Rustide uses them. Closing the document drops its snapshots, after a question that names their size. Exiting
-  Rustide asks the same, once it is settled what happens to unsaved changes; both questions do nothing by default, and
-  without a snapshot that can be opened nothing is asked (decision). From stage 2
-  on snapshots are in files, in `Rustide/memory-snapshots` in the user's cache folder, because they can be larger than the
-  memory (decision).
+  Rustide asks the same; both questions do nothing by default, and without a snapshot that can be opened nothing is asked
+  (decision). From stage 2 on snapshots are in files, in `Rustide/memory-snapshots` in the user's cache folder, because they
+  can be larger than the memory (decision).
+  - **Beside unsaved changes** (decision, 2026-12-25) there are two questions, one after the other: first the save prompt
+    (EXITING-005), and once that is settled the one about the snapshots. They are not one question, because Save cannot
+    keep a snapshot. Until the second is answered nothing has closed and no change was thrown away, so its Cancel leaves
+    everything open; only what Save wrote stays written. When something else would be lost by the time of the answer, the
+    questions come again (QUESTION-022).
+  - **Closing the solution** asks nothing about snapshots: the document shows no file, so it stays with them
+    (RECENTSLN-008; decision, 2026-12-25).
 - **MEMPROF-101** (stage 2) — **Kept for a while** (documented P21). Snapshots of closed sessions stay in that folder. The oldest
   go first when all together are larger than `memory-profiler.storage-limit` (at first 20 GB; 0 keeps none), and those
   that were not opened for `memory-profiler.storage-days` (at first 30) go too. `memory-profiler.storage-folder` moves the
@@ -600,6 +606,9 @@ Each stage is useful by itself.
   `memory-profiler.rename-snapshot`, `memory-profiler.compare`, `memory-profiler.open-type`,
   `memory-profiler.open-object`, and one for each view. Beside these there are commands for the smaller steps, such as
   filtering, sorting, choosing a snapshot for a comparison and working out the retained sizes all the same.
+  `memory-profiler.take-snapshot` takes the argument `program`: with `debugged` it is about the program that is debugged,
+  whose document it opens and brings to the front, and that is how Diagnostic Tools runs it. Without the argument it is
+  about the document that was in front last. When there can be no snapshot, no document opens (decision).
 - **MEMPROF-141** (stage 1) — **State** (decision): the session, the snapshots with their progress and why one failed, the
   comparison, the subject and its view, and the rows of the present table in parts
   ([../shell/reading-long-state.md](../shell/reading-long-state.md)). Paths are told as lists of type, field and address

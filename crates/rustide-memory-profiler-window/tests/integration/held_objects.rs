@@ -1,8 +1,9 @@
 //! Integration tests for What Holds It, the view of one object: what the state tells of it, and what the mouse does in the drawing.
 
 use gpui::{Bounds, MouseButton, Pixels, ScrollDelta, ScrollEvent, point, px};
-use rustide_commands::CommandOutcome;
+use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
 use rustide_process_diagnostics::{ObjectAddress, RuntimeTypeId, ToldObject, ToldRoot, ToldRootKind, ToldStaticField, fixtures::FakeHeapStep};
+use rustide_user_interface::CommandDispatcher;
 use serde_json::{Value, json};
 
 use crate::{
@@ -192,6 +193,30 @@ fn run_when_a_box_is_opened_should_show_what_holds_that_object() {
     assert!(wrong.iter().all(|outcome| matches!(outcome, CommandOutcome::Failed { .. })), "{wrong:?}");
     assert_eq!(shell.state("/subject/address"), "0x2020");
     assert_eq!(shell.column("address"), [json!("0x2020"), json!("0x2000"), Value::Null]);
+}
+
+/// Covers MEMPROF-056: when another object is opened before it is known what holds the first one, the answer about the first never shows up.
+#[test]
+fn run_when_another_object_is_opened_during_the_search_should_show_only_what_holds_that_one() {
+    // Arrange
+    let shell = with_objects_of(&grown_heap(), "type-2");
+    let rows = ["0x3000", "0x50000"].map(|address| row_of(&shell, address));
+    shell.run("memory-profiler.filter", &[("text", "")]);
+    shell.settle();
+
+    // Act
+    let views = shell.context.update(|app| {
+        rows.each_ref().map(|row| {
+            CommandDispatcher::run(CommandId::new("memory-profiler.show-objects"), &CommandArguments::default(), app);
+            CommandDispatcher::run(CommandId::new("memory-profiler.open-object"), &CommandArguments::default().with("row", row), app)
+        })
+    });
+    shell.wait_until(|waiting| waiting.state("/holding/state") == "found");
+    shell.settle();
+
+    // Assert
+    assert_eq!(views, [CommandOutcome::Completed, CommandOutcome::Completed]);
+    assert_eq!((shell.state("/subject/address"), shell.state("/holding/ways")), (json!("0x50000"), json!([])));
 }
 
 /// Covers MEMPROF-055: without a selected object, and for a row of a type, there is nothing to open.

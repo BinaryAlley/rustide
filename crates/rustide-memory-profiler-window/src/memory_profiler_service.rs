@@ -9,18 +9,18 @@ use std::{
 };
 
 use gpui::{App, AppContext as _, AsyncApp, Context, Entity, Task, WeakEntity};
-use rustide_commands::CommandOrigin;
+use rustide_commands::{CommandOrigin, Guarded};
 use rustide_process_diagnostics::SessionClock;
 use rustide_user_interface::{
-    AgentConnections, CommandDispatcher, DebugService, DebuggedProgramEvent, DocumentEntry, DocumentWell, DocumentWellEvent, RegistrationError,
-    SolutionService, StatePart, StateRegistry, StatusMessage, open_at_name, tool_window_tabs_state,
+    AgentConnections, AgentPermissions, CommandDispatcher, DebugService, DebuggedProgramEvent, DocumentEntry, DocumentWell, DocumentWellEvent,
+    READ_PROGRAM_OUTPUT, RegistrationError, SolutionService, StatePart, StateRegistry, StatusMessage, open_at_name, tool_window_tabs_state,
 };
-use rustide_workspace::{MemoryProfiler, ProfiledProgram};
+use rustide_workspace::{MemoryProfiler, MemorySessionError, ProfiledProgram, shown_program_name};
 use serde_json::{Value, json};
 
 use crate::{
     memory_analysis::MemoryAnalysis,
-    profiled_session::SessionOrigin,
+    profiled_session::{SessionOrigin, sentence},
     profiler_commands::{NOT_OPEN, register_commands},
     profiler_document::{ProfilerDocument, view_tabs},
     snapshot_commands::register_snapshot_commands,
@@ -31,6 +31,12 @@ use crate::{
 const PROFILER_STATE: &str = "debug.memory-profiler";
 /// The state with the rows of its table (MEMPROF-141).
 const ROWS_STATE: &str = "memory-profiler.rows";
+
+/// Why there is no snapshot of the debugged program: there is none.
+const NOT_DEBUGGED: &str = "No program is being debugged.";
+
+/// Why there is no snapshot of the debugged program: the debugger has not told its process.
+const NOT_STARTED: &str = "The program that is debugged does not run yet. A snapshot can be taken as soon as it does.";
 
 /// How long it takes until the documents show again how far the work on a snapshot is.
 const PROGRESS_PAUSE: Duration = Duration::from_millis(100);
@@ -84,6 +90,7 @@ pub fn register_memory_profiler(
     let service = app.new(|context| MemoryProfilerService::new(solution.clone(), documents.clone(), Box::new(start), context));
     register_commands(app, &service)?;
     register_snapshot_commands(app, &service)?;
+    AgentPermissions::need_for_reading(app, &READ_PROGRAM_OUTPUT);
     let read = service.clone();
     StateRegistry::register(
         app,
@@ -138,12 +145,43 @@ impl MemoryProfilerService {
         if let Some(open) = self.debugged.as_ref()?.analysis.clone().filter(|analysis| self.analyses.contains(analysis)) {
             return Some(open);
         }
-        let name = DebugService::global(context).read(context).program_name().map(str::to_owned);
+        let name = DebugService::global(context).read(context).program_name().map(shown_program_name);
         // The debugger holds the process, so its number cannot go to another one.
         let program = ProfiledProgram { process_id, name: name.unwrap_or_else(|| format!("Process {process_id}")), start: None };
         let analysis = self.without_session(context).unwrap_or_else(|| self.open_document(context));
         self.debug_in(&analysis, program, context);
         Some(analysis)
+    }
+
+    /// Takes a snapshot of the program that is debugged and puts its document in front, which is opened if it is not yet (DIAGTOOLS-081, MEMPROF-004).
+    ///
+    /// # Errors
+    ///
+    /// Returns why that is not possible now. No document opens then.
+    pub(crate) fn take_snapshot_of_debugged(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
+        self.check_can_take_of_debugged(context)?;
+        let analysis = self.debugged_analysis(context).ok_or(NOT_DEBUGGED)?;
+        analysis.update(context, MemoryAnalysis::take_snapshot)?;
+        self.bring_to_front(&analysis, context)
+    }
+
+    /// Checks that a snapshot of the program that is debugged can be taken now, whether its document is open or not.
+    ///
+    /// # Errors
+    ///
+    /// Returns why not.
+    pub(crate) fn check_can_take_of_debugged(&self, app: &App) -> Result<(), String> {
+        let debugged = self.debugged.as_ref().ok_or(NOT_DEBUGGED)?;
+        if debugged.process_id.is_none() {
+            return Err(NOT_STARTED.to_owned());
+        }
+        if let Some(open) = debugged.analysis.as_ref().filter(|analysis| self.analyses.contains(analysis)) {
+            return open.read(app).check_can_take();
+        }
+        if !debugged.clock.is_running() {
+            return Err(sentence(&MemorySessionError::ProgramPaused));
+        }
+        if self.profiler.is_busy() { Err(sentence(&MemorySessionError::Busy)) } else { Ok(()) }
     }
 
     /// Begins the session of the debugged `program` in `analysis`.
@@ -319,8 +357,11 @@ impl MemoryProfilerService {
         self.analyses.iter().position(|analysis| analysis.read(app).path() == path)
     }
 
-    /// Returns what a person sees of the Memory Profiler (MEMPROF-141).
+    /// Returns what a person sees of the Memory Profiler (MEMPROF-141). An agent that may not read it gets the same whatever there is (MEMPROF-143).
     fn state(&self, app: &App) -> Value {
+        if let Err(withheld) = AgentPermissions::check_reading(app, &READ_PROGRAM_OUTPUT) {
+            return json!({ "withheld": withheld });
+        }
         let Some(analysis) = self.current() else { return json!({ "document": null }) };
         let analysis = analysis.read(app);
         let mut state = analysis.state();
@@ -330,19 +371,24 @@ impl MemoryProfilerService {
         state
     }
 
-    /// Returns `part` of the rows of its table (MEMPROF-141).
+    /// Returns `part` of the rows of its table (MEMPROF-141), or for an agent that may not read them what [`Self::state`] returns then.
     fn rows_state(&self, part: StatePart, app: &App) -> Value {
+        if let Err(withheld) = AgentPermissions::check_reading(app, &READ_PROGRAM_OUTPUT) {
+            return json!({ "withheld": withheld });
+        }
         self.current().map_or(Value::Null, |analysis| analysis.read(app).rows_state(part))
     }
 }
 
 /// Opens the first of the declarations `found` of the type `name` in `documents` on behalf of `origin`, and says in the status bar when there are more or none.
+/// That names a type of the program, so it is kept from agents as the snapshot is (MEMPROF-143).
 fn show_declaration(name: &str, found: &[FoundDeclaration], origin: CommandOrigin, documents: &Entity<DocumentWell>, app: &mut App) {
+    let say = |text: String, status_app: &mut App| StatusMessage::set_guarded(status_app, Guarded::new(text, Some(&READ_PROGRAM_OUTPUT)));
     if AgentConnections::has_ended(app, origin) {
         return;
     }
     let Some(first) = found.first() else {
-        StatusMessage::set(app, format!("The open solution has no declaration of {name}."));
+        say(format!("The open solution has no declaration of {name}."), app);
         return;
     };
     let opened = CommandDispatcher::run_for(app, origin, |origin_app| {
@@ -350,9 +396,9 @@ fn show_declaration(name: &str, found: &[FoundDeclaration], origin: CommandOrigi
         open_at_name(documents, &first.path, place, origin_app)
     });
     match opened {
-        Ok(()) if found.len() > 1 => StatusMessage::set(app, format!("{name} has {} declarations. This is the first.", found.len())),
+        Ok(()) if found.len() > 1 => say(format!("{name} has {} declarations. This is the first.", found.len()), app),
         Ok(()) => {}
-        Err(message) => StatusMessage::set(app, message),
+        Err(message) => say(message, app),
     }
 }
 

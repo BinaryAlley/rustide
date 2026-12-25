@@ -347,3 +347,7 @@ impl ShownObject {
         }))
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/shown_object.rs"]
+mod tests;

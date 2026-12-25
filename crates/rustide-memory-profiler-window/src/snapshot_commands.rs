@@ -3,15 +3,18 @@
 use std::rc::Rc;
 
 use gpui::{App, Context, Entity};
-use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandParameter};
-use rustide_user_interface::{CommandDispatcher, CommandHandler, Question, QuestionAnswer, QuestionKind, QuestionService, RegistrationError};
+use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandParameter, PermissionNeed};
+use rustide_user_interface::{
+    CommandDispatcher, CommandHandler, DELETE_FILES, Question, QuestionAnswer, QuestionItem, QuestionKind, QuestionService, READ_PROGRAM_OUTPUT,
+    RegistrationError, group_digits,
+};
 use rustide_workspace::MemorySnapshotId;
 
 use crate::{
     comparison_side::ComparisonSide,
     memory_analysis::MemoryAnalysis,
     memory_profiler_service::MemoryProfilerService,
-    profiler_commands::{ACTS_ON_PROGRAMS, NOT_OPEN, acting, argument, enable, parameter},
+    profiler_commands::{ACTS_ON_PROGRAMS, NOT_OPEN, acting, argument, check_current, enable, parameter, register_reading},
     profiler_view::ProfilerView,
     table_kind::TableKind,
 };
@@ -55,17 +58,15 @@ pub(crate) const SHOW_WHAT_HOLDS_IT: CommandId = CommandId::new("memory-profiler
 /// Shows more objects of a long path in What Holds It.
 pub(crate) const SHOW_LEFT_OUT: CommandId = CommandId::new("memory-profiler.show-left-out");
 
-/// Who may delete a snapshot. The description of the permission for deleting names files only, and a permission must not grow silently (MEMPROF-142,
-/// MCPOPTIONS-037), so for now that is the user alone.
-const DELETES_SNAPSHOTS: AgentAccess =
-    AgentAccess::UserOnly { reason: "Only the user can delete a memory snapshot, because no permission for AI agents covers it yet." };
+/// What an agent needs to delete a snapshot (MEMPROF-142).
+const DELETES_SNAPSHOTS: AgentAccess = AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&DELETE_FILES)]);
 
 /// Who may work out the retained sizes when too little memory is free for that.
 const USES_SCARCE_MEMORY: AgentAccess =
     AgentAccess::UserOnly { reason: "Only the user can decide to work with less free memory than Rustide wants to leave to other programs." };
 
 /// The answer that deletes the snapshot.
-const DELETE: QuestionAnswer = QuestionAnswer { id: "delete", permissions: &[], is_default: false, is_way_out: false };
+const DELETE: QuestionAnswer = QuestionAnswer { id: "delete", permissions: &[&DELETE_FILES], is_default: false, is_way_out: false };
 
 /// The answer that keeps it.
 const CANCEL: QuestionAnswer = QuestionAnswer { id: "cancel", permissions: &[], is_default: true, is_way_out: true };
@@ -75,8 +76,17 @@ const DELETE_QUESTION: QuestionKind = QuestionKind {
     id: "memory-profiler.delete-snapshot",
     description: "Whether a snapshot of the Memory Profiler is deleted.",
     answers: &[DELETE, CANCEL],
-    user_only: Some("Only the user can decide that a memory snapshot is deleted, because that cannot be undone."),
+    user_only: None,
 };
+
+/// The value of the input of [`TAKE_SNAPSHOT`] for the program of the debugging session.
+const DEBUGGED: &str = "debugged";
+
+/// The input of [`TAKE_SNAPSHOT`].
+const PROGRAM_PARAMETERS: &[CommandParameter] = &[parameter(
+    "program",
+    "debugged for the program that is debugged, whose document then comes to the front. Without it, it is the program of the document that was in front last.",
+)];
 
 /// How the commands name a snapshot.
 const SNAPSHOT: CommandParameter = parameter("snapshot", "The number of the snapshot, as the state debug.memory-profiler has it. It has to be given.");
@@ -122,10 +132,7 @@ pub(crate) fn register_snapshot_commands(app: &mut App, service: &Entity<MemoryP
 
 /// Registers the commands that take, work on and delete snapshots.
 fn register_work(app: &mut App, service: &Entity<MemoryProfilerService>) -> Result<(), CommandError> {
-    let take = acting(service, |this, _, context| this.take_snapshot(context));
-    let taking = Command::new(TAKE_SNAPSHOT, "Take Memory Snapshot").with_icon("performance-profiler").with_agent_access(ACTS_ON_PROGRAMS);
-    CommandDispatcher::register(app, taking, Some(take))?;
-    enable(app, TAKE_SNAPSHOT, service, MemoryAnalysis::check_can_take);
+    register_taking(app, service)?;
     let cancel = on_snapshot(service, MemoryAnalysis::cancel_snapshot);
     let canceling = Command::new(CANCEL_SNAPSHOT, "Cancel Memory Snapshot").with_icon("cancel-build").with_agent_access(ACTS_ON_PROGRAMS);
     CommandDispatcher::register(app, canceling.with_parameters(SNAPSHOT_PARAMETERS), Some(cancel))?;
@@ -141,27 +148,51 @@ fn register_work(app: &mut App, service: &Entity<MemoryProfilerService>) -> Resu
     CommandDispatcher::register(app, deleting.with_parameters(SNAPSHOT_PARAMETERS), Some(delete))
 }
 
+/// Registers the command that takes a snapshot, of the program of the document in front or of the one that is debugged.
+fn register_taking(app: &mut App, service: &Entity<MemoryProfilerService>) -> Result<(), CommandError> {
+    let taken = service.clone();
+    let take: CommandHandler = Rc::new(move |arguments, handler_app| match arguments.get("program") {
+        None => {
+            let analysis = taken.read(handler_app).current().cloned().ok_or(NOT_OPEN)?;
+            analysis.update(handler_app, MemoryAnalysis::take_snapshot)
+        }
+        Some(DEBUGGED) => taken.update(handler_app, MemoryProfilerService::take_snapshot_of_debugged),
+        Some(_) => Err("program must be debugged, or left out.".to_owned()),
+    });
+    let taking = Command::new(TAKE_SNAPSHOT, "Take Memory Snapshot").with_icon("performance-profiler").with_agent_access(ACTS_ON_PROGRAMS);
+    CommandDispatcher::register(app, taking.with_parameters(PROGRAM_PARAMETERS), Some(take))?;
+    enable(app, TAKE_SNAPSHOT, service, MemoryAnalysis::check_can_take);
+    // A run check does not know the arguments, so one of the two programs is enough for it. The handler looks at the right one.
+    let checked = service.clone();
+    let check = move |run_app: &App| {
+        check_current(&checked, MemoryAnalysis::check_can_take, run_app)
+            .or_else(|reason| checked.read(run_app).check_can_take_of_debugged(run_app).map_err(|_| reason))
+    };
+    CommandDispatcher::set_run_check(app, TAKE_SNAPSHOT, Rc::new(check));
+    Ok(())
+}
+
 /// Registers the commands for the names of snapshots.
 fn register_names(app: &mut App, service: &Entity<MemoryProfilerService>) -> Result<(), CommandError> {
     let begin = on_snapshot(service, MemoryAnalysis::begin_rename);
     let command = Command::new(BEGIN_RENAME, "Change Name of Memory Snapshot").with_icon("pencil").with_parameters(SNAPSHOT_PARAMETERS);
-    CommandDispatcher::register(app, command, Some(begin))?;
+    register_reading(app, command, begin)?;
     let cancel = acting(service, |this, _, context| this.cancel_rename(context));
-    CommandDispatcher::register(app, Command::new(CANCEL_RENAME, "Keep Name of Memory Snapshot"), Some(cancel))?;
+    register_reading(app, Command::new(CANCEL_RENAME, "Keep Name of Memory Snapshot"), cancel)?;
     let rename = acting(service, |this, arguments, context| this.rename_snapshot(snapshot_argument(arguments)?, argument(arguments, "name")?, context));
-    CommandDispatcher::register(app, Command::new(RENAME_SNAPSHOT, "Rename Memory Snapshot").with_parameters(NAME_PARAMETERS), Some(rename))
+    register_reading(app, Command::new(RENAME_SNAPSHOT, "Rename Memory Snapshot").with_parameters(NAME_PARAMETERS), rename)
 }
 
 /// Registers the commands for comparing two snapshots.
 fn register_comparing(app: &mut App, service: &Entity<MemoryProfilerService>) -> Result<(), CommandError> {
     let choose = on_snapshot(service, MemoryAnalysis::choose_snapshot);
     let command = Command::new(CHOOSE_SNAPSHOT, "Choose Memory Snapshot to Compare").with_parameters(SNAPSHOT_PARAMETERS);
-    CommandDispatcher::register(app, command, Some(choose))?;
+    register_reading(app, command, choose)?;
     let compare = acting(service, |this, _, context| this.compare(context));
-    CommandDispatcher::register(app, Command::new(COMPARE, "Compare Memory Snapshots").with_icon("compare"), Some(compare))?;
+    register_reading(app, Command::new(COMPARE, "Compare Memory Snapshots").with_icon("compare"), compare)?;
     enable(app, COMPARE, service, |this| this.check_can_compare().map(drop));
     let clear = acting(service, |this, _, context| this.clear_comparison(context));
-    CommandDispatcher::register(app, Command::new(CLEAR_COMPARISON, "Clear Memory Snapshot Comparison").with_icon("close"), Some(clear))?;
+    register_reading(app, Command::new(CLEAR_COMPARISON, "Clear Memory Snapshot Comparison").with_icon("close"), clear)?;
     enable(app, CLEAR_COMPARISON, service, MemoryAnalysis::check_can_clear);
     Ok(())
 }
@@ -169,12 +200,12 @@ fn register_comparing(app: &mut App, service: &Entity<MemoryProfilerService>) ->
 /// Registers the commands that open snapshots, types and objects and choose the view.
 fn register_views(app: &mut App, service: &Entity<MemoryProfilerService>) -> Result<(), CommandError> {
     let open = on_snapshot(service, MemoryAnalysis::open_snapshot);
-    CommandDispatcher::register(app, Command::new(OPEN_SNAPSHOT, "Open Memory Snapshot").with_parameters(SNAPSHOT_PARAMETERS), Some(open))?;
+    register_reading(app, Command::new(OPEN_SNAPSHOT, "Open Memory Snapshot").with_parameters(SNAPSHOT_PARAMETERS), open)?;
     let open_type = acting(service, |this, arguments, context| {
         let side = arguments.get("side").map(|name| ComparisonSide::from_name(name).ok_or("side must be before or after.")).transpose()?;
         this.open_type(arguments.get("row"), side, context)
     });
-    CommandDispatcher::register(app, Command::new(OPEN_TYPE, "Open Objects of Type").with_parameters(TYPE_PARAMETERS), Some(open_type))?;
+    register_reading(app, Command::new(OPEN_TYPE, "Open Objects of Type").with_parameters(TYPE_PARAMETERS), open_type)?;
     let views = [
         (SHOW_TYPES, "Show Types of Memory Snapshot", ProfilerView::Table(TableKind::Types)),
         (SHOW_OBJECTS, "Show Objects of Memory Snapshot", ProfilerView::Table(TableKind::Objects)),
@@ -182,21 +213,21 @@ fn register_views(app: &mut App, service: &Entity<MemoryProfilerService>) -> Res
         (SHOW_WHAT_HOLDS_IT, "Show What Holds Object", ProfilerView::WhatHoldsIt),
     ];
     for (id, label, view) in views {
-        CommandDispatcher::register(app, Command::new(id, label), Some(acting(service, move |this, _, context| this.show(view, context))))?;
+        register_reading(app, Command::new(id, label), acting(service, move |this, _, context| this.show(view, context)))?;
     }
     enable(app, SHOW_TYPES, service, |this| this.check_can_show(ProfilerView::Table(TableKind::Types)));
     enable(app, SHOW_OBJECTS, service, |this| this.check_can_show(ProfilerView::Table(TableKind::Objects)));
     enable(app, SHOW_COMPARISON, service, |this| this.check_can_show(ProfilerView::Table(TableKind::Comparison)));
     enable(app, SHOW_WHAT_HOLDS_IT, service, |this| this.check_can_show(ProfilerView::WhatHoldsIt));
     let open_object = acting(service, |this, arguments, context| this.open_object(arguments.get("row"), context));
-    CommandDispatcher::register(app, Command::new(OPEN_OBJECT, "Open Object").with_parameters(OBJECT_PARAMETERS), Some(open_object))?;
+    register_reading(app, Command::new(OPEN_OBJECT, "Open Object").with_parameters(OBJECT_PARAMETERS), open_object)?;
     let show_more = acting(service, |this, arguments, context| this.show_left_out(argument(arguments, "stretch")?, context));
     let showing = Command::new(SHOW_LEFT_OUT, "Show Objects Left Out of Path").with_parameters(STRETCH_PARAMETERS);
-    CommandDispatcher::register(app, showing, Some(show_more))?;
+    register_reading(app, showing, show_more)?;
     let gone_to = service.clone();
     let go: CommandHandler =
         Rc::new(move |arguments, handler_app| gone_to.update(handler_app, |this, context| this.go_to_source(arguments.get("row"), context)));
-    CommandDispatcher::register(app, Command::new(GO_TO_SOURCE, "Go to Source Code").with_parameters(SOURCE_PARAMETERS), Some(go))?;
+    register_reading(app, Command::new(GO_TO_SOURCE, "Go to Source Code").with_parameters(SOURCE_PARAMETERS), go)?;
     // With an argument it needs no selected row, so that this is no run check.
     let selecting = service.clone();
     CommandDispatcher::set_enablement(app, GO_TO_SOURCE, Rc::new(move |enabled_app| selecting.read(enabled_app).can_go_to_source(enabled_app)));
@@ -221,22 +252,23 @@ fn snapshot_argument(arguments: &CommandArguments) -> Result<MemorySnapshotId, S
     Ok(MemorySnapshotId::new(number))
 }
 
-/// Deletes the snapshot `id` of `analysis`, after a question when there is something in it that would be lost (MEMPROF-038).
+/// Deletes the snapshot `id` of `analysis`, after a question when there is something in it that would be lost (MEMPROF-038). An agent that may not read what is
+/// in snapshots gets the question without the name and the size (MEMPROF-143).
 ///
 /// # Errors
 ///
 /// Returns that there is no such snapshot, or why nobody can be asked now.
 fn ask_and_delete(analysis: &Entity<MemoryAnalysis>, id: MemorySnapshotId, app: &mut App) -> Result<(), String> {
     let snapshot = analysis.read(app).snapshot(id)?;
-    if snapshot.heap().is_none() {
-        return analysis.update(app, |this, context| this.delete_snapshot(id, context));
-    }
+    let Some(heap) = snapshot.heap() else { return analysis.update(app, |this, context| this.delete_snapshot(id, context)) };
+    let size = format!("{} bytes of objects", group_digits(&heap.total().bytes.to_string()));
+    let item = QuestionItem::new(snapshot.name().to_owned()).with_detail(size);
     let question = Question {
         kind: DELETE_QUESTION.id,
         origin: CommandDispatcher::origin(app),
         title: "Delete Snapshot".into(),
-        text: format!("{} will be deleted, and with it a comparison that uses it. This cannot be undone.", snapshot.name()).into(),
-        items: Vec::new(),
+        text: "This snapshot will be deleted, and with it a comparison that uses it. This cannot be undone.".into(),
+        items: vec![item.guarded(Some(&READ_PROGRAM_OUTPUT), "A memory snapshot")],
         note: None,
         labels: vec![(DELETE.id, "Delete".into()), (CANCEL.id, "Cancel".into())],
     };

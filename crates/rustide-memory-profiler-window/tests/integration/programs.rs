@@ -215,6 +215,59 @@ fn run_when_an_attached_program_ends_should_say_so() {
     assert_eq!((shell.state("/session/name"), shell.state("/takeSnapshot/isEnabled")), (json!("Shop"), json!(false)));
 }
 
+/// Covers MEMPROF-004, MEMPROF-140 and DIAGTOOLS-081: a snapshot of the program that is debugged opens the document of that program, whichever is in front, and
+/// takes the one that is open the next time.
+#[test]
+fn take_snapshot_when_the_debugged_program_is_meant_should_open_its_document() {
+    // Arrange
+    let shell = shell_with_programs();
+    shell.open_with_programs(3);
+    shell.run("memory-profiler.attach", &[("process", "20")]);
+    shell.debugger_tells([DebuggedProgramEvent::SessionBegan, DebuggedProgramEvent::ProcessKnown { process_id: 30 }, DebuggedProgramEvent::Ran { step: None }]);
+    let take = || shell.run("memory-profiler.take-snapshot", &[("program", "debugged")]);
+
+    // Act
+    let at_first = take();
+    let shown = (shell.state("/session/process"), shell.titles().len());
+    let busy = take();
+    shell.settle();
+    let again = take();
+    shell.settle();
+
+    // Assert
+    assert_eq!((at_first, again), (CommandOutcome::Completed, CommandOutcome::Completed));
+    assert!(matches!(busy, CommandOutcome::Failed { .. }), "{busy:?}");
+    assert_eq!((shown, shell.titles().len()), ((json!(30), 2), 2));
+    assert_eq!(shell.state("/snapshots").as_array().map(Vec::len), Some(2));
+}
+
+/// Covers DIAGTOOLS-081, MEMPROF-037 and MEMPROF-140: when there can be no snapshot of the program that is debugged, no document opens for it.
+#[test]
+fn take_snapshot_when_no_debugged_program_runs_should_open_nothing_and_say_why() {
+    // Arrange
+    let shell = shell_with_programs();
+    let take = |program: &str| shell.run("memory-profiler.take-snapshot", &[("program", program)]);
+
+    // Act
+    let without_session = take("debugged");
+    shell.debugger_tells([DebuggedProgramEvent::SessionBegan]);
+    let without_process = take("debugged");
+    shell.debugger_tells([
+        DebuggedProgramEvent::ProcessKnown { process_id: 30 },
+        DebuggedProgramEvent::Ran { step: None },
+        DebuggedProgramEvent::Paused { reason: PauseReason::Breakpoint, thread_id: None },
+    ]);
+    let paused = take("debugged");
+    shell.debugger_tells([DebuggedProgramEvent::Ran { step: None }]);
+    let unknown = take("another");
+
+    // Assert
+    for outcome in [&without_session, &without_process, &paused, &unknown] {
+        assert!(matches!(outcome, CommandOutcome::Failed { .. }), "{outcome:?}");
+    }
+    assert_eq!(shell.titles(), Vec::<String>::new());
+}
+
 /// Covers MEMPROF-010, MEMPROF-020, MEMPROF-028 and MEMPROF-037.
 #[test]
 fn run_when_a_program_is_debugged_should_use_it_and_follow_its_pauses() {

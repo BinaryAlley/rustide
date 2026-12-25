@@ -32,8 +32,8 @@ use crate::{
     type_text::TypeText,
 };
 
-/// What the tab says without a session.
-const TITLE: &str = "Memory Profiler";
+/// What the tab says without a session, and to an agent that may not read which program is profiled (MEMPROF-143).
+pub(crate) const TITLE: &str = "Memory Profiler";
 
 /// What a document says while there is no session (MEMPROF-004).
 pub(crate) const NO_SESSION: &str = "No program is being profiled. Choose a running .NET program to attach to.";
@@ -161,7 +161,7 @@ impl MemoryAnalysis {
             Some(number)
         };
         let number = process_id.or_else(selected).ok_or("No program is selected.")?;
-        programs.get(&number).cloned().ok_or_else(|| format!("No program with the process number {number} is listed."))
+        programs.get(&number).cloned().ok_or_else(|| "No program with this process number is listed.".to_owned())
     }
 
     /// Begins the session with `program`, which came to it by `origin` and whose time is that of `clock`.
