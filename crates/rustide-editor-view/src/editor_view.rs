@@ -31,7 +31,7 @@ use rustide_text::{Bias, ByteOffset, EncodingDetection, LineEnding, LineIndex, R
 use rustide_user_interface::{
     ActiveTheme, CaretBlink, DocumentSave, DocumentVisibility, FileAccess, FilesInChange, HeldRepeat, LanguageKnowledge, MenuPopup, OpenSolutionSaves,
     ReadingTurns, SettingsRegistry, Span, StatusMessage, SurfaceCorner, SystemEncoding, TextField, TextFieldEvent, TextFieldStyle, TextFromDisk, TextStep,
-    TextSurfaceFocus, TextSurfaceHandle, TypingReceiver, UndoDirection, UnfinishedSaves, drop_in_background, first_beside_corner, first_to_show,
+    TextSurfaceFocus, TextSurfaceHandle, TypingReceiver, UndoDirection, UnfinishedSaves, UnsavedText, drop_in_background, first_beside_corner, first_to_show,
     menu_rows_state, to_color,
 };
 use rustide_workspace::{DocumentPlace, FileFingerprint, FileSave, RecoveredSave, TextFile, TextFileError};
@@ -2037,6 +2037,11 @@ impl rustide_user_interface::DocumentView for EditorView {
 
     fn text_snapshot(&self) -> Option<TextSnapshot> {
         self.model().map(EditorModel::snapshot)
+    }
+
+    fn unsaved_text(&self) -> Option<UnsavedText> {
+        let (encoding, line_ending) = self.written_as()?;
+        Some(UnsavedText { text: self.text_snapshot()?, encoding, line_ending: Some(line_ending), disk_content: *self.disk_content.lock() })
     }
 
     fn selected_range(&self) -> Option<Range<TextPosition>> {

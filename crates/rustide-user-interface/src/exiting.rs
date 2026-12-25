@@ -19,6 +19,8 @@ struct Exiting {
     works: Vec<ExitWork>,
     /// How far Rustide is.
     progress: ExitProgress,
+    /// Whether the operating system ends Rustide, so that nobody was asked about unsaved changes (EXITING-014).
+    is_ended_by_system: bool,
     /// Lets features finish when the operating system ends Rustide.
     system_subscription: Option<Subscription>,
 }
@@ -66,6 +68,12 @@ pub fn exit_progress(app: &App) -> ExitProgress {
     app.try_global::<Exiting>().map_or_default(|exiting| exiting.progress)
 }
 
+/// Returns whether the operating system ends Rustide, because the user signs out or shuts down. What features finish then can be another thing, since nobody
+/// was asked about unsaved changes (EXITING-014).
+pub(crate) fn is_ended_by_system(app: &App) -> bool {
+    app.try_global::<Exiting>().is_some_and(|exiting| exiting.is_ended_by_system)
+}
+
 /// Exits Rustide, whatever is unsaved. This is the one way out: File > Exit, closing the main window, the answers to the question about unsaved changes, the
 /// end of a session without a window and a start that failed all end here (EXITING-001). Nothing else may quit gpui.
 ///
@@ -95,6 +103,7 @@ pub(crate) fn watch_system_exit(app: &mut App) {
     let subscription = app.on_app_quit(|quit_app| {
         let progress = exit_progress(quit_app);
         let begun = if progress == ExitProgress::Running {
+            quit_app.default_global::<Exiting>().is_ended_by_system = true;
             start_exiting(quit_app);
             begin_works(quit_app)
         } else {

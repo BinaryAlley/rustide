@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 
 use crate::{
     DocumentEdits, DocumentSave, DocumentView, DocumentVisibility, FileAccess, SystemEncoding, TextFromDisk, TextStep, TextSurfaceHandle, UndoDirection,
-    WorkInProgress, disk_state::DiskState, document_changer::DocumentChanger,
+    UnsavedText, WorkInProgress, disk_state::DiskState, document_changer::DocumentChanger,
 };
 
 /// Reads something from a document's view.
@@ -99,6 +99,8 @@ pub struct DocumentEntry {
     line_text: DocumentLineReader,
     /// Reads the whole text.
     text_snapshot: DocumentReader<Option<TextSnapshot>>,
+    /// Reads the whole text with what saving it would need.
+    unsaved_text: DocumentReader<Option<UnsavedText>>,
     /// Reads what is selected at the main caret.
     selected_range: DocumentReader<Option<Range<TextPosition>>>,
     /// Selects a range.
@@ -143,7 +145,6 @@ impl DocumentEntry {
         let followed_view = view.clone();
         let caret_view = view.clone();
         let line_view = view.clone();
-        let text_view = view.clone();
         let selection_view = view.clone();
         let counted_view = view.clone();
         let named_view = view.clone();
@@ -172,7 +173,8 @@ impl DocumentEntry {
             caret_position: Rc::new(move |reader_app| caret_view.read(reader_app).caret_position()),
             go_to_position: setter(view, V::go_to_position),
             line_text: Rc::new(move |line, reader_app| line_view.read(reader_app).line_text(line)),
-            text_snapshot: Rc::new(move |reader_app| text_view.read(reader_app).text_snapshot()),
+            text_snapshot: reader(view, V::text_snapshot),
+            unsaved_text: reader(view, V::unsaved_text),
             selected_range: Rc::new(move |reader_app| selection_view.read(reader_app).selected_range()),
             select_range: setter(view, V::select_range),
             go_to_position_in_middle: setter(view, V::go_to_position_in_middle),
@@ -362,6 +364,11 @@ impl DocumentEntry {
     /// Returns the document's text as it is now, or `None` while it has none.
     pub fn text_snapshot(&self, app: &App) -> Option<TextSnapshot> {
         (self.text_snapshot)(app)
+    }
+
+    /// Returns the document's text as it is now with what saving it would need, or `None` when its editor has none to keep.
+    pub(crate) fn unsaved_text(&self, app: &App) -> Option<UnsavedText> {
+        (self.unsaved_text)(app)
     }
 
     /// Returns what is selected at the document's main caret, or `None` while it has none.

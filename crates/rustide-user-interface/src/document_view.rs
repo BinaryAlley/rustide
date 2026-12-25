@@ -9,7 +9,7 @@ use rustide_text::{EncodingDetection, LineIndex, ReversibleEdits, TextPosition, 
 use rustide_workspace::{DocumentPlace, FileFingerprint};
 use serde_json::Value;
 
-use crate::{DocumentSave, DocumentVisibility, TextFromDisk, TextStep, TextSurfaceHandle, UndoDirection};
+use crate::{DocumentSave, DocumentVisibility, TextFromDisk, TextStep, TextSurfaceHandle, UndoDirection, UnsavedText};
 
 /// The view of an open document, implemented by every document editor. The document well shows it under a tab.
 ///
@@ -145,6 +145,12 @@ pub trait DocumentView: Render + Focusable {
     /// Returns the text as it is now, with the changes that are not saved, or `None` while the document has none, such as while it loads. It costs the same
     /// however long the text is.
     fn text_snapshot(&self) -> Option<TextSnapshot> {
+        None
+    }
+
+    /// Returns the text as it is now with what saving it would need, so that a copy of it outlives a crash (RECOVER-001), or `None` while the document has
+    /// none. It costs the same however long the text is. An editor that keeps the default has documents that a crash takes.
+    fn unsaved_text(&self) -> Option<UnsavedText> {
         None
     }
 

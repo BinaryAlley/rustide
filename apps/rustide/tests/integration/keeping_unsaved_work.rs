@@ -1,0 +1,207 @@
+//! Integration tests for the copies of unsaved changes that the real program keeps while it runs (specs/shell/recovering-unsaved-work.md, RECOVER-001 to
+//! RECOVER-015).
+
+use std::fs;
+
+use rustide_automation::{AutomationRequest, AutomationResponse, RunOutcome, answer_request};
+use rustide_user_interface::{KEEP_UNSAVED_WORK, SettingsRegistry, exit_rustide};
+use rustide_workspace::{RecoveryStore, fixtures::SolutionOnDisk};
+use serde_json::Value;
+
+use crate::crash_shell::{CrashShell, after_a_crash};
+
+/// Returns the names and texts that a crash would leave.
+///
+/// # Panics
+///
+/// Panics when the copies cannot be read, which makes the test fail.
+#[expect(clippy::expect_used, reason = "copies that cannot be read must fail the test")]
+fn kept(files: &SolutionOnDisk) -> Vec<(String, String)> {
+    after_a_crash(files).expect("the copies can be read").into_iter().map(|(document, text)| (document.name, text)).collect()
+}
+
+/// Returns `pairs` as [`kept`] returns them.
+fn expected(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+    pairs.iter().map(|(name, text)| ((*name).to_owned(), (*text).to_owned())).collect()
+}
+
+/// Covers RECOVER-001, RECOVER-002 and RECOVER-005: what is unsaved is copied soon after typing stops, with where it belongs, and what is saved is not.
+#[test]
+fn keeping_when_typing_stops_should_copy_the_unsaved_documents() {
+    // Arrange
+    let files = SolutionOnDisk::new();
+    let [changed, other, saved] = ["b.txt", "a.txt", "c.txt"].map(|name| files.write(name, "a line\n"));
+    let shell = CrashShell::start(&files).expect("the desktop starts");
+    shell.run("file.open-file", &[("path", &saved.to_string_lossy())]);
+
+    // Act
+    shell.open_and_type(&changed, "mine ");
+    shell.open_and_type(&other, "too ");
+    shell.pass(1);
+    let too_early = kept(&files);
+    shell.pass(3);
+
+    // Assert
+    assert_eq!(too_early, Vec::new());
+    assert_eq!(kept(&files), expected(&[("a.txt", "too a line\n"), ("b.txt", "mine a line\n")]));
+    let documents = after_a_crash(&files).expect("the copies can be read");
+    let paths: Vec<_> = documents.iter().map(|(document, _)| document.path.clone()).collect();
+    assert_eq!(paths, [Some(other), Some(changed.clone())]);
+    assert!(documents.iter().all(|(document, _)| document.base.is_some() && document.line_ending.is_some() && document.solution.is_none()));
+    assert_eq!(fs::read_to_string(changed).ok().as_deref(), Some("a line\n"), "the file itself stays as it is");
+}
+
+/// Covers RECOVER-002 and RECOVER-004: after a copy the next one waits for half a minute, and then it has the newest text.
+#[test]
+fn keeping_when_typing_goes_on_should_copy_the_newest_text_later() {
+    // Arrange
+    let files = SolutionOnDisk::new();
+    let path = files.write("a.txt", "end\n");
+    let shell = CrashShell::start(&files).expect("the desktop starts");
+    shell.open_and_type(&path, "1 ");
+    shell.pass(4);
+
+    // Act
+    shell.run("editor.insert-text", &[("text", "2 ")]);
+    shell.pass(10);
+    let soon = kept(&files);
+    shell.run("editor.insert-text", &[("text", "3 ")]);
+    shell.pass(25);
+
+    // Assert
+    assert_eq!(soon, expected(&[("a.txt", "1 end\n")]));
+    assert_eq!(kept(&files), expected(&[("a.txt", "1 2 3 end\n")]));
+}
+
+/// Covers RECOVER-006: a copy goes when its document is saved, when its changes are given up, and when Undo leads back to the saved text.
+#[test]
+fn keeping_when_nothing_is_unsaved_any_more_should_remove_the_copy() {
+    for case in ["save", "undo", "close"] {
+        // Arrange
+        let files = SolutionOnDisk::new();
+        let path = files.write("a.txt", "a line\n");
+        let shell = CrashShell::start(&files).expect("the desktop starts");
+        shell.open_and_type(&path, "mine ");
+        shell.pass(4);
+        let before = kept(&files).len();
+
+        // Act
+        match case {
+            "save" => drop(shell.run("file.save", &[])),
+            "undo" => drop(shell.run("edit.undo", &[])),
+            _ => {
+                shell.run("window.close-document", &[]);
+                let question = shell.state("shell.question").get("id").map_or_default(Value::to_string);
+                shell.run("window.answer-question", &[("question", &question), ("answer", "dont-save")]);
+            }
+        }
+        shell.pass(1);
+
+        // Assert
+        assert_eq!((before, kept(&files)), (1, Vec::new()), "case: {case}");
+    }
+}
+
+/// Covers RECOVER-006 and EXITING-014: a normal end leaves nothing, whatever was unsaved. The end of the session, before which nobody was asked, leaves the
+/// newest texts.
+#[test]
+fn keeping_when_rustide_ends_should_leave_copies_only_when_the_system_ends_it() {
+    for is_ended_by_system in [false, true] {
+        // Arrange
+        let files = SolutionOnDisk::new();
+        let path = files.write("a.txt", "end\n");
+        let shell = CrashShell::start(&files).expect("the desktop starts");
+        shell.open_and_type(&path, "1 ");
+        shell.pass(4);
+        shell.run("editor.insert-text", &[("text", "2 ")]);
+
+        // Act
+        if is_ended_by_system {
+            shell.context.quit();
+        } else {
+            shell.context.update(exit_rustide);
+            shell.context.run_until_parked();
+        }
+
+        // Assert
+        let left = if is_ended_by_system { expected(&[("a.txt", "1 2 end\n")]) } else { Vec::new() };
+        assert_eq!(kept(&files), left, "ended by the system: {is_ended_by_system}");
+    }
+}
+
+/// Covers RECOVER-060: switching it off removes the copies at once and keeps no more, and switching it on copies what is unsaved then.
+#[test]
+fn keeping_when_the_setting_is_switched_should_follow_it() {
+    // Arrange
+    let files = SolutionOnDisk::new();
+    let path = files.write("a.txt", "a line\n");
+    let shell = CrashShell::start(&files).expect("the desktop starts");
+    shell.open_and_type(&path, "mine ");
+    shell.pass(4);
+    let before = kept(&files).len();
+    let switch = |is_on| {
+        shell.context.update(|app| SettingsRegistry::set(app, &KEEP_UNSAVED_WORK, is_on));
+        shell.context.run_until_parked();
+    };
+
+    // Act
+    switch(false);
+    let at_once = kept(&files);
+    shell.run("editor.insert-text", &[("text", "more ")]);
+    shell.pass(40);
+    let later = kept(&files);
+    switch(true);
+    shell.pass(4);
+
+    // Assert
+    assert_eq!((before, at_once, later), (1, Vec::new(), Vec::new()));
+    assert_eq!(kept(&files), expected(&[("a.txt", "mine more a line\n")]));
+}
+
+/// Covers RECOVER-015: what cannot be copied is said in the status bar with the name of the document.
+#[test]
+fn keeping_when_the_copy_cannot_be_written_should_say_so_in_the_status_bar() {
+    // Arrange
+    let files = SolutionOnDisk::new();
+    let path = files.write("a.txt", "a line\n");
+    let folder = RecoveryStore::new(&files.key_folder()).folder().to_path_buf();
+    fs::create_dir_all(files.key_folder()).expect("the folder can be made");
+    fs::write(&folder, "a file has the name of the folder").expect("the file can be written");
+    let shell = CrashShell::start(&files).expect("the desktop starts");
+
+    // Act
+    shell.open_and_type(&path, "mine ");
+    shell.pass(4);
+
+    // Assert
+    let shown = shell.state("shell.status-bar").to_string();
+    assert!(shown.contains("Unsaved changes in a.txt cannot be kept for a crash: "), "shown: {shown}");
+}
+
+/// Covers RECOVER-011: an agent cannot open a copy.
+#[test]
+fn answer_request_when_an_agent_names_a_copy_should_refuse_to_open_it() {
+    // Arrange
+    let files = SolutionOnDisk::new();
+    let path = files.write("a.txt", "a line\n");
+    let shell = CrashShell::start(&files).expect("the desktop starts");
+    shell.open_and_type(&path, "secret ");
+    shell.pass(4);
+    let folder = RecoveryStore::new(&files.key_folder()).folder().to_path_buf();
+    let held = fs::read_dir(folder).expect("there is a copy").filter_map(Result::ok).map(|entry| entry.path()).next().expect("there is a folder");
+    let copies: Vec<_> = fs::read_dir(held).expect("the folder can be read").filter_map(Result::ok).map(|entry| entry.path()).collect();
+
+    for copy in &copies {
+        // Act
+        let arguments = [("path".to_owned(), copy.to_string_lossy().into_owned())].into_iter().collect();
+        let request = AutomationRequest::RunCommand { command: "file.open-file".to_owned(), arguments };
+        let response = shell.context.update(|app| answer_request(request, app));
+        shell.context.run_until_parked();
+
+        // Assert
+        let refusal = "This did not run. AI agents cannot change Rustide's own settings files.";
+        let is_refused = matches!(&response, AutomationResponse::CommandRun { outcome: RunOutcome::Failed { message } } if message.contains(refusal));
+        assert!(is_refused, "copy: {copy:?}, response: {response:?}");
+    }
+    assert!(copies.len() > 1, "the copy and the locked file are there: {copies:?}");
+}

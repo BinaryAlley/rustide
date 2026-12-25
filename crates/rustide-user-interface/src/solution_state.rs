@@ -43,6 +43,11 @@ impl SolutionState {
         app.set_global(Self { key_folder, folder: None });
     }
 
+    /// Returns the folder for what belongs to this computer, which holds the key, or `None` when it is not known.
+    pub(crate) fn key_folder(app: &App) -> Option<PathBuf> {
+        app.try_global::<Self>()?.key_folder.clone()
+    }
+
     /// Returns the folder of the open solution, or `None` when there is no solution or nothing is remembered.
     pub fn folder(app: &App) -> Option<SolutionStateFolder> {
         app.try_global::<Self>()?.folder.clone()

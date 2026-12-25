@@ -29,9 +29,9 @@ use rustide_text::TextEncoding;
 use rustide_theme::Theme;
 use rustide_user_interface::{
     ActiveTheme, DockingService, DocumentWell, ExitProgress, FloatingHost, LanguageHost, MainWindow, ProgramIcon, SolutionDocuments, SolutionService,
-    StatusMessage, SystemEncoding, WindowLayout, exit_progress, exit_rustide, install_key_bindings, program_window_options, register_application_menu_entry,
-    register_docking_commands, register_documents_page, register_environment_general_page, register_mcp, register_shell_commands, register_shell_states,
-    register_unfinished_saves,
+    StatusMessage, SystemEncoding, UnsavedWork, WindowLayout, exit_progress, exit_rustide, install_key_bindings, program_window_options,
+    register_application_menu_entry, register_docking_commands, register_documents_page, register_environment_general_page, register_mcp,
+    register_shell_commands, register_shell_states, register_unfinished_saves,
 };
 use rustide_variables_window::register_variables_windows;
 use rustide_workspace::{HostLaunchOptions, LanguageHostClient};
@@ -175,6 +175,7 @@ pub fn start_desktop(
     app.set_quit_mode(QuitMode::Explicit);
     WindowLayout::follow(app, &workbench.docking);
     SolutionDocuments::start(app, &workbench.solution, &workbench.documents);
+    UnsavedWork::start(app, &workbench.solution, &workbench.documents);
     let layout_loaded = WindowLayout::loaded(app);
     // Read while the layout is, so that the main window hardly ever waits for it.
     let icon_loaded = if windows_bring_an_icon() { ProgramIcon::load(app, assets_folder()) } else { Task::ready(()) };
