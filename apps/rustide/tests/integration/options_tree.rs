@@ -64,6 +64,7 @@ const DEBUGGER_SETTINGS: [&str; 13] = [
     "debug.confirm-delete-all-breakpoints",
     "debug.diagnostic-tools",
     "debug.highlight-statements",
+    "debug.keep-expanded-values-open",
     "debug.my-code-only",
     "debug.prevent-precompiled-code",
     "debug.require-matching-source",

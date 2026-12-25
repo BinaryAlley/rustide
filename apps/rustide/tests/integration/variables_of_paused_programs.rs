@@ -18,6 +18,9 @@ const LOCALS: &str = "debug.locals";
 /// The state of the window Autos.
 const AUTOS: &str = "debug.autos";
 
+/// The state of the box with the value at the pointer.
+const VALUE: &str = "debug.value-at-pointer";
+
 /// Returns the variable `name` whose members are the set with the number `set`, as the protocol writes it. Its value holds a word that no other text has.
 fn variable(name: &str, set: u32) -> Value {
     json!({"name": name, "value": "{Walrus}", "type": "Walrus", "evaluateName": name, "variablesReference": set})
@@ -98,6 +101,42 @@ fn variables_when_an_agent_lacks_a_permission_should_be_withheld() {
     }
     assert_eq!(after, before);
     assert_eq!((allowed, is_open), (CommandOutcome::Completed, true));
+}
+
+/// Covers VARIABLES-041, VARIABLES-101, VARIABLES-106 and VARIABLES-107 with AGENTS.md rule 62: an agent with both permissions has the value of a member at the
+/// caret of real C# shown, and reads it; with one of them it is refused, and without the permission to read it learns nothing.
+#[test]
+fn show_value_when_an_agent_runs_it_should_show_the_value_at_the_caret() {
+    // Arrange
+    let (shell, program) = paused_shell().expect("the program pauses");
+    let text = "class Crate\n{\n    int _total;\n    void Fill(int count)\n    {\n        count = count + _total;\n    }\n}\n";
+    let path = shell.argument("work/Crate.cs");
+    std::fs::write(&path, text).expect("the file can be written");
+    shell.fake_adapter.set_variables(1, vec![variable("this", 2), variable("count", 0)]);
+    shell.fake_adapter.set_variables(2, vec![variable("_total", 0)]);
+    shell.lead_to("work/Crate.cs", 6);
+    program.pause("step");
+    assert!(shell.wait_until(|waiting| names(&waiting.state(LOCALS)) == ["this", "count"]), "{}", shell.state(LOCALS));
+    shell.run_as_a_person("file.open-file", &[("path", &path)]);
+    let caret = text.rfind("_total").unwrap_or_default().to_string();
+    shell.run_as_a_person("editor.set-selection", &[("path", &path), ("anchor", &caret), ("head", &caret)]);
+    let arguments = [("path", path.as_str())];
+
+    // Act
+    let refused = [&[][..], &[READ_PROGRAM_OUTPUT.name], &[RUN_PROGRAMS.name]].map(|on| shell.run_as_an_agent(on, "debug.show-value", &arguments));
+    let before = shell.state(VALUE);
+    let allowed = shell.run_as_an_agent(&[READ_PROGRAM_OUTPUT.name, RUN_PROGRAMS.name], "debug.show-value", &arguments);
+    let is_shown = shell.wait_until(|waiting| names(&waiting.state(VALUE)) == ["_total"]);
+
+    // Assert
+    for outcome in &refused {
+        assert!(!failure(outcome).is_empty(), "{outcome:?}");
+    }
+    assert_eq!(before.get("isShown"), Some(&json!(false)));
+    assert_eq!((allowed, is_shown), (CommandOutcome::Completed, true), "{}", shell.state(VALUE));
+    let of_agent = shell.state_for(AGENT, VALUE);
+    assert_eq!(of_agent.as_object().map(|fields| fields.keys().cloned().collect()), Some(vec!["withheld".to_owned()]), "{of_agent}");
+    assert_eq!(shell.states_telling_an_agent("walrus"), Vec::<&str>::new());
 }
 
 /// Covers VARIABLES-069 and VARIABLES-070 with AGENTS.md rules 61 and 62: an attached agent shows the windows and reads their states over MCP.

@@ -25,7 +25,7 @@ use crate::{
 pub(crate) const KEEP_EXPANDED_OPEN: Setting<bool> = Setting {
     name: "debug.keep-expanded-values-open",
     default: false,
-    description: "Whether the box with the value at the pointer stays while a row in it is open, until the user clicks elsewhere.",
+    description: "Whether the box with the value at the pointer stays while a row in it is open, until the user clicks outside of it.",
 };
 
 /// What the box says when a command asked for a place without a name.

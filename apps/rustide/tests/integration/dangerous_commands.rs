@@ -844,6 +844,7 @@ const DANGEROUS: &[(&str, &[PermissionNeed])] = &[
     ("debug.set-breakpoint-action", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("debug.set-breakpoint-conditions", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("debug.set-next-statement", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
+    ("debug.show-value", &[PermissionNeed::Always(&READ_PROGRAM_OUTPUT), PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("debug.start", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("debug.start-without-debugging", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("debug.step-into", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
