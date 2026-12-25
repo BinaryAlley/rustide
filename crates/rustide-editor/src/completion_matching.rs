@@ -49,7 +49,7 @@ pub(crate) fn match_name(word: &str, name: &str) -> Option<(MatchQuality, Vec<Ra
         }
     }
     let starts = word_starts(&characters);
-    if let Some(ranges) = match_word_starts(&word, &characters, &starts, 0, 0) {
+    if let Some(ranges) = match_word_starts(&word, &characters, &starts, (0, 0), &mut vec![starts.len(); word.len()]) {
         let byte_ranges = ranges.into_iter().map(|range| end_of(range.start)..end_of(range.end)).collect();
         return Some((MatchQuality::WordStarts, byte_ranges));
     }
@@ -96,12 +96,20 @@ pub(crate) fn word_starts(name: &[char]) -> Vec<usize> {
 
 /// Matches `word[from_word..]` against the words of `name` from the word start `starts[from_start]` on, each matched
 /// word taking one or more of its leading characters, in order; words may be skipped. Returns the matched character
-/// ranges.
-fn match_word_starts(word: &[char], name: &[char], starts: &[usize], from_word: usize, from_start: usize) -> Option<Vec<Range<usize>>> {
+/// ranges. `failing` has for each place in `word` the first of `starts` from which on its rest is known not to match, so
+/// that no place is tried at a start twice, however many equal parts the name has.
+fn match_word_starts(
+    word: &[char],
+    name: &[char],
+    starts: &[usize],
+    (from_word, from_start): (usize, usize),
+    failing: &mut [usize],
+) -> Option<Vec<Range<usize>>> {
     if from_word >= word.len() {
         return Some(Vec::new());
     }
-    for (start_index, start) in starts.iter().copied().enumerate().skip(from_start) {
+    let untried = failing.get(from_word).copied().unwrap_or(starts.len());
+    for (start_index, start) in starts.iter().copied().enumerate().take(untried).skip(from_start) {
         let word_end = starts.get(start_index + 1).copied().unwrap_or(name.len());
         let available = word.get(from_word..).unwrap_or_default();
         let taken = name
@@ -112,11 +120,14 @@ fn match_word_starts(word: &[char], name: &[char], starts: &[usize], from_word: 
             .take_while(|(name_character, word_character)| same_ignoring_case(**name_character, **word_character))
             .count();
         for length in (1..=taken).rev() {
-            if let Some(mut rest) = match_word_starts(word, name, starts, from_word + length, start_index + 1) {
+            if let Some(mut rest) = match_word_starts(word, name, starts, (from_word + length, start_index + 1), failing) {
                 rest.insert(0, start..start + length);
                 return Some(rest);
             }
         }
+    }
+    if let Some(first) = failing.get_mut(from_word) {
+        *first = from_start.min(*first);
     }
     None
 }
@@ -129,3 +140,7 @@ pub(crate) fn compare_names(first: &str, second: &str) -> Ordering {
         capitals(first).cmp(&capitals(second))
     })
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/completion_matching.rs"]
+mod tests;
