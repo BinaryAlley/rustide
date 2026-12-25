@@ -279,6 +279,38 @@ Requirements are marked **observed**, **public documentation** with the number o
 - **DIAGTOOLS-122** (stage 1) — **What an agent may read**: the text of output and exceptions is what the program
   writes, and follows DEBUGRUN-082 (decision).
 
+### Decided while building stage 1
+
+All of these are decisions. DIAGTOOLS-140 to DIAGTOOLS-149 are kept for this window and not used yet.
+
+- **DIAGTOOLS-130** (stage 1) — **A gap**: where no value came for more than 3 seconds of session time, the graph has a gap
+  and no line across it, and the pointer reads no value there.
+- **DIAGTOOLS-131** (stage 1) — **Limits of the scale**: the view is at least 10 milliseconds and at most 7 days long.
+  Where Zoom In or Zoom Out would pass that, it is dimmed. Labels stand at least 100 px apart, at 1, 2 or 5 times a
+  power of ten up to 100 seconds, then at 5, 10 and 30 minutes and at 1, 2, 5, 10, 24 and 48 hours and a week; nine
+  marks, the middle one longer, divide each distance into ten parts.
+- **DIAGTOOLS-132** (stage 1) — **A collection under the pointer**: with the pointer in the row of the yellow marks, near
+  one, the box says "Garbage collection", its generation and its time instead of the value of the graph.
+- **DIAGTOOLS-133** (stage 1) — **Continue drops the selection that a pause made**, and the view follows again. A step
+  keeps it until the next pause moves its end. What the user selected stays.
+- **DIAGTOOLS-134** (stage 1) — **Which events a selection has**: those after its start, up to and with its end. So the
+  pause that ended a stretch belongs to it, and the pause before it does not. What happened at 0 belongs to a selection
+  that begins there.
+- **DIAGTOOLS-135** (stage 1) — **Limits of the data**: 65,536 values of each graph, 20,000 marks of collections, 10,000
+  bars and 10,000 events, each with up to 1,000 characters of its text. Beyond that, neighbors among the oldest three
+  quarters of the values and marks are joined, so that about half of these stay, evenly over their time: a value keeps
+  the lowest and the highest of them, and a mark the earliest time and the highest generation. The oldest bars and events
+  are left out, and a line above the list says how many events.
+- **DIAGTOOLS-136** (stage 1) — **The chosen tools are kept** in the settings `debug.diagnostic-tools-cpu-usage` and
+  `debug.diagnostic-tools-memory-usage`, both on at first, and the arrangement of the columns of Events in
+  `debug.diagnostic-events-columns`. Without memory there are no marks of collections either.
+- **DIAGTOOLS-137** (stage 1) — **A click without a drag** selects nothing and changes nothing, except on a bar of the
+  track Events (DIAGTOOLS-052).
+- **DIAGTOOLS-138** (stage 1) — **After the end**, Reset View shows the whole session, as the end itself does.
+- **DIAGTOOLS-139** (stage 1) — **An agent that may not read what the program writes** gets every event without the text of
+  exceptions and output. While something is searched for it gets no events and no number of them, because what is found
+  tells what the text is.
+
 ## Measurements
 
 Sizes are screen pixels at 100%, measured on captures of a maximized window of 1920 × 1040 px. Colors are the exact
