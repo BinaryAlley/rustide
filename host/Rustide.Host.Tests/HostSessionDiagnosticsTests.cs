@@ -196,6 +196,21 @@ public sealed class HostSessionDiagnosticsTests(DiagnosticsSolution solution) : 
     public Task RunAsync_WhenTheFileIsAScript_ShouldReadItAsOne(string testCase, string name, string marked) =>
         AssertFoundAsync(testCase, Path.Combine(Path.GetDirectoryName(SampleCode.LoosePath)!, name), marked, isSyntaxOnly: true);
 
+    /// <summary>Covers DIAG-007: Roslyn takes files whose names differ only in capitals for one file, but a file in no project stands alone.</summary>
+    [Fact]
+    public async Task RunAsync_WhenLooseFilesDifferOnlyInCapitals_ShouldTellOnlyWhatIsWrongInTheOneAsked()
+    {
+        // Arrange
+        string folder = Path.GetDirectoryName(SampleCode.LoosePath)!;
+        await solution.OpenAsync(Path.Combine(folder, "Twin.cs"), "class Late { int late = 1 }");
+
+        // Act
+        JsonNode outcome = await solution.FindInAsync(Path.Combine(folder, "Twin.CS"), "class Late { }");
+
+        // Assert
+        Assert.Empty(DiagnosticsSolution.DiagnosticsOf(outcome));
+    }
+
     /// <summary>Covers DIAG-009: a script stays one while it is edited.</summary>
     [Fact]
     public async Task RunAsync_WhenAScriptWasChanged_ShouldStillReadItAsOne()

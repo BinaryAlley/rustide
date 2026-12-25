@@ -43,8 +43,9 @@ The work comes in stages:
   same place, id, severity and message.
 - **DIAG-006** — A file that belongs to several projects, or to a project with several target frameworks, has the diagnostics of all of
   them, each once by DIAG-005 (decision: each of them would stop a build).
-- **DIAG-007** — **No false errors** (decision). A file outside a project has only errors of syntax, because nobody knows what it may refer to.
-  So has every file until its solution has been loaded for the first time, and a file of a project whose core library, the one with
+- **DIAG-007** — **No false errors** (decision). A file outside a project has only errors of syntax, because nobody knows what it may refer to,
+  and only its own, also when another open file has the same name in other capitals.
+  Only errors of syntax has also every file until its solution has been loaded for the first time, and a file of a project whose core library, the one with
   `System.Object`, is not known. A project that is loaded but lacks another project or package has the errors that this
   causes, as in a build. An answer says whether it is about syntax only, and so does the state, so that nobody takes the silence
   about the rest for a clean file (AGENTS.md rule 30).

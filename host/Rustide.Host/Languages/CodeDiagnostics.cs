@@ -32,7 +32,9 @@ internal static class CodeDiagnostics
     {
         HashSet<CodeDiagnostic> found = [];
         bool isSyntaxOnly = true;
-        foreach (DocumentId id in document.GetLinkedDocumentIds().Prepend(document.Id))
+        // Loose files whose names differ only in capitals would be linked too, though each stands alone.
+        IEnumerable<DocumentId> linkedIds = isLoose ? [] : document.GetLinkedDocumentIds();
+        foreach (DocumentId id in linkedIds.Prepend(document.Id))
         {
             if (document.Project.Solution.GetDocument(id) is { } linked
                 && await linked.GetSemanticModelAsync(cancellationToken).ConfigureAwait(false) is { } model)
