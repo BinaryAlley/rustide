@@ -111,6 +111,7 @@ mod unnecessary_code;
 mod using_directives;
 mod white_space_marks;
 mod whole_text_request;
+mod written_file;
 
 pub use editor_view::EditorView;
 pub use embedded_box::{EmbeddedBox, EmbeddedBoxFinisher};

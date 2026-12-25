@@ -386,6 +386,12 @@ impl EditorView {
         self.inheritance.pause();
     }
 
+    /// Drops everything that is known of the text, because it is that of another file now (FILECMD-049).
+    pub(crate) fn forget_inheritance(&mut self) {
+        self.inheritance.pause();
+        self.inheritance.version = None;
+    }
+
     /// Notes that the document is shown again, so that a failure is tried again and new text is asked about at once (INHERIT-032).
     pub(crate) fn resume_inheritance(&mut self) {
         self.inheritance.resume();

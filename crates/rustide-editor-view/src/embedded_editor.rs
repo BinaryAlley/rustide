@@ -618,6 +618,13 @@ impl EditorView {
         }
     }
 
+    /// Lets the embedded editors that show the file at `old_path` read it again, because this document is that of another file now (FILECMD-049).
+    pub(crate) fn release_embedded_on(&self, old_path: &Path, context: &mut Context<'_, Self>) {
+        for editor in embedded_on(old_path, context) {
+            editor.update(context, |view, view_context| view.read_file_again(view_context));
+        }
+    }
+
     /// Lets the embedded editors that show this document's file show the document's text from now on (PEEK-006). When the document has none, they read the
     /// file again.
     pub(crate) fn give_text_to_embedded(&mut self, context: &mut Context<'_, Self>) {

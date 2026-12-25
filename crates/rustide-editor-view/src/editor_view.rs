@@ -21,16 +21,16 @@ use parking_lot::Mutex;
 use rustide_commands::CommandArguments;
 use rustide_editor::{
     BracketPair, CommentAction, CopiedText, DisplayRow, EditorModel, EditorSettings, Indentation, IndentationProvider, LetterCase, Movement, OpeningBraceStyle,
-    PreparedChange, ReferenceHints, RegionIndex, Selection, SelectionMode, Selections, StepId, StructureProvider, TextToChange, TypingMode, VirtualSpace,
+    PreparedChange, ReferenceHints, RegionIndex, SavePoint, Selection, SelectionMode, Selections, StepId, StructureProvider, TextToChange, TypingMode, VirtualSpace,
     ZoomLevel, offset_at_visual_column, visual_column,
 };
-use rustide_language::{FormattingTrigger, LanguageDocument, LanguageService, LanguageServiceError};
+use rustide_language::{DocumentDiagnostics, FormattingTrigger, LanguageDocument, LanguageService, LanguageServiceError};
 use rustide_platform::PathDestination;
 use rustide_syntax::{ClassificationUpdate, DocumentClassifier};
 use rustide_text::{Bias, ByteOffset, EncodingDetection, LineEnding, LineIndex, ReversibleEdits, TextEncoding, TextPosition, TextSnapshot, TextVersion};
 use rustide_user_interface::{
-    ActiveTheme, CaretBlink, DocumentSave, DocumentVisibility, FileAccess, FilesInChange, HeldRepeat, LanguageKnowledge, MenuPopup, OpenSolutionSaves,
-    ReadingTurns, RecoveredText, SettingsRegistry, Span, StatusMessage, SurfaceCorner, SystemEncoding, TextField, TextFieldEvent, TextFieldStyle, TextFromDisk,
+    ActiveTheme, CaretBlink, DocumentSave, DocumentSaveAs, DocumentVisibility, FileAccess, FilesInChange, HeldRepeat, LanguageKnowledge, MenuPopup, OpenSolutionSaves,
+    ReadingTurns, RecoveredText, SaveTarget, SettingsRegistry, Span, StatusMessage, SurfaceCorner, SystemEncoding, TextField, TextFieldEvent, TextFieldStyle, TextFromDisk,
     TextStep, TextSurfaceFocus, TextSurfaceHandle, TypingReceiver, UndoDirection, UnfinishedSaves, UnsavedText, drop_in_background, first_beside_corner,
     first_to_show, menu_rows_state, to_color,
 };
@@ -74,6 +74,7 @@ use crate::{
     text_drag::TextDrag,
     text_room::TextRoom,
     unnecessary_code::UnnecessaryCodeRequests,
+    written_file::{WrittenFile, write_new_file},
 };
 
 /// How long the text must stay unchanged before its structure is worked out again, so typing does not start a new
@@ -262,6 +263,17 @@ pub(crate) enum TextSource {
     New(SharedString),
 }
 
+/// The text of a document as it is written into a file.
+pub(crate) struct SavedText {
+    /// The text with its line breaks.
+    pub(crate) text: String,
+    /// The encoding that it is written in.
+    pub(crate) encoding: TextEncoding,
+    /// The place in the document's steps at which its text is this one.
+    pub(crate) point: SavePoint,
+    /// The text as the document has it.
+    pub(crate) snapshot: TextSnapshot,
+}
 /// How a file is written: its encoding and its line breaks.
 pub(crate) type WrittenAs = (TextEncoding, LineEnding);
 
@@ -709,29 +721,101 @@ impl EditorView {
         self.measuring_task = None;
         self.measure_lines(context);
         self.schedule_classification(context);
-        if let Some(snapshot) = self.model().map(EditorModel::snapshot) {
-            let document = document.or_else(|| {
-                let service = self.language_service.take().or_else(|| language_service_for(context, &self.path))?;
-                Some(SharedLanguageDocument::owning(service.open_document(&self.path, &snapshot), snapshot.clone()))
-            });
-            self.semantics = document.map(|document| DocumentSemantics {
-                document,
-                given_version: snapshot.version(),
-                classified_version: None,
-                knowledge: LanguageKnowledge::change_count(context),
-                classified: ClassifiedRanges::default(),
-                requested: None,
-                is_sent: false,
-                failed: FailedRequests::default(),
-                task: None,
-            });
-        }
+        self.open_language_document(document, context);
         self.show_embedded_place();
         self.refresh_semantics(context);
         self.follow_navigation(NavigationReport::Edits, context);
         context.notify();
     }
 
+    /// Starts asking the language service about the text through `document`, its view of the text when another editor has the file open, or through one that
+    /// the language service of the file opens for this editor.
+    fn open_language_document(&mut self, document: Option<SharedLanguageDocument>, context: &Context<'_, Self>) {
+        let Some(snapshot) = self.model().map(EditorModel::snapshot) else { return };
+        let document = document.or_else(|| {
+            let service = self.language_service.take().or_else(|| language_service_for(context, &self.path))?;
+            Some(SharedLanguageDocument::owning(service.open_document(&self.path, &snapshot), snapshot.clone()))
+        });
+        self.semantics = document.map(|document| DocumentSemantics {
+            document,
+            given_version: snapshot.version(),
+            classified_version: None,
+            knowledge: LanguageKnowledge::change_count(context),
+            classified: ClassifiedRanges::default(),
+            requested: None,
+            is_sent: false,
+            failed: FailedRequests::default(),
+            task: None,
+        });
+    }
+
+    /// Makes the document that of the file that `written` tells of, with its carets, its steps to undo and what is in view as they are (FILECMD-049). The
+    /// language is that of the new name, and nothing that is known of the old file stays. What shows the old file in a peek view reads it from the disk.
+    pub(crate) fn become_document_of(&mut self, written: WrittenFile, context: &mut Context<'_, Self>) {
+        self.stop_formatting(context);
+        self.close_completion(context);
+        self.close_information(context);
+        self.drop_awaited_commits();
+        self.symbol_navigation_task = None;
+        self.peek_definition_task = None;
+        self.close_language_document();
+        self.forget_inheritance();
+        self.counted_state = None;
+        let old_path = mem::replace(&mut self.path, written.path);
+        self.new_name = None;
+        self.destination = written.destination;
+        // The content of the old file is no longer about this document, also when a save of it still goes on.
+        self.disk_content = Arc::new(Mutex::new(Some(written.fingerprint)));
+        self.release_embedded_on(&old_path, context);
+        self.take_file_from_embedded(context);
+        self.take_language_of_path(context);
+        if let Ok(model) = self.model_mut() {
+            model.mark_saved_at(written.text.point);
+        }
+        self.change_tracking_loaded(context);
+        self.change_tracking.note_saved(written.text.snapshot);
+        self.follow_change_tracking_after_save(context);
+        self.open_language_document(None, context);
+        self.refresh_semantics(context);
+        self.give_text_to_embedded(context);
+        context.notify();
+    }
+
+    /// Takes over what the language of the document's path gives an editor, and takes away what the language before has found in the text.
+    fn take_language_of_path(&mut self, context: &mut Context<'_, Self>) {
+        let opened = OpenedDocument::of(context, &self.path);
+        self.structure_provider = opened.structure_provider;
+        self.line_comment = opened.line_comment;
+        self.indentation_provider = opened.indentation_provider;
+        self.bracket_pairs = opened.bracket_pairs;
+        self.opening_brace_style = opened.opening_brace_style;
+        self.language_service = opened.language_service;
+        self.classification = opened.classification;
+        self.structure_task = None;
+        let (indentation_provider, bracket_pairs, brace_style) = (self.indentation_provider.clone(), self.bracket_pairs, self.opening_brace_style);
+        let (has_structure, has_colors) = (self.structure_provider.is_some(), self.classification.is_some());
+        let Ok(model) = self.model_mut() else { return };
+        model.set_indentation_provider(indentation_provider);
+        model.set_bracket_pairs(bracket_pairs);
+        model.set_opening_brace_style(brace_style);
+        let snapshot = model.snapshot();
+        let version = snapshot.version();
+        let nothing = || ClassificationUpdate { range: ByteOffset::default()..snapshot.length(), spans: Vec::new() };
+        model.apply_semantic_update(nothing(), version);
+        model.set_unnecessary_code(Vec::new(), version);
+        model.set_diagnostics(DocumentDiagnostics::default(), version);
+        if !has_colors {
+            model.apply_classification_update(nothing(), version);
+        }
+        if !has_structure {
+            model.set_region_index(RegionIndex::default());
+            model.set_reference_hints(ReferenceHints::default());
+            model.set_navigation_outline(None);
+        }
+        self.follow_rows();
+        self.schedule_structure(Duration::ZERO, context);
+        self.schedule_classification(context);
+    }
     /// Starts the coloring by syntax anew, for a text that is not the one colored so far.
     pub(crate) fn restart_classification(&mut self, context: &mut Context<'_, Self>) {
         self.classification = DocumentClassification::start(context, &self.path);
@@ -1483,17 +1567,14 @@ impl EditorView {
     /// the fingerprint `decided` (OUTSIDE-040).
     fn start_save(&mut self, decided: Option<FileFingerprint>, context: &mut Context<'_, Self>) -> Task<Result<DocumentSave, String>> {
         if self.new_name.is_some() {
-            return Task::ready(Err("it has no file yet, and Rustide cannot ask for a place for it yet".to_owned()));
+            return Task::ready(Err("it has no file yet".to_owned()));
         }
-        let (text, encoding, point, saved_snapshot) = match &self.state {
-            DocumentState::Ready { model, encoding } => {
-                let snapshot = model.snapshot();
-                (snapshot.to_text(), *encoding, model.save_point(), snapshot)
-            }
-            DocumentState::Loading => return Task::ready(Err(format!("{} is still loading.", self.path.display()))),
-            DocumentState::Failed(message) => return Task::ready(Err(message.clone())),
+        let SavedText { text, encoding, point, snapshot: saved_snapshot } = match self.text_to_save() {
+            Ok(saved) => saved,
+            Err(message) => return Task::ready(Err(message)),
         };
         let path = self.path.clone();
+        let saved_path = path.clone();
         let (access, saves) = (FileAccess::now(context), OpenSolutionSaves::now(context));
         // The channel closes when both parts of this save have ended or were dropped.
         let (writing, ended) = async_channel::bounded::<()>(1);
@@ -1518,6 +1599,10 @@ impl EditorView {
                 return Ok(DocumentSave::ChangedOnDisk(fingerprint));
             }
             view.update(task_context, |this, update_context| {
+                // The document may be that of another file by now, which this text is not in.
+                if this.path != saved_path {
+                    return DocumentSave::Saved;
+                }
                 if let Ok(saved) = this.model_mut() {
                     saved.mark_saved_at(point);
                 }
@@ -1530,6 +1615,52 @@ impl EditorView {
         })
     }
 
+    /// Returns the text to write into a file now, with what the document needs to know once it is written.
+    ///
+    /// # Errors
+    ///
+    /// Returns why there is none: the file is loading or could not be opened.
+    fn text_to_save(&self) -> Result<SavedText, String> {
+        match &self.state {
+            DocumentState::Ready { model, encoding } => {
+                let snapshot = model.snapshot();
+                Ok(SavedText { text: snapshot.to_text(), encoding: *encoding, point: model.save_point(), snapshot })
+            }
+            DocumentState::Loading => Err(format!("{} is still loading.", self.path.display())),
+            DocumentState::Failed(message) => Err(message.clone()),
+        }
+    }
+
+    /// Starts writing the text to the file of `target` on a background thread, as [`Self::start_save`] writes it to the document's own file, after the save
+    /// before it. The document is that of the new file once the caller says so (FILECMD-048, FILECMD-049).
+    fn start_save_as(&mut self, target: SaveTarget, context: &mut Context<'_, Self>) -> Task<Result<DocumentSaveAs, String>> {
+        let text = match self.text_to_save() {
+            Ok(text) => text,
+            Err(message) => return Task::ready(Err(message)),
+        };
+        let (access, saves) = (FileAccess::now(context), OpenSolutionSaves::now(context));
+        // The channel closes when the file is written.
+        let (writing, ended) = async_channel::bounded::<()>(1);
+        let earlier_save = self.last_save.replace(ended);
+        let write = context.background_spawn(async move {
+            if let Some(earlier_ended) = earlier_save {
+                let _closed = earlier_ended.recv().await;
+            }
+            let written = write_new_file(target, text, &access, &saves);
+            drop(writing);
+            written
+        });
+        context.spawn(async move |view, _| {
+            Ok(match write.await? {
+                Some(written) => DocumentSaveAs::Written(Box::new(move |app| {
+                    if let Err(error) = view.update(app, |this, taken_context| this.become_document_of(written, taken_context)) {
+                        tracing::debug!(%error, "an editor closed while its text was written to another file");
+                    }
+                })),
+                None => DocumentSaveAs::FileExists,
+            })
+        })
+    }
     /// Returns the classified spans of the visible lines that have any, for automation (AGENTS.md rule 61): each
     /// line's 1-based number and its spans, each with its 1-based starting character, its length in characters and its
     /// classification's name.
@@ -2000,6 +2131,10 @@ impl rustide_user_interface::DocumentView for EditorView {
 
     fn save_over(&mut self, decided: Option<FileFingerprint>, context: &mut Context<'_, Self>) -> Task<Result<DocumentSave, String>> {
         self.start_save(decided, context)
+    }
+
+    fn save_as(&mut self, target: SaveTarget, context: &mut Context<'_, Self>) -> Task<Result<DocumentSaveAs, String>> {
+        self.start_save_as(target, context)
     }
 
     fn set_disk_content(&mut self, fingerprint: FileFingerprint, _: &mut Context<'_, Self>) {

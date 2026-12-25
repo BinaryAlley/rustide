@@ -54,6 +54,7 @@ mod peek_definition_tab_menu;
 mod pointed_value;
 mod prepared_changes;
 mod reference_hints;
+mod saving_as;
 mod scroll_arrows;
 mod selected_text;
 mod selection_count;
