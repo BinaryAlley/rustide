@@ -7,11 +7,11 @@ use rustide_user_interface::{ListSelection, SelectionChange, SettingsRegistry};
 
 use crate::{
     collection_marks::CollectionMarks,
-    diagnostic_tool::DiagnosticTool,
+    diagnostic_tool::{DiagnosticTool, ENABLED_SETTING},
     event_log::EventLog,
     event_rows::{EventRowKey, EventRows},
     graph_kind::GraphKind,
-    pause::{Pause, PauseKind, Resumption},
+    pause::{EventPlace, Pause, PauseKind, Resumption},
     run_stretches::{RunStretch, RunStretches},
     session_event::{EventKind, FilterKind, NewEvent, SessionEvent},
     session_time::SessionTime,
@@ -26,11 +26,22 @@ const MEGABYTE: f64 = 1_024.0;
 /// The largest value of a scale until something is measured, and always that of the processor (DIAGTOOLS-042, DIAGTOOLS-045).
 const FIRST_SCALE: f64 = 100.0;
 
+/// What the window says before the first session (DIAGTOOLS-101).
+const NOTHING_COLLECTED: &str = "Nothing was collected yet. Start debugging to see how a program uses the memory and the processor.";
+
+/// What the window says while the user has switched the collecting off (DIAGTOOLS-006).
+const SWITCHED_OFF: &str = "Diagnostic Tools is switched off. The options have it on the page Debugging > General.";
+
+/// What the window says when the user switched the collecting on while a program is debugged (DIAGTOOLS-006).
+const FROM_NEXT_SESSION: &str = "Diagnostic Tools is switched on now, and collects from the next debugging session on.";
+
 /// How far a session has come.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CollectionStatus {
-    /// There was none yet.
+    /// There was none yet, or the last one was not collected.
     NotStarted,
+    /// A program is debugged, and nothing is collected because that was switched off when it was started.
+    Skipped,
     /// The program runs.
     Running,
     /// The program is paused.
@@ -53,12 +64,17 @@ pub(crate) struct Measurement {
 /// What Diagnostic Tools has collected in the last debugging session, and which part of it is looked at. It works without a window.
 ///
 /// It does not know where the numbers come from. Whoever measures calls [`Self::begin_session`], then the other functions as things happen, each with the time
-/// that the program has run in this session, and [`Self::end_session`]. Outside a session they change nothing. A time that is earlier than the last one counts
-/// as that one. Each call costs the same however long the session is, so all of them can be made on the UI thread.
+/// that the program has run in this session, and [`Self::end_session`]. Outside a session they change nothing. Collections, exceptions and output may be told
+/// late, with the time at which they happened; in the order of the events, one that comes after a later one counts as that one (DIAGTOOLS-145). Each call costs
+/// the same however long the session is, so all of them can be made on the UI thread.
 #[derive(Debug)]
 pub struct DiagnosticTools {
     /// How far the session has come.
     status: CollectionStatus,
+    /// Whether the user wants anything to be collected, which counts from the next session on.
+    is_switched_on: bool,
+    /// What is missing in the session because the runtime of the program does not tell it, in whole sentences.
+    runtime_problem: Option<String>,
     /// How long the program has run in the session.
     now: SessionTime,
     /// The memory in megabytes.
@@ -110,6 +126,8 @@ impl DiagnosticTools {
     pub(crate) fn new(context: &mut Context<'_, Self>) -> Self {
         Self {
             status: CollectionStatus::NotStarted,
+            is_switched_on: SettingsRegistry::get(context, &ENABLED_SETTING),
+            runtime_problem: None,
             now: SessionTime::default(),
             memory: Measurement::new(false),
             processor: Measurement::new(false),
@@ -128,7 +146,10 @@ impl DiagnosticTools {
             is_selected_by_pause: false,
             folded: HashSet::new(),
             // Which tools are chosen shows in the window.
-            _subscription: context.observe_global::<SettingsRegistry>(|_, settings_context| settings_context.notify()),
+            _subscription: context.observe_global::<SettingsRegistry>(|this, settings_context| {
+                this.is_switched_on = SettingsRegistry::get(settings_context, &ENABLED_SETTING);
+                settings_context.notify();
+            }),
         }
     }
 
@@ -136,6 +157,7 @@ impl DiagnosticTools {
     /// what to measure.
     pub fn begin_session(&mut self, context: &mut Context<'_, Self>) {
         self.status = CollectionStatus::Running;
+        self.runtime_problem = None;
         self.now = SessionTime::default();
         self.memory = Measurement::new(DiagnosticTool::MemoryUsage.is_chosen(context));
         self.processor = Measurement::new(DiagnosticTool::CpuUsage.is_chosen(context));
@@ -150,6 +172,13 @@ impl DiagnosticTools {
         self.selection = None;
         self.select_no_event();
         self.changed_rows(context);
+    }
+
+    /// Says that a program is debugged and nothing of it is collected, because the user has switched that off. The data of the session before is dropped
+    /// (DIAGTOOLS-146). [`Self::end_session`] is called for it as well.
+    pub fn skip_session(&mut self, context: &mut Context<'_, Self>) {
+        self.begin_session(context);
+        self.status = CollectionStatus::Skipped;
     }
 
     /// Returns whether the session collects what `tool` measures, which the user chose before it began.
@@ -170,6 +199,8 @@ impl DiagnosticTools {
     /// Adds that the process had `bytes` of private memory at `time` (DIAGTOOLS-041).
     pub fn add_memory(&mut self, time: Duration, bytes: u64, context: &mut Context<'_, Self>) {
         let Some(now) = self.reach(time).filter(|_| self.memory.is_collected) else { return };
+        // A value came after all.
+        self.memory.problem = None;
         let kilobytes = u32::try_from(bytes / 1_024).unwrap_or(u32::MAX);
         self.memory.values.push(now, f64::from(kilobytes) / MEGABYTE);
         context.notify();
@@ -178,6 +209,7 @@ impl DiagnosticTools {
     /// Adds that the program used `percent` of all processors together at `time` (DIAGTOOLS-045).
     pub fn add_processor_share(&mut self, time: Duration, percent: f64, context: &mut Context<'_, Self>) {
         let Some(now) = self.reach(time).filter(|_| self.processor.is_collected) else { return };
+        self.processor.problem = None;
         // Rounding of the measured times can give a little more than all.
         self.processor.values.push(now, percent.min(FIRST_SCALE));
         context.notify();
@@ -185,9 +217,10 @@ impl DiagnosticTools {
 
     /// Adds a garbage collection of `generation` at `time` (DIAGTOOLS-043).
     pub fn add_collection(&mut self, time: Duration, generation: u8, context: &mut Context<'_, Self>) {
-        let Some(now) = self.reach(time).filter(|_| self.memory.is_collected) else { return };
-        self.collections.push(now, generation);
-        context.notify();
+        if self.reach(time).is_some() && self.memory.is_collected {
+            self.collections.push(time.into(), generation);
+            context.notify();
+        }
     }
 
     /// Says that the program has paused at `time`. What it ran since the last Continue is selected (DIAGTOOLS-033, DIAGTOOLS-050).
@@ -207,6 +240,14 @@ impl DiagnosticTools {
             self.is_selected_by_pause = true;
             self.view.make_room_for(selected);
         }
+        self.changed_rows(context);
+    }
+
+    /// Says that the program stands at `place`, which is known only a moment after it has paused (DIAGTOOLS-140).
+    pub fn place_pause(&mut self, place: &EventPlace, context: &mut Context<'_, Self>) {
+        let Some(number) = self.present_event else { return };
+        self.events.set_place(number, place);
+        self.stretches.set_place(number, place);
         self.changed_rows(context);
     }
 
@@ -244,6 +285,9 @@ impl DiagnosticTools {
             self.present_event = None;
             self.view.show_whole(self.now);
             self.changed_rows(context);
+        } else if self.status == CollectionStatus::Skipped {
+            self.status = CollectionStatus::NotStarted;
+            context.notify();
         }
     }
 
@@ -255,6 +299,16 @@ impl DiagnosticTools {
         };
         measurement.problem = Some(reason.to_owned());
         context.notify();
+    }
+
+    /// Says in the sentence `problem` what is missing in this session because the runtime of the program does not tell it, and why. The graphs of the memory
+    /// and the processor stay as they are (DIAGTOOLS-142).
+    pub fn add_runtime_problem(&mut self, problem: &str, context: &mut Context<'_, Self>) {
+        if self.is_in_session() {
+            let known = self.runtime_problem.take();
+            self.runtime_problem = Some(known.map_or_else(|| problem.to_owned(), |before| format!("{before} {problem}")));
+            context.notify();
+        }
     }
 
     /// Takes note that the program has run for `time`, and returns the present, or `None` outside a session.
@@ -269,9 +323,10 @@ impl DiagnosticTools {
 
     /// Adds an event that is no pause.
     fn add_event(&mut self, kind: EventKind, time: Duration, thread: Option<u64>, text: &str, context: &mut Context<'_, Self>) {
-        let Some(now) = self.reach(time) else { return };
-        self.events.push(NewEvent { kind, time: now, duration: None, place: None, thread, text: text.to_owned() });
-        self.changed_rows(context);
+        if self.reach(time).is_some() {
+            self.events.push(NewEvent { kind, time: time.into(), duration: None, place: None, thread, text: text.to_owned() });
+            self.changed_rows(context);
+        }
     }
 }
 
@@ -315,7 +370,7 @@ impl DiagnosticTools {
     /// Returns that nothing of the session lies in it.
     pub(crate) fn select_time(&mut self, stretch: TimeSpan, context: &mut Context<'_, Self>) -> Result<(), String> {
         let selected = TimeSpan::new(stretch.start().earlier_of(self.now), stretch.end().earlier_of(self.now));
-        if selected.length() <= 0.0 {
+        if selected.length() <= 0.0 || !self.has_data() {
             return Err("No time of the session lies between start and end.".to_owned());
         }
         self.selection = Some(selected);
@@ -418,6 +473,34 @@ impl DiagnosticTools {
         self.status
     }
 
+    /// Returns whether there is something to look at: a session goes on, or one was collected and the collecting is not switched off now (DIAGTOOLS-146).
+    pub(crate) fn has_data(&self) -> bool {
+        self.is_in_session() || (self.status == CollectionStatus::Ended && self.is_switched_on)
+    }
+
+    /// Returns whether the window shows nothing but that the collecting is switched off (DIAGTOOLS-006).
+    pub(crate) fn is_switched_off(&self) -> bool {
+        !self.is_switched_on && !self.is_in_session()
+    }
+
+    /// Returns what the window says in place of the data when there is nothing to look at.
+    pub(crate) fn message(&self) -> Option<&'static str> {
+        if self.has_data() {
+            None
+        } else if self.is_switched_off() {
+            Some(SWITCHED_OFF)
+        } else if self.status == CollectionStatus::Skipped {
+            Some(FROM_NEXT_SESSION)
+        } else {
+            Some(NOTHING_COLLECTED)
+        }
+    }
+
+    /// Returns what is missing in the session because the runtime does not tell it, in whole sentences (DIAGTOOLS-142).
+    pub(crate) fn runtime_problem(&self) -> Option<&str> {
+        self.runtime_problem.as_deref().filter(|_| self.has_data())
+    }
+
     /// Returns whether a session goes on.
     pub(crate) fn is_in_session(&self) -> bool {
         matches!(self.status, CollectionStatus::Running | CollectionStatus::Paused)
@@ -517,11 +600,11 @@ impl DiagnosticTools {
     /// Returns whether Reset View changes anything (DIAGTOOLS-012, DIAGTOOLS-138).
     pub(crate) fn can_reset_view(&self) -> bool {
         let is_reset = match self.status {
-            CollectionStatus::NotStarted => return false,
+            CollectionStatus::NotStarted | CollectionStatus::Skipped => return false,
             CollectionStatus::Ended => self.view.is_whole(),
             CollectionStatus::Running | CollectionStatus::Paused => self.view.is_following() && self.view.is_at_first_scale(),
         };
-        self.selection.is_some() || !is_reset
+        self.has_data() && (self.selection.is_some() || !is_reset)
     }
 
     /// Returns whether the user chose other tools than those of the session that goes on (DIAGTOOLS-016).

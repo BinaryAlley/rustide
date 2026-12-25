@@ -5,16 +5,12 @@
 use std::rc::Rc;
 
 use gpui::{App, Context, Entity};
-use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandParameter, ParameterKind};
-use rustide_user_interface::{CommandDispatcher, CommandHandler, FileAccess, SettingsRegistry, open_main_at_place, register_column_commands};
+use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandParameter, ParameterKind, PermissionNeed};
+use rustide_user_interface::{CommandDispatcher, CommandHandler, FileAccess, RUN_PROGRAMS, SettingsRegistry, open_main_at_place, register_column_commands};
 use rustide_workspace::SourcePosition;
 
 use crate::{
-    diagnostic_tool::DiagnosticTool,
-    diagnostic_tools::{CollectionStatus, DiagnosticTools},
-    event_column::arranged_columns,
-    graph_kind::GraphKind,
-    session_time::SessionTime,
+    diagnostic_tool::DiagnosticTool, diagnostic_tools::DiagnosticTools, event_column::arranged_columns, graph_kind::GraphKind, session_time::SessionTime,
     time_span::TimeSpan,
 };
 
@@ -68,7 +64,7 @@ pub(crate) const GO_TO_SOURCE: CommandId = CommandId::new("diagnostic-tools.go-t
 pub(crate) const SHOW_SUMMARY: CommandId = CommandId::new("diagnostic-tools.show-summary");
 /// The tab Events, and the link to it in Summary (DIAGTOOLS-060, DIAGTOOLS-070).
 pub(crate) const SHOW_EVENTS: CommandId = CommandId::new("diagnostic-tools.show-events");
-/// Closes the bar that says that changed tools count later (DIAGTOOLS-016).
+/// Closes the bar with information (DIAGTOOLS-016, DIAGTOOLS-142).
 pub(crate) const CLOSE_INFORMATION: CommandId = CommandId::new("diagnostic-tools.close-information");
 /// Toolbar: Select Tools (DIAGTOOLS-013).
 pub(crate) const OPEN_TOOLS_MENU: CommandId = CommandId::new("diagnostic-tools.open-tools-menu");
@@ -82,16 +78,20 @@ pub(crate) const CLOSE_MENU: CommandId = CommandId::new("diagnostic-tools.close-
 pub(crate) const MOVE_SPLITTER: CommandId = CommandId::new("diagnostic-tools.move-splitter");
 
 /// The commands that a later stage brings, with their names.
-const LATER: [(CommandId, &str); 8] = [
+const LATER: [(CommandId, &str); 6] = [
     (TOGGLE_COUNTERS, ".NET Counters"),
     (SETTINGS, "Settings..."),
     (SHOW_OUTPUT, "Output"),
     (SHOW_COUNTERS, "View Performance Counters"),
     (SHOW_MEMORY_USAGE, "Show Memory Usage"),
     (SHOW_CPU_USAGE, "Show CPU Usage"),
-    (TAKE_SNAPSHOT, "Take Snapshot"),
-    (RECORD_CPU_PROFILE, "Record CPU Profile"),
 ];
+
+/// The commands that a later stage brings and that hold up or slow down the program, with their names.
+const LATER_ON_THE_PROGRAM: [(CommandId, &str); 2] = [(TAKE_SNAPSHOT, "Take Snapshot"), (RECORD_CPU_PROFILE, "Record CPU Profile")];
+
+/// What an agent needs to hold up or slow down the program (DIAGTOOLS-147).
+const RUNS_PROGRAMS: AgentAccess = AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS)]);
 
 /// Returns an argument of a command.
 const fn parameter(name: &'static str, description: &'static str) -> CommandParameter {
@@ -154,6 +154,9 @@ pub(crate) fn register_commands(app: &mut App, tools: &Entity<DiagnosticTools>) 
     for (id, label) in LATER {
         CommandDispatcher::register(app, Command::new(id, label).not_implemented(), None)?;
     }
+    for (id, label) in LATER_ON_THE_PROGRAM {
+        CommandDispatcher::register(app, Command::new(id, label).not_implemented().with_agent_access(RUNS_PROGRAMS), None)?;
+    }
     register_column_commands(app, arranged_columns(), |_| {})
 }
 
@@ -189,10 +192,10 @@ type Work = fn(&mut DiagnosticTools, &mut Context<'_, DiagnosticTools>);
 /// Registers the commands of the toolbar and of the graphs' context menu (DIAGTOOLS-012, DIAGTOOLS-028). They are disabled while they would change nothing.
 fn register_view_commands(app: &mut App, tools: &Entity<DiagnosticTools>) -> Result<(), CommandError> {
     let commands: [(Command, Work, IsEnabled); 4] = [
-        (Command::new(ZOOM_IN, "Zoom In").with_icon("zoom-in"), DiagnosticTools::zoom_in, |this| has_session(this) && this.view().can_zoom_in()),
-        (Command::new(ZOOM_OUT, "Zoom Out").with_icon("zoom-out"), DiagnosticTools::zoom_out, |this| has_session(this) && this.view().can_zoom_out()),
+        (Command::new(ZOOM_IN, "Zoom In").with_icon("zoom-in"), DiagnosticTools::zoom_in, |this| this.has_data() && this.view().can_zoom_in()),
+        (Command::new(ZOOM_OUT, "Zoom Out").with_icon("zoom-out"), DiagnosticTools::zoom_out, |this| this.has_data() && this.view().can_zoom_out()),
         (Command::new(RESET_VIEW, "Reset View").with_icon("reset-view"), DiagnosticTools::reset_view, DiagnosticTools::can_reset_view),
-        (Command::new(ZOOM_TO_SELECTION, "Zoom To Selection"), DiagnosticTools::zoom_to_selection, |this| this.selection().is_some()),
+        (Command::new(ZOOM_TO_SELECTION, "Zoom To Selection"), DiagnosticTools::zoom_to_selection, |this| this.has_data() && this.selection().is_some()),
     ];
     for (command, work, is_enabled) in commands {
         let id = command.id;
@@ -204,11 +207,6 @@ fn register_view_commands(app: &mut App, tools: &Entity<DiagnosticTools>) -> Res
         enable(app, id, tools, is_enabled);
     }
     Ok(())
-}
-
-/// Returns whether there is or was a session.
-fn has_session(tools: &DiagnosticTools) -> bool {
-    tools.status() != CollectionStatus::NotStarted
 }
 
 /// Lets the command `id` run only while `is_enabled` says so of `tools`.

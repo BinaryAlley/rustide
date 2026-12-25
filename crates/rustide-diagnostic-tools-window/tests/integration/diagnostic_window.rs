@@ -107,6 +107,48 @@ fn drag_when_over_a_graph_should_select_the_stretch() {
     assert!(shell.collected("/selection/endMilliseconds").as_f64().is_some_and(|end| (end - 15_000.0).abs() < 400.0));
 }
 
+/// Covers DIAGTOOLS-137: a click without a drag neither selects nor drops a selection nor stops the view from following.
+#[test]
+fn click_when_on_a_graph_should_change_nothing() {
+    // Arrange
+    let mut shell = DiagnosticShell::new().expect("the shell opens");
+    shell.run_session(20_000);
+    let mut window = shell.open_window();
+
+    for is_selected in [false, true] {
+        if is_selected {
+            shell.run("diagnostic-tools.select-time", &[("start", "5000"), ("end", "10000")]);
+            window.run_until_parked();
+        }
+        for graph in ["diagnostic-tools-graph-memory", "diagnostic-tools-graph-processor", "diagnostic-tools-graph-events"] {
+            let before = (shell.collected("/selection"), shell.collected("/view"));
+
+            // Act
+            click(&mut window, graph);
+
+            // Assert
+            assert_eq!((shell.collected("/selection"), shell.collected("/view")), before, "{graph}, selected: {is_selected}");
+        }
+    }
+}
+
+/// Covers DIAGTOOLS-145: a collection that is told late is marked where it happened.
+#[test]
+fn hover_when_over_a_collection_that_was_told_late_should_show_when_it_was() {
+    // Arrange
+    let mut shell = DiagnosticShell::new().expect("the shell opens");
+    shell.run_session(21_000);
+    shell.collect(|tools, context| tools.add_collection(Duration::from_secs(20), 1, context));
+    let mut window = shell.open_window();
+    let graph = drawn(&mut window, "diagnostic-tools-graph-memory");
+
+    // Act
+    hover(&mut window, point(graph.left() + px(280.0), graph.top() + px(4.0)));
+
+    // Assert
+    assert_eq!(shell.window("/box"), json!(["Garbage collection", "Generation: 1", "Time: 20.000s"]));
+}
+
 /// Covers DIAGTOOLS-047, DIAGTOOLS-051, DIAGTOOLS-132: with the pointer over a graph a box says the time and the value there, over a collection its
 /// generation, and over a bar what ended it; away from them there is none.
 #[test]

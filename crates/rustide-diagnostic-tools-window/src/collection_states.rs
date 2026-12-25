@@ -14,9 +14,6 @@ use crate::{
     session_event::{EventKind, SessionEvent},
 };
 
-/// What the window says before the first session (DIAGTOOLS-101).
-pub(crate) const NOTHING_COLLECTED: &str = "Nothing was collected yet. Start debugging to see how a program uses the memory and the processor.";
-
 /// Registers the states with what `tools` have collected.
 ///
 /// # Errors
@@ -27,7 +24,7 @@ pub(crate) fn register_collection_states(app: &mut App, tools: &Entity<Diagnosti
     StateRegistry::register(
         app,
         "debug.diagnostic-tools",
-        "What Diagnostic Tools has collected in the last debugging session: whether it collects (notStarted, running, paused or ended) with a message while there was no session, the time that the program ran, the part of it in view and whether that follows the program, the selected stretch, all in milliseconds; the newest value of the memory in megabytes and of the processor in percent of all processors, with the largest value of their scales, how many values there are, whether the session measures them and why not if it cannot; and the number of garbage collections. The values are in debug.diagnostic-memory and debug.diagnostic-processor, the events in debug.diagnostic-events.",
+        "What Diagnostic Tools has collected in the last debugging session: whether it collects (notStarted, running, paused, ended, or skipped for a program that is debugged while the setting debug.diagnostic-tools was off) with a message while there is nothing to look at, what is missing because the .NET runtime of the program does not tell it, the time that the program ran, the part of it in view and whether that follows the program, the selected stretch, all in milliseconds; the newest value of the memory in megabytes and of the processor in percent of all processors, with the largest value of their scales, how many values there are, whether the session measures them and why not if it cannot; and the number of garbage collections. The values are in debug.diagnostic-memory and debug.diagnostic-processor, the events in debug.diagnostic-events.",
         Rc::new(move |reader_app| collection_state(read.read(reader_app))),
     )
     .map_err(|id| RegistrationError::DuplicateState { id })?;
@@ -67,13 +64,15 @@ fn collection_state(tools: &DiagnosticTools) -> Value {
         .map(|selected| json!({ "startMilliseconds": selected.start().whole_milliseconds(), "endMilliseconds": selected.end().whole_milliseconds() }));
     let collection = match tools.status() {
         CollectionStatus::NotStarted => "notStarted",
+        CollectionStatus::Skipped => "skipped",
         CollectionStatus::Running => "running",
         CollectionStatus::Paused => "paused",
         CollectionStatus::Ended => "ended",
     };
     json!({
         "collection": collection,
-        "message": (tools.status() == CollectionStatus::NotStarted).then_some(NOTHING_COLLECTED),
+        "message": tools.message(),
+        "runtimeProblem": tools.runtime_problem(),
         "sessionMilliseconds": tools.now().whole_milliseconds(),
         "view": {
             "startMilliseconds": view.start().whole_milliseconds(),

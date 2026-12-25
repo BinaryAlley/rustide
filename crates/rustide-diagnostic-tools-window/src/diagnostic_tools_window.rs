@@ -10,23 +10,25 @@ use rustide_commands::{CommandArguments, CommandError, CommandId};
 use rustide_theme::Theme;
 use rustide_user_interface::{
     ActiveTheme, AgentPermissions, ColumnList, ColumnListEvent, CommandDispatcher, CommandHandler, DefaultPlace, DockSide, DockingService, ListRows as _,
-    MenuPopup, MenuPopupEvent, READ_PROGRAM_OUTPUT, RegistrationError, SettingsRegistry, StateRegistry, TextField, TextFieldEvent, ToolWindowEntry,
-    ToolWindowId, dialog_text_field_style, follow_column_setting, icon, menu_rows_state, register_tool_window, share_argument, share_number, to_color,
-    to_pixels, tool_window, tool_window_tabs, tool_window_tabs_state, tool_window_toolbar, toolbar_state,
+    MenuPopup, MenuPopupEvent, OutputService, READ_PROGRAM_OUTPUT, RegistrationError, SettingsRegistry, StateRegistry, TextField, TextFieldEvent,
+    ToolWindowEntry, ToolWindowId, dialog_text_field_style, follow_column_setting, icon, menu_rows_state, register_tool_window, share_argument, share_number,
+    to_color, to_pixels, tool_window, tool_window_tabs, tool_window_tabs_state, tool_window_toolbar, toolbar_state,
 };
 use serde_json::{Value, json};
 
 use crate::{
-    collection_states::{NOTHING_COLLECTED, register_collection_states},
-    diagnostic_tool::{CPU_USAGE_SETTING, DiagnosticTool, MEMORY_USAGE_SETTING},
-    diagnostic_tools::{CollectionStatus, DiagnosticTools},
+    collection_states::register_collection_states,
+    diagnostic_tool::{CPU_USAGE_SETTING, DiagnosticTool, ENABLED_SETTING, MEMORY_USAGE_SETTING},
+    diagnostic_tools::DiagnosticTools,
     event_column::COLUMNS_SETTING,
     event_list::event_list_content,
     event_rows::{EventRowKey, EventRows},
     height_split::HeightSplit,
     numbers::from_count,
     open_menu::OpenMenu,
+    session_follower::{Measuring, SessionFollower},
     summary::{render_summary, summary_state},
+    switching_on::{ask_to_switch_on, register_switching_on},
     time_area::{TimeArea, TimeAreaEvent},
     time_text::{grouped, session_text},
     tools_toolbars::{MenuButtons, ShownTab, events_items, window_items},
@@ -48,22 +50,25 @@ const WINDOW_STATE: &str = "diagnostic-tools.window";
 /// What the bar says when other tools were chosen than the session has (DIAGTOOLS-016).
 const CHANGED_TOOLS: &str = "The chosen tools take effect in the next debugging session.";
 
-/// Adds Diagnostic Tools to `app`: its settings, its commands, its states and the tool window in `docking`, which Debug > Windows > Show Diagnostic Tools
-/// shows.
+/// Adds Diagnostic Tools to `app`: its settings, its commands, its states, its output and the tool window in `docking`, which Debug > Windows > Show Diagnostic
+/// Tools shows. From then on it collects every debugging session of the debug service, unless the user has switched that off.
 ///
-/// Returns what takes the numbers. Nothing is collected until someone calls its functions.
+/// Returns what was collected.
 ///
 /// # Errors
 ///
 /// Returns a [`RegistrationError`] when something with the same name is registered already, so also when this is called twice.
 pub fn register_diagnostic_tools_window(app: &mut App, docking: &Entity<DockingService>) -> Result<Entity<DiagnosticTools>, RegistrationError> {
-    for setting in [CPU_USAGE_SETTING, MEMORY_USAGE_SETTING] {
+    for setting in [ENABLED_SETTING, CPU_USAGE_SETTING, MEMORY_USAGE_SETTING] {
         SettingsRegistry::register(app, &setting).map_err(|name| RegistrationError::DuplicateSetting { name })?;
     }
     SettingsRegistry::register(app, &COLUMNS_SETTING).map_err(|name| RegistrationError::DuplicateSetting { name })?;
     let tools = app.new(DiagnosticTools::new);
     register_commands(app, &tools)?;
     register_collection_states(app, &tools)?;
+    register_switching_on(app)?;
+    let output = OutputService::register(app, TITLE).map_err(|name| RegistrationError::DuplicateOutput { name })?;
+    SessionFollower::follow(app, &tools, output, Measuring::default());
     let window = app.new(|context| DiagnosticToolsWindow::new(&tools, docking, context));
     DiagnosticToolsWindow::register_commands(app, &window)?;
     let shown = window.clone();
@@ -75,7 +80,7 @@ pub fn register_diagnostic_tools_window(app: &mut App, docking: &Entity<DockingS
     )
     .map_err(|id| RegistrationError::DuplicateState { id })?;
     let entry = ToolWindowEntry::new(TITLE, &window, app);
-    let registered = tool_window(entry, DefaultPlace::Edge(DockSide::Right)).closed_at_first();
+    let registered = tool_window(entry, DefaultPlace::BesideDocuments(DockSide::Right)).closed_at_first().with_preparation(Rc::new(ask_to_switch_on));
     register_tool_window(app, docking, DIAGNOSTIC_TOOLS_WINDOW, registered, show_command())?;
     Ok(tools)
 }
@@ -92,8 +97,8 @@ struct DiagnosticToolsWindow {
     split: HeightSplit,
     /// The tab in view.
     tab: ShownTab,
-    /// The chosen tools for which the bar with information was closed.
-    closed_information: Option<[bool; 2]>,
+    /// What the bar with information said when it was closed.
+    closed_information: Option<String>,
     /// The list of the tab Events.
     list: Entity<ColumnList<EventRows>>,
     /// Which rows the list has, by [`DiagnosticTools::rows_revision`].
@@ -208,7 +213,7 @@ impl DiagnosticToolsWindow {
         match id {
             SHOW_SUMMARY => self.tab = ShownTab::Summary,
             SHOW_EVENTS => self.tab = ShownTab::Events,
-            CLOSE_INFORMATION => self.closed_information = Some(chosen_tools(context)),
+            CLOSE_INFORMATION => self.closed_information = self.information(context),
             MOVE_SPLITTER => self.split.set_share(share_argument(arguments)?),
             OPEN_TOOLS_MENU => self.set_open_menu(Some(OpenMenu::Tools)),
             OPEN_GRAPHS_MENU => self.set_open_menu(Some(OpenMenu::Graphs)),
@@ -236,7 +241,7 @@ impl DiagnosticToolsWindow {
     fn refresh(&mut self, context: &mut Context<'_, Self>) {
         let tools = self.tools.read(context);
         let search = tools.search().to_owned();
-        if !tools.has_other_tools_chosen(chosen_tools(context)) {
+        if self.whole_information(context).is_none() {
             self.closed_information = None;
         }
         if self.filled_text != search {
@@ -258,10 +263,18 @@ impl DiagnosticToolsWindow {
         }
     }
 
-    /// Returns the bar's text while the user has chosen other tools than the session has, and has not closed the bar (DIAGTOOLS-016).
-    fn information(&self, app: &App) -> Option<&'static str> {
-        let chosen = chosen_tools(app);
-        (self.tools.read(app).has_other_tools_chosen(chosen) && self.closed_information != Some(chosen)).then_some(CHANGED_TOOLS)
+    /// Returns the text of the bar with information while there is one and the user has not closed it.
+    fn information(&self, app: &App) -> Option<String> {
+        self.whole_information(app).filter(|text| self.closed_information.as_ref() != Some(text))
+    }
+
+    /// Returns what there is to say in the bar with information: that the user has chosen other tools than the session has (DIAGTOOLS-016), and what is missing
+    /// because the runtime does not tell it (DIAGTOOLS-142).
+    fn whole_information(&self, app: &App) -> Option<String> {
+        let tools = self.tools.read(app);
+        let changed = tools.has_other_tools_chosen(chosen_tools(app)).then_some(CHANGED_TOOLS);
+        let parts: Vec<&str> = changed.into_iter().chain(tools.runtime_problem()).collect();
+        (!parts.is_empty()).then(|| parts.join(" "))
     }
 
     /// Returns the line above the list of events when old ones were left out (DIAGTOOLS-076).
@@ -273,7 +286,7 @@ impl DiagnosticToolsWindow {
     /// Returns what a person sees of the window (DIAGTOOLS-121).
     fn state(&self, app: &App) -> Value {
         let tools = self.tools.read(app);
-        let has_session = tools.status() != CollectionStatus::NotStarted;
+        let has_session = tools.has_data();
         let graphs = tools.graphs().map(|graph| {
             let has_values = tools.measurement(graph).is_some_and(|measurement| measurement.values.latest().is_some());
             json!({ "graph": graph.name(), "heading": graph.heading(has_values), "isFolded": tools.is_folded(graph) })
@@ -283,7 +296,7 @@ impl DiagnosticToolsWindow {
         let list = self.list.read(app);
         json!({
             "toolbar": toolbar_state(&window_items(tools, self.open_menu, &self.buttons, app), app),
-            "message": (!has_session).then_some(NOTHING_COLLECTED),
+            "message": tools.message(),
             "information": self.information(app),
             "sessionText": has_session.then(|| session_text(tools.now(), tools.selection())),
             "graphs": graphs,
@@ -433,7 +446,7 @@ impl DiagnosticToolsWindow {
         });
     }
 
-    /// Returns the bar that says that changed tools count later (DIAGTOOLS-016).
+    /// Returns the bar with information (DIAGTOOLS-016, DIAGTOOLS-142).
     fn render_information(&self, theme: &Theme, window: &Window, app: &App) -> Option<Div> {
         let text = self.information(app)?;
         let (colors, gap) = (&theme.colors, to_pixels(theme.metrics.list_cell_inset));
@@ -469,12 +482,12 @@ impl DiagnosticToolsWindow {
         div().flex().flex_col().size_full().child(tabs).child(div().flex_1().min_h_0().child(tab_body)).into_any_element()
     }
 
-    /// Returns what stands below the toolbar: the message before the first session, or the time line and the tabs.
+    /// Returns what stands below the toolbar: the message while there is nothing to look at, or the time line and the tabs.
     fn render_session(&mut self, theme: &Theme, context: &mut Context<'_, Self>) -> AnyElement {
         let tools = self.tools.read(context);
         let gap = to_pixels(theme.metrics.list_cell_inset);
-        if tools.status() == CollectionStatus::NotStarted {
-            let message = div().debug_selector(|| "diagnostic-tools-message".to_owned()).p(gap).text_center().child(NOTHING_COLLECTED);
+        if let Some(text) = tools.message() {
+            let message = div().debug_selector(|| "diagnostic-tools-message".to_owned()).p(gap).text_center().child(text);
             return div().flex_1().min_h_0().flex().items_center().justify_center().child(message).into_any_element();
         }
         let text = session_text(tools.now(), tools.selection());

@@ -38,6 +38,14 @@ impl RunStretches {
         self.0.push_back(stretch);
     }
 
+    /// Adds that the program paused at `place` at the end of the one that the event `number` ended.
+    pub(crate) fn set_place(&mut self, number: u64, place: &EventPlace) {
+        let stretch = self.0.binary_search_by_key(&number, |stretch| stretch.event).ok().and_then(|position| self.0.get_mut(position));
+        if let Some(ended) = stretch {
+            ended.place = Some(place.clone());
+        }
+    }
+
     /// Returns those to draw in `view`. One that ends in the same column of pixels as the one before it is left out.
     pub(crate) fn drawn(&self, view: &TimeView) -> Vec<&RunStretch> {
         let mut drawn = Vec::new();

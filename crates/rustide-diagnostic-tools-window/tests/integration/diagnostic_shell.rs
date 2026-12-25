@@ -1,17 +1,26 @@
 //! [`DiagnosticShell`]: the shell with the window Diagnostic Tools in it, for the tests of specs/debugger/diagnostic-tools.md.
 
-use std::{cell::RefCell, path::PathBuf, rc::Rc, time::Duration};
+use std::{
+    cell::RefCell,
+    collections::BTreeMap,
+    path::PathBuf,
+    rc::Rc,
+    thread,
+    time::{Duration, Instant},
+};
 
 use gpui::{
     App, AppContext as _, Bounds, Context, Entity, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, TestAppContext,
     VisualTestContext, px, size,
 };
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
+use rustide_debug_adapter::LaunchRequest;
 use rustide_diagnostic_tools_window::{DiagnosticTools, EventPlace, Pause, PauseKind, register_diagnostic_tools_window};
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, CommandDispatcher, DockingService, DocumentEditorFactory, DocumentEntry, DocumentWell, MainWindow, SolutionService, StatePart, StateRegistry,
-    StatusMessage, install_key_bindings, register_docking_commands, register_document_editor, register_shell_commands, register_shell_states,
+    ActiveTheme, CommandDispatcher, DebugService, DebugServiceError, DebugStart, DebuggerStarter, DockingService, DocumentEditorFactory, DocumentEntry,
+    DocumentWell, MainWindow, SolutionService, StatePart, StateRegistry, StatusMessage, fixtures::expect_other_threads, install_key_bindings,
+    register_docking_commands, register_document_editor, register_shell_commands, register_shell_states,
 };
 use rustide_workspace::HostLaunchOptions;
 use serde_json::Value;
@@ -20,6 +29,10 @@ use crate::sample_document::SampleDocument;
 
 /// The file that every pause of these tests is in. It does not exist, and the editor of the shell opens it all the same.
 const ORDERS: &str = if cfg!(windows) { "C:/shop/Orders.cs" } else { "/shop/Orders.cs" };
+
+/// How long a test waits for something that has to happen: longer than the slowest computer needs.
+const WAIT_LIMIT: Duration = Duration::from_secs(180);
+
 /// The shell with the window.
 pub(crate) struct DiagnosticShell {
     /// The application.
@@ -44,6 +57,7 @@ impl DiagnosticShell {
     /// Returns why the shell could not be set up.
     pub(crate) fn new() -> Result<Self, String> {
         let context = TestAppContext::single();
+        expect_other_threads(&context);
         let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
         let opened: Rc<RefCell<Vec<Entity<SampleDocument>>>> = Rc::default();
         let editor_opened = Rc::clone(&opened);
@@ -66,6 +80,54 @@ impl DiagnosticShell {
             Ok::<_, String>((solution, documents, docking, tools))
         })?;
         Ok(Self { context, tools, solution, docking, documents, opened })
+    }
+
+    /// Begins a debugging session of the program that `launch` starts, with the debugger that `connect` starts.
+    ///
+    /// # Errors
+    ///
+    /// Returns why there is no session.
+    pub(crate) fn begin_debugging(&self, launch: LaunchRequest, connect: DebuggerStarter) -> Result<(), String> {
+        let start = DebugStart { number: 1, project: PathBuf::from("Shop.csproj"), name: "Shop".to_owned(), launch, connect };
+        self.debug(|service, context| service.begin(start, context)).map_err(|error| error.to_string())
+    }
+
+    /// Asks the debug service to do `work`.
+    ///
+    /// # Errors
+    ///
+    /// Returns why it does not do it.
+    pub(crate) fn debug(
+        &self,
+        work: impl FnOnce(&mut DebugService, &mut Context<'_, DebugService>) -> Result<(), DebugServiceError>,
+    ) -> Result<(), DebugServiceError> {
+        let outcome = self.context.update(|app| DebugService::global(app).update(app, work));
+        self.context.run_until_parked();
+        outcome
+    }
+
+    /// Lets the application work until `is_met` holds, which depends on other threads and programs, and returns whether that happened in time.
+    pub(crate) fn wait_until(&self, is_met: impl Fn(&Self) -> bool) -> bool {
+        let deadline = Instant::now() + WAIT_LIMIT;
+        while Instant::now() < deadline {
+            self.work();
+            if is_met(self) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Lets the application work through many of its moments, in which something could arrive that must not.
+    pub(crate) fn work_for_a_while(&self) {
+        (0..100).for_each(|_| self.work());
+    }
+
+    /// Lets the application work for a moment, in which its timers go on.
+    fn work(&self) {
+        thread::park_timeout(Duration::from_millis(5));
+        self.context.executor().advance_clock(Duration::from_millis(250));
+        self.context.run_until_parked();
     }
 
     /// Changes what was collected, as the debugger and the measuring do.
@@ -150,6 +212,19 @@ impl DiagnosticShell {
         window.update(|opened, _| opened.activate_window());
         window.run_until_parked();
         window
+    }
+}
+
+/// Returns how the debugger starts `program` with `arguments`.
+pub(crate) fn launch_of(program: &str, arguments: Vec<String>) -> LaunchRequest {
+    LaunchRequest {
+        program: program.to_owned(),
+        arguments,
+        working_directory: env!("CARGO_MANIFEST_DIR").to_owned(),
+        environment: BTreeMap::new(),
+        should_stop_at_entry: false,
+        is_limited_to_user_code: true,
+        should_step_over_properties: true,
     }
 }
 

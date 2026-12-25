@@ -4,6 +4,7 @@ use std::{collections::VecDeque, ops::Range, sync::Arc};
 
 use crate::{
     event_rows::EventRows,
+    pause::EventPlace,
     session_event::{EventKind, FilterKind, NewEvent, SessionEvent},
     time_span::TimeSpan,
 };
@@ -60,6 +61,25 @@ impl EventLog {
         }
         self.events.push_back(added);
         self.next_number.saturating_sub(1)
+    }
+
+    /// Adds that the kept event `number` happened at `place`. The search can find it by that now, or miss it.
+    pub(crate) fn set_place(&mut self, number: u64, place: &EventPlace) {
+        let Ok(position) = self.events.binary_search_by_key(&number, |event| event.number()) else { return };
+        let Some(kept) = self.events.get_mut(position) else { return };
+        let placed = Arc::new(kept.placed(place));
+        *kept = Arc::clone(&placed);
+        let is_listed = self.lets_through(&placed);
+        match (self.matching.binary_search_by_key(&number, |event| event.number()), is_listed) {
+            (Ok(listed), true) => {
+                if let Some(shown) = self.matching.get_mut(listed) {
+                    *shown = placed;
+                }
+            }
+            (Ok(listed), false) => drop(self.matching.remove(listed)),
+            (Err(missing), true) => self.matching.insert(missing, placed),
+            (Err(_), false) => {}
+        }
     }
 
     /// Returns the rows to list: the events of `stretch`, or of the whole session, that the filter and the search let through, with a link below the event

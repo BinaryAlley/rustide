@@ -11,6 +11,9 @@ autotests = false
 [dependencies]
 gpui.workspace = true
 rustide-commands.workspace = true
+rustide-debug-adapter.workspace = true
+rustide-platform.workspace = true
+rustide-process-diagnostics.workspace = true
 rustide-theme.workspace = true
 rustide-user-interface.workspace = true
 rustide-workspace.workspace = true
@@ -20,7 +23,11 @@ tracing.workspace = true
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
 proptest.workspace = true
+rustide-debug-adapter = { workspace = true, features = ["fixtures"] }
+rustide-process-diagnostics = { workspace = true, features = ["fixtures"] }
 rustide-text.workspace = true
+rustide-user-interface = { workspace = true, features = ["fixtures"] }
+tempfile.workspace = true
 
 [[test]]
 name = "integration"

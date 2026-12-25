@@ -4946,11 +4946,15 @@ dependencies = [
  "gpui",
  "proptest",
  "rustide-commands",
+ "rustide-debug-adapter",
+ "rustide-platform",
+ "rustide-process-diagnostics",
  "rustide-text",
  "rustide-theme",
  "rustide-user-interface",
  "rustide-workspace",
  "serde_json",
+ "tempfile",
  "tracing",
 ]
 

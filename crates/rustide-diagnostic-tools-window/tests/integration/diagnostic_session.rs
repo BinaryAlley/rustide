@@ -3,10 +3,11 @@
 use std::time::Duration;
 
 use rustide_commands::CommandOutcome;
-use rustide_diagnostic_tools_window::{DiagnosticTool, DiagnosticTools, PauseKind, Resumption};
+use rustide_diagnostic_tools_window::{DiagnosticTool, DiagnosticTools, EventPlace, Pause, PauseKind, Resumption};
+use rustide_user_interface::{Setting, SettingsRegistry};
 use serde_json::{Value, json};
 
-use crate::diagnostic_shell::DiagnosticShell;
+use crate::diagnostic_shell::{DiagnosticShell, texts};
 
 /// Returns the number that `value` is, or -1 for another value.
 fn number(value: &Value) -> f64 {
@@ -370,6 +371,224 @@ fn memory_state_when_read_in_parts_should_hold_that_part() {
 
     // Assert
     assert_eq!(shell.part("debug.diagnostic-processor", 0, 200).get("valueCount"), Some(&json!(5)));
+}
+
+/// The option that switches the collecting on, as the options window knows it.
+const ENABLED: Setting<bool> = Setting { name: "debug.diagnostic-tools", default: true, description: "" };
+
+/// Gives the option the value `is_on`.
+fn switch(shell: &DiagnosticShell, is_on: bool) {
+    shell.context.update(|app| SettingsRegistry::set(app, &ENABLED, is_on));
+    shell.context.run_until_parked();
+}
+
+/// Covers DIAGTOOLS-140, DIAGTOOLS-072: a pause whose place is told later is listed at once without it, and gets it then, for the search as well.
+#[test]
+fn place_pause_when_the_place_is_told_later_should_add_it_to_the_pause() {
+    // Arrange
+    let shell = DiagnosticShell::new().expect("the shell opens");
+    shell.run_session(1_000);
+    shell.run("diagnostic-tools.search-events", &[("text", "orders")]);
+    let pause = |thread| Pause { kind: PauseKind::Breakpoint, place: None, thread: Some(thread) };
+    shell.collect(|tools, context| tools.pause(Duration::from_secs(2), pause(1), context));
+    let before = shell.events();
+
+    // Act
+    shell.collect(|tools, context| tools.place_pause(&EventPlace { file: "/shop/Orders.cs".into(), line: 20 }, context));
+
+    // Assert
+    assert_eq!(before, Vec::<String>::new());
+    assert_eq!(shell.events(), ["Breakpoint: Orders.cs line 20"]);
+    assert_eq!(shell.part("debug.diagnostic-events", 0, 1).pointer("/events/0/hasSource"), Some(&json!(true)));
+
+    // Act
+    shell.collect(|tools, context| {
+        tools.go_on(Resumption::Continue, context);
+        tools.place_pause(&EventPlace { file: "/shop/Orders.cs".into(), line: 99 }, context);
+    });
+
+    // Assert
+    assert_eq!(shell.events(), ["Breakpoint: Orders.cs line 20"], "a program that runs stands nowhere");
+}
+
+/// Covers DIAGTOOLS-145: what is told late has the time at which it happened, and counts as the event before it where the order asks for that.
+#[test]
+fn add_exception_when_told_late_should_keep_its_time_and_the_order() {
+    // Arrange
+    let shell = DiagnosticShell::new().expect("the shell opens");
+    shell.run_session(5_000);
+    let times = || texts(&shell.part("debug.diagnostic-events", 0, 10), "/events", "time");
+
+    // Act
+    shell.collect(|tools, context| tools.add_exception(Duration::from_secs(3), Some(1), "Shop.CartException", context));
+    shell.pause(6_000, PauseKind::Breakpoint, 20);
+    shell.collect(|tools, context| tools.add_output(Duration::from_secs(4), None, "total 12", context));
+
+    // Assert
+    assert_eq!(times(), ["3.00s", "6.00s", "6.00s"]);
+    assert_eq!(shell.collected("/sessionMilliseconds"), 6_000);
+}
+
+/// Covers DIAGTOOLS-048: while the program is paused the time line stands still, so the pause takes no room and leaves no gap.
+#[test]
+fn go_on_when_the_program_was_paused_should_continue_the_time_line_without_a_gap() {
+    // Arrange
+    let shell = DiagnosticShell::new().expect("the shell opens");
+    shell.run_session(5_000);
+
+    // Act
+    shell.pause(5_000, PauseKind::Breakpoint, 20);
+    shell.collect(|tools, context| {
+        tools.go_on(Resumption::Continue, context);
+        tools.add_memory(Duration::from_millis(5_250), 100 * 1024 * 1024, context);
+    });
+
+    // Assert
+    let values = shell.part("debug.diagnostic-memory", 0, 200);
+    let times: Vec<f64> = values.pointer("/values").and_then(Value::as_array).into_iter().flatten().map(|value| number(&value["milliseconds"])).collect();
+    assert_eq!(times.last(), Some(&5_250.0));
+    assert!(times.iter().zip(times.iter().skip(1)).all(|(earlier, later)| later - earlier <= 250.0), "{times:?}");
+}
+
+/// Covers DIAGTOOLS-138: Reset View shows the whole session after its end, and drops the selection.
+#[test]
+fn reset_view_when_the_session_has_ended_should_show_all_of_it() {
+    // Arrange
+    let shell = DiagnosticShell::new().expect("the shell opens");
+    shell.run_session(100_000);
+    shell.collect(DiagnosticTools::end_session);
+    let ends = || (shell.collected("/view/startMilliseconds"), shell.collected("/view/endMilliseconds"));
+    let whole = ends();
+    assert!(!shell.is_enabled("diagnostic-tools.reset-view"));
+
+    // Act
+    shell.run("diagnostic-tools.select-time", &[("start", "20000"), ("end", "40000")]);
+    shell.run("diagnostic-tools.zoom-to-selection", &[]);
+    let zoomed = ends();
+    shell.run("diagnostic-tools.reset-view", &[]);
+
+    // Assert
+    assert_ne!(zoomed, whole);
+    assert_eq!((ends(), shell.collected("/selection")), (whole, Value::Null));
+}
+
+/// Covers DIAGTOOLS-136: the chosen tools are kept in their settings, both on at first, and without the memory there are no marks of collections either.
+#[test]
+fn toggle_tool_when_run_should_keep_the_choice_in_its_setting() {
+    // Arrange
+    let shell = DiagnosticShell::new().expect("the shell opens");
+    let setting = |name| Setting { name, default: false, description: "" };
+    let chosen = || {
+        let names = ["debug.diagnostic-tools-cpu-usage", "debug.diagnostic-tools-memory-usage"];
+        shell.context.read(|app| {
+            names.map(|name| SettingsRegistry::settings(app).iter().any(|(known, _)| *known == name).then(|| SettingsRegistry::get(app, &setting(name))))
+        })
+    };
+    shell.run("diagnostic-tools.toggle-cpu-usage", &[]);
+    shell.run("diagnostic-tools.toggle-cpu-usage", &[]);
+    let both_on = chosen();
+
+    // Act
+    shell.run("diagnostic-tools.toggle-memory-usage", &[]);
+    shell.run_session(1_000);
+    shell.collect(|tools, context| tools.add_collection(Duration::from_millis(500), 0, context));
+
+    // Assert
+    assert_eq!(both_on[0], Some(true));
+    assert_eq!(chosen(), [Some(true), Some(false)]);
+    assert_eq!(shell.collected("/collectionCount"), 0);
+}
+
+/// Covers DIAGTOOLS-142: what the runtime does not tell is said in a bar that can be closed, comes back when more is missing, and is gone with the next
+/// session. The graphs stay as they are.
+#[test]
+fn add_runtime_problem_when_called_should_say_it_in_the_information() {
+    // Arrange
+    let shell = DiagnosticShell::new().expect("the shell opens");
+    shell.run_session(1_000);
+
+    // Act
+    shell.collect(|tools, context| tools.add_runtime_problem("Collections are missing.", context));
+
+    // Assert
+    assert_eq!(shell.window("/information"), "Collections are missing.");
+    assert_eq!(shell.collected("/runtimeProblem"), "Collections are missing.");
+    assert_eq!((shell.collected("/memory/problem"), shell.collected("/processor/problem")), (Value::Null, Value::Null));
+
+    // Act
+    shell.run("diagnostic-tools.close-information", &[]);
+    let closed = shell.window("/information");
+    shell.collect(|tools, context| tools.add_runtime_problem("Exceptions are missing.", context));
+
+    // Assert
+    assert_eq!(closed, Value::Null);
+    assert_eq!(shell.window("/information"), "Collections are missing. Exceptions are missing.");
+
+    // Act
+    shell.run_session(1_000);
+
+    // Assert
+    assert_eq!((shell.window("/information"), shell.collected("/runtimeProblem")), (Value::Null, Value::Null));
+}
+
+/// Covers DIAGTOOLS-006, DIAGTOOLS-146: while the option is off the window says so and has only the menu Select Tools, and what an earlier session collected
+/// comes back with the option.
+#[test]
+fn window_when_switched_off_should_say_so_and_hide_the_last_session() {
+    // Arrange
+    let shell = DiagnosticShell::new().expect("the shell opens");
+    shell.run_session(5_000);
+    shell.collect(DiagnosticTools::end_session);
+    let commands = || texts(&shell.window("/toolbar"), "", "command");
+    let all_commands = commands();
+
+    // Act
+    switch(&shell, false);
+
+    // Assert
+    assert!(shell.window("/message").as_str().is_some_and(|text| text.contains("switched off")), "{}", shell.window("/message"));
+    assert_eq!(shell.collected("/message"), shell.window("/message"));
+    assert_eq!((shell.window("/graphs"), shell.window("/sessionText")), (json!([]), Value::Null));
+    assert_eq!(commands(), ["diagnostic-tools.open-tools-menu"]);
+    assert!(all_commands.len() > 1, "{all_commands:?}");
+    assert!(!shell.is_enabled("diagnostic-tools.zoom-in"));
+    assert!(matches!(shell.run("diagnostic-tools.select-time", &[("start", "0"), ("end", "900")]), CommandOutcome::Failed { .. }));
+
+    // Act
+    switch(&shell, true);
+
+    // Assert
+    assert_eq!(shell.window("/message"), Value::Null);
+    assert_eq!(shell.window("/graphs").as_array().map(Vec::len), Some(3));
+}
+
+/// Covers DIAGTOOLS-006: showing the window while the option is off asks whether to switch it on, and only Yes does.
+#[test]
+fn show_diagnostic_tools_when_switched_off_should_ask_whether_to_switch_it_on() {
+    for (answer, is_on) in [("no", false), ("yes", true)] {
+        // Arrange
+        let shell = DiagnosticShell::new().expect("the shell opens");
+        switch(&shell, false);
+
+        // Act
+        shell.run("view.diagnostic-tools", &[]);
+        let question = shell.state("shell.question", "/id");
+        let while_asking = shell.context.read(|app| SettingsRegistry::get(app, &ENABLED));
+        let answered = shell.run("window.answer-question", &[("question", &question.to_string()), ("answer", answer)]);
+
+        // Assert
+        assert_eq!((while_asking, answered), (false, CommandOutcome::Completed), "{answer}: {question}");
+        assert_eq!(shell.context.read(|app| SettingsRegistry::get(app, &ENABLED)), is_on, "{answer}");
+    }
+
+    // Arrange
+    let shell = DiagnosticShell::new().expect("the shell opens");
+
+    // Act
+    shell.run("view.diagnostic-tools", &[]);
+
+    // Assert
+    assert_eq!(shell.state("shell.question", "/id"), Value::Null, "nothing is asked while it is on");
 }
 
 /// Covers DIAGTOOLS-013: a tool that a session does not have has no tab in it, beside no graph.

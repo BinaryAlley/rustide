@@ -70,12 +70,16 @@ impl ShownTab {
     }
 }
 
-/// Returns the toolbar of the window for what `tools` have collected. `open` is the open menu, whose button is drawn as open.
+/// Returns the toolbar of the window for what `tools` have collected, which has only the menu Select Tools while the collecting is switched off
+/// (DIAGTOOLS-006). `open` is the open menu, whose button is drawn as open.
 pub(crate) fn window_items(tools: &DiagnosticTools, open: Option<OpenMenu>, buttons: &MenuButtons, app: &App) -> Vec<ToolbarItem> {
     let select_tools = ToolbarButton::new(OPEN_TOOLS_MENU, "gear", command_tooltip(OPEN_TOOLS_MENU, app))
         .with_drop_down_arrow_menu(OpenMenu::Tools.rows(tools, app))
         .drop_down_open(open == Some(OpenMenu::Tools))
         .recording_bounds(Rc::clone(&buttons.tools));
+    if tools.is_switched_off() {
+        return vec![ToolbarItem::Button(select_tools)];
+    }
     let zoom = [(ZOOM_IN, "zoom-in"), (ZOOM_OUT, "zoom-out"), (RESET_VIEW, "reset-view")];
     let output = ToolbarButton::new(SHOW_OUTPUT, "file-with-arrow", command_tooltip(SHOW_OUTPUT, app));
     let mut items = vec![ToolbarItem::Button(select_tools), ToolbarItem::Separator, ToolbarItem::Button(output), ToolbarItem::Separator];

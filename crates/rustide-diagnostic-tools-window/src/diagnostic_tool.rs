@@ -1,7 +1,14 @@
-//! The [`DiagnosticTool`] type: what can be measured while a program runs, and whether the user wants it (DIAGTOOLS-013, DIAGTOOLS-136).
+//! The [`DiagnosticTool`] type: what can be measured while a program runs, and whether the user wants it (DIAGTOOLS-006, DIAGTOOLS-013, DIAGTOOLS-136).
 
 use gpui::App;
 use rustide_user_interface::{Setting, SettingsRegistry};
+
+/// Whether anything is collected at all.
+pub(crate) const ENABLED_SETTING: Setting<bool> = Setting {
+    name: "debug.diagnostic-tools",
+    default: true,
+    description: "Whether Diagnostic Tools collects the memory, the use of the processor and the events of a debugged program, from the next session on.",
+};
 
 /// Whether the use of the processor is measured.
 pub(crate) const CPU_USAGE_SETTING: Setting<bool> = Setting {
