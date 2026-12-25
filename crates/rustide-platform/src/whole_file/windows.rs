@@ -14,7 +14,8 @@ use std::{
 use windows_sys::Win32::{
     Foundation::{ERROR_SHARING_VIOLATION, GENERIC_READ, GENERIC_WRITE},
     Storage::FileSystem::{
-        DELETE, FILE_ATTRIBUTE_COMPRESSED, FILE_ATTRIBUTE_ENCRYPTED, FILE_FLAG_BACKUP_SEMANTICS, FILE_SHARE_DELETE, FILE_SHARE_READ, READ_CONTROL, WRITE_DAC,
+        DELETE, FILE_ATTRIBUTE_COMPRESSED, FILE_ATTRIBUTE_ENCRYPTED, FILE_FLAG_BACKUP_SEMANTICS, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+        READ_CONTROL, WRITE_DAC,
     },
 };
 
@@ -82,6 +83,29 @@ pub(crate) fn open_if_unused(path: &Path) -> io::Result<Option<File>> {
         Err(error) if error.raw_os_error().map(i32::cast_unsigned) == Some(ERROR_SHARING_VIOLATION) => Ok(None),
         Err(error) => Err(error),
     }
+}
+
+/// Opens the file at `path`, which is created when it is missing, to lock it. Nobody can delete or rename it, or the folder that it is in, while the result
+/// lives. Returns `None` when somebody has it open in a way that does not allow that, such as to delete it.
+///
+/// # Errors
+///
+/// Returns the error of the operating system when the file cannot be opened for another reason.
+pub(crate) fn open_lock_file(path: &Path) -> io::Result<Option<File>> {
+    match File::options().read(true).write(true).create(true).truncate(false).share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE).open(path) {
+        Ok(file) => Ok(Some(file)),
+        Err(error) if error.raw_os_error().map(i32::cast_unsigned) == Some(ERROR_SHARING_VIOLATION) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// Returns whether `_file`, which [`open_lock_file`] has opened, is the one at `path`. It is as long as there is one, because nobody can delete it.
+///
+/// # Errors
+///
+/// Returns the error of the operating system when nobody can tell.
+pub(crate) fn is_at(_file: &File, path: &Path) -> io::Result<bool> {
+    path.try_exists()
 }
 
 /// Returns whether Windows treats files made in `folder` and in `other_folder` the same: it compresses or encrypts both or neither. Their access rights may

@@ -27,6 +27,12 @@ impl TextEncoding {
         CodePage::of_number(number).map_or(Self::Utf8, Self::CodePage)
     }
 
+    /// Returns the encoding whose [`Self::name`] is `name`, or `None` when there is none.
+    pub fn of_name(name: &str) -> Option<Self> {
+        let marked = [Self::Utf8, Self::Utf8WithByteOrderMark, Self::Utf16LittleEndian, Self::Utf16BigEndian];
+        marked.into_iter().chain(CodePage::of_label(name).map(Self::CodePage)).find(|encoding| encoding.name() == name)
+    }
+
     /// Returns the name editors show for it.
     pub fn name(self) -> &'static str {
         match self {

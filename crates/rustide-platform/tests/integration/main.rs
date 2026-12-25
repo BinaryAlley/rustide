@@ -12,6 +12,7 @@ mod file_bytes;
 mod folder_watch;
 mod free_memory;
 mod free_space;
+mod held_folder;
 mod hidden_folder;
 mod local_connection;
 mod local_state_folder;

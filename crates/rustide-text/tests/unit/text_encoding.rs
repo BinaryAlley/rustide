@@ -66,6 +66,33 @@ fn name_when_called_should_name_each_encoding() {
     assert_eq!(names, ["UTF-8", "UTF-8 with BOM", "UTF-16 LE", "UTF-16 BE"]);
 }
 
+/// Covers RECOVER-005: what was kept with a name comes back in the same encoding.
+#[test]
+fn of_name_when_given_the_name_of_an_encoding_should_return_that_encoding() {
+    // Arrange
+    let code_pages = [874, 932, 936, 949, 950, 1250, 1251, 1252, 1253, 1254, 1255, 1256, 1257, 1258].map(TextEncoding::of_code_page);
+    let others = [TextEncoding::Utf8, TextEncoding::Utf8WithByteOrderMark, TextEncoding::Utf16LittleEndian, TextEncoding::Utf16BigEndian];
+
+    for encoding in others.into_iter().chain(code_pages) {
+        // Act
+        let found = TextEncoding::of_name(encoding.name());
+
+        // Assert
+        assert_eq!(found, Some(encoding), "{}", encoding.name());
+    }
+}
+
+#[test]
+fn of_name_when_the_name_is_unknown_should_return_nothing() {
+    for name in ["", "utf-8", "UTF-8 ", "windows-9999", "UTF-16", "\0"] {
+        // Act
+        let found = TextEncoding::of_name(name);
+
+        // Assert
+        assert_eq!(found, None, "{name:?}");
+    }
+}
+
 /// Covers ENCODING-030.
 #[test]
 fn of_code_page_when_the_number_is_known_should_name_that_encoding_and_else_be_utf8() {

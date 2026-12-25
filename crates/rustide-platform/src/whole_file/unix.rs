@@ -126,12 +126,21 @@ pub(crate) fn give_rights_of_folder(temporary: &Path, folder: &Path) -> io::Resu
     if wanted.permissions().mode() & GIVES_GROUP != 0 { chown(temporary, None, Some(wanted.gid())) } else { Ok(()) }
 }
 
+/// Opens the file at `path`, which is created when it is missing, to lock it. Unlike on Windows there is always a file or an error.
+///
+/// # Errors
+///
+/// Returns the error of the operating system when the file cannot be opened.
+pub(crate) fn open_lock_file(path: &Path) -> io::Result<Option<File>> {
+    File::options().read(true).write(true).create(true).truncate(false).open(path).map(Some)
+}
+
 /// Returns whether `file` is the one at `path`.
 ///
 /// # Errors
 ///
 /// Returns the error of the operating system when nobody can tell.
-fn is_at(file: &File, path: &Path) -> io::Result<bool> {
+pub(crate) fn is_at(file: &File, path: &Path) -> io::Result<bool> {
     let known = file.metadata()?;
     match fs::metadata(path) {
         Ok(found) => Ok((found.dev(), found.ino()) == (known.dev(), known.ino())),
