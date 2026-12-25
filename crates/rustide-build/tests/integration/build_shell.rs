@@ -334,9 +334,18 @@ impl BuildShell {
         list(&self.state("output.text"), "lines").iter().filter_map(|line| line.get("text")?.as_str().map(str::to_owned)).collect()
     }
 
-    /// Returns severity, description, project, file and line of each entry of the Error List.
+    /// Returns severity, description, project, file and line of each entry of the Error List, read in as many parts as it takes (LONGSTATE-012).
     pub(crate) fn entries(&self) -> Vec<Value> {
-        let entries = list(&self.state("error-list.entries"), "entries");
+        let mut entries = Vec::new();
+        loop {
+            let part = StatePart::new(Some(entries.len()), Some(StatePart::MAXIMUM_COUNT));
+            let state = self.context.read(|app| StateRegistry::read_part(app, "error-list.entries", part)).unwrap_or_default();
+            let next = list(&state, "entries");
+            if next.is_empty() {
+                break;
+            }
+            entries.extend(next);
+        }
         entries.iter().map(|entry| ["severity", "description", "project", "file", "line"].map(|name| field(entry, name)).into_iter().collect()).collect()
     }
 
