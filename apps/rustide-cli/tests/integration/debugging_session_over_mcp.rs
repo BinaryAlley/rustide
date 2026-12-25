@@ -383,12 +383,12 @@ fn serve_mcp_when_a_session_is_paused_should_let_an_agent_run_to_a_place_force_i
 
 /// Covers DEBUGRUN-028 with QUESTION-061, QUESTION-062 and MCPOPTIONS-043 through MCP (AGENTS.md rules 61 and 62): an agent reads in `shell.question` the
 /// question that closing during a session opens, and answers it with the tool of the answer. Before an exit, Stop Debugging is refused to an agent that
-/// has Run Programs but not Exit Rustide, the refusal names only what is missing, and Cancel leaves the session as it is. Before the solution closes, Stop
-/// Debugging ends the session with its program, and the solution closes.
+/// has Run Programs and Open Solutions but not Exit Rustide, the refusal names only what is missing, and Cancel leaves the session as it is. Before the
+/// solution closes, Stop Debugging ends the session with its program, and the solution closes.
 #[test]
 fn serve_mcp_when_closing_during_a_session_asks_should_let_an_agent_read_the_question_and_answer_it() {
     // Arrange
-    let agent = DebuggingAgent::with_run_programs_on().expect("the agent can be set up");
+    let agent = DebuggingAgent::with_permissions_on(&[RUN_PROGRAMS_SETTING, "mcp.allow-open-solutions"]).expect("the agent can be set up");
     let (_, program) = agent.start_debugging().expect("the session starts");
 
     // Act
@@ -418,7 +418,7 @@ fn serve_mcp_when_closing_during_a_session_asks_should_let_an_agent_read_the_que
     assert_eq!((after_cancel.0.get("id"), after_cancel.1.get("state")), (Some(&Value::Null), Some(&json!("running"))), "{after_cancel:?}");
     assert!(matches!(closing, CommandOutcome::Asked { .. }), "{closing:?}");
     assert_eq!(fields(&before_closing, &["kind", "causedBy"]), [json!("debug.stop-before-closing"), json!("user")], "{before_closing}");
-    assert_eq!(can_agent_give(&before_closing), [Some(json!(true)), Some(json!(true))], "Run Programs is on: {before_closing}");
+    assert_eq!(can_agent_give(&before_closing), [Some(json!(true)), Some(json!(true))], "Run Programs and Open Solutions are on: {before_closing}");
     assert_eq!((stopping.0.get("kind"), stopping.1), (Some(&json!("completed")), false), "{stopping:?}");
     assert!(has_ended, "the session ends: {ended}");
     assert_eq!((ended.pointer("/lastEnd/startNumber"), ended.pointer("/lastEnd/how")), (Some(&json!(1)), Some(&json!("stopped"))), "{ended}");

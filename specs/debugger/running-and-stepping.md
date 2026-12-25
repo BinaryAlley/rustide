@@ -320,7 +320,8 @@ The stages are shared by the three specs of this folder.
   debugged and that going on ends the session and the program, and its answers are Stop Debugging, the default, and
   Cancel, the way out. Stop Debugging ends the session as DEBUGRUN-022 does and then goes on with what was asked for,
   which may ask about unsaved changes next (EDITOR-121). Cancel leaves everything as it is. An agent may answer Stop
-  Debugging only with Run Programs (DEBUGRUN-078), and before an exit only with Exit Rustide as well (EXITING-020).
+  Debugging only with Run Programs (DEBUGRUN-078), and with the permission for what follows as well: Open Solutions
+  before the solution closes (RECENTSLN-012, QUESTION-062), and Exit Rustide before an exit (EXITING-020).
   Nothing is asked while a debugger is still being started and there is no session yet (DEBUGRUN-076), or when Rustide
   ends in a way that asks nothing (EXITING-014, EXITING-021), or when the solution of the session is closed in another
   way, which no command does (DEBUGRUN-080): then the debugger and the program are ended with what closes, as by Stop

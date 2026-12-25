@@ -1058,7 +1058,7 @@ const QUESTIONS: &[(&str, DecidedAnswers)] = &[
     ("containers.remove-container", Some(&[("remove", &[&REMOVE_CONTAINERS_AND_IMAGES]), ("cancel", &[])])),
     ("containers.remove-image", Some(&[("remove", &[&REMOVE_CONTAINERS_AND_IMAGES]), ("cancel", &[])])),
     ("debug.delete-all-breakpoints", None),
-    ("debug.stop-before-closing", Some(&[("stop", &[&RUN_PROGRAMS]), ("cancel", &[])])),
+    ("debug.stop-before-closing", Some(&[("stop", &[&RUN_PROGRAMS, &OPEN_SOLUTIONS]), ("cancel", &[])])),
     ("debug.stop-before-exit", Some(&[("stop", &[&RUN_PROGRAMS, &EXIT_RUSTIDE]), ("cancel", &[])])),
     ("diagnostic-tools.switch-on", Some(&[("yes", &[]), ("no", &[])])),
     ("documents.changed-on-disk", Some(&[("load", &[&DISCARD_UNSAVED_WORK]), ("keep", &[])])),

@@ -62,9 +62,10 @@ Each requirement names its source: **observed** or **decision**.
   - **What follows from an answer counts** (QUESTION-062). Every answer after which the solution closes needs Open Solutions, whoever asked for the
     closing or the opening: "Save" and "Don't Save", and in the second question, about files that another program has changed (OUTSIDE-040), "Save My
     Version" and "Load from Disk". It is needed beside what the answer needs by itself: Discard Unsaved Work for "Don't Save" and "Load from Disk", Delete
-    Files for "Save My Version". Cancel needs nothing. Without the permission the answer is refused, nothing is saved or closed, and the question stays.
+    Files for "Save My Version". So does "Stop Debugging" at the question before the solution closes during a session (DEBUGRUN-028), beside Run
+    Programs, also when unsaved changes are asked about after it. Cancel needs nothing. Without the permission the answer is refused, nothing is saved or closed, and the question stays.
   - The state `shell.question` lists these permissions at the answers, and says of each whether an agent may give it now (QUESTION-060). So both questions
-    are kinds of their own: `documents.save-changes-before-closing-solution` and `documents.save-over-changes-before-closing-solution`.
+    about files are kinds of their own: `documents.save-changes-before-closing-solution` and `documents.save-over-changes-before-closing-solution`.
   - "Close" in the question about what documents keep nowhere else (MEMPROF-100) needs Open Solutions as well when the solution closes after it, beside
     Delete Files. That question is no kind of its own there, so the state lists only Delete Files, and the refusal names Open Solutions.
   - When Open Solutions or MCP is switched off after the agent's answer, while the files are being written, nothing closes, and the status bar says why

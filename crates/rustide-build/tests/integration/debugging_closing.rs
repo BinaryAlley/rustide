@@ -116,13 +116,13 @@ fn is_program_left_running(program: Option<&FakeDebuggedProgram>) -> bool {
 
 /// Covers DEBUGRUN-028, QUESTION-060 and QUESTION-064: during a session, File > Close Solution and File > Exit do not go on. Each asks, with a question of
 /// its own kind whose title is "Rustide" and which names the program. The answers are Stop Debugging, the default, which an agent may give only with Run
-/// Programs, and before an exit only with Exit Rustide as well, and Cancel, the way out, which needs nothing. Nothing has been done yet: the session goes on,
-/// the debugger was asked nothing, the solution is open and Rustide is not exiting.
+/// Programs and with what follows, Open Solutions or Exit Rustide, and Cancel, the way out, which needs nothing. Nothing has been done yet: the session goes
+/// on, the debugger was asked nothing, the solution is open and Rustide is not exiting.
 #[test]
 fn closing_commands_when_there_is_a_session_should_ask_whether_to_stop_debugging_and_do_nothing_yet() {
     // Arrange
     let cases: [(&'static str, &str, &[&str]); 2] =
-        [(CLOSE_SOLUTION, STOP_BEFORE_CLOSING, &[RUN_PROGRAMS.name]), (EXIT, STOP_BEFORE_EXIT, &[RUN_PROGRAMS.name, EXIT_RUSTIDE.name])];
+        [(CLOSE_SOLUTION, STOP_BEFORE_CLOSING, &[RUN_PROGRAMS.name, OPEN_SOLUTIONS.name]), (EXIT, STOP_BEFORE_EXIT, &[RUN_PROGRAMS.name, EXIT_RUSTIDE.name])];
 
     for (command, kind, stop_needs) in cases {
         for state in ["starting", "running", "paused"] {
@@ -147,15 +147,18 @@ fn closing_commands_when_there_is_a_session_should_ask_whether_to_stop_debugging
     }
 }
 
-/// Covers DEBUGRUN-028, DEBUGRUN-078, EXITING-020, QUESTION-062 and MCPOPTIONS-043: an agent that answers Stop Debugging without Run Programs, or before an
-/// exit without Run Programs and Exit Rustide both, is refused, whoever caused the question, and the refusal names what is missing. The question stays
-/// open, the session goes on, the debugger is asked nothing, nothing closes, and no permission is on afterwards.
+/// Covers DEBUGRUN-028, DEBUGRUN-078, EXITING-020, RECENTSLN-012, QUESTION-062 and MCPOPTIONS-043: an agent that answers Stop Debugging without Run
+/// Programs, or without what follows needs, Open Solutions before the solution closes and Exit Rustide before an exit, is refused, whoever caused the question,
+/// and the refusal names what is missing. The question stays open, the session goes on, the debugger is asked nothing, nothing closes, and no permission is on
+/// afterwards.
 #[test]
 fn answer_question_when_an_agent_answers_stop_debugging_without_what_it_needs_should_be_refused_and_change_nothing() {
     // Arrange
-    let cases: [(&'static str, bool, &[&'static str], &[&str]); 7] = [
-        (CLOSE_SOLUTION, false, &[], &[RUN_PROGRAMS.name]),
+    let cases: [(&'static str, bool, &[&'static str], &[&str]); 9] = [
+        (CLOSE_SOLUTION, false, &[], &[RUN_PROGRAMS.name, OPEN_SOLUTIONS.name]),
         (CLOSE_SOLUTION, false, &[OPEN_SOLUTIONS.name, EXIT_RUSTIDE.name], &[RUN_PROGRAMS.name]),
+        (CLOSE_SOLUTION, false, &[RUN_PROGRAMS.name], &[OPEN_SOLUTIONS.name]),
+        (CLOSE_SOLUTION, false, &[RUN_PROGRAMS.name, EXIT_RUSTIDE.name], &[OPEN_SOLUTIONS.name]),
         (CLOSE_SOLUTION, true, &[OPEN_SOLUTIONS.name], &[RUN_PROGRAMS.name]),
         (EXIT, false, &[], &[RUN_PROGRAMS.name, EXIT_RUSTIDE.name]),
         (EXIT, false, &[RUN_PROGRAMS.name], &[EXIT_RUSTIDE.name]),
@@ -212,15 +215,19 @@ fn answer_question_when_an_agent_answers_cancel_should_need_nothing_and_leave_ev
     }
 }
 
-/// Covers DEBUGRUN-028, DEBUGRUN-022 and EXITING-020: Stop Debugging ends the session and then goes on with what was asked for, for a person and for an
-/// agent that has what the answer needs: Run Programs before the solution closes, and Exit Rustide as well before Rustide exits. The session tells that it
-/// was stopped, the debugger was never asked to leave the program running and is gone, the question is gone, and the solution has closed or Rustide has
-/// exited. No permission is on afterwards.
+/// Covers DEBUGRUN-028, DEBUGRUN-022, EXITING-020 and RECENTSLN-012: Stop Debugging ends the session and then goes on with what was asked for, for a person and
+/// for an agent that has what the answer needs: Run Programs, and Open Solutions before the solution closes or Exit Rustide before Rustide exits. The session
+/// tells that it was stopped, the debugger was never asked to leave the program running and is gone, the question is gone, and the solution has closed or
+/// Rustide has exited. No permission is on afterwards.
 #[test]
 fn answer_question_when_stop_debugging_is_answered_with_what_it_needs_should_end_the_session_and_go_on() {
     // Arrange
-    let cases: [(&'static str, Option<&[&'static str]>); 4] =
-        [(CLOSE_SOLUTION, None), (CLOSE_SOLUTION, Some(&[RUN_PROGRAMS.name])), (EXIT, None), (EXIT, Some(&[RUN_PROGRAMS.name, EXIT_RUSTIDE.name]))];
+    let cases: [(&'static str, Option<&[&'static str]>); 4] = [
+        (CLOSE_SOLUTION, None),
+        (CLOSE_SOLUTION, Some(&[RUN_PROGRAMS.name, OPEN_SOLUTIONS.name])),
+        (EXIT, None),
+        (EXIT, Some(&[RUN_PROGRAMS.name, EXIT_RUSTIDE.name])),
+    ];
 
     for (command, agent_with) in cases {
         let case = format!("{command}, answered by an agent with: {agent_with:?}");
