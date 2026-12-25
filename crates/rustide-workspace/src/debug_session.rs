@@ -80,8 +80,8 @@ pub struct DebugSession {
     pause_without_thread: Option<u64>,
     /// The length of the first message of the debugger that was too long and was left out, once the session has told of it (DEBUGRUN-026).
     left_out_length: Option<u64>,
-    /// The exception that the program paused at, once the debugger has told of it.
-    exception: Option<Box<ThrownException>>,
+    /// The exception that the program paused at, or why the debugger did not tell it, once it has answered.
+    exception: Option<Result<Box<ThrownException>, String>>,
     /// The last exception that the program paused at and nothing handles, as far as the debugger told, also once the program has run on.
     unhandled_exception: Option<UnhandledException>,
     /// The breakpoints of each source file that has any, by the file's path.
@@ -246,7 +246,13 @@ impl DebugSession {
     /// Returns the exception that the program paused at (DEBUGRUN-060, DEBUGRUN-072): `None` while the program is not paused at one, and until the
     /// debugger has told of it.
     pub fn exception(&self) -> Option<&ThrownException> {
-        self.exception.as_deref()
+        self.exception.as_ref()?.as_deref().ok()
+    }
+
+    /// Returns, as a sentence for the user, why the exception that the program paused at is not known (DEBUGRUN-125): `None` while the program is not paused
+    /// at one, until the debugger has answered, and when it has told of it.
+    pub fn untold_exception(&self) -> Option<&str> {
+        self.exception.as_ref()?.as_ref().err().map(String::as_str)
     }
 
     /// Returns the exception that the program paused at and nothing handles (DEBUGRUN-063). It stays known when the program runs on, which then ends by it, and
@@ -421,7 +427,11 @@ impl DebugSession {
             Err(DebugAdapterError::RequestRefused { message, .. }) => self.take_refusal(purpose, &message, &mut step),
             // One long text in a variable is enough for such an answer, so it ends no more than a refusal does (DEBUGRUN-026).
             Err(DebugAdapterError::MessageTooLarge { length, .. }) => {
-                self.take_refusal(purpose, &format!("its answer of {length} bytes was too long"), &mut step);
+                if let AnswerPurpose::DescribingException { pause_count } = purpose {
+                    self.leave_exception_untold(pause_count, "The text of the exception is too long to show.".to_owned(), &mut step);
+                } else {
+                    self.take_refusal(purpose, &format!("its answer of {length} bytes was too long"), &mut step);
+                }
             }
             // The session wanted the answer no longer, so nothing follows from its absence (DEBUGRUN-027).
             Err(DebugAdapterError::RequestCancelled) => {}
@@ -752,7 +762,7 @@ impl DebugSession {
                     && let AdapterResponse::Exception(thrown) = response
                 {
                     self.unhandled_exception = UnhandledException::of(&thrown);
-                    self.exception = Some(thrown);
+                    self.exception = Some(Ok(thrown));
                     step.events.push(DebugSessionEvent::ExceptionChanged);
                 }
             }
@@ -882,8 +892,11 @@ impl DebugSession {
                 let frames = PausedFrames::Refused { reason: format!("The debugger could not list the frames: {message}") };
                 self.take_frames(pause_count, frames, step);
             }
+            AnswerPurpose::DescribingException { pause_count } => {
+                self.leave_exception_untold(pause_count, format!("The debugger did not tell the exception: {message}"), step);
+            }
             // How far a step has come is not known then, which counts only when a breakpoint interrupts it.
-            AnswerPurpose::DescribingException { .. } | AnswerPurpose::CountingCalls { .. } => {}
+            AnswerPurpose::CountingCalls { .. } => {}
             AnswerPurpose::Deciding { decision } => self.take_decision_answer(decision, Err(message), step),
             AnswerPurpose::ListingScopes { pause_count, frame_id } => {
                 if self.is_of_this_pause(pause_count) {
@@ -906,6 +919,14 @@ impl DebugSession {
             AnswerPurpose::SettingExceptionBreaks => {
                 step.events.push(DebugSessionEvent::CommandRefused { reason: format!("The debugger did not take the exceptions to pause at: {message}") });
             }
+        }
+    }
+
+    /// Keeps `reason` as why the exception that the program is paused at is not known, when the pause `pause_count` is the present one (DEBUGRUN-125).
+    fn leave_exception_untold(&mut self, pause_count: u64, reason: String, step: &mut DebugSessionStep) {
+        if self.is_of_this_pause(pause_count) {
+            self.exception = Some(Err(reason));
+            step.events.push(DebugSessionEvent::ExceptionChanged);
         }
     }
 
@@ -1052,9 +1073,16 @@ impl DebugSession {
         if reason == PauseReason::Exception {
             self.unhandled_exception = Some(UnhandledException::default());
         }
-        if let (PauseReason::Exception, Some(throwing_thread)) = (reason, thread_id) {
-            let purpose = AnswerPurpose::DescribingException { pause_count: self.pause_count };
-            self.ask_about_pause(AdapterRequest::ExceptionInfo { thread_id: throwing_thread }, purpose, step);
+        match (reason, thread_id) {
+            (PauseReason::Exception, Some(throwing_thread)) => {
+                let purpose = AnswerPurpose::DescribingException { pause_count: self.pause_count };
+                self.ask_about_pause(AdapterRequest::ExceptionInfo { thread_id: throwing_thread }, purpose, step);
+            }
+            (PauseReason::Exception, None) => {
+                let reason = "The debugger did not say which thread paused, so the exception is not known.".to_owned();
+                self.leave_exception_untold(self.pause_count, reason, step);
+            }
+            (PauseReason::Step | PauseReason::Breakpoint | PauseReason::Requested | PauseReason::Entry | PauseReason::Unknown, _) => {}
         }
     }
 

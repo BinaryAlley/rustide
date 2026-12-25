@@ -1849,6 +1849,38 @@ fn handle_answer_when_the_exception_is_refused_or_of_an_earlier_pause_should_kno
     assert!(!late.events.contains(&DebugSessionEvent::ExceptionChanged), "events: {:?}", late.events);
 }
 
+/// Covers DEBUGRUN-125 with AGENTS.md rule 30: when the debugger does not tell the exception that the program is paused at, the session says why until the
+/// program runs on: the answer was too long, the debugger refused, or it did not say which thread paused.
+#[test]
+fn untold_exception_when_the_debugger_does_not_tell_it_should_say_why_until_the_program_runs_on() {
+    // Arrange
+    let too_long = "a".repeat(usize::try_from(MAXIMUM_MESSAGE_LENGTH).unwrap_or(usize::MAX));
+    let cases = [
+        (Some(MAIN_THREAD), Some(too_long.as_str()), "The text of the exception is too long to show."),
+        (Some(MAIN_THREAD), Some("no such\r\nthread"), "The debugger did not tell the exception: no such thread"),
+        (None, None, "The debugger did not say which thread paused, so the exception is not known."),
+    ];
+
+    for (thread_id, refusal, expected) in cases {
+        let mut played = PlayedSession::start_running().expect("the program runs");
+        let before = played.session.untold_exception().map(ToOwned::to_owned);
+        played.report(paused(PauseReason::Exception, thread_id));
+        played.list_frames(&json!([])).expect("the session asks for the frames of the thread that it knows");
+
+        // Act
+        let refused = refusal.map(|words| played.refuse_next(words));
+        let while_paused = played.session.untold_exception().map(ToOwned::to_owned);
+        let events_while_paused = played.events.clone();
+        played.report(DebugAdapterEvent::Resumed { thread_id: Some(MAIN_THREAD) });
+
+        // Assert
+        assert_eq!((before, refused.is_some_and(|request| request.is_none())), (None, false), "{expected}");
+        assert_eq!((while_paused.as_deref(), known_exception(&played)), (Some(expected), None));
+        assert!(events_while_paused.contains(&DebugSessionEvent::ExceptionChanged), "{expected}: {events_while_paused:?}");
+        assert_eq!((played.session.untold_exception(), played.events.last()), (None, Some(&DebugSessionEvent::ExceptionChanged)), "{expected}");
+    }
+}
+
 /// Covers DEBUGRUN-027: what was asked about a pause is no longer wanted once the pause is over, whether the program runs on or has paused anew. Each
 /// request about it that still waits is cancelled at the debugger, by its number, and nothing follows from it in the session.
 #[test]

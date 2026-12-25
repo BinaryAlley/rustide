@@ -1,12 +1,12 @@
 //! End-to-end tests of the exceptions that the user chose to pause at, with the real debugger and the .NET SDK (specs/debugger/running-and-stepping.md,
-//! DEBUGRUN-065 and DEBUGRUN-067). They need what the tests in `real_debugger.rs` need.
+//! DEBUGRUN-065, DEBUGRUN-067 and DEBUGRUN-125). They need what the tests in `real_debugger.rs` need.
 
 use std::path::Path;
 
 use rustide_debug_adapter::{
-    DebugAdapterClient, DebugAdapterLaunchOptions, ExceptionBreakMode, ExceptionBreaks, ExceptionSelection, fixtures::FakeDebugAdapter,
+    DebugAdapterClient, DebugAdapterLaunchOptions, ExceptionBreakMode, ExceptionBreaks, ExceptionSelection, PauseReason, fixtures::FakeDebugAdapter,
 };
-use rustide_workspace::{DebugSession, DebugSessionState};
+use rustide_workspace::{DebugSession, DebugSessionEnd, DebugSessionState, PausedFrames};
 use tempfile::TempDir;
 
 use crate::{
@@ -145,6 +145,45 @@ fn set_exception_breaks_when_the_choice_changes_during_a_real_session_should_fol
     let names = |pauses: Pauses| pauses.into_iter().map(|(name, _)| name).collect::<Vec<_>>();
     assert_eq!(names(no_longer), ["Shop.App.CartException"]);
     assert_eq!(names(another), ["Shop.App.CartException", "System.FormatException"]);
+}
+
+/// A program that ends by an exception whose text alone makes the debugger's answer longer than 16 MiB.
+const LONG_TEXT_PROGRAM: &str = "namespace Shop.App;
+
+internal static class Program
+{
+    private static int Main(string[] arguments)
+    {
+        throw new System.InvalidOperationException(new string('a', 17000000));
+    }
+}
+";
+
+/// Covers DEBUGRUN-125 and DEBUGRUN-026 with the debugger that Rustide ships: an exception with a text of 17,000,000 letters that nothing handles pauses the
+/// program as every other does. The session says that the text is too long to show, and the program runs on to its end, of which no exit code 0 is told
+/// (DEBUGRUN-063).
+#[test]
+fn session_when_the_text_of_an_exception_of_a_real_program_is_very_long_should_say_so_and_go_on() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("there is a folder");
+    let (_, assembly) = build_program_of(LONG_TEXT_PROGRAM, folder.path()).expect("the program is built");
+    let client = DebugAdapterClient::start(DebugAdapterLaunchOptions::from_environment());
+
+    // Act
+    let mut driven = DrivenSession::start(FakeDebugAdapter::default(), client, launch_of(folder.path(), &assembly, &[]));
+    let has_ended = |session: &DebugSession| matches!(session.state(), DebugSessionState::Ended(_));
+    driven.drive_until(|session| has_ended(session) || (session.untold_exception().is_some() && matches!(session.frames(), PausedFrames::Listed { .. })));
+    let is_at_an_exception = matches!(driven.session.state(), DebugSessionState::Paused { reason: PauseReason::Exception, .. });
+    let untold = driven.session.untold_exception().map(ToOwned::to_owned);
+    let resuming = driven.session.resume().map(|step| driven.take(step));
+    driven.drive_until(has_ended);
+    let end = driven.session.state().clone();
+    let is_gone = driven.wait_until_debugger_is_gone();
+
+    // Assert
+    assert_eq!((is_at_an_exception, untold.as_deref()), (true, Some("The text of the exception is too long to show.")));
+    assert_eq!((resuming, is_gone), (Ok(()), true));
+    assert_eq!(end, DebugSessionState::Ended(DebugSessionEnd::Exited { exit_code: None }));
 }
 
 /// Covers DEBUGRUN-067 with the debugger that Rustide ships: an exception that only the framework handles pauses the program, unless its type is one to go on
