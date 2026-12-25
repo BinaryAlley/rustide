@@ -53,7 +53,7 @@ fn go_to_source_when_an_agent_asks_should_open_only_files_of_its_folders() {
         // Arrange
         let (shell, _program) = DebugLimitsShell::paused_at(place, line, "breakpoint").expect("the program pauses");
         let events = shell.state_for(AGENT, EVENTS);
-        let number = events.get("events").and_then(|all| all.get(0)).and_then(|event| event.get("id")).map(Value::to_string).unwrap_or_default();
+        let number = events.get("events").and_then(|all| all.get(0)).and_then(|event| event.get("id")).map_or_default(Value::to_string);
 
         // Act
         let selected = shell.run_as_an_agent(&[], "diagnostic-tools.select-event", &[("event", &number)]);
@@ -85,7 +85,7 @@ fn answer_question_when_an_agent_shows_the_window_while_it_is_off_should_switch_
 
     // Act
     let shown = shell.run_as_an_agent(&[], "view.diagnostic-tools", &[]);
-    let number = shell.state_for(AGENT, "shell.question").get("id").map(Value::to_string).unwrap_or_default();
+    let number = shell.state_for(AGENT, "shell.question").get("id").map_or_default(Value::to_string);
     let answered = shell.run_as_an_agent(&[], "window.answer-question", &[("question", &number), ("answer", "yes")]);
 
     // Assert

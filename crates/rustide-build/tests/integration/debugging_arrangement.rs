@@ -98,13 +98,13 @@ fn diagnostic_tools_when_sessions_begin_should_open_until_the_user_closes_it() {
         // Act
         let _program = debugging.start_running().expect("the program runs");
         let during = is_open(shell, DIAGNOSTIC_TOOLS);
-        let changed = change();
+        let outcome = change();
         shell.run(STOP_DEBUGGING);
         let has_ended = debugging.wait_for_session("stopped");
 
         // Assert
         assert!(has_ended, "{session}: the session goes on: {}", debugging.session());
-        assert_eq!(changed, CommandOutcome::Completed, "{session}");
+        assert_eq!(outcome, CommandOutcome::Completed, "{session}");
         assert_eq!((before, during, is_open(shell, DIAGNOSTIC_TOOLS)), (false, expected, false), "{session}");
     }
 }
