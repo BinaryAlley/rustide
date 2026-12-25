@@ -694,6 +694,9 @@ impl DebugService {
                 self.write(OutputLineKind::BuildMessage, format!("Loaded {}.{status}", in_one_line(&path)));
             }
             DebugSessionEvent::ThreadEnded { thread_id } => self.write(OutputLineKind::BuildMessage, format!("Thread {thread_id} has ended.")),
+            DebugSessionEvent::MessageLeftOut { length } => {
+                self.write(OutputLineKind::Warning, format!("A message of the debugger was too long ({length} bytes) and was left out."));
+            }
             DebugSessionEvent::ExceptionChanged => self.write_exception(),
             DebugSessionEvent::CommandRefused { reason } => StatusMessage::set(context, reason),
             DebugSessionEvent::BreakpointMessage { text } => self.write(OutputLineKind::BuildText, text),

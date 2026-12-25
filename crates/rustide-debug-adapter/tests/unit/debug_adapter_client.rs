@@ -19,7 +19,7 @@ use serde_json::json;
 
 use crate::{
     ANSWER_TIME_LIMIT, AdapterConnection, AdapterRequest, AdapterResponse, DebugAdapterClient, DebugAdapterError, DebugAdapterEvent, DebugAdapterLaunchOptions,
-    DebuggedThread, DebuggedThreadId, PauseReason, START_TIME_LIMIT,
+    DebuggedThread, DebuggedThreadId, MAXIMUM_MESSAGE_LENGTH, PauseReason, START_TIME_LIMIT,
     adapter_connection::end_adapter,
     fixtures::{FakeDebugAdapter, ReceivedMessage},
 };
@@ -62,6 +62,11 @@ fn waiting_program(signs: &Arc<ProgramSigns>) -> Result<AdapterConnection, Debug
         return Err(start_failed(&error));
     }
     Ok(AdapterConnection { reader: Box::new(BufReader::new(stdout)), writer: Box::new(stdin), process: Some(process) })
+}
+
+/// Returns a text that alone makes a message too long to be kept.
+fn too_long_text() -> String {
+    "a".repeat(usize::try_from(MAXIMUM_MESSAGE_LENGTH).unwrap_or(usize::MAX))
 }
 
 /// Returns what starts a debugger of `fake_adapter` once a word comes from the sender that is returned with it, and not before, as a start that takes long.
@@ -462,6 +467,54 @@ fn cancel_when_the_debugger_answers_all_the_same_should_begin_anew_once_with_the
     let [Some(before), Some(after_the_first), Some(after_the_second)] = deadlines.as_slice() else { panic!("the request does not wait: {deadlines:?}") };
     assert!(after_the_first > before, "the late answer did not count: {deadlines:?}");
     assert_eq!(after_the_second, after_the_first, "a second answer to the same request counted");
+}
+
+/// Covers DEBUGRUN-026 and DEBUGRUN-027: an answer that is too long counts as the answer to its cancelled request, so the time of those behind it begins anew
+/// and nothing is kept of the request.
+#[test]
+fn cancel_when_the_late_answer_is_too_long_should_forget_the_request_and_begin_anew_with_the_time_of_later_ones() {
+    // Arrange
+    let fake_adapter = FakeDebugAdapter::default();
+    let client = fake_adapter.client();
+    let deadline_of = |sequence: u64| client.state.lock().waiting.get(&sequence).and_then(|waiting| waiting.deadline);
+    let slow = client.request(AdapterRequest::Threads);
+    let waiting = client.request(AdapterRequest::Threads);
+    let marker = client.request(AdapterRequest::Threads);
+    let mut process = fake_adapter.next_start().expect("the client starts the debugger");
+    let has_cancelled = client.cancel(slow.sequence());
+    let received = (0..4).filter_map(|_| process.receive_request()).count();
+    let before = (deadline_of(waiting.sequence()), client.state.lock().cancelled.len());
+
+    // Act
+    process.refuse(slow.sequence(), "threads", &too_long_text()).expect("the client reads");
+    process.respond(marker.sequence(), "threads", &json!({"threads": []})).expect("the client reads");
+    let marker_answer = fake_adapter.wait_for(marker);
+
+    // Assert
+    let after = (deadline_of(waiting.sequence()), client.state.lock().cancelled.len());
+    assert_eq!((has_cancelled, received), (true, 4));
+    assert_eq!(marker_answer, Some(Ok(AdapterResponse::Threads(Vec::new()))));
+    assert!(before.0.is_some() && after.0 > before.0, "the late answer did not count: {before:?}, {after:?}");
+    assert_eq!((before.1, after.1), (1, 0));
+}
+
+/// Covers DEBUGRUN-026: an event that is too long is told as left out, with its length, in its place among the others.
+#[test]
+fn events_when_an_event_is_too_long_should_report_that_it_was_left_out() {
+    // Arrange
+    let fake_adapter = FakeDebugAdapter::default();
+    let client = fake_adapter.client();
+    let events = client.events();
+    let mut process = fake_adapter.next_start().expect("the client starts the debugger");
+
+    // Act
+    process.send_event("output", &json!({"category": "stdout", "output": too_long_text()})).expect("the client reads");
+    process.send_event("initialized", &json!({})).expect("the client reads");
+
+    // Assert
+    let first = fake_adapter.next_event(&events);
+    assert!(matches!(first, Some(DebugAdapterEvent::MessageLeftOut { length }) if length > MAXIMUM_MESSAGE_LENGTH), "unexpected event: {first:?}");
+    assert_eq!(fake_adapter.next_event(&events), Some(DebugAdapterEvent::Initialized));
 }
 
 /// Covers DEBUGRUN-026: a debugger that does not take what is written to it is given up as well, also when nobody wants the answer to that message any more.

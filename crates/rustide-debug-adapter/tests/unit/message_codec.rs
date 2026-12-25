@@ -1,13 +1,54 @@
 //! Unit tests for the framing and encoding in `message_codec`.
 
-use std::io::{self, BufReader};
+use std::io::{self, BufRead, BufReader, Read};
 
 use serde_json::json;
 
 use crate::{
-    AdapterRequest, DebugAdapterError, MAXIMUM_MESSAGE_LENGTH, MessageFromAdapter, decode_message, encode_refusal, encode_request, read_adapter_message,
-    write_adapter_message,
+    AdapterRequest, DebugAdapterError, MAXIMUM_MESSAGE_LENGTH, MessageFromAdapter, decode_message, encode_refusal, encode_request,
+    incoming_message::IncomingMessage, long_message::LongMessage, message_codec::read_incoming_message, read_adapter_message, write_adapter_message,
 };
+
+/// A reader that is interrupted before each piece it gives, as the operating system may do with any read.
+struct InterruptedReader<Inner> {
+    /// What is read.
+    inner: Inner,
+    /// Whether the next read is interrupted.
+    is_interrupted: bool,
+}
+
+impl<Inner: BufRead> Read for InterruptedReader<Inner> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        self.fill_buf()?;
+        self.is_interrupted = true;
+        self.inner.read(buffer)
+    }
+}
+
+impl<Inner: BufRead> BufRead for InterruptedReader<Inner> {
+    fn fill_buf(&mut self) -> io::Result<&[u8]> {
+        if self.is_interrupted {
+            self.is_interrupted = false;
+            return Err(io::ErrorKind::Interrupted.into());
+        }
+        self.inner.fill_buf()
+    }
+
+    fn consume(&mut self, count: usize) {
+        self.is_interrupted = true;
+        self.inner.consume(count);
+    }
+}
+
+/// Returns `body` behind the header that tells its length.
+fn framed(body: &str) -> String {
+    format!("Content-Length: {}\r\n\r\n{body}", body.len())
+}
+
+/// Returns an event whose text alone is as long as the longest message that is kept, so that the event is longer.
+fn long_event() -> String {
+    format!(r#"{{"type":"event","event":"output","body":"{}"}}"#, "a".repeat(usize::try_from(MAXIMUM_MESSAGE_LENGTH).unwrap_or(usize::MAX)))
+}
 
 #[test]
 fn write_adapter_message_when_called_should_write_the_header_and_the_body() {
@@ -111,6 +152,58 @@ fn read_adapter_message_when_the_stream_ends_inside_a_message_should_return_conn
         // Assert
         assert!(matches!(message, Err(DebugAdapterError::ConnectionFailed { .. })), "case: {case}, unexpected result: {message:?}");
     }
+}
+
+/// Covers DEBUGRUN-026: a message that is too long is read past to its end, also when the reads are interrupted, and each of its pieces is told. The one
+/// behind it is kept.
+#[test]
+fn read_incoming_message_when_the_message_is_too_long_should_read_past_it_and_keep_the_next() {
+    // Arrange
+    let body = long_event();
+    let bytes = [framed(&body), framed("{}")].concat();
+    let mut reader = InterruptedReader { inner: BufReader::new(bytes.as_bytes()), is_interrupted: false };
+    let mut piece_count = 0;
+
+    // Act
+    let long = read_incoming_message(&mut reader, || piece_count += 1);
+    let long_piece_count = piece_count;
+    let next = read_incoming_message(&mut reader, || piece_count += 1);
+    let end = read_incoming_message(&mut reader, || piece_count += 1);
+
+    // Assert
+    let length = u64::try_from(body.len()).unwrap_or_default();
+    assert_eq!(long, Ok(Some(IncomingMessage::PassedOver { message: LongMessage::Event { name: Some("output".to_owned()) }, length })));
+    assert_eq!((next, end), (Ok(Some(IncomingMessage::Kept(b"{}".to_vec()))), Ok(None)));
+    assert!(long_piece_count > 1, "the message came in {long_piece_count} pieces");
+    assert_eq!(piece_count, long_piece_count, "a message that is kept was told in pieces");
+}
+
+/// Covers DEBUGRUN-026: a stream that ends inside of a message that is too long is broken, also when the message had told its kind.
+#[test]
+fn read_incoming_message_when_the_stream_ends_inside_a_message_that_is_too_long_should_return_connection_failed() {
+    // Arrange
+    let bytes = framed(&long_event());
+    let cut_off = bytes.get(..bytes.len() - 1).unwrap_or_default();
+
+    // Act
+    let message = read_incoming_message(&mut BufReader::new(cut_off.as_bytes()), || {});
+
+    // Assert
+    assert!(matches!(message, Err(DebugAdapterError::ConnectionFailed { .. })), "unexpected result: {message:?}");
+}
+
+/// Covers DEBUGRUN-026: one byte more than 1 GiB is not read past.
+#[test]
+fn read_incoming_message_when_the_length_is_over_1_gib_should_return_message_too_large() {
+    // Arrange
+    let announced = 1_073_741_825;
+    let header = format!("Content-Length: {announced}\r\n\r\n");
+
+    // Act
+    let message = read_incoming_message(&mut BufReader::new(header.as_bytes()), || {});
+
+    // Assert
+    assert_eq!(message, Err(DebugAdapterError::MessageTooLarge { length: announced, maximum: announced - 1 }));
 }
 
 #[test]

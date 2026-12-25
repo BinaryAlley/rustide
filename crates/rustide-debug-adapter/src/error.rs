@@ -15,12 +15,12 @@ pub enum DebugAdapterError {
         /// What is wrong with the header.
         reason: String,
     },
-    /// A message is longer than Rustide reads.
+    /// A message is longer than Rustide keeps, or than it reads past. The answer to a request fails only that request with this (DEBUGRUN-026).
     #[error("the debugger announced a message of {length} bytes, over the limit of {maximum} bytes")]
     MessageTooLarge {
         /// The length the header announced.
         length: u64,
-        /// The longest message that is read.
+        /// The longest message that is kept, or that is read past.
         maximum: u64,
     },
     /// A message is not one of the Debug Adapter Protocol as this crate knows it.

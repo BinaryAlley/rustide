@@ -85,6 +85,11 @@ pub enum DebugAdapterEvent {
     },
     /// The debugger is done with the session.
     Terminated,
+    /// The debugger reported something in a message that was too long to be kept, so nobody learns what it was (DEBUGRUN-026).
+    MessageLeftOut {
+        /// The length of the message in bytes.
+        length: u64,
+    },
     /// The debugger is no longer there: it ended, broke the protocol, did not answer in time, or was stopped.
     AdapterStopped {
         /// Why the debugger stopped.

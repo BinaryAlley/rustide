@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, VecDeque};
 
 use rustide_debug_adapter::{
     AdapterBreakpointId, AdapterRequest, BreakpointLine, BreakpointStatus, CallFrame, CallFrameId, DebugAdapterEvent, DebuggedThreadId, DebuggedVariable,
-    ExceptionBreaks, ExceptionSelection, LaunchRequest, OutputCategory, PauseReason, SourceFile, VariableScope, VariableSetId,
+    ExceptionBreaks, ExceptionSelection, LaunchRequest, MAXIMUM_MESSAGE_LENGTH, OutputCategory, PauseReason, SourceFile, VariableScope, VariableSetId,
     fixtures::{FakeAdapterProcess, FakeDebugAdapter, ReceivedMessage},
 };
 use serde_json::{Value, json};
@@ -1173,6 +1173,50 @@ fn handle_event_when_the_pause_names_no_thread_should_ask_for_the_frames_of_a_kn
     // Assert
     assert_eq!(asked, Some(AdapterRequest::StackTrace { thread_id: MAIN_THREAD, first_frame: 0, frame_limit: LISTED_FRAME_LIMIT }));
     assert_eq!((without_thread.pending.len(), without_thread.session.frames()), (0, &PausedFrames::Refused { reason: NO_THREAD_REASON.to_owned() }));
+}
+
+/// Covers DEBUGRUN-026: an answer that was too long fails only what it was asked for, as a refusal does, with the reason and without a word of the answer. The
+/// program stays paused.
+#[test]
+fn handle_answer_when_the_answer_was_too_long_should_say_so_and_go_on() {
+    // Arrange
+    let words = "a".repeat(usize::try_from(MAXIMUM_MESSAGE_LENGTH).unwrap_or(usize::MAX));
+    let locals = VariableSetId::from_reference(7).expect("a set has a number above zero");
+    let mut played = PlayedSession::start_running().expect("the program runs");
+    played.report(paused(PauseReason::Breakpoint, Some(MAIN_THREAD)));
+
+    // Act
+    let asked_frames = played.refuse_next(&words);
+    let frames = played.session.frames().clone();
+    let asking = [played.run(|session| session.list_variables(locals, 0, 100)), played.run(DebugSession::resume)];
+    // Letting the program run on cancels the question about the variables first, so only the command is still to be answered.
+    let requests: Vec<Option<AdapterRequest>> = (0..2).map(|_| played.receive().map(|(_, request)| request)).collect();
+    let cancelled = played.deliver();
+    let resumed = played.refuse_next(&words);
+
+    // Assert
+    assert!(matches!(asked_frames, Some(AdapterRequest::StackTrace { .. })), "{asked_frames:?}");
+    assert!(matches!(&frames, PausedFrames::Refused { reason } if reason.contains("too long") && !reason.contains("aaa")), "{frames:?}");
+    assert_eq!((asking, cancelled), ([Ok(()), Ok(())], Some(())));
+    assert!(matches!(requests.as_slice(), [Some(AdapterRequest::Variables { .. }), Some(AdapterRequest::Cancel { .. })]), "{requests:?}");
+    assert_eq!(resumed, Some(AdapterRequest::Resume { thread_id: MAIN_THREAD }));
+    assert_eq!((played.session.state(), played.session.is_resuming()), (&paused_state(PauseReason::Breakpoint, Some(MAIN_THREAD)), false));
+}
+
+/// Covers DEBUGRUN-026: that the debugger sent something that was too long is told once in a session, and nothing else follows from it.
+#[test]
+fn handle_event_when_messages_were_left_out_should_say_so_once() {
+    // Arrange
+    let mut played = PlayedSession::start_paused().expect("the program pauses");
+    let events_before = played.events.len();
+
+    // Act
+    played.report(DebugAdapterEvent::MessageLeftOut { length: 17_000_000 });
+    played.report(DebugAdapterEvent::MessageLeftOut { length: 18_000_000 });
+
+    // Assert
+    assert_eq!(played.events.get(events_before..), Some([DebugSessionEvent::MessageLeftOut { length: 17_000_000 }].as_slice()));
+    assert_eq!((played.session.state(), played.pending.len()), (&paused_state(PauseReason::Breakpoint, Some(MAIN_THREAD)), 0));
 }
 
 /// Covers DEBUGRUN-056: when the debugger tells of a thread during a pause of which no thread was known, the frames of that thread are asked for, once. Until

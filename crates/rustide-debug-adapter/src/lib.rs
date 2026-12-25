@@ -23,7 +23,10 @@ mod exception_selection;
 #[cfg(any(test, feature = "fixtures"))]
 #[path = "../tests/fixtures/fixtures.rs"]
 pub mod fixtures;
+mod incoming_message;
 mod launch_request;
+mod long_message;
+mod long_message_reader;
 mod message_codec;
 mod message_from_adapter;
 mod output_category;

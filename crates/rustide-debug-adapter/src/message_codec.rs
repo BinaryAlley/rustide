@@ -1,11 +1,14 @@
 //! How messages of the Debug Adapter Protocol are framed and written.
 
-use std::io::{BufRead, Read, Write};
+use std::io::{BufRead, ErrorKind, Read, Write};
 
-use crate::{AdapterRequest, DebugAdapterError, MessageFromAdapter};
+use crate::{AdapterRequest, DebugAdapterError, MessageFromAdapter, incoming_message::IncomingMessage, long_message_reader::LongMessageReader};
 
-/// The longest message that is read from the debugger, in bytes (DEBUGRUN-026).
+/// The longest message of the debugger that is kept, in bytes (DEBUGRUN-026).
 pub const MAXIMUM_MESSAGE_LENGTH: u64 = 16 * 1024 * 1024;
+
+/// The longest message of the debugger that is read past, in bytes. One that is longer is the debugger breaking down (DEBUGRUN-026).
+const MAXIMUM_PASSED_LENGTH: u64 = 1024 * 1024 * 1024;
 
 /// The longest line of a header that is read, in bytes, with its line end.
 const MAXIMUM_HEADER_LINE_LENGTH: u64 = 256;
@@ -50,6 +53,31 @@ struct RefusalEnvelope<'command> {
 ///
 /// Returns a [`DebugAdapterError`] when the header is not valid, announces more than [`MAXIMUM_MESSAGE_LENGTH`], or the stream ends or fails inside a message.
 pub fn read_adapter_message(reader: &mut impl BufRead) -> Result<Option<Vec<u8>>, DebugAdapterError> {
+    let Some(length) = read_header(reader)? else { return Ok(None) };
+    if length > MAXIMUM_MESSAGE_LENGTH {
+        return Err(DebugAdapterError::MessageTooLarge { length, maximum: MAXIMUM_MESSAGE_LENGTH });
+    }
+    read_body(reader, length).map(Some)
+}
+
+/// Reads one message from `reader` as [`read_adapter_message`] does, but reads past one that is too long to be kept, up to [`MAXIMUM_PASSED_LENGTH`], and
+/// returns what it was. `on_piece` is called for each piece of such a message that has arrived.
+///
+/// # Errors
+///
+/// Returns a [`DebugAdapterError`] when the header is not valid or announces more than [`MAXIMUM_PASSED_LENGTH`], when a message that is read past does not
+/// tell plainly what it is, or when the stream ends or fails inside a message.
+pub(crate) fn read_incoming_message(reader: &mut impl BufRead, on_piece: impl FnMut()) -> Result<Option<IncomingMessage>, DebugAdapterError> {
+    let Some(length) = read_header(reader)? else { return Ok(None) };
+    if length > MAXIMUM_PASSED_LENGTH {
+        return Err(DebugAdapterError::MessageTooLarge { length, maximum: MAXIMUM_PASSED_LENGTH });
+    }
+    let message = if length > MAXIMUM_MESSAGE_LENGTH { pass_over(reader, length, on_piece)? } else { IncomingMessage::Kept(read_body(reader, length)?) };
+    Ok(Some(message))
+}
+
+/// Reads the header of a message from `reader` and returns the length that it announces. Returns `None` when the stream ends before a header starts.
+fn read_header(reader: &mut impl BufRead) -> Result<Option<u64>, DebugAdapterError> {
     let mut announced: Option<u64> = None;
     let mut is_inside_header = false;
     loop {
@@ -63,16 +91,36 @@ pub fn read_adapter_message(reader: &mut impl BufRead) -> Result<Option<Vec<u8>>
         }
         announced = Some(parse_content_length(&line)?);
     }
-    let length = announced.ok_or_else(|| malformed_header("no Content-Length field"))?;
-    if length > MAXIMUM_MESSAGE_LENGTH {
-        return Err(DebugAdapterError::MessageTooLarge { length, maximum: MAXIMUM_MESSAGE_LENGTH });
-    }
+    announced.map(Some).ok_or_else(|| malformed_header("no Content-Length field"))
+}
+
+/// Reads the `length` bytes of a message behind its header from `reader`.
+fn read_body(reader: &mut impl BufRead, length: u64) -> Result<Vec<u8>, DebugAdapterError> {
     let mut body = Vec::new();
     reader.by_ref().take(length).read_to_end(&mut body).map_err(|error| DebugAdapterError::ConnectionFailed { reason: error.to_string() })?;
-    if u64::try_from(body.len()).ok() != Some(length) {
-        return Err(DebugAdapterError::ConnectionFailed { reason: "the stream ended inside a message".to_owned() });
+    if u64::try_from(body.len()).ok() == Some(length) { Ok(body) } else { Err(ended_inside_message()) }
+}
+
+/// Reads past the `length` bytes of a message behind its header, keeping no more of it than `reader` has in its buffer, calls `on_piece` for each piece that
+/// has arrived, and returns what the message was.
+fn pass_over(reader: &mut impl BufRead, length: u64, mut on_piece: impl FnMut()) -> Result<IncomingMessage, DebugAdapterError> {
+    let mut rest = reader.by_ref().take(length);
+    let mut message = LongMessageReader::new();
+    while rest.limit() > 0 {
+        let piece = match rest.fill_buf() {
+            Ok(piece) => piece,
+            Err(error) if error.kind() == ErrorKind::Interrupted => continue,
+            Err(error) => return Err(DebugAdapterError::ConnectionFailed { reason: error.to_string() }),
+        };
+        if piece.is_empty() {
+            return Err(ended_inside_message());
+        }
+        message.take(piece)?;
+        let count = piece.len();
+        rest.consume(count);
+        on_piece();
     }
-    Ok(Some(body))
+    Ok(IncomingMessage::PassedOver { message: message.finish()?, length })
 }
 
 /// Writes `body` to `writer` as one message behind its header, and flushes.
@@ -144,6 +192,11 @@ fn parse_content_length(line: &str) -> Result<u64, DebugAdapterError> {
         return Err(malformed_header("a length that is not a number"));
     }
     digits.parse().map_err(|_| malformed_header("a length that is too large to count"))
+}
+
+/// Returns the error for a stream that ended before all of a message had arrived.
+fn ended_inside_message() -> DebugAdapterError {
+    DebugAdapterError::ConnectionFailed { reason: "the stream ended inside a message".to_owned() }
 }
 
 /// Returns the error for a header with `reason` wrong with it.

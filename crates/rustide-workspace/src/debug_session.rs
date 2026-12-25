@@ -76,8 +76,10 @@ pub struct DebugSession {
     variable_requests: Vec<u64>,
     /// What is known of the frames of the thread that paused.
     frames: PausedFrames,
-    /// Whether the program is paused and no thread is known whose frames could be asked for (DEBUGRUN-056).
-    is_thread_missing: bool,
+    /// The number of the last pause in which no thread was known whose frames could be asked for, until one became known (DEBUGRUN-056).
+    pause_without_thread: Option<u64>,
+    /// The length of the first message of the debugger that was too long and was left out, once the session has told of it (DEBUGRUN-026).
+    left_out_length: Option<u64>,
     /// The exception that the program paused at, once the debugger has told of it.
     exception: Option<Box<ThrownException>>,
     /// The last exception that the program paused at and nothing handles, as far as the debugger told, also once the program has run on.
@@ -138,7 +140,8 @@ impl DebugSession {
             pause_watch: PauseWatch::new(),
             variable_requests: Vec::new(),
             frames: PausedFrames::Unknown,
-            is_thread_missing: false,
+            pause_without_thread: None,
+            left_out_length: None,
             exception: None,
             unhandled_exception: None,
             breakpoints: BTreeMap::new(),
@@ -360,7 +363,7 @@ impl DebugSession {
             DebugAdapterEvent::Resumed { .. } => self.run_on(&mut step),
             DebugAdapterEvent::ThreadStarted { thread_id } => {
                 self.threads.insert(thread_id);
-                if mem::take(&mut self.is_thread_missing) {
+                if self.pause_without_thread.take().is_some_and(|pause_count| self.is_of_this_pause(pause_count)) {
                     self.frames = PausedFrames::Unknown;
                     step.events.push(DebugSessionEvent::FramesChanged);
                     self.ask_for_frames(thread_id, &mut step);
@@ -390,6 +393,12 @@ impl DebugSession {
             DebugAdapterEvent::Output { category, text } => self.take_output(category, &text, &mut step),
             DebugAdapterEvent::Exited { exit_code } => self.exit_code = Some(exit_code),
             DebugAdapterEvent::Terminated => self.end(self.exited(), &mut step),
+            DebugAdapterEvent::MessageLeftOut { length } => {
+                if self.left_out_length.is_none() {
+                    self.left_out_length = Some(length);
+                    step.events.push(DebugSessionEvent::MessageLeftOut { length });
+                }
+            }
             DebugAdapterEvent::AdapterStopped { reason } => self.fail(&reason, &mut step),
         }
         step
@@ -405,6 +414,10 @@ impl DebugSession {
         match result {
             Ok(response) => self.take_response(purpose, response, &mut step),
             Err(DebugAdapterError::RequestRefused { message, .. }) => self.take_refusal(purpose, &message, &mut step),
+            // One long text in a variable is enough for such an answer, so it ends no more than a refusal does (DEBUGRUN-026).
+            Err(DebugAdapterError::MessageTooLarge { length, .. }) => {
+                self.take_refusal(purpose, &format!("its answer of {length} bytes was too long"), &mut step);
+            }
             // The session wanted the answer no longer, so nothing follows from its absence (DEBUGRUN-027).
             Err(DebugAdapterError::RequestCancelled) => {}
             // The reason is the one that the event of the debugger's end gives, whichever of the two comes first.
@@ -412,7 +425,6 @@ impl DebugSession {
             Err(
                 error @ (DebugAdapterError::StartFailed { .. }
                 | DebugAdapterError::MalformedHeader { .. }
-                | DebugAdapterError::MessageTooLarge { .. }
                 | DebugAdapterError::MalformedMessage { .. }
                 | DebugAdapterError::ConnectionFailed { .. }),
             ) => self.fail(&error.to_string(), &mut step),
@@ -791,7 +803,7 @@ impl DebugSession {
         mem::replace(&mut self.pause_watch, PauseWatch::new()).end();
         self.variable_requests.clear();
         self.should_look_around = false;
-        self.is_thread_missing = false;
+
         self.drop_decision(step);
         self.forget_pause(step);
     }
@@ -841,8 +853,9 @@ impl DebugSession {
         step.events.push(DebugSessionEvent::CommandRefused { reason: reason.to_owned() });
     }
 
-    /// Takes that the debugger refused what was asked for `purpose`, saying `message`. A program that the debugger does not take or start ends the session;
-    /// a refused command leaves it as it was (DEBUGRUN-026, DEBUGRUN-075). The words are one short line wherever they are told (DEBUGRUN-083).
+    /// Takes that the debugger refused what was asked for `purpose`, saying `message`, or that its answer was no use for the reason `message`. A program that
+    /// the debugger does not take or start ends the session; a refused command leaves it as it was (DEBUGRUN-026, DEBUGRUN-075). The words are one short line
+    /// wherever they are told (DEBUGRUN-083).
     fn take_refusal(&mut self, purpose: AnswerPurpose, message: &str, step: &mut DebugSessionStep) {
         let message = in_one_line(message);
         match purpose {
@@ -1005,7 +1018,7 @@ impl DebugSession {
         if let Some(listed_thread) = thread_id.or_else(|| self.threads.first().copied()) {
             self.ask_for_frames(listed_thread, step);
         } else {
-            self.is_thread_missing = true;
+            self.pause_without_thread = Some(self.pause_count);
             self.frames = PausedFrames::Refused { reason: "The debugger did not say which thread paused.".to_owned() };
             step.events.push(DebugSessionEvent::FramesChanged);
         }

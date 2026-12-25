@@ -16,9 +16,10 @@ use parking_lot::Mutex;
 use rustide_platform::ProcessTree;
 
 use crate::{
-    AdapterConnection, AdapterRequest, AdapterResponse, DebugAdapterError, DebugAdapterEvent, DebugAdapterLaunchOptions, MessageFromAdapter,
-    PendingAdapterResponse, adapter_connection::end_adapter, decode_message, encode_refusal, encode_request, pending_adapter_response::AdapterResponseSender,
-    read_adapter_message, write_adapter_message,
+    AdapterConnection, AdapterRequest, AdapterResponse, DebugAdapterError, DebugAdapterEvent, DebugAdapterLaunchOptions, MAXIMUM_MESSAGE_LENGTH,
+    MessageFromAdapter, PendingAdapterResponse, adapter_connection::end_adapter, decode_message, encode_refusal, encode_request,
+    incoming_message::IncomingMessage, long_message::LongMessage, message_codec::read_incoming_message, pending_adapter_response::AdapterResponseSender,
+    write_adapter_message,
 };
 
 /// How long a request may stay without an answer before the debugger counts as not answering, and how long the debugger may take to take one message
@@ -45,6 +46,10 @@ pub const START_TIME_LIMIT: Duration = Duration::from_mins(1);
 ///
 /// The time of a request counts from when it is written, and anew from each answer to a request that was written before it,
 /// a cancelled one too, because the debugger works on one after the other.
+///
+/// A message of more than [`MAXIMUM_MESSAGE_LENGTH`] is read past without being kept, up to 1 GiB. An answer of that length
+/// fails its request with [`DebugAdapterError::MessageTooLarge`], and an event is sent as [`DebugAdapterEvent::MessageLeftOut`].
+/// While such a message arrives, the time of every request that waits counts anew from each piece.
 #[derive(Debug, Clone)]
 pub struct DebugAdapterClient {
     /// The queue of messages to write, which the writer thread empties; the thread ends when every clone is dropped.
@@ -128,11 +133,16 @@ impl ClientState {
         if answered.is_none() && !self.cancelled.remove(&sequence) {
             return None;
         }
-        let deadline = Instant::now() + self.answer_time_limit;
-        for (_, later) in self.waiting.iter_mut().filter(|(later_sequence, later)| **later_sequence > sequence && later.deadline.is_some()) {
-            later.deadline = Some(deadline);
-        }
+        self.renew_deadlines(|later_sequence| later_sequence > sequence);
         answered
+    }
+
+    /// Lets the time begin anew for the requests that wait for their answer and whose sequence number `is_renewed` holds for.
+    fn renew_deadlines(&mut self, is_renewed: impl Fn(u64) -> bool) {
+        let deadline = Instant::now() + self.answer_time_limit;
+        for (_, waiting) in self.waiting.iter_mut().filter(|(sequence, waiting)| is_renewed(**sequence) && waiting.deadline.is_some()) {
+            waiting.deadline = Some(deadline);
+        }
     }
 
     /// Lets the thread that watches the time limits look again.
@@ -407,9 +417,13 @@ fn start_adapter(state: &Arc<Mutex<ClientState>>, connect: impl FnOnce() -> Resu
 /// The reader thread: hands each answer to its request and each event to the listeners, until the debugger stops.
 fn read_messages(mut reader: Box<dyn BufRead + Send>, state: &Mutex<ClientState>) {
     loop {
-        let message = read_adapter_message(&mut reader).and_then(|body| body.map(|body| decode_message(&body)).transpose());
-        let handled = match message {
-            Ok(Some(message)) => handle_message(message, state),
+        // The state is locked for a moment after each piece of a long message, never while the reader waits for the next one.
+        let handled = match read_incoming_message(&mut reader, || state.lock().renew_deadlines(|_| true)) {
+            Ok(Some(IncomingMessage::Kept(body))) => decode_message(&body).and_then(|message| handle_message(message, state)),
+            Ok(Some(IncomingMessage::PassedOver { message, length })) => {
+                handle_long_message(message, length, state);
+                Ok(())
+            }
             Ok(None) => Err(DebugAdapterError::ConnectionFailed { reason: "the debugger's process ended".to_owned() }),
             Err(error) => Err(error),
         };
@@ -442,10 +456,8 @@ fn handle_message(message: MessageFromAdapter, state: &Mutex<ClientState>) -> Re
             }
         }
         MessageFromAdapter::Event { event, body, .. } => {
-            if let Some(event) = DebugAdapterEvent::decode(&event, body)?
-                && state.lock().events.try_send(event).is_err()
-            {
-                tracing::debug!("nobody listens to the debugger's events");
+            if let Some(event) = DebugAdapterEvent::decode(&event, body)? {
+                report(event, state);
             }
         }
         MessageFromAdapter::Request { seq, command, .. } => {
@@ -457,6 +469,32 @@ fn handle_message(message: MessageFromAdapter, state: &Mutex<ClientState>) -> Re
         }
     }
     Ok(())
+}
+
+/// Takes a message of `length` bytes into account that was too long to be kept: fails the request that it answers, or reports that an event was left out
+/// (DEBUGRUN-026).
+fn handle_long_message(message: LongMessage, length: u64, state: &Mutex<ClientState>) {
+    match message {
+        LongMessage::Answer { request_sequence } => {
+            let Some(waiting) = state.lock().take_answered(request_sequence) else {
+                tracing::debug!(request_sequence, length, "a very long answer came for a request that no longer waits");
+                return;
+            };
+            tracing::warn!(command = waiting.command, length, "an answer of the debugger was too long");
+            waiting.sender.fail(DebugAdapterError::MessageTooLarge { length, maximum: MAXIMUM_MESSAGE_LENGTH });
+        }
+        LongMessage::Event { name } => {
+            tracing::warn!(name = name.unwrap_or_default(), length, "an event of the debugger was too long and was left out");
+            report(DebugAdapterEvent::MessageLeftOut { length }, state);
+        }
+    }
+}
+
+/// Sends `event` to the listeners.
+fn report(event: DebugAdapterEvent, state: &Mutex<ClientState>) {
+    if state.lock().events.try_send(event).is_err() {
+        tracing::debug!("nobody listens to the debugger's events");
+    }
 }
 
 /// The thread that watches the time limits: stops the debugger when it took too long to start, to take a message or to
