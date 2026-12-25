@@ -124,7 +124,7 @@ Each stage is useful by itself.
   process number and start time (columns: decision). A program counts as one of .NET when its runtime offers the diagnostics connection
   (N5). A box above filters the list. Double-click or Attach begins the session (decision). A program that was started
   with `dotnet app.dll` has the name of its own file, `app.dll`, and not that of `dotnet`; its runtime tells it (N5), and is asked
-  only while the list is shown (decision).
+  only while the list is shown (decision). The programs of Rustide itself are not in the list (decision).
 - **MEMPROF-012** (stage 1) — **What cannot be attached to** is told in one line (decision): a program of another user (N7: the same user is
   needed), a program of .NET Framework before stage 4, one whose diagnostics are switched off. The product offers a
   button that asks for administrator's rights to show more (documented P17); Rustide does not, because it never runs with more rights
@@ -177,7 +177,8 @@ Each stage is useful by itself.
   upright bar that shows the three sizes in proportion, and a check box that adds it to the comparison. A small triangle at a number says whether it
   has grown or shrunk since the snapshot before. The name and the number of objects are links that open the snapshot.
 - **MEMPROF-031** (stage 1) — **Names**: "Snapshot 1" and so on, counted in the session (decision). Renaming is in place, as in the Solution
-  Explorer (decision).
+  Explorer (decision). A canceled snapshot gives its number back, one that failed or was deleted does not. A new name is
+  one line of at most 200 characters without spaces around it; an empty one changes nothing (decision).
 - **MEMPROF-032** (stage 1) — **Take Snapshot** (`memory-profiler.take-snapshot`) does not end the session (documented P16). It runs a full
   collection first, so that only objects that something still holds are in it (documented P14, N1).
 - **MEMPROF-033** (stage 1) — **The program stands still** while the runtime tells its objects (N4: the walk is part of a collection that stops everything; N1 warns of a long time
@@ -185,9 +186,12 @@ Each stage is useful by itself.
   arrived, and for how long, and afterwards how long the program stood still (decision).
 - **MEMPROF-034** (stage 1) — **Steps after that** run in the background while the program runs on: ordering, dominators, retained sizes. Each shows
   its progress, the snapshot can be opened as soon as the types are counted, and columns that are not ready show a sign
-  for it instead of a number (decision).
+  for it instead of a number (decision). The steps are: reading the objects, counting the types, linking the objects by
+  their references, and working out what holds them, which gives the dominators and the retained sizes (decision).
 - **MEMPROF-035** (stage 1) — **Cancel** ends it at any time. The runtime is told to stop; the collection it is in runs to its end, because
-  nothing can end it (decision). A canceled snapshot leaves no tile and no file.
+  nothing can end it (decision). A canceled snapshot leaves no tile and no file. That holds in every step, also
+  when the snapshot could be opened already. Only the attempt of MEMPROF-125 to work out the retained sizes all the same
+  leaves the snapshot as it was before (decision).
 - **MEMPROF-036** (stage 1) — **An incomplete snapshot is none.** A runtime before .NET 11 drops events when it cannot get rid of them fast
   enough, so a large heap can arrive with gaps (N1, N5). Rustide checks that every numbered block of objects, references and roots
   is there, that there are as many references as the objects announce, that the numbers of the events of each thread have no
@@ -196,9 +200,14 @@ Each stage is useful by itself.
 - **MEMPROF-037** (stage 1) — **At a pause of the debugger** a program cannot tell its objects, because its runtime stands still too
   (DIAGTOOLS-114). Take Snapshot is dimmed and says that it works while the program runs. This limits DIAGTOOLS-081 until
   stage 4, in which a dump made from outside takes its place (decision; open question 2).
-- **MEMPROF-038** (stage 1) — **Delete** removes a snapshot with its files after a question (decision).
+- **MEMPROF-038** (stage 1) — **Delete** removes a snapshot with its files after a question (decision). A comparison
+  with it goes too (decision).
 - **MEMPROF-039** (stage 1) — **Only one at a time** for one program (decision). A runtime that does not begin within 30 seconds, as in
   DIAGTOOLS-114, or sends no more for 60 seconds, has failed: the tile says which. The time as a whole has no limit.
+  All memory sessions together work on one snapshot at a time, from the request until its last step has ended, so that two
+  never need memory at once. Meanwhile Take Snapshot is dimmed and says so (decision). When the program ends before it has
+  told everything, the tile says that. A process that has got the number of a program which has ended is not taken for it:
+  it has started at another time (decision).
 
 ### Comparing two snapshots
 
@@ -207,7 +216,9 @@ Each stage is useful by itself.
   third checked box takes the place of the one that was checked first (decision).
 - **MEMPROF-041** (stage 1) — **Comparing by type** (documented P15 for snapshots of different sessions): a table with Type, Objects before, Objects after, Objects difference,
   Bytes before, Bytes after, Bytes difference, and a first row for all together. Sorted by the difference in bytes, the largest growth on
-  top (decision). Growth and shrinking have the marks and colors of DIAGTOOLS-082.
+  top (decision). Growth and shrinking have the marks and colors of DIAGTOOLS-082. Types of one session are the same
+  when the runtime gives them the same number, unless it tells two names for it, because it can use a number again after a
+  type was unloaded (decision). Comparing runs in the background, and a new comparison ends the one before (decision).
 - **MEMPROF-042** (stage 1) — **From there on**: a number of objects is a link that opens the objects of that type in that snapshot (documented P15).
 - **MEMPROF-043** (stage 3) — **Comparing objects one by one**, for two snapshots of one session (documented P15; picture P2): Type, Surviving, New and Dead objects,
   their difference, and the same four in bytes. New are those that came after the older snapshot, dead those that are gone in the
@@ -393,9 +404,14 @@ Each stage is useful by itself.
 
 ### Files
 
-- **MEMPROF-100** (stage 1) — **Where snapshots are**: from the start on in files, in `Rustide/memory-snapshots` in the user's
-  cache folder, because they can be larger than the memory. In stage 1 closing the document deletes them, after a question
-  that names their size (decision).
+- **MEMPROF-100** (stage 1; files stage 2) — **Where snapshots are**: in stage 1 in memory, which MEMPROF-125 watches. Only
+  what the runtime tells goes into a file first (MEMPROF-116). It lies in the operating system's folder for temporary
+  files, which the user can move to a fast drive, never beside the solution, in a new folder that only the user can look
+  into. File and folder are deleted as soon as the file was read, and also after a failure or a cancellation. What a Rustide
+  that crashed has left goes at the next start: only folders and files with Rustide's names for them, and only when no
+  running Rustide uses them. Closing the document drops its snapshots, after a question that names their size. From stage 2
+  on snapshots are in files, in `Rustide/memory-snapshots` in the user's cache folder, because they can be larger than the
+  memory (decision).
 - **MEMPROF-101** (stage 2) — **Kept for a while** (documented P21). Snapshots of closed sessions stay in that folder. The oldest
   go first when all together are larger than `memory-profiler.storage-limit` (at first 20 GB; 0 keeps none), and those
   that were not opened for `memory-profiler.storage-days` (at first 30) go too. `memory-profiler.storage-folder` moves the
@@ -476,7 +492,8 @@ Each stage is useful by itself.
 ### Data and limits
 
 - **MEMPROF-120** (stage 1) — **Objects are numbers.** Each object has a number of 32 bits in the order of the addresses.
-  Everything about objects is in plain arrays by that number, in files that are read as if they were memory (decision).
+  Everything about objects is in plain arrays by that number, from stage 2 on in files that are read as if they were
+  memory (decision).
   Only `rustide-platform` maps files (AGENTS.md rule 28). For 50 million objects with 125 million references, where 2.5 for
   each object is an assumption:
 
@@ -511,12 +528,17 @@ Each stage is useful by itself.
   snapshot: it is cut to that length, and its last character is then `…`. A file with a longer one is refused (decision).
   Memory is taken only for bytes that are there. All objects together have at most 2^62 bytes.
   A reference to an address where no object begins is left out and counted. It does not make the snapshot incomplete, but the
-  snapshot says how many there were (decision).
+  snapshot says how many there were (decision). So is a root that leads to no object.
+  The limits for objects and references hold for all kept snapshots together. A snapshot that would pass them fails and
+  says so; none that is kept is dropped for it (decision).
   Any program can listen in the place of a runtime. So Rustide connects only where the process itself listens: on Windows to a pipe that
   belongs to that process, on Linux and macOS to a socket of the user that is no link and is named after the number and the start
   of that process (decision).
 - **MEMPROF-125** (stage 1) — **Too little memory**: before the dominators Rustide compares what they need with what is free. If
   it is not enough, the snapshot opens without retained sizes and says so, with a button that tries it all the same
+  (decision). As long as snapshots are in memory, Rustide also compares before it reads the file and before it links the
+  objects, and looks again after each 64 MB that it has taken for something whose amount the program did not tell before,
+  such as names and roots. 512 MB have to stay free. If they would not, the snapshot fails and says how much is missing
   (decision).
 
 ### Speed
@@ -530,7 +552,7 @@ Each stage is useful by itself.
   | from the end of the events to the list of types | 0.5 s | 4 s | 20 s |
   | to all retained sizes | 2 s | 25 s | 150 s |
   | most memory of Rustide while it works | 150 MB | 700 MB | 3 GB |
-  | memory for an open snapshot | 50 MB | 200 MB | 800 MB |
+  | memory for an open snapshot, once it is in files | 50 MB | 200 MB | 800 MB |
   | opening a finished file | 0.1 s | 0.1 s | 0.3 s |
   | What Holds It for one object | 0.1 s | 0.3 s | 1 s |
   | objects of a type, sorted | 0.1 s | 0.5 s | 2 s |
