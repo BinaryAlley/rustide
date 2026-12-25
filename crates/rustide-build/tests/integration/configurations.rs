@@ -589,7 +589,7 @@ fn edit_dialog_when_commands_run_should_rename_and_ask_before_removing() {
     assert_eq!(after_rename.get("activeConfiguration"), Some(&json!("Production")));
     assert_eq!(dialog_in(&after_cancel, "edit", "removeFromProjects"), json!(true));
     assert!(matches!(ask_remove, CommandOutcome::Asked { .. }), "{ask_remove:?}");
-    assert_eq!(question.get("kind"), Some(&json!("build.remove-name")));
+    assert_eq!(question.get("kind"), Some(&json!("build.remove-active-name")));
     assert_eq!(question.get("title"), Some(&json!("Remove Configuration")));
     assert!(question.get("question").and_then(Value::as_str).is_some_and(|text| text.contains("Production")), "{question}");
     let answers: Vec<&str> =
@@ -1909,7 +1909,7 @@ fn dialogs_when_window_is_open_should_handle_keys_slow_clicks_and_the_remove_que
     assert!(platforms_after.get("platforms").and_then(Value::as_array).is_some_and(|names| names.contains(&json!("ARM64"))), "{platforms_after}");
     assert_eq!(new_platform_closed, Value::Null);
     assert_eq!((selected_up, selected_down), (json!("Release"), json!("Staging")));
-    assert_eq!(question.get("kind"), Some(&json!("build.remove-name")));
+    assert_eq!(question.get("kind"), Some(&json!("build.remove-active-name")));
     assert!(matches!(cancel, CommandOutcome::Completed), "{cancel:?}");
     assert_eq!(edit_after_cancel.get("names"), Some(&json!(["Debug", "Release", "Staging"])), "Cancel keeps the name and the dialog");
     assert_eq!(slow_click, (json!(true), json!("Debug")));

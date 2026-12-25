@@ -36,6 +36,7 @@ mod ended_build;
 mod front_on_pause;
 mod loaded_modules;
 mod maximum_parallel_projects;
+mod name_change;
 mod next_statement;
 mod next_statement_service;
 mod other_calls;

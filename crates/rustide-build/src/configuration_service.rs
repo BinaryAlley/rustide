@@ -11,15 +11,15 @@ use std::{
 };
 
 use gpui::{App, AppContext as _, Bounds, Context, Entity, Global, Pixels, SharedString, Subscription, Task};
-use rustide_commands::{AgentAccess, Command, CommandArguments, CommandId, CommandParameter, MenuCommandRow, MenuItem, ParameterKind, PermissionNeed};
+use rustide_commands::{AgentAccess, Command, CommandArguments, CommandId, CommandOrigin, CommandParameter, MenuCommandRow, MenuItem, ParameterKind, PermissionNeed};
 use rustide_platform::{PathDestination, is_same_path};
 use rustide_text::{ByteOffset, TextEdit};
 use rustide_theme::LogicalPixels;
 use rustide_user_interface::{
-    ActiveTheme, ChangedFileLister, ChangedFileSaver, ChangedFilesHook, ColumnSorting, CommandDispatcher, CommandEnablement, CommandHandler, DELETE_FILES,
-    DebugService, DialogError, FileAccess, GroupPlace, ModalDialog, OpenSolutionSaves, Question, QuestionAnswer, QuestionItem, QuestionKind, QuestionService,
+    ActiveTheme, AgentPermissions, ChangedFileLister, ChangedFileSaver, ChangedFilesHook, ColumnSorting, CommandDispatcher, CommandEnablement, CommandHandler, DELETE_FILES,
+    DebugService, DialogError, FileAccess, GroupPlace, ModalDialog, OPEN_SOLUTIONS, OpenSolutionSaves, Question, QuestionAnswer, QuestionItem, QuestionKind, QuestionService,
     RegistrationError, SolutionService, SortValue, StatePart, StateRegistry, StatusMessage, ToolbarButton, ToolbarButtonBounds, ToolbarDropDownBox,
-    ToolbarGroup, ToolbarItem, register_changed_files, register_toolbar_group,
+    ToolbarGroup, ToolbarItem, permission_refusal, register_changed_files, register_toolbar_group,
 };
 use rustide_workspace::{
     FileChange, KnownText, ProjectConfigurations, ProjectState, RememberedConfiguration, RememberedConfigurationsFile, SolutionEntry, SolutionFile, TextFile,
@@ -46,6 +46,7 @@ use crate::{
         TOGGLE_LINKED_BROWSERS, TOGGLE_SCRIPT_DEBUGGING, VALUE_PARAMETERS, hot_reload_command, linked_browsers_command, startup_item_command,
     },
     debug_toolbar_overlay,
+    name_change::{NameAction, NameChange, NameCreation},
     startup_candidate::{StartupCandidate, startup_items, startup_project},
 };
 
@@ -73,18 +74,26 @@ pub(crate) const GRID_COLUMNS: [&str; 5] = [COLUMN_PROJECT, COLUMN_CONFIGURATION
 pub(crate) const MANAGER_TITLE: &str = "Configuration Manager";
 /// The question kind that asks before a configuration or platform is removed (BUILDCONFIG-046).
 const REMOVE_NAME_KIND: &str = "build.remove-name";
+/// The question kind that asks before the active configuration or platform is removed, after which the solution is loaded again (BUILDCONFIG-062).
+const REMOVE_ACTIVE_NAME_KIND: &str = "build.remove-active-name";
 /// What the startup item shows when no project of the solution can be started (STARTBAR-044).
 const NO_STARTUP_ITEM: &str = "No Startup Item";
 /// The argument of `debug.select-startup-item` that names the project to choose.
 const STARTUP_PROJECT_ARGUMENT: &str = "project";
 /// What the agent explanation of a removal says.
 const REMOVE_EXPLANATION: &str =
-    "Removing a configuration or platform asks a question first and loses settings that used to belong to it, so an agent needs Delete Files.";
+    "Removing a configuration or platform asks a question first and loses settings that used to belong to it, so an agent needs Delete Files. For the active one it needs Open Solutions as well, because the solution is loaded again then.";
+/// What the agent explanation of creating or renaming a configuration or platform says.
+const CHANGE_NAMES_EXPLANATION: &str = "When another configuration or platform of the solution is active afterwards, the solution is loaded again, which can run what its files say, so an agent needs Open Solutions then.";
+/// What an agent needs to choose the active configuration or platform: the language host loads the solution again (BUILDCONFIG-062).
+const LOADS_SOLUTION: AgentAccess = AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&OPEN_SOLUTIONS)]);
 /// What an agent is told about a project whose path nobody has followed yet, shortly after the solution opened (BUILDCONFIG-065).
 const UNREAD_PROJECT_REFUSAL: &str =
     "This did not run. Rustide is still finding out where this project file lies, and AI agents cannot change it before that. Try again in a moment.";
 /// The answer that removes the name.
 const REMOVE_ANSWER: QuestionAnswer = QuestionAnswer { id: "remove", permissions: &[&DELETE_FILES], is_default: false, is_way_out: false };
+/// The answer that removes the active name.
+const REMOVE_ACTIVE_ANSWER: QuestionAnswer = QuestionAnswer { permissions: &[&DELETE_FILES, &OPEN_SOLUTIONS], ..REMOVE_ANSWER };
 /// The default answer and the way out: Cancel (BUILDCONFIG-046).
 const CANCEL_ANSWER: QuestionAnswer = QuestionAnswer { id: "cancel", permissions: &[], is_default: true, is_way_out: true };
 /// The question before removing a configuration or platform.
@@ -92,6 +101,13 @@ const REMOVE_NAME: QuestionKind = QuestionKind {
     id: REMOVE_NAME_KIND,
     description: "Whether a configuration or platform of the solution or of a project is removed, which can lose project settings that belong to it.",
     answers: &[REMOVE_ANSWER, CANCEL_ANSWER],
+    user_only: None,
+};
+/// The question before removing the active configuration or platform.
+const REMOVE_ACTIVE_NAME: QuestionKind = QuestionKind {
+    id: REMOVE_ACTIVE_NAME_KIND,
+    description: "Whether the active configuration or platform of the solution is removed, which can lose project settings that belong to it and loads the solution again.",
+    answers: &[REMOVE_ACTIVE_ANSWER, CANCEL_ANSWER],
     user_only: None,
 };
 
@@ -298,6 +314,19 @@ struct RemovalRequest {
     name: String,
     /// Whether a removed solution name is taken out of the projects that no longer use it.
     remove_from_projects: bool,
+}
+
+impl RemovalRequest {
+    /// Returns the removal of a name of `kind` that `arguments` of a command ask for.
+    ///
+    /// # Errors
+    ///
+    /// Returns which argument is missing or cannot be read.
+    fn read(kind: EditKind, arguments: &CommandArguments) -> Result<Self, String> {
+        let name = arguments.get("name").ok_or_else(|| "The command needs a name.".to_owned())?.to_owned();
+        let remove_from_projects = parse_bool(arguments.get("removeFromProjects").unwrap_or("false"))?;
+        Ok(Self { kind, target: arguments.get("project").map(PathBuf::from), name, remove_from_projects })
+    }
 }
 
 /// What the background writer remembers for a solution.
@@ -670,21 +699,24 @@ impl ConfigurationService {
 
     /// Changes the model with `change` on behalf of whoever runs the command now, and follows the active pair when that changed it. An agent's change is
     /// tried on a copy first: when it would change a solution or project file that the agent may not change, it is refused as a whole and the model stays
-    /// as it was (BUILDCONFIG-065). Every command that changes what a file holds comes here.
+    /// as it was (BUILDCONFIG-065), and so when another pair would be active and the agent may not load solutions (BUILDCONFIG-062). Every command that changes
+    /// what a file holds comes here.
     ///
     /// # Errors
     ///
-    /// Returns why nothing changed: no solution is open, `change` failed, or a file is not the agent's to change.
+    /// Returns why nothing changed: no solution is open, `change` failed, or a file or the active pair is not the agent's to change.
     fn change_model(&mut self, context: &mut Context<'_, Self>, change: impl FnOnce(&mut ConfigurationModel) -> Result<(), String>) -> Result<(), String> {
         let access = FileAccess::now(context);
+        let is_for_an_agent = matches!(CommandDispatcher::origin(context), CommandOrigin::Agent(_));
         let model = self.model.as_mut().ok_or_else(|| "There is no open solution.".to_owned())?;
         let before = (model.active_configuration.clone(), model.active_platform.clone());
-        if access.is_unrestricted() {
+        if access.is_unrestricted() && !is_for_an_agent {
             change(model)?;
         } else {
             let mut changed = model.clone();
             change(&mut changed)?;
             check_change(&access, &self.project_destinations, model, &changed)?;
+            check_pair_change(model, &changed, context)?;
             *model = changed;
         }
         let after = (model.active_configuration.clone(), model.active_platform.clone());
@@ -692,6 +724,15 @@ impl ConfigurationService {
             self.after_pair_changed(&after.0, &after.1, context);
         }
         Ok(())
+    }
+
+    /// Returns whether `change` would make another configuration or platform active, after which the solution is loaded again (BUILDCONFIG-062). A change that
+    /// fails makes none active: the command that tries it says why it fails.
+    fn changes_active_pair(&self, change: impl FnOnce(&mut ConfigurationModel) -> Result<(), String>) -> bool {
+        self.model.as_ref().is_some_and(|model| {
+            let mut changed = model.clone();
+            change(&mut changed).is_ok() && is_other_pair(model, &changed)
+        })
     }
 
     /// Chooses the solution configuration `name` (BUILDCONFIG-060).
@@ -1465,12 +1506,8 @@ impl ConfigurationService {
     /// Confirms the New Configuration dialog (BUILDCONFIG-041, BUILDCONFIG-043).
     fn confirm_new_configuration(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
         self.check_may_change(context)?;
-        let state = self.new_configuration.clone().ok_or_else(|| "The New Configuration dialog is not open.".to_owned())?;
-        let copy_from = (state.copy_from != COPY_EMPTY).then_some(state.copy_from.as_str());
-        self.change_model(context, |model| match &state.target {
-            None => model.create_configuration(&state.name, copy_from, state.create_in_projects),
-            Some(path) => model.create_project_configuration(path, &state.name, copy_from, state.create_in_projects),
-        })?;
+        let creation = self.new_name(EditKind::Configurations)?;
+        self.change_model(context, |model| creation.apply(model))?;
         self.new_configuration = None;
         Ok(())
     }
@@ -1478,28 +1515,43 @@ impl ConfigurationService {
     /// Confirms the New Platform dialog (BUILDCONFIG-042, BUILDCONFIG-043).
     fn confirm_new_platform(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
         self.check_may_change(context)?;
-        let state = self.new_platform.clone().ok_or_else(|| "The New Platform dialog is not open.".to_owned())?;
-        let copy_from = (state.copy_from != COPY_EMPTY).then_some(state.copy_from.as_str());
-        self.change_model(context, |model| match &state.target {
-            None => model.create_platform(&state.name, copy_from, state.create_in_projects),
-            Some(path) => model.create_project_platform(path, &state.name, copy_from, state.create_in_projects),
-        })?;
+        let creation = self.new_name(EditKind::Platforms)?;
+        self.change_model(context, |model| creation.apply(model))?;
         self.new_platform = None;
         Ok(())
+    }
+
+    /// Returns what OK in the New dialog for `kind` creates.
+    fn new_name(&self, kind: EditKind) -> Result<NameChange, String> {
+        let (project, name, copy_from, create_in_projects) = match kind {
+            EditKind::Configurations => {
+                let state = self.new_configuration.as_ref().ok_or_else(|| "The New Configuration dialog is not open.".to_owned())?;
+                (&state.target, &state.name, &state.copy_from, state.create_in_projects)
+            }
+            EditKind::Platforms => {
+                let state = self.new_platform.as_ref().ok_or_else(|| "The New Platform dialog is not open.".to_owned())?;
+                (&state.target, &state.name, &state.copy_from, state.create_in_projects)
+            }
+        };
+        let copy_from = (copy_from != COPY_EMPTY).then(|| copy_from.clone());
+        let creation = NameCreation { name: name.clone(), copy_from, create_in_projects };
+        Ok(NameChange { kind, project: project.clone(), action: NameAction::Create(creation) })
+    }
+
+    /// Returns what the rename box of the Edit dialog changes.
+    fn new_name_in_edit(&self) -> Result<NameChange, String> {
+        let state = self.edit.as_ref().ok_or_else(|| "The Edit dialog is not open.".to_owned())?;
+        let renaming = state.renaming.clone().ok_or_else(|| "No name is being renamed.".to_owned())?;
+        Ok(NameChange { kind: state.kind, project: state.target.clone(), action: NameAction::Rename(renaming) })
     }
 
     /// Applies the rename box of the Edit dialog (BUILDCONFIG-045).
     fn apply_rename(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
         self.check_may_change(context)?;
-        let state = self.edit.clone().ok_or_else(|| "The Edit dialog is not open.".to_owned())?;
-        let renaming = state.renaming.ok_or_else(|| "No name is being renamed.".to_owned())?;
-        self.change_model(context, |model| match state.kind {
-            EditKind::Configurations => model.rename_configuration(state.target.as_deref(), &renaming.original, &renaming.text),
-            EditKind::Platforms => model.rename_platform(state.target.as_deref(), &renaming.original, &renaming.text),
-        })?;
+        let change = self.new_name_in_edit()?;
+        self.change_model(context, |model| change.apply(model))?;
         if let Some(edit) = &mut self.edit {
-            edit.selected = Some(renaming.text);
-            edit.renaming = None;
+            edit.selected = edit.renaming.take().map(|renaming| renaming.text);
         }
         self.normalize_edit();
         Ok(())
@@ -1705,6 +1757,26 @@ fn check_change(
     if refusals.is_empty() { Ok(()) } else { Err(refusals.join("; ")) }
 }
 
+/// Returns whether another configuration or platform is active in `changed` than in `current`.
+fn is_other_pair(current: &ConfigurationModel, changed: &ConfigurationModel) -> bool {
+    (&current.active_configuration, &current.active_platform) != (&changed.active_configuration, &changed.active_platform)
+}
+
+/// Checks that whoever acts right now may have the solution loaded again when another configuration or platform is active in `changed` than in `current`.
+///
+/// # Errors
+///
+/// Returns what an agent is told while Open Solutions is off (BUILDCONFIG-062).
+fn check_pair_change(current: &ConfigurationModel, changed: &ConfigurationModel, app: &App) -> Result<(), String> {
+    let is_refused = is_other_pair(current, changed)
+        && matches!(CommandDispatcher::origin(app), CommandOrigin::Agent(_))
+        && !AgentPermissions::is_on(app, &OPEN_SOLUTIONS);
+    if is_refused { Err(permission_refusal(&OPEN_SOLUTIONS)) } else { Ok(()) }
+}
+
+/// What agents need for a command that creates or renames a configuration or platform.
+const CHANGES_NAMES: AgentAccess = AgentAccess::DependsOnState { explanation: CHANGE_NAMES_EXPLANATION };
+
 /// What a save of the solution and project files did.
 #[derive(Debug, Default)]
 struct SavedFiles {
@@ -1792,6 +1864,7 @@ pub(crate) fn register_configuration(
     folder: Option<PathBuf>,
 ) -> Result<Entity<ConfigurationService>, RegistrationError> {
     QuestionService::register(app, REMOVE_NAME)?;
+    QuestionService::register(app, REMOVE_ACTIVE_NAME)?;
     let service = ConfigurationService::create(app, solution, build, folder);
     register_commands(app, &service)?;
     register_states(app, &service)?;
@@ -1867,7 +1940,7 @@ fn register_configuration_commands(app: &mut App, service: &Entity<Configuration
             Ok(())
         })),
     )?;
-    let set_configuration = Command::new(SET_CONFIGURATION, "Solution Configurations").with_parameters(SET_PAIR_PARAMETERS);
+    let set_configuration = Command::new(SET_CONFIGURATION, "Solution Configurations").with_parameters(SET_PAIR_PARAMETERS).with_agent_access(LOADS_SOLUTION);
     CommandDispatcher::register(
         app,
         set_configuration,
@@ -1876,7 +1949,7 @@ fn register_configuration_commands(app: &mut App, service: &Entity<Configuration
             this.choose_configuration(name, context)
         })),
     )?;
-    let set_platform = Command::new(SET_PLATFORM, "Solution Platforms").with_parameters(SET_PAIR_PARAMETERS);
+    let set_platform = Command::new(SET_PLATFORM, "Solution Platforms").with_parameters(SET_PAIR_PARAMETERS).with_agent_access(LOADS_SOLUTION);
     CommandDispatcher::register(
         app,
         set_platform,
@@ -1957,7 +2030,7 @@ fn register_configuration_commands(app: &mut App, service: &Entity<Configuration
     ] {
         CommandDispatcher::register(
             app,
-            Command::new(command, label).with_parameters(SET_PAIR_PARAMETERS),
+            Command::new(command, label).with_parameters(SET_PAIR_PARAMETERS).with_agent_access(LOADS_SOLUTION),
             Some(handler(service, move |this, arguments, context| {
                 let name = arguments.get("name").ok_or_else(|| "The command needs a name.".to_owned())?;
                 this.manager.as_ref().ok_or_else(|| "The Configuration Manager is not open.".to_owned())?;
@@ -2042,43 +2115,32 @@ fn register_model_commands(app: &mut App, service: &Entity<ConfigurationService>
     {
         CommandDispatcher::register(
             app,
-            Command::new(command, label).with_parameters(CREATE_PARAMETERS),
+            Command::new(command, label).with_parameters(CREATE_PARAMETERS).with_agent_access(CHANGES_NAMES),
             Some(handler(service, move |this, arguments, context| {
                 this.check_may_change(context)?;
-                let name = arguments.get("name").ok_or_else(|| "The command needs a name.".to_owned())?;
-                let project = arguments.get("project").map(PathBuf::from);
-                let copy_from = arguments.get("copyFrom");
-                let create_in_projects = parse_bool(arguments.get("createInProjects").unwrap_or("false"))?;
-                this.change_model(context, |model| match (&project, kind) {
-                    (None, EditKind::Configurations) => model.create_configuration(name, copy_from, create_in_projects),
-                    (None, EditKind::Platforms) => model.create_platform(name, copy_from, create_in_projects),
-                    (Some(path), EditKind::Configurations) => model.create_project_configuration(path, name, copy_from, create_in_projects),
-                    (Some(path), EditKind::Platforms) => model.create_project_platform(path, name, copy_from, create_in_projects),
-                })?;
+                let creation = NameChange::creation(kind, arguments)?;
+                this.change_model(context, |model| creation.apply(model))?;
                 this.normalize_edit();
                 Ok(())
             })),
         )?;
+        set_name_change_needs(app, service, command, move |_, arguments| NameChange::creation(kind, arguments));
     }
     for (command, label, kind) in
         [(RENAME_CONFIGURATION, "Rename Configuration", EditKind::Configurations), (RENAME_PLATFORM, "Rename Platform", EditKind::Platforms)]
     {
         CommandDispatcher::register(
             app,
-            Command::new(command, label).with_parameters(RENAME_PARAMETERS),
+            Command::new(command, label).with_parameters(RENAME_PARAMETERS).with_agent_access(CHANGES_NAMES),
             Some(handler(service, move |this, arguments, context| {
                 this.check_may_change(context)?;
-                let old_name = arguments.get("oldName").ok_or_else(|| "The command needs the old name.".to_owned())?;
-                let name = arguments.get("name").ok_or_else(|| "The command needs a new name.".to_owned())?;
-                let project = arguments.get("project").map(PathBuf::from);
-                this.change_model(context, |model| match kind {
-                    EditKind::Configurations => model.rename_configuration(project.as_deref(), old_name, name),
-                    EditKind::Platforms => model.rename_platform(project.as_deref(), old_name, name),
-                })?;
+                let renaming = NameChange::renaming(kind, arguments)?;
+                this.change_model(context, |model| renaming.apply(model))?;
                 this.normalize_edit();
                 Ok(())
             })),
         )?;
+        set_name_change_needs(app, service, command, move |_, arguments| NameChange::renaming(kind, arguments));
     }
     for (command, label, kind) in
         [(REMOVE_CONFIGURATION, "Remove Configuration", EditKind::Configurations), (REMOVE_PLATFORM, "Remove Platform", EditKind::Platforms)]
@@ -2089,16 +2151,46 @@ fn register_model_commands(app: &mut App, service: &Entity<ConfigurationService>
             Command::new(command, label).with_parameters(REMOVE_PARAMETERS).with_agent_access(access),
             Some(handler(service, move |this, arguments, context| {
                 this.check_may_change(context)?;
-                let name = arguments.get("name").ok_or_else(|| "The command needs a name.".to_owned())?;
-                let project = arguments.get("project").map(PathBuf::from);
-                let remove_from_projects = parse_bool(arguments.get("removeFromProjects").unwrap_or("false"))?;
-                this.ask_removal(RemovalRequest { kind, target: project, name: name.to_owned(), remove_from_projects }, context)?;
+                this.ask_removal(RemovalRequest::read(kind, arguments)?, context)?;
                 Ok(())
             })),
         )?;
-        CommandDispatcher::set_agent_needs(app, command, Rc::new(|_, _| Ok(vec![&DELETE_FILES])));
+        set_removal_needs(app, service, command, move |_, arguments| RemovalRequest::read(kind, arguments));
     }
     Ok(())
+}
+
+/// Has an agent need Open Solutions for `command` whenever what `read` says the command would change makes another configuration or platform active
+/// (BUILDCONFIG-062). Where `read` finds nothing to change, the command itself says why it does nothing.
+fn set_name_change_needs(
+    app: &mut App,
+    service: &Entity<ConfigurationService>,
+    command: CommandId,
+    read: impl Fn(&ConfigurationService, &CommandArguments) -> Result<NameChange, String> + 'static,
+) {
+    let entity = service.clone();
+    let needs = move |arguments: &CommandArguments, needs_app: &App| {
+        let this = entity.read(needs_app);
+        let loads_solution = read(this, arguments).is_ok_and(|change| this.changes_active_pair(|model| change.apply(model)));
+        Ok(if loads_solution { vec![&OPEN_SOLUTIONS] } else { Vec::new() })
+    };
+    CommandDispatcher::set_agent_needs(app, command, Rc::new(needs));
+}
+
+/// Has an agent need Delete Files for `command`, and Open Solutions as well whenever the name that `read` returns is active (BUILDCONFIG-046, BUILDCONFIG-062).
+fn set_removal_needs(
+    app: &mut App,
+    service: &Entity<ConfigurationService>,
+    command: CommandId,
+    read: impl Fn(&ConfigurationService, &CommandArguments) -> Result<RemovalRequest, String> + 'static,
+) {
+    let entity = service.clone();
+    let needs = move |arguments: &CommandArguments, needs_app: &App| {
+        let this = entity.read(needs_app);
+        let loads_solution = read(this, arguments).is_ok_and(|request| this.changes_active_pair(|model| remove_requested(model, &request)));
+        Ok(if loads_solution { vec![&DELETE_FILES, &OPEN_SOLUTIONS] } else { vec![&DELETE_FILES] })
+    };
+    CommandDispatcher::set_agent_needs(app, command, Rc::new(needs));
 }
 
 /// The commands of the New and Edit dialogs.
@@ -2158,9 +2250,10 @@ fn register_dialog_commands(app: &mut App, service: &Entity<ConfigurationService
     }
     CommandDispatcher::register(
         app,
-        Command::new(NEW_CONFIGURATION_CONFIRM, "OK"),
+        Command::new(NEW_CONFIGURATION_CONFIRM, "OK").with_agent_access(CHANGES_NAMES),
         Some(handler(service, |this, _, context| this.confirm_new_configuration(context))),
     )?;
+    set_name_change_needs(app, service, NEW_CONFIGURATION_CONFIRM, |this, _| this.new_name(EditKind::Configurations));
     CommandDispatcher::register(
         app,
         Command::new(NEW_CONFIGURATION_CANCEL, "Cancel"),
@@ -2169,7 +2262,12 @@ fn register_dialog_commands(app: &mut App, service: &Entity<ConfigurationService
             Ok(())
         })),
     )?;
-    CommandDispatcher::register(app, Command::new(NEW_PLATFORM_CONFIRM, "OK"), Some(handler(service, |this, _, context| this.confirm_new_platform(context))))?;
+    CommandDispatcher::register(
+        app,
+        Command::new(NEW_PLATFORM_CONFIRM, "OK").with_agent_access(CHANGES_NAMES),
+        Some(handler(service, |this, _, context| this.confirm_new_platform(context))),
+    )?;
+    set_name_change_needs(app, service, NEW_PLATFORM_CONFIRM, |this, _| this.new_name(EditKind::Platforms));
     CommandDispatcher::register(
         app,
         Command::new(NEW_PLATFORM_CANCEL, "Cancel"),
@@ -2220,7 +2318,12 @@ fn register_edit_commands(app: &mut App, service: &Entity<ConfigurationService>)
             Ok(())
         })),
     )?;
-    CommandDispatcher::register(app, Command::new(EDIT_APPLY_RENAME, "Apply Rename"), Some(handler(service, |this, _, context| this.apply_rename(context))))?;
+    CommandDispatcher::register(
+        app,
+        Command::new(EDIT_APPLY_RENAME, "Apply Rename").with_agent_access(CHANGES_NAMES),
+        Some(handler(service, |this, _, context| this.apply_rename(context))),
+    )?;
+    set_name_change_needs(app, service, EDIT_APPLY_RENAME, |this, _| this.new_name_in_edit());
     CommandDispatcher::register(
         app,
         Command::new(EDIT_CANCEL_RENAME, "Cancel Rename"),
@@ -2252,7 +2355,7 @@ fn register_edit_commands(app: &mut App, service: &Entity<ConfigurationService>)
             Ok(())
         })),
     )?;
-    CommandDispatcher::set_agent_needs(app, EDIT_REMOVE, Rc::new(|_, _| Ok(vec![&DELETE_FILES])));
+    set_removal_needs(app, service, EDIT_REMOVE, |this, _| this.edit_removal_request());
     CommandDispatcher::register(
         app,
         Command::new(EDIT_CLOSE, "Close"),
@@ -2556,7 +2659,7 @@ fn grid_column(text: &str) -> Result<&'static str, String> {
 }
 
 /// Parses a boolean command argument.
-fn parse_bool(text: &str) -> Result<bool, String> {
+pub(crate) fn parse_bool(text: &str) -> Result<bool, String> {
     match text.trim().to_ascii_lowercase().as_str() {
         "true" => Ok(true),
         "false" => Ok(false),
@@ -2588,7 +2691,7 @@ impl ConfigurationService {
         };
         let text = format!("Remove the {kind_word} \"{}\" from {owner}? Project settings that use it can be lost.", request.name);
         let question = Question {
-            kind: REMOVE_NAME_KIND,
+            kind: if is_other_pair(model, &trial) { REMOVE_ACTIVE_NAME_KIND } else { REMOVE_NAME_KIND },
             origin,
             title: title.into(),
             text: text.into(),
@@ -2624,7 +2727,9 @@ impl ConfigurationService {
         if remove_requested(&mut trial, request).is_err() {
             return Ok(());
         }
-        check_change(&FileAccess::now(app), &self.project_destinations, model, &trial)
+        check_change(&FileAccess::now(app), &self.project_destinations, model, &trial)?;
+        // The name can have become the active one while the question was open.
+        check_pair_change(model, &trial, app)
     }
 
     /// Removes a configuration or platform after the question was answered Remove. The access is checked here as well, since the facts can change while a
