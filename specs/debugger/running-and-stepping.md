@@ -617,8 +617,9 @@ The stages are shared by the three specs of this folder.
     what is shown then.
 - **DEBUGRUN-126** (stage 1) — **An exception that code without a source threw**, such as the framework's: the newest frame with
   a source becomes the current one at the pause, with the green fill and the bent green arrow at its call, and the red mark
-  stands behind that line (observed). When no frame has a source, there is no place for the mark and the window; the
-  state and Output tell the exception (decision, 2026-12-25). An agent that let the program run gets no file opened that it may not
+  stands behind that line (observed). This happens once in each such pause. When the user makes another frame current, the
+  red mark and the window go until this one is chosen again. When no frame has a source, there is no place for the mark and the window; the
+  state and Output tell the exception (decisions, 2026-12-25). An agent that let the program run gets no file opened that it may not
   use (DEBUGRUN-081).
 - **DEBUGRUN-127** (stage 1) — **Commands** (decision, 2026-12-25). All work without a window. Those with a mark need Read
   Program Output, because they give away what the program holds: the clipboard, how long the text is, or, for the check
@@ -639,11 +640,11 @@ The stages are shared by the three specs of this folder.
 
   Without a pause at an exception they are disabled, and those that need the window to be open fail while it is closed.
 - **DEBUGRUN-128** (stage 1) — **The state `debug.exception`** (decision, 2026-12-25) has no fields without a pause at an
-  exception. With one it has `isWindowOpen`, `isPinned`, `areSettingsOpen` and, once it was changed, `size`; and, with Read
-  Program Output, `heading`, `type`, `text` (the part that is shown), `part`, `partCount`, `module`, `breaksWhenThrown`, or
-  `reason` when the debugger did not tell. Without the permission `withheld` stands in place of these. Nothing here names a
-  file or a line, and `areSettingsOpen` is told only with the permission, because at first it follows the kind of the
-  exception. The status bar never says the type or the message.
+  exception. With one it has `isWindowOpen`, `isPinned` and, once it was changed, `size`; and, with Read Program Output,
+  `heading`, `text` (the part that is shown), `part`, `partCount`, and either `type`, `module`, `breaksWhenThrown` and
+  `areSettingsOpen`, or `reason` when the debugger did not tell. Without the permission `withheld` stands in place of these,
+  of `areSettingsOpen` too, because at first it follows the kind of the exception. Nothing here names a file or a line
+  outside of what the program itself says. The status bar never says the type or the message.
 - **DEBUGRUN-063** (stage 1) — **Continue** after an unhandled exception ends the program (inferred). An exception that
   the program handles does not pause it, unless the settings say so (inferred). One that nothing handles is reported in
   Output (observed).

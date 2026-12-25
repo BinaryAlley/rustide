@@ -123,6 +123,7 @@ impl NextStatementService {
         // What the session tells again of a pause that is shown must not bring its document to the front once more. When the frames are asked for only now,
         // because no thread of the pause was known before, what is shown is no more than the reason (DEBUGRUN-056).
         if self.shown.as_ref().is_some_and(|shown| shown.number == number) && *frames != PausedFrames::Unknown {
+            self.tell_note(context);
             return;
         }
         let told = statement_of(frames).map(|statement| (statement, newest_file(frames), OtherCalls::of(frames)));
@@ -309,9 +310,17 @@ impl NextStatementService {
                     StatusMessage::take_back(context, &earlier);
                 }
                 self.tell_words(context);
+                self.tell_note(context);
             }
             Err(reason) => self.tell_obstacle(reason, context),
         }
+    }
+
+    /// Gives the mark the note that the pause has now, such as the one that tells the exception (DEBUGRUN-060).
+    fn tell_note(&self, context: &mut Context<'_, Self>) {
+        let Some(marked) = self.shown.as_ref().and_then(|shown| shown.marked.as_ref()) else { return };
+        let note = self.debug.read(context).pause_note().cloned();
+        marked.surface.set_mark_note(&NEXT_STATEMENT, note, context);
     }
 
     /// Gives the mark its words: the tooltip of the arrow, and the time of the last step when there is one and the setting says so (DEBUGRUN-042,

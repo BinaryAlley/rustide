@@ -54,7 +54,7 @@ const ROWS: [Row; 35] = [
     Row::Planned("Enable address-level debugging"),
     Row::PlannedBelow("Show disassembly if source is not available"),
     Row::Planned("Enable breakpoint filters"),
-    Row::Planned("Use the new exception window"),
+    Row::HarmlessOfOther("debug.show-exception-window", "Use the new exception window"),
     Row::Harmless(&MY_CODE_ONLY, "Enable My Code Only"),
     Row::ProtectingBelow(&WARN_WITHOUT_MY_CODE, "Warn if no user code on start debugging", &MY_CODE_ONLY),
     Row::Planned("Automatically deoptimize debugged functions when possible"),

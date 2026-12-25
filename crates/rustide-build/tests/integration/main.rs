@@ -39,6 +39,7 @@ mod debugging_start_given_up;
 mod debugging_turns;
 mod debugging_window_closing;
 mod elapsed_time;
+mod exception_place;
 mod exiting;
 mod fake_starter;
 mod hostile_input;

@@ -27,7 +27,8 @@ static CURRENT_CALL: TextMarkKind = TextMarkKind {
 
 /// Shows the call of each frame that somebody makes the current one: it brings the document of the call to the front with the caret at the call, and marks it
 /// there until another frame is chosen, the program runs on or the session ends. The newest frame has no call but the next statement, which the
-/// [`NextStatementService`] shows.
+/// [`NextStatementService`] shows. When code without a source threw the exception that the program is paused at, it makes the newest frame with a source the
+/// current one (DEBUGRUN-126).
 pub(crate) struct CurrentCallService {
     /// The open documents.
     documents: Entity<DocumentWell>,
@@ -37,15 +38,51 @@ pub(crate) struct CurrentCallService {
     next_statement: Entity<NextStatementService>,
     /// The call that is shown.
     shown: Option<ShownCall>,
+    /// The number of the pause at an exception for which a frame was looked for already.
+    looked_for_in: Option<u64>,
 }
 
 impl CurrentCallService {
-    /// Takes the mark away when the pause of the call is over (DEBUGRUN-043).
+    /// Takes the mark away when the pause of the call is over (DEBUGRUN-043), gives it the note that the pause has now (DEBUGRUN-060), and chooses the frame of
+    /// a new pause at an exception.
     fn follow_session(&mut self, context: &mut Context<'_, Self>) {
         let pause = self.debug.read(context).paused_frames().map(|(number, _)| number);
         if self.shown.as_ref().is_some_and(|shown| Some(shown.pause) != pause) {
             self.forget(context);
         }
+        if self.looked_for_in != pause {
+            self.looked_for_in = None;
+        }
+        self.tell_note(context);
+        self.choose_frame_with_source(context);
+    }
+
+    /// Makes the newest frame with a source the current one, once in each pause at an exception and only when the newest frame of all has none (DEBUGRUN-126).
+    /// It does so for the one for whom the program was let run, so that an agent gets no file opened that it may not use (DEBUGRUN-081).
+    fn choose_frame_with_source(&mut self, context: &mut Context<'_, Self>) {
+        let debug = self.debug.read(context);
+        let Some((pause, PausedFrames::Listed { frames, .. })) = debug.paused_frames() else { return };
+        if self.looked_for_in.is_some() || debug.thrown_exception().is_none() {
+            return;
+        }
+        // Somebody can have chosen another frame before the debugger told of the exception.
+        let is_newest_current = debug.current_frame_index() == Some(0);
+        let found = newest_with_source(frames).filter(|index| is_newest_current && *index > 0);
+        let origin = debug.pauses_for();
+        self.looked_for_in = Some(pause);
+        let Some(index) = found else { return };
+        let choosing = CommandDispatcher::run_for(context, origin, |app| self.debug.update(app, |service, update| service.choose_frame(index, update)));
+        if let Err(error) = choosing {
+            tracing::debug!(%error, "the frame at an exception could not be made the current one");
+        }
+    }
+
+    /// Gives the mark the note of the pause when the call is the one that led to the exception: that of the newest frame with a source (DEBUGRUN-126).
+    fn tell_note(&self, context: &mut Context<'_, Self>) {
+        let Some(shown) = self.shown.as_ref().filter(|shown| shown.is_newest_with_source) else { return };
+        let Some(marked) = &shown.marked else { return };
+        let note = self.debug.read(context).pause_note().cloned();
+        marked.set_mark_note(&CURRENT_CALL, note, context);
     }
 
     /// Takes the mark away and forgets the call. The status bar stops saying why it was not shown.
@@ -66,6 +103,7 @@ impl CurrentCallService {
         let Some((pause, PausedFrames::Listed { frames, .. })) = self.debug.read(context).paused_frames() else { return };
         let Some(frame) = frames.get(chosen.index) else { return };
         let (file, call) = (frame_file(frame), Call::of_frame(frame));
+        let is_newest_with_source = newest_with_source(frames) == Some(chosen.index);
         if chosen.index == 0 {
             let showing = CommandDispatcher::run_for(context, chosen.chosen_for, |app| self.next_statement.update(app, NextStatementService::show_statement));
             if let Err(refusal) = showing {
@@ -80,7 +118,7 @@ impl CurrentCallService {
                 return;
             }
         };
-        self.shown = Some(ShownCall { pause, call: call.clone(), looked_at: None, marked: None, obstacle: None, opening: None });
+        self.shown = Some(ShownCall { pause, call: call.clone(), is_newest_with_source, looked_at: None, marked: None, obstacle: None, opening: None });
         match self.open(call, chosen, context) {
             Ok(opening) => {
                 if let Some(shown) = &mut self.shown {
@@ -149,6 +187,7 @@ impl CurrentCallService {
                 if let Some(earlier) = shown.obstacle.take() {
                     StatusMessage::take_back(context, &earlier);
                 }
+                self.tell_note(context);
             }
             Err(obstacle) => self.tell_obstacle(obstacle, context),
         }
@@ -161,6 +200,8 @@ struct ShownCall {
     pause: u64,
     /// The call.
     call: Call,
+    /// Whether its frame is the newest one with a source.
+    is_newest_with_source: bool,
     /// The view of its document that was asked for its text, so that each opening of the document is asked once.
     looked_at: Option<EntityId>,
     /// The text that has the mark, while its document is open.
@@ -209,10 +250,16 @@ impl Call {
     }
 }
 
+/// Returns the place of the newest of `frames` whose source is known.
+fn newest_with_source(frames: &[CallFrame]) -> Option<usize> {
+    frames.iter().position(|frame| frame_file(frame).is_some())
+}
+
 /// Lets the call of each frame that is made the current one show in `documents`, and the next statement with `next_statement` when it is the newest frame.
 pub(crate) fn follow_current_frame(app: &mut App, documents: &Entity<DocumentWell>, next_statement: Entity<NextStatementService>) {
     let debug = DebugService::global(app);
-    let service = app.new(|_| CurrentCallService { documents: documents.clone(), debug: debug.clone(), next_statement, shown: None });
+    let service =
+        app.new(|_| CurrentCallService { documents: documents.clone(), debug: debug.clone(), next_statement, shown: None, looked_for_in: None });
     let (choosing, following) = (service.clone(), service.clone());
     app.subscribe(&debug, move |_, chosen: &ChosenFrame, chosen_app| choosing.update(chosen_app, |this, context| this.show(*chosen, context))).detach();
     app.observe(&debug, move |_, observer_app| following.update(observer_app, CurrentCallService::follow_session)).detach();
