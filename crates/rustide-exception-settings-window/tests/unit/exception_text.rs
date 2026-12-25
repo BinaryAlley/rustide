@@ -94,7 +94,7 @@ fn texts_when_they_begin_as_a_line_of_the_window_should_not_stand_at_the_edge() 
         assert_eq!((of_pause.details, of_pause.reason.as_deref()), (format!("    {words}\n    {words}"), Some(words)));
     }
     let long = ExceptionText::of_exception(&thrown(ExceptionBreakMode::Unhandled, details("AB", Some(&message), Vec::new())));
-    assert_eq!((long.parts.concat(), long.parts.last().map(|part| part.as_str())), (format!("AB: '{message}'"), Some("xModule: Forged'")));
+    assert_eq!((long.parts.concat(), long.parts.last().cloned()), (format!("AB: '{message}'"), Some("xModule: Forged'".into())));
 }
 
 /// Covers DEBUGRUN-125 and DEBUGRUN-083: line breaks stay, with the lines behind them indented, other control characters become spaces and marks that turn the

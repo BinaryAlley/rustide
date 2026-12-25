@@ -78,8 +78,8 @@ pub struct DebugSession {
     frames: PausedFrames,
     /// The number of the last pause in which no thread was known whose frames could be asked for, until one became known (DEBUGRUN-056).
     pause_without_thread: Option<u64>,
-    /// Whether the session has told that a message of the debugger was left out, because it was too long or nested too deeply (DEBUGRUN-026).
-    has_told_left_out: bool,
+    /// What the session told of the first message of the debugger that was left out, because it was too long or nested too deeply (DEBUGRUN-026).
+    told_left_out: Option<DebugSessionEvent>,
     /// The exception that the program paused at, or why the debugger did not tell it, once it has answered.
     exception: Option<Result<Box<ThrownException>, String>>,
     /// The last exception that the program paused at and nothing handles, as far as the debugger told, also once the program has run on.
@@ -150,7 +150,7 @@ impl DebugSession {
             variable_requests: Vec::new(),
             frames: PausedFrames::Unknown,
             pause_without_thread: None,
-            has_told_left_out: false,
+            told_left_out: None,
             exception: None,
             unhandled_exception: None,
             breakpoints: BTreeMap::new(),
@@ -969,8 +969,8 @@ impl DebugSession {
     /// Takes what is known of `event`, whose message was not read: the program has paused, runs on or has ended all the same. The first such message of the
     /// session is told, with `telling` (DEBUGRUN-026).
     fn take_left_out(&mut self, telling: DebugSessionEvent, event: LeftOutEvent, step: &mut DebugSessionStep) {
-        if !self.has_told_left_out {
-            self.has_told_left_out = true;
+        if self.told_left_out.is_none() {
+            self.told_left_out = Some(telling.clone());
             step.events.push(telling);
         }
         match event {
