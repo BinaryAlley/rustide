@@ -122,7 +122,9 @@ Each stage is useful by itself.
   session and stay after its end.
 - **MEMPROF-011** (stage 1) — **Attach to a running program** (documented P17). A list shows the running .NET programs of the user: name,
   process number and start time (columns: decision). A program counts as one of .NET when its runtime offers the diagnostics connection
-  (N5). A box above filters the list. Double-click or Attach begins the session (decision).
+  (N5). A box above filters the list. Double-click or Attach begins the session (decision). A program that was started
+  with `dotnet app.dll` has the name of its own file, `app.dll`, and not that of `dotnet`; its runtime tells it (N5), and is asked
+  only while the list is shown (decision).
 - **MEMPROF-012** (stage 1) — **What cannot be attached to** is told in one line (decision): a program of another user (N7: the same user is
   needed), a program of .NET Framework before stage 4, one whose diagnostics are switched off. The product offers a
   button that asks for administrator's rights to show more (documented P17); Rustide does not, because it never runs with more rights
@@ -231,7 +233,9 @@ Each stage is useful by itself.
 - **MEMPROF-052** (stage 1) — **Double-click or Enter** opens the objects of the type (documented P5). Go to Source Code in its context menu opens the declaration of a
   type of the solution (documented P23).
 - **MEMPROF-053** (stage 1) — **Names of types** are written as in C#: `List<string>`, `Order[]`, `Outer.Inner` (decision). A type whose name the
-  runtime did not tell is "Unknown type" with its number.
+  runtime did not tell is "Unknown type" with its number. The runtime tells a nested type without the type around it, so
+  until stage 2 it is `Inner` and not `Outer.Inner`. It tells no names of modules and methods either: until then no module
+  is shown, and a local variable is "local variable" without its method (decision).
 
 ### One object: what holds it
 
@@ -250,7 +254,9 @@ Each stage is useful by itself.
 - **MEMPROF-058** (stage 1) — **The kinds of roots** (documented P14; N3, N4 for what the runtime tells): local variable, with the name of its method when it is
   known; static field and static field of a thread, with type and name; handle, pinning handle, counted handle; waiting for its
   finalizer; other. A weak handle holds nothing and is no root (documented P14, N6). A value that lives only as long as another object, as
-  in a `ConditionalWeakTable`, is held by that object, not by a root (N10; decision).
+  in a `ConditionalWeakTable`, is held by that object, not by a root (N10; decision). A static field of a thread that the
+  runtime does not tell as one is a root of the kind "other" in stage 1. A local variable whose address is 0 holds nothing
+  and is left out without being counted (decision).
 - **MEMPROF-059** (stage 1) — **A box is a link**: a click selects it and shows its address and sizes, a double-click opens that object (documented P13). The wheel
   scrolls the drawing up and down, with Shift sideways (documented P13). In stage 1 the names of the fields along the
   arrows are missing, except for static fields, because the runtime does not tell them (MEMPROF-112); a line below the drawing says so.
@@ -395,7 +401,9 @@ Each stage is useful by itself.
   that were not opened for `memory-profiler.storage-days` (at first 30) go too. `memory-profiler.storage-folder` moves the
   folder. The document without a session lists them, with program, date and size (decision).
 - **MEMPROF-107** (stage 1) — **Free space**: before a snapshot Rustide checks the drive, and refuses when less than 1 GB is
-  free. While events arrive it stops when less than that is left (decision).
+  free. That is before the program is asked for anything. While events arrive Rustide checks again after each 64 MB that it has
+  written, and stops when less than 1 GB is left. 1 GB is 1,024 MB of 1,024 KB, and exactly that much is enough. The tile says that too
+  little space is free (decision).
 - **MEMPROF-102** (stage 2) — **Save As** writes one snapshot to one file with the ending `.rtsnapshot`, which Rustide opens like
   any file, also on another computer or system (documented P21 for giving it to others). It holds the names of types and
   fields, and values when they were taken, which the dialog says (decision).
@@ -416,7 +424,8 @@ Each stage is useful by itself.
 - **MEMPROF-110** (stage 1) — **The snapshot comes over the diagnostics connection** that `rustide-process-diagnostics` speaks
   (decision). Asked for the keywords of collections, types, heap dump, collection now and names of types, together
   0x1980001 (N3; the public tool asks for the same group, N6), the runtime runs one full collection that is not in the
-  background and tells in it (N3, N4):
+  background and tells in it (N3, N4) what the table says. The keyword 0x400000 is asked for as well, because without it the
+  runtime does not tell the generations (N3), so that together it is 0x1D80001 (decision):
 
   | Event | What it has |
   |---|---|
@@ -428,6 +437,9 @@ Each stage is useful by itself.
   | pairs of a weak table | key and value |
   | generations | stretches of addresses with their generation |
 
+  The runtime tells the generations twice. Those before the objects are from before the collection, which moves objects, so only those
+  behind the first objects count. A stretch in a part of the heap with a number that Rustide does not know has the
+  generation "unknown", and so have its objects (decision).
 - **MEMPROF-111** (stage 1) — **Objects and references belong together only by their order** (N4). One lost block makes
   everything behind it wrong, which is why MEMPROF-036 is strict. A runtime of .NET 11 or later can be asked to wait
   instead of dropping events (N5: the sixth form of the request). Rustide asks for that first and for the older form when
@@ -500,6 +512,9 @@ Each stage is useful by itself.
   Memory is taken only for bytes that are there. All objects together have at most 2^62 bytes.
   A reference to an address where no object begins is left out and counted. It does not make the snapshot incomplete, but the
   snapshot says how many there were (decision).
+  Any program can listen in the place of a runtime. So Rustide connects only where the process itself listens: on Windows to a pipe that
+  belongs to that process, on Linux and macOS to a socket of the user that is no link and is named after the number and the start
+  of that process (decision).
 - **MEMPROF-125** (stage 1) — **Too little memory**: before the dominators Rustide compares what they need with what is free. If
   it is not enough, the snapshot opens without retained sizes and says so, with a button that tries it all the same
   (decision).
