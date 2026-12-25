@@ -75,6 +75,8 @@ Each requirement names its source: **documented** or **decision**.
 - **BRACKET-031** — Nothing here holds up typing, scrolling or moving the caret, also in a file of 100,000 lines whose outermost
   brace is at the caret: the whole text is never searched for it on the user interface thread, and colors are worked out for
   the lines in view only (AGENTS.md rules 24 and 46).
+  In a line that is wider than the view, the work for one frame does not grow with the length of the line either: the levels at the left edge of the view
+  come from work in the background or from what was found out before (decision, 2026-12-25).
 - **BRACKET-032** — The state of a document has `matchingBrackets`, a list with `{ start, end }` for each marked bracket, in bytes
   and in the order of the text (AGENTS.md rule 61). It has nothing about the levels (decision): an agent reads the text.
 

@@ -56,7 +56,10 @@ UTF-8.
   files, the Task List, the comparison of two versions of a file after a save that was cut off, and the change marks of
   Git with the committed version. The language host gets the text of open documents and not their bytes.
 - **ENCODING-021** — Files whose format says what their encoding is, such as projects, solutions and Rustide's own settings, are not
-  read in the system's encoding (decision).
+  read in the system's encoding (decision). This is about Rustide reading them for itself, and about opening one as a document alike: XML files without a
+  declaration and JSON files are UTF-8 by their formats (decision, 2026-12-25).
+- **ENCODING-023** — A file that Rustide makes from a template gets a signature when it has a character outside of ASCII and the option is off, so that it is
+  read as it was written (decision, 2026-12-25).
 - **ENCODING-022** — A change of a file that is not open (Replace in Files and taking it back) is made to the text that was found,
   also when the option was switched in between (decision).
 
