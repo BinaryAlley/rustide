@@ -465,3 +465,25 @@ fn run_when_an_exception_has_several_inner_ones_should_say_a_line_for_each() {
         assert!(named.iter().zip(1..).all(|(line, number)| line.contains(&format!("Shop.Inner{number}:"))), "{:?} ... {:?}", named.first(), named.last());
     }
 }
+
+/// Covers DEBUGRUN-125 with DEBUGRUN-026: 100 exceptions, each inside the one before, are a message of the protocol as every other. The window opens and says a
+/// line for each, and the session goes on.
+#[test]
+fn run_when_exceptions_are_nested_a_hundred_deep_should_say_a_line_for_each() {
+    // Act
+    let wrong = wrong_with_nested(100);
+
+    // Assert
+    assert_eq!(wrong, Ok(None));
+}
+
+/// Covers DEBUGRUN-125 with DEBUGRUN-026: 10,000 exceptions, each inside the one before, in a message of less than 2 MB. The window opens and says a line for
+/// each, and the session goes on.
+#[test]
+fn run_when_exceptions_are_nested_ten_thousand_deep_should_say_a_line_for_each() {
+    // Act
+    let wrong = wrong_with_nested(10_000);
+
+    // Assert
+    assert_eq!(wrong, Ok(None));
+}
