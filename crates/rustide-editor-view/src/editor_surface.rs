@@ -5,7 +5,7 @@ use std::{ops::Range, sync::Arc};
 use gpui::{Context, Entity, Window};
 use rustide_editor::{EditorModel, Selection, StructureProvider, TextMarks, ZoomLevel};
 use rustide_text::{Bias, ByteOffset, TextSnapshot, TextVersion};
-use rustide_user_interface::{CornerBox, MarkWords, ScrollPlace, TextMarkKind, TextSurface, TextSurfaceFocus, TypingReceiver};
+use rustide_user_interface::{CornerBox, MarkNote, MarkWords, ScrollPlace, TextMarkKind, TextSurface, TextSurfaceFocus, TypingReceiver};
 
 use crate::{
     EditorView,
@@ -112,6 +112,11 @@ impl TextSurface for EditorView {
 
     fn set_mark_words(&mut self, kind: &'static TextMarkKind, words: Option<MarkWords>, context: &mut Context<'_, Self>) {
         self.marks.set_words(kind, words);
+        context.notify();
+    }
+
+    fn set_mark_note(&mut self, kind: &'static TextMarkKind, note: Option<MarkNote>, context: &mut Context<'_, Self>) {
+        self.marks.set_note(kind, note);
         context.notify();
     }
 

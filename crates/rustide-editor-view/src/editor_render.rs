@@ -9,8 +9,7 @@ use gpui::{
     point, px, size,
 };
 use rustide_commands::MenuItem;
-use rustide_editor::{EditorModel, visual_column};
-use rustide_text::LineIndex;
+use rustide_editor::EditorModel;
 use rustide_theme::{LogicalPixels, Theme};
 use rustide_user_interface::{
     ActiveTheme, MarkTrack, MenuPopup, MenuPopupEvent, ScrollArrow, TooltipView, character_width, editor_font, icon, icon_of_size, text_width, to_color,
@@ -25,7 +24,7 @@ use crate::{
     editor_commands::{KEY_CONTEXT, ZOOM_PRESET_COMMANDS},
     editor_context_menu::editor_context_menu,
     editor_frame::{EditorFrame, Viewport},
-    editor_geometry::{EditorGeometry, horizontal_thumb, marked_part, to_float},
+    editor_geometry::{EditorGeometry, horizontal_thumb, marked_part},
     editor_painter::{ChangeMarkMetrics, EditorPaint, paint_editor, text_area},
     embedded_editor::EMBEDDED_KEY_CONTEXT,
     followed_settings::EditorSwitch,
@@ -131,6 +130,7 @@ impl EditorView {
         elements.extend(self.render_inheritance_icons(paint, theme, window, context));
         elements.extend(self.render_mark_icons(model, paint, theme, window));
         elements.extend(self.render_line_notes(model, paint, theme));
+        elements.extend(self.render_mark_note(model, paint, theme, window));
         elements.extend(self.render_statement_button(model, paint, theme, window, context));
         elements.extend(self.render_marked_block(&paint.geometry, theme));
         elements.extend(self.render_vertical_arrows(scroll_bar_width, theme, context));
@@ -176,12 +176,13 @@ impl EditorView {
             return None;
         }
         let geometry = &paint.geometry;
-        let snapshot = model.snapshot();
         let gap = theme.metrics.editor_line_note_gap.get() * geometry.scale;
+        // The icon of a note stands between the text and the words (DEBUGRUN-060).
+        let icon_room = (theme.metrics.mark_note_gap.get() + theme.metrics.icon_size.get()) * geometry.scale;
+        let icon_rows: Vec<usize> = self.marks.notes_after_lines(model, &paint.frame).into_iter().map(|(row, _)| row.number).collect();
         let notes = told.into_iter().filter_map(|(row, words)| {
-            let line_end = snapshot.line_end(LineIndex::new(row.number.saturating_sub(1)))?;
-            let end_column = to_float(visual_column(&snapshot, line_end, model.settings().column_layout()));
-            let left = geometry.x_of_column(end_column, self.scroll_left) - geometry.text_left + gap;
+            let beside_icon = if icon_rows.contains(&row.number) { icon_room } else { 0.0 };
+            let left = self.line_end_x(model, geometry, row.number)? - geometry.text_left + beside_icon + gap;
             let selector = format!("editor-line-note-{}", row.number);
             let note = div().debug_selector(move || selector).absolute().left(px(left)).top(px(row.top)).h(px(geometry.line_height));
             Some(note.flex().items_center().whitespace_nowrap().child(words))
@@ -274,9 +275,10 @@ impl EditorView {
     }
 
     /// Returns `text` with the contexts that its keys are bound by. Those of the box about a symbol come before all others, because its context is the inner
-    /// one (SYMINFO-002).
+    /// one (SYMINFO-002). The window of a note has that place when nothing else is open in the text (DEBUGRUN-061).
     fn with_key_contexts(&self, text: Div) -> Div {
-        let text = if self.information.is_open() { text.key_context(OPEN_INFORMATION_KEY_CONTEXT) } else { text };
+        let inner = if self.information.is_open() { Some(OPEN_INFORMATION_KEY_CONTEXT) } else { self.note_key_context() };
+        let text = if let Some(context) = inner { text.key_context(context) } else { text };
         div().size_full().key_context(self.text_key_context().as_str()).child(text)
     }
 
@@ -537,6 +539,7 @@ impl Render for EditorView {
         let navigation_popup = self.render_navigation_popup(&theme, window, context);
         let completion_list = self.render_completion_list(&theme, window, context);
         let information = self.render_information(&theme, window, context);
+        let note_window = self.render_note_window(&theme, window);
         let inheritance_menu = self.inheritance_menu.as_ref().map(|(popup, _)| popup.clone());
         let text_drag = self.render_text_drag(&theme, window, context);
         self.with_drag_keys(root, context)
@@ -548,6 +551,7 @@ impl Render for EditorView {
             .children(self.zoom_menu.as_ref().map(|(popup, _)| popup.clone()))
             .children(self.context_menu.as_ref().map(|(popup, _)| popup.clone()))
             .children(navigation_popup)
+            .children(note_window)
             .children(completion_list)
             .children(information)
             .children(inheritance_menu)

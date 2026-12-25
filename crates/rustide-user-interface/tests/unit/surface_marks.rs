@@ -3,11 +3,12 @@
 
 use std::{cell::Cell, ops::Range, sync::Arc};
 
-use rustide_editor::{EditorModel, EditorSettings, TextMarks};
+use rustide_commands::CommandId;
+use rustide_editor::{EditorModel, EditorSettings, Selection, TextMarks};
 use rustide_text::{ByteOffset, LineEnding, LineIndex};
 use rustide_theme::Theme;
 
-use crate::{MarkTrack, MarkWords, ShownLine, SurfaceMarks, TextMarkKind};
+use crate::{MarkNote, MarkTrack, MarkWords, ShownLine, SurfaceMarks, TextMarkKind};
 
 /// The kind of the marks in these tests.
 static KIND: TextMarkKind =
@@ -130,6 +131,37 @@ fn words_after_lines_when_a_mark_spans_lines_should_tell_the_line_in_which_it_en
         // Assert
         assert_eq!(told, [(expected, "told".into())], "case: {case}");
     }
+}
+
+/// Covers DEBUGRUN-060 and the contract of the notes: the note of a kind stands behind the line in which its mark ends, moves there with an edit, and its
+/// place can be asked for wherever it is. It goes with the marks and does not come back with later ones, and a kind without marks takes none.
+#[test]
+fn notes_after_lines_when_a_kind_has_one_should_tell_its_line_until_the_marks_go() {
+    // Arrange
+    let mut model = EditorModel::new("one\ntwo(\n  three);\nfour\n", LineEnding::LineFeed, EditorSettings::default());
+    let note = MarkNote { icon: "error", tooltip: "here".into(), command: CommandId::new("test.note"), popup: None };
+    let mut marks = SurfaceMarks::default();
+    marks.set_note(&STATEMENT, Some(note.clone()));
+    marks.set(&STATEMENT, Some(mark_at(&model, 4..18)));
+    let told = |shown: &SurfaceMarks, text: &EditorModel| {
+        let lines: Vec<usize> = shown.notes_after_lines(text, (0..5).map(|line| (line, LineIndex::new(line)))).into_iter().map(|(line, _)| line).collect();
+        (lines, shown.placed_note(text).map(|(_, end)| end.get()))
+    };
+    let without_marks = told(&marks, &model);
+
+    // Act
+    marks.set_note(&STATEMENT, Some(note));
+    let given = told(&marks, &model);
+    model.set_selection(Selection::new(ByteOffset::new(0), ByteOffset::new(0)));
+    model.insert_text("new\n").expect("the text can be edited");
+    let moved = told(&marks, &model);
+    marks.set(&STATEMENT, None);
+    marks.set(&STATEMENT, Some(mark_at(&model, 0..3)));
+    let with_later_marks = told(&marks, &model);
+
+    // Assert
+    assert_eq!((without_marks, given), ((vec![], None), (vec![2], Some(18))));
+    assert_eq!((moved, with_later_marks), ((vec![3], Some(22)), (vec![], None)));
 }
 
 /// Covers DEBUGRUN-042 and the contract of the words: they are there only while their kind has marks, go with them, and do not come back with later marks. A

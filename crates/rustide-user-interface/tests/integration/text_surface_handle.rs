@@ -5,7 +5,10 @@ use std::{cell::Cell, ops::Range, path::Path, rc::Rc, sync::Arc};
 use gpui::{AnyView, App, AppContext as _, Context, FocusHandle, Focusable, IntoElement, Render, TestAppContext, Window, div};
 use rustide_editor::TextMarks;
 use rustide_text::{Bias, ByteOffset, TextSnapshot, TextVersion};
-use rustide_user_interface::{CornerBox, DocumentEntry, MarkWords, ScrollPlace, TextMarkKind, TextSurface, TextSurfaceFocus, TextSurfaceHandle};
+use rustide_commands::CommandId;
+use rustide_user_interface::{
+    CornerBox, DocumentEntry, MarkNote, MarkWords, ScrollPlace, TextMarkKind, TextSurface, TextSurfaceFocus, TextSurfaceHandle,
+};
 
 use crate::fake_document_view::FakeDocumentView;
 
@@ -82,6 +85,10 @@ impl TextSurface for FakeSurface {
         self.write(format!("words {} {:?}", kind.id, words.and_then(|told| told.after_line)), context);
     }
 
+    fn set_mark_note(&mut self, kind: &'static TextMarkKind, note: Option<MarkNote>, context: &mut Context<'_, Self>) {
+        self.write(format!("note {} {:?}", kind.id, note.map(|told| told.tooltip)), context);
+    }
+
     fn set_corner_box(&mut self, corner_box: Option<CornerBox>, context: &mut Context<'_, Self>) {
         self.write(format!("box {corner_box:?}"), context);
     }
@@ -111,6 +118,7 @@ fn do_everything(surface: &TextSurfaceHandle, app: &mut App) {
     surface.scroll_to_place(ScrollPlace::new(1.0, 2.0), app);
     surface.set_marks(&KIND, Some(marks), app);
     surface.set_mark_words(&KIND, Some(MarkWords { after_line: Some("late".into()), icon_tooltip: None }), app);
+    surface.set_mark_note(&KIND, Some(MarkNote { icon: "error", tooltip: "here".into(), command: CommandId::new("test.note"), popup: None }), app);
     surface.set_marks(&KIND, None, app);
     surface.set_corner_box(Some(CornerBox { view: AnyView::from(view), focus_handle, key_context: "FakeBox" }), app);
     surface.set_corner_box(None, app);
@@ -137,6 +145,7 @@ fn handle_when_the_view_is_there_should_pass_everything_on() {
         "scroll 1 2",
         "marks test.mark Some(1)",
         "words test.mark Some(\"late\")",
+        "note test.mark Some(\"here\")",
         "marks test.mark None",
         "box Some(CornerBox { key_context: \"FakeBox\", .. })",
         "box None",

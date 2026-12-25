@@ -713,6 +713,10 @@ pub struct ThemeColors {
     pub breakpoint_box_fill: ThemeColor,
     /// What stands behind a line of code without being part of it, such as the time of the last step (THEMEDARK-620).
     pub line_note_text: ThemeColor,
+    /// The fill of the window of a note in the text, such as the exception window (THEMEDARK-760).
+    pub note_window_fill: ThemeColor,
+    /// The border of that window and of its tip (THEMEDARK-760).
+    pub note_window_border: ThemeColor,
     /// The text of a faded cell in a list with columns, such as a test that is not run (THEMEDARK-420).
     pub list_faded_text: ThemeColor,
     /// The text of a cell that warns, such as the duration of a slow test (THEMEDARK-421).

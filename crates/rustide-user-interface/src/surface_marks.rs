@@ -7,7 +7,7 @@ use rustide_editor::TextMarks;
 use rustide_text::{ByteOffset, LineIndex};
 use rustide_theme::{ThemeColor, ThemeColors};
 
-use crate::{MarkTrack, MarkWords, MarkedText, ShownLine, TextMarkKind, scroll_bar_marks::ScrollBarMarks};
+use crate::{MarkNote, MarkTrack, MarkWords, MarkedText, ShownLine, TextMarkKind, scroll_bar_marks::ScrollBarMarks};
 
 /// What features have put on the text of a [`crate::TextSurface`]: the marks (QUICKFIND-014), where those of the scroll bar are, and the area that a search is
 /// limited to (QUICKFIND-038). The surface keeps one of these, hands on what features set, and asks for the columns to draw in the lines in view.
@@ -17,6 +17,8 @@ pub struct SurfaceMarks {
     kinds: Vec<(&'static TextMarkKind, TextMarks)>,
     /// The words of the kinds that have some, by the kind's name. Each of these kinds has marks.
     words: Vec<(&'static str, MarkWords)>,
+    /// The notes of the kinds that have one, by the kind's name. Each of these kinds has marks.
+    notes: Vec<(&'static str, MarkNote)>,
     /// Where the marks in the scroll bar are; `None` after the marks have changed.
     scroll_bar: Option<ScrollBarMarks>,
     /// Where they are in the scroll bar of the other view of the text, while two views take turns ([`Self::exchange_scroll_bars`]).
@@ -54,6 +56,7 @@ impl SurfaceMarks {
             self.kinds.insert(place, (kind, added));
         } else {
             self.set_words(kind, None);
+            self.set_note(kind, None);
         }
         self.scroll_bar = None;
         self.other_scroll_bar = None;
@@ -63,8 +66,17 @@ impl SurfaceMarks {
     /// without marks gets none.
     pub fn set_words(&mut self, kind: &'static TextMarkKind, words: Option<MarkWords>) {
         self.words.retain(|(known, _)| *known != kind.id);
-        if let Some(added) = words.filter(|_| self.kinds.iter().any(|(known, _)| known.id == kind.id)) {
+        if let Some(added) = words.filter(|_| self.has_marks(kind)) {
             self.words.push((kind.id, added));
+        }
+    }
+
+    /// Gives the marks that `kind` has now, and those that take their place, the note `note`, in place of the one before, or takes this away. A kind without
+    /// marks gets none.
+    pub fn set_note(&mut self, kind: &'static TextMarkKind, note: Option<MarkNote>) {
+        self.notes.retain(|(known, _)| *known != kind.id);
+        if let Some(added) = note.filter(|_| self.has_marks(kind)) {
+            self.notes.push((kind.id, added));
         }
     }
 
@@ -161,19 +173,24 @@ impl SurfaceMarks {
     /// line. While no kind with marks has any, `lines` are not looked at.
     pub fn words_after_lines<Row: Copy>(&self, text: &impl MarkedText, lines: impl IntoIterator<Item = (Row, LineIndex)>) -> Vec<(Row, SharedString)> {
         let words_of = |kind: &TextMarkKind| self.words.iter().find(|(id, _)| *id == kind.id).and_then(|(_, words)| words.after_line.clone());
-        let with_words: Vec<_> = self.known_kinds(text).filter_map(|(kind, marks)| Some((words_of(kind)?, marks, text.map_from(marks)))).collect();
-        if with_words.is_empty() {
-            return Vec::new();
+        self.after_lines(text, lines, words_of)
+    }
+
+    /// Returns the notes for behind each of `lines` of `text` in which a mark of a kind with one ends, with what tells the line. While no kind with marks has
+    /// one, `lines` are not looked at.
+    pub fn notes_after_lines<Row: Copy>(&self, text: &impl MarkedText, lines: impl IntoIterator<Item = (Row, LineIndex)>) -> Vec<(Row, &MarkNote)> {
+        self.after_lines(text, lines, |kind| self.note_of(kind))
+    }
+
+    /// Returns the note of the uppermost kind that has one, and where the first mark of that kind ends in `text`, in view or not.
+    pub fn placed_note(&self, text: &impl MarkedText) -> Option<(&MarkNote, ByteOffset)> {
+        if self.notes.is_empty() {
+            return None;
         }
-        let snapshot = text.snapshot();
-        let mut told = Vec::new();
-        for (row, line) in lines {
-            let (Some(start), Some(end)) = (snapshot.line_start(line), snapshot.line_end(line)) else { continue };
-            let is_end_here = |mark: &Range<ByteOffset>| (start..=end).contains(&mark.end);
-            let ended = with_words.iter().filter(|(_, marks, map)| marks.touching(start..end, map).iter().any(is_end_here));
-            told.extend(ended.map(|(words, ..)| (row, words.clone())));
-        }
-        told
+        let mut with_note = self.known_kinds(text).filter_map(|(kind, marks)| Some((self.note_of(kind)?, marks)));
+        let (note, marks) = with_note.next_back()?;
+        let first = marks.first_from(ByteOffset::default(), text.map_from(marks))?;
+        Some((note, first.end))
     }
 
     /// Returns the tooltip ([`MarkWords::icon_tooltip`]) of the margin icon `icon`, as [`Self::margin_icons`] tells it.
@@ -202,8 +219,41 @@ impl SurfaceMarks {
         kinds.filter_map(|(kind, places)| Some(ColoredMarks { color: kind.scroll_bar?(colors), border: None, places })).collect()
     }
 
+    /// Returns what `of_kind` has for each of `lines` of `text` in which a mark of a kind with some ends, with what tells the line. While it has nothing for any
+    /// kind with marks, `lines` are not looked at.
+    fn after_lines<Row: Copy, Told: Clone>(
+        &self,
+        text: &impl MarkedText,
+        lines: impl IntoIterator<Item = (Row, LineIndex)>,
+        of_kind: impl Fn(&TextMarkKind) -> Option<Told>,
+    ) -> Vec<(Row, Told)> {
+        let telling: Vec<_> = self.known_kinds(text).filter_map(|(kind, marks)| Some((of_kind(kind)?, marks, text.map_from(marks)))).collect();
+        if telling.is_empty() {
+            return Vec::new();
+        }
+        let snapshot = text.snapshot();
+        let mut told = Vec::new();
+        for (row, line) in lines {
+            let (Some(start), Some(end)) = (snapshot.line_start(line), snapshot.line_end(line)) else { continue };
+            let is_end_here = |mark: &Range<ByteOffset>| (start..=end).contains(&mark.end);
+            let ended = telling.iter().filter(|(_, marks, map)| marks.touching(start..end, map).iter().any(is_end_here));
+            told.extend(ended.map(|(words, ..)| (row, words.clone())));
+        }
+        told
+    }
+
+    /// Returns the note of `kind`.
+    fn note_of(&self, kind: &TextMarkKind) -> Option<&MarkNote> {
+        self.notes.iter().find(|(id, _)| *id == kind.id).map(|(_, note)| note)
+    }
+
+    /// Returns whether `kind` has marks.
+    fn has_marks(&self, kind: &TextMarkKind) -> bool {
+        self.kinds.iter().any(|(known, _)| known.id == kind.id)
+    }
+
     /// Returns the kinds that have marks which `text` knows, in the order in which they are drawn, each with its marks.
-    fn known_kinds<'marks>(&'marks self, text: &impl MarkedText) -> impl Iterator<Item = (&'static TextMarkKind, &'marks TextMarks)> {
+    fn known_kinds<'marks>(&'marks self, text: &impl MarkedText) -> impl DoubleEndedIterator<Item = (&'static TextMarkKind, &'marks TextMarks)> {
         self.kinds.iter().filter(|(_, marks)| text.knows(marks)).map(|(kind, marks)| (*kind, marks))
     }
 }

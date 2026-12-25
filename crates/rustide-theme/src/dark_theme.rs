@@ -386,6 +386,8 @@ const fn dark_colors() -> ThemeColors {
         breakpoint_box_focused_fill: ThemeColor::rgb(0x00, 0x1F, 0x33),         // THEMEDARK-310
         breakpoint_box_fill: ThemeColor::rgb(0x25, 0x25, 0x25),                 // THEMEDARK-310
         line_note_text: ThemeColor::rgb(0x96, 0x96, 0x96),                      // THEMEDARK-620
+        note_window_fill: ThemeColor::rgb(0x1F, 0x1F, 0x1F),                    // THEMEDARK-760
+        note_window_border: ThemeColor::rgb(0x70, 0x70, 0x70),                  // THEMEDARK-760
         list_faded_text: ThemeColor::rgb(0x7B, 0x7B, 0x7B),                     // THEMEDARK-420
         list_warning_text: ThemeColor::rgb(0xFF, 0xDE, 0x91),                   // THEMEDARK-421
         changed_value_text: ThemeColor::rgb(0xF7, 0xA1, 0xA1),                  // THEMEDARK-311
@@ -546,6 +548,16 @@ const fn dark_metrics() -> ThemeMetrics {
         editor_line_height: LogicalPixels::new(17.0),
         editor_reference_hint_height: LogicalPixels::new(12.75),
         editor_line_note_gap: LogicalPixels::new(18.0), // THEMEDARK-620
+        mark_note_gap: LogicalPixels::new(14.0),                    // THEMEDARK-761
+        mark_note_tip_height: LogicalPixels::new(12.0),             // THEMEDARK-761
+        mark_note_window_offset: LogicalPixels::new(11.0),          // THEMEDARK-761
+        exception_window_width: LogicalPixels::new(414.0),          // THEMEDARK-760
+        exception_window_minimum_width: LogicalPixels::new(240.0),  // THEMEDARK-760
+        exception_window_minimum_height: LogicalPixels::new(80.0),  // THEMEDARK-760
+        exception_window_inset: LogicalPixels::new(9.0),            // THEMEDARK-760
+        exception_window_text_height: LogicalPixels::new(160.0),    // THEMEDARK-762
+        exception_window_corner: LogicalPixels::new(12.0),          // THEMEDARK-762
+        exception_window_check_box: LogicalPixels::new(12.0),       // THEMEDARK-762
         editor_line_number_leading: LogicalPixels::new(27.0),
         editor_scroll_bar_width: LogicalPixels::new(20.0),
         editor_scroll_thumb_width: LogicalPixels::new(11.0),

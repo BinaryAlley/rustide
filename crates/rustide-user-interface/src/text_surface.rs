@@ -6,7 +6,7 @@ use gpui::{Context, Entity, Focusable, Render};
 use rustide_editor::{StructureProvider, TextMarks, ZoomLevel};
 use rustide_text::{Bias, ByteOffset, TextSnapshot, TextVersion};
 
-use crate::{CornerBox, MarkWords, ScrollPlace, TextMarkKind, TextSurfaceFocus, TypingReceiver};
+use crate::{CornerBox, MarkNote, MarkWords, ScrollPlace, TextMarkKind, TextSurfaceFocus, TypingReceiver};
 
 /// A view that shows a text which features can mark, select in and put a box over, such as the text editor.
 ///
@@ -99,6 +99,10 @@ pub trait TextSurface: Render + Focusable {
     /// no part of the text: they move and widen nothing, cannot be selected, and go with their marks after an edit. A line that is collapsed shows none. Only
     /// marks in view are looked up for them, and nothing while no kind has words. A view that draws no words leaves them out (DEBUGRUN-042, DEBUGRUN-047).
     fn set_mark_words(&mut self, _kind: &'static TextMarkKind, _words: Option<MarkWords>, _context: &mut Context<'_, Self>) {}
+
+    /// Puts `note` behind the line in which the marks that `kind` has now end, in place of the one before; `None` takes it away, and so does taking the marks
+    /// away. A text shows one note at a time. A view that draws none leaves it out (DEBUGRUN-060).
+    fn set_mark_note(&mut self, _kind: &'static TextMarkKind, _note: Option<MarkNote>, _context: &mut Context<'_, Self>) {}
 
     /// Draws the part of the text that a search is limited to (QUICKFIND-034, QUICKFIND-038) as `area`, in place of the one before; `None` takes it away. It
     /// moves with edits as marks do. Every line of it has a rectangle with a border, below the selection and all marks, and it has nothing in the scroll bar. A

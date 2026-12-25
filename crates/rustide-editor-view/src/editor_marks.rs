@@ -6,7 +6,7 @@ use gpui::SharedString;
 use rustide_editor::{EditorModel, TextMarks};
 use rustide_text::{ByteOffset, LineIndex};
 use rustide_theme::{ThemeColor, ThemeColors};
-use rustide_user_interface::{AreaColumns, ColoredMarks, MarkTrack, MarkWords, ShownLine, SurfaceMarks, TextMarkKind};
+use rustide_user_interface::{AreaColumns, ColoredMarks, MarkNote, MarkTrack, MarkWords, ShownLine, SurfaceMarks, TextMarkKind};
 
 use crate::{
     bracket_marks::BracketMarks,
@@ -38,6 +38,11 @@ impl EditorMarks {
     /// Shows `words` with the marks of `kind`, in place of the ones before, or takes these away.
     pub(crate) fn set_words(&mut self, kind: &'static TextMarkKind, words: Option<MarkWords>) {
         self.marks.set_words(kind, words);
+    }
+
+    /// Puts `note` behind the line of the marks of `kind`, in place of the one before, or takes this away.
+    pub(crate) fn set_note(&mut self, kind: &'static TextMarkKind, note: Option<MarkNote>) {
+        self.marks.set_note(kind, note);
     }
 
     /// Returns whether a kind that is drawn over those with `order` has a mark exactly at `range` of the text of `model`.
@@ -111,8 +116,18 @@ impl EditorMarks {
     /// Returns the words that stand behind lines of `frame`, which shows `model`, each with the row of its line (DEBUGRUN-042). A row that stands for a
     /// collapsed region has none.
     pub(crate) fn words_after_lines<'frame>(&self, model: &EditorModel, frame: &'frame EditorFrame) -> Vec<(&'frame FrameRow, SharedString)> {
-        let rows = frame.rows.iter().filter(|row| row.collapsed_box.is_none());
-        self.marks.words_after_lines(model, rows.map(|row| (row, LineIndex::new(row.number.saturating_sub(1)))))
+        self.marks.words_after_lines(model, whole_lines(frame))
+    }
+
+    /// Returns the notes that stand behind lines of `frame`, which shows `model`, each with the row of its line (DEBUGRUN-060). A row that stands for a
+    /// collapsed region has none.
+    pub(crate) fn notes_after_lines<'frame>(&self, model: &EditorModel, frame: &'frame EditorFrame) -> Vec<(&'frame FrameRow, &MarkNote)> {
+        self.marks.notes_after_lines(model, whole_lines(frame))
+    }
+
+    /// Returns the note of the text of `model`, and where its mark ends, in view or not (DEBUGRUN-061).
+    pub(crate) fn placed_note(&self, model: &EditorModel) -> Option<(&MarkNote, ByteOffset)> {
+        self.marks.placed_note(model)
     }
 
     /// Brings the places of the marks in the scroll bar up to date, which are in `track`.
@@ -129,6 +144,11 @@ impl EditorMarks {
     pub(crate) fn in_scroll_bar(&self, colors: &ThemeColors) -> Vec<ColoredMarks<Range<f32>>> {
         self.marks.in_scroll_bar(colors)
     }
+}
+
+/// Returns the rows of `frame` that show a line and stand for no collapsed region, each with its line.
+fn whole_lines(frame: &EditorFrame) -> impl Iterator<Item = (&FrameRow, LineIndex)> {
+    frame.rows.iter().filter(|row| row.collapsed_box.is_none()).map(|row| (row, LineIndex::new(row.number.saturating_sub(1))))
 }
 
 /// Returns the rows of `frame` with what `viewport` shows of their lines of `model`. The name of a collapsed region stands in place of its line, whose marks

@@ -273,6 +273,26 @@ pub struct ThemeMetrics {
     pub editor_reference_hint_height: LogicalPixels,
     /// The distance between the end of a line of code and what stands behind it without being part of it, at 100% zoom (THEMEDARK-620).
     pub editor_line_note_gap: LogicalPixels,
+    /// The distance between the end of a line of code and the icon of a note behind it, at 100% zoom (THEMEDARK-761).
+    pub mark_note_gap: LogicalPixels,
+    /// The height and the width of the tip with which the window of a note points at its icon (THEMEDARK-761).
+    pub mark_note_tip_height: LogicalPixels,
+    /// How far left of the icon the window of a note begins (THEMEDARK-761).
+    pub mark_note_window_offset: LogicalPixels,
+    /// The width of the exception window at first (THEMEDARK-760).
+    pub exception_window_width: LogicalPixels,
+    /// The smallest width of the exception window (THEMEDARK-760).
+    pub exception_window_minimum_width: LogicalPixels,
+    /// The smallest height of the exception window (THEMEDARK-760).
+    pub exception_window_minimum_height: LogicalPixels,
+    /// The room at the sides of what the exception window holds, and between its parts (THEMEDARK-760).
+    pub exception_window_inset: LogicalPixels,
+    /// The most height that the text of an exception takes before it scrolls, as long as the size of the window was not changed (THEMEDARK-762).
+    pub exception_window_text_height: LogicalPixels,
+    /// The width and the height of the corner by which the size of the exception window is changed (THEMEDARK-762).
+    pub exception_window_corner: LogicalPixels,
+    /// The width and the height of a check box in the exception window (THEMEDARK-762).
+    pub exception_window_check_box: LogicalPixels,
     /// The space the line number margin keeps left of the numbers, beyond the digits themselves (EDITOR-004).
     pub editor_line_number_leading: LogicalPixels,
     /// The width of the editor's vertical scroll bar, which zoom does not change (EDITOR-036).

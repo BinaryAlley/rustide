@@ -11,8 +11,8 @@ use std::{
 use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global, Subscription, Task};
 use rustide_commands::{CommandOrigin, Guarded};
 use rustide_debug_adapter::{
-    ANSWER_TIME_LIMIT, CallFrame, CallFrameId, DebugAdapterClient, DebugAdapterEvent, ExceptionBreaks, OutputCategory, PauseReason, SourceFile, VariableSetId,
-    has_symbols,
+    ANSWER_TIME_LIMIT, CallFrame, CallFrameId, DebugAdapterClient, DebugAdapterEvent, ExceptionBreaks, OutputCategory, PauseReason, SourceFile, ThrownException,
+    VariableSetId, has_symbols,
 };
 use rustide_platform::{PathDestination, can_be_local_file};
 use rustide_workspace::{
@@ -24,8 +24,8 @@ use serde_json::{Map, Value, json};
 
 use crate::{
     AgentPermissions, BreakpointService, ChosenFrame, CommandDispatcher, DebugPhase, DebugProgress, DebugServiceError, DebugStart, DebuggedModule,
-    DebuggedProgramEvent, DebuggedVariables, ExitFinisher, ExitWork, FileAccess, OutputService, READ_PROGRAM_OUTPUT, RunPlace, StateRegistry, StatusMessage,
-    frame_destinations::FrameDestinations, refresh_main_window_overlays, register_exit_work, told_program::ToldProgram,
+    DebuggedProgramEvent, DebuggedVariables, ExitFinisher, ExitWork, FileAccess, MarkNote, OutputService, READ_PROGRAM_OUTPUT, RunPlace, StateRegistry,
+    StatusMessage, frame_destinations::FrameDestinations, refresh_main_window_overlays, register_exit_work, told_program::ToldProgram,
 };
 
 /// The name of the output that gets what the debugged program writes and what the debugger reports (DEBUGRUN-025).
@@ -88,6 +88,9 @@ impl Global for MainDebug {}
 /// - A feature by which the user chooses the exceptions to pause at tells them with [`DebugService::set_exception_breaks`], when it is registered and on every
 ///   change. The service keeps them, for a session that goes on and for every later one. Without such a feature a program pauses only at exceptions that
 ///   nothing handles (DEBUGRUN-063, DEBUGRUN-065).
+/// - [`DebugService::thrown_exception`] tells the exception that the program is paused at, or why the debugger did not tell it, and the observers hear of it. A
+///   feature that has something to tell at the statement of the pause gives it with [`DebugService::set_pause_note`]. Whoever marks that statement puts the note
+///   there. It belongs to the pause and is gone with it (DEBUGRUN-060).
 ///
 /// The service registers no command. The commands of a session belong to the feature that starts programs, which runs them through this service
 /// (DEBUGRUN-075).
@@ -140,6 +143,8 @@ struct DebugRun {
     chosen_frame: Option<(u64, usize)>,
     /// Where the paths of the frames lead.
     destinations: FrameDestinations,
+    /// The note that a feature gave to a pause, with the number of that pause (DEBUGRUN-060).
+    pause_note: Option<(u64, MarkNote)>,
 }
 
 impl EventEmitter<ChosenFrame> for DebugService {}
@@ -306,6 +311,39 @@ impl DebugService {
         self.session()?.elapsed_time()
     }
 
+    /// Returns the exception that the program is paused at, or why the debugger did not tell it, as a sentence for the user; `None` while the program is not
+    /// paused at one, and until the debugger has answered (DEBUGRUN-060, DEBUGRUN-125). It is what the program holds, so whoever tells an agent of it asks for
+    /// the permission [`READ_PROGRAM_OUTPUT`].
+    pub fn thrown_exception(&self) -> Option<Result<&ThrownException, &str>> {
+        let session = self.session()?;
+        session.exception().map(Ok).or_else(|| session.untold_exception().map(Err))
+    }
+
+    /// Returns what the debugger said of the pause that the program is in, if anything. It can hold the message of an exception, so an agent needs the permission
+    /// [`READ_PROGRAM_OUTPUT`] for it (DEBUGRUN-082).
+    pub fn pause_text(&self) -> Option<&str> {
+        if let DebugSessionState::Paused { text, .. } = self.session()?.state() { text.as_deref() } else { None }
+    }
+
+    /// Returns the note that a feature gave to the pause that the program is in (DEBUGRUN-060).
+    pub fn pause_note(&self) -> Option<&MarkNote> {
+        let (pause, _) = self.paused_frames()?;
+        self.run.as_ref()?.pause_note.as_ref().filter(|(given_in, _)| *given_in == pause).map(|(_, note)| note)
+    }
+
+    /// Gives the pause that the program is in the note `note`, in place of the one before, or takes that away, and tells the observers when it is another one.
+    /// Nothing happens while the program is not paused.
+    pub fn set_pause_note(&mut self, note: Option<MarkNote>, context: &mut Context<'_, Self>) {
+        let Some((pause, _)) = self.paused_frames() else { return };
+        if self.pause_note() == note.as_ref() {
+            return;
+        }
+        if let Some(run) = &mut self.run {
+            run.pause_note = note.map(|given| (pause, given));
+            context.notify();
+        }
+    }
+
     /// Returns on whose behalf a feature opens the file in which the program has paused (DEBUGRUN-081): in a session that was begun for an agent, the one for
     /// whom the program was let run last, and in every other session the one it was begun for, whoever stepped since. Without a session it is Rustide.
     pub fn pauses_for(&self) -> CommandOrigin {
@@ -377,6 +415,7 @@ impl DebugService {
             let_run_before: None,
             chosen_frame: None,
             destinations: FrameDestinations::default(),
+            pause_note: None,
         });
         self.last_outcome = None;
         for (source, breakpoints) in BreakpointService::begin_session(context) {
@@ -697,7 +736,10 @@ impl DebugService {
             DebugSessionEvent::MessageLeftOut { length } => {
                 self.write(OutputLineKind::Warning, format!("A message of the debugger was too long ({length} bytes) and was left out."));
             }
-            DebugSessionEvent::ExceptionChanged => self.write_exception(),
+            DebugSessionEvent::ExceptionChanged => {
+                self.write_exception();
+                return true;
+            }
             DebugSessionEvent::CommandRefused { reason } => StatusMessage::set(context, reason),
             DebugSessionEvent::BreakpointMessage { text } => self.write(OutputLineKind::BuildText, text),
             DebugSessionEvent::BreakpointFailed { part, reason } => {
@@ -736,10 +778,16 @@ impl DebugService {
         });
     }
 
-    /// Writes the exception that the program paused at, once the debugger has told of it (DEBUGRUN-025).
+    /// Writes the exception that the program paused at, once the debugger has told of it, or why it did not (DEBUGRUN-025, DEBUGRUN-125).
     fn write_exception(&self) {
-        let Some(thrown) = self.run.as_ref().and_then(|run| run.session.exception()) else { return };
-        let details = &thrown.details;
+        let details = match self.thrown_exception() {
+            Some(Ok(thrown)) => &thrown.details,
+            Some(Err(reason)) => {
+                self.write(OutputLineKind::Warning, reason.to_owned());
+                return;
+            }
+            None => return,
+        };
         let (type_name, source) = (in_one_line(&details.full_type_name), in_one_line(&details.source));
         let line = match &details.message {
             Some(message) => format!("Exception {type_name} in {source}: {message}"),

@@ -61,6 +61,7 @@ mod kept_view;
 mod language_support;
 mod last_zoom;
 mod line_spacing;
+mod mark_note;
 mod navigation_bar;
 mod overwrite_mode;
 mod peek_definition;

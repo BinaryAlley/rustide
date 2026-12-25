@@ -7,7 +7,7 @@ use rustide_editor::{StructureProvider, TextMarks, ZoomLevel};
 use rustide_text::{Bias, ByteOffset, TextSnapshot, TextVersion};
 use rustide_text_search::SearchedParts;
 
-use crate::{CornerBox, MarkWords, ScrollPlace, TextMarkKind, TextSurface, TextSurfaceFocus, TypingReceiver};
+use crate::{CornerBox, MarkNote, MarkWords, ScrollPlace, TextMarkKind, TextSurface, TextSurfaceFocus, TypingReceiver};
 
 /// A [`TextSurface`] as features hold it, whatever kind of view it is. It does not keep the view alive: after the document was closed, everything that reads
 /// returns `None` and everything else does nothing.
@@ -131,6 +131,11 @@ impl TextSurfaceHandle {
         self.surface.set_mark_words(kind, words, app);
     }
 
+    /// Puts `note` behind the line of the marks of `kind`, or takes the one there away ([`TextSurface::set_mark_note`]).
+    pub fn set_mark_note(&self, kind: &'static TextMarkKind, note: Option<MarkNote>, app: &mut App) {
+        self.surface.set_mark_note(kind, note, app);
+    }
+
     /// Draws `area` as the part that a search is limited to, or takes the one there away ([`TextSurface::set_searched_area`]).
     pub fn set_searched_area(&self, area: Option<TextMarks>, app: &mut App) {
         self.surface.set_searched_area(area, app);
@@ -210,6 +215,9 @@ trait AnySurface {
 
     /// [`TextSurface::set_mark_words`].
     fn set_mark_words(&self, kind: &'static TextMarkKind, words: Option<MarkWords>, app: &mut App);
+
+    /// [`TextSurface::set_mark_note`].
+    fn set_mark_note(&self, kind: &'static TextMarkKind, note: Option<MarkNote>, app: &mut App);
 
     /// [`TextSurface::set_searched_area`].
     fn set_searched_area(&self, area: Option<TextMarks>, app: &mut App);
@@ -299,6 +307,10 @@ impl<V: TextSurface> AnySurface for WeakEntity<V> {
 
     fn set_mark_words(&self, kind: &'static TextMarkKind, words: Option<MarkWords>, app: &mut App) {
         change(self, app, |surface, context| surface.set_mark_words(kind, words, context));
+    }
+
+    fn set_mark_note(&self, kind: &'static TextMarkKind, note: Option<MarkNote>, app: &mut App) {
+        change(self, app, |surface, context| surface.set_mark_note(kind, note, context));
     }
 
     fn set_searched_area(&self, area: Option<TextMarks>, app: &mut App) {

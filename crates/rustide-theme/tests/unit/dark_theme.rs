@@ -599,6 +599,8 @@ fn dark_theme_when_called_should_mark_a_debugging_session_with_its_measured_valu
     // Arrange
     let cases: [(&str, ColorToken, ThemeColor); 7] = [
         ("THEMEDARK-620 time after the next statement", |colors| colors.line_note_text, ThemeColor::rgb(0x96, 0x96, 0x96)),
+        ("THEMEDARK-760 fill of the exception window", |colors| colors.note_window_fill, ThemeColor::rgb(0x1F, 0x1F, 0x1F)),
+        ("THEMEDARK-760 border of the exception window", |colors| colors.note_window_border, ThemeColor::rgb(0x70, 0x70, 0x70)),
         ("THEMEDARK-308 status bar during a debugging session", |colors| colors.status_bar_debugging_fill, ThemeColor::rgb(0x86, 0x1B, 0x2D)),
         ("THEMEDARK-312 next statement", |colors| colors.next_statement_fill, ThemeColor::rgb(0xC5, 0xC8, 0x70)),
         ("THEMEDARK-312 text of the next statement", |colors| colors.next_statement_text, ThemeColor::rgb(0x00, 0x00, 0x00)),
