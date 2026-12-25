@@ -147,7 +147,28 @@ harness with an empty snapshot first and then a snapshot of 100,000 modified fil
   that moment, and it is not the heap size of the state alone. On platforms without a resident memory reading the harness reports
   this measurement as not measured with that reason. The budget is 100 MB.
 
+### `memory-profiler` — `memory_profiler.*_1m_*`
+
+The real `MemoryProfiler` with its threads, its temporary file and its analysis takes a snapshot of a made heap (MEMPROF-131). The
+runtime is the `FakeHeapRuntime` of the tests, which sends the events of a heap with 1 million objects of 5,000 types and 2.5
+million references: a tree of owners, a linked list, an array with a hundredth of all objects, and references back to owners, to
+neighbors and to a few objects that many know. The heap is the same in every run. Its shape matters: with 1.5 million references that
+go anywhere at random instead, all retained sizes took 1.9 to 2.5 seconds on the same busy computer where this heap took 1.2 to
+1.6 (2026-12-25), so a program with such a heap can be above the budget.
+
+- **`memory_profiler.types_1m_ms`** and **`memory_profiler.retained_sizes_1m_ms`.** Wall-clock time from when the snapshot
+  leaves the stage in which the runtime tells its objects, until its types are there and until it is complete. The harness looks
+  every millisecond. How fast the made runtime sends is not part of it. The budgets are 0.5 and 2 seconds.
+- **`memory_profiler.most_memory_1m_mb`.** By how much the resident working set of the process grows at the most in the same
+  time, above the least that it had before. That is an approximation, as in the `git-state` mode, and Windows only like there.
+  The budget is 150 MB.
+- **`memory_profiler.sorted_objects_1m_ms`** and **`memory_profiler.what_holds_1m_ms`.** The objects of the largest type sorted by
+  what they retain, and What Holds It for the slowest of 20 of these objects. The budget is 0.1 seconds for each.
+
 ## Not measured yet
+
+The budgets of MEMPROF-131 for 10 million objects, and those for snapshots in files, are in `budgets.toml` with the reason why they
+are not measured.
 
 The Solution Explorer, shell and file-change budgets from `plan/TODO.md` section 7 are listed in `budgets.toml` with
 `status = "not_measured"` and the reason each is missing (no harness for the real window, the Solution Explorer over the

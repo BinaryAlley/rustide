@@ -619,7 +619,9 @@ Each stage is useful by itself.
 - **MEMPROF-130** (stage 1) — **The window never waits** (AGENTS.md rule 24): lists ask for the rows in view only. Sorting and
   filtering run in the background, and a new one cancels the one before (decision). Nor is anything that grows with the heap
   freed there, when a snapshot, a table or a document goes (decision).
-- **MEMPROF-131** (stage 1) — **Budgets** (decision). They are targets, not results: nothing was measured yet.
+- **MEMPROF-131** (stage 1) — **Budgets** (decision). They are targets, not results. `cargo xtask perf` measures those for 1 million
+  objects on a made heap, other than the two for snapshots in files, which come with stage 2. Those for 10 million are listed there
+  as not measured: before stage 2 the most memory passes its target.
 
   | What | 1 million objects | 10 million | 50 million |
   |---|---|---|---|

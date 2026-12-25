@@ -1,9 +1,12 @@
 //! The measurement harness behind `cargo xtask perf`: it measures the editor typing and scrolling budgets (AGENTS.md rule 46), typing while the Task List
-//! follows the document (TASKLIST-024), typing above many breakpoints (BREAKPOINT-070) and the Git state budgets (GITBASE-021) in a headless Rustide, and
-//! prints what it measured as JSON.
+//! follows the document (TASKLIST-024), typing above many breakpoints (BREAKPOINT-070), the Git state budgets (GITBASE-021) and those of the Memory
+//! Profiler (MEMPROF-131) in a headless Rustide, and prints what it measured as JSON.
 //!
 //! Every mode runs the real views and services of Rustide in the test application context (a deterministic, headless platform), in a release build. What is
 //! timed in each mode is described in `perf/README.md`.
+
+#[path = "perf/memory_profiler.rs"]
+mod memory_profiler;
 
 use std::{
     collections::BTreeMap,
@@ -44,6 +47,8 @@ use rustide_workspace::{
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
+
+use crate::memory_profiler::measure_snapshot;
 
 /// How many positions on the large reference file each typing measurement types at.
 const LARGE_TYPING_POSITIONS: usize = 120;
@@ -98,7 +103,9 @@ const DEBUGGER_PATIENCE: Duration = Duration::from_secs(600);
 
 fn main() -> anyhow::Result<()> {
     let arguments: Vec<String> = env::args().skip(1).collect();
-    let mode = arguments.first().ok_or_else(|| anyhow!("no harness mode given: editor, editor-host, task-list, breakpoints, git-real or git-state"))?;
+    let mode = arguments
+        .first()
+        .ok_or_else(|| anyhow!("no harness mode given: editor, editor-host, task-list, breakpoints, git-real, git-state or memory-profiler"))?;
     let options = Options::parse(arguments.get(1..).unwrap_or_default())?;
     let output = match mode.as_str() {
         "editor" => measure_editor(&options)?,
@@ -107,7 +114,8 @@ fn main() -> anyhow::Result<()> {
         "breakpoints" => measure_breakpoints()?,
         "git-real" => measure_git_real(&options)?,
         "git-state" => measure_git_state(&options)?,
-        unknown => bail!("unknown harness mode `{unknown}`: editor, editor-host, task-list, breakpoints, git-real or git-state"),
+        "memory-profiler" => measure_memory_profiler()?,
+        unknown => bail!("unknown harness mode `{unknown}`: editor, editor-host, task-list, breakpoints, git-real, git-state or memory-profiler"),
     };
     let value = serde_json::json!({ "measurements": &output.measurements, "not_measured": &output.not_measured });
     let text = serde_json::to_string(&value).context("writing the harness result as JSON")?;
@@ -398,6 +406,24 @@ fn measure_editor(options: &Options) -> anyhow::Result<MeasurementOutput> {
     let mut output = MeasurementOutput::default();
     output.set("editor.typing.p99_ms", p99);
     output.set("editor.scrolling.dropped_frames", count_to_f64(dropped));
+    Ok(output)
+}
+
+/// Measures a snapshot of a made heap with a million objects (MEMPROF-131).
+fn measure_memory_profiler() -> anyhow::Result<MeasurementOutput> {
+    let figures = measure_snapshot()?;
+    let mut output = MeasurementOutput::default();
+    output.set("memory_profiler.types_1m_ms", figures.types);
+    output.set("memory_profiler.retained_sizes_1m_ms", figures.retained_sizes);
+    output.set("memory_profiler.what_holds_1m_ms", figures.what_holds);
+    output.set("memory_profiler.sorted_objects_1m_ms", figures.sorted_objects);
+    let memory = "memory_profiler.most_memory_1m_mb";
+    if let Some(bytes) = figures.most_memory {
+        output.set(memory, to_f64(bytes) / 1_000_000.0);
+    } else {
+        let reason = "reading the resident memory of the process is not implemented on this platform yet";
+        output.not_measured.insert(memory.to_owned(), reason.to_owned());
+    }
     Ok(output)
 }
 

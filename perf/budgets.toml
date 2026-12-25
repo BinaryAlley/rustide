@@ -217,3 +217,130 @@ unit = "frames"
 platforms = ["windows", "linux", "macos"]
 status = "not_measured"
 reason = "Dragging needs pointer input and a real window layout; no harness measures it yet."
+
+[[budget]]
+id = "memory-profiler.types_1m"
+description = "From the end of the events to the list of types, on a made heap with 1 million objects."
+source = "MEMPROF-131"
+measurement = "memory_profiler.types_1m_ms"
+target = 500
+unit = "ms"
+platforms = ["windows", "linux", "macos"]
+status = "measured"
+
+[[budget]]
+id = "memory-profiler.retained_sizes_1m"
+description = "From the end of the events to all retained sizes, on a made heap with 1 million objects."
+source = "MEMPROF-131"
+measurement = "memory_profiler.retained_sizes_1m_ms"
+target = 2000
+unit = "ms"
+platforms = ["windows", "linux", "macos"]
+status = "measured"
+
+[[budget]]
+id = "memory-profiler.most_memory_1m"
+description = "By how much the memory of the process grows at the most while a snapshot is worked out, on a made heap with 1 million objects."
+source = "MEMPROF-131"
+measurement = "memory_profiler.most_memory_1m_mb"
+target = 150
+unit = "MB"
+platforms = ["windows", "linux", "macos"]
+status = "measured"
+
+[[budget]]
+id = "memory-profiler.what_holds_1m"
+description = "What Holds It for one object, on a made heap with 1 million objects."
+source = "MEMPROF-131"
+measurement = "memory_profiler.what_holds_1m_ms"
+target = 100
+unit = "ms"
+platforms = ["windows", "linux", "macos"]
+status = "measured"
+
+[[budget]]
+id = "memory-profiler.sorted_objects_1m"
+description = "The objects of the largest type, sorted by their retained size, on a made heap with 1 million objects."
+source = "MEMPROF-131"
+measurement = "memory_profiler.sorted_objects_1m_ms"
+target = 100
+unit = "ms"
+platforms = ["windows", "linux", "macos"]
+status = "measured"
+
+[[budget]]
+id = "memory-profiler.types_10m"
+description = "From the end of the events to the list of types, on a made heap with 10 million objects."
+source = "MEMPROF-131"
+measurement = "memory_profiler.types_10m_ms"
+target = 4000
+unit = "ms"
+platforms = ["windows", "linux", "macos"]
+status = "not_measured"
+reason = "The harness measures one million objects only. A snapshot of ten million is known not to keep the target for memory: five million took 501 MB at the most when they were measured by hand on 2026-12-25, so ten million pass the 700 MB. That needs the files of stage 2."
+
+[[budget]]
+id = "memory-profiler.retained_sizes_10m"
+description = "From the end of the events to all retained sizes, on a made heap with 10 million objects."
+source = "MEMPROF-131"
+measurement = "memory_profiler.retained_sizes_10m_ms"
+target = 25000
+unit = "ms"
+platforms = ["windows", "linux", "macos"]
+status = "not_measured"
+reason = "The harness measures one million objects only. A snapshot of ten million is known not to keep the target for memory: five million took 501 MB at the most when they were measured by hand on 2026-12-25, so ten million pass the 700 MB. That needs the files of stage 2."
+
+[[budget]]
+id = "memory-profiler.most_memory_10m"
+description = "By how much the memory of the process grows at the most while a snapshot is worked out, on a made heap with 10 million objects."
+source = "MEMPROF-131"
+measurement = "memory_profiler.most_memory_10m_mb"
+target = 700
+unit = "MB"
+platforms = ["windows", "linux", "macos"]
+status = "not_measured"
+reason = "The harness measures one million objects only. A snapshot of ten million is known not to keep the target for memory: five million took 501 MB at the most when they were measured by hand on 2026-12-25, so ten million pass the 700 MB. That needs the files of stage 2."
+
+[[budget]]
+id = "memory-profiler.what_holds_10m"
+description = "What Holds It for one object, on a made heap with 10 million objects."
+source = "MEMPROF-131"
+measurement = "memory_profiler.what_holds_10m_ms"
+target = 300
+unit = "ms"
+platforms = ["windows", "linux", "macos"]
+status = "not_measured"
+reason = "The harness measures one million objects only. A snapshot of ten million is known not to keep the target for memory: five million took 501 MB at the most when they were measured by hand on 2026-12-25, so ten million pass the 700 MB. That needs the files of stage 2."
+
+[[budget]]
+id = "memory-profiler.sorted_objects_10m"
+description = "The objects of the largest type, sorted by their retained size, on a made heap with 10 million objects."
+source = "MEMPROF-131"
+measurement = "memory_profiler.sorted_objects_10m_ms"
+target = 500
+unit = "ms"
+platforms = ["windows", "linux", "macos"]
+status = "not_measured"
+reason = "The harness measures one million objects only. A snapshot of ten million is known not to keep the target for memory: five million took 501 MB at the most when they were measured by hand on 2026-12-25, so ten million pass the 700 MB. That needs the files of stage 2."
+
+[[budget]]
+id = "memory-profiler.open_snapshot_memory_1m"
+description = "Memory for an open snapshot with 1 million objects, once it is in files."
+source = "MEMPROF-131"
+measurement = "memory_profiler.open_snapshot_memory_1m_mb"
+target = 50
+unit = "MB"
+platforms = ["windows", "linux", "macos"]
+status = "not_measured"
+reason = "An open snapshot is not kept in files yet, which is stage 2 of the Memory Profiler."
+
+[[budget]]
+id = "memory-profiler.open_file_1m"
+description = "Opening a finished file of a snapshot with 1 million objects."
+source = "MEMPROF-131"
+measurement = "memory_profiler.open_file_1m_ms"
+target = 100
+unit = "ms"
+platforms = ["windows", "linux", "macos"]
+status = "not_measured"
+reason = "An open snapshot is not kept in files yet, which is stage 2 of the Memory Profiler."

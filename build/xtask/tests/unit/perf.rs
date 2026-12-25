@@ -118,6 +118,37 @@ fn needed_modes_when_the_breakpoint_budgets_are_measured_should_run_the_breakpoi
     assert_eq!((report.failure_count, report.measured_count), (0, 2));
 }
 
+/// Covers MEMPROF-131: the budgets of the Memory Profiler are measured by one mode of their own.
+#[test]
+fn needed_modes_when_a_memory_profiler_budget_is_measured_should_run_the_memory_profiler_mode() {
+    let measurements = [
+        "memory_profiler.types_1m_ms",
+        "memory_profiler.retained_sizes_1m_ms",
+        "memory_profiler.most_memory_1m_mb",
+        "memory_profiler.what_holds_1m_ms",
+        "memory_profiler.sorted_objects_1m_ms",
+    ];
+    for measurement in measurements {
+        // Arrange
+        let root = TempDir::new().expect("the temporary folder exists");
+        write_budgets(&root, &measured_budget(measurement));
+        let calls = RefCell::new(Vec::<String>::new());
+        let run_mode = |mode: &str, _references: &References| {
+            calls.borrow_mut().push(mode.to_owned());
+            let mut results = MeasurementResults::new();
+            results.insert_value(measurement, 3.0).expect("the measurement is new");
+            Ok(results)
+        };
+
+        // Act
+        let report = run_perf_with(root.path(), &small_sizes(), Platform::Windows, &run_mode).expect("the check runs");
+
+        // Assert
+        assert_eq!(calls.borrow().as_slice(), ["memory-profiler"], "{measurement}");
+        assert_eq!((report.failure_count, report.measured_count), (0, 1), "{measurement}");
+    }
+}
+
 #[test]
 fn run_perf_with_when_budgets_need_no_harness_should_report_not_measured_without_generating_references() {
     // Arrange
