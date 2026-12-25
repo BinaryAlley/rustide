@@ -2,6 +2,7 @@
 
 use std::{fs, io};
 
+use rustide_platform::HeldFolder;
 use rustide_testkit::link_folder;
 use tempfile::TempDir;
 
@@ -80,6 +81,22 @@ fn delete_leftovers_when_there_are_other_things_should_delete_only_what_nobody_u
     }
     assert!(at("rustide-heap-snapshot-3-0").is_file());
     assert!(!has_link || at("rustide-heap-snapshot-4-0").exists());
+}
+
+/// Covers MEMPROF-100: a folder of which nobody can tell whether it is in use counts as in use, as one with copies of unsaved changes does.
+#[test]
+fn delete_leftovers_when_nobody_can_tell_whether_a_folder_is_used_should_leave_it() {
+    // Arrange
+    let parent = parent();
+    let folder = parent.path().join("rustide-heap-snapshot-1-0");
+    fs::create_dir_all(folder.join(HeldFolder::LOCK_FILE_NAME)).expect("a folder can be created");
+    fs::write(folder.join("told.heap"), "told").expect("a file can be written");
+
+    // Act
+    delete_leftovers(parent.path());
+
+    // Assert
+    assert!(folder.join("told.heap").exists());
 }
 
 #[test]

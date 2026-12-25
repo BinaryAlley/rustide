@@ -48,19 +48,28 @@ impl HeldFolder {
         }
         let random = RandomState::new();
         for attempt in 0..MOST_TRIES {
-            let path = parent.join(format!("{:016x}", random.hash_one(attempt)));
-            match create_new_private_folder(&path) {
+            match Self::create_at(&parent.join(format!("{:016x}", random.hash_one(attempt)))) {
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
                 created => {
-                    created?;
-                    // Somebody who clears away empty folders can have taken this one already. Then it is theirs.
-                    if let Some(held) = Self::take(&path)? {
+                    if let Some(held) = created? {
                         return Ok(held);
                     }
                 }
             }
         }
         Err(io::ErrorKind::AlreadyExists.into())
+    }
+
+    /// Creates the folder at `path`, into which only this user can look, and holds it. It returns `None` when somebody who clears away empty folders was faster
+    /// and has it: then it is theirs.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error of the kind [`io::ErrorKind::AlreadyExists`] when anything is at `path`, and otherwise that of the operating system when the folder
+    /// cannot be created, its parent is missing or this disk has no locks.
+    pub fn create_at(path: &Path) -> io::Result<Option<Self>> {
+        create_new_private_folder(path)?;
+        Self::take(path)
     }
 
     /// Holds the folder at `path`, or returns `None` when somebody else does, this process included, or there is no folder. A link is none.

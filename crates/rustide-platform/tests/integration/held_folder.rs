@@ -147,6 +147,41 @@ fn create_in_when_the_parent_is_a_file_should_fail_and_leave_it_alone() {
     assert_eq!(fs::read(&file).expect("the file is there"), b"mine");
 }
 
+/// Covers MEMPROF-100.
+#[test]
+fn create_at_when_nothing_is_there_should_hold_the_folder_with_that_name() {
+    // Arrange
+    let root = tempfile::tempdir().expect("a temporary folder can be created");
+    let path = root.path().join("snapshot");
+
+    // Act
+    let held = HeldFolder::create_at(&path).expect("the folder can be created").expect("nobody else has it");
+
+    // Assert
+    assert_eq!(held.path(), path);
+    assert!(held.is_in_place());
+    assert!(HeldFolder::take(&path).expect("the folder can be looked at").is_none());
+}
+
+/// Covers MEMPROF-100: what somebody else has put there is not taken over.
+#[test]
+fn create_at_when_something_is_there_or_the_parent_is_missing_should_fail_and_change_nothing() {
+    // Arrange
+    let root = tempfile::tempdir().expect("a temporary folder can be created");
+    let [folder, file, missing] = ["folder", "file", "missing"].map(|name| root.path().join(name));
+    fs::create_dir_all(&folder).expect("the folder can be created");
+    fs::write(&file, "mine").expect("the file can be written");
+
+    // Act
+    let refused = [folder.clone(), file.clone(), missing.join("snapshot")].map(|path| HeldFolder::create_at(&path).err().map(|error| error.kind()));
+
+    // Assert
+    assert_eq!(refused, [io::ErrorKind::AlreadyExists, io::ErrorKind::AlreadyExists, io::ErrorKind::NotFound].map(Some));
+    assert_eq!(fs::read_dir(&folder).expect("the folder can be read").count(), 0);
+    assert_eq!(fs::read(&file).expect("the file is there"), b"mine");
+    assert!(!missing.exists());
+}
+
 /// Covers RECOVER-020: the operating system knows whether the other process runs, and it does not matter how that ended.
 #[test]
 fn take_when_another_process_holds_the_folder_should_give_it_only_after_that_has_crashed() {
