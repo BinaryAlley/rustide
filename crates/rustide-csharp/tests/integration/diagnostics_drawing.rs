@@ -170,7 +170,7 @@ fn is_under(wave: &Wave, place: Bounds<ScaledPixels>) -> bool {
 /// Returns the letter of the severity whose lines are in `color`.
 fn severity_of(color: Hsla) -> char {
     // THEMEDARK-590 to THEMEDARK-592.
-    let colors = [('e', ThemeColor::rgb(0xF1, 0x4B, 0x5C)), ('w', ThemeColor::rgb(0xFF, 0xDE, 0x91)), ('m', ThemeColor::rgb(0x51, 0xB4, 0xFF))];
+    let colors = [('e', ThemeColor::rgb(0xFB, 0x3E, 0x37)), ('w', ThemeColor::rgb(0x95, 0xDA, 0x7C)), ('m', ThemeColor::rgb(0x51, 0xB4, 0xFF))];
     colors.into_iter().find(|(_, known)| to_color(*known) == color).map_or('?', |(letter, _)| letter)
 }
 
