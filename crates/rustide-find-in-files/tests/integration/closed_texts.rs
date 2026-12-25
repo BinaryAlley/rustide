@@ -8,8 +8,8 @@ use serde_json::Value;
 
 use crate::{
     agents::run_as_agent,
-    find_shell::{FindShell, GO_TO_RESULT, RESULTS, found_files, ids, items},
-    window_shell::{RESULTS_WINDOW, WindowShell},
+    find_shell::{FIND_ALL, FindShell, GO_TO_RESULT, RESULTS, found_files, ids, items},
+    window_shell::{RESULTS_WINDOW, WINDOW, WindowShell},
 };
 
 /// A word in the file that is closed to agents.
@@ -64,6 +64,31 @@ fn results_when_a_person_found_something_in_a_closed_folder_should_keep_the_line
     assert!(windows.shell.state(RESULTS_WINDOW).to_string().contains(CLOSED_WORD), "the window shows the line to a person");
     let in_the_window = state_for_an_agent(&windows.shell, RESULTS_WINDOW).to_string();
     assert!(in_the_window.contains(OPEN_WORD) && in_the_window.contains("withheld"), "{in_the_window}");
+}
+
+/// Covers FINDFILES-064 with MCPOPTIONS-054: the window begins with the text that a person selected in a closed file, and no state tells it to an agent, also
+/// after they searched for it. One that was selected in an ordinary file is told.
+#[test]
+fn find_in_files_when_the_text_was_selected_in_a_closed_file_should_keep_it_from_an_agent() {
+    for (name, word, is_told) in [("Shop/App/.git/description", CLOSED_WORD, false), ("Shop/App/Cart.cs", OPEN_WORD, true)] {
+        // Arrange
+        let files = shop_with_a_closed_file();
+        let mut windows = WindowShell::new(Some(&files)).expect("the shell can be set up");
+        windows.shell.open(&files.path(name));
+        let (start, end) = ("Total ".len(), "Total ".len() + word.len());
+        windows.shell.run("editor.set-selection", &[("anchor", &start.to_string()), ("head", &end.to_string())]);
+
+        // Act
+        let _window = windows.open_find_window();
+        let when_it_opened = (windows.find_window("text"), states_with(&windows.shell, word));
+        windows.shell.run(FIND_ALL, &[]);
+
+        // Assert
+        assert_eq!(when_it_opened.0, word);
+        assert_eq!(when_it_opened.1.contains(&WINDOW), is_told, "{:?}", when_it_opened.1);
+        assert_eq!(when_it_opened.1.is_empty(), !is_told, "{:?}", when_it_opened.1);
+        assert_eq!(states_with(&windows.shell, word).is_empty(), !is_told, "{:?}", states_with(&windows.shell, word));
+    }
 }
 
 /// Covers MCPOPTIONS-054: an agent cannot copy the line of a result in a closed folder, which the person selected. That of an ordinary file it can.

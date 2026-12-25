@@ -1,11 +1,15 @@
 //! Integration tests for agents that search in an open document (QUICKFIND-041, QUICKFIND-042; AGENTS.md rules 61 to 63): they can do it, and what the user
 //! has in the box stays the user's.
 
+use std::fs;
+
 use rustide_commands::{AgentAccess, CommandId, CommandOutcome};
 use rustide_user_interface::{ClosedFolder, ClosedFolders, CommandDispatcher, StateRegistry};
 use serde_json::{Value, json};
 
-use crate::quick_find_shell::{BOXES, FIND_ALL, FIND_NEXT, FIND_NEXT_SELECTED, FIND_PREVIOUS, FIND_PREVIOUS_SELECTED, QuickFindShell, SET_CHOICE, places_of};
+use crate::quick_find_shell::{
+    BOXES, FIND_ALL, FIND_NEXT, FIND_NEXT_SELECTED, FIND_PREVIOUS, FIND_PREVIOUS_SELECTED, QUICK_FIND, QuickFindShell, SET_CHOICE, places_of,
+};
 
 /// A text with a word that the user looks for and another one.
 const SHOP: &str = "cart total\ncart Total\ncart total\n";
@@ -122,6 +126,44 @@ fn find_next_when_the_document_is_closed_to_agents_should_refuse_an_agent_only()
     assert_eq!(shell.box_of(&path)["matchCount"], json!(3), "the user sees the box");
     shell.run(FIND_NEXT, &[]);
     assert_eq!(shell.selection(), places_of("cart", SHOP)[0]);
+}
+
+/// Returns the names of the states in which an agent reads `word`.
+fn states_with(shell: &QuickFindShell, word: &str) -> Vec<&'static str> {
+    let names: Vec<&'static str> = shell.context.read(|app| StateRegistry::states(app).into_iter().map(|(id, _)| id).collect());
+    let told = |name: &str| shell.as_an_agent(|agent_app| StateRegistry::read(agent_app, name)).unwrap_or_default().to_string();
+    names.into_iter().filter(|name| told(name).contains(word)).collect()
+}
+
+/// Covers QUICKFIND-044 with MCPOPTIONS-054: what a person looks for because it was selected, or the word at the caret, in a closed document is kept from
+/// agents in every state, also over the next document, where the box begins with it. Taken from an ordinary document it is told.
+#[test]
+fn quick_find_when_the_text_is_from_a_closed_document_should_keep_it_from_agents_everywhere() {
+    for (command, is_closed) in [(QUICK_FIND, true), (FIND_NEXT_SELECTED, true), (QUICK_FIND, false), (FIND_NEXT_SELECTED, false)] {
+        // Arrange
+        let shell = QuickFindShell::new().expect("the shell can be set up");
+        fs::create_dir_all(shell.folder().join("closed")).expect("the folder can be made");
+        shell.open("Shop.txt", "cart total\n").expect("the file opens");
+        shell.open("closed/Secret.txt", "garden4417 and garden4417\n").expect("the file opens");
+        if is_closed {
+            let folder = ClosedFolder::new(shell.folder().join("closed"), "This did not run. The folder is closed.");
+            shell.context.update(|app| ClosedFolders::close(app, folder));
+        }
+        shell.select(0..10);
+
+        // Act
+        shell.run(command, &[]);
+        let over_its_document = states_with(&shell, "garden4417");
+        shell.run("window.next-document", &[]);
+        shell.run(QUICK_FIND, &[]);
+        shell.run(FIND_NEXT, &[]);
+
+        // Assert
+        assert_eq!(over_its_document.is_empty(), is_closed, "{command}: {over_its_document:?}");
+        assert!(shell.active_box()["text"].is_string(), "{command}: {}", shell.active_box());
+        let over_the_other = states_with(&shell, "garden4417");
+        assert!(!is_closed || over_the_other.is_empty(), "{command}: {over_the_other:?}");
+    }
 }
 
 /// Covers AGENTS.md rule 63: while an agent works in another document, the box of the user over a closed one still follows its text.

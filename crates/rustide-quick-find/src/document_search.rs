@@ -789,7 +789,7 @@ impl DocumentSearch {
     /// Returns `told`, which tells what became of a search for `query` in the text as it is now, with what an agent needs to read it: what it needs for the
     /// query and for the text (DEBUGRUN-082).
     pub(crate) fn guarded<T>(&self, query: &Guarded<TextQuery>, told: T, app: &App) -> Guarded<T> {
-        query.with_value(told).also_needing(self.text.permission(app))
+        query.with_value(told).also_needing(self.text.needs(app))
     }
 
     /// Makes `step` the state of the last step, unless another one was asked for since. It stays as guarded as it was, because the tool window can show another

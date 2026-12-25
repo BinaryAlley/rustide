@@ -141,7 +141,7 @@ impl QuickFind {
         let documents = self.documents.read(app).documents();
         let is_closed_to_reader = |path| documents.iter().any(|entry| entry.path() == path && entry.check_access(app).is_err());
         let search = self.incremental_search(app).map(|running| running.read(app));
-        let is_withheld = |text: &SearchedText| text.permission(app).is_some_and(|needed| AgentPermissions::check_reading(app, needed).is_err());
+        let is_withheld = |text: &SearchedText| AgentPermissions::check_needs(app, &text.needs(app)).is_err();
         search
             .filter(|running| !running.text.path().is_some_and(is_closed_to_reader) && !is_withheld(&running.text))
             .and_then(|running| running.incremental_state(app))

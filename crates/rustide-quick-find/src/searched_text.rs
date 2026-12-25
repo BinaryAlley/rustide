@@ -3,8 +3,8 @@
 use std::path::{Path, PathBuf};
 
 use gpui::App;
-use rustide_commands::AgentPermission;
-use rustide_user_interface::{DocumentEntry, DocumentWell, TextMarkKind, TextSurfaceHandle, ToolWindowId, ToolWindowText};
+use rustide_commands::ReadingNeeds;
+use rustide_user_interface::{DocumentEntry, DocumentWell, FileAccess, TextMarkKind, TextSurfaceHandle, ToolWindowId, ToolWindowText, open_document};
 
 use crate::box_place::BoxPlace;
 
@@ -132,9 +132,15 @@ impl SearchedText {
         }
     }
 
-    /// Returns what an agent needs to read what was found in the text, or `None` when the text is not sensitive (DEBUGRUN-082). Whether an agent may use a
-    /// document goes by its path instead.
-    pub(crate) fn permission(&self, app: &App) -> Option<&'static AgentPermission> {
-        ToolWindowText::of_tool_window(app, self.tool_window()?)?.permission(app)
+    /// Returns what an agent needs to read what was taken from the text or found in it: the permission for a sensitive output (DEBUGRUN-082), and what no agent
+    /// has for a document from a folder that is closed to agents (MCPOPTIONS-054).
+    pub(crate) fn needs(&self, app: &App) -> ReadingNeeds {
+        match self {
+            Self::Document(path) => {
+                let destination = open_document(app, path).and_then(|entry| entry.destination(app));
+                FileAccess::needs_of(app, path, destination.as_ref())
+            }
+            Self::ToolWindow(id) => ToolWindowText::of_tool_window(app, *id).and_then(|text| text.permission(app)).into(),
+        }
     }
 }

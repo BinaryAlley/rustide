@@ -224,13 +224,13 @@ pub(crate) fn is_for_an_agent(app: &App) -> bool {
 }
 
 /// Returns the text that is selected where `search` looks or the word at the caret there, and where that begins and ends. Of one whole line it is that without
-/// the line break (QUICKFIND-034). Out of a sensitive output it comes with what an agent needs to read that (DEBUGRUN-082).
+/// the line break (QUICKFIND-034). Out of a sensitive output or a closed file it comes with what an agent needs to read that (DEBUGRUN-082, MCPOPTIONS-054).
 fn text_at_caret(search: &DocumentSearch, app: &App) -> Option<(Guarded<String>, (ByteOffset, ByteOffset))> {
     let (text, selected) = (search.surface.text_snapshot(app)?, search.surface.selected_range(app)?);
     let in_line = without_line_break(&text, &selected);
     let place = place_at_hand(&text, (text.position_of(in_line.start), text.position_of(in_line.end)), MAXIMUM_TEXT_LENGTH)?;
     let ends = (place.start, place.end);
-    Some((Guarded::new(text.text_in(place).ok()?.into_owned(), search.text.permission(app)), ends))
+    Some((Guarded::new(text.text_in(place).ok()?.into_owned(), search.text.needs(app)), ends))
 }
 
 /// Returns whether the caret is at the end of the text of a tool window, with nothing selected. An output that follows its end has it there without anybody
@@ -366,7 +366,7 @@ fn find_selected(quick_find: &Entity<QuickFind>, direction: StepDirection, app: 
     let Some((text, (start, end))) = text_at_caret(search.read(app), app) else {
         // That there is nothing tells something of a sensitive output.
         let reason = "Nothing in a single line is selected, and there is no word at the caret.".to_owned();
-        let guarded = Guarded::new(reason, search.read(app).text.permission(app));
+        let guarded = Guarded::new(reason, search.read(app).text.needs(app));
         return Err(CommandDispatcher::reason_for(app, guarded));
     };
     let known = if is_for_an_agent(app) { text } else { SharedSearch::note_withheld(app, &text) };

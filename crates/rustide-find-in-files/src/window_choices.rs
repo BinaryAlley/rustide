@@ -157,9 +157,12 @@ impl FindInFiles {
         let documents = self.places.documents().read(context);
         let at_hand = documents.active().and_then(|entry| {
             let (text, selected) = (entry.text_snapshot(context)?, entry.selected_range(context)?);
-            text_at_hand(&text, (selected.start, selected.end), MAXIMUM_TEXT_LENGTH)
+            let words = text_at_hand(&text, (selected.start, selected.end), MAXIMUM_TEXT_LENGTH)?;
+            Some(Guarded::new(words, entry.reading_needs(context)))
         });
-        self.show_text(at_hand.map(Guarded::open), context);
+        // What the user makes of a text from a closed file is compared with it (MCPOPTIONS-054).
+        let known = at_hand.map(|text| SharedSearch::note_withheld(context, &text));
+        self.show_text(known, context);
     }
 
     /// Puts the text and the options of the search that the results belong to into the window, on the page for finding, or on that for replacing with the new
