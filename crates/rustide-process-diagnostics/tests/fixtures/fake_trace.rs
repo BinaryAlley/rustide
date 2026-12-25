@@ -1,4 +1,4 @@
-//! The [`FakeTrace`] and [`FakeTraceEvent`] types.
+//! The [`FakeTrace`], [`FakeTraceEvent`] and [`NumberedTraceEvent`] types.
 
 /// The name of the runtime's own provider of events.
 const RUNTIME_PROVIDER: &str = "Microsoft-Windows-DotNETRuntime";
@@ -33,6 +33,17 @@ impl FakeTraceEvent {
     }
 }
 
+/// An event of a [`FakeTrace`] with the thread that wrote it and its number among the events of that thread, by which a reader finds out that events were lost.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NumberedTraceEvent {
+    /// The number of the thread.
+    pub thread_id: u64,
+    /// The number of the event. A thread counts from 1.
+    pub number: u32,
+    /// The event.
+    pub event: FakeTraceEvent,
+}
+
 /// A stream of events as a .NET runtime writes it, built piece by piece from the documentation of its format.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FakeTrace {
@@ -48,12 +59,17 @@ impl FakeTrace {
     /// The number of the thread that the first event of each block names, and with it all events of the block.
     pub const THREAD_ID: u64 = 1_234;
 
-    /// Creates a stream that began at `sync_ticks` of a clock with `frequency` ticks a second.
+    /// Creates a stream of a program of 64 bits that began at `sync_ticks` of a clock with `frequency` ticks a second.
     pub fn new(sync_ticks: i64, frequency: i64) -> Self {
+        Self::with_address_length(sync_ticks, frequency, 8)
+    }
+
+    /// Creates a stream as [`Self::new`] does, of a program whose addresses have `address_length` bytes.
+    pub fn with_address_length(sync_ticks: i64, frequency: i64, address_length: i32) -> Self {
         let mut content = vec![0; 16];
         content.extend(sync_ticks.to_le_bytes());
         content.extend(frequency.to_le_bytes());
-        content.extend([8_i32, 4_242, 16, 0].into_iter().flat_map(i32::to_le_bytes));
+        content.extend([address_length, 4_242, 16, 0].into_iter().flat_map(i32::to_le_bytes));
         let mut trace = Self { bytes: b"Nettrace\x14\0\0\0!FastSerialization.1".to_vec() };
         trace.begin_object("Trace", 4);
         trace.bytes.extend(content);
@@ -111,6 +127,24 @@ impl FakeTrace {
     #[must_use]
     pub fn with_events(self, events: &[FakeTraceEvent]) -> Self {
         self.with_object("EventBlock", &block(events))
+    }
+
+    /// Adds `events` together, each with its thread and number.
+    #[must_use]
+    pub fn with_numbered_events(self, events: &[NumberedTraceEvent]) -> Self {
+        self.with_object("EventBlock", &numbered_block(events))
+    }
+
+    /// Adds a sequence point: for each thread the number of the last event that it has tried to write.
+    #[must_use]
+    pub fn with_sequence_point(self, last_numbers: &[(u64, u32)]) -> Self {
+        let mut content = 0_i64.to_le_bytes().to_vec();
+        content.extend(u32::try_from(last_numbers.len()).unwrap_or(u32::MAX).to_le_bytes());
+        for (thread_id, number) in last_numbers {
+            content.extend(thread_id.to_le_bytes());
+            content.extend(number.to_le_bytes());
+        }
+        self.with_object("SPBlock", &content)
     }
 
     /// Adds `bytes` as they are.
@@ -192,6 +226,39 @@ fn block(events: &[FakeTraceEvent]) -> Vec<u8> {
     bytes
 }
 
+/// Returns the content of a block with `events`, in which each names its thread and number only when they do not follow from the event before it.
+fn numbered_block(events: &[NumberedTraceEvent]) -> Vec<u8> {
+    let mut bytes = [20_u16, 1].into_iter().flat_map(u16::to_le_bytes).collect::<Vec<u8>>();
+    bytes.extend([0; 16]);
+    let (mut kind, mut ticks, mut length, mut thread_id, mut number) = (0, 0_i64, 0, 0, 0_u32);
+    for NumberedTraceEvent { thread_id: next_thread_id, number: next_number, event } in events {
+        let is_other_kind = event.kind != kind;
+        let is_other_thread = *next_thread_id != thread_id;
+        let has_writer = is_other_thread || *next_number != number.wrapping_add(1);
+        let is_other_length = event.payload.len() != length;
+        bytes.push(u8::from(is_other_kind) | (u8::from(has_writer) << 1) | (u8::from(is_other_thread) << 2) | (u8::from(is_other_length) << 7));
+        if is_other_kind {
+            bytes.extend(variable_length(u64::from(event.kind)));
+        }
+        if has_writer {
+            bytes.extend(variable_length(u64::from(next_number.wrapping_sub(number).wrapping_sub(1))));
+            bytes.extend(variable_length(*next_thread_id));
+            // The processor.
+            bytes.push(3);
+        }
+        if is_other_thread {
+            bytes.extend(variable_length(*next_thread_id));
+        }
+        bytes.extend(variable_length(event.ticks.wrapping_sub(ticks).cast_unsigned()));
+        if is_other_length {
+            bytes.extend(variable_length(u64::try_from(event.payload.len()).unwrap_or(u64::MAX)));
+        }
+        bytes.extend(&event.payload);
+        (kind, ticks, length, thread_id, number) = (event.kind, event.ticks, event.payload.len(), *next_thread_id, *next_number);
+    }
+    bytes
+}
+
 /// Returns `number` with seven bits in each byte, the lowest first, as the format writes numbers of which most are small.
 fn variable_length(number: u64) -> Vec<u8> {
     let mut rest = number;
@@ -208,6 +275,6 @@ fn variable_length(number: u64) -> Vec<u8> {
 }
 
 /// Returns `value` in UTF-16 with a zero at its end.
-fn text(value: &str) -> Vec<u8> {
+pub(crate) fn text(value: &str) -> Vec<u8> {
     value.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect()
 }

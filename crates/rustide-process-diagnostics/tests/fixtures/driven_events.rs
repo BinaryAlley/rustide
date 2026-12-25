@@ -37,16 +37,7 @@ impl DrivenEvents {
 
     /// Waits for the next events, and returns `None` when no more will come or none came for a very long time.
     pub fn next_batch(&mut self) -> Option<Vec<ProcessDiagnosticsEvent>> {
-        let begin = Instant::now();
-        let waker = Waker::from(Arc::new(ThreadWaker(thread::current())));
-        let mut future = pin!(self.events.next());
-        while begin.elapsed() < PATIENCE {
-            if let Poll::Ready(batch) = future.as_mut().poll(&mut Context::from_waker(&waker)) {
-                return batch;
-            }
-            thread::park_timeout(PATIENCE);
-        }
-        None
+        wait_for(self.events.next()).flatten()
     }
 
     /// Returns the events up to the ones that came together with the first for which `is_wanted` holds, or all when none does.
@@ -66,4 +57,18 @@ impl DrivenEvents {
     pub fn read_rest(&mut self) -> Vec<ProcessDiagnosticsEvent> {
         self.until(|_| false)
     }
+}
+
+/// Waits on this thread for what `future` returns, and returns `None` when that takes a very long time.
+pub(crate) fn wait_for<T>(future: impl Future<Output = T>) -> Option<T> {
+    let begin = Instant::now();
+    let waker = Waker::from(Arc::new(ThreadWaker(thread::current())));
+    let mut future = pin!(future);
+    while begin.elapsed() < PATIENCE {
+        if let Poll::Ready(value) = future.as_mut().poll(&mut Context::from_waker(&waker)) {
+            return Some(value);
+        }
+        thread::park_timeout(PATIENCE);
+    }
+    None
 }
