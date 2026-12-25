@@ -22,6 +22,7 @@ use crate::{
     open_decision::{DebuggerStop, DecisionStage, OpenDecision},
     pause_watch::PauseWatch,
     pending_debug_answer::{AnswerPurpose, DebugAnswer},
+    replaced_calls::{CallSearch, ReplacedCalls},
     step_goal::{StepCourse, StepGoal},
     unfinished_output::UnfinishedOutput,
 };
@@ -76,6 +77,8 @@ pub struct DebugSession {
     variable_requests: Vec<u64>,
     /// What is known of the frames of the thread that paused.
     frames: PausedFrames,
+    /// The search for the calls of the stopped program, while the debugger is asked for them again at an exception (DEBUGRUN-129).
+    replaced_calls: Option<ReplacedCalls>,
     /// The number of the last pause in which no thread was known whose frames could be asked for, until one became known (DEBUGRUN-056).
     pause_without_thread: Option<u64>,
     /// What the session told of the first message of the debugger that was left out, because it was too long or nested too deeply (DEBUGRUN-026).
@@ -149,6 +152,7 @@ impl DebugSession {
             pause_watch: PauseWatch::new(),
             variable_requests: Vec::new(),
             frames: PausedFrames::Unknown,
+            replaced_calls: None,
             pause_without_thread: None,
             told_left_out: None,
             exception: None,
@@ -806,14 +810,36 @@ impl DebugSession {
     }
 
     /// Keeps `frames` as what is known of the frames, when they are of the pause that the program is in: `pause_count` says after which pause they were
-    /// asked for.
+    /// asked for. At an exception the debugger is asked again when they are not the calls of the stopped program (DEBUGRUN-129).
     fn take_frames(&mut self, pause_count: u64, frames: PausedFrames, step: &mut DebugSessionStep) {
-        if self.is_of_this_pause(pause_count) {
-            self.frames = frames;
-            step.events.push(DebugSessionEvent::FramesChanged);
-            if mem::take(&mut self.should_look_around) {
-                self.look_around(step);
+        if !self.is_of_this_pause(pause_count) {
+            return;
+        }
+        match self.search_calls(frames) {
+            CallSearch::GoesOn(replaced) => {
+                self.ask_about_pause(replaced.request(), AnswerPurpose::ListingFrames { pause_count }, step);
+                self.replaced_calls = Some(replaced);
             }
+            CallSearch::Over(known) => {
+                self.frames = known;
+                step.events.push(DebugSessionEvent::FramesChanged);
+                if mem::take(&mut self.should_look_around) {
+                    self.look_around(step);
+                }
+            }
+        }
+    }
+
+    /// Takes `frames`, an answer about the frames of the present pause, into the search for the calls of the stopped program, which only a pause at an
+    /// exception needs (DEBUGRUN-129).
+    fn search_calls(&mut self, frames: PausedFrames) -> CallSearch {
+        if let Some(replaced) = self.replaced_calls.take() {
+            return replaced.take(frames);
+        }
+        let DebugSessionState::Paused { reason: PauseReason::Exception, thread_id, .. } = &self.state else { return CallSearch::Over(frames) };
+        match thread_id.or_else(|| self.threads.first().copied()) {
+            Some(listed_thread) => ReplacedCalls::search(listed_thread, frames),
+            None => CallSearch::Over(frames),
         }
     }
 
@@ -822,6 +848,7 @@ impl DebugSession {
     fn leave_pause(&mut self, step: &mut DebugSessionStep) {
         mem::replace(&mut self.pause_watch, PauseWatch::new()).end();
         self.variable_requests.clear();
+        self.replaced_calls = None;
         self.should_look_around = false;
         self.drop_decision(step);
         self.forget_pause(step);

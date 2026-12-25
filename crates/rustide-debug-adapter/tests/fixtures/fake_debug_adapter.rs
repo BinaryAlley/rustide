@@ -75,6 +75,8 @@ pub(crate) struct FakeBehavior {
     pub(crate) unanswered: HashSet<String>,
     /// The frames that a debugger which answers by itself lists for a paused thread, the newest first, each as the protocol writes it.
     pub(crate) frames: Vec<Value>,
+    /// The frames that a debugger which answers by itself reads out of the text of an exception, each as the protocol writes it; empty when it reads none.
+    pub(crate) frames_from_text: Vec<Value>,
     /// The body with which a debugger that answers by itself answers every request for frames, whatever part was asked for; `None` when it lists `frames`.
     pub(crate) frames_body: Option<Value>,
     /// The body of the answer to the next request for frames, which comes only when the test says so.
@@ -139,6 +141,12 @@ impl FakeDebugAdapter {
     /// protocol writes a frame. Until a test says so they list none.
     pub fn set_frames(&self, frames: Vec<Value>) {
         self.behavior.lock().frames = frames;
+    }
+
+    /// Makes the debuggers that answer by themselves read `frames` out of the text of an exception, each as the protocol writes a frame. They list the part
+    /// of these that was asked for, if there is any, in place of frames of which the newest has no line, as the debugger that Rustide ships does.
+    pub fn set_frames_from_text(&self, frames: Vec<Value>) {
+        self.behavior.lock().frames_from_text = frames;
     }
 
     /// Makes the debuggers that answer by themselves answer every request for frames with `body` as it is, whatever part was asked for: for a debugger

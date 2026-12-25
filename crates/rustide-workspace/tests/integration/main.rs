@@ -4,6 +4,7 @@ mod breakpoint_settings;
 mod debug_session;
 mod debug_session_limits;
 mod error_list;
+mod exception_calls;
 mod fake_host_program;
 mod fake_solution_load;
 mod fake_test_host_program;

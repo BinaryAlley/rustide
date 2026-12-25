@@ -288,7 +288,7 @@ fn start_program(process: &mut FakeAdapterProcess, sequence: u64, program: &mut 
 }
 
 /// Answers the request `sequence` for the frames from `first_frame` on, at most `frame_limit` of them or all for zero, as `behavior` says: with a body that
-/// the test gave, or with the frames that it holds. An answer that is to come late is left to `program`.
+/// the test gave, or with the frames that it holds or reads out of a text. An answer that is to come late is left to `program`.
 fn list_frames(
     process: &mut FakeAdapterProcess,
     behavior: &Mutex<FakeBehavior>,
@@ -296,15 +296,21 @@ fn list_frames(
     (first_frame, frame_limit): (u32, u32),
     program: &mut ServedProgram,
 ) -> Option<()> {
-    let (late, given, all) = {
+    let (late, given, all, from_text) = {
         let mut behavior = behavior.lock();
-        (behavior.late_frames_body.take(), behavior.frames_body.clone(), behavior.frames.clone())
+        (behavior.late_frames_body.take(), behavior.frames_body.clone(), behavior.frames.clone(), behavior.frames_from_text.clone())
     };
     if let Some(body) = late {
         program.late_answers.push((sequence, "stackTrace", body));
         return Some(());
     }
-    let body = given.unwrap_or_else(|| json!({"stackFrames": part_of(&all, first_frame, frame_limit), "totalFrames": all.len()}));
+    let body = given.unwrap_or_else(|| {
+        let listed = part_of(&all, first_frame, frame_limit);
+        let read = part_of(&from_text, first_frame, frame_limit);
+        let has_line = listed.first().is_none_or(|newest| newest["line"] != 0);
+        let (frames, total) = if has_line || read.is_empty() { (listed, all.len()) } else { (read, from_text.len()) };
+        json!({"stackFrames": frames, "totalFrames": total})
+    });
     process.respond(sequence, "stackTrace", &body).ok()
 }
 

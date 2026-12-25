@@ -102,6 +102,20 @@ impl PausedProgram {
         if is_paused { Ok(Self { driven, _folder: folder }) } else { Err(format!("the program did not pause: {:?}", driven.session.state())) }
     }
 
+    /// Builds `program` and lets it run until an exception that nothing handles pauses it.
+    ///
+    /// # Errors
+    ///
+    /// Returns what did not work.
+    fn at_exception(program: &str) -> Result<Self, String> {
+        let folder = tempfile::tempdir().map_err(|error| error.to_string())?;
+        let (_, assembly) = build_program_of(program, folder.path())?;
+        let client = DebugAdapterClient::start(DebugAdapterLaunchOptions::from_environment());
+        let mut driven = DrivenSession::start(FakeDebugAdapter::default(), client, launch_of(folder.path(), &assembly, &[]));
+        let is_paused = driven.drive_until(|session| matches!(session.frames(), PausedFrames::Listed { .. }));
+        if is_paused { Ok(Self { driven, _folder: folder }) } else { Err(format!("the program did not pause: {:?}", driven.session.state())) }
+    }
+
     /// Makes a step and returns the line of the newest frame at the pause it ends in.
     ///
     /// # Errors
@@ -118,10 +132,10 @@ impl PausedProgram {
         Ok(frames.first().map(|frame| frame.line))
     }
 
-    /// Returns the variables of the newest frame.
+    /// Returns the variables of the newest frame with a source.
     fn locals(&mut self) -> Result<Vec<DebuggedVariable>, String> {
         let PausedFrames::Listed { frames, .. } = self.driven.session.frames() else { return Err("the program has no frames".to_owned()) };
-        let frame = frames.first().map(|frame| frame.id).ok_or("the program has no frame")?;
+        let frame = frames.iter().find(|frame| frame.source.is_some()).map(|frame| frame.id).ok_or("the program has no frame")?;
         let step = self.driven.session.list_scopes(frame).map_err(|error| error.to_string())?;
         self.driven.take(step);
         self.driven.drive_until_happened(|event| matches!(event, DebugSessionEvent::ScopesListed { .. }));
@@ -256,4 +270,90 @@ fn list_variables_when_a_text_of_a_real_program_is_very_long_should_say_so_and_l
     assert!(matches!(stepped_into, Ok(Some(line)) if line > LONG_TEXT_PAUSE_LINE + 1), "{stepped_into:?}");
     let listed = in_the_method.map(|variables| variables.into_iter().map(|variable| (variable.name, variable.value)).collect::<Vec<_>>());
     assert_eq!(listed, Ok(vec![("length".to_owned(), "17000000".to_owned())]));
+}
+
+/// A program whose method `Price`, which another one calls, throws while it has two variables.
+const THROWING_PROGRAM: &str = "namespace Shop.App;
+
+internal static class Program
+{
+    private static int Price(string label)
+    {
+        string basket = label + \"s\";
+        int amount = basket.Length;
+        if (amount == 6) { throw new System.InvalidOperationException(basket); }
+        return amount;
+    }
+
+    private static int Main(string[] arguments)
+    {
+        string order = \"Apple\";
+        return Price(order);
+    }
+}
+";
+
+/// Covers DEBUGRUN-129 and DEBUGRUN-060 with the debugger that Rustide ships: at an exception that nothing handles the arguments and the local variables of
+/// the call are there, also when it is not the only one with a source. The newest call is the one that throws.
+#[test]
+fn list_variables_when_a_real_program_throws_an_exception_that_nothing_handles_should_tell_those_of_the_call() {
+    // Arrange
+    let mut paused = PausedProgram::at_exception(THROWING_PROGRAM).expect("the program pauses");
+
+    // Act
+    let newest_line = if let PausedFrames::Listed { frames, .. } = paused.driven.session.frames() { frames.first().map(|frame| frame.line) } else { None };
+    let locals = paused.locals().expect("the debugger lists the variables");
+
+    // Assert
+    let told = |name: &str| locals.iter().find(|variable| variable.name == name).map(|variable| variable.value.as_str());
+    assert_eq!((told("label"), told("basket"), told("amount")), (Some("\"Apple\""), Some("\"Apples\""), Some("6")), "{locals:?}");
+    assert_eq!(newest_line, Some(9));
+}
+
+/// Covers DEBUGRUN-129 and DEBUGRUN-126 with the debugger that Rustide ships: the same holds when the framework throws. Its calls are the newest then.
+#[test]
+fn list_variables_when_the_framework_throws_below_a_real_program_should_tell_those_of_the_call_with_a_source() {
+    // Arrange
+    let program = THROWING_PROGRAM.replace("throw new System.InvalidOperationException(basket);", "return int.Parse(basket);");
+    let mut paused = PausedProgram::at_exception(&program).expect("the program pauses");
+
+    // Act
+    let is_external =
+        matches!(paused.driven.session.frames(), PausedFrames::Listed { frames, .. } if frames.first().is_some_and(|frame| frame.source.is_none()));
+    let locals = paused.locals().expect("the debugger lists the variables");
+
+    // Assert
+    let told = |name: &str| locals.iter().find(|variable| variable.name == name).map(|variable| variable.value.as_str());
+    assert_eq!((told("label"), told("basket"), told("amount")), (Some("\"Apple\""), Some("\"Apples\""), Some("6")), "{locals:?}");
+    assert!(is_external, "{:?}", paused.driven.session.frames());
+}
+
+/// A program that awaits a method which throws after it was awaited, so that the call that throws is gone when nothing handles the exception.
+const AWAITING_PROGRAM: &str = "namespace Shop.App;
+
+internal static class Program
+{
+    private static async System.Threading.Tasks.Task<int> Price(string label)
+    {
+        await System.Threading.Tasks.Task.Delay(1);
+        throw new System.InvalidOperationException(label);
+    }
+
+    private static async System.Threading.Tasks.Task Main(string[] arguments)
+    {
+        await Price(\"Apple\");
+    }
+}
+";
+
+/// Covers DEBUGRUN-129 with the debugger that Rustide ships: an exception that comes out of an awaited method still has the place where it was thrown.
+#[test]
+fn session_when_an_awaited_method_of_a_real_program_threw_should_know_where() {
+    // Act
+    let paused = PausedProgram::at_exception(AWAITING_PROGRAM).expect("the program pauses");
+
+    // Assert
+    let PausedFrames::Listed { frames, .. } = paused.driven.session.frames() else { panic!("the program has no frames") };
+    let newest_line = frames.iter().find(|frame| frame.source.is_some()).map(|frame| frame.line);
+    assert_eq!(newest_line, Some(8), "{frames:?}");
 }

@@ -321,6 +321,32 @@ fn start_count_when_nothing_was_started_should_be_zero_without_waiting() {
     assert_eq!(fake_adapter.start_count(), 2);
 }
 
+/// The debugger lists the frames that it reads out of a text, the part that was asked for, in place of frames of which the newest has no line.
+#[test]
+fn request_when_frames_are_read_out_of_a_text_should_return_them_for_frames_without_a_line() {
+    // Arrange
+    let fake_adapter = FakeDebugAdapter::answering();
+    let client = fake_adapter.client();
+    start(&fake_adapter, &client, true);
+    let frame = |name: &str, line: u32| json!({"id": 1, "name": name, "line": line, "column": 0});
+    fake_adapter.set_frames(vec![frame("Throw()", 0), frame("Parse()", 0), frame("Total()", 7), frame("Run()", 0)]);
+    fake_adapter.set_frames_from_text(vec![frame("read", 7), frame("read", 9)]);
+
+    // Act
+    let answers = [0, 1, 2, 3].map(|first_frame| {
+        let answer = ask(&fake_adapter, &client, AdapterRequest::StackTrace { thread_id: main_thread(), first_frame, frame_limit: 0 });
+        if let Some(Ok(AdapterResponse::Frames { frames, total_count })) = answer {
+            (frames.into_iter().map(|listed| listed.name).collect::<Vec<String>>().join(" "), total_count)
+        } else {
+            (String::new(), None)
+        }
+    });
+
+    // Assert
+    let expected = [("read read", Some(2)), ("read", Some(2)), ("Total() Run()", Some(4)), ("Run()", Some(4))];
+    assert_eq!(answers, expected.map(|(names, total)| (names.to_owned(), total)));
+}
+
 /// The debugger lists the frames that the test gave it, the part that was asked for, and says how many there are; without any from the test it lists none.
 #[test]
 fn request_when_the_frames_of_a_thread_are_asked_for_should_return_the_part_that_was_asked_for() {

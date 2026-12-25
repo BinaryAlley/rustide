@@ -106,6 +106,35 @@ fn pause_at_an_exception_when_the_newest_calls_have_no_source_should_choose_the_
     assert_eq!((back, is_noted_again), (Ok(()), true));
 }
 
+/// Covers DEBUGRUN-129, DEBUGRUN-060 and DEBUGRUN-126: when the debugger lists calls out of the text of the exception first, the statement that threw is the
+/// next statement all the same, and below code without a source the call becomes the current one.
+#[test]
+fn pause_at_an_exception_when_the_first_calls_come_from_its_text_should_show_the_call_of_the_stopped_program() {
+    for (external_count, expected) in [(2, 0), (4, 2)] {
+        // Arrange
+        let mut shell = StatementShell::new().expect("the shell can be set up");
+        let window = shell.debugging.shell.open_window();
+        let stopped = (0..external_count).map(|_| external()).chain([frame_at(Some(&shell.cart), SEVENTH), frame_at(Some(&shell.cart), EIGHTH)]);
+        shell.debugging.fake_adapter.set_frames(stopped.collect());
+        let from_text = |line: u32| {
+            let mut call = frame_at(Some(&shell.cart), [line, 0, line, 0]);
+            call["moduleId"] = json!("");
+            call
+        };
+        shell.debugging.fake_adapter.set_frames_from_text(vec![from_text(7), from_text(8), from_text(9)]);
+        let program = shell.debugging.start_running().expect("the program runs");
+
+        // Act
+        program.pause("exception");
+        let is_shown = shell.debugging.shell.wait_until_shown(|_| shell.caret() == Some((shell.cart.clone(), 6, 8)));
+        give_note(&shell);
+        let is_noted = wait_for_note(&shell, &window, true);
+
+        // Assert
+        assert_eq!((is_shown, current_frame(&shell), is_noted), (true, Some(expected), true), "{external_count} calls without a source");
+    }
+}
+
 /// Covers DEBUGRUN-126: each pause at an exception chooses again, also the first one of a later session, whose number is the same.
 #[test]
 fn pause_at_an_exception_when_it_is_that_of_another_session_should_choose_a_call_again() {

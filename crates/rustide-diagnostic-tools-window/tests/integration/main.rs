@@ -6,5 +6,6 @@ mod diagnostic_events_and_agents;
 mod diagnostic_session;
 mod diagnostic_shell;
 mod diagnostic_window;
+mod exception_place;
 mod real_debugger;
 mod sample_document;

@@ -118,6 +118,7 @@ mod recovery_store;
 mod remembered_configurations;
 mod remembered_document;
 mod remembered_documents;
+mod replaced_calls;
 mod run_destination;
 mod save_finisher;
 mod search_query;

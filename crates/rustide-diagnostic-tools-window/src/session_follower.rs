@@ -76,8 +76,8 @@ struct FollowedSession {
     measuring: Option<RunningMeasuring>,
     /// The task that tells how long the program has run, while it runs.
     ticking: Option<Task<()>>,
-    /// Whether the debugger still has to tell where the program has paused.
-    awaits_place: bool,
+    /// Why the program has paused, while the debugger still has to tell where.
+    awaited_place: Option<PauseReason>,
     /// The file of the last pause while it is not known where its path led then.
     awaited_destination: Option<PathBuf>,
     /// Whether the graphs say that the process is not known.
@@ -159,7 +159,7 @@ impl SessionFollower {
     fn run(&mut self, step: Option<DebugStepKind>, context: &mut Context<'_, Self>) {
         let Some(session) = &mut self.session else { return };
         session.clock.get_or_insert_with(SessionClock::start).resume();
-        session.awaits_place = false;
+        session.awaited_place = None;
         session.ticking = Some(context.spawn(async move |follower, task_context| {
             loop {
                 task_context.background_executor().timer(TICK).await;
@@ -178,7 +178,7 @@ impl SessionFollower {
         let Some(session) = &mut self.session else { return };
         let time = session.clock.as_ref().map_or_default(SessionClock::pause);
         session.ticking = None;
-        session.awaits_place = true;
+        session.awaited_place = Some(reason);
         session.awaited_destination = None;
         let lines = session.finish_lines();
         let kind = match reason {
@@ -206,13 +206,18 @@ impl SessionFollower {
 
     /// Adds where the program stands to its pause, once `service` knows it.
     fn find_file(&mut self, service: &Entity<DebugService>, context: &mut Context<'_, Self>) {
-        let Some(session) = self.session.as_mut().filter(|session| session.awaits_place) else { return };
+        let Some(session) = &mut self.session else { return };
+        let Some(reason) = session.awaited_place else { return };
         let place = match service.read(context).paused_frames() {
             // Frames that cannot be listed now can be listed later in the same pause, when a thread becomes known (DEBUGRUN-056).
             None | Some((_, PausedFrames::Unknown | PausedFrames::Refused { .. })) => return,
-            Some((_, PausedFrames::Listed { frames, .. })) => frames.first().and_then(|frame| place_of(frame, context)),
+            // The place of an exception that code without a source threw is the call that led to it (DEBUGRUN-126).
+            Some((_, PausedFrames::Listed { frames, .. })) => {
+                let newest = if reason == PauseReason::Exception { frames.iter().find(|frame| frame.source.is_some()) } else { frames.first() };
+                newest.and_then(|frame| place_of(frame, context))
+            }
         };
-        session.awaits_place = false;
+        session.awaited_place = None;
         session.awaited_destination = place.as_ref().map(|found| found.file.clone());
         if let Some(found) = place {
             self.tools.update(context, |tools, tools_context| tools.place_pause(&found, tools_context));

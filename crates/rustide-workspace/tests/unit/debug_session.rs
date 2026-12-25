@@ -2450,3 +2450,104 @@ fn module_name_when_the_debugger_tells_of_too_many_modules_should_know_the_first
     let names = [KNOWN_MODULE_LIMIT - 1, KNOWN_MODULE_LIMIT].map(|number| played.session.module_name(&number.to_string()));
     assert_eq!(names, [Some("Shop.App.dll"), None]);
 }
+
+/// Returns the calls that a debugger reads out of the text of an exception, as the protocol writes them.
+fn calls_from_text() -> Value {
+    let source = json!({"name": "Cart.cs", "path": "shop/Cart.cs"});
+    json!([{"id": 0, "name": "Total(Int32 price)", "line": 7, "column": 0, "endLine": 7, "endColumn": 0, "moduleId": "", "source": source}])
+}
+
+/// Starts a session whose program is paused at an exception, for which the debugger has listed [`calls_from_text`] and has told the exception. The request for
+/// the calls of the stopped program waits for its answer.
+fn start_at_replaced_calls() -> Option<PlayedSession> {
+    let mut played = PlayedSession::start_running()?;
+    played.report(paused(PauseReason::Exception, Some(MAIN_THREAD)));
+    played.list_frames(&calls_from_text())?;
+    let (sequence, request) = played.receive()?;
+    played.answer(sequence, &request, &thrown("the cart is empty"))?;
+    Some(played)
+}
+
+/// Returns the names of the calls that the session of `played` knows; `None` when it knows none.
+fn known_call_names(played: &PlayedSession) -> Option<Vec<&str>> {
+    let PausedFrames::Listed { frames, .. } = played.session.frames() else { return None };
+    Some(frames.iter().map(|frame| frame.name.as_str()).collect())
+}
+
+/// Covers DEBUGRUN-129: until the calls of the stopped program are known, none are, and when the debugger refuses to list them, those of the text stay.
+#[test]
+fn handle_answer_when_the_calls_of_the_stopped_program_are_refused_should_keep_those_of_the_text() {
+    // Arrange
+    let mut played = start_at_replaced_calls().expect("the program is paused");
+
+    // Act
+    let before = played.session.frames().clone();
+    let request = played.refuse_next("the calls cannot be read");
+
+    // Assert
+    assert_eq!(before, PausedFrames::Unknown);
+    assert_eq!(request, Some(AdapterRequest::StackTrace { thread_id: MAIN_THREAD, first_frame: 1, frame_limit: LISTED_FRAME_LIMIT - 1 }));
+    assert_eq!(known_call_names(&played), Some(vec!["Total(Int32 price)"]));
+}
+
+/// Covers DEBUGRUN-129: a refusal of the first request is told as at every pause, and nothing more is asked.
+#[test]
+fn handle_answer_when_the_first_request_for_calls_at_an_exception_is_refused_should_ask_no_more() {
+    // Arrange
+    let mut played = PlayedSession::start_running().expect("the program runs");
+    played.report(paused(PauseReason::Exception, Some(MAIN_THREAD)));
+
+    // Act
+    let request = played.refuse_next("the calls cannot be read");
+
+    // Assert
+    assert!(matches!(request, Some(AdapterRequest::StackTrace { first_frame: 0, .. })), "{request:?}");
+    assert!(matches!(played.session.frames(), PausedFrames::Refused { .. }), "{:?}", played.session.frames());
+    assert_eq!(played.pending.len(), 1, "only the exception is waited for");
+}
+
+/// Covers DEBUGRUN-129 and DEBUGRUN-027: when the program runs on before the debugger has listed the calls, its answer says nothing of the next pause, also one
+/// at an exception.
+#[test]
+fn handle_event_when_the_program_runs_on_before_its_calls_are_known_should_forget_the_search() {
+    // Arrange
+    let mut played = start_at_replaced_calls().expect("the program is paused");
+    let (sequence, request) = played.receive().expect("the session asks for the calls of the stopped program");
+
+    // Act
+    played.report(DebugAdapterEvent::Resumed { thread_id: Some(MAIN_THREAD) });
+    played.report(paused(PauseReason::Exception, Some(MAIN_THREAD)));
+    let late = json!({"stackFrames": [{"id": 3, "name": "Late()", "line": 0, "column": 0}], "totalFrames": 4});
+    let is_answered = played.answer(sequence, &request, &late).is_some();
+    let after_the_late_answer = played.session.frames().clone();
+    let next = played.process.receive_request().map(|(_, asked)| asked);
+
+    // Assert
+    assert_eq!((is_answered, after_the_late_answer), (true, PausedFrames::Unknown));
+    assert!(matches!(next, Some(AdapterRequest::Cancel { .. } | AdapterRequest::StackTrace { first_frame: 0, .. })), "{next:?}");
+}
+
+/// Covers DEBUGRUN-129: a Continue that the debugger refuses leaves the program in the pause, and its calls become known all the same. Stop Debugging ends the
+/// session while they are waited for.
+#[test]
+fn handle_answer_when_a_command_comes_before_the_calls_are_known_should_know_them_only_while_paused() {
+    // Arrange
+    let mut resumed = start_at_replaced_calls().expect("the program is paused");
+    let mut stopped = start_at_replaced_calls().expect("the program is paused");
+    let source = json!({"name": "Cart.cs", "path": "shop/Cart.cs"});
+    let call = json!({"id": 1, "name": "Total()", "line": 7, "column": 9, "endLine": 7, "endColumn": 20, "moduleId": "shop", "source": source});
+
+    // Act
+    let is_resuming = resumed.run(DebugSession::resume);
+    let listed = resumed.list_frames(&json!([call]));
+    let refused = resumed.refuse_next("not now");
+    let stopping = stopped.session.stop();
+    stopped.take(stopping);
+    let has_answered = stopped.deliver();
+
+    // Assert
+    assert_eq!((is_resuming, listed.is_some(), refused), (Ok(()), true, Some(AdapterRequest::Resume { thread_id: MAIN_THREAD })));
+    assert_eq!(known_call_names(&resumed), Some(vec!["Total()"]));
+    assert_eq!((has_answered, stopped.session.frames()), (Some(()), &PausedFrames::Unknown));
+    assert_eq!(stopped.session.state(), &DebugSessionState::Ended(DebugSessionEnd::Stopped));
+}
