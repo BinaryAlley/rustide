@@ -424,47 +424,17 @@ fn read_messages(mut reader: Box<dyn BufRead + Send>, state: &Mutex<ClientState>
                 return;
             }
         };
-        let request_id = match &message {
-            MessageFromHost::EvaluateProjectsResponse(response) => response.request_id,
-            MessageFromHost::OpenWorkspaceResponse(response) => response.request_id,
-            MessageFromHost::ClassifyResponse(response) => response.request_id,
-            MessageFromHost::CompletionResponse(response) => response.request_id,
-            MessageFromHost::CompletionDescriptionResponse(response) => response.request_id,
-            MessageFromHost::CompletionCommitResponse(response) => response.request_id,
-            MessageFromHost::CountReferencesResponse(response) => response.request_id,
-            MessageFromHost::HighlightSymbolResponse(response) => response.request_id,
-            MessageFromHost::DescribeSymbolResponse(response) => response.request_id,
-            MessageFromHost::InheritanceMarginResponse(response) => response.request_id,
-            MessageFromHost::SymbolLocationResponse(response) => response.request_id,
-            MessageFromHost::FindReferencesResponse(response) => response.request_id,
-            MessageFromHost::UnnecessaryCodeResponse(response) => response.request_id,
-            MessageFromHost::DiagnosticsResponse(response) => response.request_id,
-            MessageFromHost::FormatResponse(response) => response.request_id,
-            MessageFromHost::BuildSolutionResponse(response) => response.request_id,
-            MessageFromHost::DiscoverTestsResponse(response) => response.request_id,
-            MessageFromHost::RunTestsResponse(response) => response.request_id,
-            MessageFromHost::ProjectEvaluatedNotification(notification) => notification.request_id,
-            MessageFromHost::LanguageKnowledgeChangedNotification(_) => {
-                if events.try_send(LanguageHostEvent::KnowledgeChanged).is_err() {
-                    tracing::debug!("nobody listens to the language host's events");
-                }
-                continue;
-            }
-            MessageFromHost::ReferencesFoundNotification(notification) => {
-                let request_id = notification.request_id;
-                tell_before_response(state, request_id, message);
-                continue;
-            }
-            MessageFromHost::HostReadyNotification(_)
-            | MessageFromHost::BuildStartedNotification(_)
-            | MessageFromHost::ProjectBuildStartedNotification(_)
-            | MessageFromHost::BuildOutputNotification(_)
-            | MessageFromHost::ProjectBuildFinishedNotification(_)
-            | MessageFromHost::TestsDiscoveredNotification(_)
-            | MessageFromHost::TestRunStartedNotification(_)
-            | MessageFromHost::TestResultsNotification(_)
-            | MessageFromHost::TestOutputNotification(_) => continue,
-        };
+        if let MessageFromHost::LanguageKnowledgeChangedNotification(_) = &message
+            && events.try_send(LanguageHostEvent::KnowledgeChanged).is_err()
+        {
+            tracing::debug!("nobody listens to the language host's events");
+        }
+        if let MessageFromHost::ReferencesFoundNotification(notification) = &message {
+            let request_id = notification.request_id;
+            tell_before_response(state, request_id, message);
+            continue;
+        }
+        let Some(request_id) = answered_request(&message) else { continue };
         let sender = {
             let mut current = state.lock();
             current.stops_without_response = 0;
@@ -473,6 +443,42 @@ fn read_messages(mut reader: Box<dyn BufRead + Send>, state: &Mutex<ClientState>
         if let Some(sender) = sender {
             sender.succeed(message);
         }
+    }
+}
+
+/// Returns the request that `message` is the answer to, or `None` when it is no answer or more of them come.
+const fn answered_request(message: &MessageFromHost) -> Option<RequestId> {
+    match message {
+        MessageFromHost::EvaluateProjectsResponse(response) => Some(response.request_id),
+        MessageFromHost::OpenWorkspaceResponse(response) => Some(response.request_id),
+        MessageFromHost::ClassifyResponse(response) => Some(response.request_id),
+        MessageFromHost::CompletionResponse(response) => Some(response.request_id),
+        MessageFromHost::CompletionDescriptionResponse(response) => Some(response.request_id),
+        MessageFromHost::CompletionCommitResponse(response) => Some(response.request_id),
+        MessageFromHost::CountReferencesResponse(response) => Some(response.request_id),
+        MessageFromHost::HighlightSymbolResponse(response) => Some(response.request_id),
+        MessageFromHost::DescribeSymbolResponse(response) => Some(response.request_id),
+        MessageFromHost::InheritanceMarginResponse(response) => Some(response.request_id),
+        MessageFromHost::SymbolLocationResponse(response) => Some(response.request_id),
+        MessageFromHost::FindReferencesResponse(response) => Some(response.request_id),
+        MessageFromHost::UnnecessaryCodeResponse(response) => Some(response.request_id),
+        MessageFromHost::DiagnosticsResponse(response) => Some(response.request_id),
+        MessageFromHost::FormatResponse(response) => Some(response.request_id),
+        MessageFromHost::BuildSolutionResponse(response) => Some(response.request_id),
+        MessageFromHost::DiscoverTestsResponse(response) => Some(response.request_id),
+        MessageFromHost::RunTestsResponse(response) => Some(response.request_id),
+        MessageFromHost::ProjectEvaluatedNotification(notification) => Some(notification.request_id),
+        MessageFromHost::LanguageKnowledgeChangedNotification(_)
+        | MessageFromHost::HostReadyNotification(_)
+        | MessageFromHost::BuildStartedNotification(_)
+        | MessageFromHost::ProjectBuildStartedNotification(_)
+        | MessageFromHost::BuildOutputNotification(_)
+        | MessageFromHost::ProjectBuildFinishedNotification(_)
+        | MessageFromHost::TestsDiscoveredNotification(_)
+        | MessageFromHost::TestRunStartedNotification(_)
+        | MessageFromHost::TestResultsNotification(_)
+        | MessageFromHost::TestOutputNotification(_)
+        | MessageFromHost::ReferencesFoundNotification(_) => None,
     }
 }
 

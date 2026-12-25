@@ -3,8 +3,9 @@
 use crate::{
     BuildOutputTakenNotification, BuildSolutionRequest, CancelRequestNotification, ClassifyRequest, CompletionCommitRequest, CompletionDescriptionRequest,
     CompletionRequest, CountReferencesRequest, DescribeSymbolRequest, DiagnosticsRequest, DiscoverTestsRequest, DocumentChangedNotification,
-    DocumentClosedNotification, DocumentOpenedNotification, EvaluateProjectsRequest, FindReferencesRequest, FormatRequest, HighlightSymbolRequest, InheritanceMarginRequest,
-    OpenWorkspaceRequest, ReferencesTakenNotification, RunTestsRequest, SourceFilesAddedNotification, SymbolLocationRequest, UnnecessaryCodeRequest, WorkspaceClosedNotification,
+    DocumentClosedNotification, DocumentOpenedNotification, EvaluateProjectsRequest, FindReferencesRequest, FormatRequest, HighlightSymbolRequest,
+    InheritanceMarginRequest, OpenWorkspaceRequest, ReferencesTakenNotification, RunTestsRequest, SourceFilesAddedNotification, SymbolLocationRequest,
+    UnnecessaryCodeRequest, WorkspaceClosedNotification,
 };
 
 /// Any message the frontend sends to the host.

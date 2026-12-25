@@ -2,10 +2,11 @@
 
 use crate::{
     BuildOutputNotification, BuildSolutionResponse, BuildStartedNotification, ClassifyResponse, CompletionCommitResponse, CompletionDescriptionResponse,
-    CompletionResponse, CountReferencesResponse, DescribeSymbolResponse, DiagnosticsResponse, DiscoverTestsResponse, EvaluateProjectsResponse, FindReferencesResponse, FormatResponse,
-    HighlightSymbolResponse, HostReadyNotification, InheritanceMarginResponse, LanguageKnowledgeChangedNotification, OpenWorkspaceResponse,
-    ProjectBuildFinishedNotification, ProjectBuildStartedNotification, ProjectEvaluatedNotification, ReferencesFoundNotification, RunTestsResponse, SymbolLocationResponse,
-    TestOutputNotification, TestResultsNotification, TestRunStartedNotification, TestsDiscoveredNotification, UnnecessaryCodeResponse,
+    CompletionResponse, CountReferencesResponse, DescribeSymbolResponse, DiagnosticsResponse, DiscoverTestsResponse, EvaluateProjectsResponse,
+    FindReferencesResponse, FormatResponse, HighlightSymbolResponse, HostReadyNotification, InheritanceMarginResponse, LanguageKnowledgeChangedNotification,
+    OpenWorkspaceResponse, ProjectBuildFinishedNotification, ProjectBuildStartedNotification, ProjectEvaluatedNotification, ReferencesFoundNotification,
+    RunTestsResponse, SymbolLocationResponse, TestOutputNotification, TestResultsNotification, TestRunStartedNotification, TestsDiscoveredNotification,
+    UnnecessaryCodeResponse,
 };
 
 /// Any message the host sends to the frontend.

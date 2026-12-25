@@ -7,8 +7,8 @@ use rustide_host_protocol::{MessageFromHost, RequestId};
 
 use crate::{WorkspaceError, pending_response::ResponseSender};
 
-/// The answers to a request that the host answers with several messages: notifications with what it has so far, and the response behind them. Dropping it before
-/// the response has arrived tells the host to cancel the request.
+/// The answers to a request that the host answers with several messages: notifications with what it has so far, and the response behind them. Dropping it
+/// before the response has arrived tells the host to cancel the request.
 ///
 /// What arrives is kept until it is asked for. The host has to hold back by itself, as it does until it hears that a batch was taken (FINDREF-026).
 pub struct PendingAnswers {

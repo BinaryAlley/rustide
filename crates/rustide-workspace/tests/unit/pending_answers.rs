@@ -1,8 +1,8 @@
 //! Unit tests for [`PendingAnswers`].
 
 use rustide_host_protocol::{
-    CancelRequestNotification, FindReferencesOutcome, FindReferencesRequest, FindReferencesResponse, MessageFromHost, MessageToHost, ReferencesFoundNotification,
-    ReferencesTakenNotification, RequestId, Utf16Offset,
+    CancelRequestNotification, FindReferencesOutcome, FindReferencesRequest, FindReferencesResponse, MessageFromHost, MessageToHost,
+    ReferencesFoundNotification, ReferencesTakenNotification, RequestId, Utf16Offset,
 };
 
 use crate::{
@@ -59,12 +59,12 @@ fn next_when_answers_of_several_requests_arrive_should_give_each_request_its_own
     let of_second = [(); 3].map(|()| fake_host.wait_for(second.next()).expect("an answer or a failure comes"));
 
     // Assert
-    let [first_batch, second_batch, end, behind_end] = of_first;
-    assert_eq!([first_batch, second_batch, end], [Ok(batch(first_id)), Ok(batch(first_id)), Ok(response(first_id))]);
-    assert!(matches!(behind_end, Err(WorkspaceError::HostFailed { .. })), "unexpected answer behind the response: {behind_end:?}");
-    let [only_batch, end, behind_end] = of_second;
-    assert_eq!([only_batch, end], [Ok(batch(second_id)), Ok(response(second_id))]);
-    assert!(matches!(behind_end, Err(WorkspaceError::HostFailed { .. })), "unexpected answer behind the response: {behind_end:?}");
+    let [first_batch, second_batch, first_end, behind_first] = of_first;
+    assert_eq!([first_batch, second_batch, first_end], [Ok(batch(first_id)), Ok(batch(first_id)), Ok(response(first_id))]);
+    assert!(matches!(behind_first, Err(WorkspaceError::HostFailed { .. })), "unexpected answer behind the response: {behind_first:?}");
+    let [only_batch, second_end, behind_second] = of_second;
+    assert_eq!([only_batch, second_end], [Ok(batch(second_id)), Ok(response(second_id))]);
+    assert!(matches!(behind_second, Err(WorkspaceError::HostFailed { .. })), "unexpected answer behind the response: {behind_second:?}");
 }
 
 /// Covers FINDREF-028: what came before the host stopped is still given.
