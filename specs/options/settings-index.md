@@ -252,6 +252,7 @@ A setting that depends on one whose behavior is missing has no row of its own; i
 | Debugger | Step over properties and operators | [Debugging > General](pages/debugging.md), OPTDEBUG-001 | OPTDEBUG-024 | on | on | setting exists | `debug.step-over-properties` |
 | Debugger | Require source files to exactly match the original version | [Debugging > General](pages/debugging.md), OPTDEBUG-001 | OPTDEBUG-025 | on | on | setting exists | `debug.require-matching-source` |
 | Debugger | Highlight current statement and statements with breakpoints | [Debugging > General](pages/debugging.md), OPTDEBUG-001 | OPTDEBUG-026 | on | on | setting exists | `debug.highlight-statements`; the fill of breakpoints comes with them |
+| Debugger | Keep expanded data tips open until clicked away | [Debugging > General](pages/debugging.md), OPTDEBUG-001 | OPTDEBUG-032 | off | off | setting exists | `debug.keep-expanded-values-open` |
 | Output and Error List | Show Output window when build starts | [Projects and Solutions > General](pages/projects-and-solutions.md), OPTPROJ-001 | BUILD-050 | on | on | fixed in the spec | OPTIONS-079 |
 | Output and Error List | Always show Error List if build finishes with errors | [Projects and Solutions > General](pages/projects-and-solutions.md), OPTPROJ-001 | BUILD-051 | on | on | fixed in the spec | OPTIONS-079 |
 | Output Coloring | Color the lines of the output | [Output Coloring > General](pages/output-coloring.md), OPTOUTCOLOR-001 | OUTCOLOR-006 | on | not on the page | fixed in the spec | `output.color-lines` |

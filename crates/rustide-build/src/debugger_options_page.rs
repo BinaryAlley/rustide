@@ -80,7 +80,7 @@ const ROWS: [Row; 35] = [
     Row::Harmless(&BRING_TO_FRONT_ON_PAUSE, "Bring Rustide to the foreground when breaking in the debugger"),
     Row::Planned("Enable fast expression evaluation"),
     Row::Planned("Enable the External Sources node in Solution Explorer"),
-    Row::Planned("Keep expanded data tips open until clicked away"),
+    Row::HarmlessOfOther("debug.keep-expanded-values-open", "Keep expanded data tips open until clicked away"),
     Row::Planned("Automatically decompile to source when needed"),
     Row::Harmless(&HIGHLIGHT_STATEMENTS, "Highlight current statement and statements with breakpoints"),
     Row::Planned("Show variable values inline in editor while debugging"),

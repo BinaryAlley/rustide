@@ -147,8 +147,8 @@ fn options_window_when_my_code_only_is_switched_off_should_disable_the_warning()
     assert_eq!((at_first, is_enabled()), (json!(true), json!(false)));
 }
 
-/// Covers OPTDEBUG-027, DIAGTOOLS-006, DIAGTOOLS-146 and AGENTS.md rule 30: the rows of the settings that other features bring work as soon as these are
-/// registered.
+/// Covers OPTDEBUG-027, OPTDEBUG-032, DIAGTOOLS-006, DIAGTOOLS-146 and AGENTS.md rule 30: the rows of the settings that other features bring work as soon as
+/// these are registered.
 #[test]
 fn options_window_when_another_feature_registers_its_setting_should_make_its_row_work() {
     let cases = [
@@ -156,6 +156,7 @@ fn options_window_when_another_feature_registers_its_setting_should_make_its_row
         ("debug.show-elapsed-time", "Show elapsed time in the editor while debugging", false),
         ("debug.diagnostic-tools", "Enable Diagnostic Tools while debugging", false),
         ("debug.show-run-to-click", "Show Run To Click button while debugging", false),
+        ("debug.keep-expanded-values-open", "Keep expanded data tips open until clicked away", false),
     ];
     for (name, label, is_for_user_only) in cases {
         // Arrange
