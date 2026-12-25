@@ -14,13 +14,13 @@ use std::{
 use gpui::{App, Context, Entity, Hsla, TestAppContext, VisualTestContext};
 use rustide_commands::CommandOrigin;
 use rustide_debug_adapter::{
-    AdapterRequest, DebuggedThreadId, ExceptionBreaks, ExceptionSelection, LaunchRequest,
+    AdapterRequest, DebuggedThreadId, ExceptionBreaks, ExceptionSelection, LaunchRequest, OutputCategory, PauseReason,
     fixtures::{FakeDebugAdapter, FakeDebuggedProgram, ReceivedMessage},
 };
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    CommandDispatcher, DebugPhase, DebugProgress, DebugService, DebugServiceError, DebugStart, DebuggedModule, OutputService, StatusMessage,
-    fixtures::expect_other_threads, to_color,
+    CommandDispatcher, DebugPhase, DebugProgress, DebugService, DebugServiceError, DebugStart, DebuggedModule, DebuggedProgramEvent, OutputService,
+    StatusMessage, fixtures::expect_other_threads, to_color,
 };
 use rustide_workspace::{DebugStepKind, HELD_OUTPUT_PATIENCE, PausedFrames};
 use serde_json::{Value, json};
@@ -655,6 +655,128 @@ fn session_when_the_program_loads_modules_should_tell_the_subscribers() {
         module("shop/bin/Shop.Price.dll", None, false),
     ];
     assert_eq!(*told.borrow(), expected);
+}
+
+/// What a subscriber of the service was told of the program, in order.
+type ToldEvents = Rc<RefCell<Vec<DebuggedProgramEvent>>>;
+
+/// Subscribes to what `debugged` tells of its programs, for as long as the test runs.
+fn follow_program(debugged: &DebuggedShell) -> ToldEvents {
+    let told = ToldEvents::default();
+    let receiver = Rc::clone(&told);
+    let subscribe = |app: &mut App| app.subscribe(&debugged.service, move |_, event: &DebuggedProgramEvent, _| receiver.borrow_mut().push(event.clone()));
+    debugged.shell.context.update(subscribe).detach();
+    told
+}
+
+/// Covers DIAGTOOLS-140, DIAGTOOLS-141 and DIAGTOOLS-143: whoever subscribes is told in order when the session begins, which process the program is, when it
+/// runs and by which step, when it pauses and why, what it writes, and the end.
+#[test]
+fn session_when_the_program_runs_and_pauses_should_tell_the_subscribers_each_change_in_order() {
+    // Arrange
+    let debugged = DebuggedShell::new().expect("the shell can be set up");
+    let told = follow_program(&debugged);
+    let is_told = |event: &DebuggedProgramEvent| debugged.wait_until(|_| told.borrow().last() == Some(event));
+    let paused = |reason| DebuggedProgramEvent::Paused { reason, thread_id: Some(DebuggedThreadId::new(1)) };
+    let written = DebuggedProgramEvent::Wrote { category: OutputCategory::StandardOutput, text: "3 items\n".to_owned() };
+
+    // Act
+    let program = debugged.begin_running(1).expect("the program runs");
+    program.write("stdout", "3 items\n");
+    let is_text_told = is_told(&written);
+    program.pause("breakpoint");
+    let is_pause_told = is_told(&paused(PauseReason::Breakpoint));
+    let stepping = debugged.command(|service, context| service.step(DebugStepKind::Into, context));
+    let is_step_told = is_told(&paused(PauseReason::Step));
+    let resuming = debugged.command(DebugService::resume);
+    let is_running_told = is_told(&DebuggedProgramEvent::Ran { step: None });
+    program.exit(0);
+    let is_end_told = is_told(&DebuggedProgramEvent::SessionEnded);
+
+    // Assert
+    assert_eq!((stepping, resuming), (Ok(()), Ok(())));
+    assert_eq!([is_text_told, is_pause_told, is_step_told, is_running_told, is_end_told], [true; 5], "told: {told:?}");
+    let mut events = told.borrow().clone();
+    // The debugger names the process and lets the program run in either order.
+    events[1..3].sort_by_key(|event| matches!(event, DebuggedProgramEvent::Ran { .. }));
+    let expected = [
+        DebuggedProgramEvent::SessionBegan,
+        DebuggedProgramEvent::ProcessKnown { process_id: PROCESS_ID },
+        DebuggedProgramEvent::Ran { step: None },
+        written,
+        paused(PauseReason::Breakpoint),
+        DebuggedProgramEvent::Ran { step: Some(DebugStepKind::Into) },
+        paused(PauseReason::Step),
+        DebuggedProgramEvent::Ran { step: None },
+        DebuggedProgramEvent::SessionEnded,
+    ];
+    assert_eq!(events, expected);
+}
+
+/// Covers DIAGTOOLS-140: a step that the debugger refused is not the one that lets the program run later.
+#[test]
+fn step_when_the_debugger_refuses_should_tell_the_subscribers_nothing() {
+    // Arrange
+    let fake_adapter = FakeDebugAdapter::answering();
+    fake_adapter.refuse("next", "the program cannot step now");
+    let debugged = DebuggedShell::with_debugger(fake_adapter).expect("the shell can be set up");
+    let program = debugged.begin_paused(1);
+    let told = follow_program(&debugged);
+
+    // Act
+    let stepping = debugged.command(|service, context| service.step(DebugStepKind::Over, context));
+    let is_refused = debugged.wait_until(|waiting| waiting.shell.status().contains("the program cannot step now"));
+    let told_at_the_refusal = told.borrow().clone();
+    let resuming = debugged.command(DebugService::resume);
+    let has_run_on = debugged.wait_for_state("running");
+
+    // Assert
+    assert!(program.is_some(), "session: {}", debugged.session());
+    assert_eq!((stepping, is_refused, resuming, has_run_on), (Ok(()), true, Ok(()), true));
+    assert_eq!(told_at_the_refusal, []);
+    assert_eq!(*told.borrow(), [DebuggedProgramEvent::Ran { step: None }]);
+}
+
+/// Covers DIAGTOOLS-140: a program that pauses at its first statement has run before, and a stop ends the session for the subscribers, too.
+#[test]
+fn begin_when_the_program_pauses_at_its_entry_should_tell_the_subscribers_that_it_ran_before() {
+    // Arrange
+    let debugged = DebuggedShell::new().expect("the shell can be set up");
+    let told = follow_program(&debugged);
+
+    // Act
+    let program = debugged.begin_paused(1);
+    let stopping = debugged.command(DebugService::stop);
+    debugged.shell.context.run_until_parked();
+
+    // Assert
+    assert!(program.is_some(), "session: {}", debugged.session());
+    assert_eq!(stopping, Ok(()));
+    let events: Vec<DebuggedProgramEvent> = told.borrow().iter().filter(|event| !matches!(event, DebuggedProgramEvent::ProcessKnown { .. })).cloned().collect();
+    let expected = [
+        DebuggedProgramEvent::SessionBegan,
+        DebuggedProgramEvent::Ran { step: None },
+        DebuggedProgramEvent::Paused { reason: PauseReason::Entry, thread_id: Some(DebuggedThreadId::new(1)) },
+        DebuggedProgramEvent::SessionEnded,
+    ];
+    assert_eq!(events, expected);
+}
+
+/// Covers DEBUGRUN-076: a debugger that cannot be started gives no session, so the subscribers hear of none.
+#[test]
+fn begin_when_the_debugger_cannot_be_started_should_tell_the_subscribers_nothing() {
+    // Arrange
+    let debugged = DebuggedShell::new().expect("the shell can be set up");
+    debugged.fake_adapter.fail_next_start();
+    let told = follow_program(&debugged);
+
+    // Act
+    let begun = debugged.begin(1, false);
+    let has_given_up = debugged.wait_until(|waiting| matches!(waiting.progress(1), Some(DebugProgress::NotStarted { .. })));
+
+    // Assert
+    assert_eq!((begun, has_given_up), (Ok(()), true));
+    assert_eq!(*told.borrow(), []);
 }
 
 /// Covers OPTDEBUG-022: a warning about the session is in the status bar and a line of its own in the output, and the session goes on.

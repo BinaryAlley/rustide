@@ -20,8 +20,9 @@ use rustide_workspace::{
 use serde_json::{Map, Value, json};
 
 use crate::{
-    AgentPermissions, BreakpointService, CommandDispatcher, DebugPhase, DebugProgress, DebugServiceError, DebugStart, DebuggedModule, DebuggedVariables,
-    ExitFinisher, ExitWork, OutputService, READ_PROGRAM_OUTPUT, StateRegistry, StatusMessage, refresh_main_window_overlays, register_exit_work,
+    AgentPermissions, BreakpointService, CommandDispatcher, DebugPhase, DebugProgress, DebugServiceError, DebugStart, DebuggedModule, DebuggedProgramEvent,
+    DebuggedVariables, ExitFinisher, ExitWork, OutputService, READ_PROGRAM_OUTPUT, StateRegistry, StatusMessage, refresh_main_window_overlays,
+    register_exit_work, told_program::ToldProgram,
 };
 
 /// The name of the output that gets what the debugged program writes and what the debugger reports (DEBUGRUN-025).
@@ -60,6 +61,9 @@ impl Global for MainDebug {}
 /// - The state `debug.session` tells the session to agents (DEBUGRUN-076). The output "Debug" gets what the program writes and what the debugger reports, and
 ///   is chosen when a session is begun (DEBUGRUN-006, DEBUGRUN-025). The service registers it when the first session is begun, so a Rustide in which nothing is
 ///   debugged has no output of this name. An agent reads that output only with the permission Read Program Output (DEBUGRUN-082).
+/// - Whoever follows what happens to the program in time, such as its pauses, its steps and what it writes, subscribes to the service, which emits a
+///   [`DebuggedProgramEvent`] for each at the moment at which the debugger tells of it. A pause that is none for the user, because a condition did not hold or
+///   the breakpoint only writes a message, is never told, and neither is a debugger that did not start.
 /// - Whoever needs the modules that the program loads subscribes to the service, which emits a [`DebuggedModule`] for each. [`DebugService::warn`] tells the
 ///   user something about the session that did not go as wished, without stopping it.
 /// - One call of the paused thread is the current one, whose variables and statement features show: the newest, until a feature lets the user choose another
@@ -106,6 +110,8 @@ struct DebugRun {
     module_name: Option<String>,
     /// The session.
     session: DebugSession,
+    /// What the subscribers were told of the program.
+    told: ToldProgram,
     /// Whether the debugger has said that the program runs or is paused.
     has_run: bool,
     /// For whom the session was begun.
@@ -120,6 +126,8 @@ struct DebugRun {
 }
 
 impl EventEmitter<DebuggedModule> for DebugService {}
+
+impl EventEmitter<DebuggedProgramEvent> for DebugService {}
 
 impl EventEmitter<DebuggedVariables> for DebugService {}
 
@@ -295,6 +303,7 @@ impl DebugService {
             name,
             module_name,
             session,
+            told: ToldProgram::default(),
             has_run: false,
             begun_for,
             let_run_for: begun_for,
@@ -333,7 +342,7 @@ impl DebugService {
     ///
     /// Returns [`DebugServiceError::NoSession`] without a session, and what [`DebugSession::resume`] returns when the session cannot do it.
     pub fn resume(&mut self, context: &mut Context<'_, Self>) -> Result<(), DebugServiceError> {
-        self.let_run(DebugSession::resume, context)
+        self.let_run(None, DebugSession::resume, context)
     }
 
     /// Asks the debugger to pause the running program (DEBUGRUN-024).
@@ -351,7 +360,7 @@ impl DebugService {
     ///
     /// Returns [`DebugServiceError::NoSession`] without a session, and what [`DebugSession::step`] returns when the session cannot do it.
     pub fn step(&mut self, kind: DebugStepKind, context: &mut Context<'_, Self>) -> Result<(), DebugServiceError> {
-        self.let_run(|session| session.step(kind), context)
+        self.let_run(Some(kind), |session| session.step(kind), context)
     }
 
     /// Returns why the program is paused; `None` while it is not.
@@ -437,9 +446,10 @@ impl DebugService {
         context.notify();
     }
 
-    /// Runs `command`, which lets the paused program run, on the session, and keeps for whom, until the debugger refuses it (DEBUGRUN-081).
+    /// Runs `command`, which lets the paused program run or take `step`, on the session, and keeps for whom, until the debugger refuses it (DEBUGRUN-081).
     fn let_run(
         &mut self,
+        step: Option<DebugStepKind>,
         command: impl FnOnce(&mut DebugSession) -> Result<DebugSessionStep, DebugSessionError>,
         context: &mut Context<'_, Self>,
     ) -> Result<(), DebugServiceError> {
@@ -447,6 +457,7 @@ impl DebugService {
         if let Some(run) = &mut self.run {
             run.let_run_before = Some((run.let_run_for, run.session.pause_count()));
             run.let_run_for = CommandDispatcher::origin(context);
+            run.told.ask(step);
         }
         Ok(())
     }
@@ -529,8 +540,15 @@ impl DebugService {
     fn take_session_event(&mut self, event: DebugSessionEvent, context: &mut Context<'_, Self>) -> bool {
         match event {
             // The frames of a pause and what the debugger says of breakpoints are part of what the service tells its observers (DEBUGRUN-044, BREAKPOINT-013).
-            DebugSessionEvent::StateChanged | DebugSessionEvent::FramesChanged | DebugSessionEvent::BreakpointsChanged => return true,
-            DebugSessionEvent::Output { category, text } => self.write_program_text(category, &text),
+            DebugSessionEvent::StateChanged => {
+                self.tell_program(context);
+                return true;
+            }
+            DebugSessionEvent::FramesChanged | DebugSessionEvent::BreakpointsChanged => return true,
+            DebugSessionEvent::Output { category, text } => {
+                self.write_program_text(category, &text);
+                context.emit(DebuggedProgramEvent::Wrote { category, text });
+            }
             DebugSessionEvent::ModuleLoaded { path, symbol_status, .. } => {
                 self.tell_module(&path, symbol_status.as_deref(), context);
                 let status = symbol_status.map_or_else(String::new, |status| format!(" {}", in_one_line(&status)));
@@ -543,6 +561,14 @@ impl DebugService {
             DebugSessionEvent::VariablesListed { set, first, variables } => context.emit(DebuggedVariables::Members { set, first, variables }),
         }
         false
+    }
+
+    /// Tells the subscribers what is new about the program and its session.
+    fn tell_program(&mut self, context: &mut Context<'_, Self>) {
+        let news = self.run.as_mut().map(|run| run.told.news(&run.session));
+        for event in news.into_iter().flatten() {
+            context.emit(event);
+        }
     }
 
     /// Tells the subscribers that the module at `path` was loaded, of whose symbols the debugger says `symbol_status`.
