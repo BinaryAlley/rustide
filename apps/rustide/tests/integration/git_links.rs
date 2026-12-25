@@ -366,14 +366,16 @@ fn run_when_a_file_operation_is_tried_should_not_stage_or_start_a_git_operation(
     let key = shell.key("Changed.cs");
 
     // Act
-    let commands = ["solution-explorer.rename", "solution-explorer.delete", "solution-explorer.remove"];
+    let commands = ["solution-explorer.rename", "solution-explorer.delete"];
     let outcomes = commands.map(|command| shell.shell.run(command, &[("node", &key)]));
+    let removed = shell.shell.run("solution-explorer.remove", &[("node", &key)]);
     shell.settle();
     let is_implemented = commands.map(|command| shell.shell.context.read(|app| CommandDispatcher::is_implemented(app, CommandId::new(command))));
 
     // Assert
     assert!(outcomes.iter().all(|outcome| matches!(outcome, CommandOutcome::NotImplemented { .. })), "the file operations do nothing yet: {outcomes:?}");
-    assert_eq!(is_implemented, [false, false, false], "and are shown as not implemented");
+    assert_eq!(is_implemented, [false, false], "and are shown as not implemented");
+    assert!(matches!(removed, CommandOutcome::Failed { .. }), "only references to projects can be removed: {removed:?}");
     assert!(shell.operations.next_operation().is_none(), "no Git operation, such as staging, is started");
     assert_eq!(fs::read_to_string(&file).ok().as_deref(), Some("class Changed {}\n"), "the file stays where it was");
     assert_eq!(shell.status_of("Changed.cs"), json!("modified"), "and Git still shows its change");

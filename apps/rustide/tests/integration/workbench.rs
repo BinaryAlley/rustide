@@ -112,6 +112,7 @@ const STATES: &[&str] = &[
     "shell.undo-steps",
     "solution-explorer.file-operations",
     "solution-explorer.new-item",
+    "solution-explorer.references",
     "solution-explorer.tree",
     "symbol-results.window",
     "symbol-results.windows",
