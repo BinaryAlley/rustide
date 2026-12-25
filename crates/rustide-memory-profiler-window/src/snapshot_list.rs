@@ -1,0 +1,288 @@
+//! The [`SnapshotList`] type.
+
+use gpui::{
+    AnyElement, App, AppContext as _, Context, Div, Entity, Focusable as _, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    SharedString, StatefulInteractiveElement as _, Styled, Subscription, Window, div, prelude::FluentBuilder as _, relative,
+};
+use rustide_commands::{CommandArguments, CommandId};
+use rustide_theme::Theme;
+use rustide_user_interface::{
+    ActiveTheme, CommandDispatcher, TextField, TextFieldEvent, ToolbarButton, ToolbarItem, check_box, command_tooltip, dialog_text_field_style, group_digits,
+    icon, to_color, to_pixels, tool_window_toolbar,
+};
+use rustide_workspace::{MemorySnapshot, MemorySnapshotId, MemorySnapshotState};
+
+use crate::{
+    memory_analysis::MemoryAnalysis,
+    profiler_commands::run_later,
+    snapshot_commands::{
+        BEGIN_RENAME, CANCEL_RENAME, CANCEL_SNAPSHOT, CHOOSE_SNAPSHOT, CLEAR_COMPARISON, COMPARE, DELETE_SNAPSHOT, OPEN_SNAPSHOT, RENAME_SNAPSHOT,
+        TAKE_SNAPSHOT, WORK_OUT_RETAINED_SIZES,
+    },
+    snapshot_facts::{SnapshotSizes, left_out_text, problem_text, progress_text, sizes_before, standstill_text},
+};
+
+/// The list of the snapshots at the left of a document: a tile for each, and below them the two that are chosen for a comparison (MEMPROF-030, MEMPROF-040).
+/// What it lists belongs to the [`MemoryAnalysis`].
+pub(crate) struct SnapshotList {
+    /// What the document shows.
+    analysis: Entity<MemoryAnalysis>,
+    /// The box in which a name is being changed, with the snapshot that has it.
+    renaming: Option<NameBox>,
+    /// The subscription that draws the list again when the analysis changes.
+    _observation: Subscription,
+}
+
+/// The box in which the name of a snapshot is changed.
+struct NameBox {
+    /// The snapshot.
+    snapshot: MemorySnapshotId,
+    /// The box.
+    field: Entity<TextField>,
+    /// The subscriptions to its events and to its loss of the focus.
+    _subscriptions: [Subscription; 2],
+}
+
+/// One of the three sizes of a tile.
+struct SizeLine {
+    /// What it is.
+    label: &'static str,
+    /// The size, if it is known.
+    value: Option<u64>,
+    /// By how much it has changed since the snapshot before.
+    change: Option<i64>,
+}
+
+impl SnapshotList {
+    /// Creates the list of the snapshots of `analysis`.
+    pub(crate) fn new(analysis: &Entity<MemoryAnalysis>, context: &mut Context<'_, Self>) -> Self {
+        let observation = context.observe(analysis, |_, _, observer_context| observer_context.notify());
+        Self { analysis: analysis.clone(), renaming: None, _observation: observation }
+    }
+
+    /// Opens or closes the box for a name, as the analysis wants it (MEMPROF-031).
+    fn follow_renaming(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
+        let wanted = self.analysis.read(context).renaming();
+        if self.renaming.as_ref().map(|open| open.snapshot) == wanted {
+            return;
+        }
+        self.renaming = None;
+        let Some(snapshot) = wanted else { return };
+        let name = self.analysis.read(context).snapshot(snapshot).map_or_default(|known| known.name().to_owned());
+        let style = dialog_text_field_style(context);
+        let field = context.new(|field_context| {
+            let mut field = TextField::new(&name, style, field_context).keeping_focus();
+            field.select_all(field_context);
+            field
+        });
+        let focus_handle = field.focus_handle(context);
+        window.focus(&focus_handle, context);
+        let events = context.subscribe(&field, move |_, submitted, event: &TextFieldEvent, field_context| match event {
+            TextFieldEvent::Changed => {}
+            TextFieldEvent::Submitted(_) => rename(snapshot, submitted.read(field_context).text().to_owned(), field_context),
+            TextFieldEvent::Cancelled => run_later(CANCEL_RENAME, CommandArguments::default(), field_context),
+        });
+        let left = context.on_blur(&focus_handle, window, move |this, _, blur_context| {
+            // Whoever clicks elsewhere means what was typed, as in the Solution Explorer.
+            if let Some(open) = this.renaming.as_ref().filter(|open| open.snapshot == snapshot) {
+                let text = open.field.read(blur_context).text().to_owned();
+                if this.analysis.read(blur_context).renaming() == Some(snapshot) {
+                    rename(snapshot, text, blur_context);
+                }
+            }
+        });
+        self.renaming = Some(NameBox { snapshot, field, _subscriptions: [events, left] });
+    }
+
+    /// Returns the tile of `snapshot`, compared with the sizes `before` it.
+    fn render_tile(&self, snapshot: &MemorySnapshot, before: Option<SnapshotSizes>, theme: &Theme, window: &Window, app: &App) -> AnyElement {
+        let (colors, metrics) = (&theme.colors, &theme.metrics);
+        let id = snapshot.id();
+        let analysis = self.analysis.read(app);
+        let is_open = analysis.opened() == Some(id);
+        let sizes = SnapshotSizes::of(snapshot);
+        let gap = to_pixels(metrics.list_cell_inset);
+        let dim_line = |text: String| div().text_color(to_color(colors.text_secondary)).child(text);
+        let left_out = left_out_text(snapshot).map(dim_line);
+        let standstill = standstill_text(snapshot).map(dim_line);
+        div()
+            .debug_selector(move || format!("memory-snapshot-{}", id.get()))
+            .flex_none()
+            .flex()
+            .flex_col()
+            .gap(gap)
+            .p(gap)
+            .border_b_1()
+            .border_color(to_color(colors.pane_border))
+            .when(is_open, |tile| tile.border_l_2().border_color(to_color(colors.tool_window_tab_frame)))
+            .child(self.render_heading(snapshot, sizes.is_some(), theme, window, app))
+            .children(sizes.map(|known| render_sizes(id, known, before, theme)))
+            .children(snapshot.progress().map(|progress| {
+                let text = div().flex_1().min_w_0().child(progress_text(&progress));
+                div().flex().items_center().gap(gap).child(text).child(link(CANCEL_SNAPSHOT, "Cancel", of(id), theme, app))
+            }))
+            .children(problem_text(snapshot).map(|text| {
+                let again = if matches!(snapshot.state(), MemorySnapshotState::Failed(_)) {
+                    link(TAKE_SNAPSHOT, "Try Again", CommandArguments::default(), theme, app)
+                } else {
+                    link(WORK_OUT_RETAINED_SIZES, "Work Out Anyway", of(id), theme, app)
+                };
+                div().flex().flex_col().child(text).child(div().flex().child(again))
+            }))
+            .children(standstill)
+            .children(left_out)
+            .into_any_element()
+    }
+
+    /// Returns the first line of the tile of `snapshot`: its box, its name and its buttons.
+    fn render_heading(&self, snapshot: &MemorySnapshot, can_open: bool, theme: &Theme, window: &Window, app: &App) -> Div {
+        let metrics = &theme.metrics;
+        let id = snapshot.id();
+        let is_chosen = self.analysis.read(app).is_chosen(id);
+        let group: SharedString = format!("memory-snapshot-{}-box", id.get()).into();
+        let size = (metrics.check_box_width, metrics.check_box_height);
+        let selector = group.to_string();
+        let choice = can_open.then(|| {
+            div()
+                .debug_selector(move || selector)
+                .id(group.clone())
+                .group(group.clone())
+                .flex_none()
+                .on_click(move |_, _, click_app| run_later(CHOOSE_SNAPSHOT, of(id), click_app))
+                .child(check_box(is_chosen, group, size, window, app))
+        });
+        let name = match self.renaming.as_ref().filter(|open| open.snapshot == id) {
+            Some(open) => div().flex_1().min_w_0().child(open.field.clone()),
+            None if can_open => div().flex_1().min_w_0().flex().child(link(OPEN_SNAPSHOT, snapshot.name(), of(id), theme, app).font_weight(FontWeight::BOLD)),
+            None => div().flex_1().min_w_0().truncate().font_weight(FontWeight::BOLD).child(snapshot.name().to_owned()),
+        };
+        div()
+            .flex()
+            .items_center()
+            .gap(to_pixels(metrics.list_cell_inset))
+            .children(choice)
+            .child(name)
+            .child(icon_button(BEGIN_RENAME, "pencil", id, window))
+            .child(icon_button(DELETE_SNAPSHOT, "remove", id, window))
+    }
+
+    /// Returns the row below the list with the two chosen snapshots, the older one first (MEMPROF-040).
+    fn render_choice(&self, theme: &Theme, app: &App) -> Option<AnyElement> {
+        let analysis = self.analysis.read(app);
+        let chosen = analysis.chosen_pair()?;
+        let largest = chosen.iter().filter_map(|snapshot| Some(SnapshotSizes::of(snapshot)?.object_bytes)).max().unwrap_or_default();
+        let gap = to_pixels(theme.metrics.list_cell_inset);
+        let rows = chosen.map(|snapshot| {
+            let bytes = SnapshotSizes::of(snapshot).map_or_default(|sizes| sizes.object_bytes);
+            let bar = div().h(to_pixels(theme.metrics.memory_profiler_bar_width)).w(relative(share_of(bytes, largest))).bg(to_color(theme.colors.link_text));
+            div().flex().flex_col().child(format!("{}: {} bytes", snapshot.name(), group_digits(&bytes.to_string()))).child(bar)
+        });
+        let button = |command: CommandId, icon_name: &'static str, text: &'static str| {
+            ToolbarItem::Button(ToolbarButton::new(command, icon_name, command_tooltip(command, app)).with_text(text))
+        };
+        let buttons = tool_window_toolbar(vec![button(COMPARE, "compare", "Compare"), button(CLEAR_COMPARISON, "close", "Clear")], app);
+        let row = div().debug_selector(|| "memory-profiler-choice".to_owned()).flex_none().flex().flex_col().gap(gap).p(gap);
+        Some(row.border_t_1().border_color(to_color(theme.colors.pane_border)).children(rows).child(buttons).into_any_element())
+    }
+}
+
+/// Returns the argument that names the snapshot `id`.
+fn of(id: MemorySnapshotId) -> CommandArguments {
+    CommandArguments::default().with("snapshot", id.get().to_string())
+}
+
+/// Gives the snapshot `id` the name `name`, by the command for it.
+fn rename(id: MemorySnapshotId, name: String, app: &mut App) {
+    run_later(RENAME_SNAPSHOT, of(id).with("name", name), app);
+}
+
+/// Returns `part` as a share of `whole`.
+fn share_of(part: u64, whole: u64) -> f32 {
+    // Thousandths are enough for a bar.
+    let thousandths = u128::from(part).saturating_mul(1000).checked_div(u128::from(whole)).unwrap_or_default();
+    f32::from(u16::try_from(thousandths.min(1000)).unwrap_or_default()) / 1000.0
+}
+
+/// Returns `text` as a link that runs `command` with `arguments`. It is red while the command is not implemented (AGENTS.md rule 30).
+fn link(command: CommandId, text: &str, arguments: CommandArguments, theme: &Theme, app: &App) -> gpui::Stateful<Div> {
+    let colors = &theme.colors;
+    let color = if CommandDispatcher::is_implemented(app, command) { colors.link_text } else { colors.not_implemented_text };
+    let id = SharedString::from(format!("{command}-{}", arguments.get("snapshot").unwrap_or_default()));
+    let selector = id.to_string();
+    div()
+        .id(id)
+        .debug_selector(move || selector)
+        .truncate()
+        .text_color(to_color(color))
+        .hover(Styled::underline)
+        .on_click(move |_, _, click_app| run_later(command, arguments.clone(), click_app))
+        .child(text.to_owned())
+}
+
+/// Returns the button with the icon `name` that runs `command` on the snapshot `id`.
+fn icon_button(command: CommandId, name: &'static str, id: MemorySnapshotId, window: &Window) -> AnyElement {
+    let selector = format!("{command}-{}", id.get());
+    div()
+        .id(SharedString::from(selector.clone()))
+        .debug_selector(move || selector)
+        .flex_none()
+        .on_click(move |_, _, click_app| run_later(command, of(id), click_app))
+        .child(icon(name, window))
+        .into_any_element()
+}
+
+/// Returns the sizes of a snapshot with the bars that show them in proportion (MEMPROF-030).
+fn render_sizes(id: MemorySnapshotId, sizes: SnapshotSizes, before: Option<SnapshotSizes>, theme: &Theme) -> Div {
+    let (colors, metrics) = (&theme.colors, &theme.metrics);
+    let changes = before.map(|then| sizes.since(then));
+    let lines = [
+        SizeLine { label: "Process", value: sizes.process_bytes, change: changes.and_then(|known| known.process_bytes) },
+        SizeLine { label: "Heap", value: Some(sizes.heap_bytes), change: changes.map(|known| known.heap_bytes) },
+        SizeLine { label: "Objects", value: Some(sizes.object_bytes), change: changes.map(|known| known.object_bytes) },
+    ];
+    let largest = lines.iter().filter_map(|line| line.value).max().unwrap_or_default();
+    let height = to_pixels(metrics.memory_profiler_bar_height);
+    let bars = lines.iter().map(|line| {
+        let bar = div().w(to_pixels(metrics.memory_profiler_bar_width)).h(relative(share_of(line.value.unwrap_or_default(), largest)));
+        bar.bg(to_color(colors.link_text))
+    });
+    let gap = to_pixels(metrics.list_cell_inset);
+    let bars = div().flex_none().flex().items_end().gap_px().h(height).children(bars);
+    let texts = lines.iter().map(|line| {
+        let bytes = line.value.map_or_else(|| "unknown".to_owned(), |value| format!("{} bytes", group_digits(&value.to_string())));
+        div().flex().gap(gap).child(format!("{}: {bytes}", line.label)).children(render_change(line.change, theme))
+    });
+    let open = div()
+        .id(SharedString::from(format!("memory-snapshot-{}-objects", id.get())))
+        .text_color(to_color(colors.link_text))
+        .hover(Styled::underline)
+        .on_click(move |_, _, click_app| run_later(OPEN_SNAPSHOT, of(id), click_app))
+        .child(format!("{} objects", group_digits(&sizes.objects.to_string())));
+    let count = div().flex().gap(gap).child(open).children(render_change(changes.map(|known| known.objects), theme));
+    let texts = div().flex_1().min_w_0().flex().flex_col().children(texts).child(count);
+    div().flex().gap(gap).child(bars).child(texts)
+}
+
+/// Returns the small triangle that says whether a number has grown or shrunk by `change`, in the colors of the events with the same meaning (DIAGTOOLS-082).
+fn render_change(change: Option<i64>, theme: &Theme) -> Option<Div> {
+    let change = change.filter(|difference| *difference != 0)?;
+    let (mark, color) = if change > 0 { ("\u{25B2}", theme.colors.change_mark_deleted) } else { ("\u{25BC}", theme.colors.change_mark_added) };
+    Some(div().flex_none().text_color(to_color(color)).child(mark))
+}
+
+impl Render for SnapshotList {
+    fn render(&mut self, window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
+        self.follow_renaming(window, context);
+        let theme = ActiveTheme::of(context);
+        let snapshots = self.analysis.read(context).snapshots();
+        let tiles: Vec<AnyElement> =
+            snapshots.iter().enumerate().map(|(place, snapshot)| self.render_tile(snapshot, sizes_before(snapshots, place), &theme, window, context)).collect();
+        let hint = tiles.is_empty().then(|| div().p(to_pixels(theme.metrics.list_cell_inset)).child("No snapshot was taken yet."));
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(div().id("memory-snapshots").flex_1().min_h_0().overflow_y_scroll().children(hint).children(tiles))
+            .children(self.render_choice(&theme, context))
+    }
+}

@@ -16,6 +16,10 @@ pub enum CellTone {
     Changed,
     /// The color of a link, such as the one below a selected event (DIAGTOOLS-072).
     Link,
+    /// The color of a number that has grown, such as that of the objects of a type between two snapshots (DIAGTOOLS-082).
+    Grown,
+    /// The color of a number that has shrunk.
+    Shrunk,
 }
 
 impl CellTone {
@@ -27,6 +31,8 @@ impl CellTone {
             (Self::Warning, _) => Some(colors.list_warning_text),
             (Self::Changed, _) => Some(colors.changed_value_text),
             (Self::Link, _) => Some(colors.link_text),
+            (Self::Grown, _) => Some(colors.change_mark_deleted),
+            (Self::Shrunk, _) => Some(colors.change_mark_added),
         }
     }
 }

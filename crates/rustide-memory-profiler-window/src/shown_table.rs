@@ -1,6 +1,6 @@
 //! The [`ShownTable`] type.
 
-use std::sync::Arc;
+use std::{mem, sync::Arc};
 
 use gpui::{App, Task};
 use rustide_heap_snapshot::AnalysisProgress;
@@ -158,7 +158,7 @@ impl ShownTable {
 
     /// Takes the rows that were worked out, as those with the number `revision`, which no table of the document had before.
     pub(crate) fn finish(&mut self, rows: TableRows, revision: u64, app: &mut App) {
-        let old = std::mem::replace(&mut self.rows, rows);
+        let old = mem::replace(&mut self.rows, rows);
         self.has_rows = true;
         self.revision = revision;
         self.work = None;

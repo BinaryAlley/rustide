@@ -5,7 +5,8 @@ use rustide_theme::Theme;
 use crate::CellTone;
 
 /// Covers TESTEXP-024 and TESTEXP-026: a faded text is dark gray, and near-white like every other text while its row is selected. Covers TESTEXP-022: a
-/// warning keeps its color in a selected row. Covers THEMEDARK-701 and DIAGTOOLS-072: so do a value that changed and a link.
+/// warning keeps its color in a selected row. Covers THEMEDARK-701 and DIAGTOOLS-072: so do a value that changed and a link. Covers MEMPROF-041: so do
+/// growth and shrinking.
 #[test]
 fn color_when_the_row_is_selected_should_fade_nothing() {
     // Arrange
@@ -21,6 +22,10 @@ fn color_when_the_row_is_selected_should_fade_nothing() {
         (CellTone::Changed, true, Some(colors.changed_value_text)),
         (CellTone::Link, false, Some(colors.link_text)),
         (CellTone::Link, true, Some(colors.link_text)),
+        (CellTone::Grown, false, Some(colors.change_mark_deleted)),
+        (CellTone::Grown, true, Some(colors.change_mark_deleted)),
+        (CellTone::Shrunk, false, Some(colors.change_mark_added)),
+        (CellTone::Shrunk, true, Some(colors.change_mark_added)),
     ];
 
     for (tone, is_row_selected, expected) in cases {

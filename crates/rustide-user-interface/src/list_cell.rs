@@ -23,6 +23,15 @@ enum CellPlace {
     AcrossTheColumns,
 }
 
+/// What a click on the text of a cell is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TextClick {
+    /// The row, as a click beside the text is.
+    Row,
+    /// The text, which is a link.
+    Link,
+}
+
 /// What a row of a [`crate::ColumnList`] shows in one column.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListCell {
@@ -58,6 +67,8 @@ pub struct ListCell {
     is_aligned_right: bool,
     /// The color of the text.
     tone: CellTone,
+    /// What a click on the text is for.
+    text_click: TextClick,
 }
 
 impl ListCell {
@@ -80,6 +91,7 @@ impl ListCell {
             leading_icon: None,
             is_aligned_right: false,
             tone: CellTone::Usual,
+            text_click: TextClick::Row,
         }
     }
 
@@ -218,6 +230,20 @@ impl ListCell {
     pub const fn with_tone(mut self, tone: CellTone) -> Self {
         self.tone = tone;
         self
+    }
+
+    /// Returns the cell with its text as a link, in the color of one: a click on the text is told as [`crate::ColumnListPointerEvent::LinkClicked`] and
+    /// selects nothing, and a click beside it is one on the row (MEMPROF-042).
+    #[must_use]
+    pub const fn linked(mut self) -> Self {
+        self.text_click = TextClick::Link;
+        self.tone = CellTone::Link;
+        self
+    }
+
+    /// Returns whether the text is a link.
+    pub(crate) const fn is_link(&self) -> bool {
+        matches!(self.text_click, TextClick::Link)
     }
 
     /// Returns the text, or what the icon means.

@@ -1,0 +1,224 @@
+//! The commands for the snapshots of a session and for what the document shows of them (MEMPROF-030 to MEMPROF-042, MEMPROF-052, MEMPROF-140).
+
+use std::rc::Rc;
+
+use gpui::{App, Context, Entity};
+use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandParameter};
+use rustide_user_interface::{CommandDispatcher, CommandHandler, Question, QuestionAnswer, QuestionKind, QuestionService, RegistrationError};
+use rustide_workspace::MemorySnapshotId;
+
+use crate::{
+    comparison_side::ComparisonSide,
+    memory_analysis::MemoryAnalysis,
+    memory_profiler_service::MemoryProfilerService,
+    profiler_commands::{ACTS_ON_PROGRAMS, NOT_OPEN, acting, argument, enable, parameter},
+    table_kind::TableKind,
+};
+
+/// The bar of the session: Take Snapshot (MEMPROF-032).
+pub(crate) const TAKE_SNAPSHOT: CommandId = CommandId::new("memory-profiler.take-snapshot");
+/// Ends the work on a snapshot (MEMPROF-035).
+pub(crate) const CANCEL_SNAPSHOT: CommandId = CommandId::new("memory-profiler.cancel-snapshot");
+/// Deletes a snapshot, after a question (MEMPROF-038).
+pub(crate) const DELETE_SNAPSHOT: CommandId = CommandId::new("memory-profiler.delete-snapshot");
+/// Works out the retained sizes although too little memory is free (MEMPROF-125).
+pub(crate) const WORK_OUT_RETAINED_SIZES: CommandId = CommandId::new("memory-profiler.work-out-retained-sizes");
+/// Lets the user change the name of a snapshot in its tile (MEMPROF-031).
+pub(crate) const BEGIN_RENAME: CommandId = CommandId::new("memory-profiler.begin-rename");
+/// Ends that without a change.
+pub(crate) const CANCEL_RENAME: CommandId = CommandId::new("memory-profiler.cancel-rename");
+/// Gives a snapshot another name (MEMPROF-031).
+pub(crate) const RENAME_SNAPSHOT: CommandId = CommandId::new("memory-profiler.rename-snapshot");
+/// Checks the box of a snapshot for a comparison, or takes that back (MEMPROF-040).
+pub(crate) const CHOOSE_SNAPSHOT: CommandId = CommandId::new("memory-profiler.choose-snapshot");
+/// Compares the two chosen snapshots (MEMPROF-040).
+pub(crate) const COMPARE: CommandId = CommandId::new("memory-profiler.compare");
+/// Takes back which snapshots are chosen, and ends the comparison (MEMPROF-040).
+pub(crate) const CLEAR_COMPARISON: CommandId = CommandId::new("memory-profiler.clear-comparison");
+/// Shows the types of a snapshot (MEMPROF-030).
+pub(crate) const OPEN_SNAPSHOT: CommandId = CommandId::new("memory-profiler.open-snapshot");
+/// Shows the objects of a type (MEMPROF-042, MEMPROF-052).
+pub(crate) const OPEN_TYPE: CommandId = CommandId::new("memory-profiler.open-type");
+/// Shows what holds an object (MEMPROF-055). It is not built yet.
+pub(crate) const OPEN_OBJECT: CommandId = CommandId::new("memory-profiler.open-object");
+/// Goes to the declaration of a type (MEMPROF-052). It is not built yet.
+pub(crate) const GO_TO_SOURCE: CommandId = CommandId::new("memory-profiler.go-to-source");
+/// The view Types.
+pub(crate) const SHOW_TYPES: CommandId = CommandId::new("memory-profiler.show-types");
+/// The view Objects.
+pub(crate) const SHOW_OBJECTS: CommandId = CommandId::new("memory-profiler.show-objects");
+/// The view Comparison.
+pub(crate) const SHOW_COMPARISON: CommandId = CommandId::new("memory-profiler.show-comparison");
+/// The view What Holds It (MEMPROF-056). It is not built yet.
+pub(crate) const SHOW_WHAT_HOLDS_IT: CommandId = CommandId::new("memory-profiler.show-what-holds-it");
+
+/// Who may delete a snapshot. The description of the permission for deleting names files only, and a permission must not grow silently (MEMPROF-142,
+/// MCPOPTIONS-037), so for now that is the user alone.
+const DELETES_SNAPSHOTS: AgentAccess =
+    AgentAccess::UserOnly { reason: "Only the user can delete a memory snapshot, because no permission for AI agents covers it yet." };
+
+/// Who may work out the retained sizes when too little memory is free for that.
+const USES_SCARCE_MEMORY: AgentAccess =
+    AgentAccess::UserOnly { reason: "Only the user can decide to work with less free memory than Rustide wants to leave to other programs." };
+
+/// The answer that deletes the snapshot.
+const DELETE: QuestionAnswer = QuestionAnswer { id: "delete", permissions: &[], is_default: false, is_way_out: false };
+
+/// The answer that keeps it.
+const CANCEL: QuestionAnswer = QuestionAnswer { id: "cancel", permissions: &[], is_default: true, is_way_out: true };
+
+/// Whether a snapshot is deleted.
+const DELETE_QUESTION: QuestionKind = QuestionKind {
+    id: "memory-profiler.delete-snapshot",
+    description: "Whether a snapshot of the Memory Profiler is deleted.",
+    answers: &[DELETE, CANCEL],
+    user_only: Some("Only the user can decide that a memory snapshot is deleted, because that cannot be undone."),
+};
+
+/// How the commands name a snapshot.
+const SNAPSHOT: CommandParameter = parameter("snapshot", "The number of the snapshot, as the state debug.memory-profiler has it. It has to be given.");
+
+/// The input of the commands for one snapshot.
+const SNAPSHOT_PARAMETERS: &[CommandParameter] = &[SNAPSHOT];
+
+/// The inputs of [`RENAME_SNAPSHOT`].
+const NAME_PARAMETERS: &[CommandParameter] =
+    &[SNAPSHOT, parameter("name", "The new name, one line of at most 200 characters. An empty one changes nothing. It has to be given.")];
+
+/// The inputs of [`OPEN_TYPE`].
+const TYPE_PARAMETERS: &[CommandParameter] = &[
+    parameter("row", "The name of the row, as the state memory-profiler.rows has it. Without it, it is the selected row."),
+    parameter("side", "In a comparison, before for the objects of the older snapshot, or after. Without it, it is after, unless there are none of the type."),
+];
+
+/// Registers the commands, which act on `service`, and the question of one of them.
+///
+/// # Errors
+///
+/// Returns a [`RegistrationError`] when one of them is registered already.
+pub(crate) fn register_snapshot_commands(app: &mut App, service: &Entity<MemoryProfilerService>) -> Result<(), RegistrationError> {
+    QuestionService::register(app, DELETE_QUESTION)?;
+    register_work(app, service)?;
+    register_names(app, service)?;
+    register_comparing(app, service)?;
+    register_views(app, service)?;
+    Ok(())
+}
+
+/// Registers the commands that take, work on and delete snapshots.
+fn register_work(app: &mut App, service: &Entity<MemoryProfilerService>) -> Result<(), CommandError> {
+    let take = acting(service, |this, _, context| this.take_snapshot(context));
+    let taking = Command::new(TAKE_SNAPSHOT, "Take Memory Snapshot").with_icon("performance-profiler").with_agent_access(ACTS_ON_PROGRAMS);
+    CommandDispatcher::register(app, taking, Some(take))?;
+    enable(app, TAKE_SNAPSHOT, service, MemoryAnalysis::check_can_take);
+    let cancel = on_snapshot(service, MemoryAnalysis::cancel_snapshot);
+    let canceling = Command::new(CANCEL_SNAPSHOT, "Cancel Memory Snapshot").with_icon("cancel-build").with_agent_access(ACTS_ON_PROGRAMS);
+    CommandDispatcher::register(app, canceling.with_parameters(SNAPSHOT_PARAMETERS), Some(cancel))?;
+    let retry = on_snapshot(service, MemoryAnalysis::work_out_retained_sizes);
+    let retrying = Command::new(WORK_OUT_RETAINED_SIZES, "Work Out Retained Sizes").with_agent_access(USES_SCARCE_MEMORY);
+    CommandDispatcher::register(app, retrying.with_parameters(SNAPSHOT_PARAMETERS), Some(retry))?;
+    let deleted = service.clone();
+    let delete: CommandHandler = Rc::new(move |arguments, handler_app| {
+        let analysis = deleted.read(handler_app).current().cloned().ok_or(NOT_OPEN)?;
+        ask_and_delete(&analysis, snapshot_argument(arguments)?, handler_app)
+    });
+    let deleting = Command::new(DELETE_SNAPSHOT, "Delete Memory Snapshot").with_icon("remove").with_agent_access(DELETES_SNAPSHOTS);
+    CommandDispatcher::register(app, deleting.with_parameters(SNAPSHOT_PARAMETERS), Some(delete))
+}
+
+/// Registers the commands for the names of snapshots.
+fn register_names(app: &mut App, service: &Entity<MemoryProfilerService>) -> Result<(), CommandError> {
+    let begin = on_snapshot(service, MemoryAnalysis::begin_rename);
+    let command = Command::new(BEGIN_RENAME, "Change Name of Memory Snapshot").with_icon("pencil").with_parameters(SNAPSHOT_PARAMETERS);
+    CommandDispatcher::register(app, command, Some(begin))?;
+    let cancel = acting(service, |this, _, context| this.cancel_rename(context));
+    CommandDispatcher::register(app, Command::new(CANCEL_RENAME, "Keep Name of Memory Snapshot"), Some(cancel))?;
+    let rename = acting(service, |this, arguments, context| this.rename_snapshot(snapshot_argument(arguments)?, argument(arguments, "name")?, context));
+    CommandDispatcher::register(app, Command::new(RENAME_SNAPSHOT, "Rename Memory Snapshot").with_parameters(NAME_PARAMETERS), Some(rename))
+}
+
+/// Registers the commands for comparing two snapshots.
+fn register_comparing(app: &mut App, service: &Entity<MemoryProfilerService>) -> Result<(), CommandError> {
+    let choose = on_snapshot(service, MemoryAnalysis::choose_snapshot);
+    let command = Command::new(CHOOSE_SNAPSHOT, "Choose Memory Snapshot to Compare").with_parameters(SNAPSHOT_PARAMETERS);
+    CommandDispatcher::register(app, command, Some(choose))?;
+    let compare = acting(service, |this, _, context| this.compare(context));
+    CommandDispatcher::register(app, Command::new(COMPARE, "Compare Memory Snapshots").with_icon("compare"), Some(compare))?;
+    enable(app, COMPARE, service, |this| this.check_can_compare().map(drop));
+    let clear = acting(service, |this, _, context| this.clear_comparison(context));
+    CommandDispatcher::register(app, Command::new(CLEAR_COMPARISON, "Clear Memory Snapshot Comparison").with_icon("close"), Some(clear))?;
+    enable(app, CLEAR_COMPARISON, service, MemoryAnalysis::check_can_clear);
+    Ok(())
+}
+
+/// Registers the commands that open snapshots and types and choose the view. Those without a handler are not built yet (MEMPROF-006).
+fn register_views(app: &mut App, service: &Entity<MemoryProfilerService>) -> Result<(), CommandError> {
+    let open = on_snapshot(service, MemoryAnalysis::open_snapshot);
+    CommandDispatcher::register(app, Command::new(OPEN_SNAPSHOT, "Open Memory Snapshot").with_parameters(SNAPSHOT_PARAMETERS), Some(open))?;
+    let open_type = acting(service, |this, arguments, context| {
+        let side = arguments.get("side").map(|name| ComparisonSide::from_name(name).ok_or("side must be before or after.")).transpose()?;
+        this.open_type(arguments.get("row"), side, context)
+    });
+    CommandDispatcher::register(app, Command::new(OPEN_TYPE, "Open Objects of Type").with_parameters(TYPE_PARAMETERS), Some(open_type))?;
+    let views = [
+        (SHOW_TYPES, "Show Types of Memory Snapshot", TableKind::Types),
+        (SHOW_OBJECTS, "Show Objects of Memory Snapshot", TableKind::Objects),
+        (SHOW_COMPARISON, "Show Comparison of Memory Snapshots", TableKind::Comparison),
+    ];
+    for (id, label, kind) in views {
+        CommandDispatcher::register(app, Command::new(id, label), Some(acting(service, move |this, _, context| this.show(kind, context))))?;
+    }
+    enable(app, SHOW_TYPES, service, |this| this.check_can_show(TableKind::Types));
+    enable(app, SHOW_OBJECTS, service, |this| this.check_can_show(TableKind::Objects));
+    enable(app, SHOW_COMPARISON, service, |this| this.check_can_show(TableKind::Comparison));
+    CommandDispatcher::register(app, Command::new(OPEN_OBJECT, "Open Object"), None)?;
+    CommandDispatcher::register(app, Command::new(GO_TO_SOURCE, "Go to Source Code"), None)?;
+    CommandDispatcher::register(app, Command::new(SHOW_WHAT_HOLDS_IT, "Show What Holds Object"), None)
+}
+
+/// Returns a handler that does `work` on the snapshot that its argument names.
+fn on_snapshot(
+    service: &Entity<MemoryProfilerService>,
+    work: fn(&mut MemoryAnalysis, MemorySnapshotId, &mut Context<'_, MemoryAnalysis>) -> Result<(), String>,
+) -> CommandHandler {
+    acting(service, move |this, arguments, context| work(this, snapshot_argument(arguments)?, context))
+}
+
+/// Returns the snapshot that `arguments` name.
+///
+/// # Errors
+///
+/// Returns that none is named, or not by a number.
+fn snapshot_argument(arguments: &CommandArguments) -> Result<MemorySnapshotId, String> {
+    let number = argument(arguments, "snapshot")?.parse().map_err(|_| "snapshot must be the number of a snapshot, in digits.")?;
+    Ok(MemorySnapshotId::new(number))
+}
+
+/// Deletes the snapshot `id` of `analysis`, after a question when there is something in it that would be lost (MEMPROF-038).
+///
+/// # Errors
+///
+/// Returns that there is no such snapshot, or why nobody can be asked now.
+fn ask_and_delete(analysis: &Entity<MemoryAnalysis>, id: MemorySnapshotId, app: &mut App) -> Result<(), String> {
+    let snapshot = analysis.read(app).snapshot(id)?;
+    if snapshot.heap().is_none() {
+        return analysis.update(app, |this, context| this.delete_snapshot(id, context));
+    }
+    let question = Question {
+        kind: DELETE_QUESTION.id,
+        origin: CommandDispatcher::origin(app),
+        title: "Delete Snapshot".into(),
+        text: format!("{} will be deleted, and with it a comparison that uses it. This cannot be undone.", snapshot.name()).into(),
+        items: Vec::new(),
+        note: None,
+        labels: vec![(DELETE.id, "Delete".into()), (CANCEL.id, "Cancel".into())],
+    };
+    let asked = analysis.clone();
+    let asking = QuestionService::ask(app, question, move |answer, answer_app| {
+        if answer == DELETE.id {
+            let outcome = asked.update(answer_app, |this, context| this.delete_snapshot(id, context));
+            tracing::debug!(?outcome, "a memory snapshot was to be deleted");
+        }
+    });
+    asking.map(drop).map_err(|error| error.to_string())
+}

@@ -129,6 +129,8 @@ impl SymbolResultsWindow {
                     this.become_used(list_context);
                     this.toggle_group(*key, list_context);
                 }
+                // None of its cells is a link.
+                ColumnListPointerEvent::LinkClicked { .. } => {}
                 ColumnListPointerEvent::RowHovered(key) => this.show_code_around(*key, list_context),
             }),
             context.subscribe(&search_field, |this, field, event: &TextFieldEvent, field_context| match event {

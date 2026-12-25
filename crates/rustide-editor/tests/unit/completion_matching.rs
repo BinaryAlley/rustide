@@ -6,14 +6,16 @@ use super::{MatchQuality, match_name, matched_parts};
 #[test]
 fn matched_parts_when_a_word_matches_should_return_only_where() {
     // Arrange
-    let cases = [("SB", Some(vec![0..1, 6..7])), ("string", Some(vec![0..6])), ("uil", Some(vec![7..10])), ("ui", None), ("", None)];
+    let name = "StringBuilder";
+    let cases = [("SB", Some(vec!["S", "B"])), ("string", Some(vec!["String"])), ("uil", Some(vec!["uil"])), ("ui", None), ("", None)];
 
     for (word, expected) in cases {
         // Act
-        let parts = matched_parts(word, "StringBuilder");
+        let parts = matched_parts(word, name);
 
         // Assert
-        assert_eq!(parts, expected, "{word}");
+        let texts = parts.map(|found| found.into_iter().filter_map(|part| name.get(part)).collect::<Vec<_>>());
+        assert_eq!(texts, expected, "{word}");
     }
 }
 

@@ -1,6 +1,6 @@
 //! The [`TableRows`] and [`RowKey`] types.
 
-use std::{cmp::Ordering, collections::BTreeMap, ops::Range, sync::Arc};
+use std::{cmp::Ordering, collections::BTreeMap, ops::Range, sync::Arc, time::UNIX_EPOCH};
 
 use rustide_heap_snapshot::{AnalysisProgress, ObjectNumber, TypeComparison, TypeNumber, TypeTotal};
 use rustide_user_interface::{ColumnSorting, ListRows, SortDirection, group_digits, local_time_text};
@@ -14,6 +14,9 @@ use crate::{
     table_kind::{TableColumn, TableKind},
     type_text::TypeText,
 };
+
+/// What the first row is called, which sums up all others.
+const ALL_TYPES: &str = "All types";
 
 /// What a table is about, of which its rows show a part in an order. A clone is cheap.
 #[derive(Debug, Clone)]
@@ -185,17 +188,17 @@ impl TableContent {
         }
         if let (Self::Programs(programs), RowKey::Program(process), TableColumn::Start) = (self, key, column) {
             let start = programs.get(&process).and_then(|program| program.start);
-            let since = start.and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok()).and_then(|time| i64::try_from(time.as_nanos()).ok());
+            let since = start.and_then(|time| time.duration_since(UNIX_EPOCH).ok()).and_then(|time| i64::try_from(time.as_nanos()).ok());
             return SortKey::Number(since.unwrap_or(i64::MIN));
         }
         match self.value(key, column) {
             CellValue::Text(text) => SortKey::Text(text.to_lowercase(), String::new()),
             CellValue::Type(text) => SortKey::Text(text.name.to_lowercase(), text.full_name.to_lowercase()),
             CellValue::Number(Some(value)) => number(value),
-            CellValue::Number(None) => match self.value(key, TableColumn::Bytes) {
-                CellValue::Number(Some(value)) => number(value),
-                _ => SortKey::Number(i64::MIN),
-            },
+            CellValue::Number(None) => {
+                let CellValue::Number(Some(value)) = self.value(key, TableColumn::Bytes) else { return SortKey::Number(i64::MIN) };
+                number(value)
+            }
             CellValue::Difference(value) => SortKey::Number(value),
         }
     }
@@ -226,11 +229,13 @@ impl TableContent {
         match (self, key) {
             (Self::Programs(programs), RowKey::Program(process)) => {
                 let program = programs.get(&process);
-                match column {
-                    TableColumn::Process => CellValue::Text(process.to_string()),
-                    TableColumn::Start => CellValue::Text(program.and_then(|known| known.start).and_then(local_time_text).unwrap_or_default()),
-                    _ => CellValue::Text(program.map(|known| known.name.clone()).unwrap_or_default()),
-                }
+                CellValue::Text(if column == TableColumn::Process {
+                    process.to_string()
+                } else if column == TableColumn::Start {
+                    program.and_then(|known| known.start).and_then(local_time_text).unwrap_or_default()
+                } else {
+                    program.map_or_default(|known| known.name.clone())
+                })
             }
             (Self::Types(heap), RowKey::Total) => total_value(heap.total(), heap.held_bytes(), column),
             (Self::Types(heap), RowKey::Type(number)) => {
@@ -241,11 +246,14 @@ impl TableContent {
             }
             (Self::Objects(heap, kind), RowKey::Object(number)) => {
                 let object = ObjectNumber::new(number);
-                match column {
-                    TableColumn::Address => CellValue::Text(heap.address_of(object).map(|address| format!("0x{address:X}")).unwrap_or_default()),
-                    TableColumn::Bytes => CellValue::Number(Some(heap.size_of(object))),
-                    TableColumn::RetainedBytes => CellValue::Number(heap.retained_size_of(object)),
-                    _ => CellValue::Type(TypeText::of(heap, *kind)),
+                if column == TableColumn::Address {
+                    CellValue::Text(heap.address_of(object).map_or_default(|address| format!("0x{address:X}")))
+                } else if column == TableColumn::Bytes {
+                    CellValue::Number(Some(heap.size_of(object)))
+                } else if column == TableColumn::RetainedBytes {
+                    CellValue::Number(heap.retained_size_of(object))
+                } else {
+                    CellValue::Type(TypeText::of(heap, *kind))
                 }
             }
             (Self::Comparison { before, after, .. }, RowKey::Total) => {
@@ -254,10 +262,7 @@ impl TableContent {
             (Self::Comparison { before, after, types }, RowKey::Compared(number)) => {
                 let Some(row) = types.get(to_place(number)) else { return CellValue::Text(String::new()) };
                 let named = || row.type_after.map(|kind| TypeText::of(after, kind)).or_else(|| Some(TypeText::of(before, row.type_before?)));
-                match column {
-                    TableColumn::Name => named().map_or_else(|| CellValue::Text(String::new()), CellValue::Type),
-                    _ => compared_value(row, column),
-                }
+                if column == TableColumn::Name { named().map_or_else(|| CellValue::Text(String::new()), CellValue::Type) } else { compared_value(row, column) }
             }
             _ => CellValue::Text(String::new()),
         }
@@ -324,7 +329,7 @@ impl TableRows {
     pub(crate) fn matches_at(&self, position: usize, column: TableColumn) -> Vec<Range<usize>> {
         let key = self.key_at(position).filter(|key| *key != RowKey::Total);
         let found = key.and_then(|known| self.content.find(known, &self.filter)).filter(|(place, _)| *place == column);
-        found.map(|(_, parts)| parts).unwrap_or_default()
+        found.map_or_default(|(_, parts)| parts)
     }
 
     /// Returns the row at `position` as state: what commands call it, and what it says in each column.
@@ -389,11 +394,12 @@ fn arranged_objects(
     filter: &NameFilter,
     progress: &AnalysisProgress,
 ) -> Option<Vec<u32>> {
-    let sorted_by = match column {
-        TableColumn::Bytes => ObjectListColumn::Size,
-        TableColumn::RetainedBytes if heap.type_retained_sizes().is_some() => ObjectListColumn::RetainedSize,
-        TableColumn::RetainedBytes => ObjectListColumn::Size,
-        _ => ObjectListColumn::Address,
+    let sorted_by = if column == TableColumn::RetainedBytes && heap.type_retained_sizes().is_some() {
+        ObjectListColumn::RetainedSize
+    } else if matches!(column, TableColumn::Bytes | TableColumn::RetainedBytes) {
+        ObjectListColumn::Size
+    } else {
+        ObjectListColumn::Address
     };
     let order = match direction {
         SortDirection::Up => rustide_heap_snapshot::SortDirection::Ascending,
@@ -420,7 +426,16 @@ fn total_value(total: TypeTotal, retained: Option<u64>, column: TableColumn) -> 
         TableColumn::Objects => CellValue::Number(Some(total.object_count)),
         TableColumn::Bytes => CellValue::Number(Some(total.bytes)),
         TableColumn::RetainedBytes => CellValue::Number(retained),
-        _ => CellValue::Text("All types".to_owned()),
+        TableColumn::Name
+        | TableColumn::Process
+        | TableColumn::Start
+        | TableColumn::Address
+        | TableColumn::ObjectsBefore
+        | TableColumn::ObjectsAfter
+        | TableColumn::ObjectsDifference
+        | TableColumn::BytesBefore
+        | TableColumn::BytesAfter
+        | TableColumn::BytesDifference => CellValue::Text(ALL_TYPES.to_owned()),
     }
 }
 
@@ -433,6 +448,12 @@ fn compared_value(types: &TypeComparison, column: TableColumn) -> CellValue {
         TableColumn::BytesBefore => CellValue::Number(Some(types.before.bytes)),
         TableColumn::BytesAfter => CellValue::Number(Some(types.after.bytes)),
         TableColumn::BytesDifference => CellValue::Difference(types.byte_difference()),
-        _ => CellValue::Text("All types".to_owned()),
+        TableColumn::Name
+        | TableColumn::Process
+        | TableColumn::Start
+        | TableColumn::Address
+        | TableColumn::Objects
+        | TableColumn::Bytes
+        | TableColumn::RetainedBytes => CellValue::Text(ALL_TYPES.to_owned()),
     }
 }

@@ -8,16 +8,16 @@ fn find_when_a_name_matches_should_return_what_it_has_found() {
     let cases = [
         ("", "Order", Some(vec![])),
         ("  ", "Order", Some(vec![])),
-        ("SB", "StringBuilder", Some(vec![0..1, 6..7])),
-        ("build", "StringBuilder", Some(vec![6..11])),
-        ("ng", "StringBuilder", Some(vec![4..6])),
-        (" order ", "Order[]", Some(vec![0..5])),
-        ("s*er", "StringBuilder", Some(vec![0..1, 11..13])),
-        ("*[]", "Order[]", Some(vec![5..7])),
+        ("SB", "StringBuilder", Some(vec!["S", "B"])),
+        ("build", "StringBuilder", Some(vec!["Build"])),
+        ("ng", "StringBuilder", Some(vec!["ng"])),
+        (" order ", "Order[]", Some(vec!["Order"])),
+        ("s*er", "StringBuilder", Some(vec!["S", "er"])),
+        ("*[]", "Order[]", Some(vec!["[]"])),
         ("*", "Order", Some(vec![])),
         ("r*o", "Order", None),
         ("Orders", "Order", None),
-        ("É*", "Café", Some(vec![3..5])),
+        ("É*", "Café", Some(vec!["é"])),
         ("x", "", None),
     ];
     for (text, name, expected) in cases {
@@ -25,7 +25,8 @@ fn find_when_a_name_matches_should_return_what_it_has_found() {
         let found = NameFilter::new(text).find(name);
 
         // Assert
-        assert_eq!(found, expected, "{text:?} in {name:?}");
+        let texts = found.map(|parts| parts.into_iter().filter_map(|part| name.get(part)).collect::<Vec<_>>());
+        assert_eq!(texts, expected, "{text:?} in {name:?}");
     }
 }
 

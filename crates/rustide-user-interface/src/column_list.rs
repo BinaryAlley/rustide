@@ -1282,8 +1282,11 @@ impl<R: ListRows> ColumnList<R> {
     ) -> AnyElement {
         let (name, id, text) = (self.name, column.id, cell.shown_text().clone());
         let styled = styled_text(cell, is_selected, theme);
-        let layout = styled.layout().clone();
         let selector = move || format!("{name}-row-{position}-{id}-text");
+        if cell.is_link() {
+            return Self::render_link(entity, (key, id), div().debug_selector(selector).child(styled), cell, theme);
+        }
+        let layout = styled.layout().clone();
         let shown = div().id(id).flex_1().min_w_0().overflow_hidden().whitespace_nowrap();
         let behind_groups = if cell.is_under_group() { theme.metrics.list_group_indent.get() } else { 0.0 };
         let levels = if cell.is_indented_as_a_whole() { 0 } else { cell.level() };
@@ -1304,6 +1307,28 @@ impl<R: ListRows> ColumnList<R> {
             (list.content.full_text)(&list.rows, list.rows.position(key)?, id)
         };
         shown.child(styled).tooltip(TooltipView::builder_for_cut_text(layout, text, full_text)).into_any_element()
+    }
+
+    /// Returns the text `shown` of `cell` in the row and column `place` as a link, which is only as wide as its text. A click on it tells the owner, and the
+    /// row around it does not hear of it.
+    fn render_link(entity: &Entity<Self>, (key, column): (R::Key, &'static str), shown: Div, cell: &ListCell, theme: &Theme) -> AnyElement {
+        let clicked = entity.clone();
+        let link = shown
+            .flex_none()
+            .max_w_full()
+            .overflow_hidden()
+            .text_overflow(TextOverflow::Truncate(CUT_OFF_MARK.into()))
+            .cursor_pointer()
+            .hover(Styled::underline)
+            .on_mouse_down(MouseButton::Left, move |_, _, app| {
+                app.stop_propagation();
+                clicked.update(app, |list, context| {
+                    list.focus_heading(None, context);
+                    context.emit(ColumnListPointerEvent::LinkClicked { key, column });
+                });
+            });
+        let place = div().id(column).flex_1().min_w_0().flex().overflow_hidden().whitespace_nowrap().text_color(to_color(theme.colors.link_text));
+        place.when(cell.is_aligned_right(), Styled::justify_end).child(link).into_any_element()
     }
 
     /// Returns the text in place of rows, centered at the top, if there is one. In a narrow list it breaks into lines (LISTCOL-014).

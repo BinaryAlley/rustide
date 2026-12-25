@@ -6,6 +6,13 @@
 pub enum ColumnListPointerEvent<K> {
     /// The user clicked the expander in the row of a group ([`crate::ListCell::with_expansion`]). The click selects nothing, and the owner folds the group.
     ExpanderClicked(K),
+    /// The user clicked the text of a cell that is a link ([`crate::ListCell::linked`]). The click selects nothing.
+    LinkClicked {
+        /// The row.
+        key: K,
+        /// The identifier of the column.
+        column: &'static str,
+    },
     /// The pointer came onto a row, or left the last one with `None`. Only a list that was asked to tells it ([`crate::ColumnList::with_hovered_rows`]).
     RowHovered(Option<K>),
 }

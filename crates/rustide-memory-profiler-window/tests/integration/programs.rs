@@ -1,5 +1,7 @@
 //! Integration tests for choosing a program: the list of the running ones, attaching to one, detaching, and the program of a debugging session.
 
+use std::io::ErrorKind;
+
 use rustide_commands::CommandOutcome;
 use rustide_debug_adapter::PauseReason;
 use rustide_process_diagnostics::fixtures::{FakeHeapRuntime, FakeHeapStep};
@@ -10,6 +12,7 @@ use serde_json::{Value, json};
 use crate::profiler_shell::ProfilerShell;
 
 /// Returns the shell on a computer with three programs, one of which was started with `dotnet`.
+#[expect(clippy::expect_used, reason = "A test cannot go on without it.")]
 fn shell_with_programs() -> ProfilerShell {
     let computer = FakeMemoryProfiler::new();
     let runtime = || FakeHeapRuntime::telling(&FakeHeapStep::small_heap());
@@ -62,7 +65,7 @@ fn run_when_programs_are_listed_again_should_show_those_that_run_now() {
 fn run_when_the_programs_cannot_be_listed_should_say_so() {
     // Arrange
     let computer = FakeMemoryProfiler::new();
-    computer.fail_listing(std::io::ErrorKind::PermissionDenied);
+    computer.fail_listing(ErrorKind::PermissionDenied);
     let shell = ProfilerShell::new(computer).expect("the shell starts");
 
     // Act

@@ -6,16 +6,18 @@ use gpui::{
 };
 use rustide_commands::{CommandArguments, CommandId, MenuItem};
 use rustide_user_interface::{
-    ActiveTheme, ColumnList, ColumnListEvent, ColumnListLook, ColumnSorting, MenuPopup, MenuPopupEvent, SortDirection, TextField, TextFieldEvent,
-    ToolbarButton, ToolbarItem, ToolbarSearchBox, command_tooltip, dialog_text_field_style, tool_window_toolbar,
+    ActiveTheme, ColumnList, ColumnListEvent, ColumnListLook, ColumnListPointerEvent, ColumnSorting, MenuPopup, MenuPopupEvent, SortDirection, TextField,
+    TextFieldEvent, ToolbarButton, ToolbarItem, ToolbarSearchBox, command_tooltip, dialog_text_field_style, tool_window_toolbar,
 };
 
 use crate::{
+    comparison_side::ComparisonSide,
     memory_analysis::MemoryAnalysis,
     profiler_commands::{ATTACH, FILTER, REFRESH_PROGRAMS, SELECT_ROW, SORT, run_later},
     shown_table::ShownTable,
+    snapshot_commands::{GO_TO_SOURCE, OPEN_OBJECT, OPEN_TYPE},
     table_cells::table_content,
-    table_kind::TableKind,
+    table_kind::{TableColumn, TableKind},
     table_rows::{RowKey, TableRows},
 };
 
@@ -36,7 +38,7 @@ pub(crate) struct TableView {
     /// The focus handle of the table.
     focus_handle: FocusHandle,
     /// The subscriptions to the analysis, the list and the filter box.
-    _subscriptions: [Subscription; 3],
+    _subscriptions: [Subscription; 4],
 }
 
 impl TableView {
@@ -54,6 +56,14 @@ impl TableView {
         let subscriptions = [
             context.observe(analysis, |this, _, observer_context| this.follow_filter(observer_context)),
             context.subscribe(&list, |this, _, event: &ColumnListEvent<RowKey>, list_context| this.handle_list_event(*event, list_context)),
+            context.subscribe(&list, |_, _, event: &ColumnListPointerEvent<RowKey>, list_context| match event {
+                ColumnListPointerEvent::LinkClicked { key, column } => {
+                    let side = if *column == TableColumn::ObjectsBefore.id() { ComparisonSide::Before } else { ComparisonSide::After };
+                    run_later(OPEN_TYPE, CommandArguments::default().with("row", key.text()).with("side", side.name()), list_context);
+                }
+                // The table has no groups, and nothing follows the pointer.
+                ColumnListPointerEvent::ExpanderClicked(_) | ColumnListPointerEvent::RowHovered(_) => {}
+            }),
             context.subscribe(&filter_field, |this, field, event: &TextFieldEvent, field_context| match event {
                 TextFieldEvent::Changed => this.filter(field.read(field_context).text().to_owned(), field_context),
                 // What is typed filters at once, and the table handles Esc itself.
@@ -74,7 +84,7 @@ impl TableView {
 
     /// Shows in the box what the table in view is filtered by, when a command or another view changed it.
     fn follow_filter(&self, context: &mut Context<'_, Self>) {
-        let text = self.analysis.read(context).table().map(|table| table.filter().to_owned()).unwrap_or_default();
+        let text = self.analysis.read(context).table().map_or_default(|table| table.filter().to_owned());
         self.filter_field.update(context, |field, field_context| {
             if field.text() != text {
                 field.set_text(&text, field_context);
@@ -204,7 +214,9 @@ pub(crate) fn table_items(kind: TableKind, place: impl FnOnce(ToolbarSearchBox) 
 pub(crate) fn row_menu(kind: TableKind) -> Vec<MenuItem> {
     match kind {
         TableKind::Programs => vec![MenuItem::Command(ATTACH), MenuItem::Command(REFRESH_PROGRAMS)],
-        TableKind::Types | TableKind::Objects | TableKind::Comparison => Vec::new(),
+        TableKind::Types => vec![MenuItem::Command(OPEN_TYPE), MenuItem::Command(GO_TO_SOURCE)],
+        TableKind::Objects => vec![MenuItem::Command(OPEN_OBJECT)],
+        TableKind::Comparison => vec![MenuItem::Command(OPEN_TYPE)],
     }
 }
 
@@ -212,7 +224,9 @@ pub(crate) fn row_menu(kind: TableKind) -> Vec<MenuItem> {
 const fn opening(key: RowKey) -> Option<CommandId> {
     match key {
         RowKey::Program(_) => Some(ATTACH),
-        RowKey::Total | RowKey::Type(_) | RowKey::Object(_) | RowKey::Compared(_) => None,
+        RowKey::Type(_) | RowKey::Compared(_) => Some(OPEN_TYPE),
+        RowKey::Object(_) => Some(OPEN_OBJECT),
+        RowKey::Total => None,
     }
 }
 
@@ -235,7 +249,7 @@ impl Render for TableView {
         }
         let field = self.filter_field.clone();
         let kind = self.analysis.read(context).table().map(ShownTable::kind);
-        let items = kind.map(|known| table_items(known, |search_box| search_box.with_field(field), context)).unwrap_or_default();
+        let items = kind.map_or_default(|known| table_items(known, |search_box| search_box.with_field(field), context));
         div()
             .id("memory-profiler-table")
             .track_focus(&self.focus_handle)

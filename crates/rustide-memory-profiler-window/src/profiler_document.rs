@@ -7,7 +7,9 @@ use gpui::{
     Styled as _, Subscription, Task, Window, div,
 };
 use rustide_theme::Theme;
-use rustide_user_interface::{ActiveTheme, DocumentView, ToolbarButton, ToolbarItem, command_tooltip, to_color, to_pixels, tool_window_toolbar};
+use rustide_user_interface::{
+    ActiveTheme, DocumentView, ToolWindowTab, ToolbarButton, ToolbarItem, command_tooltip, to_color, to_pixels, tool_window_tabs, tool_window_toolbar,
+};
 use serde_json::{Value, json};
 
 use crate::{
@@ -15,6 +17,10 @@ use crate::{
     profiled_session::{ProfiledSession, SessionConnection},
     profiler_commands::DETACH,
     program_list::{NOT_LISTED, ProgramList},
+    snapshot_commands::{SHOW_COMPARISON, SHOW_OBJECTS, SHOW_TYPES, SHOW_WHAT_HOLDS_IT, TAKE_SNAPSHOT},
+    snapshot_list::SnapshotList,
+    snapshots_split::SnapshotsSplit,
+    table_kind::TableKind,
     table_view::TableView,
 };
 
@@ -28,6 +34,10 @@ pub(crate) struct ProfilerDocument {
     analysis: Entity<MemoryAnalysis>,
     /// The table in view.
     table: Entity<TableView>,
+    /// The list of the snapshots at the left.
+    snapshots: Entity<SnapshotList>,
+    /// The border between both.
+    split: SnapshotsSplit,
     /// The subscription that draws the document again when the analysis changes.
     _observation: Subscription,
 }
@@ -40,9 +50,23 @@ impl ProfilerDocument {
             observer_context.notify();
         });
         let table = context.new(|table_context| TableView::new(analysis, table_context));
+        let snapshots = context.new(|list_context| SnapshotList::new(analysis, list_context));
         let shown = analysis.read(context);
         let (path, title) = (shown.path().to_path_buf(), shown.title().into());
-        Self { path, title, analysis: analysis.clone(), table, _observation: observation }
+        Self { path, title, analysis: analysis.clone(), table, snapshots, split: SnapshotsSplit::default(), _observation: observation }
+    }
+
+    /// Returns the snapshots and the view beside them (MEMPROF-003).
+    fn render_session(&self, theme: &Theme, context: &Context<'_, Self>) -> AnyElement {
+        let analysis = self.analysis.read(context);
+        let line = analysis.line().map(|text| {
+            let line = div().debug_selector(|| "memory-profiler-line".to_owned()).flex_none().p(to_pixels(theme.metrics.list_cell_inset));
+            line.child(text)
+        });
+        let table = analysis.table().map(|_| div().flex_1().min_h_0().child(self.table.clone()));
+        let view = div().size_full().flex().flex_col().child(tool_window_tabs(view_tabs(analysis), context)).children(line).children(table);
+        let parts = (self.snapshots.clone().into_any_element(), view.into_any_element());
+        self.split.render(analysis.snapshots_share(), parts, |this: &mut Self| &mut this.split, theme, context)
     }
 
     /// Returns the choice of a program: what this is for, the list, and what is not in it (MEMPROF-004, MEMPROF-011, MEMPROF-012).
@@ -84,10 +108,27 @@ fn render_session_bar(session: &ProfiledSession, theme: &Theme, app: &App) -> An
         .into_any_element()
 }
 
+/// What the button that takes a snapshot says about it (MEMPROF-033).
+const TAKE_SNAPSHOT_TOOLTIP: &str =
+    "Take a snapshot of all objects of the program. The program collects its garbage first and stands still until it has told all of them.";
+
 /// Returns the buttons of the bar of `session`.
-pub(crate) fn session_items(session: &ProfiledSession, app: &App) -> Vec<ToolbarItem> {
+fn session_items(session: &ProfiledSession, app: &App) -> Vec<ToolbarItem> {
+    // Why it is dimmed takes the place of what it does (MEMPROF-037).
+    let tooltip = session.take_refusal().unwrap_or_else(|| TAKE_SNAPSHOT_TOOLTIP.to_owned());
+    let take = ToolbarButton::new(TAKE_SNAPSHOT, "performance-profiler", tooltip).with_text("Take Snapshot");
     let detach = session.can_detach().then(|| ToolbarButton::new(DETACH, "detach-all", command_tooltip(DETACH, app)).with_text("Detach"));
-    detach.map(ToolbarItem::Button).into_iter().collect()
+    [Some(take), detach].into_iter().flatten().map(ToolbarItem::Button).collect()
+}
+
+/// Returns the views that `analysis` has: those of the open snapshot, and the comparison (MEMPROF-003). What Holds It is not built yet and red.
+pub(crate) fn view_tabs(analysis: &MemoryAnalysis) -> Vec<ToolWindowTab> {
+    let views =
+        [(SHOW_TYPES, "Types", TableKind::Types), (SHOW_OBJECTS, "Objects", TableKind::Objects), (SHOW_COMPARISON, "Comparison", TableKind::Comparison)];
+    let shown = views.into_iter().filter(|(.., kind)| analysis.check_can_show(*kind).is_ok());
+    let tabs = shown.map(|(command, label, kind)| ToolWindowTab::new(command, label).selected(analysis.view() == Some(kind)));
+    let unbuilt = analysis.opened().map(|_| ToolWindowTab::new(SHOW_WHAT_HOLDS_IT, "What Holds It"));
+    tabs.chain(unbuilt).collect()
 }
 
 impl Focusable for ProfilerDocument {
@@ -128,6 +169,7 @@ impl Render for ProfilerDocument {
         let analysis = self.analysis.read(context);
         let bar = analysis.session().map(|session| render_session_bar(session, &theme, context));
         let programs = analysis.programs().map(|programs| self.render_programs(programs, &theme));
+        let session = analysis.session().map(|_| self.render_session(&theme, context));
         div()
             .id("memory-profiler")
             .debug_selector(|| "memory-profiler".to_owned())
@@ -138,5 +180,6 @@ impl Render for ProfilerDocument {
             .text_color(to_color(theme.colors.text_primary))
             .children(bar)
             .children(programs)
+            .children(session)
     }
 }

@@ -32,11 +32,11 @@ const MENU_PLACE: GroupPlace = GroupPlace::new(250);
 
 /// Who may act on a program. The descriptions of the permissions do not name the Memory Profiler yet, and a permission must not grow silently (MEMPROF-142,
 /// MCPOPTIONS-037), so for now that is the user alone.
-const ACTS_ON_PROGRAMS: AgentAccess =
+pub(crate) const ACTS_ON_PROGRAMS: AgentAccess =
     AgentAccess::UserOnly { reason: "Only the user can let the Memory Profiler act on a running program, because no permission for AI agents covers it yet." };
 
 /// Returns an argument of a command.
-const fn parameter(name: &'static str, description: &'static str) -> CommandParameter {
+pub(crate) const fn parameter(name: &'static str, description: &'static str) -> CommandParameter {
     CommandParameter { name, description, kind: ParameterKind::Text, is_required: false }
 }
 
@@ -101,8 +101,8 @@ fn register_program_commands(app: &mut App, service: &Entity<MemoryProfilerServi
     CommandDispatcher::register(app, Command::new(REFRESH_PROGRAMS, "Refresh Running Programs").with_icon("refresh"), Some(refresh))?;
     enable(app, REFRESH_PROGRAMS, service, |this| this.programs().map(drop).ok_or_else(|| "No list of running programs is shown.".to_owned()));
     let detach = acting(service, |this, _, context| this.detach(context));
-    let command = Command::new(DETACH, "Detach Memory Profiler").with_icon("detach-all").with_agent_access(ACTS_ON_PROGRAMS);
-    CommandDispatcher::register(app, command, Some(detach))?;
+    let detaching = Command::new(DETACH, "Detach Memory Profiler").with_icon("detach-all").with_agent_access(ACTS_ON_PROGRAMS);
+    CommandDispatcher::register(app, detaching, Some(detach))?;
     enable(app, DETACH, service, MemoryAnalysis::check_can_detach);
     Ok(())
 }
@@ -126,7 +126,7 @@ fn register_table_commands(app: &mut App, service: &Entity<MemoryProfilerService
 }
 
 /// Returns a handler that does `work` on what the document in front shows, with the arguments.
-fn acting(
+pub(crate) fn acting(
     service: &Entity<MemoryProfilerService>,
     work: impl Fn(&mut MemoryAnalysis, &CommandArguments, &mut Context<'_, MemoryAnalysis>) -> Result<(), String> + 'static,
 ) -> CommandHandler {
@@ -138,11 +138,11 @@ fn acting(
 }
 
 /// Why a command cannot act on anything.
-const NOT_OPEN: &str = "The Memory Profiler is not open.";
+pub(crate) const NOT_OPEN: &str = "The Memory Profiler is not open.";
 
 /// Lets the command `id` run without arguments only while `check` allows it for what the document in front shows. Otherwise its controls are dimmed, and
 /// whoever runs it is told why.
-fn enable(app: &mut App, id: CommandId, service: &Entity<MemoryProfilerService>, check: Check) {
+pub(crate) fn enable(app: &mut App, id: CommandId, service: &Entity<MemoryProfilerService>, check: Check) {
     let (read, checked) = (service.clone(), service.clone());
     CommandDispatcher::set_enablement(app, id, Rc::new(move |enabled_app| check_current(&read, check, enabled_app).is_ok()));
     CommandDispatcher::set_run_check(app, id, Rc::new(move |run_app| check_current(&checked, check, run_app)));
@@ -163,7 +163,7 @@ fn check_current(service: &Entity<MemoryProfilerService>, check: Check, app: &Ap
 /// # Errors
 ///
 /// Returns that it is missing.
-fn argument<'arguments>(arguments: &'arguments CommandArguments, name: &str) -> Result<&'arguments str, String> {
+pub(crate) fn argument<'arguments>(arguments: &'arguments CommandArguments, name: &str) -> Result<&'arguments str, String> {
     arguments.get(name).ok_or_else(|| format!("The argument {name} is missing."))
 }
 

@@ -99,7 +99,17 @@ impl TableKind {
             width: match column {
                 TableColumn::Name => ColumnWidth::Rest,
                 TableColumn::Start => ColumnWidth::Fixed(metrics.memory_profiler_time_column_width),
-                _ => ColumnWidth::Fixed(metrics.memory_profiler_number_column_width),
+                TableColumn::Process
+                | TableColumn::Address
+                | TableColumn::Objects
+                | TableColumn::Bytes
+                | TableColumn::RetainedBytes
+                | TableColumn::ObjectsBefore
+                | TableColumn::ObjectsAfter
+                | TableColumn::ObjectsDifference
+                | TableColumn::BytesBefore
+                | TableColumn::BytesAfter
+                | TableColumn::BytesDifference => ColumnWidth::Fixed(metrics.memory_profiler_number_column_width),
             },
             has_tooltip: *column == TableColumn::Name,
         };

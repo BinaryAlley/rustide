@@ -9,6 +9,10 @@ use std::{
 use gpui::{AppContext as _, Entity, TestAppContext};
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
 use rustide_memory_profiler_window::register_memory_profiler;
+use rustide_process_diagnostics::{
+    ObjectAddress, RuntimeTypeId, ToldObject,
+    fixtures::{FakeHeapRuntime, FakeHeapStep},
+};
 use rustide_theme::Theme;
 use rustide_user_interface::{
     ActiveTheme, CommandDispatcher, DebugService, DebuggedProgramEvent, DocumentWell, SolutionService, StatePart, StateRegistry, StatusMessage,
@@ -19,6 +23,35 @@ use serde_json::Value;
 
 /// How long a test waits for something that has to happen: longer than the slowest computer needs.
 const WAIT_LIMIT: Duration = Duration::from_secs(120);
+
+/// Returns the shell with a session of a program with the process number 30 whose runtime tells `steps`.
+///
+/// # Panics
+///
+/// Panics when the shell cannot be set up, which makes the test fail.
+#[expect(clippy::expect_used, reason = "a test cannot go on without its shell")]
+pub(crate) fn profiling(steps: &[FakeHeapStep]) -> ProfilerShell {
+    let computer = FakeMemoryProfiler::new();
+    computer.add_program(30, "Shop", FakeHeapRuntime::telling(steps));
+    let shell = ProfilerShell::new(computer).expect("the shell starts");
+    shell.open_with_programs(1);
+    shell.run("memory-profiler.attach", &[("process", "30")]);
+    shell
+}
+
+/// Returns a computer with the programs Shop and Bank.
+pub(crate) fn two_programs() -> FakeMemoryProfiler {
+    let computer = FakeMemoryProfiler::new();
+    computer.add_program(30, "Shop", FakeHeapRuntime::telling(&FakeHeapStep::small_heap()));
+    computer.add_program(31, "Bank", FakeHeapRuntime::telling(&FakeHeapStep::small_heap()));
+    computer
+}
+
+/// Returns the small heap with one more array of 1,000 bytes, which nothing holds.
+pub(crate) fn grown_heap() -> Vec<FakeHeapStep> {
+    let added = ToldObject { address: ObjectAddress::new(0x50_000), size: 1_000, type_id: RuntimeTypeId::new(0x12), reference_count: 0 };
+    FakeHeapStep::small_heap_with(&[FakeHeapStep::Objects(2, vec![added])], FakeHeapStep::is_collection_end)
+}
 
 /// The shell with the feature, on a computer whose programs the test makes up.
 pub(crate) struct ProfilerShell {
@@ -100,6 +133,37 @@ impl ProfilerShell {
     pub(crate) fn open_with_programs(&self, count: u64) {
         self.run("debug.memory-profiler", &[]);
         self.wait_until(|shell| shell.rows(0, 1).get("rowCount") == Some(&count.into()));
+    }
+
+    /// Waits until nothing is being worked on in the document in front any more: neither a snapshot, nor a comparison, nor the rows of the table.
+    pub(crate) fn settle(&self) {
+        self.wait_until(|shell| {
+            let snapshots = shell.state("/snapshots").as_array().cloned().unwrap_or_default();
+            let is_working = snapshots.iter().any(|snapshot| snapshot.get("state") == Some(&"working".into()));
+            !is_working && shell.state("/comparison/state") != "working" && shell.state("/table/isArranging") != true
+        });
+    }
+
+    /// Returns the number by which the commands know the snapshot at `place` of the list.
+    pub(crate) fn snapshot_id(&self, place: usize) -> String {
+        self.state(&format!("/snapshots/{place}/snapshot")).to_string()
+    }
+
+    /// Opens the snapshot at `place` of the list.
+    pub(crate) fn open_snapshot(&self, place: usize) {
+        self.run("memory-profiler.open-snapshot", &[("snapshot", &self.snapshot_id(place))]);
+        self.wait_until(|shell| shell.state("/table/isArranging") == false);
+    }
+
+    /// Gives `answer` to the question that a command has asked with `outcome`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when it has asked none, which makes the test fail.
+    #[expect(clippy::panic, reason = "a question that is not asked must fail the test")]
+    pub(crate) fn answer(&self, outcome: &CommandOutcome, answer: &str) {
+        let CommandOutcome::Asked { question } = outcome else { panic!("nothing was asked: {outcome:?}") };
+        self.run("window.answer-question", &[("question", &question.to_string()), ("answer", answer)]);
     }
 
     /// Tells what happens to a program that is debugged, as the debugger does.

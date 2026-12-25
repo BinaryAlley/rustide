@@ -296,6 +296,54 @@ fn set_group_depth_when_there_are_no_groups_should_take_the_strip_away() {
     assert_eq!(heading.zip(row).map(|(text, first)| text.left() - first.left()), Some(inset));
 }
 
+/// Covers MEMPROF-042: a click on a link in a cell is told with its row and its column and selects nothing, and a click beside it selects the row.
+#[test]
+fn simulate_click_when_a_link_is_clicked_should_tell_its_cell_and_select_nothing() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    context.update(|app| app.set_global(ActiveTheme(Theme::dark())));
+    let (list_window, window) = context.add_window_view(|_, view_context| {
+        let columns = ColumnListContent {
+            columns: vec![
+                ListColumn { id: "name", heading: "Name", width: ColumnWidth::Rest, has_tooltip: false },
+                ListColumn { id: "count", heading: "Count", width: ColumnWidth::Fixed(LogicalPixels::new(100.0)), has_tooltip: false },
+            ],
+            cells: |rows: &Lines, position| {
+                vec![ListCell::text(rows.0.get(position).copied().unwrap_or_default()).linked(), ListCell::text("12").aligned_right().linked()]
+            },
+            full_text: |_, _, _| None,
+        };
+        let selection = view_context.new(|_| ListSelection::default());
+        let (selected, focus_handle) = (selection.clone(), view_context.focus_handle());
+        let list = view_context.new(|_| ColumnList::new("lines", columns, Lines(Arc::new(["Crate", "Shelf"])), move |app| selected.read(app), focus_handle));
+        ListWindow { list, _selection: selection }
+    });
+    let told = Told::default();
+    let (pointed, selected) = (Rc::clone(&told), Rc::clone(&told));
+    let _subscriptions = window.update(|_, app| {
+        let list = list_window.read(app).list.clone();
+        [
+            app.subscribe(&list, move |_, event: &ColumnListPointerEvent<usize>, _| pointed.borrow_mut().0.push(*event)),
+            app.subscribe(&list, move |_, _: &ColumnListEvent<usize>, _| selected.borrow_mut().1 += 1),
+        ]
+    });
+    window.run_until_parked();
+    let links = ["lines-row-1-count-text", "lines-row-0-name-text"].map(|name| window.debug_bounds(name).expect("the link is drawn"));
+    let count_cell = window.debug_bounds("lines-row-1-count").expect("the cell is drawn");
+
+    // Act
+    for link in links {
+        window.simulate_click(link.center(), Modifiers::none());
+    }
+    let after_the_links = told.borrow().clone();
+    window.simulate_click(point(count_cell.left() + px(2.0), count_cell.center().y), Modifiers::none());
+
+    // Assert
+    let clicked = [ColumnListPointerEvent::LinkClicked { key: 1, column: "count" }, ColumnListPointerEvent::LinkClicked { key: 0, column: "name" }];
+    assert_eq!(after_the_links, (clicked.to_vec(), 0));
+    assert_eq!((told.borrow().0.len(), told.borrow().1), (2, 1), "only the click beside the links selects");
+}
+
 /// Covers FINDREF-011 and FINDREF-014: a click on the expander of a group is told as such and selects nothing, a click beside it selects, and the list tells
 /// which row the pointer is on, and when it leaves.
 #[test]

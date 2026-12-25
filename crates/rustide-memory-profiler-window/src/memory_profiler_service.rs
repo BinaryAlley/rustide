@@ -5,20 +5,32 @@ use std::{
     fmt,
     path::{Path, PathBuf},
     rc::Rc,
+    time::Duration,
 };
 
-use gpui::{App, AppContext as _, Context, Entity};
+use gpui::{App, AppContext as _, Context, Entity, Task};
 use rustide_process_diagnostics::SessionClock;
-use rustide_user_interface::{DebugService, DebuggedProgramEvent, DocumentEntry, DocumentWell, DocumentWellEvent, RegistrationError, StatePart, StateRegistry};
+use rustide_user_interface::{
+    DebugService, DebuggedProgramEvent, DocumentEntry, DocumentWell, DocumentWellEvent, RegistrationError, StatePart, StateRegistry, tool_window_tabs_state,
+};
 use rustide_workspace::{MemoryProfiler, ProfiledProgram};
 use serde_json::{Value, json};
 
-use crate::{memory_analysis::MemoryAnalysis, profiled_session::SessionOrigin, profiler_commands::register_commands, profiler_document::ProfilerDocument};
+use crate::{
+    memory_analysis::MemoryAnalysis,
+    profiled_session::SessionOrigin,
+    profiler_commands::register_commands,
+    profiler_document::{ProfilerDocument, view_tabs},
+    snapshot_commands::register_snapshot_commands,
+};
 
 /// The state of the document that the commands act on (MEMPROF-141).
 const PROFILER_STATE: &str = "debug.memory-profiler";
 /// The state with the rows of its table (MEMPROF-141).
 const ROWS_STATE: &str = "memory-profiler.rows";
+
+/// How long it takes until the documents show again how far the work on a snapshot is.
+const PROGRESS_PAUSE: Duration = Duration::from_millis(100);
 
 /// Starts the profiler.
 type StartProfiler = Box<dyn FnOnce() -> MemoryProfiler>;
@@ -35,8 +47,8 @@ pub struct MemoryProfilerService {
     last_number: u64,
     /// The program that is debugged.
     debugged: Option<DebuggedProgram>,
-    /// Whether a snapshot was being worked on when that was looked at last.
-    was_busy: bool,
+    /// The task that shows again and again how far the work on a snapshot is, while there is any.
+    following: Option<Task<()>>,
 }
 
 /// The program of the debugging session (MEMPROF-010).
@@ -63,11 +75,12 @@ pub fn register_memory_profiler(
 ) -> Result<Entity<MemoryProfilerService>, RegistrationError> {
     let service = app.new(|context| MemoryProfilerService::new(documents.clone(), Box::new(start), context));
     register_commands(app, &service)?;
+    register_snapshot_commands(app, &service)?;
     let read = service.clone();
     StateRegistry::register(
         app,
         PROFILER_STATE,
-        "The Memory Profiler, as its document that was in front last shows it: the identifier of the document, or null when none is open; the message in place of a session; the list of running programs while there is no session, whose rows are in memory-profiler.rows; the session with its program and whether that can still be asked; whether a snapshot can be taken now and why not; the snapshots; which view is shown; and its table with the filter, the columns, what it is sorted by and the text in place of rows.",
+        "The Memory Profiler, as its document that was in front last shows it: the identifier of the document, or null when none is open; the message in place of a session; the list of running programs while there is no session, whose rows are in memory-profiler.rows; the session with its program and whether that can still be asked; whether a snapshot can be taken now and why not; the snapshots with their sizes, how far the work on each is and why one has failed; the comparison; which view is shown, of what, and which others there are; and its table with the filter, the columns, what it is sorted by and the text in place of rows.",
         Rc::new(move |reader_app| read.read(reader_app).state(reader_app)),
     )
     .map_err(|id| RegistrationError::DuplicateState { id })?;
@@ -88,7 +101,7 @@ impl MemoryProfilerService {
         context.subscribe(&documents, |this, _, event: &DocumentWellEvent, event_context| this.follow(event, event_context)).detach();
         let debugger = DebugService::global(context);
         context.subscribe(&debugger, |this, _, event: &DebuggedProgramEvent, event_context| this.follow_debugger(event, event_context)).detach();
-        Self { profiler: LazyCell::new(start), documents, analyses: Vec::new(), last_number: 0, debugged: None, was_busy: false }
+        Self { profiler: LazyCell::new(start), documents, analyses: Vec::new(), last_number: 0, debugged: None, following: None }
     }
 
     /// Starts the profiler if it was not needed yet. That deletes what a Rustide that crashed has left (MEMPROF-100).
@@ -165,7 +178,7 @@ impl MemoryProfilerService {
         let path = PathBuf::from(format!("memory-profiler:{}", self.last_number));
         let profiler = LazyCell::force(&self.profiler).clone();
         let analysis = context.new(|analysis_context| MemoryAnalysis::new(path, profiler, analysis_context));
-        context.observe(&analysis, |this, _, observer_context| this.tell_others_when_idle(observer_context)).detach();
+        context.observe(&analysis, |this, _, observer_context| this.follow_work(observer_context)).detach();
         self.analyses.push(analysis.clone());
         let view = context.new(|view_context| ProfilerDocument::new(&analysis, view_context));
         let entry = DocumentEntry::new(&view, context);
@@ -179,16 +192,31 @@ impl MemoryProfilerService {
         self.documents.update(context, |well, well_context| well.activate(&path, well_context)).map_err(|error| error.to_string())
     }
 
-    /// Lets every document show again whether a snapshot can be taken, when the work on one has begun or ended in any of them (MEMPROF-039).
-    fn tell_others_when_idle(&mut self, context: &mut Context<'_, Self>) {
-        let is_busy = self.profiler.is_busy();
-        if self.was_busy != is_busy {
-            self.was_busy = is_busy;
-            for analysis in &self.analyses {
-                analysis.update(context, |_, analysis_context| analysis_context.notify());
-            }
-        }
+    /// Lets the documents show how far the work on a snapshot is, from its beginning until it has ended, and whether another can be taken, which depends on
+    /// the work in all of them (MEMPROF-034, MEMPROF-039). The profiler tells of its results, but not of each step on the way.
+    fn follow_work(&mut self, context: &mut Context<'_, Self>) {
         context.notify();
+        if self.following.is_some() || !self.profiler.is_busy() {
+            return;
+        }
+        self.following = Some(context.spawn(async move |service, task_context| {
+            loop {
+                task_context.background_executor().timer(PROGRESS_PAUSE).await;
+                let is_busy = service.update(task_context, |this, step_context| {
+                    let is_busy = this.profiler.is_busy();
+                    if !is_busy {
+                        this.following = None;
+                    }
+                    for analysis in &this.analyses {
+                        analysis.update(step_context, |_, analysis_context| analysis_context.notify());
+                    }
+                    is_busy
+                });
+                if !is_busy.unwrap_or_default() {
+                    break;
+                }
+            }
+        }));
     }
 
     /// Follows what the debugger does with its program.
@@ -253,7 +281,13 @@ impl MemoryProfilerService {
 
     /// Returns what a person sees of the Memory Profiler (MEMPROF-141).
     fn state(&self, app: &App) -> Value {
-        self.current().map_or_else(|| json!({ "document": null }), |analysis| analysis.read(app).state())
+        let Some(analysis) = self.current() else { return json!({ "document": null }) };
+        let analysis = analysis.read(app);
+        let mut state = analysis.state();
+        if let Value::Object(fields) = &mut state {
+            fields.insert("views".to_owned(), tool_window_tabs_state(&view_tabs(analysis), app));
+        }
+        state
     }
 
     /// Returns `part` of the rows of its table (MEMPROF-141).

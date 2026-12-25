@@ -3,22 +3,31 @@
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
+    sync::Arc,
     time::Duration,
 };
 
 use gpui::{AppContext as _, Context, Task};
+use rustide_heap_snapshot::TypeNumber;
 use rustide_platform::ProcessTree;
 use rustide_process_diagnostics::SessionClock;
 use rustide_user_interface::{ActiveTheme, BackgroundDrop, ColumnSorting, ListRows as _, ListSelection, SortDirection, StatePart, share_number};
-use rustide_workspace::{MemoryProfiler, MemorySessionNews, ProfiledProgram, ProgramListingEvent};
+use rustide_workspace::{
+    KeptHeap, MemoryComparison, MemoryComparisonState, MemoryProfiler, MemorySession, MemorySessionError, MemorySessionNews, MemorySnapshot, MemorySnapshotId,
+    ProfiledProgram, ProgramListingEvent,
+};
 use serde_json::{Value, json};
 
 use crate::{
-    profiled_session::{ProfiledSession, SessionConnection, SessionOrigin},
+    comparison_side::ComparisonSide,
+    numbers::to_place,
+    profiled_session::{ProfiledSession, SessionConnection, SessionOrigin, sentence},
     program_list::ProgramList,
     shown_table::ShownTable,
+    snapshot_facts::{SnapshotMarks, sizes_before, snapshot_state},
     table_kind::TableKind,
     table_rows::{RowKey, TableContent, TableRows},
+    type_text::TypeText,
 };
 
 /// What the tab says without a session.
@@ -26,6 +35,9 @@ const TITLE: &str = "Memory Profiler";
 
 /// What a document says while there is no session (MEMPROF-004).
 pub(crate) const NO_SESSION: &str = "No program is being profiled. Choose a running .NET program to attach to.";
+
+/// Why a command for a session does nothing without one.
+const NOT_IN_SESSION: &str = "There is no session.";
 
 /// How often Rustide looks whether a program that it attached to has ended (MEMPROF-028).
 const WATCH_PAUSE: Duration = Duration::from_secs(2);
@@ -41,6 +53,12 @@ pub(crate) struct MemoryAnalysis {
     programs: Option<ProgramList>,
     /// The session, once there is one.
     session: Option<ProfiledSession>,
+    /// The snapshots that are chosen for a comparison, at most two, the one that was chosen first at the beginning (MEMPROF-040).
+    chosen: Vec<MemorySnapshotId>,
+    /// The snapshot whose name is being changed.
+    renaming: Option<MemorySnapshotId>,
+    /// The snapshot whose types and objects are shown.
+    opened: Option<MemorySnapshotId>,
     /// The table in view.
     view: Option<TableKind>,
     /// The tables that were opened, each as the user left it.
@@ -58,12 +76,15 @@ impl MemoryAnalysis {
     /// Creates the analysis of the document `path`, without a session, and lists the running programs that `profiler` finds.
     pub(crate) fn new(path: PathBuf, profiler: MemoryProfiler, context: &mut Context<'_, Self>) -> Self {
         let programs = ProgramList::new(Self::list(&profiler, context));
-        let tables = BTreeMap::from([(TableKind::Programs, ShownTable::new(TableContent::Programs(programs.programs().clone())))]);
+        let tables = BTreeMap::from([(TableKind::Programs, ShownTable::new(TableContent::Programs(Arc::clone(programs.programs()))))]);
         Self {
             path,
             profiler,
             programs: Some(programs),
             session: None,
+            chosen: Vec::new(),
+            renaming: None,
+            opened: None,
             view: Some(TableKind::Programs),
             tables,
             no_selection: ListSelection::default(),
@@ -116,9 +137,9 @@ impl MemoryAnalysis {
     fn take_programs(&mut self, event: ProgramListingEvent, context: &mut Context<'_, Self>) {
         let Some(programs) = &mut self.programs else { return };
         programs.take(event);
-        let content = TableContent::Programs(programs.programs().clone());
+        let found = TableContent::Programs(Arc::clone(programs.programs()));
         if let Some(table) = self.tables.get_mut(&TableKind::Programs) {
-            table.set_content(content);
+            table.set_content(found);
         }
         self.arrange(TableKind::Programs, context);
     }
@@ -130,9 +151,9 @@ impl MemoryAnalysis {
     /// Returns why there is no such program.
     pub(crate) fn chosen_program(&self, process_id: Option<u32>) -> Result<ProfiledProgram, String> {
         let programs = self.programs.as_ref().ok_or("This document has a session already.")?.programs();
-        let selected = || match self.tables.get(&TableKind::Programs)?.selected()? {
-            RowKey::Program(number) => Some(number),
-            _ => None,
+        let selected = || {
+            let RowKey::Program(number) = self.tables.get(&TableKind::Programs)?.selected()? else { return None };
+            Some(number)
         };
         let number = process_id.or_else(selected).ok_or("No program is selected.")?;
         programs.get(&number).cloned().ok_or_else(|| format!("No program with the process number {number} is listed."))
@@ -150,7 +171,7 @@ impl MemoryAnalysis {
                 }
             }
         });
-        self.session = Some(ProfiledSession { memory, origin, _news: news, watching, following: None });
+        self.session = Some(ProfiledSession { memory, origin, _news: news, watching });
         self.programs = None;
         self.tables.clear();
         self.view = None;
@@ -203,7 +224,7 @@ impl MemoryAnalysis {
     ///
     /// Returns why it cannot.
     pub(crate) fn check_can_detach(&self) -> Result<(), String> {
-        let session = self.session.as_ref().ok_or("There is no session.")?;
+        let session = self.session.as_ref().ok_or(NOT_IN_SESSION)?;
         match (session.origin, session.connection()) {
             (SessionOrigin::Debugged, _) => Err("The program is debugged, so the debugger lets go of it.".to_owned()),
             (_, SessionConnection::Ended) => Err("The program has ended.".to_owned()),
@@ -216,8 +237,438 @@ impl MemoryAnalysis {
     fn take_news(&mut self, news: MemorySessionNews, context: &mut Context<'_, Self>) {
         if let Some(session) = &mut self.session {
             session.memory.take_news(news);
-            context.notify();
+            self.follow_session(context);
         }
+    }
+}
+
+/// The snapshots of the session.
+impl MemoryAnalysis {
+    /// Returns the snapshots in the order of time (MEMPROF-030).
+    pub(crate) fn snapshots(&self) -> &[MemorySnapshot] {
+        self.session.as_ref().map_or(&[], |session| session.memory.snapshots())
+    }
+
+    /// Returns the snapshot `id`.
+    ///
+    /// # Errors
+    ///
+    /// Returns that there is none.
+    pub(crate) fn snapshot(&self, id: MemorySnapshotId) -> Result<&MemorySnapshot, String> {
+        let found = self.session.as_ref().and_then(|session| session.memory.snapshot(id));
+        found.ok_or_else(|| sentence(&MemorySessionError::UnknownSnapshot))
+    }
+
+    /// Returns the session to change it.
+    ///
+    /// # Errors
+    ///
+    /// Returns that there is none.
+    fn session_to_change(&mut self) -> Result<&mut MemorySession, String> {
+        self.session.as_mut().map(|session| &mut session.memory).ok_or_else(|| NOT_IN_SESSION.to_owned())
+    }
+
+    /// Checks that a snapshot can be taken now.
+    ///
+    /// # Errors
+    ///
+    /// Returns why not (MEMPROF-037, MEMPROF-039).
+    pub(crate) fn check_can_take(&self) -> Result<(), String> {
+        self.session.as_ref().ok_or(NOT_IN_SESSION)?.memory.check_can_take().map_err(|error| sentence(&error))
+    }
+
+    /// Begins to take a snapshot (MEMPROF-032).
+    ///
+    /// # Errors
+    ///
+    /// Returns why that is not possible now.
+    pub(crate) fn take_snapshot(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
+        self.session_to_change()?.take_snapshot().map_err(|error| sentence(&error))?;
+        context.notify();
+        Ok(())
+    }
+
+    /// Ends the work on the snapshot `id` (MEMPROF-035).
+    ///
+    /// # Errors
+    ///
+    /// Returns that there is no such snapshot, or no work on it.
+    pub(crate) fn cancel_snapshot(&mut self, id: MemorySnapshotId, context: &mut Context<'_, Self>) -> Result<(), String> {
+        self.snapshot(id)?;
+        if !self.session_to_change()?.cancel_snapshot(id) {
+            return Err("The snapshot is not being worked on.".to_owned());
+        }
+        self.follow_session(context);
+        Ok(())
+    }
+
+    /// Deletes the snapshot `id` and what is shown of it (MEMPROF-038).
+    ///
+    /// # Errors
+    ///
+    /// Returns that there is no such snapshot.
+    pub(crate) fn delete_snapshot(&mut self, id: MemorySnapshotId, context: &mut Context<'_, Self>) -> Result<(), String> {
+        self.snapshot(id)?;
+        self.session_to_change()?.delete_snapshot(id);
+        self.follow_session(context);
+        Ok(())
+    }
+
+    /// Works out the retained sizes of the snapshot `id` although too little memory was free (MEMPROF-125).
+    ///
+    /// # Errors
+    ///
+    /// Returns why that is not possible.
+    pub(crate) fn work_out_retained_sizes(&mut self, id: MemorySnapshotId, context: &mut Context<'_, Self>) -> Result<(), String> {
+        self.session_to_change()?.work_out_retained_sizes(id).map_err(|error| sentence(&error))?;
+        context.notify();
+        Ok(())
+    }
+
+    /// Returns the snapshot whose name is being changed.
+    pub(crate) const fn renaming(&self) -> Option<MemorySnapshotId> {
+        self.renaming
+    }
+
+    /// Lets the user change the name of the snapshot `id` in its tile (MEMPROF-031).
+    ///
+    /// # Errors
+    ///
+    /// Returns that there is no such snapshot.
+    pub(crate) fn begin_rename(&mut self, id: MemorySnapshotId, context: &mut Context<'_, Self>) -> Result<(), String> {
+        self.snapshot(id)?;
+        self.renaming = Some(id);
+        context.notify();
+        Ok(())
+    }
+
+    /// Ends changing a name without a change.
+    ///
+    /// # Errors
+    ///
+    /// Returns that no name is being changed.
+    pub(crate) fn cancel_rename(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
+        self.renaming.take().ok_or("No name of a snapshot is being changed.")?;
+        context.notify();
+        Ok(())
+    }
+
+    /// Gives the snapshot `id` the name `name` (MEMPROF-031).
+    ///
+    /// # Errors
+    ///
+    /// Returns that there is no such snapshot.
+    pub(crate) fn rename_snapshot(&mut self, id: MemorySnapshotId, name: &str, context: &mut Context<'_, Self>) -> Result<(), String> {
+        self.session_to_change()?.rename_snapshot(id, name).map_err(|error| sentence(&error))?;
+        self.renaming = self.renaming.filter(|renaming| *renaming != id);
+        context.notify();
+        Ok(())
+    }
+}
+
+/// The comparison of two snapshots, and what is open of one.
+impl MemoryAnalysis {
+    /// Returns whether the box of the snapshot `id` is checked.
+    pub(crate) fn is_chosen(&self, id: MemorySnapshotId) -> bool {
+        self.chosen.contains(&id)
+    }
+
+    /// Returns the two chosen snapshots, the older one first, once there are two (MEMPROF-040).
+    pub(crate) fn chosen_pair(&self) -> Option<[&MemorySnapshot; 2]> {
+        let [first, second] = <[MemorySnapshotId; 2]>::try_from(self.chosen.as_slice()).ok()?;
+        // A later snapshot has a larger number.
+        Some([self.snapshot(first.min(second)).ok()?, self.snapshot(first.max(second)).ok()?])
+    }
+
+    /// Checks the box of the snapshot `id`, or takes that back. A third one takes the place of the one that was checked first (MEMPROF-040).
+    ///
+    /// # Errors
+    ///
+    /// Returns that there is no such snapshot, or that it cannot be opened yet.
+    pub(crate) fn choose_snapshot(&mut self, id: MemorySnapshotId, context: &mut Context<'_, Self>) -> Result<(), String> {
+        self.open_heap(id)?;
+        if self.chosen.contains(&id) {
+            self.chosen.retain(|chosen| *chosen != id);
+        } else {
+            if self.chosen.len() >= 2 {
+                self.chosen.remove(0);
+            }
+            self.chosen.push(id);
+        }
+        context.notify();
+        Ok(())
+    }
+
+    /// Checks that two snapshots are chosen, and returns them.
+    ///
+    /// # Errors
+    ///
+    /// Returns that they are not.
+    pub(crate) fn check_can_compare(&self) -> Result<[MemorySnapshotId; 2], String> {
+        self.chosen_pair().map(|pair| pair.map(MemorySnapshot::id)).ok_or_else(|| "Two snapshots have to be chosen for a comparison.".to_owned())
+    }
+
+    /// Begins to compare the two chosen snapshots, and shows that (MEMPROF-041).
+    ///
+    /// # Errors
+    ///
+    /// Returns why that is not possible.
+    pub(crate) fn compare(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let [before, after] = self.check_can_compare()?;
+        self.session_to_change()?.compare(before, after).map_err(|error| sentence(&error))?;
+        self.tables.remove(&TableKind::Comparison);
+        self.view = Some(TableKind::Comparison);
+        context.notify();
+        Ok(())
+    }
+
+    /// Checks that there is anything to clear.
+    ///
+    /// # Errors
+    ///
+    /// Returns that there is nothing.
+    pub(crate) fn check_can_clear(&self) -> Result<(), String> {
+        let is_empty = self.chosen.is_empty() && self.comparison().is_none();
+        if is_empty { Err("No snapshot is chosen for a comparison.".to_owned()) } else { Ok(()) }
+    }
+
+    /// Takes back which snapshots are chosen, and ends the comparison (MEMPROF-040).
+    ///
+    /// # Errors
+    ///
+    /// Returns that there is nothing to clear.
+    pub(crate) fn clear_comparison(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
+        self.check_can_clear()?;
+        self.chosen.clear();
+        self.session_to_change()?.clear_comparison();
+        self.follow_session(context);
+        Ok(())
+    }
+
+    /// Returns the comparison of the session.
+    fn comparison(&self) -> Option<&MemoryComparison> {
+        self.session.as_ref()?.memory.comparison()
+    }
+
+    /// Returns the snapshot whose types and objects are shown.
+    pub(crate) const fn opened(&self) -> Option<MemorySnapshotId> {
+        self.opened
+    }
+
+    /// Returns the heap of the snapshot `id`.
+    ///
+    /// # Errors
+    ///
+    /// Returns that there is no such snapshot, or that it cannot be opened.
+    fn open_heap(&self, id: MemorySnapshotId) -> Result<KeptHeap, String> {
+        self.snapshot(id)?.heap().cloned().ok_or_else(|| sentence(&MemorySessionError::NotOpen))
+    }
+
+    /// Shows the types of the snapshot `id` (MEMPROF-030, MEMPROF-050).
+    ///
+    /// # Errors
+    ///
+    /// Returns that there is no such snapshot, or that it cannot be opened yet.
+    pub(crate) fn open_snapshot(&mut self, id: MemorySnapshotId, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let heap = self.open_heap(id)?;
+        if self.opened != Some(id) {
+            self.opened = Some(id);
+            self.tables.remove(&TableKind::Objects);
+            self.tables.insert(TableKind::Types, ShownTable::new(TableContent::Types(heap)));
+            self.arrange(TableKind::Types, context);
+        }
+        self.view = Some(TableKind::Types);
+        context.notify();
+        Ok(())
+    }
+
+    /// Shows the objects of the type in the row `row`, or in the selected one. In a comparison `side` says of which snapshot, and without it that is the newer
+    /// one that has any (MEMPROF-042, MEMPROF-052).
+    ///
+    /// # Errors
+    ///
+    /// Returns that the row is of no type, or that the snapshot has no objects of it.
+    pub(crate) fn open_type(&mut self, row: Option<&str>, side: Option<ComparisonSide>, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let table = self.table().ok_or("No table is in view.")?;
+        let key = match row {
+            Some(name) => RowKey::from_text(name).filter(|key| table.rows().position(*key).is_some()).ok_or_else(|| format!("The table has no row {name}."))?,
+            None => table.selected().ok_or("No type is selected.")?,
+        };
+        let (id, kind) = match (table.content(), key) {
+            (TableContent::Types(_), RowKey::Type(number)) => (self.opened.ok_or("No snapshot is open.")?, TypeNumber::new(number)),
+            (TableContent::Comparison { types, .. }, RowKey::Compared(number)) => {
+                let compared = types.get(to_place(number)).ok_or("The row is of no type.")?;
+                let comparison = self.comparison().ok_or("There is no comparison.")?;
+                let is_after = side.map_or(compared.after.object_count > 0, |chosen| chosen == ComparisonSide::After);
+                let (id, kind, total) = if is_after {
+                    (comparison.after(), compared.type_after, compared.after)
+                } else {
+                    (comparison.before(), compared.type_before, compared.before)
+                };
+                (id, kind.filter(|_| total.object_count > 0).ok_or("That snapshot has no objects of the type.")?)
+            }
+            _ => return Err("The row is of no type.".to_owned()),
+        };
+        let heap = self.open_heap(id)?;
+        self.open_snapshot(id, context)?;
+        self.tables.insert(TableKind::Objects, ShownTable::new(TableContent::Objects(heap, kind)));
+        self.view = Some(TableKind::Objects);
+        self.arrange(TableKind::Objects, context);
+        Ok(())
+    }
+
+    /// Checks that there is anything to show in the view `kind`.
+    ///
+    /// # Errors
+    ///
+    /// Returns what is missing.
+    pub(crate) fn check_can_show(&self, kind: TableKind) -> Result<(), String> {
+        let (is_there, missing) = match kind {
+            TableKind::Programs => (self.programs.is_some(), "No list of running programs is shown."),
+            TableKind::Types => (self.tables.contains_key(&kind), "No snapshot is open."),
+            TableKind::Objects => (self.tables.contains_key(&kind), "No type was opened."),
+            TableKind::Comparison => (self.comparison().is_some(), "No snapshots were compared."),
+        };
+        if is_there { Ok(()) } else { Err(missing.to_owned()) }
+    }
+
+    /// Shows the view `kind` as the user left it.
+    ///
+    /// # Errors
+    ///
+    /// Returns that there is nothing to show in it.
+    pub(crate) fn show(&mut self, kind: TableKind, context: &mut Context<'_, Self>) -> Result<(), String> {
+        self.check_can_show(kind)?;
+        self.view = Some(kind);
+        context.notify();
+        Ok(())
+    }
+
+    /// Returns the view that is shown.
+    pub(crate) const fn view(&self) -> Option<TableKind> {
+        self.view
+    }
+
+    /// Lets the document show what the session has now, after a snapshot, its retained sizes or a comparison came or went.
+    fn follow_session(&mut self, context: &mut Context<'_, Self>) {
+        let Some(session) = &self.session else { return };
+        let memory = &session.memory;
+        self.chosen.retain(|id| memory.snapshot(*id).is_some());
+        self.renaming = self.renaming.filter(|id| memory.snapshot(*id).is_some());
+        let heap = self.opened.and_then(|id| memory.snapshot(id)).and_then(MemorySnapshot::heap).cloned();
+        let comparison = memory.comparison();
+        let has_comparison = comparison.is_some();
+        let compared = comparison.and_then(|known| {
+            let MemoryComparisonState::Finished(types) = known.state() else { return None };
+            let heap_of = |id| memory.snapshot(id).and_then(MemorySnapshot::heap).cloned();
+            Some(TableContent::Comparison { before: heap_of(known.before())?, after: heap_of(known.after())?, types: Arc::clone(types) })
+        });
+        match (compared, self.tables.contains_key(&TableKind::Comparison)) {
+            (Some(finished), false) => {
+                self.tables.insert(TableKind::Comparison, ShownTable::new(finished));
+                self.arrange(TableKind::Comparison, context);
+            }
+            (None, true) => drop(self.tables.remove(&TableKind::Comparison)),
+            _ => {}
+        }
+        if let Some(known) = heap {
+            self.take_retained_sizes(&known, context);
+        } else {
+            self.opened = None;
+            self.tables.remove(&TableKind::Types);
+            self.tables.remove(&TableKind::Objects);
+        }
+        let is_gone = match self.view {
+            Some(TableKind::Comparison) => !has_comparison,
+            Some(kind) => !self.tables.contains_key(&kind),
+            None => false,
+        };
+        if is_gone {
+            self.view = self.opened.map(|_| TableKind::Types);
+        }
+        context.notify();
+    }
+
+    /// Gives the tables of the open snapshot its heap as it is now, `heap`, when that knows the retained sizes and they do not (MEMPROF-034).
+    fn take_retained_sizes(&mut self, heap: &KeptHeap, context: &mut Context<'_, Self>) {
+        if heap.type_retained_sizes().is_none() {
+            return;
+        }
+        for kind in [TableKind::Types, TableKind::Objects] {
+            let Some(table) = self.tables.get_mut(&kind) else { continue };
+            let (old, complete) = match table.content() {
+                TableContent::Types(old) => (old, TableContent::Types(heap.clone())),
+                TableContent::Objects(old, number) => (old, TableContent::Objects(heap.clone(), *number)),
+                TableContent::Programs(_) | TableContent::Comparison { .. } => continue,
+            };
+            if old.type_retained_sizes().is_none() {
+                table.set_content(complete);
+                self.arrange(kind, context);
+            }
+        }
+    }
+
+    /// Returns what the view shows, in one line (MEMPROF-003, MEMPROF-051).
+    pub(crate) fn line(&self) -> Option<String> {
+        self.session.as_ref()?;
+        let name = |id| self.snapshot(id).map_or_default(|known| known.name().to_owned());
+        Some(match (self.view, self.opened) {
+            (Some(TableKind::Types), Some(id)) => format!(
+                "All objects of {} by type. Retained Bytes is at least what would be freed if all objects of the type were gone: what several of them hold only together is not counted.",
+                name(id)
+            ),
+            (Some(TableKind::Objects), Some(id)) => format!("The objects of the type {} in {}.", self.opened_type().unwrap_or_default(), name(id)),
+            (Some(TableKind::Comparison), _) => {
+                let comparison = self.comparison()?;
+                let (before, after) = (name(comparison.before()), name(comparison.after()));
+                match comparison.state() {
+                    MemoryComparisonState::Working => format!("{before} and {after} are being compared..."),
+                    MemoryComparisonState::Finished(_) => format!("What has changed from {before} to {after}, by type."),
+                    MemoryComparisonState::Failed(error) => format!("{before} and {after} could not be compared. {}", sentence(error)),
+                }
+            }
+            _ if self.snapshots().is_empty() => "Take a snapshot to see which objects are in the memory of the program.".to_owned(),
+            _ => "Click the name of a snapshot to see its types, or check the boxes of two to compare them.".to_owned(),
+        })
+    }
+
+    /// Returns the name of the type whose objects are shown, with its namespaces.
+    fn opened_type(&self) -> Option<String> {
+        let TableContent::Objects(heap, kind) = self.tables.get(&TableKind::Objects)?.content() else { return None };
+        Some(TypeText::of(heap, *kind).full_name)
+    }
+
+    /// Returns what the view is about as state (MEMPROF-141).
+    fn subject_state(&self) -> Value {
+        match self.view {
+            Some(TableKind::Types) => json!({ "snapshot": self.opened.map(MemorySnapshotId::get) }),
+            Some(TableKind::Objects) => json!({ "snapshot": self.opened.map(MemorySnapshotId::get), "type": self.opened_type() }),
+            Some(TableKind::Comparison) => {
+                json!(self.comparison().map(|known| json!({ "before": known.before().get(), "after": known.after().get() })))
+            }
+            Some(TableKind::Programs) | None => Value::Null,
+        }
+    }
+
+    /// Returns the snapshots as state.
+    fn snapshots_state(&self) -> Value {
+        let snapshots = self.snapshots();
+        let states = snapshots.iter().enumerate().map(|(place, snapshot)| {
+            let marks = SnapshotMarks { is_chosen: self.is_chosen(snapshot.id()), is_renaming: self.renaming == Some(snapshot.id()) };
+            snapshot_state(snapshot, sizes_before(snapshots, place), marks)
+        });
+        states.collect()
+    }
+
+    /// Returns the comparison as state.
+    fn comparison_state(&self) -> Value {
+        let Some(comparison) = self.comparison() else { return Value::Null };
+        let (state, problem) = match comparison.state() {
+            MemoryComparisonState::Working => ("working", None),
+            MemoryComparisonState::Finished(_) => ("finished", None),
+            MemoryComparisonState::Failed(error) => ("failed", Some(sentence(error))),
+        };
+        json!({ "before": comparison.before().get(), "after": comparison.after().get(), "state": state, "problem": problem })
     }
 }
 
@@ -322,9 +773,12 @@ impl MemoryAnalysis {
             "programs": self.programs.as_ref().map(ProgramList::state),
             "session": self.session.as_ref().map(ProfiledSession::state),
             "takeSnapshot": refusal.map(|reason| json!({ "isEnabled": reason.is_none(), "reason": reason })),
-            "snapshots": [],
+            "snapshots": self.snapshots_state(),
+            "comparison": self.comparison_state(),
             "snapshotsShare": share_number(self.snapshots_share),
             "view": self.view.map(TableKind::name),
+            "subject": self.subject_state(),
+            "line": self.line(),
             "table": self.table().map(ShownTable::state),
         })
     }

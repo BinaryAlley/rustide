@@ -1,11 +1,13 @@
 //! What the list of a document shows of a table.
 
+use std::cmp::Ordering;
+
 use rustide_theme::ThemeMetrics;
-use rustide_user_interface::{ColumnListContent, ListCell};
+use rustide_user_interface::{CellTone, ColumnListContent, ListCell, ListRows as _};
 
 use crate::{
     table_kind::{TableColumn, TableKind},
-    table_rows::{CellValue, TableRows},
+    table_rows::{CellValue, RowKey, TableRows},
 };
 
 /// Returns the columns of a table of `kind`, as wide as `metrics` say, and what the list shows in them.
@@ -15,24 +17,35 @@ pub(crate) fn table_content(kind: TableKind, metrics: &ThemeMetrics) -> ColumnLi
         cells: |rows, position| rows.content().kind().columns().iter().map(|column| cell(rows, position, *column)).collect(),
         full_text: |rows, position, id| {
             let column = rows.content().kind().column(id)?;
-            match rows.value_at(position, column)? {
-                CellValue::Type(text) => Some(text.full_name.into()),
-
-                value => Some(value.text().into()),
-            }
+            let value = rows.value_at(position, column)?;
+            Some(if let CellValue::Type(text) = value { text.full_name.into() } else { value.text().into() })
         },
     }
+}
+
+/// Returns whether the number in `column` of the row at `position` opens the objects that it counts (MEMPROF-042).
+fn is_link(rows: &TableRows, position: usize, column: TableColumn) -> bool {
+    matches!(column, TableColumn::ObjectsBefore | TableColumn::ObjectsAfter) && matches!(rows.key_at(position), Some(RowKey::Compared(_)))
 }
 
 /// Returns the cell of the row at `position` in `column`.
 fn cell(rows: &TableRows, position: usize, column: TableColumn) -> ListCell {
     let Some(value) = rows.value_at(position, column) else { return ListCell::text("") };
     let shown = ListCell::text(&value.text()).with_matches(rows.matches_at(position, column));
-    match value {
+    match &value {
         CellValue::Type(text) if !text.namespace.is_empty() => shown.with_faded_ending(text.namespace_start()),
-        CellValue::Type(_) => shown,
         CellValue::Text(_) if matches!(column, TableColumn::Process | TableColumn::Address) => shown.aligned_right(),
-        CellValue::Text(_) => shown,
-        CellValue::Number(_) | CellValue::Difference(_) => shown.aligned_right(),
+        CellValue::Type(_) | CellValue::Text(_) => shown,
+        CellValue::Number(Some(count)) if *count > 0 && is_link(rows, position, column) => shown.aligned_right().linked(),
+        CellValue::Number(_) => shown.aligned_right(),
+        CellValue::Difference(difference) => {
+            // An arrow says it too, for whoever cannot tell the colors apart (DIAGTOOLS-082).
+            let (mark, tone) = match difference.cmp(&0) {
+                Ordering::Less => (" \u{2193}", CellTone::Shrunk),
+                Ordering::Equal => ("", CellTone::Usual),
+                Ordering::Greater => (" \u{2191}", CellTone::Grown),
+            };
+            ListCell::text(&format!("{}{mark}", value.text())).aligned_right().with_tone(tone)
+        }
     }
 }

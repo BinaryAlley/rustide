@@ -35,8 +35,6 @@ pub(crate) struct ProfiledSession {
     pub(crate) _news: Task<()>,
     /// The task that looks whether the program has ended, when no debugger tells it (MEMPROF-028).
     pub(crate) watching: Option<Task<()>>,
-    /// The task that shows how far the work on a snapshot is, while there is one.
-    pub(crate) following: Option<Task<()>>,
 }
 
 impl ProfiledSession {
