@@ -5,7 +5,10 @@ use std::{collections::BTreeSet, fs};
 
 use gpui::App;
 use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome};
-use rustide_user_interface::{CommandDispatcher, OPEN_SOLUTIONS, RecentSolutions};
+use rustide_user_interface::{
+    CommandDispatcher, OPEN_SOLUTIONS, RecentSolutions,
+    fixtures::{switch_agent_permissions_on, switch_mcp},
+};
 use rustide_workspace::{RecentSolutionChange, RecentSolutionsFile};
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -23,6 +26,9 @@ const WORKING_COMMANDS: [&str; 2] = [OPEN_PROJECT_SOLUTION, OPEN_RECENT_SOLUTION
 
 /// The commands that will put another solution, or a folder, in the place of the open one once they are implemented.
 const PLANNED_COMMANDS: [&str; 4] = ["file.new-project", "file.open-folder", "file.open-workspace", "file.open-web-site"];
+
+/// Those of them of which nobody has decided what they may do for an agent.
+const UNDECIDED_COMMANDS: [&str; 1] = ["file.new-project"];
 
 /// The states in which there is a session (DEBUGRUN-076).
 const SESSION_STATES: [&str; 3] = ["starting", "running", "paused"];
@@ -69,6 +75,11 @@ impl Caller {
         let CommandOutcome::Failed { message } = outcome else { return false };
         message.contains(BEING_DEBUGGED) || (self == Self::AgentWithoutPermissions && message.contains(OPEN_SOLUTIONS.name))
     }
+}
+
+/// Returns whether `outcome` is the refusal of a command of which nobody has decided what it may do for an agent (MCPOPTIONS-064).
+fn is_refused_as_undecided(outcome: &CommandOutcome) -> bool {
+    matches!(outcome, CommandOutcome::Failed { message } if message.contains("not decided yet"))
 }
 
 /// Writes the other solution beside the open one and puts it at the top of the recent solutions. Returns the folder that keeps their list.
@@ -183,8 +194,8 @@ fn opening_commands_when_there_is_a_session_should_fail_for_everybody_and_change
 }
 
 /// Covers DEBUGRUN-080 with AGENTS.md rule 30: the commands that will put something else in the place of the open solution do not get around the session
-/// either. As long as one is not implemented it says so; from then on it says that a program is being debugged. Either way nothing is opened or created and
-/// the session goes on.
+/// either. As long as one is not implemented it says so to a person; from then on it says that a program is being debugged. An agent is refused what nobody
+/// has decided yet, whatever is turned on for it (MCPOPTIONS-064). Either way nothing is opened or created and the session goes on.
 #[test]
 fn planned_commands_when_there_is_a_session_should_never_open_or_create_anything() {
     for state in SESSION_STATES {
@@ -199,7 +210,11 @@ fn planned_commands_when_there_is_a_session_should_never_open_or_create_anything
 
                 // Assert
                 let is_refused_without_permission = caller == Caller::AgentWithoutPermissions && matches!(outcome, CommandOutcome::Failed { .. });
-                let is_honest = matches!(outcome, CommandOutcome::NotImplemented { .. }) || caller.is_told_why(&outcome) || is_refused_without_permission;
+                let is_honest = if caller != Caller::Person && UNDECIDED_COMMANDS.contains(&id) {
+                    is_refused_as_undecided(&outcome)
+                } else {
+                    matches!(outcome, CommandOutcome::NotImplemented { .. }) || caller.is_told_why(&outcome) || is_refused_without_permission
+                };
                 assert!(is_honest, "{state}, {caller:?}, {id}: {outcome:?}");
                 assert_eq!(everything(&debugging, asked_of_debugger(program.as_ref()).len()), before, "{state}, {caller:?}, {id}");
             }
@@ -220,6 +235,11 @@ fn opening_commands_when_the_session_has_ended_should_open_the_other_solution() 
             let has_ended = debugging.wait_for_session("stopped");
             let disabled: Vec<&str> = WORKING_COMMANDS.into_iter().filter(|id| !debugging.shell.is_enabled(id)).collect();
             let (name, id, arguments) = attempts(&debugging).into_iter().nth(attempt).expect("there are three attempts");
+            // The permission has to be on also when the solution is read, which is after the command (MCPOPTIONS-066).
+            debugging.shell.context.update(|app| {
+                switch_mcp(app, true);
+                switch_agent_permissions_on(app, &[OPEN_SOLUTIONS.name]);
+            });
 
             // Act
             let outcome = caller.run(&debugging, id, &arguments);

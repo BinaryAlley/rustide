@@ -272,6 +272,7 @@ fn restart_when_an_agent_runs_it_should_need_run_programs() {
     let command = debugging.shell.context.read(|app| CommandDispatcher::command(app, CommandId::new(RESTART))).expect("the command is registered");
     let without = debugging.run_as_agent(RESTART);
     let after_refusal = debugging.look();
+    debugging.let_agents_run_programs();
     let allowed = debugging.run_as_allowed_agent(RESTART);
     let _next_program = debugging.finish_start(&allowed).expect("the start goes on");
     let is_running = debugging.wait_for_session("running");

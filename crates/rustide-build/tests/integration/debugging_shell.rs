@@ -10,7 +10,10 @@ use rustide_debug_adapter::{
     fixtures::{FakeDebugAdapter, FakeDebuggedProgram},
 };
 use rustide_host_protocol::BuildOutcome;
-use rustide_user_interface::{CommandDispatcher, RUN_PROGRAMS};
+use rustide_user_interface::{
+    CommandDispatcher, RUN_PROGRAMS,
+    fixtures::{switch_agent_permissions_on, switch_mcp},
+};
 use serde_json::{Value, json};
 
 use crate::{
@@ -230,6 +233,15 @@ impl DebuggingShell {
         let outcome = self.shell.context.update(|app| CommandDispatcher::run_for(app, CommandOrigin::Agent(None), run));
         self.shell.context.run_until_parked();
         outcome
+    }
+
+    /// Switches MCP and Run Programs on, as the user does in the options window, so that they stay on for what a command of an agent leaves for later: a
+    /// program starts only when its agent may still run programs then (MCPOPTIONS-066).
+    pub(crate) fn let_agents_run_programs(&self) {
+        self.shell.context.update(|app| {
+            switch_mcp(app, true);
+            switch_agent_permissions_on(app, &[RUN_PROGRAMS.name]);
+        });
     }
 
     /// Runs the command `id` as an agent does for whom the user has turned Run Programs on, and lets what it started settle.

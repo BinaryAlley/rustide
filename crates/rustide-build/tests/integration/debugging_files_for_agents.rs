@@ -169,6 +169,7 @@ fn pause_when_an_agent_started_the_program_should_not_open_a_file_that_is_closed
     for place in ClosedPlace::ALL {
         // Arrange
         let files = FileShell::new(place).expect("the shell can be set up");
+        files.debugging.let_agents_run_programs();
         files.lead_to(&files.closed);
 
         // Act
@@ -193,6 +194,7 @@ fn pause_when_a_step_without_a_session_started_the_program_should_open_a_closed_
             for (origin, is_for_a_person) in [(AGENT, false), (CommandOrigin::User, true)] {
                 // Arrange
                 let files = FileShell::new(place).expect("the shell can be set up");
+                files.debugging.let_agents_run_programs();
                 files.lead_to(&files.closed);
 
                 // Act
@@ -220,6 +222,7 @@ fn pause_when_an_agent_let_its_program_go_on_should_not_open_a_file_that_is_clos
         for (command, pause_reason) in [(STEP_OVER, "step"), (CONTINUE, "breakpoint")] {
             // Arrange
             let files = FileShell::new(place).expect("the shell can be set up");
+            files.debugging.let_agents_run_programs();
             files.lead_to(&files.ordinary);
             let program = files.start_for(AGENT).expect("the program pauses");
             let is_ordinary_open = files.wait_until_open(ORDINARY_FILE);
@@ -248,6 +251,7 @@ fn pause_when_a_connection_started_the_program_should_open_a_file_only_in_the_fo
     for has_folder in [true, false] {
         // Arrange
         let files = FileShell::new(ClosedPlace::Outside).expect("the shell can be set up");
+        files.debugging.let_agents_run_programs();
         let connection = AgentConnectionId::new(7);
         let given = if has_folder { files.closed.parent().map(PathBuf::from) } else { Some(files.debugging.shell.path_of("Zeta")) };
         let folder = FolderPlace::new(given.expect("the file is in a folder")).follow();

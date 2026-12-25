@@ -10,7 +10,9 @@ use std::{
 use gpui::{AppContext as _, TestAppContext};
 use rustide_commands::{AgentConnectionId, CommandArguments, CommandId, CommandOrigin, CommandOutcome};
 use rustide_user_interface::{
-    ANSWER_QUESTION, ClosedFolder, ClosedFolders, CommandDispatcher, DocumentEntry, Question, QuestionService, SolutionService, StatusMessage, UndoDirection,
+    ANSWER_QUESTION, ClosedFolder, ClosedFolders, CommandDispatcher, DocumentEntry, OPEN_SOLUTIONS, Question, QuestionService, SolutionService, StatusMessage,
+    UndoDirection,
+    fixtures::{switch_agent_permissions_on, switch_mcp},
 };
 use rustide_workspace::HostLaunchOptions;
 use serde_json::json;
@@ -157,6 +159,10 @@ fn open_when_an_agent_opens_a_solution_should_look_first_whether_it_is_closed() 
         let shell = FileCommandShell::new().expect("the shell can be set up");
         let context = &shell.context;
         let folder = tempfile::tempdir().expect("a temporary folder can be created");
+        context.update(|app| {
+            switch_mcp(app, true);
+            switch_agent_permissions_on(app, &[OPEN_SOLUTIONS.name]);
+        });
         // The solution that the person opened lets the agent use the folder (MCPOPTIONS-059). The agent opens the other one in a service of its own.
         shell.open_solution_in(folder.path()).expect("the solution can be written");
         let path = folder.path().join("Other.slnx");

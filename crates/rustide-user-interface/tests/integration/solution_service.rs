@@ -14,7 +14,10 @@ use std::{
 use gpui::{AppContext as _, Entity, Subscription, TestAppContext, TestDispatcher};
 use rustide_commands::{AgentConnectionId, CommandOrigin};
 use rustide_host_protocol::{EvaluationCompletion, MessageFromHost, MessageToHost, OpenWorkspaceResponse, WorkspaceClosedNotification};
-use rustide_user_interface::{CommandDispatcher, LanguageHost, LanguageKnowledge, SolutionService, StatusMessage, fixtures::expect_other_threads};
+use rustide_user_interface::{
+    CommandDispatcher, LanguageHost, LanguageKnowledge, OPEN_SOLUTIONS, SolutionService, StatusMessage,
+    fixtures::{expect_other_threads, switch_agent_permissions_on, switch_mcp},
+};
 use rustide_workspace::{
     HostLaunchOptions, NodeKind, ProjectState, SolutionTree,
     fixtures::{FakeLanguageHost, FakeSolutionLoad},
@@ -55,6 +58,10 @@ fn is_opened_by_agent_when_a_person_or_an_agent_opened_the_solution_should_say_w
         let shell = FileCommandShell::new().expect("the shell can be set up");
         let context = &shell.context;
         let folder = tempfile::tempdir().expect("a temporary folder can be created");
+        context.update(|app| {
+            switch_mcp(app, true);
+            switch_agent_permissions_on(app, &[OPEN_SOLUTIONS.name]);
+        });
         // The solution that the person opened lets the agent use the folder (MCPOPTIONS-059). The other one is opened in a service of its own.
         shell.open_solution_in(folder.path()).expect("the solution can be written");
         let path = folder.path().join("Other.slnx");

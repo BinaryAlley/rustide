@@ -121,6 +121,7 @@ fn session_commands_when_an_agent_runs_them_in_a_session_of_the_user_should_leav
 fn start_when_an_agent_runs_it_with_the_permission_should_build_and_start_under_the_debugger() {
     // Arrange
     let debugging = DebuggingShell::new().expect("the shell can be set up");
+    debugging.let_agents_run_programs();
 
     // Act
     let outcome = debugging.run_as_allowed_agent(START);
@@ -141,6 +142,7 @@ fn start_when_an_agent_runs_it_with_the_permission_should_build_and_start_under_
 fn step_over_when_an_agent_runs_it_with_the_permission_and_without_a_session_should_start_one_that_pauses() {
     // Arrange
     let debugging = DebuggingShell::new().expect("the shell can be set up");
+    debugging.let_agents_run_programs();
 
     // Act
     let outcome = debugging.run_as_allowed_agent(STEP_OVER);

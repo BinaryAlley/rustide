@@ -50,6 +50,7 @@ fn paused_session_of_an_agent() -> Result<(DebuggingShell, FakeDebuggedProgram),
     fake_adapter.refuse("next", "not now");
     let debugging = DebuggingShell::with_debugger(fake_adapter)?;
     debugging.shell.context.update(register_text_editor).map_err(|error| error.to_string())?;
+    debugging.let_agents_run_programs();
     let starting = run_for(&debugging, AGENT, START);
     let program = debugging.finish_start(&starting)?;
     if !debugging.wait_for_session("running") {

@@ -119,6 +119,7 @@ fn pause_when_an_agent_started_and_stepped_the_program_should_open_no_file_that_
         let vault = folder.join(FILE_NAME);
         fs::write(&vault, SOURCE).expect("the source file can be written");
         debugging.fake_adapter.set_frames(vec![frame_at(&vault.to_string_lossy(), SEVENTH)]);
+        debugging.let_agents_run_programs();
         let is_closed_file = |path: &String| path.ends_with(FILE_NAME);
 
         // Act
