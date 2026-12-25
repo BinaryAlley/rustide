@@ -215,5 +215,6 @@ captures named are kept in `plan/inspiration/observer-2026-12-23/`.
     2026-12-25-03-35-18.png (the type of `int`), 2026-12-25-03-34-20.png (no symbol).
     *Differs from GODEF-005*, in which the status bar says that no implementation was found, for a symbol without
     implementations and for a place without a symbol. *Differs from GODEF-011* in the words of a member's row: `override`
-    and the accessors `{ get; }` are shown. Default until it is decided: for a symbol declared in source that nothing
-    implements, go to its declaration; for a place without a symbol, keep the message in the status bar and open no window.
+    and the accessors `{ get; }` are shown. **Decided 2026-12-25:** for a symbol declared in source that nothing implements,
+    overrides or derives from, Go To Implementation goes to its declaration and says nothing, which replaces GODEF-005 there; for a place
+    without a symbol the message in the status bar stays and no window opens.

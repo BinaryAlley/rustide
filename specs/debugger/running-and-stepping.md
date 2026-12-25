@@ -830,5 +830,5 @@ arrangement of windows during the session was the operator's. The captures named
       Force Run To Cursor, Unwind Exception to This Frame (the last three dimmed on the newest frame) — Breakpoint ▸ —
       Hexadecimal Display, Show External Code, Show Frame Status, Include Calls To/From Other Threads (checked) — Show
       Module Names, Show Parameter Types, Show Parameter Names (all checked), Show Parameter Values, Show Line Numbers
-      and Show Byte Offsets (both checked). The spec has no requirement about this menu. Default until it is decided: Copy,
-      Select All, Switch To Frame and Show External Code work, the others are left out.
+      and Show Byte Offsets (both checked). **Decided 2026-12-25:** Rustide's menu has Copy, Select All, Switch To
+      Frame and Show External Code, with a separator before each of the last two; the others are left out.

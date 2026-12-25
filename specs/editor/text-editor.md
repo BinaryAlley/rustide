@@ -579,6 +579,10 @@ given at 100% by dividing by 0.9, marked "about"; the fourth round's captures at
   Line/Col, Selections, Insert/Overwrite, Tab/Space and Line endings, which the user can turn off (options page, "Show
   editing context in the editor"). What clicking the indentation and line ending items does is open (question 11).
   *Answered (capture, fourth round):* clicking either item opens a small menu: EDITOR-118 and EDITOR-119.
+- **EDITOR-142** — **Box and several carets** (observed 2026-12-25, question 39). While the selection is a rectangle, also one that is no
+  character wide, the bar shows "BOX" between the caret position (EDITOR-046) and the indentation item (EDITOR-047), and with several
+  carets that are no rectangle "MULTI", as plain text without a border. The other items move to the left for it. The caret position is
+  that of the main caret. An agent reads which of the two it is in the state of the editor.
 - **EDITOR-118** — **Indentation menu**: clicking the indentation item ("SPC" or "TAB", EDITOR-047) opens a menu with
   two items, "Spaces" and "Tabs", with a check mark before the one the document uses (capture, fourth round: "Spaces"
   checked while the item reads "SPC"). Choosing the other item makes the document indent with it from then on: Tab
@@ -1368,5 +1372,4 @@ captured item. Single-pixel samples as above.
     The rectangle was one because the option for box selection of the advanced options seems to be on in the observed
     settings; without it Shift+Alt and the arrow keys set carets (public documentation,
     https://learn.microsoft.com/en-us/visualstudio/ide/finding-and-replacing-text), and "MULTI" is then to be expected
-    (inferred). Default until it is decided: Rustide shows "BOX" and "MULTI" in the same place. A count such as "Sel: 12"
-    would be an addition of ours, not something to match.
+    (inferred). EDITOR-142 says what Rustide shows.
