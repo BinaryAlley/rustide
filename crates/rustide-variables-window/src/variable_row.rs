@@ -3,6 +3,7 @@
 use std::{borrow::Cow, sync::Arc};
 
 use rustide_debug_adapter::DebuggedVariable;
+use rustide_workspace::characters_in_one_line;
 
 use crate::{hexadecimal::in_hexadecimal, node_numbers::NodeId, variable_column::VariableColumn};
 
@@ -70,7 +71,15 @@ impl VariableRow {
         Self { key, level, content: RowContent::Sentence(sentence), is_changed: false, is_dimmed: false, is_expanded: None }
     }
 
-    /// Returns the whole text of the row in `column`, with whole numbers in hexadecimal if `is_hexadecimal` says so (VARIABLES-066).
+    /// Returns the first `count` characters of the row in `column` as the windows and the states show them: in one line, and names and types without the marks
+    /// that turn the direction of writing, with which a program could make them look like others (VARIABLES-067).
+    pub(crate) fn shown_text(&self, column: VariableColumn, is_hexadecimal: bool, count: usize) -> String {
+        let keeps_direction_marks = column == VariableColumn::Value;
+        let text = self.text(column, is_hexadecimal);
+        characters_in_one_line(&text).filter(|character| keeps_direction_marks || !turns_direction(*character)).take(count).collect()
+    }
+
+    /// Returns the whole text of the row in `column` as the debugger told it, with whole numbers in hexadecimal if `is_hexadecimal` says so (VARIABLES-066).
     pub(crate) fn text(&self, column: VariableColumn, is_hexadecimal: bool) -> Cow<'_, str> {
         match (&self.content, column) {
             (RowContent::Variable(variable), VariableColumn::Name) => Cow::Borrowed(&variable.name),
@@ -83,4 +92,9 @@ impl VariableRow {
             (RowContent::Sentence(_), VariableColumn::Value | VariableColumn::Type) => Cow::Borrowed(""),
         }
     }
+}
+
+/// Returns whether `character` turns the direction of the writing around it.
+const fn turns_direction(character: char) -> bool {
+    matches!(character, '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 }

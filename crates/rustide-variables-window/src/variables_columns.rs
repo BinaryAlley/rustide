@@ -9,6 +9,10 @@ use crate::{
     variable_rows::VariableRows,
 };
 
+/// The most characters of a text that a cell is given. It is more than a cell lays out, so that the cell still says that there are more, and so little that a
+/// text of a megabyte is as quick to draw as any other.
+const MOST_CHARACTERS_OF_A_CELL: usize = 2_000;
+
 /// Returns the columns, as wide as `metrics` say, and what the list shows in them.
 pub(crate) fn variables_content(metrics: &ThemeMetrics) -> ColumnListContent<VariableRows> {
     let list_column = |column: VariableColumn| ListColumn {
@@ -26,7 +30,7 @@ pub(crate) fn variables_content(metrics: &ThemeMetrics) -> ColumnListContent<Var
         cells: |rows, position| rows.row(position).map_or_default(|row| VariableColumn::ALL.map(|column| cell(row, column, rows.is_hexadecimal())).to_vec()),
         full_text: |rows, position, id| {
             let column = VariableColumn::ALL.into_iter().find(|column| column.id() == id)?;
-            Some(rows.row(position)?.text(column, rows.is_hexadecimal()).into_owned().into())
+            Some(rows.row(position)?.shown_text(column, rows.is_hexadecimal(), usize::MAX).into())
         },
     }
 }
@@ -40,7 +44,7 @@ fn cell(row: &VariableRow, column: VariableColumn, is_hexadecimal: bool) -> List
         (false, true) => CellTone::Changed,
         (false, false) => CellTone::Usual,
     };
-    let shown = ListCell::text(&row.text(column, is_hexadecimal)).with_tone(tone);
+    let shown = ListCell::text(&row.shown_text(column, is_hexadecimal, MOST_CHARACTERS_OF_A_CELL)).with_tone(tone);
     if column != VariableColumn::Name {
         return shown;
     }

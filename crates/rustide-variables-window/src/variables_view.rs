@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 
 use rustide_user_interface::ListSelection;
+use rustide_workspace::characters_in_one_line;
 
 use crate::{
     node_numbers::NodeId,
@@ -34,16 +35,25 @@ impl VariablesView {
         VariableRowKey::from_text(text).and_then(|key| self.rows.row_of(key)).ok_or_else(|| format!("There is no row with the id \"{text}\"."))
     }
 
-    /// Returns the selected variables as text, a line for each in the order of the list, with what they say in `columns` separated by tabs (VARIABLES-067).
+    /// Returns the selected variables as text, a line for each in the order of the list, with what they say in `columns` separated by tabs. A line break, a tab
+    /// or another control character inside of what they say is a space there. One column of a single variable is given as it is (VARIABLES-067).
     ///
     /// # Errors
     ///
     /// Returns that none is selected.
     pub(crate) fn selected_text(&self, columns: &[VariableColumn]) -> Result<String, String> {
         let positions = self.selection.positions(&self.rows);
-        let line = |row: &VariableRow| columns.iter().map(|column| row.text(*column, self.rows.is_hexadecimal())).collect::<Vec<_>>().join("\t");
-        let selected = positions.into_iter().filter_map(|position| self.rows.row(position)).filter(|row| matches!(row.content, RowContent::Variable(_)));
-        let lines: Vec<String> = selected.map(line).collect();
-        if lines.is_empty() { Err("No variable is selected.".to_owned()) } else { Ok(lines.join("\n")) }
+        let is_variable = |row: &&VariableRow| matches!(row.content, RowContent::Variable(_));
+        let selected: Vec<&VariableRow> = positions.into_iter().filter_map(|position| self.rows.row(position)).filter(is_variable).collect();
+        let is_hexadecimal = self.rows.is_hexadecimal();
+        match (selected.as_slice(), columns) {
+            ([], _) => Err("No variable is selected.".to_owned()),
+            ([row], [column]) => Ok(row.text(*column, is_hexadecimal).into_owned()),
+            (_, _) => {
+                let cell = |row: &VariableRow, column: &VariableColumn| characters_in_one_line(&row.text(*column, is_hexadecimal)).collect::<String>();
+                let line = |row: &&VariableRow| columns.iter().map(|column| cell(row, column)).collect::<Vec<String>>().join("\t");
+                Ok(selected.iter().map(line).collect::<Vec<String>>().join("\n"))
+            }
+        }
     }
 }

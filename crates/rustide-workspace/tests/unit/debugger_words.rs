@@ -1,6 +1,6 @@
 //! Unit tests for the words of a debugger in Rustide's own text (DEBUGRUN-083).
 
-use super::in_one_line;
+use super::{characters_in_one_line, in_one_line};
 
 /// Covers DEBUGRUN-083: each line break, of which a carriage return with a line feed is one, and every other control character is one space; all else stays.
 #[test]
@@ -32,4 +32,17 @@ fn in_one_line_when_the_words_are_long_should_keep_the_first_of_them() {
         // Assert
         assert_eq!(line.chars().count(), expected_count);
     }
+}
+
+/// Covers VARIABLES-067: the characters are those of the same line, however long the words are.
+#[test]
+fn characters_in_one_line_when_the_words_are_long_should_give_all_of_them() {
+    // Arrange
+    let words = "a\r\nb\t".repeat(10_000);
+
+    // Act
+    let line: String = characters_in_one_line(&words).collect();
+
+    // Assert
+    assert_eq!(line, "a b ".repeat(10_000));
 }

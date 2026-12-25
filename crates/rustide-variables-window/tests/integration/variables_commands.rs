@@ -3,7 +3,7 @@
 use rustide_commands::CommandOutcome;
 use serde_json::{Value, json};
 
-use crate::variables_shell::{AUTOS, LOCALS, VariablesShell, plain, with_members};
+use crate::variables_shell::{AUTOS, LOCALS, VariablesShell, plain, text_in, with_members};
 
 /// The names and the values of a command's arguments.
 type Arguments<'text> = &'text [(&'text str, &'text str)];
@@ -31,6 +31,71 @@ fn copy_when_rows_are_selected_should_put_them_on_the_clipboard_in_their_order()
     assert_eq!(copied, (CommandOutcome::Completed, "a\t1\tint\nc\t3\tint".to_owned()));
     assert_eq!(value, (CommandOutcome::Completed, long));
     assert_eq!(selected, ["a", "b", "c"]);
+}
+
+/// Covers VARIABLES-067: Copy makes a space of every line break, tab and other control character, so that each row is one line with three columns. Copy Value
+/// gives one value as it is, and of several each in one line.
+#[test]
+fn copy_when_texts_have_control_characters_should_put_each_row_in_one_line() {
+    // Arrange
+    let value = "\"one\r\ntwo\tthree\u{2028}four\u{1b}\"";
+    let hostile = plain("price\t0\r\ntotal", value, "int\nstring");
+    let (shell, _program) = VariablesShell::paused_with(vec![hostile, plain("b", "2\n3", "int")]).expect("the program pauses");
+    let first = shell.rows(LOCALS).first().map_or_default(|row| text_in(row, "id"));
+
+    // Act
+    shell.run("variables.select-row", &[("row", &first)]);
+    shell.run("variables.copy", &[]);
+    let row = shell.clipboard();
+    shell.run("variables.copy-value", &[]);
+    let single = shell.clipboard();
+    shell.run("variables.select-all", &[]);
+    shell.run("variables.copy-value", &[]);
+    let several = shell.clipboard();
+
+    // Assert
+    assert_eq!(row, "price 0 total\t\"one two three four \"\tint string");
+    assert_eq!(single, value);
+    assert_eq!(several, "\"one two three four \"\n2 3");
+}
+
+/// Covers VARIABLES-067: rows and states show control characters as spaces, and leave marks that turn the direction of writing out of names and types. Both are
+/// text of the program that a value keeps.
+#[test]
+fn state_when_texts_have_control_characters_should_show_each_in_one_line() {
+    // Arrange
+    let hostile = plain("pri\u{202e}ce\r\n\u{200f}total\0", "a\tb\u{202e}c\u{85}", "in\u{2066}t\n\u{61c}[]");
+
+    // Act
+    let (shell, _program) = VariablesShell::paused_with(vec![hostile]).expect("the program pauses");
+
+    // Assert
+    let shown: Vec<[String; 3]> = shell.rows(LOCALS).iter().map(|row| ["name", "value", "type"].map(|field| text_in(row, field))).collect();
+    assert_eq!(shown, [["price total ", "a b\u{202e}c ", "int []"].map(str::to_owned)]);
+}
+
+/// Covers LONGSTATE-012 with VARIABLES-070: rows that are too long for one answer are given in several, and one that is too long by itself is cut off there,
+/// but not where a person copies it.
+#[test]
+fn state_when_a_row_is_too_long_for_an_answer_should_give_it_cut_off() {
+    // Arrange
+    let long = "a".repeat(5 * 1024 * 1024);
+    let (shell, _program) =
+        VariablesShell::paused_with(vec![plain("first", "1", "int"), plain("long", &long, "string"), plain("last", "3", "int")]).expect("the program pauses");
+
+    // Act
+    let answers = [0, 1, 2].map(|start| shell.part(LOCALS, start, 10));
+
+    // Assert
+    let names = |answer: &Value| answer.get("rows").and_then(Value::as_array).map_or_default(|rows| rows.iter().map(|row| text_in(row, "name")).collect());
+    let named: [Vec<String>; 3] = answers.each_ref().map(names);
+    assert_eq!(named, [vec!["first".to_owned()], vec!["long".to_owned()], vec!["last".to_owned()]]);
+    assert_eq!(answers.each_ref().map(|answer| answer.pointer("/rows/0/isCutOff").cloned()), [None, Some(json!(true)), None]);
+    assert!(answers.iter().all(|answer| answer.get("rowCount") == Some(&json!(3)) && answer.to_string().len() < long.len()));
+    let id = answers.get(1).and_then(|answer| answer.pointer("/rows/0")).map_or_default(|row| text_in(row, "id"));
+    shell.run("variables.select-row", &[("row", &id)]);
+    shell.run("variables.copy-value", &[]);
+    assert!(shell.clipboard() == long, "a value is copied whole");
 }
 
 /// Covers VARIABLES-066 and VARIABLES-068: Hexadecimal Display changes how numbers are shown and copied, marks nothing as changed, and is kept.

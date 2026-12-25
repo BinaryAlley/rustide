@@ -262,7 +262,7 @@ fn row_state(view: &VariablesView, position: usize) -> Option<Value> {
     state.insert("id".to_owned(), json!(row.key.to_text()));
     state.insert("level".to_owned(), json!(row.level));
     for column in VariableColumn::ALL {
-        state.insert(column.id().to_owned(), json!(row.text(column, view.rows.is_hexadecimal())));
+        state.insert(column.id().to_owned(), Value::String(row.shown_text(column, view.rows.is_hexadecimal(), usize::MAX)));
     }
     state.insert("isChanged".to_owned(), json!(row.is_changed));
     state.insert("isDimmed".to_owned(), json!(row.is_dimmed));
