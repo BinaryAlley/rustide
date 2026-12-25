@@ -38,10 +38,10 @@ struct GateState {
 /// Which files something that an agent does changes.
 #[derive(Debug, Clone, Default)]
 pub struct AgentChange {
-    /// The files, under every name that is known for them.
-    paths: Vec<PathBuf>,
-    /// Whether nobody knows beforehand which files change, so that every file counts.
-    is_everything: bool,
+    /// The files, under every name that is known for them, unless the change counts always.
+    files: PathSet,
+    /// Whether the change counts for every evaluation: a file is among it that the build takes by its name, or nobody knows beforehand which files change.
+    counts_always: bool,
 }
 
 /// Something that an agent writes at the moment ([`EvaluationGate::begin_writing`]). Dropping it says that the write has ended.
@@ -69,27 +69,33 @@ pub struct EvaluationClearance {
 impl AgentChange {
     /// Returns the change of the files at `paths`.
     pub fn of_files(paths: impl IntoIterator<Item = PathBuf>) -> Self {
-        Self { paths: paths.into_iter().collect(), is_everything: false }
+        let mut files = PathSet::default();
+        for path in paths {
+            if is_build_file(&path) {
+                return Self::of_unknown_files();
+            }
+            files.extend([path]);
+        }
+        Self { files, counts_always: false }
     }
 
     /// Returns the change of files that nobody knows beforehand, such as by a checkout.
-    pub const fn of_unknown_files() -> Self {
-        Self { paths: Vec::new(), is_everything: true }
+    pub fn of_unknown_files() -> Self {
+        Self { files: PathSet::default(), counts_always: true }
     }
 
     /// Adds what `other` changes.
     fn extend(&mut self, other: Self) {
-        self.is_everything |= other.is_everything;
-        for path in other.paths {
-            if !self.paths.contains(&path) {
-                self.paths.push(path);
-            }
+        if self.counts_always || other.counts_always {
+            *self = Self::of_unknown_files();
+        } else {
+            self.files.append(other.files);
         }
     }
 
     /// Returns whether an evaluation that read `inputs` can give something else after the change. When they are not known, every file counts.
     fn matters_for(&self, inputs: Option<&PathSet>) -> bool {
-        self.is_everything || self.paths.iter().any(|path| is_build_file(path) || inputs.is_none_or(|known| known.contains(path)))
+        self.counts_always || inputs.map_or_else(|| !self.files.is_empty(), |known| self.files.intersects(known))
     }
 }
 
@@ -157,7 +163,7 @@ impl EvaluationGate {
             }
             EvaluationWork::Load | EvaluationWork::Build | EvaluationWork::Run => {
                 // The files that MSBuild takes by itself count also while no project is known.
-                changes.any(|change| change.matters_for(Some(&PathSet::default())) || state.inputs.values().any(|inputs| change.matters_for(inputs.as_ref())))
+                changes.any(|change| change.counts_always || state.inputs.values().any(|inputs| change.matters_for(inputs.as_ref())))
             }
         }
     }

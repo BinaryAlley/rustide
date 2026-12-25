@@ -1,8 +1,8 @@
 //! The [`PathMap`] type.
 
-use std::{collections::HashMap, ffi::OsStr, mem, path::Path, sync::Arc};
+use std::{collections::HashMap, mem, path::Path, sync::Arc};
 
-use crate::is_same_path;
+use crate::{is_same_path, path_destination::part_key};
 
 /// Values by paths that are written plainly ([`crate::plain_path`]), in which another spelling of a path counts as that path ([`is_same_path`]). It finds one
 /// among many without comparing it with each, and never looks at the disk.
@@ -11,17 +11,35 @@ use crate::is_same_path;
 /// opened with.
 #[derive(Debug, Clone)]
 pub struct PathMap<Value> {
-    /// The paths as they were written first, with their values, by the lower case of their last names. Paths that are the same always have that in common.
+    /// The paths as they were written first, with their values, by what [`path_key`] returns for them. It has the whole path in it, because a solution can
+    /// have thousands of files with the same name.
     entries: HashMap<String, Vec<(Arc<Path>, Value)>>,
+    /// How many paths there are.
+    count: usize,
 }
 
 impl<Value> PathMap<Value> {
+    /// Returns whether there is no path.
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// Returns how many paths there are.
+    pub const fn len(&self) -> usize {
+        self.count
+    }
+
+    /// Returns the paths as they were written first, in no particular order.
+    pub fn paths(&self) -> impl Iterator<Item = &Path> {
+        self.entries.values().flatten().map(|(path, _)| path.as_ref())
+    }
+
     /// Returns the value of `path`, however it is spelled.
     pub fn get(&self, path: &Path) -> Option<&Value> {
         if self.entries.is_empty() {
             return None;
         }
-        self.entries.get(&name_key(path))?.iter().find(|(known, _)| is_same_path(known, path)).map(|(_, value)| value)
+        self.entries.get(&path_key(path))?.iter().find(|(known, _)| is_same_path(known, path)).map(|(_, value)| value)
     }
 
     /// Returns the value of `path`, however it is spelled, to change it.
@@ -29,7 +47,7 @@ impl<Value> PathMap<Value> {
         if self.entries.is_empty() {
             return None;
         }
-        self.entries.get_mut(&name_key(path))?.iter_mut().find(|(known, _)| is_same_path(known, path)).map(|(_, value)| value)
+        self.entries.get_mut(&path_key(path))?.iter_mut().find(|(known, _)| is_same_path(known, path)).map(|(_, value)| value)
     }
 
     /// Returns whether there is a value for `path`, however it is spelled.
@@ -42,40 +60,49 @@ impl<Value> PathMap<Value> {
         if let Some(known) = self.get_mut(path) {
             return Some(mem::replace(known, value));
         }
-        self.entries.entry(name_key(path)).or_default().push((Arc::from(path), value));
+        self.entries.entry(path_key(path)).or_default().push((Arc::from(path), value));
+        self.count += 1;
         None
     }
 
     /// Takes the value of `path` out, however it is spelled.
     pub fn remove(&mut self, path: &Path) -> Option<Value> {
-        let key = name_key(path);
-        let same_name = self.entries.get_mut(&key)?;
-        let index = same_name.iter().position(|(known, _)| is_same_path(known, path))?;
-        let (_, value) = same_name.swap_remove(index);
-        if same_name.is_empty() {
+        let key = path_key(path);
+        let same_key = self.entries.get_mut(&key)?;
+        let index = same_key.iter().position(|(known, _)| is_same_path(known, path))?;
+        let (_, value) = same_key.swap_remove(index);
+        if same_key.is_empty() {
             self.entries.remove(&key);
         }
+        self.count -= 1;
         Some(value)
     }
 
     /// Keeps only the values for which `should_keep` holds, which gets each path as it was written first.
     pub fn retain(&mut self, mut should_keep: impl FnMut(&Path, &mut Value) -> bool) {
-        self.entries.retain(|_, same_name| {
-            same_name.retain_mut(|(path, value)| should_keep(path, value));
-            !same_name.is_empty()
+        self.entries.retain(|_, same_key| {
+            same_key.retain_mut(|(path, value)| should_keep(path, value));
+            !same_key.is_empty()
         });
+        self.count = self.entries.values().map(Vec::len).sum();
     }
 }
 
 impl<Value> Default for PathMap<Value> {
     fn default() -> Self {
-        Self { entries: HashMap::new() }
+        Self { entries: HashMap::new(), count: 0 }
     }
 }
 
-/// Returns the last name of `path` with each character in lower case by itself, as [`is_same_path`] compares them.
-fn name_key(path: &Path) -> String {
-    path.file_name().map_or_default(OsStr::to_string_lossy).chars().flat_map(char::to_lowercase).collect()
+/// Returns what `path` has in common with every other spelling of it, as [`is_same_path`] compares them. Other paths have it in common only when they have
+/// names that are not text.
+fn path_key(path: &Path) -> String {
+    let mut key = String::new();
+    for part in path.components() {
+        key.push_str(&part_key(part));
+        key.push('/');
+    }
+    key
 }
 
 #[cfg(test)]

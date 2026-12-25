@@ -27,6 +27,58 @@ fn get_when_paths_are_spelled_differently_should_agree_with_is_same_path() {
 }
 
 #[test]
+fn get_when_drives_shares_and_separators_are_written_differently_should_agree_with_is_same_path() {
+    let paths = [
+        r"C:\work\Order.cs",
+        r"c:/work/Order.cs",
+        r"\\?\C:\work\Order.cs",
+        r"D:\work\Order.cs",
+        r"\\server\share\Order.cs",
+        r"\\SERVER\Share\Order.cs",
+        r"\\?\UNC\server\share\Order.cs",
+        r"\work\Order.cs",
+        "work/Order.cs",
+        "workOrder.cs",
+        "Order.cs",
+        "",
+    ];
+    for known in paths {
+        // Arrange
+        let mut map = PathMap::default();
+        map.insert(Path::new(known), 1);
+
+        for asked in paths {
+            // Act
+            let is_known = map.contains(Path::new(asked));
+
+            // Assert
+            assert_eq!(is_known, is_same_path(Path::new(known), Path::new(asked)), "case: {known} and {asked}");
+        }
+    }
+}
+
+#[test]
+fn paths_when_a_path_was_inserted_under_two_spellings_should_give_the_first_one_once() {
+    // Arrange
+    let (first, second, other) = (Path::new("/work/Order.cs"), Path::new("/WORK/order.cs"), Path::new("/other/Order.cs"));
+    let mut map = PathMap::default();
+    let is_empty_before = map.is_empty();
+
+    // Act
+    for path in [first, second, other] {
+        map.insert(path, ());
+    }
+
+    // Assert
+    let mut paths: Vec<&Path> = map.paths().collect();
+    paths.sort_unstable();
+    let mut expected = if is_same_path(first, second) { vec![first, other] } else { vec![first, second, other] };
+    expected.sort_unstable();
+    assert_eq!((is_empty_before, map.is_empty(), map.len()), (true, false, expected.len()));
+    assert_eq!(paths, expected);
+}
+
+#[test]
 fn insert_when_the_path_has_a_value_should_replace_only_that() {
     // Arrange
     let (first, second) = (Path::new("/work/Order.cs"), Path::new("/other/Order.cs"));
@@ -54,7 +106,7 @@ fn remove_when_another_path_has_the_same_name_should_take_out_only_the_one() {
 
     // Assert
     assert_eq!(removed, [Some(1), None, None]);
-    assert_eq!((map.get(first), map.get(second)), (None, Some(&2)));
+    assert_eq!((map.get(first), map.get(second), map.len()), (None, Some(&2), 1));
 }
 
 #[test]
@@ -73,5 +125,5 @@ fn retain_when_called_should_keep_what_is_wanted_and_let_values_change() {
 
     // Assert
     let values = ["/work/Order.cs", "/other/Order.cs", "/work/Basket.cs"].map(|path| map.get(Path::new(path)).copied());
-    assert_eq!(values, [Some(10), None, Some(30)]);
+    assert_eq!((values, map.len()), ([Some(10), None, Some(30)], 2));
 }

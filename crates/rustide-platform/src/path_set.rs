@@ -1,6 +1,9 @@
 //! The [`PathSet`] type.
 
-use std::path::{Path, PathBuf};
+use std::{
+    mem,
+    path::{Path, PathBuf},
+};
 
 use crate::PathMap;
 
@@ -16,6 +19,32 @@ impl PathSet {
     /// Returns whether `path`, however it is spelled, is in the set.
     pub fn contains(&self, path: &Path) -> bool {
         self.paths.contains(path)
+    }
+
+    /// Returns whether there is no path in the set.
+    pub fn is_empty(&self) -> bool {
+        self.paths.is_empty()
+    }
+
+    /// Returns how many paths are in the set. Two spellings of one path count once.
+    pub fn len(&self) -> usize {
+        self.paths.len()
+    }
+
+    /// Returns whether a path is in both sets. It looks up each path of the smaller one in the other.
+    pub fn intersects(&self, other: &Self) -> bool {
+        let (small, large) = if self.len() <= other.len() { (self, other) } else { (other, self) };
+        small.paths.paths().any(|path| large.contains(path))
+    }
+
+    /// Adds the paths of `other`. It looks up each path of the smaller set in the other one, so many small sets can be added to a large one.
+    pub fn append(&mut self, mut other: Self) {
+        if self.len() < other.len() {
+            mem::swap(self, &mut other);
+        }
+        for path in other.paths.paths() {
+            self.paths.insert(path, ());
+        }
     }
 }
 

@@ -2,6 +2,8 @@
 
 use std::path::{Path, PathBuf};
 
+use rustide_platform::is_same_path;
+
 use crate::{AgentChange, EvaluationCause, EvaluationGate, EvaluationRefusal, EvaluationWork};
 
 /// The project that the tests ask about.
@@ -88,6 +90,59 @@ fn decide_when_an_agent_has_written_another_file_should_go_by_what_the_project_w
         // Assert
         let refusals = [EvaluationWork::Project(PathBuf::from(PROJECT)), EvaluationWork::Build].map(|work| gate.decide(RUNNER, work).is_err());
         assert_eq!(refusals, [is_refused; 2], "case: {name}");
+    }
+}
+
+/// Covers MCPOPTIONS-061: a file that an agent writes twice, under two spellings, is noted once where both name the same file, and counts under every spelling
+/// of it that a project was made from.
+#[test]
+fn begin_writing_when_a_file_is_written_twice_under_two_spellings_should_note_it_once() {
+    // Arrange
+    let (first, second) = ("Shop/App/Shared.xml", "SHOP/app/shared.XML");
+    let is_same = is_same_path(Path::new(first), Path::new(second));
+    let gates = [first, second].map(|input| gate_with(Some(&[input])));
+
+    // Act
+    for gate in &gates {
+        write(gate, first);
+        write(gate, first);
+    }
+    let after_one_spelling = gates.each_ref().map(|gate| gate.decide(RUNNER, EvaluationWork::Build).is_err());
+    for gate in &gates {
+        write(gate, second);
+    }
+
+    // Assert
+    let after_both = gates.each_ref().map(|gate| gate.decide(RUNNER, EvaluationWork::Build).is_err());
+    assert_eq!((after_one_spelling, after_both), ([true, is_same], [true, true]));
+    let noted = gates.each_ref().map(|gate| gate.0.lock().written.files.len());
+    assert_eq!(noted, [if is_same { 1 } else { 2 }; 2]);
+}
+
+/// Covers MCPOPTIONS-061: a build file among many others that no project reads counts, whichever of them came first and in whichever write it was.
+#[test]
+fn decide_when_a_build_file_is_among_many_others_should_refuse_wherever_it_is() {
+    let others = || (0..100).map(|index| PathBuf::from(format!("Shop/App/Folder{index}/Same.cs")));
+    let build_file = || [PathBuf::from("Shop/Directory.Build.targets")];
+    let cases = [
+        ("no build file", vec![others().collect::<Vec<_>>()], false),
+        ("first", vec![build_file().into_iter().chain(others()).collect()], true),
+        ("last", vec![others().chain(build_file()).collect()], true),
+        ("in an earlier write", vec![build_file().to_vec(), others().collect()], true),
+        ("in a later write", vec![others().collect(), build_file().to_vec()], true),
+    ];
+    for (name, writes, is_refused) in cases {
+        // Arrange
+        let gate = gate_with(Some(&["Shop/App/App.csproj"]));
+
+        // Act
+        for paths in writes {
+            drop(gate.begin_writing(AgentChange::of_files(paths)));
+        }
+
+        // Assert
+        let refusals = every_work().map(|work| gate.decide(EvaluationCause::Rustide, work).is_err());
+        assert_eq!(refusals, [is_refused; 4], "case: {name}");
     }
 }
 
