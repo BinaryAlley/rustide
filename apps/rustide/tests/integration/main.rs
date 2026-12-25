@@ -68,6 +68,7 @@ mod options_and_feature_dialogs;
 mod options_focus_and_dialogs;
 mod options_tree;
 mod output_window;
+mod outside_programs;
 mod path_dialogs;
 mod peek_definition;
 mod peek_definition_for_agents;
