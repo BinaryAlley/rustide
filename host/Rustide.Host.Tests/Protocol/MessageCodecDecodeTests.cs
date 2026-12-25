@@ -139,6 +139,47 @@ public sealed class MessageCodecDecodeTests
         Assert.Equal(["C:/a.cs", "C:/Café.cs"], notification.Paths);
     }
 
+    /// <summary>Covers DIAG-044: up to a thousand paths, none among them, are read as they are, also those that can be no path.</summary>
+    [Fact]
+    public void DecodeMessageToHost_WhenLineIsSourceFilesChangedNotification_ShouldReturnTheNotification()
+    {
+        // Arrange
+        string[][] cases = [["C:/a.cs", "C:/Caf\u00E9.cs"], [], ["", "a.cs", "\0", "a.cs"], [.. Enumerable.Range(0, 1_000).Select(number => $"C:/File{number}.cs")]];
+        foreach (string[] paths in cases)
+        {
+            // Act
+            IMessageToHost message = MessageCodec.DecodeMessageToHost(ChangedFilesLine(paths));
+
+            // Assert
+            Assert.Equal(paths, Assert.IsType<SourceFilesChangedNotification>(message).Paths);
+        }
+    }
+
+    /// <summary>Covers DIAG-044: too many paths, a null among them, an unknown field and a missing one make the message invalid, and what is wrong is named.</summary>
+    [Fact]
+    public void DecodeMessageToHost_WhenAMessageAboutChangedFilesBreaksTheRules_ShouldThrow()
+    {
+        // Arrange
+        (string Line, string Named)[] cases =
+        [
+            (ChangedFilesLine([.. Enumerable.Range(0, 1_001).Select(number => $"C:/File{number}.cs")]), "`paths`"),
+            ("""{"type":"sourceFilesChangedNotification","body":{"paths":["C:/a.cs",null]}}""", "`paths`"),
+            ("""{"type":"sourceFilesChangedNotification","body":{"paths":[],"extra":1}}""", "extra"),
+            ("""{"type":"sourceFilesChangedNotification","body":{}}""", "paths"),
+            ("""{"type":"sourceFilesChangedNotification","body":{"paths":null}}""", "paths"),
+        ];
+        foreach ((string line, string named) in cases)
+        {
+            // Act
+            InvalidMessageException exception = Assert.Throws<InvalidMessageException>(() => MessageCodec.DecodeMessageToHost(line));
+
+            // Assert
+            Assert.Contains(named, exception.Message, StringComparison.Ordinal);
+        }
+    }
+
+    private static string ChangedFilesLine(string[] paths) => JsonSerializer.Serialize(new { type = "sourceFilesChangedNotification", body = new { paths } });
+
     [Fact]
     public void DecodeMessageToHost_WhenAnAddedSourceFileIsNull_ShouldThrow()
     {

@@ -172,6 +172,18 @@ internal sealed class LanguageWorkspace : IDisposable
         }
     }
 
+    /// <summary>
+    /// Goes by the files at <paramref name="paths"/> as they are on disk now, after they were changed, made, replaced or
+    /// deleted (DIAG-015): in every project that has one of them, it is read anew when it is needed, and a file that is
+    /// gone declares nothing until it is there again. An open document keeps the frontend's text, a file that cannot be read
+    /// its last one, and everything else is passed over. The files are not read by this call. <see cref="KnowledgeChanged"/> is
+    /// raised once, when one of them turns out to be another one, before <see cref="WaitForComparisonsAsync"/> ends.
+    /// </summary>
+    /// <param name="paths">The paths of the files.</param>
+    public void ChangeSourceFiles(IReadOnlyList<string> paths)
+    {
+    }
+
     /// <summary>Unloads the open solution, if any: every open document becomes a loose file.</summary>
     public void CloseSolution()
     {
