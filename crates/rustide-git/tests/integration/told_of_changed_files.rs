@@ -3,6 +3,7 @@
 
 use std::{collections::BTreeSet, fs, io, thread};
 
+use parking_lot::Mutex;
 use rustide_git::fixtures::TestRepository;
 use rustide_text::{TextSnapshot, TextVersion};
 use rustide_user_interface::{LanguageHost, StateRegistry, fixtures::expect_other_threads};
@@ -309,18 +310,25 @@ fn run_case(case: &OperationCase) -> (BTreeSet<String>, BTreeSet<String>, BTreeS
 #[test]
 fn operation_when_it_changes_files_should_tell_the_language_host_of_each() {
     // Act
-    let results: Vec<_> = thread::scope(|scope| {
-        let runs: Vec<_> =
-            CHANGING.chunks(CASES_IN_A_ROW).map(|cases| scope.spawn(|| cases.iter().map(|case| (case, run_case(case))).collect::<Vec<_>>())).collect();
-        runs.into_iter().flat_map(|run| run.join().expect("no case fails before it is looked at")).collect()
+    let results = Mutex::new(Vec::new());
+    thread::scope(|scope| {
+        for cases in CHANGING.chunks(CASES_IN_A_ROW) {
+            let ended = &results;
+            scope.spawn(move || {
+                for case in cases {
+                    let result = run_case(case);
+                    ended.lock().push((case.name, result));
+                }
+            });
+        }
     });
 
     // Assert
     let mut wrong = Vec::new();
-    for (case, (expected, changed, told)) in results {
-        assert_eq!(changed, expected, "{}: the command did something else than the test is about", case.name);
+    for (name, (expected, changed, told)) in results.into_inner() {
+        assert_eq!(changed, expected, "{name}: the command did something else than the test is about");
         if told != expected {
-            wrong.push((case.name, told));
+            wrong.push((name, told));
         }
     }
     assert!(wrong.is_empty(), "the host was told something else than the files that were changed: {wrong:#?}");

@@ -43,15 +43,15 @@ public sealed class MessageCodecEncodeTests
         Assert.Equal("""{"type":"hostReadyNotification","body":{"protocolVersion":1}}""" + "\n", line);
     }
 
-    /// <summary>Covers FINDREF-024 to FINDREF-027: the host announces protocol version 19, which finds references.</summary>
+    /// <summary>Covers DIAG-044: the host announces protocol version 20, which tells of files that were changed on disk.</summary>
     [Fact]
-    public void EncodeLine_WhenTheHostAnnouncesItsProtocolVersion_ShouldWriteVersion19()
+    public void EncodeLine_WhenTheHostAnnouncesItsProtocolVersion_ShouldWriteVersion20()
     {
         // Act
         string line = Encode(new HostReadyNotification(ProtocolVersion.Current));
 
         // Assert
-        Assert.Equal("""{"type":"hostReadyNotification","body":{"protocolVersion":19}}""" + "\n", line);
+        Assert.Equal("""{"type":"hostReadyNotification","body":{"protocolVersion":20}}""" + "\n", line);
     }
 
     [Fact]

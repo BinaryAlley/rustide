@@ -13,13 +13,13 @@ public sealed class TestMessageCodecTests
 {
     /// <summary>Covers TESTEXP-120 and FORMAT-019.</summary>
     [Fact]
-    public void EncodeLine_WhenTheHostAnnouncesItsProtocolVersion_ShouldWriteVersion19()
+    public void EncodeLine_WhenTheHostAnnouncesItsProtocolVersion_ShouldWriteVersion20()
     {
         // Act
         string line = Encode(new HostReadyNotification(ProtocolVersion.Current));
 
         // Assert
-        Assert.Equal("""{"type":"hostReadyNotification","body":{"protocolVersion":19}}""" + "\n", line);
+        Assert.Equal("""{"type":"hostReadyNotification","body":{"protocolVersion":20}}""" + "\n", line);
     }
 
     /// <summary>Covers TESTEXP-121.</summary>
