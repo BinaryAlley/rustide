@@ -37,6 +37,7 @@ mod solution_load;
 mod solution_saves;
 mod solution_state_folder;
 mod solution_state_lock;
+mod standstill;
 mod state_file_name;
 mod unfinished_saves;
 mod window_layout_file;

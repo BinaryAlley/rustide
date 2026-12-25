@@ -390,7 +390,7 @@ pub use context_menu_key::is_context_menu_key;
 pub use corner_box::CornerBox;
 pub use debug_phase::DebugPhase;
 pub use debug_progress::DebugProgress;
-pub use debug_service::DebugService;
+pub use debug_service::{DebugService, ProcessorClock};
 pub use debug_start::{DebugStart, DebuggerStarter};
 pub use debugged_module::DebuggedModule;
 pub use debugged_program_event::DebuggedProgramEvent;

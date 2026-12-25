@@ -18,4 +18,8 @@ pub struct DebugSessionStep {
     /// [`crate::DebugSession::show_held_output`] when [`crate::HELD_OUTPUT_PATIENCE`] has passed without another step that names the category
     /// (DEBUGRUN-006).
     pub held_output: Option<OutputCategory>,
+    /// Whether somebody has to look whether the program stands still because of the debugger. Whoever owns the session calls
+    /// [`crate::DebugSession::look_for_standstill`] once [`crate::STANDSTILL_LOOK_INTERVAL`] has passed. A later step that says so begins the time anew
+    /// (DEBUGRUN-130).
+    pub should_look_for_standstill: bool,
 }

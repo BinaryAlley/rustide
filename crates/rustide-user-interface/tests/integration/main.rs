@@ -133,6 +133,7 @@ mod solution_service;
 mod solution_service_added_items;
 mod solution_state;
 mod stage2_sweep;
+mod standstill;
 mod starting_commands;
 mod statement_highlighting;
 mod status_bar_groups;

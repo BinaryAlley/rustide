@@ -74,6 +74,9 @@ pub enum DebugSessionEvent {
     },
     /// The debugger reported something in a message that was nested too deeply to be read, so it was left out.
     DeepMessageLeftOut,
+    /// The program was found to stand still because of the debugger, or to run after all: [`crate::DebugSession::is_standing_still`] says which
+    /// (DEBUGRUN-130). When it pauses or ends, only [`Self::StateChanged`] tells so.
+    StandstillChanged,
     /// The debugger refused to do what a command asked for. The session goes on as it was.
     CommandRefused {
         /// What was not done and why, as a sentence with the debugger's own words.

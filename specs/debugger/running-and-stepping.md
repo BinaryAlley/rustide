@@ -212,6 +212,22 @@ The stages are shared by the three specs of this folder.
   exit code (inferred).
 - **DEBUGRUN-024** (stage 1) — **Break All** pauses the running program (public documentation); the next statement may
   then be in code without a source, which a page in a tab says instead of showing source (inferred).
+- **DEBUGRUN-130** (stage 1) — **A program that stands still because of the debugger** (decision, 2026-12-25). When Break All
+  meets something that the program reports at that moment, such as an exception, the pinned debugger can stop the program
+  twice and let it go once (measured 2026-12-25). After the next Continue it says that the program runs, but the program
+  stands still for good. Rustide notices that and says so.
+  - **When it looks:** once the debugger was asked for a Break All, after each Continue and each step, also one that Rustide
+    takes by itself at a breakpoint (BREAKPOINT-082). Every 200 ms it asks for the newest call of one thread. A program that
+    runs has no calls that can be listed, so the first refusal shows that it runs. Then Rustide asks no more, until the next
+    Break All. It looks no longer either when the program pauses or the session ends. Without a Break All it never asks.
+  - **When it says so:** after 20 answers in a row, while the program has used no processor time and the debugger has reported
+    nothing of it. With anything of the two the count begins anew. A program that waits, sleeps or is slow refuses, so it is
+    never called stuck. When the processor time of the program is not known, Rustide does not ask and says nothing.
+  - **What it says:** one sentence of our own in the status bar, and as a warning in the Output source "Debug"
+    (DEBUGRUN-025). It names the project and the two ways out, Restart (DEBUGRUN-124) and Stop Debugging (DEBUGRUN-022),
+    which work as always. Nothing is ended by itself. It is said once for each time that the program stands still.
+  - **When it was wrong:** Rustide goes on looking. When the program turns out to run after all, both places say so.
+  - The state `debug.session` tells it as `isStandingStill` (DEBUGRUN-076).
 - **DEBUGRUN-025** (stage 1) — **Output** has a source "Debug" that gets what the debugger reports: loaded modules,
   ended threads, exceptions, messages of breakpoints (observed, except the messages). It is chosen when a session starts
   (observed). The source is there from the first session on: until then Rustide has no output of this name, and nothing
@@ -816,8 +832,8 @@ The stages are shared by the three specs of this folder.
   |---|---|
   | no session, and none before | `state` |
   | no session, after one | `state`, `lastEnd` |
-  | `starting` or `running` | `state`, `startNumber`, `project`, `name`, `pauseCount`, and once the debugger told them `processId` and `processName` |
-  | `paused` | those of `running`, and `pauseReason`, `pausedThread` when the debugger named the thread, `pauseText` when the debugger says more |
+  | `starting` or `running` | `state`, `startNumber`, `project`, `name`, `pauseCount`, and once the debugger told them `processId` and `processName`; `isStandingStill`, which is true, only while the program runs in the words of the debugger and stands still (DEBUGRUN-130) |
+  | `paused` | those of `running` without `isStandingStill`, and `pauseReason`, `pausedThread` when the debugger named the thread, `pauseText` when the debugger says more |
 
   `startNumber` is the number of the session's start in `debug.starts`, `project` the path of the project file that
   was started, and `name` the project's name. `pauseCount` says how often this session has paused so far: it is there

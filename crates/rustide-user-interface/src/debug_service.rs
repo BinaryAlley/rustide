@@ -5,6 +5,7 @@ use std::{
     fmt,
     path::{Path, PathBuf},
     rc::Rc,
+    sync::Arc,
     time::Duration,
 };
 
@@ -14,10 +15,11 @@ use rustide_debug_adapter::{
     ANSWER_TIME_LIMIT, CallFrame, CallFrameId, DebugAdapterClient, DebugAdapterEvent, ExceptionBreaks, OutputCategory, PauseReason, SourceFile,
     ThrownException, VariableSetId, has_symbols,
 };
-use rustide_platform::{PathDestination, can_be_local_file};
+use rustide_platform::{PathDestination, ProcessMeter, can_be_local_file};
 use rustide_workspace::{
     BreakpointBinding, BreakpointPart, DebugAnswer, DebugSession, DebugSessionEnd, DebugSessionError, DebugSessionEvent, DebugSessionState, DebugSessionStep,
-    DebugStepKind, HELD_OUTPUT_PATIENCE, LineBreakpoint, OutputEntry, OutputLimits, OutputLineKind, OutputText, PausedFrames, RunDestination, in_one_line,
+    DebugStepKind, HELD_OUTPUT_PATIENCE, LineBreakpoint, OutputEntry, OutputLimits, OutputLineKind, OutputText, PausedFrames, RunDestination,
+    STANDSTILL_LOOK_INTERVAL, in_one_line,
 };
 use serde_json::{Map, Value, json};
 
@@ -33,6 +35,9 @@ const DEBUG_OUTPUT: &str = "Debug";
 /// The longest time that an exiting Rustide gives the service. Ending the debugger takes none of it: the processes are ended by force, and a Rustide
 /// that exits does not wait until they are gone (DEBUGRUN-029).
 const ENDING_PATIENCE: Duration = Duration::from_secs(1);
+
+/// Tells how much processor time the process with a number has used, or `None` when that is not known. It is asked away from the user interface thread.
+pub type ProcessorClock = Arc<dyn Fn(u32) -> Option<Duration> + Send + Sync>;
 
 /// The application's debug service.
 struct MainDebug(Entity<DebugService>);
@@ -90,6 +95,8 @@ impl Global for MainDebug {}
 /// - [`DebugService::thrown_exception`] tells the exception that the program is paused at, or why the debugger did not tell it, and the observers hear of it. A
 ///   feature that has something to tell at the statement of the pause gives it with [`DebugService::set_pause_note`]. Whoever marks that statement puts the
 ///   note there. It belongs to the pause and is gone with it (DEBUGRUN-060).
+/// - The debugger can say that the program runs while it holds the program for good. After a Break All the service finds that out in the background, and tells
+///   it in the status bar, in the output "Debug" and in the state. The session goes on until somebody ends it (DEBUGRUN-130).
 ///
 /// The service registers no command. The commands of a session belong to the feature that starts programs, which runs them through this service
 /// (DEBUGRUN-075).
@@ -106,6 +113,8 @@ pub struct DebugService {
     last_end: Option<Value>,
     /// The start whose session or debugger ended last, with how far it had come.
     last_outcome: Option<(u64, DebugProgress)>,
+    /// Tells how much processor time the debugged program has used (DEBUGRUN-130).
+    processor_clock: ProcessorClock,
     /// Ends the debugger when Rustide ends.
     _quit: Subscription,
 }
@@ -117,6 +126,8 @@ struct DebugRun {
     _following: Task<()>,
     /// For each category that has written text without a line end lately, what shows it when nothing follows (DEBUGRUN-006).
     held_output: Vec<(OutputCategory, Task<()>)>,
+    /// What looks next whether the program stands still, once somebody has to (DEBUGRUN-130).
+    standstill_look: Option<Task<()>>,
     /// The number of the start.
     number: u64,
     /// The project file of the project that was started.
@@ -167,7 +178,16 @@ impl DebugService {
                 this.end_everything(quit_context);
                 async {}
             });
-            Self { output: None, last_written_in: None, run: None, exception_breaks: None, last_end: None, last_outcome: None, _quit: quit }
+            Self {
+                output: None,
+                last_written_in: None,
+                run: None,
+                exception_breaks: None,
+                last_end: None,
+                last_outcome: None,
+                processor_clock: Arc::new(processor_time_of),
+                _quit: quit,
+            }
         });
         app.set_global(MainDebug(service.clone()));
         // The output comes with the first session, and the user can switch its permission on before (DEBUGRUN-082).
@@ -407,6 +427,7 @@ impl DebugService {
         self.run = Some(DebugRun {
             _following: following,
             held_output: Vec::new(),
+            standstill_look: None,
             number,
             project,
             name,
@@ -542,6 +563,11 @@ impl DebugService {
         self.apply(number, step, context);
     }
 
+    /// Makes `clock` tell the processor time of the debugged programs from now on, in place of the operating system (DEBUGRUN-130).
+    pub fn set_processor_clock(&mut self, clock: ProcessorClock) {
+        self.processor_clock = clock;
+    }
+
     /// Says `text` about the session as a warning: in the status bar, which agents read without a permission, and in the output "Debug".
     pub fn warn(&self, text: String, context: &mut Context<'_, Self>) {
         StatusMessage::set(context, text.clone());
@@ -558,7 +584,7 @@ impl DebugService {
         StateRegistry::register(
             app,
             "debug.session",
-            "The debugging session: its state (stopped, starting, running or paused). While there is a session: the number of its start in debug.starts, the path and the name of the project, how often the program has paused, and the program's process once the debugger told it. While paused: the reason (step, breakpoint, exception, break or entry), the thread, and what the debugger says about the pause, which can be the message of an exception: while it is kept from AI agents, withheld says so instead and names the permission that the user can switch on. Without a session: how the last one ended (exited, with the exit code unless an unhandled exception ended the program and the debugger did not tell its code, stopped, or debuggerFailed with the reason).",
+            "The debugging session: its state (stopped, starting, running or paused). While there is a session: the number of its start in debug.starts, the path and the name of the project, how often the program has paused, and the program's process once the debugger told it. While running: isStandingStill, which is there and true only when the debugger says that the program runs but holds it still for good, so that only restarting or stopping helps. While paused: the reason (step, breakpoint, exception, break or entry), the thread, and what the debugger says about the pause, which can be the message of an exception: while it is kept from AI agents, withheld says so instead and names the permission that the user can switch on. Without a session: how the last one ended (exited, with the exit code unless an unhandled exception ended the program and the debugger did not tell its code, stopped, or debuggerFailed with the reason).",
             Rc::new(move |reader_app| service.read(reader_app).state(reader_app)),
         )
     }
@@ -650,6 +676,9 @@ impl DebugService {
         if let Some(category) = step.held_output {
             self.wait_for_rest_of_line(number, category, context);
         }
+        if step.should_look_for_standstill {
+            self.wait_to_look_for_standstill(number, context);
+        }
         let mut has_changed = false;
         for event in step.events {
             has_changed |= self.take_session_event(event, context);
@@ -713,6 +742,44 @@ impl DebugService {
         run.held_output.push((category, waiting));
     }
 
+    /// Looks after a while whether the program of the start `number` stands still because of the debugger. The program's processor time is read in the
+    /// background. A wait that began earlier ends (DEBUGRUN-130).
+    fn wait_to_look_for_standstill(&mut self, number: u64, context: &Context<'_, Self>) {
+        let Some(run) = self.run.as_mut().filter(|run| run.number == number) else { return };
+        run.standstill_look = Some(context.spawn(async move |service, task_context| {
+            task_context.background_executor().timer(STANDSTILL_LOOK_INTERVAL).await;
+            let reading = service.update(task_context, |this, update_context| {
+                let clock = Arc::clone(&this.processor_clock);
+                let process_id = this.session().and_then(DebugSession::process_id);
+                update_context.background_spawn(async move { process_id.and_then(|id| clock(id)) })
+            });
+            let Ok(reading) = reading else { return };
+            let processor_time = reading.await;
+            let looking = service.update(task_context, |this, update_context| {
+                let Some(looked_at) = this.run.as_mut().filter(|current| current.number == number) else { return };
+                let step = looked_at.session.look_for_standstill(processor_time);
+                this.apply(number, step, update_context);
+            });
+            if looking.is_err() {
+                tracing::debug!("a program was to be looked at after Rustide had let go of the debugging session");
+            }
+        }));
+    }
+
+    /// Tells the user that the program stands still because of the debugger and what helps, or that it runs after all (DEBUGRUN-130).
+    fn tell_standstill(&self, context: &mut Context<'_, Self>) {
+        let Some(run) = &self.run else { return };
+        let name = &run.name;
+        if run.session.is_standing_still() {
+            let ways_out = "Restart starts it anew, and Stop Debugging ends it.";
+            self.warn(format!("{name} was let run on but stands still, because the debugger does not let it go. {ways_out}"), context);
+        } else {
+            let text = format!("{name} does not stand still any more.");
+            StatusMessage::set(context, text.clone());
+            self.write(OutputLineKind::BuildMessage, text);
+        }
+    }
+
     /// Takes `event` of the session: writes to the output what it reports, and returns whether what the service tells its observers may have changed.
     fn take_session_event(&mut self, event: DebugSessionEvent, context: &mut Context<'_, Self>) -> bool {
         match event {
@@ -740,6 +807,10 @@ impl DebugService {
             }
             DebugSessionEvent::ExceptionChanged => {
                 self.write_exception();
+                return true;
+            }
+            DebugSessionEvent::StandstillChanged => {
+                self.tell_standstill(context);
                 return true;
             }
             DebugSessionEvent::CommandRefused { reason } => StatusMessage::set(context, reason),
@@ -857,6 +928,7 @@ impl DebugService {
         state.insert("pauseCount".to_owned(), json!(session.pause_count()));
         state.extend(session.process_id().map(|process_id| ("processId".to_owned(), json!(process_id))));
         state.extend(session.process_name().map(|process_name| ("processName".to_owned(), json!(process_name))));
+        state.extend(session.is_standing_still().then(|| ("isStandingStill".to_owned(), json!(true))));
         if let DebugSessionState::Paused { reason, thread_id, text } = session.state() {
             state.insert("pauseReason".to_owned(), json!(pause_reason_name(*reason)));
             state.extend(thread_id.map(|paused_thread| ("pausedThread".to_owned(), json!(paused_thread.get()))));
@@ -935,6 +1007,12 @@ impl DebugRun {
         };
         ToldEnd { progress, kind, status: line.clone(), output: line }
     }
+}
+
+/// Returns how much processor time the operating system says that the process `process_id` has used; `None` when it does not say or the process has ended.
+fn processor_time_of(process_id: u32) -> Option<Duration> {
+    let usage = ProcessMeter::open(process_id).and_then(|meter| meter.read()).ok().flatten()?;
+    Some(usage.processor_time)
 }
 
 /// Returns `place` as the session is told it: by the line of the program that is debugged.

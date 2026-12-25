@@ -2861,8 +2861,8 @@ fn resume_when_the_calls_of_the_stopped_program_are_searched_should_be_asked_at_
     }
 }
 
-/// Covers DEBUGRUN-129 with BREAKPOINT-081: calls that look like those of a text are searched for at an exception only. At a breakpoint they are the ones that a
-/// command waits for, so the hit counts and the program runs on after the first answer.
+/// Covers DEBUGRUN-129 with BREAKPOINT-081: calls that look like those of a text are searched for at an exception only. At a breakpoint they are the ones that
+/// a command waits for, so the hit counts and the program runs on after the first answer.
 #[test]
 fn resume_when_the_calls_at_a_breakpoint_look_like_those_of_a_text_should_wait_for_one_answer() {
     // Arrange

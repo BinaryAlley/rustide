@@ -25,6 +25,7 @@ use crate::{
     pause_watch::PauseWatch,
     pending_debug_answer::{AnswerPurpose, DebugAnswer},
     replaced_calls::{CallSearch, ReplacedCalls},
+    standstill_watch::StandstillWatch,
     step_goal::{StepCourse, StepGoal},
     unfinished_output::UnfinishedOutput,
 };
@@ -42,12 +43,16 @@ pub const KNOWN_MODULE_LIMIT: usize = 10_000;
 /// How long text without a line end is held back for the rest of its line before it is shown as it is (DEBUGRUN-006).
 pub const HELD_OUTPUT_PATIENCE: Duration = Duration::from_millis(100);
 
+/// How long after the program was let run, and after each answer, somebody looks whether it stands still because of the debugger (DEBUGRUN-130).
+pub const STANDSTILL_LOOK_INTERVAL: Duration = Duration::from_millis(200);
+
 /// One debugging session: a program under the debugger, from the moment it is handed to the debugger until the session has ended (DEBUGRUN-001).
 ///
 /// The session never waits, so it can live on the user interface thread. Whoever owns it brings it what happens: each event of [`Self::adapter_events`]
 /// through [`Self::handle_event`], and the answer to each request the session sent, which a [`DebugSessionStep`] hands out as a pending answer, through
 /// [`Self::handle_answer`]. An answer and an event may come in either order; the events come in the order the debugger sent them. Text that the program writes
-/// without a line end is held: whoever owns the session keeps the time for it, as [`DebugSessionStep::held_output`] says.
+/// without a line end is held: whoever owns the session keeps the time for it, as [`DebugSessionStep::held_output`] says. So it does for finding out whether
+/// the program stands still ([`DebugSessionStep::should_look_for_standstill`]).
 ///
 /// The session says that the program runs or is paused only once the debugger has said so (AGENTS.md rule 30). When it ends, however it ends, the debugger
 /// is ended with it, and the program if it still runs (DEBUGRUN-022, DEBUGRUN-026).
@@ -135,6 +140,8 @@ pub struct DebugSession {
     elapsed_time: Option<Duration>,
     /// What the program has written since its last line end, until it is handed on.
     unfinished_output: UnfinishedOutput,
+    /// Finds out whether the program stands still although the debugger says that it runs.
+    standstill: StandstillWatch,
 }
 
 /// The end of the program, as the debugger told it.
@@ -188,6 +195,7 @@ impl DebugSession {
             asked_to_run_at: None,
             elapsed_time: None,
             unfinished_output: UnfinishedOutput::default(),
+            standstill: StandstillWatch::default(),
         };
         let mut step = DebugSessionStep::default();
         session.ask(AdapterRequest::initialize(), AnswerPurpose::Opening, &mut step);
@@ -233,6 +241,11 @@ impl DebugSession {
     /// in the same pause, the debugger has refused.
     pub const fn is_resuming(&self) -> bool {
         self.is_resuming
+    }
+
+    /// Returns whether the program stands still because of the debugger, which says that it runs (DEBUGRUN-130). The state stays that of a running program.
+    pub fn is_standing_still(&self) -> bool {
+        self.standstill.is_standing_still()
     }
 
     /// Returns how often the program has paused so far (DEBUGRUN-076).
@@ -401,6 +414,9 @@ impl DebugSession {
         if self.has_ended() {
             return step;
         }
+        if is_sign_of_life(&event) {
+            self.note_standstill(StandstillWatch::take_report, &mut step);
+        }
 
         match event {
             DebugAdapterEvent::Initialized => self.hand_over(self.handover.when_ready(), &mut step),
@@ -503,6 +519,23 @@ impl DebugSession {
         step
     }
 
+    /// Looks whether the program stands still because of the debugger, as whoever owns the session asks when a step has said so
+    /// ([`DebugSessionStep::should_look_for_standstill`]) and [`STANDSTILL_LOOK_INTERVAL`] has passed. `processor_time` is what the program has used so far;
+    /// without it a program cannot be told from one that waits, so nobody looks until it is let run again (DEBUGRUN-130). Nothing happens when nobody has to
+    /// look any more.
+    pub fn look_for_standstill(&mut self, processor_time: Option<Duration>) -> DebugSessionStep {
+        let mut step = DebugSessionStep::default();
+        let Some(look) = self.standstill.number() else { return step };
+        let (Some(used), Some(thread_id)) = (processor_time, self.threads.first().copied()) else {
+            self.note_standstill(StandstillWatch::end, &mut step);
+            return step;
+        };
+        self.note_standstill(|standstill| standstill.take_processor_time(used), &mut step);
+        let request = AdapterRequest::StackTrace { thread_id, first_frame: 0, frame_limit: 1 };
+        self.ask(request, AnswerPurpose::LookingForStandstill { look }, &mut step);
+        step
+    }
+
     /// Asks the debugger to let the paused program run on (DEBUGRUN-075). The session stays paused until the debugger says that the program runs. What was
     /// asked about scopes and variables is cancelled first; when the debugger refuses, [`DebugSessionEvent::VariablesCancelled`] tells so (DEBUGRUN-027).
     /// While the breakpoints where the program stands were not looked at, the debugger is asked only after that, so that no hit is lost (BREAKPOINT-081).
@@ -566,6 +599,7 @@ impl DebugSession {
         if self.decision.as_ref().is_some_and(|open| !matches!(open.stage, DecisionStage::GoingOn)) {
             return Ok(step);
         }
+        self.standstill.suspect();
         match self.threads.first() {
             Some(thread_id) => self.ask(AdapterRequest::Pause { thread_id: *thread_id }, AnswerPurpose::Pausing, &mut step),
             None => self.ask(AdapterRequest::Threads, AnswerPurpose::FindingThreadToPause, &mut step),
@@ -586,6 +620,23 @@ impl DebugSession {
     /// Returns whether the session is over.
     const fn has_ended(&self) -> bool {
         matches!(self.state, DebugSessionState::Ended(_))
+    }
+
+    /// Takes that the debugger lets the program run, and has somebody look whether it does, when it can stand still. While the breakpoints are looked at where
+    /// the debugger has paused it, it does not run.
+    fn begin_look_for_standstill(&mut self, step: &mut DebugSessionStep) {
+        if self.state == DebugSessionState::Running && self.decision.is_none() {
+            step.should_look_for_standstill |= self.standstill.begin();
+        }
+    }
+
+    /// Lets the watch for a standstill take note of something as `take` does, and tells when the program stands still since or does so no longer.
+    fn note_standstill(&mut self, take: impl FnOnce(&mut StandstillWatch), step: &mut DebugSessionStep) {
+        let before = self.standstill.is_standing_still();
+        take(&mut self.standstill);
+        if self.standstill.is_standing_still() != before {
+            step.events.push(DebugSessionEvent::StandstillChanged);
+        }
     }
 
     /// Returns the thread by which the paused program is let run: the one that paused, or one that the debugger told before.
@@ -833,12 +884,14 @@ impl DebugSession {
             self.left_pause = Some(LeftPause { stopped, elapsed_time: self.elapsed_time, exception: self.exception.clone() });
         }
         self.run_on(step);
+        self.begin_look_for_standstill(step);
     }
 
     /// Takes that the program is in the pause `left` again, which it had left only in the words of the debugger, and asks anew for what the session no longer
     /// knows of it (DEBUGRUN-076).
     fn return_to(&mut self, left: LeftPause, step: &mut DebugSessionStep) {
         let LeftPause { stopped: DebuggerStop { reason, thread_id, text }, elapsed_time, exception } = left;
+        self.standstill.end();
         self.state = DebugSessionState::Paused { reason, thread_id, text };
         self.elapsed_time = elapsed_time;
         let is_told = exception.is_some();
@@ -877,6 +930,7 @@ impl DebugSession {
                 if pause_count == self.pause_count {
                     self.left_pause = None;
                     self.run_on(step);
+                    self.begin_look_for_standstill(step);
                 }
             }
             AnswerPurpose::FindingThreadToPause => self.pause_one_of(response, step),
@@ -915,6 +969,7 @@ impl DebugSession {
                 self.take_breakpoint_statuses(revision, statuses, step);
             }
             AnswerPurpose::Deciding { decision } => self.take_decision_answer(decision, Ok(response), step),
+            AnswerPurpose::LookingForStandstill { look } => step.should_look_for_standstill |= self.standstill.take_calls(look),
             AnswerPurpose::CountingCalls { pause_count } => {
                 if let (true, Some(goal)) = (pause_count == self.pause_count, &mut self.step_goal) {
                     goal.set_begun_at(call_count_of(&response));
@@ -1051,6 +1106,7 @@ impl DebugSession {
             // How far a step has come is not known then, which counts only when a breakpoint interrupts it.
             AnswerPurpose::CountingCalls { .. } => {}
             AnswerPurpose::Deciding { decision } => self.take_decision_answer(decision, Err(message), step),
+            AnswerPurpose::LookingForStandstill { look } => self.note_standstill(|standstill| standstill.take_refusal(look), step),
             AnswerPurpose::ListingScopes { pause_count, frame_id } => {
                 if self.is_of_this_pause(pause_count) {
                     let scopes = Err(format!("The debugger could not list the scopes: {message}"));
@@ -1155,6 +1211,7 @@ impl DebugSession {
         }
         step.events.extend(self.unfinished_output.release_all().map(|(category, text)| DebugSessionEvent::Output { category, text }));
         self.client.stop();
+        self.standstill.end();
         self.is_resuming = false;
         self.decision = None;
         self.held_run = None;
@@ -1192,6 +1249,7 @@ impl DebugSession {
     /// Takes that the debugger has paused the program. The session tells of it at once, unless the program may go on from there.
     fn take_stop(&mut self, stopped: DebuggerStop, step: &mut DebugSessionStep) {
         self.threads.extend(stopped.thread_id);
+        self.standstill.end();
         self.left_pause = None;
         self.drop_decision(step);
         let is_undecided = match stopped.reason {
@@ -1304,12 +1362,13 @@ impl DebugSession {
                 open.call_count = answer.as_ref().ok().and_then(call_count_of);
                 self.follow_goal(open, false, step);
             }
-            DecisionStage::GoingOn => {
-                if let Err(message) = answer {
+            DecisionStage::GoingOn => match answer {
+                Ok(_) => self.begin_look_for_standstill(step),
+                Err(message) => {
                     self.show_stop(open.stopped, false, step);
                     step.events.push(DebugSessionEvent::CommandRefused { reason: format!("The program could not run on: {message}") });
                 }
-            }
+            },
         }
     }
 
@@ -1493,6 +1552,28 @@ impl fmt::Debug for DebugSession {
             .field("process_id", &self.process_id)
             .field("pause_count", &self.pause_count)
             .finish_non_exhaustive()
+    }
+}
+
+/// Returns whether `event` shows that the program does something (DEBUGRUN-130). What the debugger says of a command, and of breakpoints that it was told,
+/// comes also when the program stands still.
+const fn is_sign_of_life(event: &DebugAdapterEvent) -> bool {
+    match event {
+        DebugAdapterEvent::Initialized
+        | DebugAdapterEvent::Resumed { .. }
+        | DebugAdapterEvent::BreakpointChanged { .. }
+        | DebugAdapterEvent::BreakpointRemoved { .. } => false,
+        DebugAdapterEvent::MessageLeftOut { event, .. } | DebugAdapterEvent::DeepMessageLeftOut { event } => !matches!(event, LeftOutEvent::Resumed),
+        DebugAdapterEvent::ProcessStarted { .. }
+        | DebugAdapterEvent::Paused { .. }
+        | DebugAdapterEvent::ThreadStarted { .. }
+        | DebugAdapterEvent::ThreadExited { .. }
+        | DebugAdapterEvent::ModuleLoaded { .. }
+        | DebugAdapterEvent::ModuleUnloaded { .. }
+        | DebugAdapterEvent::Output { .. }
+        | DebugAdapterEvent::Exited { .. }
+        | DebugAdapterEvent::Terminated
+        | DebugAdapterEvent::AdapterStopped { .. } => true,
     }
 }
 

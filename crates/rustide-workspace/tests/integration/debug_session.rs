@@ -3,6 +3,7 @@
 
 use std::{
     collections::{BTreeMap, VecDeque},
+    mem,
     time::Duration,
 };
 
@@ -43,6 +44,8 @@ pub(crate) struct DrivenSession {
     pending: VecDeque<PendingDebugAnswer>,
     /// What happened in the session so far, in order.
     pub(crate) events: Vec<DebugSessionEvent>,
+    /// Whether the session wants somebody to look whether the program stands still.
+    pub(crate) should_look: bool,
 }
 
 impl DrivenSession {
@@ -51,7 +54,7 @@ impl DrivenSession {
     pub(crate) fn start(fake_adapter: FakeDebugAdapter, client: DebugAdapterClient, launch: LaunchRequest) -> Self {
         let (session, step) = DebugSession::start(client, launch);
         let adapter_events = session.adapter_events();
-        let mut driven = Self { fake_adapter, session, adapter_events, pending: VecDeque::new(), events: Vec::new() };
+        let mut driven = Self { fake_adapter, session, adapter_events, pending: VecDeque::new(), events: Vec::new(), should_look: false };
         driven.take(step);
         driven
     }
@@ -60,6 +63,26 @@ impl DrivenSession {
     pub(crate) fn take(&mut self, step: DebugSessionStep) {
         self.pending.extend(step.pending);
         self.events.extend(step.events);
+        self.should_look |= step.should_look_for_standstill;
+    }
+
+    /// Brings the session every answer it waits for, and nothing of what the debugger reports. It ends early when an answer does not come.
+    pub(crate) fn settle(&mut self) {
+        while let Some(pending) = self.pending.pop_front() {
+            let Some(answer) = self.fake_adapter.wait_for(pending.answer()) else { return };
+            let step = self.session.handle_answer(answer);
+            self.take(step);
+        }
+    }
+
+    /// Looks whether the program stands still, as whoever owns the session does when the time for it has come, and brings the session the answer. Returns
+    /// whether the session wanted that.
+    pub(crate) fn look_for_standstill(&mut self, processor_time: Option<Duration>) -> bool {
+        let is_wanted = mem::take(&mut self.should_look);
+        let step = self.session.look_for_standstill(processor_time);
+        self.take(step);
+        self.settle();
+        is_wanted
     }
 
     /// Brings the session the answers it waits for and the debugger's events until `is_met` holds, and returns whether it came to hold before the debugger

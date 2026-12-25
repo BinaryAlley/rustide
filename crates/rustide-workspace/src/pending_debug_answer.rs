@@ -75,6 +75,11 @@ pub(crate) enum AnswerPurpose {
         /// Which decision of the session it is.
         decision: u64,
     },
+    /// Asking for a call of the program to see whether it stands still (DEBUGRUN-130).
+    LookingForStandstill {
+        /// Which look of the session it is: an answer to an earlier one says nothing about the program since.
+        look: u64,
+    },
     /// Asking how many calls are on the call stack of the thread that is about to take a step.
     CountingCalls {
         /// How often the session had paused when it asked.
