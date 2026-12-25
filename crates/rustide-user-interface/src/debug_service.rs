@@ -18,7 +18,7 @@ use rustide_debug_adapter::{
 use rustide_platform::{PathDestination, ProcessMeter, can_be_local_file};
 use rustide_workspace::{
     BreakpointBinding, BreakpointPart, DebugAnswer, DebugSession, DebugSessionEnd, DebugSessionError, DebugSessionEvent, DebugSessionState, DebugSessionStep,
-    DebugStepKind, HELD_OUTPUT_PATIENCE, LineBreakpoint, OutputEntry, OutputLimits, OutputLineKind, OutputText, PausedFrames, RunDestination,
+    DebugStepKind, HELD_OUTPUT_PATIENCE, LateEnvironment, LineBreakpoint, OutputEntry, OutputLimits, OutputLineKind, OutputText, PausedFrames, RunDestination,
     STANDSTILL_LOOK_INTERVAL, in_one_line,
 };
 use serde_json::{Map, Value, json};
@@ -51,6 +51,8 @@ impl Global for MainDebug {}
 /// - A feature that can start a program begins a session with [`DebugService::begin`]. It gives the program, what starts the debugger, and the number by which
 ///   it knows its start. The service starts the debugger off the user interface thread, hands it the program and follows it. It ends the debugger, and the
 ///   program with it, when the session ends, however it ends, and when Rustide ends. Nothing here waits for the debugger (AGENTS.md rule 24).
+/// - What starts the debugger may take its time, for what the program needs beside the debugger. Environment variables that are known only then are given with
+///   [`DebugService::set_late_environment`] right after [`DebugService::begin`] (DEBUGRUN-144).
 /// - There is one session at a time. It begins when the debugger has taken up the conversation and was handed the program. Until then there is none, and when
 ///   the debugger cannot be started there never was one (DEBUGRUN-076).
 /// - [`DebugService::resume`], [`DebugService::pause`], [`DebugService::step`] and [`DebugService::stop`] ask the debugger and return at once. Each fails with
@@ -470,6 +472,14 @@ impl DebugService {
         Ok(())
     }
 
+    /// Gives the program, whose session was begun a moment ago, the variables too that are in `environment` once its debugger was started. Nothing happens when
+    /// no debugger is being started.
+    pub fn set_late_environment(&mut self, environment: LateEnvironment) {
+        if let Some(run) = &mut self.run {
+            run.session.set_late_environment(environment);
+        }
+    }
+
     /// Makes the program of the session, and of every later one, pause at the exceptions of `breaks` in place of those told before (DEBUGRUN-065). The
     /// debugger of a session is told at once. What it refuses is told in the status bar.
     pub fn set_exception_breaks(&mut self, breaks: ExceptionBreaks, context: &mut Context<'_, Self>) {
@@ -571,6 +581,11 @@ impl DebugService {
     /// Says `text` about the session as a warning: in the status bar, which agents read without a permission, and in the output "Debug".
     pub fn warn(&self, text: String, context: &mut Context<'_, Self>) {
         StatusMessage::set(context, text.clone());
+        self.write(OutputLineKind::Warning, text);
+    }
+
+    /// Writes `text` about the session as a warning to the output "Debug" alone, for what does not need the user at the moment.
+    pub fn write_warning(&self, text: String) {
         self.write(OutputLineKind::Warning, text);
     }
 

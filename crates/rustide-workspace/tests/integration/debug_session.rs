@@ -14,8 +14,8 @@ use rustide_debug_adapter::{
     fixtures::{FakeDebugAdapter, FakeDebuggedProgram},
 };
 use rustide_workspace::{
-    BreakpointBinding, DebugSession, DebugSessionEnd, DebugSessionEvent, DebugSessionState, DebugSessionStep, DebugStepKind, PausedFrames, PendingDebugAnswer,
-    SessionBreakpoint, fixtures::plain_breakpoints,
+    BreakpointBinding, DebugSession, DebugSessionEnd, DebugSessionEvent, DebugSessionState, DebugSessionStep, DebugStepKind, LateEnvironment, PausedFrames,
+    PendingDebugAnswer, SessionBreakpoint, fixtures::plain_breakpoints,
 };
 use serde_json::json;
 
@@ -118,6 +118,34 @@ impl DrivenSession {
     /// Waits until nothing is left of the session's debugger, and returns whether the session came to say so in time.
     pub(crate) fn wait_until_debugger_is_gone(&self) -> bool {
         self.fake_adapter.wait_until(|| self.session.is_debugger_gone())
+    }
+}
+
+/// Covers DEBUGRUN-144: the variables that are there when the debugger was started are the program's, in place of those of the same names. Without any the
+/// program gets its own.
+#[test]
+fn set_late_environment_when_the_variables_come_with_the_debugger_should_give_them_to_the_program() {
+    let variables = |pairs: &[(&str, &str)]| pairs.iter().map(|(name, value)| ((*name).to_owned(), (*value).to_owned())).collect::<BTreeMap<_, _>>();
+    let own = [("KEPT", "1"), ("REPLACED", "1")];
+    for (late, expected) in
+        [(Some(variables(&[("REPLACED", "2"), ("ADDED", "2")])), variables(&[("KEPT", "1"), ("REPLACED", "2"), ("ADDED", "2")])), (None, variables(&own))]
+    {
+        // Arrange
+        let fake_adapter = FakeDebugAdapter::answering();
+        let client = fake_adapter.client();
+        let program = fake_adapter.next_program().expect("the client starts its debugger");
+        let mut driven = DrivenSession::start(fake_adapter, client, LaunchRequest { environment: variables(&own), ..launch(false) });
+        let environment = LateEnvironment::default();
+
+        // Act
+        driven.session.set_late_environment(LateEnvironment::clone(&environment));
+        let is_put = late.is_none_or(|values| environment.set(values).is_ok());
+        let has_started = driven.drive_until(|session| session.state() == &DebugSessionState::Running);
+
+        // Assert
+        assert!(is_put && has_started, "expected: {expected:?}");
+        let asked = |request| if let AdapterRequest::Launch(asked) = request { Some(asked.environment) } else { None };
+        assert_eq!(program.requests().into_iter().find_map(asked), Some(expected));
     }
 }
 

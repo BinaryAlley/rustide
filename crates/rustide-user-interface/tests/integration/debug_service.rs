@@ -23,7 +23,7 @@ use rustide_user_interface::{
     AgentFolders, CommandDispatcher, DebugPhase, DebugProgress, DebugService, DebugServiceError, DebugStart, DebuggedModule, DebuggedProgramEvent, FileAccess,
     FolderPlace, OutputService, StatusMessage, fixtures::expect_other_threads, to_color,
 };
-use rustide_workspace::{DebugStepKind, HELD_OUTPUT_PATIENCE, PausedFrames};
+use rustide_workspace::{DebugStepKind, HELD_OUTPUT_PATIENCE, LateEnvironment, PausedFrames};
 use serde_json::{Value, json};
 
 use crate::file_command_shell::{FileCommandShell, UNTOUCHED};
@@ -337,6 +337,49 @@ fn stop_when_the_process_of_the_debugger_comes_later_should_end_it_then_and_chan
     assert!(matches!(&told.0, Some(DebugProgress::NotStarted { cause }) if cause.contains("stopped")), "progress: {:?}", told.0);
     assert!(is_closed, "the debugger that came later runs on");
     assert_eq!(look(), told, "the debugger that came later changed something");
+}
+
+/// Covers DEBUGRUN-144: what starts the debugger can give the program variables, and without a start nothing happens.
+#[test]
+fn set_late_environment_when_the_debugger_is_being_started_should_reach_the_program() {
+    // Arrange
+    let debugged = DebuggedShell::new().expect("the shell can be set up");
+    debugged.command(|service, _| service.set_late_environment(LateEnvironment::default()));
+    let environment = LateEnvironment::default();
+    let (filled, connect) = (LateEnvironment::clone(&environment), debugged.fake_adapter.connector());
+    let variables = BTreeMap::from([("NAME".to_owned(), "value".to_owned())]);
+    let late = variables.clone();
+    let connect_with_variables = move || {
+        let _is_first: bool = filled.set(late).is_ok();
+        connect()
+    };
+    let begun = DebugStart { connect: Box::new(connect_with_variables), ..start(&debugged.fake_adapter, 1, false) };
+
+    // Act
+    debugged.command(|service, context| service.begin(begun, context)).expect("the start begins");
+    debugged.command(|service, _| service.set_late_environment(environment));
+    let is_running = wait_on(&debugged.shell.context, || matches!(debugged.progress(1), Some(DebugProgress::Running { .. })));
+
+    // Assert
+    let program = debugged.fake_adapter.next_program().expect("the debugger was started");
+    let launched = program.requests().into_iter().find_map(|request| if let AdapterRequest::Launch(asked) = request { Some(asked) } else { None });
+    assert_eq!((is_running, launched.map(|asked| asked.environment)), (true, Some(variables)));
+}
+
+/// Covers DEBUGRUN-145: a warning that does not need the user at once is in the output, and the status bar stays as it is.
+#[test]
+fn write_warning_when_called_should_leave_the_status_bar_alone() {
+    // Arrange
+    let debugged = DebuggedShell::new().expect("the shell can be set up");
+    debugged.begin(1, false).expect("the start begins");
+    let status = debugged.shell.status();
+
+    // Act
+    debugged.command(|service, _| service.write_warning("Shop runs without it.".to_owned()));
+
+    // Assert
+    assert!(debugged.output().1.iter().any(|(text, _)| text.contains("Shop runs without it.")), "{:?}", debugged.output());
+    assert_eq!(debugged.shell.status(), status);
 }
 
 /// Covers DEBUGRUN-085: the first answer of a debugger whose start was given up begins no session, and the debugger is not handed the program.

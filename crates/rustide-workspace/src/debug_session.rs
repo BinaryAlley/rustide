@@ -15,7 +15,7 @@ use rustide_debug_adapter::{
 
 use crate::{
     BreakpointBinding, BreakpointId, BreakpointSettings, DebugSessionEnd, DebugSessionError, DebugSessionEvent, DebugSessionState, DebugSessionStep,
-    DebugStepKind, LineBreakpoint, PausedFrames, PendingDebugAnswer, RunDestination, SessionBreakpoint, UnhandledException,
+    DebugStepKind, LateEnvironment, LineBreakpoint, PausedFrames, PendingDebugAnswer, RunDestination, SessionBreakpoint, UnhandledException,
     breakpoint_decision::{BreakpointDecision, DecisionNeed, ProgressByBreakpoint, StopPlace},
     debugger_words::in_one_line,
     file_breakpoints::{FileBreakpoints, binding_of},
@@ -64,6 +64,8 @@ pub struct DebugSession {
     client: DebugAdapterClient,
     /// The program to hand to the debugger, until that was done.
     launch: Option<LaunchRequest>,
+    /// The variables that the program gets besides, which are known only once the debugger was started.
+    late_environment: Option<LateEnvironment>,
     /// The state.
     state: DebugSessionState,
     /// How far handing the program to the debugger has come.
@@ -158,6 +160,7 @@ impl DebugSession {
         let session = Self {
             client,
             launch: Some(launch),
+            late_environment: None,
             state: DebugSessionState::Starting,
             handover: Handover::Begun,
             process_name: None,
@@ -200,6 +203,12 @@ impl DebugSession {
         let mut step = DebugSessionStep::default();
         session.ask(AdapterRequest::initialize(), AnswerPurpose::Opening, &mut step);
         (session, step)
+    }
+
+    /// Gives the program the variables too that are in `environment` when it is handed to the debugger ([`Self::has_begun`]), in place of those of the same
+    /// names. That comes after the debugger was started, so what starts it can still put them there.
+    pub fn set_late_environment(&mut self, environment: LateEnvironment) {
+        self.late_environment = Some(environment);
     }
 
     /// Returns where the debugger's events arrive. Whoever owns the session hands each of them to [`Self::handle_event`], in order.
@@ -1028,7 +1037,9 @@ impl DebugSession {
     /// Hands the program to the debugger, with which the session begins, unless that was done. Everything that the debugger has told of a program so far is
     /// forgotten, because it cannot know anything of this one yet (DEBUGRUN-076).
     fn begin(&mut self, step: &mut DebugSessionStep) {
-        let Some(launch) = self.launch.take() else { return };
+        let Some(mut launch) = self.launch.take() else { return };
+        let late_environment = self.late_environment.take();
+        launch.environment.extend(late_environment.as_ref().and_then(|late| late.get()).cloned().into_iter().flatten());
         self.leave_pause(step);
         self.state = DebugSessionState::Starting;
         self.process_name = None;
