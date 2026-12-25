@@ -20,8 +20,8 @@ editor with the pointer on a name. Stages, words and the marks of sources are th
   rule 59).
 - **VARIABLES-002** (stage 1) — **Columns** are Name, Value and Type (observed); their widths can be changed (inferred).
   In the observed windows Name had a third of the width, Value half and Type the rest.
-- **VARIABLES-003** (stage 2) — **Toolbar** (observed): a search box, hint "Search (Ctrl+E)", with previous and next;
-  "Search Depth:" with a number, 3 in our observation; a button that shows only pinned members and one that shows the
+- **VARIABLES-003** (stage 2) — **Toolbar** (observed): at the left a search box, hint "Search (Ctrl+E)", with previous and
+  next; "Search Depth:" with a number, 3 in our observation; a button that shows only pinned members and one that shows the
   names of pinned members in values.
 - **VARIABLES-004** (stage 1) — **Rows** (observed): a small triangle if there is something inside, an icon for the kind
   (variable, property, field, with a lock if it is private), the name, the value, the type. Opening a row shows its
@@ -231,7 +231,8 @@ These say what the requirements above leave open, for Locals and Autos, and what
   The rows of the context menu and the controls of the toolbar that belong to later stages are there and not implemented
   (AGENTS.md rule 30).
 - **VARIABLES-070** (stage 1) — **States** (decision): `debug.locals` and `debug.autos`, each a long one. Always: `isShown`,
-  the `toolbar`, the `columns` and `columnWidths`, and `isHexadecimal`. The rest is what a program holds and as sensitive as
+  the `toolbar`, the `columns` and `columnWidths`, whether the headings are dimmed (`areHeadingsDimmed`, VARIABLES-089),
+  and `isHexadecimal`. The rest is what a program holds and as sensitive as
   what it writes (DEBUGRUN-082): `rows`, each with `id`, `level`, `name`, `value`, `type`, `isChanged`, `isDimmed`,
   `isSelected`, and `isExpanded` when it can be opened; `rowCount`, `firstRow`, the `message` in place of rows,
   `isFetching` while the debugger is asked for something, and the `contextMenu` with `isContextMenuOpen`. An agent

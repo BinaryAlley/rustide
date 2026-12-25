@@ -408,10 +408,11 @@ The stages are shared by the three specs of this folder.
 - **DEBUGRUN-113** (stage 1) — **External code opens nothing** (decision, 2026-12-25): a double click or Enter on such a
   row selects it (observed), and the status bar says that the debugger knows no source of it. The current frame stays.
 - **DEBUGRUN-114** (stage 1) — **Selecting.** A single click only selects (observed). Ctrl adds and removes single rows, Shift selects up to a row, and
-  Ctrl+A selects all, as in Locals (VARIABLES-066). A new pause selects none (decision, 2026-12-25). The row
-  that says how many frames are not listed cannot be selected.
-- **DEBUGRUN-115** (stage 1) — **Commands** (decision, 2026-12-25). All work without a window, and none needs a permission:
-  they change only what is shown.
+  Ctrl+A selects all, as in Locals (VARIABLES-067). A new pause selects none (decision, 2026-12-25). The row
+  that says how many frames are not listed cannot be selected, by Ctrl+A or Shift neither. Within one pause the selected
+  frames stay selected when Show External Code changes which rows there are.
+- **DEBUGRUN-115** (stage 1) — **Commands** (decision, 2026-12-25). All work without a window, and only
+  `call-stack.copy` needs a permission (DEBUGRUN-118): the others change only what is shown.
 
   | Id | Arguments | What it does |
   |---|---|---|
@@ -430,7 +431,8 @@ The stages are shared by the three specs of this folder.
   selects it first. Copy puts a line for each selected row on the clipboard, in the order of the list, with name and language separated by a tab;
   it is disabled while nothing is selected. For an agent it needs what `variables.copy` needs, and it is refused when one of the selected rows is one that the
   agent is not told of (DEBUGRUN-117), in the words that it has when nothing is selected. Switch To Frame is disabled without a selected row, and
-  for external code it does what DEBUGRUN-113 says. The menu can be opened with the keys that open other context menus.
+  for external code it does what DEBUGRUN-113 says. For an agent it is refused in the same way as Copy when that row is one that the agent is not
+  told of. The menu can be opened with the keys that open other context menus, Shift+F10 and the menu key.
 - **DEBUGRUN-119** (stage 1) — **While the program runs** the list is empty (observed; this confirms DEBUGRUN-055) and the headings of the columns are
   dimmed; Show External Code and the search box are not (observed). View all Threads stays red while it is not implemented. Locals and Autos dim their
   headings by the same means (VARIABLES-089).
@@ -438,7 +440,8 @@ The stages are shared by the three specs of this folder.
   the debugger has answered, `frames`, or `reason` when it refused. A frame has `frame` (its number), `name` as the window
   shows it, `language`, `isExternal`, `isNewest`, `isCurrent` and `hasBreakpoint`, and with a source `path` and `line`.
   `notListedCount` is there when frames are not listed. `call-stack.window` tells what the window shows: the toolbar,
-  whether external code is shown, the columns with their widths, the rows on the screen and the text in place of rows.
+  whether external code is shown, the columns with their widths, whether their headings are dimmed (`areHeadingsDimmed`),
+  the rows on the screen, the text in place of rows, and the `contextMenu` with `isContextMenuOpen`.
 - **DEBUGRUN-117** (stage 1) — **What an agent gets** (decision, 2026-12-25). A frame whose source lies outside the folders
   that the agent may use is left out of both states, with its name, its line and that it is the current one. As long as
   Rustide has not found out where the path leads, and for a path that is not that of an ordinary file on this computer
