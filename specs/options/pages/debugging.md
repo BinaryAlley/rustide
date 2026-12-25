@@ -51,7 +51,7 @@ about application domains and partial trust, which only the old .NET Framework h
   | General | Enable address-level debugging | check box in a list (new) | on | — | disassembly, registers and breakpoints at addresses | planned: there is no disassembly |
   | General | ↳ Show disassembly if source is not available | check box in a list (new) | off | depends on the one above (inferred) | — | planned: as the one above |
   | General | Enable breakpoint filters | check box in a list (new) | on | — | limits a breakpoint to certain processes, threads or computers | planned: breakpoints have no filters |
-  | General | Use the new exception window | check box in a list (new) | on | — | — | planned: no window at the statement tells of a thrown exception yet; the option is not about Exception Settings |
+  | General | Use the new exception window | check box in a list (new) | on | — | — | `debug.show-exception-window` (OPTDEBUG-031); it is not about Exception Settings |
   | General | Enable My Code Only | check box in a list (new) | on | — | steps into and shows only the user's own code | `debug.my-code-only` (OPTDEBUG-021) |
   | General | ↳ Warn if no user code on start debugging (Managed only) | check box in a list (new) | on | depends on the one above (documentation) | — | `debug.warn-without-my-code` (OPTDEBUG-022) |
   | General | Automatically deoptimize debugged functions when possible | check box in a list (new) | on | for .NET 8 and later, and for C++ | — | planned: the debugger cannot do it for single functions |
@@ -154,6 +154,10 @@ about application domains and partial trust, which only the old .NET Framework h
   (decision, 2026-12-25: the public documentation presents the button as part of a paused session and names no default;
   the capture shows the option off, which may be the operator's choice). Off, the button of DEBUGRUN-122 never shows. A
   change counts at once. Agents may change it.
+- **OPTDEBUG-031** (stage 1) — **Use the new exception window**, `debug.show-exception-window`, on by default (the value
+  seen). Off, the window of DEBUGRUN-061 does not open by itself at a pause; the round red mark is there all the same and
+  opens it (decision, 2026-12-25: Rustide has no older window that could come in its place). A change counts from the next
+  pause on. Agents may change it.
 
 ### Debugging > .NET / C++ Hot Reload
 

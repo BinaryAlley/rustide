@@ -793,6 +793,15 @@ controls named. THEMEDARK-483 to THEMEDARK-499 are kept for this feature and not
 - **THEMEDARK-722** (DEBUGRUN-119, VARIABLES-089) — Column headings that are dimmed while the program runs, with their sort
   mark, have the faded text of lists, THEMEDARK-420: in the captures they have the color of the dimmed rows (observed).
 
+### Exception window
+
+- **THEMEDARK-760** (DEBUGRUN-061) — Fill #1F1F1F and border #707070 of 1 px (measured on the captures), text and links as in
+  dialogs. 414 px wide at first (observed), at least 240 × 80 px (decision); 12 px of room at its sides (decision).
+- **THEMEDARK-761** (DEBUGRUN-061) — Its tip is 12 px high (observed) and 1 px wide in the color of the border. The left edge
+  is 11 px left of the round mark (observed).
+- **THEMEDARK-762** (DEBUGRUN-061) — At most 160 px of text are in view before it scrolls (decision). The corner that
+  changes the size is 12 px wide and high (decision).
+
 ### Diagnostic Tools
 
 Measured by the observer on 2026-12-25; the table in `specs/debugger/diagnostic-tools.md` says how. THEMEDARK-741 to

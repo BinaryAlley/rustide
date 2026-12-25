@@ -507,8 +507,8 @@ The stages are shared by the three specs of this folder.
   line; Show External Code. The first four are not implemented (DEBUGRUN-054) and are red. Show External Code is the
   setting `debug.show-external-code`, off by default, and a change counts at once (decision, 2026-12-25).
 - **DEBUGRUN-112** (stage 1) — **One current frame** (decision, 2026-12-25): the debugging session has it, and every
-  window that shows something of a frame follows that one. It is the newest one at each pause and none while the program is
-  not paused. Choosing the current one again shows its source again. The command fails and changes nothing without a
+  window that shows something of a frame follows that one. It is the newest one at each pause, but for an exception that
+  code without a source threw (DEBUGRUN-126), and none while the program is not paused. Choosing the current one again shows its source again. The command fails and changes nothing without a
   pause, for a frame that is not listed, and for one without a source.
 - **DEBUGRUN-113** (stage 1) — **External code opens nothing** (decision, 2026-12-25): a double click or Enter on such a
   row selects it (observed), and the status bar says that the debugger knows no source of it. The current frame stays.
@@ -567,14 +567,83 @@ The stages are shared by the three specs of this folder.
 
 - **DEBUGRUN-060** (stage 1) — **An unhandled exception** pauses the program at the statement that threw it (observed).
   The next statement mark is there, followed by a round red mark with a white cross, and a small window points at it
-  with a tip (observed).
-- **DEBUGRUN-061** (stage 1) — **The exception window** holds (observed): the heading "Exception Unhandled", at the
-  right buttons to pin and close it; the type in bold with the message in quotation marks; and the links Show Call
-  Stack, View Details (VARIABLES-040 with `$exception`) and Copy Details. It can be made larger at its corner. Esc
-  closes it, and the red mark opens it again (inferred). A link to an assistant is left out (decision).
+  with a tip (observed). The same holds for every other pause at an exception (observed for one that is checked,
+  DEBUGRUN-065).
+  - **The red mark** stands behind the end of the line, before the elapsed time (observed), and moves with the text. A click
+    on it opens the window again (inferred). It is there only where the statement or the call is
+    marked: not in a file that was changed after the build (OPTDEBUG-025) nor in a collapsed region. The state
+    `debug.exception` tells the exception in those cases too.
+  - Both go when the program runs on and when the session ends.
+- **DEBUGRUN-061** (stage 1) — **The exception window** holds (observed): the heading, at the right buttons to pin and
+  close it; the type in bold with the message in quotation marks; and the links Show Call Stack, View Details
+  (VARIABLES-040 with `$exception`) and Copy Details. It can be made larger at its corner. Esc closes it, and the red
+  mark opens it again (inferred). A link to an assistant is left out (decision).
+  - **The heading** is "Exception Unhandled" when nothing handles the exception and "Exception Thrown" when it is only
+    thrown (observed), "Exception Unhandled in User Code" for DEBUGRUN-067, and "Exception Thrown" as long as the debugger
+    does not say which (decisions, 2026-12-25).
+  - **When it opens**: by itself at each such pause, once the debugger has told of the exception or has refused to, unless
+    OPTDEBUG-031 is off (decision, 2026-12-25). The keyboard focus stays in the text.
+  - **Where**: below the line, or above it when there is no room below, over the pane that has the focus. Scrolled out of
+    view, the line takes the window with it. **Pinned**, it stays in view at the edge of the text then. A pin holds for one
+    pause, and Esc closes a pinned window too (decisions, 2026-12-25).
+  - **Esc** in the text first closes what else is open there, such as the completion list, and then this window. In other
+    windows it does what it does there (decision, 2026-12-25).
+  - **Its size** is kept until Rustide ends. Its height follows what it holds until it was changed (decision, 2026-12-25).
+  - **View Details** is marked as not implemented as long as there is no window of VARIABLES-040.
+  - **Left out** (decision, 2026-12-25): the button with the clock and the green triangle, because what they do is not known
+    (open question 3); and the heading "Exception Caught" with the first call stack, because the pinned debugger does not
+    say at a step that it has come to a `catch`.
 - **DEBUGRUN-062** (stage 2) — **Exception Settings** in that window is a part that can be folded, closed at first
-  (observed): a check box to break whenever this type is thrown, with one per module to leave it out, and links to the
-  window of DEBUGRUN-064 and to the conditions.
+  (observed) and open at first when the program is paused because the type is checked (observed).
+  - **Break when this exception type is thrown** (observed) is the check box of the type in the window of DEBUGRUN-064. When
+    the type is not in that list, it shows the box of the types not in the list, and switching it on adds the type and checks
+    it (DEBUGRUN-066); while that box is on, it cannot be switched off here, and the status bar says where it can
+    (decision, 2026-12-25).
+  - **Except when thrown from** names the module that threw the exception (observed). The debugger cannot limit a pause to
+    modules (DEBUGRUN-065), so its check box is marked as not implemented.
+  - The links **Open Exception Settings** and **Edit Conditions** (observed); the second is not implemented (DEBUGRUN-065).
+  - The part is not there as long as the debugger has not told the type (decision, 2026-12-25).
+- **DEBUGRUN-125** (stage 1) — **The text of an exception** (decision, 2026-12-25; no capture shows an exception with an inner
+  one). The window says the full name of the type, a colon and the message. For each inner exception follows a line that
+  begins with "Inner exception:" and says the same, from the outermost to the innermost.
+  - Line breaks are kept. Other control characters are shown as spaces, and marks that change the direction of the text are
+    left out, so that no text can pose as something else (DEBUGRUN-083).
+  - A long text scrolls in its place. It is shown in parts of at most 4,096 characters: below it stand which part it is and
+    links to the previous and the next one, so that all of it can be read, as far as the debugger told it.
+  - **Copy Details** copies all of it, with the module and the stack trace of each exception, whatever part is shown.
+  - **When the debugger did not tell**: the window says that the text of the exception is too long to show, when the answer was
+    longer than what Rustide takes (DEBUGRUN-026), or that the debugger did not tell the exception, with its reason; and below
+    it what the debugger said of the pause, if anything, in one line. Output "Debug" says it too. Copy Details copies
+    what is shown then.
+- **DEBUGRUN-126** (stage 1) — **An exception that code without a source threw**, such as the framework's: the newest frame with
+  a source becomes the current one at the pause, with the green fill and the bent green arrow at its call, and the red mark
+  stands behind that line (observed). When no frame has a source, there is no place for the mark and the window; the
+  state and Output tell the exception (decision, 2026-12-25). An agent that let the program run gets no file opened that it may not
+  use (DEBUGRUN-081).
+- **DEBUGRUN-127** (stage 1) — **Commands** (decision, 2026-12-25). All work without a window. Those with a mark need Read
+  Program Output, because they give away what the program holds: the clipboard, how long the text is, or, for the check
+  box, the name of the type in `debug.exception-settings`.
+
+  | Id | Arguments | Permission | What it does |
+  |---|---|---|---|
+  | `exception-window.show` | | | opens the window: the red mark |
+  | `exception-window.close` | | | closes it: Esc and the cross |
+  | `exception-window.toggle-pin` | | | pins it, or no longer |
+  | `exception-window.show-part` | `part` | yes | shows this part of the text; the first is 1 |
+  | `exception-window.copy-details` | | yes | Copy Details |
+  | `exception-window.view-details` | | yes, and Run Programs | not implemented |
+  | `exception-window.set-size` | `width`, `height` | | its size in pixels |
+  | `exception-window.toggle-settings` | | | folds or unfolds the part of DEBUGRUN-062 |
+  | `exception-window.toggle-break-when-thrown` | | yes | switches the check box of the type |
+  | `exception-window.toggle-module` | | | not implemented |
+
+  Without a pause at an exception they are disabled, and those that need the window to be open fail while it is closed.
+- **DEBUGRUN-128** (stage 1) — **The state `debug.exception`** (decision, 2026-12-25) has no fields without a pause at an
+  exception. With one it has `isWindowOpen`, `isPinned`, `areSettingsOpen` and, once it was changed, `size`; and, with Read
+  Program Output, `heading`, `type`, `text` (the part that is shown), `part`, `partCount`, `module`, `breaksWhenThrown`, or
+  `reason` when the debugger did not tell. Without the permission `withheld` stands in place of these. Nothing here names a
+  file or a line, and `areSettingsOpen` is told only with the permission, because at first it follows the kind of the
+  exception. The status bar never says the type or the message.
 - **DEBUGRUN-063** (stage 1) — **Continue** after an unhandled exception ends the program (inferred). An exception that
   the program handles does not pause it, unless the settings say so (inferred). One that nothing handles is reported in
   Output (observed).
@@ -847,7 +916,8 @@ THEMEDARK-308 to THEMEDARK-312.
 | Arrow in the margin | 14 × 13 px, in the 16 px margin left of the line numbers | capture |
 | Fill of the next statement | the statement's text, 15 px tall | capture |
 | Elapsed time | 18 px after the statement, 12 px text, #969696 | operator's capture, 2026-12-24 |
-| Exception window | 414 × 110 px, 180 px with its settings open; its tip is 12 px | capture |
+| Exception window | 414 × 110 px, 180 px with its settings open; its tip is 12 px, its left edge 11 px left of the round mark | capture |
+| Exception window with the heading "Exception Thrown" | 373 × 176 px with its settings open | capture 2026-12-23-23-10-58.png |
 | Rows of Exception Settings | 17 px, without lines between them; the box of a row is 12 px | operator's capture, 2026-12-24 |
 | Rows of Call Stack | 17 px, separated by lines of 1 px | row pitch |
 | Toolbar of Call Stack | search box 222 px wide, at the left | capture 2026-12-23-23-07-57.png |
