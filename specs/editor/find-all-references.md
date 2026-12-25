@@ -35,6 +35,9 @@ Each requirement names its source: **observed**, **documented** (public document
   - Settled on 2026-12-25 (decision): `new()` without a type is a use of the constructor, marked at `new`; so are `this(...)` and `base(...)`, marked at the keyword. A symbol with several
     declarations has its heading's place at the first by path, then line. A related definition is told only when something uses it. Code made by a generator is searched only when
     it is a file on the disk. A project with several target frameworks has the framework behind its name, such as `Orchard.App (net11.0)`, and each gives its results.
+  - At the name of a constructor, declared or in a `new Basket(...)`, the search is for that constructor alone, as one for a method leaves out its overloads; a constructor
+    that nobody declared stands for its type. A name in an XML documentation comment such as `<see cref="..."/>` is a use, as in REFHINT-020: its kind is Name for a method and
+    empty for anything else (decision, 2026-12-25).
 - **FINDREF-003** — **The window** (observed). It opens at once, before anything is found, takes the keyboard focus into its
   list and selects nothing. The first Down selects the first heading. It is named `'Basket' references` on its tab and
   `'Basket' references - Entire solution` in its title bar, after the scope box. It opens where the results window of
