@@ -1497,7 +1497,7 @@ fn permissions_of_the_containers_window_when_shown_should_have_the_names_and_tex
             ),
             (
                 "Read Container Contents",
-                "Agents may read the values of a container's environment variables, its description, its log and its files. These can hold passwords and other private text, and they lie outside the solution's folder."
+                "Agents may read the values of a container's environment variables and labels, the paths of its mounts and volumes, how the layers of an image were made, and descriptions, logs and files. These can hold passwords and other private text, and they lie outside the solution's folder."
             ),
         ]
     );

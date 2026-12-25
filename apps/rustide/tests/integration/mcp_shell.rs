@@ -152,8 +152,8 @@ pub(crate) const PERMISSIONS: [Permission; 14] = [
         group: "Containers",
         name: "Read Container Contents",
         setting: "mcp.allow-read-container-contents",
-        risk: "read the environment, logs and files of containers, such as a password",
-        description: "Agents may read the values of a container's environment variables, its description, its log and its files. These can hold passwords and other private text, and they lie outside the solution's folder.",
+        risk: "read the environment, labels, mounts, volumes, layers, logs and files of containers and images, such as a password",
+        description: "Agents may read the values of a container's environment variables and labels, the paths of its mounts and volumes, how the layers of an image were made, and descriptions, logs and files. These can hold passwords and other private text, and they lie outside the solution's folder.",
     },
 ];
 
