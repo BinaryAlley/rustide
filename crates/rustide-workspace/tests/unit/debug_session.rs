@@ -1305,7 +1305,9 @@ fn handle_event_when_the_end_was_left_out_should_end_the_session_as_exited() {
         let mut played = PlayedSession::start_running().expect("the program runs");
 
         // Act
-        events.into_iter().for_each(|event| played.report(event));
+        for event in events {
+            played.report(event);
+        }
 
         // Assert
         assert_eq!(played.session.state(), &DebugSessionState::Ended(DebugSessionEnd::Exited { exit_code }), "case: {case}");
