@@ -302,6 +302,53 @@ pub enum WindowLayoutFileError {
     },
 }
 
+/// Why a copy of a document's unsaved changes could not be written, read or removed. No message names the document, because messages go into the log
+/// (RECOVER-011).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum RecoveryError {
+    /// The text is longer than one copy may be.
+    #[error("the text is longer than {limit} bytes")]
+    TooLarge {
+        /// The longest text in bytes.
+        limit: usize,
+    },
+    /// All texts together would be longer than they may be.
+    #[error("all unsaved texts together are longer than {limit} bytes")]
+    AllTooLarge {
+        /// The longest length of all texts together in bytes.
+        limit: usize,
+    },
+    /// There are as many copies as there may be.
+    #[error("more than {limit} documents have unsaved changes")]
+    TooMany {
+        /// The highest number of copies.
+        limit: usize,
+    },
+    /// The disk refused to write, rename or delete the copy, or to make the folder for it.
+    #[error("the copy cannot be written: {reason}")]
+    Unwritable {
+        /// The operating system's reason.
+        reason: String,
+    },
+    /// The copy or the folder for copies could not be read.
+    #[error("the copy cannot be read: {reason}")]
+    Unreadable {
+        /// The operating system's reason.
+        reason: String,
+    },
+    /// The copy is not as it was written, so nothing of it is given out.
+    #[error("the copy is damaged: {reason}")]
+    Damaged {
+        /// What is wrong with it.
+        reason: String,
+    },
+    /// A newer Rustide wrote the copy, in a way that this one cannot read.
+    #[error("the copy is of a newer Rustide")]
+    Newer,
+    /// The copy was removed before.
+    #[error("the copy is not there any more")]
+    Gone,
+}
 /// Why the list of the solutions that were open last could not be read or written.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum RecentSolutionsFileError {

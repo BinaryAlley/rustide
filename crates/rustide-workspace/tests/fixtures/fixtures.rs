@@ -1,5 +1,6 @@
 //! Fixtures for this crate's types, for this crate's tests and, through the `fixtures` feature, other crates' tests.
 
+mod copied_document;
 mod error_list_entry;
 mod fake_host_program;
 mod fake_language_host;
@@ -11,6 +12,7 @@ mod sample_solution_load;
 mod solution_file;
 mod solution_on_disk;
 
+pub use copied_document::{CopiedDocumentFixture, CopiedDocumentOverrides};
 pub use error_list_entry::{ErrorListEntryFixture, ErrorListEntryOverrides};
 pub use fake_host_program::FakeHostProgram;
 #[cfg(test)]

@@ -34,13 +34,13 @@ impl HeldFolder {
     /// The name of the file in the folder that is locked. What is in it means nothing.
     pub const LOCK_FILE_NAME: &str = "in-use.lock";
 
-    /// Creates a folder with a new name in `parent`, which is created too when it is missing, and holds it. Only this user can look into new folders; on Windows
-    /// they have the access rights of the folder that they are in.
+    /// Creates a folder with a new name in `parent`, which is created too when it is missing, and holds it. Only this user can look into new folders; on
+    /// Windows they have the access rights of the folder that they are in.
     ///
     /// # Errors
     ///
-    /// Returns an error of the kind [`io::ErrorKind::NotADirectory`] when `parent` is a link, and otherwise that of the operating system when a folder cannot be
-    /// created or this disk has no locks.
+    /// Returns an error of the kind [`io::ErrorKind::NotADirectory`] when `parent` is a link, and otherwise that of the operating system when a folder cannot
+    /// be created or this disk has no locks.
     pub fn create_in(parent: &Path) -> io::Result<Self> {
         create_private_folder(parent)?;
         if !is_folder(parent)? {
@@ -104,8 +104,8 @@ impl HeldFolder {
     ///
     /// # Errors
     ///
-    /// Returns an error of the kind [`io::ErrorKind::DirectoryNotEmpty`] when something else is in it, after which everything is as it was, and otherwise that of
-    /// the operating system. The folder is not held any more then.
+    /// Returns an error of the kind [`io::ErrorKind::DirectoryNotEmpty`] when something else is in it, after which everything is as it was, and otherwise that
+    /// of the operating system. The folder is not held any more then.
     pub fn remove(self) -> io::Result<()> {
         for entry in fs::read_dir(&self.path)? {
             if entry?.file_name() != OsStr::new(Self::LOCK_FILE_NAME) {

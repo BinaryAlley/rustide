@@ -1,7 +1,7 @@
 //! Hostile-input tests for [`rustide_workspace::SolutionFile`], [`rustide_workspace::LanguageHostClient`], [`rustide_workspace::NavigationHistory`],
-//! [`rustide_workspace::SearchQuery`], [`rustide_workspace::SettingsFile`], [`rustide_workspace::DebugSession`] and [`rustide_workspace::SolutionStateFolder`]:
-//! solution files, host output, places, search texts, settings files, debugger events and things remembered about a solution that no well-behaved tool, editor
-//! or user produces.
+//! [`rustide_workspace::SearchQuery`], [`rustide_workspace::SettingsFile`], [`rustide_workspace::DebugSession`],
+//! [`rustide_workspace::SolutionStateFolder`] and [`rustide_workspace::RecoveryStore`]: solution files, host output, places, search texts, settings files,
+//! debugger events, things remembered about a solution and copies of unsaved work that no well-behaved tool, editor or user produces.
 
 use std::{
     collections::BTreeMap,
@@ -10,7 +10,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{Arc, mpsc},
     thread,
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 
 use rustide_debug_adapter::{DebugAdapterEvent, DebuggedThreadId, LaunchRequest, OutputCategory, PauseReason, fixtures::FakeDebugAdapter};
@@ -18,10 +18,11 @@ use rustide_host_protocol::{ClassifyOutcome, ClassifyRequest, ClassifyResponse, 
 use rustide_testkit::link_folder;
 use rustide_text::{ByteOffset, LineIndex, TextPosition};
 use rustide_workspace::{
-    DebugSession, DebugSessionEnd, DebugSessionEvent, DebugSessionState, EntryPlace, ErrorList, ErrorListEntry, LanguageHostEvent, NavigationHistory,
-    NavigationPlace, OutputEntry, OutputLimits, OutputText, RememberedDocument, RememberedDocuments, SearchQuery, SearchedTree, SettingsFile,
-    SettingsFileError, Severity, SolutionFile, SolutionStateError, SolutionStateFolder, SourcePosition, StateFileName, WorkspaceError,
-    fixtures::{FakeLanguageHost, SampleSolutionLoad, SolutionOnDisk},
+    CopyCondition, DebugSession, DebugSessionEnd, DebugSessionEvent, DebugSessionState, EntryPlace, ErrorList, ErrorListEntry, LanguageHostEvent,
+    NavigationHistory, NavigationPlace, OutputEntry, OutputLimits, OutputText, RecoveryStore, RememberedDocument, RememberedDocuments, SearchQuery,
+    SearchedTree, SettingsFile, SettingsFileError, Severity, SolutionFile, SolutionStateError, SolutionStateFolder, SourcePosition, StateFileName,
+    WorkspaceError,
+    fixtures::{CopiedDocumentFixture, FakeLanguageHost, SampleSolutionLoad, SolutionOnDisk},
 };
 use serde_json::{Map, Value, json};
 
@@ -1194,5 +1195,53 @@ fn read_when_a_remembered_place_makes_no_sense_should_keep_the_document_without_
         // Assert
         let expected = RememberedDocument { path: files.path("Shop/a.txt"), is_pinned: false, recency: usize::MAX, place: None };
         assert_eq!(read, Some(RememberedDocuments { documents: vec![expected] }), "place: {place}");
+    }
+}
+
+/// Covers RECOVER-030 and RECOVER-031: whatever lies in the place of a copy, it is not offered as good, it stays as it is, and the copy beside it is offered.
+#[test]
+fn find_left_when_a_copy_is_hostile_should_offer_only_the_good_one_and_change_nothing() {
+    let text = "typed and never saved";
+    let zeros_from = |bytes: &[u8], start: usize| {
+        let mut changed = bytes.to_vec();
+        changed[start..].fill(0);
+        changed
+    };
+    let cases: [(&str, &dyn Fn(&[u8]) -> Vec<u8>, bool); 9] = [
+        ("empty", &|_| Vec::new(), false),
+        ("only zeros", &|bytes| zeros_from(bytes, 0), false),
+        ("zeros after the first sector", &|bytes| zeros_from(bytes, bytes.len().min(512) - 1), false),
+        ("one byte short", &|bytes| bytes[..bytes.len() - 1].to_vec(), false),
+        ("cut off in its first part", &|bytes| bytes[..20].to_vec(), false),
+        ("one byte long", &|bytes| [bytes, b"x"].concat(), false),
+        ("a text file", &|_| b"hello".to_vec(), false),
+        ("one megabyte of something else", &|_| vec![0xA5; 1 << 20], false),
+        ("of a newer Rustide", &|bytes| [&bytes[..16], &2_u32.to_le_bytes(), &bytes[20..]].concat(), true),
+    ];
+    for (case, damage, is_newer) in cases {
+        // Arrange
+        let settings = tempfile::tempdir().expect("a temporary folder can be created");
+        let mut crashed = RecoveryStore::new(settings.path());
+        let document = CopiedDocumentFixture::default().create();
+        for _ in 0..2 {
+            let id = crashed.open_copy();
+            crashed.write(id, &document, text, SystemTime::UNIX_EPOCH).expect("the copy can be written");
+        }
+        let folder = fs::read_dir(crashed.folder()).expect("the folder can be read").flatten().next().expect("there is a folder").path();
+        drop(crashed);
+        let hostile = folder.join("0000000000000000.copy");
+        let bytes = damage(&fs::read(&hostile).expect("the copy can be read"));
+        fs::write(&hostile, &bytes).expect("the copy can be written");
+
+        // Act
+        let left = RecoveryStore::new(settings.path()).find_left().expect("the folder can be read");
+
+        // Assert
+        let good: Vec<_> = left.copies().iter().filter(|copy| copy.condition() == &CopyCondition::Whole).map(|copy| left.text(copy.id())).collect();
+        assert_eq!(good, [Ok(text.to_owned())], "{case}");
+        let bad = left.copies().iter().find(|copy| copy.condition() != &CopyCondition::Whole).expect("the other copy is listed");
+        assert_eq!(bad.condition() == &CopyCondition::Newer, is_newer, "{case}: {:?}", bad.condition());
+        assert!(left.text(bad.id()).is_err(), "{case}");
+        assert_eq!(fs::read(&hostile).expect("the copy is there"), bytes, "{case}");
     }
 }

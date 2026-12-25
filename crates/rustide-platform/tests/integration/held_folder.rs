@@ -10,8 +10,8 @@ use std::{
 use rustide_platform::HeldFolder;
 use rustide_testkit::link_folder;
 
-/// The environment variable that makes this test program the other Rustide. It names the folder in which that one holds a folder of its own, or is empty when it
-/// only waits.
+/// The environment variable that makes this test program the other Rustide. It names the folder in which that one holds a folder of its own, or is empty when
+/// it only waits.
 const PARENT_OF_THE_OTHER: &str = "RUSTIDE_TEST_HELD_FOLDER_PARENT";
 
 /// What the other process writes before the path of its folder.
