@@ -59,7 +59,7 @@ const EDITOR_SETTINGS: [&str; 39] = [
 ];
 
 /// The settings of the debugger that work, in the order of their names (OPTDEBUG-001).
-const DEBUGGER_SETTINGS: [&str; 13] = [
+const DEBUGGER_SETTINGS: [&str; 14] = [
     "debug.bring-to-front-on-pause",
     "debug.confirm-delete-all-breakpoints",
     "debug.diagnostic-tools",
