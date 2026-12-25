@@ -30,6 +30,28 @@ type Arguments<'text> = &'text [(&'text str, &'text str)];
 /// next statement can have a time, and the language host reports in the status bar at any moment.
 const OF_EACH_PAUSE: [&str; 5] = ["debug.session", "debug.diagnostic-events", "diagnostic-tools.window", "debug.next-statement", "shell.status-bar"];
 
+/// The state of what Diagnostic Tools have collected.
+const COLLECTION: &str = "debug.diagnostic-tools";
+
+/// The fields of [`COLLECTION`] that tell the time of the session: how long the program has run, and the stretch between the last two pauses, which is
+/// selected.
+const SESSION_TIMES: [&str; 3] = ["/sessionMilliseconds", "/selection/startMilliseconds", "/selection/endMilliseconds"];
+
+/// Returns `states` as they are compared between pauses: without those [`OF_EACH_PAUSE`], and [`COLLECTION`] without the values of [`SESSION_TIMES`]. The clock
+/// of the session runs on while the program does, so it stands at another time at each pause, by as much as the machine happens to need, whatever was thrown.
+/// Everything else of that state stays, since it could tell something of the exception.
+fn comparable(states: Vec<(&'static str, Value)>) -> BTreeMap<&'static str, Value> {
+    let mut compared: BTreeMap<&'static str, Value> = states.into_iter().filter(|(id, _)| !OF_EACH_PAUSE.contains(id)).collect();
+    if let Some(collection) = compared.get_mut(COLLECTION) {
+        for field in SESSION_TIMES {
+            if let Some(time) = collection.pointer_mut(field) {
+                *time = json!("the time of the session");
+            }
+        }
+    }
+    compared
+}
+
 /// The exceptions between which an agent without the permission cannot tell a difference: each with its name and what the debugger tells, or nothing when it
 /// refuses to tell.
 fn exceptions() -> [(&'static str, Option<Value>); 5] {
@@ -107,8 +129,7 @@ fn states_when_the_program_throws_something_else_should_be_the_same_for_an_agent
     // Act
     for (name, exception) in exceptions() {
         throw_or_refuse(&paused, exception).expect("the exception is told");
-        let states: BTreeMap<&str, Value> = paused.states_for_an_agent(&[]).into_iter().filter(|(id, _)| !OF_EACH_PAUSE.contains(id)).collect();
-        reads.push((name, states, paused.enablement_for_an_agent(&ids)));
+        reads.push((name, comparable(paused.states_for_an_agent(&[])), paused.enablement_for_an_agent(&ids)));
     }
 
     // Assert
