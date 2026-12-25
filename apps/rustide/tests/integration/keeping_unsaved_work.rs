@@ -234,7 +234,7 @@ fn answer_request_when_an_agent_names_a_copy_should_refuse_to_open_it() {
     shell.context.update(|app| AgentFolders::give(app, connection, vec![FolderPlace::new(files.key_folder())]));
     let given = CommandOrigin::Agent(Some(connection));
     let open = CommandId::new("file.open-file");
-    let by_path = |path: &Path| CommandArguments::default().with("path", path.to_string_lossy());
+    let by_path = |copy: &Path| CommandArguments::default().with("path", copy.to_string_lossy());
 
     for copy in &copies {
         // Act
