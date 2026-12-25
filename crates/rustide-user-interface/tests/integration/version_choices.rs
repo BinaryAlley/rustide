@@ -19,10 +19,10 @@ use rustide_platform::{
 };
 use rustide_text::{LineEnding, TextEncoding};
 use rustide_user_interface::{
-    DocumentEditorFactory, DocumentEntry, DocumentView, RecycleBinInUse, StateRegistry, StatusMessage, SystemEncoding, TextFromDisk, UnfinishedSaves,
-    register_document_editor, register_unfinished_saves,
+    DocumentEditorFactory, DocumentEntry, DocumentView, LanguageHost, RecycleBinInUse, StateRegistry, StatusMessage, SystemEncoding, TextFromDisk,
+    UnfinishedSaves, fixtures::expect_other_threads, register_document_editor, register_unfinished_saves,
 };
-use rustide_workspace::RecoveredSave;
+use rustide_workspace::{RecoveredSave, fixtures::FakeLanguageHost};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -233,6 +233,30 @@ fn answer_question_when_the_document_is_open_should_load_the_chosen_version() {
         assert_eq!(fs::read_to_string(&note.path).ok().as_deref(), Some(text), "{answer}");
         assert!(note.results().is_empty(), "{answer}: {:?}", note.results());
         assert!(note.folder.path().join("Trash/files/Shelf (not chosen).note").exists(), "{answer}");
+    }
+}
+
+/// Covers DIAG-016: when the chosen version is written over a file that is not open, the language host is told of the file, and keeping the file tells nothing.
+#[test]
+fn answer_question_when_the_file_is_closed_should_tell_the_language_host_of_it_if_it_was_written() {
+    for (answer, text, is_told) in [("use-saved-text", SAVED, true), ("keep-file", THEIRS, false)] {
+        // Arrange
+        let note = NoteShell::new(SAVED.as_bytes()).expect("the file opens");
+        let fake_host = FakeLanguageHost::default();
+        let client = fake_host.client();
+        expect_other_threads(&note.shell.context);
+        let mut host = fake_host.start_with_workspace(&client).expect("the host starts");
+        note.shell.context.update(|app| LanguageHost::set(app, client.clone()));
+        let closed = note.shell.run("window.close-document", &[("path", &note.path.to_string_lossy())]);
+
+        // Act
+        let is_taken = note.answer(answer);
+
+        // Assert
+        assert!(is_taken && closed == CommandOutcome::Completed, "{answer}: {closed:?}");
+        assert_eq!(fs::read_to_string(&note.path).ok().as_deref(), Some(text), "{answer}");
+        let expected = if is_told { vec![vec![note.path.to_string_lossy().into_owned()]] } else { Vec::new() };
+        assert_eq!(host.told_changes(&client), Some(expected), "{answer}");
     }
 }
 
