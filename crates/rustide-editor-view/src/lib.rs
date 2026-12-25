@@ -69,6 +69,7 @@ mod shared_language_document;
 mod split_drag;
 mod split_editor;
 mod split_render;
+mod statement_button;
 mod sticky_lines;
 mod sticky_lines_view;
 mod sticky_scroll;

@@ -16,7 +16,7 @@ use crate::{
 };
 
 /// Runs the program to a statement.
-const RUN_TO_CURSOR: CommandId = CommandId::new("editor.run-to-cursor");
+pub(crate) const RUN_TO_CURSOR: CommandId = CommandId::new("editor.run-to-cursor");
 
 /// Runs the program to a statement past every breakpoint and every thrown exception.
 const FORCE_RUN_TO_CURSOR: CommandId = CommandId::new("editor.force-run-to-cursor");

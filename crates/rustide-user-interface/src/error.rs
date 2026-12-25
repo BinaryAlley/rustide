@@ -378,6 +378,9 @@ pub enum RegistrationError {
     /// A feature has registered already what starts the startup item to a place in the source.
     #[error("starting a program to a place belongs to another feature already")]
     PlaceStarterTaken,
+    /// A feature has registered already the button beside the statement under the pointer.
+    #[error("the button beside a statement belongs to another feature already")]
+    StatementButtonTaken,
     /// An overlay of the main window with this identifier is already registered.
     #[error("an overlay with the id {id} is already registered")]
     DuplicateOverlay {

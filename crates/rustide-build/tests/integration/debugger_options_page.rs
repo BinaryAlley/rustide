@@ -155,6 +155,7 @@ fn options_window_when_another_feature_registers_its_setting_should_make_its_row
         ("debug.confirm-delete-all-breakpoints", "Ask before deleting all breakpoints", true),
         ("debug.show-elapsed-time", "Show elapsed time in the editor while debugging", false),
         ("debug.diagnostic-tools", "Enable Diagnostic Tools while debugging", false),
+        ("debug.show-run-to-click", "Show Run To Click button while debugging", false),
     ];
     for (name, label, is_for_user_only) in cases {
         // Arrange

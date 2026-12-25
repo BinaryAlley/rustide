@@ -20,6 +20,7 @@ use crate::{
     condition_commands::register_condition_commands,
     inserting_breakpoints::register_inserting,
     labels_and_groups::register_labels_and_groups,
+    run_to_click::register_run_to_click,
     run_to_place::register_run_to_place,
     settings_box_commands::{SettingsBoxes, register_settings_box_commands},
     settings_box_state::register_settings_box_state,
@@ -47,6 +48,7 @@ pub fn register_breakpoints(
     register_condition_commands(app, &service, documents)?;
     register_changing_all(app, &service)?;
     register_run_to_place(app, documents)?;
+    register_run_to_click(app)?;
     register_breakpoints_state(app, &service)?;
     register_breakpoint_marks(app, &service, documents);
     register_window_commands(app, &view, documents)?;

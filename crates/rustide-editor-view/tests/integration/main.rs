@@ -54,6 +54,7 @@ mod split_editor;
 mod split_editor_edge_cases;
 mod split_editor_other_pane;
 mod split_editor_panes;
+mod statement_button;
 mod sticky_scroll;
 mod sticky_scroll_drawing;
 mod symbol_highlights;

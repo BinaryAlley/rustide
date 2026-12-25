@@ -116,8 +116,8 @@ impl EditorView {
         frame
     }
 
-    /// Returns what lies over the text canvas, from the lowest to the uppermost: icons, the notes behind lines, the marked block, the arrows of the scroll bar,
-    /// the embedded editor, the sticky lines and the caret that shows where dragged text would go.
+    /// Returns what lies over the text canvas, from the lowest to the uppermost: icons, the notes behind lines, the button beside a statement, the marked
+    /// block, the arrows of the scroll bar, the embedded editor, the sticky lines and the caret that shows where dragged text would go.
     fn render_over_text(
         &self,
         model: &EditorModel,
@@ -131,6 +131,7 @@ impl EditorView {
         elements.extend(self.render_inheritance_icons(paint, theme, window, context));
         elements.extend(self.render_mark_icons(model, paint, theme, window));
         elements.extend(self.render_line_notes(model, paint, theme));
+        elements.extend(self.render_statement_button(model, paint, theme, window, context));
         elements.extend(self.render_marked_block(&paint.geometry, theme));
         elements.extend(self.render_vertical_arrows(scroll_bar_width, theme, context));
         elements.extend(self.render_embedded(&paint.geometry, scroll_bar_width, theme, window, context));
@@ -256,6 +257,7 @@ impl EditorView {
 
     /// Returns one pane of the editor: the text area and what is under it.
     pub(crate) fn render_pane(&mut self, theme: &Theme, window: &mut Window, context: &mut Context<'_, Self>) -> Vec<AnyElement> {
+        self.find_statements_for_button(context);
         let mut pane = vec![self.render_text_area(theme, window, context)];
         self.place_horizontal_scroll_bar(theme, window);
         self.follow_selection_count(theme, window);

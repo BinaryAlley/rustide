@@ -32,6 +32,7 @@ mod inserting_breakpoints;
 mod labels_and_groups;
 mod open_menu;
 mod row_argument;
+mod run_to_click;
 mod run_to_place;
 mod settings_box;
 mod settings_box_commands;

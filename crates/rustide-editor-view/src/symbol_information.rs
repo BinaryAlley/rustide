@@ -171,19 +171,26 @@ pub(crate) fn watch_pointer(view: &Entity<EditorView>, text: &Hitbox, window: &m
     window.on_mouse_event(move |event: &MouseMoveEvent, phase, event_window, app| {
         if phase == DispatchPhase::Capture {
             let is_on_text = text_hitbox.is_hovered(event_window);
-            moved_view.update(app, |editor, context| editor.hover(event, is_on_text, context));
+            moved_view.update(app, |editor, context| {
+                editor.hover(event, is_on_text, context);
+                editor.follow_pointer_for_button(event, is_on_text, context);
+            });
         }
     });
     let pressed_view = view.clone();
     window.on_mouse_event(move |_: &MouseDownEvent, phase, _, app| {
         if phase == DispatchPhase::Capture {
-            pressed_view.update(app, EditorView::close_information);
+            pressed_view.update(app, |editor, context| {
+                editor.close_information(context);
+                editor.point_for_button(None, context);
+            });
         }
     });
     let left_view = view.clone();
     window.on_mouse_event(move |_: &MouseExitEvent, phase, _, app| {
         if phase == DispatchPhase::Capture {
             left_view.update(app, |editor, context| {
+                editor.point_for_button(None, context);
                 if !editor.is_information_of_command() {
                     editor.close_information(context);
                 }

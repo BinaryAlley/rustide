@@ -31,7 +31,7 @@ const FORCE_RUN_TO_CURSOR: &str = "editor.force-run-to-cursor";
 const WAIT_LIMIT: Duration = Duration::from_secs(120);
 
 /// Lets `shell` work until `is_met` holds, and returns whether that happened in time.
-fn wait_until(shell: &BreakpointsShell, is_met: impl Fn() -> bool) -> bool {
+pub(crate) fn wait_until(shell: &BreakpointsShell, is_met: impl Fn() -> bool) -> bool {
     let deadline = Instant::now() + WAIT_LIMIT;
     while Instant::now() < deadline {
         shell.context.run_until_parked();
@@ -49,7 +49,7 @@ fn wait_for_state(shell: &BreakpointsShell, state: &str) -> bool {
 }
 
 /// Begins a session in `shell` whose program is paused on line 5, and returns the debugger and the program.
-fn paused_program(shell: &BreakpointsShell) -> Option<(FakeDebugAdapter, FakeDebuggedProgram)> {
+pub(crate) fn paused_program(shell: &BreakpointsShell) -> Option<(FakeDebugAdapter, FakeDebuggedProgram)> {
     let fake_adapter = FakeDebugAdapter::answering();
     let source = json!({ "name": "Cart.cs", "path": shell.cart() });
     fake_adapter.set_frames(vec![json!({ "id": 1, "name": "Shop.Cart.Add()", "line": 5, "column": 9, "source": source })]);
@@ -63,7 +63,7 @@ fn paused_program(shell: &BreakpointsShell) -> Option<(FakeDebugAdapter, FakeDeb
 }
 
 /// Returns the lines of each request to set breakpoints that `program` has received.
-fn told_lines(program: &FakeDebuggedProgram) -> Vec<Vec<u32>> {
+pub(crate) fn told_lines(program: &FakeDebuggedProgram) -> Vec<Vec<u32>> {
     let lines = |request: AdapterRequest| {
         let AdapterRequest::SetBreakpoints { breakpoints, .. } = request else { return None };
         Some(breakpoints.iter().map(|breakpoint| breakpoint.line).collect())

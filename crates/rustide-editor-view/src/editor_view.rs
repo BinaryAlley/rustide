@@ -66,6 +66,7 @@ use crate::{
     shared_language_document::SharedLanguageDocument,
     split_drag::SplitDrag,
     split_editor::EditorSplit,
+    statement_button::StatementButtonState,
     sticky_scroll::DrawnCaret,
     symbol_information::InformationBox,
     text_drag::TextDrag,
@@ -201,6 +202,8 @@ pub struct EditorView {
     pub(crate) change_tracking: ChangeTracking,
     /// The box about the symbol under the pointer or at the caret.
     pub(crate) information: InformationBox,
+    /// The button beside the statement of the line under the pointer (DEBUGRUN-122).
+    pub(crate) statement_button: StatementButtonState,
     /// The inheritance margin: its icons, its request and the list open from them.
     pub(crate) inheritance: InheritanceMargin,
     /// The popup that shows the list open from an inheritance icon, while it has one.
@@ -455,6 +458,7 @@ impl EditorView {
                 marks: EditorMarks::default(),
                 change_tracking: ChangeTracking::new(context),
                 information: InformationBox::default(),
+                statement_button: StatementButtonState::default(),
                 inheritance: InheritanceMargin::new(context),
                 inheritance_menu: None,
                 unnecessary_code: UnnecessaryCodeRequests::new(context),

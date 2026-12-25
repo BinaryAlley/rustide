@@ -75,7 +75,7 @@ const ROWS: [Row; 35] = [
     Row::HarmlessOfOther("debug.diagnostic-tools", "Enable Diagnostic Tools while debugging"),
     Row::HarmlessOfOther("debug.show-elapsed-time", "Show elapsed time in the editor while debugging"),
     Row::Planned("Enable Hot Reload"),
-    Row::Planned("Show Run To Click button while debugging"),
+    Row::HarmlessOfOther("debug.show-run-to-click", "Show Run To Click button while debugging"),
     Row::Planned("Automatically close the console when debugging stops"),
     Row::Harmless(&BRING_TO_FRONT_ON_PAUSE, "Bring Rustide to the foreground when breaking in the debugger"),
     Row::Planned("Enable fast expression evaluation"),
