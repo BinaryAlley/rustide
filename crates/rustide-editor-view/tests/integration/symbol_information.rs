@@ -20,7 +20,7 @@ use crate::{
 };
 
 /// The setting that opens the box for the pointer.
-const SHOW_ON_HOVER: &str = "editor.show-symbol-information-on-hover";
+pub(crate) const SHOW_ON_HOVER: &str = "editor.show-symbol-information-on-hover";
 
 /// The setting of the remarks.
 const SHOW_REMARKS: &str = "editor.show-remarks-in-symbol-information";
@@ -29,16 +29,16 @@ const SHOW_REMARKS: &str = "editor.show-remarks-in-symbol-information";
 const BOX: &str = "symbol-information";
 
 /// How long the pointer rests before the box opens, in milliseconds.
-const REST: u64 = 100;
+pub(crate) const REST: u64 = 100;
 
 /// A file of our own with the type `Cart` at 7, 18 and 33, `cart` at 23 and `other` at 38.
-const SAMPLE: &str = "\nclass Cart\n{\n    Cart cart;\n    Cart other;\n}\n";
+pub(crate) const SAMPLE: &str = "\nclass Cart\n{\n    Cart cart;\n    Cart other;\n}\n";
 
 /// The first use of `Cart` in [`SAMPLE`].
-const CART: (usize, usize) = (18, 22);
+pub(crate) const CART: (usize, usize) = (18, 22);
 
 /// The variable `cart` in [`SAMPLE`].
-const VARIABLE: (usize, usize) = (23, 27);
+pub(crate) const VARIABLE: (usize, usize) = (23, 27);
 
 /// What a test does with a shell.
 type Deed = fn(&mut PointerShell);
@@ -54,7 +54,7 @@ fn information(range: (usize, usize), sections: Vec<InformationSection>) -> Symb
 }
 
 /// Returns what the state says while the box about the name at `range` is open with the signature `signature` only.
-fn open_box(range: (usize, usize), signature: &str) -> Value {
+pub(crate) fn open_box(range: (usize, usize), signature: &str) -> Value {
     json!({ "start": range.0, "end": range.1, "kind": "class", "sections": [{ "kind": "signature", "text": signature }] })
 }
 
@@ -69,9 +69,9 @@ fn shown(fixture: &EditorFixture) -> Value {
 }
 
 /// The main window with a document, a language that can describe its names, and a pointer.
-struct PointerShell {
+pub(crate) struct PointerShell {
     /// The window and the document.
-    shell: SurfaceShell,
+    pub(crate) shell: SurfaceShell,
     /// The language.
     service: Arc<FakeLanguageService>,
 }
@@ -96,7 +96,7 @@ impl PointerShell {
     ///
     /// Panics when the document cannot be opened, which makes the test fail.
     #[expect(clippy::expect_used, reason = "a document that does not open must fail the test that needs it")]
-    fn with_service(text: &str, service: FakeLanguageService) -> Self {
+    pub(crate) fn with_service(text: &str, service: FakeLanguageService) -> Self {
         let mut shell = SurfaceShell::new("Other.txt", "nothing\n").expect("the document opens");
         let service = Arc::new(service);
         shell.fixture.classify_csharp_semantically_with(&service);
@@ -107,7 +107,7 @@ impl PointerShell {
     }
 
     /// Opens [`SAMPLE`] with a language that describes `Cart` at [`CART`] and `cart` at [`VARIABLE`].
-    fn with_sample() -> Self {
+    pub(crate) fn with_sample() -> Self {
         let signature = |text| vec![section(InformationSectionKind::Signature, text)];
         Self::new(SAMPLE, vec![information(CART, signature("class Cart")), information(VARIABLE, signature("Cart cart"))])
     }
@@ -142,7 +142,7 @@ impl PointerShell {
     ///
     /// Panics when it is out of view, which makes the test fail.
     #[expect(clippy::expect_used, reason = "a place that is not in view must fail the test that needs it")]
-    fn place(&mut self, (start, end): (usize, usize)) -> Bounds<Pixels> {
+    pub(crate) fn place(&mut self, (start, end): (usize, usize)) -> Bounds<Pixels> {
         self.shell.mark(&LOWER, slice::from_ref(&(start..end)));
         let painted = self.shell.painted(lower_fill).first().map(|quad| quad.bounds).expect("the text is in view");
         self.shell.update(|surface, app| surface.set_marks(&LOWER, None, app));
@@ -151,19 +151,19 @@ impl PointerShell {
     }
 
     /// Moves the pointer to `position`, with `button` held.
-    fn move_to(&mut self, position: Point<Pixels>, button: Option<MouseButton>) {
+    pub(crate) fn move_to(&mut self, position: Point<Pixels>, button: Option<MouseButton>) {
         self.shell.window.simulate_mouse_move(position, button, Modifiers::none());
         self.shell.draw();
     }
 
     /// Moves the pointer to the middle of the character at `offset`.
-    fn hover(&mut self, offset: usize) {
+    pub(crate) fn hover(&mut self, offset: usize) {
         let position = self.place((offset, offset + 1)).center();
         self.move_to(position, None);
     }
 
     /// Presses and releases `button` on the character at `offset`.
-    fn press(&mut self, offset: usize, button: MouseButton) {
+    pub(crate) fn press(&mut self, offset: usize, button: MouseButton) {
         let position = self.place((offset, offset + 1)).center();
         let modifiers = Modifiers::none();
         self.shell.window.simulate_event(MouseDownEvent { button, position, modifiers, click_count: 1, first_mouse: false });
@@ -172,46 +172,46 @@ impl PointerShell {
     }
 
     /// Presses `keys`.
-    fn press_keys(&mut self, keys: &str) {
+    pub(crate) fn press_keys(&mut self, keys: &str) {
         self.shell.window.simulate_keystrokes(keys);
         self.shell.draw();
     }
 
     /// Lets `milliseconds` pass.
-    fn wait(&mut self, milliseconds: u64) {
+    pub(crate) fn wait(&mut self, milliseconds: u64) {
         self.shell.fixture.context.executor().advance_clock(Duration::from_millis(milliseconds));
         self.shell.draw();
     }
 
     /// Rests the pointer on the character at `offset` until a box can open.
-    fn rest_on(&mut self, offset: usize) {
+    pub(crate) fn rest_on(&mut self, offset: usize) {
         self.hover(offset);
         self.wait(REST);
     }
 
     /// Puts the caret at `offset`.
-    fn put_caret(&mut self, offset: usize) {
+    pub(crate) fn put_caret(&mut self, offset: usize) {
         self.shell.run("editor.set-selection", &[("anchor", &offset.to_string()), ("head", &offset.to_string())]);
     }
 
     /// Chooses whether the setting `name` is on.
-    fn choose(&mut self, name: &'static str, is_on: bool) {
+    pub(crate) fn choose(&mut self, name: &'static str, is_on: bool) {
         self.shell.fixture.choose_setting(name, json!(is_on));
         self.shell.draw();
     }
 
     /// Returns the box, as automation reads it.
-    fn shown(&self) -> Value {
+    pub(crate) fn shown(&self) -> Value {
         shown(&self.shell.fixture)
     }
 
     /// Returns where what has the debug selector `selector` is drawn.
-    fn drawn(&mut self, selector: &'static str) -> Option<Bounds<Pixels>> {
+    pub(crate) fn drawn(&mut self, selector: &'static str) -> Option<Bounds<Pixels>> {
         self.shell.window.debug_bounds(selector)
     }
 
     /// Returns the places that the language was asked about.
-    fn asked(&self) -> Vec<usize> {
+    pub(crate) fn asked(&self) -> Vec<usize> {
         self.service.information_calls().iter().map(|(_, _, position)| position.get()).collect()
     }
 }

@@ -102,7 +102,7 @@ fn path_to(tree: &Tree, position: ByteOffset) -> Option<Vec<Step<'_>>> {
 fn expression_of_name(path: &[Step<'_>]) -> Option<usize> {
     let name = path.len().checked_sub(1)?;
     let (step, above) = (path.get(name)?, path.get(name.checked_sub(1)?)?);
-    if path.iter().any(|step| step.node.kind() == "attribute_list") {
+    if path.iter().any(|around| around.node.kind() == "attribute_list") {
         return None;
     }
     let is_member = matches!(above.node.kind(), "member_access_expression" | "member_binding_expression") && step.field == Some("name");

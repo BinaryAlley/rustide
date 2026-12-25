@@ -4,7 +4,7 @@ use std::ops::Range;
 
 use rustide_text::{ByteOffset, LineIndex, TextSnapshot};
 
-use crate::{BraceStructureProvider, DeclaredName, StructureProvider, StructureRegion};
+use crate::{BraceStructureProvider, DeclaredName, NamedValue, NamedValueRoot, StructureProvider, StructureRegion};
 
 /// The words that begin a declaration for [`FakeStructureProvider`].
 const DECLARING_WORDS: [&str; 2] = ["class ", "void "];
@@ -14,7 +14,8 @@ const COMMENT_MARK: &str = "//";
 
 /// A [`StructureProvider`] that finds the regions by the braces, takes every line that begins with `class` or `void` for the beginning of a declaration of
 /// the word behind it, every line that ends with `;`, `{` or `}` for a place at which a program can pause, and everything from the first `//` of a line to its
-/// end for a comment, wherever that stands.
+/// end for a comment, wherever that stands. Every word is a value, with the words and dots before it: that of a member of the object when it begins with `_`,
+/// and else that of a variable.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct FakeStructureProvider;
 
@@ -54,6 +55,20 @@ impl StructureProvider for FakeStructureProvider {
             }
         }
         Some(places)
+    }
+
+    fn named_value(&self, snapshot: &TextSnapshot, position: ByteOffset, _statement: ByteOffset) -> Option<NamedValue> {
+        let line = snapshot.line_of(position);
+        let start = snapshot.line_start(line)?.get();
+        let text = snapshot.line_text(line)?;
+        let (before, behind) = text.split_at_checked(position.get().saturating_sub(start))?;
+        let is_in_word = |character: char| character.is_alphanumeric() || character == '_';
+        let first = before.trim_end_matches(|character| is_in_word(character) || character == '.').len();
+        let end = text.len().saturating_sub(behind.trim_start_matches(is_in_word).len());
+        let names: Vec<String> = text.get(first..end)?.split('.').map(str::to_owned).collect();
+        let root = if names.first()?.starts_with('_') { NamedValueRoot::Member } else { NamedValueRoot::Variable };
+        let at = |offset: usize| ByteOffset::new(start.saturating_add(offset));
+        names.iter().all(|name| !name.is_empty()).then(|| NamedValue { range: at(first)..at(end), names, root })
     }
 
     fn comment_lines(&self, snapshot: &TextSnapshot) -> Option<Vec<Range<ByteOffset>>> {

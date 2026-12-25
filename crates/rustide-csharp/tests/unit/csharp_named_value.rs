@@ -28,11 +28,12 @@ fn assert_found(case: &str, code: &str, expected: Expected) {
 
     // Assert
     let told = found.map(|value| (snapshot.text_in(value.range).unwrap_or_default().into_owned(), value.names, value.root));
-    let wanted = expected.map(|(text, names, root)| (text.to_owned(), names.iter().map(|name| (*name).to_owned()).collect::<Vec<_>>(), root));
+    let wanted = expected.map(|(expression, names, root)| (expression.to_owned(), names.iter().map(|name| (*name).to_owned()).collect::<Vec<_>>(), root));
     assert_eq!(told, wanted, "case: {case}");
 }
 
 /// Returns `name` as the variable that it is expected to be found as.
+#[expect(clippy::unnecessary_wraps, reason = "it stands among the expectations of cases that find nothing")]
 fn variable(name: &'static str, names: &'static [&'static str]) -> Expected {
     Some((name, names, NamedValueRoot::Variable))
 }

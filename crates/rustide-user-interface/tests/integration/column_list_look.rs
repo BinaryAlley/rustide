@@ -84,12 +84,14 @@ fn set_content_when_it_is_plain_text_should_show_the_rows_without_headings() {
     // Act
     let as_text = look(Some(("text", ColumnListLook::Text)));
     let as_table_again = look(Some(("code", ColumnListLook::Table)));
+    let as_rows = look(Some(("code", ColumnListLook::Rows)));
 
     // Assert
     assert_eq!((as_text.0.0, as_text.0.1), (json!([]), json!([{ "text": "Cart.cs(3):Total" }, { "text": "Price.cs(1):Total" }])));
     assert_eq!((as_table.1, as_text.1), (true, false));
     assert!(as_text.2 < as_table.2, "{:?}, {:?}", as_text.2, as_table.2);
     assert_eq!(as_table_again, as_table);
+    assert_eq!((as_rows.0, as_rows.1, as_rows.2), (as_table.0, false, as_text.2), "the rows of a table without its headings");
 }
 
 /// Covers LISTCOL-014: the sentence in place of rows stands in the middle on one line where it has room, and breaks into lines in a narrower list, so that

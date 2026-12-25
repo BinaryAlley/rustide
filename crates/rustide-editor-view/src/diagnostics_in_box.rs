@@ -26,7 +26,7 @@ impl EditorView {
 
     /// Takes the box away when an answer has changed the diagnostics at its place (DIAG-032).
     pub(crate) fn follow_diagnostics_in_box(&mut self, context: &mut Context<'_, Self>) {
-        if self.information.is_open() && self.information.diagnostics != self.diagnostics_asked_for() {
+        if self.information.is_open() && self.information.value.is_none() && self.information.diagnostics != self.diagnostics_asked_for() {
             self.close_information(context);
         }
     }

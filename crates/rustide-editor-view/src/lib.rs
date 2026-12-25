@@ -66,6 +66,7 @@ mod navigation_bar;
 mod overwrite_mode;
 mod peek_definition;
 mod placeholder_marks;
+mod pointed_value;
 mod reference_counting;
 mod reference_hints;
 mod reference_search_command;

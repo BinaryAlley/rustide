@@ -58,6 +58,8 @@ pub enum ColumnListLook {
     Table,
     /// Plain text without headings, in the font of the Output window. Such a list has one column.
     Text,
+    /// The rows of a table without headings, for a small box.
+    Rows,
 }
 
 /// What a list with columns tells its owner. Rows are named by their keys, because they may have moved until the owner hears of it.
@@ -617,7 +619,10 @@ impl<R: ListRows> ColumnList<R> {
 
     /// Returns the columns that the state gives, left to right. Plain text has none.
     fn columns_in_state(&self) -> Vec<&ListColumn> {
-        if self.look == ColumnListLook::Table { self.columns_at(&self.shown_positions()) } else { Vec::new() }
+        match self.look {
+            ColumnListLook::Table | ColumnListLook::Rows => self.columns_at(&self.shown_positions()),
+            ColumnListLook::Text => Vec::new(),
+        }
     }
 
     /// Returns each column at the positions `shown` with its cell of `cells`, which are those of a row.
@@ -1047,7 +1052,7 @@ impl<R: ListRows> ColumnList<R> {
     fn render_rows(entity: &Entity<Self>, (range, frame): (Range<usize>, &FrameColumns), theme: &Theme, window: &Window, app: &mut App) -> Vec<AnyElement> {
         let letter_width = match entity.read(app).look {
             ColumnListLook::Text => letter_width(&editor_font(&theme.fonts, window, app), theme, window),
-            ColumnListLook::Table => None,
+            ColumnListLook::Table | ColumnListLook::Rows => None,
         };
         let app = &*app;
         let list = entity.read(app);
@@ -1061,7 +1066,9 @@ impl<R: ListRows> ColumnList<R> {
                 let is_selected = selection.contains(key);
                 let fill = is_selected.then_some(selected_fill);
                 let (cells, row_fill) = match list.look {
-                    ColumnListLook::Table => (list.render_cells(entity, (position, key, is_selected), &frame.shown, theme, window), fill),
+                    ColumnListLook::Table | ColumnListLook::Rows => {
+                        (list.render_cells(entity, (position, key, is_selected), &frame.shown, theme, window), fill)
+                    }
                     ColumnListLook::Text => (list.render_line((position, fill), letter_width, theme, window), None),
                 };
                 let contents = list.scrolled_to_the_side(frame.needed_width, cells);
@@ -1354,7 +1361,7 @@ impl<R: ListRows> Render for ColumnList<R> {
         let frame = FrameColumns { shown, needed_width, right_inset };
         let headings = match self.look {
             ColumnListLook::Table => Some(self.render_headings(&frame, &theme, window, context)),
-            ColumnListLook::Text => None,
+            ColumnListLook::Text | ColumnListLook::Rows => None,
         };
         let dragging = self.render_drag(context);
         div()

@@ -1,5 +1,6 @@
 //! The box about the symbol under the pointer or at the caret (specs/editor/symbol-information.md): when the language service is asked for it, and when it
-//! goes. It also tells what is wrong there, which [`crate::diagnostics_in_box`] adds.
+//! goes. It also tells what is wrong there, which [`crate::diagnostics_in_box`] adds. While a program is paused the box shows the value of the name instead
+//! when it has one ([`crate::pointed_value`]).
 
 use std::{
     cell::Cell,
@@ -9,15 +10,16 @@ use std::{
 };
 
 use gpui::{
-    App, Bounds, Context, DispatchPhase, Entity, Hitbox, MouseDownEvent, MouseExitEvent, MouseMoveEvent, Pixels, Point, Subscription, Task, Window, px,
+    App, AsyncApp, Bounds, Context, DispatchPhase, Entity, Hitbox, MouseDownEvent, MouseExitEvent, MouseMoveEvent, Pixels, Point, Subscription, Task,
+    WeakEntity, Window, px,
 };
 use rustide_commands::{Command, CommandError, CommandId};
 use rustide_editor::{ZoomLevel, offset_at_visual_column, visual_column};
 use rustide_language::{InformationSection, InformationSectionKind, LanguageServiceError, PendingInformation, SymbolInformation};
 use rustide_text::{ByteOffset, TextSnapshot, TextVersion};
 use rustide_user_interface::{
-    CommandDispatcher, DocumentVisibility, GroupPlace, OptionsEntry, OptionsHeading, OptionsItem, OptionsPage, OptionsSetting, Setting, SettingsRegistry,
-    register_options_page,
+    CommandDispatcher, DocumentVisibility, GroupPlace, OptionsEntry, OptionsHeading, OptionsItem, OptionsPage, OptionsSetting, PointedText, PointedValue,
+    PointedValues, Setting, SettingsRegistry, ValueRequester, register_options_page,
 };
 use serde_json::{Value, json};
 
@@ -28,6 +30,7 @@ use crate::{
     editor_commands::{KEY_CONTEXT, target_editor},
     editor_geometry::to_float,
     navigation_bar::SHOW_NAVIGATION_BAR,
+    pointed_value::find_value,
     symbol_highlights::{is_in_name, name_around},
     symbol_information_box::section_name,
 };
@@ -71,6 +74,8 @@ pub(crate) struct InformationBox {
     shown: Option<SymbolInformation>,
     /// The diagnostics that the box shows behind that, or alone (DIAG-030, DIAG-031).
     pub(crate) diagnostics: Option<SymbolInformation>,
+    /// The value that the box shows in place of all that (VARIABLES-100).
+    pub(crate) value: Option<PointedValue>,
     /// Waits for the pointer to rest and then for the answer. Dropping it cancels the request.
     task: Option<Task<()>>,
     /// Where the box was drawn last.
@@ -82,7 +87,7 @@ pub(crate) struct InformationBox {
 impl InformationBox {
     /// Returns whether something is shown.
     pub(crate) const fn is_open(&self) -> bool {
-        self.shown.is_some() || self.diagnostics.is_some()
+        self.shown.is_some() || self.diagnostics.is_some() || self.value.is_some()
     }
 }
 
@@ -111,6 +116,8 @@ enum Origin {
     },
     /// The command, for the caret.
     Command,
+    /// The command for the value of the name at the caret (VARIABLES-103).
+    ValueCommand,
 }
 
 /// The text on the screen. The box goes when it is another one.
@@ -178,10 +185,12 @@ pub(crate) fn watch_pointer(view: &Entity<EditorView>, text: &Hitbox, window: &m
         }
     });
     let pressed_view = view.clone();
-    window.on_mouse_event(move |_: &MouseDownEvent, phase, _, app| {
+    window.on_mouse_event(move |event: &MouseDownEvent, phase, _, app| {
         if phase == DispatchPhase::Capture {
             pressed_view.update(app, |editor, context| {
-                editor.close_information(context);
+                if !editor.is_in_value(event.position) {
+                    editor.close_information(context);
+                }
                 editor.point_for_button(None, context);
             });
         }
@@ -191,7 +200,7 @@ pub(crate) fn watch_pointer(view: &Entity<EditorView>, text: &Hitbox, window: &m
         if phase == DispatchPhase::Capture {
             left_view.update(app, |editor, context| {
                 editor.point_for_button(None, context);
-                if !editor.is_information_of_command() {
+                if !editor.is_information_of_command() && !editor.keeps_value_open(context) {
                     editor.close_information(context);
                 }
             });
@@ -204,7 +213,7 @@ impl EditorView {
     pub(crate) fn follow_information_settings(context: &mut Context<'_, Self>) -> Subscription {
         context.observe_global::<SettingsRegistry>(|this, settings_context| {
             this.follow_information(settings_context);
-            if this.information.is_open() {
+            if this.information.is_open() && this.information.value.is_none() {
                 if this.information_to_show(settings_context).is_none() {
                     this.close_information(settings_context);
                 }
@@ -218,8 +227,8 @@ impl EditorView {
         let Some(asked) = &self.information.asked else { return };
         let is_for_caret = || self.model().is_some_and(|model| is_at(self.range_of_information(asked), model.selection().head));
         let is_wanted = match asked.origin {
-            Origin::Pointer { .. } => SettingsRegistry::get(context, &SHOW_ON_HOVER),
-            Origin::Command => is_for_caret(),
+            Origin::Pointer { .. } => self.information.value.is_some() || Self::can_open_for_pointer(context),
+            Origin::Command | Origin::ValueCommand => is_for_caret(),
         };
         if !is_wanted || !self.can_show_information() || self.shown_view() != Some(asked.view) {
             self.close_information(context);
@@ -242,6 +251,7 @@ impl EditorView {
         let was_open = self.information.is_open();
         self.information.shown = None;
         self.information.diagnostics = None;
+        self.information.value = None;
         if was_open {
             context.notify();
         }
@@ -286,7 +296,7 @@ impl EditorView {
         let name = Bounds::from_corners(Point::new(left_of(start), top), Point::new(left_of(end), top + px(geometry.line_height)));
         let left = match asked.origin {
             Origin::Pointer { place, .. } => place.x,
-            Origin::Command => name.left(),
+            Origin::Command | Origin::ValueCommand => name.left(),
         };
         Some((name, left))
     }
@@ -297,6 +307,20 @@ impl EditorView {
         if self.language_document().is_none() {
             return Err(format!("No language service describes the names in {}.", self.file_path().display()));
         }
+        self.open_for_caret(Origin::Command, context)
+    }
+
+    /// Opens the box with the value of the name at the caret as soon as it is known (VARIABLES-103).
+    pub(crate) fn open_value(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
+        self.model_mut()?;
+        if self.structure_provider.is_none() {
+            return Err(format!("Rustide does not know where names stand in {}.", self.file_path().display()));
+        }
+        self.open_for_caret(Origin::ValueCommand, context)
+    }
+
+    /// Asks for the name at the caret for `origin`.
+    fn open_for_caret(&mut self, origin: Origin, context: &mut Context<'_, Self>) -> Result<(), String> {
         if !self.can_show_information() {
             return Err("The document is not in view, or its completion list is open.".to_owned());
         }
@@ -308,7 +332,7 @@ impl EditorView {
             Some((position, name.or_else(|| self.text_with_diagnostics(position, true))?))
         });
         let (Some((position, name)), Some(view)) = (caret, self.shown_view()) else { return Err("There is no name at the caret.".to_owned()) };
-        self.ask_for_information(AskedInformation { position, name, origin: Origin::Command, view }, context);
+        self.ask_for_information(AskedInformation { position, name, origin, view }, context);
         context.notify();
         Ok(())
     }
@@ -318,18 +342,20 @@ impl EditorView {
         self.information.asked.as_ref().map(|asked| (asked.position, self.is_information_of_command()))
     }
 
-    /// Returns whether the command asked for the box that is open or to be opened.
+    /// Returns whether a command asked for the box that is open or to be opened.
     fn is_information_of_command(&self) -> bool {
-        self.information.asked.as_ref().is_some_and(|asked| matches!(asked.origin, Origin::Command))
+        self.information.asked.as_ref().is_some_and(|asked| matches!(asked.origin, Origin::Command | Origin::ValueCommand))
     }
 
     /// Follows the pointer: keeps the box while it is on the name, in the box or on the way between them, takes it away otherwise, and waits for the pointer to
     /// rest on another name. `is_on_text` says whether the text is under the pointer.
     fn hover(&mut self, event: &MouseMoveEvent, is_on_text: bool, context: &mut Context<'_, Self>) {
-        if self.is_information_of_command() {
+        // A press elsewhere has closed the box, so while a button is held over a value, something in the box is dragged.
+        let is_dragged_in = self.information.value.is_some() && event.pressed_button.is_some();
+        if self.is_information_of_command() || is_dragged_in || self.keeps_value_open(context) {
             return;
         }
-        let can_open = event.pressed_button.is_none() && SettingsRegistry::get(context, &SHOW_ON_HOVER) && self.can_show_information();
+        let can_open = event.pressed_button.is_none() && Self::can_open_for_pointer(context) && self.can_show_information();
         let found = if can_open && is_on_text { self.text_under(event.position) } else { None };
         let now = context.background_executor().now();
         if can_open && self.is_about(found, event.position, now) {
@@ -337,7 +363,7 @@ impl EditorView {
         }
         self.close_information(context);
         let (Some(position), Some(view)) = (found, self.shown_view()) else { return };
-        if self.language_document().is_none() {
+        if self.language_document().is_none() && !PointedValues::are_there(context) {
             return;
         }
         let name = self.model().and_then(|model| {
@@ -403,6 +429,11 @@ impl EditorView {
         self.visibility() == DocumentVisibility::Shown && !self.completion.is_open()
     }
 
+    /// Returns whether a box can open for the pointer: the option about the symbol is on, or names have values now, which it is not about (VARIABLES-100).
+    fn can_open_for_pointer(app: &App) -> bool {
+        SettingsRegistry::get(app, &SHOW_ON_HOVER) || PointedValues::are_there(app)
+    }
+
     /// Returns what is on the screen of the text.
     fn shown_view(&self) -> Option<ShownView> {
         let model = self.model()?;
@@ -411,10 +442,11 @@ impl EditorView {
 
     /// Returns the name that `asked` is about: the answer's, once there is one.
     fn range_of_information(&self, asked: &AskedInformation) -> Range<ByteOffset> {
-        self.information.shown.as_ref().map_or_else(|| asked.name.clone(), |shown| shown.range.clone())
+        let shown = self.information.shown.as_ref().map(|shown| &shown.range);
+        shown.or_else(|| self.information.value.as_ref().map(|value| &value.range)).unwrap_or(&asked.name).clone()
     }
 
-    /// Asks for `asked`, for the pointer once it has rested, and shows the answer.
+    /// Asks for `asked`, for the pointer once it has rested, and shows the answer: the value of the name when it has one, and else what it means.
     fn ask_for_information(&mut self, asked: AskedInformation, context: &mut Context<'_, Self>) {
         self.information.asked = Some(asked);
         self.information.task = Some(context.spawn(async move |view, task_context| {
@@ -427,7 +459,13 @@ impl EditorView {
                     Err(_) => return,
                 }
             }
+            if Self::keep_value_shown(&view, task_context).await {
+                return;
+            }
             let asked_now = view.update(task_context, |this, asked_context| {
+                if !this.is_symbol_wanted(asked_context) {
+                    return None;
+                }
                 this.show_diagnostics_in_box(asked_context);
                 this.request_information()
             });
@@ -440,11 +478,46 @@ impl EditorView {
         }));
     }
 
+    /// Shows the value of what is asked about until it is out of date, and closes the box then. Returns whether there is one.
+    async fn keep_value_shown(view: &WeakEntity<Self>, task_context: &mut AsyncApp) -> bool {
+        let Ok(Some(text)) = view.update(task_context, |this, place_context| this.place_of_value(place_context)) else { return false };
+        let position = text.position;
+        let Some(value) = find_value(text, task_context).await else { return false };
+        let shown = view.update(task_context, |this, shown_context| this.show_value(value, position, shown_context));
+        if let Ok(Some(until)) = shown {
+            until.await;
+        }
+        if view.update(task_context, Self::close_information).is_err() {
+            tracing::debug!("an editor closed before the value in it was out of date");
+        }
+        true
+    }
+
+    /// Returns what is asked about for its value, or `None` when only what the name means is wanted or there are no values now.
+    fn place_of_value(&self, app: &App) -> Option<PointedText> {
+        let asked = self.information.asked.as_ref()?;
+        let requester = match asked.origin {
+            Origin::Pointer { .. } => ValueRequester::Pointer,
+            Origin::ValueCommand => ValueRequester::Command,
+            Origin::Command => return None,
+        };
+        self.pointed_text(asked.position, requester, app)
+    }
+
+    /// Returns whether what the name means is to be shown now that it has no value.
+    fn is_symbol_wanted(&self, app: &App) -> bool {
+        self.information.asked.as_ref().is_some_and(|asked| match asked.origin {
+            Origin::Pointer { .. } => SettingsRegistry::get(app, &SHOW_ON_HOVER),
+            Origin::Command => true,
+            Origin::ValueCommand => false,
+        })
+    }
+
     /// Returns how much longer the pointer has to rest at `now`.
     fn rest_left(&self, now: Instant) -> Duration {
         match self.information.asked.as_ref().map(|asked| asked.origin) {
             Some(Origin::Pointer { since, .. }) => REST_TIME.saturating_sub(now.saturating_duration_since(since)),
-            Some(Origin::Command) | None => Duration::ZERO,
+            Some(Origin::Command | Origin::ValueCommand) | None => Duration::ZERO,
         }
     }
 
@@ -486,7 +559,7 @@ impl EditorView {
 fn useful(mut information: SymbolInformation, asked: &AskedInformation, length: ByteOffset) -> Option<SymbolInformation> {
     let is_about_name = match asked.origin {
         Origin::Pointer { .. } => information.range.contains(&asked.position),
-        Origin::Command => is_at(information.range.clone(), asked.position),
+        Origin::Command | Origin::ValueCommand => is_at(information.range.clone(), asked.position),
     };
     if !is_about_name || information.range.end > length {
         tracing::warn!("a language service described another place than the one asked about");

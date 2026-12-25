@@ -189,6 +189,7 @@ mod output_viewport;
 mod path_dialog;
 mod pin;
 mod place_starter;
+mod pointed_values;
 mod pointer_capture;
 mod popup_layer;
 mod prepared_question;
@@ -491,6 +492,9 @@ pub use path_dialog::PathDialog;
 #[cfg(any(test, feature = "fixtures"))]
 pub use path_dialog::fail_path_dialogs;
 pub use place_starter::{PlaceStart, PlaceStartCheck, PlaceStartEnablement, PlaceStarter, register_place_starter};
+pub use pointed_values::{
+    PointedText, PointedValue, PointedValueFinder, PointedValuePresence, PointedValueSize, PointedValues, ValueRequester, register_pointed_values,
+};
 pub use pointer_capture::{DRAG_THRESHOLD, cancellable_pointer_capture, pointer_capture};
 pub use popup_layer::{PopupFocus, PressBeside, popup_backdrop, popup_panel};
 pub use prepared_question::PreparedQuestion;

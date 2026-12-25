@@ -26,6 +26,7 @@ use crate::{
     last_zoom::LAST_ZOOM,
     navigation_bar::register_navigation_bar,
     peek_definition::register_peek_definition,
+    pointed_value::register_show_value,
     reference_hints::register_reference_hints,
     reference_search_command::register_reference_search,
     register_language,
@@ -133,6 +134,7 @@ fn register_code_features(app: &mut App) -> Result<(), CommandError> {
     register_reference_hints(app)?;
     register_highlights(app)?;
     register_symbol_information(app)?;
+    register_show_value(app)?;
     register_inheritance_margin(app)?;
     register_unnecessary_code(app)?;
     register_white_space_command(app)?;

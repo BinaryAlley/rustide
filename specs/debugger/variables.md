@@ -285,8 +285,8 @@ These say what VARIABLES-041 leaves open. All of it is decided (2026-12-25) wher
   box shows what Rustide has fetched for the current frame: every variable, and a member once the row that it is in was
   opened in this pause, in any window. A member that was not fetched has no value for the pointer. When the variables of
   the pause are still coming, the box waits for them. The command **Show Value** (`debug.show-value`) opens the box for the
-  name at the caret, as `edit.quick-info` does for the symbol, and fetches the members on the way to it, which can run
-  properties (VARIABLES-071). As it was asked for, its box always opens when there is a name, and says why when
+  name at the caret, as `edit.quick-info` does for the symbol while the program is paused, and fetches the members on the way to it, which can run
+  properties (VARIABLES-071). As it was asked for, its box always opens, and says why when
   there is no value.
 - **VARIABLES-104** (stage 1) — **What the box shows.** The row of the value with the triangle, the icon, the whole
   expression as its name, and the value, in the colors of Locals: red when it has changed, whole numbers in hexadecimal while

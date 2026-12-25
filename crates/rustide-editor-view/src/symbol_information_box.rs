@@ -14,12 +14,17 @@ use crate::{
     EditorView,
     completion_popup::{POPUP_PRIORITY, icon_name, symbol_icon},
     description_text::DescriptionLine,
+    pointed_value::value_box,
 };
 
 impl EditorView {
-    /// Returns the box about a symbol, below the line of its name or above it, or `None` while none is open or its line is out of view.
+    /// Returns the box about a symbol or with a value, below the line of its name or above it, or `None` while none is open or its line is out of view.
     pub(crate) fn render_information(&self, theme: &Theme, window: &Window, app: &App) -> Option<AnyElement> {
-        let (information, sections) = self.information_to_show(app)?;
+        let value = self.information.value.as_ref().map(|value| (value.view.clone(), Rc::clone(&value.size)));
+        let information = self.information_to_show(app).filter(|_| value.is_none());
+        if information.is_none() && value.is_none() {
+            return None;
+        }
         let (name, left) = self.place_of_information()?;
         let text_area = self.text_bounds.get()?;
         if name.bottom() <= text_area.top() || name.top() >= text_area.bottom() {
@@ -31,10 +36,13 @@ impl EditorView {
         let room_below = room.height - top_below;
         // Where neither side has room for all of it, the box takes the larger one and is cut there.
         let largest = size(room.width.min(to_pixels(theme.metrics.symbol_information_maximum_width)), room_below.max(bottom_above));
-        let mut content = information_box(information, &sections, largest, theme, window);
+        let described = information.map(|(symbol, sections)| information_box(symbol, &sections, largest, theme, window));
+        let box_theme = theme.clone();
         let recorded = Rc::clone(&self.information.bounds);
         let placed = canvas(
             move |_, prepaint_window, prepaint_app| {
+                let valued = value.map(|(view, view_size)| value_box((view, &view_size), largest, &box_theme, prepaint_window, prepaint_app));
+                let mut content = described.or(valued).unwrap_or_else(|| div().into_any_element());
                 let taken = content.layout_as_root(Size::new(AvailableSpace::MaxContent, AvailableSpace::MaxContent), prepaint_window, prepaint_app);
                 let top = if taken.height <= room_below { top_below } else { bottom_above - taken.height };
                 let origin = point(left.min(room.width - taken.width).max(px(0.0)), top);
