@@ -3,7 +3,8 @@
 use rustide_text::{Bias, ByteOffset, EditedText, TextBuffer, TextEdit, TextSnapshot, TextVersion};
 
 use crate::{
-    ClassificationMap, ColumnLayout, Outlining, diagnostics_map::DiagnosticsMap, undo_history::RegionReach, unnecessary_code_map::UnnecessaryCodeMap, widest_line::WidestLine,
+    ClassificationMap, ColumnLayout, Outlining, diagnostics_map::DiagnosticsMap, undo_history::RegionReach, unnecessary_code_map::UnnecessaryCodeMap,
+    widest_line::WidestLine,
 };
 
 /// What is worked out from a text and moves along with its edits: the regions and rows, the width of the lines, and the classifications.
