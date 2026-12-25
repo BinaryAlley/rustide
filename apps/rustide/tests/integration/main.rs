@@ -33,6 +33,7 @@ mod exception_settings_over_mcp;
 mod exchanging_breakpoints_and_agents;
 mod exiting;
 mod files_of_tests_and_agents;
+mod find_references_for_agents;
 mod floating_window_shortcuts;
 mod focus_after_closing;
 mod git_changes_window;
