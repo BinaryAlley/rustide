@@ -67,7 +67,7 @@ impl ContainersService {
         let tab = self.detail_tab();
         let read = self.detail_read(tab);
         let is_withheld = self.subject.is_some() && tab.holds_contents() && !AgentPermissions::is_on(app, &READ_CONTAINER_CONTENTS);
-        let has_rows = !is_withheld || tab == DetailTab::Environment;
+        let has_rows = !is_withheld || !tab.columns_without_contents().is_empty();
         let shown = self.detail_rows();
         let table_rows = shown.table().filter(|_| has_rows).map_or(&[][..], |table| table.rows.as_slice());
         let rows = part.read_items(table_rows.iter().skip(part.start()).map(|cells| detail_row_state(tab, cells, is_withheld)));
@@ -140,12 +140,13 @@ impl ContainersService {
 }
 
 /// Returns the row with the cells `cells` of the detail tab `tab` as state: each cell by the identifier of its column, or the line of a tab that shows text.
-/// The value of an environment variable is left out when `is_withheld`.
+/// What can hold secrets is left out when `is_withheld`, such as the value of an environment variable.
 fn detail_row_state(tab: DetailTab, cells: &[String], is_withheld: bool) -> Value {
     let columns = tab.columns();
     if columns.is_empty() {
         return json!({ "text": cells.first() });
     }
-    let fields = columns.iter().zip(cells).filter(|((id, _), _)| !(is_withheld && *id == "value")).map(|((id, _), cell)| ((*id).to_owned(), json!(cell)));
+    let is_given = |id: &str| !is_withheld || tab.columns_without_contents().contains(&id);
+    let fields = columns.iter().zip(cells).filter(|((id, _), _)| is_given(id)).map(|((id, _), cell)| ((*id).to_owned(), json!(cell)));
     Value::Object(fields.collect())
 }

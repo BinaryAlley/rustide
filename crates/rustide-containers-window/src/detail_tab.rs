@@ -107,8 +107,20 @@ impl DetailTab {
     /// Returns whether AI agents get what the tab shows only while they may read what is inside containers (CONTAINERS-103).
     pub(crate) const fn holds_contents(self) -> bool {
         match self {
-            Self::Environment | Self::Files | Self::Logs | Self::Details => true,
-            Self::Labels | Self::Ports | Self::Volumes | Self::Layers => false,
+            Self::Environment | Self::Labels | Self::Volumes | Self::Files | Self::Logs | Self::Details | Self::Layers => true,
+            Self::Ports => false,
+        }
+    }
+
+    /// Returns the columns that AI agents keep while they may not read what is inside containers (CONTAINERS-103). A tab that [holds
+    /// contents](Self::holds_contents) and keeps none shows them no rows at all.
+    pub(crate) const fn columns_without_contents(self) -> &'static [&'static str] {
+        match self {
+            Self::Environment | Self::Labels => &["name"],
+            Self::Ports => &["containerPort", "hostPort", "hostIpAddress", "portType"],
+            Self::Volumes => &["type", "permissions", "driver"],
+            Self::Layers => &["number", "size"],
+            Self::Files | Self::Logs | Self::Details => &[],
         }
     }
 }
