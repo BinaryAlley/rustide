@@ -458,7 +458,7 @@ fn measure_task_list(options: &Options) -> anyhow::Result<MeasurementOutput> {
 /// Measures typing above 10,000 breakpoints in 20 open documents, without a debugging session and during one (BREAKPOINT-070).
 fn measure_breakpoints() -> anyhow::Result<MeasurementOutput> {
     let folder = TempDir::new().context("creating the folder of the documents")?;
-    let statements: String = (0..BREAKPOINTS_IN_DOCUMENT).map(|number| format!("        count({number});\n")).collect();
+    let statements = (0..BREAKPOINTS_IN_DOCUMENT).map(|number| format!("        count({number});\n")).collect::<Vec<_>>().concat();
     let text = format!("class Shop\n{{\n    void Count()\n    {{\n{statements}    }}\n}}\n");
     let paths: Vec<PathBuf> = (0..BREAKPOINT_DOCUMENTS).map(|number| folder.path().join(format!("Shop{number:02}.cs"))).collect();
     let mut output = MeasurementOutput::default();
@@ -525,7 +525,7 @@ fn begin_session(shell: &EditorShell, fake_adapter: &FakeDebugAdapter) -> anyhow
         should_step_over_properties: true,
     };
     let start = DebugStart { number: 1, project: PathBuf::from("Shop.csproj"), name: "Shop".to_owned(), launch, connect: Box::new(fake_adapter.connector()) };
-    let service = shell.context.update(|app| DebugService::global(app));
+    let service = shell.context.update(DebugService::global);
     let begun = shell.context.update(|app| service.update(app, |debug, context| debug.begin(start, context)));
     begun.map_err(|error| anyhow!("beginning the session: {error}"))?;
     wait_for_debugger(shell, "starting the program", |app| matches!(service.read(app).progress_of(1), Some(DebugProgress::Running { process_id: Some(_) })))
