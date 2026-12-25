@@ -8,6 +8,7 @@ use std::{
 
 use gpui::{AppContext as _, Entity, TestAppContext};
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
+use rustide_editor_view::{register_language, register_text_editor};
 use rustide_memory_profiler_window::register_memory_profiler;
 use rustide_process_diagnostics::{
     ObjectAddress, RuntimeTypeId, ToldObject,
@@ -18,8 +19,13 @@ use rustide_user_interface::{
     ActiveTheme, CommandDispatcher, DebugService, DebuggedProgramEvent, DocumentWell, SolutionService, StatePart, StateRegistry, StatusMessage,
     fixtures::expect_other_threads, register_shell_commands, register_shell_states,
 };
-use rustide_workspace::{HostLaunchOptions, fixtures::FakeMemoryProfiler};
+use rustide_workspace::{
+    HostLaunchOptions,
+    fixtures::{FakeMemoryProfiler, SolutionOnDisk},
+};
 use serde_json::Value;
+
+use crate::shop_language::shop_language;
 
 /// How long a test waits for something that has to happen: longer than the slowest computer needs.
 const WAIT_LIMIT: Duration = Duration::from_secs(120);
@@ -61,6 +67,8 @@ pub(crate) struct ProfilerShell {
     pub(crate) computer: FakeMemoryProfiler,
     /// The documents.
     pub(crate) documents: Entity<DocumentWell>,
+    /// The solution, of which none is open at first.
+    pub(crate) solution: Entity<SolutionService>,
 }
 
 impl ProfilerShell {
@@ -74,17 +82,26 @@ impl ProfilerShell {
         expect_other_threads(&context);
         let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
         let profiler = computer.start();
-        let documents = context.update(|app| {
+        let (documents, solution) = context.update(|app| {
             app.set_global(ActiveTheme(Theme::dark()));
             app.set_global(StatusMessage::default());
             let solution = app.new(|_| SolutionService::new(options));
             let documents = app.new(|_| DocumentWell::new());
             register_shell_commands(app, &solution, &documents).map_err(|error| error.to_string())?;
             register_shell_states(app, &solution).map_err(str::to_owned)?;
-            register_memory_profiler(app, &documents, move || profiler).map_err(|error| error.to_string())?;
-            Ok::<_, String>(documents)
+            register_text_editor(app).map_err(|error| error.to_string())?;
+            register_language(app, shop_language());
+            register_memory_profiler(app, &solution, &documents, move || profiler).map_err(|error| error.to_string())?;
+            Ok::<_, String>((documents, solution))
         })?;
-        Ok(Self { context, computer, documents })
+        Ok(Self { context, computer, documents, solution })
+    }
+
+    /// Opens the solution `files` and waits until it has loaded.
+    pub(crate) fn open_solution(&self, files: &SolutionOnDisk) {
+        let load = files.load();
+        self.context.update(|app| self.solution.update(app, |service, context| service.open_load(load, context)));
+        self.wait_until(|shell| shell.context.read(|app| shell.solution.read(app).tree().is_some_and(|tree| tree.files_below(tree.root()).count() > 0)));
     }
 
     /// Runs the command `id` with the arguments `pairs` of names and values, and lets everything it started on this thread come to its end.

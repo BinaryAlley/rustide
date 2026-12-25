@@ -256,7 +256,12 @@ Each stage is useful by itself.
   which the line of text above the list says (MEMPROF-003). The product counts that in as well (worked example on a picture of P5), and so
   does Rustide where it is asked for one set: what the set retains (MEMPROF-063) is exact.
 - **MEMPROF-052** (stage 1) — **Double-click or Enter** opens the objects of the type (documented P5). Go to Source Code in its context menu opens the declaration of a
-  type of the solution (documented P23).
+  type of the solution (documented P23). For an array that is the type of its elements. The files of the open solution are
+  looked through in the background for a type of that name with as many type arguments; an open document counts as it is,
+  also when it is not saved. A type that the runtime tells without a namespace can be a nested one (MEMPROF-053), so
+  without a declaration of exactly that name one inside of another type is taken. Of several, as a partial type has them, the first in
+  the order of the files is opened, and the status bar says how many there are. When there is none, it says that. Another
+  search, or closing a document of the Memory Profiler, ends the search (decisions).
 - **MEMPROF-053** (stage 1) — **Names of types** are written as in C#: `List<string>`, `Order[]`, `Outer.Inner` (decision). A type whose name the
   runtime did not tell is "Unknown type" with its number. The runtime tells a nested type without the type around it, so
   until stage 2 it is `Inner` and not `Outer.Inner`. It tells no names of modules and methods either: until then no module

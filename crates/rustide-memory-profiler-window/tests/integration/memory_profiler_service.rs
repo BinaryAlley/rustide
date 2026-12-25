@@ -53,7 +53,7 @@ fn register_memory_profiler_when_called_twice_should_return_an_error() {
     let profiler = shell.computer.start();
 
     // Act
-    let second = shell.context.update(|app| register_memory_profiler(app, &shell.documents, move || profiler).map(drop));
+    let second = shell.context.update(|app| register_memory_profiler(app, &shell.solution, &shell.documents, move || profiler).map(drop));
 
     // Assert
     assert!(second.is_err());

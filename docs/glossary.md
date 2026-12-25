@@ -108,6 +108,8 @@ this list (see `docs/technical/templates/RustConventions.md`).
 
 ## Shell
 
+- **View split**: how a view divides its room between two parts with a border that can be dragged (`ViewSplit`). The
+  first part's **share** is its fraction of the room.
 - **Document well**: the area holding the open documents, with a tab for each.
 - **Tab color**: the color that marks a document's tab (`TabColor`), by the kind of its file or by its project, as the
   user chose (`ColorTabsBy`). A tab can be **uncolored**.
@@ -556,6 +558,10 @@ this list (see `docs/technical/templates/RustConventions.md`).
   (`DirectDominator`). The direct dominators of all objects are a tree (`DominatorTree`).
 - **Retained size** of an object: its own size and that of everything it dominates.
 - **Way**: a path from the end of the stretch that all paths to an object share up to a root (`HoldingPaths`).
+- **Holding stretch**: a part of the paths from an object to its roots: the one that all of them share, or one way
+  (`HoldingStretch`). Not a stretch of a program's run (`RunStretch`).
+- **Box** in the drawing of What Holds It: one object, named by its stretch and its place there (`HoldingBox`).
+- **Left out** objects: those in the middle of a long stretch, which one box stands for until the user opens them.
 - **Set**: objects that belong together, such as all of one type (`ObjectSet`).
 - **Memory session**: the snapshots of the memory of one program, and the comparison of two of them (`MemorySession`).
   All of a running Rustide share one `MemoryProfiler`.

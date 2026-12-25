@@ -138,7 +138,7 @@ impl Workbench {
         register_variables_windows(app, &documents, &docking)?;
         // It follows the debugging sessions by itself.
         register_diagnostic_tools_window(app, &docking)?;
-        let memory_profiler = register_memory_profiler(app, &documents, || MemoryProfiler::start(env::temp_dir()))?;
+        let memory_profiler = register_memory_profiler(app, &solution, &documents, || MemoryProfiler::start(env::temp_dir()))?;
         register_test_explorer(app, &solution, &docking, TestExplorerOptions::new(host_options))?;
         let find_in_files = FindInFiles::create(&solution, &documents, app)?;
         register_find_windows(&find_in_files, &docking, app)?;

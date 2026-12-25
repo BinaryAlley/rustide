@@ -534,6 +534,22 @@ impl MemoryAnalysis {
         Ok(())
     }
 
+    /// Returns the type in the row `row` of the types of the open snapshot, or in the selected one (MEMPROF-052).
+    ///
+    /// # Errors
+    ///
+    /// Returns that there is no type there.
+    pub(crate) fn type_in_row(&self, row: Option<&str>) -> Result<TypeText, String> {
+        let table = self.table().ok_or("No table is in view.")?;
+        let TableContent::Types(heap) = table.content() else { return Err("The types of a snapshot are not in view.".to_owned()) };
+        let key = match row {
+            Some(name) => RowKey::from_text(name).filter(|key| table.rows().position(*key).is_some()).ok_or_else(|| format!("The table has no row {name}."))?,
+            None => table.selected().ok_or("No type is selected.")?,
+        };
+        let RowKey::Type(number) = key else { return Err("The row is of no type.".to_owned()) };
+        Ok(TypeText::of(heap, TypeNumber::new(number)))
+    }
+
     /// Checks that there is anything to show in `view`.
     ///
     /// # Errors

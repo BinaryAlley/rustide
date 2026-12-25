@@ -8,10 +8,12 @@ use std::{
     time::Duration,
 };
 
-use gpui::{App, AppContext as _, Context, Entity, Task};
+use gpui::{App, AppContext as _, AsyncApp, Context, Entity, Task, WeakEntity};
+use rustide_commands::CommandOrigin;
 use rustide_process_diagnostics::SessionClock;
 use rustide_user_interface::{
-    DebugService, DebuggedProgramEvent, DocumentEntry, DocumentWell, DocumentWellEvent, RegistrationError, StatePart, StateRegistry, tool_window_tabs_state,
+    AgentConnections, CommandDispatcher, DebugService, DebuggedProgramEvent, DocumentEntry, DocumentWell, DocumentWellEvent, RegistrationError,
+    SolutionService, StatePart, StateRegistry, StatusMessage, open_at_name, tool_window_tabs_state,
 };
 use rustide_workspace::{MemoryProfiler, ProfiledProgram};
 use serde_json::{Value, json};
@@ -19,9 +21,10 @@ use serde_json::{Value, json};
 use crate::{
     memory_analysis::MemoryAnalysis,
     profiled_session::SessionOrigin,
-    profiler_commands::register_commands,
+    profiler_commands::{NOT_OPEN, register_commands},
     profiler_document::{ProfilerDocument, view_tabs},
     snapshot_commands::register_snapshot_commands,
+    source_search::{FoundDeclaration, RunningSearch, SourceSearch, WantedType},
 };
 
 /// The state of the document that the commands act on (MEMPROF-141).
@@ -39,6 +42,8 @@ type StartProfiler = Box<dyn FnOnce() -> MemoryProfiler>;
 pub struct MemoryProfilerService {
     /// The profiler, which starts when it is needed first.
     profiler: LazyCell<MemoryProfiler, StartProfiler>,
+    /// The solution in which the declarations of types are looked for.
+    solution: Entity<SolutionService>,
     /// The documents of the main window.
     documents: Entity<DocumentWell>,
     /// What the open documents show, the one that was in front last at the end.
@@ -49,6 +54,8 @@ pub struct MemoryProfilerService {
     debugged: Option<DebuggedProgram>,
     /// The task that shows again and again how far the work on a snapshot is, while there is any.
     following: Option<Task<()>>,
+    /// The look for the declaration of a type that is under way.
+    source_search: Option<RunningSearch>,
 }
 
 /// The program of the debugging session (MEMPROF-010).
@@ -62,18 +69,19 @@ struct DebuggedProgram {
     analysis: Option<Entity<MemoryAnalysis>>,
 }
 
-/// Adds the Memory Profiler to `app`: its commands with the row in the Debug menu, and its states. Its documents open in `documents`. `start` starts the
-/// profiler when it is needed first, or when [`MemoryProfilerService::start`] is called.
+/// Adds the Memory Profiler to `app`: its commands with the row in the Debug menu, and its states. Its documents open in `documents`, and it goes to the types
+/// that `solution` declares. `start` starts the profiler when it is needed first, or when [`MemoryProfilerService::start`] is called.
 ///
 /// # Errors
 ///
 /// Returns a [`RegistrationError`] when something with the same name is registered already, so also when this is called twice.
 pub fn register_memory_profiler(
     app: &mut App,
+    solution: &Entity<SolutionService>,
     documents: &Entity<DocumentWell>,
     start: impl FnOnce() -> MemoryProfiler + 'static,
 ) -> Result<Entity<MemoryProfilerService>, RegistrationError> {
-    let service = app.new(|context| MemoryProfilerService::new(documents.clone(), Box::new(start), context));
+    let service = app.new(|context| MemoryProfilerService::new(solution.clone(), documents.clone(), Box::new(start), context));
     register_commands(app, &service)?;
     register_snapshot_commands(app, &service)?;
     let read = service.clone();
@@ -96,12 +104,12 @@ pub fn register_memory_profiler(
 }
 
 impl MemoryProfilerService {
-    /// Creates the service, whose documents open in `documents` and whose profiler is started by `start`.
-    fn new(documents: Entity<DocumentWell>, start: StartProfiler, context: &mut Context<'_, Self>) -> Self {
+    /// Creates the service, whose documents open in `documents` beside those of `solution` and whose profiler is started by `start`.
+    fn new(solution: Entity<SolutionService>, documents: Entity<DocumentWell>, start: StartProfiler, context: &mut Context<'_, Self>) -> Self {
         context.subscribe(&documents, |this, _, event: &DocumentWellEvent, event_context| this.follow(event, event_context)).detach();
         let debugger = DebugService::global(context);
         context.subscribe(&debugger, |this, _, event: &DebuggedProgramEvent, event_context| this.follow_debugger(event, event_context)).detach();
-        Self { profiler: LazyCell::new(start), documents, analyses: Vec::new(), last_number: 0, debugged: None, following: None }
+        Self { profiler: LazyCell::new(start), solution, documents, analyses: Vec::new(), last_number: 0, debugged: None, following: None, source_search: None }
     }
 
     /// Starts the profiler if it was not needed yet. That deletes what a Rustide that crashed has left (MEMPROF-100).
@@ -192,6 +200,37 @@ impl MemoryProfilerService {
         self.documents.update(context, |well, well_context| well.activate(&path, well_context)).map_err(|error| error.to_string())
     }
 
+    /// Returns whether the selected row is a type for whose declaration can be looked now.
+    pub(crate) fn can_go_to_source(&self, app: &App) -> bool {
+        self.solution.read(app).tree().is_some() && self.current().is_some_and(|analysis| analysis.read(app).type_in_row(None).is_ok())
+    }
+
+    /// Looks in the background for the declaration of the type in the row `row` or in the selected one, and opens it on behalf of whoever is behind this now
+    /// (MEMPROF-052). What comes of it is said in the status bar, unless it is just the declaration.
+    ///
+    /// # Errors
+    ///
+    /// Returns at once that there is no type there, or that no solution is open.
+    pub(crate) fn go_to_source(&mut self, row: Option<&str>, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let wanted = self.current().ok_or(NOT_OPEN)?.read(context).type_in_row(row)?;
+        let tree = self.solution.read(context).tree().ok_or("No solution is open, so there is no source code to go to.")?;
+        let search = SourceSearch::new(WantedType::of(&wanted), tree, &self.documents, context);
+        let (canceling, origin, documents) = (search.canceling(), CommandDispatcher::origin(context), self.documents.clone());
+        let searching = context.background_spawn(async move { search.run() });
+        let task = context.spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
+            let found = searching.await;
+            task_context.update(|app| {
+                show_declaration(&wanted.full_name, &found, origin, &documents, app);
+                // This ends the task, which has nothing left to do.
+                if service.update(app, |this, _| this.source_search = None).is_err() {
+                    tracing::debug!("the Memory Profiler is gone");
+                }
+            });
+        });
+        self.source_search = Some(RunningSearch::new(canceling, task));
+        Ok(())
+    }
+
     /// Lets the documents show how far the work on a snapshot is, from its beginning until it has ended, and whether another can be taken, which depends on
     /// the work in all of them (MEMPROF-034, MEMPROF-039). The profiler tells of its results, but not of each step on the way.
     fn follow_work(&mut self, context: &mut Context<'_, Self>) {
@@ -267,6 +306,7 @@ impl MemoryProfilerService {
             DocumentWellEvent::Closed(path) => {
                 if let Some(place) = self.place_of(path, context) {
                     self.analyses.remove(place);
+                    self.source_search = None;
                     context.notify();
                 }
             }
@@ -293,6 +333,26 @@ impl MemoryProfilerService {
     /// Returns `part` of the rows of its table (MEMPROF-141).
     fn rows_state(&self, part: StatePart, app: &App) -> Value {
         self.current().map_or(Value::Null, |analysis| analysis.read(app).rows_state(part))
+    }
+}
+
+/// Opens the first of the declarations `found` of the type `name` in `documents` on behalf of `origin`, and says in the status bar when there are more or none.
+fn show_declaration(name: &str, found: &[FoundDeclaration], origin: CommandOrigin, documents: &Entity<DocumentWell>, app: &mut App) {
+    if AgentConnections::has_ended(app, origin) {
+        return;
+    }
+    let Some(first) = found.first() else {
+        StatusMessage::set(app, format!("The open solution has no declaration of {name}."));
+        return;
+    };
+    let opened = CommandDispatcher::run_for(app, origin, |origin_app| {
+        let place = first.place_now(documents, origin_app).ok_or("The declaration went away while it was looked up.")?;
+        open_at_name(documents, &first.path, place, origin_app)
+    });
+    match opened {
+        Ok(()) if found.len() > 1 => StatusMessage::set(app, format!("{name} has {} declarations. This is the first.", found.len())),
+        Ok(()) => {}
+        Err(message) => StatusMessage::set(app, message),
     }
 }
 

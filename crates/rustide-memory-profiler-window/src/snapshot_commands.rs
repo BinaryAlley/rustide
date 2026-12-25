@@ -42,7 +42,7 @@ pub(crate) const OPEN_SNAPSHOT: CommandId = CommandId::new("memory-profiler.open
 pub(crate) const OPEN_TYPE: CommandId = CommandId::new("memory-profiler.open-type");
 /// Shows what holds an object (MEMPROF-055).
 pub(crate) const OPEN_OBJECT: CommandId = CommandId::new("memory-profiler.open-object");
-/// Goes to the declaration of a type (MEMPROF-052). It is not built yet.
+/// Goes to the declaration of a type (MEMPROF-052).
 pub(crate) const GO_TO_SOURCE: CommandId = CommandId::new("memory-profiler.go-to-source");
 /// The view Types.
 pub(crate) const SHOW_TYPES: CommandId = CommandId::new("memory-profiler.show-types");
@@ -93,6 +93,10 @@ const TYPE_PARAMETERS: &[CommandParameter] = &[
     parameter("row", "The name of the row, as the state memory-profiler.rows has it. Without it, it is the selected row."),
     parameter("side", "In a comparison, before for the objects of the older snapshot, or after. Without it, it is after, unless there are none of the type."),
 ];
+
+/// The input of [`GO_TO_SOURCE`].
+const SOURCE_PARAMETERS: &[CommandParameter] =
+    &[parameter("row", "The name of the row in the table of types, as the state memory-profiler.rows has it. Without it, it is the selected one.")];
 
 /// The input of [`OPEN_OBJECT`].
 const OBJECT_PARAMETERS: &[CommandParameter] =
@@ -162,7 +166,7 @@ fn register_comparing(app: &mut App, service: &Entity<MemoryProfilerService>) ->
     Ok(())
 }
 
-/// Registers the commands that open snapshots and types and choose the view. Those without a handler are not built yet (MEMPROF-006).
+/// Registers the commands that open snapshots, types and objects and choose the view.
 fn register_views(app: &mut App, service: &Entity<MemoryProfilerService>) -> Result<(), CommandError> {
     let open = on_snapshot(service, MemoryAnalysis::open_snapshot);
     CommandDispatcher::register(app, Command::new(OPEN_SNAPSHOT, "Open Memory Snapshot").with_parameters(SNAPSHOT_PARAMETERS), Some(open))?;
@@ -189,7 +193,14 @@ fn register_views(app: &mut App, service: &Entity<MemoryProfilerService>) -> Res
     let show_more = acting(service, |this, arguments, context| this.show_left_out(argument(arguments, "stretch")?, context));
     let showing = Command::new(SHOW_LEFT_OUT, "Show Objects Left Out of Path").with_parameters(STRETCH_PARAMETERS);
     CommandDispatcher::register(app, showing, Some(show_more))?;
-    CommandDispatcher::register(app, Command::new(GO_TO_SOURCE, "Go to Source Code"), None)
+    let gone_to = service.clone();
+    let go: CommandHandler =
+        Rc::new(move |arguments, handler_app| gone_to.update(handler_app, |this, context| this.go_to_source(arguments.get("row"), context)));
+    CommandDispatcher::register(app, Command::new(GO_TO_SOURCE, "Go to Source Code").with_parameters(SOURCE_PARAMETERS), Some(go))?;
+    // With an argument it needs no selected row, so that this is no run check.
+    let selecting = service.clone();
+    CommandDispatcher::set_enablement(app, GO_TO_SOURCE, Rc::new(move |enabled_app| selecting.read(enabled_app).can_go_to_source(enabled_app)));
+    Ok(())
 }
 
 /// Returns a handler that does `work` on the snapshot that its argument names.
