@@ -258,7 +258,7 @@ fn answer(
             process.respond(sequence, command, &json!({"scopes": scopes})).ok()
         }
         AdapterRequest::Variables { set, first, count } => list_variables(process, behavior, sequence, (set.get(), *first, *count), program),
-        AdapterRequest::Evaluate { expression, .. } => evaluate(process, behavior, sequence, expression),
+        AdapterRequest::Evaluate { expression, .. } => evaluate(process, behavior, sequence, expression, program),
         AdapterRequest::SetBreakpoints { source, breakpoints } => take_breakpoints(process, sequence, (source, breakpoints), program),
         AdapterRequest::Disconnect { .. } => {
             process.respond(sequence, command, &json!({})).ok()?;
@@ -323,10 +323,17 @@ fn describe_exception(process: &mut FakeAdapterProcess, behavior: &Mutex<FakeBeh
     }
 }
 
-/// Answers the request `sequence` for the value of `expression` with the one that `behavior` has for it now, or refuses it when there is none.
-fn evaluate(process: &mut FakeAdapterProcess, behavior: &Mutex<FakeBehavior>, sequence: u64, expression: &str) -> Option<()> {
+/// Answers the request `sequence` for the value of `expression` with the one that `behavior` has for it now, or refuses it when there is none. An answer that
+/// is to come late is left to `program`.
+fn evaluate(process: &mut FakeAdapterProcess, behavior: &Mutex<FakeBehavior>, sequence: u64, expression: &str, program: &mut ServedProgram) -> Option<()> {
+    let answer = |value: String| json!({"result": value, "type": "", "variablesReference": 0});
+    let late = behavior.lock().late_values.remove(expression);
+    if let Some(value) = late {
+        program.late_answers.push((sequence, "evaluate", answer(value)));
+        return Some(());
+    }
     match next_value(behavior, expression) {
-        Some(value) => process.respond(sequence, "evaluate", &json!({"result": value, "type": "", "variablesReference": 0})).ok(),
+        Some(value) => process.respond(sequence, "evaluate", &answer(value)).ok(),
         None => process.refuse(sequence, "evaluate", "error: the expression has no value here").ok(),
     }
 }

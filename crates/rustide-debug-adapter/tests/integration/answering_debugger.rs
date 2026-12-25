@@ -493,6 +493,27 @@ fn request_when_an_expression_is_evaluated_should_return_the_values_of_the_test_
     assert!(matches!(unknown, Some(Err(DebugAdapterError::RequestRefused { .. }))), "unexpected answer: {unknown:?}");
 }
 
+/// A debugger that answers by itself holds back one value of an expression until the test says so, and evaluates it anew meanwhile.
+#[test]
+fn hold_next_value_when_the_expression_is_evaluated_twice_should_give_the_first_answer_last() {
+    // Arrange
+    let fake_adapter = FakeDebugAdapter::answering();
+    fake_adapter.set_values("round", &["fresh"]);
+    fake_adapter.hold_next_value("round", "stale");
+    let client = fake_adapter.client();
+    let request = AdapterRequest::evaluate("round".to_owned(), CallFrameId::new(0));
+
+    // Act
+    let held = client.request(request.clone());
+    let meanwhile = ask(&fake_adapter, &client, request);
+    fake_adapter.next_program().expect("the debugger that was started has a program").answer_late();
+    let late = fake_adapter.wait_for(held);
+
+    // Assert
+    let value = |text: &str| Some(Ok(AdapterResponse::Value(text.to_owned())));
+    assert_eq!((meanwhile, late), (value("fresh"), value("stale")));
+}
+
 /// A debugger that answers by itself answers about a set with the body that the test gave, whatever part was asked for.
 #[test]
 fn answer_set_with_when_a_part_is_asked_for_should_give_the_whole_body() {

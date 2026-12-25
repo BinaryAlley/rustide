@@ -85,6 +85,8 @@ pub(crate) struct FakeBehavior {
     pub(crate) variables: BTreeMap<u32, Vec<Value>>,
     /// The values that a debugger which answers by itself gives each expression, the next one first; the last one stays.
     pub(crate) values: HashMap<String, VecDeque<String>>,
+    /// The values in the answers to the next request to evaluate an expression, by the expression, which come only when the test says so.
+    pub(crate) late_values: HashMap<String, String>,
     /// The numbers of the sets that are the scopes of every frame of a debugger which answers by itself; `None` for the local variables alone.
     pub(crate) scopes: Option<Vec<u32>>,
     /// The bodies with which a debugger that answers by itself answers every request about a set, by the set's number, whatever part was asked for.
@@ -172,6 +174,12 @@ impl FakeDebugAdapter {
     /// a test says so they refuse to evaluate it.
     pub fn set_values(&self, expression: &str, values: &[&str]) {
         self.behavior.lock().values.insert(expression.to_owned(), values.iter().map(|value| (*value).to_owned()).collect());
+    }
+
+    /// Makes the debuggers that answer by themselves hold back the answer to the next request to evaluate `expression`, and only to that one. It is `value`,
+    /// and comes when the test calls [`FakeDebuggedProgram::answer_late`]. Every other request is answered meanwhile.
+    pub fn hold_next_value(&self, expression: &str, value: &str) {
+        self.behavior.lock().late_values.insert(expression.to_owned(), value.to_owned());
     }
 
     /// Makes the debuggers that answer by themselves tell a scope of every frame for each of `sets`, in that order, whose variables are the set with that
