@@ -217,7 +217,8 @@ Requirements are marked **observed**, **public documentation** with the number o
 - **DIAGTOOLS-080** (stage 2) — **Toolbar** (observed): Take Snapshot, View Heap, Delete; the last two are dimmed
   without a selected snapshot. Without any, a text in the middle says so, with a link that takes one (observed).
 - **DIAGTOOLS-081** (stage 2) — **Take Snapshot** works while the program runs and while it is paused (observed). It
-  puts a mark on the time line, and causes a garbage collection first (inferred: the heap was small right after it).
+  puts a mark on the time line, and causes a garbage collection first (inferred: the heap was small right after it). At
+  a pause it is dimmed until stage 4 of the Memory Profiler (MEMPROF-037).
 - **DIAGTOOLS-082** (stage 2) — **The list** (observed) has ID, Time ("251.46s"), Objects (Diff) ("4,001 (-240)"), Heap
   Size (Diff) ("367.89 KB (-78,133.13 KB)"), Label. The part in parentheses is the difference to the snapshot before,
   "n/a" for the first, with a green arrow down or a red one up (observed for green; public documentation 2 for red). In
