@@ -100,7 +100,7 @@ fn new_when_a_root_has_the_largest_number_should_return_out_of_range() {
     let root = HeapRoot { object: ObjectNumber::new(u32::MAX), kind: RootKind::WeakHandle, number: u32::MAX };
 
     // Act
-    let result = HeapRoots::new(0, vec![root]);
+    let result = HeapRoots::new(0, vec![root], &AnalysisProgress::default());
 
     // Assert
     assert_eq!(result.err(), Some(HeapSnapshotError::OutOfRange { part: SnapshotPart::Roots, place: 0, number: u32::MAX, count: 0 }));

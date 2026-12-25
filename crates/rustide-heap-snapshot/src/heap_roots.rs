@@ -1,6 +1,6 @@
 //! The [`HeapRoots`] type.
 
-use crate::{HeapSnapshotError, ObjectNumber, RootKind, SnapshotPart, numbers::to_place, object_bits::ObjectBits};
+use crate::{AnalysisProgress, HeapSnapshotError, ObjectNumber, RootKind, SnapshotPart, merge_sort::merge_sort, numbers::to_place, object_bits::ObjectBits};
 
 /// The roots of a snapshot: what holds objects from outside of the heap. Weak handles hold nothing and are not among them (MEMPROF-058).
 #[derive(Debug, Clone)]
@@ -18,13 +18,13 @@ impl HeapRoots {
     ///
     /// # Errors
     ///
-    /// Returns [`HeapSnapshotError::OutOfRange`] when a root holds an object that is not there.
-    pub fn new(object_count: usize, mut roots: Vec<HeapRoot>) -> Result<Self, HeapSnapshotError> {
+    /// Returns a [`HeapSnapshotError`] when a root holds an object that is not there, or `progress` is canceled.
+    pub fn new(object_count: usize, mut roots: Vec<HeapRoot>, progress: &AnalysisProgress) -> Result<Self, HeapSnapshotError> {
         if let Some((place, root)) = roots.iter().enumerate().find(|(_, root)| to_place(root.object.get()) >= object_count) {
             return Err(HeapSnapshotError::OutOfRange { part: SnapshotPart::Roots, place, number: root.object.get(), count: object_count });
         }
         roots.retain(|root| root.kind.holds());
-        roots.sort_unstable();
+        let roots = merge_sort(roots, progress)?;
         let mut held_bits = ObjectBits::new(object_count);
         let held_objects = roots.iter().map(|root| root.object.get()).filter(|object| held_bits.insert(*object)).collect();
         Ok(Self { roots, held_objects, held_bits })

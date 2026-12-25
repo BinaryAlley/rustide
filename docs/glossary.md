@@ -514,6 +514,19 @@ this list (see `docs/technical/templates/RustConventions.md`).
   program (`DebuggedProgramEvent`): the session began, the process is known, it runs, paused, wrote, or the session
   ended. A pause that is none for the user is not told.
 
+## Memory Profiler
+
+- **Object number**: the place of an object in the order of the addresses of its snapshot (`ObjectNumber`). Everything
+  about objects is in arrays by it.
+- **Root**: something outside of the heap that holds an object, such as a static field (`HeapRoot`, `RootKind`). An
+  object is **held** when a path of references leads from a root to it.
+- **Holder** of an object: an object that refers to it.
+- **Direct dominator**: the nearest object that every path from the roots to an object goes through
+  (`DirectDominator`). The direct dominators of all objects are a tree (`DominatorTree`).
+- **Retained size** of an object: its own size and that of everything it dominates.
+- **Way**: a path from the end of the stretch that all paths to an object share up to a root (`HoldingPaths`).
+- **Set**: objects that belong together, such as all of one type (`ObjectSet`).
+
 ## Tests
 
 - **Test**: one case that a test framework can run and give a result for (`TestItem`). It belongs to a project and a

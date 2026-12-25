@@ -39,6 +39,7 @@ flowchart TB
         host_protocol["rustide-host-protocol<br/><i>language host messages</i>"]
         debug_adapter["rustide-debug-adapter<br/><i>Debug Adapter Protocol client</i>"]
         process_diagnostics["rustide-process-diagnostics<br/><i>numbers and exceptions of a running .NET program</i>"]
+        heap_snapshot["rustide-heap-snapshot<br/><i>dominators, retained sizes and paths of a memory snapshot</i>"]
         platform["rustide-platform<br/><i>operating system calls</i>"]
     end
     subgraph layer_zero["L0"]

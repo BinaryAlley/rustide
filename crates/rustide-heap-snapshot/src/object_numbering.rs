@@ -93,9 +93,9 @@ impl ObjectNumbering {
             return Err(HeapSnapshotError::LengthMismatch { part, expected: count, actual: arrived.counts.len() });
         }
         check_reference_count(arrived.targets.len().saturating_add(arrived.pairs.len()))?;
-        let mut meter = progress.begin(count.saturating_mul(2).saturating_add(arrived.targets.len()).saturating_add(arrived.pairs.len()))?;
+        let (pairs, mut unknown_address_count) = self.resolved_pairs(arrived.pairs, progress)?;
+        let mut meter = progress.begin(count.saturating_mul(2).saturating_add(arrived.targets.len()))?;
         let starts = arrived_starts(arrived, &mut meter)?;
-        let (pairs, mut unknown_address_count) = self.resolved_pairs(arrived.pairs, &mut meter)?;
         let mut pairs = pairs.into_iter().peekable();
         let mut references = NumberGroupsBuffer { starts: Vec::with_capacity(count.saturating_add(1)), members: Vec::with_capacity(arrived.targets.len()) };
         references.starts.push(0);
@@ -120,7 +120,8 @@ impl ObjectNumbering {
     }
 
     /// Returns the numbers of the objects in `pairs`, in the order of the keys, and how many of the pairs have an address that is no object.
-    fn resolved_pairs(&self, pairs: &[(u64, u64)], meter: &mut WorkMeter<'_>) -> Result<(Vec<(u32, u32)>, u64), HeapSnapshotError> {
+    fn resolved_pairs(&self, pairs: &[(u64, u64)], progress: &AnalysisProgress) -> Result<(Vec<(u32, u32)>, u64), HeapSnapshotError> {
+        let mut meter = progress.begin(pairs.len())?;
         let (mut resolved, mut unknown_count) = (Vec::with_capacity(pairs.len()), 0_u64);
         for (key, value) in pairs {
             match self.object_at(*key).zip(self.object_at(*value)) {
@@ -129,8 +130,8 @@ impl ObjectNumbering {
             }
             meter.advance(1)?;
         }
-        resolved.sort_unstable();
-        Ok((resolved, unknown_count))
+        meter.finish();
+        Ok((merge_sort(resolved, progress)?, unknown_count))
     }
 }
 

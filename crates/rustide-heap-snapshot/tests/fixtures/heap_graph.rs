@@ -59,7 +59,7 @@ impl HeapGraph {
     #[expect(clippy::expect_used, reason = "A fixture creates valid values only.")]
     pub fn heap_roots(&self) -> HeapRoots {
         let roots = self.roots.iter().zip(0..).map(|(object, number)| HeapRoot { object: ObjectNumber::new(*object), kind: RootKind::StaticField, number });
-        HeapRoots::new(self.sizes.len(), roots.collect()).expect("the roots of a fixture hold objects that are there")
+        HeapRoots::new(self.sizes.len(), roots.collect(), &AnalysisProgress::default()).expect("the roots of a fixture hold objects that are there")
     }
 
     /// Returns which objects the roots would still hold without the objects `removed`, worked out in the simplest way: again and again over all references

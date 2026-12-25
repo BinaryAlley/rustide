@@ -22,7 +22,7 @@ fn references_when_a_program_leaks_should_lead_from_the_type_that_retains_most_t
     let sizes = sizes.expect("the sizes are allowed");
     let objects = HeapObjects::new(numbering.addresses(), &types, sizes.as_sizes(), 3, &progress).expect("the arrays fit together");
     let cache = numbering.object_at(500).expect("the cache is there");
-    let roots = HeapRoots::new(5, vec![HeapRoot { object: cache, kind: RootKind::StaticField, number: 0 }]).expect("the cache is there");
+    let roots = HeapRoots::new(5, vec![HeapRoot { object: cache, kind: RootKind::StaticField, number: 0 }], &progress).expect("the cache is there");
     let holders = references.as_groups().reversed(5, &progress).expect("nobody cancels");
     let tree = DominatorTreeBuffer::work_out(&references.as_groups(), &holders.as_groups(), &roots, &sizes.as_sizes(), &progress).expect("the arrays fit");
     let totals = TypeTotal::of_all(&objects, &progress).expect("nobody cancels");
