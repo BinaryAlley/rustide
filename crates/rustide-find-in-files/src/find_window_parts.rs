@@ -9,8 +9,8 @@ use gpui::{
 use rustide_commands::{CommandArguments, CommandId};
 use rustide_theme::{LogicalPixels, Theme};
 use rustide_user_interface::{
-    ActiveTheme, DialogButton, DialogButtonRole, ToolbarButtonBounds, dialog_drop_down_box, dialog_text_box, icon, outlined_check_box, radio_button, to_color,
-    to_pixels,
+    ActiveTheme, DialogButton, DialogButtonRole, ToolbarButtonBounds, dialog_drop_down_box, dialog_text_box, icon, outlined_check_box, progress_line,
+    radio_button, to_color, to_pixels,
 };
 
 use crate::{
@@ -20,7 +20,6 @@ use crate::{
     find_control::FindControl,
     find_page::FindPage,
     find_window::{CHOOSE_FOLDERS_LABEL, FIRST_BUTTONS, FindWindow, WrongText, set_choice},
-    results_window::progress_line,
     window_commands::CHOOSE_FOLDERS,
 };
 

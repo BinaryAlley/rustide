@@ -1,8 +1,8 @@
-//! The [`moving_line`] and [`returning_line`] functions.
+//! The [`moving_line`], [`returning_line`] and [`progress_line`] functions.
 
 use std::time::Duration;
 
-use gpui::{Animation, AnimationExt as _, AnyElement, App, InteractiveElement as _, IntoElement as _, ParentElement as _, Styled as _, div, relative};
+use gpui::{Animation, AnimationExt as _, AnyElement, App, Div, InteractiveElement as _, IntoElement as _, ParentElement as _, Styled as _, div, relative};
 use rustide_theme::LogicalPixels;
 
 use crate::{ActiveTheme, to_color, to_pixels};
@@ -28,6 +28,15 @@ pub fn returning_line(name: &'static str, height: LogicalPixels, app: &App) -> A
         let share_of_way = 1.0 - progress.mul_add(2.0, -1.0).abs();
         share_of_way * (1.0 - width)
     })
+}
+
+/// Returns the line that says that a search for results goes on (FINDFILES-031, FINDREF-004), along the lower edge of the element it is in. `name` and the name
+/// of its moving part are their debug selectors.
+pub fn progress_line((name, name_of_part): (&'static str, &'static str), app: &App) -> Div {
+    let theme = ActiveTheme::of(app);
+    let moving = returning_line(name_of_part, theme.metrics.search_progress_height, app);
+    let around = div().debug_selector(move || name.to_owned()).absolute().bottom_0().left_0().right_0();
+    around.bg(to_color(theme.colors.find_results_progress_rest)).child(moving)
 }
 
 /// Returns a line of the height and with the time for one round that are given. `left_of` says where the left end of its part is, as a share of the whole

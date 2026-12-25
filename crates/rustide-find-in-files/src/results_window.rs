@@ -11,7 +11,7 @@ use rustide_theme::Theme;
 use rustide_user_interface::{
     ActiveTheme, ColumnList, ColumnListEvent, ColumnListLook, ColumnSorting, CommandDispatcher, DockingService, FileAccess, ListRows as _, MenuChoice,
     MenuPopup, MenuPopupEvent, NavigationService, SelectionChange, SettingsRegistry, TextField, TextFieldEvent, TextFieldStyle, ToolWindowId,
-    ToolWindowNavigation, ToolbarButtonBounds, menu_rows_state, returning_line, to_color, to_pixels, tool_window_toolbar, toolbar_state,
+    ToolWindowNavigation, ToolbarButtonBounds, menu_rows_state, progress_line, to_color, to_pixels, tool_window_toolbar, toolbar_state,
 };
 use serde_json::{Value, json};
 
@@ -491,15 +491,6 @@ impl Render for ResultsWindow {
             .children(self.column_filter.as_ref().and_then(ColumnFilterList::popup))
             .children(self.context_menu.as_ref().map(|(popup, _)| popup.clone()))
     }
-}
-
-/// Returns the line that says that a search or a replacement goes on (FINDFILES-031), along the lower edge of the element it is in. `name` and the name of its
-/// moving part are their debug selectors.
-pub(crate) fn progress_line((name, name_of_part): (&'static str, &'static str), app: &App) -> Div {
-    let theme = ActiveTheme::of(app);
-    let moving = returning_line(name_of_part, theme.metrics.search_progress_height, app);
-    let around = div().debug_selector(move || name.to_owned()).absolute().bottom_0().left_0().right_0();
-    around.bg(to_color(theme.colors.find_results_progress_rest)).child(moving)
 }
 
 /// Selects the row `key` alone, by the command for it, without going there (FINDFILES-074).

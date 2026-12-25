@@ -460,7 +460,7 @@ pub use middle_ellipsis::shorten_in_middle;
 pub use modal_dialog::{DialogGiveUp, ModalDialog};
 pub use monitor::{Monitor, place_on_monitor, reachable_place};
 pub use monitor_id::MonitorId;
-pub use moving_line::{moving_line, returning_line};
+pub use moving_line::{moving_line, progress_line, returning_line};
 pub use named_toolbar::{NamedToolbar, ToolbarPresence, register_named_toolbar};
 pub use navigation_commands::{CHOOSE_FROM_NAVIGATION_HISTORY, CLOSE_NAVIGATION_HISTORY_LIST, NAVIGATE_BACKWARD, NAVIGATE_FORWARD, NAVIGATION_HISTORY_LIST};
 pub use navigation_service::NavigationService;
