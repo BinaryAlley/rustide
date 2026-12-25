@@ -64,10 +64,97 @@ In the examples the program is paused with `depth` 4, `name` "Tamsel" and a list
   time (decision).
 - **IMMEDIATE-013** (stage 1) — After each input the variables windows are read again, since it may have changed values
   (decision).
-- **IMMEDIATE-014** (stage 1) — **Commands and state** (AGENTS.md rules 22, 61 and 63; decision).
-  `debug.evaluate-immediate` takes a text, runs it as Enter does and returns the answer; it needs the permission of
-  DEBUGRUN-073, as VARIABLES-052 says. The state has the text of the sheet, in parts when it is long. At most 10,000
-  lines are kept.
+- **IMMEDIATE-014** (stage 1) — **Commands and state** (AGENTS.md rules 22, 61 and 63; decision). Everything works
+  without a window. `debug.evaluate-immediate` takes a text and runs it as Enter does; the state has the answer. The
+  state has the text of the sheet, in parts when it is long. At most 10,000 lines are kept. IMMEDIATE-020 to
+  IMMEDIATE-029 say which commands and fields there are, and what of it is for agents.
+
+### Commands, state and agents
+
+An input runs code in the program, and the sheet holds what the program holds. All of these are decisions of 2026-12-26.
+They need no new permission: the descriptions of those named here cover them (MCPOPTIONS-022, MCPOPTIONS-037).
+
+- **IMMEDIATE-020** (stage 1) — **Commands.** "The last line" is the one that a person types in.
+
+  | Id | Arguments | What it does | An agent needs |
+  |---|---|---|---|
+  | `view.immediate` | | shows the window | nothing |
+  | `debug.evaluate-immediate` | `text` | runs the text, one input for each of its lines, and leaves the last line as it is | Read Program Output and Run Programs |
+  | `immediate.cancel-evaluation` | | gives up the evaluation whose answer is awaited (IMMEDIATE-012), and the lines behind it | Run Programs |
+  | `immediate.set-last-line` | `text` | puts one line of text in the place of the last line, as typing does | not possible, user only |
+  | `immediate.run-last-line` | | Enter (IMMEDIATE-003) | not possible, user only |
+  | `immediate.previous-input`, `immediate.next-input` | | Up and Down (IMMEDIATE-006) | not possible, user only |
+  | `immediate.clear-last-line` | | empties the last line, as Esc does | not possible, user only |
+  | `immediate.cut` | | Cut, in the last line | not possible, user only |
+  | `immediate.paste` | | Paste, into the last line; several lines are run | Read the Clipboard, Read Program Output and Run Programs |
+  | `immediate.select-all`, `immediate.copy` | | select the whole sheet; Copy | Read Program Output |
+  | `immediate.clear` | | Clear All | Discard Unsaved Work |
+
+  Each names what it needs from the moment it is registered. The last line and the history are the person's: an agent has
+  `debug.evaluate-immediate` for what they are for, and never puts words into a line that the person is about to run.
+- **IMMEDIATE-021** (stage 1) — **State** `debug.immediate`, a long one (LONGSTATE-001) with the list `lines`. Always:
+  `isShown`. The rest is as sensitive as the rows of VARIABLES-070:
+  - `lines`, each with `text`; `kind`, which is `input`, `answer`, `error` (the debugger's words when it refused) or
+    `message` (a sentence of Rustide's own); `input`, the number of the input that the line belongs to; and
+    `isFromAgent`, whether that input came from an agent;
+  - `lineCount` and `firstLine` (LONGSTATE-020), and `removedLineCount`, how many older lines are not kept any more;
+  - `lastLine`, the text of the last line, which is not among `lines`;
+  - `isEvaluating`, whether an answer is awaited;
+  - the `contextMenu` with `isContextMenuOpen`.
+
+  There are no other fields. Inputs are numbered from 1 on, and no number is used twice before Rustide ends, also after
+  Clear All.
+- **IMMEDIATE-022** (stage 1) — **What the command answers.** `debug.evaluate-immediate` returns at once, with the number
+  of its first input as that of the operation; the following lines have the numbers after it. The answer is in the state,
+  under that number: Rustide holds no command back until the program has answered (DEBUGRUN-079). Neither the result of the command nor the status
+  bar repeats anything of the input or of the answer.
+  - It needs both permissions because its answer is something that the program holds, as for `variables.toggle-row`
+    (VARIABLES-069). With only one of them nothing is run.
+  - The permissions are looked at before anything else (MCPOPTIONS-040): the refusal is the same whatever the text is and
+    whether or not there is a session.
+  - Then it fails, for a person too: when the program is not paused, with the state's word as DEBUGRUN-075 says; while an
+    answer is awaited; when the text has nothing but white space; when it is longer than 65,536 characters; and
+    when it has a control character other than a tab or a line break (LF, CRLF or CR), a mark that turns the direction of writing, or
+    one of the separators U+2028 and U+2029, because the sheet could then show something else than what is run.
+  - Whenever it fails, the debugger was asked nothing, and the sheet, the last line and the history are as before. Enter
+    in the window is another matter: there the sheet says why (IMMEDIATE-010, IMMEDIATE-011).
+- **IMMEDIATE-023** (stage 1) — **What is withheld.** An agent without **Read Program Output** gets `isShown` and
+  `withheld`, which names the permission, and nothing else: no text, no number that tells how much there is, not whether
+  an answer is awaited, and not whether there is a session. No other state and no result of a command tells it either.
+  Text of the sheet that gets into a search box is withheld there as that of the output "Debug" (DEBUGRUN-082).
+- **IMMEDIATE-024** (stage 1) — **Paused in a file that an agent may not use**, because it is outside its folders or in a
+  closed one (MCPOPTIONS-054, MCPOPTIONS-059). The sheet follows Locals: what the program holds is told to an agent with
+  Read Program Output, wherever the program is paused, and to no other (DEBUGRUN-117). That holds for the state and the
+  command alike, for what a person typed there, and also after the program has gone on to another file. The place itself
+  is told to nobody who may not know it: no line, message or refusal of Rustide's own names the file, the line or the
+  call that an input was run in. Should Locals one day withhold more there, the sheet withholds the same, for each input
+  by the place in which it was run.
+- **IMMEDIATE-025** (stage 1) — **Switched off while an answer is awaited.** What was started goes on (MCPOPTIONS-041).
+  The answer comes into the sheet as always, because the input has run and the person has to see what it did. An agent
+  gets it only if it may read at the moment when it reads.
+  - Before each further line of the same text the permissions are looked at again. When Run Programs or Read Program
+    Output is off by then, MCP is off or the agent's connection has ended, that line and those behind it are not run. The sheet shows
+    the first of them as an input of the agent, and below it a `message` that says that it and what follows did not run and why; for a permission it
+    names the permission.
+- **IMMEDIATE-026** (stage 1) — **Which inputs came from an agent.** Behind such an input stands the remark "by an AI
+  agent", in the dimmer text color. It belongs to the line and not to its text: it cannot be selected and is not copied,
+  and no text that a program or an agent writes can pose as it. In the state it is `isFromAgent`. What an agent has pasted
+  into the last line counts as the agent's when the person runs it, until the line was emptied. An agent's input that the person copies to the last line by
+  typing on it (IMMEDIATE-008) is the person's own.
+- **IMMEDIATE-027** (stage 1) — **History and completion are the person's.** No state tells an agent the inputs that Up
+  would bring, nor the completion list of the sheet, whatever its permissions. The inputs of agents do not come into the
+  history: Up and Enter never run what an agent wrote.
+  - **Completion runs nothing.** The names come from the language service, and the debugger is asked nothing for them, also
+    behind a period: a property runs only when the line is run.
+  - The commands `completion.*` do nothing in the list of the sheet for an agent. They fail as if no list were open.
+- **IMMEDIATE-028** (stage 1) — **Clear All by an agent** takes away what a person typed, and nothing brings it back. So
+  it is dangerous (AGENTS.md rule 63) and needs Discard Unsaved Work, as Clear All of the Output window (OUTPUT-063). It
+  needs no permission to read, and tells nothing: the command counts as enabled and completes also when the sheet is
+  empty. The history stays (IMMEDIATE-009).
+- **IMMEDIATE-029** (stage 1) — **No way around.** The commands of the Edit menu act in the sheet while the person works
+  there. For an agent each needs what the command of IMMEDIATE-020 needs that it stands for: `edit.copy` and
+  `edit.select-all` Read Program Output, `edit.paste` all three, and `edit.cut`, `edit.delete`, `edit.undo` and `edit.redo` are not possible. A text of
+  several lines is no way around either: each line is an input of the agent.
 
 ## Measurements
 
@@ -82,7 +169,8 @@ Captures, in `plan/inspiration/observer-2026-12-25/`: 2026-12-25-23-48-41.png, 2
 
 ## Edge cases
 
-- **Several lines pasted** are run one after the other (decision).
+- **Several lines pasted** are run one after the other (decision). Each is an input of its own, and the next one begins
+  when the answer to the one before is there; lines of nothing but white space are left out.
 - **The program ends through the input**: the answer says so, and the session ends as always (decision).
 
 ## Out of scope
