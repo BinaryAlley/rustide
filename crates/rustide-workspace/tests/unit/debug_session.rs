@@ -2416,6 +2416,140 @@ fn pause_when_the_program_was_just_let_go_on_should_pause_it_at_the_next_breakpo
     assert_eq!(message_count(&played), 2);
 }
 
+/// Starts a session and plays the debugger until the program is paused at line 22 of [`cart`], which has a breakpoint with `settings`, and the debugger was
+/// asked for the frames of that pause and has not listed them.
+fn start_at_breakpoint(settings: BreakpointSettings) -> Option<PlayedSession> {
+    let mut played = PlayedSession::start_running()?;
+    let step = played.session.set_breakpoints(cart(), vec![LineBreakpoint { id: BreakpointId::new(1), line: 22, settings }]);
+    played.take(step);
+    played.answer_breakpoints(&json!([{"id": 1, "line": 22, "endLine": 22, "verified": true, "source": {"name": "Cart.cs", "path": "shop/Cart.cs"}}]))?;
+    // A step that ends at the breakpoint is told as a step, and the pause is told before the frames are there.
+    played.report(paused(PauseReason::Step, Some(MAIN_THREAD)));
+    Some(played)
+}
+
+/// Every command that lets the paused program run, with the request by which it does.
+fn run_commands() -> [(&'static str, SessionCommand); 4] {
+    [
+        ("continue", DebugSession::resume),
+        ("next", |session| session.step(DebugStepKind::Over)),
+        ("stepIn", |session| session.step(DebugStepKind::Into)),
+        ("continue", |session| session.run_to(RunDestination { source: cart(), line: 30, is_forced: false })),
+    ]
+}
+
+/// Returns the next request of the session that is not about breakpoints, with its sequence number. The debugger takes the breakpoints before it.
+fn receive_run(played: &mut PlayedSession) -> Option<(u64, AdapterRequest)> {
+    loop {
+        let (sequence, request) = played.receive()?;
+        if !matches!(request, AdapterRequest::SetBreakpoints { .. }) {
+            return Some((sequence, request));
+        }
+        played.answer(sequence, &request, &json!({"breakpoints": []}))?;
+    }
+}
+
+/// Covers BREAKPOINT-081: the hit of a breakpoint is counted also when the program is let run before the debugger has listed the frames, whichever command does
+/// that. The debugger is asked to let it run only then, and only once.
+#[test]
+fn resume_when_the_frames_are_not_known_yet_should_still_count_the_hit() {
+    for (command, let_run) in run_commands() {
+        // Arrange
+        let mut played = start_at_breakpoint(BreakpointSettings::default()).expect("the program is paused");
+
+        // Act
+        let outcome = played.run(let_run);
+        let again = played.run(DebugSession::resume);
+        let state_before = played.session.state().clone();
+        // The debugger could say that the program runs before its answer with the frames is taken, so it is not asked before that.
+        let asked_before = played.pending.len();
+        let listed = played.list_frames(&calls(22, 1));
+
+        // Assert
+        assert_eq!((outcome, again), (Ok(()), Err(DebugSessionError::AlreadyResuming)), "{command}");
+        assert_eq!((state_before, asked_before), (paused_state(PauseReason::Step, Some(MAIN_THREAD)), 1), "{command}: only the frames are asked for");
+        assert!(matches!(listed, Some(AdapterRequest::StackTrace { frame_limit: LISTED_FRAME_LIMIT, .. })), "{command}: {listed:?}");
+        assert_eq!(played.session.hit_count(BreakpointId::new(1)), 1, "{command}");
+        let (sequence, written) = receive_run(&mut played).expect("the debugger is asked to let the program run");
+        played.answer(sequence, &written, &json!({})).expect("the debugger lets the program run");
+        assert_eq!(written.command(), command);
+        assert_eq!(played.session.state(), &DebugSessionState::Running, "{command}");
+    }
+}
+
+/// Covers BREAKPOINT-081: the message of a breakpoint at the place of a pause is written before the program runs on, also when the debugger has to evaluate a
+/// part of it first.
+#[test]
+fn step_when_a_message_is_still_being_evaluated_should_write_it_before_the_step() {
+    // Arrange
+    let action = BreakpointMessage::new("total {total}".to_owned()).ok().map(|message| BreakpointAction { message, should_go_on: true });
+    let mut played = start_at_breakpoint(BreakpointSettings { action, ..BreakpointSettings::default() }).expect("the program is paused");
+
+    // Act
+    played.list_frames(&calls(22, 1)).expect("the debugger lists the frames");
+    let stepped = played.run(|session| session.step(DebugStepKind::Over));
+    let (sequence, evaluated) = played.receive().expect("the session evaluates the message");
+    let before = (message_count(&played), played.pending.len());
+    played.answer(sequence, &evaluated, &json!({"result": "3", "variablesReference": 0})).expect("the answer comes");
+    let then = played.answer_next();
+
+    // Assert
+    assert_eq!((stepped, evaluated.command(), before), (Ok(()), "evaluate", (0, 1)), "only the evaluation is asked for before it is done");
+    let is_written = played.events.iter().any(|event| matches!(event, DebugSessionEvent::BreakpointMessage { text } if text == "total 3"));
+    assert!(is_written, "events: {:?}", played.events);
+    assert_eq!(then, Some(AdapterRequest::StepOver { thread_id: MAIN_THREAD }));
+    assert_eq!(played.session.state(), &DebugSessionState::Running);
+}
+
+/// Covers BREAKPOINT-081: a program that is to run on does so also when the debugger does not list the frames, and what was asked for about variables is
+/// cancelled before that. When the debugger refuses then, the session is still paused and says that the variables can be asked for again.
+#[test]
+fn resume_when_the_debugger_refuses_the_frames_should_run_on_all_the_same() {
+    // Arrange
+    let mut played = start_at_breakpoint(BreakpointSettings::default()).expect("the program is paused");
+    let (frames_sequence, frames_request) = played.receive().expect("the session asks for the frames");
+    played.run(|session| session.list_scopes(CallFrameId::new(10))).expect("the program is paused");
+    let (scopes_sequence, _) = played.receive().expect("the session asks for the scopes");
+
+    // Act
+    played.run(DebugSession::resume).expect("a paused program can run on");
+    let cancelled = played.receive().map(|(_, request)| request);
+    played.process.refuse(frames_sequence, frames_request.command(), "busy").expect("the client reads");
+    played.deliver().expect("the refusal comes");
+    played.deliver().expect("what was cancelled is over");
+    let refused = played.refuse_next("no pears");
+
+    // Assert
+    assert_eq!(cancelled, Some(AdapterRequest::Cancel { request_id: scopes_sequence }));
+    assert_eq!(refused, Some(AdapterRequest::Resume { thread_id: MAIN_THREAD }));
+    let last: Vec<_> = played.events.iter().rev().take(2).collect();
+    assert!(matches!(last.as_slice(), [DebugSessionEvent::CommandRefused { .. }, DebugSessionEvent::VariablesCancelled]), "{last:?}");
+    assert_eq!(played.run(DebugSession::resume), Ok(()), "the program can be let run again");
+}
+
+/// Covers BREAKPOINT-081: a session that is stopped while a command waits for the frames ends at once, and one whose program pauses anew meanwhile forgets the
+/// command, which was for the pause before.
+#[test]
+fn resume_when_the_pause_is_over_before_the_frames_are_there_should_be_forgotten() {
+    // Arrange
+    let mut stopped = start_at_breakpoint(BreakpointSettings::default()).expect("the program is paused");
+    stopped.run(DebugSession::resume).expect("a paused program can run on");
+    let mut paused_anew = start_at_breakpoint(BreakpointSettings::default()).expect("the program is paused");
+    paused_anew.run(DebugSession::resume).expect("a paused program can run on");
+
+    // Act
+    let step = stopped.session.stop();
+    stopped.take(step);
+    paused_anew.report(paused(PauseReason::Requested, Some(OTHER_THREAD)));
+
+    // Assert
+    assert_eq!(stopped.session.state(), &DebugSessionState::Ended(DebugSessionEnd::Stopped));
+    assert_eq!((paused_anew.session.state(), paused_anew.session.is_resuming()), (&paused_state(PauseReason::Requested, Some(OTHER_THREAD)), false));
+    paused_anew.deliver().expect("the frames of the pause before are wanted no longer");
+    let written: Vec<_> = (0..3).filter_map(|_| paused_anew.receive()).map(|(_, request)| request.command().to_owned()).collect();
+    assert_eq!(written, ["stackTrace", "stackTrace", "cancel"], "the debugger is not asked to let the program run");
+}
+
 /// Covers DEBUGRUN-050 and DEBUGRUN-110: the session knows the name of each module by the identifier that the frames have, in one line, and none for an
 /// identifier that the debugger has not told.
 #[test]

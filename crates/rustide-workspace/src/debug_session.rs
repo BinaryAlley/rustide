@@ -19,6 +19,7 @@ use crate::{
     breakpoint_decision::{BreakpointDecision, DecisionNeed, ProgressByBreakpoint, StopPlace},
     debugger_words::in_one_line,
     file_breakpoints::{FileBreakpoints, binding_of},
+    held_run::{HeldRun, RunWish},
     open_decision::{DebuggerStop, DecisionStage, OpenDecision},
     pause_watch::PauseWatch,
     pending_debug_answer::{AnswerPurpose, DebugAnswer},
@@ -108,6 +109,8 @@ pub struct DebugSession {
     decision_count: u64,
     /// Whether the breakpoints at the place of the present pause are to be looked at once the debugger has listed the frames.
     should_look_around: bool,
+    /// How the program is to be let run once the breakpoints at the place of the present pause were looked at (BREAKPOINT-081).
+    held_run: Option<HeldRun>,
     /// The step that the user has asked for, until it has ended or something has paused the program for good.
     step_goal: Option<StepGoal>,
     /// Whether the user wants the program to pause, so that it does not go on from a breakpoint.
@@ -118,7 +121,8 @@ pub struct DebugSession {
     program_exit: Option<ProgramExit>,
     /// Why the program paused the last time, also once it runs on.
     last_pause_reason: Option<PauseReason>,
-    /// Whether the debugger was asked to let the program run on or take a step, and has neither answered nor said that the program runs.
+    /// Whether the program is to run on or take a step, and the debugger has neither answered that nor said that the program runs. The debugger may not have
+    /// been asked yet.
     is_resuming: bool,
     /// When the debugger was asked to let the program run on or take a step, until the program has paused again or the debugger has refused.
     asked_to_run_at: Option<Instant>,
@@ -167,6 +171,7 @@ impl DebugSession {
             decision: None,
             decision_count: 0,
             should_look_around: false,
+            held_run: None,
             step_goal: None,
             is_pause_wanted: false,
             exception_breaks: None,
@@ -217,8 +222,8 @@ impl DebugSession {
         self.process_id
     }
 
-    /// Returns whether the debugger was asked to let the paused program run on or take a step, and has neither done nor refused it. When this ends with the
-    /// program still in the same pause, the debugger has refused.
+    /// Returns whether the paused program is to run on or take a step, and the debugger has neither done nor refused it. When this ends with the program still
+    /// in the same pause, the debugger has refused.
     pub const fn is_resuming(&self) -> bool {
         self.is_resuming
     }
@@ -470,6 +475,7 @@ impl DebugSession {
 
     /// Asks the debugger to let the paused program run on (DEBUGRUN-075). The session stays paused until the debugger says that the program runs. What was
     /// asked about scopes and variables is cancelled first; when the debugger refuses, [`DebugSessionEvent::VariablesCancelled`] tells so (DEBUGRUN-027).
+    /// While the breakpoints where the program stands were not looked at, the debugger is asked only after that, so that no hit is lost (BREAKPOINT-081).
     ///
     /// # Errors
     ///
@@ -477,10 +483,7 @@ impl DebugSession {
     /// and has not answered, and [`DebugSessionError::NoThreadKnown`] when the debugger never told a thread of the program. Nothing changes then.
     pub fn resume(&mut self) -> Result<DebugSessionStep, DebugSessionError> {
         let thread_id = self.thread_to_run_by()?;
-        let mut step = DebugSessionStep::default();
-        let has_cancelled = self.cancel_variables();
-        self.ask_to_run_on(thread_id, has_cancelled, &mut step);
-        Ok(step)
+        Ok(self.let_run(thread_id, RunWish::Resume))
     }
 
     /// Asks the debugger to let the paused program run on as [`Self::resume`] does, and to pause it when it comes to `destination` (DEBUGRUN-120). The pause
@@ -492,26 +495,16 @@ impl DebugSession {
     /// Returns what [`Self::resume`] returns in the same cases. Nothing changes then.
     pub fn run_to(&mut self, destination: RunDestination) -> Result<DebugSessionStep, DebugSessionError> {
         let thread_id = self.thread_to_run_by()?;
-        let has_cancelled = self.cancel_variables();
-        let mut step = self.set_destination(destination);
-        self.ask_to_run_on(thread_id, has_cancelled, &mut step);
-        Ok(step)
+        Ok(self.let_run(thread_id, RunWish::RunTo(destination)))
     }
 
     /// Makes the program pause when it comes to `destination`, in place of the place that it was to run to before, for a program that is about to be started
     /// (DEBUGRUN-120). The debugger is told as it is told breakpoints. Nothing happens once the session has ended.
-    pub fn set_destination(&mut self, mut destination: RunDestination) -> DebugSessionStep {
+    pub fn set_destination(&mut self, destination: RunDestination) -> DebugSessionStep {
         let mut step = DebugSessionStep::default();
-        if self.has_ended() {
-            return step;
+        if !self.has_ended() {
+            self.head_for(destination, &mut step);
         }
-        // The debugger is told the file by the name that it knows it by already.
-        if let Some(file) = self.breakpoints.values().find(|file| file.is_of(&destination.source.path)) {
-            destination.source = file.source().clone();
-        }
-        let source = destination.source.clone();
-        self.breakpoints.entry(source.path.clone()).or_insert_with(|| FileBreakpoints::new(source, Vec::new()));
-        self.change_destination(Some(destination), &mut step);
         step
     }
 
@@ -524,18 +517,7 @@ impl DebugSession {
     /// Returns what [`Self::resume`] returns in the same cases. Nothing changes then.
     pub fn step(&mut self, kind: DebugStepKind) -> Result<DebugSessionStep, DebugSessionError> {
         let thread_id = self.thread_to_run_by()?;
-        let mut step = DebugSessionStep::default();
-        let has_cancelled = self.cancel_variables();
-        let call_count = if let PausedFrames::Listed { total_count, .. } = &self.frames { *total_count } else { None };
-        if call_count.is_none() && self.has_settings() {
-            let request = AdapterRequest::StackTrace { thread_id, first_frame: 0, frame_limit: 1 };
-            self.ask(request, AnswerPurpose::CountingCalls { pause_count: self.pause_count }, &mut step);
-        }
-        self.step_goal = Some(StepGoal::new(kind, thread_id, call_count));
-        self.ask(step_request(kind, thread_id), AnswerPurpose::Stepping { pause_count: self.pause_count, has_cancelled }, &mut step);
-        self.is_resuming = true;
-        self.asked_to_run_at = Some(Instant::now());
-        Ok(step)
+        Ok(self.let_run(thread_id, RunWish::Step(kind)))
     }
 
     /// Asks the debugger to pause the running program (DEBUGRUN-024). The session keeps running until the debugger says that the program has paused, or until
@@ -591,6 +573,59 @@ impl DebugSession {
         paused_thread.or_else(|| self.threads.first().copied()).ok_or(DebugSessionError::NoThreadKnown)
     }
 
+    /// Lets the paused program run by `thread_id` as `wish` says: at once, or as soon as the breakpoints where it stands were looked at. What was asked about
+    /// variables is cancelled at once either way.
+    fn let_run(&mut self, thread_id: DebuggedThreadId, wish: RunWish) -> DebugSessionStep {
+        let mut step = DebugSessionStep::default();
+        let held = HeldRun { thread_id, wish, has_cancelled: self.cancel_variables() };
+        self.is_resuming = true;
+        if self.has_yet_to_look_around() {
+            self.held_run = Some(held);
+        } else {
+            self.ask_to_run(held, &mut step);
+        }
+        step
+    }
+
+    /// Asks the debugger for the command that waited until the breakpoints where the program stands were looked at, if there is one and they were.
+    fn ask_for_held_run(&mut self, step: &mut DebugSessionStep) {
+        if !self.has_yet_to_look_around()
+            && let Some(held) = self.held_run.take()
+        {
+            self.ask_to_run(held, step);
+        }
+    }
+
+    /// Asks the debugger to let the paused program run as `held` says.
+    fn ask_to_run(&mut self, held: HeldRun, step: &mut DebugSessionStep) {
+        let HeldRun { thread_id, wish, has_cancelled } = held;
+        // A feature can have asked for variables while the command waited.
+        let has_cancelled = self.cancel_variables() || has_cancelled;
+        self.step_goal = None;
+        match wish {
+            RunWish::Resume => {}
+            RunWish::RunTo(destination) => self.head_for(destination, step),
+            RunWish::Step(kind) => {
+                self.ask_for_step(kind, thread_id, has_cancelled, step);
+                return;
+            }
+        }
+        self.ask(AdapterRequest::Resume { thread_id }, AnswerPurpose::Resuming { pause_count: self.pause_count, has_cancelled }, step);
+        self.asked_to_run_at = Some(Instant::now());
+    }
+
+    /// Asks the debugger to let `thread_id` take a step of `kind`. `has_cancelled` says whether requests about variables were cancelled for that.
+    fn ask_for_step(&mut self, kind: DebugStepKind, thread_id: DebuggedThreadId, has_cancelled: bool, step: &mut DebugSessionStep) {
+        let call_count = if let PausedFrames::Listed { total_count, .. } = &self.frames { *total_count } else { None };
+        if call_count.is_none() && self.has_settings() {
+            let request = AdapterRequest::StackTrace { thread_id, first_frame: 0, frame_limit: 1 };
+            self.ask(request, AnswerPurpose::CountingCalls { pause_count: self.pause_count }, step);
+        }
+        self.step_goal = Some(StepGoal::new(kind, thread_id, call_count));
+        self.ask(step_request(kind, thread_id), AnswerPurpose::Stepping { pause_count: self.pause_count, has_cancelled }, step);
+        self.asked_to_run_at = Some(Instant::now());
+    }
+
     /// Sends `request` to the debugger, and adds its answer, which is for `purpose`, to what `step` waits for. The answer stays wanted until it comes: this is
     /// for what a command asks and for what the debugger is told (DEBUGRUN-027).
     fn ask(&self, request: AdapterRequest, purpose: AnswerPurpose, step: &mut DebugSessionStep) {
@@ -636,6 +671,16 @@ impl DebugSession {
     /// Returns whether the program runs to a place whatever is on the way.
     fn is_forced(&self) -> bool {
         self.destination.as_ref().is_some_and(|destination| destination.is_forced)
+    }
+
+    /// Makes `destination` the place that the program is to run to, by the name by which the debugger knows its file already.
+    fn head_for(&mut self, mut destination: RunDestination, step: &mut DebugSessionStep) {
+        if let Some(file) = self.breakpoints.values().find(|file| file.is_of(&destination.source.path)) {
+            destination.source = file.source().clone();
+        }
+        let source = destination.source.clone();
+        self.breakpoints.entry(source.path.clone()).or_insert_with(|| FileBreakpoints::new(source, Vec::new()));
+        self.change_destination(Some(destination), step);
     }
 
     /// Makes `destination` the place that the program is to run to, puts it among the breakpoints of its file and nowhere else, and tells the debugger what has
@@ -826,6 +871,7 @@ impl DebugSession {
                 if mem::take(&mut self.should_look_around) {
                     self.look_around(step);
                 }
+                self.ask_for_held_run(step);
             }
         }
     }
@@ -850,6 +896,7 @@ impl DebugSession {
         self.variable_requests.clear();
         self.replaced_calls = None;
         self.should_look_around = false;
+        self.held_run = None;
         self.drop_decision(step);
         self.forget_pause(step);
     }
@@ -985,14 +1032,6 @@ impl DebugSession {
         step.held_output = self.unfinished_output.is_held(category).then_some(category);
     }
 
-    /// Asks the debugger to let the paused program run on, by `thread_id`. `has_cancelled` says whether requests about variables were cancelled for that.
-    fn ask_to_run_on(&mut self, thread_id: DebuggedThreadId, has_cancelled: bool, step: &mut DebugSessionStep) {
-        self.step_goal = None;
-        self.ask(AdapterRequest::Resume { thread_id }, AnswerPurpose::Resuming { pause_count: self.pause_count, has_cancelled }, step);
-        self.is_resuming = true;
-        self.asked_to_run_at = Some(Instant::now());
-    }
-
     /// Takes what is known of `event`, whose message was not read: the program has paused, runs on or has ended all the same. The first such message of the
     /// session is told, with `telling` (DEBUGRUN-026).
     fn take_left_out(&mut self, telling: DebugSessionEvent, event: LeftOutEvent, step: &mut DebugSessionStep) {
@@ -1043,6 +1082,7 @@ impl DebugSession {
         self.client.stop();
         self.is_resuming = false;
         self.decision = None;
+        self.held_run = None;
         self.state = DebugSessionState::Ended(end);
         step.events.push(DebugSessionEvent::StateChanged);
         self.forget_pause(step);
@@ -1065,6 +1105,12 @@ impl DebugSession {
     /// Returns whether the session has to find out where the program stands when the debugger pauses it at a breakpoint, before it tells of the pause.
     fn can_go_on_by_itself(&self) -> bool {
         self.destination.is_some() || self.has_settings()
+    }
+
+    /// Returns whether the breakpoints at the place of the present pause are still to be looked at, or their messages to be made. Without breakpoints there is
+    /// nothing to look at.
+    fn has_yet_to_look_around(&self) -> bool {
+        self.decision.is_some() || (self.should_look_around && !self.breakpoints.is_empty())
     }
 
     /// Takes that the debugger has paused the program. The session tells of it at once, unless the program may go on from there.
@@ -1294,6 +1340,7 @@ impl DebugSession {
         }
         self.tell_changed(step);
         if !is_hidden {
+            self.ask_for_held_run(step);
             return;
         }
         if outcome.should_pause || is_at_destination || self.is_pause_wanted {

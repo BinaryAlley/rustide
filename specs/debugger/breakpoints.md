@@ -247,6 +247,9 @@ those of [running-and-stepping.md](running-and-stepping.md).
   first time that it is evaluated in a session (documentation, for managed code), and then each time its value is written
   differently from the time before. When all conditions hold, the breakpoint **takes effect**: it writes its message, and
   pauses the program unless it has a message after which the program goes on.
+  - Nothing of this is lost when Continue, a step or Run To Cursor comes so soon after the pause that Rustide has not looked at the breakpoints there
+    yet. The program then runs on as soon as it has: the session stays paused until then, a second such command is refused as in DEBUGRUN-075, and Stop
+    ends the session at once. In a session without breakpoints nothing waits (decision, 2026-12-25).
 - **BREAKPOINT-082** (stage 2) — **While Rustide decides** (decision) the session stays as it was: running, with no change
   of the state, the document or the window in front.
   - A place where several breakpoints are pauses when one of them does. A pause for another reason, such as an exception or
