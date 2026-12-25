@@ -790,6 +790,7 @@ fn call_when_paths_are_outside_should_refuse_them_all_with_the_same_words() {
                 id: "file.open".to_owned(),
                 label: "Open File...".to_owned(),
                 shortcut: None,
+                result_note: None,
                 is_implemented: true,
                 parameters: vec![ParameterDescription {
                     name: "path".to_owned(),
