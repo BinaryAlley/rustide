@@ -16,8 +16,8 @@ use rustide_workspace::{DocumentPlace, FileFingerprint};
 use serde_json::{Value, json};
 
 use crate::{
-    DocumentEdits, DocumentSave, DocumentView, DocumentVisibility, FileAccess, SystemEncoding, TextFromDisk, TextStep, TextSurfaceHandle, UndoDirection,
-    UnsavedText, WorkInProgress, disk_state::DiskState, document_changer::DocumentChanger,
+    DocumentEdits, DocumentSave, DocumentView, DocumentVisibility, FileAccess, RecoveredText, SystemEncoding, TextFromDisk, TextStep, TextSurfaceHandle,
+    UndoDirection, UnsavedText, WorkInProgress, disk_state::DiskState, document_changer::DocumentChanger,
 };
 
 /// Reads something from a document's view.
@@ -198,6 +198,17 @@ impl DocumentEntry {
     /// Returns the path of the document's file, or the identifier of a document that is not a file.
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// Returns what a message calls the document: its path, or its title when it has no file, which only the user is told (RECOVER-061).
+    pub(crate) fn full_name(&self, app: &App) -> String {
+        if self.is_file {
+            self.path.display().to_string()
+        } else if FileAccess::now(app).is_unrestricted() {
+            self.title(app).to_string()
+        } else {
+            "A document without a file".to_owned()
+        }
     }
 
     /// Returns whether the document shows a file. A document without a file, such as the Git Repository window, has no tab color (DOCWELL-040).
@@ -480,6 +491,16 @@ impl DocumentEntry {
     pub(crate) fn take_from_disk(&self, text: TextFromDisk, app: &mut App) -> Result<(), String> {
         self.check_access(app)?;
         (self.changer.take_from_disk)(text, app)
+    }
+
+    /// Puts the text of a copy in place, as [`crate::DocumentView::recover_text`] says.
+    ///
+    /// # Errors
+    ///
+    /// Returns why nothing was changed.
+    pub(crate) fn recover_text(&self, text: RecoveredText, app: &mut App) -> Result<(), String> {
+        self.check_access(app)?;
+        (self.changer.recover_text)(text, app)
     }
 
     /// Marks the document as changed because its file is gone from the disk: its text stays, and saving it writes the file again (OUTSIDE-030).

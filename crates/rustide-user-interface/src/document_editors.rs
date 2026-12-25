@@ -7,7 +7,7 @@ use std::{
     rc::Rc,
 };
 
-use gpui::{App, Entity, Global};
+use gpui::{App, Entity, Global, SharedString};
 
 use crate::{DocumentEntry, DocumentError, DocumentWell};
 
@@ -94,6 +94,26 @@ impl Global for DocumentEditors {}
 /// Registers `factory`; it wins over editors registered earlier for the files both can open.
 pub fn register_document_editor(app: &mut App, factory: DocumentEditorFactory) {
     app.default_global::<DocumentEditors>().0.push(factory);
+}
+
+/// Creates the view of a new, empty document that has no file. The path is only the identifier under which the document well keeps it; its file name is the
+/// name of the document, so far as a file can have it, and tells the language. The text is the name that the tab shows. [`crate::DocumentView::path`] and
+/// [`crate::DocumentView::is_file_document`] say more about such documents.
+pub type NewDocumentOpener = Rc<dyn Fn(PathBuf, SharedString, &mut App) -> DocumentEntry>;
+
+/// What opens documents without a file.
+struct NewDocuments(NewDocumentOpener);
+
+impl Global for NewDocuments {}
+
+/// Makes `opener` what opens documents without a file, in place of an earlier one.
+pub fn register_new_document_opener(app: &mut App, opener: NewDocumentOpener) {
+    app.set_global(NewDocuments(opener));
+}
+
+/// Returns what opens documents without a file, if an editor does.
+pub(crate) fn new_document_opener(app: &App) -> Option<NewDocumentOpener> {
+    app.try_global::<NewDocuments>().map(|documents| Rc::clone(&documents.0))
 }
 
 /// Returns the editor that opens the file at `path`: the last registered one that can.

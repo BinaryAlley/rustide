@@ -111,8 +111,8 @@ Rustide that wrote it runs no more.
 
 - **RECOVER-041** (stage 2) — **Rows**: all copies, the newest first, and all ticked. Of several copies of one file only the
   newest is ticked, and ticking another takes its tick away. The remark says "changed on disk since", "no longer on disk",
-  or for a copy that cannot be ticked "damaged" or "from a newer Rustide" (decision). The dialog does not open for such
-  copies alone; the status bar then says once how many there are.
+  "cannot be read on disk", or for a copy that cannot be ticked "damaged", "from a newer Rustide" or "cannot be read"
+  (decision). The dialog does not open for such copies alone; the status bar then says once how many there are.
 - **RECOVER-042** (stage 2) — **Recover** opens each ticked document with the text of its copy as an unsaved change, in the
   copy's encoding, so that Undo leads to the file on the disk (decision). Nothing on the disk is written. If the file has
   changed since, its versions differ and saving asks (OUTSIDE-022, OUTSIDE-040). A file that is gone is as OUTSIDE-030

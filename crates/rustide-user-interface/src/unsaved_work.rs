@@ -11,7 +11,7 @@ use rustide_text::TextSnapshot;
 use rustide_workspace::{CopiedDocument, CopyOutcome, RecoveryError, RecoveryStore};
 
 use crate::{
-    DocumentEntry, DocumentWell, ExitWork, SettingsRegistry, SolutionService, SolutionState, StatusMessage,
+    DocumentEntry, DocumentWell, ExitWork, RecoveryService, SettingsRegistry, SolutionService, SolutionState, StatusMessage,
     copy_schedule::CopySchedule,
     exiting::is_ended_by_system,
     recovery_keeper::{KeptCopies, RecoveryKeeper},
@@ -45,7 +45,6 @@ pub struct UnsavedWork {
     _subscriptions: [Subscription; 2],
 }
 
-
 /// An open document that is copied while it has unsaved changes.
 #[derive(Debug)]
 struct FollowedDocument {
@@ -63,6 +62,8 @@ impl UnsavedWork {
     /// Begins to keep copies of the documents with unsaved changes in `documents`, in the folder for what belongs to this computer, which has to be known
     /// already ([`SolutionState::start`]). Without that folder nothing is copied (RECOVER-010). It is closed to agents, and so are the copies (RECOVER-011).
     /// When Rustide exits, it waits until the copies are gone, and until then the service lives.
+    ///
+    /// Copies that another Rustide has left behind are offered by [`RecoveryService::offer`], which this starts too.
     pub fn start(app: &mut App, solution: &Entity<SolutionService>, documents: &Entity<DocumentWell>) {
         let Some(folder) = SolutionState::key_folder(app) else {
             tracing::warn!("no folder for what belongs to this computer is known, so unsaved changes are not kept for a crash");
@@ -87,6 +88,7 @@ impl UnsavedWork {
         if let Err(error) = register_exit_work(app, ExitWork { name: "Unsaved work", limit: PATIENCE, finish }) {
             tracing::error!(%error, "Rustide does not wait for the copies of unsaved changes when it exits");
         }
+        RecoveryService::start(app, service.clone(), solution, documents);
         let settings_loaded = SettingsRegistry::loaded(app);
         let started = service;
         app.spawn(async move |task_app| {
@@ -96,6 +98,15 @@ impl UnsavedWork {
         .detach();
     }
 
+    /// Returns what reads and writes the copies.
+    pub(crate) const fn keeper(&self) -> &RecoveryKeeper {
+        &self.keeper
+    }
+
+    /// Returns whether documents are copied now.
+    pub(crate) const fn is_keeping(&self) -> bool {
+        self.is_keeping
+    }
 
     /// Begins or ends to write copies, as the settings say. When they are switched off, those of this Rustide go at once (RECOVER-060).
     fn follow_settings(&mut self, context: &mut Context<'_, Self>) {

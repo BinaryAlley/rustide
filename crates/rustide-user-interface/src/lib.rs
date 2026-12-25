@@ -164,6 +164,7 @@ mod navigation_service;
 mod new_project_commands;
 mod new_text;
 mod number_within;
+mod offered_copy;
 mod open_comparison;
 mod open_files;
 mod open_solution_saves;
@@ -209,7 +210,13 @@ mod question_service;
 mod quiet_moment;
 mod reading_turns;
 mod recent_solutions;
+mod recovered_text;
+mod recovering_documents;
+mod recovery_choice;
+mod recovery_commands;
+mod recovery_dialog;
 mod recovery_keeper;
+mod recovery_service;
 mod recovery_settings;
 mod recycle_bin_in_use;
 mod renamed_files;
@@ -400,7 +407,10 @@ pub use document_commands::{
     ACTIVATE_DOCUMENT, CHOOSE_FROM_TAB_LIST, CLOSE_DOCUMENT, CLOSE_TAB_LIST, DISMISS_TAB_OVERFLOW_HINT, MOVE_TAB, NEXT_DOCUMENT, OPEN_FILE, PIN_TAB,
     PREVIOUS_DOCUMENT, SAVE, SAVE_ALL, SAVE_RESULT_NOTE, SET_TAB_LAYOUT, TAB_LIST, save_changed_documents, save_document,
 };
-pub use document_editors::{DocumentEditorFactory, DocumentOpener, active_document, main_document_well, open_document, register_document_editor};
+pub use document_editors::{
+    DocumentEditorFactory, DocumentOpener, NewDocumentOpener, active_document, main_document_well, open_document, register_document_editor,
+    register_new_document_opener,
+};
 pub use document_edits::{DocumentEdits, DocumentEditsEvent, DocumentEditsFollower};
 pub use document_entry::DocumentEntry;
 pub use document_focus::DocumentFocus;
@@ -514,6 +524,9 @@ pub use question_kind::QuestionKind;
 pub use question_service::QuestionService;
 pub use reading_turns::{PendingTurn, ReadingTurn, ReadingTurns};
 pub use recent_solutions::RecentSolutions;
+pub use recovered_text::RecoveredText;
+pub use recovery_commands::RECOVER_UNSAVED_WORK;
+pub use recovery_service::RecoveryService;
 pub use recovery_settings::KEEP_UNSAVED_WORK;
 pub use recycle_bin_in_use::RecycleBinInUse;
 pub use renamed_files::RenamedFiles;

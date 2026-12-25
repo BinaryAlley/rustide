@@ -30,9 +30,9 @@ use rustide_syntax::{ClassificationUpdate, DocumentClassifier};
 use rustide_text::{Bias, ByteOffset, EncodingDetection, LineEnding, LineIndex, ReversibleEdits, TextEncoding, TextPosition, TextSnapshot, TextVersion};
 use rustide_user_interface::{
     ActiveTheme, CaretBlink, DocumentSave, DocumentVisibility, FileAccess, FilesInChange, HeldRepeat, LanguageKnowledge, MenuPopup, OpenSolutionSaves,
-    ReadingTurns, SettingsRegistry, Span, StatusMessage, SurfaceCorner, SystemEncoding, TextField, TextFieldEvent, TextFieldStyle, TextFromDisk, TextStep,
-    TextSurfaceFocus, TextSurfaceHandle, TypingReceiver, UndoDirection, UnfinishedSaves, UnsavedText, drop_in_background, first_beside_corner, first_to_show,
-    menu_rows_state, to_color,
+    ReadingTurns, RecoveredText, SettingsRegistry, Span, StatusMessage, SurfaceCorner, SystemEncoding, TextField, TextFieldEvent, TextFieldStyle, TextFromDisk,
+    TextStep, TextSurfaceFocus, TextSurfaceHandle, TypingReceiver, UndoDirection, UnfinishedSaves, UnsavedText, drop_in_background, first_beside_corner,
+    first_to_show, menu_rows_state, to_color,
 };
 use rustide_workspace::{DocumentPlace, FileFingerprint, FileSave, RecoveredSave, TextFile, TextFileError};
 use serde_json::{Value, json};
@@ -95,8 +95,10 @@ pub(crate) const WHOLE_LINE_METADATA: &str = "rustide.whole-line";
 /// The view of a text document: it loads the file in the background, shows its text with line numbers, outlining
 /// and structure guides, and edits it through an [`EditorModel`].
 pub struct EditorView {
-    /// The document's file.
+    /// The document's file, or the identifier of a document that has none.
     path: PathBuf,
+    /// The name of a document that has no file, or `None` when it has one.
+    new_name: Option<SharedString>,
     /// Whether the file is loading, failed to load, or is open.
     state: DocumentState,
     /// The view's focus handle.
@@ -248,6 +250,16 @@ pub struct EditorView {
     pub(crate) embedding: Embedding,
     /// The definitions peeked at from this document, while its peek view is open (PEEK-010).
     pub(crate) peek: Option<PeekSession>,
+}
+
+/// Where a new editor view has its text from.
+pub(crate) enum TextSource {
+    /// From its file, which is read in the background.
+    File,
+    /// From an open document, for an editor that is embedded.
+    Followed(FollowedText),
+    /// From nowhere: it is a new document with this name, which has no file.
+    New(SharedString),
 }
 
 /// How a file is written: its encoding and its line breaks.
@@ -405,17 +417,22 @@ impl EditorView {
     /// Opens the file at `path` in a new editor view, which shows that it is loading until the file has been read on
     /// a background thread.
     pub fn open(path: PathBuf, app: &mut App) -> Entity<Self> {
-        Self::open_as(path, Embedding::default(), None, app)
+        Self::open_as(path, Embedding::default(), TextSource::File, app)
     }
 
-    /// Opens the file at `path` in a new editor view that is embedded as `embedding` says. With `text` it shows the text of an open document in place of
-    /// the file's; otherwise it reads the file as [`Self::open`] does.
+    /// Opens a new, empty document called `name` that has no file. `identifier` is only what the document well keeps it by; its file name tells the language.
+    pub fn open_new(identifier: PathBuf, name: SharedString, app: &mut App) -> Entity<Self> {
+        Self::open_as(identifier, Embedding::default(), TextSource::New(name), app)
+    }
+
+    /// Opens the document at `path` in a new editor view that is embedded as `embedding` says and has its text from `source`.
     #[expect(clippy::too_many_lines, reason = "the view's fields and their subscriptions are set up in one place, which reads best in order")]
-    pub(crate) fn open_as(path: PathBuf, embedding: Embedding, text: Option<FollowedText>, app: &mut App) -> Entity<Self> {
+    pub(crate) fn open_as(path: PathBuf, embedding: Embedding, source: TextSource, app: &mut App) -> Entity<Self> {
         let opened = OpenedDocument::of(app, &path);
         app.new(|context: &mut Context<'_, Self>| {
             let mut view = Self {
                 path,
+                new_name: None,
                 state: DocumentState::Loading,
                 focus_handle: context.focus_handle(),
                 scroll_top: 0.0,
@@ -489,9 +506,13 @@ impl EditorView {
                 embedding,
                 peek: None,
             };
-            match text {
-                Some(text) => view.follow(text, context),
-                None => view.load(context),
+            match source {
+                TextSource::File => view.load(context),
+                TextSource::Followed(text) => view.follow(text, context),
+                TextSource::New(name) => {
+                    view.new_name = Some(name);
+                    view.finish_load(Ok(TextFile { text: String::new(), encoding: TextEncoding::Utf8, line_ending: None }), context);
+                }
             }
             view
         })
@@ -626,7 +647,7 @@ impl EditorView {
     }
 
     /// Shows the file read, or why it could not be.
-    fn finish_load(&mut self, result: Result<TextFile, String>, context: &mut Context<'_, Self>) {
+    pub(crate) fn finish_load(&mut self, result: Result<TextFile, String>, context: &mut Context<'_, Self>) {
         self.load_task = None;
         // The language service sees one document per file (PEEK-006): an embedded editor shows the text of whoever has the file open, and gives way to a
         // document that opens it.
@@ -1461,6 +1482,9 @@ impl EditorView {
     /// newest text is the last one to reach the file (FILECMD-037). Nothing is written when another program has changed the file, unless to the content with
     /// the fingerprint `decided` (OUTSIDE-040).
     fn start_save(&mut self, decided: Option<FileFingerprint>, context: &mut Context<'_, Self>) -> Task<Result<DocumentSave, String>> {
+        if self.new_name.is_some() {
+            return Task::ready(Err("it has no file yet, and Rustide cannot ask for a place for it yet".to_owned()));
+        }
         let (text, encoding, point, saved_snapshot) = match &self.state {
             DocumentState::Ready { model, encoding } => {
                 let snapshot = model.snapshot();
@@ -1946,11 +1970,18 @@ impl Focusable for EditorView {
 
 impl rustide_user_interface::DocumentView for EditorView {
     fn title(&self) -> SharedString {
+        if let Some(name) = &self.new_name {
+            return name.clone();
+        }
         self.path.file_name().map_or_else(|| self.path.display().to_string(), |name| name.to_string_lossy().into_owned()).into()
     }
 
     fn path(&self) -> &Path {
         &self.path
+    }
+
+    fn is_file_document(&self) -> bool {
+        self.new_name.is_none()
     }
 
     fn is_dirty(&self) -> bool {
@@ -2111,6 +2142,10 @@ impl rustide_user_interface::DocumentView for EditorView {
 
     fn take_from_disk(&mut self, text: TextFromDisk, context: &mut Context<'_, Self>) -> Result<(), String> {
         self.put_loaded_text(text, context)
+    }
+
+    fn recover_text(&mut self, text: RecoveredText, context: &mut Context<'_, Self>) -> Result<(), String> {
+        self.put_recovered_text(text, context)
     }
 
     fn mark_file_missing(&mut self, context: &mut Context<'_, Self>) {

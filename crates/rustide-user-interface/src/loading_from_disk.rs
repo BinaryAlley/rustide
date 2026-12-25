@@ -3,7 +3,7 @@
 use std::{path::Path, rc::Rc, sync::Arc};
 
 use gpui::{App, AppContext as _, AsyncApp, Task};
-use rustide_editor::TextToChange;
+use rustide_editor::{PreparedChange, TextToChange};
 use rustide_platform::PathDestination;
 use rustide_text::{EncodingDetection, LineComparison, LineIndex, TextSnapshot, edits_between};
 use rustide_workspace::{FileFingerprint, TextFile};
@@ -18,6 +18,14 @@ pub(crate) struct DiskText {
     pub(crate) contents: Arc<str>,
     /// The fingerprint of the content of the file.
     pub(crate) fingerprint: FileFingerprint,
+}
+
+/// How a text becomes another one.
+pub(crate) struct LineChange {
+    /// What makes the one into the other.
+    pub(crate) change: PreparedChange,
+    /// Where each line of the first text is in the second one, if it is still there.
+    kept_lines: Arc<[Option<LineIndex>]>,
 }
 
 /// What is to be done with a document whose file was read.
@@ -83,7 +91,7 @@ fn load(document: DocumentEntry, unsaved: UnsavedEdits, app: &mut App) -> Task<R
 }
 
 /// Waits until `document` is open.
-async fn opened(document: &DocumentEntry, app: &mut AsyncApp) {
+pub(crate) async fn opened(document: &DocumentEntry, app: &mut AsyncApp) {
     let (sender, receiver) = async_channel::unbounded();
     let tell = Rc::new(move |_: &mut App| {
         if sender.try_send(()).is_err() {
@@ -106,8 +114,20 @@ async fn opened(document: &DocumentEntry, app: &mut AsyncApp) {
 /// Returns why the file cannot be read.
 pub(crate) fn read_for(path: &Path, detection: EncodingDetection, text: TextToChange) -> Result<DiskText, String> {
     let (file, fingerprint) = TextFile::read_marked(path, detection).map_err(|error| error.to_string())?;
+    let LineChange { change, kept_lines } = change_into(text, &file.text)?;
+    let from_disk = TextFromDisk { change, encoding: file.encoding, line_ending: file.line_ending, kept_lines };
+    Ok(DiskText { from_disk, contents: Arc::from(file.text), fingerprint })
+}
+
+/// Works out how `text` of a document becomes `wanted`, in which only the lines that differ change, and where each of its lines is then, if it is still there.
+/// This takes time.
+///
+/// # Errors
+///
+/// Returns why the change cannot be made.
+pub(crate) fn change_into(text: TextToChange, wanted: &str) -> Result<LineChange, String> {
     let before = text.snapshot().clone();
-    let after = TextSnapshot::new(&file.text, before.version());
+    let after = TextSnapshot::new(wanted, before.version());
     let comparison = LineComparison::new(&before, &after);
     let mut kept_lines = vec![None; before.line_count()];
     for row in comparison.rows().iter().filter(|row| row.is_equal) {
@@ -116,8 +136,7 @@ pub(crate) fn read_for(path: &Path, detection: EncodingDetection, text: TextToCh
         }
     }
     let change = text.change(edits_between(&before, &after, &comparison)).map_err(|error| error.to_string())?;
-    let from_disk = TextFromDisk { change, encoding: file.encoding, line_ending: file.line_ending, kept_lines: Arc::from(kept_lines) };
-    Ok(DiskText { from_disk, contents: Arc::from(file.text), fingerprint })
+    Ok(LineChange { change, kept_lines: Arc::from(kept_lines) })
 }
 
 /// Puts `text` into `document` if it still fits and takes no edits away.

@@ -223,7 +223,7 @@ impl Leaving {
     ///
     /// Returns which documents are in the way, and why.
     fn check_access(unsaved: &[DocumentEntry], app: &App) -> Result<(), String> {
-        let refusals = unsaved.iter().filter_map(|entry| Some(format!("{} has unsaved changes. {}", entry.path().display(), entry.check_access(app).err()?)));
+        let refusals = unsaved.iter().filter_map(|entry| Some(format!("{} has unsaved changes. {}", entry.full_name(app), entry.check_access(app).err()?)));
         let refused = refusals.collect::<Vec<_>>().join(" ");
         if refused.is_empty() { Ok(()) } else { Err(refused) }
     }

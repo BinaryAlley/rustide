@@ -1,11 +1,15 @@
 //! The text document editor: [`register_text_editor`].
 
-use std::{path::Path, rc::Rc, sync::Arc};
+use std::{
+    path::{Path, PathBuf},
+    rc::Rc,
+    sync::Arc,
+};
 
-use gpui::App;
+use gpui::{App, SharedString};
 use rustide_commands::{CommandError, CommandId};
 use rustide_editor::{BraceIndentationProvider, BraceStructureProvider};
-use rustide_user_interface::{DocumentEditorFactory, DocumentEntry, SettingsRegistry, register_document_editor};
+use rustide_user_interface::{DocumentEditorFactory, DocumentEntry, SettingsRegistry, register_document_editor, register_new_document_opener};
 
 use crate::{
     EditorView, LanguageSupport,
@@ -99,17 +103,8 @@ pub fn register_text_editor(app: &mut App) -> Result<(), CommandError> {
             new_file_contents: Some(data_file_contents),
         },
     );
-    register_document_editor(
-        app,
-        DocumentEditorFactory {
-            id: TEXT_EDITOR,
-            can_open: opens_any_file,
-            open: Rc::new(|path, open_app| {
-                let view = EditorView::open(path, open_app);
-                DocumentEntry::new(&view, open_app)
-            }),
-        },
-    );
+    register_new_document_opener(app, Rc::new(open_new_document));
+    register_document_editor(app, DocumentEditorFactory { id: TEXT_EDITOR, can_open: opens_any_file, open: Rc::new(open_document) });
     Ok(())
 }
 
@@ -156,4 +151,16 @@ fn register_code_features(app: &mut App) -> Result<(), CommandError> {
 /// Returns `true`: the text editor opens any file, and says so when a file is not text.
 const fn opens_any_file(_: &Path) -> bool {
     true
+}
+
+/// Opens the file at `path` in an editor.
+fn open_document(path: PathBuf, app: &mut App) -> DocumentEntry {
+    let view = EditorView::open(path, app);
+    DocumentEntry::new(&view, app)
+}
+
+/// Opens a new document called `name` in an editor, which the document well keeps by `identifier`.
+fn open_new_document(identifier: PathBuf, name: SharedString, app: &mut App) -> DocumentEntry {
+    let view = EditorView::open_new(identifier, name, app);
+    DocumentEntry::new(&view, app)
 }

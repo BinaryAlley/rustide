@@ -22,6 +22,7 @@ use crate::{
     options_window::OptionsWindow,
     question_commands::register_question_commands,
     recent_solutions::{RECENT_SOLUTIONS_MENU, register_recent_solutions},
+    recovery_commands::{RECOVER_UNSAVED_WORK, register_recovery_commands},
     recovery_settings::register_recovery_settings,
     solution_documents::register_solution_documents,
     solution_during_session::{check_no_program_is_debugged, keep_solution_from_shell_commands},
@@ -126,6 +127,7 @@ pub fn register_shell_commands(app: &mut App, solution: &Entity<SolutionService>
     register_environment_settings(app)?;
     register_solution_documents(app)?;
     register_recovery_settings(app)?;
+    register_recovery_commands(app)?;
     documents.update(app, |well, context| well.color_tabs(solution, context));
     register_navigation_commands(app, documents)?;
     register_message_commands(app, documents)?;
@@ -263,6 +265,7 @@ pub fn main_menus() -> Vec<TopLevelMenu> {
         MenuItem::Command(SAVE),
         command("file.save-as"),
         MenuItem::Command(SAVE_ALL),
+        MenuItem::Command(RECOVER_UNSAVED_WORK),
         MenuItem::Separator,
         command("file.page-setup"),
         command("file.print"),

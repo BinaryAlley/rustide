@@ -9,7 +9,7 @@ use rustide_text::{EncodingDetection, LineIndex, ReversibleEdits, TextPosition, 
 use rustide_workspace::{DocumentPlace, FileFingerprint};
 use serde_json::Value;
 
-use crate::{DocumentSave, DocumentVisibility, TextFromDisk, TextStep, TextSurfaceHandle, UndoDirection, UnsavedText};
+use crate::{DocumentSave, DocumentVisibility, RecoveredText, TextFromDisk, TextStep, TextSurfaceHandle, UndoDirection, UnsavedText};
 
 /// The view of an open document, implemented by every document editor. The document well shows it under a tab.
 ///
@@ -258,6 +258,17 @@ pub trait DocumentView: Render + Focusable {
     ///
     /// Returns why nothing was changed, such as that the document was edited since the text was read.
     fn take_from_disk(&mut self, _text: TextFromDisk, _context: &mut Context<'_, Self>) -> Result<(), String> {
+        Err("This document has no text that can be changed.".to_owned())
+    }
+
+    /// Puts the text of a copy in place that a crash has left behind, as one step of the document's history, which takes the encoding and the line breaks along
+    /// in both directions. The document has unsaved changes then, also when its text was the same. A document whose file could not be read gets the text as if
+    /// it had been read. An editor that has no text keeps the default (RECOVER-042).
+    ///
+    /// # Errors
+    ///
+    /// Returns why nothing was changed, such as that the document was edited since the change was worked out.
+    fn recover_text(&mut self, _text: RecoveredText, _context: &mut Context<'_, Self>) -> Result<(), String> {
         Err("This document has no text that can be changed.".to_owned())
     }
 

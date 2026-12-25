@@ -5,7 +5,9 @@ use std::{collections::HashMap, time::SystemTime};
 use async_channel::{Receiver, Sender};
 use futures_channel::oneshot;
 use gpui::{App, AppContext as _, EntityId, Task};
-use rustide_workspace::{CopiedDocument, CopyId, CopyOutcome, RecoveryError, RecoveryStore};
+use rustide_workspace::{CopiedDocument, CopyDiskState, CopyId, CopyOutcome, LeftCopies, LeftCopy, LeftCopyId, RecoveryError, RecoveryStore};
+
+use crate::offered_copy::OfferedCopy;
 
 /// Something to do with the copies.
 type KeeperOrder = Box<dyn FnOnce(&mut KeptCopies) + Send>;
@@ -29,13 +31,24 @@ pub(crate) struct KeptCopies {
     pub(crate) store: RecoveryStore,
     /// Which copy belongs to the document in which view.
     ids: HashMap<EntityId, CopyId>,
+    /// The copies that others have left behind, while the user is asked about them or gets them back. Nobody else offers them meanwhile (RECOVER-021).
+    left: LeftCopies,
+}
+
+/// What there is of copies that others have left behind.
+#[derive(Debug, Default)]
+pub(crate) struct FoundCopies {
+    /// The copies.
+    pub(crate) copies: Vec<OfferedCopy>,
+    /// Whether another Rustide seemed to run, which can also be one that has just crashed (RECOVER-022).
+    pub(crate) is_another_running: bool,
 }
 
 impl RecoveryKeeper {
     /// Starts the task, which keeps the copies in `store`.
     pub(crate) fn new(store: RecoveryStore, app: &App) -> Self {
         let (orders, ordered) = async_channel::unbounded();
-        let copies = KeptCopies { store, ids: HashMap::new() };
+        let copies = KeptCopies { store, ids: HashMap::new(), left: LeftCopies::default() };
         Self { _task: app.background_spawn(follow_orders(copies, ordered)), orders }
     }
 
@@ -84,6 +97,59 @@ impl KeptCopies {
     pub(crate) fn remove_all(&mut self) -> Result<(), RecoveryError> {
         self.ids.clear();
         self.store.remove_all()
+    }
+
+    /// Looks for the copies that others have left behind and holds them until [`Self::release_left`]. Those go that the user decided against more than `days`
+    /// days ago (RECOVER-050), and those whose file holds their text already (RECOVER-033).
+    ///
+    /// # Errors
+    ///
+    /// Returns the error of [`RecoveryStore::find_left`].
+    pub(crate) fn find_left(&mut self, days: u16) -> Result<FoundCopies, RecoveryError> {
+        // What is held already would count as held by somebody else.
+        self.release_left();
+        self.left = self.store.find_left()?;
+        self.left.remove_expired(SystemTime::now(), days.into());
+        Ok(FoundCopies { copies: self.list_left(), is_another_running: self.left.is_another_running() })
+    }
+
+    /// Returns the copies that are held, with how their files are now.
+    pub(crate) fn list_left(&mut self) -> Vec<OfferedCopy> {
+        let ids: Vec<LeftCopyId> = self.left.copies().iter().map(LeftCopy::id).collect();
+        for id in ids {
+            if matches!(self.left.disk_state(id), Ok(Some(CopyDiskState::SameAsCopy))) {
+                self.remove_left(id);
+            }
+        }
+        self.left.copies().iter().map(|copy| OfferedCopy::of(copy, self.left.disk_state(copy.id()).ok().flatten())).collect()
+    }
+
+    /// Returns the text of the copy `id` that is held, and how its file is now.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error of [`LeftCopies::disk_state`].
+    pub(crate) fn read_left(&self, id: LeftCopyId) -> Result<(String, Option<CopyDiskState>), RecoveryError> {
+        Ok((self.left.text(id)?, self.left.disk_state(id)?))
+    }
+
+    /// Keeps the copy `id` that is held for some days, since the user does not want it back now (RECOVER-043).
+    pub(crate) fn decline_left(&mut self, id: LeftCopyId) {
+        if let Err(error) = self.left.decline(id, SystemTime::now()) {
+            tracing::warn!(%error, "a copy of unsaved changes is offered again, because nobody could write down that the user does not want it");
+        }
+    }
+
+    /// Removes the copy `id` that is held.
+    pub(crate) fn remove_left(&mut self, id: LeftCopyId) {
+        if let Err(error) = self.left.remove(id) {
+            tracing::warn!(%error, "a copy of unsaved changes that is of no use any more could not be removed");
+        }
+    }
+
+    /// Lets others offer the copies that are held.
+    pub(crate) fn release_left(&mut self) {
+        self.left = LeftCopies::default();
     }
 }
 

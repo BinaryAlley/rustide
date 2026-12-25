@@ -393,6 +393,14 @@ pub struct ThemeMetrics {
     pub question_minimum_width: LogicalPixels,
     /// The width up to which the question dialog grows for its buttons and the longest row of its list (QUESTION-030).
     pub question_maximum_width: LogicalPixels,
+    /// The width of the dialog that offers unsaved work after a crash (RECOVER-040).
+    pub recovery_dialog_width: LogicalPixels,
+    /// The width of the column with the names in that dialog's list (RECOVER-040).
+    pub recovery_name_width: LogicalPixels,
+    /// The width of the column with the times of the copies (RECOVER-040).
+    pub recovery_time_width: LogicalPixels,
+    /// The width of the column with the remarks (RECOVER-041).
+    pub recovery_remark_width: LogicalPixels,
     /// The height of the title bar of a dialog (EDITOR-121).
     pub dialog_title_bar_height: LogicalPixels,
     /// The space between a dialog's left edge and its title.

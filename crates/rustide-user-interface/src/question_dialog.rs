@@ -248,7 +248,7 @@ const fn is_from_agent(question: &AskedQuestion) -> bool {
 }
 
 /// Returns the lines of `text`, each wrapped at the width of the element around it.
-fn text_block(text: &str, selector: &'static str) -> Div {
+pub(crate) fn text_block(text: &str, selector: &'static str) -> Div {
     // A space makes an empty line as high as the others.
     let drawn = |line: &str| if line.is_empty() { " ".to_owned() } else { line.to_owned() };
     let lines = lines_of(text).map(|line| div().w_full().child(drawn(line)));
@@ -295,7 +295,7 @@ fn height_without_list(question: &AskedQuestion, width: Pixels, theme: &Theme, w
 }
 
 /// Returns how high `text` is when its lines are wrapped at `width`.
-fn text_height(text: &str, width: Pixels, theme: &Theme, window: &Window) -> Pixels {
+pub(crate) fn text_height(text: &str, width: Pixels, theme: &Theme, window: &Window) -> Pixels {
     let line_height = px(theme.metrics.dialog_question_line_height.get());
     let font_size = px(theme.fonts.user_interface_size.get());
     let text_font = font(theme.fonts.user_interface_family);

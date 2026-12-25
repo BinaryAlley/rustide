@@ -114,7 +114,7 @@ pub fn save_documents(documents: Vec<DocumentEntry>, purpose: SavePurpose, app: 
     let mut saving = round.start(documents.into_iter().map(|document| (document, None)).collect(), app);
     app.spawn(async move |task_app| {
         loop {
-            let changed = round.finish(saving).await;
+            let changed = round.finish(saving, task_app).await;
             if changed.is_empty() {
                 return round.end();
             }
@@ -182,13 +182,16 @@ impl SavingRound {
 
     /// Waits until everything in `saving` has ended, and returns the documents that were not saved because another program has changed their files, with the
     /// fingerprints of what those hold.
-    async fn finish(&mut self, saving: Vec<SavingDocument>) -> Vec<(DocumentEntry, FileFingerprint)> {
+    async fn finish(&mut self, saving: Vec<SavingDocument>, app: &mut AsyncApp) -> Vec<(DocumentEntry, FileFingerprint)> {
         let mut changed = Vec::new();
         for (document, task) in saving {
             match task.await {
                 Ok(DocumentSave::Saved) => self.is_any_saved = true,
                 Ok(DocumentSave::ChangedOnDisk(fingerprint)) => changed.push((document, fingerprint)),
-                Err(reason) => self.failures.push(save_failure_message(document.path(), &reason)),
+                Err(reason) => {
+                    let name = app.update(|name_app| CommandDispatcher::run_for(name_app, self.origin, |origin_app| document.full_name(origin_app)));
+                    self.failures.push(save_failure_message(name, &reason));
+                }
             }
         }
         changed
@@ -240,9 +243,9 @@ impl SavingRound {
         let check = move |answer: &'static str, check_app: &mut App| {
             // Load from Disk writes no file, and loads those that whoever answers may use (OUTSIDE-105).
             if answer == SAVE_MINE.id {
-                documents
-                    .iter()
-                    .try_for_each(|document| document.check_access(check_app).map_err(|refusal| save_failure_message(document.path(), &refusal)))?;
+                documents.iter().try_for_each(|document| {
+                    document.check_access(check_app).map_err(|refusal| save_failure_message(document.full_name(check_app), &refusal))
+                })?;
             }
             go_on_check.as_ref().map_or(Ok(()), |check| check(check_app))
         };

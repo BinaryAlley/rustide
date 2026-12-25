@@ -80,6 +80,7 @@ mod quick_find_output;
 mod quick_find_places;
 mod quick_find_sensitive_output;
 mod quick_find_withheld_searches;
+mod recovering_unsaved_work;
 mod saving_over_changes;
 mod saving_over_changes_for_agents;
 mod saving_shell;

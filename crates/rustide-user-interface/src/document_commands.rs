@@ -1,6 +1,7 @@
 //! The commands that open, save, close and switch documents, and the `shell.documents` state.
 
 use std::{
+    fmt::Display,
     path::{Path, PathBuf},
     rc::Rc,
     time::Duration,
@@ -387,8 +388,8 @@ pub fn save_document(path: &Path, app: &mut App) -> Result<Option<u64>, String> 
 fn start_saving_with(entries: Vec<DocumentEntry>, files: &[PathBuf], extra: Vec<Task<Result<(), String>>>, app: &mut App) -> Result<(), String> {
     let access = FileAccess::now(app);
     let mut refused: Vec<String> =
-        entries.iter().filter_map(|entry| entry.check_access(app).err().map(|refusal| save_failure_message(entry.path(), &refusal))).collect();
-    for message in files.iter().filter_map(|path| access.check(path, None).err().map(|refusal| save_failure_message(path, &refusal))) {
+        entries.iter().filter_map(|entry| entry.check_access(app).err().map(|refusal| save_failure_message(entry.full_name(app), &refusal))).collect();
+    for message in files.iter().filter_map(|path| access.check(path, None).err().map(|refusal| save_failure_message(path.display(), &refusal))) {
         // A file can be an open document as well.
         if !refused.contains(&message) {
             refused.push(message);
@@ -439,9 +440,9 @@ fn save_entries_and_files(entries: Vec<DocumentEntry>, purpose: SavePurpose, ext
     })
 }
 
-/// Returns the status bar message saying that the document at `path` could not be saved, and why: `error`.
-pub(crate) fn save_failure_message(path: &Path, error: &str) -> String {
-    format!("{} could not be saved: {error}", path.display())
+/// Returns the status bar message saying that the document `name` could not be saved, and why: `error`.
+pub(crate) fn save_failure_message(name: impl Display, error: &str) -> String {
+    format!("{name} could not be saved: {error}")
 }
 
 /// Returns the path the `path` argument names, which is empty when it is left out.

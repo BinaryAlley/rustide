@@ -20,7 +20,7 @@ use rustide_workspace::SourcePosition;
 use crate::{
     EditorView,
     editor_geometry::{EditorGeometry, RowSize, rows_to_hold, to_float},
-    editor_view::STRUCTURE_DELAY,
+    editor_view::{STRUCTURE_DELAY, TextSource},
     embedded_drag::EmbeddedEdges,
     embedded_part::EmbeddedPart,
     kept_view::KeptView,
@@ -273,7 +273,7 @@ impl EditorView {
                 source.update(context, |view, _| view.text_to_follow(followed))
             })
         };
-        let editor = Self::open_as(path, Embedding::inside(host, access, place), text, context);
+        let editor = Self::open_as(path, Embedding::inside(host, access, place), text.map_or(TextSource::File, TextSource::Followed), context);
         context.default_global::<EmbeddedEditors>().editors.push(editor.downgrade());
         editor
     }

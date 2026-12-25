@@ -5,12 +5,16 @@ use std::ops::Range;
 use gpui::{Context, SharedString};
 use rustide_editor::{DisplayRow, EditorModel, PreparedChange, StepId};
 use rustide_text::{Bias, ByteOffset, LineIndex, ReversibleEdits, TextVersion};
-use rustide_user_interface::{TextFromDisk, TextStep, UndoDirection};
+use rustide_user_interface::{RecoveredText, TextFromDisk, TextStep, UndoDirection};
+use rustide_workspace::TextFile;
 
 use crate::{EditorView, editor_navigation::NavigationReport, editor_view::LoadedStep};
 
 /// What the step is called that puts the text of the disk in place (OUTSIDE-013).
 const LOADING_STEP: &str = "Load from Disk";
+
+/// What the step is called that puts the text of a copy in place (RECOVER-042).
+const RECOVERING_STEP: &str = "Recover Unsaved Work";
 
 /// What the model calls every step that a feature makes. What the feature calls it is kept beside the model.
 const FEATURE_STEP: &str = "Change";
@@ -105,6 +109,36 @@ impl EditorView {
             self.follow_change_tracking(context);
         }
         // The encoding shows in the window, and that the text counts as saved.
+        context.notify();
+        Ok(())
+    }
+
+    /// Puts the text of a copy in place that a crash has left behind, as one step called "Recover Unsaved Work", which takes the encoding and the line breaks
+    /// along. The document has unsaved changes afterwards. When its file could not be read, it gets the text as if that had been read (RECOVER-042).
+    ///
+    /// # Errors
+    ///
+    /// Returns why nothing changed: the document is closed to whoever wants this, it is still being read, or the text has changed since.
+    pub(crate) fn put_recovered_text(&mut self, recovered: RecoveredText, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let RecoveredText { text, change, encoding, line_ending } = recovered;
+        let Some(before) = self.written_as() else {
+            self.check_access(context)?;
+            if self.load_error().is_none() {
+                return Err("it is still being read".to_owned());
+            }
+            self.finish_load(Ok(TextFile { text: text.to_string(), encoding, line_ending }), context);
+            self.mark_file_missing_text(context);
+            return Ok(());
+        };
+        let change = change.ok_or("it was read meanwhile")?;
+        let made = self.make_prepared_step(change, RECOVERING_STEP.into(), context)?;
+        let after = (encoding, line_ending.unwrap_or(before.1));
+        self.set_written_as(after);
+        match made {
+            Some(id) => drop(self.loadings.insert(id, LoadedStep { before, after })),
+            // The text is the one that the document has, but it is not the one that its file was to get.
+            None => self.mark_file_missing_text(context),
+        }
         context.notify();
         Ok(())
     }
