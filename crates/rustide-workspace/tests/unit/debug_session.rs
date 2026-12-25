@@ -1679,6 +1679,25 @@ fn handle_event_when_the_pause_is_over_should_keep_waiting_for_a_command_and_for
     assert_eq!((paused_again, written_next), (Ok(()), Some(AdapterRequest::Pause { thread_id: MAIN_THREAD })), "nothing was cancelled");
 }
 
+/// Covers DEBUGRUN-056 and AGENTS.md rule 30: a debugger that lists no call at all has told as little as one that refuses, so the session keeps why there are
+/// none in place of the frames, and stays paused.
+#[test]
+fn handle_answer_when_the_debugger_lists_no_frame_at_all_should_keep_why_there_are_none() {
+    // Arrange
+    let mut played = PlayedSession::start_running().expect("the program runs");
+    played.report(paused(PauseReason::Requested, Some(MAIN_THREAD)));
+
+    // Act
+    let listed = played.list_frames(&json!([]));
+
+    // Assert
+    assert!(matches!(listed, Some(AdapterRequest::StackTrace { .. })), "{listed:?}");
+    let is_told = matches!(played.session.frames(), PausedFrames::Refused { reason } if reason.contains("no calls"));
+    assert!(is_told, "frames: {:?}", played.session.frames());
+    assert_eq!(played.session.state(), &paused_state(PauseReason::Requested, Some(MAIN_THREAD)));
+    assert_eq!(played.events.last(), Some(&DebugSessionEvent::FramesChanged));
+}
+
 /// Covers DEBUGRUN-027 and DEBUGRUN-029: when a session ends, nothing is cancelled, because its debugger is ended with it.
 #[test]
 fn stop_when_the_frames_of_the_pause_are_still_asked_for_should_cancel_nothing() {

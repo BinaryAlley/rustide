@@ -396,6 +396,22 @@ fn locals_when_the_session_ends_before_the_frames_came_should_fetch_nothing() {
     assert_eq!(is_fetching(&shell), [false, false]);
 }
 
+/// Covers VARIABLES-062: a debugger that lists no call at all for the paused thread leaves both windows without variables, and they say so.
+#[test]
+fn locals_when_the_list_of_frames_is_empty_should_say_so() {
+    // Arrange
+    let shell = VariablesShell::new().expect("the shell can be set up");
+    let program = shell.begin().expect("the program runs");
+
+    // Act
+    program.pause("breakpoint");
+    let has_said = shell.wait_until(|waiting| [LOCALS, AUTOS].iter().all(|state| text_in(&waiting.state(state), "message").contains("no calls")));
+
+    // Assert
+    assert!(has_said, "{} {}", shell.state(LOCALS), shell.state(AUTOS));
+    assert_eq!(shell.state(LOCALS).get("isFetching"), Some(&json!(false)));
+}
+
 /// Covers VARIABLES-062 with AGENTS.md rule 30: while the rows are those of the pause before, because the variables of the present one have not come, a row
 /// neither opens nor closes and says why, and nothing changes that would show only later.
 #[test]

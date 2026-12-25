@@ -1253,9 +1253,13 @@ impl Handover {
 /// What the debugger has said of the expression of a breakpoint that it evaluates itself: that it holds, or why it could not be evaluated.
 type ToldCondition = Option<Result<(), String>>;
 
-/// Returns the frames that `response` lists, or that the debugger listed none. A path that is too long to be one is not known (DEBUGRUN-110).
+/// Returns the frames that `response` lists, or that the debugger listed none, also when its list is empty (DEBUGRUN-056). A path that is too long to be one is
+/// not known (DEBUGRUN-110).
 fn listed_frames(response: AdapterResponse) -> PausedFrames {
     if let AdapterResponse::Frames { mut frames, total_count } = response {
+        if frames.is_empty() {
+            return PausedFrames::Refused { reason: "The debugger listed no calls for the paused thread.".to_owned() };
+        }
         // The newest frames come first, so of a debugger that lists more than it was asked for the newest are kept (DEBUGRUN-056).
         frames.truncate(usize::try_from(LISTED_FRAME_LIMIT).unwrap_or(usize::MAX));
         let sources = frames.iter_mut().filter_map(|frame| frame.source.as_mut());
