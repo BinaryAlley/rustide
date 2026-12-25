@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use crate::process_meter::process_files::{ProcessStat, parse_boot_time, parse_private_bytes, parse_processor_list, parse_stat};
+use crate::process_meter::process_files::{ProcessStat, parse_available_memory, parse_boot_time, parse_private_bytes, parse_processor_list, parse_stat};
 
 /// A file `/proc/<number>/stat`, with a program name that tries to look like the fields behind it.
 const STAT: &str = "4242 (a) S 1 (b) R 1 4242 4242 0 -1 4194304 1500 0 3 0 250 40 0 0 20 0 12 0 987654 274877906944 9000 18446744073709551615 1 1 0 0 0 0";
@@ -107,5 +107,25 @@ fn parse_boot_time_when_called_should_read_the_line_with_that_name() {
 
         // Assert
         assert_eq!(time, expected, "case: {case}");
+    }
+}
+
+#[test]
+fn parse_available_memory_when_called_should_read_the_line_with_that_name() {
+    // Arrange
+    let cases: [(&str, &[u8], Option<u64>); 5] = [
+        ("whole file", b"MemTotal:  900 kB\nMemFree:  100 kB\nMemAvailable:   400 kB\n", Some(400 * 1_024)),
+        ("no such line", b"MemTotal:  900 kB\nMemFree:  100 kB\n", None),
+        ("no number", b"MemAvailable: much kB\n", None),
+        ("too large", b"MemAvailable: 18446744073709551615 kB\n", None),
+        ("empty", b"", None),
+    ];
+
+    for (case, contents, expected) in cases {
+        // Act
+        let bytes = parse_available_memory(contents);
+
+        // Assert
+        assert_eq!(bytes, expected, "case: {case}");
     }
 }

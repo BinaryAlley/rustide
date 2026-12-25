@@ -10,6 +10,7 @@ mod console_window;
 mod desktop_entry;
 mod file_bytes;
 mod folder_watch;
+mod free_memory;
 mod free_space;
 mod hidden_folder;
 mod local_connection;

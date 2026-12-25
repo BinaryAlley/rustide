@@ -21,6 +21,7 @@ mod folder_watch;
 mod folder_watch_event;
 mod folder_watch_events;
 mod followed_folder;
+mod free_memory;
 mod free_space;
 #[cfg(windows)]
 mod handle_wait;
@@ -93,6 +94,7 @@ pub use folder_programs::{open_in_file_manager, open_in_terminal, open_url};
 pub use folder_watch::FolderWatch;
 pub use folder_watch_event::FolderWatchEvent;
 pub use folder_watch_events::FolderWatchEvents;
+pub use free_memory::free_memory;
 pub use free_space::free_space;
 pub use hidden_folder::{hide_folder, is_hidden_folder};
 pub use letter_case::ignores_letter_case;

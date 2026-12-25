@@ -42,12 +42,19 @@ pub(crate) fn parse_stat(contents: &[u8]) -> Option<ProcessStat> {
 pub(crate) fn parse_private_bytes(contents: &[u8]) -> Option<u64> {
     // The name of the program is in this file too and need not be UTF-8.
     let text = String::from_utf8_lossy(contents);
-    let kibibytes = |name: &str| {
-        let value = text.lines().find_map(|line| line.strip_prefix(name)?.strip_prefix(':'))?;
-        value.split_ascii_whitespace().next()?.parse::<u64>().ok()
-    };
     // A system without swap space may leave its line out.
-    kibibytes("RssAnon")?.checked_add(kibibytes("VmSwap").unwrap_or(0))?.checked_mul(1_024)
+    kibibytes(&text, "RssAnon")?.checked_add(kibibytes(&text, "VmSwap").unwrap_or(0))?.checked_mul(1_024)
+}
+
+/// Returns how many bytes of memory programs can still take, as `/proc/meminfo` with these `contents` tells it, or `None` when it does not.
+pub(crate) fn parse_available_memory(contents: &[u8]) -> Option<u64> {
+    kibibytes(&String::from_utf8_lossy(contents), "MemAvailable")?.checked_mul(1_024)
+}
+
+/// Returns the number in the line of `text` that begins with `name` and a colon.
+fn kibibytes(text: &str, name: &str) -> Option<u64> {
+    let value = text.lines().find_map(|line| line.strip_prefix(name)?.strip_prefix(':'))?;
+    value.split_ascii_whitespace().next()?.parse().ok()
 }
 
 /// Returns when the system started, counted from 1970, as `/proc/stat` with these `contents` tells it, or `None` when it does not.
