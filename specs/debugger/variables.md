@@ -265,7 +265,8 @@ These say what VARIABLES-041 leaves open. All of it is decided (2026-12-25) wher
 - **VARIABLES-100** (stage 1) — **When the box opens.** While the program is paused and the pointer has rested on a name
   as long as SYMINFO-001 says, the box with its value opens at the place of SYMINFO-020. The value comes first: only when
   there is none does the box about the symbol open (SYMINFO-001), and never both. The option of SYMINFO-030 is about the
-  box of the symbol; the value shows also while it is off. SYMINFO-003 holds here too. Escape closes only the box.
+  box of the symbol; the value shows also while it is off. SYMINFO-003 holds here too. Escape closes only the box. The name
+  that the box is about is the last one of the expression: from `Label` in `basket.Label` to `basket` the value changes.
 - **VARIABLES-101** (stage 1) — **Which names have a value.** The syntax tree of the text decides, not the letters at the
   pointer:
   - the name of a variable or a parameter, where it is declared and where it is used, and `this`;
@@ -281,13 +282,23 @@ These say what VARIABLES-041 leaves open. All of it is decided (2026-12-25) wher
   that inner function declares it itself. Elsewhere the same letters can mean another variable. When the frame has several
   variables of that name, such as those of blocks beside each other, there is no value, because the debugger does not say
   which one it is. A statement moves with the edits made since the pause.
-- **VARIABLES-103** (stage 1) — **Resting the pointer asks the debugger for nothing**, so it runs no code of the program. The
-  box shows what Rustide has fetched for the current frame: every variable, and a member once the row that it is in was
-  opened in this pause, in any window. A member that was not fetched has no value for the pointer. When the variables of
-  the pause are still coming, the box waits for them. The command **Show Value** (`debug.show-value`) opens the box for the
-  name at the caret, as `edit.quick-info` does for the symbol while the program is paused, and fetches the members on the
-  way to it, which can run properties (VARIABLES-071). As it was asked for, its box always opens, and says why when there
-  is no value.
+- **VARIABLES-103** (stage 1) — **What is fetched for the box.** The box shows what Rustide has fetched for the current frame.
+  A name whose row is there needs no request. When the variables of the pause are still coming, the box waits for them.
+  - **Resting the pointer on a member that was not fetched fetches it**, as opening the row that it is in does in Locals,
+    which can run properties (VARIABLES-071; decision, 2026-12-25: a user who points at `basket.Label` expects its value,
+    and the option for property evaluation is on in the captures). What is before the last name is fetched on the way, one
+    after the other. No row opens in Locals or Autos.
+  - It begins when the pointer has rested as long as SYMINFO-001 says, never while it moves, and at most once in a pause for
+    each row, also when the debugger refused. A request that was cancelled counts as none. Nothing is asked for a name that
+    can have no value (VARIABLES-101, VARIABLES-102), or when the program is not paused.
+  - One request at a time: what a slow property holds up is only the name that the pointer rests on now, never those that it
+    has left. What was asked for is kept when it comes after the pointer has gone on, but no box opens then. Continue, steps
+    and Stop go before it (DEBUGRUN-027).
+  - When it takes longer than 300 ms, the box opens with "Loading..." until the value is there. When there is none, the box
+    about the symbol comes in its place (VARIABLES-100), also when the debugger refused.
+  - The command **Show Value** (`debug.show-value`) opens the box for the name at the caret, as `edit.quick-info` does for
+    the symbol, while the program is paused, and fetches in the same way. As it was asked for, its box always opens, and
+    says why when there is no value.
 - **VARIABLES-104** (stage 1) — **What the box shows.** The row of the value with the triangle, the icon, the whole
   expression as its name, and the value, in the colors of Locals: red when it has changed, whole numbers in hexadecimal while
   that is on (VARIABLES-066). There are no headings and no column for the type. The triangle and a double click open and
