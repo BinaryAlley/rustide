@@ -1,6 +1,6 @@
 //! The [`DiagnosticsAnswer`] type and the messages of the diagnostics protocol of the .NET runtime that Rustide uses.
 
-use crate::{byte_cursor::ByteCursor, trace_end::TraceEnd};
+use crate::{byte_cursor::ByteCursor, described_event::RUNTIME_PROVIDER, trace_end::TraceEnd};
 
 /// What every message begins with: the name and version of the protocol.
 const MAGIC: &[u8; 14] = b"DOTNET_IPC_V1\0";
@@ -13,6 +13,8 @@ const EVENT_PIPE: u8 = 2;
 const STOP_TRACING: u8 = 1;
 /// The command that starts a stream and says whether the runtime should describe all its code at the end, which Rustide does not need.
 const COLLECT_TRACING: u8 = 3;
+/// The command that starts a stream and says also what happens when the program is faster than the stream. A runtime knows it since .NET 11.
+const COLLECT_TRACING_WITH_WAITING: u8 = 7;
 /// The set of answers.
 const SERVER: u8 = 0xFF;
 /// The answer that a command was carried out.
@@ -22,10 +24,10 @@ const FAILED: u8 = 0xFF;
 
 /// How much memory the runtime may use for events that were not sent yet, in megabytes. Garbage collections are few.
 const BUFFER_MEGABYTES: u32 = 4;
+/// How much it may use for the events of a heap snapshot (MEMPROF-111).
+const SNAPSHOT_BUFFER_MEGABYTES: u32 = 1_024;
 /// The number of the format "nettrace".
 const NETTRACE_FORMAT: u32 = 1;
-/// The provider of the runtime's own events.
-const RUNTIME_PROVIDER: &str = "Microsoft-Windows-DotNETRuntime";
 /// The keyword of the events about garbage collections.
 const COLLECTIONS_KEYWORD: u64 = 1;
 /// The level that includes the start of each garbage collection.
@@ -35,6 +37,12 @@ const EXCEPTIONS_KEYWORD: u64 = 0x8000;
 /// The level that includes each exception that is thrown, and not the many events about how it is handled.
 const ERROR_LEVEL: u32 = 2;
 
+/// The keywords of the events of a heap snapshot (MEMPROF-110): garbage collections, types with their names, everything on the heap, a collection at once, and
+/// the stretches of the generations.
+const SNAPSHOT_KEYWORDS: u64 = 0x1D8_0001;
+
+/// The code of a runtime that does not know a command.
+pub(crate) const UNKNOWN_COMMAND: u32 = 0x8013_1385;
 /// The codes of a runtime that has not started far enough to answer.
 const NOT_READY_CODES: [u32; 2] = [0x8013_135B, 0x8013_1371];
 
@@ -65,21 +73,57 @@ pub(crate) fn exceptions_request() -> Vec<u8> {
     request_for(EXCEPTIONS_KEYWORD, ERROR_LEVEL)
 }
 
+/// Returns the message that asks the runtime to collect and to tell everything that is on the heap then, and lets the program wait when that does not fit.
+pub(crate) fn snapshot_request() -> Vec<u8> {
+    let mut payload = Vec::new();
+    // The events are sent over the connection.
+    payload.extend(0_u32.to_le_bytes());
+    payload.extend(SNAPSHOT_BUFFER_MEGABYTES.to_le_bytes());
+    payload.extend(NETTRACE_FORMAT.to_le_bytes());
+    // Nothing is described at the end, and no event has the calls that led to it.
+    payload.extend(0_u64.to_le_bytes());
+    payload.push(0);
+    payload.extend(provider(SNAPSHOT_KEYWORDS, INFORMATIONAL_LEVEL));
+    // None of the events is left out.
+    payload.push(0);
+    payload.extend(0_u32.to_le_bytes());
+    // The program waits as long as there is no room.
+    payload.extend(1_u32.to_le_bytes());
+    message(COLLECT_TRACING_WITH_WAITING, &payload)
+}
+
+/// Returns the message that asks for the same as [`snapshot_request`] in the form that every runtime knows. Events that do not fit are lost.
+pub(crate) fn older_snapshot_request() -> Vec<u8> {
+    collect_message(SNAPSHOT_BUFFER_MEGABYTES, SNAPSHOT_KEYWORDS, INFORMATIONAL_LEVEL)
+}
+
 /// Returns the message that asks the runtime to send its own events with `keyword` up to `level`.
 fn request_for(keyword: u64, level: u32) -> Vec<u8> {
-    let name: Vec<u16> = RUNTIME_PROVIDER.encode_utf16().chain([0]).collect();
+    collect_message(BUFFER_MEGABYTES, keyword, level)
+}
+
+/// Returns the message that asks the runtime to send its own events with `keywords` up to `level`, of which `megabytes` can wait.
+fn collect_message(megabytes: u32, keywords: u64, level: u32) -> Vec<u8> {
     let mut payload = Vec::new();
-    payload.extend(BUFFER_MEGABYTES.to_le_bytes());
+    payload.extend(megabytes.to_le_bytes());
     payload.extend(NETTRACE_FORMAT.to_le_bytes());
     payload.push(0);
-    payload.extend(1_u32.to_le_bytes());
-    payload.extend(keyword.to_le_bytes());
-    payload.extend(level.to_le_bytes());
-    payload.extend(u32::try_from(name.len()).unwrap_or(u32::MAX).to_le_bytes());
-    payload.extend(name.into_iter().flat_map(u16::to_le_bytes));
-    // No arguments for the provider.
-    payload.extend(0_u32.to_le_bytes());
+    payload.extend(provider(keywords, level));
     message(COLLECT_TRACING, &payload)
+}
+
+/// Returns the part of a request that names the runtime's own events with `keywords` up to `level`, and no others.
+fn provider(keywords: u64, level: u32) -> Vec<u8> {
+    let name: Vec<u16> = RUNTIME_PROVIDER.encode_utf16().chain([0]).collect();
+    let mut fields = Vec::new();
+    fields.extend(1_u32.to_le_bytes());
+    fields.extend(keywords.to_le_bytes());
+    fields.extend(level.to_le_bytes());
+    fields.extend(u32::try_from(name.len()).unwrap_or(u32::MAX).to_le_bytes());
+    fields.extend(name.into_iter().flat_map(u16::to_le_bytes));
+    // No arguments for the provider.
+    fields.extend(0_u32.to_le_bytes());
+    fields
 }
 
 /// Returns the message that asks the runtime to stop the stream `session`.

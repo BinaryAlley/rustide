@@ -44,11 +44,15 @@ using System.Net.Sockets;
 var first = System.IO.File.ReadAllBytes(args[0]);
 var again = System.IO.File.ReadAllBytes(args[1]);
 var name = $"dotnet-diagnostic-{System.Environment.ProcessId}";
+// A socket is named after the start of its process too: on Linux the 22nd field of this file, of which the second one ends with the last bracket.
+var start = System.OperatingSystem.IsLinux()
+    ? System.IO.File.ReadAllText("/proc/self/stat").Split(')')[^1].Split(' ', System.StringSplitOptions.RemoveEmptyEntries)[19]
+    : new System.DateTimeOffset(System.Diagnostics.Process.GetCurrentProcess().StartTime).ToUnixTimeSeconds().ToString();
 Socket? listener = null;
 if (!System.OperatingSystem.IsWindows())
 {
     listener = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
-    listener.Bind(new UnixDomainSocketEndPoint(System.IO.Path.Combine(System.IO.Path.GetTempPath(), name + "-1-socket")));
+    listener.Bind(new UnixDomainSocketEndPoint(System.IO.Path.Combine(System.IO.Path.GetTempPath(), name + "-" + start + "-socket")));
     listener.Listen();
 }
 new System.Threading.Thread(Listen) { IsBackground = true }.Start();

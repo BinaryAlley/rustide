@@ -1,7 +1,7 @@
 //! Unit tests for the messages of the runtime's diagnostics protocol.
 
 use crate::{
-    diagnostics_message::{DiagnosticsAnswer, collect_request, exceptions_request, parse_answer, stop_request},
+    diagnostics_message::{DiagnosticsAnswer, collect_request, exceptions_request, older_snapshot_request, parse_answer, snapshot_request, stop_request},
     trace_end::TraceEnd,
 };
 
@@ -44,6 +44,34 @@ fn exceptions_request_when_called_should_differ_from_that_for_collections_only_i
     expected[33..41].copy_from_slice(&0x8000_u64.to_le_bytes());
     expected[41..45].copy_from_slice(&2_u32.to_le_bytes());
     assert_eq!(request, expected);
+}
+
+/// Covers MEMPROF-110 and MEMPROF-111: the older form differs from the request for collections only in the room for events and in the keywords.
+#[test]
+fn older_snapshot_request_when_called_should_have_more_room_and_the_keywords_of_the_heap() {
+    // Act
+    let request = older_snapshot_request();
+
+    // Assert
+    let mut expected = collect_request();
+    expected[20..24].copy_from_slice(&1_024_u32.to_le_bytes());
+    expected[33..41].copy_from_slice(&0x1D8_0001_u64.to_le_bytes());
+    assert_eq!(request, expected);
+}
+
+/// Covers MEMPROF-110 and MEMPROF-111: the newest form names the provider like the older one, and lets the program wait.
+#[test]
+fn snapshot_request_when_called_should_be_the_documented_message() {
+    // Act
+    let request = snapshot_request();
+
+    // Assert
+    let provider = older_snapshot_request()[29..].to_vec();
+    let numbers = [0_u32, 1_024, 1].map(u32::to_le_bytes).concat();
+    // The kind of stream, the room and the format; no rundown and no stacks; the provider without a filter; and that the program waits.
+    let payload = [numbers.as_slice(), &[0; 8], &[0], &provider, &[0], &0_u32.to_le_bytes(), &1_u32.to_le_bytes()].concat();
+    let size = u16::try_from(20 + payload.len()).expect("the request is short");
+    assert_eq!(request, [header(size, 2, 7).as_slice(), &payload].concat());
 }
 
 #[test]

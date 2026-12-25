@@ -31,7 +31,12 @@ impl TraceClock {
 
     /// Returns how long after the start of the trace the clock stood at `ticks`. An earlier tick counts as the start.
     pub(crate) fn since_start(self, ticks: i64) -> Duration {
-        let passed = u128::try_from(i128::from(ticks) - i128::from(self.start)).unwrap_or(0);
+        self.between(self.start, ticks)
+    }
+
+    /// Returns how much time is between `first` and `last`, which is none when `last` is earlier.
+    pub(crate) fn between(self, first: i64, last: i64) -> Duration {
+        let passed = u128::try_from(i128::from(last) - i128::from(first)).unwrap_or(0);
         let frequency = u128::from(self.frequency);
         let seconds = u64::try_from(passed / frequency).unwrap_or(u64::MAX);
         let nanoseconds = u32::try_from(passed % frequency * NANOSECONDS_PER_SECOND / frequency).unwrap_or(0);

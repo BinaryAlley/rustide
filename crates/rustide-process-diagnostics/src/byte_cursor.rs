@@ -1,6 +1,9 @@
 //! The [`ByteCursor`] type.
 
-use std::char::{REPLACEMENT_CHARACTER, decode_utf16};
+use std::{
+    char::{REPLACEMENT_CHARACTER, decode_utf16},
+    slice::ChunksExact,
+};
 
 use crate::trace_end::TraceEnd;
 
@@ -34,6 +37,12 @@ impl<'bytes> ByteCursor<'bytes> {
         let (now, later) = self.rest.split_at_checked(count).ok_or(TraceEnd::Unreadable("something is cut off"))?;
         self.rest = later;
         Ok(now)
+    }
+
+    /// Reads `count` entries of `entry_length` bytes each, which is not 0. Takes no memory for them.
+    pub(crate) fn entries(&mut self, count: u32, entry_length: usize) -> Result<ChunksExact<'bytes, u8>, TraceEnd> {
+        let length = usize::try_from(count).ok().and_then(|count| count.checked_mul(entry_length)).ok_or(TraceEnd::Unreadable("something is cut off"))?;
+        Ok(self.bytes(length)?.chunks_exact(entry_length.max(1)))
     }
 
     /// Reads one byte.
