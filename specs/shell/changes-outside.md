@@ -222,7 +222,7 @@ Stages 1 and 2 are what stage 2 of the Git specs waits for (GITBASE-052). Stage 
   | Title | "Save Write-Protected Files" |
   | Question | "This file is write-protected. Do you want to remove the protection and save it?" (for several: "These files are", "them") |
   | List | the files, each with its folder |
-  | Buttons | "Remove Protection and Save", "Save As...", which is there for a single file once Save As works, and "Cancel", the default and the way out |
+  | Buttons | "Remove Protection and Save", "Save As...", which is there for a single file and does what FILECMD-047 says, and "Cancel", the default and the way out |
 
 - **OUTSIDE-044** (stage 2) — If the protection cannot be removed, or the file belongs to someone else, the save fails
   as FILECMD-035 says: the edits stay, and the status bar names the file and the reason. Only the write-protection mark
@@ -335,6 +335,7 @@ Stages 1 and 2 are what stage 2 of the Git specs waits for (GITBASE-052). Stage 
   |---|---|
   | `file.load-from-disk` with the optional `path` | harmless; its question's answers as below |
   | `file.save`, `file.save-all` | harmless; they can meet the questions of OUTSIDE-040 and OUTSIDE-043 |
+  | `file.save-as` | harmless for a new file; over a file that is there: Delete Files (FILECMD-052) |
   | "Keep My Edits" (`keep`), "Cancel" | harmless, because `keep` decides nothing for an agent (OUTSIDE-023) |
   | "Load from Disk" (`load`), in every question | Discard Unsaved Work |
   | "Save My Version" (`save-mine`) | Delete Files: a file that exists is replaced by another |

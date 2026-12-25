@@ -21,7 +21,8 @@ Each requirement names its source: **observed**, **documented**, or **decision**
   (observed), and does not move the caret or take the focus.
 - **SYMINFO-002** — The box stays while the pointer is on the same name or in the box, and on the way between them. It closes when the
   pointer goes elsewhere, on typing, a click, scrolling, Escape, when the text changes and when the window or the document
-  is left (decision). Escape closes only the box then.
+  is left (decision). Escape closes only the box then. It also closes when a menu opens, and none opens while a menu is open
+  (decision, 2026-12-25).
 - **SYMINFO-003** — It does not open while a button is held, while the completion list is open, or on a place without text (decision).
 - **SYMINFO-004** — When the language host cannot answer, no box opens and nothing is said (decision). An answer for an older text or
   another name is dropped (AGENTS.md rule 25), and a request that nobody needs any more is cancelled.

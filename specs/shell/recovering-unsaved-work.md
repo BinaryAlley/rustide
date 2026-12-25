@@ -118,8 +118,8 @@ Rustide that wrote it runs no more.
   copy's encoding, so that Undo leads to the file on the disk (decision). Nothing on the disk is written. If the file has
   changed since, its versions differ and saving asks (OUTSIDE-022, OUTSIDE-040). A file that is gone is as OUTSIDE-030
   says; one never saved is a new document with its name. Its old copy goes only after this Rustide has written its own.
-  While Rustide cannot choose a place for a new document (Save As), saving such a one fails and says so, and it stays open
-  and copied (decision). A copy that cannot be opened stays as it is, and the status bar says which and why.
+  Saving such a one asks for its place (FILECMD-051); while the user chooses none, it stays open and copied (decision).
+  A copy that cannot be opened stays as it is, and the status bar says which and why.
   When the solution is opened too (RECOVER-045), it opens beside the documents, as at the start of Rustide (SOLSTATE-029):
   nothing is asked, and every document stays open with its changes, the recovered ones and those that were open before
   (decision, 2026-12-25; RECENTSLN-008).
@@ -167,7 +167,6 @@ None; no capture shows such a dialog. It takes the sizes of QUESTION-030 and QUE
 ## Out of scope
 
 - Keeping unsaved work over a normal exit.
-- Saving a document that has no file yet, which needs Save As.
 - Steps of Undo from before the crash, carets and scroll positions.
 - Merging a copy with a file that has changed since.
 - Unsaved changes in windows that are no documents, such as the options.

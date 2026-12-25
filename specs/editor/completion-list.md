@@ -227,7 +227,9 @@ underscores around the caret (empty right after a `.` or a space). The *filter t
   `Console.WriteLine();` with the caret inside the parentheses). Snippet expansion itself is out of scope.
 - **COMPLETION-069** — **Esc** closes the list and keeps the typed text unchanged (observed).
 - **COMPLETION-070** — The list closes when the editor loses the keyboard focus (observed: a click in Solution
-  Explorer) and when the caret leaves the word (COMPLETION-045).
+  Explorer) and when the caret leaves the word (COMPLETION-045). Opening a menu, of the main menu or any other, takes the
+  focus too: the list closes, so it never lies above a menu, and an answer that arrives while the menu is open opens
+  nothing (decision, 2026-12-25).
 - **COMPLETION-183** — **An item is committed for the text its list was made for** (decision, 2026-12-25). It concerns the
   items whose edits the language host makes, such as snippets, overrides and types that are not imported. What was typed
   since the list was asked for does not keep them from being committed.

@@ -266,6 +266,53 @@ in MAINWIN-003, recovered from the toolbar separators, and Customer.cs stands in
   - Agents read in the state of the question which file it is and how many follow, and both texts, in parts, as far as they
     may read the file itself. Without a window nothing is asked, and `files.unfinished-saves` goes on saying `changed`.
 
+### Close
+
+- **FILECMD-046** — **File > Close** closes the active document exactly as the close button of its tab does, with the same
+  question about unsaved changes (EDITOR-081, EDITOR-121) (decision, 2026-12-25). It is enabled while a document is active.
+  Ctrl+F4 stays the shortcut of the same action for documents, and the row shows none (operator's capture of the menu).
+
+### Save As
+
+Everything here is decision, 2026-12-25, where nothing else is said.
+
+- **FILECMD-047** — **File > Save As...** asks for a file with the operating system's own save dialog and writes the active
+  document there. It is enabled while a document is active; for a document without a text, such as a window in a tab, it
+  fails and says so. The dialog suggests the document's name and starts in the folder of its file. For a document without
+  a file that is the folder of the open solution, or the user's own folder when none is open. When the dialog is canceled,
+  nothing changes and nothing is said. When it cannot be opened, the status bar says why.
+- **FILECMD-048** — **What is written** is the text with its unsaved changes, in the encoding and with the line endings that
+  the document has, as every save writes a file (FILECMD-037, FILECMD-038). **The old file stays as it was on the disk.** That
+  a file exists already is asked by the system's dialog, so Rustide does not ask again; it is replaced by the new text. When
+  the chosen file is the document's own, it is an ordinary save, with its question (OUTSIDE-040).
+- **FILECMD-049** — **Afterwards the document is that of the new file**, in the same tab, at the same place, with its carets
+  and with everything that can be undone:
+  - the tab's name, color and tooltip, the window title and shell.documents say so, and it has no unsaved changes;
+  - the ending of the new name decides the language: coloring, regions, completion and everything else of it;
+  - changes from outside are looked for in the new file, and no longer in the old one;
+  - its breakpoints are in the new file, at the same statements, and none are left in the old one, whose text they do not
+    fit any more;
+  - a copy of unsaved changes (RECOVER-001) is that of the new file;
+  - places in lists that are in the old file, such as the results of a search, are where they are in the text on the disk.
+
+  The new file is not added to a project by hand. A project whose files are found by a pattern finds it by itself.
+- **FILECMD-050** — **What cannot be done** changes nothing, neither the document nor a file, and the status bar names the file
+  and the reason: a file that is write-protected, a folder that is not there or may not be written to, and **a file that is open
+  in another tab**, since two documents would be about one file then. The document stays that of its old file, with its changes.
+- **FILECMD-051** — **A new document without a file** is saved through the same dialog (FILECMD-036) by Save, by Save All, and by
+  "Save" in the questions before a document, the solution or Rustide closes. Several come one dialog after the other, after the
+  documents that have a file. Canceling the dialog cancels the closing: everything that is still open stays open, and what
+  was saved before stays saved. Builds leave such a document alone (BUILD-020).
+- **FILECMD-052** — **Agents never get the dialog.** ile.save-as takes the parameter path, an absolute path; an agent that
+  leaves it out is refused.
+  - The path has to be in a folder that the agent may use, as for saving (MCPOPTIONS-054, MCPOPTIONS-059), and so does the
+    document's own file. A new document of the user without a file is not the agent's to save.
+  - **Writing over a file that is there** needs Delete Files, as "Save My Version" does (OUTSIDE-102). Without it the save is
+    refused and the file stays as it is, also when it appears only while Rustide is about to write. A path that is given
+    without the dialog by the user is refused in the same way, since nobody was asked.
+  - The answer is "started", and how it ended is read as state (FILECMD-045).
+  - Save, Save All and the questions leave a new document without a file unsaved for an agent, and say so.
+
 ### Automation
 
 - **FILECMD-040** — All four commands, and opening and closing the New Project list, also work headless and through MCP
@@ -337,7 +384,8 @@ Sizes are image pixels at 100% display scaling (inferred). Colors are in `dark.m
 ## Out of scope
 
 - The New Project dialog and the contents of the File > New submenu.
-- Save As, saving automatically, and formatting on save.
+- Saving automatically, and formatting on save.
+- Choosing another encoding in the dialog of Save As.
 - The save prompt on closing (EDITOR-121).
 - The toolbar's other groups.
 
