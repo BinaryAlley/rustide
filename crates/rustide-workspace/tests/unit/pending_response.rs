@@ -16,6 +16,8 @@ fn drop_when_response_is_not_ready_should_cancel_the_request_at_the_host() {
             version: 1,
             start: Utf16Offset::new(0),
             end: Utf16Offset::new(4),
+            colorize_regular_expressions: true,
+            colorize_json: true,
         })
     });
     let request_id = pending.request_id();
@@ -43,6 +45,8 @@ fn drop_when_response_has_arrived_should_not_cancel_the_request() {
             version: 1,
             start: Utf16Offset::new(0),
             end: Utf16Offset::new(4),
+            colorize_regular_expressions: true,
+            colorize_json: true,
         })
     });
     let mut host = fake_host.next_start().expect("the first message starts a host");
@@ -64,6 +68,8 @@ fn drop_when_response_has_arrived_should_not_cancel_the_request() {
             version: 1,
             start: Utf16Offset::new(4),
             end: Utf16Offset::new(8),
+            colorize_regular_expressions: true,
+            colorize_json: true,
         })
     });
     let message = host.receive();

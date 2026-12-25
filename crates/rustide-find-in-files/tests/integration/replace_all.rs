@@ -4,6 +4,8 @@
 use std::{collections::BTreeSet, fs};
 
 use rustide_commands::CommandOutcome;
+use rustide_text::TextEncoding;
+use rustide_user_interface::{DETECT_UTF8, SettingsRegistry, SystemEncoding};
 use rustide_workspace::fixtures::SolutionOnDisk;
 use serde_json::{Value, json};
 
@@ -48,6 +50,39 @@ fn replace_all_when_called_should_change_every_match_in_the_files_that_are_searc
     assert!(shell.status().contains('6'), "the status bar does not say how many: {}", shell.status());
     assert_eq!(shell.active_document(), Value::Null, "a file was opened");
     assert_eq!(names_in(&files.path("Shop/App")), names_before);
+}
+
+/// Covers ENCODING-011 and ENCODING-020: closed files are searched and written in the encoding that the editor would find, and a file whose encoding lacks a
+/// character of the new text is left as it is, with the reason.
+#[test]
+fn replace_all_when_files_are_in_the_code_page_should_find_and_write_them_in_it() {
+    let cases: [(bool, &str, [&[u8]; 2], usize); 3] = [
+        (true, "\u{fc}ber", [b"\xFCber \xE9\n", b"\xC3\xBCber \xC3\xA9\n"], 0),
+        (false, "\u{fc}ber", [b"\xFCber \xE9\n", b"caf\xC3\xA9 \xC3\xA9\n"], 0),
+        (true, "\u{4e2d}", [b"caf\xE9 \xE9\n", b"\xE4\xB8\xAD \xC3\xA9\n"], 1),
+    ];
+    for (detects_utf8, new_text, expected, unwritten) in cases {
+        // Arrange
+        let mut files = SolutionOnDisk::new();
+        let names = ["Shop/App/Old.txt", "Shop/App/New.txt"];
+        let paths = [files.write(names[0], b"caf\xE9 \xE9\n"), files.write(names[1], b"caf\xC3\xA9 \xC3\xA9\n")];
+        files.add_project("App", &names);
+        let shell = FindShell::new(&files).expect("the shell can be set up");
+        shell.context.update(|app| {
+            SystemEncoding::set(app, TextEncoding::of_code_page(1252));
+            SettingsRegistry::set(app, &DETECT_UTF8, detects_utf8);
+        });
+
+        // Act
+        let results = shell.replace("caf\u{e9}", new_text, &[]);
+
+        // Assert
+        let written = paths.map(|path| fs::read(path).unwrap_or_default());
+        assert_eq!(written, expected.map(<[u8]>::to_vec), "{new_text}, detection {detects_utf8}");
+        assert_eq!(results["counts"]["unwrittenFiles"], unwritten, "{results}");
+        let reason = results["unwrittenFiles"][0]["reason"].as_str().unwrap_or_default();
+        assert_eq!(reason.contains("windows-1252 has no character \u{27}\u{4e2d}\u{27}"), unwritten == 1, "{results}");
+    }
 }
 
 /// Covers FINDFILES-051: the place to look in holds for replacing too.

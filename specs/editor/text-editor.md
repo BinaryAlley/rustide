@@ -94,7 +94,9 @@ given at 100% by dividing by 0.9, marked "about"; the fourth round's captures at
 - **EDITOR-003** — The indicator margin is a strip along the editor's left edge, 15 px wide at 90% (about 17 px at
   100%), filled a lighter gray than the editor (THEMEDARK-052). It holds glyphs such as breakpoints and bookmarks
   (public documentation: options page, "Indicator margin"). In the captures it is empty; when the inheritance margin
-  is combined with it, the inheritance icons are drawn there (INHERIT-008).
+  is combined with it, the inheritance icons are drawn there (INHERIT-008). The setting `editor.indicator-margin`, on by
+  default, says whether the strip is there (OPTEDITOR-001). Without it everything right of it moves left by its width,
+  and the icons in it, such as those of breakpoints, are not drawn; what they stand for stays (decision).
 
 ### Line numbers
 
@@ -111,7 +113,11 @@ given at 100% by dividing by 0.9, marked "about"; the fourth round's captures at
 ### Change marks
 
 - **EDITOR-007** — **Change marks.** While change tracking is on (public documentation: options page, "Track changes"),
-  the selection margin marks the lines that were changed. What they are compared with is the setting
+  the selection margin marks the lines that were changed. The setting `editor.track-changes`, on by default, switches it
+  (OPTEDITOR-001). While it is off, nothing is compared and nothing is asked of Git: there are no marks in the margin,
+  in the scroll bar (EDITOR-038) or in the editor's state. Rustide still remembers the text as it was opened and as it was
+  saved, so the marks are the same after switching it back on as if it had been on all the time (decision). What the
+  lines are compared with is the setting
   `editor.change-tracking-mode` (capture and public documentation: options page, "Tracking mode"), which agents may
   change:
 
@@ -156,7 +162,11 @@ given at 100% by dividing by 0.9, marked "about"; the fourth round's captures at
   setting, and `changesComparedWith`, `lastCommit` or `file`, what the marks really show (AGENTS.md rules 30 and 61;
   decision). The default stays `git` all the time, so that nothing has to be changed later.
 - **EDITOR-009** — Clicking in the selection margin (between the line numbers and the text) selects that whole line;
-  dragging there selects consecutive lines (public documentation: options page, "Selection margin").
+  dragging there selects consecutive lines (public documentation: options page, "Selection margin"). The setting
+  `editor.selection-margin`, on by default, says whether the margin is there (OPTEDITOR-001). Without it the outlining
+  margin and the text move left to the line numbers, and the change marks beside the lines are gone with their tooltips,
+  while those in the scroll bar stay (EDITOR-038). A click on a line number selects the line with and without the margin.
+  Whatever margins are there, the pointer always meets what is drawn under it (decision).
 
 ### Outlining margin
 
@@ -292,7 +302,8 @@ given at 100% by dividing by 0.9, marked "about"; the fourth round's captures at
 - **EDITOR-020** — Dashed vertical structure guide lines show the extent of each multi-line block: a block in braces,
   and also a parenthesized list spread over several lines, such as a parameter list or an argument list (capture;
   public documentation: options page, "Show structure guide lines"). A statement whose body is a single statement
-  without braces gets no guide (EDITOR-086).
+  without braces gets no guide (EDITOR-086). The setting `editor.show-structure-guide-lines`, on by default, says whether
+  they are drawn; without them nothing else changes (OPTEDITOR-001; decision).
 - **EDITOR-021** — A guide line sits at the indentation of the line where its construct begins: for a block, the
   first line of the declaration or statement that owns the block (for a method, the line with its modifiers and name,
   even when its parameter list continues over more lines); for a parenthesized list, the first line of the statement
@@ -402,7 +413,8 @@ given at 100% by dividing by 0.9, marked "about"; the fourth round's captures at
 - **EDITOR-032** — The caret's line is marked with a box around the line, without a fill: a 2 px border at top and
   bottom (THEMEDARK-055) and a thinner border at the left and right ends. The box spans from the text area's left
   edge to the vertical scroll bar and is the line's height (capture). Public documentation describes it as "a gray box"
-  around the caret's line (options page, "Highlight current line").
+  around the caret's line (options page, "Highlight current line"). The setting `editor.highlight-current-line`, on by
+  default, says whether the box is drawn; the number of the line keeps its color without it (EDITOR-005; decision).
 - **EDITOR-033** — While a selection is not empty, the caret line's box is not drawn (capture: second capture, with a
   selection on the caret's line, shows no box; inferred as a rule).
 
@@ -461,8 +473,9 @@ given at 100% by dividing by 0.9, marked "about"; the fourth round's captures at
   The documentation only says that the first choice adjusts the bar to the available space. Rustide takes that to mean
   (decision): the bar stays in the bottom bar as long as at least 120 px are left for it, triangles included, and moves
   into the row above when there is less, as in a narrow window. Only the width decides, never the text, so the bar does
-  not jump while the user types or scrolls: the caret position counts with a fixed width, enough for a line and a column
-  of seven digits each (decision, 2026-12-19). The row above takes its height from the text area, and the first visible
+  not jump while the user types, scrolls or selects: the items that come and go (SELCOUNT-003, OVERWRITE-030) do not
+  count, and the caret position counts with a fixed width, enough for a line and a column of seven digits each
+  (decision, 2026-12-19). The row above takes its height from the text area, and the first visible
   line stays the first.
 - **EDITOR-137** — **The mouse on the horizontal scroll bar** (reported by the operator, 2026-12-24: the bar did nothing when
   it was pressed; decision for the details, after the vertical scroll bar). It works in both places of the bar
@@ -508,6 +521,12 @@ given at 100% by dividing by 0.9, marked "about"; the fourth round's captures at
   (operator, 2026-12-17; capture, fourth round):* the bottom bar does not scale with the zoom: its height, its items
   and their text keep the same size at every zoom (measured alike at 90% and at 100%: the bar 17 px tall, capitals
   8 px tall; and the zoom box 60 px wide at 212%).
+  What the bar tells about the place and the file, its editing context, is the setting `editor.show-editing-context`,
+  and one more for each item: `editor.show-caret-position` (EDITOR-046), `editor.show-indentation` (EDITOR-047) and
+  `editor.show-line-endings` (EDITOR-048), all on by default (OPTEDITOR-001). An item shows while the context and its own
+  setting are on. Two more belong to the context and show only while they have something to tell: how much is selected
+  (SELCOUNT-001), left of the caret position, and that typing overwrites (OVERWRITE-030), right of it. The bar itself,
+  the zoom box and the horizontal scroll bar always stay, and the scroll bar gets the room of the items that are gone, also when it is decided whether it fits in the bar (EDITOR-039; decision).
 - **EDITOR-042** — The zoom box is a 60 px wide editable drop-down at the bar's left end, with a 1 px border and a fill
   lighter than the bar (THEMEDARK-060). It shows the current zoom as a number, a space and "%" (for example "90 %"),
   2 px from its left edge, and a small downward arrow 2 px from its right edge (capture). The user can type a zoom
@@ -568,7 +587,7 @@ given at 100% by dividing by 0.9, marked "about"; the fourth round's captures at
 - **EDITOR-045** — The file health indicator shows a green round check glyph and "No issues found" when the file has
   no errors or warnings (capture; public documentation: options page, "Show file health indicator"). It needs
   diagnostics from language services; until then Rustide shows it only when it can tell the truth (AGENTS.md rule 30),
-  so the basic editor leaves it out (inferred). The code cleanup button next to it is out of scope.
+  so the basic editor leaves it out (inferred). It is stage 4 of [diagnostics.md](diagnostics.md). The code cleanup button next to it is out of scope.
 - **EDITOR-046** — The caret position reads "Ln: " and the 1-based line number, then "Ch: " and the 1-based character
   position within the line (capture: with the caret after the 17th character of line 26 it reads "Ln: 26" and
   "Ch: 18"). It updates as the caret moves (inferred).
@@ -638,8 +657,13 @@ All keys below are the documented defaults of the General profile (public docume
 - **EDITOR-058** — Esc clears the selection, leaving the caret where it is.
 - **EDITOR-059** — Clicking in the text places the caret at the nearest character boundary and clears the selection.
   Dragging selects from the press point to the pointer, scrolling the view when the pointer leaves it (inferred).
+  A press on selected text takes the text along instead (TEXTDRAG-001).
 - **EDITOR-060** — Double-clicking a word selects the whole word (public documentation: the "Select subword on double
-  click" option, off unless chosen, makes it select part of a word instead).
+  click" option, off unless chosen, makes it select part of a word instead). That option is the setting
+  `editor.select-subword-on-double-click`, off by default (OPTEDITOR-001). With it the double click selects the part of
+  the name that the character under the pointer is in: a name has the parts that the completion list knows
+  (COMPLETION-040), so `ReadXMLFile_name2` has `Read`, `XML`, `File` and `name2`. What stands between two parts, such as
+  `_`, belongs to neither and is selected by itself. Spaces and punctuation are selected as without the setting (decision).
 - **EDITOR-061** — Shift+click extends the selection from its anchor to the clicked point (inferred).
 - **EDITOR-062** — Clicking in the selection margin selects the line; dragging there selects lines (EDITOR-009).
 - **EDITOR-063** — Shift+Alt with arrows, and Alt with a drag, make a column selection: one selection on each line
@@ -688,7 +712,9 @@ All keys below are the documented defaults of the General profile (public docume
   Pasting such a line inserts it as a whole line above the caret's line (inferred; question 14). *Confirmed (operator,
   2026-12-17):* with the caret in the middle of another line, Ctrl+V puts the copied line above the caret's line,
   whole, without splitting the caret's line. The caret stays at the same place in its own line, which moves down by
-  one (inferred).
+  one (inferred). The option is the setting `editor.cut-or-copy-line-without-selection` (OPTEDITOR-001). While it is
+  off, both commands refuse with a message when nothing is selected, and leave the text and the clipboard as they are;
+  Ctrl+L (EDITOR-072) is about the line and takes it still (decision).
 - **EDITOR-072** — Ctrl+L cuts the caret's line, and Ctrl+Shift+L deletes it.
 
 ### Automatic closing of brackets and quotes
@@ -714,7 +740,9 @@ several (inferred), and through automation as well as from the keyboard, since t
   selection, its closer after it, wherever the selection starts and ends and whatever follows it. The wrapped text
   stays selected, now between the two characters (inferred). Inside a comment, string, character literal or inactive
   code nothing is paired, and the typed character replaces the selection as EDITOR-064 says (inferred). With several
-  selections, each is wrapped (inferred).
+  selections, each is wrapped (inferred). The setting `editor.surround-selections`, on by default, says whether a
+  selection is wrapped; while it is off, the typed character replaces the selection everywhere, without a closer, and
+  pairs are inserted at an empty selection as before (OPTEDITOR-001; decision).
 - **EDITOR-125** — **Stepping over the closer**: while the caret is between an opening character and the closer that
   EDITOR-124 inserted, typing that closer moves the caret past it instead of inserting another (operator). The pair is
   remembered from its insertion until the caret leaves the text between the two characters (by a click, a movement or
@@ -1210,18 +1238,25 @@ captured item. Single-pixel samples as above.
 
 ## Out of scope
 
-- Syntax highlighting and semantic coloring (later, AGENTS.md rule 4); brace matching; delimiter highlighting; the
-  highlighted box around other occurrences of a word (seen on one word in a capture).
+- Syntax highlighting and semantic coloring (later, AGENTS.md rule 4); the highlighted box around other occurrences of
+  a word (seen on one word in a capture). Marks and colors of brackets that belong together are in
+  [brackets.md](brackets.md).
 - Reference hint rows above declarations, test status hints, quick action glyphs (a small screwdriver seen left of the
-  text), completion lists, error squiggles, the file health indicator's contents and code cleanup.
-- The navigation bar (DOCWELL-020). Splitting the editor is in [split-editor.md](split-editor.md).
+  text), completion lists, the file health indicator's contents and code cleanup.
+- The navigation bar (DOCWELL-020). Splitting the editor is in [split-editor.md](split-editor.md),
+  sticky scroll in [sticky-scroll.md](sticky-scroll.md), dragging selected text to another place in
+  [text-drag.md](text-drag.md), showing white space and other characters that cannot be seen in
+  [invisible-characters.md](invisible-characters.md), and the wavy lines under errors,
+  warnings and messages in [diagnostics.md](diagnostics.md).
 - The option that lets a single caret stand past a line's end everywhere (EDITOR-116 allows it only for column
   carets).
-- The option that makes Shift+Alt+arrows a box selection instead of column carets (EDITOR-103); drag and drop of
-  text, word wrap, visible white space, sticky scroll, line spacing options, the scroll bar's map mode, bookmarks and
-  breakpoints; Hide Selection and Stop Hiding Current (user-defined regions); Format Document and Format Selection
+- The option that makes Shift+Alt+arrows a box selection instead of column carets (EDITOR-103); word wrap, the scroll bar's
+  map mode, bookmarks and breakpoints; Hide Selection and Stop Hiding Current (user-defined
+  regions); Format Document and Format Selection
   (they need language services); next and previous highlighted reference.
-- Encoding detection and conversion; the Insert/Overwrite and Selections items of the bottom bar.
+- Converting a file to another encoding (how files are read and written is in [file-encodings.md](file-encodings.md)).
+- Rows higher than the text needs are in [line-spacing.md](line-spacing.md), overwriting and its item of the bottom bar in
+  [overwrite-mode.md](overwrite-mode.md), and how much is selected in [selection-count.md](selection-count.md).
 
 ## Open questions
 

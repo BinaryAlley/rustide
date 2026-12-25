@@ -8,19 +8,21 @@ use std::{
     sync::Arc,
 };
 
-use rustide_language::ReferenceCount;
+use rustide_language::{DocumentDiagnostics, ReferenceCount, UnnecessaryCode};
 use rustide_syntax::{ClassificationUpdate, ClassifiedSpan};
 use rustide_text::{
     Bias, ByteOffset, EditedText, LineEnding, LineIndex, ReversibleEdits, TextBuffer, TextChange, TextEdit, TextSnapshot, TextVersion, compose_edits,
 };
 
 use crate::{
-    BracketPair, ClassificationMap, ClassificationToUpdate, CopiedText, DisplayRow, EditorError, EditorSettings, Indentation, IndentationProvider,
-    LineMeasuring, LineWidths, Movement, NavigationOutline, OpeningBraceStyle, Outlining, PaneCarets, PreparedChange, ReferenceHints, RegionIndex, SavePoint,
-    Selection, SelectionMode, Selections, StepId, StructureKind, StructureRegion, TextToChange, UpdatedClassification, VirtualSpace, ZoomLevel,
+    BracketPair, Brackets, ClassificationMap, ClassificationToUpdate, ColumnLayout, CopiedText, DisplayRow, EditorError, EditorSettings, Indentation,
+    IndentationProvider, InvisibleCharacters, LineMeasuring, LineSpacing, LineWidths, Movement, NavigationOutline, OpeningBraceStyle, Outlining, PaneCarets,
+    PreparedChange, ReferenceHints, RegionIndex, SavePoint, Selection, SelectionMode, Selections, StepId, StructureKind, StructureRegion, TextToChange,
+    TypingMode, TypingOverSelection, UpdatedClassification, VirtualSpace, ZoomLevel,
     bracket_pair::{InsertedPair, inserts_closer, wraps_selection},
     caret_navigation::{
-        first_non_space, next_boundary, offset_at_visual_column, previous_boundary, visual_column, word_around, word_deletion_end, word_left, word_right,
+        first_non_space, next_boundary, offset_at_visual_column, previous_boundary, visual_column, word_around, word_deletion_end, word_left, word_part_around,
+        word_right,
     },
     caret_steps::home_offset,
     classification_to_update::{moved_by_meaning, moved_to_current},
@@ -75,6 +77,10 @@ pub struct EditorModel {
     inserted_pairs: Vec<InsertedPair>,
     /// Where Enter between braces puts the `{` (EDITOR-127).
     opening_brace_style: OpeningBraceStyle,
+    /// What an opening character typed over a selection does with it (EDITOR-124).
+    typing_over_selection: TypingOverSelection,
+    /// What a typed character does to the one behind the caret (OVERWRITE-002).
+    typing_mode: TypingMode,
 }
 
 impl EditorModel {
@@ -91,7 +97,7 @@ impl EditorModel {
 
     /// Creates a model of the text in `buffer`.
     fn of_buffer(buffer: TextBuffer, line_ending: LineEnding, settings: EditorSettings) -> Self {
-        let followers = TextFollowers::new(&buffer.snapshot(), settings.tab_size);
+        let followers = TextFollowers::new(&buffer.snapshot(), settings.column_layout());
         Self {
             buffer,
             selections: Selections::default(),
@@ -109,6 +115,8 @@ impl EditorModel {
             bracket_pairs: &[],
             inserted_pairs: Vec::new(),
             opening_brace_style: OpeningBraceStyle::default(),
+            typing_over_selection: TypingOverSelection::default(),
+            typing_mode: TypingMode::default(),
         }
     }
 
@@ -148,6 +156,18 @@ impl EditorModel {
         &self.settings
     }
 
+    /// Shows the characters that cannot be seen as `shown` says from now on.
+    /// When that changes how many columns characters take, the lines are measured anew: those of a long text in the background ([`Self::line_measuring`]).
+    pub fn show_invisible_characters(&mut self, shown: InvisibleCharacters) {
+        let before = self.settings.column_layout();
+        self.settings.invisible_characters = shown;
+        let layout = self.settings.column_layout();
+        if layout != before {
+            self.followers.lay_out(&self.buffer.snapshot(), layout);
+            self.revision = self.revision.saturating_add(1);
+        }
+    }
+
     /// Returns how large the text is drawn.
     pub const fn zoom(&self) -> ZoomLevel {
         self.zoom
@@ -156,6 +176,11 @@ impl EditorModel {
     /// Sets how large the text is drawn.
     pub const fn set_zoom(&mut self, zoom: ZoomLevel) {
         self.zoom = zoom;
+    }
+
+    /// Sets how much higher the rows are than the text needs (LINESPACE-001).
+    pub const fn set_line_spacing(&mut self, spacing: LineSpacing) {
+        self.settings.line_spacing = spacing;
     }
 
     /// Sets what decides the indentation a line needs (EDITOR-129); `None` indents a line like the nearest line above it
@@ -173,6 +198,19 @@ impl EditorModel {
     /// Sets where Enter between braces puts the `{` (EDITOR-127); a new model keeps it at the end of its line.
     pub const fn set_opening_brace_style(&mut self, style: OpeningBraceStyle) {
         self.opening_brace_style = style;
+    }
+
+    /// Returns whether typing inserts or overwrites.
+    pub const fn typing_mode(&self) -> TypingMode {
+        self.typing_mode
+    }
+
+    /// Sets whether typing inserts or overwrites. Another mode ends the run of typing (OVERWRITE-014).
+    pub fn set_typing_mode(&mut self, mode: TypingMode) {
+        if self.typing_mode != mode {
+            self.typing_mode = mode;
+            self.history.break_merging();
+        }
     }
 
     /// Returns the collapsible regions and the rows shown.
@@ -376,6 +414,14 @@ impl EditorModel {
         self.set_selection(Selection::new(start, end));
     }
 
+    /// Selects the part of the name that the character after `offset` is in, such as `Name` in `fileName`, as a double click does with the setting for it.
+    /// Where there is no name it selects what [`Self::select_word_at`] does (EDITOR-060).
+    pub fn select_word_part_at(&mut self, offset: ByteOffset) {
+        let snapshot = self.buffer.snapshot();
+        let (start, end) = word_part_around(&snapshot, snapshot.floor_to_character(offset));
+        self.set_selection(Selection::new(start, end));
+    }
+
     /// Selects the line of `offset` with its line break.
     pub fn select_line_at(&mut self, offset: ByteOffset) {
         let snapshot = self.buffer.snapshot();
@@ -457,13 +503,13 @@ impl EditorModel {
     /// start or end of each line. Every row of the rectangle gets a caret (EDITOR-103).
     pub fn extend_column_selection(&mut self, movement: Movement) {
         let snapshot = self.buffer.snapshot();
-        let tab_size = self.settings.tab_size;
+        let layout = self.settings.column_layout();
         let mut column = self.column_selection.unwrap_or_else(|| {
             let primary = self.selection();
-            let anchor = (snapshot.line_of(primary.anchor), visual_column(&snapshot, primary.anchor, tab_size));
-            ColumnSelection { anchor, head: (snapshot.line_of(primary.head), ColumnEdge::At(visual_column(&snapshot, primary.head, tab_size))) }
+            let anchor = (snapshot.line_of(primary.anchor), visual_column(&snapshot, primary.anchor, layout));
+            ColumnSelection { anchor, head: (snapshot.line_of(primary.head), ColumnEdge::At(visual_column(&snapshot, primary.head, layout))) }
         });
-        column.head = column.moved_head(movement, &snapshot, tab_size);
+        column.head = column.moved_head(movement, &snapshot, layout);
         self.select_column(column.anchor, column.head);
         self.column_selection = Some(column);
     }
@@ -478,7 +524,8 @@ impl EditorModel {
 
     /// Replaces each selection with `text`, as typing does; typed characters join one undo step until a caret moves.
     /// Typing a character of the language's pairs inserts its closer too, or steps over the closer typing inserted
-    /// (EDITOR-124, EDITOR-125).
+    /// (EDITOR-124, EDITOR-125). While overwriting, one typed character takes the place of the one behind the caret (OVERWRITE-010), and more than one are
+    /// inserted.
     ///
     /// # Errors
     ///
@@ -487,7 +534,7 @@ impl EditorModel {
         let mut characters = text.chars();
         let typed = characters.next().filter(|character| characters.next().is_none() && *character != '\n' && *character != '\r');
         if let Some(character) = typed
-            && !self.bracket_pairs.is_empty()
+            && (!self.bracket_pairs.is_empty() || self.typing_mode == TypingMode::Overwriting)
         {
             return self.type_with_pairs(character);
         }
@@ -1215,6 +1262,11 @@ impl EditorModel {
         &self.followers.classifications
     }
 
+    /// Returns the brackets of the current text and which of them belong together, as the classifications have them (BRACKET-004).
+    pub fn brackets(&self) -> Brackets<'_> {
+        Brackets::new(&self.followers.classifications, self.buffer.snapshot())
+    }
+
     /// Takes the semantic pass's classification update `update`, worked out for the text at `version`, moving it to the
     /// current version first when the text changed since (AGENTS.md rule 25). Its spans color over the syntax pass's. Lines
     /// that an update for a newer version was about stay as they are.
@@ -1237,6 +1289,30 @@ impl EditorModel {
     /// pass's spans, or their parts, that these leave free.
     pub fn colored_spans_on_line(&self, line: LineIndex) -> Vec<ClassifiedSpan> {
         self.followers.classifications.colored_with(&self.followers.semantic_classifications, line)
+    }
+
+    /// Takes `pieces`, the unnecessary code found in the text at `version`, in the place of all that was known, moving them to the current version first when
+    /// the text changed since (SYNTAX-088). Pieces from before the last ones change nothing.
+    pub fn set_unnecessary_code(&mut self, pieces: Vec<UnnecessaryCode>, version: TextVersion) {
+        self.followers.unnecessary_code.replace(pieces, version, &self.buffer);
+    }
+
+    /// Returns the unnecessary code of the current text, in the order of the text; of two pieces that begin at the same place the longer one is first. The
+    /// pieces move along with edits, and one that an edit touches is gone until it is found again.
+    pub fn unnecessary_code(&self) -> &[UnnecessaryCode] {
+        self.followers.unnecessary_code.pieces()
+    }
+
+    /// Takes `found`, the diagnostics of the text at `version`, in the place of all that were known, moving them to the current version first when the text
+    /// changed since (DIAG-021). Diagnostics from before the last ones change nothing.
+    pub fn set_diagnostics(&mut self, found: DocumentDiagnostics, version: TextVersion) {
+        self.followers.diagnostics.replace(found, version, &self.buffer);
+    }
+
+    /// Returns the diagnostics of the current text, in [`rustide_language::Diagnostic::order`], or `None` before they were first given. They move along with
+    /// edits, and one is gone when nothing is left of its text (DIAG-020).
+    pub fn diagnostics(&self) -> Option<&DocumentDiagnostics> {
+        self.followers.diagnostics.found()
     }
 
     /// Returns where `offset`, a position in the text at `version`, is now: a position inside text replaced since
@@ -1448,6 +1524,21 @@ impl EditorModel {
     /// Turns outlining back on.
     pub const fn start_outlining(&mut self) {
         self.settings.should_show_outlining = true;
+    }
+
+    /// Shows the lines that join the beginning and the end of a block (EDITOR-020).
+    pub const fn show_structure_guides(&mut self) {
+        self.settings.should_show_structure_guides = true;
+    }
+
+    /// Hides the lines that join the beginning and the end of a block.
+    pub const fn hide_structure_guides(&mut self) {
+        self.settings.should_show_structure_guides = false;
+    }
+
+    /// Sets what an opening character does when it is typed over a selection (EDITOR-124).
+    pub const fn set_typing_over_selection(&mut self, typing_over_selection: TypingOverSelection) {
+        self.typing_over_selection = typing_over_selection;
     }
 
     /// Goes through the next `count` steps of the history in `direction`, and returns the last of them. What has another side to take over goes there, and the
@@ -1761,9 +1852,9 @@ impl EditorModel {
             Movement::Up => self.vertical_target(caret, snapshot, -1),
             Movement::Down => self.vertical_target(caret, snapshot, 1),
             Movement::Row(row) => {
-                let goal = caret.goal_column.unwrap_or_else(|| visual_column(snapshot, head, self.settings.tab_size));
+                let goal = caret.goal_column.unwrap_or_else(|| visual_column(snapshot, head, self.settings.column_layout()));
                 let row_line = self.followers.outlining.display_map().line_of_row(row);
-                (offset_at_visual_column(snapshot, row_line, goal, self.settings.tab_size), Some(goal))
+                (offset_at_visual_column(snapshot, row_line, goal, self.settings.column_layout()), Some(goal))
             }
             Movement::PageUp(rows) => self.vertical_target(caret, snapshot, -isize::try_from(rows).unwrap_or(isize::MAX)),
             Movement::PageDown(rows) => self.vertical_target(caret, snapshot, isize::try_from(rows).unwrap_or(isize::MAX)),
@@ -1774,27 +1865,28 @@ impl EditorModel {
     fn vertical_target(&self, caret: Caret, snapshot: &TextSnapshot, rows: isize) -> (ByteOffset, Option<usize>) {
         let display = self.followers.outlining.display_map();
         let past_line_end = if caret.padding == Padding::Indentation { caret.virtual_space.head } else { 0 };
-        let goal = caret.goal_column.unwrap_or_else(|| visual_column(snapshot, caret.selection.head, self.settings.tab_size).saturating_add(past_line_end));
+        let goal =
+            caret.goal_column.unwrap_or_else(|| visual_column(snapshot, caret.selection.head, self.settings.column_layout()).saturating_add(past_line_end));
         let row = display.row_of_line(snapshot.line_of(caret.selection.head)).get();
         let target = row.saturating_add_signed(rows).min(display.row_count().saturating_sub(1));
         let line = display.line_of_row(DisplayRow::new(target));
-        (offset_at_visual_column(snapshot, line, goal, self.settings.tab_size), Some(goal))
+        (offset_at_visual_column(snapshot, line, goal, self.settings.column_layout()), Some(goal))
     }
 
     /// Selects the rectangle from `anchor` to `head` with one caret per line.
     fn select_column(&mut self, anchor: (LineIndex, usize), head: (LineIndex, ColumnEdge)) {
         let snapshot = self.buffer.snapshot();
-        let tab_size = self.settings.tab_size;
+        let layout = self.settings.column_layout();
         let (first, last) = (anchor.0.min(head.0), anchor.0.max(head.0));
         let carets = (first.get()..=last.get()).map(LineIndex::new).map(|line| {
             let end = snapshot.line_end(line).unwrap_or_default();
-            let end_column = visual_column(&snapshot, end, tab_size);
+            let end_column = visual_column(&snapshot, end, layout);
             let head_column = match head.1 {
                 ColumnEdge::At(column) => column,
                 ColumnEdge::LineEnd => end_column,
             };
             let selection =
-                Selection::new(offset_at_visual_column(&snapshot, line, anchor.1, tab_size), offset_at_visual_column(&snapshot, line, head_column, tab_size));
+                Selection::new(offset_at_visual_column(&snapshot, line, anchor.1, layout), offset_at_visual_column(&snapshot, line, head_column, layout));
             let virtual_space = VirtualSpace { anchor: anchor.1.saturating_sub(end_column), head: head_column.saturating_sub(end_column) };
             Caret { selection, goal_column: None, virtual_space, padding: Padding::Spaces }
         });
@@ -2032,7 +2124,7 @@ impl EditorModel {
     /// gets its closer at an empty selection and is put with its closer around a non-empty one, and the closer of a pair
     /// typing inserted is stepped over (EDITOR-124, EDITOR-125). An opening character that gets its closer is an undo
     /// step of its own, followed by the closer's; a wrapped selection is one (EDITOR-128). The pairs inserted are
-    /// remembered.
+    /// remembered. While overwriting, no opening character gets a closer (OVERWRITE-013).
     fn type_with_pairs(&mut self, character: char) -> Result<(), EditorError> {
         let snapshot = self.buffer.snapshot();
         let length = character.len_utf8();
@@ -2053,15 +2145,27 @@ impl EditorModel {
                 continue;
             }
             match pair {
-                Some(_) if !selection.is_empty() && wraps_selection(&snapshot, selection, &self.followers.classifications) => {
+                Some(_)
+                    if self.typing_over_selection == TypingOverSelection::Surrounds
+                        && !selection.is_empty()
+                        && wraps_selection(&snapshot, selection, &self.followers.classifications) =>
+                {
                     wrapped.push(index);
                     edits.push(CaretEdit::opening(selection, typed.clone()));
                 }
-                Some(pair) if selection.is_empty() && inserts_closer(pair, &snapshot, selection.head, &self.followers.classifications) => {
+                Some(pair)
+                    if selection.is_empty()
+                        && self.typing_mode == TypingMode::Inserting
+                        && inserts_closer(pair, &snapshot, selection.head, &self.followers.classifications) =>
+                {
                     opened.push(index);
                     edits.push(self.typing_edit(&snapshot, caret, &typed, length));
                 }
-                Some(_) | None => edits.push(self.typing_edit(&snapshot, caret, &typed, length)),
+                Some(_) | None => {
+                    let mut edit = self.typing_edit(&snapshot, caret, &typed, length);
+                    edit.range.end = self.overwritten_by_typing(selection).map_or(edit.range.end, |overwritten| overwritten.end);
+                    edits.push(edit);
+                }
             }
         }
         let record = match (opened.is_empty(), wrapped.is_empty()) {
@@ -2187,7 +2291,12 @@ impl EditorModel {
     }
 
     /// Applies `edits` as one undoable step recorded as `record` says, then selects what `selections_after` gives for the new text.
-    fn apply_edits(&mut self, edits: Vec<TextEdit>, record: EditRecord, selections_after: impl FnOnce(&TextBuffer) -> Selections) -> Result<(), EditorError> {
+    pub(crate) fn apply_edits(
+        &mut self,
+        edits: Vec<TextEdit>,
+        record: EditRecord,
+        selections_after: impl FnOnce(&TextBuffer) -> Selections,
+    ) -> Result<(), EditorError> {
         let (inverse, changes_text) = inverse_of(&edits, &self.buffer.snapshot())?;
         if !changes_text {
             // The text is what it was, so there is no step to undo (UNDOREDO-016).
@@ -2413,14 +2522,14 @@ pub(crate) struct ColumnSelection {
 
 impl ColumnSelection {
     /// Returns the moving corner moved by `movement`.
-    fn moved_head(self, movement: Movement, snapshot: &TextSnapshot, tab_size: usize) -> (LineIndex, ColumnEdge) {
+    fn moved_head(self, movement: Movement, snapshot: &TextSnapshot, layout: ColumnLayout) -> (LineIndex, ColumnEdge) {
         let (line, edge) = self.head;
         let column = match edge {
             ColumnEdge::At(column) => column,
-            ColumnEdge::LineEnd => snapshot.line_end(line).map_or(0, |end| visual_column(snapshot, end, tab_size)),
+            ColumnEdge::LineEnd => snapshot.line_end(line).map_or(0, |end| visual_column(snapshot, end, layout)),
         };
-        let at_column = |offset: ByteOffset| ColumnEdge::At(visual_column(snapshot, offset, tab_size));
-        let offset = offset_at_visual_column(snapshot, line, column, tab_size);
+        let at_column = |offset: ByteOffset| ColumnEdge::At(visual_column(snapshot, offset, layout));
+        let offset = offset_at_visual_column(snapshot, line, column, layout);
         let last_line = LineIndex::new(snapshot.line_count().saturating_sub(1));
         match movement {
             Movement::Up | Movement::PageUp(_) => (LineIndex::new(line.get().saturating_sub(1)), edge),

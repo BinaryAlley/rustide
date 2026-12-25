@@ -1,6 +1,15 @@
 //! Integration tests for the public API of `rustide-csharp`.
 
+mod brackets;
+mod coloring_settings;
 mod colors_after_loading;
+mod diagnostics;
+mod diagnostics_drawing;
+mod diagnostics_in_box;
+mod diagnostics_of_two_documents;
+mod diagnostics_shell;
 mod held_load;
 mod hostile_input;
 mod inheritance_margin;
+mod scripted_host;
+mod unnecessary_code;

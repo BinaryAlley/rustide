@@ -4774,6 +4774,7 @@ dependencies = [
  "rustide-task-list-window",
  "rustide-test-explorer",
  "rustide-testkit",
+ "rustide-text",
  "rustide-theme",
  "rustide-user-interface",
  "rustide-variables-window",
@@ -5288,6 +5289,7 @@ dependencies = [
 name = "rustide-text"
 version = "0.0.0"
 dependencies = [
+ "encoding_rs",
  "proptest",
  "ropey",
  "thiserror 2.0.21",

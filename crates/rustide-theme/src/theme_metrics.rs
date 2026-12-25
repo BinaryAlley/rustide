@@ -257,8 +257,14 @@ pub struct ThemeMetrics {
     pub editor_guide_dash: LogicalPixels,
     /// The gap between structure guide dashes.
     pub editor_guide_gap: LogicalPixels,
+    /// The width and height of the dot that marks a space (INVISCHAR-001).
+    pub editor_space_dot: LogicalPixels,
+    /// How far the head of the arrow that marks a tab reaches to each side (INVISCHAR-001).
+    pub editor_tab_arrow_head: LogicalPixels,
     /// The width of the caret.
     pub editor_caret_width: LogicalPixels,
+    /// The thickness of the stroke of the wavy line under an error, a warning or a message, at 100% zoom (DIAG-022).
+    pub editor_diagnostic_line_thickness: LogicalPixels,
     /// The thickness of the border of the box around the caret's line.
     pub editor_caret_line_border: LogicalPixels,
     /// The height of an editor line at 100% zoom (EDITOR-026).
@@ -1199,6 +1205,8 @@ pub struct ThemeMetrics {
     pub navigation_list_scroll_arrow_inset: LogicalPixels,
     /// How thick the lines are that close an embedded editor at the top and at the bottom (THEMEDARK-401).
     pub embedded_editor_frame: LogicalPixels,
+    /// How thick the line below the sticky lines at the top of an editor is (THEMEDARK-560).
+    pub sticky_lines_border: LogicalPixels,
     /// How high the peek view is, from the top of its strip to the line at its bottom, before it is rounded up to whole rows (THEMEDARK-405).
     pub peek_view_height: LogicalPixels,
     /// How high the strip above the editor of the peek view is, which is the height of its file tab with the border (THEMEDARK-402).

@@ -5,7 +5,7 @@ use std::{iter, ops::Range, sync::Arc};
 use rustide_text::{ByteOffset, LineIndex, TextEdit, TextSnapshot};
 
 use crate::{
-    DisplayMap,
+    ColumnLayout, DisplayMap,
     line_blocks::{LineBlock, blocks_of, replace_lines},
     next_column,
 };
@@ -38,13 +38,13 @@ pub(crate) struct WidthChange {
 
 impl LineWidths {
     /// Measures every line of `snapshot`. It looks at the whole text, so a long one is measured in the background.
-    pub(crate) fn measured(snapshot: &TextSnapshot, tab_size: usize) -> Self {
-        Self { blocks: blocks_of(widths_of(snapshot.chars_after(ByteOffset::default()), usize::MAX, tab_size)) }
+    pub(crate) fn measured(snapshot: &TextSnapshot, layout: impl Into<ColumnLayout>) -> Self {
+        Self { blocks: blocks_of(widths_of(snapshot.chars_after(ByteOffset::default()), usize::MAX, layout.into())) }
     }
 
     /// Measures the first `character_count` characters of `snapshot`. The lines after them count as empty until they are measured.
-    pub(crate) fn measured_at_start(snapshot: &TextSnapshot, character_count: usize, tab_size: usize) -> Self {
-        let mut widths = widths_of(snapshot.chars_after(ByteOffset::default()).take(character_count), usize::MAX, tab_size);
+    pub(crate) fn measured_at_start(snapshot: &TextSnapshot, character_count: usize, layout: impl Into<ColumnLayout>) -> Self {
+        let mut widths = widths_of(snapshot.chars_after(ByteOffset::default()).take(character_count), usize::MAX, layout.into());
         widths.resize(snapshot.line_count(), 0);
         Self { blocks: blocks_of(widths) }
     }
@@ -107,7 +107,8 @@ impl LineBlock for WidthBlock {
 impl WidthChange {
     /// Returns what `edits`, which made `after` from `before`, change. Only the lines they touch are measured, and those beside them, since an edit can take a
     /// line break apart or complete one.
-    pub(crate) fn of_edits(edits: &[TextEdit], before: &TextSnapshot, after: &TextSnapshot, tab_size: usize) -> Vec<Self> {
+    pub(crate) fn of_edits(edits: &[TextEdit], before: &TextSnapshot, after: &TextSnapshot, layout: impl Into<ColumnLayout>) -> Vec<Self> {
+        let layout = layout.into();
         // The lines in the text before the edits and after them.
         let mut touched: Vec<(Range<usize>, Range<usize>)> = Vec::with_capacity(edits.len());
         let (mut removed, mut inserted) = (0_usize, 0_usize);
@@ -128,7 +129,7 @@ impl WidthChange {
             .into_iter()
             .map(|(lines, new)| {
                 let start = after.line_start(LineIndex::new(new.start)).unwrap_or_default();
-                Self { lines, widths: widths_of(after.chars_after(start), new.len(), tab_size) }
+                Self { lines, widths: widths_of(after.chars_after(start), new.len(), layout) }
             })
             .collect()
     }
@@ -140,7 +141,7 @@ fn line_at(snapshot: &TextSnapshot, offset: usize) -> usize {
 }
 
 /// Returns the columns of the lines that `characters` make, up to `line_count` of them, as [`crate::text_columns`] counts them.
-fn widths_of(characters: impl Iterator<Item = char>, line_count: usize, tab_size: usize) -> Vec<u32> {
+fn widths_of(characters: impl Iterator<Item = char>, line_count: usize, layout: ColumnLayout) -> Vec<u32> {
     let mut rest = characters.peekable();
     let mut has_more = true;
     let lines = iter::from_fn(|| {
@@ -155,7 +156,7 @@ fn widths_of(characters: impl Iterator<Item = char>, line_count: usize, tab_size
                     break;
                 }
                 Some('\n') => break,
-                Some(character) => columns = next_column(columns, character, tab_size),
+                Some(character) => columns = next_column(columns, character, layout),
                 None => {
                     has_more = false;
                     break;

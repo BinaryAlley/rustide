@@ -7,11 +7,16 @@ use rustide_editor::{BracketPair, OpeningBraceStyle};
 use rustide_editor_view::{LanguageSupport, register_language};
 use rustide_language::{LanguageService, NewFilePlace};
 use rustide_syntax::SyntaxError;
-use rustide_user_interface::{LanguageHost, SettingsRegistry};
+use rustide_user_interface::{LanguageHost, LanguageKnowledge, SettingsRegistry};
+use rustide_workspace::LanguageHostClient;
 
 use crate::{
-    CSharpClassifier, CSharpLanguageService, csharp_indentation::CSharpIndentationProvider, csharp_new_file::csharp_new_file,
-    csharp_structure::CSharpStructureProvider, namespace_declarations::NAMESPACE_DECLARATIONS,
+    CSharpClassifier, CSharpLanguageService,
+    csharp_indentation::CSharpIndentationProvider,
+    csharp_new_file::csharp_new_file,
+    csharp_structure::CSharpStructureProvider,
+    embedded_coloring::{COLORIZE_JSON_STRINGS, COLORIZE_REGULAR_EXPRESSIONS, EmbeddedColoring},
+    namespace_declarations::NAMESPACE_DECLARATIONS,
 };
 
 /// The file extensions of C# files.
@@ -32,6 +37,8 @@ const CSHARP_BRACKET_PAIRS: &[BracketPair] = &[
 /// (EDITOR-129), typing `(`, `[`, `{`, `"` or `'` inserts its closer (EDITOR-124), and Enter between braces puts the
 /// `{` on a line of its own (EDITOR-127). A new file ending in `.cs` gets its namespace and a type named after it (FILEOP-026), in the form that the setting
 /// `csharp.namespace-declarations` chooses. Its declarations are the blocks that a search can be limited to (QUICKFIND-038).
+/// With a language host, the settings `csharp.colorize-regular-expressions` and `csharp.colorize-json-strings` choose which languages inside of strings are
+/// colored (SYNTAX-091).
 ///
 /// # Errors
 ///
@@ -41,6 +48,7 @@ pub fn register_csharp(app: &mut App) -> Result<(), SyntaxError> {
     if let Err(name) = SettingsRegistry::register(app, &NAMESPACE_DECLARATIONS) {
         tracing::debug!(name, "C# is registered again");
     }
+    let language_service = LanguageHost::client(app).map(|host| language_service(host, app));
     register_language(
         app,
         LanguageSupport {
@@ -48,7 +56,7 @@ pub fn register_csharp(app: &mut App) -> Result<(), SyntaxError> {
             structure_provider: Some(Arc::new(CSharpStructureProvider)),
             line_comment: None,
             classifier: Some(Arc::new(classifier)),
-            language_service: LanguageHost::client(app).map(|host| -> Arc<dyn LanguageService> { Arc::new(CSharpLanguageService::new(host)) }),
+            language_service,
             indentation_provider: Some(Arc::new(CSharpIndentationProvider::default())),
             bracket_pairs: Some(CSHARP_BRACKET_PAIRS),
             opening_brace_style: Some(OpeningBraceStyle::OwnLine),
@@ -70,6 +78,26 @@ pub fn register_csharp(app: &mut App) -> Result<(), SyntaxError> {
         },
     );
     Ok(())
+}
+
+/// Returns the language service over `host`, which colors regular expressions and JSON in strings as the settings say that are registered with it. When these
+/// change, the language service says something else about the same text, so all colors are asked for anew (SYNTAX-091).
+fn language_service(host: LanguageHostClient, app: &mut App) -> Arc<dyn LanguageService> {
+    for setting in [&COLORIZE_REGULAR_EXPRESSIONS, &COLORIZE_JSON_STRINGS] {
+        if let Err(name) = SettingsRegistry::register(app, setting) {
+            tracing::debug!(name, "the C# language service is created again");
+        }
+    }
+    let coloring = Arc::new(EmbeddedColoring::default());
+    coloring.follow_settings(app);
+    let followed = Arc::clone(&coloring);
+    app.observe_global::<SettingsRegistry>(move |settings_app| {
+        if followed.follow_settings(settings_app) {
+            LanguageKnowledge::mark_changed(settings_app);
+        }
+    })
+    .detach();
+    Arc::new(CSharpLanguageService::with_coloring(host, coloring))
 }
 
 /// Returns what is in a new C# file at `place`, as the user's settings say.

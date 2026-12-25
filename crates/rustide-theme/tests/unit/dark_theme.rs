@@ -100,6 +100,17 @@ fn dark_theme_when_called_should_set_editor_text_apart_from_its_surfaces() {
     assert!(colors.zoom_box_border.brightness() > colors.editor_bottom_bar.brightness());
 }
 
+/// Covers OVERWRITE-021 and THEMEDARK-580: the wide caret is the thin one's color, with the character that it covers showing through.
+#[test]
+fn dark_theme_when_called_should_let_the_character_under_the_wide_caret_show_through() {
+    // Act
+    let colors = dark_theme().colors;
+
+    // Assert
+    assert_eq!(colors.overwrite_caret, colors.caret.faded(0x73));
+    assert_ne!(colors.overwrite_caret, colors.caret);
+}
+
 #[test]
 fn dark_theme_when_called_should_size_the_editor_margins_and_font_to_fit_a_line() {
     // Act
@@ -541,7 +552,19 @@ fn dark_theme_when_called_should_draw_the_peek_view_with_its_measured_values() {
     assert!(metrics.peek_dots_right > metrics.peek_tab_text_inset && metrics.embedded_editor_frame < metrics.peek_strip_height, "THEMEDARK-401, THEMEDARK-402");
 }
 
-/// Covers DEBUGRUN-002, DEBUGRUN-040 and DEBUGRUN-041.
+/// Covers STICKY-010 and THEMEDARK-560: the line below the sticky lines is thin and stands out from the background of the editor and of the peek view.
+#[test]
+fn dark_theme_when_called_should_draw_a_thin_line_below_the_sticky_lines() {
+    // Act
+    let theme = dark_theme();
+
+    // Assert
+    assert_eq!(theme.colors.sticky_lines_border, ThemeColor::rgb(0x3D, 0x3D, 0x3D), "THEMEDARK-560");
+    assert_ne!(theme.colors.sticky_lines_border, theme.colors.editor_surface);
+    assert_ne!(theme.colors.sticky_lines_border, theme.colors.embedded_editor_surface);
+    assert!(theme.metrics.sticky_lines_border.get() > 0.0 && theme.metrics.sticky_lines_border < theme.metrics.editor_line_height, "THEMEDARK-560");
+}
+
 #[test]
 fn dark_theme_when_called_should_mark_a_debugging_session_with_its_measured_values() {
     // Arrange
@@ -1114,4 +1137,114 @@ fn dark_theme_when_called_should_size_the_parts_of_the_test_explorer() {
     assert!((metrics.test_explorer_list_fraction - 0.52).abs() < f32::EPSILON, "TESTEXP-001");
     assert!((metrics.test_explorer_narrow_width.get() - 700.0).abs() < f32::EPSILON, "TESTEXP-001");
     assert!(metrics.test_explorer_details_inset.get() > metrics.list_cell_inset.get(), "TESTEXP-050: the details stand further in than a list's text");
+}
+
+/// Covers BRACKET-013 and THEMEDARK-562: the mark of a bracket stands out from the text area and from the marks that it can lie over, and brackets can be read
+/// on it.
+#[test]
+fn dark_theme_when_called_should_mark_brackets_readably() {
+    // Arrange
+    let colors = dark_theme().colors;
+    let behind = [colors.editor_surface, colors.selection_fill, colors.symbol_definition, colors.symbol_reference, colors.selected_text_match];
+
+    // Assert
+    assert_eq!(colors.matching_bracket, ThemeColor::rgb(0x4B, 0x4B, 0x4B), "THEMEDARK-562");
+    assert_eq!(colors.matching_bracket_border, ThemeColor::rgb(0x8C, 0x8C, 0x8C), "THEMEDARK-562");
+    assert!(contrast(colors.editor_text, colors.matching_bracket) >= 4.5, "a bracket on its mark");
+    assert!(contrast(colors.matching_bracket, colors.editor_surface) >= 1.8, "the mark on the text area");
+    for other in behind {
+        assert!(contrast(colors.matching_bracket_border, other) >= 1.6, "the border on {other:?}");
+    }
+}
+
+/// Covers BRACKET-020 and THEMEDARK-563: the colors of the levels are told apart from each other, from every color of code and from the not-implemented red,
+/// and can be read on the text area and on the mark of a bracket.
+#[test]
+fn dark_theme_when_called_should_give_the_levels_of_brackets_colors_of_their_own() {
+    // Arrange
+    let theme = dark_theme();
+    let colors = &theme.colors;
+    let distance = |first: ThemeColor, second: ThemeColor| -> f64 {
+        let channels = first.to_rgba().to_be_bytes().into_iter().zip(second.to_rgba().to_be_bytes());
+        channels.map(|(one, other)| (f64::from(one) - f64::from(other)).powi(2)).sum::<f64>().sqrt()
+    };
+    let of_code = Classification::WELL_KNOWN.into_iter().filter_map(|kind| Some((kind.name(), theme.classification_styles.style_for(kind.name())?.color)));
+    let of_code: Vec<(&str, ThemeColor)> = of_code.chain([("not implemented", colors.not_implemented_text)]).collect();
+
+    // Assert
+    let rgb = ThemeColor::rgb;
+    assert_eq!(colors.bracket_levels, [rgb(0xFF, 0xC8, 0x3D), rgb(0xE0, 0x60, 0xFF), rgb(0x7C, 0xE0, 0x3A), rgb(0x00, 0xD7, 0xFF)], "THEMEDARK-563");
+    for (level, color) in colors.bracket_levels.into_iter().enumerate() {
+        assert!(contrast(color, colors.editor_surface) >= 4.5, "level {level} on the text area");
+        assert!(contrast(color, colors.matching_bracket) >= 3.0, "level {level} on the mark");
+        for other in colors.bracket_levels.into_iter().skip(level + 1) {
+            assert!(distance(color, other) >= 120.0, "level {level} and {other:?}");
+        }
+        for (kind, other) in &of_code {
+            assert!(distance(color, *other) >= 60.0, "level {level} and {kind}");
+        }
+    }
+}
+
+/// Covers THEMEDARK-595 and INVISCHAR-001: the marks of white space can be seen on the editor's background, but stay behind all text, and the arrow of a tab
+/// is larger than the dot of a space.
+#[test]
+fn dark_theme_when_called_should_draw_white_space_darker_than_text() {
+    // Arrange
+    let theme = dark_theme();
+    let colors = &theme.colors;
+
+    // Assert
+    assert_eq!(colors.white_space_mark.to_rgba(), 0x5A5A_5AFF, "THEMEDARK-595");
+    assert!(colors.white_space_mark.brightness() > colors.editor_surface.brightness().saturating_add(40));
+    assert!(colors.white_space_mark.brightness() < colors.line_number.brightness());
+    assert!(theme.metrics.editor_tab_arrow_head > theme.metrics.editor_space_dot);
+}
+
+/// Covers THEMEDARK-596 and INVISCHAR-011: the code of a character that cannot be seen stands out from the code around it.
+#[test]
+fn dark_theme_when_called_should_draw_placeholders_in_a_color_of_their_own() {
+    // Act
+    let colors = dark_theme().colors;
+
+    // Assert
+    assert_eq!(colors.character_placeholder.to_rgba(), 0xD7A6_5AFF, "THEMEDARK-596");
+    assert_ne!(colors.character_placeholder, colors.editor_text);
+    assert_ne!(colors.character_placeholder, colors.white_space_mark);
+}
+
+/// Covers SYNTAX-085, SYNTAX-090 and THEMEDARK-550: the text of unnecessary code is 67% opaque, which over the editor's background comes near to the measured
+/// colors, as the specification says how near.
+#[test]
+fn dark_theme_when_called_should_fade_unnecessary_code_nearly_to_the_measured_colors() {
+    // Arrange
+    let colors = dark_theme().colors;
+    let measured = [
+        ("keyword", [0x56, 0x9C, 0xD6], [0x3A, 0x6A, 0x9B]),
+        ("plain text", [0xDC, 0xDC, 0xDC], [0xA1, 0xA1, 0xA1]),
+        ("class name", [0x4E, 0xC9, 0xB0], [0x35, 0x90, 0x7A]),
+        ("method name", [0xDC, 0xDC, 0xAA], [0xA1, 0xA1, 0x75]),
+        ("parameter name", [0x9C, 0xDC, 0xFE], [0x6A, 0xA1, 0xC1]),
+    ];
+    let [red, green, blue, _] = colors.editor_surface.to_rgba().to_be_bytes();
+
+    // Assert
+    let opacity = f64::from(colors.faded_text_opacity) / 255.0;
+    assert!((opacity - 0.67).abs() < 0.002, "THEMEDARK-550: {opacity}");
+    for (kind, usual, faded) in measured {
+        for ((channel, behind), expected) in usual.into_iter().zip([red, green, blue]).zip(faded) {
+            let drawn = f64::from(channel) * opacity + f64::from(behind) * (1.0 - opacity);
+            assert!((drawn - f64::from(expected)).abs() < 13.5, "{kind}: {drawn} is far from {expected}");
+        }
+    }
+}
+
+/// Covers DIAG-024 and THEMEDARK-590 to THEMEDARK-592: the wavy lines have the colors of their severities.
+#[test]
+fn dark_theme_when_called_should_have_the_colors_of_the_lines_under_diagnostics() {
+    let colors = dark_theme().colors;
+
+    assert_eq!(colors.error_line, ThemeColor::rgb(0xFB, 0x3E, 0x37), "THEMEDARK-590");
+    assert_eq!(colors.warning_line, ThemeColor::rgb(0x95, 0xDA, 0x7C), "THEMEDARK-591");
+    assert_eq!(colors.message_line, ThemeColor::rgb(0x51, 0xB4, 0xFF), "THEMEDARK-592");
 }

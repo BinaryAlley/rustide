@@ -41,6 +41,7 @@ impl TextToChange {
         let was_classified = before.is_classified;
         let mut followers = before;
         followers.follow(&edits, &edited, &buffer, RegionReach::StaysCollapsed);
+        followers.classifications.find_brackets(edited.after());
         let (inverse, changes_text) = inverse_of(&edits, &snapshot)?;
         Ok(PreparedChange { edits, inverse, changes_text, edited, followers, was_classified, revision })
     }

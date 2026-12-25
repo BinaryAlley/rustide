@@ -137,5 +137,5 @@ public sealed class LanguageWorkspaceClassificationTests
     }
 
     private static Task<ClassifyOutcome> ClassifyWholeAsync(LanguageWorkspace workspace) =>
-        workspace.ClassifyAsync(SampleCode.LoosePath, 1, 0, (uint)SampleCode.Orchard.Length, TestContext.Current.CancellationToken);
+        workspace.ClassifyAsync(SampleCode.LoosePath, 1, 0, (uint)SampleCode.Orchard.Length, true, true, TestContext.Current.CancellationToken);
 }

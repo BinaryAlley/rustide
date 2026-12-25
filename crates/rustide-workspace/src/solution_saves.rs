@@ -7,9 +7,9 @@ use std::{
 };
 
 use rustide_platform::{SavesFolder, hide_folder, replace_whole_file, write_whole_file, write_whole_file_through};
-use rustide_text::TextEncoding;
+use rustide_text::{EncodingDetection, TextEncoding};
 
-use crate::{FileChange, TextFile, TextFileError};
+use crate::{FileChange, KnownText, TextFile, TextFileError};
 
 /// The name of the hidden folder beside a solution file in which Rustide keeps what belongs to the solution (ADR 0007).
 const HIDDEN_FOLDER_NAME: &str = ".rt";
@@ -31,12 +31,25 @@ const IGNORE_EVERYTHING: &[u8] = b"*\n";
 pub struct SolutionSaves {
     /// The folder for the temporary files, or `None` without a solution.
     folder: Option<SavesFolder>,
+    /// How the encoding of a file is found that is changed on the disk.
+    detection: EncodingDetection,
 }
 
 impl SolutionSaves {
     /// Names the folder for the solution at `solution_path`. Nothing is created.
     pub fn new(solution_path: &Path) -> Self {
         solution_path.parent().map_or_default(Self::in_folder)
+    }
+
+    /// Returns the same saves for files whose encoding `detection` finds.
+    #[must_use]
+    pub fn with_detection(self, detection: EncodingDetection) -> Self {
+        Self { detection, ..self }
+    }
+
+    /// Returns how the encoding of a file is found that is changed on the disk.
+    pub const fn detection(&self) -> EncodingDetection {
+        self.detection
     }
 
     /// Returns the folder for the temporary files, if a solution is open.
@@ -49,9 +62,10 @@ impl SolutionSaves {
     ///
     /// # Errors
     ///
-    /// Returns [`TextFileError::Unwritable`] when the file cannot be written. Then it is as it was.
+    /// Returns [`TextFileError::Unwritable`] when the file cannot be written, also because `encoding` lacks a character of `text` (ENCODING-011). Then it is as
+    /// it was.
     pub fn write(&self, path: &Path, text: &str, encoding: TextEncoding) -> Result<(), TextFileError> {
-        let content = encoding.encode(text);
+        let content = encoded(path, text, encoding)?;
         let written = match self.folder_for(path) {
             Some(folder) => write_whole_file_through(folder, path, &content),
             None => write_whole_file(path, &content),
@@ -66,17 +80,26 @@ impl SolutionSaves {
     ///
     /// Returns [`TextFileError::Changed`] when the file holds another text, and what [`TextFile::read`] and [`Self::write`] return. Then it is as it was.
     pub fn change(&self, path: &Path, changes: &[FileChange<'_>]) -> Result<(), TextFileError> {
-        if changes.is_empty() {
-            return TextFile::read(path).map(drop);
-        }
-        let (file, bytes) = TextFile::read_with_bytes(path)?;
+        let Some(first) = changes.first() else {
+            return TextFile::read_as(path, self.detection).map(drop);
+        };
+        let (file, bytes) = TextFile::read_expected(path, self.detection, first.expected)?;
         let edited = file.with_changes(path, changes)?;
-        let content = edited.encoding.encode(&edited.text);
+        let content = encoded(path, &edited.text, edited.encoding)?;
         match replace_whole_file(self.folder_for(path), path, (&bytes, &content)) {
             Ok(true) => Ok(()),
             Ok(false) => Err(TextFileError::Changed { path: path.to_path_buf() }),
             Err(error) => Err(unwritable(path, &error)),
         }
+    }
+
+    /// Checks that the file at `path` holds the text `expected`, whichever choice about detecting UTF-8 it was read with (ENCODING-022).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TextFileError::Changed`] when it holds another one, and what [`TextFile::read`] returns.
+    pub fn check(&self, path: &Path, expected: &KnownText) -> Result<(), TextFileError> {
+        TextFile::read_expected(path, self.detection, expected).map(drop)
     }
 
     /// Returns the folder for the temporary file of a save of the file at `path`, ready for that as far as possible, or `None` when it goes beside the file.
@@ -92,8 +115,17 @@ impl SolutionSaves {
     /// Names the folder for the solutions whose files are in `solution_folder`.
     pub(crate) fn in_folder(solution_folder: &Path) -> Self {
         let path = solution_folder.join(HIDDEN_FOLDER_NAME).join(SAVES_FOLDER_NAME);
-        Self { folder: Some(SavesFolder::new(solution_folder, &path)) }
+        Self { folder: Some(SavesFolder::new(solution_folder, &path)), ..Self::default() }
     }
+}
+
+/// Returns `text` as the bytes that the file at `path` gets in `encoding`.
+///
+/// # Errors
+///
+/// Returns [`TextFileError::Unwritable`] with the first character that the encoding does not have.
+fn encoded(path: &Path, text: &str, encoding: TextEncoding) -> Result<Vec<u8>, TextFileError> {
+    encoding.try_encode(text).map_err(|error| TextFileError::Unwritable { path: path.to_path_buf(), reason: error.to_string() })
 }
 
 /// Returns the error for the file at `path`, which could not be written because of `error`.

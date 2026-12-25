@@ -75,14 +75,14 @@ async fn examine(document: &DocumentEntry, differing: &mut Vec<ChangedFile>, app
     };
     let version = text.snapshot().version();
     let path = document.path().to_path_buf();
-    let is_dirty = app.update(|read_app| document.is_dirty(read_app));
+    let (is_dirty, detection) = app.update(|read_app| (document.is_dirty(read_app), document.encoding_detection(read_app)));
     let read = app
         .background_spawn(async move {
             let is_missing = path.symlink_metadata().is_err_and(|error| matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory));
             if is_missing {
                 return None;
             }
-            Some(read_for(&path, text))
+            Some(read_for(&path, detection, text))
         })
         .await;
     match read {

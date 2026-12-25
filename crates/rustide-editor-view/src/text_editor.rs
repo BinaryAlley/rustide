@@ -16,9 +16,11 @@ use crate::{
     editor_commands::register_editor_commands,
     editor_context_menu::register_editor_context_menu,
     editor_options::register_editor_options,
+    followed_settings::register_followed_settings,
     go_to_line::register_go_to_line,
     horizontal_scroll_bar::HORIZONTAL_SCROLL_BAR_LOCATION,
     inheritance_margin::register_inheritance_margin,
+    invisible_characters::register_white_space_command,
     language_support::{data_file_contents, has_slash_line_comments, is_brace_language, is_data_file},
     last_zoom::LAST_ZOOM,
     navigation_bar::register_navigation_bar,
@@ -26,9 +28,12 @@ use crate::{
     reference_hints::register_reference_hints,
     register_language,
     split_editor::register_split_editor,
+    sticky_scroll::register_sticky_scroll,
     symbol_highlights::register_highlights,
     symbol_information::register_symbol_information,
     symbol_navigation::register_symbol_navigation,
+    text_drop::register_text_drag,
+    unnecessary_code::register_unnecessary_code,
 };
 
 /// The text editor's identifier among the document editors.
@@ -126,11 +131,16 @@ fn register_code_features(app: &mut App) -> Result<(), CommandError> {
     register_highlights(app)?;
     register_symbol_information(app)?;
     register_inheritance_margin(app)?;
+    register_unnecessary_code(app)?;
+    register_white_space_command(app)?;
     register_go_to_line(app)?;
     register_split_editor(app)?;
     register_editor_context_menu(app)?;
     register_symbol_navigation(app)?;
     register_peek_definition(app)?;
+    register_sticky_scroll(app)?;
+    register_followed_settings(app)?;
+    register_text_drag(app)?;
     register_editor_options(app)?;
     register_csharp_options(app)
 }

@@ -1,12 +1,16 @@
 //! The [`ClassificationMap`] type.
 
-use std::{ops::Range, sync::Arc};
+use std::{
+    ops::Range,
+    sync::{Arc, OnceLock},
+};
 
 use rustide_syntax::{ClassificationUpdate, ClassifiedSpan};
 use rustide_text::{ByteOffset, LineIndex, TextEdit, TextSnapshot, TextVersion};
 
 use crate::{
     VersionedSpan,
+    bracket_block::BracketBlock,
     colored_spans::colored_spans,
     line_blocks::{LineBlock, replace_lines},
     names_in_edits::follow_by_meaning,
@@ -90,6 +94,35 @@ impl ClassificationMap {
         colored_spans(syntax_line, semantic.lines_from(line.get()).next().unwrap_or(&nothing))
     }
 
+    /// Returns how many blocks of lines there are.
+    pub(crate) const fn block_count(&self) -> usize {
+        self.blocks.len()
+    }
+
+    /// Returns the index of the block that `line` is in, or of the last one for a line behind all of them.
+    pub(crate) fn block_of_line(&self, line: usize) -> usize {
+        self.starts.partition_point(|start| *start <= line).saturating_sub(1)
+    }
+
+    /// Returns the first line of the block with the index `index`, and its brackets, or `None` when there is no such block. `snapshot` is the text the map
+    /// describes. The brackets of a block are looked for once, when they are needed first; an edit makes new blocks of the lines it touches.
+    pub(crate) fn brackets_of_block(&self, index: usize, snapshot: &TextSnapshot) -> Option<(usize, &BracketBlock)> {
+        let (block, first_line) = (self.blocks.get(index)?, *self.starts.get(index)?);
+        Some((first_line, block.brackets.get_or_init(|| BracketBlock::new(&block.lines, first_line, snapshot))))
+    }
+
+    /// Returns how many lines the block with the index `index` has.
+    pub(crate) fn line_count_of_block(&self, index: usize) -> usize {
+        self.blocks.get(index).map_or(0, |block| block.lines.len())
+    }
+
+    /// Looks for the brackets in all blocks where this was not done yet, for a background thread to do so when these are many.
+    pub(crate) fn find_brackets(&self, snapshot: &TextSnapshot) {
+        for index in 0..self.block_count() {
+            self.brackets_of_block(index, snapshot);
+        }
+    }
+
     /// Moves the classifications along with `edits`, which turned `before` into `after`. `follow` moves the spans of each group of edits that share lines,
     /// given how many bytes the text grew before the group, to which it adds how many it grew by the group.
     fn follow_edits(
@@ -126,14 +159,14 @@ impl ClassificationMap {
         self.starts.clear();
         self.starts.extend(self.blocks.iter().map(|block| {
             let start = next_start;
-            next_start = next_start.saturating_add(block.0.len());
+            next_start = next_start.saturating_add(block.lines.len());
             start
         }));
     }
 
     /// Makes it one of `line_count` lines: more get no spans, and of fewer the last ones go.
     fn resize(&mut self, line_count: usize) {
-        let known_count = self.starts.last().zip(self.blocks.last()).map_or(0, |(start, block)| start.saturating_add(block.0.len()));
+        let known_count = self.starts.last().zip(self.blocks.last()).map_or(0, |(start, block)| start.saturating_add(block.lines.len()));
         if known_count != line_count {
             let added = vec![SpansOfLine::default(); line_count.saturating_sub(known_count)];
             self.replace([(line_count.min(known_count)..known_count, added)]);
@@ -142,9 +175,9 @@ impl ClassificationMap {
 
     /// Returns the spans of each line from `line` on.
     fn lines_from(&self, line: usize) -> impl Iterator<Item = &SpansOfLine> {
-        let index = self.starts.partition_point(|start| *start <= line).saturating_sub(1);
+        let index = self.block_of_line(line);
         let skipped = line.saturating_sub(self.starts.get(index).copied().unwrap_or_default());
-        self.blocks.iter().skip(index).flat_map(|block| &block.0).skip(skipped)
+        self.blocks.iter().skip(index).flat_map(|block| &block.lines).skip(skipped)
     }
 
     /// Returns the spans of `lines` of `snapshot`, the text it describes, with offsets counted from the text's start.
@@ -187,21 +220,27 @@ impl PartialEq for SpansOfLine {
 
 /// The spans of some lines that follow each other.
 #[derive(Debug, Clone)]
-struct SpanBlock(Vec<SpansOfLine>);
+struct SpanBlock {
+    /// The spans of each line.
+    lines: Vec<SpansOfLine>,
+    /// The brackets of the lines, once they were looked for. They stay right as long as the block is there, because an edit of a line and every update about
+    /// it make a new one.
+    brackets: OnceLock<BracketBlock>,
+}
 
 impl LineBlock for SpanBlock {
     type Line = SpansOfLine;
 
     fn new(lines: Vec<SpansOfLine>) -> Self {
-        Self(lines)
+        Self { lines, brackets: OnceLock::new() }
     }
 
     fn line_count(&self) -> usize {
-        self.0.len()
+        self.lines.len()
     }
 
     fn into_lines(self) -> Vec<SpansOfLine> {
-        self.0
+        self.lines
     }
 }
 

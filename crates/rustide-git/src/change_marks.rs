@@ -9,8 +9,8 @@ use std::{
 
 use gpui::{App, AppContext as _, Context, Entity, Subscription};
 use parking_lot::Mutex;
-use rustide_text::{TextSnapshot, TextVersion};
-use rustide_user_interface::{ChangeMarkProvider, ChangeMarks, ChangeMarksReading, MAXIMUM_CHANGE_MARK_BYTES, line_changes};
+use rustide_text::{EncodingDetection, TextSnapshot, TextVersion};
+use rustide_user_interface::{ChangeMarkProvider, ChangeMarks, ChangeMarksReading, MAXIMUM_CHANGE_MARK_BYTES, SettingsRegistry, SystemEncoding, line_changes};
 
 use crate::{GitService, RepositoryPath, RepositoryReader, repository_snapshot::document_path_in, repository_state::RepositoryState};
 
@@ -61,9 +61,20 @@ struct CommittedTexts {
     bytes: usize,
     /// How often a text was asked for, to order the entries by when they were last used.
     ticks: u64,
+    /// How the encodings of the files are found, by which all of the texts were read (ENCODING-020).
+    detection: EncodingDetection,
 }
 
 impl CommittedTexts {
+    /// Takes `detection` as the way to find encodings from now on. Returns whether it is another one, which drops every text.
+    fn follow_detection(&mut self, detection: EncodingDetection) -> bool {
+        let is_change = self.detection != detection;
+        if is_change {
+            *self = Self { detection, ..Self::default() };
+        }
+        is_change
+    }
+
     /// Returns what is kept for `key`, marking it as used now.
     fn get(&mut self, key: &CommittedTextKey) -> CommittedTextLookup {
         self.ticks = self.ticks.saturating_add(1);
@@ -130,17 +141,23 @@ impl GitChangeMarkProvider {
     /// Returns the committed text of `path` in `source`, read once for each repository, commit and path.
     fn committed_text(&self, source: &CommittedSource, path: &RepositoryPath) -> Option<Arc<TextSnapshot>> {
         let key = (source.top_folder.clone(), source.commit.clone(), path.clone());
-        {
+        let detection = {
             let mut texts = self.state.texts.lock();
             match texts.get(&key) {
                 CommittedTextLookup::NotKept => {}
                 CommittedTextLookup::Missing => return None,
                 CommittedTextLookup::Text(text) => return Some(text),
             }
-        }
-        let text = self.reader.read_committed_file(&source.top_folder, &source.commit, path).filter(|text| text.len() <= MAXIMUM_CHANGE_MARK_BYTES);
+            texts.detection
+        };
+        let read = self.reader.read_committed_file_as(&source.top_folder, &source.commit, path, detection);
+        let text = read.filter(|text| text.len() <= MAXIMUM_CHANGE_MARK_BYTES);
         let snapshot = text.map(|text| Arc::new(TextSnapshot::new(&text, TextVersion::default())));
-        self.state.texts.lock().insert(key, snapshot.clone());
+        let mut texts = self.state.texts.lock();
+        // When the user chose otherwise while it was read, the editors ask again.
+        if texts.detection == detection {
+            texts.insert(key, snapshot.clone());
+        }
         snapshot
     }
 }
@@ -158,11 +175,12 @@ impl ChangeMarkProvider for GitChangeMarkProvider {
     }
 }
 
-/// Follows the Git service and tells the editors whenever the repository or the commit that the marks compare with changes (GITLINK-002).
+/// Follows the Git service and the settings, and tells the editors whenever the repository, the commit that the marks compare with or the way to find the
+/// encoding of its files changes (GITLINK-002, ENCODING-020).
 #[derive(Debug)]
 struct ChangeMarksWatcher {
-    /// Follows the service while the watcher is alive.
-    _subscription: Subscription,
+    /// Follow the service and the settings while the watcher is alive.
+    _subscriptions: [Subscription; 2],
 }
 
 impl ChangeMarksWatcher {
@@ -178,7 +196,13 @@ impl ChangeMarksWatcher {
                 ChangeMarks::mark_changed(context);
             }
         });
-        Self { _subscription: subscription }
+        let read = Arc::clone(state);
+        let settings = context.observe_global::<SettingsRegistry>(move |_, context| {
+            if read.texts.lock().follow_detection(SystemEncoding::detection(context)) {
+                ChangeMarks::mark_changed(context);
+            }
+        });
+        Self { _subscriptions: [subscription, settings] }
     }
 }
 
@@ -187,6 +211,7 @@ impl ChangeMarksWatcher {
 pub(crate) fn register(app: &mut App, service: &Entity<GitService>, reader: Arc<dyn RepositoryReader>) {
     let state = Arc::new(ProviderState::default());
     update_source(service.read(app).state(), &state);
+    state.texts.lock().follow_detection(SystemEncoding::detection(app));
     let watcher = app.new(|context| ChangeMarksWatcher::new(service, &state, context));
     let provider = Arc::new(GitChangeMarkProvider { state, reader, _watcher: watcher });
     let provider: Arc<dyn ChangeMarkProvider> = provider;

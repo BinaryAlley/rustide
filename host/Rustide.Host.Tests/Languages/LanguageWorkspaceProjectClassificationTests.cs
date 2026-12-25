@@ -111,6 +111,8 @@ public sealed class LanguageWorkspaceProjectClassificationTests(CompletionSoluti
             opened.Version,
             0,
             (uint)opened.Text.Length,
+            true,
+            true,
             TestContext.Current.CancellationToken);
 
         // Assert

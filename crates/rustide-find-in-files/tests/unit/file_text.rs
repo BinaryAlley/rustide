@@ -2,6 +2,7 @@
 
 use std::fs;
 
+use rustide_text::EncodingDetection;
 use tempfile::TempDir;
 
 use crate::file_text::FileText;
@@ -25,7 +26,7 @@ fn read_when_called_should_tell_texts_from_binary_files_and_unread_ones() {
         fs::write(&path, bytes).expect("the file can be written");
 
         // Act
-        let read = FileText::read(&path);
+        let read = FileText::read(&path, EncodingDetection::default());
 
         // Assert
         match expected {
@@ -33,6 +34,6 @@ fn read_when_called_should_tell_texts_from_binary_files_and_unread_ones() {
             None => assert_eq!(read, FileText::Binary, "{case}"),
         }
     }
-    assert!(matches!(FileText::read(folder.path()), FileText::Unread(_)), "a folder is no text");
-    assert!(matches!(FileText::read(&folder.path().join("gone")), FileText::Unread(_)), "a file that is gone is no text");
+    assert!(matches!(FileText::read(folder.path(), EncodingDetection::default()), FileText::Unread(_)), "a folder is no text");
+    assert!(matches!(FileText::read(&folder.path().join("gone"), EncodingDetection::default()), FileText::Unread(_)), "a file that is gone is no text");
 }

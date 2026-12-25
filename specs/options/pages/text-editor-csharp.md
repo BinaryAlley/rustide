@@ -114,9 +114,9 @@ that. Each page is built in a round of its own. How to read the tables is explai
   | Outlining | Show outlining for comments and preprocessor regions | check box | on | — | — | as on (EDITOR-013, EDITOR-089, EDITOR-090) |
   | Outlining | Collapse #regions when collapsing to definitions | check box | off | — | — | not decided by EDITOR-075 |
   | Outlining | Collapse local functions when collapsing to definitions | check box | off | — | — | not decided by EDITOR-075 |
-  | Fading | Fade out unused usings | check box | on | — | — | not decided ([../../editor/syntax-coloring.md](../../editor/syntax-coloring.md) asks for a capture) |
-  | Fading | Fade out unused members | check box | on | — | — | as above |
-  | Fading | Fade out unreachable code | check box | on | — | — | as above |
+  | Fading | Fade out unused usings | check box | on | — | — | `csharp.fade-out-unused-usings` (SYNTAX-089) |
+  | Fading | Fade out unused members | check box | on | — | — | not decided: not observed; in the not-implemented red (SYNTAX-089) |
+  | Fading | Fade out unreachable code | check box | on | — | — | `csharp.fade-out-unreachable-code` (SYNTAX-089) |
   | Block Structure Guides | Show guides for declaration level constructs | check box | on | — | dotted vertical lines between braces | as on (EDITOR-020) |
   | Block Structure Guides | Show guides for code level constructs | check box | on | — | — | as on (EDITOR-020) |
   | Block Structure Guides | Show guides for comments and preprocessor regions | check box | off | — | — | as off (EDITOR-020) |
@@ -130,11 +130,11 @@ that. Each page is built in a round of its own. How to read the tables is explai
   | Editor Help | Report invalid placeholders in 'string.Format' calls | check box | on | — | — | not decided |
   | Editor Help | Underline reassigned variables | check box | off | — | — | as off |
   | Editor Help | Strike out obsolete symbols | check box | on | — | — | as on (SYNTAX-073) |
-  | Regular Expressions | Colorize regular expressions | check box | on | — | — | as on (SYNTAX-070) |
+  | Regular Expressions | Colorize regular expressions | check box | on | — | — | `csharp.colorize-regular-expressions` (SYNTAX-070, SYNTAX-091) |
   | Regular Expressions | Report invalid regular expressions | check box | on | — | — | not decided |
   | Regular Expressions | Highlight related components under cursor | check box | on | — | — | not decided |
   | Regular Expressions | Show completion list | check box | on | — | — | as on (COMPLETION-182) |
-  | JSON strings | Colorize JSON strings | check box | on | — | — | as on (SYNTAX-071) |
+  | JSON strings | Colorize JSON strings | check box | on | — | — | `csharp.colorize-json-strings` (SYNTAX-071, SYNTAX-091) |
   | JSON strings | Report invalid JSON strings | check box | on | — | — | not decided |
   | JSON strings | Highlight related components under cursor | check box | on | — | — | not decided |
   | Editor Color Scheme | (no label) | list | a scheme named after an older version of the product | — | — | leave out: the colors belong to the theme |

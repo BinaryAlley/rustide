@@ -3,6 +3,7 @@
 use std::{fmt, path::Path};
 
 use async_channel::Receiver;
+use rustide_text::EncodingDetection;
 
 use crate::{BranchListing, CommitFile, CommitSets, GitMessage, HistoryReading, HistoryRequest, RefsReading, RepositoryPath, RepositoryReading};
 
@@ -20,6 +21,12 @@ pub trait RepositoryReader: fmt::Debug + Send + Sync {
     /// file names ignore letter case, another spelling of `path` names the committed file too. Blocks, so it is called on a background thread (AGENTS.md
     /// rule 24).
     fn read_committed_file(&self, top_folder: &Path, commit: &str, path: &RepositoryPath) -> Option<String>;
+
+    /// Reads the text of a file as [`RepositoryReader::read_committed_file`] does, in the encoding that `detection` finds (ENCODING-020). A reader that has
+    /// texts and no bytes leaves `detection` alone.
+    fn read_committed_file_as(&self, top_folder: &Path, commit: &str, path: &RepositoryPath, _detection: EncodingDetection) -> Option<String> {
+        self.read_committed_file(top_folder, commit, path)
+    }
 
     /// Reads the files that the commit or stash `commit` changes in the repository at `top_folder`, with what happened to each (GITHISTORY-091,
     /// GITSTASH-026). Blocks, so it is called on a background thread (AGENTS.md rule 24).

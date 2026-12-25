@@ -19,13 +19,16 @@ use crate::{
     completion_commands::PATH_PARAMETER,
     editor_changes::{TopLine, line_now},
     editor_commands::document_editor,
-    editor_geometry::EditorGeometry,
+    editor_geometry::{EditorGeometry, RowSize},
     editor_navigation::NavigationReport,
-    editor_view::{PlaceToShow, rows_of_page, selections_state},
+    editor_view::{PlaceToShow, rows_of_page, selections_state, whole_rows_in},
     go_to_line::register_for_document_editor,
     horizontal_scroll_bar::DrawnScrollBar,
     kept_view::KeptView,
     scrolled_rows::{ScrolledView, TopRow},
+    selection_count::CountedSelections,
+    sticky_lines::StickyLine,
+    sticky_scroll::{DrawnCaret, lines_state},
 };
 
 /// Window > Split, and the split button of the navigation bar (SPLIT-004).
@@ -169,6 +172,10 @@ struct KeptPane {
     geometry: Option<EditorGeometry>,
     /// What the last frame was made with for the horizontal scroll bar.
     horizontal_scroll_bar: DrawnScrollBar,
+    /// What the last frame showed of the caret beside the sticky lines.
+    drawn_caret: DrawnCaret,
+    /// How much is selected in the pane, as it was counted last (SELCOUNT-005).
+    counted_selections: CountedSelections,
     /// The change marks in the vertical scroll bar as they were worked out last.
     scroll_bar_change_marks: ScrollBarMarks,
     /// The zoom box of the pane's bottom bar and the subscription to what it reports.
@@ -209,7 +216,9 @@ impl EditorView {
         mem::swap(&mut self.hint_height, &mut kept.hint_height);
         mem::swap(&mut self.wheel_zoom_notches, &mut kept.wheel_zoom_notches);
         self.horizontal_scroll_bar.exchange_drawn(&mut kept.horizontal_scroll_bar);
+        mem::swap(&mut self.drawn_caret, &mut kept.drawn_caret);
         self.change_tracking.exchange_scroll_bar_marks(&mut kept.scroll_bar_change_marks);
+        mem::swap(&mut self.counted_selections, &mut kept.counted_selections);
         self.marks.exchange_scroll_bars();
         if let Ok(model) = self.model_mut() {
             kept.view.exchange_with(model);
@@ -319,6 +328,7 @@ impl EditorView {
             scroll_top: scroll_top.unwrap_or(kept.scroll_top),
             hint_height: kept.hint_height,
             page_rows: rows_of_page(kept.geometry, kept.text_bounds.get()),
+            whole_rows: whole_rows_in(kept.geometry, kept.text_bounds.get()),
         })
     }
 
@@ -334,11 +344,12 @@ impl EditorView {
         }
     }
 
-    /// Returns the zoom of the pane that shows the editor embedded in this one, which is the zoom that the rows of its room are counted at (PEEK-004,
-    /// SPLIT-022): that of the editor while it is one pane, and `None` while its text is not open.
-    pub(crate) fn zoom_of_embedded_pane(&self) -> Option<ZoomLevel> {
-        let own = self.model()?.zoom();
-        Some(self.split.as_ref().filter(|split| split.embedded_in != split.held()).map_or(own, |split| split.kept.view.zoom))
+    /// Returns the size of the rows in the pane that shows the editor embedded in this one, in which the rows of its room are counted (PEEK-004, SPLIT-022,
+    /// LINESPACE-002): with the zoom of that pane, or of the editor while it is one pane. It is `None` while its text is not open.
+    pub(crate) fn row_size_of_embedded_pane(&self) -> Option<RowSize> {
+        let model = self.model()?;
+        let zoom = self.split.as_ref().filter(|split| split.embedded_in != split.held()).map_or_else(|| model.zoom(), |split| split.kept.view.zoom);
+        Some(RowSize::new(zoom, model.settings().line_spacing))
     }
 
     /// Returns where the text area of the pane was drawn last that shows the editor embedded in this one: that of the editor while it is one pane.
@@ -369,14 +380,19 @@ impl EditorView {
         let held = split.held();
         let own = PaneState {
             selections: model.selections().clone(),
-            first_line: display.line_of_row(self.row_at_top()),
+            first_line: display.line_of_row(self.first_uncovered_row()),
+            sticky_lines: self.sticky_lines(),
             scroll_left: self.scroll_left,
             zoom: model.zoom(),
         };
+        let kept_view = self.other_view();
+        let kept_lines = kept_view.map_or_else(Vec::new, |view| self.sticky_lines_of(&view, model));
+        let below_lines = kept_view.filter(|_| !kept_lines.is_empty()).map(|view| view.first_row_below(&kept_lines));
         let kept_top = split.kept.top_line.and_then(|(version, start, _)| line_now(model, version, start)).unwrap_or_default();
         let kept = PaneState {
             selections: model.selections_of(&split.kept.view.carets),
-            first_line: display.line_of_row(display.row_of_line(kept_top)),
+            first_line: display.line_of_row(below_lines.unwrap_or_else(|| display.row_of_line(kept_top))),
+            sticky_lines: kept_lines,
             scroll_left: split.kept.scroll_left,
             zoom: split.kept.view.zoom,
         };
@@ -408,6 +424,8 @@ impl EditorView {
             text_bounds: Rc::new(Cell::new(None)),
             geometry: self.geometry,
             horizontal_scroll_bar: DrawnScrollBar::default(),
+            drawn_caret: DrawnCaret::default(),
+            counted_selections: CountedSelections::default(),
             scroll_bar_change_marks: ScrollBarMarks::default(),
             zoom_field: Self::new_zoom_field(context),
             hint_height: self.hint_height,
@@ -438,10 +456,11 @@ impl EditorView {
         share_of_part(room - f32::midpoint(f32::from(height), bar), room).unwrap_or(HALF)
     }
 
-    /// Puts the one caret of the pane that the editor's own fields are about at the start of the line at its top (SPLIT-005).
+    /// Puts the one caret of the pane that the editor's own fields are about at the start of the first line of it that is not covered (SPLIT-005, STICKY-020).
     fn put_caret_on_top_line(&mut self) {
-        let Some((_, start, _)) = self.top_line() else { return };
+        let row = self.first_uncovered_row();
         if let Ok(model) = self.model_mut() {
+            let start = model.snapshot().line_start(model.outlining().display_map().line_of_row(row)).unwrap_or_default();
             model.set_selection(Selection::caret(start));
         }
     }
@@ -524,8 +543,10 @@ impl EditorView {
 struct PaneState {
     /// The carets and their selections, in the text as it is now.
     selections: Selections,
-    /// The line at the top of the pane.
+    /// The first line of the pane that its sticky lines do not cover.
     first_line: LineIndex,
+    /// The sticky lines of the pane (STICKY-012).
+    sticky_lines: Vec<StickyLine>,
     /// How many columns the pane is scrolled right.
     scroll_left: f32,
     /// The zoom of the pane (SPLIT-025).
@@ -544,6 +565,7 @@ impl PaneState {
             "pane": pane.name(),
             "isFocused": is_focused,
             "firstVisibleLine": self.first_line.get().saturating_add(1),
+            "stickyLines": lines_state(&self.sticky_lines, snapshot),
             "scrollLeft": f64::from(self.scroll_left),
             "zoomPercent": self.zoom.get(),
             "caret": { "line": line.get().saturating_add(1), "character": character.saturating_add(1) },

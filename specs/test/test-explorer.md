@@ -612,7 +612,7 @@ Rustide's. A message is one line of JSON, `{"type": ..., "body": ...}`, as befor
 wire. A field that may be `null` is always present. A message or an object with a field that is not listed here is
 rejected by both sides, and so is a value that an enumeration does not list.
 
-- **TESTEXP-120** (stage 1) — **Version and kind of host.** `PROTOCOL_VERSION` is 15. A host started as
+- **TESTEXP-120** (stage 1) — **Version and kind of host.** These messages come with version 15 of the protocol. A host started as
   `Rustide.Host.dll test` finds or runs tests: after its `hostReadyNotification` it takes exactly one
   `discoverTestsRequest` or one `runTestsRequest`, answers it, and ends when its input is closed. It answers a second
   request, and any request of another kind, in no way. A host started in another way does not answer the two requests.

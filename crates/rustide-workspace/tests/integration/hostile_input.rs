@@ -131,6 +131,8 @@ fn request_when_host_output_breaks_the_protocol_should_fail_with_host_failed_and
                 version: 1,
                 start: Utf16Offset::new(0),
                 end: Utf16Offset::new(0),
+                colorize_regular_expressions: true,
+                colorize_json: true,
             })
         });
         let mut host = fake_host.next_start().expect("the first message starts a host");
@@ -159,6 +161,8 @@ fn request_when_host_exits_in_the_middle_of_a_message_should_fail_with_host_fail
             version: 1,
             start: Utf16Offset::new(0),
             end: Utf16Offset::new(0),
+            colorize_regular_expressions: true,
+            colorize_json: true,
         })
     });
     let mut host = fake_host.next_start().expect("the first message starts a host");
@@ -187,6 +191,8 @@ fn request_when_a_cancelled_request_is_answered_late_should_still_match_later_re
             version: 1,
             start: Utf16Offset::new(0),
             end: Utf16Offset::new(1),
+            colorize_regular_expressions: true,
+            colorize_json: true,
         })
     });
     let cancelled_request_id = cancelled.request_id();
@@ -202,6 +208,8 @@ fn request_when_a_cancelled_request_is_answered_late_should_still_match_later_re
             version: 2,
             start: Utf16Offset::new(0),
             end: Utf16Offset::new(1),
+            colorize_regular_expressions: true,
+            colorize_json: true,
         })
     });
     host.receive().expect("the client sends the later request");
@@ -229,6 +237,8 @@ fn request_when_response_carries_a_one_megabyte_message_should_resolve_with_it()
             version: 1,
             start: Utf16Offset::new(0),
             end: Utf16Offset::new(1),
+            colorize_regular_expressions: true,
+            colorize_json: true,
         })
     });
     let mut host = fake_host.next_start().expect("the first message starts a host");

@@ -1,4 +1,4 @@
-﻿using Rustide.Host.Evaluation;
+using Rustide.Host.Evaluation;
 using Rustide.Host.Languages;
 using Rustide.Host.Protocol;
 
@@ -105,6 +105,12 @@ internal sealed class HostSession(TextReader input, MessageWriter output, TextWr
             case SymbolLocationRequest request:
                 StartRequest(request.RequestId, cancellationToken => AnswerSymbolLocationsAsync(request, cancellationToken), readsDocuments: true);
                 break;
+            case UnnecessaryCodeRequest request:
+                StartRequest(request.RequestId, cancellationToken => AnswerUnnecessaryCodeAsync(request, cancellationToken), readsDocuments: true);
+                break;
+            case DiagnosticsRequest request:
+                StartRequest(request.RequestId, cancellationToken => AnswerDiagnosticsAsync(request, cancellationToken), readsDocuments: true);
+                break;
             case WorkspaceClosedNotification:
                 _workspace.CloseSolution();
                 break;
@@ -147,7 +153,16 @@ internal sealed class HostSession(TextReader input, MessageWriter output, TextWr
         ClassifyOutcome outcome;
         try
         {
-            outcome = await _workspace.ClassifyAsync(request.Path, request.Version, request.Start, request.End, cancellationToken).ConfigureAwait(false);
+            outcome = await _workspace
+                .ClassifyAsync(
+                    request.Path,
+                    request.Version,
+                    request.Start,
+                    request.End,
+                    request.ColorizeRegularExpressions,
+                    request.ColorizeJson,
+                    cancellationToken)
+                .ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
@@ -268,6 +283,34 @@ internal sealed class HostSession(TextReader input, MessageWriter output, TextWr
             outcome = new SymbolLocationOutcome.Failed(exception.Message);
         }
         output.Write(new SymbolLocationResponse(request.RequestId, outcome));
+    }
+
+    private async Task AnswerUnnecessaryCodeAsync(UnnecessaryCodeRequest request, CancellationToken cancellationToken)
+    {
+        UnnecessaryCodeOutcome outcome;
+        try
+        {
+            outcome = await _workspace.FindUnnecessaryCodeAsync(request.Path, request.Version, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            outcome = new UnnecessaryCodeOutcome.Failed(exception.Message);
+        }
+        output.Write(new UnnecessaryCodeResponse(request.RequestId, outcome));
+    }
+
+    private async Task AnswerDiagnosticsAsync(DiagnosticsRequest request, CancellationToken cancellationToken)
+    {
+        DiagnosticsOutcome outcome;
+        try
+        {
+            outcome = await _workspace.FindDiagnosticsAsync(request.Path, request.Version, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            outcome = new DiagnosticsOutcome.Failed(exception.Message);
+        }
+        output.Write(new DiagnosticsResponse(request.RequestId, outcome));
     }
 
     /// <summary>

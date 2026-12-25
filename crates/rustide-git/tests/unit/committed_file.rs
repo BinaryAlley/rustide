@@ -2,6 +2,8 @@
 
 use std::fs;
 
+use rustide_text::EncodingDetection;
+
 use crate::{
     RepositoryPath, RepositoryReader,
     committed_file::{parse_tree_entry, read, resolve_path},
@@ -30,7 +32,7 @@ fn read_when_a_file_has_an_ident_attribute_should_expand_it_as_a_checkout_does()
     let path = RepositoryPath::from_bytes(b"Id.idt".to_vec());
 
     // Act
-    let text = read(&program, &repository.folder(), &commit, &path).expect("the committed file is read");
+    let text = read(&program, &repository.folder(), &commit, (&path, EncodingDetection::default())).expect("the committed file is read");
 
     // Assert
     assert!(text.starts_with("$Id: "), "the filter expanded the keyword: {text:?}");
@@ -99,7 +101,7 @@ fn read_when_the_committed_file_has_a_byte_order_mark_should_return_the_decoded_
         let path = RepositoryPath::from_bytes(b"Note.txt".to_vec());
 
         // Act
-        let text = read(&repository.program(), &repository.folder(), &commit, &path).expect("the committed file is read");
+        let text = read(&repository.program(), &repository.folder(), &commit, (&path, EncodingDetection::default())).expect("the committed file is read");
 
         // Assert
         assert_eq!(text, "a\nb\n", "case: {case}");

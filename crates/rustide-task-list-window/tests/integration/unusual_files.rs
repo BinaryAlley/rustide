@@ -3,12 +3,14 @@
 
 use std::fs::OpenOptions;
 
+use rustide_text::TextEncoding;
+use rustide_user_interface::{DETECT_UTF8, SystemEncoding};
 use rustide_workspace::fixtures::SolutionOnDisk;
 use serde_json::json;
 
 use crate::{
     harbor::{drawn_rows, is_open_to_agents},
-    task_list_shell::{TaskListShell, text_in},
+    task_list_shell::{SHOW, TaskListShell, text_in},
 };
 
 /// One byte more than the largest file that is read, which has 64 MiB (TASKLIST-014).
@@ -54,6 +56,31 @@ fn show_when_a_file_is_in_utf16_with_a_byte_order_mark_should_list_its_tasks_as_
     assert_eq!(of_the_plain_file.first().map(String::as_str), Some("TODO: moor the boat"));
     assert_eq!(places, [of_the_plain_file.clone(), of_the_plain_file], "one task of each file, at the same place");
     assert_eq!(shell.entries_field("unreadFiles"), json!(0));
+}
+
+/// Covers ENCODING-020: a file in the code page of the system is read in it, and one whose encoding is found in another way after the user turned the
+/// detection off or on is read again, though nothing changed on the disk.
+#[test]
+fn show_when_files_are_in_the_code_page_should_read_them_as_the_editor_does() {
+    // Arrange
+    let mut files = SolutionOnDisk::new();
+    files.write("Shop/Depot/A.cs", b"// TODO: caf\xE9\n");
+    files.write("Shop/Depot/B.cs", b"// TODO: th\xC3\xA9\n");
+    files.add_project("Depot", &["Shop/Depot/A.cs", "Shop/Depot/B.cs"]);
+    let shell = TaskListShell::new(&files).expect("the shell can be set up");
+    shell.context.update(|app| SystemEncoding::set(app, TextEncoding::of_code_page(1252)));
+
+    // Act
+    shell.run(SHOW, &[]);
+    let detected = shell.descriptions();
+    shell.choose_setting(DETECT_UTF8.name, json!(false));
+    let of_the_system = shell.descriptions();
+    shell.choose_setting(DETECT_UTF8.name, json!(true));
+
+    // Assert
+    assert_eq!(detected, ["TODO: caf\u{e9}", "TODO: th\u{e9}"]);
+    assert_eq!(of_the_system, ["TODO: caf\u{e9}", "TODO: th\u{c3}\u{a9}"]);
+    assert_eq!((shell.descriptions(), shell.entries_field("unreadFiles")), (detected, json!(0)));
 }
 
 /// Covers TASKLIST-064 and TASKLIST-067: a file that is named through two links that lead to each other cannot be read, and where its path leads cannot be

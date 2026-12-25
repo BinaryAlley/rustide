@@ -139,6 +139,8 @@ pub(crate) enum EditAction {
     Paste,
     /// Inserts the argument `text` as typing does (EDITOR-064).
     InsertText,
+    /// Switches between inserting and overwriting (OVERWRITE-001).
+    ToggleOverwriteMode,
     /// Moves the selected lines up (EDITOR-105).
     MoveLinesUp,
     /// Moves the selected lines down.
@@ -253,7 +255,7 @@ const LINE_PARAMETERS: &[CommandParameter] = &[
 ];
 
 /// Every editor command: identifier, label, shortcut text and action.
-pub(crate) const EDITOR_COMMANDS: [(&str, &str, Option<&str>, EditorAction); 93] = [
+pub(crate) const EDITOR_COMMANDS: [(&str, &str, Option<&str>, EditorAction); 94] = [
     ("editor.caret-left", "Move Left", Some("Left Arrow"), EditorAction::Caret(CaretAction::Move(CaretTarget::Left))),
     ("editor.caret-right", "Move Right", Some("Right Arrow"), EditorAction::Caret(CaretAction::Move(CaretTarget::Right))),
     ("editor.caret-up", "Move Up", Some("Up Arrow"), EditorAction::Caret(CaretAction::Move(CaretTarget::Up))),
@@ -313,6 +315,7 @@ pub(crate) const EDITOR_COMMANDS: [(&str, &str, Option<&str>, EditorAction); 93]
     ("editor.zoom-400", "400 %", None, EditorAction::View(ViewAction::Zoom(400))),
     ("editor.set-zoom", "Set Zoom", None, EditorAction::View(ViewAction::SetZoom)),
     ("editor.insert-text", "Insert Text", None, EditorAction::Edit(EditAction::InsertText)),
+    ("edit.toggle-overwrite-mode", "Toggle Overwrite Mode", Some("Ins"), EditorAction::Edit(EditAction::ToggleOverwriteMode)),
     ("editor.set-selection", "Set Selection", None, EditorAction::Caret(CaretAction::SetSelection)),
     ("edit.insert-caret", "Add Caret", None, EditorAction::Caret(CaretAction::AddSelection)),
     ("editor.set-primary-selection", "Set Primary Selection", None, EditorAction::Caret(CaretAction::SetPrimarySelection)),

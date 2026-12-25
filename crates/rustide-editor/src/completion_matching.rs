@@ -75,7 +75,7 @@ fn same_ignoring_case(first: char, second: char) -> bool {
 /// Returns the indexes of the characters of `name` that start its words: the first letter or digit, an uppercase letter
 /// after a lowercase letter or a digit, an uppercase letter that starts a lowercase run after other uppercase letters
 /// (`R` in `IReadOnly`), and a letter or digit after any other character such as `_`.
-fn word_starts(name: &[char]) -> Vec<usize> {
+pub(crate) fn word_starts(name: &[char]) -> Vec<usize> {
     name.iter()
         .enumerate()
         .filter(|(index, current)| {
