@@ -1,5 +1,7 @@
 //! The [`ProcessStat`] type and the other readers of what Linux tells in the files of `/proc` and `/sys`.
 
+use std::time::Duration;
+
 /// The place of the state among the fields behind the name of the program in `/proc/<number>/stat`. The manual counts it as field 3.
 const STATE_PLACE: usize = 0;
 
@@ -46,6 +48,12 @@ pub(crate) fn parse_private_bytes(contents: &[u8]) -> Option<u64> {
     };
     // A system without swap space may leave its line out.
     kibibytes("RssAnon")?.checked_add(kibibytes("VmSwap").unwrap_or(0))?.checked_mul(1_024)
+}
+
+/// Returns when the system started, counted from 1970, as `/proc/stat` with these `contents` tells it, or `None` when it does not.
+pub(crate) fn parse_boot_time(contents: &[u8]) -> Option<Duration> {
+    let text = str::from_utf8(contents).ok()?;
+    text.lines().find_map(|line| line.strip_prefix("btime ")?.trim().parse().ok()).map(Duration::from_secs)
 }
 
 /// Returns how many processors the list `names` of the system has, such as 7 for "0-3,8,10-11", or `None` when it is no such list.

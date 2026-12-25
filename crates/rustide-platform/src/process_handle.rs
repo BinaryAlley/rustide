@@ -17,6 +17,8 @@ const NANOSECONDS_PER_UNIT: u64 = 100;
 /// The times of a process.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ProcessTimes {
+    /// When the process started, counted from the beginning of 1601.
+    pub(crate) created: Duration,
     /// How long its threads have run on processors.
     pub(crate) on_processors: Duration,
 }
@@ -35,7 +37,7 @@ impl ProcessTimes {
         if result == 0 {
             return Err(io::Error::last_os_error());
         }
-        Ok(Self { on_processors: duration_of(in_system).saturating_add(duration_of(in_program)) })
+        Ok(Self { created: duration_of(created), on_processors: duration_of(in_system).saturating_add(duration_of(in_program)) })
     }
 }
 

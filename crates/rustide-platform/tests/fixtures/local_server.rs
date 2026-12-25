@@ -4,17 +4,17 @@
 use std::{
     env, fs,
     os::unix::net::{UnixListener, UnixStream},
-    process,
 };
 #[cfg(windows)]
 use std::{
     fs::File,
     os::windows::io::{FromRawHandle as _, OwnedHandle},
-    process, ptr,
+    ptr,
 };
 use std::{
     io,
     path::{Path, PathBuf},
+    process,
 };
 
 #[cfg(windows)]
@@ -29,7 +29,6 @@ use windows_sys::Win32::{
 const PIPE_SIZE: u32 = 4_096;
 
 /// Something that a [`LocalConnection`](crate::LocalConnection) can connect to once: a named pipe on Windows and a socket in the temporary folder elsewhere.
-/// One test process has one at a time.
 #[derive(Debug)]
 pub struct LocalServer {
     /// Where it listens.
@@ -44,18 +43,18 @@ pub struct LocalServer {
 
 #[cfg(windows)]
 impl LocalServer {
-    /// Starts to listen.
+    /// Starts to listen under the name `name`.
     ///
     /// # Errors
     ///
     /// Returns the operating system's error when the pipe cannot be created.
     #[expect(unsafe_code, reason = "creating a named pipe is a call into kernel32, which Rust can only make as unsafe code")]
-    pub fn start() -> io::Result<Self> {
-        let path = PathBuf::from(format!(r"\\.\pipe\rustide-test-{}", process::id()));
-        let name: Vec<u16> = path.to_string_lossy().encode_utf16().chain([0]).collect();
+    pub fn start_called(name: &str) -> io::Result<Self> {
+        let path = PathBuf::from(format!(r"\\.\pipe\{name}"));
+        let path_units: Vec<u16> = path.to_string_lossy().encode_utf16().chain([0]).collect();
         let mode = PIPE_TYPE_BYTE | PIPE_REJECT_REMOTE_CLIENTS;
-        // SAFETY: `name` ends with a zero and lives during the call, and the security attributes may be null.
-        let pipe = unsafe { CreateNamedPipeW(name.as_ptr(), PIPE_ACCESS_DUPLEX, mode, 1, PIPE_SIZE, PIPE_SIZE, 0, ptr::null()) };
+        // SAFETY: `path_units` ends with a zero and lives during the call, and the security attributes may be null.
+        let pipe = unsafe { CreateNamedPipeW(path_units.as_ptr(), PIPE_ACCESS_DUPLEX, mode, 1, PIPE_SIZE, PIPE_SIZE, 0, ptr::null()) };
         if pipe == INVALID_HANDLE_VALUE {
             return Err(io::Error::last_os_error());
         }
@@ -76,13 +75,13 @@ impl LocalServer {
 
 #[cfg(unix)]
 impl LocalServer {
-    /// Starts to listen.
+    /// Starts to listen under the name `name`.
     ///
     /// # Errors
     ///
     /// Returns the operating system's error when the socket cannot be created.
-    pub fn start() -> io::Result<Self> {
-        let path = env::temp_dir().join(format!("rustide-test-{}", process::id()));
+    pub fn start_called(name: &str) -> io::Result<Self> {
+        let path = env::temp_dir().join(name);
         Ok(Self { listener: UnixListener::bind(&path)?, path })
     }
 
@@ -97,6 +96,15 @@ impl LocalServer {
 }
 
 impl LocalServer {
+    /// Starts to listen under the name of this process. One test process has one such server at a time.
+    ///
+    /// # Errors
+    ///
+    /// Returns the operating system's error when the pipe or the socket cannot be created.
+    pub fn start() -> io::Result<Self> {
+        Self::start_called(&format!("rustide-test-{}", process::id()))
+    }
+
     /// Returns where the server listens.
     pub fn path(&self) -> &Path {
         &self.path

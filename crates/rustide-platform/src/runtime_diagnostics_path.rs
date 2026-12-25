@@ -20,12 +20,16 @@ pub fn runtime_diagnostics_path(process_id: u32) -> Option<PathBuf> {
 /// Elsewhere than on Windows that is a socket in the temporary folder, which this looks through.
 #[cfg(unix)]
 pub fn runtime_diagnostics_path(process_id: u32) -> Option<PathBuf> {
-    use std::env;
-
-    let folder = env::var_os("TMPDIR").filter(|folder| !folder.is_empty()).map_or_else(|| PathBuf::from("/tmp"), PathBuf::from);
-    newest_socket(&folder, process_id)
+    newest_socket(&diagnostics_folder(), process_id)
 }
 
+/// Returns the folder in which .NET runtimes put their diagnostics sockets, as the documentation of the diagnostics protocol names it.
+#[cfg(unix)]
+pub(crate) fn diagnostics_folder() -> PathBuf {
+    use std::env;
+
+    env::var_os("TMPDIR").filter(|folder| !folder.is_empty()).map_or_else(|| PathBuf::from("/tmp"), PathBuf::from)
+}
 /// Returns the newest diagnostics socket in `folder` for the process with the number `process_id`. An older one was left by a process that had the same number
 /// and did not end by itself.
 #[cfg(any(unix, test))]

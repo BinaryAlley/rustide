@@ -1,6 +1,8 @@
 //! Unit tests for [`ProcessStat`] and the other readers of the files in `/proc` and `/sys`.
 
-use crate::process_meter::process_files::{ProcessStat, parse_private_bytes, parse_processor_list, parse_stat};
+use std::time::Duration;
+
+use crate::process_meter::process_files::{ProcessStat, parse_boot_time, parse_private_bytes, parse_processor_list, parse_stat};
 
 /// A file `/proc/<number>/stat`, with a program name that tries to look like the fields behind it.
 const STAT: &str = "4242 (a) S 1 (b) R 1 4242 4242 0 -1 4194304 1500 0 3 0 250 40 0 0 20 0 12 0 987654 274877906944 9000 18446744073709551615 1 1 0 0 0 0";
@@ -85,5 +87,25 @@ fn parse_processor_list_when_called_should_count_the_processors() {
 
         // Assert
         assert_eq!(count, expected, "list: {list:?}");
+    }
+}
+
+#[test]
+fn parse_boot_time_when_called_should_read_the_line_with_that_name() {
+    // Arrange
+    let cases: [(&str, &[u8], Option<Duration>); 5] = [
+        ("whole file", b"cpu  1 2 3\nctxt 9\nbtime 1700000000\nprocesses 5\n", Some(Duration::from_secs(1_700_000_000))),
+        ("no such line", b"cpu  1 2 3\n", None),
+        ("another name", b"xbtime 17\nbtimes 18\n", None),
+        ("no number", b"btime soon\n", None),
+        ("not UTF-8", b"btime \xFF\n", None),
+    ];
+
+    for (case, contents, expected) in cases {
+        // Act
+        let time = parse_boot_time(contents);
+
+        // Assert
+        assert_eq!(time, expected, "case: {case}");
     }
 }
