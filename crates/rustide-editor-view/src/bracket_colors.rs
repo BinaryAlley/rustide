@@ -2,13 +2,13 @@
 
 use std::ops::Range;
 
-use rustide_editor::{BracketLevel, EditorModel, shown_characters};
-use rustide_text::LineIndex;
+use rustide_editor::{BracketLevel, EditorModel, shown_characters_from};
+use rustide_text::{ByteOffset, LineIndex};
 use rustide_theme::{ThemeColor, ThemeColors};
 
 use crate::{
     EditorView,
-    editor_frame::{EditorFrame, Viewport},
+    editor_frame::{EditorFrame, FrameRow, Viewport},
     editor_geometry::EditorGeometry,
     followed_settings::EditorSwitch,
 };
@@ -36,24 +36,33 @@ impl EditorView {
     }
 }
 
-/// Does what [`EditorView::bracket_colors`] does while the setting is on. Only the lines in the frame are looked at (BRACKET-031).
+/// Does what [`EditorView::bracket_colors`] does while the setting is on. Only the characters in the frame are looked at (BRACKET-031).
 fn colored_columns(model: &EditorModel, frame: &EditorFrame, column_count: usize, colors: &ThemeColors) -> Vec<(usize, Range<usize>, ThemeColor)> {
     // The name of a collapsed region stands in the place of its line, whose text is not drawn then.
-    let rows: Vec<_> = frame.rows.iter().filter(|row| !row.text.is_empty()).map(|row| (row, LineIndex::new(row.number.saturating_sub(1)))).collect();
-    let lines: Vec<LineIndex> = rows.iter().map(|(_, line)| *line).collect();
-    let levels = model.brackets().levels_on(&lines);
+    let rows: Vec<_> = frame.rows.iter().filter(|row| !row.text.is_empty()).filter_map(|row| Some((row, row.first_character?))).collect();
+    // Every column has one character at most, which has four bytes at most.
+    let most_bytes = column_count.saturating_add(1).saturating_mul(4);
+    let line_of = |row: &FrameRow| LineIndex::new(row.number.saturating_sub(1));
+    let parts: Vec<_> = rows.iter().map(|(row, (offset, _))| (line_of(row), *offset..offset.saturating_add(most_bytes))).collect();
+    let levels = model.brackets().levels_on(&parts);
     let mut remaining = levels.as_slice();
     let snapshot = model.snapshot();
     let mut colored = Vec::new();
-    for (row, line) in rows {
+    for (row, (first_offset, first_column)) in rows {
+        let line = line_of(row);
         let (of_line, others) = remaining.split_at(remaining.partition_point(|bracket| bracket.line <= line));
         remaining = others;
-        if of_line.is_empty() {
-            continue;
-        }
-        let text = snapshot.line_text(line).unwrap_or_default();
+        let (Some(start), Some(end), false) = (snapshot.line_start(line), snapshot.line_end(line), of_line.is_empty()) else { continue };
+        let mut offset = first_offset;
+        let characters = snapshot.chars_after(ByteOffset::new(start.get().saturating_add(first_offset))).map(move |character| {
+            let place = offset;
+            offset = offset.saturating_add(character.len_utf8());
+            (place, character)
+        });
+        let in_line = characters.take_while(|(place, _)| start.get().saturating_add(*place) < end.get());
+        let columns = row.first_column..row.first_column.saturating_add(column_count);
         let mut brackets = of_line.iter().peekable();
-        for character in shown_characters(&text, row.first_column..row.first_column.saturating_add(column_count), model.settings().column_layout()) {
+        for character in shown_characters_from(in_line, first_column, columns, model.settings().column_layout()) {
             while brackets.next_if(|bracket| bracket.offset < character.offset).is_some() {}
             if let Some(color) = brackets.next_if(|bracket| bracket.offset == character.offset).and_then(|bracket| color_of(bracket, colors)) {
                 colored.push((row.number, character.column..character.column.saturating_add(character.count), color));

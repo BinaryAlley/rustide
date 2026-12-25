@@ -2,6 +2,7 @@
 //! folding, indentation, the automatic closing of brackets and quotes, and the completion list's filtering and
 //! selection.
 
+mod block_brackets;
 mod brace_indentation_provider;
 mod brace_structure_provider;
 mod bracket_block;
@@ -129,6 +130,6 @@ pub use text_to_change::{PreparedChange, TextToChange};
 pub use typing_mode::TypingMode;
 pub use typing_over_selection::TypingOverSelection;
 pub use versioned_span::VersionedSpan;
-pub use visual_columns::{next_column, offset_at_column, shown_characters, text_columns};
+pub use visual_columns::{next_column, offset_at_column, shown_characters, shown_characters_from, text_columns};
 pub use word_lengths::{word_length_after, word_length_before, word_lengths_around};
 pub use zoom_level::ZoomLevel;

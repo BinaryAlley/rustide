@@ -2,7 +2,7 @@
 
 use crate::{
     ColumnLayout, InvisibleCharacters, ShownCharacter,
-    visual_columns::{next_column, offset_at_column, shown_characters, text_columns},
+    visual_columns::{next_column, offset_at_column, shown_characters, shown_characters_from, text_columns},
 };
 
 #[test]
@@ -75,4 +75,22 @@ fn shown_characters_when_columns_start_inside_a_tab_should_show_the_rest_of_it()
         ShownCharacter { offset: 3, column: 5, glyph: '\u{fffd}', count: 1 },
     ];
     assert_eq!(shown, expected);
+}
+
+/// Covers BRACKET-031: what is shown of a line is the same when only the characters from a place on are given, with the column of that place.
+#[test]
+fn shown_characters_from_when_the_line_begins_before_should_show_what_the_whole_line_does() {
+    // Arrange
+    let text = "\ta\u{e9}\tb(c)\u{1}d";
+    let layout = ColumnLayout::from(4);
+
+    for (skipped, columns) in [(0, 0..20), (1, 4..20), (3, 6..9), (4, 8..11), (6, 10..10)] {
+        // Act
+        let from = text.char_indices().skip(skipped);
+        let first_column = text_columns(&text.chars().take(skipped).collect::<String>(), layout);
+        let shown: Vec<ShownCharacter> = shown_characters_from(from, first_column, columns.clone(), layout).collect();
+
+        // Assert
+        assert_eq!(shown, shown_characters(text, columns, layout).collect::<Vec<_>>(), "{skipped} characters left out");
+    }
 }

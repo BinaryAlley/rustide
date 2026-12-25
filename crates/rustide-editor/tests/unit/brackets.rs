@@ -1,10 +1,12 @@
 //! Unit tests for [`Brackets`](crate::Brackets).
 
+use std::ops::Range;
+
 use proptest::{collection, prelude::*, sample};
 use rustide_syntax::{Classification, ClassificationUpdate, ClassifiedSpan};
 use rustide_text::{ByteOffset, LineEnding, LineIndex, TextEdit};
 
-use crate::{EditorModel, EditorSettings};
+use crate::{EditorModel, EditorSettings, Selection};
 
 /// The brackets in the order of their kinds, the opening one of each first.
 const BRACKETS: &str = "()[]{}<>";
@@ -59,8 +61,8 @@ fn pairs_of(text: &str) -> Vec<(usize, usize)> {
 
 /// Returns the brackets with a level on `lines` of `editor`, each as its line, its place there and its level.
 fn levels_on(editor: &EditorModel, lines: &[usize]) -> Vec<(usize, usize, usize)> {
-    let lines: Vec<LineIndex> = lines.iter().copied().map(LineIndex::new).collect();
-    editor.brackets().levels_on(&lines).into_iter().map(|bracket| (bracket.line.get(), bracket.offset, bracket.level)).collect()
+    let whole_lines: Vec<(LineIndex, Range<usize>)> = lines.iter().map(|line| (LineIndex::new(*line), 0..usize::MAX)).collect();
+    editor.brackets().levels_on(&whole_lines).into_iter().map(|bracket| (bracket.line.get(), bracket.offset, bracket.level)).collect()
 }
 
 /// Returns the brackets with a level in the whole of `text`, as [`levels_on`] does, by counting the pairs around each.
@@ -264,4 +266,120 @@ proptest! {
         // Assert
         check_all_places(&editor);
     }
+}
+
+/// Returns a line of more than a million characters with brackets inside each other and beside each other.
+fn very_long_line() -> String {
+    format!("{{{}}}", "f(a[0], (b)); ".repeat(80_000))
+}
+
+/// Returns the brackets with a level at the bytes `offsets` of the first line of `editor`, each as its place and its level.
+fn levels_in_line(editor: &EditorModel, offsets: Range<usize>) -> Vec<(usize, usize)> {
+    let levels = editor.brackets().levels_on(&[(LineIndex::new(0), offsets.clone())]);
+    levels.into_iter().map(|bracket| (bracket.offset, bracket.level)).filter(|(offset, _)| offsets.contains(offset)).collect()
+}
+
+/// Returns `editor` after the brackets were found in the background.
+fn with_found_brackets(editor: &EditorModel) {
+    if let Some(classification) = editor.brackets_to_find() {
+        classification.find_brackets();
+    }
+}
+
+/// Covers BRACKET-020 and BRACKET-031: a part of a line has the levels that it has in the whole text.
+#[test]
+fn levels_on_when_only_a_part_of_a_line_is_asked_for_should_give_what_it_has_in_the_whole_text() {
+    // Arrange
+    let line = format!("{{{}{}]", "([<>)] ".repeat(60), "(".repeat(150));
+    let text = format!("({line}\n)");
+    let editor = document(&text);
+    let whole: Vec<(usize, usize)> = levels_of(&text).into_iter().filter(|(line, ..)| *line == 0).map(|(_, offset, level)| (offset, level)).collect();
+
+    for offsets in [0..text.len(), 0..1, 100..101, 63..190, 400..600, 500..usize::MAX, 9..9, 10_000..10_001] {
+        // Act
+        let levels = levels_in_line(&editor, offsets.clone());
+
+        // Assert
+        let expected: Vec<(usize, usize)> = whole.iter().copied().filter(|(offset, _)| offsets.contains(offset)).collect();
+        assert_eq!(levels, expected, "bytes {offsets:?}");
+    }
+}
+
+/// Covers BRACKET-031: the brackets of a very long line are not looked for when they are asked for, but in the background, and the document has them then.
+#[test]
+fn levels_on_when_a_line_is_very_long_should_wait_for_the_background() {
+    // Arrange
+    let text = very_long_line();
+    let editor = document(&text);
+    let at_first = (levels_in_line(&editor, 0..100), pair_at(&editor, 0), editor.brackets_to_find().is_some());
+
+    // Act
+    with_found_brackets(&editor);
+
+    // Assert
+    assert_eq!(at_first, (Vec::new(), None, true));
+    let middle = 1 + 14 * 40_000;
+    assert_eq!(
+        levels_in_line(&editor, middle..middle + 14),
+        [(1, 1), (3, 2), (5, 2), (8, 2), (10, 2), (11, 1)].map(|(offset, level)| (middle + offset, level))
+    );
+    assert_eq!((pair_at(&editor, 0), pair_at(&editor, middle + 1)), (Some((0, text.len() - 1)), Some((middle + 1, middle + 11))));
+    assert!(editor.brackets_to_find().is_none(), "all are found");
+}
+
+/// Covers BRACKET-031: while a very long line is typed in, the brackets keep what was found before, where they are now.
+#[test]
+fn levels_on_when_a_very_long_line_is_edited_should_keep_the_levels_until_the_brackets_are_found_again() {
+    // Arrange
+    let text = very_long_line();
+    let mut editor = document(&text);
+    with_found_brackets(&editor);
+    let middle = 1 + 14 * 40_000;
+    editor.set_selection(Selection::caret(ByteOffset::new(middle)));
+
+    // Act: a letter is typed, then the inner pair behind it is deleted.
+    editor.insert_text("x").expect("the letter can be typed");
+    let typed = (levels_in_line(&editor, middle..middle + 15), pair_at(&editor, 0), pair_at(&editor, middle + 2));
+    let deletion = vec![TextEdit::new(ByteOffset::new(middle + 4)..ByteOffset::new(middle + 7), String::new())];
+    editor.replace_text(deletion, None).expect("the edit applies");
+    let deleted = levels_in_line(&editor, middle..middle + 12);
+
+    // Assert
+    let expected = [(2, 1), (4, 2), (6, 2), (9, 2), (11, 2), (12, 1)].map(|(offset, level)| (middle + offset, level));
+    assert_eq!(typed, (expected.to_vec(), Some((0, text.len())), Some((middle + 2, middle + 12))));
+    assert_eq!(deleted, [(2, 1), (6, 2), (8, 2), (9, 1)].map(|(offset, level)| (middle + offset, level)));
+    assert!(editor.brackets_to_find().is_some(), "they are looked for again");
+}
+
+/// Covers BRACKET-031: an update of the colors of a very long line leaves its levels as they are until the brackets are found again.
+#[test]
+fn levels_on_when_a_very_long_line_is_classified_again_should_keep_the_levels_meanwhile() {
+    // Arrange
+    let mut editor = document(&very_long_line());
+    with_found_brackets(&editor);
+    let before = levels_in_line(&editor, 0..100);
+
+    // Act
+    color(&mut editor);
+
+    // Assert
+    assert!(!before.is_empty());
+    assert_eq!((levels_in_line(&editor, 0..100), editor.brackets_to_find().is_some()), (before, true));
+}
+
+/// Covers BRACKET-031: a line break in a very long line makes other lines, whose brackets are only known when they were found.
+#[test]
+fn levels_on_when_a_very_long_line_is_broken_should_wait_for_the_background() {
+    // Arrange
+    let mut editor = document(&very_long_line());
+    with_found_brackets(&editor);
+    editor.set_selection(Selection::caret(ByteOffset::new(15)));
+
+    // Act
+    editor.replace_text(vec![TextEdit::new(ByteOffset::new(15)..ByteOffset::new(15), "\n".to_owned())], None).expect("the edit applies");
+    let at_first = levels_in_line(&editor, 0..15);
+    with_found_brackets(&editor);
+
+    // Assert
+    assert_eq!((at_first.len(), levels_in_line(&editor, 0..15).len()), (0, 7));
 }

@@ -32,6 +32,12 @@ impl ClassificationToUpdate {
         self.map.find_brackets(&self.buffer.snapshot());
         UpdatedClassification { map: self.map, version: self.buffer.version(), classified_version: version }
     }
+
+    /// Finds the brackets of the text where they are not known yet (BRACKET-031). The document that this was taken from has them at once, as far as it was not
+    /// edited meanwhile. This takes time in proportion to the text where they are not known.
+    pub fn find_brackets(mut self) {
+        self.map.find_brackets(&self.buffer.snapshot());
+    }
 }
 
 /// Classifications that an update was worked into, for [`crate::EditorModel::put_classification`].

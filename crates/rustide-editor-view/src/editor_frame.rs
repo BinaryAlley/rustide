@@ -66,6 +66,9 @@ pub(crate) struct FrameRow {
     pub(crate) text_left: f32,
     /// The column of the line at which the visible text starts.
     pub(crate) first_column: usize,
+    /// The byte of the line and the column at which the visible text goes on that is not the rest of a placeholder; `None` when there is no such text. What
+    /// looks at the visible characters begins there, and not at the start of the line.
+    pub(crate) first_character: Option<(usize, usize)>,
     /// Whether a character of the line is drawn as a placeholder in it (INVISCHAR-011).
     pub(crate) has_placeholders: bool,
     /// The box that stands for the hidden text, when the row is a collapsed region (EDITOR-016).
@@ -206,7 +209,7 @@ impl EditorFrame {
         let text = snapshot.line_text(line).unwrap_or_default();
         let first_column = to_count(viewport.scroll_left.floor());
         let shown = ShownColumns { first: first_column, count: geometry.columns_in(viewport.width).saturating_add(2), layout };
-        let VisibleText { text: visible, first_column: visible_start, runs, has_placeholders } =
+        let VisibleText { text: visible, first_column: visible_start, first_character, runs, has_placeholders } =
             visible_columns(&text, &model.colored_spans_on_line(line), shown);
         let collapsed = collapsed_region_at(model.outlining(), snapshot, line, layout);
         let collapsed_box = collapsed.as_ref().map(|(_, replacement)| CollapsedBox {
@@ -246,6 +249,7 @@ impl EditorFrame {
             runs,
             text_left: geometry.x_of_column(to_float(visible_start), viewport.scroll_left),
             first_column: visible_start,
+            first_character,
             has_placeholders,
             collapsed_box,
         });
@@ -493,6 +497,8 @@ struct VisibleText {
     text: String,
     /// The column at which it starts.
     first_column: usize,
+    /// The byte and the column of the first character that is not drawn as a placeholder, of which only the rest may be shown.
+    first_character: Option<(usize, usize)>,
     /// Its classified runs, in order, together covering all of it.
     runs: Vec<ClassifiedRun>,
     /// Whether a placeholder is in it.
@@ -507,12 +513,17 @@ fn visible_columns(text: &str, spans: &[ClassifiedSpan], shown: ShownColumns) ->
     let mut runs: Vec<ClassifiedRun> = Vec::new();
     let mut remaining_spans = spans.iter().peekable();
     let mut start = None;
+    let mut first_character = None;
     let mut has_placeholders = false;
     for ShownCharacter { offset, column, glyph, count } in shown_characters(text, shown.first..shown.first.saturating_add(shown.count), shown.layout) {
         start.get_or_insert(column);
         visible.extend(iter::repeat_n(glyph, count));
         // Only the letters of a code stand for a character of another kind than they are.
-        has_placeholders |= glyph.is_ascii() && text.as_bytes().get(offset).is_some_and(|byte| !byte.is_ascii());
+        if glyph.is_ascii() && text.as_bytes().get(offset).is_some_and(|byte| !byte.is_ascii()) {
+            has_placeholders = true;
+        } else {
+            first_character.get_or_insert((offset, column));
+        }
         while remaining_spans.next_if(|span| span.range.end.get() <= offset).is_some() {}
         let classification = remaining_spans.peek().filter(|span| span.range.start.get() <= offset).map(|span| span.classification);
         let length = glyph.len_utf8().saturating_mul(count);
@@ -521,7 +532,7 @@ fn visible_columns(text: &str, spans: &[ClassifiedSpan], shown: ShownColumns) ->
             Some(_) | None => runs.push(ClassifiedRun { length, classification }),
         }
     }
-    VisibleText { text: visible, first_column: start.unwrap_or(shown.first), runs, has_placeholders }
+    VisibleText { text: visible, first_column: start.unwrap_or(shown.first), first_character, runs, has_placeholders }
 }
 
 #[cfg(test)]

@@ -3,7 +3,8 @@
 use std::{fs, ops::Range, sync::Arc};
 
 use gpui::{Entity, TestAppContext};
-use rustide_editor::{EditorModel, EditorSettings, InvisibleCharacters, StructureKind, StructureRegion, TextMarks, ZoomLevel};
+use rustide_commands::CommandArguments;
+use rustide_editor::{EditorModel, EditorSettings, InvisibleCharacters, Selection, StructureKind, StructureRegion, TextMarks, ZoomLevel};
 use rustide_syntax::{Classification, ClassificationUpdate, ClassifiedSpan, fixtures::FakeClassifier};
 use rustide_text::{ByteOffset, LineEnding, LineIndex};
 use rustide_theme::{Theme, ThemeColor};
@@ -12,6 +13,7 @@ use rustide_user_interface::{ActiveTheme, SettingsRegistry, StatusMessage, TextM
 use super::colored_columns;
 use crate::{
     EditorView, LanguageSupport,
+    editor_commands::{EditAction, EditorAction},
     editor_frame::{EditorFrame, Viewport},
     editor_geometry::{EditorGeometry, InheritanceMarginPlace},
     followed_settings::BRACE_PAIR_COLORIZATION,
@@ -105,9 +107,18 @@ fn colored_columns_when_a_placeholder_is_before_the_brackets_should_color_them_w
 ///
 /// Returns why the file could not be written.
 fn open(context: &TestAppContext) -> Result<Entity<EditorView>, String> {
+    open_text(context, "()")
+}
+
+/// Does what [`open`] does with a file with `text`.
+///
+/// # Errors
+///
+/// Returns why the file could not be written.
+fn open_text(context: &TestAppContext, text: &str) -> Result<Entity<EditorView>, String> {
     let folder = tempfile::tempdir().map_err(|error| error.to_string())?;
     let path = folder.path().join("Shelf.cs");
-    fs::write(&path, "()").map_err(|error| error.to_string())?;
+    fs::write(&path, text).map_err(|error| error.to_string())?;
     let classifier = FakeClassifier::default();
     classifier.classify_word("(", Classification::PUNCTUATION);
     classifier.classify_word(")", Classification::PUNCTUATION);
@@ -195,4 +206,50 @@ fn text_colors_when_a_mark_with_a_text_color_is_on_a_bracket_should_give_that_of
     let colors = Theme::dark().colors;
     let [level, ..] = colors.bracket_levels;
     assert_eq!(text_colors(&editor, &context), [(0..1, level), (1..2, level), (0..1, colors.not_implemented_text)]);
+}
+
+/// Covers BRACKET-031: far to the right in a very long line, behind characters of other widths, the colors are on the brackets once these were found in the
+/// background, and typing before them moves the colors along at once.
+#[test]
+fn colored_columns_when_a_very_long_line_is_scrolled_should_color_what_is_in_view() {
+    // Arrange
+    let mut model = document(&format!("\t\u{e9}{}", "f(a[0]); ".repeat(100_000)));
+    let at_first = colored(&model, 90_003.0);
+    if let Some(classification) = model.brackets_to_find() {
+        classification.find_brackets();
+    }
+
+    // Act
+    let found = colored(&model, 90_003.0);
+    model.set_selection(Selection::caret(ByteOffset::new(3)));
+    model.insert_text("xy").expect("the letters can be typed");
+    let typed = colored(&model, 90_005.0);
+
+    // Assert: the tab and the letter take five columns.
+    assert_eq!(at_first, []);
+    assert!(found.starts_with(&[(1, 90_006..90_007, 0), (1, 90_008..90_009, 1), (1, 90_010..90_011, 1), (1, 90_011..90_012, 0)]), "{found:?}");
+    let moved: Vec<Colored> = found.into_iter().map(|(line, columns, color)| (line, columns.start + 2..columns.end + 2, color)).collect();
+    assert_eq!(typed, moved);
+}
+
+/// Covers BRACKET-031: when a very long line is opened, its brackets are found in the background, and after a letter was typed they are found again.
+#[test]
+fn classify_when_a_line_is_very_long_should_find_its_brackets_in_the_background() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let editor = open_text(&context, &"()".repeat(200_000)).expect("the file opens");
+    let is_found = |context: &TestAppContext| editor.read_with(context, |view, _| view.model().is_some_and(|model| model.brackets_to_find().is_none()));
+    let at_first = is_found(&context);
+
+    // Act
+    editor
+        .update(&mut context, |view, view_context| {
+            view.run_action(EditorAction::Edit(EditAction::InsertText), &CommandArguments::default().with("text", "x"), view_context)
+        })
+        .expect("the letter can be typed");
+    let when_typed = is_found(&context);
+    context.run_until_parked();
+
+    // Assert
+    assert_eq!((at_first, when_typed, is_found(&context)), (true, false, true));
 }

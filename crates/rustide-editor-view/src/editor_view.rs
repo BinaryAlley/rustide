@@ -1016,11 +1016,10 @@ impl EditorView {
         let executor = context.background_executor().clone();
         let task = context.spawn(async move |view, task_context| {
             let update = executor.spawn(async move { document.lock().classify(&snapshot, change) }).await;
-            let update = work_in_if_large(&view, update, version, task_context).await;
+            if let Some(small_update) = work_in_if_large(&view, update, version, task_context).await {
+                work_in_small(&view, small_update, version, task_context).await;
+            }
             let applied = view.update(task_context, |this, update_context| {
-                if let Some((open, small_update)) = this.model_mut().ok().zip(update) {
-                    open.apply_classification_update(small_update, version);
-                }
                 let should_rerun = this.classification.as_mut().is_some_and(|finished| {
                     finished.classified_version = Some(version);
                     finished.task = None;
@@ -2065,6 +2064,21 @@ async fn work_in_if_large(
             task_context.background_spawn(async move { drop(shared) }).detach();
             return None;
         }
+    }
+}
+
+/// Works `update`, worked out for the text at `version` of the document in `view`, into its classifications at once, and lets the brackets of very long lines
+/// beside it be found in the background (BRACKET-031).
+async fn work_in_small(view: &WeakEntity<EditorView>, update: ClassificationUpdate, version: TextVersion, task_context: &mut AsyncApp) {
+    let to_find = view.update(task_context, |this, context| {
+        let model = this.model_mut().ok()?;
+        model.apply_classification_update(update, version);
+        let to_find = model.brackets_to_find();
+        context.notify();
+        to_find
+    });
+    if let Some(classification) = to_find.ok().flatten() {
+        task_context.background_spawn(async move { classification.find_brackets() }).await;
     }
 }
 

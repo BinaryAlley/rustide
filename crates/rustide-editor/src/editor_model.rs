@@ -1247,6 +1247,12 @@ impl EditorModel {
         ClassificationToUpdate::new(self.followers.classifications.clone(), self.buffer.clone())
     }
 
+    /// Returns the classifications for finding the brackets of very long lines on a background thread, with [`ClassificationToUpdate::find_brackets`], or
+    /// `None` when there are none to find (BRACKET-031).
+    pub fn brackets_to_find(&self) -> Option<ClassificationToUpdate> {
+        self.followers.classifications.has_brackets_to_find(&self.buffer.snapshot()).then(|| self.classification_to_update())
+    }
+
     /// Takes `updated` over and returns the classifications from before, for dropping them on a background thread, or returns `None` and takes nothing when the
     /// text was edited since [`Self::classification_to_update`].
     pub fn put_classification(&mut self, updated: UpdatedClassification) -> Option<ClassificationMap> {

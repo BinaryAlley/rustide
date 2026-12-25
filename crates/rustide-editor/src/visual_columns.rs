@@ -44,9 +44,20 @@ pub fn offset_at_column(text: &str, column: usize, layout: impl Into<ColumnLayou
 /// which only those in `columns` count. A character that has a placeholder in `layout` is shown as the letters of that, each at the byte of the character. What
 /// comes after these columns is not looked at.
 pub fn shown_characters(text: &str, columns: Range<usize>, layout: impl Into<ColumnLayout>) -> impl Iterator<Item = ShownCharacter> {
+    shown_characters_from(text.char_indices(), 0, columns, layout)
+}
+
+/// Does what [`shown_characters`] does for `characters` of a line, each with its byte in it, of which the first is drawn at `first_column`. So a part of a long
+/// line can be shown without looking at what is before it.
+pub fn shown_characters_from(
+    characters: impl IntoIterator<Item = (usize, char)>,
+    first_column: usize,
+    columns: Range<usize>,
+    layout: impl Into<ColumnLayout>,
+) -> impl Iterator<Item = ShownCharacter> {
     let layout = layout.into();
-    let mut column = 0_usize;
-    let placed = text.char_indices().map(move |(offset, character)| {
+    let mut column = first_column;
+    let placed = characters.into_iter().map(move |(offset, character)| {
         let start = column;
         column = next_column(column, character, layout);
         (offset, character, start..column)

@@ -10,11 +10,15 @@ use rustide_text::{ByteOffset, LineIndex, TextEdit, TextSnapshot, TextVersion};
 
 use crate::{
     VersionedSpan,
+    block_brackets::{BlockBrackets, EarlierBrackets, LineEdit},
     bracket_block::BracketBlock,
     colored_spans::colored_spans,
     line_blocks::{LineBlock, replace_lines},
     names_in_edits::follow_by_meaning,
 };
+
+/// The most bytes of text a block has whose brackets are looked for when they are needed. Those of more text are looked for in the background (BRACKET-031).
+const MOST_TEXT_SEARCHED_AT_ONCE: usize = 128 * 1024;
 
 /// The classified spans of a document's text, which the editor colors it by.
 ///
@@ -69,7 +73,10 @@ impl ClassificationMap {
                 keep_versions(&mut line.spans, &known.spans);
             }
         }
+        let blocks = self.block_of_line(lines.start)..self.block_of_line(lines.end.saturating_sub(1)).saturating_add(1);
+        let kept = blocks.filter_map(|index| self.kept_brackets(index, snapshot)).collect();
         self.replace([(lines, rebuilt)]);
+        self.keep_brackets(kept, snapshot);
     }
 
     /// Moves the classifications along with `edits`, which turned the text `before` into the text `after`; the edits'
@@ -104,22 +111,86 @@ impl ClassificationMap {
         self.starts.partition_point(|start| *start <= line).saturating_sub(1)
     }
 
-    /// Returns the first line of the block with the index `index`, and its brackets, or `None` when there is no such block. `snapshot` is the text the map
-    /// describes. The brackets of a block are looked for once, when they are needed first; an edit makes new blocks of the lines it touches.
-    pub(crate) fn brackets_of_block(&self, index: usize, snapshot: &TextSnapshot) -> Option<(usize, &BracketBlock)> {
+    /// Returns the brackets of the block with the index `index`, or `None` when there is no such block or they are not known yet. `snapshot` is the text the
+    /// map describes. The brackets of a block are looked for once, when they are needed first; an edit makes new blocks of the lines it touches. In a block
+    /// with much text, only [`ClassificationMap::find_brackets`] looks for them, and until then they are those from before the last edits.
+    pub(crate) fn brackets_of_block(&self, index: usize, snapshot: &TextSnapshot) -> Option<BlockBrackets<'_>> {
         let (block, first_line) = (self.blocks.get(index)?, *self.starts.get(index)?);
-        Some((first_line, block.brackets.get_or_init(|| BracketBlock::new(&block.lines, first_line, snapshot))))
+        if block.brackets.get().is_none() && self.has_much_text(index, snapshot) {
+            return block.earlier.as_ref().map(|earlier| earlier.brackets_from(first_line));
+        }
+        Some(BlockBrackets { first_line, found: block.found_brackets(first_line, snapshot), edits: &[] })
     }
 
-    /// Returns how many lines the block with the index `index` has.
-    pub(crate) fn line_count_of_block(&self, index: usize) -> usize {
-        self.blocks.get(index).map_or(0, |block| block.lines.len())
+    /// Looks for the brackets in all blocks where this was not done yet, for a background thread to do so when these are many. Copies of the map have them then
+    /// too, as far as they share the blocks.
+    pub(crate) fn find_brackets(&mut self, snapshot: &TextSnapshot) {
+        for (block, first_line) in self.blocks.iter_mut().zip(&self.starts) {
+            block.found_brackets(*first_line, snapshot);
+            if let Some(own) = Arc::get_mut(block) {
+                own.earlier = None;
+            }
+        }
     }
 
-    /// Looks for the brackets in all blocks where this was not done yet, for a background thread to do so when these are many.
-    pub(crate) fn find_brackets(&self, snapshot: &TextSnapshot) {
-        for index in 0..self.block_count() {
-            self.brackets_of_block(index, snapshot);
+    /// Returns whether there are blocks whose brackets only [`ClassificationMap::find_brackets`] looks for, and it did not yet.
+    pub(crate) fn has_brackets_to_find(&self, snapshot: &TextSnapshot) -> bool {
+        self.blocks.iter().enumerate().any(|(index, block)| block.brackets.get().is_none() && self.has_much_text(index, snapshot))
+    }
+
+    /// Returns whether the block with the index `index` has too much text of `snapshot` to look for its brackets at once.
+    fn has_much_text(&self, index: usize, snapshot: &TextSnapshot) -> bool {
+        let (Some(first_line), Some(block)) = (self.starts.get(index), self.blocks.get(index)) else { return false };
+        let start_of = |line: usize| snapshot.line_start(LineIndex::new(line)).unwrap_or_else(|| snapshot.length()).get();
+        start_of(first_line.saturating_add(block.lines.len())).saturating_sub(start_of(*first_line)) > MOST_TEXT_SEARCHED_AT_ONCE
+    }
+
+    /// Returns what is known of the brackets of the block with the index `index`, to keep it for the block that comes in its place, when the block has much
+    /// text.
+    fn kept_brackets(&self, index: usize, snapshot: &TextSnapshot) -> Option<KeptBrackets> {
+        let (block, first_line) = (self.blocks.get(index)?, *self.starts.get(index)?);
+        if !self.has_much_text(index, snapshot) {
+            return None;
+        }
+        let brackets = block.brackets.get().map(|found| EarlierBrackets::new(Arc::clone(found))).or_else(|| block.earlier.clone())?;
+        Some(KeptBrackets { index, first_line, line_count: block.lines.len(), brackets })
+    }
+
+    /// Returns what is known of the brackets of the blocks with much text that `edits` reach, which turn `before` into `after`, moved along with them. There is
+    /// nothing for edits that change which lines there are: what they touch has no brackets until the next update.
+    fn brackets_moved_by(&self, edits: &[TextEdit], before: &TextSnapshot, after: &TextSnapshot) -> Vec<KeptBrackets> {
+        let is_in_line = |edit: &TextEdit| before.line_of(edit.range.start) == before.line_of(edit.range.end) && !edit.text.contains(['\n', '\r']);
+        if before.line_count() != after.line_count() || !edits.iter().all(is_in_line) {
+            return Vec::new();
+        }
+        let mut kept: Vec<KeptBrackets> = Vec::new();
+        // From the last edit to the first, the text before each is still as it was when its place was given.
+        for edit in edits.iter().rev() {
+            let line = before.line_of(edit.range.start);
+            let index = self.block_of_line(line.get());
+            if kept.last().is_none_or(|last| last.index != index) {
+                let Some(brackets) = self.kept_brackets(index, before) else { continue };
+                kept.push(brackets);
+            }
+            let line_start = before.line_start(line).unwrap_or_default().get();
+            let in_line = |offset: ByteOffset| offset.get().saturating_sub(line_start);
+            if let Some(last) = kept.last_mut() {
+                let range = in_line(edit.range.start)..in_line(edit.range.end);
+                last.brackets.follow(LineEdit { line: line.get().saturating_sub(last.first_line), range, inserted: edit.text.len() });
+            }
+        }
+        kept
+    }
+
+    /// Gives the blocks that came in the place of others with much text what was `kept` of the brackets of these, where they have the same lines.
+    fn keep_brackets(&mut self, kept: Vec<KeptBrackets>, snapshot: &TextSnapshot) {
+        for KeptBrackets { index, first_line, line_count, brackets } in kept {
+            let is_same = self.starts.get(index) == Some(&first_line) && self.blocks.get(index).is_some_and(|block| block.lines.len() == line_count);
+            if is_same && self.has_much_text(index, snapshot) {
+                if let Some(block) = self.blocks.get_mut(index).and_then(Arc::get_mut) {
+                    block.earlier = Some(brackets);
+                }
+            }
         }
     }
 
@@ -136,6 +207,7 @@ impl ClassificationMap {
             return;
         }
         self.resize(before.line_count());
+        let kept = self.brackets_moved_by(edits, before, after);
         let mut growth = 0_isize;
         let mut changes = Vec::new();
         for group in edits.chunk_by(|edit, next| before.line_of(next.range.start) <= before.line_of(edit.range.end)) {
@@ -150,6 +222,7 @@ impl ClassificationMap {
         }
         self.replace(changes);
         self.resize(after.line_count());
+        self.keep_brackets(kept, after);
     }
 
     /// Puts others in the place of lines, as [`replace_lines`] does.
@@ -218,6 +291,19 @@ impl PartialEq for SpansOfLine {
     }
 }
 
+/// What is known of the brackets of a block that others come in the place of.
+#[derive(Debug)]
+struct KeptBrackets {
+    /// The index of the block.
+    index: usize,
+    /// Its first line.
+    first_line: usize,
+    /// How many lines it has.
+    line_count: usize,
+    /// The brackets.
+    brackets: EarlierBrackets,
+}
+
 /// The spans of some lines that follow each other.
 #[derive(Debug, Clone)]
 struct SpanBlock {
@@ -225,14 +311,23 @@ struct SpanBlock {
     lines: Vec<SpansOfLine>,
     /// The brackets of the lines, once they were looked for. They stay right as long as the block is there, because an edit of a line and every update about
     /// it make a new one.
-    brackets: OnceLock<BracketBlock>,
+    brackets: OnceLock<Arc<BracketBlock>>,
+    /// The brackets that these lines had before the last edits and updates, when they have much text.
+    earlier: Option<EarlierBrackets>,
+}
+
+impl SpanBlock {
+    /// Returns the brackets of the lines, which begin with `first_line` of `snapshot`, and looks for them when this was not done yet.
+    fn found_brackets(&self, first_line: usize, snapshot: &TextSnapshot) -> &BracketBlock {
+        self.brackets.get_or_init(|| Arc::new(BracketBlock::new(&self.lines, first_line, snapshot)))
+    }
 }
 
 impl LineBlock for SpanBlock {
     type Line = SpansOfLine;
 
     fn new(lines: Vec<SpansOfLine>) -> Self {
-        Self { lines, brackets: OnceLock::new() }
+        Self { lines, brackets: OnceLock::new(), earlier: None }
     }
 
     fn line_count(&self) -> usize {
