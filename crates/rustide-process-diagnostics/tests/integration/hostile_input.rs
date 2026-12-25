@@ -1,16 +1,23 @@
-//! Hostile-input tests for [`rustide_process_diagnostics::ProcessDiagnostics`]: what no well-behaved runtime sends. The program that is debugged can be
-//! anything.
+//! Hostile-input tests for [`rustide_process_diagnostics::ProcessDiagnostics`] and [`rustide_process_diagnostics::HeapSnapshotCapture`]: what no well-behaved
+//! runtime sends. The program that is debugged can be anything.
 
 use std::{
-    thread,
+    fs, thread,
     time::{Duration, Instant},
 };
 
+use proptest::{collection, prelude::*};
 use rustide_platform::ProcessUsage;
 use rustide_process_diagnostics::{
-    DiagnosticSource, ProcessDiagnosticsError, ProcessDiagnosticsEvent, ProcessDiagnosticsEvents, SessionClock, ThrownException,
-    fixtures::{DrivenEvents, FakeMeasuredProcess, FakeRuntimeAnswer, FakeTrace, FakeTraceEvent},
+    DiagnosticSource, HeapSnapshotError, HeapSnapshotLimit, ObjectAddress, ProcessDiagnosticsError, ProcessDiagnosticsEvent, ProcessDiagnosticsEvents,
+    SessionClock, ThrownException, ToldHeap, ToldObject,
+    fixtures::{
+        DrivenEvents, DrivenHeapSnapshot, FakeHeapRuntime, FakeHeapStep, FakeHeapTrace, FakeMeasuredProcess, FakeRuntimeAnswer, FakeTrace, FakeTraceEvent,
+    },
 };
+
+use super::heap_snapshot_capture::{place, take};
+
 /// How long a test waits for something that has to happen. It only keeps a broken test from hanging.
 const PATIENCE: Duration = Duration::from_secs(180);
 
@@ -64,6 +71,17 @@ fn three_collections() -> FakeTrace {
         .with_collection_kind()
         .with_events(&[FakeTraceEvent::collection(1, 1, 0), FakeTraceEvent::collection(2, 2, 1)])
         .with_events(&[FakeTraceEvent::collection(3, 3, 2)])
+}
+
+/// Reads the whole file of `heap`.
+///
+/// # Errors
+///
+/// Returns the error of the reader.
+fn read_to_end(heap: &ToldHeap) -> Result<(), HeapSnapshotError> {
+    let mut blocks = heap.open()?;
+    while blocks.next_block()?.is_some() {}
+    Ok(())
 }
 
 /// Covers DIAGTOOLS-114: nonsense ends the garbage collections with a reason, once, and nothing else.
@@ -353,4 +371,167 @@ fn start_when_the_program_throws_without_an_end_should_stay_limited_and_go_on_wi
     assert!(read.iter().any(is_usage));
     assert_eq!((failures(&batch), failures(&read), failures(&rest)), (Vec::new(), Vec::new(), Vec::new()));
     assert!(wait_until(|| process.user_count() == 1), "{} users are left", process.user_count());
+}
+
+/// Covers MEMPROF-116: an event whose fields do not fit into it ends the snapshot, and no memory is taken for what it only claims to have.
+#[test]
+fn start_when_an_event_of_the_heap_is_not_whole_should_say_that_it_makes_no_sense() {
+    // Arrange
+    let fields = |index: u32, count: u32, rest: &[u8]| [&index.to_le_bytes()[..], &count.to_le_bytes(), &[9, 0], rest].concat();
+    let type_fields = |count: u32, rest: &[u8]| [&count.to_le_bytes()[..], &[9, 0], rest].concat();
+    let cases = [
+        ("objects without anything", 18, Vec::new()),
+        ("as many objects as a number can say", 18, fields(2, u32::MAX, &[0; 32])),
+        ("an object that is cut off", 18, fields(2, 1, &[0; 31])),
+        ("as many references as a number can say", 19, fields(2, u32::MAX, &[0; 12])),
+        ("a reference that is cut off", 19, fields(2, 2, &[0; 23])),
+        ("as many roots as a number can say", 16, fields(1, u32::MAX, &[1; 21])),
+        ("as many pairs as a number can say", 17, fields(1, u32::MAX, &[1; 24])),
+        ("as many types as a number can say", 15, type_fields(u32::MAX, &[0; 31])),
+        ("a type whose name has no end", 15, type_fields(1, &[1; 200])),
+        ("a type with too many type parameters", 15, type_fields(1, &[&[0; 27][..], &u32::MAX.to_le_bytes()].concat())),
+        ("as many static fields as a number can say", 38, [&u32::MAX.to_le_bytes()[..], &[0; 40]].concat()),
+        ("a stretch that is cut off", 23, vec![0; 8]),
+    ];
+
+    for (case, event, payload) in cases {
+        // Act
+        let result = take(&FakeHeapRuntime::telling(&FakeHeapStep::small_heap_with(&[FakeHeapStep::Event(event, payload)], FakeHeapStep::is_collection_end)));
+
+        // Assert
+        let is_expected = matches!(result, Err(HeapSnapshotError::Runtime { error: ProcessDiagnosticsError::Unreadable { .. } }));
+        assert!(is_expected, "case: {case}, {result:?}");
+    }
+}
+
+/// Covers MEMPROF-116: what is no stream of events, or one of a computer that does not exist.
+#[test]
+fn start_when_the_stream_of_the_heap_makes_no_sense_should_say_so() {
+    // Arrange
+    let small_heap = |address_length| FakeHeapTrace::new(address_length).with_steps(&FakeHeapStep::small_heap()).into_bytes();
+    let with_empty_part = |name| FakeHeapRuntime::telling(&FakeHeapStep::small_heap_with(&[FakeHeapStep::EmptyPart(name, 0)], FakeHeapStep::is_collection_end));
+    let cases = [
+        ("random bytes in the place of the answer", FakeHeapRuntime::answering_with(vec![0xA5; 4_096])),
+        ("no stream behind the answer", FakeHeapRuntime::sending(vec![0; 4_096])),
+        ("addresses of no bytes", FakeHeapRuntime::sending(small_heap(0))),
+        ("addresses of 5 bytes", FakeHeapRuntime::sending(small_heap(5))),
+        ("addresses of 255 bytes", FakeHeapRuntime::sending(small_heap(255))),
+        ("an unknown object", with_empty_part("Surprise")),
+        ("a sequence point that is cut off", with_empty_part("SPBlock")),
+    ];
+
+    for (case, runtime) in cases {
+        // Act
+        let result = take(&runtime);
+
+        // Assert
+        let is_expected = matches!(result, Err(HeapSnapshotError::Runtime { error: ProcessDiagnosticsError::Unreadable { .. } }));
+        assert!(is_expected, "case: {case}, {result:?}");
+    }
+}
+
+/// Covers MEMPROF-124: each limit ends the snapshot with an error that names it, also when the runtime only claims to have so much.
+#[test]
+fn start_when_the_heap_passes_a_limit_should_name_the_limit() {
+    // Arrange
+    let telling = |added: &[FakeHeapStep]| FakeHeapRuntime::telling(&FakeHeapStep::small_heap_with(added, FakeHeapStep::is_collection_end));
+    let small_heap = || telling(&[]);
+    let claiming = |reference_count| ToldObject { reference_count, ..FakeHeapStep::small_heap_objects()[0] };
+    let mut types = FakeHeapStep::small_heap().into_iter().find_map(|step| if let FakeHeapStep::Types(types) = step { Some(types) } else { None });
+    for told in types.iter_mut().flatten() {
+        told.name = "x".repeat(4_097);
+    }
+    let too_long = FakeHeapStep::Types(types.expect("the small heap has types"));
+    let one_more = FakeHeapStep::References(2, vec![ObjectAddress::new(0x2000)]);
+    let cases = [
+        ("more objects", small_heap().with_maximum(HeapSnapshotLimit::Objects, 2), HeapSnapshotLimit::Objects),
+        ("more references are announced", small_heap().with_maximum(HeapSnapshotLimit::References, 2), HeapSnapshotLimit::References),
+        ("more references come", telling(&[one_more]).with_maximum(HeapSnapshotLimit::References, 3), HeapSnapshotLimit::References),
+        ("one object has too many", telling(&[FakeHeapStep::Objects(2, vec![claiming(4_000_000_001)])]), HeapSnapshotLimit::References),
+        ("a sum that no number can hold", telling(&[FakeHeapStep::Objects(2, vec![claiming(u64::MAX); 2])]), HeapSnapshotLimit::References),
+        ("more types", small_heap().with_maximum(HeapSnapshotLimit::Types, 3), HeapSnapshotLimit::Types),
+        ("a longer name", telling(&[too_long]), HeapSnapshotLimit::NameLength),
+        ("a larger block", telling(&[FakeHeapStep::EmptyPart("EventBlock", 4 * 1024 * 1024 + 1)]), HeapSnapshotLimit::BlockSize),
+        ("a block of 2 GB", telling(&[FakeHeapStep::EmptyPart("EventBlock", i32::MAX)]), HeapSnapshotLimit::BlockSize),
+    ];
+
+    for (case, runtime, limit) in cases {
+        // Act
+        let result = take(&runtime);
+
+        // Assert
+        assert_eq!(result.expect_err(case), HeapSnapshotError::LimitExceeded { limit }, "case: {case}");
+    }
+}
+
+/// Covers MEMPROF-033: a clock that jumps does no harm to the snapshot.
+#[test]
+fn start_when_the_clock_of_the_runtime_jumps_should_finish() {
+    for (stopped_at, resumed_at) in [(i64::MIN, i64::MAX), (i64::MAX, i64::MIN), (900, 100), (0, i64::MAX)] {
+        // Arrange
+        let mut steps = FakeHeapStep::small_heap();
+        steps.insert(1, FakeHeapStep::At(stopped_at));
+        let resumed = steps.iter().position(|step| *step == FakeHeapStep::Resumed).expect("the threads go on");
+        steps.insert(resumed, FakeHeapStep::At(resumed_at));
+
+        // Act
+        let result = take(&FakeHeapRuntime::telling(&steps));
+
+        // Assert
+        assert_eq!(result.expect("the heap is told completely").object_count, 3, "from {stopped_at} to {resumed_at}");
+    }
+}
+
+/// Covers MEMPROF-116: the file lies in a folder that other programs can write to, so it is not believed either.
+#[test]
+fn next_block_when_the_file_was_shortened_should_return_an_error() {
+    for kept_part in [0, 1, 2, 3] {
+        // Arrange
+        let (_folder, path) = place();
+        let (_capture, events) = FakeHeapRuntime::telling(&FakeHeapStep::small_heap()).start(&SessionClock::start(), path.clone());
+        let heap = DrivenHeapSnapshot::new(events).outcome().expect("nobody cancels the snapshot").expect("the heap is told completely");
+        let bytes = fs::read(&path).expect("the file can be read");
+        if fs::write(&path, &bytes[..bytes.len() * kept_part / 4]).is_err() {
+            // Nobody can shorten a file that is kept locked, which is as good.
+            continue;
+        }
+
+        // Act
+        let result = read_to_end(&heap);
+
+        // Assert
+        assert!(matches!(result, Err(HeapSnapshotError::FileFailed { .. })), "{kept_part} of 4 parts: {result:?}");
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(64))]
+
+    /// Covers MEMPROF-116 and MEMPROF-124: whatever bytes are wrong and wherever the stream ends, the snapshot ends without a panic, and has a file only when
+    /// it is finished.
+    #[test]
+    fn start_when_bytes_of_the_stream_are_changed_should_always_end(
+        changes in collection::vec((any::<prop::sample::Index>(), any::<u8>()), 0..4),
+        end in any::<prop::sample::Index>(),
+        is_cut_off in any::<bool>(),
+    ) {
+        // Arrange
+        let mut stream = FakeHeapTrace::new(8).with_steps(&FakeHeapStep::small_heap()).into_bytes();
+        for (place, byte) in changes {
+            let place = place.index(stream.len());
+            stream[place] = byte;
+        }
+        if is_cut_off {
+            stream.truncate(end.index(stream.len()));
+        }
+
+        // Act
+        let result = take(&FakeHeapRuntime::closing_after(stream));
+
+        // Assert
+        // That a finished snapshot can be read and a failed one leaves no file was checked already.
+        if let Err(error) = result {
+            prop_assert!(!error.to_string().is_empty());
+        }
+    }
 }

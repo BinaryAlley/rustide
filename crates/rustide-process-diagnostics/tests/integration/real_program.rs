@@ -2,16 +2,21 @@
 //! first, which installs the SDK, and dot-source `build/environment.ps1`.
 
 use std::{
+    collections::BTreeMap,
     env, fs,
     io::{BufRead as _, BufReader, Write as _},
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    time::Duration,
 };
 
 use rustide_process_diagnostics::{
-    CollectedGeneration, DiagnosticSource, ProcessDiagnostics, ProcessDiagnosticsError, ProcessDiagnosticsEvent, SessionClock, UsageMeasurement,
-    fixtures::{DrivenEvents, FakeTrace, FakeTraceEvent},
+    CollectedGeneration, DiagnosticSource, HeapBlock, HeapSnapshotCapture, ObjectAddress, ProcessDiagnostics, ProcessDiagnosticsError, ProcessDiagnosticsEvent,
+    RuntimeTypeId, SessionClock, ToldHeap, ToldObject, ToldRoot, ToldRootKind, ToldType, UsageMeasurement,
+    fixtures::{DrivenEvents, DrivenHeapSnapshot, FakeTrace, FakeTraceEvent},
 };
+
+use super::heap_snapshot_capture::{blocks, graph};
 
 /// How many bytes the program takes when it is told to.
 const TAKEN_BYTES: u64 = 128 * 1024 * 1024;
@@ -80,6 +85,58 @@ void Send(System.IO.Stream connection)
     }
     catch (System.IO.IOException) { }
     connection.Dispose();
+}
+"#;
+
+/// A program with objects that are known. It answers with a line when they are there, and ends with its input.
+const SHOP_PROGRAM: &str = r#"
+using System;
+using System.Collections.Generic;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+
+namespace Shop;
+
+class Link { public Link? Next; }
+class Dropped { public byte[] Bytes = new byte[100]; }
+class InHandle { }
+class InPinned { public int Number; }
+class InLocal { }
+class Key { }
+class Value { }
+class Waiting { ~Waiting() { } }
+
+static class Kept
+{
+    public static Link? First;
+    public static List<Key> Keys = new() { new Key() };
+    public static ConditionalWeakTable<Key, Value> Table = new();
+    public static Waiting Finalized = new();
+    public static Action Work = () => { };
+    public static byte[] Large = new byte[200_000];
+}
+
+static class Program
+{
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static void Build()
+    {
+        for (var index = 0; index < 1000; index++) Kept.First = new Link { Next = Kept.First };
+        for (var index = 0; index < 500; index++) _ = new Dropped();
+        GCHandle.Alloc(new InHandle());
+        GCHandle.Alloc(new InPinned(), GCHandleType.Pinned);
+        GCHandle.Alloc(Kept.Finalized, GCHandleType.Weak);
+        Kept.Table.Add(Kept.Keys[0], new Value());
+    }
+
+    static void Main()
+    {
+        Build();
+        var local = new InLocal();
+        Console.WriteLine("ready");
+        Console.ReadLine();
+        GC.KeepAlive(local);
+    }
 }
 "#;
 
@@ -229,5 +286,126 @@ fn start_when_a_real_program_answers_for_its_runtime_should_go_on_with_memory_an
         assert!(is_expected, "case: {case}, {:?}", failure(DiagnosticSource::Exceptions));
         assert_eq!(failure(DiagnosticSource::ProcessUsage), None, "case: {case}");
         assert!(goes_on && is_still_running && status.success(), "case: {case}, {status}");
+    }
+}
+
+/// The heap of a real program, as a snapshot tells it.
+#[derive(Debug)]
+struct RealHeap {
+    /// The types by their numbers.
+    types: BTreeMap<RuntimeTypeId, ToldType>,
+    /// The objects by their addresses, each with those that it refers to.
+    objects: BTreeMap<ObjectAddress, (ToldObject, Vec<ObjectAddress>)>,
+    /// The roots.
+    roots: Vec<ToldRoot>,
+    /// The names of the static fields, with what they hold.
+    static_fields: BTreeMap<String, ObjectAddress>,
+    /// The keys and values of the weak tables.
+    weak_pairs: Vec<(ObjectAddress, ObjectAddress)>,
+}
+
+impl RealHeap {
+    /// Reads all of `heap`.
+    fn read(heap: &ToldHeap) -> Self {
+        let told = blocks(heap);
+        let objects = graph(&told).into_iter().map(|(object, targets)| (object.address, (object, targets))).collect();
+        let mut read = Self { types: BTreeMap::new(), objects, roots: Vec::new(), static_fields: BTreeMap::new(), weak_pairs: Vec::new() };
+        for block in told {
+            match block {
+                HeapBlock::Types(types) => read.types.extend(types.into_iter().map(|named| (named.id, named))),
+                HeapBlock::Roots(roots) => read.roots.extend(roots),
+                HeapBlock::StaticFields(fields) => read.static_fields.extend(fields.into_iter().map(|field| (field.name, field.object))),
+                HeapBlock::WeakPairs(pairs) => read.weak_pairs.extend(pairs.into_iter().map(|pair| (pair.key, pair.value))),
+                HeapBlock::Objects(_) | HeapBlock::References(_) | HeapBlock::Generation(_) => {}
+            }
+        }
+        read
+    }
+
+    /// Returns the type of the object at `address`, if both are known.
+    fn type_at(&self, address: ObjectAddress) -> Option<&ToldType> {
+        self.types.get(&self.objects.get(&address)?.0.type_id)
+    }
+
+    /// Returns the name of the type of the object at `address`, which is empty when it is not known.
+    fn name_at(&self, address: ObjectAddress) -> &str {
+        self.type_at(address).map_or("", |told| &told.name)
+    }
+
+    /// Returns how many objects are of the type called `name`.
+    fn count_of(&self, name: &str) -> usize {
+        self.objects.keys().filter(|address| self.name_at(**address) == name).count()
+    }
+
+    /// Returns the object that the static field called `name` holds.
+    #[expect(clippy::panic, reason = "a field that was not told must fail the test that looks for it")]
+    fn field(&self, name: &str) -> ObjectAddress {
+        *self.static_fields.get(name).unwrap_or_else(|| panic!("the field {name} is not among {:?}", self.static_fields))
+    }
+
+    /// Returns the roots that hold an object of the type called `name`.
+    fn roots_of(&self, name: &str) -> Vec<&ToldRoot> {
+        self.roots.iter().filter(|root| self.name_at(root.object) == name).collect()
+    }
+}
+
+/// Checks that `heap` is the one that [`SHOP_PROGRAM`] has built.
+fn assert_is_shop(heap: &RealHeap) {
+    let first = heap.field("First");
+    let (mut chain, mut last) = (vec![first], first);
+    while let Some(next) = heap.objects.get(&last).and_then(|(_, targets)| targets.first()) {
+        last = *next;
+        chain.push(last);
+        assert!(chain.len() <= 1_000, "the chain is longer than the program made it");
+    }
+    assert_eq!(chain.len(), 1_000);
+    assert!(chain.iter().all(|address| heap.name_at(*address) == "Shop.Link"));
+    assert_eq!((heap.count_of("Shop.Link"), heap.count_of("Shop.Dropped"), heap.count_of("Shop.Value")), (1_000, 0, 1));
+    assert_eq!(heap.name_at(heap.field("Keys")), "System.Collections.Generic.List`1[Shop.Key]");
+    assert!(heap.objects.get(&heap.field("Large")).is_some_and(|(object, _)| object.size >= 200_000));
+    assert!(heap.type_at(heap.field("Large")).is_some_and(|told| told.is_array && !told.is_delegate));
+    assert!(heap.type_at(heap.field("Work")).is_some_and(|told| told.is_delegate && !told.is_array));
+    assert!(heap.type_at(heap.field("Finalized")).is_some_and(|told| told.has_finalizer));
+    assert!(heap.type_at(heap.field("First")).is_some_and(|told| !told.has_finalizer));
+    let has_root = |name, is_expected: fn(&ToldRoot) -> bool| {
+        let roots = heap.roots_of(name);
+        assert!(roots.iter().any(|root| is_expected(root)), "{name}: {roots:?}");
+    };
+    has_root("Shop.InHandle", |root| root.kind == ToldRootKind::Handle && !root.is_weak && !root.is_pinning);
+    has_root("Shop.InPinned", |root| root.kind == ToldRootKind::Handle && root.is_pinning);
+    has_root("Shop.Waiting", |root| root.kind == ToldRootKind::Handle && root.is_weak);
+    has_root("Shop.InLocal", |root| root.kind == ToldRootKind::LocalVariable && root.method.is_some());
+    assert!(heap.weak_pairs.iter().any(|(key, value)| heap.name_at(*key) == "Shop.Key" && heap.name_at(*value) == "Shop.Value"));
+}
+
+/// Covers MEMPROF-032, MEMPROF-033, MEMPROF-053, MEMPROF-110 and MEMPROF-112 with a real runtime: the objects that the program has built are told with their
+/// types, references and roots, those that nothing holds are gone, and a second snapshot has all names again. The program goes on after both.
+#[test]
+fn start_when_a_real_program_has_a_known_heap_should_tell_it_each_time() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a folder for the program can be made");
+    let assembly = build_program(folder.path(), SHOP_PROGRAM).expect("the program is built");
+    let mut program = Command::new(dotnet()).arg(&assembly).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().expect("the program starts");
+    let input = program.stdin.take().expect("the input is piped");
+    let mut output = BufReader::new(program.stdout.take().expect("the output is piped"));
+    let mut answer = String::new();
+    output.read_line(&mut answer).expect("the program answers");
+    let clock = SessionClock::start();
+
+    // Act
+    let snapshots = ["first.heap", "second.heap"].map(|name| {
+        let (_capture, events) = HeapSnapshotCapture::start(program.id(), &clock, folder.path().join(name));
+        DrivenHeapSnapshot::new(events).outcome().expect("nobody cancels the snapshot").expect("the heap is told completely")
+    });
+    // The program ends with its input.
+    drop(input);
+    let status = program.wait().expect("the program ends");
+
+    // Assert
+    assert_eq!(answer.trim(), "ready");
+    assert!(status.success());
+    for snapshot in &snapshots {
+        assert!(snapshot.standstill() > Duration::ZERO);
+        assert_is_shop(&RealHeap::read(snapshot));
     }
 }
