@@ -15,6 +15,7 @@ use crate::{
     collection_limits::CollectionLimits,
     fixtures::FakeTrace,
     measured_process::{MeasuredProcess, RuntimeConnection},
+    runtime_topic::RuntimeTopic,
 };
 
 /// How long the threads of a fake process wait where those of a real one wait longer, so that tests are quick.
@@ -84,6 +85,11 @@ impl FakeMeasuredProcess {
         *self.usage.lock() = FakeUsage::Ended;
     }
 
+    /// Returns how many hold the process: this one, its clones, and each thread that measures it. A test sees by this that no thread is left.
+    pub fn user_count(&self) -> usize {
+        Arc::strong_count(&self.usage)
+    }
+
     /// Returns what was written to the runtime of the process so far, one entry for each request.
     pub fn requests(&self) -> Vec<Vec<u8>> {
         self.requests.lock().clone()
@@ -97,6 +103,17 @@ impl FakeMeasuredProcess {
 
     /// Starts to collect as [`Self::start`] does, with `answer_limit` of session time for the runtime.
     pub fn start_with_answer_limit(&self, clock: &SessionClock, answer_limit: Duration) -> (ProcessDiagnostics, ProcessDiagnosticsEvents) {
+        self.start_with(clock, answer_limit, &[RuntimeTopic::GarbageCollections])
+    }
+
+    /// Starts to collect as [`Self::start`] does, but asks the runtime for exceptions and not for garbage collections. A real runtime is asked for both, over a
+    /// connection each; here every connection takes the next answer, so a test looks at one of them.
+    pub fn start_for_exceptions(&self, clock: &SessionClock) -> (ProcessDiagnostics, ProcessDiagnosticsEvents) {
+        self.start_with(clock, Duration::from_secs(3_600), &[RuntimeTopic::Exceptions])
+    }
+
+    /// Starts to collect, with `answer_limit` of session time for the runtime, which is asked for `topics`.
+    fn start_with(&self, clock: &SessionClock, answer_limit: Duration, topics: &'static [RuntimeTopic]) -> (ProcessDiagnostics, ProcessDiagnosticsEvents) {
         let limits = CollectionLimits {
             measuring_interval: SHORT_WAIT,
             shortest_stretch: Duration::from_millis(1),
@@ -107,7 +124,7 @@ impl FakeMeasuredProcess {
             stopping_limit: SHORT_WAIT,
         };
         let process = self.clone();
-        ProcessDiagnostics::start_with(clock, limits, move || Some(Arc::new(process)))
+        ProcessDiagnostics::start_with(clock, limits, topics, move || Some(Arc::new(process)))
     }
 }
 

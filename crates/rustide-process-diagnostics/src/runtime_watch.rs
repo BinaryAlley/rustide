@@ -1,4 +1,4 @@
-//! The [`CollectionWatch`] type.
+//! The [`RuntimeWatch`] type.
 
 use std::{
     sync::Arc,
@@ -6,30 +6,33 @@ use std::{
 };
 
 use crate::{
-    DiagnosticSource, GarbageCollection, ProcessDiagnosticsError, ProcessDiagnosticsEvent, SessionClock,
+    GarbageCollection, ProcessDiagnosticsError, ProcessDiagnosticsEvent, SessionClock, ThrownException,
     collection_limits::CollectionLimits,
-    diagnostics_message::{DiagnosticsAnswer, collect_request, parse_answer, stop_request},
+    diagnostics_message::{DiagnosticsAnswer, parse_answer, stop_request},
     event_reporter::EventReporter,
     measured_process::MeasuredProcess,
     runtime_stream::RuntimeStream,
+    runtime_topic::RuntimeTopic,
     trace_end::TraceEnd,
-    trace_reader::{StartedCollection, TraceReader},
+    trace_reader::TraceReader,
 };
 
-/// Lets the .NET runtime of a process tell about its garbage collections (DIAGTOOLS-043).
+/// Lets the .NET runtime of a process tell about its garbage collections (DIAGTOOLS-043) or about the exceptions that the program throws (DIAGTOOLS-144).
 #[derive(Debug)]
-pub(crate) struct CollectionWatch {
+pub(crate) struct RuntimeWatch {
+    /// What the runtime is asked for.
+    pub(crate) topic: RuntimeTopic,
     /// The process.
     pub(crate) process: Arc<dyn MeasuredProcess>,
     /// The clock of the session.
     pub(crate) clock: SessionClock,
     /// How long to wait for what.
     pub(crate) limits: CollectionLimits,
-    /// Where the garbage collections go.
+    /// Where what the runtime tells goes.
     pub(crate) reporter: EventReporter,
 }
 
-/// A runtime that tells about garbage collections.
+/// A runtime that tells about what it was asked for.
 #[derive(Debug)]
 struct TellingRuntime<'watch> {
     /// What it sends.
@@ -40,15 +43,15 @@ struct TellingRuntime<'watch> {
     begin: Instant,
 }
 
-impl CollectionWatch {
-    /// Reports garbage collections until the process has ended, the runtime tells no more, or nobody wants to know any more.
+impl RuntimeWatch {
+    /// Reports what the runtime tells until the process has ended, the runtime tells no more, or nobody wants to know any more.
     pub(crate) fn run(&self) {
         let mut runtime = match self.ask_until_answered() {
             Ok(Some(runtime)) => runtime,
             Ok(None) => return,
             Err(error) => return self.fail(error),
         };
-        match self.report_collections(&mut runtime) {
+        match self.report_events(&mut runtime) {
             TraceEnd::Unwanted | TraceEnd::Late => self.stop(&mut runtime),
             TraceEnd::Unreadable(problem) => {
                 self.fail(ProcessDiagnosticsError::Unreadable { problem });
@@ -64,8 +67,7 @@ impl CollectionWatch {
         }
     }
 
-    /// Asks the runtime to tell about garbage collections, again and again until it does. Returns `None` when the process has ended or nobody wants to know any
-    /// more.
+    /// Asks the runtime to tell about the topic, again and again until it does. Returns `None` when the process has ended or nobody wants to know any more.
     fn ask_until_answered(&self) -> Result<Option<TellingRuntime<'_>>, ProcessDiagnosticsError> {
         let limit = self.limits.answer_limit;
         let deadline = self.clock.session_time().saturating_add(limit);
@@ -90,7 +92,7 @@ impl CollectionWatch {
     fn ask(&self, deadline: Duration, was_there: &mut bool) -> Result<(DiagnosticsAnswer, RuntimeStream<'_>), TraceEnd> {
         let mut stream = self.connect().ok_or(TraceEnd::Closed)?;
         *was_there = true;
-        stream.send(&collect_request())?;
+        stream.send(&self.topic.request())?;
         let answer = parse_answer(|count| stream.read_exactly(count, deadline))?;
         Ok((answer, stream))
     }
@@ -106,26 +108,42 @@ impl CollectionWatch {
         }
     }
 
-    /// Reports the garbage collections that `runtime` tells about, and returns why there are no more.
-    fn report_collections(&self, runtime: &mut TellingRuntime<'_>) -> TraceEnd {
+    /// Reports the garbage collections and the exceptions that `runtime` tells about, and returns why there are no more.
+    fn report_events(&self, runtime: &mut TellingRuntime<'_>) -> TraceEnd {
         let begin = runtime.begin;
         let mut reader = TraceReader::new(|buffer: &mut [u8]| runtime.stream.read(buffer, None));
         loop {
-            match reader.next_object() {
-                Ok(collections) if collections.is_empty() => {}
-                Ok(collections) => {
-                    let now = Instant::now();
-                    self.reporter.report(collections.into_iter().map(|started| ProcessDiagnosticsEvent::GarbageCollected(self.placed(started, begin, now))));
-                }
+            let collections = match reader.next_object() {
+                Ok(collections) => collections,
                 Err(end) => return end,
+            };
+            let exceptions = reader.take_exceptions();
+            if collections.is_empty() && exceptions.is_empty() {
+                continue;
             }
+            let now = Instant::now();
+            let session_time = |since_start| self.session_time(since_start, begin, now);
+            let collected = collections.into_iter().map(|started| {
+                let collection = GarbageCollection { time: session_time(started.since_start), number: started.number, generation: started.generation };
+                ProcessDiagnosticsEvent::GarbageCollected(collection)
+            });
+            let thrown = exceptions.into_iter().map(|raised| {
+                let time = session_time(raised.since_start);
+                ProcessDiagnosticsEvent::ExceptionThrown(ThrownException {
+                    time,
+                    thread_id: raised.thread_id,
+                    type_name: raised.type_name,
+                    message: raised.message,
+                })
+            });
+            self.reporter.report(collected.chain(thrown));
         }
     }
 
-    /// Returns the garbage collection `started` with its session time. The runtime's times count from `begin`, and nothing happens after `now`.
-    fn placed(&self, started: StartedCollection, begin: Instant, now: Instant) -> GarbageCollection {
-        let instant = begin.checked_add(started.since_start).map_or(now, |instant| instant.min(now));
-        GarbageCollection { time: self.clock.moment_at(instant).session_time, number: started.number, generation: started.generation }
+    /// Returns the session time of what the runtime places `since_start` after `begin`, from which its times count. Nothing happens after `now`.
+    fn session_time(&self, since_start: Duration, begin: Instant, now: Instant) -> Duration {
+        let instant = begin.checked_add(since_start).map_or(now, |instant| instant.min(now));
+        self.clock.moment_at(instant).session_time
     }
 
     /// Asks `runtime` to stop, over a connection of its own as the protocol wants it, and gives it a moment to do so. A runtime that does not notices later
@@ -159,8 +177,8 @@ impl CollectionWatch {
         self.clock.wait_for_change(self.clock.change_count(), Instant::now() + time);
     }
 
-    /// Reports that garbage collections are not collected because of `error`.
+    /// Reports that nothing is told about the topic because of `error`.
     fn fail(&self, error: ProcessDiagnosticsError) {
-        self.reporter.report_failure(DiagnosticSource::GarbageCollections, error);
+        self.reporter.report_failure(self.topic.source(), error);
     }
 }

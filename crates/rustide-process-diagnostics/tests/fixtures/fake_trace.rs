@@ -22,6 +22,15 @@ impl FakeTraceEvent {
         payload.extend(0_u64.to_le_bytes());
         Self { kind: FakeTrace::COLLECTION_KIND, ticks, payload }
     }
+
+    /// Creates an exception of the type `type_name` with `message` that is thrown at `ticks`, with the fields that a runtime of 64 bits sends.
+    pub fn exception(ticks: i64, type_name: &str, message: &str) -> Self {
+        let mut payload = [text(type_name), text(message)].concat();
+        payload.extend(0x7FFF_0000_1234_u64.to_le_bytes());
+        payload.extend(0x8013_1509_u32.to_le_bytes());
+        payload.extend([0x10_u16, 9].into_iter().flat_map(u16::to_le_bytes));
+        Self { kind: FakeTrace::EXCEPTION_KIND, ticks, payload }
+    }
 }
 
 /// A stream of events as a .NET runtime writes it, built piece by piece from the documentation of its format.
@@ -34,6 +43,12 @@ pub struct FakeTrace {
 impl FakeTrace {
     /// The number of the kind of event that [`Self::with_collection_kind`] describes.
     pub const COLLECTION_KIND: u32 = 7;
+
+    /// The number of the kind of event that [`Self::with_exception_kind`] describes.
+    pub const EXCEPTION_KIND: u32 = 11;
+
+    /// The number of the thread that the first event of each block names, and with it all events of the block.
+    pub const THREAD_ID: u64 = 1_234;
 
     /// Creates a stream that began at `sync_ticks` of a clock with `frequency` ticks a second.
     pub fn new(sync_ticks: i64, frequency: i64) -> Self {
@@ -86,6 +101,12 @@ impl FakeTrace {
     #[must_use]
     pub fn with_collection_kind(self) -> Self {
         self.with_kind(Self::COLLECTION_KIND, RUNTIME_PROVIDER, 1, 2)
+    }
+
+    /// Describes the events that [`FakeTraceEvent::exception`] creates.
+    #[must_use]
+    pub fn with_exception_kind(self) -> Self {
+        self.with_kind(Self::EXCEPTION_KIND, RUNTIME_PROVIDER, 80, 1)
     }
 
     /// Adds `events` together. They have to be in the order of their times.

@@ -11,15 +11,17 @@ use std::{
 use crate::{
     DiagnosticSource, ProcessDiagnosticsError, ProcessDiagnosticsEvents, SessionClock,
     collection_limits::CollectionLimits,
-    collection_watch::CollectionWatch,
     event_reporter::EventReporter,
     measured_process::{MeasuredProcess, RunningProcess},
+    runtime_topic::RuntimeTopic,
+    runtime_watch::RuntimeWatch,
     usage_watch::UsageWatch,
 };
 
-/// Collects the numbers of one process while it runs: its memory and its use of the processors four to five times a second, and its garbage collections.
+/// Collects the numbers of one process while it runs: its memory and its use of the processors four to five times a second, its garbage collections, and the
+/// exceptions that it throws.
 ///
-/// This happens on two threads of its own, which end when the process ends or this handle is dropped. Nothing here waits for them, and they wait for nothing
+/// This happens on three threads of its own, which end when the process ends or this handle is dropped. Nothing here waits for them, and they wait for nothing
 /// without a limit: a program that is paused, never answers or sends nonsense only costs what it does not tell.
 #[derive(Debug)]
 #[must_use = "dropping it ends the collection"]
@@ -39,16 +41,18 @@ impl ProcessDiagnostics {
     ///
     /// Everything that does not work is told as [`SourceFailed`](crate::ProcessDiagnosticsEvent::SourceFailed). A process that has ended already has no events.
     pub fn start(process_id: u32, clock: &SessionClock) -> (Self, ProcessDiagnosticsEvents) {
-        Self::start_with(clock, CollectionLimits::default(), move || {
+        Self::start_with(clock, CollectionLimits::default(), RuntimeTopic::ALL, move || {
             let process = RunningProcess::find(process_id)?;
             Some(Arc::new(process))
         })
     }
 
-    /// Starts to collect the numbers of the process that `find` returns, which is called on a thread of the collection, within `limits`.
+    /// Starts to collect the numbers of the process that `find` returns, which is called on a thread of the collection, within `limits`. Its runtime is asked
+    /// for `topics`.
     pub(crate) fn start_with(
         clock: &SessionClock,
         limits: CollectionLimits,
+        topics: &'static [RuntimeTopic],
         find: impl FnOnce() -> Option<Arc<dyn MeasuredProcess>> + Send + 'static,
     ) -> (Self, ProcessDiagnosticsEvents) {
         let is_wanted = Arc::new(AtomicBool::new(true));
@@ -57,8 +61,10 @@ impl ProcessDiagnostics {
         let thread_reporter = reporter.clone();
         start_thread("process usage", DiagnosticSource::ProcessUsage, &reporter, move || {
             let Some(process) = find() else { return };
-            let watch = CollectionWatch { process: Arc::clone(&process), clock: thread_clock.clone(), limits, reporter: thread_reporter.clone() };
-            start_thread("garbage collections", DiagnosticSource::GarbageCollections, &thread_reporter, move || watch.run());
+            for topic in topics.iter().copied() {
+                let watch = RuntimeWatch { topic, process: Arc::clone(&process), clock: thread_clock.clone(), limits, reporter: thread_reporter.clone() };
+                start_thread(topic.thread_name(), topic.source(), &thread_reporter, move || watch.run());
+            }
             UsageWatch { process, clock: thread_clock, limits, reporter: thread_reporter }.run();
         });
         (Self { is_wanted, clock: clock.clone() }, events)

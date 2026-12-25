@@ -1,6 +1,6 @@
 //! Unit tests for [`TraceReader`].
 
-use std::time::Duration;
+use std::{slice, time::Duration};
 
 use proptest::{collection::vec, prelude::*};
 
@@ -8,7 +8,7 @@ use crate::{
     CollectedGeneration,
     fixtures::{FakeTrace, FakeTraceEvent},
     trace_end::TraceEnd,
-    trace_reader::{MAXIMUM_BLOCK_SIZE, MAXIMUM_KINDS, StartedCollection, TraceReader},
+    trace_reader::{MAXIMUM_BLOCK_SIZE, MAXIMUM_KINDS, MAXIMUM_TEXT_LENGTH, RaisedException, StartedCollection, TraceReader},
 };
 
 /// The name of the runtime's own provider of events.
@@ -34,6 +34,99 @@ fn read_all(bytes: &[u8], piece: usize) -> (Vec<StartedCollection>, TraceEnd) {
             Err(end) => return (collections, end),
         }
     }
+}
+
+/// Reads `bytes` to the end, and returns the exceptions with why the stream ended.
+fn read_exceptions(bytes: &[u8]) -> (Vec<RaisedException>, TraceEnd) {
+    let mut rest = bytes;
+    let mut reader = TraceReader::new(move |buffer: &mut [u8]| {
+        let count = rest.len().min(buffer.len());
+        let (now, later) = rest.split_at(count);
+        buffer[..count].copy_from_slice(now);
+        rest = later;
+        if count == 0 { Err(TraceEnd::Closed) } else { Ok(count) }
+    });
+    let mut exceptions = Vec::new();
+    loop {
+        let end = reader.next_object().err();
+        exceptions.extend(reader.take_exceptions());
+        if let Some(reason) = end {
+            return (exceptions, reason);
+        }
+    }
+}
+
+/// Covers DIAGTOOLS-144: each exception has its time, its texts and its thread, also when it leaves the thread out because the event before had the same.
+#[test]
+fn take_exceptions_when_the_runtime_tells_of_exceptions_should_return_them_with_their_thread() {
+    // Arrange
+    let events = [
+        FakeTraceEvent::exception(5_100, "System.FormatException", "no number: \u{1F600}"),
+        FakeTraceEvent::collection(5_200, 1, 0),
+        FakeTraceEvent::exception(5_300, "Shop.EmptyCartException", ""),
+    ];
+    let bytes = FakeTrace::new(5_000, 1_000).with_collection_kind().with_exception_kind().with_events(&events).ended().into_bytes();
+
+    // Act
+    let (exceptions, end) = read_exceptions(&bytes);
+
+    // Assert
+    let raised = |milliseconds, type_name: &str, message: &str| RaisedException {
+        since_start: Duration::from_millis(milliseconds),
+        thread_id: FakeTrace::THREAD_ID,
+        type_name: type_name.to_owned(),
+        message: message.to_owned(),
+    };
+    assert_eq!(exceptions, [raised(100, "System.FormatException", "no number: \u{1F600}"), raised(300, "Shop.EmptyCartException", "")]);
+    assert_eq!(end, TraceEnd::Finished);
+}
+
+#[test]
+fn take_exceptions_when_other_events_look_alike_should_return_none() {
+    // Arrange
+    let exception = FakeTraceEvent::exception(1, "System.FormatException", "no number");
+    let described = [("another provider", "Somebody-Else", 80, 1), ("another event", RUNTIME_PROVIDER, 250, 1), ("no texts", RUNTIME_PROVIDER, 80, 0)];
+
+    for (case, provider, event_id, version) in described {
+        let trace = FakeTrace::new(0, 1_000).with_exception_kind().with_kind(FakeTrace::EXCEPTION_KIND, provider, event_id, version);
+        let bytes = trace.with_events(slice::from_ref(&exception)).into_bytes();
+
+        // Act
+        let (exceptions, end) = read_exceptions(&bytes);
+
+        // Assert
+        assert_eq!((exceptions, end), (Vec::new(), TraceEnd::Closed), "case: {case}");
+    }
+}
+
+/// Covers DIAGTOOLS-110 and DIAGTOOLS-114: a program can throw an exception with any text.
+#[test]
+fn take_exceptions_when_the_texts_are_very_long_should_keep_their_beginning() {
+    // Arrange
+    let long = "\u{E4}".repeat(MAXIMUM_TEXT_LENGTH * 20);
+    let bytes = FakeTrace::new(0, 1_000).with_exception_kind().with_events(&[FakeTraceEvent::exception(1, &long, &long)]).into_bytes();
+
+    // Act
+    let (exceptions, _) = read_exceptions(&bytes);
+
+    // Assert
+    let lengths: Vec<(usize, usize)> = exceptions.iter().map(|raised| (raised.type_name.chars().count(), raised.message.chars().count())).collect();
+    assert_eq!(lengths, [(MAXIMUM_TEXT_LENGTH, MAXIMUM_TEXT_LENGTH)]);
+}
+
+/// Covers DIAGTOOLS-114.
+#[test]
+fn next_object_when_an_exception_is_cut_off_should_end_as_unreadable() {
+    // Arrange
+    let cut_off = FakeTraceEvent { payload: vec![65; 9], ..FakeTraceEvent::exception(1, "", "") };
+    let bytes = FakeTrace::new(0, 1_000).with_exception_kind().with_events(&[cut_off]).into_bytes();
+
+    // Act
+    let (exceptions, end) = read_exceptions(&bytes);
+
+    // Assert
+    assert_eq!(exceptions, []);
+    assert!(matches!(end, TraceEnd::Unreadable(_)), "{end:?}");
 }
 
 /// Returns the stream of a runtime that began at 5,000 ms and tells of three collections.

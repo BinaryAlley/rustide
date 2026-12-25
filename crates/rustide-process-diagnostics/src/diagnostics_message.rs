@@ -30,6 +30,10 @@ const RUNTIME_PROVIDER: &str = "Microsoft-Windows-DotNETRuntime";
 const COLLECTIONS_KEYWORD: u64 = 1;
 /// The level that includes the start of each garbage collection.
 const INFORMATIONAL_LEVEL: u32 = 4;
+/// The keyword of the events about exceptions.
+const EXCEPTIONS_KEYWORD: u64 = 0x8000;
+/// The level that includes each exception that is thrown, and not the many events about how it is handled.
+const ERROR_LEVEL: u32 = 2;
 
 /// The codes of a runtime that has not started far enough to answer.
 const NOT_READY_CODES: [u32; 2] = [0x8013_135B, 0x8013_1371];
@@ -53,14 +57,24 @@ pub(crate) enum DiagnosticsAnswer {
 
 /// Returns the message that asks the runtime to send the events about garbage collections, and nothing else.
 pub(crate) fn collect_request() -> Vec<u8> {
+    request_for(COLLECTIONS_KEYWORD, INFORMATIONAL_LEVEL)
+}
+
+/// Returns the message that asks the runtime to send the events about exceptions that are thrown, and nothing else.
+pub(crate) fn exceptions_request() -> Vec<u8> {
+    request_for(EXCEPTIONS_KEYWORD, ERROR_LEVEL)
+}
+
+/// Returns the message that asks the runtime to send its own events with `keyword` up to `level`.
+fn request_for(keyword: u64, level: u32) -> Vec<u8> {
     let name: Vec<u16> = RUNTIME_PROVIDER.encode_utf16().chain([0]).collect();
     let mut payload = Vec::new();
     payload.extend(BUFFER_MEGABYTES.to_le_bytes());
     payload.extend(NETTRACE_FORMAT.to_le_bytes());
     payload.push(0);
     payload.extend(1_u32.to_le_bytes());
-    payload.extend(COLLECTIONS_KEYWORD.to_le_bytes());
-    payload.extend(INFORMATIONAL_LEVEL.to_le_bytes());
+    payload.extend(keyword.to_le_bytes());
+    payload.extend(level.to_le_bytes());
     payload.extend(u32::try_from(name.len()).unwrap_or(u32::MAX).to_le_bytes());
     payload.extend(name.into_iter().flat_map(u16::to_le_bytes));
     // No arguments for the provider.

@@ -287,7 +287,7 @@ Requirements are marked **observed**, **public documentation** with the number o
   answer. After that, or when it sends something that makes no sense, garbage collections are no longer collected in this
   session (DIAGTOOLS-008), while memory and processor go on. The end of the program is no failure: a runtime that ends
   its report counts as failed only when its program still runs after 60 more seconds of session time. What is said here
-  of garbage collections holds for exceptions, too (DIAGTOOLS-144): both come over the same connection.
+  of garbage collections holds for exceptions, too (DIAGTOOLS-144).
 
 ### Automation
 
@@ -331,33 +331,34 @@ All of these are decisions. DIAGTOOLS-148 and DIAGTOOLS-149 are kept for this wi
 - **DIAGTOOLS-139** (stage 1) — **An agent that may not read what the program writes** gets every event without the text of
   exceptions and output. While something is searched for it gets no events and no number of them, because what is found
   tells what the text is.
-- **DIAGTOOLS-140** (stage 1) â€” **When time runs**: it begins when the program begins to run, so while the debugger starts
+- **DIAGTOOLS-140** (stage 1) — **When time runs**: it begins when the program begins to run, so while the debugger starts
   it is 0. It stands still from the moment the debugger tells of a pause, before the calls of the paused thread are
   known, and goes on when the program does. The place of a pause is added to its event when the debugger has told it. A
   pause that is none for the user, because a condition did not hold or the breakpoint only writes a message
   (BREAKPOINT-032, BREAKPOINT-034), is no event, and the time goes on over it.
-- **DIAGTOOLS-141** (stage 1) â€” **Which process**: the one that the debugger names as the program. If it has named none
+- **DIAGTOOLS-141** (stage 1) — **Which process**: the one that the debugger names as the program. If it has named none
   after 10 seconds of session time, or by the end of the session, the graphs say that the numbers cannot be collected
   because the debugger did not tell which process the program is (DIAGTOOLS-008). If it names one later, collecting
   begins then.
-- **DIAGTOOLS-142** (stage 1) â€” **When the runtime does not tell**, memory and processor go on, so their graphs stay as they
+- **DIAGTOOLS-142** (stage 1) — **When the runtime does not tell**, memory and processor go on, so their graphs stay as they
   are. That garbage collections and exceptions are missing, and why, is said in a bar with information that can be closed
   (as DIAGTOOLS-016), in the state as `runtimeProblem`, and in the output of the tools.
-- **DIAGTOOLS-143** (stage 1) â€” **Output as events**: each line that the program writes to its standard output or its error
+- **DIAGTOOLS-143** (stage 1) — **Output as events**: each line that the program writes to its standard output or its error
   output is an event "Output" with the time at which it reached Rustide and without a thread, since the program does not
   say which one wrote it. Empty lines, and what the debugger itself says, are none.
-- **DIAGTOOLS-144** (stage 1) â€” **Exceptions as events**: every exception that the program throws, handled or not, is an
-  event "Exception" with its type, its message and its thread, told by the runtime over the connection of DIAGTOOLS-113.
-  So those before the connection stood are missing. If the program pauses at one, the pause is an event of its own beside
+- **DIAGTOOLS-144** (stage 1) — **Exceptions as events**: every exception that the program throws, handled or not, is an
+  event "Exception" with its type, its message and its thread, told by the runtime as in DIAGTOOLS-113, but over a
+  connection of its own, so that a program that throws without end does not keep garbage collections from being told.
+  Those before the connection stood are missing. If the program pauses at one, the pause is an event of its own beside
   it. An exception that is thrown again is an event again.
-- **DIAGTOOLS-145** (stage 1) â€” **What is told late**: the runtime tells of collections and exceptions a moment after they
+- **DIAGTOOLS-145** (stage 1) — **What is told late**: the runtime tells of collections and exceptions a moment after they
   happened. They get the time at which they happened. In the list, whose rows stand in the order of their times, one that
   comes after a later event gets the time of that event.
-- **DIAGTOOLS-146** (stage 1) â€” **Switching the option** during a session changes nothing in it: one that collects goes on to
+- **DIAGTOOLS-146** (stage 1) — **Switching the option** during a session changes nothing in it: one that collects goes on to
   its end, and one that does not never begins. While the option is off, the data of an earlier session is not shown, and
   the next session drops it. Agents may change the option, because it harms nothing; the question of DIAGTOOLS-006 may be
   answered by them for the same reason.
-- **DIAGTOOLS-147** (stage 1) â€” **Agents and stage 2**: Take Snapshot and Record CPU Profile need the permission Run Programs
+- **DIAGTOOLS-147** (stage 1) — **Agents and stage 2**: Take Snapshot and Record CPU Profile need the permission Run Programs
   from the start, because a snapshot stops the program for a while and recording slows it down.
 
 ## Measurements

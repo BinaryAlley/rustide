@@ -1,7 +1,7 @@
 //! Unit tests for the messages of the runtime's diagnostics protocol.
 
 use crate::{
-    diagnostics_message::{DiagnosticsAnswer, collect_request, parse_answer, stop_request},
+    diagnostics_message::{DiagnosticsAnswer, collect_request, exceptions_request, parse_answer, stop_request},
     trace_end::TraceEnd,
 };
 
@@ -31,6 +31,19 @@ fn collect_request_when_called_should_be_the_documented_message() {
     assert_eq!(rest[25..29], 32_u32.to_le_bytes(), "the length of the name");
     assert_eq!(rest[29..93], name);
     assert_eq!(rest[93..], 0_u32.to_le_bytes(), "no arguments");
+}
+
+/// Covers DIAGTOOLS-144: a request of its own asks for the exceptions that are thrown, and leaves out how they are handled.
+#[test]
+fn exceptions_request_when_called_should_differ_from_that_for_collections_only_in_keyword_and_level() {
+    // Act
+    let request = exceptions_request();
+
+    // Assert
+    let mut expected = collect_request();
+    expected[33..41].copy_from_slice(&0x8000_u64.to_le_bytes());
+    expected[41..45].copy_from_slice(&2_u32.to_le_bytes());
+    assert_eq!(request, expected);
 }
 
 #[test]

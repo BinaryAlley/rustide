@@ -496,8 +496,12 @@ this list (see `docs/technical/templates/RustConventions.md`).
   gives it its name and its color.
 - **Diagnostic event**: something that Diagnostic Tools lists at its session time: a pause, an exception or an output
   (`SessionEvent`).
-- **Diagnostic source**: where some of the numbers of the debugged program come from (`DiagnosticSource`): the operating
-  system or the program's .NET runtime. When one fails, the other goes on.
+- **Diagnostic source**: where some of what Diagnostic Tools shows of the debugged program comes from (`DiagnosticSource`):
+  the operating system for its memory and its use of the processor, and the program's .NET runtime for its garbage
+  collections and for its exceptions, each over a connection of its own. When one fails, the others go on.
+- **Debugged program event**: what the debug service tells its subscribers at the moment it happens to the debugged
+  program (`DebuggedProgramEvent`): the session began, the process is known, it runs, paused, wrote, or the session
+  ended. A pause that is none for the user is not told.
 
 ## Tests
 

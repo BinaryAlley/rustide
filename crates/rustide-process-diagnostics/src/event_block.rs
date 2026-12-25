@@ -31,6 +31,8 @@ const ACTIVITY_LENGTH: usize = 16;
 pub(crate) struct TraceEvent<'block> {
     /// The number of its kind, which a description before it has explained. Descriptions themselves have 0.
     pub(crate) kind: u32,
+    /// The number of the thread that it is about; 0 when no event of the block has named one yet.
+    pub(crate) thread_id: u64,
     /// When it happened, in ticks of the runtime's clock.
     pub(crate) ticks: i64,
     /// Its fields.
@@ -55,7 +57,7 @@ pub(crate) fn for_each_event(block: &[u8], mut take: impl FnMut(TraceEvent<'_>) 
     }
     let mut cursor = ByteCursor::new(block);
     cursor.bytes(header_length)?;
-    let (mut kind, mut ticks, mut length) = (0, 0_i64, 0);
+    let (mut kind, mut thread_id, mut ticks, mut length) = (0, 0, 0_i64, 0);
     while !cursor.is_at_end() {
         let flags = cursor.byte()?;
         if flags & HAS_KIND != 0 {
@@ -67,7 +69,7 @@ pub(crate) fn for_each_event(block: &[u8], mut take: impl FnMut(TraceEvent<'_>) 
             cursor.variable_number()?;
         }
         if flags & HAS_THREAD != 0 {
-            cursor.variable_long()?;
+            thread_id = cursor.variable_long()?;
         }
         if flags & HAS_STACK != 0 {
             cursor.variable_number()?;
@@ -81,7 +83,7 @@ pub(crate) fn for_each_event(block: &[u8], mut take: impl FnMut(TraceEvent<'_>) 
         if flags & HAS_LENGTH != 0 {
             length = usize::try_from(cursor.variable_number()?).map_err(|_| TraceEnd::Unreadable("an event is too large"))?;
         }
-        take(TraceEvent { kind, ticks, payload: cursor.bytes(length)? })?;
+        take(TraceEvent { kind, thread_id, ticks, payload: cursor.bytes(length)? })?;
     }
     Ok(())
 }

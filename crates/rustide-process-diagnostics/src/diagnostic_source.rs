@@ -7,4 +7,6 @@ pub enum DiagnosticSource {
     ProcessUsage,
     /// The .NET runtime of the program, for the garbage collections.
     GarbageCollections,
+    /// The .NET runtime of the program, for the exceptions that it throws.
+    Exceptions,
 }

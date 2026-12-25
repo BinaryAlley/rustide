@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use rustide_platform::ProcessUsage;
 use rustide_process_diagnostics::{
-    CollectedGeneration, DiagnosticSource, GarbageCollection, ProcessDiagnosticsError, ProcessDiagnosticsEvent, SessionClock, UsageMeasurement,
+    CollectedGeneration, DiagnosticSource, GarbageCollection, ProcessDiagnosticsError, ProcessDiagnosticsEvent, SessionClock, ThrownException, UsageMeasurement,
     fixtures::{DrivenEvents, FakeMeasuredProcess, FakeRuntimeAnswer, FakeTrace, FakeTraceEvent},
 };
 
@@ -34,7 +34,10 @@ fn collections(events: &[ProcessDiagnosticsEvent]) -> Vec<GarbageCollection> {
 fn runtime_failure(events: &[ProcessDiagnosticsEvent]) -> Option<&ProcessDiagnosticsError> {
     events.iter().find_map(|event| match event {
         ProcessDiagnosticsEvent::SourceFailed { source: DiagnosticSource::GarbageCollections, error } => Some(error),
-        ProcessDiagnosticsEvent::SourceFailed { .. } | ProcessDiagnosticsEvent::UsageMeasured(_) | ProcessDiagnosticsEvent::GarbageCollected(_) => None,
+        ProcessDiagnosticsEvent::SourceFailed { .. }
+        | ProcessDiagnosticsEvent::UsageMeasured(_)
+        | ProcessDiagnosticsEvent::GarbageCollected(_)
+        | ProcessDiagnosticsEvent::ExceptionThrown(_) => None,
     })
 }
 
@@ -80,6 +83,46 @@ fn start_when_the_runtime_tells_of_a_collection_should_report_it_with_a_time_of_
     let found = collections(&read);
     assert_eq!(found.iter().map(|collection| (collection.number, collection.generation)).collect::<Vec<_>>(), [(1, CollectedGeneration::Two)]);
     assert!(found[0].time <= clock.session_time());
+}
+
+/// Covers DIAGTOOLS-144.
+#[test]
+fn start_when_the_runtime_tells_of_an_exception_should_report_it_with_a_time_of_the_session() {
+    // Arrange
+    let trace = FakeTrace::new(0, 1_000).with_exception_kind().with_events(&[FakeTraceEvent::exception(1, "System.FormatException", "no number")]);
+    let process = FakeMeasuredProcess::with_answers([FakeRuntimeAnswer::Sends(trace.into_answer())]);
+    let clock = SessionClock::start();
+
+    // Act
+    let (_collection, events) = process.start_for_exceptions(&clock);
+
+    // Assert
+    let read = DrivenEvents::new(events).until(|event| matches!(event, ProcessDiagnosticsEvent::ExceptionThrown(_)));
+    let thrown = read.iter().find_map(|event| if let ProcessDiagnosticsEvent::ExceptionThrown(thrown) = event { Some(thrown) } else { None });
+    let now = clock.session_time();
+    let is_expected = |exception: &&ThrownException| exception.type_name == "System.FormatException" && exception.message == "no number";
+    assert!(thrown.filter(is_expected).is_some_and(|exception| exception.thread_id == FakeTrace::THREAD_ID && exception.time <= now), "{thrown:?}");
+}
+
+/// Covers DIAGTOOLS-114 and DIAGTOOLS-144: a runtime that does not tell of exceptions has failed for these, and memory and processor go on.
+#[test]
+fn start_when_the_runtime_refuses_to_tell_of_exceptions_should_report_it_for_them_and_go_on() {
+    // Arrange
+    let refusal = b"DOTNET_IPC_V1\0\x18\0\xFF\xFF\0\0\x85\x13\x13\x80".to_vec();
+    let process = FakeMeasuredProcess::with_answers([FakeRuntimeAnswer::SendsAndCloses(refusal)]);
+
+    // Act
+    let (_collection, events) = process.start_for_exceptions(&SessionClock::start());
+
+    // Assert
+    let mut driven = DrivenEvents::new(events);
+    let read = driven.until(is_failure);
+    let expected = ProcessDiagnosticsEvent::SourceFailed {
+        source: DiagnosticSource::Exceptions,
+        error: ProcessDiagnosticsError::RuntimeRefused { code: 0x8013_1385 },
+    };
+    assert!(read.contains(&expected), "{read:?}");
+    assert!(driven.until(is_usage).iter().any(is_usage));
 }
 
 /// Covers DIAGTOOLS-048 and DIAGTOOLS-113: no value lies past the pause, and the values go on after it.

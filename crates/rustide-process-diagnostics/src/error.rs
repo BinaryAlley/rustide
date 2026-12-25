@@ -12,7 +12,7 @@ pub enum ProcessDiagnosticsError {
         reason: String,
     },
     /// No runtime listened for diagnostics.
-    #[error("no .NET runtime that tells about garbage collections was found in the program within {} seconds", limit.as_secs())]
+    #[error("no .NET runtime that tells what it does was found in the program within {} seconds", limit.as_secs())]
     NoRuntime {
         /// How much session time it had.
         limit: Duration,
@@ -23,20 +23,20 @@ pub enum ProcessDiagnosticsError {
         /// How much session time it had.
         limit: Duration,
     },
-    /// The runtime does not want to tell about garbage collections.
-    #[error("the .NET runtime of the program refused to tell about garbage collections (error {code:#010X})")]
+    /// The runtime does not want to tell what it does.
+    #[error("the .NET runtime of the program refused to tell what it does (error {code:#010X})")]
     RuntimeRefused {
         /// The code that the runtime gave as the reason.
         code: u32,
     },
     /// What the runtime sent is not what its protocol describes.
-    #[error("what the .NET runtime of the program sent about garbage collections makes no sense: {problem}")]
+    #[error("what the .NET runtime of the program sent makes no sense: {problem}")]
     Unreadable {
         /// What is wrong with it.
         problem: &'static str,
     },
     /// The runtime stopped telling while the program went on.
-    #[error("the .NET runtime of the program stopped telling about garbage collections")]
+    #[error("the .NET runtime of the program stopped telling what it does")]
     RuntimeStopped,
     /// The operating system gave no thread to collect on.
     #[error("the numbers cannot be collected because no thread could be started: {reason}")]

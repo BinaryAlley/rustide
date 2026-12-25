@@ -16,8 +16,8 @@ pub struct ProcessDiagnosticsEvents {
 }
 
 impl ProcessDiagnosticsEvents {
-    /// How many measurements and garbage collections can wait to be read, more than half an hour of measurements. When nobody reads for so long, newer ones are
-    /// left out. Garbage collections that were left out show as a gap in their [`number`](crate::GarbageCollection::number).
+    /// How many measurements, garbage collections and exceptions can wait to be read, more than half an hour of measurements. When nobody reads for so long,
+    /// newer ones are left out. Garbage collections that were left out show as a gap in their [`number`](crate::GarbageCollection::number).
     pub const MAXIMUM_WAITING: usize = 10_000;
 
     /// Creates the reader of `waiting`, which is told through `signal` when there is something to read.

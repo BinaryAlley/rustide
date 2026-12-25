@@ -1,4 +1,4 @@
-//! The [`TraceReader`] and [`StartedCollection`] types.
+//! The [`TraceReader`], [`StartedCollection`] and [`RaisedException`] types.
 
 use std::{collections::BTreeSet, mem, time::Duration};
 
@@ -13,7 +13,10 @@ use crate::{
 /// The largest block that is read, in bytes. A runtime makes blocks of about 100 kB.
 pub(crate) const MAXIMUM_BLOCK_SIZE: usize = 4 * 1024 * 1024;
 
-/// How many kinds of event may be described as the start of a garbage collection. A runtime describes one.
+/// How many characters of a text of an exception are kept.
+pub(crate) const MAXIMUM_TEXT_LENGTH: usize = 1_000;
+
+/// How many kinds of event may be described as the start of a garbage collection, and as many as an exception. A runtime describes one of each.
 pub(crate) const MAXIMUM_KINDS: usize = 64;
 
 /// What every stream begins with: the name of the format, and the length and the name of the form in which its objects are written.
@@ -49,6 +52,10 @@ const RUNTIME_PROVIDER: &str = "Microsoft-Windows-DotNETRuntime";
 const COLLECTION_START: u32 = 1;
 /// The first version of that event that has the generation.
 const FIRST_VERSION_WITH_GENERATION: u32 = 1;
+/// The number of the event that says that an exception is thrown.
+const EXCEPTION_THROWN: u32 = 80;
+/// The first version of that event that has the type and the message.
+const FIRST_VERSION_WITH_TYPE: u32 = 1;
 
 /// The start of a garbage collection, as a runtime tells of it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,7 +68,20 @@ pub(crate) struct StartedCollection {
     pub(crate) generation: CollectedGeneration,
 }
 
-/// Reads the stream of events that a .NET runtime sends, in the documented format "nettrace", and picks the garbage collections out of it.
+/// An exception that is thrown, as a runtime tells of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RaisedException {
+    /// How long after the start of the stream it was.
+    pub(crate) since_start: Duration,
+    /// The number of the thread that throws it.
+    pub(crate) thread_id: u64,
+    /// The full name of its type.
+    pub(crate) type_name: String,
+    /// Its message.
+    pub(crate) message: String,
+}
+
+/// Reads the stream of events that a .NET runtime sends, in the documented format "nettrace", and picks the garbage collections and the exceptions out of it.
 ///
 /// The stream can come from any program, so nothing in it is believed: every length is checked before it is used, no more than one block is held in memory, and
 /// memory is only taken for bytes that have really arrived.
@@ -77,15 +97,33 @@ pub(crate) struct TraceReader<Source> {
     clock: Option<TraceClock>,
     /// The numbers of the kinds of event that are the start of a garbage collection.
     collection_kinds: BTreeSet<u32>,
+    /// The numbers of the kinds of event that are an exception.
+    exception_kinds: BTreeSet<u32>,
+    /// The exceptions that were read and not taken yet.
+    exceptions: Vec<RaisedException>,
 }
 
 impl<Source: FnMut(&mut [u8]) -> Result<usize, TraceEnd>> TraceReader<Source> {
     /// Creates a reader of the stream whose bytes come from `source`.
     pub(crate) const fn new(source: Source) -> Self {
-        Self { source, arrived: Vec::new(), misalignment: 0, clock: None, collection_kinds: BTreeSet::new() }
+        Self {
+            source,
+            arrived: Vec::new(),
+            misalignment: 0,
+            clock: None,
+            collection_kinds: BTreeSet::new(),
+            exception_kinds: BTreeSet::new(),
+            exceptions: Vec::new(),
+        }
     }
 
-    /// Reads the next object of the stream and returns the garbage collections in it. Most objects have none.
+    /// Returns the exceptions in the objects that were read since the last call.
+    pub(crate) fn take_exceptions(&mut self) -> Vec<RaisedException> {
+        mem::take(&mut self.exceptions)
+    }
+
+    /// Reads the next object of the stream and returns the garbage collections in it. Most objects have none. The exceptions in it are there for
+    /// [`Self::take_exceptions`].
     ///
     /// # Errors
     ///
@@ -107,7 +145,7 @@ impl<Source: FnMut(&mut [u8]) -> Result<usize, TraceEnd>> TraceReader<Source> {
         let block = self.read(size)?;
         self.read_end()?;
         match name.as_slice() {
-            b"EventBlock" => self.collections_in(&block, clock),
+            b"EventBlock" => self.events_in(&block, clock),
             b"MetadataBlock" => self.take_descriptions(&block).map(|()| Vec::new()),
             // The stacks of calls, and the places at which the runtime has written everything up to a time.
             b"StackBlock" | b"SPBlock" => Ok(Vec::new()),
@@ -180,21 +218,33 @@ impl<Source: FnMut(&mut [u8]) -> Result<usize, TraceEnd>> TraceReader<Source> {
         for_each_event(block, |description| {
             let mut fields = ByteCursor::new(description.payload);
             let kind = fields.number()?;
-            if is_collection_start(&mut fields)? {
-                self.collection_kinds.insert(kind);
-            } else {
-                self.collection_kinds.remove(&kind);
+            let (event, version) = described_event(&mut fields)?;
+            let wanted = [
+                (&mut self.collection_kinds, COLLECTION_START, FIRST_VERSION_WITH_GENERATION),
+                (&mut self.exception_kinds, EXCEPTION_THROWN, FIRST_VERSION_WITH_TYPE),
+            ];
+            for (kinds, wanted_event, first_version) in wanted {
+                if event == Some(wanted_event) && version >= first_version {
+                    kinds.insert(kind);
+                } else {
+                    kinds.remove(&kind);
+                }
+                if kinds.len() > MAXIMUM_KINDS {
+                    return Err(TraceEnd::Unreadable("it describes the same event too often"));
+                }
             }
-            if self.collection_kinds.len() <= MAXIMUM_KINDS { Ok(()) } else { Err(TraceEnd::Unreadable("it describes the same event too often")) }
+            Ok(())
         })
     }
 
-    /// Returns the garbage collections in the content of a block, with times of `clock`.
-    fn collections_in(&self, block: &[u8], clock: TraceClock) -> Result<Vec<StartedCollection>, TraceEnd> {
+    /// Returns the garbage collections in the content of a block, and keeps the exceptions in it, with times of `clock`.
+    fn events_in(&mut self, block: &[u8], clock: TraceClock) -> Result<Vec<StartedCollection>, TraceEnd> {
         let mut collections = Vec::new();
         for_each_event(block, |event| {
             if self.collection_kinds.contains(&event.kind) {
                 collections.push(started_collection(&event, clock)?);
+            } else if self.exception_kinds.contains(&event.kind) {
+                self.exceptions.push(raised_exception(&event, clock)?);
             }
             Ok(())
         })?;
@@ -202,15 +252,16 @@ impl<Source: FnMut(&mut [u8]) -> Result<usize, TraceEnd>> TraceReader<Source> {
     }
 }
 
-/// Returns whether a description of an event, whose fields behind the number of its kind are `fields`, is that of the start of a garbage collection.
-fn is_collection_start(fields: &mut ByteCursor<'_>) -> Result<bool, TraceEnd> {
+/// Returns the number and the version of the event that a description explains, whose fields behind the number of the kind are `fields`. Without a number it is
+/// no event of the runtime itself.
+fn described_event(fields: &mut ByteCursor<'_>) -> Result<(Option<u32>, u32), TraceEnd> {
     let provider = fields.text()?;
     let event = fields.number()?;
     fields.text()?;
     // The keywords that the event belongs to.
     fields.long()?;
     let version = fields.number()?;
-    Ok(provider == RUNTIME_PROVIDER && event == COLLECTION_START && version >= FIRST_VERSION_WITH_GENERATION)
+    Ok(((provider == RUNTIME_PROVIDER).then_some(event), version))
 }
 
 /// Returns the garbage collection whose start `event` is, with a time of `clock`.
@@ -219,6 +270,15 @@ fn started_collection(event: &TraceEvent<'_>, clock: TraceClock) -> Result<Start
     let number = fields.number()?;
     let generation = CollectedGeneration::from_number(fields.number()?).ok_or(TraceEnd::Unreadable("it names a generation that does not exist"))?;
     Ok(StartedCollection { since_start: clock.since_start(event.ticks), number, generation })
+}
+
+/// Returns the exception that `event` tells of, with a time of `clock`.
+fn raised_exception(event: &TraceEvent<'_>, clock: TraceClock) -> Result<RaisedException, TraceEnd> {
+    let mut fields = ByteCursor::new(event.payload);
+    // Collected anew, so that only what is kept takes memory.
+    let beginning = |text: String| text.chars().take(MAXIMUM_TEXT_LENGTH).collect();
+    let (type_name, message) = (beginning(fields.text()?), beginning(fields.text()?));
+    Ok(RaisedException { since_start: clock.since_start(event.ticks), thread_id: event.thread_id, type_name, message })
 }
 
 #[cfg(test)]

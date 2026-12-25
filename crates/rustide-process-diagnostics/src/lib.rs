@@ -1,9 +1,9 @@
-//! The numbers of a running .NET program over time: its memory, its use of the processors and its garbage collections.
+//! The numbers of a running .NET program over time: its memory, its use of the processors, its garbage collections and the exceptions that it throws.
 
 mod byte_cursor;
 mod collected_generation;
 mod collection_limits;
-mod collection_watch;
+
 mod diagnostic_source;
 mod diagnostics_message;
 mod error;
@@ -19,7 +19,10 @@ mod process_diagnostics_event;
 mod process_diagnostics_events;
 mod processor_share;
 mod runtime_stream;
+mod runtime_topic;
+mod runtime_watch;
 mod session_clock;
+mod thrown_exception;
 mod trace_clock;
 mod trace_end;
 mod trace_reader;
@@ -36,4 +39,5 @@ pub use process_diagnostics_event::ProcessDiagnosticsEvent;
 pub use process_diagnostics_events::ProcessDiagnosticsEvents;
 pub use processor_share::ProcessorShare;
 pub use session_clock::SessionClock;
+pub use thrown_exception::ThrownException;
 pub use usage_measurement::UsageMeasurement;
