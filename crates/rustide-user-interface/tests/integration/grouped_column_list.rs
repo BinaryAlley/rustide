@@ -1,7 +1,7 @@
 //! Integration tests for what a [`ColumnList`] with groups needs: rows of another height, indented and bold texts, and filled matches (FINDFILES-033), and
 //! the expanders of the groups, the guide of the rows under them and the heading behind their strip (GODEF-017).
 
-use std::{cell::RefCell, rc::Rc, sync::Arc};
+use std::{cell::RefCell, mem, rc::Rc, sync::Arc};
 
 use gpui::{
     AppContext as _, Bounds, Context, Entity, IntoElement, Modifiers, MouseButton, ParentElement as _, Render, Styled as _, Subscription, TestAppContext,
@@ -310,7 +310,7 @@ fn simulate_click_when_an_expander_is_clicked_should_tell_that_and_select_nothin
     // Act
     window.simulate_mouse_move(rows[2].center(), None, Modifiers::none());
     window.simulate_mouse_move(point(px(390.0), px(195.0)), None, Modifiers::none());
-    let hovered = std::mem::take(&mut told.borrow_mut().0);
+    let hovered = mem::take(&mut told.borrow_mut().0);
     window.simulate_mouse_down(expander, MouseButton::Left, Modifiers::none());
     window.simulate_mouse_up(expander, MouseButton::Left, Modifiers::none());
     let after_the_expander = told.borrow().clone();

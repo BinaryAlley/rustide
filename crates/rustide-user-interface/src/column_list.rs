@@ -224,10 +224,8 @@ pub struct ColumnList<R: ListRows> {
     message: Option<SharedString>,
     /// The height of its rows, when it is not the one of every list.
     own_row_height: Option<LogicalPixels>,
-    /// Whether its rows stand in groups, so that the first heading begins behind the strip of the groups.
-    has_groups: bool,
-    /// How many levels of groups that strip has room for.
-    group_depth: usize,
+    /// How many levels of groups the strip at the left has room for, behind which the first heading begins, or `None` when its rows stand in no groups.
+    group_depth: Option<usize>,
     /// Whether the owner is told which row the pointer is on.
     tells_hovered_rows: bool,
     /// The row that the pointer is on, as far as the owner was told.
@@ -298,8 +296,7 @@ impl<R: ListRows> ColumnList<R> {
             focus_handle,
             message: None,
             own_row_height: None,
-            has_groups: false,
-            group_depth: 1,
+            group_depth: None,
             tells_hovered_rows: false,
             hovered_row: None,
             group_levels: 0,
@@ -323,7 +320,7 @@ impl<R: ListRows> ColumnList<R> {
     /// stays the first one (LISTCOL-009).
     #[must_use]
     pub const fn with_groups(mut self) -> Self {
-        self.has_groups = true;
+        self.group_depth = Some(1);
         self
     }
 
@@ -403,8 +400,8 @@ impl<R: ListRows> ColumnList<R> {
     /// Makes the strip of a list with groups ([`Self::with_groups`]) wide enough for `depth` levels of them inside each other, or takes it away with 0, for
     /// rows that stand in no groups for now. The cells say the level of their row themselves ([`ListCell::at_level`]).
     pub fn set_group_depth(&mut self, depth: usize, context: &mut Context<'_, Self>) {
-        if self.group_depth != depth {
-            self.group_depth = depth;
+        if self.group_depth.is_some_and(|current| current != depth) {
+            self.group_depth = Some(depth);
             context.notify();
         }
     }
@@ -600,7 +597,7 @@ impl<R: ListRows> ColumnList<R> {
             Some(arrangement) => arrangement.order_of(&self.column_ids()),
             None => (0..columns.len()).collect(),
         };
-        if self.has_groups {
+        if self.group_depth.is_some() {
             // A stable sort leaves the others as they are.
             order.sort_by_key(|position| *position != 0);
         }
@@ -692,7 +689,7 @@ impl<R: ListRows> ColumnList<R> {
     /// Returns how wide the strip for the marks of the groups is, whose levels stand inside each other.
     fn strip_width(&self, theme: &Theme) -> Pixels {
         let inside_the_first = |levels: usize| px(theme.metrics.list_group_indent.get()) + px(theme.metrics.list_level_indent.get()) * levels;
-        self.group_depth.checked_sub(1).map_or(Pixels::ZERO, inside_the_first)
+        self.group_depth.unwrap_or(1).checked_sub(1).map_or(Pixels::ZERO, inside_the_first)
     }
 
     /// Returns the empty room before the first column for the names of the groups that stand inside each other, if there are any.
@@ -776,7 +773,7 @@ impl<R: ListRows> ColumnList<R> {
             .when(moving.is_some_and(|drag| drag.column == id), |dragged| dragged.bg(to_color(theme.colors.highlight_fill)))
             .when(landing == Some(Landing::Before(id)), |right_of_mark| right_of_mark.child(mark().left_0()))
             .when(is_last && landing == Some(Landing::Last), |left_of_mark| left_of_mark.child(mark().right_0()))
-            .when(!(self.has_groups && is_first), |movable| {
+            .when(!(self.group_depth.is_some() && is_first), |movable| {
                 movable.on_mouse_down(
                     MouseButton::Left,
                     context.listener(move |this, event: &MouseDownEvent, _, drag_context| {
@@ -795,7 +792,7 @@ impl<R: ListRows> ColumnList<R> {
         let own = columns.iter().position(|other| other.id == column)?;
         let drawn = self.heading_bounds.borrow();
         let is_right_of_it = |other: &&ListColumn| drawn.get(other.id).is_some_and(|bounds| left < bounds.center().x);
-        let target = columns.iter().position(is_right_of_it).unwrap_or(columns.len()).max(usize::from(self.has_groups));
+        let target = columns.iter().position(is_right_of_it).unwrap_or(columns.len()).max(usize::from(self.group_depth.is_some()));
         let stays = target == own || target == own.saturating_add(1);
         (!stays).then(|| columns.get(target).map_or(Landing::Last, |other| Landing::Before(other.id)))
     }
@@ -1002,7 +999,7 @@ impl<R: ListRows> ColumnList<R> {
         let headings = columns.iter().enumerate().map(|(index, column)| {
             let before = index.checked_sub(1).and_then(|position| columns.get(position)).copied();
             let heading = self.render_heading(column, before, focused == Some(column.id), theme, context);
-            let heading = heading.when(self.has_groups && self.group_depth > 0 && index == 0, |first| {
+            let heading = heading.when(self.group_depth.is_some_and(|depth| depth > 0) && index == 0, |first| {
                 let strip = self.strip_width(theme);
                 first.pl(strip + px(metrics.list_cell_inset.get())).child(Self::render_group_strip(self.name, theme).w(strip))
             });

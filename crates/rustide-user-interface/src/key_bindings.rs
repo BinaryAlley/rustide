@@ -28,7 +28,7 @@ pub struct RunCommandAction {
 ///    the editor.
 /// 3. The one that belongs to views which do not hold the focus.
 ///
-/// Commands of lists that share their keys are passed over too, unless theirs is the list that was used last ([ListUsedLast]).
+/// Commands of lists that share their keys are passed over too, unless theirs is the list that was used last ([`ListUsedLast`]).
 ///
 /// When all are disabled, the key does nothing here and goes on to the view that has the focus.
 pub fn install_key_bindings(app: &mut App) -> usize {

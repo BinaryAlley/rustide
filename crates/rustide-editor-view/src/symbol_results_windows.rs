@@ -469,7 +469,7 @@ pub(crate) fn results_for_next_search(app: &mut App) -> Option<Entity<SymbolResu
 pub(crate) fn show_results(app: &mut App, results: &Entity<SymbolResults>, found: GroupedResults) {
     // The user can have kept the results while these were being grouped.
     let is_kept = results.read(app).is_kept;
-    let shown_in = Some(results.clone()).filter(|_| !is_kept).or_else(|| results_for_next_search(app));
+    let shown_in = (!is_kept).then(|| results.clone()).or_else(|| results_for_next_search(app));
     let outcome = shown_in.ok_or_else(not_available).and_then(|set| {
         set.update(app, |this, context| this.set_results(found, context));
         show_window(app, &set, false)

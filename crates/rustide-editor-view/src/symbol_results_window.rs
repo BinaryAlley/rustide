@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 
 use crate::{
     code_around_box::CodeAroundBox,
+    symbol_result_arrangement::SymbolResultGroup,
     symbol_result_grouping::SymbolResultGrouping,
     symbol_result_scope::SymbolResultScope,
     symbol_results::{SearchedRelation, SymbolResults},
@@ -107,8 +108,8 @@ impl SymbolResultsWindow {
         let focus_handle = context.focus_handle();
         let theme = ActiveTheme::of(context);
         let shown = results.read(context);
-        let (rows, content, last_generation) = (shown.rows(), ShownContent::of(shown), shown.generation());
-        let (columns, row_height) = (content.columns(&theme.metrics).0, theme.metrics.find_results_row_height);
+        let (rows, shown_content, last_generation) = (shown.rows(), ShownContent::of(shown), shown.generation());
+        let (columns, row_height) = (shown_content.columns(&theme.metrics).0, theme.metrics.find_results_row_height);
         let (reading, list_focus) = (results.clone(), focus_handle.clone());
         let list = context.new(|_| {
             let list = ColumnList::new("symbol-results", columns, rows, move |app| reading.read(app).selection(), list_focus);
@@ -143,7 +144,7 @@ impl SymbolResultsWindow {
             tool_window,
             docking: docking.clone(),
             list,
-            content,
+            content: shown_content,
             current: None,
             last_generation,
             focus_handle,
@@ -163,8 +164,8 @@ impl SymbolResultsWindow {
         let results = self.results.read(context);
         let (rows, generation, message, text) = (results.rows(), results.generation(), results.message(results.places().count()), results.text().to_owned());
         let current = results.selection().current(&rows);
-        let content = ShownContent::of(results);
-        let has_other_content = mem::replace(&mut self.content, content) != content;
+        let shown_content = ShownContent::of(results);
+        let has_other_content = mem::replace(&mut self.content, shown_content) != shown_content;
         let is_new = mem::replace(&mut self.last_generation, generation) != generation;
         let is_moved = mem::replace(&mut self.current, current) != current;
         if is_new {
@@ -181,7 +182,7 @@ impl SymbolResultsWindow {
         let theme = ActiveTheme::of(context);
         self.list.update(context, |list, list_context| {
             if has_other_content {
-                let (columns, look) = content.columns(&theme.metrics);
+                let (columns, look) = shown_content.columns(&theme.metrics);
                 list.set_content(columns, look, list_context);
             }
             list.set_group_depth(rows.depth(), list_context);
@@ -214,7 +215,7 @@ impl SymbolResultsWindow {
 
     /// Returns the id of the group with the number `number`.
     fn group_id(&self, number: usize, app: &App) -> Option<String> {
-        self.results.read(app).rows().group(number).map(|group| group.id())
+        self.results.read(app).rows().group(number).map(SymbolResultGroup::id)
     }
 
     /// Folds or unfolds the group of the heading `key`.

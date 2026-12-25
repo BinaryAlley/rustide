@@ -1,6 +1,6 @@
 //! The [`SymbolResultPlaces`] type: the places of a results window, which grow while a search runs and follow the edits of their documents.
 
-use std::{ops::Range, sync::Arc};
+use std::{iter, ops::Range, sync::Arc};
 
 use parking_lot::Mutex;
 use rustide_workspace::{EditLog, SourcePosition};
@@ -23,7 +23,7 @@ struct PlacesChunk {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct SymbolResultPlaces {
     /// The places.
-    chunks: Arc<Vec<PlacesChunk>>,
+    chunks: Arc<[PlacesChunk]>,
     /// How many places there are.
     count: usize,
     /// The edits of the open documents, which all results windows share.
@@ -48,7 +48,7 @@ impl SymbolResultPlaces {
         }
         let first = self.count;
         self.count = first.saturating_add(entries.len());
-        Arc::make_mut(&mut self.chunks).push(PlacesChunk { first, entries });
+        self.chunks = self.chunks.iter().cloned().chain(iter::once(PlacesChunk { first, entries })).collect();
     }
 
     /// Returns how many places there are.
@@ -97,15 +97,12 @@ impl SymbolResultPlaces {
             let entries = chunk.entries.iter().map(|entry| if needs_move(entry) { entry.moved_to(end, edits) } else { entry.clone() });
             PlacesChunk { first: chunk.first, entries: entries.collect() }
         };
-        Self { chunks: Arc::new(self.chunks.iter().map(moved).collect()), count: self.count, edits: Arc::clone(&self.edits) }
+        Self { chunks: self.chunks.iter().map(moved).collect(), count: self.count, edits: Arc::clone(&self.edits) }
     }
 
     /// Takes over the places of `moved`, which [`Self::moved_to`] made of these before more of them came.
     pub(crate) fn take_moved(&mut self, moved: &Self) {
-        let chunks = Arc::make_mut(&mut self.chunks);
-        for (chunk, changed) in chunks.iter_mut().zip(moved.chunks.iter()) {
-            *chunk = changed.clone();
-        }
+        self.chunks = moved.chunks.iter().chain(self.chunks.iter().skip(moved.chunks.len())).cloned().collect();
     }
 }
 

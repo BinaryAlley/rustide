@@ -1,6 +1,6 @@
 //! The [`CodeAroundBox`] type: the box with the lines around the result under the pointer (FINDREF-011).
 
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 use gpui::{
     AnyElement, App, AvailableSpace, Context, Font, InteractiveElement as _, IntoElement as _, ParentElement as _, Pixels, Point, Size, Styled as _, Task,
@@ -38,7 +38,7 @@ impl CodeAroundBox {
     /// when there is no such place.
     pub(crate) fn for_place(index: usize, results: &SymbolResults, context: &Context<'_, SymbolResultsWindow>) -> Option<Self> {
         let entry = results.places().get(index)?;
-        let (path, parts, name) = (entry.file.path.clone(), entry.code_parts.clone(), results.places().span(entry));
+        let (path, parts, name) = (Arc::clone(&entry.file.path), entry.code_parts.clone(), results.places().span(entry));
         let open_text = main_document_well(context).and_then(|documents| documents.read(context).find(&path)?.text_snapshot(context));
         let (classifier, detection) = (classifier_for(context, &path), SystemEncoding::detection(context));
         let work = context.spawn(async move |window, task_context| {

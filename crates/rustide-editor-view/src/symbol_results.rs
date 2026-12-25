@@ -56,6 +56,29 @@ impl SearchedRelation {
     }
 }
 
+/// How far the search for the places is (FINDREF-004).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+enum SearchProgress {
+    /// It has told everything, or there was none.
+    #[default]
+    Complete,
+    /// It still runs.
+    Running,
+    /// It has finished, and there are more places than it told.
+    Limited,
+    /// It failed or was ended, for this reason.
+    Unfinished(String),
+}
+
+/// The work that arranges many places in the background.
+#[derive(Debug)]
+struct ArrangingWork {
+    /// The work. Dropping it ends it.
+    _task: Task<()>,
+    /// Whether something has changed since it began, so that it has to be done again.
+    is_outdated: bool,
+}
+
 /// Where a row leads (FINDREF-014).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum RowDestination {
@@ -108,18 +131,12 @@ pub(crate) struct SymbolResults {
     pub(crate) is_kept: bool,
     /// Whether the window is there.
     pub(crate) is_open: bool,
-    /// Whether a search still runs.
-    is_searching: bool,
-    /// Whether there are more places than the search told.
-    has_more: bool,
-    /// Why the search has not found everything, if it failed or was ended.
-    problem: Option<String>,
+    /// How far the search is.
+    progress: SearchProgress,
     /// The search. Dropping it cancels the search.
     search: Option<Task<()>>,
     /// The work that arranges many places in the background.
-    arranging: Option<Task<()>>,
-    /// Whether something has changed since that work began, so that it has to be done again.
-    is_arrangement_outdated: bool,
+    arranging: Option<ArrangingWork>,
 }
 
 impl SymbolResults {
@@ -153,7 +170,7 @@ impl SymbolResults {
     /// Replaces the results with what `search` finds, while it goes on (FINDREF-004, FINDREF-005).
     pub(crate) fn start_search(&mut self, mut search: Box<dyn ReferenceSearch>, context: &mut Context<'_, Self>) {
         self.begin(SearchedRelation::References, context);
-        self.is_searching = true;
+        self.progress = SearchProgress::Running;
         self.search = Some(context.spawn(async move |results, task_context| {
             loop {
                 let step = search.next().await;
@@ -168,13 +185,11 @@ impl SymbolResults {
 
     /// Empties the results for those of a new question about `searched`. The search under way is cancelled.
     fn begin(&mut self, searched: SearchedRelation, context: &mut Context<'_, Self>) {
-        self.end_search();
+        self.search = None;
+        self.progress = SearchProgress::Complete;
         self.arranging = None;
-        self.is_arrangement_outdated = false;
         self.searched = searched;
         self.symbol.clear();
-        self.has_more = false;
-        self.problem = None;
         self.scope = SymbolResultScope::default();
         self.scope_now = (String::new(), PlacesInScope::All);
         self.documents_subscription = None;
@@ -190,43 +205,36 @@ impl SymbolResults {
         context.notify();
     }
 
-    /// Ends the search under way, if there is one.
-    fn end_search(&mut self) {
-        self.is_searching = false;
-        self.search = None;
-    }
-
     /// Ends the search under way because the user or the closed solution wants that, and says so in the window (FINDREF-005).
     pub(crate) fn stop_search(&mut self, context: &mut Context<'_, Self>) {
-        if self.is_searching {
-            self.end_search();
-            self.problem = Some("The search was stopped before it had finished.".to_owned());
+        if self.is_searching() {
+            self.search = None;
+            self.progress = SearchProgress::Unfinished("The search was stopped before it had finished.".to_owned());
             context.notify();
         }
     }
 
     /// Takes `step` of the search under way, and returns whether the search goes on.
     fn take_step(&mut self, step: Result<ReferenceSearchStep, LanguageServiceError>, context: &mut Context<'_, Self>) -> bool {
-        match step {
+        // The task that called this ends by itself after the last step.
+        self.progress = match step {
             Ok(ReferenceSearchStep::Found(found)) => {
                 self.add(found, context);
                 return true;
             }
             Ok(ReferenceSearchStep::Finished { symbol, has_more }) => {
                 self.symbol = symbol;
-                self.has_more = has_more;
+                if has_more { SearchProgress::Limited } else { SearchProgress::Complete }
             }
             Err(LanguageServiceError::Failed { message }) => {
                 let problem = format!("Finding references failed: {message}");
                 StatusMessage::set(context, problem.clone());
-                self.problem = Some(problem);
+                SearchProgress::Unfinished(problem)
             }
             Err(LanguageServiceError::Outdated | LanguageServiceError::Unavailable { .. }) => {
-                self.problem = Some("The search did not finish, because the language service has stopped answering.".to_owned());
+                SearchProgress::Unfinished("The search did not finish, because the language service has stopped answering.".to_owned())
             }
-        }
-        // The task that called this ends by itself.
-        self.is_searching = false;
+        };
         context.notify();
         false
     }
@@ -301,8 +309,8 @@ impl SymbolResults {
     /// Puts the places in order and in groups, and leaves out those that the scope and the search text hide. Many are arranged in the background; what is shown
     /// stays until that is done, and what changes meanwhile is taken up afterwards.
     fn arrange(&mut self, context: &mut Context<'_, Self>) {
-        if self.arranging.is_some() {
-            self.is_arrangement_outdated = true;
+        if let Some(arranging) = &mut self.arranging {
+            arranging.is_outdated = true;
             return;
         }
         let request = ArrangementRequest { grouping: self.chosen_grouping, scope: self.scope_now.1.clone(), text: self.text.clone() };
@@ -314,20 +322,21 @@ impl SymbolResults {
         let guard = self.grouping.begin();
         let places = self.places.clone();
         let work = context.background_spawn(async move { SymbolResultArrangement::new(&places, &request) });
-        self.arranging = Some(context.spawn(async move |results, task_context| {
+        let task = context.spawn(async move |results, task_context| {
             let arrangement = work.await;
             drop(guard);
             let shown = results.update(task_context, |this, update_context| {
-                this.arranging = None;
+                let is_outdated = this.arranging.take().is_some_and(|arranging| arranging.is_outdated);
                 this.show_arrangement(arrangement, update_context);
-                if mem::take(&mut this.is_arrangement_outdated) {
+                if is_outdated {
                     this.arrange(update_context);
                 }
             });
             if let Err(error) = shown {
                 tracing::debug!(%error, "a results window closed before its places were arranged");
             }
-        }));
+        });
+        self.arranging = Some(ArrangingWork { _task: task, is_outdated: false });
     }
 
     /// Shows the places as `arrangement` has them.
@@ -635,7 +644,7 @@ impl SymbolResults {
 
     /// Returns the sentence that stands in place of the list when nothing was found (FINDREF-012), for whoever is told of `count` places.
     pub(crate) fn message(&self, count: usize) -> Option<String> {
-        let is_empty = self.searched == SearchedRelation::References && !self.is_searching && self.problem.is_none() && count == 0;
+        let is_empty = self.searched == SearchedRelation::References && !self.is_searching() && self.problem().is_none() && count == 0;
         is_empty.then(|| match self.symbol.as_str() {
             "" => "There is no symbol at the caret.".to_owned(),
             symbol => format!("No references to '{symbol}' were found."),
@@ -644,17 +653,20 @@ impl SymbolResults {
 
     /// Returns why the search has not found everything, or `None` when it runs or has finished.
     pub(crate) fn problem(&self) -> Option<&str> {
-        self.problem.as_deref()
+        match &self.progress {
+            SearchProgress::Unfinished(problem) => Some(problem),
+            SearchProgress::Complete | SearchProgress::Running | SearchProgress::Limited => None,
+        }
     }
 
     /// Returns whether a search still runs.
     pub(crate) const fn is_searching(&self) -> bool {
-        self.is_searching
+        matches!(self.progress, SearchProgress::Running)
     }
 
     /// Returns whether there are more places than the search told.
     pub(crate) const fn has_more(&self) -> bool {
-        self.has_more
+        matches!(self.progress, SearchProgress::Limited)
     }
 
     /// Returns where the path of the file with the number `number` leads, when that is known by now.

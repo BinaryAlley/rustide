@@ -302,10 +302,10 @@ fn symbol_results_select_and_open_when_a_row_is_given_should_go_to_its_place() {
     let of_library = shell.editor.run("symbol-results.open", &[]);
 
     // Assert
-    let (basket, shelf) = (|offset| (Some("Basket.cs".to_owned()), offset), |offset| (Some("Shelf.cs".to_owned()), offset));
-    assert_eq!((of_open_file, of_closed_file), (basket(29), basket(29)));
+    let (in_basket, in_shelf) = (|offset| (Some("Basket.cs".to_owned()), offset), |offset| (Some("Shelf.cs".to_owned()), offset));
+    assert_eq!((of_open_file, of_closed_file), (in_basket(29), in_basket(29)));
     let constructor = SHELF.rfind("Basket()").and_then(|offset| u64::try_from(offset).ok()).unwrap_or_default();
-    assert_eq!((opened, of_heading, declaration), (shelf(constructor), shelf(constructor), basket(6)));
+    assert_eq!((opened, of_heading, declaration), (in_shelf(constructor), in_shelf(constructor), in_basket(6)));
     assert!(matches!(of_library, CommandOutcome::Failed { .. }), "{of_library:?}");
     assert!(shell.status().contains("library"), "{}", shell.status());
 }
@@ -529,19 +529,23 @@ fn state_when_an_agent_reads_it_should_leave_out_files_that_it_may_not_read() {
 }
 
 /// Returns the drawn shell with the results.
-fn drawn_shell() -> (ReferencesShell, VisualTestContext) {
-    let mut shell = ReferencesShell::new().expect("the shell can be set up");
+///
+/// # Errors
+///
+/// Returns why the shell could not be set up or the search did not start.
+fn drawn_shell() -> Result<(ReferencesShell, VisualTestContext), String> {
+    let mut shell = ReferencesShell::new()?;
     let window = shell.editor.open_dock_window();
-    shell.search(0).expect("the search runs");
+    shell.search(0)?;
     window.run_until_parked();
-    (shell, window)
+    Ok((shell, window))
 }
 
 /// Covers FINDREF-011: resting on a result shows the lines around it, from the document or from the file. A heading shows none, and leaving the row hides them.
 #[test]
 fn code_box_when_the_pointer_rests_on_a_row_should_show_the_lines_around_the_result() {
     // Arrange
-    let (shell, mut window) = drawn_shell();
+    let (shell, mut window) = drawn_shell().expect("the search runs");
     let mut rest_on = |row: &'static str| {
         let drawn = window.debug_bounds(row).expect("the row is drawn");
         window.simulate_mouse_move(drawn.origin + point(px(150.0), drawn.size.height / 2.0), None, Modifiers::none());
@@ -560,15 +564,19 @@ fn code_box_when_the_pointer_rests_on_a_row_should_show_the_lines_around_the_res
 }
 
 /// Opens the main window of `shell`, which runs the commands of the shortcuts.
-fn open_main_window(shell: &mut ReferencesShell) -> VisualTestContext {
+///
+/// # Errors
+///
+/// Returns that the shell has no solution service.
+fn open_main_window(shell: &mut ReferencesShell) -> Result<VisualTestContext, String> {
     let (docking, documents) = (shell.editor.docking.clone(), shell.editor.documents.clone());
-    let solution = shell.editor.context.read(SolutionService::main).expect("the shell set its solution");
+    let solution = shell.editor.context.read(SolutionService::main).ok_or("the shell has no solution service")?;
     shell.editor.context.update(install_key_bindings);
     let (_, window) = shell.editor.context.add_window_view(move |window, context| MainWindow::new(solution, docking, documents, window, context));
     window.simulate_resize(size(px(1_600.0), px(1_000.0)));
     window.update(|activated, _| activated.activate_window());
     window.run_until_parked();
-    window.clone()
+    Ok(window.clone())
 }
 
 /// Covers FINDREF-003, FINDREF-013 to FINDREF-015 and FINDREF-019 with the keyboard: the focus is in the list, the first Down selects the first heading, Enter
@@ -577,7 +585,7 @@ fn open_main_window(shell: &mut ReferencesShell) -> VisualTestContext {
 fn keys_when_the_window_has_opened_should_work_in_the_list() {
     // Arrange
     let mut shell = ReferencesShell::new().expect("the shell can be set up");
-    let mut window = open_main_window(&mut shell);
+    let mut window = open_main_window(&mut shell).expect("the main window opens");
     shell.search(0).expect("the search runs");
     window.run_until_parked();
     let is_collapsed = || shell.state().pointer("/groups/0/isCollapsed").cloned();
@@ -614,7 +622,7 @@ fn keys_when_the_window_has_opened_should_work_in_the_list() {
 fn keys_when_a_search_runs_should_end_it_and_filter_the_results() {
     // Arrange
     let mut shell = ReferencesShell::new().expect("the shell can be set up");
-    let mut window = open_main_window(&mut shell);
+    let mut window = open_main_window(&mut shell).expect("the main window opens");
     shell.editor.run("edit.find-all-references", &[]);
     shell.service.tell_references(0, Ok(shell.found()));
     window.run_until_parked();
@@ -639,7 +647,7 @@ fn keys_when_a_search_runs_should_end_it_and_filter_the_results() {
 #[test]
 fn search_box_when_its_cross_is_clicked_should_be_empty_and_keep_the_focus() {
     // Arrange
-    let (shell, mut window) = drawn_shell();
+    let (shell, mut window) = drawn_shell().expect("the search runs");
     let has_cross_when_empty = window.debug_bounds("symbol-results.search-clear").is_some();
     let search_box = window.debug_bounds("symbol-results.search-button").expect("the search box is drawn");
     window.simulate_click(search_box.center(), Modifiers::none());
