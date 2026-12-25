@@ -41,7 +41,7 @@ fn branch(name: &str, commit: &str) -> Branch {
 
 /// Returns the shell with the branch list loaded: `main` and `feature`.
 #[expect(clippy::expect_used, reason = "the shell with the repository must be possible to create, or the test that asks for it fails")]
-fn shell_with_branches() -> GitShell {
+pub(crate) fn shell_with_branches() -> GitShell {
     let mut shell = GitShell::with_snapshot(&snapshot()).expect("the repository is read");
     shell.run("git.show-branch-picker", &[]);
     let read = shell.reader.next_branch_read().expect("the branches are read");
@@ -61,7 +61,7 @@ fn question(shell: &GitShell) -> Value {
 }
 
 /// Opens `name` with unsaved changes.
-fn open_changed(shell: &mut GitShell, name: &str) -> Entity<FakeDocumentView> {
+pub(crate) fn open_changed(shell: &mut GitShell, name: &str) -> Entity<FakeDocumentView> {
     let document = shell.open_document(&work_path(name));
     document.update(&mut shell.context, |view, context| view.set_dirty(true, context));
     shell.context.run_until_parked();

@@ -92,7 +92,7 @@ pub(crate) fn path_in_repository(name: &str) -> String {
 }
 
 /// Runs the command `id` with `arguments` as the agent of `connection` does for whom exactly the permissions called `names_on` are on, and lets what it
-/// started go on as far as it can by itself.
+/// started go on as far as it can by itself. The permissions are on in the settings too, for an operation that waits (GITBASE-102).
 pub(crate) fn run_as_agent(
     shell: &GitShell,
     connection: Option<AgentConnectionId>,
@@ -100,6 +100,7 @@ pub(crate) fn run_as_agent(
     id: &'static str,
     arguments: &[(&str, &str)],
 ) -> CommandOutcome {
+    shell.switch_on(names_on);
     let arguments = arguments.iter().fold(CommandArguments::default(), |given, (name, value)| given.with(*name, *value));
     let names_on: BTreeSet<&'static str> = names_on.iter().copied().collect();
     let run = |app: &mut App| CommandDispatcher::run(CommandId::new(id), &arguments, app);

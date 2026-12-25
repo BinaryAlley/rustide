@@ -327,6 +327,7 @@ fn delete_branch_when_an_agent_deletes_a_local_branch_named_like_a_remote_should
     let arguments = CommandArguments::default().with("branch", "origin/topic");
 
     // Act
+    shell.switch_on(&["Commit"]);
     let outcome = shell.context.update(|app| {
         let permissions: BTreeSet<&'static str> = ["Commit"].into_iter().collect();
         CommandDispatcher::run_with_permissions(app, CommandOrigin::Agent(None), permissions, |agent_app| {

@@ -77,6 +77,7 @@ fn run_as_agent(
     id: &'static str,
     arguments: &[(&str, &str)],
 ) -> CommandOutcome {
+    shell.switch_on(names_on);
     let arguments = arguments.iter().fold(CommandArguments::default(), |given, (name, value)| given.with(*name, *value));
     let names_on: BTreeSet<&'static str> = names_on.iter().copied().collect();
     let run = |app: &mut App| CommandDispatcher::run(CommandId::new(id), &arguments, app);

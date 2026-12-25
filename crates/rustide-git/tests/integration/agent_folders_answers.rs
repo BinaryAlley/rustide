@@ -70,6 +70,7 @@ fn answer_question_when_an_agent_saves_for_a_persons_command_and_a_document_lies
     for (command, names_on) in COMMANDS_THAT_SAVE_FIRST {
         // Arrange
         let mut changes = window_with_a_file_inside_and_one_outside();
+        changes.git.shell.switch_on(names_on);
         // Files are written in the order of the tabs, and the document opened last has the first one: were anything saved, the one inside would be.
         let documents = [open(&mut changes, "Other/outside.txt", true), open(&mut changes, "Shop/inside.txt", true)];
         let started = changes.run(command, &[]);
@@ -121,6 +122,7 @@ fn answer_question_when_an_agent_saves_for_a_persons_command_and_every_document_
 fn answer_question_when_an_agent_answers_a_persons_undo_of_a_file_outside_its_folders_should_fail_and_keep_the_question_under_its_number() {
     // Arrange
     let mut changes = window_with_a_file_inside_and_one_outside();
+    changes.git.shell.switch_on(&[DISCARD_UNSAVED_WORK.name]);
     changes.run("git.undo-changes", &[("path", &path_in_repository("Other/outside.txt"))]);
     let asked = question(&changes);
 

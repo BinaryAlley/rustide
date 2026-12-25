@@ -14,6 +14,7 @@ use crate::{
 
 /// Runs the command `id` with `arguments` as an AI agent that may commit, and lets what it opens appear.
 fn run_as_an_agent(window: &mut RepositoryWindow, id: &'static str, arguments: &[(&str, &str)]) -> CommandOutcome {
+    window.git.shell.switch_on(&["Commit"]);
     let arguments = arguments.iter().fold(CommandArguments::default(), |given, (name, value)| given.with(*name, *value));
     let outcome = window.git.shell.context.update(|app| {
         let permissions: BTreeSet<&'static str> = ["Commit"].into_iter().collect();

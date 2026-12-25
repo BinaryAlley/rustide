@@ -45,6 +45,7 @@ fn window_with_a_file_behind_a_link() -> (TempDir, ChangesWindow, String) {
 
 /// Runs `calls` as an agent, one right after the other, so that nothing goes on in the background between them.
 fn run_at_once(changes: &ChangesWindow, calls: &[Call<'_>]) -> Vec<CommandOutcome> {
+    changes.git.shell.switch_on(&[COMMIT.name]);
     let run = |app: &mut App, (id, arguments): &Call<'_>| {
         let arguments = arguments.iter().fold(CommandArguments::default(), |given, (name, value)| given.with(*name, *value));
         let run_command = |agent_app: &mut App| CommandDispatcher::run(CommandId::new(id), &arguments, agent_app);

@@ -1204,6 +1204,7 @@ fn commit_when_git_does_not_know_the_author_should_show_no_dialog_of_an_agent_ov
         let options = if is_options_open { shell.run("tools.options", &[]) } else { CommandOutcome::Completed };
 
         // Act
+        shell.switch_on(&["Commit"]);
         let started = shell.context.update(|app| {
             let permissions: BTreeSet<&'static str> = ["Commit"].into_iter().collect();
             CommandDispatcher::run_with_permissions(app, origin, permissions, |commit_app| {

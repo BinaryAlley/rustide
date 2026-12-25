@@ -13,12 +13,12 @@ fn marker_command(repository: &TestRepository) -> String {
 }
 
 /// Returns the path of the file that [`marker_command`] leaves, as a shell takes it.
-fn marker_path(repository: &TestRepository) -> String {
+pub(crate) fn marker_path(repository: &TestRepository) -> String {
     repository.root().join("started").to_string_lossy().replace('\\', "/")
 }
 
 /// Returns whether a program of the repository was started, and forgets it.
-fn was_started(repository: &TestRepository) -> bool {
+pub(crate) fn was_started(repository: &TestRepository) -> bool {
     fs::remove_file(repository.root().join("started")).is_ok()
 }
 
@@ -125,11 +125,11 @@ fn start_read_when_the_repository_has_hooks_should_start_none() {
 
 /// Makes the file at `path` a program. Windows needs nothing for that.
 #[cfg(windows)]
-fn make_executable(_path: &Path) {}
+pub(crate) fn make_executable(_path: &Path) {}
 
 /// Makes the file at `path` a program.
 #[cfg(unix)]
-fn make_executable(path: &Path) {
+pub(crate) fn make_executable(path: &Path) {
     use std::os::unix::fs::PermissionsExt as _;
 
     fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("the file is there");

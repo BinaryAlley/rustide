@@ -18,7 +18,9 @@ use rustide_git::{
 use rustide_platform::{FolderChangeReporter, FolderWatch, FolderWatchEvents};
 use rustide_user_interface::{
     CommandDispatcher, DocumentEditorFactory, DocumentEntry, DocumentOpener, DocumentSave, DocumentView, DocumentWell, SolutionService, StatePart,
-    StateRegistry, StatusMessage, register_document_editor, register_shell_commands,
+    StateRegistry, StatusMessage,
+    fixtures::{switch_agent_permissions_on, switch_mcp},
+    register_document_editor, register_shell_commands,
 };
 use rustide_workspace::{FileFingerprint, HostLaunchOptions, SolutionFile, SolutionLoad, SolutionLoadEvent};
 use serde_json::Value;
@@ -264,10 +266,19 @@ impl GitShell {
                 None => options,
             };
             let service = GitService::create(options, &solution, &documents, app)?;
+            // An operation of an agent that waits may go on only while MCP is on (GITBASE-102).
+            switch_mcp(app, true);
             Ok((solution, documents, service))
         })?;
         context.run_until_parked();
         Ok(Self { context, solution, documents, service: Some(service), reader, operations, changes })
+    }
+
+    /// Switches the permissions called `names` on for agents, as the user does, where [`CommandDispatcher::run_with_permissions`] has them on only for the
+    /// moment in which a command runs: what an operation needs when its turn comes goes by what the user has switched on (GITBASE-102).
+    pub(crate) fn switch_on(&self, names: &[&str]) {
+        self.context.update(|app| switch_agent_permissions_on(app, names));
+        self.context.run_until_parked();
     }
 
     /// Creates the shell with the solution `Shop` open, whose repository was read once and is in the state `snapshot`.

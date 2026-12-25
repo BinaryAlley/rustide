@@ -581,6 +581,7 @@ fn push_when_an_agent_has_the_permissions_should_run_and_show_in_the_bar() {
     commit_in(&repository, &repository.folder(), "b.txt", "agent work\n", "agent", false).expect("git works");
     let mut shell = shell_for(&repository);
     let arguments = CommandArguments::default();
+    shell.switch_on(&["Push"]);
     let outcome = shell.context.update(|app| {
         let permissions: BTreeSet<&'static str> = ["Push"].into_iter().collect();
         CommandDispatcher::run_with_permissions(app, CommandOrigin::Agent(None), permissions, |agent_app| {
