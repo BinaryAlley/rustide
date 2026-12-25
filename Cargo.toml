@@ -52,6 +52,7 @@ publish = false
 [workspace.dependencies]
 anyhow = "1"
 async-channel = "2.5"
+bytemuck = "1.25"
 encoding_rs = "0.8.44"
 futures-channel = "0.3"
 # gpui is pinned to one git revision (AGENTS.md rule 4): the commit of its v0.3.0 release tag. Upgrade both crates together, in a change of their own (rule 34).
@@ -63,6 +64,7 @@ jiff = { version = "0.2", default-features = false, features = ["std", "tz-syste
 # For what macOS tells about a process; `rustix` has no call for it.
 libc = "0.2"
 md-5 = "0.10"
+memmap2 = "0.9.12"
 notify = "9"
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = [

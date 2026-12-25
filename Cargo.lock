@@ -5152,8 +5152,10 @@ name = "rustide-platform"
 version = "0.0.0"
 dependencies = [
  "async-channel",
+ "bytemuck",
  "jiff",
  "libc",
+ "memmap2",
  "notify",
  "objc2 0.6.5",
  "objc2-foundation 0.3.2",

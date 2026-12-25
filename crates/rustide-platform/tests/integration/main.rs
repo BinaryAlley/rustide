@@ -8,11 +8,14 @@ mod computer_of_path;
 mod configuration_folder;
 mod console_window;
 mod desktop_entry;
+mod file_bytes;
 mod folder_watch;
+mod free_space;
 mod hidden_folder;
 mod local_connection;
 #[cfg(windows)]
 mod named_files;
+mod new_file_bytes;
 mod process_meter;
 mod process_tree;
 mod recycle_bin;

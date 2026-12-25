@@ -14,7 +14,9 @@ fixtures = ["dep:jiff", "windows-sys/Win32_System_Pipes"]
 
 [dependencies]
 async-channel.workspace = true
+bytemuck.workspace = true
 jiff = { workspace = true, optional = true }
+memmap2.workspace = true
 notify.workspace = true
 parking_lot.workspace = true
 raw-window-handle.workspace = true
@@ -73,7 +75,7 @@ rustide-testkit.workspace = true
 tempfile.workspace = true
 
 [target.'cfg(windows)'.dev-dependencies]
-windows-sys = { workspace = true, features = ["Win32_System_StationsAndDesktops"] }
+windows-sys = { workspace = true, features = ["Win32_System_Memory", "Win32_System_StationsAndDesktops", "Win32_System_WindowsProgramming"] }
 
 [[test]]
 name = "integration"
