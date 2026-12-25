@@ -16,10 +16,11 @@ use crate::{
     DialogError, DialogGiveUp, DialogKey, ListCell, ListColumn, ListRows as _, ModalDialog, RecoveryService, SettingsRegistry,
     asked_question::on_one_line,
     check_box::outlined_check_box,
-    dialog_frame, move_focus,
+    dialog_frame, follow_column_setting, move_focus,
     offered_copy::OfferedCopy,
     question_dialog::{text_block, text_height},
     recovery_choice::{OfferedSolution, RecoveryRows},
+    recovery_columns::COLUMNS_SETTING,
     recovery_commands::{CLOSE, DECLINE, RECOVER, SELECT_COPY, TOGGLE_COPY, TOGGLE_SOLUTION},
     recovery_settings::DAYS_KEPT,
     to_color,
@@ -48,8 +49,8 @@ pub(crate) struct RecoveryDialog {
     solution_focus: FocusHandle,
     /// The focus of each button, in the order of [`BUTTONS`].
     button_focus: [FocusHandle; 2],
-    /// Follow the service, the list and the theme.
-    _subscriptions: [Subscription; 3],
+    /// Follow the service, the list, the theme, and how the user arranges the columns.
+    _subscriptions: [Subscription; 5],
 }
 
 impl RecoveryDialog {
@@ -74,13 +75,20 @@ impl RecoveryDialog {
         let [list_focus, solution_focus, recover_focus, decline_focus] = [(); 4].map(|()| context.focus_handle());
         window.focus(&recover_focus, context);
         let rows = service.read(context).choice().rows.clone();
-        let shown = list_content(&ActiveTheme::of(context).metrics);
+        let metrics = ActiveTheme::of(context).metrics;
         let (selecting, focus) = (service.clone(), list_focus.clone());
-        let list = context.new(|_| ColumnList::new("recovery", shown, rows, move |app| &selecting.read(app).choice().selection, focus));
+        let list = context.new(|_| {
+            let list = ColumnList::new("recovery", list_content(&metrics), rows, move |app| &selecting.read(app).choice().selection, focus);
+            list.with_minimum_width("folder", metrics.recovery_folder_minimum_width)
+        });
+        service.update(context, |shown_service, _| shown_service.set_list(&list));
+        let [setting, arranging] = follow_column_setting(&list, COLUMNS_SETTING, context);
         let subscriptions = [
             context.observe(&service, |this, _, observer_context| this.refresh(observer_context)),
             context.subscribe(&list, |this, _, event: &ColumnListEvent<LeftCopyId>, list_context| this.handle_list_event(event, list_context)),
             context.observe_global::<ActiveTheme>(|_, theme_context| theme_context.notify()),
+            setting,
+            arranging,
         ];
         Self { service, list, list_focus, solution_focus, button_focus: [recover_focus, decline_focus], _subscriptions: subscriptions }
     }
@@ -100,6 +108,7 @@ impl RecoveryDialog {
             ColumnListEvent::ContextMenuRequested { .. }
             | ColumnListEvent::HeadingClicked(_)
             | ColumnListEvent::FilterRequested(_)
+            // The setting keeps these.
             | ColumnListEvent::WidthsChanged
             | ColumnListEvent::ColumnMoved => {}
         }

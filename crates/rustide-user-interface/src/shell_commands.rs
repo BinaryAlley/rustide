@@ -23,6 +23,7 @@ use crate::{
     options_window::OptionsWindow,
     question_commands::register_question_commands,
     recent_solutions::{RECENT_SOLUTIONS_MENU, register_recent_solutions},
+    recovery_columns::register_recovery_columns,
     recovery_commands::{RECOVER_UNSAVED_WORK, register_recovery_commands},
     recovery_settings::register_recovery_settings,
     solution_documents::register_solution_documents,
@@ -126,6 +127,7 @@ pub fn register_shell_commands(app: &mut App, solution: &Entity<SolutionService>
     register_environment_settings(app)?;
     register_solution_documents(app)?;
     register_recovery_settings(app)?;
+    register_recovery_columns(app)?;
     register_recovery_commands(app)?;
     documents.update(app, |well, context| well.color_tabs(solution, context));
     register_navigation_commands(app, documents)?;

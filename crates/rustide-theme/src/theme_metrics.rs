@@ -397,6 +397,8 @@ pub struct ThemeMetrics {
     pub recovery_dialog_width: LogicalPixels,
     /// The width of the column with the names in that dialog's list (RECOVER-040).
     pub recovery_name_width: LogicalPixels,
+    /// How narrow the column with the folders can become (RECOVER-048).
+    pub recovery_folder_minimum_width: LogicalPixels,
     /// The width of the column with the times of the copies (RECOVER-040).
     pub recovery_time_width: LogicalPixels,
     /// The width of the column with the remarks (RECOVER-041).

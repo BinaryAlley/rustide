@@ -218,6 +218,7 @@ mod recent_solutions;
 mod recovered_text;
 mod recovering_documents;
 mod recovery_choice;
+mod recovery_columns;
 mod recovery_commands;
 mod recovery_dialog;
 mod recovery_keeper;

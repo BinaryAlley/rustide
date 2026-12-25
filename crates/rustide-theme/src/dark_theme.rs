@@ -610,6 +610,7 @@ const fn dark_metrics() -> ThemeMetrics {
         question_maximum_width: LogicalPixels::new(560.0),
         recovery_dialog_width: LogicalPixels::new(700.0),
         recovery_name_width: LogicalPixels::new(180.0),
+        recovery_folder_minimum_width: LogicalPixels::new(160.0),
         recovery_time_width: LogicalPixels::new(116.0),
         recovery_remark_width: LogicalPixels::new(150.0),
         dialog_title_bar_height: LogicalPixels::new(30.0),

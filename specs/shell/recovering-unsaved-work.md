@@ -143,6 +143,12 @@ Rustide that wrote it runs no more.
 - **RECOVER-047** (stage 2) — **File > Recover Unsaved Work...**, after Save All, is there while any copy is left behind
   (MENUBAR-052). It opens the dialog with all of them, also those of RECOVER-043 (decision).
 
+- **RECOVER-048** (stage 2) — **The columns of the list** are Name, Folder, Copied and Remark, and the user arranges them as in
+  other lists: their widths and their order (LISTCOL-001 to LISTCOL-008). None can be hidden. Folder takes the rest of the
+  width, but never less than 160 pixels, so that it can still be read; the list scrolls to the side then. The setting
+  `recovery.columns` keeps the arrangement (LISTCOL-010), which the commands `recovery.move-column` and
+  `recovery.set-column-width` change too (LISTCOL-011) (decision, 2026-12-26).
+
 ### How long
 
 - **RECOVER-050** (stage 1) — **The days count from the moment the user decided against a copy** (RECOVER-043). After them
@@ -159,9 +165,11 @@ Rustide that wrote it runs no more.
 - **RECOVER-061** (stage 2) — **Agents** read the list in the state `files.unsaved-work`: name, path, time and remark of
   each copy, without texts, and only of files that they may use (MCPOPTIONS-059). A copy without a path is only counted.
   Nothing else tells an agent more: what the status bar says of a copy that could not be recovered names only such files,
-  and the state gives an agent no numbers of rows, since gaps would tell of others (decision, 2026-12-25).
+  and the state gives an agent no numbers of rows, since gaps would tell of others (decision, 2026-12-25). While the dialog
+  is open, the state also has the columns of its list and their widths (LISTCOL-012).
 - **RECOVER-062** (stage 2) — The commands `file.recover-unsaved-work`, which opens the dialog, and those of its buttons are
-  the user's alone, as are the settings (decision).
+  the user's alone, as are the settings (decision). The two for the columns decide nothing about unsaved work, so agents may
+  run them (LISTCOL-011).
 
 ## Measurements
 

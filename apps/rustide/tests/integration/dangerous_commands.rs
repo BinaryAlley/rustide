@@ -593,6 +593,8 @@ const HARMLESS: &[&str] = &[
     "quick-find.find-previous-selected",
     "quick-find.replace-all",
     "quick-find.replace-next",
+    "recovery.move-column",
+    "recovery.set-column-width",
     "solution-explorer.add-class",
     "solution-explorer.add-editor-config",
     "solution-explorer.add-existing-item",

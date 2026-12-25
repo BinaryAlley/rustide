@@ -77,7 +77,7 @@ pub(crate) fn register_recovery_commands(app: &mut App) -> Result<(), CommandErr
     StateRegistry::register(
         app,
         "files.unsaved-work",
-        "The copies of unsaved changes that a Rustide has left behind which did not end normally: the name, path, time and remark of each, whether it is ticked in the dialog that offers them and whether the user decided against it, but never its text. Copies of documents without a file are only counted for an AI agent. Also whether the dialog is open, and the solution that it offers to open.",
+        "The copies of unsaved changes that a Rustide has left behind which did not end normally: the name, path, time and remark of each, whether it is ticked in the dialog that offers them and whether the user decided against it, but never its text. Copies of documents without a file are only counted for an AI agent. Also whether the dialog is open, the solution that it offers to open, and the columns of its list, left to right, with their widths in pixels: null for the one that takes the rest.",
         Rc::new(RecoveryService::state),
     )
     .map_err(|id| CommandError::DuplicateId { id: CommandId::new(id) })

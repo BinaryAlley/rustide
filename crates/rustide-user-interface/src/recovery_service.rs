@@ -15,14 +15,15 @@ use rustide_workspace::{LeftCopyId, RecoveryError};
 use serde_json::{Value, json};
 
 use crate::{
-    DocumentWell, ExitProgress, FileAccess, ListRows as _, ModalDialog, SettingsRegistry, SolutionService, StatusMessage, UnsavedWork, WindowActivation,
+    ColumnList, DocumentWell, ExitProgress, FileAccess, ListRows as _, ModalDialog, SettingsRegistry, SolutionService, StatusMessage, UnsavedWork,
+    WindowActivation,
     closing_solution::open_solution_beside_documents,
     copies_on_disk::{FoundCopies, find_copies, list_copies},
     exit_progress,
     file_sentences::FileSentences,
     offered_copy::{CopyRemark, OfferedCopy},
     recovering_documents::{OldCopy, read_copies, recover_document},
-    recovery_choice::RecoveryChoice,
+    recovery_choice::{RecoveryChoice, RecoveryRows},
     recovery_dialog::RecoveryDialog,
     recovery_keeper::HeldCopies,
     recovery_settings::DAYS_KEPT,
@@ -58,6 +59,8 @@ pub struct RecoveryService {
     choice: RecoveryChoice,
     /// The dialog, when there is a window for it.
     dialog: Option<ModalDialog>,
+    /// The list in it, whose columns the state tells.
+    list: WeakEntity<ColumnList<RecoveryRows>>,
     /// What the status bar says of the documents that could not be recovered since the user chose.
     failures: FileSentences,
     /// The marks of the copies that were offered since Rustide started, which are not offered again by themselves (RECOVER-022).
@@ -106,6 +109,7 @@ impl RecoveryService {
             stage: RecoveryStage::Resting,
             choice: RecoveryChoice::new(Vec::new(), true),
             dialog: None,
+            list: WeakEntity::new_invalid(),
             failures: FileSentences::default(),
             offered: HashSet::new(),
             looks_again_from: None,
@@ -144,6 +148,11 @@ impl RecoveryService {
     /// Returns what the user has chosen.
     pub(crate) const fn choice(&self) -> &RecoveryChoice {
         &self.choice
+    }
+
+    /// Takes in the list of the dialog that has just opened.
+    pub(crate) fn set_list(&mut self, list: &Entity<ColumnList<RecoveryRows>>) {
+        self.list = list.downgrade();
     }
 
     /// Shows all copies that are left behind, or brings the dialog to the front that shows some already.
@@ -312,7 +321,9 @@ impl RecoveryService {
     /// Returns what agents and tests see: the copies that are left behind, and what the user has chosen (RECOVER-061). Whoever reads this is told only of files
     /// that they may use. A copy without a file is only counted for an agent.
     pub(crate) fn state(app: &App) -> Value {
-        let Some(service) = Self::main(app) else { return json!({ "isOpen": false, "copies": [], "withoutFile": 0, "solution": null }) };
+        let Some(service) = Self::main(app) else {
+            return json!({ "isOpen": false, "copies": [], "withoutFile": 0, "solution": null, "columns": [], "columnWidths": {} });
+        };
         let this = service.read(app);
         let access = FileAccess::now(app);
         let is_open = this.stage == RecoveryStage::Choosing;
@@ -335,11 +346,15 @@ impl RecoveryService {
             })
         });
         let solution = this.choice.solution.as_ref().filter(|solution| is_open && access.check_told_file(&solution.path, None).is_ok());
+        let list = this.list.upgrade().filter(|_| is_open);
+        let (columns, widths) = list.map_or_else(|| (json!([]), json!({})), |list| (list.read(app).columns_state(), list.read(app).column_widths_state(app)));
         json!({
             "isOpen": is_open,
             "copies": rows.collect::<Vec<_>>(),
             "withoutFile": copies.iter().filter(|copy| copy.path().is_none()).count(),
             "solution": solution.map(|solution| json!({ "path": solution.path, "isTicked": solution.is_ticked })),
+            "columns": columns,
+            "columnWidths": widths,
         })
     }
 

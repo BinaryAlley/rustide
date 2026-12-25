@@ -10,19 +10,24 @@ use std::{
 
 use gpui::{
     App, AppContext as _, Context, FocusHandle, Focusable, InteractiveElement as _, IntoElement, Modifiers, Pixels, Point, Render, SharedString, Task,
-    VisualTestContext, Window, div,
+    VisualTestContext, Window, div, px,
 };
 use rustide_commands::CommandOutcome;
 use rustide_editor::{EditorModel, EditorSettings, PreparedChange, TextToChange};
 use rustide_text::{LineEnding, TextEncoding};
+use rustide_theme::Theme;
 use rustide_user_interface::{
-    DocumentEditorFactory, DocumentEntry, DocumentView, RecoveredText, RecoveryService, SolutionState, UnsavedText, UnsavedWork, register_document_editor,
-    register_new_document_opener,
+    DocumentEditorFactory, DocumentEntry, DocumentView, RecoveredText, RecoveryService, SolutionState, UnsavedText, UnsavedWork,
+    fixtures::{drag_column_line, drag_heading_before},
+    register_document_editor, register_new_document_opener,
 };
 use rustide_workspace::{CopiedDocument, FileFingerprint, RecoveryStore, fixtures::SolutionOnDisk};
 use serde_json::{Value, json};
 
-use crate::{file_command_shell::FileCommandShell, options_shell::click};
+use crate::{
+    file_command_shell::FileCommandShell,
+    options_shell::{click, drawn},
+};
 
 /// The state with the copies.
 const STATE: &str = "files.unsaved-work";
@@ -433,4 +438,91 @@ fn open_waiting_files_slowly(shell: &FileCommandShell) {
         let can_open = |path: &Path| path.extension().is_some_and(|extension| extension == "waiting");
         register_document_editor(app, DocumentEditorFactory { id: "waiting", can_open, open });
     });
+}
+
+/// Returns the ids of the columns that the state of `shell` has, left to right.
+fn columns(shell: &FileCommandShell) -> Vec<String> {
+    let listed = shell.state(STATE).get("columns").and_then(Value::as_array).cloned().unwrap_or_default();
+    listed.iter().map(|column| column.get("column").and_then(Value::as_str).unwrap_or_default().to_owned()).collect()
+}
+
+/// Returns how wide the state of `shell` says that the column `id` is, or null when it takes the rest.
+fn width_in_state(shell: &FileCommandShell, id: &str) -> Value {
+    shell.state(STATE).pointer(&format!("/columnWidths/{id}")).cloned().unwrap_or_else(|| json!("missing"))
+}
+
+/// Covers RECOVER-048 and LISTCOL-001: however wide the other columns are, the folder can still be read, and the list is moved to the side for them.
+#[test]
+fn render_when_other_columns_are_wide_should_keep_the_folder_readable() {
+    // Arrange
+    let files = SolutionOnDisk::new();
+    let path = files.write("a.note", "a line\n");
+    let shell = shell_after_a_crash(&files, &[(changed_file(&path, "a line\n"), "mine\n")]);
+    let mut dialog = dialog_of(&shell);
+
+    // Act
+    let outcome = shell.run("recovery.set-column-width", &[("column", "name"), ("width", "900")]);
+    dialog.run_until_parked();
+
+    // Assert
+    assert_eq!(outcome, CommandOutcome::Completed);
+    let readable = px(Theme::dark().metrics.recovery_folder_minimum_width.get());
+    let (list, folder) = (drawn(&mut dialog, "recovery-list"), drawn(&mut dialog, "recovery-heading-folder"));
+    assert!(folder.size.width >= readable, "{folder:?}");
+    assert!(folder.right() > list.right(), "the list does not squeeze its columns into its width: {folder:?} in {list:?}");
+}
+
+/// Covers RECOVER-048, LISTCOL-001, LISTCOL-002, LISTCOL-010 and LISTCOL-012: what the mouse does with the headings is told by the state, and the next dialog
+/// has it too.
+#[test]
+fn simulate_mouse_move_when_headings_are_dragged_should_keep_the_arrangement_for_the_next_dialog() {
+    // Arrange
+    let files = SolutionOnDisk::new();
+    let path = files.write("a.note", "a line\n");
+    let shell = shell_after_a_crash(&files, &[(changed_file(&path, "a line\n"), "mine\n")]);
+    let mut dialog = dialog_of(&shell);
+    let at_first = (columns(&shell), width_in_state(&shell, "folder"));
+
+    // Act
+    let width = drag_column_line(&mut dialog, "recovery", "name", 40.0);
+    let wider = width_in_state(&shell, "name");
+    drag_heading_before(&mut dialog, "recovery", "time", "name");
+    let order = columns(&shell);
+    shell.run("recovery.close", &[]);
+    shell.settle();
+    let closed = columns(&shell);
+    shell.run("file.recover-unsaved-work", &[]);
+    shell.settle();
+
+    // Assert
+    assert_eq!(at_first, (["name", "folder", "time", "remark"].map(str::to_owned).to_vec(), Value::Null));
+    assert!(width > px(Theme::dark().metrics.recovery_name_width.get()), "{width}");
+    assert_eq!(wider, json!(usize::from(width.round())));
+    assert_eq!(order, ["time", "name", "folder", "remark"]);
+    assert_eq!(closed, Vec::<String>::new(), "a closed dialog has no columns");
+    assert_eq!((columns(&shell), width_in_state(&shell, "name")), (order, wider));
+}
+
+/// Covers RECOVER-048 and LISTCOL-011: the commands arrange the columns, and refuse what is no column and no width.
+#[test]
+fn column_commands_when_run_should_arrange_the_columns_or_say_why_not() {
+    // Arrange
+    let files = SolutionOnDisk::new();
+    let path = files.write("a.note", "a line\n");
+    let shell = shell_after_a_crash(&files, &[(changed_file(&path, "a line\n"), "mine\n")]);
+
+    // Act
+    let done = [
+        shell.run("recovery.move-column", &[("column", "remark"), ("before", "name")]),
+        shell.run("recovery.set-column-width", &[("column", "folder"), ("width", "10")]),
+    ];
+    let refused =
+        [shell.run("recovery.move-column", &[("column", "size")]), shell.run("recovery.set-column-width", &[("column", "folder"), ("width", "wide")])];
+
+    // Assert
+    assert_eq!(done, [const { CommandOutcome::Completed }; 2]);
+    assert!(refused.iter().all(|outcome| matches!(outcome, CommandOutcome::Failed { .. })), "{refused:?}");
+    assert_eq!(columns(&shell), ["remark", "name", "folder", "time"]);
+    let narrowest = f64::from(Theme::dark().metrics.recovery_folder_minimum_width.get());
+    assert_eq!(width_in_state(&shell, "folder").as_f64(), Some(narrowest), "no column gets narrower than its line can be dragged");
 }

@@ -344,6 +344,8 @@ They are changed where they are used, and are settings like all others (ADR 0004
 | Test Explorer | `test-explorer.columns`, the widths and the order of the columns | TESTEXP-049 |
 | Find Symbol Results | `symbol-results.columns`, the widths and the order of the columns | GODEF-021 |
 | Containers window | `containers.columns`, the widths and the order of the columns of all tables in the details | CONTAINERS-046 |
+| Recover Unsaved Work | `recovery.columns`, the widths and the order of the columns | RECOVER-048 |
+| Memory Profiler | `memory-profiler.program-columns`, `memory-profiler.type-columns`, `memory-profiler.object-columns`, `memory-profiler.comparison-columns`: the widths and the order of the columns of each table, and which are shown | MEMPROF-007 |
 | Output | `output.word-wrap` | OUTPUT-033 |
 | Git Changes | the default action, list or tree | GITCHANGES-080 |
 
