@@ -230,10 +230,6 @@ The stages are shared by the three specs of this folder.
     - An answer fails its request, with the reason that the answer was too long, and everything else goes on. Locals and
       Autos give that reason in place of the rows (VARIABLES-062). An answer to a request that does not wait is dropped,
       as a short one is.
-  - **A message nested too deeply** (decision, 2026-12-25): one whose lists and objects lie more than 128 deep in each other
-    is not breaking down either, because exceptions of the program that hold each other are enough for it. It is read past
-    and taken as a very long one is, with the reason that the answer was nested too deeply. How deep it is, up to the
-    length of 16 MiB, costs no more than its length.
     - An event is left out, and the Output source "Debug" (DEBUGRUN-025) says once in a session that a message of the
       debugger was too long and was left out.
       That holds for an event without a name too.
@@ -257,6 +253,10 @@ The stages are shared by the three specs of this folder.
     - What lies behind the kind and the number is not checked for being valid (decision, 2026-12-25).
     - While its bytes arrive the debugger counts as answering, so the 20 seconds of the requests that wait run anew from
       each piece. When the bytes stop before the message is whole, they run out as always.
+  - **A message nested too deeply** (decision, 2026-12-25): one whose lists and objects lie more than 128 deep in each other
+    is not breaking down either, because exceptions of the program that hold each other are enough for it. It is read past
+    and taken as a very long one is, with the reason that the answer was nested too deeply. How deep it is, up to the
+    length of 16 MiB, costs no more than its length.
   - **Where the user is told** (decision): in the status bar and in the Output source "Debug" (DEBUGRUN-025), with one
     line that names the project and gives the reason; in Output it is an error. An agent reads the same reason as the
     `reason` of `lastEnd` in `debug.session` (DEBUGRUN-076), or of the start in `debug.starts` when there was no session
