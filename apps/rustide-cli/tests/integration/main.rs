@@ -22,6 +22,7 @@ mod docking_over_mcp;
 mod editing_context_over_mcp;
 mod environment_general_over_mcp;
 mod error_list_over_mcp;
+mod existing_projects_over_mcp;
 mod exit_codes;
 mod find_in_files_folders;
 mod find_in_files_over_mcp;
