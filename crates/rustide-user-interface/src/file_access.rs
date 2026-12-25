@@ -173,6 +173,13 @@ impl FileAccess {
         Self { limits: self.limits.as_ref().map(AgentLimits::follow) }
     }
 
+    /// Returns what the same one may use now, for work that goes on: the folder of the solution is the one that is open now, and folders can have been closed
+    /// since. The folders that an agent was given stay, also when its connection has ended, since they belong to what it has started ([`AgentFolders`]).
+    pub(crate) fn renewed(&self, app: &App) -> Self {
+        let renew = |limits: &AgentLimits| AgentLimits { usable_folders: limits.usable_folders.renewed(app), closed_folders: ClosedFolders::all(app) };
+        Self { limits: self.limits.as_ref().map(renew) }
+    }
+
     /// Returns where to write the file at `path`, once it is checked that it may be used. For somebody who is limited that is the place that was checked, and
     /// not its name, which another program can make lead elsewhere meanwhile. This reads the disk when there is something to check, so it belongs on a
     /// background thread.

@@ -8,15 +8,19 @@ use std::{
 };
 
 use rustide_commands::{AgentConnectionId, CommandArguments, CommandId, CommandOrigin, CommandOutcome};
-use rustide_text::{ByteOffset, LineIndex};
+use rustide_text::{ByteOffset, LineIndex, TextPosition};
 use rustide_user_interface::{
-    AgentFolders, BreakpointService, CommandDispatcher, DELETE_FILES, FolderPlace, SavePurpose, fail_path_dialogs, save_changed_documents,
+    AgentFolders, BreakpointService, CommandDispatcher, DELETE_FILES, Evaluations, FolderPlace, SavePurpose, fail_path_dialogs, fixtures::switch_mcp,
+    save_changed_documents,
 };
-use rustide_workspace::SourcePosition;
+use rustide_workspace::{EvaluationWork, SourcePosition};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
-use crate::file_command_shell::{FileCommandShell, UNTOUCHED};
+use crate::{
+    fake_document_view::report_insertion,
+    file_command_shell::{FileCommandShell, UNTOUCHED},
+};
 
 /// File > Close.
 const CLOSE: &str = "file.close";
@@ -70,11 +74,12 @@ fn answer_question(shell: &FileCommandShell, answer: &str) {
     shell.run("window.answer-question", &[("question", &number), ("answer", answer)]);
 }
 
-/// Runs the command `id` for the agent, which may use `folder` and for which the permissions `permitted` are on.
+/// Runs the command `id` for the agent, which may use `folder` and for which the permissions `permitted` are on. MCP is on, also for what goes on later.
 fn run_as_agent(shell: &FileCommandShell, folder: &Path, permitted: &[&'static str], id: &'static str, path: Option<&Path>) -> CommandOutcome {
     let arguments = path.map_or_else(CommandArguments::default, |given| CommandArguments::default().with("path", given.to_string_lossy()));
     let permitted: BTreeSet<&'static str> = permitted.iter().copied().collect();
     let outcome = shell.context.update(|app| {
+        switch_mcp(app, true);
         AgentFolders::give(app, AGENT, vec![FolderPlace::new(folder).follow()]);
         CommandDispatcher::run_with_permissions(app, CommandOrigin::Agent(Some(AGENT)), permitted, |agent_app| {
             CommandDispatcher::run(CommandId::new(id), &arguments, agent_app)
@@ -458,5 +463,40 @@ fn save_when_an_agent_wants_a_document_without_a_file_should_leave_it_unsaved() 
         assert!(matches!(outcome, CommandOutcome::Failed { .. }), "{command}: {outcome:?}");
         assert!(!shell.context.did_prompt_for_new_path(), "{command}");
         assert_eq!(shell.changes_and_saves(&identifier), Some((true, 0)), "{command}");
+    }
+}
+
+/// Covers MCPOPTIONS-061, "since it was opened": once the document was closed, what an agent had put into it does not count for it any more, and a person who
+/// opens the file again and saves it as one that the build reads writes nothing of an agent.
+#[test]
+fn save_as_when_the_text_of_an_agent_was_put_in_before_the_document_was_closed_should_not_count() {
+    for is_closed in [false, true] {
+        // Arrange
+        let shell = FileCommandShell::new().expect("the shell can be set up");
+        let folder = tempfile::tempdir().expect("a folder can be made");
+        shell.open_solution_in(folder.path()).expect("the solution opens");
+        let path = shell.open("agent-text.txt");
+        shell.give_text(&path, "<Project />");
+        shell.context.update(|app| {
+            switch_mcp(app, true);
+            Evaluations::clear_for(app, CommandOrigin::User, EvaluationWork::Build).map(drop).expect("a person may always");
+            CommandDispatcher::run_for(app, CommandOrigin::Agent(None), |agent_app| {
+                report_insertion(agent_app, &path, TextPosition::new(LineIndex::new(0), ByteOffset::new(0)), "text");
+            });
+        });
+        if is_closed {
+            shell.run(CLOSE, &[]);
+            shell.open("agent-text.txt");
+            shell.give_text(&path, "<Project />");
+        }
+        let target = folder.path().join("Directory.Build.props");
+
+        // Act
+        let outcome = shell.run(SAVE_AS, &[("path", &target.to_string_lossy())]);
+
+        // Assert
+        assert_eq!(shell.tabs().1, Some(target), "closed: {is_closed}, {outcome:?}");
+        let is_waiting = shell.context.update(|app| Evaluations::clear_for_rustide(app, EvaluationWork::Load).is_err());
+        assert_eq!(is_waiting, !is_closed, "closed: {is_closed}");
     }
 }

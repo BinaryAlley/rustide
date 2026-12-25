@@ -30,6 +30,8 @@ pub struct DocumentEdits {
     edit_counts: PathMap<usize>,
     /// The documents that an agent has edited since they were saved last, however their paths are spelled.
     edited_by_agents: PathMap<()>,
+    /// The open documents that an agent has edited, saved or not, with how many edits each had after the last of those.
+    holding_text_of_agents: PathMap<usize>,
 }
 
 /// Something that happened to the text of a document.
@@ -79,6 +81,30 @@ impl DocumentEdits {
         app.try_global::<Self>().is_some_and(|edits| edits.edited_by_agents.contains(path))
     }
 
+    /// Returns whether an agent has edited the document at `path` since it was opened, so that saving it under a new name writes the agent's text, also when
+    /// it is saved under the old one (MCPOPTIONS-061).
+    pub(crate) fn holds_text_of_agents(app: &App, path: &Path) -> bool {
+        app.try_global::<Self>().is_some_and(|edits| edits.holding_text_of_agents.contains(path))
+    }
+
+    /// Lets the text of agents in the document at `from` go with it, which is that of the file at `to` now. That file has the text as it was after the first
+    /// `written_count` edits, and what an agent has put in since counts when the document is saved again (MCPOPTIONS-061).
+    pub(crate) fn move_text_of_agents(app: &mut App, from: &Path, to: &Path, written_count: usize) {
+        let edits = app.default_global::<Self>();
+        edits.holding_text_of_agents.remove(to);
+        let Some(last_edit) = edits.holding_text_of_agents.remove(from) else { return };
+        let count = edits.edit_counts.get(to).copied().unwrap_or_default();
+        edits.holding_text_of_agents.insert(to, count);
+        if last_edit > written_count {
+            edits.edited_by_agents.insert(to, ());
+        }
+    }
+
+    /// Forgets who has edited the document at `path`, which was closed.
+    pub(crate) fn note_closed(app: &mut App, path: &Path) {
+        app.default_global::<Self>().holding_text_of_agents.remove(path);
+    }
+
     /// Tells everybody who follows the edits that the document at `path` was saved as it was after its first `saved_count` edits.
     pub(crate) fn report_saved(app: &mut App, path: &Path, saved_count: usize) {
         let unsaved_count = Self::edit_count(app, path).saturating_sub(saved_count);
@@ -90,15 +116,13 @@ impl DocumentEdits {
 
     /// Tells everybody who follows the edits that `edit` was made of the document at `path`, whose text is `after` now.
     pub(crate) fn report_edit(app: &mut App, path: &Path, edit: &DocumentEdit, after: &TextSnapshot) {
-        if matches!(CommandDispatcher::origin(app), CommandOrigin::Agent(_)) {
-            app.default_global::<Self>().edited_by_agents.insert(path, ());
-        }
-        let counts = &mut app.default_global::<Self>().edit_counts;
-        match counts.get_mut(path) {
-            Some(count) => *count = count.saturating_add(1),
-            None => {
-                counts.insert(path, 1);
-            }
+        let is_by_an_agent = matches!(CommandDispatcher::origin(app), CommandOrigin::Agent(_));
+        let edits = app.default_global::<Self>();
+        let count = edits.edit_counts.get(path).map_or(1, |count| count.saturating_add(1));
+        edits.edit_counts.insert(path, count);
+        if is_by_an_agent {
+            edits.edited_by_agents.insert(path, ());
+            edits.holding_text_of_agents.insert(path, count);
         }
         Self::report(app, DocumentEditsEvent::Edited { path, edit, after });
     }

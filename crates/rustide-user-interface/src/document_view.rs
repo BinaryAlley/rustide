@@ -107,7 +107,9 @@ pub trait DocumentView: Render + Focusable {
     /// then on the document has the new path, is a file document and has no unsaved changes but those made while it was written, its language is that of the
     /// new name, and its carets, its steps to undo and what is in view stay (FILECMD-049). An editor whose document has no text keeps the default.
     ///
-    /// The editor calls [`crate::FileAccess::place_to_write`] right before it writes, as for every save, and creates no folder.
+    /// The editor takes a [`crate::WaitingAccess`] here and creates no folder. In the background it writes to [`crate::WaitingAccess::place_to_write`], and
+    /// right before it puts the file there it asks [`crate::WaitingAccess::check_place`] again. It refuses a name that no ordinary file can have
+    /// ([`rustide_platform::has_ordinary_file_name`]). What this returns an error for has changed no file and left none (FILECMD-052).
     fn save_as(&mut self, _target: SaveTarget, _context: &mut Context<'_, Self>) -> Task<Result<DocumentSaveAs, String>> {
         Task::ready(Err("it has no text that can be saved".to_owned()))
     }

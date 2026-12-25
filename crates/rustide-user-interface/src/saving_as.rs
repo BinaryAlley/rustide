@@ -8,7 +8,7 @@ use std::{
 
 use gpui::{App, AppContext as _, Entity, EntityId, Task};
 use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandOrigin, CommandParameter, ParameterKind};
-use rustide_platform::{is_same_path, plain_path, plain_path_on_disk};
+use rustide_platform::{PathDestination, is_same_path, plain_path, plain_path_on_disk};
 
 use crate::{
     AgentPermissions, BreakpointService, CommandDispatcher, DELETE_FILES, DocumentEdits, DocumentEntry, DocumentError, DocumentSaveAs, DocumentWell,
@@ -129,9 +129,13 @@ pub(crate) fn save_to_file(document: DocumentEntry, target: SaveTarget, app: &mu
     let SaveTarget { path: asked, may_replace } = target;
     let named = asked.clone();
     let failed = move |reason: &str| SaveProblem::Failed(save_failure_message(named.display(), reason));
-    let looking = app.background_spawn(async move { plain_path(&asked).or_else(|| plain_path_on_disk(&asked)) });
+    let looking = app.background_spawn(async move {
+        let path = plain_path(&asked).or_else(|| plain_path_on_disk(&asked))?;
+        let destination = PathDestination::of(&path);
+        Some((path, destination))
+    });
     app.spawn(async move |task_app| {
-        let path = looking.await.ok_or_else(|| failed("its links lead to each other, or cannot be read"))?;
+        let (path, destination) = looking.await.ok_or_else(|| failed("its links lead to each other, or cannot be read"))?;
         if document.is_file_document() && is_same_path(document.path(), &path) {
             let saving = task_app
                 .update(|save_app| CommandDispatcher::run_for(save_app, origin, |origin_app| save_documents(vec![document], SavePurpose::SAVING, origin_app)));
@@ -140,20 +144,28 @@ pub(crate) fn save_to_file(document: DocumentEntry, target: SaveTarget, app: &mu
         let started = task_app.update(|start_app| {
             CommandDispatcher::run_for(start_app, origin, |origin_app| {
                 check_is_free(&document, &path, origin_app)?;
-                Ok(document.save_as(SaveTarget { path: path.clone(), may_replace }, origin_app))
+                let written_count = DocumentEdits::edit_count(origin_app, document.path());
+                Ok((document.save_as(SaveTarget { path: path.clone(), may_replace }, destination, origin_app), written_count))
             })
         });
-        match started.map_err(|reason: String| failed(&reason))?.await.map_err(|reason| failed(&reason))? {
+        let (writing, written_count) = started.map_err(|reason: String| failed(&reason))?;
+        match writing.await.map_err(|reason| failed(&reason))? {
             DocumentSaveAs::Written(take) => task_app
-                .update(|taken_app| CommandDispatcher::run_for(taken_app, origin, |origin_app| move_document(&document, &path, take, origin_app)))
+                .update(|taken_app| {
+                    CommandDispatcher::run_for(taken_app, origin, |origin_app| move_document(&document, &path, take, written_count, origin_app))
+                })
                 .map_err(|reason| failed(&reason)),
-            DocumentSaveAs::FileExists => {
-                let needed = "the file exists already, and nobody was asked whether to replace it";
-                let refusal = if matches!(origin, CommandOrigin::Agent(_)) { permission_refusal(&DELETE_FILES) } else { needed.to_owned() };
-                Err(failed(&refusal))
-            }
+            DocumentSaveAs::FileExists => Err(failed(&task_app.update(|refused_app| replacing_refusal(origin, refused_app)))),
         }
     })
+}
+
+/// Returns why `origin` may not replace the file that is there. An agent has waited until now, so MCP itself can be off (MCPOPTIONS-043).
+fn replacing_refusal(origin: CommandOrigin, app: &App) -> String {
+    match origin {
+        CommandOrigin::Agent(_) => AgentPermissions::check_waiting(app, &[&DELETE_FILES]).err().unwrap_or_else(|| permission_refusal(&DELETE_FILES)),
+        CommandOrigin::User | CommandOrigin::Rustide => "the file exists already, and nobody was asked whether to replace it".to_owned(),
+    }
 }
 
 /// Checks that `document` is still open and that no other one is about the file at `path`.
@@ -178,13 +190,13 @@ pub(crate) fn document_of(view: EntityId, documents: &DocumentWell) -> Option<&D
     documents.documents().into_iter().find(|entry| entry.view().entity_id() == view)
 }
 
-/// Makes `document`, whose text is in the file at `path` now, the one of that file by calling `take`, and lets everything that goes by the path of a document
-/// follow it.
+/// Makes `document`, whose text after its first `written_count` edits is in the file at `path` now, the one of that file by calling `take`, and lets everything
+/// that goes by the path of a document follow it.
 ///
 /// # Errors
 ///
 /// Returns why the document stays that of its old file: it was closed, or somebody opened the new file, while it was written.
-fn move_document(document: &DocumentEntry, path: &Path, take: Box<dyn FnOnce(&mut App)>, app: &mut App) -> Result<(), String> {
+fn move_document(document: &DocumentEntry, path: &Path, take: Box<dyn FnOnce(&mut App)>, written_count: usize, app: &mut App) -> Result<(), String> {
     check_is_free(document, path, app)?;
     let well = main_document_well(app).ok_or("no documents can be open")?;
     let old = document.path();
@@ -197,6 +209,7 @@ fn move_document(document: &DocumentEntry, path: &Path, take: Box<dyn FnOnce(&mu
     DocumentEdits::report_discarded(app, old);
     let edit_count = DocumentEdits::edit_count(app, path);
     DocumentEdits::report_saved(app, path, edit_count);
+    DocumentEdits::move_text_of_agents(app, old, path, written_count);
     let renewed = document.renewed(app);
     well.update(app, |documents, context| documents.replace(renewed, context));
     Ok(())

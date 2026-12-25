@@ -32,7 +32,7 @@ use rustide_user_interface::{
     ActiveTheme, CaretBlink, DocumentSave, DocumentSaveAs, DocumentVisibility, FileAccess, FilesInChange, HeldRepeat, LanguageKnowledge, MenuPopup,
     OpenSolutionSaves, ReadingTurns, RecoveredText, SaveTarget, SettingsRegistry, Span, StatusMessage, SurfaceCorner, SystemEncoding, TextField,
     TextFieldEvent, TextFieldStyle, TextFromDisk, TextStep, TextSurfaceFocus, TextSurfaceHandle, TypingReceiver, UndoDirection, UnfinishedSaves, UnsavedText,
-    drop_in_background, first_beside_corner, first_to_show, menu_rows_state, to_color,
+    WaitingAccess, drop_in_background, first_beside_corner, first_to_show, menu_rows_state, to_color,
 };
 use rustide_workspace::{DocumentPlace, FileFingerprint, FileSave, RecoveredSave, TextFile, TextFileError};
 use serde_json::{Value, json};
@@ -1655,7 +1655,7 @@ impl EditorView {
             Ok(text) => text,
             Err(message) => return Task::ready(Err(message)),
         };
-        let (access, saves) = (FileAccess::now(context), OpenSolutionSaves::now(context));
+        let ((access, following), saves) = (WaitingAccess::follow(context), OpenSolutionSaves::now(context));
         // The channel closes when the file is written.
         let (writing, ended) = async_channel::bounded::<()>(1);
         let earlier_save = self.last_save.replace(ended);
@@ -1668,7 +1668,9 @@ impl EditorView {
             written
         });
         context.spawn(async move |view, _| {
-            Ok(match write.await? {
+            let outcome = write.await;
+            drop(following);
+            Ok(match outcome? {
                 Some(written) => DocumentSaveAs::Written(Box::new(move |app| {
                     if let Err(error) = view.update(app, |this, taken_context| this.become_document_of(written, taken_context)) {
                         tracing::debug!(%error, "an editor closed while its text was written to another file");

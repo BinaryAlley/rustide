@@ -339,14 +339,14 @@ impl DocumentEntry {
         if access.is_unrestricted() { Ok(()) } else { access.check(&self.path, self.destination(app).as_ref()) }
     }
 
-    /// Notes that the document is being saved until the returned value is dropped, when an agent wants that or has put text into it (MCPOPTIONS-061).
-    fn note_writing(&self, app: &mut App) -> Option<AgentWriting> {
-        let is_by_an_agent = matches!(CommandDispatcher::origin(app), CommandOrigin::Agent(_));
-        if !is_by_an_agent && !DocumentEdits::has_text_of_agents(app, &self.path) {
+    /// Notes that the file at `path`, which leads to `destination` as far as somebody looked, is being written until the returned value is dropped, when an
+    /// agent wants that or the text has something of an agent in it, as `has_text_of_agents` says (MCPOPTIONS-061).
+    fn note_writing((path, destination): (&Path, Option<PathDestination>), has_text_of_agents: bool, app: &mut App) -> Option<AgentWriting> {
+        if !has_text_of_agents && !matches!(CommandDispatcher::origin(app), CommandOrigin::Agent(_)) {
             return None;
         }
-        let destination = self.destination(app).and_then(|followed| followed.path().map(Path::to_path_buf));
-        Some(Evaluations::gate(app).begin_writing(AgentChange::of_files([self.path.clone()].into_iter().chain(destination))))
+        let followed = destination.and_then(|found| found.path().map(Path::to_path_buf));
+        Some(Evaluations::gate(app).begin_writing(AgentChange::of_files([path.to_path_buf()].into_iter().chain(followed))))
     }
 
     /// Starts saving the document, unless it is closed to whoever wants that ([`DocumentEntry::check_access`]). The returned task ends with why it was not
@@ -370,7 +370,7 @@ impl DocumentEntry {
             return Task::ready(Err(refusal));
         }
         let under_way = Self::saves(app).begin();
-        let writing = self.note_writing(app);
+        let writing = Self::note_writing((&self.path, self.destination(app)), DocumentEdits::has_text_of_agents(app, &self.path), app);
         let saving = (self.save)(decided, app);
         let path = self.path().to_path_buf();
         let saved_count = DocumentEdits::edit_count(app, &path);
@@ -390,17 +390,18 @@ impl DocumentEntry {
         })
     }
 
-    /// Starts writing the document to the file of `target` ([`DocumentView::save_as`]), unless one of the two is closed to whoever wants that. Rustide does not
-    /// end while it is written (EXITING-011).
-    pub(crate) fn save_as(&self, target: SaveTarget, app: &mut App) -> Task<Result<DocumentSaveAs, String>> {
+    /// Starts writing the document to the file of `target` ([`DocumentView::save_as`]), whose path leads to `destination`, unless one of the two is closed to
+    /// whoever wants that. Rustide does not end while it is written (EXITING-011).
+    pub(crate) fn save_as(&self, target: SaveTarget, destination: PathDestination, app: &mut App) -> Task<Result<DocumentSaveAs, String>> {
         if let Err(refusal) = self.check_access(app).and_then(|()| FileAccess::now(app).check(&target.path, None)) {
             return Task::ready(Err(refusal));
         }
         let under_way = Self::saves(app).begin();
-        let writing = (self.save_as)(target, app);
+        let writing = Self::note_writing((&target.path, Some(destination)), DocumentEdits::holds_text_of_agents(app, &self.path), app);
+        let saving = (self.save_as)(target, app);
         app.spawn(async move |_| {
-            let outcome = writing.await;
-            drop(under_way);
+            let outcome = saving.await;
+            drop((under_way, writing));
             outcome
         })
     }

@@ -63,6 +63,11 @@ impl UsableFolders {
         self.given.iter().chain(self.solution.as_deref())
     }
 
+    /// Returns the same given folders with the folder of the solution that is open now.
+    pub(crate) fn renewed(&self, app: &App) -> Self {
+        Self { given: Arc::clone(&self.given), solution: AgentFolders::of(app, None).solution }
+    }
+
     /// Finds out where the name of the solution's folder leads when that is not known yet. This reads the disk. The places of the others, once found, stay as
     /// they are, so that nobody gets another folder by changing a link.
     pub(crate) fn follow(&self) -> Self {

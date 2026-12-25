@@ -141,6 +141,32 @@ fn save_as_when_the_file_cannot_be_written_should_change_nothing() {
     }
 }
 
+/// Covers FILECMD-050 and FILECMD-052 for a person: a name of no ordinary file is refused, the document keeps its change, and nothing stays of the save, also
+/// where the document is empty, since a device seems to hold what an empty document does. Other systems have no such names.
+#[test]
+fn save_as_when_a_person_names_no_ordinary_file_should_change_nothing_and_leave_nothing() {
+    let names = if cfg!(windows) { vec!["NUL", "nul.txt", "a.txt:hidden", "new.txt:hidden"] } else { Vec::new() };
+    for name in names {
+        for text in ["one", ""] {
+            // Arrange
+            let fixture = EditorFixture::new().expect("the shell can be set up");
+            let old = fixture.open("a.txt", text).expect("the file opens");
+            let files = || fs::read_dir(old.with_file_name("")).map_or(0, Iterator::count);
+            let before = (files(), fixture.state()["path"].clone());
+
+            // Act
+            save_as(&fixture, &old.with_file_name(name));
+
+            // Assert
+            let case = format!("{name}, {text:?}, shown: {}", status(&fixture));
+            assert_eq!((files(), fixture.state()["path"].clone()), before, "{case}");
+            assert_eq!(fs::read_to_string(&old).ok().as_deref(), Some(text), "{case}");
+            assert!(fs::read(old.with_file_name("a.txt:hidden")).is_err(), "{case}");
+            assert!(status(&fixture).contains("could not be saved"), "{case}");
+        }
+    }
+}
+
 /// Makes the file at `path`, if there is one, write-protected or not.
 #[expect(clippy::expect_used, reason = "a protection that cannot be changed must fail the test")]
 fn set_write_protected(path: &Path, is_protected: bool) {
