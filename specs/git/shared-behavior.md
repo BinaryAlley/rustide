@@ -418,21 +418,24 @@ All of this is a decision of 2026-12-18.
   replacing a conflicted file that was edited, checking out over changed files, and dropping stashes. Under **Push**:
   push, sync, force push, pushing tags and deleting on a server. A command that does both, such as Commit All and
   Push, needs both. People are not affected.
-- **GITBASE-101** (stage 1) — **Hooks that an agent can change** (decision, 2026-12-25). Git runs a repository's hooks for
-  many operations, also for staging and checking out. When Git takes them from a folder that the agent may change, such
-  as one in the work tree that the repository's configuration names, a Git operation of that agent needs **Run Programs**
-  besides what it needs anyway.
+- **GITBASE-101** (stage 1) — **Hooks run programs** (decision, 2026-12-25). Git runs a repository's hooks for many
+  operations, also for staging and checking out. A Git operation of an agent needs **Run Programs** besides what it needs
+  anyway when a hook lies where Git takes them from, wherever that is, because a hook often calls files of the work tree,
+  which the agent may change. It needs it as well when Git takes them from a folder that the agent may change, such as one
+  in the work tree that the repository's configuration names.
   - Without it, nothing is run: the operation ends as failed with the text of MCPOPTIONS-043, which names Run Programs,
     in `git.repository`, the message bar and the status bar, as in GITBASE-085.
   - Where the hooks lie, also behind a link, is looked up in the background before the operation starts, each time,
-    together with where its paths lead. It does not matter whether the folder exists or holds a hook yet.
-  - No hook is left out silently, for nobody. A folder outside the agent's folders and the one in Git's own data folder,
-    which is closed to agents (GITBASE-098), stand in the way of nothing.
+    together with where its paths lead. For a folder that the agent may change it does not matter whether it exists or
+    holds a hook yet. The one in Git's own data folder, which is closed to agents (GITBASE-098), and one outside the
+    agent's folders stand in the way of nothing as long as they hold no hook. Any hook counts, whether or not this
+    operation would run it.
+  - No hook is left out silently, for nobody.
   - **What the agent may change** (decision, 2026-12-25). Every folder in the work tree counts as one, also outside the
     agent's folders or closed to it, because checking out and pulling change what is in it. Only Git's own data folder
     does not. A hook that is itself a link counts as lying where the link leads. The examples that Git puts beside the
     hooks (`*.sample`) are no hooks. When Rustide cannot find out where the hooks lie, the operation needs Run Programs
-    as well. What a hook in a folder that stands in the way of nothing starts in its turn is not looked at.
+    as well.
   - **What was looked at is what counts** (decision, 2026-12-25). Git is told to take the hooks of that operation from
     the folder that was found, so that a configuration file or a link that changes meanwhile leads to no other hooks.
   - **An agent's answer** (decision, 2026-12-25) to a person's question is refused for this reason before anything is
