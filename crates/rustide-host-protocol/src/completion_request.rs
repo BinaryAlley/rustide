@@ -5,6 +5,7 @@ use crate::{RequestId, Utf16Offset};
 /// Asks the host for the completion list at a position of an open document (specs/editor/completion-list.md).
 ///
 /// The host answers with one [`crate::CompletionResponse`]. The list it gives replaces the document's previous one.
+/// An answer without a list leaves the previous one the document's latest, so its entries can still be committed.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CompletionRequest {
