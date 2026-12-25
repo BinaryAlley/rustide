@@ -1069,11 +1069,12 @@ const QUESTIONS: &[(&str, DecidedAnswers)] = &[
 ];
 
 /// The commands that never run for an agent, whatever is turned on (ADR 0006, point 7): those of the options window and of its MCP section, once they exist,
-/// and what changes a choice that is the user's own (FINDFILES-061).
+/// what changes a choice that is the user's own (FINDFILES-061), and what decides about unsaved work from before a crash (RECOVER-062).
 const USER_ONLY: &[&str] = &[
     "debug.options",
     "edit.incremental-search",
     "edit.reverse-incremental-search",
+    "file.recover-unsaved-work",
     "find-in-files.choose-folders",
     "find-in-files.set-choice",
     "find-in-files.show-column-filter",
@@ -1095,6 +1096,12 @@ const USER_ONLY: &[&str] = &[
     "quick-find.find-in-files",
     "quick-find.replace-in-files",
     "quick-find.set-choice",
+    "recovery.close",
+    "recovery.decline",
+    "recovery.recover",
+    "recovery.select-copy",
+    "recovery.toggle-copy",
+    "recovery.toggle-solution",
     "test.options",
     "tools.options",
     "tools.show-in-application-menu",
