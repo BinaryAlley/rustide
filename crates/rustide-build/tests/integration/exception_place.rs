@@ -184,6 +184,8 @@ fn pause_at_an_exception_when_an_agent_started_the_program_should_open_no_file_t
     fs::write(&closed, "void Pay()\n{\n    cart.Total();\n}\n").expect("the file can be written");
     let shell = StatementShell::new().expect("the shell can be set up");
     shell.debugging.fake_adapter.set_frames(vec![external(), frame_at(Some(&closed), [3, 5, 3, 18])]);
+    // The permission is asked again when the build has ended and the program starts (MCPOPTIONS-066).
+    shell.debugging.let_agents_run_programs();
     let starting = shell.debugging.run_as_allowed_agent(START);
     let program = shell.debugging.finish_start(&starting).expect("the agent starts the program");
     assert!(shell.debugging.wait_for_session("running"), "{}", shell.debugging.session());
