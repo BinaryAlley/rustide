@@ -200,3 +200,29 @@ fn symbol_results_when_a_place_is_in_a_closed_file_should_keep_its_code_from_an_
     assert_eq!(places(AGENT), [(false, false, true), (true, true, false)]);
     assert_eq!(places(CommandOrigin::User), [(true, true, false); 2]);
 }
+
+/// Covers MCPOPTIONS-054 for copying a place of a symbol that is in a closed file: an agent is refused and the clipboard stays, and the user copies it.
+#[test]
+fn copy_when_the_selected_place_is_in_a_closed_file_should_refuse_an_agent_and_leave_the_clipboard() {
+    // Arrange
+    let shell = ClosedTexts::new().expect("the shell can be set up");
+    shell.fixture.open("Use.cs", USE).expect("the file can be written");
+    shell.fixture.run("editor.set-selection", &[("anchor", "12"), ("head", "12")]);
+    shell
+        .service
+        .set_symbol_locations(SymbolRelation::Implementation, vec![place_in(&shell.closed), SymbolLocation { start_line: 1, ..place_in(&shell.closed) }]);
+    shell.run_for(CommandOrigin::User, "edit.go-to-implementation");
+    shell.fixture.run("symbol-results.select", &[("row", "0")]);
+    shell.fixture.context.update(|app| app.write_to_clipboard(ClipboardItem::new_string("before".to_owned())));
+    let clipboard = || shell.fixture.context.read(|app| app.read_from_clipboard().and_then(|item| item.text())).unwrap_or_default();
+
+    // Act
+    let refused = shell.run_for(AGENT, "symbol-results.copy");
+
+    // Assert
+    let after_the_agent = clipboard();
+    let copied = shell.run_for(CommandOrigin::User, "symbol-results.copy");
+    assert!(matches!(refused, CommandOutcome::Failed { .. }), "{refused:?}");
+    assert_eq!((after_the_agent.as_str(), copied), ("before", CommandOutcome::Completed));
+    assert!(clipboard().contains(CLOSED_WORD));
+}

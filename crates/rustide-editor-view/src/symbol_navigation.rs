@@ -4,13 +4,12 @@
 use std::rc::Rc;
 
 use gpui::{App, AppContext as _, Context, Entity, Global, Modifiers, Task, WeakEntity};
-use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandOrigin, CommandParameter, ParameterKind};
+use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandOrigin};
 use rustide_editor::EditorModel;
 use rustide_language::{LanguageServiceError, SymbolLocation, SymbolLocations, SymbolRelation};
 use rustide_text::{ByteOffset, TextVersion};
 use rustide_user_interface::{
-    AgentConnections, BackgroundDrop, CommandDispatcher, Setting, SettingsRegistry, SolutionService, StatusMessage, WorkGuard, main_document_well,
-    open_at_name, register_column_commands,
+    AgentConnections, BackgroundDrop, CommandDispatcher, Setting, SettingsRegistry, SolutionService, StatusMessage, WorkGuard, main_document_well, open_at_name,
 };
 use rustide_workspace::SourcePosition;
 
@@ -20,11 +19,8 @@ use crate::{
     editor_commands::{KEY_CONTEXT, target_editor},
     editor_view::report,
     grouped_results::GroupedResults,
-    symbol_results::{
-        CLEAR_ALL_FILTERS, COPY, GROUP_BY, KEEP_RESULTS, LIST_VIEW, NEXT_LOCATION, OPEN_RESULT, PREVIOUS_LOCATION, SCOPE, SEARCH, SELECT_RESULT, SymbolResults,
-        TOGGLE_GROUP, open_result, select_result, show_results, toggle_group,
-    },
-    symbol_results_columns::{ARRANGED_COLUMNS, COLUMNS_SETTING},
+    symbol_results::SymbolResults,
+    symbol_results_windows::{not_available, results_for_next_search, show_results},
 };
 
 /// Go To Definition (GODEF-001).
@@ -33,39 +29,6 @@ pub(crate) const GO_TO_DEFINITION: CommandId = CommandId::new("edit.go-to-defini
 pub(crate) const GO_TO_BASE: CommandId = CommandId::new("edit.go-to-base");
 /// Go To Implementation (GODEF-001).
 pub(crate) const GO_TO_IMPLEMENTATION: CommandId = CommandId::new("edit.go-to-implementation");
-
-/// The input of `symbol-results.open`.
-const OPEN_RESULT_PARAMETERS: &[CommandParameter] = &[CommandParameter {
-    name: "row",
-    description: "The 0-based position of a place among the locations the state symbol-results.window lists; the place that was selected last when left out.",
-    kind: ParameterKind::Text,
-    is_required: false,
-}];
-
-/// The input of `symbol-results.toggle-group`.
-const TOGGLE_GROUP_PARAMETERS: &[CommandParameter] = &[CommandParameter {
-    name: "project",
-    description: "The name of a group the state symbol-results.window lists.",
-    kind: ParameterKind::Text,
-    is_required: true,
-}];
-
-/// The input of `symbol-results.select`.
-const SELECT_RESULT_PARAMETERS: &[CommandParameter] = &[
-    CommandParameter {
-        name: "row",
-        description: "The 0-based position of a place among the locations the state symbol-results.window lists.",
-        kind: ParameterKind::Text,
-        is_required: false,
-    },
-    CommandParameter { name: "group", description: "The name of a group, to select its heading.", kind: ParameterKind::Text, is_required: false },
-    CommandParameter {
-        name: "selection",
-        description: "How the row is selected: only, toggle or range. Only when left out.",
-        kind: ParameterKind::Text,
-        is_required: false,
-    },
-];
 
 /// Whether a click with a modifier key goes to the definition of a name (GODEF-007).
 pub(crate) const ENABLE_GO_TO_DEFINITION_ON_CLICK: Setting<bool> = Setting {
@@ -124,8 +87,7 @@ struct GroupingResults {
     guard: WorkGuard,
 }
 
-/// Registers the commands, their shortcuts and the settings of going to a symbol's destinations (GODEF-001, GODEF-007), with those for the columns of the
-/// window that shows them (GODEF-021).
+/// Registers the commands, their shortcuts and the settings of going to a symbol's destinations (GODEF-001, GODEF-007).
 ///
 /// # Errors
 ///
@@ -153,28 +115,6 @@ pub(crate) fn register_symbol_navigation(app: &mut App) -> Result<(), CommandErr
             run_app.update_entity(&editor, |view, context| view.start_symbol_navigation(relation, context))
         });
         CommandDispatcher::register(app, command, Some(run))?;
-    }
-    SettingsRegistry::register(app, &COLUMNS_SETTING).map_err(|name| CommandError::DuplicateId { id: CommandId::new(name) })?;
-    register_column_commands(app, ARRANGED_COLUMNS, |_| {})?;
-    let open = Rc::new(|arguments: &CommandArguments, run_app: &mut App| open_result(arguments, run_app));
-    CommandDispatcher::register(app, Command::new(OPEN_RESULT, "Open Symbol Result").with_parameters(OPEN_RESULT_PARAMETERS), Some(open))?;
-    let toggle = Rc::new(|arguments: &CommandArguments, run_app: &mut App| toggle_group(arguments, run_app));
-    CommandDispatcher::register(app, Command::new(TOGGLE_GROUP, "Toggle Symbol Result Group").with_parameters(TOGGLE_GROUP_PARAMETERS), Some(toggle))?;
-    let select = Rc::new(|arguments: &CommandArguments, run_app: &mut App| select_result(arguments, run_app));
-    CommandDispatcher::register(app, Command::new(SELECT_RESULT, "Select Symbol Result").with_parameters(SELECT_RESULT_PARAMETERS), Some(select))?;
-    let placeholders = [
-        (SCOPE, "Scope of the Results"),
-        (COPY, "Copy"),
-        (PREVIOUS_LOCATION, "Previous Location"),
-        (NEXT_LOCATION, "Next Location"),
-        (CLEAR_ALL_FILTERS, "Clear All Filters"),
-        (KEEP_RESULTS, "Keep Results"),
-        (LIST_VIEW, "List View"),
-        (GROUP_BY, "Group by"),
-        (SEARCH, "Search Find All References"),
-    ];
-    for (id, label) in placeholders {
-        CommandDispatcher::register_placeholder(app, Command::new(id, label))?;
     }
     Ok(())
 }
@@ -276,8 +216,8 @@ impl EditorView {
     /// Starts making the results that show the places of `found` in the background, by the projects of the solution as it is now (GODEF-020), or says in the
     /// status bar that there is no window for them.
     fn group_symbol_locations(found: SymbolLocations, context: &mut Context<'_, Self>) -> Option<GroupingResults> {
-        let Some(shown_in) = SymbolResults::global(context) else {
-            report(context, "The Find Symbol Results window is not available.".to_owned());
+        let Some(shown_in) = results_for_next_search(context) else {
+            report(context, not_available());
             return None;
         };
         let guard = shown_in.read(context).begin_grouping();

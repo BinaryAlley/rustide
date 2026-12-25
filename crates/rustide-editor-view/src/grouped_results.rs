@@ -1,26 +1,25 @@
 //! The [`GroupedResults`] type: the places of an answer, made ready in the background for the Find Symbol Results window (GODEF-020).
 
-use std::{collections::HashSet, sync::Arc};
+use std::sync::Arc;
 
 use rustide_language::SymbolLocations;
 use rustide_workspace::SolutionTree;
 
 use crate::{
+    symbol_result_arrangement::SymbolResultArrangement,
     symbol_results::grouped_entries,
-    symbol_results_rows::{MISCELLANEOUS_PROJECT, SymbolResultEntry, SymbolResultGroup, SymbolResultsRows},
+    symbol_results_rows::{MISCELLANEOUS_PROJECT, SymbolResultEntry},
 };
 
-/// The places of a symbol, grouped by project and with the rows that show them while no group is collapsed: all that new results bring to the window.
+/// The places of a symbol, grouped by project: all that new results bring to the window.
 #[derive(Debug)]
 pub(crate) struct GroupedResults {
     /// The short name of the symbol.
     pub(crate) symbol: String,
     /// All places, in group order.
     pub(crate) entries: Arc<[SymbolResultEntry]>,
-    /// All groups, in the order they show.
-    pub(crate) groups: Arc<[SymbolResultGroup]>,
-    /// The rows of all of them.
-    pub(crate) rows: SymbolResultsRows,
+    /// Their order and their groups.
+    pub(crate) arrangement: SymbolResultArrangement,
 }
 
 impl GroupedResults {
@@ -33,8 +32,7 @@ impl GroupedResults {
             let project = tree.zip(node_id).and_then(|(solution, project_id)| solution.node(project_id));
             project.map_or_else(|| MISCELLANEOUS_PROJECT.to_owned(), |node| node.text().to_owned())
         });
-        let (entries, groups): (Arc<[_]>, Arc<[_]>) = (Arc::from(entries), Arc::from(groups));
-        let rows = SymbolResultsRows::new(Arc::clone(&entries), Arc::clone(&groups), &HashSet::new());
-        Self { symbol: found.symbol.clone(), entries, groups, rows }
+        let arrangement = SymbolResultArrangement::in_groups(&entries, groups);
+        Self { symbol: found.symbol.clone(), entries: Arc::from(entries), arrangement }
     }
 }

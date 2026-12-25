@@ -11,13 +11,12 @@ use crate::{
     editor_commands::KEY_CONTEXT,
     editor_view::report,
     peek_definition::PEEK_DEFINITION,
+    reference_search_command::FIND_ALL_REFERENCES,
     symbol_navigation::{GO_TO_BASE, GO_TO_DEFINITION, GO_TO_IMPLEMENTATION},
 };
 
 /// Quick Actions and Refactorings... (EDCTX-001).
 const QUICK_ACTIONS: &str = "edit.quick-actions";
-/// Find All References (EDCTX-001).
-const FIND_ALL_REFERENCES: &str = "edit.find-all-references";
 /// View Call Hierarchy (EDCTX-001).
 const VIEW_CALL_HIERARCHY: &str = "edit.view-call-hierarchy";
 /// Track Value Source (EDCTX-001).
@@ -63,9 +62,8 @@ struct Placeholder {
 }
 
 /// The rows of the menu whose commands do nothing yet (EDCTX-004).
-const PLACEHOLDERS: [Placeholder; 11] = [
+const PLACEHOLDERS: [Placeholder; 10] = [
     Placeholder { id: QUICK_ACTIONS, label: "Quick Actions and Refactorings...", shortcut: Some("Ctrl+."), icon: Some("quick-actions"), needs_programs: false },
-    Placeholder { id: FIND_ALL_REFERENCES, label: "Find All References", shortcut: Some("Ctrl+K, R"), icon: None, needs_programs: false },
     Placeholder {
         id: VIEW_CALL_HIERARCHY,
         label: "View Call Hierarchy",
@@ -117,7 +115,7 @@ pub(crate) fn editor_context_menu() -> Vec<MenuItem> {
         MenuItem::Command(GO_TO_DEFINITION),
         MenuItem::Command(GO_TO_BASE),
         MenuItem::Command(GO_TO_IMPLEMENTATION),
-        MenuItem::Command(CommandId::new(FIND_ALL_REFERENCES)),
+        MenuItem::Command(FIND_ALL_REFERENCES),
         MenuItem::Command(CommandId::new(VIEW_CALL_HIERARCHY)),
         MenuItem::Command(CommandId::new(TRACK_VALUE_SOURCE)),
         MenuItem::Separator,

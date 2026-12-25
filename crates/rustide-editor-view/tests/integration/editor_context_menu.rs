@@ -34,7 +34,7 @@ const EXPECTED_ROWS: [ExpectedRow; 35] = [
     ExpectedRow::Command("edit.go-to-definition", "Go To Definition", Some("F12"), true),
     ExpectedRow::Command("edit.go-to-base", "Go To Base", Some("Alt+Home"), true),
     ExpectedRow::Command("edit.go-to-implementation", "Go To Implementation", Some("Ctrl+F12"), true),
-    ExpectedRow::Command("edit.find-all-references", "Find All References", Some("Ctrl+K, R"), false),
+    ExpectedRow::Command("edit.find-all-references", "Find All References", Some("Ctrl+K, R"), true),
     ExpectedRow::Command("edit.view-call-hierarchy", "View Call Hierarchy", Some("Ctrl+K, Ctrl+T"), false),
     ExpectedRow::Command("edit.track-value-source", "Track Value Source", None, false),
     ExpectedRow::Line,
@@ -178,7 +178,7 @@ fn context_menu_when_open_should_mark_what_is_not_implemented_and_share_the_outl
 
     // Assert
     assert_eq!(icons, expected_icons);
-    for id in ["edit.quick-actions", "edit.find-all-references", "edit.view-call-hierarchy", "edit.track-value-source", "editor.run-tests"] {
+    for id in ["edit.quick-actions", "edit.view-call-hierarchy", "edit.track-value-source", "editor.run-tests"] {
         assert_eq!(find_command(id).map(|found| found.availability), Some(CommandAvailability::NotImplemented), "{id}");
     }
     assert!(outlining_labels.contains(&"Toggle Outlining Expansion") && outlining_labels.contains(&"Collapse to Definitions"), "{outlining_labels:?}");

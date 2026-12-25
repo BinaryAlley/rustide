@@ -199,7 +199,7 @@ fn go_to_implementation_when_the_service_finds_places_should_show_them_in_the_re
 }
 
 /// Covers GODEF-016 and GODEF-014: the toolbar of the results has the controls of the capture in its order, with the separators where the capture has
-/// them. Only Clear All Filters is shown as pressed, and every control is a placeholder.
+/// them. Only Clear All Filters is shown as pressed, and every control works (FINDREF-017).
 #[test]
 fn go_to_implementation_when_the_results_show_should_list_the_toolbar_in_the_order_of_the_capture() {
     // Arrange
@@ -230,7 +230,7 @@ fn go_to_implementation_when_the_results_show_should_list_the_toolbar_in_the_ord
     let pressed: Vec<String> = items.iter().filter(|item| item.get("isChecked") == Some(&json!(true))).filter_map(|item| text_of(item, "command")).collect();
     assert_eq!(pressed, ["symbol-results.clear-all-filters"], "GODEF-016");
     let mut controls = items.iter().filter(|item| item.get("command").is_some());
-    assert!(controls.all(|item| item.get("isImplemented") == Some(&json!(false))), "the toolbar controls are placeholders: {state}");
+    assert!(controls.all(|item| item.get("isImplemented") == Some(&json!(true))), "the toolbar controls work: {state}");
 }
 
 /// Covers GODEF-004 and GODEF-014: opening a row goes to that place, and opening without a row opens the selected place.

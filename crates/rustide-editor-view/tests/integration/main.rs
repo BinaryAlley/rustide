@@ -20,6 +20,7 @@ mod editor_options;
 mod embedded_box;
 mod failed_classification;
 mod file_encodings;
+mod find_all_references;
 mod followed_settings;
 mod go_to_line;
 mod horizontal_scroll_bar;

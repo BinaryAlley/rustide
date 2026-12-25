@@ -27,12 +27,14 @@ use crate::{
     navigation_bar::register_navigation_bar,
     peek_definition::register_peek_definition,
     reference_hints::register_reference_hints,
+    reference_search_command::register_reference_search,
     register_language,
     split_editor::register_split_editor,
     sticky_scroll::register_sticky_scroll,
     symbol_highlights::register_highlights,
     symbol_information::register_symbol_information,
     symbol_navigation::register_symbol_navigation,
+    symbol_results_commands::register_symbol_results_commands,
     text_drop::register_text_drag,
     unnecessary_code::register_unnecessary_code,
 };
@@ -138,6 +140,8 @@ fn register_code_features(app: &mut App) -> Result<(), CommandError> {
     register_split_editor(app)?;
     register_editor_context_menu(app)?;
     register_symbol_navigation(app)?;
+    register_reference_search(app)?;
+    register_symbol_results_commands(app)?;
     register_code_formatting(app)?;
     register_peek_definition(app)?;
     register_sticky_scroll(app)?;
