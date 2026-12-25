@@ -12,7 +12,7 @@ use rustide_host_protocol::{
     ClassifyOutcome, ClassifyRequest, CompletionCommitOutcome, CompletionCommitRequest, CompletionDescriptionOutcome, CompletionDescriptionRequest,
     CompletionEntry, CompletionEntryKind, CompletionOutcome, CompletionRequest, CountReferencesOutcome, CountReferencesRequest, DescribeSymbolOutcome,
     DescribeSymbolRequest, DescriptionSection, DescriptionSectionKind, DiagnosticsOutcome, DiagnosticsRequest, DocumentChange, EntryAccessibility,
-    FormatOutcome, FormatRequest, HighlightKind, HighlightSymbolOutcome, HighlightSymbolRequest, HighlightedRange,
+    FindReferencesRequest, FormatOutcome, FormatRequest, HighlightKind, HighlightSymbolOutcome, HighlightSymbolRequest, HighlightedRange,
     InheritanceMarginItem as ProtocolInheritanceMarginItem, InheritanceMarginOutcome, InheritanceMarginRequest,
     InheritanceRelationship as ProtocolInheritanceRelationship, InheritanceTarget as ProtocolInheritanceTarget, MessageFromHost, MessageToHost,
     SymbolDescription, SymbolLocation, SymbolLocationOutcome, SymbolLocationRequest, SymbolRelation as ProtocolSymbolRelation,
@@ -23,9 +23,9 @@ use rustide_language::{
     CompletionTrigger, DescriptionPart, FormattingScope, FormattingStyle, FormattingTrigger, GlobalImports, InformationSection, InformationSectionKind,
     InheritanceMarginItem, InheritancePlace, InheritanceRelationship, InheritanceTarget, LanguageDocument, LanguageService, LanguageServiceError,
     PendingCommit, PendingCompletion, PendingDescription, PendingDiagnostics, PendingFormatting, PendingHighlights, PendingInformation,
-    PendingInheritanceMargin, PendingReferenceCount, PendingSymbolLocations, PendingUnnecessaryCode, ReferenceCount, SemanticClassification, SymbolHighlight,
-    SymbolHighlightKind, SymbolInformation, SymbolLocation as LanguageSymbolLocation, SymbolLocations, SymbolRelation, UnnecessaryCode, UnnecessaryCodeKind,
-    Utf16Column,
+    PendingInheritanceMargin, PendingReferenceCount, PendingSymbolLocations, PendingUnnecessaryCode, ReferenceCount, ReferenceSearch, SemanticClassification,
+    SymbolHighlight, SymbolHighlightKind, SymbolInformation, SymbolLocation as LanguageSymbolLocation, SymbolLocations, SymbolRelation, UnnecessaryCode,
+    UnnecessaryCodeKind, Utf16Column,
 };
 use rustide_syntax::{Classification, ClassificationUpdate, ClassifiedSpan};
 use rustide_text::{ByteOffset, LineIndex, TextBuffer, TextChange, TextEdit, TextSnapshot};
@@ -33,13 +33,16 @@ use rustide_workspace::{LanguageHostClient, PendingResponse};
 
 use crate::{
     automatic_formatting::AutomaticFormatting,
+    csharp_reference_search::CSharpReferenceSearch,
     diagnostics_answer::document_diagnostics,
+    edits_since_searches::EditsSinceSearches,
     embedded_coloring::EmbeddedColoring,
     formatting_answer::{formatted_code, scope_of, style_of},
 };
 
 /// The C# language services: the semantic pass of coloring (specs/editor/syntax-coloring.md), the completion list
-/// (specs/editor/completion-list.md) and the formatting of code (specs/editor/formatting.md), all from the language host, which runs Roslyn.
+/// (specs/editor/completion-list.md), the formatting of code (specs/editor/formatting.md) and the search for references
+/// (specs/editor/find-all-references.md), all from the language host, which runs Roslyn.
 ///
 /// Each open document is mirrored to the host through `host`, versions and all; classification answers come back in
 /// the host's UTF-16 offsets and are turned into byte offsets of the version asked about.
@@ -51,6 +54,8 @@ pub struct CSharpLanguageService {
     coloring: Arc<EmbeddedColoring>,
     /// What formats code without being asked.
     formatting: Arc<AutomaticFormatting>,
+    /// The edits of the open documents while references are searched.
+    edits: EditsSinceSearches,
 }
 
 impl CSharpLanguageService {
@@ -62,8 +67,8 @@ impl CSharpLanguageService {
 
     /// Creates the semantic pass, sending its requests to `host`, which color the languages inside of strings that `coloring` says at the time.
     /// Code is formatted without being asked after what `formatting` says at the time.
-    pub(crate) const fn with_settings(host: LanguageHostClient, coloring: Arc<EmbeddedColoring>, formatting: Arc<AutomaticFormatting>) -> Self {
-        Self { host, coloring, formatting }
+    pub(crate) fn with_settings(host: LanguageHostClient, coloring: Arc<EmbeddedColoring>, formatting: Arc<AutomaticFormatting>) -> Self {
+        Self { host, coloring, formatting, edits: EditsSinceSearches::default() }
     }
 }
 
@@ -74,6 +79,7 @@ impl LanguageService for CSharpLanguageService {
             host: self.host.clone(),
             coloring: Arc::clone(&self.coloring),
             formatting: Arc::clone(&self.formatting),
+            edits: self.edits.clone(),
             path: path.to_owned(),
             previous: snapshot.clone(),
         })
@@ -89,6 +95,8 @@ struct CSharpLanguageDocument {
     coloring: Arc<EmbeddedColoring>,
     /// What formats code without being asked.
     formatting: Arc<AutomaticFormatting>,
+    /// The edits of the open documents while references are searched.
+    edits: EditsSinceSearches,
     /// The document's file.
     path: PathBuf,
     /// The version of the text the host was last given.
@@ -97,8 +105,10 @@ struct CSharpLanguageDocument {
 
 impl LanguageDocument for CSharpLanguageDocument {
     fn update(&mut self, snapshot: &TextSnapshot, change: Option<TextChange>) {
-        match change.and_then(|change| self.document_change(snapshot, change)) {
-            Some(document_change) => self.host.change_document(&self.path, snapshot, vec![document_change]),
+        let known = change.and_then(|change| Some((change, self.document_change(snapshot, change)?)));
+        self.edits.record(&self.path, &self.previous, snapshot, known.as_ref().map(|(known_change, _)| *known_change));
+        match known {
+            Some((_, document_change)) => self.host.change_document(&self.path, snapshot, vec![document_change]),
             None => self.host.open_document(&self.path, snapshot),
         }
         self.previous = snapshot.clone();
@@ -239,6 +249,16 @@ impl LanguageDocument for CSharpLanguageDocument {
                 SymbolLocationOutcome::Failed { message } => Err(LanguageServiceError::Failed { message }),
             })
         })
+    }
+
+    fn find_references(&mut self, snapshot: &TextSnapshot, position: ByteOffset) -> Box<dyn ReferenceSearch> {
+        let path = self.path.to_string_lossy().into_owned();
+        let version = snapshot.version().get();
+        let position = utf16_offset(snapshot, position);
+        let edits = self.edits.begin();
+        let answers =
+            self.host.request_answers(|request_id| MessageToHost::FindReferencesRequest(FindReferencesRequest { request_id, path, version, position }));
+        Box::new(CSharpReferenceSearch::new(self.host.clone(), answers, edits))
     }
 
     fn find_unnecessary_code(&mut self, snapshot: &TextSnapshot) -> PendingUnnecessaryCode {
@@ -459,7 +479,7 @@ fn information_of(snapshot: &TextSnapshot, description: SymbolDescription) -> Op
 }
 
 /// Returns the pieces of a description that the host's `parts` are; a classification that is not a known one makes plain text.
-fn parts_of(parts: Vec<rustide_host_protocol::DescriptionPart>) -> Vec<DescriptionPart> {
+pub(crate) fn parts_of(parts: Vec<rustide_host_protocol::DescriptionPart>) -> Vec<DescriptionPart> {
     let part_of = |part: rustide_host_protocol::DescriptionPart| DescriptionPart {
         classification: part.classification.as_deref().and_then(known_classification),
         text: part.text,
@@ -507,7 +527,7 @@ const fn accessibility_of(accessibility: EntryAccessibility) -> Accessibility {
 }
 
 /// Returns the item kind of the host's entry kind `kind`.
-const fn kind_of(kind: CompletionEntryKind) -> CompletionItemKind {
+pub(crate) const fn kind_of(kind: CompletionEntryKind) -> CompletionItemKind {
     match kind {
         CompletionEntryKind::Namespace => CompletionItemKind::Namespace,
         CompletionEntryKind::Class => CompletionItemKind::Class,
@@ -566,6 +586,7 @@ impl CSharpLanguageDocument {
 
 impl Drop for CSharpLanguageDocument {
     fn drop(&mut self) {
+        self.edits.forget(&self.path);
         self.host.close_document(&self.path);
     }
 }

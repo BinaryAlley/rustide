@@ -10,11 +10,13 @@ autotests = false
 
 [dependencies]
 gpui.workspace = true
+parking_lot.workspace = true
 rustide-commands.workspace = true
 rustide-editor.workspace = true
 rustide-editor-view.workspace = true
 rustide-host-protocol.workspace = true
 rustide-language.workspace = true
+rustide-platform.workspace = true
 rustide-syntax.workspace = true
 rustide-text.workspace = true
 rustide-user-interface.workspace = true
@@ -25,7 +27,6 @@ tree-sitter-c-sharp.workspace = true
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
-parking_lot.workspace = true
 rustide-host-protocol.workspace = true
 rustide-theme.workspace = true
 rustide-user-interface = { workspace = true, features = ["fixtures"] }
