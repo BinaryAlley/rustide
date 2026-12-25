@@ -140,7 +140,7 @@ impl ProjectReferences {
 
     /// Returns the folder that paths in the file start from.
     fn folder(&self) -> &Path {
-        self.path.parent().unwrap_or(Path::new(""))
+        self.path.parent().unwrap_or_else(|| Path::new(""))
     }
 
     /// Returns the `Include` that names `project`: its path from the project's folder, written with the separators of the other entries (FILEOP-093).
@@ -231,7 +231,7 @@ impl ProjectReferences {
         edits.sort_by_key(|(place, _)| place.start);
         let mut edited = String::with_capacity(self.text.len());
         let mut position = 0;
-        for (place, new_text) in edits.into_iter() {
+        for (place, new_text) in edits {
             if place.start < position {
                 continue;
             }
@@ -323,15 +323,12 @@ fn without_escapes(value: &str) -> String {
     while let Some((before, after)) = rest.split_once('%') {
         bytes.extend_from_slice(before.as_bytes());
         let number = after.get(..2).filter(|digits| digits.bytes().all(|digit| digit.is_ascii_hexdigit()));
-        rest = match number.and_then(|digits| u8::from_str_radix(digits, 16).ok()) {
-            Some(byte) => {
-                bytes.push(byte);
-                after.get(2..).unwrap_or_default()
-            }
-            None => {
-                bytes.push(b'%');
-                after
-            }
+        rest = if let Some(byte) = number.and_then(|digits| u8::from_str_radix(digits, 16).ok()) {
+            bytes.push(byte);
+            after.get(2..).unwrap_or_default()
+        } else {
+            bytes.push(b'%');
+            after
         };
     }
     bytes.extend_from_slice(rest.as_bytes());

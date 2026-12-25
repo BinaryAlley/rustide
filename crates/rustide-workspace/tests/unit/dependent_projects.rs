@@ -28,16 +28,20 @@ fn session(references: &[(&str, Option<Vec<String>>)]) -> SolutionSession {
 }
 
 /// Returns the paths of the projects `names`, as the language host reports them.
-fn reported(names: &[&str]) -> Option<Vec<String>> {
-    Some(names.iter().map(|name| project(name).to_string_lossy().into_owned()).collect())
+fn reported(names: &[&str]) -> Vec<String> {
+    names.iter().map(|name| project(name).to_string_lossy().into_owned()).collect()
 }
 
 /// Covers REFS-009: directly, through others, and by the shortest way.
 #[test]
 fn way_from_when_a_project_depends_on_the_target_should_name_each_project_on_the_way() {
     // Arrange
-    let session =
-        session(&[("Gate", reported(&["Maps", "Tools"])), ("Maps", reported(&["Core"])), ("Core", reported(&[])), ("Tools", reported(&["Gate", "Core"]))]);
+    let session = session(&[
+        ("Gate", Some(reported(&["Maps", "Tools"]))),
+        ("Maps", Some(reported(&["Core"]))),
+        ("Core", Some(reported(&[]))),
+        ("Tools", Some(reported(&["Gate", "Core"]))),
+    ]);
 
     // Act
     let dependents = DependentProjects::find(&session, &project("Core"));
@@ -53,7 +57,7 @@ fn way_from_when_a_project_depends_on_the_target_should_name_each_project_on_the
 #[test]
 fn way_from_when_a_project_does_not_depend_on_the_target_should_return_nothing() {
     // Arrange
-    let session = session(&[("Gate", reported(&["Core"])), ("Core", reported(&[])), ("Broken", None)]);
+    let session = session(&[("Gate", Some(reported(&["Core"]))), ("Core", Some(reported(&[]))), ("Broken", None)]);
 
     // Act
     let dependents = DependentProjects::find(&session, &project("Gate"));
@@ -67,7 +71,7 @@ fn way_from_when_a_project_does_not_depend_on_the_target_should_return_nothing()
 #[test]
 fn find_when_projects_reference_one_another_in_a_circle_should_end() {
     // Arrange
-    let session = session(&[("A", reported(&["B"])), ("B", reported(&["C", "B"])), ("C", reported(&["A"]))]);
+    let session = session(&[("A", Some(reported(&["B"]))), ("B", Some(reported(&["C", "B"]))), ("C", Some(reported(&["A"])))]);
 
     // Act
     let dependents = DependentProjects::find(&session, &project("A"));
@@ -97,7 +101,7 @@ fn find_when_there_are_many_projects_should_find_the_way_through_all_of_them() {
     let names: Vec<String> = (0..1_000).map(|number| format!("P{number}")).collect();
     let references = |number: usize| {
         let next: Vec<&str> = names.iter().skip(number + 1).take(1).map(String::as_str).collect();
-        reported(&next)
+        Some(reported(&next))
     };
     let projects: Vec<(&str, Option<Vec<String>>)> = names.iter().enumerate().map(|(number, name)| (name.as_str(), references(number))).collect();
     let session = session(&projects);

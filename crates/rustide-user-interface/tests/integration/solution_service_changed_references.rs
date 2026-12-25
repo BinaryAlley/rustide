@@ -76,10 +76,10 @@ fn change_references_when_there_is_a_language_host_should_have_it_load_the_chang
     service.update(&mut context, SolutionService::close);
     host.receive_until(|message| matches!(message, MessageToHost::WorkspaceClosedNotification(_))).expect("closing the solution closes the workspace");
     let opened = host.received().iter().filter(|message| matches!(message, MessageToHost::OpenWorkspaceRequest(_))).count();
-    let evaluated = host.received().iter().filter_map(|message| match message {
-        MessageToHost::EvaluateProjectsRequest(request) => Some(request.project_paths.clone()),
-        _ => None,
-    });
+    let evaluated = host
+        .received()
+        .iter()
+        .filter_map(|message| if let MessageToHost::EvaluateProjectsRequest(request) = message { Some(request.project_paths.clone()) } else { None });
     assert_eq!(evaluated.collect::<Vec<Vec<String>>>(), [vec![library.to_string_lossy().into_owned()]]);
     assert!(is_reading);
     assert_eq!(opened, 1);
