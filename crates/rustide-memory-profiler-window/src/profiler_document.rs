@@ -14,9 +14,11 @@ use rustide_user_interface::{
 use serde_json::{Value, json};
 
 use crate::{
+    holding_view::HoldingView,
     memory_analysis::{MemoryAnalysis, NO_SESSION},
     profiled_session::{ProfiledSession, SessionConnection},
     profiler_commands::{DETACH, MOVE_SPLITTER},
+    profiler_view::ProfilerView,
     program_list::{NOT_LISTED, ProgramList},
     snapshot_commands::{SHOW_COMPARISON, SHOW_OBJECTS, SHOW_TYPES, SHOW_WHAT_HOLDS_IT, TAKE_SNAPSHOT},
     snapshot_list::SnapshotList,
@@ -42,6 +44,8 @@ pub(crate) struct ProfilerDocument {
     analysis: Entity<MemoryAnalysis>,
     /// The table in view.
     table: Entity<TableView>,
+    /// The drawing of what holds an object.
+    holding: Entity<HoldingView>,
     /// The list of the snapshots at the left.
     snapshots: Entity<SnapshotList>,
     /// The border between both. The share that it has is the one of the analysis.
@@ -60,10 +64,11 @@ impl ProfilerDocument {
             observer_context.notify();
         });
         let table = context.new(|table_context| TableView::new(analysis, table_context));
+        let holding = context.new(|view_context| HoldingView::new(analysis, view_context));
         let snapshots = context.new(|list_context| SnapshotList::new(analysis, list_context));
         let shown = analysis.read(context);
         let (path, title, split) = (shown.path().to_path_buf(), shown.title().into(), ViewSplit::new(SNAPSHOTS_SPLIT, shown.snapshots_share()));
-        Self { path, title, analysis: analysis.clone(), table, snapshots, split, _observation: observation }
+        Self { path, title, analysis: analysis.clone(), table, holding, snapshots, split, _observation: observation }
     }
 
     /// Returns the snapshots and the view beside them (MEMPROF-003).
@@ -73,8 +78,13 @@ impl ProfilerDocument {
             let line = div().debug_selector(|| "memory-profiler-line".to_owned()).flex_none().p(to_pixels(theme.metrics.list_cell_inset));
             line.child(text)
         });
-        let table = analysis.table().map(|_| div().flex_1().min_h_0().child(self.table.clone()));
-        let view = div().size_full().flex().flex_col().child(tool_window_tabs(view_tabs(analysis), context)).children(line).children(table);
+        let shown = match analysis.view() {
+            Some(ProfilerView::WhatHoldsIt) => Some(self.holding.clone().into_any_element()),
+            Some(ProfilerView::Table(_)) => analysis.table().map(|_| self.table.clone().into_any_element()),
+            None => None,
+        };
+        let part = shown.map(|element| div().flex_1().min_h_0().child(element));
+        let view = div().size_full().flex().flex_col().child(tool_window_tabs(view_tabs(analysis), context)).children(line).children(part);
         let parts = (self.snapshots.clone().into_any_element(), view.into_any_element());
         self.split.render(parts, |this: &mut Self| &mut this.split, theme, context)
     }
@@ -131,19 +141,21 @@ fn session_items(session: &ProfiledSession, app: &App) -> Vec<ToolbarItem> {
     [Some(take), detach].into_iter().flatten().map(ToolbarItem::Button).collect()
 }
 
-/// Returns the views that `analysis` has: those of the open snapshot, and the comparison (MEMPROF-003). What Holds It is not built yet and red.
+/// Returns the views that `analysis` has: those of the open snapshot and of the opened object, and the comparison (MEMPROF-003).
 pub(crate) fn view_tabs(analysis: &MemoryAnalysis) -> Vec<ToolWindowTab> {
-    let views =
-        [(SHOW_TYPES, "Types", TableKind::Types), (SHOW_OBJECTS, "Objects", TableKind::Objects), (SHOW_COMPARISON, "Comparison", TableKind::Comparison)];
-    let shown = views.into_iter().filter(|(.., kind)| analysis.check_can_show(*kind).is_ok());
-    let tabs = shown.map(|(command, label, kind)| ToolWindowTab::new(command, label).selected(analysis.view() == Some(kind)));
-    let unbuilt = analysis.opened().map(|_| ToolWindowTab::new(SHOW_WHAT_HOLDS_IT, "What Holds It"));
-    tabs.chain(unbuilt).collect()
+    let views = [
+        (SHOW_TYPES, "Types", ProfilerView::Table(TableKind::Types)),
+        (SHOW_OBJECTS, "Objects", ProfilerView::Table(TableKind::Objects)),
+        (SHOW_WHAT_HOLDS_IT, "What Holds It", ProfilerView::WhatHoldsIt),
+        (SHOW_COMPARISON, "Comparison", ProfilerView::Table(TableKind::Comparison)),
+    ];
+    let shown = views.into_iter().filter(|(.., view)| analysis.check_can_show(*view).is_ok());
+    shown.map(|(command, label, view)| ToolWindowTab::new(command, label).selected(analysis.view() == Some(view))).collect()
 }
 
 impl Focusable for ProfilerDocument {
     fn focus_handle(&self, app: &App) -> FocusHandle {
-        self.table.focus_handle(app)
+        if self.analysis.read(app).view() == Some(ProfilerView::WhatHoldsIt) { self.holding.focus_handle(app) } else { self.table.focus_handle(app) }
     }
 }
 

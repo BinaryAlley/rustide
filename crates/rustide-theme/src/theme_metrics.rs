@@ -1387,6 +1387,14 @@ pub struct ThemeMetrics {
     pub memory_profiler_bar_width: LogicalPixels,
     /// How tall the bars of a snapshot are.
     pub memory_profiler_bar_height: LogicalPixels,
+    /// How wide a box with an object is in the drawing of what holds an object in the Memory Profiler (MEMPROF-056).
+    pub memory_profiler_box_width: LogicalPixels,
+    /// How tall such a box is.
+    pub memory_profiler_box_height: LogicalPixels,
+    /// How far such boxes are apart.
+    pub memory_profiler_box_gap: LogicalPixels,
+    /// How large the head of an arrow between them is.
+    pub memory_profiler_arrow_size: LogicalPixels,
     /// How many times as large as usual all this is, which is 1 but over a text that is zoomed ([`crate::Theme::over_text_at`]). For the few distances that
     /// are part of a drawing and no size of the theme.
     pub zoom_factor: f32,

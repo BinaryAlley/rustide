@@ -1103,6 +1103,10 @@ const fn dark_metrics() -> ThemeMetrics {
         memory_profiler_time_column_width: LogicalPixels::new(150.0),
         memory_profiler_bar_width: LogicalPixels::new(6.0),
         memory_profiler_bar_height: LogicalPixels::new(56.0),
+        memory_profiler_box_width: LogicalPixels::new(220.0),
+        memory_profiler_box_height: LogicalPixels::new(24.0),
+        memory_profiler_box_gap: LogicalPixels::new(20.0),
+        memory_profiler_arrow_size: LogicalPixels::new(8.0),
         zoom_factor: 1.0,
     }
 }

@@ -4,6 +4,9 @@
 //! and knows on which of them the commands act. The behavior is specified in `specs/debugger/memory-profiler.md`.
 
 mod comparison_side;
+mod holding_box;
+mod holding_picture;
+mod holding_view;
 mod memory_analysis;
 mod memory_profiler_service;
 mod name_filter;
@@ -12,7 +15,10 @@ mod ordered_keys;
 mod profiled_session;
 mod profiler_commands;
 mod profiler_document;
+mod profiler_view;
 mod program_list;
+mod root_text;
+mod shown_object;
 mod shown_table;
 mod snapshot_commands;
 mod snapshot_facts;

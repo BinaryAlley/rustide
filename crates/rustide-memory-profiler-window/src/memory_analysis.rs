@@ -8,7 +8,7 @@ use std::{
 };
 
 use gpui::{AppContext as _, Context, Task};
-use rustide_heap_snapshot::TypeNumber;
+use rustide_heap_snapshot::{ObjectNumber, TypeNumber};
 use rustide_platform::ProcessTree;
 use rustide_process_diagnostics::SessionClock;
 use rustide_user_interface::{ActiveTheme, BackgroundDrop, ColumnSorting, ListRows as _, ListSelection, SortDirection, StatePart, group_digits, share_number};
@@ -22,7 +22,9 @@ use crate::{
     comparison_side::ComparisonSide,
     numbers::to_place,
     profiled_session::{ProfiledSession, SessionConnection, SessionOrigin, sentence},
+    profiler_view::ProfilerView,
     program_list::ProgramList,
+    shown_object::ShownObject,
     shown_table::ShownTable,
     snapshot_facts::{SnapshotMarks, sizes_before, snapshot_state},
     table_kind::TableKind,
@@ -59,10 +61,12 @@ pub(crate) struct MemoryAnalysis {
     renaming: Option<MemorySnapshotId>,
     /// The snapshot whose types and objects are shown.
     opened: Option<MemorySnapshotId>,
-    /// The table in view.
-    view: Option<TableKind>,
+    /// What is in view.
+    view: Option<ProfilerView>,
     /// The tables that were opened, each as the user left it.
     tables: BTreeMap<TableKind, ShownTable>,
+    /// The object of the open snapshot that was opened, as the user left it.
+    object: Option<ShownObject>,
     /// The selection while no table is in view.
     no_selection: ListSelection<TableRows>,
     /// The number of the rows that were worked out last.
@@ -85,8 +89,9 @@ impl MemoryAnalysis {
             chosen: Vec::new(),
             renaming: None,
             opened: None,
-            view: Some(TableKind::Programs),
+            view: Some(ProfilerView::Table(TableKind::Programs)),
             tables,
+            object: None,
             no_selection: ListSelection::default(),
             last_revision: 0,
             snapshots_share: ActiveTheme::of(context).metrics.memory_profiler_snapshots_fraction,
@@ -428,7 +433,7 @@ impl MemoryAnalysis {
         let [before, after] = self.check_can_compare()?;
         self.session_to_change()?.compare(before, after).map_err(|error| sentence(&error))?;
         self.tables.remove(&TableKind::Comparison);
-        self.view = Some(TableKind::Comparison);
+        self.view = Some(ProfilerView::Table(TableKind::Comparison));
         context.notify();
         Ok(())
     }
@@ -484,11 +489,12 @@ impl MemoryAnalysis {
         let heap = self.open_heap(id)?;
         if self.opened != Some(id) {
             self.opened = Some(id);
+            self.object = None;
             self.tables.remove(&TableKind::Objects);
             self.tables.insert(TableKind::Types, ShownTable::new(TableContent::Types(heap)));
             self.arrange(TableKind::Types, context);
         }
-        self.view = Some(TableKind::Types);
+        self.view = Some(ProfilerView::Table(TableKind::Types));
         context.notify();
         Ok(())
     }
@@ -523,40 +529,41 @@ impl MemoryAnalysis {
         let heap = self.open_heap(id)?;
         self.open_snapshot(id, context)?;
         self.tables.insert(TableKind::Objects, ShownTable::new(TableContent::Objects(heap, kind)));
-        self.view = Some(TableKind::Objects);
+        self.view = Some(ProfilerView::Table(TableKind::Objects));
         self.arrange(TableKind::Objects, context);
         Ok(())
     }
 
-    /// Checks that there is anything to show in the view `kind`.
+    /// Checks that there is anything to show in `view`.
     ///
     /// # Errors
     ///
     /// Returns what is missing.
-    pub(crate) fn check_can_show(&self, kind: TableKind) -> Result<(), String> {
-        let (is_there, missing) = match kind {
-            TableKind::Programs => (self.programs.is_some(), "No list of running programs is shown."),
-            TableKind::Types => (self.tables.contains_key(&kind), "No snapshot is open."),
-            TableKind::Objects => (self.tables.contains_key(&kind), "No type was opened."),
-            TableKind::Comparison => (self.comparison().is_some(), "No snapshots were compared."),
+    pub(crate) fn check_can_show(&self, view: ProfilerView) -> Result<(), String> {
+        let (is_there, missing) = match view {
+            ProfilerView::Table(TableKind::Programs) => (self.programs.is_some(), "No list of running programs is shown."),
+            ProfilerView::Table(TableKind::Types) => (self.tables.contains_key(&TableKind::Types), "No snapshot is open."),
+            ProfilerView::Table(TableKind::Objects) => (self.tables.contains_key(&TableKind::Objects), "No type was opened."),
+            ProfilerView::Table(TableKind::Comparison) => (self.comparison().is_some(), "No snapshots were compared."),
+            ProfilerView::WhatHoldsIt => (self.object.is_some(), "No object was opened."),
         };
         if is_there { Ok(()) } else { Err(missing.to_owned()) }
     }
 
-    /// Shows the view `kind` as the user left it.
+    /// Shows `view` as the user left it.
     ///
     /// # Errors
     ///
     /// Returns that there is nothing to show in it.
-    pub(crate) fn show(&mut self, kind: TableKind, context: &mut Context<'_, Self>) -> Result<(), String> {
-        self.check_can_show(kind)?;
-        self.view = Some(kind);
+    pub(crate) fn show(&mut self, view: ProfilerView, context: &mut Context<'_, Self>) -> Result<(), String> {
+        self.check_can_show(view)?;
+        self.view = Some(view);
         context.notify();
         Ok(())
     }
 
     /// Returns the view that is shown.
-    pub(crate) const fn view(&self) -> Option<TableKind> {
+    pub(crate) const fn view(&self) -> Option<ProfilerView> {
         self.view
     }
 
@@ -586,21 +593,23 @@ impl MemoryAnalysis {
             self.take_retained_sizes(&known, context);
         } else {
             self.opened = None;
+            self.object = None;
             self.tables.remove(&TableKind::Types);
             self.tables.remove(&TableKind::Objects);
         }
         let is_gone = match self.view {
-            Some(TableKind::Comparison) => !has_comparison,
-            Some(kind) => !self.tables.contains_key(&kind),
+            Some(ProfilerView::Table(TableKind::Comparison)) => !has_comparison,
+            Some(ProfilerView::Table(kind)) => !self.tables.contains_key(&kind),
+            Some(ProfilerView::WhatHoldsIt) => self.object.is_none(),
             None => false,
         };
         if is_gone {
-            self.view = self.opened.map(|_| TableKind::Types);
+            self.view = self.opened.map(|_| ProfilerView::Table(TableKind::Types));
         }
         context.notify();
     }
 
-    /// Gives the tables of the open snapshot its heap as it is now, `heap`, when that knows the retained sizes and they do not (MEMPROF-034).
+    /// Gives the tables and the object of the open snapshot its heap as it is now, `heap`, when that knows the retained sizes and they do not (MEMPROF-034).
     fn take_retained_sizes(&mut self, heap: &KeptHeap, context: &mut Context<'_, Self>) {
         if heap.type_retained_sizes().is_none() {
             return;
@@ -617,6 +626,10 @@ impl MemoryAnalysis {
                 self.arrange(kind, context);
             }
         }
+        if let Some(object) = &mut self.object {
+            object.take_heap(heap);
+            self.search_holders(context);
+        }
     }
 
     /// Returns what the view shows, in one line (MEMPROF-003, MEMPROF-051).
@@ -624,12 +637,19 @@ impl MemoryAnalysis {
         self.session.as_ref()?;
         let name = |id| self.snapshot(id).map_or_default(|known| known.name().to_owned());
         Some(match (self.view, self.opened) {
-            (Some(TableKind::Types), Some(id)) => format!(
+            (Some(ProfilerView::Table(TableKind::Types)), Some(id)) => format!(
                 "All objects of {} by type. Retained Bytes is at least what would be freed if all objects of the type were gone: what several of them hold only together is not counted.",
                 name(id)
             ),
-            (Some(TableKind::Objects), Some(id)) => format!("The objects of the type {} in {}.", self.opened_type().unwrap_or_default(), name(id)),
-            (Some(TableKind::Comparison), _) => {
+            (Some(ProfilerView::Table(TableKind::Objects)), Some(id)) => {
+                format!("The objects of the type {} in {}.", self.opened_type().unwrap_or_default(), name(id))
+            }
+            (Some(ProfilerView::WhatHoldsIt), Some(id)) => {
+                let shown = self.object.as_ref()?;
+                let type_name = shown.type_text(shown.object()).map_or_default(|text| text.full_name);
+                format!("What holds the object {} of the type {type_name} in {}.", shown.address_text(shown.object()), name(id))
+            }
+            (Some(ProfilerView::Table(TableKind::Comparison)), _) => {
                 let comparison = self.comparison()?;
                 let (before, after) = (name(comparison.before()), name(comparison.after()));
                 match comparison.state() {
@@ -652,12 +672,15 @@ impl MemoryAnalysis {
     /// Returns what the view is about as state (MEMPROF-141).
     fn subject_state(&self) -> Value {
         match self.view {
-            Some(TableKind::Types) => json!({ "snapshot": self.opened.map(MemorySnapshotId::get) }),
-            Some(TableKind::Objects) => json!({ "snapshot": self.opened.map(MemorySnapshotId::get), "type": self.opened_type() }),
-            Some(TableKind::Comparison) => {
+            Some(ProfilerView::Table(TableKind::Types)) => json!({ "snapshot": self.opened.map(MemorySnapshotId::get) }),
+            Some(ProfilerView::Table(TableKind::Objects)) => {
+                json!({ "snapshot": self.opened.map(MemorySnapshotId::get), "type": self.opened_type() })
+            }
+            Some(ProfilerView::Table(TableKind::Comparison)) => {
                 json!(self.comparison().map(|known| json!({ "before": known.before().get(), "after": known.after().get() })))
             }
-            Some(TableKind::Programs) | None => Value::Null,
+            Some(ProfilerView::WhatHoldsIt) => self.object.as_ref().map_or(Value::Null, |object| object.subject_state(self.opened.map(MemorySnapshotId::get))),
+            Some(ProfilerView::Table(TableKind::Programs)) | None => Value::Null,
         }
     }
 
@@ -683,11 +706,99 @@ impl MemoryAnalysis {
     }
 }
 
+/// The object that was opened, and what holds it.
+impl MemoryAnalysis {
+    /// Returns the object that was opened.
+    pub(crate) const fn object(&self) -> Option<&ShownObject> {
+        self.object.as_ref()
+    }
+
+    /// Shows what holds the object in the row or box `row`, or in the selected one (MEMPROF-055, MEMPROF-056, MEMPROF-059).
+    ///
+    /// # Errors
+    ///
+    /// Returns that there is no object there.
+    pub(crate) fn open_object(&mut self, row: Option<&str>, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let (heap, object) = if self.view == Some(ProfilerView::WhatHoldsIt) {
+            let shown = self.object.as_ref().ok_or("No object was opened.")?;
+            let selected = shown.selected().text();
+            (shown.heap().clone(), shown.find_box(row.unwrap_or(&selected))?.1)
+        } else {
+            let table = self.table().ok_or("No table is in view.")?;
+            let TableContent::Objects(heap, _) = table.content() else { return Err("The table in view has no objects.".to_owned()) };
+            let key = match row {
+                Some(name) => {
+                    RowKey::from_text(name).filter(|key| table.rows().position(*key).is_some()).ok_or_else(|| format!("The table has no row {name}."))?
+                }
+                None => table.selected().ok_or("No object is selected.")?,
+            };
+            let RowKey::Object(number) = key else { return Err("The row is of no object.".to_owned()) };
+            (heap.clone(), ObjectNumber::new(number))
+        };
+        self.object = Some(ShownObject::new(heap, object));
+        self.view = Some(ProfilerView::WhatHoldsIt);
+        self.search_holders(context);
+        context.notify();
+        Ok(())
+    }
+
+    /// Shows more of the objects that were left out in the middle of the stretch that commands call `stretch`.
+    ///
+    /// # Errors
+    ///
+    /// Returns that there is no such stretch in view, or that none are left out.
+    pub(crate) fn show_left_out(&mut self, stretch: &str, context: &mut Context<'_, Self>) -> Result<(), String> {
+        self.check_shows_object()?;
+        self.object.as_mut().ok_or("No object was opened.")?.show_left_out(stretch)?;
+        context.notify();
+        Ok(())
+    }
+
+    /// Checks that What Holds It is in view.
+    ///
+    /// # Errors
+    ///
+    /// Returns that it is not.
+    fn check_shows_object(&self) -> Result<(), String> {
+        if self.view == Some(ProfilerView::WhatHoldsIt) { Ok(()) } else { Err("What Holds It is not in view.".to_owned()) }
+    }
+
+    /// Searches in the background for what holds the object, if that is not known and can be found now. The search ends when the object is no longer shown.
+    fn search_holders(&mut self, context: &mut Context<'_, Self>) {
+        let Some(object) = &mut self.object else { return };
+        let Some(request) = object.request() else { return };
+        let progress = Arc::clone(&request.progress);
+        let searching = context.background_spawn(async move { request.search() });
+        let task = context.spawn(async move |analysis, task_context| {
+            let found = searching.await;
+            let is_open = analysis.update(task_context, |this, found_context| {
+                // Another object would have ended this task.
+                if let Some(shown) = &mut this.object {
+                    shown.finish(found);
+                    found_context.notify();
+                }
+            });
+            if is_open.is_err() {
+                tracing::debug!("the document was closed while Rustide looked for what holds an object");
+            }
+        });
+        object.begin(progress, task);
+    }
+}
+
 /// The table in view.
 impl MemoryAnalysis {
+    /// Returns which table is in view.
+    const fn table_kind(&self) -> Option<TableKind> {
+        match self.view {
+            Some(ProfilerView::Table(kind)) => Some(kind),
+            Some(ProfilerView::WhatHoldsIt) | None => None,
+        }
+    }
+
     /// Returns the table in view.
     pub(crate) fn table(&self) -> Option<&ShownTable> {
-        self.tables.get(&self.view?)
+        self.tables.get(&self.table_kind()?)
     }
 
     /// Returns which row of the table in view is selected.
@@ -701,7 +812,7 @@ impl MemoryAnalysis {
     ///
     /// Returns that there is none.
     fn change_table(&mut self, change: impl FnOnce(&mut ShownTable), context: &mut Context<'_, Self>) -> Result<(), String> {
-        let kind = self.view.ok_or("No table is in view.")?;
+        let kind = self.table_kind().ok_or("No table is in view.")?;
         let table = self.tables.get_mut(&kind).ok_or("No table is in view.")?;
         change(table);
         self.arrange(kind, context);
@@ -723,19 +834,23 @@ impl MemoryAnalysis {
     ///
     /// Returns that there is no such column.
     pub(crate) fn sort(&mut self, column: &str, direction: SortDirection, context: &mut Context<'_, Self>) -> Result<(), String> {
-        let known = self.view.and_then(|kind| kind.column(column)).ok_or_else(|| format!("The table in view has no column {column}."))?;
+        let known = self.table_kind().and_then(|kind| kind.column(column)).ok_or_else(|| format!("The table in view has no column {column}."))?;
         self.change_table(|table| table.set_sorting(ColumnSorting { column: known.id(), direction }), context)
     }
 
-    /// Selects the row of the table in view that commands call `row`.
+    /// Selects the row of the table in view that commands call `row`, or the box of that name in What Holds It.
     ///
     /// # Errors
     ///
-    /// Returns that there is no such row.
+    /// Returns that there is no such row or box.
     pub(crate) fn select_row(&mut self, row: &str, context: &mut Context<'_, Self>) -> Result<(), String> {
-        let key = RowKey::from_text(row).ok_or_else(|| format!("The table has no row {row}."))?;
-        let kind = self.view.ok_or("No table is in view.")?;
-        self.tables.get_mut(&kind).ok_or("No table is in view.")?.select(key, context)?;
+        if self.check_shows_object().is_ok() {
+            self.object.as_mut().ok_or("No object was opened.")?.select(row)?;
+        } else {
+            let key = RowKey::from_text(row).ok_or_else(|| format!("The table has no row {row}."))?;
+            let kind = self.table_kind().ok_or("No table is in view.")?;
+            self.tables.get_mut(&kind).ok_or("No table is in view.")?.select(key, context)?;
+        }
         context.notify();
         Ok(())
     }
@@ -787,15 +902,24 @@ impl MemoryAnalysis {
             "snapshots": self.snapshots_state(),
             "comparison": self.comparison_state(),
             "snapshotsShare": share_number(self.snapshots_share),
-            "view": self.view.map(TableKind::name),
+            "view": self.view.map(ProfilerView::name),
             "subject": self.subject_state(),
             "line": self.line(),
             "table": self.table().map(ShownTable::state),
+            "holding": self.shown_object().map(ShownObject::state),
         })
     }
 
-    /// Returns `part` of the rows of the table in view (MEMPROF-141).
+    /// Returns the object that was opened while What Holds It is in view.
+    fn shown_object(&self) -> Option<&ShownObject> {
+        self.object.as_ref().filter(|_| self.check_shows_object().is_ok())
+    }
+
+    /// Returns `part` of the rows of the table in view, or of the paths in What Holds It (MEMPROF-141).
     pub(crate) fn rows_state(&self, part: StatePart) -> Value {
+        if let Some(object) = self.shown_object() {
+            return object.rows_state(part);
+        }
         let Some(table) = self.table() else { return Value::Null };
         let rows = table.rows();
         let positions = (0..rows.row_count()).skip(part.start()).take(part.count());

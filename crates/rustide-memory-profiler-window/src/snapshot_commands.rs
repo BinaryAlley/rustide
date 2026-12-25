@@ -1,4 +1,4 @@
-//! The commands for the snapshots of a session and for what the document shows of them (MEMPROF-030 to MEMPROF-042, MEMPROF-052, MEMPROF-140).
+//! The commands for the snapshots of a session and for what the document shows of them (MEMPROF-030 to MEMPROF-042, MEMPROF-052 to MEMPROF-059, MEMPROF-140).
 
 use std::rc::Rc;
 
@@ -12,6 +12,7 @@ use crate::{
     memory_analysis::MemoryAnalysis,
     memory_profiler_service::MemoryProfilerService,
     profiler_commands::{ACTS_ON_PROGRAMS, NOT_OPEN, acting, argument, enable, parameter},
+    profiler_view::ProfilerView,
     table_kind::TableKind,
 };
 
@@ -39,7 +40,7 @@ pub(crate) const CLEAR_COMPARISON: CommandId = CommandId::new("memory-profiler.c
 pub(crate) const OPEN_SNAPSHOT: CommandId = CommandId::new("memory-profiler.open-snapshot");
 /// Shows the objects of a type (MEMPROF-042, MEMPROF-052).
 pub(crate) const OPEN_TYPE: CommandId = CommandId::new("memory-profiler.open-type");
-/// Shows what holds an object (MEMPROF-055). It is not built yet.
+/// Shows what holds an object (MEMPROF-055).
 pub(crate) const OPEN_OBJECT: CommandId = CommandId::new("memory-profiler.open-object");
 /// Goes to the declaration of a type (MEMPROF-052). It is not built yet.
 pub(crate) const GO_TO_SOURCE: CommandId = CommandId::new("memory-profiler.go-to-source");
@@ -49,8 +50,10 @@ pub(crate) const SHOW_TYPES: CommandId = CommandId::new("memory-profiler.show-ty
 pub(crate) const SHOW_OBJECTS: CommandId = CommandId::new("memory-profiler.show-objects");
 /// The view Comparison.
 pub(crate) const SHOW_COMPARISON: CommandId = CommandId::new("memory-profiler.show-comparison");
-/// The view What Holds It (MEMPROF-056). It is not built yet.
+/// The view What Holds It (MEMPROF-056).
 pub(crate) const SHOW_WHAT_HOLDS_IT: CommandId = CommandId::new("memory-profiler.show-what-holds-it");
+/// Shows more objects of a long path in What Holds It.
+pub(crate) const SHOW_LEFT_OUT: CommandId = CommandId::new("memory-profiler.show-left-out");
 
 /// Who may delete a snapshot. The description of the permission for deleting names files only, and a permission must not grow silently (MEMPROF-142,
 /// MCPOPTIONS-037), so for now that is the user alone.
@@ -90,6 +93,14 @@ const TYPE_PARAMETERS: &[CommandParameter] = &[
     parameter("row", "The name of the row, as the state memory-profiler.rows has it. Without it, it is the selected row."),
     parameter("side", "In a comparison, before for the objects of the older snapshot, or after. Without it, it is after, unless there are none of the type."),
 ];
+
+/// The input of [`OPEN_OBJECT`].
+const OBJECT_PARAMETERS: &[CommandParameter] =
+    &[parameter("row", "The name of the row or box, as the state memory-profiler.rows has it. Without it, it is the selected one.")];
+
+/// The input of [`SHOW_LEFT_OUT`].
+const STRETCH_PARAMETERS: &[CommandParameter] =
+    &[parameter("stretch", "The name of the stretch, as the state debug.memory-profiler has it: shared, or way-1 and so on. It has to be given.")];
 
 /// Registers the commands, which act on `service`, and the question of one of them.
 ///
@@ -161,19 +172,24 @@ fn register_views(app: &mut App, service: &Entity<MemoryProfilerService>) -> Res
     });
     CommandDispatcher::register(app, Command::new(OPEN_TYPE, "Open Objects of Type").with_parameters(TYPE_PARAMETERS), Some(open_type))?;
     let views = [
-        (SHOW_TYPES, "Show Types of Memory Snapshot", TableKind::Types),
-        (SHOW_OBJECTS, "Show Objects of Memory Snapshot", TableKind::Objects),
-        (SHOW_COMPARISON, "Show Comparison of Memory Snapshots", TableKind::Comparison),
+        (SHOW_TYPES, "Show Types of Memory Snapshot", ProfilerView::Table(TableKind::Types)),
+        (SHOW_OBJECTS, "Show Objects of Memory Snapshot", ProfilerView::Table(TableKind::Objects)),
+        (SHOW_COMPARISON, "Show Comparison of Memory Snapshots", ProfilerView::Table(TableKind::Comparison)),
+        (SHOW_WHAT_HOLDS_IT, "Show What Holds Object", ProfilerView::WhatHoldsIt),
     ];
-    for (id, label, kind) in views {
-        CommandDispatcher::register(app, Command::new(id, label), Some(acting(service, move |this, _, context| this.show(kind, context))))?;
+    for (id, label, view) in views {
+        CommandDispatcher::register(app, Command::new(id, label), Some(acting(service, move |this, _, context| this.show(view, context))))?;
     }
-    enable(app, SHOW_TYPES, service, |this| this.check_can_show(TableKind::Types));
-    enable(app, SHOW_OBJECTS, service, |this| this.check_can_show(TableKind::Objects));
-    enable(app, SHOW_COMPARISON, service, |this| this.check_can_show(TableKind::Comparison));
-    CommandDispatcher::register(app, Command::new(OPEN_OBJECT, "Open Object"), None)?;
-    CommandDispatcher::register(app, Command::new(GO_TO_SOURCE, "Go to Source Code"), None)?;
-    CommandDispatcher::register(app, Command::new(SHOW_WHAT_HOLDS_IT, "Show What Holds Object"), None)
+    enable(app, SHOW_TYPES, service, |this| this.check_can_show(ProfilerView::Table(TableKind::Types)));
+    enable(app, SHOW_OBJECTS, service, |this| this.check_can_show(ProfilerView::Table(TableKind::Objects)));
+    enable(app, SHOW_COMPARISON, service, |this| this.check_can_show(ProfilerView::Table(TableKind::Comparison)));
+    enable(app, SHOW_WHAT_HOLDS_IT, service, |this| this.check_can_show(ProfilerView::WhatHoldsIt));
+    let open_object = acting(service, |this, arguments, context| this.open_object(arguments.get("row"), context));
+    CommandDispatcher::register(app, Command::new(OPEN_OBJECT, "Open Object").with_parameters(OBJECT_PARAMETERS), Some(open_object))?;
+    let show_more = acting(service, |this, arguments, context| this.show_left_out(argument(arguments, "stretch")?, context));
+    let showing = Command::new(SHOW_LEFT_OUT, "Show Objects Left Out of Path").with_parameters(STRETCH_PARAMETERS);
+    CommandDispatcher::register(app, showing, Some(show_more))?;
+    CommandDispatcher::register(app, Command::new(GO_TO_SOURCE, "Go to Source Code"), None)
 }
 
 /// Returns a handler that does `work` on the snapshot that its argument names.

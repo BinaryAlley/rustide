@@ -37,7 +37,7 @@ impl ListScrollBar {
     pub const WIDTH: f32 = 17.0;
 
     /// Creates the scroll bar that scrolls to the side.
-    pub(crate) const fn horizontal() -> Self {
+    pub const fn horizontal() -> Self {
         Self { axis: Axis::Horizontal, thumb_drag: None }
     }
 

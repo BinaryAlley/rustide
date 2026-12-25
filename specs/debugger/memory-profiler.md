@@ -273,7 +273,10 @@ Each stage is useful by itself.
 - **MEMPROF-056** (stage 1) — **What Holds It** is the first view of an object (decision). It draws the paths upwards from the object as small boxes with the
   names of the types, joined by arrows that point at what is held (picture P2). First the stretch that all paths share;
   below a line with the number of ways that are left, the ways side by side, each down to its root, whose kind and name
-  stand at the end (picture P2).
+  stand at the end (picture P2). When several roots hold the last object, the first of them in the order of MEMPROF-058 stands there, with the number
+  of the others. The paths are worked out in the background, and that ends when another object is opened, the snapshot is
+  deleted or the document is closed. They need the retained sizes (MEMPROF-034); until those are known, a text in place of the drawing says so, and the
+  drawing follows by itself. An object that no root holds has no drawing but a text that says it (decisions).
 - **MEMPROF-057** (stage 1) — **Which paths** (documented P13: those that differ most, near copies left out; the rule is a decision). The first is the shortest path to
   a root. Each next one is the shortest that begins with another object than the ways before it and shares no object with
   them, except those that every path to the object goes through (decision). At most five are
@@ -286,7 +289,8 @@ Each stage is useful by itself.
   in a `ConditionalWeakTable`, is held by that object, not by a root (N10; decision). A static field of a thread that the
   runtime does not tell as one is a root of the kind "other" in stage 1. A local variable whose address is 0 holds nothing
   and is left out without being counted (decision).
-- **MEMPROF-059** (stage 1) — **A box is a link**: a click selects it and shows its address and sizes, a double-click opens that object (documented P13). The wheel
+- **MEMPROF-059** (stage 1) — **A box is a link**: a click selects it and shows its address and sizes, a double-click opens that object (documented P13). At
+  first the object itself is selected (decision). The wheel
   scrolls the drawing up and down, with Shift sideways (documented P13). In stage 1 the names of the fields along the
   arrows are missing, except for static fields, because the runtime does not tell them (MEMPROF-112); a line below the drawing says so.
 
@@ -593,7 +597,8 @@ Each stage is useful by itself.
 - **MEMPROF-141** (stage 1) — **State** (decision): the session, the snapshots with their progress and why one failed, the
   comparison, the subject and its view, and the rows of the present table in parts
   ([../shell/reading-long-state.md](../shell/reading-long-state.md)). Paths are told as lists of type, field and address
-  with the root at the end, so that an agent can find a leak without a picture.
+  with the root at the end, so that an agent can find a leak without a picture. They are the rows while What Holds It is
+  shown, those of the shared stretch first, each with the name by which the commands call it (decision).
 - **MEMPROF-142** (stage 1) — **Run Programs** is needed by an agent to attach, start, detach, collect, take or cancel a
   snapshot, set a condition and end a program (DIAGTOOLS-147, DEBUGRUN-073; decision). Deleting a snapshot, closing a
   document whose snapshots go with it, and replacing a file need **Delete Files**. The descriptions in MCPOPTIONS-022 must
@@ -646,7 +651,8 @@ tables and tool windows. Taken from pictures, as proportions only:
 - **A type that is in only one of two compared snapshots**: a row with 0 at the other side, which is no link.
 - **Objects that hold each other in a circle** without a root are not in a snapshot, since it follows a collection.
 - **A path through thousands of objects**, such as a linked list: What Holds It shows the first 20 and the last 20 boxes with
-  a row between them that says how many are left out and opens them (decision).
+  a row between them that says how many are left out and opens them, the next 1,000 with each click, so that a list of millions
+  cannot stop the window (decision). The state has all of them, in parts.
 - **A 32-bit program**: addresses are shorter; everything else is the same for events. A dump needs a reader of 32 bits
   (N10).
 - **The drive is full while events arrive**: the snapshot fails with that reason, its files are deleted, and the program goes

@@ -21,7 +21,7 @@ pub(crate) const DETACH: CommandId = CommandId::new("memory-profiler.detach");
 pub(crate) const FILTER: CommandId = CommandId::new("memory-profiler.filter");
 /// Sorts the table.
 pub(crate) const SORT: CommandId = CommandId::new("memory-profiler.sort");
-/// Selects a row of the table.
+/// Selects a row of the table, or a box of What Holds It.
 pub(crate) const SELECT_ROW: CommandId = CommandId::new("memory-profiler.select-row");
 
 /// Moves the border between the snapshots and the view beside them (MEMPROF-003).

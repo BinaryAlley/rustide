@@ -27,7 +27,7 @@ impl Render for DocumentRoom {
 }
 
 /// Opens a window with the document in front of `shell`.
-fn open_window(shell: &ProfilerShell) -> VisualTestContext {
+pub(crate) fn open_window(shell: &ProfilerShell) -> VisualTestContext {
     let documents = shell.documents.clone();
     let mut context = shell.context.clone();
     let (_, opened) = context.add_window_view(move |_, room_context| {
@@ -42,19 +42,19 @@ fn open_window(shell: &ProfilerShell) -> VisualTestContext {
 }
 
 /// Draws the window again, after everything that was started has ended.
-fn draw(window: &mut VisualTestContext) {
+pub(crate) fn draw(window: &mut VisualTestContext) {
     window.run_until_parked();
     window.update(|drawn, app| drawn.draw(app).clear(app));
     window.run_until_parked();
 }
 
 /// Returns the middle of what tests call `name`, or the corner of the window when that is not drawn.
-fn middle_of(window: &mut VisualTestContext, name: &'static str) -> Point<Pixels> {
+pub(crate) fn middle_of(window: &mut VisualTestContext, name: &'static str) -> Point<Pixels> {
     window.debug_bounds(name).map_or_default(|bounds| bounds.center())
 }
 
 /// Clicks `clicks` times on what tests call `name` with `button`.
-fn click(window: &mut VisualTestContext, name: &'static str, button: MouseButton, clicks: usize) {
+pub(crate) fn click(window: &mut VisualTestContext, name: &'static str, button: MouseButton, clicks: usize) {
     let position = middle_of(window, name);
     window.simulate_mouse_move(position, None, Modifiers::none());
     for click_count in 1..=clicks {
@@ -126,7 +126,7 @@ fn simulate_click_when_a_tile_is_used_should_run_its_commands() {
     assert_eq!((renamed, kept), (json!("At rest"), (json!("At rest"), json!(false))));
     assert_eq!(shell.state("/view"), "types");
     assert!(window.debug_bounds("memory-profiler-rows-row-0-name-text").is_some(), "the types are drawn");
-    assert!(window.debug_bounds("memory-profiler.show-what-holds-it-tab").is_some(), "the view that is not built shows");
+    assert!(window.debug_bounds("memory-profiler.show-what-holds-it-tab").is_none(), "without an opened object there is nothing that holds it");
 }
 
 /// Covers MEMPROF-034, MEMPROF-035 and MEMPROF-036: a tile shows how far the work is with a way to cancel it, and a failure with another try.

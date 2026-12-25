@@ -183,17 +183,15 @@ fn run_when_a_compared_snapshot_is_deleted_should_drop_the_comparison() {
     assert_eq!((shell.state("/comparison"), shell.state("/view"), shell.state("/snapshots/0/isChosen")), (Value::Null, Value::Null, json!(true)));
 }
 
-/// Covers MEMPROF-006 and MEMPROF-056: what is not built yet says so.
+/// Covers MEMPROF-006 and MEMPROF-052: what is not built yet says so.
 #[test]
-fn run_when_a_view_is_not_built_should_say_so() {
+fn run_when_a_command_is_not_built_should_say_so() {
     // Arrange
     let shell = with_open_snapshot();
 
-    for command in ["memory-profiler.open-object", "memory-profiler.show-what-holds-it", "memory-profiler.go-to-source"] {
-        // Act
-        let outcome = shell.run(command, &[]);
+    // Act
+    let outcome = shell.run("memory-profiler.go-to-source", &[]);
 
-        // Assert
-        assert!(matches!(outcome, CommandOutcome::NotImplemented { .. }), "{command}: {outcome:?}");
-    }
+    // Assert
+    assert!(matches!(outcome, CommandOutcome::NotImplemented { .. }), "{outcome:?}");
 }

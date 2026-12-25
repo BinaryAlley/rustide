@@ -80,7 +80,7 @@ pub fn register_memory_profiler(
     StateRegistry::register(
         app,
         PROFILER_STATE,
-        "The Memory Profiler, as its document that was in front last shows it: the identifier of the document, or null when none is open; the message in place of a session; the list of running programs while there is no session, whose rows are in memory-profiler.rows; the session with its program and whether that can still be asked; whether a snapshot can be taken now and why not; the snapshots with their sizes, how far the work on each is and why one has failed; the comparison; which view is shown, of what, and which others there are; and its table with the filter, the columns, what it is sorted by and the text in place of rows.",
+        "The Memory Profiler, as its document that was in front last shows it: the identifier of the document, or null when none is open; the message in place of a session; the list of running programs while there is no session, whose rows are in memory-profiler.rows; the session with its program and whether that can still be asked; whether a snapshot can be taken now and why not; the snapshots with their sizes, how far the work on each is and why one has failed; the comparison; which view is shown, of what, and which others there are; its table with the filter, the columns, what it is sorted by and the text in place of rows; and, while that is the view, what holds an object: whether that is known, the stretch that all paths share and the ways to the roots with the numbers of their objects and of those that the drawing leaves out, and the selected object.",
         Rc::new(move |reader_app| read.read(reader_app).state(reader_app)),
     )
     .map_err(|id| RegistrationError::DuplicateState { id })?;
@@ -88,7 +88,7 @@ pub fn register_memory_profiler(
     StateRegistry::register_long(
         app,
         ROWS_STATE,
-        "The rows of the table that the Memory Profiler shows, in the order and with the filter that the user chose: programs, types, objects or comparison. Each row has the name by which the commands call it and a value for each column; a number that is not known yet is null.",
+        "The rows of the table that the Memory Profiler shows, in the order and with the filter that the user chose: programs, types, objects or comparison. Each row has the name by which the commands call it and a value for each column; a number that is not known yet is null. In the view what-holds-it the rows are the paths that hold the object: first the stretch shared by all, from the object itself on, each held by the next; then each way from the end of that stretch, with its root in the last row.",
         Rc::new(move |reader_app, part| listed.read(reader_app).rows_state(part, reader_app)),
     )
     .map_err(|id| RegistrationError::DuplicateState { id })?;
