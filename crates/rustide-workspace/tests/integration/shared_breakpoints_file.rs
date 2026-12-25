@@ -98,7 +98,30 @@ fn read_when_written_for_another_folder_should_return_the_breakpoints_there() {
     assert_eq!(read, Ok(SharedBreakpoints { kept: KeptBreakpoints { breakpoints: vec![moved], groups: kept.groups }, left_out: 0 }));
 }
 
-/// Covers BREAKPOINT-071 and BREAKPOINT-086: settings go along, and what a breakpoint waits for is still the same one when others are left out.
+/// Covers BREAKPOINT-071: the file names the groups that its breakpoints are in, so not one whose only breakpoint was left out.
+#[test]
+fn write_when_the_only_breakpoint_of_a_group_is_left_out_should_not_name_that_group() {
+    // Arrange
+    let folder = SharedFolder::new().expect("the folders can be created");
+    let mut kept = KeptBreakpoints::default();
+    let in_group = |path: PathBuf, group: &str| Breakpoint { group: Some(group.to_owned()), ..breakpoint(path) };
+    let outside = folder.root.path().join("Elsewhere.cs");
+    kept.breakpoints = vec![in_group(folder.solution().join("Cart.cs"), "Totals"), in_group(outside.clone(), "Totals"), in_group(outside, "Private")];
+    for name in ["Private", "Totals"] {
+        kept.groups.add(name).expect("the name can be used");
+    }
+
+    // Act
+    let left_out = folder.file().write(&kept, false);
+    let text = fs::read_to_string(folder.path()).expect("the file was written");
+
+    // Assert
+    let written: Value = serde_json::from_str(&text).expect("the file holds JSON");
+    assert_eq!((left_out, written.get("groups")), (Ok(2), Some(&json!(["Totals"]))), "{text}");
+    assert!(!text.contains("Private"), "{text}");
+}
+
+/// Covers BREAKPOINT-071 and BREAKPOINT-086: settings go along,and what a breakpoint waits for is still the same one when others are left out.
 #[test]
 fn read_when_breakpoints_wait_and_one_was_left_out_should_have_them_wait_for_the_same() {
     // Arrange

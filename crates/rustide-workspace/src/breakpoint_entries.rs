@@ -1,6 +1,6 @@
 //! How a file holds breakpoints and their groups, for [`crate::BreakpointsFile`] and [`crate::SharedBreakpointsFile`].
 
-use std::path::PathBuf;
+use std::{collections::HashSet, path::PathBuf};
 
 use serde_json::{Map, Value, json};
 
@@ -28,7 +28,8 @@ pub(crate) struct EntryLimits {
     pub(crate) groups: usize,
 }
 
-/// Puts `kept` into `fields`, with the text that `file_of` returns for the path of each breakpoint. One without such a text is left out. Returns how many were.
+/// Puts `kept` into `fields`, with the text that `file_of` returns for the path of each breakpoint. One without such a text is left out, and so is a group that
+/// holds only such ones, while one that holds none at all stays. Returns how many breakpoints were left out.
 pub(crate) fn put_entries(fields: &mut Map<String, Value>, kept: &KeptBreakpoints, file_of: impl Fn(&Breakpoint) -> Option<String>) -> usize {
     let mut written = Vec::new();
     let mut places = OtherPlaces::new();
@@ -41,8 +42,11 @@ pub(crate) fn put_entries(fields: &mut Map<String, Value>, kept: &KeptBreakpoint
     let entries: Vec<Value> = written.iter().map(|(breakpoint, file)| value_of(breakpoint, file, &places)).collect();
     let left_out = kept.breakpoints.len().saturating_sub(entries.len());
     fields.insert(BREAKPOINTS.to_owned(), Value::Array(entries));
-    if !kept.groups.is_empty() {
-        fields.insert(GROUPS.to_owned(), kept.groups.names().collect());
+    let written_groups: HashSet<&str> = written.iter().filter_map(|(breakpoint, _)| breakpoint.group.as_deref()).collect();
+    let all_groups: HashSet<&str> = kept.breakpoints.iter().filter_map(|breakpoint| breakpoint.group.as_deref()).collect();
+    let groups: Vec<&str> = kept.groups.names().filter(|name| written_groups.contains(name) || !all_groups.contains(name)).collect();
+    if !groups.is_empty() {
+        fields.insert(GROUPS.to_owned(), json!(groups));
     }
     left_out
 }
