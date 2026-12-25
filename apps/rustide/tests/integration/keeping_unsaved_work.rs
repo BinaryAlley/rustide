@@ -1,9 +1,9 @@
 //! Integration tests for the copies of unsaved changes that the real program keeps while it runs (specs/shell/recovering-unsaved-work.md, RECOVER-001 to
 //! RECOVER-015).
 
-use std::{fs, path::Path};
 #[cfg(windows)]
 use std::path::PathBuf;
+use std::{fs, path::Path};
 
 use rustide_automation::{AutomationRequest, AutomationResponse, RunOutcome, answer_request};
 use rustide_commands::{AgentConnectionId, CommandArguments, CommandId, CommandOrigin, CommandOutcome};
