@@ -284,6 +284,30 @@ fn pause_when_the_debugger_refuses_the_frames_should_say_so() {
     assert_eq!(shell.debugging.shell.status_bar(), reason);
 }
 
+/// Covers DEBUGRUN-056 with DEBUGRUN-044: while no thread of the pause is known, the state and the status bar say so. When the debugger tells of one during
+/// the pause, the statement is shown and marked, and the status bar stops saying it.
+#[test]
+fn pause_when_its_thread_becomes_known_later_should_show_the_statement_then() {
+    // Arrange
+    let shell = StatementShell::new().expect("the shell can be set up");
+    shell.set_place(SEVENTH);
+    let program = shell.debugging.start_running().expect("the program runs");
+    program.report("thread", json!({"reason": "exited", "threadId": 1}));
+
+    // Act
+    program.report("stopped", json!({"reason": "breakpoint", "allThreadsStopped": true}));
+    let reason = shell.wait_for_reason();
+    let status = shell.debugging.shell.status_bar();
+    program.report("thread", json!({"reason": "started", "threadId": 1}));
+    let is_marked = shell.wait_for(&shell.told(SEVENTH, true));
+
+    // Assert
+    assert!(reason.contains("which thread"), "{reason}");
+    assert_eq!(status, reason);
+    assert!(is_marked, "the statement is not marked: {}", shell.statement());
+    assert_ne!(shell.debugging.shell.status_bar(), reason);
+}
+
 /// Covers DEBUGRUN-044 and DEBUGRUN-045: a place that the file does not have is told with the reason and is not marked, though the document is opened.
 #[test]
 fn pause_when_the_file_has_no_such_line_should_open_it_and_say_why_nothing_is_marked() {

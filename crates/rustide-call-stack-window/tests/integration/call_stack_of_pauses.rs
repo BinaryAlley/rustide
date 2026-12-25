@@ -115,6 +115,26 @@ fn frames_when_there_are_too_many_or_none_come_should_say_so() {
     assert_eq!((refused.get("frames"), refused.get("notListedCount")), (None, None));
 }
 
+/// Covers DEBUGRUN-056: when no thread of a pause is known, the Call Stack says so, and it lists the frames once the debugger tells of a thread.
+#[test]
+fn frames_when_the_pause_names_no_thread_should_say_so_until_one_is_known() {
+    // Arrange
+    let shell = CallStackShell::new().expect("the shell can be set up");
+    shell.fake_adapter.set_frames(vec![frame("Total()", "Cart.cs", 4)]);
+    let program = shell.begin().expect("the program runs");
+    program.report("thread", json!({"reason": "exited", "threadId": 1}));
+
+    // Act
+    program.report("stopped", json!({"reason": "breakpoint", "allThreadsStopped": true}));
+    let says_so = |state: &Value| state.get("reason").and_then(Value::as_str).is_some_and(|reason| reason.contains("which thread"));
+    let has_said = shell.wait_until(|waiting| says_so(&waiting.state(FRAMES)));
+    program.report("thread", json!({"reason": "started", "threadId": 1}));
+    let has_come = shell.wait_until(|waiting| told(waiting, "line") == [json!(4)]);
+
+    // Assert
+    assert!(has_said && has_come, "said: {has_said}, {}", shell.state(FRAMES));
+}
+
 /// Covers DEBUGRUN-116 with LONGSTATE-011 and LONGSTATE-020: the frames are read in parts, 200 of them when nobody says how many. Beside them stand how many
 /// there are and the place of the first one, also when the part is empty; when the debugger refuses to list them, there is neither.
 #[test]

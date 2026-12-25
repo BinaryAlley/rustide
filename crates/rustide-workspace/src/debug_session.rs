@@ -76,6 +76,8 @@ pub struct DebugSession {
     variable_requests: Vec<u64>,
     /// What is known of the frames of the thread that paused.
     frames: PausedFrames,
+    /// Whether the program is paused and no thread is known whose frames could be asked for (DEBUGRUN-056).
+    is_thread_missing: bool,
     /// The exception that the program paused at, once the debugger has told of it.
     exception: Option<Box<ThrownException>>,
     /// The last exception that the program paused at and nothing handles, as far as the debugger told, also once the program has run on.
@@ -136,6 +138,7 @@ impl DebugSession {
             pause_watch: PauseWatch::new(),
             variable_requests: Vec::new(),
             frames: PausedFrames::Unknown,
+            is_thread_missing: false,
             exception: None,
             unhandled_exception: None,
             breakpoints: BTreeMap::new(),
@@ -216,7 +219,7 @@ impl DebugSession {
     }
 
     /// Returns what is known of the frames of the thread that paused (DEBUGRUN-050): nothing while the program is not paused, and after a pause until
-    /// the debugger has listed them.
+    /// the debugger has listed them. A pause of which no thread is known has the reason in place of the frames, until the debugger tells of one (DEBUGRUN-056).
     pub const fn frames(&self) -> &PausedFrames {
         &self.frames
     }
@@ -357,6 +360,11 @@ impl DebugSession {
             DebugAdapterEvent::Resumed { .. } => self.run_on(&mut step),
             DebugAdapterEvent::ThreadStarted { thread_id } => {
                 self.threads.insert(thread_id);
+                if mem::take(&mut self.is_thread_missing) {
+                    self.frames = PausedFrames::Unknown;
+                    step.events.push(DebugSessionEvent::FramesChanged);
+                    self.ask_for_frames(thread_id, &mut step);
+                }
             }
             DebugAdapterEvent::ThreadExited { thread_id } => {
                 self.threads.remove(&thread_id);
@@ -783,6 +791,7 @@ impl DebugSession {
         mem::replace(&mut self.pause_watch, PauseWatch::new()).end();
         self.variable_requests.clear();
         self.should_look_around = false;
+        self.is_thread_missing = false;
         self.drop_decision(step);
         self.forget_pause(step);
     }
@@ -994,8 +1003,11 @@ impl DebugSession {
             self.step_goal = None;
         }
         if let Some(listed_thread) = thread_id.or_else(|| self.threads.first().copied()) {
-            let request = AdapterRequest::StackTrace { thread_id: listed_thread, first_frame: 0, frame_limit: LISTED_FRAME_LIMIT };
-            self.ask_about_pause(request, AnswerPurpose::ListingFrames { pause_count: self.pause_count }, step);
+            self.ask_for_frames(listed_thread, step);
+        } else {
+            self.is_thread_missing = true;
+            self.frames = PausedFrames::Refused { reason: "The debugger did not say which thread paused.".to_owned() };
+            step.events.push(DebugSessionEvent::FramesChanged);
         }
         if reason == PauseReason::Exception {
             self.unhandled_exception = Some(UnhandledException::default());
@@ -1004,6 +1016,12 @@ impl DebugSession {
             let purpose = AnswerPurpose::DescribingException { pause_count: self.pause_count };
             self.ask_about_pause(AdapterRequest::ExceptionInfo { thread_id: throwing_thread }, purpose, step);
         }
+    }
+
+    /// Asks the debugger for the newest frames of `thread_id` in the present pause (DEBUGRUN-056).
+    fn ask_for_frames(&mut self, thread_id: DebuggedThreadId, step: &mut DebugSessionStep) {
+        let request = AdapterRequest::StackTrace { thread_id, first_frame: 0, frame_limit: LISTED_FRAME_LIMIT };
+        self.ask_about_pause(request, AnswerPurpose::ListingFrames { pause_count: self.pause_count }, step);
     }
 
     /// Keeps the pause of `stopped` to itself, so that the session counts as running, and asks the debugger where `thread_id` stands.

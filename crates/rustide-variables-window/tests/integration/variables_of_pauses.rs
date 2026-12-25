@@ -553,6 +553,30 @@ fn locals_when_the_list_of_frames_is_empty_should_say_so() {
     assert_eq!(shell.state(LOCALS).get("isFetching"), Some(&json!(false)));
 }
 
+/// Covers DEBUGRUN-056 and VARIABLES-062: when no thread of a pause is known, both windows say so and nothing is being fetched. When the debugger tells of a
+/// thread during that pause, its variables come.
+#[test]
+fn locals_when_the_pause_names_no_thread_should_say_so_until_one_is_known() {
+    // Arrange
+    let shell = VariablesShell::new().expect("the shell can be set up");
+    shell.fake_adapter.set_frames(vec![frame(1, "Add")]);
+    shell.fake_adapter.set_variables(1, vec![plain("price", "4", "int")]);
+    let program = shell.begin().expect("the program runs");
+    program.report("thread", json!({"reason": "exited", "threadId": 1}));
+
+    // Act
+    program.report("stopped", json!({"reason": "breakpoint", "allThreadsStopped": true}));
+    let has_said = shell.wait_until(|waiting| [LOCALS, AUTOS].iter().all(|state| text_in(&waiting.state(state), "message").contains("which thread")));
+    let without_thread = [LOCALS, AUTOS].map(|state| shell.state(state));
+    program.report("thread", json!({"reason": "started", "threadId": 1}));
+    let has_come = shell.wait_until(|waiting| waiting.value_of("price") == "4");
+
+    // Assert
+    assert!(has_said, "{without_thread:?}");
+    assert!(without_thread.iter().all(|state| state.get("isFetching") == Some(&json!(false))), "{without_thread:?}");
+    assert!(has_come, "{}", shell.state(LOCALS));
+}
+
 /// Covers VARIABLES-062 with AGENTS.md rule 30: while the rows are those of the pause before, because the variables of the present one have not come, a row
 /// neither opens nor closes and says why, and nothing changes that would show only later.
 #[test]

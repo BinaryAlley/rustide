@@ -22,6 +22,9 @@ type SessionCommand = fn(&mut DebugSession) -> Result<DebugSessionStep, DebugSes
 /// The thread that the program of these tests starts with.
 const MAIN_THREAD: DebuggedThreadId = DebuggedThreadId::new(4348);
 
+/// What the session says in place of the frames of a pause of which no thread is known.
+const NO_THREAD_REASON: &str = "The debugger did not say which thread paused.";
+
 /// Returns the program that the sessions of these tests debug.
 fn launch() -> LaunchRequest {
     LaunchRequest {
@@ -1169,7 +1172,47 @@ fn handle_event_when_the_pause_names_no_thread_should_ask_for_the_frames_of_a_kn
 
     // Assert
     assert_eq!(asked, Some(AdapterRequest::StackTrace { thread_id: MAIN_THREAD, first_frame: 0, frame_limit: LISTED_FRAME_LIMIT }));
-    assert_eq!((without_thread.pending.len(), without_thread.session.frames()), (0, &PausedFrames::Unknown));
+    assert_eq!((without_thread.pending.len(), without_thread.session.frames()), (0, &PausedFrames::Refused { reason: NO_THREAD_REASON.to_owned() }));
+}
+
+/// Covers DEBUGRUN-056: when the debugger tells of a thread during a pause of which no thread was known, the frames of that thread are asked for, once. Until
+/// they come the frames are not known, and the session says each time that they changed.
+#[test]
+fn handle_event_when_a_thread_becomes_known_during_the_pause_should_ask_for_its_frames_once() {
+    // Arrange
+    let mut played = PlayedSession::start_running().expect("the program runs");
+    played.report(DebugAdapterEvent::ThreadExited { thread_id: MAIN_THREAD });
+    played.report(paused(PauseReason::Breakpoint, None));
+    let events_before = played.events.len();
+
+    // Act
+    played.report(DebugAdapterEvent::ThreadStarted { thread_id: OTHER_THREAD });
+    let while_asked = played.session.frames().clone();
+    played.report(DebugAdapterEvent::ThreadStarted { thread_id: MAIN_THREAD });
+    let asked = played.list_frames(&json!([frame_json(10, "Shop.App.Cart.Total()", 22)]));
+
+    // Assert
+    assert_eq!(asked, Some(AdapterRequest::StackTrace { thread_id: OTHER_THREAD, first_frame: 0, frame_limit: LISTED_FRAME_LIMIT }));
+    assert_eq!((while_asked, played.pending.len()), (PausedFrames::Unknown, 0));
+    assert_eq!(played.session.frames(), &PausedFrames::Listed { frames: vec![frame(10, "Shop.App.Cart.Total()", 22)], total_count: Some(1) });
+    assert_eq!(played.events.get(events_before..), Some([DebugSessionEvent::FramesChanged, DebugSessionEvent::FramesChanged].as_slice()));
+    assert_eq!(played.session.state(), &paused_state(PauseReason::Breakpoint, None));
+}
+
+/// Covers DEBUGRUN-056: once the program has run on, a thread that starts asks for no frames, and nothing is said about the pause any more.
+#[test]
+fn handle_event_when_a_thread_becomes_known_after_the_pause_should_ask_for_nothing() {
+    // Arrange
+    let mut played = PlayedSession::start_running().expect("the program runs");
+    played.report(DebugAdapterEvent::ThreadExited { thread_id: MAIN_THREAD });
+    played.report(paused(PauseReason::Requested, None));
+
+    // Act
+    played.report(DebugAdapterEvent::Resumed { thread_id: None });
+    played.report(DebugAdapterEvent::ThreadStarted { thread_id: MAIN_THREAD });
+
+    // Assert
+    assert_eq!((played.pending.len(), played.session.frames()), (0, &PausedFrames::Unknown));
 }
 
 #[test]

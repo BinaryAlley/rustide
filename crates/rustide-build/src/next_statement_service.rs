@@ -120,8 +120,9 @@ impl NextStatementService {
             self.forget(context);
             return;
         };
-        // What the session tells again of a pause that is shown must not bring its document to the front once more.
-        if self.shown.as_ref().is_some_and(|shown| shown.number == number) {
+        // What the session tells again of a pause that is shown must not bring its document to the front once more. When the frames are asked for only now,
+        // because no thread of the pause was known before, what is shown is no more than the reason (DEBUGRUN-056).
+        if self.shown.as_ref().is_some_and(|shown| shown.number == number) && *frames != PausedFrames::Unknown {
             return;
         }
         let told = statement_of(frames).map(|statement| (statement, newest_file(frames), OtherCalls::of(frames)));
