@@ -19,6 +19,12 @@ use crate::{
 /// The text of the tests about dragging, of which "two " (4 to 8) is selected.
 const TEXT: &str = "one two three\nfour five\n";
 
+/// [`TEXT`] after "two " was dropped before "five".
+const MOVED: &str = "one three\nfour two five\n";
+
+/// What a case is about, and what selects something else during the drag.
+type SelectingElse = (&'static str, fn(&mut SurfaceShell));
+
 /// Opens [`TEXT`], selects "two " and drags it before the character at `offset`, without letting go. Returns the window and where the pointer is.
 ///
 /// # Errors
@@ -48,6 +54,35 @@ fn settings_of_the_page(fixture: &EditorFixture) -> Vec<Value> {
     all.into_iter().filter(|setting| setting["page"] == json!("text-editor.general")).collect()
 }
 
+/// Covers TEXTDRAG-001, TEXTDRAG-010 and TEXTDRAG-014: a drag takes along the text that was selected at the press. When something else is selected before the
+/// release, by a key or by an agent, that text must not be moved in its place.
+#[test]
+fn drag_when_something_else_is_selected_meanwhile_should_not_move_that() {
+    let cases: [SelectingElse; 4] = [
+        ("an agent selects a word", |shell| shell.run("editor.set-selection", &[("anchor", "0"), ("head", "3")])),
+        ("an agent adds a selection", |shell| shell.run("edit.insert-caret", &[("anchor", "8"), ("head", "13")])),
+        ("a key extends the selection", |shell| shell.window.simulate_keystrokes("shift-right")),
+        ("a key selects back to the beginning", |shell| shell.window.simulate_keystrokes("shift-home")),
+    ];
+    let mut damaged = Vec::new();
+    for (case, select_else) in cases {
+        // Arrange
+        let (mut shell, to) = shell_with_drag(19).expect("the window can be set up");
+        select_else(&mut shell);
+
+        // Act
+        release(&mut shell, to);
+
+        let text = shell.fixture.text();
+        if ![TEXT, MOVED].contains(&text.as_str()) {
+            damaged.push((case, text));
+        }
+    }
+
+    // Assert
+    assert!(damaged.is_empty(), "the drag was neither given up nor did it move its own text: {damaged:#?}");
+}
+
 /// Covers TEXTDRAG-012 with LINESPACE-005: when the rows get higher during a drag, the text goes to the row that is under the pointer then.
 #[test]
 fn drag_when_the_line_spacing_changes_meanwhile_should_drop_into_the_row_under_the_pointer() {
@@ -61,6 +96,22 @@ fn drag_when_the_line_spacing_changes_meanwhile_should_drop_into_the_row_under_t
 
     // Assert: the first row reaches down to the pointer now.
     assert_eq!(shell.fixture.text(), "ontwo e three\nfour five\n");
+}
+
+/// Covers TEXTDRAG-041: a CRLF line break is one character, which the caret passes in one step (OVERWRITE-010), so a place inside it is the one before it.
+#[test]
+fn move_selection_when_the_offset_is_inside_a_line_break_should_drop_before_the_line_break() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    fixture.open("Text.txt", "one two\r\nthree\r\n").expect("the file opens");
+    fixture.run("editor.set-selection", &[("anchor", "0"), ("head", "4")]);
+
+    // Act
+    let outcome = fixture.run("editor.move-selection", &[("offset", "8")]);
+
+    // Assert
+    assert_eq!(outcome, CommandOutcome::Completed);
+    assert_eq!(fixture.text(), "twoone \r\nthree\r\n");
 }
 
 /// Covers TEXTDRAG-023: of several selections, a move takes out those with text, puts them down as one, and one step of undo brings all back.
