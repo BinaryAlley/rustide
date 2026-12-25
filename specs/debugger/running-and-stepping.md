@@ -597,7 +597,8 @@ The stages are shared by the three specs of this folder.
   debugger). An exception that an asynchronous method throws and code of the user catches does not pause it (tried).
 - **DEBUGRUN-068** (stage 2) — **What is kept**: which types are checked, added, deleted and continued at, in the user's own
   settings as `debug.exceptions`, and the columns as `debug.exception-settings-columns`. Both hold for every solution and
-  are never written into one (decision). The settings file holds only what differs from the defaults (decision).
+  are never written into one (decision). The settings file holds only what differs from the defaults (decision). A name in it
+  that makes no sense is left out, and all others stay (decision, 2026-12-25).
 - **DEBUGRUN-069** (stage 2) — **Commands and states** (decision). All commands work without a window, and none needs a
   permission: they change what a program that the user starts is paused at, and can be undone. The states withhold nothing.
 

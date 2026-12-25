@@ -48,6 +48,13 @@ those of [running-and-stepping.md](running-and-stepping.md).
   while no solution is open goes along with the next one that is opened, and is not kept without one. When the solution
   closes, its breakpoints go with it, and opening it again brings them back. A breakpoint stands where its text was when it
   was last changed, saved or closed.
+  - **What is kept cannot be read** (decision, 2026-12-25). "Not known" is never "none": what the file has stays as it is, the
+    status bar says once that the breakpoints could not be read, and what is set meanwhile is added to them as soon as the file
+    can be read. The same holds for what is set before they have been read. Closing the solution, opening another one and the
+    exit do not wait for that.
+  - **Unsaved edits** (decision, 2026-12-25). When Rustide exits or the solution closes, what is kept is where the statement
+    stands in the file on the disk: edits that are not saved are taken back first. A document that stays open and is saved
+    later puts the lines right again.
 - **BREAKPOINT-018** (stage 1) — **Edits** (decision). A breakpoint moves with the text before it, grows with text typed
   inside its statement, and stays at the text that replaces its statement. When its statement is deleted and nothing takes
   its place, it goes. Closing a document without saving moves its breakpoints back to where they are in the file. The debugged
@@ -173,6 +180,9 @@ those of [running-and-stepping.md](running-and-stepping.md).
   taken over first. When it makes no sense, the box stays open, the text box gets a border in the color of wrong input, and
   the reason stands below the row, in the words of the command (BREAKPOINT-087). A text that loses the focus is taken over in the same way
   (BREAKPOINT-033); an empty one stays as it is then. Esc drops it, so a wrong text never holds the box open for good.
+  The same holds when something else is about to take the place of the box (decision, 2026-12-25): its text is taken over first,
+  and when that makes no sense, a peek view does not open and the reason shows. A document that closes and the exit take a text
+  over too, but drop one that makes no sense without a question, as any other entry that is not finished.
 - **BREAKPOINT-099** (stage 2) — **Location** (operator's captures, except where marked). The link reads such as "Program.cs, Line:
   55, Character: 5, Must match source"; the last part is there while the option OPTDEBUG-025 is on (decision). A click shows
   the statement and puts the caret there (decision; the captures do not show what it does).
