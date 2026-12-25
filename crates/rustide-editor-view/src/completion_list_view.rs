@@ -529,11 +529,13 @@ impl EditorView {
                 })
                 .collect()
         });
-        let caret = if commit.version == model.version() { commit.caret } else { None };
+        let (is_same_text, head) = (commit.version == model.version(), model.selection().head);
         let Some(edits) = moved else {
             report(context, "The language service's edits for the completion do not fit the text, so none was made.".to_owned());
             return;
         };
+        // What was typed since, such as the character that commits the item, stays before the caret.
+        let caret = if is_same_text { commit.caret } else { Some(offset_after(&edits, head)) };
         let replaced = self.model_to_change(context).and_then(|current| current.replace_text(edits, caret).map_err(|error| error.to_string()));
         match replaced {
             Ok(()) => self.text_replaced(context),
@@ -692,6 +694,17 @@ fn typed_character(action: EditorAction, arguments: &CommandArguments) -> Option
     let mut characters = arguments.get("text")?.chars();
     let character = characters.next()?;
     characters.next().is_none().then_some(character)
+}
+
+/// Returns where `offset` is once `edits`, which are in order, were made: beside the same text as before, and behind the new text of an edit that ends there or
+/// that it was inside of.
+fn offset_after(edits: &[TextEdit], offset: ByteOffset) -> ByteOffset {
+    let (mut added, mut removed) = (0_usize, 0_usize);
+    for edit in edits.iter().take_while(|edit| edit.range.start < offset || edit.range.end == offset) {
+        added = added.saturating_add(edit.text.len());
+        removed = removed.saturating_add(edit.range.end.min(offset).get().saturating_sub(edit.range.start.get()));
+    }
+    ByteOffset::new(offset.get().saturating_add(added).saturating_sub(removed))
 }
 
 /// Returns whether `character` can be part of a name, so typing it filters the list rather than committing it.

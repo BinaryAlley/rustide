@@ -61,7 +61,7 @@ Each requirement names its source: **observed**, **documented** (public document
 - **FORMAT-007** — **Left alone** (observed):
   - blank lines, also several one after the other;
   - line breaks inside a statement: no line is joined and none is broken for its length;
-  - one exception comes from Roslyn and is passed on as it is: a statement behind a `/* */` comment that begins the line goes to a line of its own (decision, 2026-12-25);
+  - one exception comes from Roslyn and is passed on as it is: a statement behind a `/* */` comment that begins the line goes to a line of its own, though not when a `;` formats the statement while it is typed (decision, 2026-12-25);
   - two statements in one line, `int aligned = 1; int other = 2;`, and a block in one line, `{ first += i; }`;
   - the indentation of a statement's or a parameter list's following lines (parameters that stood on lines of their own kept
     their places);
@@ -155,6 +155,8 @@ All of this is a decision (AGENTS.md rules 25, 26 and 48). Places are UTF-16 off
   the text of its version, that overlaps another or is out of order, that lies inside a character, or that changes anything but white space: leaving
   spaces, tabs and line breaks aside, the replaced text and the new one must be the same. The text stays as it is then, and the
   status bar says that the code could not be formatted. While typing nothing is said; the log has the reason.
+  - An edit is left out whole, so the indentation of the next line can be left out with it. For Enter any of the three line endings stands before the indentation
+    (decision, 2026-12-25).
 - **FORMAT-023** — **When the answer comes late.** The answer for a command is dropped when the text has changed since (FORMAT-016). One for typing or
   pasting is mapped forward when all changes since lie outside the lines that it edits, and dropped otherwise (FORMAT-014). There is at most
   one request for typing under way in a document: a new one cancels it. An answer nobody asked for is ignored.
