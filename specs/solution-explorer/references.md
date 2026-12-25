@@ -60,6 +60,21 @@ choice of this project). Labels in quotes are the observed ones. The examples us
   project's: the reference is added, and the restore or the build reports it (inferred; not tried).
 - **REFS-011** (stage 1) — After a change the language host loads both projects anew, so names of the referenced project
   are known in the editor, and the packages are restored (inferred).
+- **REFS-012** (stage 1) — **Which entry names a project** (decision). An entry counts whatever its letter case, its
+  separators and its `..` are, as long as it leads to the same file; on Linux another letter case is another file. An
+  entry with a condition, or in a group with one, counts too: the project is checked, and unchecking it takes the entry
+  out where it is. A project that is named twice is unchecked with all its entries. Of an entry that names several
+  projects, separated by semicolons, only the one part goes. A path that holds a property or a pattern cannot be told
+  from the text; unchecking such a reference changes nothing and says which file names it. New entries never go into a
+  group with a condition, nor into a target. FILEOP-093 decides about `\` and `/`; a project on another drive gets its
+  full path.
+- **REFS-013** (stage 1) — **While the file is written** (decision). It is an operation as FILEOP-004 and FILEOP-213
+  describe them, of the kind `change-project-references`: one at a time, listed in the state
+  `solution-explorer.file-operations`. The dialog stays open until the file is written; when that fails, it says why and
+  keeps the checks. FILEOP-094 and FILEOP-095 hold: a project file with unsaved edits is asked about first, by the
+  question `solution-explorer.save-project-file`, whose answer `save` is harmless.
+- **REFS-014** (stage 1) — **The table** (decision) has its columns resized and arranged like every other table. "Name"
+  stays the first. Up, Down, Home, End and the page keys move the selection; Ctrl+E goes to the search box; Enter is OK.
 
 ### Removing references
 
@@ -68,6 +83,11 @@ choice of this project). Labels in quotes are the observed ones. The examples us
   The file is written as REFS-008 says. When the last one goes, the group "Projects" goes too (observed).
 - **REFS-021** (stage 1) — A reference that does not stand in the project file itself, but comes from an imported file
   or through another project, cannot be removed there: the command is disabled and says why (decision).
+- **REFS-022** (stage 1) — **Two projects of one name** (decision). The tree shows a reference by its name only. If two
+  referenced projects have that name, Remove refuses and points to the dialog, whose table has the paths.
+- **REFS-023** (stage 1) — **Remove elsewhere** (decision). Until projects can be taken out of a solution
+  (stage 8 of [file-operations.md](file-operations.md)), Remove is implemented for references only; for a project or a
+  solution folder it is disabled.
 
 ### One startup project
 
@@ -120,6 +140,26 @@ choice of this project). Labels in quotes are the observed ones. The examples us
   reference, it adds them without a dialog. Removing is the tree's remove command on the reference. Both change files
   inside the solution, as adding a file does, and need the permission that this needs. The state of the tree has the
   references already (SETREE-023); the startup choice and the profiles are part of the start button's state.
+- **REFS-051** (stage 1) — **The commands** (decision), all of which also work headless and through MCP:
+
+  | Command | Parameters | For an agent |
+  |---|---|---|
+  | `solution-explorer.add-project-reference` | `node`: the project, or its node Dependencies or Projects, the selected one when left out; `projects`: names or full paths of project files, separated by semicolons. With `projects` no dialog opens | harmless |
+  | `solution-explorer.select-reference`, `solution-explorer.toggle-reference` | `project`: the full path of the project file; the second takes the selected row without it | harmless |
+  | `solution-explorer.search-references` | `text` | harmless |
+  | `solution-explorer.confirm-references` | | Delete Files if it removes a reference, otherwise harmless |
+  | `solution-explorer.cancel-references` | | harmless |
+  | `solution-explorer.remove` | `node`: the reference, the selected one when left out | Delete Files, as FILEOP-210 has it for everything that this command removes |
+
+  A name that two projects have is refused; the path tells them apart. Naming a project that is referenced already
+  changes nothing. The state `solution-explorer.references` holds the open dialog: the project, the text searched for,
+  the rows with their name, path, check and why they are disabled, the selected row, the message, and whether OK is
+  enabled.
+- **REFS-052** (stage 1) — **Folders an agent may use** (decision). FILEOP-212 holds for the project file that is
+  changed and for every project that is added to it: each has to lie in the agent's folders. A reference to a project
+  elsewhere can be removed, since only the project's own file changes. In the state of the dialog a project outside has
+  neither name nor path, and no command takes it. When the way of a circle leads through such a project, an agent reads
+  "a project outside the folders AI agents may use" in place of its name.
 
 ## Measurements
 
@@ -145,6 +185,8 @@ Captures, in `plan/inspiration/observer-2026-12-25/`: 2026-12-25-23-31-19.png, 2
 ## Edge cases
 
 - **The solution has one project**: the table is empty and says that there is no other project (decision).
+- **A reference to a project that is not in the solution** is not in the table, and OK leaves it as it is (decision).
+- **The reference already closes a circle**, written by hand: its row can still be unchecked (decision).
 - **An unloaded project** is listed and can be checked, since only its path is needed; one whose file is missing is not
   (decision).
 - **The project file was changed outside meanwhile**: OUTSIDE's rules for project files; the dialog's changes are
