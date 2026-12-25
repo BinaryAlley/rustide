@@ -21,7 +21,7 @@ internal static class SymbolPlaces
         {
             return [];
         }
-        ISymbol? symbol = await SymbolAtAsync(document, root, position, cancellationToken).ConfigureAwait(false);
+        ISymbol? symbol = await SymbolAtAsync(document, position, cancellationToken).ConfigureAwait(false);
         if (symbol is null)
         {
             return [];
@@ -51,27 +51,23 @@ internal static class SymbolPlaces
     /// <returns>The symbol; for a constructor, its type.</returns>
     public static async Task<ISymbol?> SymbolAtAsync(Document document, int position, CancellationToken cancellationToken)
     {
-        if (await document.GetSyntaxRootAsync(cancellationToken).ConfigureAwait(false) is not { } root)
-        {
-            return null;
-        }
-        return await SymbolAtAsync(document, root, position, cancellationToken).ConfigureAwait(false);
+        ISymbol? symbol = await NamedSymbolAtAsync(document, position, cancellationToken).ConfigureAwait(false);
+        // A constructor has the name of its type, and what is of interest is the type.
+        return symbol is IMethodSymbol { MethodKind: MethodKind.Constructor or MethodKind.StaticConstructor } ? symbol.ContainingType : symbol;
     }
 
-    /// <summary>Returns the symbol at <paramref name="position"/> in <paramref name="root"/>, or <see langword="null"/>.</summary>
-    private static async Task<ISymbol?> SymbolAtAsync(Document document, SyntaxNode root, int position, CancellationToken cancellationToken)
+    /// <summary>Returns the symbol that is named at <paramref name="position"/>, a place in a name or directly behind it, or <see langword="null"/>.</summary>
+    /// <param name="document">The document.</param>
+    /// <param name="position">The position, inside the document's text.</param>
+    /// <param name="cancellationToken">Cancels the lookup.</param>
+    /// <returns>The symbol; where the name stands for a constructor, that constructor.</returns>
+    public static async Task<ISymbol?> NamedSymbolAtAsync(Document document, int position, CancellationToken cancellationToken)
     {
-        if (NameAt(root, position) is not { } name)
+        if (await document.GetSyntaxRootAsync(cancellationToken).ConfigureAwait(false) is not { } root || NameAt(root, position) is not { } name)
         {
             return null;
         }
-        ISymbol? symbol = await SymbolFinder.FindSymbolAtPositionAsync(document, name.SpanStart, cancellationToken).ConfigureAwait(false);
-        if (symbol is IMethodSymbol { MethodKind: MethodKind.Constructor or MethodKind.StaticConstructor })
-        {
-            // A constructor has the name of its type, and what is of interest is the type.
-            symbol = symbol.ContainingType;
-        }
-        return symbol;
+        return await SymbolFinder.FindSymbolAtPositionAsync(document, name.SpanStart, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>

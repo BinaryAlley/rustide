@@ -28,7 +28,7 @@ internal sealed class BuildMessageSender
 
     private readonly MessageWriter _output;
     private readonly ulong _requestId;
-    private readonly uint _maximumPendingBatchCount;
+    private readonly PendingBatches _pendingBatches;
 
     // Guards everything below, and is signaled whenever some of it changes.
     private readonly object _gate = new();
@@ -37,7 +37,6 @@ internal sealed class BuildMessageSender
     private long _waitingLength;
     private int _waitingMessageCount;
     private ulong _omittedOutputCount; // The outputs left out since something was last given a place in `_waiting`.
-    private uint _pendingBatchCount;
     private bool _isLeavingOut;
     private bool _isHoldingBack = true;
     private bool _isCompleted;
@@ -52,7 +51,7 @@ internal sealed class BuildMessageSender
     {
         _output = output;
         _requestId = requestId;
-        _maximumPendingBatchCount = maximumPendingBatchCount;
+        _pendingBatches = new PendingBatches(maximumPendingBatchCount);
         new Thread(SendAll) { IsBackground = true, Name = "Build messages" }.Start();
     }
 
@@ -113,7 +112,7 @@ internal sealed class BuildMessageSender
     {
         lock (_gate)
         {
-            _pendingBatchCount -= Math.Min(_pendingBatchCount, batchCount);
+            _pendingBatches.Take(batchCount);
             Monitor.PulseAll(_gate);
         }
     }
@@ -230,7 +229,7 @@ internal sealed class BuildMessageSender
     // Waits until one more batch may be on its way; false when nobody reads it any more.
     private bool WaitUntilTaken()
     {
-        while (_pendingBatchCount >= _maximumPendingBatchCount && !_isAbandoned)
+        while (_pendingBatches.IsFull && !_isAbandoned)
         {
             Monitor.Wait(_gate);
         }
@@ -258,7 +257,7 @@ internal sealed class BuildMessageSender
         }
         _waitingOutputCount -= outputs.Count;
         _waitingLength -= length;
-        _pendingBatchCount++;
+        _pendingBatches.Add();
         Monitor.PulseAll(_gate);
         return new BuildOutputNotification(_requestId, omittedOutputCount, outputs);
     }

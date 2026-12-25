@@ -77,7 +77,7 @@ internal static class InheritanceMargin
                 continue;
             }
             int line = sourceText.Lines.GetLineFromPosition(token.SpanStart).LineNumber + 1;
-            items.Add(new InheritanceMarginItem((uint)line, symbol.ToDisplayString(DisplayFormat), KindOf(symbol), null, ordered));
+            items.Add(new InheritanceMarginItem((uint)line, symbol.ToDisplayString(DisplayFormat), SymbolLabels.KindOf(symbol), null, ordered));
         }
         return new InheritanceMarginOutcome.Completed([.. items.OrderBy(item => item.Line)]);
     }
@@ -340,14 +340,14 @@ internal static class InheritanceMargin
 
     /// <summary>Returns the target of one global import.</summary>
     private static InheritanceTarget ImportTarget(ImportedNamespaceOrType import, string? path, uint? line, uint? column) =>
-        new(InheritanceRelationships.InheritedImport, import.NamespaceOrType.ToDisplayString(), KindOf(import.NamespaceOrType), path, line, column);
+        new(InheritanceRelationships.InheritedImport, import.NamespaceOrType.ToDisplayString(), SymbolLabels.KindOf(import.NamespaceOrType), path, line, column);
 
     /// <summary>Returns the target of <paramref name="symbol"/>, as its original definition, for relationship <paramref name="relationship"/>.</summary>
     private static InheritanceTarget TargetOf(ISymbol symbol, string relationship, Solution solution)
     {
         ISymbol original = symbol.OriginalDefinition;
         (string? path, uint? line, uint? column) = PlaceOf(original, solution);
-        return new InheritanceTarget(relationship, original.ToDisplayString(DisplayFormat), KindOf(original), path, line, column);
+        return new InheritanceTarget(relationship, original.ToDisplayString(DisplayFormat), SymbolLabels.KindOf(original), path, line, column);
     }
 
     /// <summary>Returns whether <paramref name="symbol"/> is declared in a source file of the solution.</summary>
@@ -367,26 +367,6 @@ internal static class InheritanceMargin
         }
         return (null, null, null);
     }
-
-    /// <summary>Returns the completion entry kind of <paramref name="symbol"/>.</summary>
-    private static string KindOf(ISymbol symbol) => symbol switch
-    {
-        INamespaceSymbol => "namespace",
-        INamedTypeSymbol type => type.TypeKind switch
-        {
-            TypeKind.Class => "class",
-            TypeKind.Struct => "structure",
-            TypeKind.Interface => "interface",
-            TypeKind.Enum => "enum",
-            TypeKind.Delegate => "delegate",
-            _ => "other",
-        },
-        IMethodSymbol method => method.IsExtensionMethod ? "extensionMethod" : "method",
-        IPropertySymbol => "property",
-        IEventSymbol => "event",
-        IFieldSymbol => "field",
-        _ => "other",
-    };
 
     /// <summary>Returns the targets without duplicates, in the order of INHERIT-004 and by name within each relationship.</summary>
     private static IReadOnlyList<InheritanceTarget> Finish(List<InheritanceTarget> targets)

@@ -40,75 +40,8 @@ internal static class SymbolLocations
             SymbolRelation.Implementation => await ImplementationsAsync(symbol, document, isLoose, cancellationToken).ConfigureAwait(false),
             _ => throw new ArgumentException($"unknown relation `{relation}`", nameof(relation)),
         };
-        return (NameOf(symbol), PlacesOf(targets, relation == SymbolRelation.Base));
+        return (SymbolLabels.NameOf(symbol), PlacesOf(targets, relation == SymbolRelation.Base));
     }
-
-    /// <summary>Returns the short name the results window shows for <paramref name="symbol"/>.</summary>
-    private static string NameOf(ISymbol symbol) => symbol switch
-    {
-        IMethodSymbol { MethodKind: MethodKind.Constructor or MethodKind.StaticConstructor } => symbol.ContainingType?.Name ?? symbol.Name,
-        IPropertySymbol { IsIndexer: true } => "this",
-        _ => symbol.Name,
-    };
-
-    /// <summary>
-    /// Returns the declaration label the results window shows for <paramref name="symbol"/>, in the parts it is colored by (GODEF-011, GODEF-015): Roslyn's
-    /// display parts, behind the kind keyword for a type, with the classifications that completion descriptions give the same kinds.
-    /// </summary>
-    private static IReadOnlyList<DescriptionPart> CodeOf(ISymbol symbol)
-    {
-        IEnumerable<TaggedText> display =
-            symbol.ToDisplayParts(SymbolDisplayFormat.MinimallyQualifiedFormat).Select(part => new TaggedText(TagOf(part.Kind), part.ToString()));
-        if (symbol is not INamedTypeSymbol type)
-        {
-            return CompletionEntries.PartsOf(display);
-        }
-        string keyword = type.TypeKind switch
-        {
-            TypeKind.Class => type.IsRecord ? "record" : "class",
-            TypeKind.Struct => type.IsRecord ? "record struct" : "struct",
-            TypeKind.Interface => "interface",
-            TypeKind.Enum => "enum",
-            TypeKind.Delegate => "delegate",
-            _ => "class",
-        };
-        IEnumerable<TaggedText> keywords = keyword.Split(' ').SelectMany(word => new[] { new TaggedText(TextTags.Keyword, word), new TaggedText(TextTags.Space, " ") });
-        return CompletionEntries.PartsOf(keywords.Concat(display));
-    }
-
-    /// <summary>
-    /// Returns the text tag of a display part of <paramref name="kind"/>, for the kinds that completion descriptions color; every other kind is plain text.
-    /// </summary>
-    private static string TagOf(SymbolDisplayPartKind kind) => kind switch
-    {
-        SymbolDisplayPartKind.Keyword => TextTags.Keyword,
-        SymbolDisplayPartKind.ClassName => TextTags.Class,
-        SymbolDisplayPartKind.RecordClassName => TextTags.Record,
-        SymbolDisplayPartKind.StructName => TextTags.Struct,
-        SymbolDisplayPartKind.RecordStructName => TextTags.RecordStruct,
-        SymbolDisplayPartKind.InterfaceName => TextTags.Interface,
-        SymbolDisplayPartKind.EnumName => TextTags.Enum,
-        SymbolDisplayPartKind.DelegateName => TextTags.Delegate,
-        SymbolDisplayPartKind.TypeParameterName => TextTags.TypeParameter,
-        SymbolDisplayPartKind.ModuleName => TextTags.Module,
-        SymbolDisplayPartKind.MethodName => TextTags.Method,
-        SymbolDisplayPartKind.ExtensionMethodName => TextTags.ExtensionMethod,
-        SymbolDisplayPartKind.PropertyName => TextTags.Property,
-        SymbolDisplayPartKind.FieldName => TextTags.Field,
-        SymbolDisplayPartKind.EventName => TextTags.Event,
-        SymbolDisplayPartKind.LocalName => TextTags.Local,
-        SymbolDisplayPartKind.ParameterName => TextTags.Parameter,
-        SymbolDisplayPartKind.RangeVariableName => TextTags.RangeVariable,
-        SymbolDisplayPartKind.EnumMemberName => TextTags.EnumMember,
-        SymbolDisplayPartKind.ConstantName => TextTags.Constant,
-        SymbolDisplayPartKind.NamespaceName => TextTags.Namespace,
-        SymbolDisplayPartKind.LabelName => TextTags.Label,
-        SymbolDisplayPartKind.Punctuation => TextTags.Punctuation,
-        SymbolDisplayPartKind.Operator => TextTags.Operator,
-        SymbolDisplayPartKind.NumericLiteral => TextTags.NumericLiteral,
-        SymbolDisplayPartKind.StringLiteral => TextTags.StringLiteral,
-        _ => TextTags.Text,
-    };
 
     /// <summary>Returns the symbols that declare <paramref name="symbol"/> in source, or its source definition when it is from metadata.</summary>
     private static async Task<IReadOnlyList<ISymbol>> DefinitionsAsync(ISymbol symbol, Document document, CancellationToken cancellationToken)
@@ -223,7 +156,7 @@ internal static class SymbolLocations
         List<SymbolLocation> places = [];
         foreach (ISymbol target in targets)
         {
-            IReadOnlyList<DescriptionPart> code = CodeOf(target);
+            IReadOnlyList<DescriptionPart> code = SymbolLabels.CodeOf(target, SymbolDisplayFormat.MinimallyQualifiedFormat);
             List<SymbolLocation> ofSymbol = [.. target.Locations.Where(location => location.IsInSource && !location.SourceSpan.IsEmpty).Select(location => LocationOf(location, code)).OfType<SymbolLocation>()];
             ofSymbol.Sort(Compare);
             places.AddRange(ofSymbol);
