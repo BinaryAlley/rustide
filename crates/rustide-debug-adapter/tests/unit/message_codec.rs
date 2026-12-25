@@ -83,13 +83,16 @@ fn read_adapter_message_when_the_header_is_not_valid_should_return_malformed_hea
 #[test]
 fn read_adapter_message_when_the_length_is_over_the_limit_should_return_message_too_large() {
     // Arrange
-    let header = format!("Content-Length: {}\r\n\r\n", MAXIMUM_MESSAGE_LENGTH + 1);
+    // One byte more than the 1 GiB up to which a message is read past (DEBUGRUN-026).
+    let announced = 1_073_741_825;
+    let header = format!("Content-Length: {announced}\r\n\r\n");
 
     // Act
     let message = read_adapter_message(&mut BufReader::new(header.as_bytes()));
 
     // Assert
-    assert_eq!(message, Err(DebugAdapterError::MessageTooLarge { length: MAXIMUM_MESSAGE_LENGTH + 1, maximum: MAXIMUM_MESSAGE_LENGTH }));
+    assert!(announced > MAXIMUM_MESSAGE_LENGTH);
+    assert!(matches!(message, Err(DebugAdapterError::MessageTooLarge { length, .. }) if length == announced), "unexpected result: {message:?}");
 }
 
 #[test]

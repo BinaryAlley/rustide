@@ -183,7 +183,7 @@ fn session_when_the_debugger_writes_what_is_no_message_should_end_as_failed_and_
         ("text that is no header", |process| process.send_bytes(b"netcoredbg: an internal error has occurred\r\n\r\n")),
         ("a length that is no number", |process| process.send_bytes(b"Content-Length: many\r\n\r\n{}")),
         ("a body that is not JSON", |process| process.send_bytes(b"Content-Length: 5\r\n\r\nhello")),
-        ("a message of more than 16 MiB", |process| process.send_bytes(b"Content-Length: 16777217\r\n\r\n")),
+        ("a message of more than 1 GiB", |process| process.send_bytes(b"Content-Length: 1073741825\r\n\r\n")),
         ("a message of a type that the protocol does not have", |process| process.send_message(&json!({"type": "greeting"}))),
         ("an event with a field of the wrong type", |process| {
             process.send_event("stopped", &json!({"reason": "step", "threadId": "one", "allThreadsStopped": true}))
@@ -212,6 +212,43 @@ fn session_when_the_debugger_writes_what_is_no_message_should_end_as_failed_and_
             assert!(next.is_ok(), "{state}, {case}: the next session does not run: {next:?}");
             assert_eq!(debugging.session().get("startNumber"), Some(&json!(2)), "{state}, {case}");
         }
+    }
+}
+
+/// Covers DEBUGRUN-026 and DEBUGRUN-025: an event of more than 16 MiB is left out, whether the program runs or is paused. The session goes on as it was, and
+/// the output "Debug" says once in a session that a message was too long, however many there are. The next session says it again.
+#[test]
+fn session_when_the_debugger_sends_events_that_are_too_long_should_go_on_and_say_so_once() {
+    // Arrange
+    let long_event = json!({"category": "stdout", "output": "a".repeat(17_000_000)});
+    // What the debugger tells behind the long events shows that they have arrived.
+    let send_two_and = |debugging: &DebuggingShell, program: &FakeDebuggedProgram, ended_thread: u32| {
+        program.report("output", long_event.clone());
+        program.report("output", long_event.clone());
+        program.report("thread", json!({"reason": "exited", "threadId": ended_thread}));
+        debugging.shell.wait_until_shown(|waiting| waiting.lines().iter().any(|line| line.contains(&ended_thread.to_string())))
+    };
+    let notes = |debugging: &DebuggingShell| debugging.shell.lines().iter().filter(|line| line.contains("too long")).count();
+
+    for state in ["running", "paused"] {
+        let (debugging, program) = DebuggingShell::in_state(state).expect("the session gets into the state");
+        let program = program.expect("the session has a program");
+        let before = debugging.session();
+
+        // Act
+        let has_gone_on = send_two_and(&debugging, &program, 7_331);
+        let (after, notes_of_the_first) = (debugging.session(), notes(&debugging));
+        program.exit(0);
+        let has_ended = debugging.wait_for_session("stopped");
+        let next = debugging.start_running().expect("the next session runs");
+        let has_next_gone_on = send_two_and(&debugging, &next, 7_332);
+
+        // Assert
+        assert!(has_gone_on, "{state}: what the debugger tells next does not arrive: {after}");
+        assert_eq!(after, before, "{state}");
+        assert_eq!(notes_of_the_first, 1, "{state}: the output does not say once that a message was too long");
+        assert!(has_ended && has_next_gone_on, "{state}: the next session does not go on: {}", debugging.session());
+        assert_eq!(notes(&debugging), 2, "{state}: the output does not say it once for each session");
     }
 }
 

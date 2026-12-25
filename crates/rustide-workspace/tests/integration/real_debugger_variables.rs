@@ -2,7 +2,7 @@
 //! `real_debugger.rs` need.
 
 use rustide_debug_adapter::{DebugAdapterClient, DebugAdapterLaunchOptions, DebuggedVariable, SourceFile, VariableSetId, fixtures::FakeDebugAdapter};
-use rustide_workspace::{DebugSessionEnd, DebugSessionEvent, DebugSessionState, PausedFrames, fixtures::plain_breakpoints};
+use rustide_workspace::{DebugSession, DebugSessionEnd, DebugSessionEvent, DebugSessionState, DebugStepKind, PausedFrames, fixtures::plain_breakpoints};
 use tempfile::TempDir;
 
 use crate::{
@@ -43,6 +43,30 @@ internal static class Program
 /// The line of [`PROGRAM`], counted from one, on which it is paused.
 const PAUSE_LINE: u32 = 24;
 
+/// A program with a text that alone makes the answer about its variables longer than 16 MiB. It is paused on [`LONG_TEXT_PAUSE_LINE`].
+const LONG_TEXT_PROGRAM: &str = "namespace Shop.App;
+
+internal static class Program
+{
+    private static int Main(string[] arguments)
+    {
+        string text = new string('a', 17000000);
+        int length = text.Length;
+        length = Halve(length);
+        System.Console.WriteLine(length);
+        return 3;
+    }
+
+    private static int Halve(int length)
+    {
+        return length / 2;
+    }
+}
+";
+
+/// The line of [`LONG_TEXT_PROGRAM`], counted from one, on which it is paused. The line behind it calls `Halve`.
+const LONG_TEXT_PAUSE_LINE: u32 = 8;
+
 /// The program of these tests, paused.
 struct PausedProgram {
     /// The session.
@@ -52,21 +76,46 @@ struct PausedProgram {
 }
 
 impl PausedProgram {
-    /// Builds the program and lets it run to [`PAUSE_LINE`].
+    /// Builds [`PROGRAM`] and lets it run to [`PAUSE_LINE`].
     ///
     /// # Errors
     ///
     /// Returns what did not work.
     fn new() -> Result<Self, String> {
+        Self::of(PROGRAM, PAUSE_LINE)
+    }
+
+    /// Builds `program` and lets it run to its line `pause_line`.
+    ///
+    /// # Errors
+    ///
+    /// Returns what did not work.
+    fn of(program: &str, pause_line: u32) -> Result<Self, String> {
         let folder = tempfile::tempdir().map_err(|error| error.to_string())?;
-        let (source, assembly) = build_program_of(PROGRAM, folder.path())?;
+        let (source, assembly) = build_program_of(program, folder.path())?;
         let client = DebugAdapterClient::start(DebugAdapterLaunchOptions::from_environment());
         let mut driven = DrivenSession::start(FakeDebugAdapter::default(), client, launch_of(folder.path(), &assembly, &[]));
         let file = SourceFile { name: "Program.cs".to_owned(), path: source.to_string_lossy().into_owned() };
-        let set = driven.session.set_breakpoints(file, plain_breakpoints([PAUSE_LINE]));
+        let set = driven.session.set_breakpoints(file, plain_breakpoints([pause_line]));
         driven.take(set);
         let is_paused = driven.drive_until(|session| matches!(session.frames(), PausedFrames::Listed { .. }));
         if is_paused { Ok(Self { driven, _folder: folder }) } else { Err(format!("the program did not pause: {:?}", driven.session.state())) }
+    }
+
+    /// Makes a step and returns the line of the newest frame at the pause it ends in.
+    ///
+    /// # Errors
+    ///
+    /// Returns what did not work.
+    fn step(&mut self, kind: DebugStepKind) -> Result<Option<u32>, String> {
+        let next_pause = self.driven.session.pause_count().saturating_add(1);
+        let step = self.driven.session.step(kind).map_err(|error| error.to_string())?;
+        self.driven.take(step);
+        let has_ended = |session: &DebugSession| matches!(session.state(), DebugSessionState::Ended(_));
+        self.driven
+            .drive_until(|session| has_ended(session) || (session.pause_count() == next_pause && matches!(session.frames(), PausedFrames::Listed { .. })));
+        let PausedFrames::Listed { frames, .. } = self.driven.session.frames() else { return Err(format!("no pause: {:?}", self.driven.session.state())) };
+        Ok(frames.first().map(|frame| frame.line))
     }
 
     /// Returns the variables of the newest frame.
@@ -182,4 +231,29 @@ fn cancel_variables_when_properties_are_still_run_should_leave_the_debugger_usab
 
     // Assert
     assert_eq!(after.map(|variables| variables.len()), Ok(locals.len()), "{:?}", paused.driven.session.state());
+}
+
+/// Covers DEBUGRUN-026 and VARIABLES-062 with the debugger that Rustide ships: a text of 17,000,000 letters in a local variable makes the answer about the
+/// variables too long. The list says so in place of the variables, the session goes on, steps to the next statement and into a method, and the variables of
+/// that method, which has no such text, are listed.
+#[test]
+fn list_variables_when_a_text_of_a_real_program_is_very_long_should_say_so_and_let_the_session_step() {
+    // Arrange
+    let mut paused = PausedProgram::of(LONG_TEXT_PROGRAM, LONG_TEXT_PAUSE_LINE).expect("the program pauses");
+
+    // Act
+    let too_long = paused.locals();
+    let state = paused.driven.session.state().clone();
+    let stepped_over = paused.step(DebugStepKind::Over);
+    let stepped_into = paused.step(DebugStepKind::Into);
+    let in_the_method = paused.locals();
+
+    // Assert
+    let told = too_long.map(|variables| variables.iter().map(|variable| (variable.name.clone(), variable.value.len())).collect::<Vec<_>>());
+    assert!(told.as_ref().is_err_and(|reason| reason.contains("too long")), "{told:?}");
+    assert!(matches!(state, DebugSessionState::Paused { .. }), "{state:?}");
+    assert_eq!(stepped_over, Ok(Some(LONG_TEXT_PAUSE_LINE + 1)));
+    assert!(matches!(stepped_into, Ok(Some(line)) if line > LONG_TEXT_PAUSE_LINE + 1), "{stepped_into:?}");
+    let listed = in_the_method.map(|variables| variables.into_iter().map(|variable| (variable.name, variable.value)).collect::<Vec<_>>());
+    assert_eq!(listed, Ok(vec![("length".to_owned(), "17000000".to_owned())]));
 }

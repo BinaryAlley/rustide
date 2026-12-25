@@ -7,6 +7,9 @@ use serde_json::{Value, json};
 
 use crate::variables_shell::{AUTOS, LOCALS, VariablesShell, frame, parts_asked, plain, text_in, with_members};
 
+/// The length of a text that alone makes an answer of the debugger too long, which is one of more than 16 MiB (DEBUGRUN-026).
+const LONG_TEXT_LENGTH: usize = 17_000_000;
+
 /// Covers VARIABLES-005, VARIABLES-007 and VARIABLES-010: the variables are listed as the debugger tells them and in its order, stay dimmed while the program
 /// runs, and go with the session.
 #[test]
@@ -270,6 +273,60 @@ fn locals_when_the_debugger_refuses_should_say_why() {
     assert_eq!(asked, 2);
     assert!(text_in(&at_the_next, "message").contains("it timed out"), "{at_the_next}");
     assert_eq!(at_the_next.get("rowCount"), Some(&json!(0)));
+}
+
+/// Covers VARIABLES-062 and DEBUGRUN-026: when one text makes the answer about the variables too long, Locals says so in place of the rows, the session stays
+/// paused, and the variables of the next pause are listed.
+#[test]
+fn locals_when_the_answer_is_too_long_should_say_so_and_list_the_next_one() {
+    // Arrange
+    let long_text = "a".repeat(LONG_TEXT_LENGTH);
+    let variables = vec![plain("price", "4", "int"), plain("text", &long_text, "string")];
+
+    // Act
+    let (shell, program) = VariablesShell::paused_with(variables).expect("the program pauses");
+    let (too_long, session) = (shell.state(LOCALS), shell.state("debug.session"));
+    shell.fake_adapter.set_variables(1, vec![plain("price", "5", "int")]);
+    let paused_again = shell.pause(&program);
+
+    // Assert
+    assert_eq!(session.get("state"), Some(&json!("paused")), "{session}");
+    assert!(text_in(&too_long, "message").contains("too long"), "{too_long}");
+    assert_eq!(too_long.get("rowCount"), Some(&json!(0)));
+    assert_eq!((paused_again, shell.value_of("price")), (Ok(()), "5".to_owned()));
+}
+
+/// Covers VARIABLES-062 and DEBUGRUN-026: when the answer about the variables is too long, Autos gives that reason in place of the rows as Locals does, also
+/// while the file of the statement is not open.
+#[test]
+fn autos_when_the_answer_is_too_long_should_say_so() {
+    // Arrange
+    let long_text = "a".repeat(LONG_TEXT_LENGTH);
+
+    // Act
+    let (shell, _program) = VariablesShell::paused_with(vec![plain("text", &long_text, "string")]).expect("the program pauses");
+    let state = shell.state(AUTOS);
+
+    // Assert
+    assert!(text_in(&state, "message").contains("too long"), "{state}");
+    assert_eq!(state.get("rowCount"), Some(&json!(0)));
+}
+
+/// Covers VARIABLES-062 and DEBUGRUN-026: when the answer about the members of a value is too long, the row below the value says so, and the other rows and the
+/// session stay as they are.
+#[test]
+fn toggle_row_when_the_answer_is_too_long_should_say_so_below_the_value() {
+    // Arrange
+    let (shell, _program) = VariablesShell::paused_with(vec![with_members("letter", "Letter", 2, 1), plain("price", "4", "int")]).expect("the program pauses");
+    shell.fake_adapter.set_variables(2, vec![plain("Text", &"a".repeat(LONG_TEXT_LENGTH), "string")]);
+
+    // Act
+    shell.toggle("letter");
+
+    // Assert
+    let names = shell.names(LOCALS);
+    assert!(matches!(names.as_slice(), [value, note, other] if value == "letter" && note.contains("too long") && other == "price"), "{names:?}");
+    assert_eq!(shell.state("debug.session").get("state"), Some(&json!("paused")));
 }
 
 /// Covers VARIABLES-062: when the debugger lists no frames, the windows say so.
