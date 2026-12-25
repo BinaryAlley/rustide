@@ -179,7 +179,7 @@ Requirements are marked **observed**, **public documentation** with the number o
   and how long it took: "Breakpoint", "Program.cs line 20", "Time: 490.89 seconds", "Duration: 6,001 milliseconds
   elapsed" (observed).
 - **DIAGTOOLS-052** (stage 1) — **A click on a bar** selects its stretch, and the row of its event in the tab Events
-  (observed).
+  (observed). When that event was left out (DIAGTOOLS-135), the stretch is selected and no event is (decision, 2026-12-25).
 
 ### Summary
 

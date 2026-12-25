@@ -147,6 +147,31 @@ fn select_stretch_when_run_should_select_the_stretch_and_its_event() {
     assert!(matches!(shell.run("diagnostic-tools.select-event", &[]), CommandOutcome::Failed { .. }));
 }
 
+/// Covers DIAGTOOLS-052 with DIAGTOOLS-135: a bar whose event was left out selects its stretch, and the event that was selected before no longer is.
+#[test]
+fn select_stretch_when_its_event_was_left_out_should_select_the_stretch() {
+    // Arrange
+    let shell = shell_with_events().expect("the shell opens");
+    shell.collect(|tools, context| {
+        tools.go_on(Resumption::Continue, context);
+        (0..10_100).for_each(|_| tools.add_output(Duration::from_secs(5), None, "again", context));
+    });
+    let oldest = || shell.part("debug.diagnostic-events", 0, 1).pointer("/events/0").cloned().unwrap_or_default();
+    let number = oldest().get("id").and_then(Value::as_u64).unwrap_or_default();
+    shell.run("diagnostic-tools.select-event", &[("event", &number.to_string())]);
+    let selected_before = oldest().get("isSelected").cloned();
+
+    // Act
+    let outcome = shell.run("diagnostic-tools.select-stretch", &[("event", "0")]);
+    let stretch = shell.collected("/selection");
+    shell.run("diagnostic-tools.reset-view", &[]);
+
+    // Assert
+    assert!(number > 3, "the pauses were left out, and the oldest event is {number}");
+    assert_eq!((outcome, stretch), (CommandOutcome::Completed, json!({ "startMilliseconds": 0, "endMilliseconds": 2_000 })));
+    assert_eq!((selected_before, oldest().get("isSelected")), (Some(json!(true)), Some(&json!(false))));
+}
+
 /// Covers DIAGTOOLS-076: the state says how many events were left out.
 #[test]
 fn events_when_very_many_came_should_say_how_many_were_left_out() {

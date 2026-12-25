@@ -438,7 +438,7 @@ impl DiagnosticTools {
         Ok(())
     }
 
-    /// Selects the stretch that the event `number` ended, and that event (DIAGTOOLS-052).
+    /// Selects the stretch that the event `number` ended, and that event, or none when it was left out since (DIAGTOOLS-052).
     ///
     /// # Errors
     ///
@@ -446,7 +446,13 @@ impl DiagnosticTools {
     pub(crate) fn select_stretch(&mut self, number: u64, context: &mut Context<'_, Self>) -> Result<(), String> {
         let span = self.stretches.of_event(number).ok_or_else(|| format!("No stretch that the program ran ended with an event {number}."))?.span;
         self.select_time(span, context)?;
-        self.select_event(number, context)
+        if self.events.event(number).is_some() {
+            return self.select_event(number, context);
+        }
+        // There are bars for more pauses than events, because output and exceptions take the room of these too.
+        self.select_no_event();
+        self.changed_rows(context);
+        Ok(())
     }
 
     /// Shows or hides the events of `kind` (DIAGTOOLS-074).
