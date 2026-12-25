@@ -11,8 +11,8 @@ use std::{
 };
 
 use rustide_process_diagnostics::{
-    CollectedGeneration, DiagnosticSource, HeapBlock, HeapSnapshotCapture, ObjectAddress, ProcessDiagnostics, ProcessDiagnosticsError, ProcessDiagnosticsEvent,
-    RuntimeTypeId, SessionClock, ToldHeap, ToldObject, ToldRoot, ToldRootKind, ToldType, UsageMeasurement,
+    CollectedGeneration, DiagnosticSource, HeapBlock, HeapPart, HeapSnapshotCapture, ObjectAddress, ProcessDiagnostics, ProcessDiagnosticsError,
+    ProcessDiagnosticsEvent, RuntimeTypeId, SessionClock, ToldGeneration, ToldHeap, ToldObject, ToldRoot, ToldRootKind, ToldType, UsageMeasurement,
     fixtures::{DrivenEvents, DrivenHeapSnapshot, FakeTrace, FakeTraceEvent},
 };
 
@@ -302,6 +302,8 @@ struct RealHeap {
     static_fields: BTreeMap<String, ObjectAddress>,
     /// The keys and values of the weak tables.
     weak_pairs: Vec<(ObjectAddress, ObjectAddress)>,
+    /// The stretches of the generations.
+    generations: Vec<ToldGeneration>,
 }
 
 impl RealHeap {
@@ -309,14 +311,16 @@ impl RealHeap {
     fn read(heap: &ToldHeap) -> Self {
         let told = blocks(heap);
         let objects = graph(&told).into_iter().map(|(object, targets)| (object.address, (object, targets))).collect();
-        let mut read = Self { types: BTreeMap::new(), objects, roots: Vec::new(), static_fields: BTreeMap::new(), weak_pairs: Vec::new() };
+        let (no_types, no_fields) = (BTreeMap::new(), BTreeMap::new());
+        let mut read = Self { types: no_types, objects, roots: Vec::new(), static_fields: no_fields, weak_pairs: Vec::new(), generations: Vec::new() };
         for block in told {
             match block {
                 HeapBlock::Types(types) => read.types.extend(types.into_iter().map(|named| (named.id, named))),
                 HeapBlock::Roots(roots) => read.roots.extend(roots),
                 HeapBlock::StaticFields(fields) => read.static_fields.extend(fields.into_iter().map(|field| (field.name, field.object))),
                 HeapBlock::WeakPairs(pairs) => read.weak_pairs.extend(pairs.into_iter().map(|pair| (pair.key, pair.value))),
-                HeapBlock::Objects(_) | HeapBlock::References(_) | HeapBlock::Generation(_) => {}
+                HeapBlock::Generation(stretch) => read.generations.push(stretch),
+                HeapBlock::Objects(_) | HeapBlock::References(_) => {}
             }
         }
         read
@@ -330,6 +334,12 @@ impl RealHeap {
     /// Returns the name of the type of the object at `address`, which is empty when it is not known.
     fn name_at(&self, address: ObjectAddress) -> &str {
         self.type_at(address).map_or("", |told| &told.name)
+    }
+
+    /// Returns the parts of the heap whose stretches have the object at `address`.
+    fn parts_at(&self, address: ObjectAddress) -> Vec<HeapPart> {
+        let has_object = |told: &&ToldGeneration| address.get().checked_sub(told.start.get()).is_some_and(|distance| distance < told.length);
+        self.generations.iter().filter(has_object).map(|told| told.part).collect()
     }
 
     /// Returns how many objects are of the type called `name`.
@@ -367,6 +377,9 @@ fn assert_is_shop(heap: &RealHeap) {
     assert!(heap.type_at(heap.field("Work")).is_some_and(|told| told.is_delegate && !told.is_array));
     assert!(heap.type_at(heap.field("Finalized")).is_some_and(|told| told.has_finalizer));
     assert!(heap.type_at(heap.field("First")).is_some_and(|told| !told.has_finalizer));
+    // The full collection has moved what is small out of the youngest generation.
+    assert_eq!(heap.parts_at(heap.field("Large")), [HeapPart::Large]);
+    assert!(matches!(heap.parts_at(heap.field("First")).as_slice(), [HeapPart::Generation1 | HeapPart::Generation2]), "{:?}", heap.generations);
     let has_root = |name, is_expected: fn(&ToldRoot) -> bool| {
         let roots = heap.roots_of(name);
         assert!(roots.iter().any(|root| is_expected(root)), "{name}: {roots:?}");
@@ -379,7 +392,7 @@ fn assert_is_shop(heap: &RealHeap) {
 }
 
 /// Covers MEMPROF-032, MEMPROF-033, MEMPROF-053, MEMPROF-110 and MEMPROF-112 with a real runtime: the objects that the program has built are told with their
-/// types, references and roots, those that nothing holds are gone, and a second snapshot has all names again. The program goes on after both.
+/// types, references, roots and generations, those that nothing holds are gone, and a second snapshot has all names again. The program goes on after both.
 #[test]
 fn start_when_a_real_program_has_a_known_heap_should_tell_it_each_time() {
     // Arrange

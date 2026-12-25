@@ -437,11 +437,6 @@ fn start_when_the_heap_passes_a_limit_should_name_the_limit() {
     let telling = |added: &[FakeHeapStep]| FakeHeapRuntime::telling(&FakeHeapStep::small_heap_with(added, FakeHeapStep::is_collection_end));
     let small_heap = || telling(&[]);
     let claiming = |reference_count| ToldObject { reference_count, ..FakeHeapStep::small_heap_objects()[0] };
-    let mut types = FakeHeapStep::small_heap().into_iter().find_map(|step| if let FakeHeapStep::Types(types) = step { Some(types) } else { None });
-    for told in types.iter_mut().flatten() {
-        told.name = "x".repeat(4_097);
-    }
-    let too_long = FakeHeapStep::Types(types.expect("the small heap has types"));
     let one_more = FakeHeapStep::References(2, vec![ObjectAddress::new(0x2000)]);
     let cases = [
         ("more objects", small_heap().with_maximum(HeapSnapshotLimit::Objects, 2), HeapSnapshotLimit::Objects),
@@ -450,7 +445,6 @@ fn start_when_the_heap_passes_a_limit_should_name_the_limit() {
         ("one object has too many", telling(&[FakeHeapStep::Objects(2, vec![claiming(4_000_000_001)])]), HeapSnapshotLimit::References),
         ("a sum that no number can hold", telling(&[FakeHeapStep::Objects(2, vec![claiming(u64::MAX); 2])]), HeapSnapshotLimit::References),
         ("more types", small_heap().with_maximum(HeapSnapshotLimit::Types, 3), HeapSnapshotLimit::Types),
-        ("a longer name", telling(&[too_long]), HeapSnapshotLimit::NameLength),
         ("a larger block", telling(&[FakeHeapStep::EmptyPart("EventBlock", 4 * 1024 * 1024 + 1)]), HeapSnapshotLimit::BlockSize),
         ("a block of 2 GB", telling(&[FakeHeapStep::EmptyPart("EventBlock", i32::MAX)]), HeapSnapshotLimit::BlockSize),
     ];

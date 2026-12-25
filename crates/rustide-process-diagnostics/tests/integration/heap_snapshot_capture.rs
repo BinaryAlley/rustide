@@ -4,15 +4,14 @@ use std::{fs, path::PathBuf, time::Duration};
 
 use rustide_process_diagnostics::{
     HeapBlock, HeapPart, HeapSnapshotCapture, HeapSnapshotError, HeapSnapshotEvent, HeapSnapshotGap, HeapSnapshotLimit, HeapSnapshotStage, ObjectAddress,
-    ProcessDiagnosticsError, RuntimeTypeId, SessionClock, ToldGeneration, ToldHeap, ToldObject, ToldRoot, ToldRootKind,
+    ProcessDiagnosticsError, SessionClock, ToldGeneration, ToldHeap, ToldObject, ToldRoot, ToldRootKind, ToldType,
     fixtures::{DrivenHeapSnapshot, FakeHeapRequest, FakeHeapRuntime, FakeHeapStep, FakeHeapTrace},
 };
 use tempfile::TempDir;
 
-/// The keywords for collections, types, the heap, a collection now and the names of types (MEMPROF-110).
-const SNAPSHOT_KEYWORDS: u64 = 0x198_0001;
-/// The keyword for the stretches of the generations, without which a runtime does not tell them.
-const GENERATIONS_KEYWORD: u64 = 0x40_0000;
+/// The keywords for collections, types, the heap, a collection now and the names of types, and the one without which a runtime does not tell the stretches of
+/// the generations (MEMPROF-110).
+const SNAPSHOT_KEYWORDS: u64 = 0x198_0001 | 0x40_0000;
 
 /// What the file and the numbers of a finished snapshot said, which are gone with it.
 #[derive(Debug)]
@@ -92,7 +91,7 @@ fn start_when_the_runtime_is_new_should_ask_it_to_collect_and_to_wait_for_room()
     };
     assert_eq!((*command, *waits_for_room, *buffer_megabytes, *describes_code), (7, true, 1_024, false));
     assert_eq!(provider, "Microsoft-Windows-DotNETRuntime");
-    assert_eq!(keywords & !GENERATIONS_KEYWORD, SNAPSHOT_KEYWORDS);
+    assert_eq!(*keywords, SNAPSHOT_KEYWORDS);
     assert!(*level >= 4, "all of these events are informational, which is level 4: {level}");
 }
 
@@ -109,7 +108,7 @@ fn start_when_the_runtime_does_not_know_the_newest_form_should_ask_in_the_older_
     let requests = runtime.requests();
     let asked = requests.iter().filter_map(|request| match request {
         FakeHeapRequest::Collect { session, command, buffer_megabytes, describes_code, keywords, .. } if request.is_for_snapshot() => {
-            assert_eq!((*buffer_megabytes, *describes_code, keywords & !GENERATIONS_KEYWORD), (1_024, false, SNAPSHOT_KEYWORDS));
+            assert_eq!((*buffer_megabytes, *describes_code, *keywords), (1_024, false, SNAPSHOT_KEYWORDS));
             Some((*command, session.is_some()))
         }
         FakeHeapRequest::Collect { .. } | FakeHeapRequest::Stop(_) | FakeHeapRequest::Nonsense(_) => None,
@@ -196,6 +195,25 @@ fn open_when_generations_were_told_twice_should_give_those_after_the_collection(
     // Assert
     let told = read.iter().filter_map(|block| if let HeapBlock::Generation(told) = block { Some(*told) } else { None });
     assert_eq!(told.collect::<Vec<_>>(), after);
+}
+
+/// Covers MEMPROF-110: a newer runtime can have parts of the heap that nobody knows yet. The stretch stays, so that its objects are not taken for others.
+#[test]
+fn open_when_a_part_of_the_heap_is_unknown_should_give_it_with_its_number() {
+    // Arrange
+    let stretches = [HeapPart::Unknown(5), HeapPart::Large, HeapPart::Unknown(u8::MAX)].map(|part| ToldGeneration {
+        part,
+        start: ObjectAddress::new(0x3000),
+        length: 0x1000,
+    });
+    let steps = FakeHeapStep::small_heap_with(&stretches.map(FakeHeapStep::Generation), FakeHeapStep::is_collection_end);
+
+    // Act
+    let read = take(&FakeHeapRuntime::telling(&steps)).expect("the heap is told completely").blocks;
+
+    // Assert
+    let told = read.iter().filter_map(|block| if let HeapBlock::Generation(told) = block { Some(*told) } else { None });
+    assert_eq!(told.collect::<Vec<_>>(), stretches);
 }
 
 /// Covers MEMPROF-058: a runtime tells of local variables that hold nothing at the moment, which are no roots.
@@ -681,7 +699,6 @@ fn maximum_when_called_should_be_the_limit_of_the_specification() {
         (HeapSnapshotLimit::Objects, 1_000_000_000),
         (HeapSnapshotLimit::References, 4_000_000_000),
         (HeapSnapshotLimit::Types, 1_000_000),
-        (HeapSnapshotLimit::NameLength, 4_096),
         (HeapSnapshotLimit::BlockSize, 4 * 1024 * 1024),
     ];
 
@@ -707,8 +724,7 @@ fn to_string_when_called_should_differ_for_every_rule_and_limit() {
         HeapSnapshotGap::EventNumbers,
         HeapSnapshotGap::CollectionEnd,
     ];
-    let limits =
-        [HeapSnapshotLimit::Objects, HeapSnapshotLimit::References, HeapSnapshotLimit::Types, HeapSnapshotLimit::NameLength, HeapSnapshotLimit::BlockSize];
+    let limits = [HeapSnapshotLimit::Objects, HeapSnapshotLimit::References, HeapSnapshotLimit::Types, HeapSnapshotLimit::BlockSize];
     let limit = Duration::from_secs(30);
     let errors = gaps
         .map(|gap| HeapSnapshotError::Incomplete { gap })
@@ -731,24 +747,105 @@ fn to_string_when_called_should_differ_for_every_rule_and_limit() {
 #[test]
 fn start_when_the_heap_is_as_large_as_it_may_be_should_finish() {
     // Arrange
-    let longest = usize::try_from(HeapSnapshotLimit::NameLength.maximum()).expect("a name is short");
-    let mut steps = FakeHeapStep::small_heap();
-    for step in &mut steps {
-        if let FakeHeapStep::Types(types) = step {
-            types[0].name = "ß".repeat(longest);
-        }
-    }
-    let runtime = FakeHeapRuntime::telling(&steps)
+    let runtime = FakeHeapRuntime::telling(&FakeHeapStep::small_heap())
         .with_maximum(HeapSnapshotLimit::Objects, 3)
         .with_maximum(HeapSnapshotLimit::References, 3)
         .with_maximum(HeapSnapshotLimit::Types, 4);
 
     // Act
-    let read = take(&runtime).expect("the heap is told completely").blocks;
+    let result = take(&runtime);
 
     // Assert
-    let types = read.iter().find_map(|block| if let HeapBlock::Types(types) = block { Some(types) } else { None }).expect("the types were told");
-    assert_eq!((types[0].id, types[0].name.chars().count()), (RuntimeTypeId::new(0x10), longest));
+    assert_eq!(result.expect("no limit is passed").object_count, 3);
+}
+
+/// Covers MEMPROF-124: a name that is too long is cut between two characters and says so, and the heap is told all the same.
+#[test]
+fn open_when_a_name_is_very_long_should_cut_it() {
+    // Arrange
+    assert_eq!(ToldType::MAXIMUM_NAME_LENGTH, 4_096);
+    let cut = |character: &str| character.repeat(4_095) + "…";
+    let cases = [
+        ("as long as it may be", "x".repeat(4_096), "x".repeat(4_096)),
+        ("one character more", "x".repeat(4_097), cut("x")),
+        ("as long as it may be, in characters that are two units each", "\u{1F980}".repeat(4_096), "\u{1F980}".repeat(4_096)),
+        ("one more of those", "\u{1F980}".repeat(4_097), cut("\u{1F980}")),
+        ("much longer", "\u{DF}".repeat(100_000), cut("\u{DF}")),
+    ];
+
+    for (case, name, expected) in cases {
+        let mut steps = FakeHeapStep::small_heap();
+        for step in &mut steps {
+            if let FakeHeapStep::Types(types) = step {
+                types[0].name.clone_from(&name);
+            } else if let FakeHeapStep::StaticFields(fields) = step {
+                fields[0].name.clone_from(&name);
+            }
+        }
+
+        // Act
+        let result = take(&FakeHeapRuntime::telling(&steps));
+
+        // Assert
+        let read = result.unwrap_or_else(|error| panic!("case: {case}, {error:?}")).blocks;
+        let types = read.iter().find_map(|block| if let HeapBlock::Types(types) = block { Some(types) } else { None }).expect("the types were told");
+        let fields = read.iter().find_map(|block| if let HeapBlock::StaticFields(fields) = block { Some(fields) } else { None }).expect("the fields were told");
+        assert!(types[0].name == expected, "case: {case}, {} characters", types[0].name.chars().count());
+        assert!(fields[0].name == expected, "case: {case}, {} characters", fields[0].name.chars().count());
+        assert_eq!((types.len(), fields.len(), types[1].name.as_str(), fields[1].is_of_thread), (4, 2, "System.Action", true), "case: {case}");
+    }
+}
+
+/// Covers MEMPROF-107: a drive that is almost full is not filled further, and the program is not disturbed for it.
+#[test]
+fn start_when_too_little_space_is_free_should_not_disturb_the_program() {
+    // Arrange
+    let runtime = FakeHeapRuntime::telling(&FakeHeapStep::small_heap()).with_free_space([HeapSnapshotCapture::MINIMUM_FREE_SPACE - 1]);
+
+    // Act
+    let result = take(&runtime);
+
+    // Assert
+    let error = result.expect_err("the drive is almost full");
+    assert!(matches!(&error, HeapSnapshotError::FileFailed { reason } if reason.contains("free")), "{error:?}");
+    assert_eq!(runtime.requests(), []);
+}
+
+/// Covers MEMPROF-107: other programs fill the drive too while the events arrive, and the runtime is told to stop then.
+#[test]
+fn start_when_the_drive_fills_up_meanwhile_should_end_the_snapshot() {
+    // Arrange
+    let minimum = HeapSnapshotCapture::MINIMUM_FREE_SPACE;
+    let runtime = FakeHeapRuntime::telling(&FakeHeapStep::small_heap()).with_free_space_interval(1).with_free_space([minimum, minimum, minimum - 1]);
+
+    // Act
+    let result = take(&runtime);
+
+    // Assert
+    let error = result.expect_err("the drive fills up");
+    assert!(matches!(&error, HeapSnapshotError::FileFailed { reason } if reason.contains("free")), "{error:?}");
+    assert!(is_stopped(&runtime));
+}
+
+/// Covers MEMPROF-107: the limit itself is enough, and the drive is asked again only after each 64 MB, because the program stands still meanwhile.
+#[test]
+fn start_when_just_enough_space_is_free_should_finish() {
+    // Arrange
+    let minimum = HeapSnapshotCapture::MINIMUM_FREE_SPACE;
+    let small_heap = || FakeHeapRuntime::telling(&FakeHeapStep::small_heap());
+    let cases = [
+        ("the limit at each time", small_heap().with_free_space_interval(1).with_free_space([minimum])),
+        ("less, but nobody asks so soon", small_heap().with_free_space([minimum, 0])),
+    ];
+    assert_eq!((minimum, HeapSnapshotCapture::FREE_SPACE_INTERVAL), (1_024 * 1_024 * 1_024, 64 * 1_024 * 1_024));
+
+    for (case, runtime) in cases {
+        // Act
+        let result = take(&runtime);
+
+        // Assert
+        assert_eq!(result.unwrap_or_else(|error| panic!("case: {case}, {error:?}")).object_count, 3, "case: {case}");
+    }
 }
 
 /// Covers MEMPROF-010 and MEMPROF-039: a process that has ended already has no runtime.

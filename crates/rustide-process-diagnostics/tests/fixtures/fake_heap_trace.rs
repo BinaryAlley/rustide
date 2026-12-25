@@ -456,5 +456,6 @@ const fn part_number(part: HeapPart) -> u8 {
         HeapPart::Generation2 => 2,
         HeapPart::Large => 3,
         HeapPart::Pinned => 4,
+        HeapPart::Unknown(number) => number,
     }
 }

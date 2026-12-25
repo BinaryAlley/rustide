@@ -3,8 +3,8 @@
 //! The tests of heap snapshots were written before the code (AGENTS.md rule 48), and gave it its shape:
 //!
 //! - `HeapSnapshotCapture::start(process_id, &clock, path) -> (HeapSnapshotCapture, HeapSnapshotEvents)` returns at once. Dropping the capture cancels it: the
-//!   runtime is told to stop, no event follows and no file stays. `start_with(&clock, HeapSnapshotLimits, path, find)` is the same for a process that `find`
-//!   returns.
+//!   runtime is told to stop, no event follows and no file stays. `start_with(&clock, HeapSnapshotLimits, path, free_space, find)` is the same for a process
+//!   that `find` returns, and whose drive has as much room as `free_space`, called with the folder of `path`, says.
 //! - `HeapSnapshotEvents::next().await` gives `Progressed(HeapSnapshotProgress { stage, object_count })`, of which a newer one takes the place of one that was
 //!   not read, and at the end one `Finished(ToldHeap)` or `Failed(HeapSnapshotError)`.
 //! - `ToldHeap` owns the file at `path` with the raw blocks and deletes it when it is dropped. `open()` gives `HeapBlocks`, whose `next_block()` gives each
@@ -20,6 +20,10 @@
 //! - The collection of the snapshot is the first full one that is not in the background, was asked for and tells objects. Those before it count for nothing.
 //! - After its end, after every failure and after a cancellation the runtime is asked to stop.
 //! - Local variables that hold nothing are left out. Generations count as told after the first objects; those before are from before the collection.
+//! - The room on the drive is asked for before anything else, and again whenever `free_space_interval` more bytes were written. With less than
+//!   `minimum_free_space` bytes it is `FileFailed` with a reason that speaks of free space (MEMPROF-107).
+//! - A stretch of the heap in a part with a number that nobody knows is `HeapPart::Unknown` with that number, and no failure.
+//! - A name with more characters than `ToldType::MAXIMUM_NAME_LENGTH`, of a type or a static field, is cut to that many, of which the last is `…`.
 //! - A type without a name is no failure (MEMPROF-053). A failure leaves no file, which is gone when the failure is told, but a file that was there before
 //!   stays.
 
@@ -129,6 +133,8 @@ struct RuntimeState {
     stopped: BTreeSet<u64>,
     /// Whether the process has ended.
     has_ended: bool,
+    /// How many bytes are free on the drive each time that this is asked for. The last one stays; without any the drive never fills up.
+    free_space: VecDeque<u64>,
 }
 
 impl FakeHeapRuntime {
@@ -194,24 +200,37 @@ impl FakeHeapRuntime {
         self
     }
 
-    /// Lets the heap have no more than `maximum` of what `limit` limits, so that a test needs no thousand million objects. The length of a name and the size of
-    /// a block stay as they are.
+    /// Lets the heap have no more than `maximum` of what `limit` limits, so that a test needs no thousand million objects. The size of a block stays as it is.
     #[must_use]
     pub const fn with_maximum(mut self, limit: HeapSnapshotLimit, maximum: u64) -> Self {
         match limit {
             HeapSnapshotLimit::Objects => self.limits.maximum_objects = maximum,
             HeapSnapshotLimit::References => self.limits.maximum_references = maximum,
             HeapSnapshotLimit::Types => self.limits.maximum_types = maximum,
-            HeapSnapshotLimit::NameLength | HeapSnapshotLimit::BlockSize => {}
+            HeapSnapshotLimit::BlockSize => {}
         }
+        self
+    }
+
+    /// Lets the drive have as many free bytes as `answers` say, one each time that it is asked for. The last one stays.
+    #[must_use]
+    pub fn with_free_space(self, answers: impl IntoIterator<Item = u64>) -> Self {
+        self.state.lock().free_space = answers.into_iter().collect();
+        self
+    }
+
+    /// Lets the free space be asked for again whenever `interval` more bytes were written.
+    #[must_use]
+    pub const fn with_free_space_interval(mut self, interval: u64) -> Self {
+        self.limits.free_space_interval = interval;
         self
     }
 
     /// Starts to take a snapshot into a file at `path`, on the same threads and with the same rules as for a real process, but with shorter waits. Unless the
     /// test says otherwise, the runtime has an hour for everything.
     pub fn start(&self, clock: &SessionClock, path: PathBuf) -> (HeapSnapshotCapture, HeapSnapshotEvents) {
-        let runtime = self.clone();
-        HeapSnapshotCapture::start_with(clock, self.limits, path, move || Some(Arc::new(runtime)))
+        let (runtime, drive) = (self.clone(), self.clone());
+        HeapSnapshotCapture::start_with(clock, self.limits, path, move |_| Ok(drive.next_free_space()), move || Some(Arc::new(runtime)))
     }
 
     /// Ends the process.
@@ -250,6 +269,13 @@ impl FakeHeapRuntime {
             wait(SHORT_WAIT);
         }
         Arc::strong_count(&self.state) == 1
+    }
+
+    /// Returns how many bytes are free on the drive now.
+    fn next_free_space(&self) -> u64 {
+        let free_space = &mut self.state.lock().free_space;
+        let next = if free_space.len() > 1 { free_space.pop_front() } else { free_space.front().copied() };
+        next.unwrap_or(u64::MAX)
     }
 
     /// Creates a runtime of .NET 11 that does `answer`.
