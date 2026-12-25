@@ -530,6 +530,7 @@ impl Render for EditorView {
                 .child(message);
         }
         self.follow_focus(self.focus_handle.is_focused(window), context);
+        self.make_way_for_menus(window, context);
         if !self.zoom_field.0.focus_handle(context).is_focused(window) {
             self.show_zoom(context);
         }

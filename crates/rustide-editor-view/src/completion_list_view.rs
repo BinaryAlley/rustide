@@ -8,14 +8,14 @@
 
 use std::{borrow::Cow, cell::Cell, mem, ops::Range, rc::Rc, time::Duration};
 
-use gpui::{App, Context, Global, Task};
+use gpui::{App, Context, Global, Task, Window};
 use rustide_commands::{CommandArguments, CommandError};
 use rustide_editor::{
     COMPLETION_PAGE_ROWS, CompletionHistory, CompletionKey, CompletionMode, CompletionOpening, CompletionSelection, CompletionSession, EditorModel, KeyDecision,
 };
 use rustide_language::{Accessibility, CompletionDescription, CompletionItemId, CompletionItemKind, CompletionList, CompletionTrigger, LanguageServiceError};
 use rustide_text::{Bias, ByteOffset, TextSnapshot};
-use rustide_user_interface::{CommandDispatcher, SettingsRegistry};
+use rustide_user_interface::{CommandDispatcher, PopupFocus, SettingsRegistry};
 use serde_json::{Value, json};
 
 use crate::{
@@ -66,6 +66,8 @@ pub(crate) struct EditorCompletion {
     description_task: Option<Task<()>>,
     /// The items committed whose edits the language service still has to give. They outlive the list, which closes as soon as an item commits.
     pub(crate) commits: AwaitedCommits,
+    /// Whether the editor had the keyboard when it was drawn last. This outlives the list too.
+    had_keyboard: bool,
 }
 
 impl EditorCompletion {
@@ -520,9 +522,24 @@ impl EditorView {
     pub(crate) fn close_completion(&mut self, context: &mut Context<'_, Self>) {
         let commits = mem::take(&mut self.completion.commits);
         let was_open = self.completion.is_open();
-        self.completion = EditorCompletion { commits, ..EditorCompletion::default() };
+        self.completion = EditorCompletion { commits, had_keyboard: self.completion.had_keyboard, ..EditorCompletion::default() };
         if was_open {
             context.notify();
+        }
+    }
+
+    /// Closes the list when the editor has lost the keyboard since it was drawn last. While a menu or another popup is open in window, neither the list nor
+    /// the box about a symbol is open or on its way, so that none of them lies above it (COMPLETION-070, SYMINFO-002). This runs before they are drawn. A list
+    /// in an editor that never had the keyboard, such as one that an agent asked for, stays.
+    pub(crate) fn make_way_for_menus(&mut self, window: &Window, context: &mut Context<'_, Self>) {
+        let has_keyboard = self.focus_handle.is_focused(window);
+        let has_lost_keyboard = mem::replace(&mut self.completion.had_keyboard, has_keyboard) && !has_keyboard;
+        let is_menu_open = window.focused(context).is_some_and(|focus| PopupFocus::is_popup(&focus, context));
+        if has_lost_keyboard || is_menu_open {
+            self.close_completion(context);
+        }
+        if is_menu_open {
+            self.close_information(context);
         }
     }
 

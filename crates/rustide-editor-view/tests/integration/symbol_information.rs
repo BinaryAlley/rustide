@@ -73,7 +73,7 @@ pub(crate) struct PointerShell {
     /// The window and the document.
     pub(crate) shell: SurfaceShell,
     /// The language.
-    service: Arc<FakeLanguageService>,
+    pub(crate) service: Arc<FakeLanguageService>,
 }
 
 impl PointerShell {

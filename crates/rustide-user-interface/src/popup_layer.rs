@@ -39,7 +39,7 @@ impl PopupFocus {
     }
 
     /// Returns whether `handle` is the focus of a popup that is open: the user still works where the focus was before.
-    pub(crate) fn is_popup(handle: &FocusHandle, app: &App) -> bool {
+    pub fn is_popup(handle: &FocusHandle, app: &App) -> bool {
         app.try_global::<PopupFocusHandles>().is_some_and(|popups| popups.0.iter().any(|popup| popup == handle))
     }
 
