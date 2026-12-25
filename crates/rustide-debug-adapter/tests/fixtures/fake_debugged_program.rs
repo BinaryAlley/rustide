@@ -261,7 +261,7 @@ fn answer(
             None
         }
         AdapterRequest::Cancel { .. } => process.refuse(sequence, command, "CancelRequest is not supported for requestId.").ok(),
-        AdapterRequest::Launch(_) => process.respond(sequence, command, &json!({})).ok(),
+        AdapterRequest::Launch(_) | AdapterRequest::SetExceptionBreakpoints { .. } => process.respond(sequence, command, &json!({})).ok(),
     }
 }
 

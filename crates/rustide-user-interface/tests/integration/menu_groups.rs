@@ -87,7 +87,7 @@ fn register_menu_group_when_places_are_equal_should_order_the_groups_by_their_id
 }
 
 /// The shell's own groups stand at 100, 200, 300 and so on, so a feature finds a place before, between and after them; at an equal place the shell's group
-/// comes first.
+/// comes first. A document is open, because without one the first group of the View menu is left out (MENUBAR-024).
 #[test]
 fn register_menu_group_when_the_menu_has_rows_of_the_shell_should_place_the_group_among_the_shells_groups() {
     // Arrange
@@ -103,6 +103,7 @@ fn register_menu_group_when_the_menu_has_rows_of_the_shell_should_place_the_grou
     for menu in menus {
         for (case, place, shell_groups_before) in cases {
             let shell = FileCommandShell::new().expect("the shell can be set up");
+            shell.open("groups.txt");
             let mut expected: Vec<Vec<String>> = menu_outline(&shell, menu).split(|name| name == SEPARATOR).map(<[String]>::to_vec).collect();
             expected.insert(shell_groups_before.min(expected.len()), vec!["test.contributed".to_owned()]);
 
@@ -196,8 +197,8 @@ fn register_menu_group_when_the_id_is_taken_should_fail_and_keep_the_first_group
 fn register_menu_group_when_it_names_an_empty_submenu_of_the_shell_should_fill_it() {
     // Arrange
     let shell = FileCommandShell::new().expect("the shell can be set up");
-    let submenu: &'static [&'static str] = &["View", "Other Windows"];
-    let view_menu = menu_outline(&shell, &["View"]);
+    let submenu: &'static [&'static str] = &["File", "Recent Files"];
+    let file_menu = menu_outline(&shell, &["File"]);
     register_working(&shell, "test.window", "Window").expect("the id is new");
     let is_implemented_before = is_implemented(&shell, submenu);
 
@@ -207,7 +208,7 @@ fn register_menu_group_when_it_names_an_empty_submenu_of_the_shell_should_fill_i
     // Assert
     assert_eq!(result, Ok(()));
     assert_eq!(menu_outline(&shell, submenu), ["test.window", SEPARATOR, "test.later"]);
-    assert_eq!(menu_outline(&shell, &["View"]), view_menu, "the menu around the submenu stays as it is");
+    assert_eq!(menu_outline(&shell, &["File"]), file_menu, "the menu around the submenu stays as it is");
     assert_eq!((is_implemented_before, is_implemented(&shell, submenu)), (Some(false), Some(true)), "NOTDONE-002: now something in it works");
 }
 

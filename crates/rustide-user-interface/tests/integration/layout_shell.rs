@@ -6,8 +6,8 @@ use gpui::{App, AppContext as _, Entity, TestAppContext};
 use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandOrigin, CommandOutcome};
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, CommandDispatcher, DOCK_TOOL_WINDOW, DefaultPlace, DockSide, DockingService, GroupPlace, RegisteredToolWindow, StatusMessage, ToolWindowEntry,
-    ToolWindowId, WindowLayout, register_docking_commands, register_tool_window, tool_window,
+    ActiveTheme, CommandDispatcher, DOCK_TOOL_WINDOW, DefaultPlace, DockSide, DockingService, FloatingHost, GroupPlace, RegisteredToolWindow, StatusMessage,
+    ToolWindowEntry, ToolWindowId, WindowLayout, register_docking_commands, register_tool_window, tool_window,
 };
 use serde_json::{Value, json};
 
@@ -99,12 +99,21 @@ impl LayoutShell {
     ///
     /// Returns [`CommandError::DuplicateId`] when one of the commands is registered twice.
     pub(crate) fn start(folder: Option<&Path>, tools: &[Tool]) -> Result<Self, CommandError> {
+        Self::start_on(FloatingHost::OwnWindow, folder, tools)
+    }
+
+    /// Does what [`LayoutShell::start`] does on a desktop where floating tool windows are in `host` (DOCK-070).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CommandError::DuplicateId`] when one of the commands is registered twice.
+    pub(crate) fn start_on(host: FloatingHost, folder: Option<&Path>, tools: &[Tool]) -> Result<Self, CommandError> {
         let context = TestAppContext::single();
         let docking = context.update(|app| {
             app.set_global(ActiveTheme(Theme::dark()));
             app.set_global(StatusMessage::default());
             WindowLayout::start(app, folder.map(Path::to_path_buf));
-            let docking = app.new(|_| DockingService::new(0.25));
+            let docking = app.new(|_| DockingService::new(0.25).with_floating_host(host));
             register_docking_commands(app, &docking)?;
             for tool in tools {
                 let view = app.new(|view_context| BlankToolWindow::new(view_context));

@@ -9,7 +9,8 @@ use rustide_commands::{Command, CommandArguments, CommandId, CommandOutcome};
 use rustide_theme::Theme;
 use rustide_user_interface::{
     CLOSE_TOOL_WINDOW, CommandDispatcher, DOCK_TOOL_WINDOW, DockArea, DockSide, DockTarget, DockingService, FLOAT, FloatingMove, GroupId, GroupPosition,
-    OPEN_FILE, POSITION_MENU, SHOW_TOOL_WINDOW, StateRegistry, StatusMessage, ToolWindowEntry, ToolWindowId, register_tool_window, tool_window,
+    OPEN_FILE, POSITION_MENU, SHOW_TOOL_WINDOW, StateRegistry, StatusMessage, ToolWindowArrangement, ToolWindowEntry, ToolWindowId, register_tool_window,
+    tool_window,
 };
 use serde_json::Value;
 
@@ -17,6 +18,7 @@ use crate::{
     dock_guides::refusal_of,
     docking::{BlankToolWindow, EXPLORER, OUTPUT, docked_tool_windows, refusal, run_for},
     document_well::{bounds_of, file, run, shell},
+    tool_window_arrangement::begin,
 };
 
 /// A third tool window, which stays docked at the right.
@@ -530,6 +532,58 @@ fn floating_window_moved_when_the_group_is_gone_should_end_the_drag() {
         assert_eq!((is_drawn, is_drawn_by_a_late_step, window_count), (false, false, 1), "{way}");
         assert_eq!(floating_shell.layout(), after, "{way}: the end of the drag changed something");
     }
+}
+
+/// Covers DOCK-064: the drag is over when a feature switches to another arrangement, although the window stays where it is. The system goes on moving it, but
+/// there are no guides, and letting go docks nothing. The next drag is as every other one.
+#[test]
+fn floating_window_moved_when_the_arrangement_changes_should_end_the_drag_until_the_next_one() {
+    // Arrange
+    let comparing = ToolWindowArrangement { name: "comparing", opens: &[] };
+    let edge = DockTarget::MainWindowEdge(DockSide::Left);
+    let mut context = TestAppContext::single();
+    let mut floating_shell = FloatingShell::new(&mut context).expect("the windows can be opened");
+    let position = floating_shell.drag_onto(edge).expect("the target is drawn");
+    let was_drawn = floating_shell.is_anything_drawn();
+    let docking = floating_shell.docking.clone();
+
+    // Act
+    floating_shell.main.update(|_, app| begin(&docking, comparing, app));
+    floating_shell.main.run_until_parked();
+    let is_drawn = floating_shell.is_anything_drawn();
+    floating_shell.move_to(Some(position));
+    let is_drawn_by_a_late_step = floating_shell.is_anything_drawn();
+    floating_shell.release(Some(position));
+    let (after, handles) = (floating_shell.tabs_with(EXPLORER), floating_shell.main.windows());
+    let next = floating_shell.drag_onto(edge);
+    floating_shell.release(next.as_ref().ok().copied());
+
+    // Assert
+    assert_eq!((was_drawn, is_drawn, is_drawn_by_a_late_step), (true, false, false));
+    assert_eq!((after, handles.contains(&floating_shell.floating)), (both_tabs(true), true));
+    assert!(next.is_ok(), "{next:?}");
+    assert_eq!(floating_shell.tabs_with(EXPLORER), both_tabs(false));
+}
+
+/// Covers DOCK-064: the window position menu closes with the switch in a floating window that stays, too.
+#[test]
+fn request_position_menu_when_the_arrangement_changes_should_close_the_menu_of_a_floating_window() {
+    // Arrange
+    let comparing = ToolWindowArrangement { name: "comparing", opens: &[] };
+    let mut context = TestAppContext::single();
+    let mut floating_shell = FloatingShell::new(&mut context).expect("the windows can be opened");
+    let mut floating = VisualTestContext::from_window(floating_shell.floating, &floating_shell.main);
+    run_for(&floating_shell.main, POSITION_MENU, EXPLORER);
+    floating.run_until_parked();
+    let was_open = floating.debug_bounds("menu-0").is_some();
+    let docking = floating_shell.docking.clone();
+
+    // Act
+    floating_shell.main.update(|_, app| begin(&docking, comparing, app));
+    floating.run_until_parked();
+
+    // Assert
+    assert_eq!((was_open, floating.debug_bounds("menu-0").is_some()), (true, false));
 }
 
 /// Covers EXITING-002 for a drag: closing the solution does not disturb it, and closing Rustide leaves no window of the guides behind.

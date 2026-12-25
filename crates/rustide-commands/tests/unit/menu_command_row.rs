@@ -27,3 +27,36 @@ fn command_ids_when_rows_have_arguments_should_list_their_commands() {
     let is_implemented = |expected: bool| items[0].is_implemented(|_| expected);
     assert_eq!((is_implemented(true), is_implemented(false)), (true, false));
 }
+
+#[test]
+fn shown_label_when_the_row_has_labels_should_prefer_the_one_made_while_running() {
+    // Arrange
+    let row = MenuCommandRow::new(CommandId::new("window.activate"));
+    let cases = [
+        ("the label of the command", row.clone(), None),
+        ("a fixed label", row.clone().with_label("Activate"), Some("Activate")),
+        ("a label made while running", row.clone().with_own_label("Program.cs".to_owned()), Some("Program.cs")),
+        ("both", row.with_label("Activate").with_own_label("Program.cs".to_owned()), Some("Program.cs")),
+    ];
+
+    for (case, labeled, expected) in cases {
+        // Act
+        let label = labeled.shown_label();
+
+        // Assert
+        assert_eq!(label, expected, "case: {case}");
+    }
+}
+
+#[test]
+fn with_tooltip_when_the_row_has_an_access_key_should_keep_both_and_change_nothing_else() {
+    // Arrange
+    let row = MenuCommandRow::new(CommandId::new("window.activate"));
+
+    // Act
+    let changed = row.clone().with_access_key('1').with_tooltip("Shows the document".to_owned());
+
+    // Assert
+    assert_eq!((changed.access_key, changed.tooltip.as_deref()), (Some('1'), Some("Shows the document")));
+    assert_eq!(MenuCommandRow { access_key: None, tooltip: None, ..changed }, row);
+}

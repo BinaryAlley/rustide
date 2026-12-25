@@ -3,14 +3,14 @@
 use std::{
     ffi::{OsStr, OsString},
     fmt::Write as _,
-    fs::{self, DirBuilder, File},
+    fs::{self, File},
     io::{self, Write as _},
     path::{Path, PathBuf, absolute},
 };
 
 use jiff::Zoned;
 
-use crate::{RecycleBinError, marked_name::marked_name, temporary_file::is_short_enough};
+use crate::{RecycleBinError, marked_name::marked_name, private_folder::create_private_folder, temporary_file::is_short_enough};
 
 /// The name of the folder for what was thrown away.
 const FILES_FOLDER: &str = "files";
@@ -111,12 +111,8 @@ impl TrashFolder {
     /// Returns the error of the operating system when that is not possible.
     fn create_folders(&self) -> io::Result<[PathBuf; 2]> {
         let folders = [FILES_FOLDER, INFORMATION_FOLDER].map(|name| self.path.join(name));
-        let mut builder = DirBuilder::new();
-        builder.recursive(true);
-        #[cfg(unix)]
-        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
         for folder in &folders {
-            builder.create(folder)?;
+            create_private_folder(folder)?;
         }
         Ok(folders)
     }

@@ -30,7 +30,7 @@ fn is_new_project_list_open(shell: &FileCommandShell) -> Option<bool> {
     shell.toolbar_button(NEW_PROJECT).pointer("/dropDown/isOpen").and_then(Value::as_bool)
 }
 
-/// Covers FILECMD-001, FILECMD-002, FILECMD-004, FILECMD-010, FILECMD-012, FILECMD-015, FILECMD-041, MAINWIN-044 and
+/// Covers FILECMD-001, FILECMD-002, FILECMD-004, FILECMD-010, FILECMD-012, FILECMD-015, FILECMD-031, FILECMD-041, MAINWIN-044 and
 /// NOTDONE-006: the second group follows the navigation buttons, between two separators.
 #[test]
 fn toolbar_state_when_nothing_is_open_should_list_the_four_file_buttons_after_the_navigation_group() {
@@ -65,7 +65,7 @@ fn toolbar_state_when_nothing_is_open_should_list_the_four_file_buttons_after_th
             json!({ "command": NEW_PROJECT, "tooltip": "New Project (Ctrl+Shift+N)", "isImplemented": false, "isEnabled": true }),
             json!({ "command": OPEN_FILE, "tooltip": "Open File (Ctrl+O)", "isImplemented": true, "isEnabled": true }),
             json!({ "command": SAVE, "tooltip": "Save Selected Items (Ctrl+S)", "isImplemented": true, "isEnabled": false }),
-            json!({ "command": SAVE_ALL, "tooltip": "Save All (Ctrl+Shift+S)", "isImplemented": true, "isEnabled": false }),
+            json!({ "command": SAVE_ALL, "tooltip": "Save All (Ctrl+Shift+S)", "isImplemented": true, "isEnabled": true }),
         ],
         "toolbar: {toolbar}"
     );
@@ -79,7 +79,7 @@ fn toolbar_state_when_nothing_is_open_should_list_the_four_file_buttons_after_th
 fn toolbar_state_when_what_is_open_changes_should_enable_each_button_with_its_file_menu_row() {
     // Arrange
     let mut shell = FileCommandShell::new().expect("the shell can be set up");
-    let cases = [("nothing open", [true, true, false, false]), ("a solution open", [true, true, false, true]), ("a document open", [true; 4])];
+    let cases = [("nothing open", [true, true, false, true]), ("a solution open", [true, true, false, true]), ("a document open", [true; 4])];
     let tooltips = |current: &FileCommandShell| [NEW_PROJECT, OPEN_FILE, SAVE_ALL].map(|command| current.toolbar_button(command).get("tooltip").cloned());
     let tooltips_at_first = tooltips(&shell);
 

@@ -35,6 +35,8 @@ pub struct ThemeMetrics {
     pub slid_out_smallest_size: LogicalPixels,
     /// How much of what lies behind such a window stays visible beyond its splitter, however large it is (DOCK-060).
     pub slid_out_visible_behind: LogicalPixels,
+    /// The least width of a floating tool window inside the main window (DOCK-070). Its least height is that of a window that is slid into view.
+    pub floating_panel_smallest_width: LogicalPixels,
     /// The status bar.
     pub status_bar_height: LogicalPixels,
     /// Where the status bar's message begins, from the window's left edge (MAINWIN-034).
@@ -65,9 +67,9 @@ pub struct ThemeMetrics {
     pub status_bar_progress_height: LogicalPixels,
     /// The diameter of the warning dot on the icon of a status bar item (THEMEDARK-301).
     pub status_bar_warning_dot_size: LogicalPixels,
-    /// A tool window's title bar, including the accent line.
+    /// A tool window's title bar, including the empty room above its title (DOCK-003).
     pub tool_window_title_height: LogicalPixels,
-    /// The accent line at the top of the active tool window's title bar.
+    /// The accent line under the selected tab of a tool window pane (DOCK-073), and the empty room above the title of a tool window (DOCK-003).
     pub accent_line_height: LogicalPixels,
     /// A tool window's toolbar band.
     pub tool_window_toolbar_height: LogicalPixels,
@@ -267,12 +269,20 @@ pub struct ThemeMetrics {
     pub editor_line_height: LogicalPixels,
     /// The height of the line of a reference hint at 100% zoom, three quarters of an editor line (REFHINT-003).
     pub editor_reference_hint_height: LogicalPixels,
+    /// The distance between the end of a line of code and what stands behind it without being part of it, at 100% zoom (THEMEDARK-620).
+    pub editor_line_note_gap: LogicalPixels,
     /// The space the line number margin keeps left of the numbers, beyond the digits themselves (EDITOR-004).
     pub editor_line_number_leading: LogicalPixels,
     /// The width of the editor's vertical scroll bar, which zoom does not change (EDITOR-036).
     pub editor_scroll_bar_width: LogicalPixels,
     /// The width of the vertical scroll bar's thumb (EDITOR-036).
     pub editor_scroll_thumb_width: LogicalPixels,
+    /// How long the triangle of a scroll bar's arrow is, from its base to where it points (EDITOR-036, EDITOR-039).
+    pub scroll_arrow_length: LogicalPixels,
+    /// How broad its base is.
+    pub scroll_arrow_breadth: LogicalPixels,
+    /// The distance of the triangle from the end of the scroll bar, and from the track on its other side.
+    pub scroll_arrow_inset: LogicalPixels,
     /// The height of the horizontal scroll bar's thumb in the bottom bar (EDITOR-039).
     pub editor_horizontal_thumb_height: LogicalPixels,
     /// The least room the horizontal scroll bar needs to stay in the bottom bar (EDITOR-039).
@@ -433,6 +443,12 @@ pub struct ThemeMetrics {
     pub toolbar_grip_gap: LogicalPixels,
     /// The space between a separator of the main toolbar and the group after it (FILECMD-001).
     pub toolbar_group_gap: LogicalPixels,
+    /// The smallest width of the bar at a breakpoint (THEMEDARK-610).
+    pub breakpoint_bar_width: LogicalPixels,
+    /// The height of the row with the links of that bar (THEMEDARK-610).
+    pub breakpoint_bar_height: LogicalPixels,
+    /// The height of each line of text below them (THEMEDARK-610).
+    pub breakpoint_bar_line_height: LogicalPixels,
     /// The space between a toolbar button and its tooltip below it (MAINWIN-042).
     pub tooltip_gap: LogicalPixels,
     /// The height of a tooltip, border included (MAINWIN-042).
@@ -453,6 +469,8 @@ pub struct ThemeMetrics {
     pub column_minimum_width: LogicalPixels,
     /// How far beside the line between two headings the pointer still takes that line (FINDFILES-074).
     pub column_line_reach: LogicalPixels,
+    /// How wide the mark is that shows where a dragged column lands (LISTCOL-003).
+    pub column_landing_mark_width: LogicalPixels,
     /// How wide the triangle is that shows how a column is sorted (FINDFILES-090).
     pub column_sort_mark_width: LogicalPixels,
     /// How tall that triangle is (FINDFILES-090).
@@ -628,6 +646,20 @@ pub struct ThemeMetrics {
     pub task_list_path_width: LogicalPixels,
     /// The Task List's column Column.
     pub task_list_column_width: LogicalPixels,
+    /// The column Break When Thrown of Exception Settings (THEMEDARK-640, as the two below).
+    pub exception_settings_break_width: LogicalPixels,
+    /// Its column Conditions.
+    pub exception_settings_conditions_width: LogicalPixels,
+    /// Its column Additional Actions.
+    pub exception_settings_actions_width: LogicalPixels,
+    /// The search box in the toolbar of Exception Settings (THEMEDARK-642).
+    pub exception_settings_search_box_width: LogicalPixels,
+    /// The text box for the name of a type in Exception Settings (THEMEDARK-642).
+    pub exception_settings_name_box_width: LogicalPixels,
+    /// The width and height of a check box in a row of a list with columns (THEMEDARK-641).
+    pub list_check_box_size: LogicalPixels,
+    /// The space between that box and the text behind it (THEMEDARK-641).
+    pub list_check_box_gap: LogicalPixels,
     /// The space between the left side of the Output window's text area and the text (OUTPUT-004).
     pub output_text_inset: LogicalPixels,
     /// The box with the outputs in the Output window's toolbar (OUTPUT-002).

@@ -5,6 +5,9 @@
 pub struct ThemeColor(u32);
 
 impl ThemeColor {
+    /// No color at all: what is painted in it cannot be seen.
+    pub const TRANSPARENT: Self = Self::rgba(0, 0, 0, 0);
+
     /// Creates an opaque color from its red, green and blue channels.
     pub const fn rgb(red: u8, green: u8, blue: u8) -> Self {
         Self(u32::from_be_bytes([red, green, blue, 0xFF]))

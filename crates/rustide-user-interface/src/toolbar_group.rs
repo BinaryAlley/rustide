@@ -5,15 +5,17 @@ use std::{fmt, rc::Rc};
 use gpui::App;
 
 use crate::{
-    GroupPlace, RegistrationError, ToolbarItem,
+    GroupPlace, NamedToolbar, RegistrationError, ToolbarItem,
     contributed_groups::{ContributedGroup, ContributedGroups, merge_groups},
     main_toolbar,
+    named_toolbar::STANDARD_TOOLBAR,
+    shown_toolbars::ShownToolbars,
 };
 
 /// Returns the buttons of a group as they are now, left to right.
 pub type ToolbarItemsReader = Rc<dyn Fn(&App) -> Vec<ToolbarItem>>;
 
-/// Buttons that a feature adds to the main toolbar, followed by a separator.
+/// Buttons that a feature adds to the main toolbar, followed by a separator. They are part of the toolbar Standard, unless a [`NamedToolbar`] names the group.
 #[derive(Clone)]
 pub struct ToolbarGroup {
     /// The group's identifier, unique among toolbar groups, such as `build.start`.
@@ -55,10 +57,13 @@ pub fn register_toolbar_group(app: &mut App, group: ToolbarGroup) -> Result<(), 
     ContributedGroups::register(app, group)
 }
 
-/// Returns the main toolbar as it is now, left to right, with the shell's own groups and those that features added; each group ends with a separator.
+/// Returns the main toolbar as it is now, left to right, with the shell's own groups and those that features added; each group ends with a separator. The
+/// groups of a toolbar that the user has hidden are left out (MENUBAR-054).
 pub(crate) fn toolbar_with_groups(app: &App) -> Vec<ToolbarItem> {
-    let contributed = ContributedGroups::<ToolbarGroup>::all(app).iter().map(|group| (group.place, (group.items)(app)));
-    let groups = merge_groups(main_toolbar(app), contributed, |item| matches!(item, ToolbarItem::Separator));
+    let own = if ShownToolbars::is_shown(app, STANDARD_TOOLBAR) { main_toolbar(app) } else { Vec::new() };
+    let shown = ContributedGroups::<ToolbarGroup>::all(app).iter().filter(|group| NamedToolbar::is_group_shown(app, group.id));
+    let contributed = shown.map(|group| (group.place, (group.items)(app)));
+    let groups = merge_groups(own, contributed, |item| matches!(item, ToolbarItem::Separator));
     groups.into_iter().flat_map(|group| group.into_iter().chain([ToolbarItem::Separator])).collect()
 }
 

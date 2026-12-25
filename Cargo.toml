@@ -6,6 +6,7 @@ members = [
     "apps/rustide-cli",
     "crates/rustide-automation",
     "build/xtask",
+    "crates/rustide-breakpoints",
     "crates/rustide-build",
     "crates/rustide-commands",
     "crates/rustide-containers-window",
@@ -14,6 +15,7 @@ members = [
     "crates/rustide-editor",
     "crates/rustide-editor-view",
     "crates/rustide-error-list-window",
+    "crates/rustide-exception-settings-window",
     "crates/rustide-find-in-files",
     "crates/rustide-git",
     "crates/rustide-host-protocol",
@@ -50,6 +52,8 @@ futures-channel = "0.3"
 # gpui is pinned to one git revision (AGENTS.md rule 4): the commit of its v0.3.0 release tag. Upgrade both crates together, in a change of their own (rule 34).
 gpui = { git = "https://github.com/zed-industries/gpui", rev = "531fd5df2f7fb9c6f8406f885c5254dfa5755ba9" }
 gpui_platform = { git = "https://github.com/zed-industries/gpui", rev = "531fd5df2f7fb9c6f8406f885c5254dfa5755ba9", features = ["font-kit", "wayland", "x11"] }
+# The version that gpui takes for the icons of windows; it brings the other formats itself.
+image = { version = "0.25", default-features = false, features = ["png"] }
 jiff = { version = "0.2", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
 md-5 = "0.10"
 notify = "9"
@@ -73,6 +77,7 @@ regex-syntax = "0.8.12"
 ropey = { version = "1.6", default-features = false, features = ["cr_lines", "simd"] }
 rustide = { path = "apps/rustide" }
 rustide-automation = { path = "crates/rustide-automation" }
+rustide-breakpoints = { path = "crates/rustide-breakpoints" }
 rustide-build = { path = "crates/rustide-build" }
 rustide-commands = { path = "crates/rustide-commands" }
 rustide-containers-window = { path = "crates/rustide-containers-window" }
@@ -81,6 +86,7 @@ rustide-debug-adapter = { path = "crates/rustide-debug-adapter" }
 rustide-editor = { path = "crates/rustide-editor" }
 rustide-editor-view = { path = "crates/rustide-editor-view" }
 rustide-error-list-window = { path = "crates/rustide-error-list-window" }
+rustide-exception-settings-window = { path = "crates/rustide-exception-settings-window" }
 rustide-find-in-files = { path = "crates/rustide-find-in-files" }
 rustide-git = { path = "crates/rustide-git" }
 rustide-host-protocol = { path = "crates/rustide-host-protocol" }
@@ -103,6 +109,7 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 rustls-native-certs = "0.8"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.11"
 streaming-iterator = "0.1"
 tempfile = "3"
 thiserror = "2"

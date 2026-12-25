@@ -1,8 +1,9 @@
 //! The columns of the Test Explorer's list and what stands in them (TESTEXP-021 to TESTEXP-024).
 
 use gpui::SharedString;
+use rustide_commands::CommandId;
 use rustide_theme::ThemeMetrics;
-use rustide_user_interface::{CellTone, ColumnListContent, ColumnWidth, ListCell, ListColumn};
+use rustide_user_interface::{ArrangedColumns, CellTone, ColumnArrangement, ColumnListContent, ColumnWidth, ListCell, ListColumn, Setting};
 
 use crate::{
     TestItem, TestState,
@@ -10,6 +11,28 @@ use crate::{
     test_progress::TestProgress,
     test_rows::TestRows,
 };
+
+/// How the user arranged the columns (TESTEXP-049).
+pub(crate) const COLUMNS_SETTING: Setting<ColumnArrangement> = Setting {
+    name: "test-explorer.columns",
+    default: ColumnArrangement::DEFAULT,
+    description: "The columns of the Test Explorer: their order and the widths of those that were dragged.",
+};
+
+/// The columns with the commands that arrange them as the mouse does (TESTEXP-113, LISTCOL-011).
+pub(crate) const ARRANGED_COLUMNS: ArrangedColumns = ArrangedColumns {
+    move_command: (CommandId::new("test.move-column"), "Move Test Explorer Column"),
+    width_command: (CommandId::new("test.set-column-width"), "Set Width of Test Explorer Column"),
+    setting: COLUMNS_SETTING,
+    tables: &[&[TEST, DURATION, TRAITS, MESSAGE]],
+    is_first_fixed: false,
+};
+
+/// The column with how long the tests ran.
+const DURATION: &str = "duration";
+
+/// The column with the traits of the tests.
+const TRAITS: &str = "traits";
 
 /// The column with the names of the groups and the tests.
 const TEST: &str = "test";
@@ -23,8 +46,8 @@ pub(crate) fn test_content(metrics: &ThemeMetrics) -> ColumnListContent<TestRows
     ColumnListContent {
         columns: vec![
             ListColumn { has_tooltip: true, ..column(TEST, "Test", ColumnWidth::Rest) },
-            column("duration", "Duration", ColumnWidth::Fixed(metrics.test_explorer_duration_width)),
-            column("traits", "Traits", ColumnWidth::Fixed(metrics.test_explorer_traits_width)),
+            column(DURATION, "Duration", ColumnWidth::Fixed(metrics.test_explorer_duration_width)),
+            column(TRAITS, "Traits", ColumnWidth::Fixed(metrics.test_explorer_traits_width)),
             ListColumn { has_tooltip: true, ..column(MESSAGE, "Error Message", ColumnWidth::Fixed(metrics.test_explorer_message_width)) },
         ],
         cells,

@@ -2,7 +2,8 @@
 
 Observed in: Visual Studio 2022 (version not recorded), Windows 10, Dark theme, 100% display scaling
 Observer: agent session, 2026-12-19, with a small console program of our own for .NET 8
-Sources: the observation, and ADR 0006 for what agents may do
+Sources: the observation; the operator's captures of 2026-12-24 (called "operator's capture" below); and ADR 0006 for what
+agents may do
 
 ## Summary
 
@@ -20,7 +21,7 @@ those of [running-and-stepping.md](running-and-stepping.md).
 - **BREAKPOINT-002** (stage 1) — **Toggle Breakpoint** (F9) does the same for the line of the caret (observed). With the
   caret in one of several statements of a line it sets it at that statement (inferred).
 - **BREAKPOINT-003** (stage 1) — **Where it goes**: at the first statement that begins on the line; on a line without
-  code at the next one below it, or nowhere if there is none (inferred).
+  code at the next one below it, or nowhere if there is none (inferred). BREAKPOINT-016 says what counts as a statement.
 - **BREAKPOINT-004** (stage 1) — It can be set and changed before, during and after a session (observed before and
   after), moves with the text (observed), and is kept for the solution over a restart, in the user's own file and not in
   the repository (inferred; decision for the place).
@@ -29,6 +30,30 @@ those of [running-and-stepping.md](running-and-stepping.md).
   all are disabled (inferred).
 - **BREAKPOINT-006** (stage 2) — **Undo** of the editor does not touch breakpoints (inferred); the Breakpoints window
   has an undo of its own (observed for its buttons).
+- **BREAKPOINT-016** (stage 1) — **What a breakpoint can stand at** (decision, except where marked): each place at which a
+  program can pause.
+  - A statement, from its first letter to its semicolon. Of one that holds others only its head: `if (…)`, `while (…)`,
+    `for (…)`, `foreach (…)`, `switch (…)`, `using (…)`, `lock (…)`, and of `do` the `while (…);` at its end.
+  - The opening and the closing brace of a block (operator's capture: a dot at the opening brace of a method).
+  - The expression behind `=>`, a field that gets a value, the value of a property, and the head of a constructor.
+  - Not a declaration without a value, a comment, a `using` directive, or the head of a method: from there it goes down to
+    the opening brace.
+
+  On a line inside a statement that began further up, the breakpoint goes to that statement. The frontend finds the
+  statements itself, on a background thread, so a click never waits for the language host. In a file of a language that
+  does not say where its statements are, no breakpoint can be set, and the status bar says so.
+- **BREAKPOINT-017** (stage 1) — **What is kept** (decision): for each of the last 100 solutions, the file, the place of the
+  statement and whether the breakpoint is on, in the file `breakpoints.json` beside the user's settings. A breakpoint set
+  while no solution is open goes along with the next one that is opened, and is not kept without one. When the solution
+  closes, its breakpoints go with it, and opening it again brings them back. A breakpoint stands where its text was when it
+  was last changed, saved or closed.
+- **BREAKPOINT-018** (stage 1) — **Edits** (decision). A breakpoint moves with the text before it, grows with text typed
+  inside its statement, and stays at the text that replaces its statement. When its statement is deleted and nothing takes
+  its place, it goes. Closing a document without saving moves its breakpoints back to where they are in the file. The debugged
+  program is still the one that was started, so an edit during a session tells the debugger nothing: a breakpoint keeps the
+  line it has in the program, and one that is set after an edit is told at the line which its statement had at the start.
+- **BREAKPOINT-019** (stage 1) — **One line, one pause** (decision). The debugger takes only a line and pauses at its first
+  statement. Several breakpoints of one line are told as one, and the program pauses for all of them there.
 
 ### Look
 
@@ -40,11 +65,16 @@ those of [running-and-stepping.md](running-and-stepping.md).
 - **BREAKPOINT-012** (stage 2) — **With a condition** the dot has a black plus sign (observed); **with an action** it is
   a diamond instead of a dot (observed together with a condition, with the plus sign).
 - **BREAKPOINT-013** (stage 1) — **Not bound**: during a session a breakpoint that no loaded code belongs to is drawn as
-  a ring with a small warning mark, and its tooltip says why (inferred).
+  a ring with a small warning mark (operator's capture), and its tooltip says why (inferred). The bar of BREAKPOINT-015
+  shows there too (operator's capture), with the reason as a line under the place (decision). Its statement has only the
+  thin gray border of a disabled one (decision; the capture shows no red fill).
 - **BREAKPOINT-014** (stage 1) — The scroll bar shows a small dark red mark for each (observed).
 - **BREAKPOINT-015** (stage 1) — **With the pointer on the dot**, after the usual delay, a small bar with the links
-  Settings and Disable shows below it, and under that the place, such as "Location: Program.cs, line 10 character 5"
-  (observed). The link Settings is stage 2.
+  Settings and Disable shows below it, and under that the place, such as "Location: Program.cs, line 10 character 5
+  ('Shop.Program.Main(string[] args)')", with the member that holds it (operator's capture). The link under the pointer is
+  underlined (operator's capture). The link Settings is stage 2 and red until then. On a disabled breakpoint the other link
+  reads Enable (decision). The bar stays while the pointer is on the dot or on the bar, and goes with the next key, press
+  or scroll (decision).
 
 ### Menu
 
@@ -57,9 +87,12 @@ those of [running-and-stepping.md](running-and-stepping.md).
   | Disable Breakpoint; Enable Breakpoint if disabled | ring and dot | Ctrl+F9 | 1 |
   | — Conditions... | | Alt+F9, C | 2 |
   | Actions... | | | 2 |
-  | Edit Labels... | | Alt+F9, L | 3 |
-  | — Add to Breakpoint Group ▸ | | | 3 |
+  | Edit labels... | | Alt+F9, L | 3 |
+  | — Add to Breakpoint Group ▸, with the row New breakpoint group... (operator's capture) | | | 3 |
   | — Export... | arrow | | 3 |
+
+  A right click on the margin beside a line without a breakpoint opens no menu until the menu of the empty margin is built
+  (decision).
 
 ### Settings of a breakpoint
 
@@ -108,6 +141,28 @@ those of [running-and-stepping.md](running-and-stepping.md).
 - **BREAKPOINT-052** (stage 1) — Setting a breakpoint needs no permission. One with a condition or message runs code of
   the program, which happens only in a session, so an agent needs **Run Programs** (BUILDBASE-054) to set or change such
   a one (decision).
+- **BREAKPOINT-053** (stage 1) — **Commands** (decision). `debug.toggle-breakpoint`, `debug.set-breakpoint`,
+  `debug.remove-breakpoint`, `debug.enable-breakpoint`, `debug.disable-breakpoint` and `debug.switch-breakpoint` (Ctrl+F9),
+  which disables them or enables them when all are disabled, take `file` and `line`, counted
+  from one, both or neither; with neither they act at the caret. The first two set a breakpoint as BREAKPOINT-003 says. The
+  others act on the breakpoints that begin on the line, and fail when there is none. Setting one where one is, or switching
+  one on that is on, changes nothing and is no failure. The statement is looked up after the command has returned; when the
+  line has none, or the file does not exist or cannot be read, the status bar says so. A line beyond the end of an open
+  document fails at once. No message names the file.
+- **BREAKPOINT-054** (stage 1) — **All of them** (decision). `debug.delete-all-breakpoints`, `debug.disable-all-breakpoints`
+  and `debug.enable-all-breakpoints` touch what the user has set in every file, so an agent needs **Run Programs**. When an
+  agent deletes all, the user is always asked, whatever the option says; an agent cannot answer the question, and the Yes of
+  the user deletes every breakpoint. For an agent the other two switch only the breakpoints in files that it may use, and the
+  answer says that others stay as they are, in the same words whether there are some or not.
+- **BREAKPOINT-055** (stage 1) — **Files of agents** (decision; AGENTS.md rule 63). An agent sets, changes and reads
+  breakpoints only in files that it may use. Any other file is refused in the same words, whether or not it exists or has a
+  breakpoint, also when a link leads there, and the state says nothing of the breakpoints that it leaves out.
+- **BREAKPOINT-056** (stage 1) — **The state** `debug.breakpoints` (decision) lists the breakpoints by file and place: file,
+  line and character counted from one, whether it is enabled, its binding (`none` without a session, `pending`, `bound` or
+  `notBound`) with the reason, and how often the program has paused there in this session.
+- **BREAKPOINT-057** (stage 1) — **Settings** (decision; OPTDEBUG-001). `debug.confirm-delete-all-breakpoints`, on at
+  first, is the option of BREAKPOINT-005. The breakpoints follow `debug.highlight-statements` too, as the next statement does
+  (OPTDEBUG-026): off, the statements have neither fill nor border, and the dots stay (observed 2026-12-23).
 
 ## Measurements
 

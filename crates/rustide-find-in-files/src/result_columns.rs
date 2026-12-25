@@ -3,8 +3,9 @@
 use std::{iter, ops::Range, path::Path};
 
 use gpui::SharedString;
+use rustide_commands::CommandId;
 use rustide_theme::ThemeMetrics;
-use rustide_user_interface::{ColumnArrangement, ColumnListContent, ColumnWidth, ListCell, ListColumn, Setting};
+use rustide_user_interface::{ArrangedColumns, ColumnArrangement, ColumnListContent, ColumnWidth, ListCell, ListColumn, Setting};
 
 use crate::{
     result_rows::{ResultRowContent, ResultRows},
@@ -16,10 +17,19 @@ use crate::{
 pub(crate) const COLUMNS_SETTING: Setting<ColumnArrangement> = Setting {
     name: "find-in-files.columns",
     default: ColumnArrangement::DEFAULT,
-    description: "The columns of the results of Find in Files: the hidden ones, the widths of those that were dragged, and whether the widths are locked.",
+    description: "The columns of the results of Find in Files: the hidden ones, their order, the widths of those that were dragged, and whether the widths are locked.",
 };
 
-/// The columns from left to right, each with its heading.
+/// The columns with the commands that arrange them as the mouse does (LISTCOL-011).
+pub(crate) const ARRANGED_COLUMNS: ArrangedColumns = ArrangedColumns {
+    move_command: (CommandId::new("find-in-files.move-column"), "Move Results Column"),
+    width_command: (CommandId::new("find-in-files.set-column-width"), "Set Width of Results Column"),
+    setting: COLUMNS_SETTING,
+    tables: &[&[CODE, FILE, LINE, COLUMN, PATH, EXTENSION]],
+    is_first_fixed: false,
+};
+
+/// The columns from left to right before the user moves one, each with its heading.
 pub(crate) const COLUMNS: [(&str, &str); 6] = [(CODE, "Code"), (FILE, "File"), (LINE, "Line"), (COLUMN, "Col"), (PATH, "Path"), (EXTENSION, "Extension")];
 
 /// The columns that are hidden until the user shows them (FINDFILES-074).

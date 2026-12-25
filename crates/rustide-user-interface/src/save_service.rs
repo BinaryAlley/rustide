@@ -5,8 +5,8 @@ use std::{collections::BTreeMap, fmt, path::PathBuf, rc::Rc};
 use gpui::{App, AppContext as _, Context, Entity, Global, SharedString, Subscription};
 
 use crate::{
-    DocumentEntry, DocumentWell, RegisteredToolWindow, SavableCheck, SelectedItems, SolutionService, ToolWindowId, ToolWindowSaving,
-    changed_files::changed_files, tool_window_in_use::ToolWindowInUse,
+    DocumentEntry, DocumentWell, RegisteredToolWindow, SavableCheck, SelectedItems, ToolWindowId, ToolWindowSaving, changed_files::changed_files,
+    tool_window_in_use::ToolWindowInUse,
 };
 
 /// The main window's save service, which registering a tool window finds.
@@ -17,19 +17,17 @@ impl Global for MainSaving {}
 /// What the save commands apply to: the selection of the tool window in use when its items can be saved, otherwise the
 /// active document (FILECMD-020).
 ///
-/// Its observers are told when the label or the enablement of a save command changes, not on every edit, so that the main
+/// Its observers are told when the label or the enablement of Save Selected Items changes, not on every edit, so that the main
 /// window draws its toolbar again exactly then (FILECMD-037).
 #[derive(Debug)]
 pub(crate) struct SaveService {
     /// The open documents.
     documents: Entity<DocumentWell>,
-    /// The open solution, which is enough for Save All to be enabled (FILECMD-031).
-    solution: Entity<SolutionService>,
     /// The tool windows whose selected items can be saved, by identifier.
     tool_windows: BTreeMap<ToolWindowId, SavingToolWindow>,
     /// What the observers were last told.
     shown: ShownSaving,
-    /// Follow the documents, the solution and the tool window in use.
+    /// Follow the documents and the tool window in use.
     _subscriptions: Vec<Subscription>,
 }
 
@@ -42,21 +40,13 @@ impl SaveService {
         app.try_global::<MainSaving>().map(|main| main.0.clone())
     }
 
-    /// Creates the service over `documents` and `solution`, and makes it the one tool windows register with.
-    pub(crate) fn create(app: &mut App, documents: &Entity<DocumentWell>, solution: &Entity<SolutionService>) -> Entity<Self> {
+    /// Creates the service over `documents`, and makes it the one tool windows register with.
+    pub(crate) fn create(app: &mut App, documents: &Entity<DocumentWell>) -> Entity<Self> {
         let service = app.new(|context: &mut Context<'_, Self>| {
-            let subscriptions = vec![
-                context.observe(documents, |this, _, context| this.refresh(context)),
-                context.observe(solution, |this, _, context| this.refresh(context)),
-                context.observe_global::<ToolWindowInUse>(Self::refresh),
-            ];
-            let mut created = Self {
-                documents: documents.clone(),
-                solution: solution.clone(),
-                tool_windows: BTreeMap::new(),
-                shown: ShownSaving::default(),
-                _subscriptions: subscriptions,
-            };
+            let subscriptions =
+                vec![context.observe(documents, |this, _, context| this.refresh(context)), context.observe_global::<ToolWindowInUse>(Self::refresh)];
+            let mut created =
+                Self { documents: documents.clone(), tool_windows: BTreeMap::new(), shown: ShownSaving::default(), _subscriptions: subscriptions };
             created.shown = created.current(context);
             created
         });
@@ -103,11 +93,6 @@ impl SaveService {
         )
     }
 
-    /// Returns whether Save All is enabled: a solution or a document is open (FILECMD-031).
-    pub(crate) fn can_save_all(&self, app: &App) -> bool {
-        self.documents.read(app).active().is_some() || self.solution.read(app).session().is_some()
-    }
-
     /// Returns the documents Save Selected Items writes: the changed ones among those it applies to (FILECMD-021,
     /// FILECMD-022, FILECMD-024).
     pub(crate) fn documents_to_save(&self, app: &App) -> Vec<DocumentEntry> {
@@ -135,7 +120,7 @@ impl SaveService {
 
     /// Returns what the toolbar shows of the save commands now.
     fn current(&self, app: &App) -> ShownSaving {
-        ShownSaving { label: self.label(app), can_save: self.can_save(app), can_save_all: self.can_save_all(app) }
+        ShownSaving { label: self.label(app), can_save: self.can_save(app) }
     }
 
     /// Tells the observers when what the toolbar shows of the save commands changed.
@@ -171,8 +156,6 @@ struct ShownSaving {
     label: SharedString,
     /// Whether Save Selected Items is enabled.
     can_save: bool,
-    /// Whether Save All is enabled.
-    can_save_all: bool,
 }
 
 /// Returns the ones of `documents` with unsaved changes, which are those that Save All writes (FILECMD-030).

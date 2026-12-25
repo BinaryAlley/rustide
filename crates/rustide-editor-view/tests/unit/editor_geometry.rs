@@ -4,8 +4,8 @@ use rustide_editor::{DisplayRow, EditorSettings, ZoomLevel};
 use rustide_theme::Theme;
 
 use crate::editor_geometry::{
-    EditorArea, EditorGeometry, InheritanceMarginPlace, horizontal_thumb, mark_top, row_thumb, rows_to_hold, scroll_for_thumb, to_count, to_float,
-    vertical_thumb,
+    EditorArea, EditorGeometry, InheritanceMarginPlace, columns_for_thumb, height_of_rows, horizontal_thumb, mark_top, row_thumb, rows_to_hold,
+    scroll_for_thumb, to_count, to_float, vertical_thumb,
 };
 
 /// The character width the tests use at 100%.
@@ -214,6 +214,25 @@ fn horizontal_thumb_when_there_is_room_should_show_which_columns_are_in_view() {
     assert!(smallest >= 8.0, "the thumb keeps a size that can be seen: {smallest}");
 }
 
+/// Covers EDITOR-137: the place that the thumb is dragged to says how far the text is scrolled, and no further than to an end of the bar.
+#[test]
+fn columns_for_thumb_when_given_a_thumb_position_should_invert_horizontal_thumb_and_stop_at_the_ends() {
+    // Arrange
+    let (left, _) = horizontal_thumb(100.0, 400.0, 100.0, 600.0);
+
+    // Act
+    let columns = columns_for_thumb(left, 400.0, 100.0, 600.0);
+    let before_the_bar = columns_for_thumb(-50.0, 400.0, 100.0, 600.0);
+    let past_the_bar = columns_for_thumb(5_000.0, 400.0, 100.0, 600.0);
+    let all_in_view = columns_for_thumb(50.0, 80.0, 100.0, 600.0);
+
+    // Assert
+    assert!((columns - 100.0).abs() < 0.5, "{columns}");
+    assert!(before_the_bar.abs() < f32::EPSILON, "{before_the_bar}");
+    assert!((past_the_bar - 300.0).abs() < 0.01, "the last column is the last one in view: {past_the_bar}");
+    assert!(all_in_view.abs() < f32::EPSILON, "a text that fits does not scroll: {all_in_view}");
+}
+
 #[test]
 fn row_thumb_when_the_track_is_short_or_the_list_is_scrolled_to_its_ends_should_stay_inside_the_track() {
     for track in TRACKS {
@@ -373,6 +392,21 @@ fn rows_to_hold_when_zoomed_in_should_take_fewer_rows() {
     // Assert
     assert!(zoomed < normal, "{zoomed} rows at 200% and {normal} at 100%");
     assert!(zoomed >= normal / 2);
+}
+
+/// Covers PEEK-027: the height that a number of rows has is held by as many rows, at every zoom.
+#[test]
+fn height_of_rows_when_held_by_rows_again_should_take_as_many() {
+    let metrics = Theme::dark().metrics;
+    for percent in 20..=400 {
+        for rows in [1, 7, 22, 99, 1_000] {
+            // Act
+            let height = height_of_rows(rows, &metrics, ZoomLevel::new(percent));
+
+            // Assert
+            assert_eq!(rows_to_hold(height, &metrics, ZoomLevel::new(percent)), rows, "at {percent}%: {height}");
+        }
+    }
 }
 
 #[test]

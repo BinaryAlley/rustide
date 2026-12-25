@@ -1,6 +1,6 @@
 //! The [`AdapterRequest`] type.
 
-use crate::{BreakpointLine, CallFrameId, DebuggedThreadId, LaunchRequest, SourceFile, VariableSetId};
+use crate::{BreakpointLine, CallFrameId, DebuggedThreadId, ExceptionBreaks, ExceptionFilterOption, LaunchRequest, SourceFile, VariableSetId};
 
 /// A request of the Debug Adapter Protocol that Rustide sends to the debugger, with its arguments.
 ///
@@ -99,6 +99,13 @@ pub enum AdapterRequest {
         /// Its breakpoints.
         breakpoints: Vec<BreakpointLine>,
     },
+    /// Says at which exceptions the program pauses. They take the place of all that the debugger was told before.
+    SetExceptionBreakpoints {
+        /// The debugger's names of the occasions at which it pauses at every type. Rustide names each occasion among the options instead.
+        filters: Vec<String>,
+        /// The occasions at which it pauses, each with its types.
+        filter_options: Vec<ExceptionFilterOption>,
+    },
     /// Ends the session.
     Disconnect {
         /// Whether the debugged program is ended too, instead of running on without the debugger.
@@ -124,6 +131,13 @@ impl AdapterRequest {
         }
     }
 
+    /// Returns the request that makes the debugger pause the program at the exceptions of `breaks`, in the names that the debugger has for the occasions.
+    pub fn set_exception_breakpoints(breaks: &ExceptionBreaks) -> Self {
+        let occasions = [("all", &breaks.thrown), ("user-unhandled", &breaks.unhandled_by_user)];
+        let filter_options = occasions.into_iter().filter_map(|(filter_id, selection)| ExceptionFilterOption::of(filter_id, selection)).collect();
+        Self::SetExceptionBreakpoints { filters: Vec::new(), filter_options }
+    }
+
     /// Returns the request's command, as the protocol names it.
     pub const fn command(&self) -> &'static str {
         match self {
@@ -141,6 +155,7 @@ impl AdapterRequest {
             Self::Scopes { .. } => "scopes",
             Self::Variables { .. } => "variables",
             Self::SetBreakpoints { .. } => "setBreakpoints",
+            Self::SetExceptionBreakpoints { .. } => "setExceptionBreakpoints",
             Self::Disconnect { .. } => "disconnect",
             Self::Cancel { .. } => "cancel",
         }

@@ -88,7 +88,7 @@ impl EditorView {
         window.focus(&self.focus_handle, context);
         self.take_keyboard(context);
         if event.button == MouseButton::Right {
-            Self::defer_open_menu(sticky_lines_menu(context), event.position, window, context);
+            Self::defer_open_context_menu(sticky_lines_menu(context), event.position, window, context);
             return;
         }
         let Some(offset) = self.offset_in_sticky_line(event.position) else { return };

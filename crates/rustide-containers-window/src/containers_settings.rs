@@ -5,6 +5,8 @@ use rustide_user_interface::{
     GroupPlace, OptionsEntry, OptionsHeading, OptionsItem, OptionsPage, OptionsSetting, RegistrationError, Setting, SettingsRegistry, register_options_page,
 };
 
+use crate::detail_columns::COLUMNS_SETTING;
+
 /// Whether Prune of containers asks first (CONTAINERS-065).
 pub(crate) const CONFIRM_PRUNING_CONTAINERS: Setting<bool> = Setting {
     name: "containers.confirm-before-pruning-containers",
@@ -47,7 +49,8 @@ pub(crate) const GROUP_BY_COMPOSE_PROJECT: Setting<bool> = Setting {
     description: "Whether the Containers window shows the containers of each Compose project in a group of their own.",
 };
 
-/// Registers the settings of the window and their page Container Tools > Containers Window.
+/// Registers the settings of the window and their page Container Tools > Containers Window. How the columns are arranged is on no page: the user changes it in
+/// the tables themselves (CONTAINERS-046).
 ///
 /// # Errors
 ///
@@ -58,6 +61,7 @@ pub(crate) fn register_containers_settings(app: &mut App) -> Result<(), Registra
         SettingsRegistry::register(app, setting).map_err(duplicate)?;
     }
     SettingsRegistry::register(app, &DISPLAY_STRING_FORMAT).map_err(duplicate)?;
+    SettingsRegistry::register(app, &COLUMNS_SETTING).map_err(duplicate)?;
     let entry = OptionsEntry {
         id: "container-tools.containers-window",
         name: "Containers Window",

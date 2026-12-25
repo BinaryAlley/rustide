@@ -1,9 +1,14 @@
 //! The Edit menu (MENUBAR-028 to MENUBAR-032) and its commands that do nothing yet.
 
+use std::rc::Rc;
+
 use gpui::App;
 use rustide_commands::{AgentAccess, Command, CommandError, CommandId, MenuItem, PermissionNeed};
 
-use crate::{CommandDispatcher, READ_THE_CLIPBOARD, REDO, REDO_LAST_GLOBAL_ACTION, UNDO, UNDO_LAST_GLOBAL_ACTION};
+use crate::{
+    CommandDispatcher, READ_THE_CLIPBOARD, REDO, REDO_LAST_GLOBAL_ACTION, SelectedKind, UNDO, UNDO_LAST_GLOBAL_ACTION, active_document,
+    menu_group::set_submenu_visibility,
+};
 
 /// One row of the Edit menu as written in the spec: a command, a submenu or a separator.
 #[derive(Debug, Clone, Copy)]
@@ -123,6 +128,13 @@ const EDIT: &[Row] = &[
     Run("edit.previous-method"),
 ];
 
+/// The commands whose rows are in the menu only while a document is active (MENUBAR-030).
+const ONLY_WITH_DOCUMENT: [&str; 6] =
+    ["edit.go-to-base", "edit.show-clipboard-history", "edit.duplicate", "edit.insert-file-as-text", "edit.next-method", "edit.previous-method"];
+
+/// The submenus that are in the menu only while a document is active (MENUBAR-030).
+const SUBMENUS_ONLY_WITH_DOCUMENT: [&str; 5] = ["Outlining", "Completion List", "Multiple Carets", "Refactor", "Repeated Edit Suggestions"];
+
 /// The rows of Edit > Go To (MENUBAR-031).
 const GO_TO: &[Row] = &[
     Run("edit.go-to-line"),
@@ -233,7 +245,7 @@ const MULTIPLE_CARETS: &[Row] = &[
 const REFACTOR: &[Row] =
     &[Run(RENAME), Line, Run("edit.encapsulate-field"), Run("edit.extract-interface"), Run("edit.remove-parameters"), Run("edit.reorder-parameters")];
 
-/// Registers the Edit menu's commands that do nothing yet.
+/// Registers the Edit menu's commands that do nothing yet, and leaves the rows about text out of the menu while no document is active (MENUBAR-030).
 ///
 /// # Errors
 ///
@@ -247,6 +259,19 @@ pub(crate) fn register_edit_menu_commands(app: &mut App) -> Result<(), CommandEr
         };
         let agent_access = agent_access(id);
         CommandDispatcher::register_placeholder(app, Command { shortcut, shortcut_context, icon, agent_access, ..Command::new(CommandId::new(id), label) })?;
+    }
+    for id in ONLY_WITH_DOCUMENT {
+        CommandDispatcher::set_visibility(app, CommandId::new(id), Rc::new(|listed_app| active_document(listed_app).is_some()));
+    }
+    // The text editor brings both commands. Projects are not copied, and they are removed from the solution rather than deleted.
+    CommandDispatcher::set_visibility(app, CommandId::new("edit.copy"), Rc::new(|listed_app| !SelectedKind::is_project_edited(listed_app)));
+    CommandDispatcher::set_label(
+        app,
+        CommandId::new("edit.delete"),
+        Rc::new(|named_app| if SelectedKind::is_project_edited(named_app) { "Remove".into() } else { "Delete".into() }),
+    );
+    for label in SUBMENUS_ONLY_WITH_DOCUMENT {
+        set_submenu_visibility(app, label, Rc::new(|listed_app| active_document(listed_app).is_some()));
     }
     Ok(())
 }

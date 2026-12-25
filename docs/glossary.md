@@ -124,12 +124,17 @@ this list (see `docs/technical/templates/RustConventions.md`).
   being saved, which an exit work can wait for.
 - **Document editor**: a kind of view that opens documents, chosen by the file a person opens.
 - **Tool window**: a dockable window such as the Solution Explorer.
+- **Floating panel**: a floating group of tool windows that is drawn inside the main window, where the desktop does not tell a
+  program the places of its windows (`FloatingPanels`). Elsewhere a floating group has a window of its own
+  (`FloatingToolWindow`). The **floating host** says which of the two it is (`FloatingHost`).
 - **Default place**: where a tool window is until the user moves it, and again after Reset Window Layout
   (`DefaultPlace`): docked at an edge of the main window or **below the documents**, or floating, and then closed until
   it is shown.
 - **Window layout**: where the tool windows and the main window are, kept from one run to the next (`WindowLayout`) in a file
   beside the settings (`WindowLayoutFile`). It has a **section** for each kind of thing it keeps. A tool window that stands in
   it and that nobody has registered is **absent**: it takes no room and comes back to its place when it exists again.
+- **Arrangement**: where all tool windows are, as one thing that can be switched. The **usual** one is in force until a
+  feature switches to one of its own, which has a name (`ToolWindowArrangement`), such as that of debugging sessions.
 - **Monitor**: a screen of the desktop with the part of it that windows can use (`Monitor`). Each counts in logical pixels of its
   own scaling, so a place is only known together with its monitor (`MonitorId`). A window is **reachable** when enough of its
   title bar can be seen to move it.
@@ -186,6 +191,11 @@ this list (see `docs/technical/templates/RustConventions.md`).
   separators.
 - **Group place**: the number that orders the groups of one menu, of the main toolbar or of one part of the status
   bar (`GroupPlace`); the shell's own groups stand at 100, 200, 300 and so on.
+- **Named toolbar**: a part of the toolbar row with a name, such as Standard or Debug, which the user shows and hides
+  (`NamedToolbar`). It is made up of toolbar groups; those that no other one names belong to Standard. Which are hidden
+  (`ShownToolbars`) is kept with the window layout.
+- **Selected kind**: what is selected in the tool window that the user works in, as far as the menus go by it: files,
+  projects or something else (`SelectedKind`).
 - **Status bar item**: a text, an icon or a progress bar in the status bar, beside its message, with an optional tooltip
   and an optional command that a click on it runs (`StatusBarItem`).
 - **Priority** of a status bar item: the number that says which items are **left out** first when the window is too narrow
@@ -412,6 +422,10 @@ this list (see `docs/technical/templates/RustConventions.md`).
   (`NextStatement`): the file, and the lines and columns at which the statement begins and ends, counted from one, the
   columns in UTF-16 code units. It is the place of the newest frame of the thread that paused. Its document is marked
   there while the program is paused.
+- **Elapsed time**: how long the program took from the step or Continue that the user asked for until the debugger had told
+  of the pause (`DebugSession::elapsed_time`). The work of the debugger is in it, so it is told as "at most".
+- **Mark words**: what a feature says beside the marks it has in a text (`MarkWords`): a **line note**, which stands small
+  and gray behind the end of the line and is no part of the text, and the tooltip of the marks' icon in the margin.
 - **Breakpoint line**, **breakpoint status**: a breakpoint of a source file as the debugger is told it (`BreakpointLine`),
   and what the debugger says about it (`BreakpointStatus`): its own identifier of it (`AdapterBreakpointId`), the line it
   is at, and whether it is **bound**, which means that code of the program belongs to it so that the program pauses
@@ -420,6 +434,13 @@ this list (see `docs/technical/templates/RustConventions.md`).
   was set on, and its binding (`BreakpointBinding`), which is what the debugger says about it: nothing yet, bound at a
   line, or not bound and why. A session knows the breakpoints of each source file from the moment they are set in it
   until it ends; which breakpoints the user has is kept elsewhere.
+- **Breakpoint**: a place in a source file at which the user wants a debugged program to pause (`Breakpoint`): the file, the
+  statement and whether it is on. The breakpoint service keeps all of them (`BreakpointService`), each as a listed
+  breakpoint with an identifier (`ListedBreakpoint`, `BreakpointId`).
+- **Pause place**: a place in a source text at which a program can pause, such as a statement or the brace of a block. The
+  structure provider of a language finds them, and a breakpoint stands at one.
+- **Indicator margin**: the strip at the left edge of the editor with the icons of marks, such as the dot of a breakpoint
+  (`IndicatorMargin`).
 - **Scope**, **variable set**: a scope is a group of variables that a frame of a paused program can see, such as its
   local variables (`VariableScope`). A variable set is the debugger's name for the variables of a scope or the members
   of a value (`VariableSetId`), by which they are asked for, in parts if there are many. A variable or member as the
@@ -428,6 +449,11 @@ this list (see `docs/technical/templates/RustConventions.md`).
 - **Thrown exception**: the exception that a thread of the debugged program is paused at, as the debugger describes it
   (`ThrownException`): a sentence about what happened, why the debugger paused for it (`ExceptionBreakMode`), and the
   exception object with its type, message, stack trace and the exception inside it (`ExceptionDetails`).
+- **Exception breaks**: at which exceptions the debugger pauses the program, beside the unhandled ones
+  (`ExceptionBreaks`): those where they are thrown, and those that leave the user's code and only other code handles. Each
+  is a selection of types (`ExceptionSelection`): none, all, only some, or all but some.
+- **Exception choices**: what the user set in Exception Settings, as far as it differs from the defaults
+  (`ExceptionChoices`), by **exception group**: the exceptions of one platform (`ExceptionGroup`).
 - **Pause reason**: why the debugged program paused (`PauseReason`): a step ended, a breakpoint, an exception, the user
   asked, or the program's first statement.
 - **Answer time limit**: how long a request to the debugger may wait for its answer before the debugger counts as not

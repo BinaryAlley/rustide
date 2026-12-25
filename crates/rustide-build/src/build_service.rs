@@ -29,8 +29,12 @@ use crate::{
     build_windows::{BuildWindows, SHOW_ERROR_LIST_ON_FAILURE, SHOW_OUTPUT_WINDOW_ON_START},
     configuration_service::{self, ConfigurationService},
     debug_menu::register_debug_menu,
+    debugger_options::register_debugger_settings,
+    debugger_options_page::register_debugger_page,
+    front_on_pause::register_front_on_pause,
     maximum_parallel_projects::MAXIMUM_PARALLEL_PROJECTS,
     next_statement_service::register_next_statement,
+    session_arrangement::follow_sessions,
     start_service::register_starts,
 };
 
@@ -543,7 +547,9 @@ struct Writers {
 ///
 /// It also adds the debug toolbar: the configuration and platform of the solution, its startup item, and Start Without Debugging, which builds the
 /// solution and then starts the startup project as `options` say, as a process that runs on by itself. While a program is paused under the debugger, the
-/// statement that it runs next is shown and marked in `documents`, and the state `debug.next-statement` tells where it is.
+/// statement that it runs next is shown and marked in `documents`, the state `debug.next-statement` tells where it is, and Rustide comes to the front when the
+/// program pauses, if the setting says so. The page Debugging > General of the options window has the options of a session.
+/// While there is a session, the tool windows of `docking` are in the arrangement `debugging`, which sessions have for themselves.
 ///
 /// A build brings the tool windows `output` and `error-list` of `docking` forward, and its text in the status bar runs `view.output` or `view.error-list`.
 /// Other features bring those; without them everything else works.
@@ -577,8 +583,12 @@ pub fn register_build(
         (chosen.program_starter(), chosen.debugger_connector())
     };
     let configuration = configuration_service::register_configuration(app, solution, &service, folder)?;
+    register_debugger_settings(app)?;
     register_starts(app, solution, &service, &configuration, starter, debugger)?;
     register_next_statement(app, documents)?;
+    follow_sessions(app, docking);
+    register_front_on_pause(app)?;
+    register_debugger_page(app)?;
     register_debug_menu(app)?;
     let finish = Rc::new(move |finish_app: &mut App| service.update(finish_app, BuildService::finish_builds));
     register_exit_work(app, ExitWork { name: SOURCE_NAME, limit: EXIT_PATIENCE, finish })

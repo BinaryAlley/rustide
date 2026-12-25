@@ -4,7 +4,8 @@ Observed in: Visual Studio 2022 (version not recorded), Windows, Dark theme as c
 Observer: agent session, 2026-12-17; revised by an agent session, 2026-12-18, from the capture of the options page and
 the operator's decision on the defaults (DOCK-033), and 2026-12-19, from an operator-provided capture of a floating
 "Find and Replace" window while it is dragged; revised by an agent session, 2026-12-24, from the observations of
-2026-12-23 that answer the open questions
+2026-12-23 that answer the open questions, and on the same day from the operator's report on KDE Plasma under Wayland
+(DOCK-070)
 Sources: operator-provided captures of the product (not kept in the repository);
 https://learn.microsoft.com/en-us/visualstudio/ide/default-keyboard-shortcuts-in-visual-studio;
 https://learn.microsoft.com/en-us/visualstudio/ide/customizing-window-layouts-in-visual-studio (page dated
@@ -15,7 +16,8 @@ https://learn.microsoft.com/en-us/visualstudio/extensibility/ux-guidelines/appli
 ## Summary
 
 Tool windows such as Solution Explorer live in panes around the document area. They can be docked to a side, grouped
-as tabs, floated as separate windows, docked as a tab among the documents, or auto-hidden to a tab on the window edge.
+as tabs, floated as separate windows (or, where the desktop keeps the places of windows to itself, as panels inside the
+main window, DOCK-070), docked as a tab among the documents, or auto-hidden to a tab on the window edge.
 A user drags a tool window by its title bar and drops it on a dock guide to move it, or uses the window position menu
 on its title bar. A closed tool window comes back from the View menu ([menu-bar.md](menu-bar.md), MENUBAR-026). This
 spec records what the captures and the public documentation show: the docked and floating title bars, the tab strip
@@ -32,8 +34,9 @@ questions.
   space (a grip pattern), and three buttons: the window position menu (a small downward-pointing filled triangle), a
   pin that switches auto-hide, and close (a cross). The pin shows the state (operator, 2026-12-19): **upright while the
   window is docked**, and **lying on its side while it is auto-hidden** and only slid into view (DOCK-034).
-- **DOCK-003** — The active tool window's title bar has a two-pixel accent-colored line along its top edge. Only the
-  active tool window has it (DOCK-018).
+- **DOCK-003** — The active tool window's title bar has the grip dots and its title in near-white (DOCK-018). *Revised
+  (operator, 2026-12-24):* it has no accent-colored line along its top edge, as the product has; the border of the pane
+  is all there is. The room of the line, two pixels, stays empty.
 - **DOCK-004** — Shift+Esc closes the active tool window, and Alt+- (Alt and minus) opens its window position menu
   (public documentation). Alt+F7 moves between tool windows (public documentation).
 
@@ -46,8 +49,8 @@ questions.
   (operator capture, 2026-12-21). A 1 px line in the pane border color runs over the top of every unselected tab and
   continues to the right edge past the last tab (operator capture, 2026-12-21).
 - **DOCK-006** — The selected tab is a proper tab header joined to the pane's content: there is no line at its top, and
-  it is outlined by 1 px lines along its left and right sides and its bottom in the pane border color, also when it is
-  the first tab (operator capture, 2026-12-21). Unselected tabs sit below the one-pixel line that separates them from
+  it is outlined by 1 px lines along its left and right sides in the pane border color, also when it is the first tab
+  (operator capture, 2026-12-21). The line along its bottom has the accent color (DOCK-073). Unselected tabs sit below the one-pixel line that separates them from
   the content. A docked pane with a tab strip has no bottom border of its own below the tabs: there is no horizontal
   line under the unselected tabs, only the selected tab's bottom line, and the pane's left and right borders end at the
   top of the strip, so no side lines run beside the tabs (operator capture, 2026-12-21).
@@ -56,9 +59,12 @@ questions.
 
 ### Floating tool window
 
-- **DOCK-009** — A floating tool window is its own window with a one-pixel accent-colored border on all sides.
+- **DOCK-009** — A floating tool window is its own window with a one-pixel accent-colored border on all sides. Under
+  Wayland it is a panel with the same border inside the main window (DOCK-070).
 - **DOCK-010** — Its title bar shows the title, the dot grip pattern, and three buttons: the window position menu
-  (downward triangle), maximize (a square with a thick top edge), and close (a cross). It has no pin.
+  (downward triangle), maximize (a square with a thick top edge), and close (a cross). It has no pin. Where floating
+  groups are panels, one more button at the left of maximize makes the panel a window of the desktop, or that window a
+  panel again (DOCK-071).
 - **DOCK-011** — Below the title bar, a floating Solution Explorer shows the same toolbar, search box and tree as when
   docked.
 
@@ -121,9 +127,28 @@ questions.
 
 ### Inactive title bar and splitters
 
-- **DOCK-018** — A docked tool window that is not the active one has no accent line and no grip dots on its title
+- **DOCK-018** — A docked tool window that is not the active one has no grip dots on its title
   bar: only its title, in a dimmer gray, and its three buttons. The pane's top border is the ordinary border color.
   This is the same observation as MAINWIN-021 (main window capture, with the keyboard focus in a document).
+- **DOCK-072** — **Which tool window is the active one** (reported by the operator 2026-12-24: at the bottom, nothing
+  showed which window was the active one; decision, except where a source is named). It is the tool window that the user
+  works in, wherever it is: docked, slid into view or floating. The look of the document tabs and the navigation history
+  go by the same.
+  - The user goes to it with a click on its tab, with either mouse button on its title bar or anywhere in its content,
+    also on a control that has the keyboard focus for itself or keeps the press to itself, or with a command or a menu
+    row that shows it. The right button does so before its menu opens. A button of a toolbar that leaves the keyboard
+    focus where it is (SETOOL-018) leaves this as it is too (decision).
+  - It stays the active one while a menu, a list or a drop-down is open that gives the focus back (observed for the menus
+    of the menu bar, DOCK-061).
+  - At most one tool window is active, in all windows of Rustide together, and none while the user works in a document.
+  - Its tab in a tab group shows nothing of that: only the title bar changes (observed, answer 13). Which tab is the
+    selected one is DOCK-073.
+- **DOCK-073** — **Which of the tabs is shown** (asked for by the operator, 2026-12-24; in the captures all lines are
+  gray). The line of a tab has the accent color (THEMEDARK-003) instead of gray while its window is the one in view:
+  - of the names on the edge of the main window (DOCK-012), the bar of the window that is slid into view, until it slides
+    back; so at most one bar has it;
+  - in the tab strip of a pane (DOCK-006), the line under the selected tab, two pixels thick,
+    whether or not the user works in that window (decision).
 - **DOCK-019** — Between a tool window pane and its neighbor (the document well or another pane) is a 6 px gap of
   frame background, the splitter (MAINWIN-018). The user resizes the two by dragging it, as the splitter beside a window
   slid into view (DOCK-060). *Revised (2026-12-24, observed, answer 9; before, the panes followed the pointer, the
@@ -151,7 +176,8 @@ questions.
   ([context-menu.md](context-menu.md)). (Published documentation screenshot, Dark theme.)
 - **DOCK-021** — For a docked tool window, the window position menu holds, in this order and with no separators:
   "Float"; "Dock", disabled because the window is already docked; "Dock as Tabbed Document"; "Auto Hide"; "Close",
-  with a cross icon and the shortcut "Shift+Esc". Only Close has an icon. (Published documentation screenshot.)
+  with a cross icon and the shortcut "Shift+Esc". Only Close has an icon. (Published documentation screenshot.) Where
+  floating groups are panels, "Undock to Window" or "Return to Main Window" follows "Dock" (DOCK-071).
 - **DOCK-022** — Right-clicking a tool window's title bar, or its tab in a tab group, opens a menu with that window's
   docking, floating and hiding commands (public documentation). That it is the same menu as DOCK-021 is inferred.
   Alt+- opens the window position menu from the keyboard (DOCK-004).
@@ -208,7 +234,8 @@ questions.
   the main window.
 - **DOCK-031** — By default a floating tool window belongs to the main window: it is minimized with it, stays in
   front of it while the IDE is active, and has no taskbar button of its own (public documentation). A floating window
-  may be moved to another monitor (public documentation).
+  may be moved to another monitor (public documentation). Under Wayland it cannot leave the main window (DOCK-070),
+  unless the user makes it a window of the desktop, which then has a taskbar button (DOCK-071).
 - **DOCK-055** — **Dragging a floating window** by its title bar (DOCK-026, observed for the guides) (decision, 2026-12-19,
   except where marked):
   - The system moves the window, so that it feels as every other window does and goes to screen edges and other monitors
@@ -221,8 +248,74 @@ questions.
   - While another window covers the main window under the pointer, no guides show and nothing docks. A tab that was closed
     in the floating window stays closed when the window docks.
   - A floating window is not docked into another floating one yet.
-  - Where the desktop does not tell a program where its windows and the pointer are, as under Wayland, no guides show.
-    The window position menu (DOCK-021) and Ctrl + double-click (DOCK-029) do the same there.
+  - Where the system does not tell a program how its windows are moved, no guides show. The window position menu (DOCK-021)
+    and Ctrl + double-click (DOCK-029) do the same there. *Revised (reported by the operator 2026-12-24; before, this was
+    said of Wayland, too):* under Wayland floating windows are inside the main window, and the guides show (DOCK-070).
+- **DOCK-070** — **Floating inside the main window.** *Revised (reported by the operator 2026-12-24: under KDE Plasma with
+  Wayland an undocked tool window had a taskbar entry and the title bar of the desktop, showed no guides and could not be
+  docked again by dragging).* Where the desktop does not tell a program the places of its windows, as under Wayland, a
+  floating group is a **panel inside the main window** instead of a window of the desktop. Everywhere else, floating windows
+  are windows of their own as described above. Which of the two it is at first follows from the desktop alone and is no
+  option (decision, with all that follows); the user can make a single panel a window of the desktop (DOCK-071):
+  - **What it is.** The panel has its own title bar with the buttons of DOCK-010, the border of DOCK-009 and the tabs of
+    DOCK-028. The desktop knows nothing of it: it has no taskbar entry and no other frame. Every command does the same as
+    for a floating window, and the focus, the shortcuts, Esc and the window position menu work as in a docked one.
+  - **Where it lies.** Above everything that belongs to the main window itself: the menu bar, the toolbars, the documents,
+    the docked tool windows, the one that is slid into view, and the status bar. Menus, lists, tooltips, dialogs and the
+    dock guides lie above it. What is below a panel gets no press and no turn of the wheel there.
+  - **Several panels.** The one that was shown or pressed last lies in front. A panel that comes forward by itself (BUILD-050)
+    goes in front of the others, but not of the one that the user works in. The order is kept with the layout.
+  - **Moving.** The title bar moves it from the fifth pixel on, as in DOCK-026. The guides and the drop preview of DOCK-013 to
+    DOCK-016 show meanwhile, and DOCK-055 holds for what a drop, Ctrl and Esc do. Other panels under the pointer change
+    nothing: the guides are those of the pane below them. A docked window that is dropped away from every target
+    (DOCK-043, DOCK-063) becomes a panel there. A panel is not docked into another one yet, as in DOCK-055.
+  - **Resizing.** Its four borders and four corners resize it, and it follows the pointer. Esc gives it its former size back.
+    It is at least as high as its title bar with the border lines and at least 100 px wide.
+  - **It stays within reach.** The whole title bar is always inside the main window, and the panel is never shown larger than
+    the main window; the lower part of a panel can be outside. In a smaller main window it moves inward and shrinks as far as
+    needed. Its own place and size do not change by that, and it is back at them as soon as there is room.
+  - **It cannot leave the main window**, so it cannot stand on another monitor either. This is the price of being able to
+    dock it by dragging. For another monitor, "Undock to Window" makes it a window (DOCK-071).
+  - **Places** count in logical pixels from the upper left corner of the main window. `window.float` takes them so, and
+    refuses a `monitor`. The command `window.place-floating-tool-window` moves and resizes a panel: `x`, `y`, `width` and
+    `height`, each as it is when left out. Agents can run it too, as it changes nothing but a place on the screen. Where
+    floating windows are windows of the desktop, it refuses and says so. The state `shell.docking` says as `floatingIn`
+    whether floating groups are in the `main-window` or in their `own-windows`.
+  - **Layouts** are kept as DOCK-049 says. One that was stored where floating windows are windows of the desktop, or by an
+    older version, opens with its panels inside the main window, moved inward as above.
+- **DOCK-071** — **A panel as a window of the desktop** (asked for by the operator, 2026-12-24; the details are decisions).
+  Where floating groups are panels (DOCK-070), the user can make one a window of the desktop and back, for example to put
+  it on a second screen. Where floating groups are windows of the desktop anyway, nothing of this is there.
+  - **There.** The title bar of a panel has a button "Undock to Window" at the left of Maximize. It makes the whole group,
+    with its tabs, a window of the desktop. The window position menu has the same row after "Dock", also for a docked or
+    hidden tool window, which then goes straight to a window of its own, without the other tabs of its group, as with Float.
+    A tool window that is dropped away from every target, or floated, is a panel as before.
+  - **Back.** In that window the button and the row are called "Return to Main Window". They make the group a panel again,
+    at the place and the size that it last had as a panel; a group that never was one gets the place that Float gives.
+    "Dock" and docking at an edge work from the window directly.
+  - **A proper window.** It has an entry in the taskbar with the title of the tool window in view. It is not kept above the
+    main window, can go to another screen, and is moved, maximized, minimized and tiled by the desktop. The smallest size
+    is that of a panel. Its title bar is Rustide's own, with the buttons of DOCK-010, and its border is that of DOCK-009;
+    the title bar moves it, its four borders and corners resize it, and Maximize maximizes it and gives it its former size
+    back. Rustide asks the desktop for no frame. A desktop that draws one all the same shows two title bars; both move the
+    window then, and the frame of the desktop resizes it.
+  - **No docking by dragging.** The desktop does not tell where the window is, so no guides show while it is dragged. The
+    tooltip of "Return to Main Window" says that the group can be docked by dragging again afterwards.
+  - **Focus.** The focus and the text field in use go with the group, both ways. A command that shows a tool window in such
+    a window brings that window forward, as far as the desktop allows it.
+  - **Closing.** Closing the window from the desktop closes all tool windows in it, which their commands open again in a
+    window. Nothing closes while a dialog waits for an answer. Closing the main window ends Rustide with all its windows.
+  - **Kept** with the layout (DOCK-049) are that the group is a window, its size, and the place it had as a panel. After a
+    restart it is a window again, where the desktop puts it. The size while it is maximized is not kept. A layout from an
+    older version has panels only. A desktop where floating groups are windows anyway does not use this, but keeps it.
+    Reset Window Layout forgets it.
+  - **Arrangements** (DOCK-064) keep it, too. A window that both arrangements have with the same tool windows stays open,
+    at its place and size, without closing and opening again. A panel in one that is a window in the other changes.
+  - **Commands.** `window.undock-to-window` and `window.return-to-main-window` take a `toolWindow`, or act on the one in use,
+    as `window.float` does. Agents can run both. Each refuses with the reason where it has nothing to do: where floating
+    groups are windows anyway, and for a group that is a window, or is none, already. `window.place-floating-tool-window`
+    refuses for such a window. The state `shell.docking` says for each floating group as `shownIn` whether it is a panel in
+    the `main-window` or in its `own-window`, and gives the size of the latter as `windowSize`.
 
 ### Auto-hide
 
@@ -345,7 +438,9 @@ questions.
   or smaller, opens on the nearest monitor and shrinks to fit. Its stored place stays until the user moves it, so it is
   back once the monitor is. A title bar can be reached when its whole height and at least 64 px of its width are in the
   part of one monitor that windows can use; otherwise the window moves the shortest way until it is wholly inside the
-  nearest monitor (decision, 2026-12-20). Where the desktop does not let a program choose places, as on Wayland, only sizes are kept.
+  nearest monitor (decision, 2026-12-20). Where the desktop does not let a program choose places, as on Wayland, only the
+  size of the main window is kept; floating tool windows are inside it there and keep their places, too (DOCK-070; *revised,
+  reported by the operator 2026-12-24*). Of a panel that the user made a window, the size of the window is kept as well (DOCK-071).
 - **DOCK-052** — **Files that do not fit** (decision). A damaged or impossible layout is set aside, and Rustide starts
   with the default one. A file of a newer version of Rustide is neither used nor changed nor set aside. If the layout
   cannot be read or written, Rustide goes on with the one in memory. Each of these is logged once. Impossible is a window
@@ -365,13 +460,33 @@ questions.
   (MAINWIN-019). It also forgets the last docked places and the places of windows that no longer exist, and no window is
   hidden afterwards because it is new (decision, 2026-12-20). It is kept like any other change, does not ask first, and leaves the main window and dialogs as they are
   (decision).
+- **DOCK-064** — **Several arrangements** (decision, 2026-12-24). A feature can switch to an arrangement of tool windows of
+  its own, known by a name, and back again, as a debugging session does (DEBUGRUN-003). One arrangement is in force at a
+  time; without such a feature it is the usual one.
+  - An arrangement is where the tool windows are: which are open, docked, floating, tabs of one group or hidden at an
+    edge, their sizes, the selected tab of each group, and the shares of the splitters. Documents, their tabs and groups,
+    and the toolbars are no part of it and stay as they are.
+  - The first time, an arrangement begins as a copy of the one in force, with the windows open that the feature names.
+    What the user changes while it is in force changes no other one, and it is there again the next time.
+  - Reset Window Layout (DOCK-036) puts back only the arrangement in force. One of a feature then has the default layout
+    with the windows open that the feature names.
+  - The focus, and the text field in use, stay in a tool window that is open in both arrangements. It comes into view if
+    another tab was selected there or it is hidden at an edge, since nobody can work in what is not seen. If it is not
+    open in the other one, the focus goes to the active document (DOCK-044). A user who works in a document stays there.
+  - A floating window that both arrangements have at the same place stays as it is, without closing and opening again.
+  - A drag of a tool window or a splitter ends without a change, and an open window position menu closes, because what they
+    act on may be gone. Other lists and menus stay open.
+  - Every arrangement is kept with the window layout (DOCK-049 to DOCK-054, ADR 0008). Rustide always starts with the usual
+    one, also when it was closed while another one was in force.
+  - The state `shell.docking` names the arrangement in force as `arrangement`, which is empty for the usual one.
 - **DOCK-037** — **The Window menu** (observed 2026-12-23, answer 15) has these groups of rows, from top to bottom, with
   a separator between them. What it holds depends on where the user works when it opens:
   1. "New Window"; "Split", or "Remove Split" while the editor is split (SPLIT-004, SPLIT-018). The user works in a tool
      window, or no document is open: both cannot be chosen;
   2. the rows that move the window:
      - in a tool window: "Float", "Dock", "Dock as Tabbed Document", "Auto Hide" and "Close" with "Shift+Esc". They act on
-       that window and can be chosen as in its window position menu (DOCK-021);
+       that window and can be chosen as in its window position menu (DOCK-021). Where that menu has the row of DOCK-071,
+       this one has it at the same place;
      - in a document: "Float"; "Dock" and "Auto Hide", which cannot be chosen;
      - in neither: "Float", "Dock", "Auto Hide" and "Close", none of which can be chosen;
   3. "Pin Tab", which can be chosen in a document only (DOCWELL-011), and there also the submenu "Set Tab Color";

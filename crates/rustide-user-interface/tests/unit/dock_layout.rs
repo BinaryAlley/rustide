@@ -3,8 +3,8 @@
 use std::collections::BTreeMap;
 
 use crate::{
-    DefaultPlace, DockLayout, DockNode, DockSide, DockTarget, DockingError, FloatingBounds, GroupId, GroupPlace, GroupPosition, MonitorId, SplitAxis,
-    ToolWindowId, stored_tool_windows::StoredToolWindows,
+    DefaultPlace, DockLayout, DockNode, DockSide, DockTarget, DockingError, FloatingBounds, FloatingWindowSize, GroupId, GroupPlace, GroupPosition, MonitorId,
+    SplitAxis, ToolWindowId, stored_tool_windows::StoredToolWindows,
 };
 
 /// A tool window the tests dock.
@@ -1033,6 +1033,121 @@ fn toggle_auto_hide_when_a_new_window_was_hidden_should_give_it_the_usual_share(
     let share = split.children.first().map(|child| child.weight / total);
     assert_eq!(pinned, Ok(()));
     assert!(share.is_some_and(|part| (part - 0.25).abs() < 0.001), "{share:?}");
+}
+
+/// Covers DOCK-064 with DOCK-046: a window that a feature names opens where it was, or at its default place, and what could be seen can still be seen.
+#[test]
+fn show_behind_when_a_window_is_opened_should_leave_the_tab_in_view_as_it_is() {
+    for is_known in [true, false] {
+        // Arrange
+        let mut layout = DockLayout::new(0.25);
+        layout.add(EXPLORER, below(1));
+        layout.add(PROPERTIES, below(2));
+        layout.select(PROPERTIES);
+        if is_known {
+            layout.add(OUTPUT, below(3));
+            layout.close(OUTPUT).expect("the window is there");
+            layout.select(PROPERTIES);
+        }
+
+        // Act
+        layout.show_behind(OUTPUT, below(3));
+
+        // Assert
+        let group = layout.group_of(OUTPUT).expect("the window is there");
+        assert_eq!((layout.open_windows(group), layout.shown_window(group)), (vec![EXPLORER, PROPERTIES, OUTPUT], Some(PROPERTIES)), "known: {is_known}");
+    }
+}
+
+/// Covers DOCK-064: no group of one layout is taken for one of another. Only a floating group that both have at the same place keeps the number that it has in
+/// the other one, because its window stays. What refers to a group goes on doing so.
+#[test]
+fn renumber_after_when_the_layouts_differ_should_share_only_the_number_of_a_floating_group_at_the_same_place() {
+    let places = [("the same", BOUNDS, true), ("another one", FloatingBounds { x: 5.0, ..BOUNDS }, false)];
+    for (case, bounds, is_shared) in places {
+        // Arrange
+        let mut before = DockLayout::new(0.25);
+        before.add(OUTPUT, DockSide::Bottom);
+        before.add(EXPLORER, DockSide::Right);
+        before.float(EXPLORER, BOUNDS).expect("the window is there");
+        let mut layout = DockLayout::new(0.25);
+        layout.add(EXPLORER, DockSide::Left);
+        layout.add(PROPERTIES, DefaultPlace::TabAfter(EXPLORER));
+        layout.add(OUTPUT, DockSide::Bottom);
+        layout.float(EXPLORER, bounds).expect("the window is there");
+        let original = layout.clone();
+
+        // Act
+        layout.renumber_after(&before);
+
+        // Assert
+        let numbers = |of: &DockLayout| [EXPLORER, OUTPUT, PROPERTIES].map(|id| group_number(of, id));
+        let shared = numbers(&layout).iter().flatten().filter(|number| numbers(&before).contains(&Some(**number))).copied().collect::<Vec<_>>();
+        let expected: Vec<GroupId> = group_number(&before, EXPLORER).into_iter().filter(|_| is_shared).collect();
+        assert_eq!(shared, expected, "{case}");
+        assert_eq!(StoredToolWindows::of(&layout, true), StoredToolWindows::of(&original, true), "{case}: only the numbers are others");
+        layout.dock_back(EXPLORER, DockSide::Right).expect("the window is there");
+        assert_eq!(group_number(&layout, EXPLORER), group_number(&layout, PROPERTIES), "{case}: it goes back to the group that it left");
+        layout.show(SEARCH, DockSide::Top);
+        let new = group_number(&layout, SEARCH);
+        assert!(!numbers(&layout).contains(&new) && !numbers(&before).contains(&new), "{case}: a new group has a new number");
+    }
+}
+
+/// Covers DOCK-071 with DOCK-064: inside the main window, a window of the desktop with the same tool windows is the same wherever its panel was, and has the
+/// size that it has now. A panel is never the same as a window, and a window with other tabs is another one.
+#[test]
+fn renumber_beside_panels_when_groups_are_windows_should_share_the_number_of_a_window_with_the_same_tabs() {
+    let [small, large] = [(300.0, 200.0), (640.0, 480.0)].map(|(width, height)| Some(FloatingWindowSize { width, height }));
+    let elsewhere = FloatingBounds { x: 5.0, ..BOUNDS };
+    let cases = [
+        ("two windows", large, small, elsewhere, None, true, large),
+        ("two panels at one place", None, None, BOUNDS, None, true, None),
+        ("two panels elsewhere", None, None, elsewhere, None, false, None),
+        ("a window and a panel", large, None, BOUNDS, None, false, None),
+        ("a panel and a window", None, small, BOUNDS, None, false, small),
+        ("a window with one more tab", large, small, BOUNDS, Some(OUTPUT), false, small),
+    ];
+    for (case, before_size, size, bounds, tab, is_shared, expected) in cases {
+        // Arrange
+        let floating_layout = |place, window_size| {
+            let mut layout = DockLayout::new(0.25);
+            layout.add(OUTPUT, DockSide::Bottom);
+            layout.add(EXPLORER, DockSide::Right);
+            layout.float(EXPLORER, place).expect("the window is there");
+            let group = group_number(&layout, EXPLORER).expect("the window floats");
+            layout.set_window_size(group, window_size).expect("the group floats");
+            layout
+        };
+        let before = floating_layout(BOUNDS, before_size);
+        let mut layout = floating_layout(bounds, size);
+        if let Some(id) = tab {
+            let group = group_number(&layout, EXPLORER).expect("the window floats");
+            layout.dock(id, DockTarget::Group { group, position: GroupPosition::Center }).expect("the group exists");
+        }
+
+        // Act
+        layout.renumber_beside_panels(&before);
+
+        // Assert
+        assert_eq!(group_number(&layout, EXPLORER) == group_number(&before, EXPLORER), is_shared, "{case}");
+        assert_eq!(layout.floating().first().map(|floating| floating.window_size), Some(expected), "{case}");
+    }
+}
+
+/// Covers DOCK-071: only a floating group can be a window.
+#[test]
+fn set_window_size_when_the_group_does_not_float_should_return_unknown_group() {
+    // Arrange
+    let mut layout = DockLayout::new(0.25);
+    layout.add(EXPLORER, DockSide::Right);
+    let group = group_number(&layout, EXPLORER).expect("the window is there");
+
+    // Act
+    let result = layout.set_window_size(group, None);
+
+    // Assert
+    assert_eq!(result, Err(DockingError::UnknownGroup { group: group.0 }));
 }
 
 /// Covers DOCK-050: the tabs of windows that do not exist go where their group goes, and do not count as tabs meanwhile. The

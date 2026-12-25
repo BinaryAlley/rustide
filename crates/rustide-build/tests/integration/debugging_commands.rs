@@ -24,7 +24,7 @@ const START_WITHOUT_DEBUGGING: &str = "debug.start-without-debugging";
 const SELECT_STARTUP_ITEM: &str = "debug.select-startup-item";
 
 /// Whether each of [`SESSION_COMMANDS`] is enabled without a session.
-const ENABLED_WITHOUT_A_SESSION: [bool; 7] = [true, false, false, false, true, false, false];
+const ENABLED_WITHOUT_A_SESSION: [bool; 7] = [true, false, false, false, true, true, false];
 
 /// Whether each of [`SESSION_COMMANDS`] is enabled in each state of a session, as the table of DEBUGRUN-075 says. The states are named as the state
 /// `debug.session` names them.
@@ -285,6 +285,58 @@ fn step_into_when_there_is_no_session_should_start_one_that_pauses_at_the_first_
     assert_eq!((session.get("pauseReason"), session.get("pausedThread")), (Some(&json!("entry")), Some(&json!(MAIN_THREAD))));
     let start = debugging.newest_start();
     assert_eq!((start.get("withDebugger"), start.get("state"), start.get("name")), (Some(&json!(true)), Some(&json!("running")), Some(&json!("Zeta"))));
+}
+
+/// Covers DEBUGRUN-021, DEBUGRUN-075 and DEBUGRUN-076: without a session, Step Over does what Step Into does. It builds and starts the startup item, returns
+/// the number of the start, and the program pauses at its first statement and stays there: the debugger is asked for no step.
+#[test]
+fn step_over_when_there_is_no_session_should_start_one_that_pauses_at_the_first_statement() {
+    // Arrange
+    let debugging = DebuggingShell::new().expect("the shell can be set up");
+
+    // Act
+    let (outcome, program) = debugging.start_with(STEP_OVER).expect("the session starts");
+    let has_paused = debugging.wait_for_pause(1);
+    debugging.shell.settle();
+
+    // Assert
+    assert_eq!(outcome, CommandOutcome::Started { operation: 1 });
+    assert!(has_paused, "the program does not pause: {}", debugging.session());
+    let session = debugging.session();
+    let told = ["state", "pauseCount", "startNumber", "pauseReason", "pausedThread"].map(|name| session.get(name).cloned().unwrap_or_default());
+    assert_eq!(told, [json!("paused"), json!(1), json!(1), json!("entry"), json!(MAIN_THREAD)]);
+    assert!(launch_of(&program).is_some_and(|launch| launch.should_stop_at_entry), "{program:?}");
+    assert_eq!(asked_of_debugger(Some(&program)), [], "the debugger was asked for more than the start");
+}
+
+/// Covers DEBUGRUN-021 and DEBUGRUN-075, with STARTBAR-006 and STARTBAR-014: without a session, Step Over is enabled exactly when Step Into is. With a startup
+/// project that builds no program it fails, says why, and builds nothing.
+#[test]
+fn step_over_when_there_is_no_session_should_have_the_conditions_of_step_into() {
+    // Arrange
+    let debugging = DebuggingShell::new().expect("the shell can be set up");
+    let shell = &debugging.shell;
+    let enabled = || [STEP_INTO, STEP_OVER].map(|id| shell.is_enabled(id));
+
+    // Act
+    let at_rest = enabled();
+    let mut build = shell.start_build().expect("the build starts");
+    let while_a_build_runs = enabled();
+    build.send_response(BuildOutcome::Succeeded, [1, 0, 2, 0]).expect("the engine reads");
+    let build_end = shell.wait_for_end();
+    choose_startup_project(&debugging, "Lib/Lib.csproj");
+    let before = debugging.look();
+    let of_a_library = shell.run(STEP_OVER);
+    let after = debugging.look();
+    shell.close_solution();
+    let without_a_solution = enabled();
+
+    // Assert
+    assert_eq!(build_end, "succeeded");
+    assert_eq!([at_rest, while_a_build_runs, without_a_solution], [[true; 2], [false; 2], [false; 2]]);
+    assert!(matches!(&of_a_library, CommandOutcome::Failed { message } if message.contains("Lib")), "{of_a_library:?}");
+    assert_eq!(after, before);
+    assert!(shell.host.try_next_start().is_none(), "a process was started to build");
 }
 
 /// Covers DEBUGRUN-075, DEBUGRUN-030 and DEBUGRUN-076: each step command asks the debugger for its own kind of step in the thread that paused, and when the

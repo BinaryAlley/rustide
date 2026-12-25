@@ -384,8 +384,12 @@ Each stage is useful alone, after the ones before it.
   2026-12-22, 2026-12-22-15-35-10.png).
 - **TESTEXP-048** (stage 2) — **Choosing columns**: a right click on the headings, and Columns in the menu of Options,
   list all columns with check marks: Project, Namespace, Class, State, Duration, Target Framework, Traits, Error
-  Message, Stack Trace, Environment, Fully Qualified Name (observed). Test cannot be hidden. Headings can be dragged to
-  another place (public documentation).
+  Message, Stack Trace, Environment, Fully Qualified Name (observed). Test cannot be hidden.
+- **TESTEXP-049** (stage 1) — **Widths and order of the columns**: the lines between the headings can be dragged, and the
+  headings to another place (public documentation for the headings; both asked for by the operator, 2026-12-24), as
+  [../shell/list-columns.md](../shell/list-columns.md) says (LISTCOL-001 to LISTCOL-012). The tree goes with the column
+  Test. Widths and order are remembered in the setting `test-explorer.columns`; the commands are `test.move-column` and
+  `test.set-column-width`.
 
 ### Details
 
@@ -583,7 +587,7 @@ Each stage is useful alone, after the ones before it.
   | `test.clear-results`, `test.clear-all-results-in-view`, `test.clear-all-results` | harmless: the tests can be run again |
   | `view.test-explorer`, `test.select`, `test.expand`, `test.collapse`, `test.expand-all`, `test.collapse-all`, `test.open-run-menu`, `test.open-options-menu`, `test.open-playlist-menu`, `test.open-context-menu`, `test.close-menu`, `test.move-details-border`, `test.show-output`, `test.copy-details`, `test.select-all-details` | harmless |
   | `test.go-to-test`, `test.go-to-stack-entry` | harmless; refused for a file an agent may not open (TESTEXP-115) |
-  | `test.clear-all-filters`, `test.filter-by-state`, `test.sort`, `test.group-by`, `test.search`, `test.toggle-wrap-text` | harmless; they change only what the window shows |
+  | `test.clear-all-filters`, `test.filter-by-state`, `test.sort`, `test.group-by`, `test.search`, `test.toggle-wrap-text`, `test.move-column`, `test.set-column-width` | harmless; they change only what the window shows |
   | `test.options` | never: it opens the options window (OPTIONS-080) |
   | `test.toggle-auto-detect-run-settings`, `test.select-run-settings-file`, `test.toggle-run-after-build`, `test.toggle-run-in-parallel`, `test.set-processor-architecture-auto`, `test.set-processor-architecture-x86`, `test.set-processor-architecture-x64`, `test.set-processor-architecture-arm64` | not decided before stage 4: they decide what later runs do |
   | `test.toggle-play-sound`, `test.open-playlist-file`, `test.add-to-playlist`, `test.open-test-log` | not decided before stage 4 |

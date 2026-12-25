@@ -20,6 +20,10 @@ and the language host's tests, runs a smoke test (`build/linux/smoke-test.sh`: a
 archive to a Linux machine, unpack it with `tar -xzf` and run `rustide/rustide`; the language host there needs a .NET
 runtime, found as `dotnet` on the PATH or named by `RUSTIDE_DOTNET`.
 
+When it starts, Rustide writes `applications/rustide.desktop` and `icons/hicolor/<size>x<size>/apps/rustide.png` below
+`$XDG_DATA_HOME`, or `~/.local/share` without it, because a desktop takes the icon of a window from there; Tools > Show in
+Application Menu takes them away again and keeps them away until it is chosen once more (MAINWIN-050).
+
 ## No shared folders
 
 The container shares no folder with the machine (`--volume D:\...:/...`), and no other container for this repository should.

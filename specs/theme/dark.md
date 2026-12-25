@@ -612,7 +612,17 @@ For the specs in [../debugger/](../debugger/running-and-stepping.md). Each is it
 - **THEMEDARK-310** — Breakpoint Settings (observed): background #001F33 with the focus, #252525 without.
 - **THEMEDARK-311** — Values that changed (observed): text #F7A1A1.
 - **THEMEDARK-312** — Statements (observed): next statement #C5C870 with black text, its arrow #B47F0D; call of another
-  current frame #71928E; calls of the other frames #4E4E4E.
+  current frame #71928E; calls of the other frames #4E4E4E. The arrow has a border #C7C2C0 (operator's capture,
+  2026-12-24).
+- **THEMEDARK-620** — The time after the next statement (DEBUGRUN-042): text #969696, 12 px high in the font of the user
+  interface, 18 px after the end of the line, all at 100% zoom (operator's capture, 2026-12-24). Color, size and distance
+  are tokens of their own.
+
+- **THEMEDARK-610** — The bar at a breakpoint (BREAKPOINT-015): the fill and border of a menu, its links in the color of
+  links, 220 × 22 px, and the line with the place 20 px (sizes observed, colors by decision).
+- **THEMEDARK-611** — A breakpoint in the scroll bar: the dot's color, #C3515C, darkened to #9B3B45 (decision; the
+  observation says only "dark red"). The border of a statement at the caret #C3515C, of a disabled one #8A8A8A
+  (decision).
 
 ### Code coverage
 
@@ -740,6 +750,15 @@ controls named. THEMEDARK-483 to THEMEDARK-499 are kept for this feature and not
   group's text follows the box directly, bold; each level begins 10 px further right. The columns and their headings
   begin 25 px from the list's left edge with one level, and 10 px further right for each level more.
 
+### Exception Settings
+
+- **THEMEDARK-640** (DEBUGRUN-064) — Columns of Exception Settings: Break When Thrown 933 px, Conditions 466 px
+  (observed); Additional Actions 260 px (decision).
+- **THEMEDARK-641** — Box of a row in a list with columns: 12 px (observed), 4 px before the text (decision), in the
+  colors of THEMEDARK-206. A box for several things of which some are checked holds a filled light square (observed).
+- **THEMEDARK-642** — Search box of Exception Settings: 776 px, narrower when there is less room (observed). The line for
+  the name of a type is as tall as the toolbar, and its text box is 400 px wide (decision).
+
 ### Containers window
 
 Observed in the operator's captures of 2026-12-22 (CONTAINERS-003, CONTAINERS-004). THEMEDARK-508 to THEMEDARK-539 are
@@ -835,6 +854,7 @@ THEMEDARK-549 are kept for docking and not used yet.
 | Task List, THEMEDARK-480 and THEMEDARK-481 | as listed | sizes: pixel rows of the operator's capture of 2026-12-22; glyphs: captures of 2026-12-23; the other colors not measured, taken from the controls they name |
 | Containers window, THEMEDARK-500 to THEMEDARK-503 | as listed | pixel runs along rows and columns and the brightest pixel of the glyphs, operator's capture of 2026-12-22 |
 | Containers window, THEMEDARK-504 to THEMEDARK-507 | as listed | not measured; decisions |
+| Exception Settings, THEMEDARK-640 to THEMEDARK-642 | as listed | pixel columns, operator's captures of 2026-12-24 |
 | Windows slid into view, THEMEDARK-540 and THEMEDARK-541 | as listed | pixel runs, the observer's captures of 2026-12-23; the opacities calculated |
 | Sticky scroll, THEMEDARK-560 | as listed | not measured; decision |
 | Faded text, THEMEDARK-550 | as listed | calculated: the one opacity over the editor's background that comes nearest to the five measured pairs of SYNTAX-085; no opacity gives them exactly, and single channels differ by up to 13 |

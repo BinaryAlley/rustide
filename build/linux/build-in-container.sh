@@ -50,6 +50,14 @@ rm -rf "$staging_folder"
 mkdir -p "$staging_folder/assets"
 cp "$CARGO_TARGET_DIR/$configuration_name/rustide" "$CARGO_TARGET_DIR/$configuration_name/rustide-cli" "$staging_folder/"
 cp -r "$source_folder/assets/icons/exported" "$staging_folder/assets/icons"
+# Rustide adds itself to the application menu with these when it starts, and the desktop takes the icon of its windows from
+# there (MAINWIN-050). It writes nothing without them, so an archive that lacks them must not be made.
+for size in 48 256; do
+    if [[ ! -s "$staging_folder/assets/icons/application/rustide-$size.png" ]]; then
+        echo "The program icon of $size pixels is not exported: run .\\build\\export-icons.ps1 on Windows first." >&2
+        exit 1
+    fi
+done
 # The debugger that the image holds at the pinned version; Rustide looks for it in this folder beside itself. Its
 # archive holds no license texts, and every copy that is handed on must go with them.
 cp -r /opt/netcoredbg "$staging_folder/netcoredbg"

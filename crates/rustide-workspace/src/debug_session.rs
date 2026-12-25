@@ -3,18 +3,18 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt, mem,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use async_channel::Receiver;
 use rustide_debug_adapter::{
     AdapterBreakpointId, AdapterRequest, AdapterResponse, BreakpointLine, BreakpointStatus, CallFrameId, DebugAdapterClient, DebugAdapterError,
-    DebugAdapterEvent, DebuggedThreadId, LaunchRequest, OutputCategory, PauseReason, SourceFile, ThrownException, VariableSetId,
+    DebugAdapterEvent, DebuggedThreadId, ExceptionBreaks, LaunchRequest, OutputCategory, PauseReason, SourceFile, ThrownException, VariableSetId,
 };
 
 use crate::{
     BreakpointBinding, DebugSessionEnd, DebugSessionError, DebugSessionEvent, DebugSessionState, DebugSessionStep, DebugStepKind, PausedFrames,
-    PendingDebugAnswer, SessionBreakpoint,
+    PendingDebugAnswer, SessionBreakpoint, UnhandledException,
     debugger_words::in_one_line,
     pause_watch::PauseWatch,
     pending_debug_answer::{AnswerPurpose, DebugAnswer},
@@ -60,6 +60,8 @@ pub struct DebugSession {
     frames: PausedFrames,
     /// The exception that the program paused at, once the debugger has told of it.
     exception: Option<Box<ThrownException>>,
+    /// The last exception that the program paused at and nothing handles, as far as the debugger told, also once the program has run on.
+    unhandled_exception: Option<UnhandledException>,
     /// The breakpoints of each source file that has any, by the file's path.
     breakpoints: BTreeMap<String, FileBreakpoints>,
     /// How often breakpoints of a source file were set in this session.
@@ -69,10 +71,16 @@ pub struct DebugSession {
     /// What the debugger said about breakpoints that it has not named in an answer yet, while it owes such answers: an event may overtake the answer
     /// that tells the identifier it speaks of.
     early_bindings: Vec<(AdapterBreakpointId, BreakpointBinding)>,
+    /// The exceptions that the program is to pause at, once they were chosen (DEBUGRUN-065).
+    exception_breaks: Option<ExceptionBreaks>,
     /// The exit code of the program, once the debugger told it.
     exit_code: Option<i64>,
     /// Whether the debugger was asked to let the program run on or take a step, and has neither answered nor said that the program runs.
     is_resuming: bool,
+    /// When the debugger was asked to let the program run on or take a step, until the program has paused again or the debugger has refused.
+    asked_to_run_at: Option<Instant>,
+    /// How long the program took from there to the pause that it is in.
+    elapsed_time: Option<Duration>,
     /// What the program has written since its last line end, until it is handed on.
     unfinished_output: UnfinishedOutput,
 }
@@ -93,12 +101,16 @@ impl DebugSession {
             pause_watch: PauseWatch::new(),
             frames: PausedFrames::Unknown,
             exception: None,
+            unhandled_exception: None,
             breakpoints: BTreeMap::new(),
             breakpoint_revision: 0,
             awaited_breakpoint_answers: 0,
             early_bindings: Vec::new(),
+            exception_breaks: None,
             exit_code: None,
             is_resuming: false,
+            asked_to_run_at: None,
+            elapsed_time: None,
             unfinished_output: UnfinishedOutput::default(),
         };
         let mut step = DebugSessionStep::default();
@@ -152,6 +164,13 @@ impl DebugSession {
         self.pause_count
     }
 
+    /// Returns how long the program took from the moment the debugger was asked for a step, or to let it run on, until the debugger had told of the pause
+    /// that the program is in (DEBUGRUN-042). The work of the debugger is in it. It is `None` while the program is not paused, and in a pause that no step
+    /// and no Continue came before, such as the first one.
+    pub const fn elapsed_time(&self) -> Option<Duration> {
+        self.elapsed_time
+    }
+
     /// Returns what is known of the frames of the thread that paused (DEBUGRUN-050): nothing while the program is not paused, and after a pause until
     /// the debugger has listed them.
     pub const fn frames(&self) -> &PausedFrames {
@@ -162,6 +181,13 @@ impl DebugSession {
     /// debugger has told of it.
     pub fn exception(&self) -> Option<&ThrownException> {
         self.exception.as_deref()
+    }
+
+    /// Returns the exception that the program paused at and nothing handles (DEBUGRUN-063). It stays known when the program runs on, which then ends by it, and
+    /// once the session has ended. Until the debugger has told what the program paused at, the exception counts as one that nothing handles, because the
+    /// debugger pauses at no other unless it was told to.
+    pub const fn unhandled_exception(&self) -> Option<&UnhandledException> {
+        self.unhandled_exception.as_ref()
     }
 
     /// Returns the source files that have breakpoints in this session, each with what is known of them, in the order of the files' paths
@@ -195,6 +221,22 @@ impl DebugSession {
             self.breakpoints.insert(file.source.path.clone(), file);
         }
         step.events.push(DebugSessionEvent::BreakpointsChanged);
+        step
+    }
+
+    /// Makes the program pause at the exceptions of `breaks`, in place of those chosen earlier (DEBUGRUN-065, DEBUGRUN-067). The debugger is told at once,
+    /// while the program runs as well as while it is paused, or as soon as it has taken the program, which is before the program starts. One that is never
+    /// told pauses only at exceptions that nothing handles. When it refuses, the session says so as [`DebugSessionEvent::CommandRefused`]. Nothing happens
+    /// once the session has ended.
+    pub fn set_exception_breaks(&mut self, breaks: ExceptionBreaks) -> DebugSessionStep {
+        let mut step = DebugSessionStep::default();
+        if self.has_ended() {
+            return step;
+        }
+        self.exception_breaks = Some(breaks);
+        if self.handover == Handover::Done {
+            self.tell_exception_breaks(&mut step);
+        }
         step
     }
 
@@ -245,9 +287,13 @@ impl DebugSession {
                 self.state = DebugSessionState::Paused { reason, thread_id, text };
                 step.events.push(DebugSessionEvent::StateChanged);
                 self.leave_pause(&mut step);
+                self.elapsed_time = self.asked_to_run_at.take().map(|asked_at| asked_at.elapsed());
                 if let Some(listed_thread) = thread_id.or_else(|| self.threads.first().copied()) {
                     let request = AdapterRequest::StackTrace { thread_id: listed_thread, first_frame: 0, frame_limit: LISTED_FRAME_LIMIT };
                     self.ask_about_pause(request, AnswerPurpose::ListingFrames { pause_count: self.pause_count }, &mut step);
+                }
+                if reason == PauseReason::Exception {
+                    self.unhandled_exception = Some(UnhandledException::default());
                 }
                 if let (PauseReason::Exception, Some(throwing_thread)) = (reason, thread_id) {
                     let purpose = AnswerPurpose::DescribingException { pause_count: self.pause_count };
@@ -272,7 +318,7 @@ impl DebugSession {
             }
             DebugAdapterEvent::Output { category, text } => self.take_output(category, &text, &mut step),
             DebugAdapterEvent::Exited { exit_code } => self.exit_code = Some(exit_code),
-            DebugAdapterEvent::Terminated => self.end(DebugSessionEnd::Exited { exit_code: self.exit_code }, &mut step),
+            DebugAdapterEvent::Terminated => self.end(self.exited(), &mut step),
             DebugAdapterEvent::AdapterStopped { reason } => self.fail(&reason, &mut step),
         }
         step
@@ -322,6 +368,7 @@ impl DebugSession {
         let mut step = DebugSessionStep::default();
         self.ask(AdapterRequest::Resume { thread_id }, AnswerPurpose::Resuming { pause_count: self.pause_count }, &mut step);
         self.is_resuming = true;
+        self.asked_to_run_at = Some(Instant::now());
         Ok(step)
     }
 
@@ -341,6 +388,7 @@ impl DebugSession {
         let mut step = DebugSessionStep::default();
         self.ask(request, AnswerPurpose::Stepping { pause_count: self.pause_count }, &mut step);
         self.is_resuming = true;
+        self.asked_to_run_at = Some(Instant::now());
         Ok(step)
     }
 
@@ -431,6 +479,13 @@ impl DebugSession {
         self.ask(request, AnswerPurpose::SettingBreakpoints { revision: file.revision }, step);
     }
 
+    /// Tells the debugger the exceptions that the program is to pause at, once they were chosen.
+    fn tell_exception_breaks(&self, step: &mut DebugSessionStep) {
+        if let Some(breaks) = &self.exception_breaks {
+            self.ask(AdapterRequest::set_exception_breakpoints(breaks), AnswerPurpose::SettingExceptionBreaks, step);
+        }
+    }
+
     /// Takes that the debugger has answered, one way or the other, to breakpoints that it was told as `revision`, and returns the file they are of,
     /// unless its breakpoints were set again since. What the debugger said early holds only as long as it owes such an answer.
     fn answered_breakpoints(&mut self, revision: u64) -> Option<&mut FileBreakpoints> {
@@ -486,6 +541,7 @@ impl DebugSession {
                 self.tell_breakpoints(file, step);
             }
             self.breakpoints = files;
+            self.tell_exception_breaks(step);
             self.ask(AdapterRequest::ConfigurationDone, AnswerPurpose::Configuring, step);
         }
     }
@@ -512,7 +568,7 @@ impl DebugSession {
                     step.events.push(DebugSessionEvent::StateChanged);
                 }
             }
-            AnswerPurpose::Pausing => {}
+            AnswerPurpose::Pausing | AnswerPurpose::SettingExceptionBreaks => {}
             AnswerPurpose::Resuming { pause_count } | AnswerPurpose::Stepping { pause_count } => {
                 if pause_count == self.pause_count {
                     self.run_on(step);
@@ -533,6 +589,7 @@ impl DebugSession {
                 if self.is_of_this_pause(pause_count)
                     && let AdapterResponse::Exception(thrown) = response
                 {
+                    self.unhandled_exception = UnhandledException::of(&thrown);
                     self.exception = Some(thrown);
                     step.events.push(DebugSessionEvent::ExceptionChanged);
                 }
@@ -588,12 +645,14 @@ impl DebugSession {
         self.threads.clear();
         self.pause_count = 0;
         self.exit_code = None;
+        self.unhandled_exception = None;
         self.ask(AdapterRequest::Launch(launch), AnswerPurpose::Launching, step);
         step.events.push(DebugSessionEvent::StateChanged);
     }
 
-    /// Forgets the frames and the exception, which hold only while the program stands still, and says so for each that was known.
+    /// Forgets the time, the frames and the exception, which hold only while the program stands still, and says so for the last two when they were known.
     fn forget_pause(&mut self, step: &mut DebugSessionStep) {
+        self.elapsed_time = None;
         if self.frames != PausedFrames::Unknown {
             self.frames = PausedFrames::Unknown;
             step.events.push(DebugSessionEvent::FramesChanged);
@@ -631,12 +690,14 @@ impl DebugSession {
             AnswerPurpose::Resuming { pause_count } => {
                 if pause_count == self.pause_count {
                     self.is_resuming = false;
+                    self.asked_to_run_at = None;
                 }
                 step.events.push(DebugSessionEvent::CommandRefused { reason: format!("The program could not run on: {message}") });
             }
             AnswerPurpose::Stepping { pause_count } => {
                 if pause_count == self.pause_count {
                     self.is_resuming = false;
+                    self.asked_to_run_at = None;
                 }
                 step.events.push(DebugSessionEvent::CommandRefused { reason: format!("The step could not be taken: {message}") });
             }
@@ -666,6 +727,9 @@ impl DebugSession {
                     step.events.push(DebugSessionEvent::BreakpointsChanged);
                 }
             }
+            AnswerPurpose::SettingExceptionBreaks => {
+                step.events.push(DebugSessionEvent::CommandRefused { reason: format!("The debugger did not take the exceptions to pause at: {message}") });
+            }
         }
     }
 
@@ -686,10 +750,17 @@ impl DebugSession {
     fn end_as_failed(&mut self, reason: String, step: &mut DebugSessionStep) {
         let end = match self.exit_code {
             _ if !self.has_begun() => DebugSessionEnd::DebuggerNotStarted { reason },
-            Some(exit_code) => DebugSessionEnd::Exited { exit_code: Some(exit_code) },
+            Some(_) => self.exited(),
             None => DebugSessionEnd::DebuggerFailed { reason },
         };
         self.end(end, step);
+    }
+
+    /// Returns the end of a program that ended by itself. The pinned debugger tells the exit code 0 for a program that an unhandled exception ended, so a 0 is
+    /// not passed on after one: it would make a crash look like a success (DEBUGRUN-063).
+    fn exited(&self) -> DebugSessionEnd {
+        let is_made_up = |code: &i64| *code == 0 && self.unhandled_exception.is_some();
+        DebugSessionEnd::Exited { exit_code: self.exit_code.filter(|code| !is_made_up(code)) }
     }
 
     /// Ends the session as `end` says, unless it has ended: hands on what was left of the lines that were being written, and ends the debugger with

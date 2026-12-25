@@ -15,9 +15,10 @@ use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
 use rustide_theme::Theme;
 use rustide_user_interface::{
     ActiveTheme, ColumnList, ColumnListEvent, CommandDispatcher, CommandHandler, DefaultPlace, DockingService, FileAccess, GroupPlace, ListRows as _,
-    MenuPopup, MenuPopupEvent, NavigationService, RegistrationError, RowExpansion, SelectionChange, SolutionService, SplitAxis, StateRegistry, ToolWindowEntry,
-    ToolWindowId, ToolWindowNavigation, icon, menu_rows_state, moving_line, open_main_at_place, pointer_capture, register_tool_window, severity_icon,
-    share_argument, share_number, to_color, to_pixels, tool_window, tool_window_toolbar, toolbar_state,
+    MenuPopup, MenuPopupEvent, NavigationService, RegistrationError, RowExpansion, SelectionChange, SettingsRegistry, SolutionService, SplitAxis,
+    StateRegistry, ToolWindowEntry, ToolWindowId, ToolWindowNavigation, follow_column_setting, icon, menu_rows_state, moving_line, open_main_at_place,
+    pointer_capture, register_column_commands, register_tool_window, severity_icon, share_argument, share_number, to_color, to_pixels, tool_window,
+    tool_window_toolbar, toolbar_state,
 };
 use rustide_workspace::{Severity, SourcePosition};
 use serde_json::{Value, json};
@@ -29,7 +30,7 @@ use crate::{
     details_split::DetailsSplit,
     open_menu::OpenMenu,
     stack_trace::{ShownStackTrace, is_solution_file},
-    test_columns::test_content,
+    test_columns::{ARRANGED_COLUMNS, COLUMNS_SETTING, test_content},
     test_commands::{
         CLOSE_MENU, COLLAPSE, COPY_DETAILS, EXPAND, FILTER_BY_STATE, GO_TO_STACK_ENTRY, GO_TO_TEST, MOVE_DETAILS_BORDER, OPEN_CONTEXT_MENU, OPEN_OPTIONS_MENU,
         OPEN_PLAYLIST_MENU, OPEN_RUN_MENU, SELECT, SELECT_ALL_DETAILS, SHOW_OUTPUT, SORT, TEST_EXPLORER_KEY_CONTEXT, options_handler, register_implemented,
@@ -65,7 +66,7 @@ const NO_ENTRY: &str = "The command needs entry: the place of a line among the l
 /// states `test-explorer.window`, `test-explorer.tests` and `test-explorer.run`. The tests of the solution that is open in `solution` are found and run as
 /// `options` say, and what that writes goes to the output "Tests", which is there from the moment when tests are first looked for or run. One of the
 /// commands is Run Tests of the text editor's context menu, `editor.run-tests`, which the editor lists as not implemented until this is called
-/// (TESTEXP-031).
+/// (TESTEXP-031). The setting `test-explorer.columns` keeps how the user arranged the columns of the list (TESTEXP-049).
 ///
 /// # Errors
 ///
@@ -77,6 +78,8 @@ pub fn register_test_explorer(
     options: TestExplorerOptions,
 ) -> Result<(), RegistrationError> {
     register_test_menu(app)?;
+    SettingsRegistry::register(app, &COLUMNS_SETTING).map_err(|name| RegistrationError::DuplicateSetting { name })?;
+    register_column_commands(app, ARRANGED_COLUMNS, |_| {})?;
     let service = TestExplorerService::global(app);
     let run = TestRunService::register(app, solution, &service, options)?;
     let show_output = TestRunService::show_output_handler(&run);
@@ -90,7 +93,7 @@ pub fn register_test_explorer(
     StateRegistry::register(
         app,
         WINDOW_STATE,
-        "The Test Explorer's window: its toolbar with each control's command, tooltip, whether it is enabled and whether it is implemented; the status line with the numbers of warnings and errors at its right end, which test.show-output shows the output of, and its progress line (moving, growing or null); the counters, each with its name (all, passed, failed, skipped or notRun), its number, its tooltip and whether a click on it is implemented; the columns, each with whether a click on its heading is implemented; the rows on the screen with the text of each column; the text in place of rows; how many rows are selected; the details of the one selected row, where a text is given as far as it is kept and a field beside it says whether it was cut, and stackTraceLines lists the lines of a test's stack trace that are shown, each with its text, the file and the line it names and whether it is a link, which test.go-to-stack-entry opens by its place in that list, and selectedText is what is selected of the text of the details, or null, which test.copy-details copies; detailsPlace, which says whether the details stand right of the list or below it; listShare, the part of their room that the list has, which test.move-details-border changes; and the open menu with its rows. The state test-explorer.tests holds all rows.",
+        "The Test Explorer's window: its toolbar with each control's command, tooltip, whether it is enabled and whether it is implemented; the status line with the numbers of warnings and errors at its right end, which test.show-output shows the output of, and its progress line (moving, growing or null); the counters, each with its name (all, passed, failed, skipped or notRun), its number, its tooltip and whether a click on it is implemented; the columns in the order shown, each with whether a click on its heading is implemented, and their widths in pixels (columnWidths, null for the one that takes the rest); the rows on the screen with the text of each column; the text in place of rows; how many rows are selected; the details of the one selected row, where a text is given as far as it is kept and a field beside it says whether it was cut, and stackTraceLines lists the lines of a test's stack trace that are shown, each with its text, the file and the line it names and whether it is a link, which test.go-to-stack-entry opens by its place in that list, and selectedText is what is selected of the text of the details, or null, which test.copy-details copies; detailsPlace, which says whether the details stand right of the list or below it; listShare, the part of their room that the list has, which test.move-details-border changes; and the open menu with its rows. The state test-explorer.tests holds all rows.",
         Rc::new(move |reader_app| shown.read(reader_app).state(reader_app)),
     )
     .map_err(|id| RegistrationError::DuplicateState { id })?;
@@ -167,12 +170,13 @@ impl TestExplorerWindow {
         let (selecting, list_focus) = (service.clone(), focus_handle.clone());
         let list =
             context.new(|_| ColumnList::new("test-explorer", columns, rows, move |app| selecting.read(app).selection(), list_focus).with_heading_command(SORT));
-        let subscriptions = vec![
+        let mut subscriptions = vec![
             context.observe(&service, |this, _, context| this.refresh(context)),
             context.observe(solution, |this, _, context| this.refresh(context)),
             context.observe(&run, |_, _, context| context.notify()),
             context.subscribe(&list, |this, _, event: &ColumnListEvent<u64>, context| this.handle_list_event(*event, context)),
         ];
+        subscriptions.extend(follow_column_setting(&list, COLUMNS_SETTING, context));
         let mut window = Self {
             service,
             run,
@@ -387,8 +391,8 @@ impl TestExplorerWindow {
                 let outcome = CommandDispatcher::run(SORT, &CommandArguments::default(), app);
                 tracing::debug!(column, ?outcome, "a heading of the Test Explorer clicked");
             }),
-            // Its columns have no filters yet and cannot be dragged (TESTEXP-046).
-            ColumnListEvent::FilterRequested(_) | ColumnListEvent::WidthsChanged => {}
+            // Its rows have no check boxes, and its columns no filters yet (TESTEXP-046). What the user does with the columns goes into their setting.
+            ColumnListEvent::CheckClicked(_) | ColumnListEvent::FilterRequested(_) | ColumnListEvent::WidthsChanged | ColumnListEvent::ColumnMoved => {}
         }
     }
 
@@ -503,6 +507,7 @@ impl TestExplorerWindow {
             "progressLine": run.progress(app).map(RunProgress::name),
             "counters": counters,
             "columns": with_mark(list.columns_state(), SORT, app),
+            "columnWidths": list.column_widths_state(app),
             "rows": rows,
             "message": list.message().map(SharedString::as_ref),
             "selectedCount": service.selection().count(),

@@ -1,19 +1,24 @@
 //! The [`DebugService`] type.
 
-use std::{fmt, path::PathBuf, rc::Rc, time::Duration};
+use std::{
+    fmt,
+    path::{Path, PathBuf},
+    rc::Rc,
+    time::Duration,
+};
 
-use gpui::{App, AppContext as _, Context, Entity, Global, Subscription, Task};
+use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global, Subscription, Task};
 use rustide_commands::{CommandOrigin, Guarded};
-use rustide_debug_adapter::{ANSWER_TIME_LIMIT, DebugAdapterClient, DebugAdapterEvent, OutputCategory, PauseReason};
+use rustide_debug_adapter::{ANSWER_TIME_LIMIT, DebugAdapterClient, DebugAdapterEvent, ExceptionBreaks, OutputCategory, PauseReason, SourceFile, has_symbols};
 use rustide_workspace::{
-    DebugAnswer, DebugSession, DebugSessionEnd, DebugSessionError, DebugSessionEvent, DebugSessionState, DebugSessionStep, DebugStepKind, HELD_OUTPUT_PATIENCE,
-    OutputEntry, OutputLimits, OutputLineKind, OutputText, PausedFrames, in_one_line,
+    BreakpointBinding, DebugAnswer, DebugSession, DebugSessionEnd, DebugSessionError, DebugSessionEvent, DebugSessionState, DebugSessionStep, DebugStepKind,
+    HELD_OUTPUT_PATIENCE, OutputEntry, OutputLimits, OutputLineKind, OutputText, PausedFrames, in_one_line,
 };
 use serde_json::{Map, Value, json};
 
 use crate::{
-    AgentPermissions, CommandDispatcher, DebugPhase, DebugProgress, DebugServiceError, DebugStart, ExitFinisher, ExitWork, OutputService, READ_PROGRAM_OUTPUT,
-    StateRegistry, StatusMessage, refresh_main_window_overlays, register_exit_work,
+    AgentPermissions, BreakpointService, CommandDispatcher, DebugPhase, DebugProgress, DebugServiceError, DebugStart, DebuggedModule, ExitFinisher, ExitWork,
+    OutputService, READ_PROGRAM_OUTPUT, StateRegistry, StatusMessage, refresh_main_window_overlays, register_exit_work,
 };
 
 /// The name of the output that gets what the debugged program writes and what the debugger reports (DEBUGRUN-025).
@@ -40,14 +45,23 @@ impl Global for MainDebug {}
 /// - [`DebugService::resume`], [`DebugService::pause`], [`DebugService::step`] and [`DebugService::stop`] ask the debugger and return at once. Each fails with
 ///   the state of the session when the session is not in a state for it, and changes nothing then. The state tells what came of a request: it never says that
 ///   the program runs or is paused before the debugger said so (rule 30). What the debugger refuses is told in the status bar.
+/// - [`DebugService::stop`] also gives up a start whose debugger is still being started, when there is no session yet. [`DebugService::can_stop`] says whether
+///   there is anything to stop, and the start is told as one that was not started (DEBUGRUN-085).
 /// - Whoever shows something of the session observes the service's entity, which notifies on every change, and reads it: [`DebugService::phase`] for what
 ///   enables commands, [`DebugService::progress_of`] for the start that began a session. How the last start ended stays known until the next session is begun.
 /// - The service remembers for whom the session was begun and for whom the program was let run last. A feature that opens a file because the program has paused
 ///   there does so for the one that [`DebugService::pauses_for`] names, and keeps the file from an agent that may not use it (DEBUGRUN-081). So whoever begins
 ///   a session later than the command that asked for it does it on behalf of whoever ran that command ([`CommandDispatcher::run_for`]).
+/// - The breakpoints are the [`BreakpointService`]'s. The session takes them from it when it begins, before the program runs, and is told each change after
+///   that; whoever begins a session does nothing for them (BREAKPOINT-004).
 /// - The state `debug.session` tells the session to agents (DEBUGRUN-076). The output "Debug" gets what the program writes and what the debugger reports, and
 ///   is chosen when a session is begun (DEBUGRUN-006, DEBUGRUN-025). The service registers it when the first session is begun, so a Rustide in which nothing is
 ///   debugged has no output of this name. An agent reads that output only with the permission Read Program Output (DEBUGRUN-082).
+/// - Whoever needs the modules that the program loads subscribes to the service, which emits a [`DebuggedModule`] for each. [`DebugService::warn`] tells the
+///   user something about the session that did not go as wished, without stopping it.
+/// - A feature by which the user chooses the exceptions to pause at tells them with [`DebugService::set_exception_breaks`], when it is registered and on every
+///   change. The service keeps them, for a session that goes on and for every later one. Without such a feature a program pauses only at exceptions that
+///   nothing handles (DEBUGRUN-063, DEBUGRUN-065).
 ///
 /// The service registers no command. The commands of a session belong to the feature that starts programs, which runs them through this service
 /// (DEBUGRUN-075).
@@ -58,6 +72,8 @@ pub struct DebugService {
     last_written_in: Option<OutputCategory>,
     /// The session, or the debugger that is being started for one.
     run: Option<DebugRun>,
+    /// The exceptions that programs pause at, once a feature has told them (DEBUGRUN-065).
+    exception_breaks: Option<ExceptionBreaks>,
     /// What the state tells of how the last session ended.
     last_end: Option<Value>,
     /// The start whose session or debugger ended last, with how far it had come.
@@ -79,6 +95,8 @@ struct DebugRun {
     project: PathBuf,
     /// The project's name.
     name: String,
+    /// The name of the file with the program's own code, when it is known.
+    module_name: Option<String>,
     /// The session.
     session: DebugSession,
     /// Whether the debugger has said that the program runs or is paused.
@@ -91,6 +109,8 @@ struct DebugRun {
     /// program was in then.
     let_run_before: Option<(CommandOrigin, u64)>,
 }
+
+impl EventEmitter<DebuggedModule> for DebugService {}
 
 impl DebugService {
     /// Returns the service of `app`, which has none until it is needed. From then on the service ends its debugger when Rustide exits, as one of the works
@@ -105,7 +125,7 @@ impl DebugService {
                 this.end_everything(quit_context);
                 async {}
             });
-            Self { output: None, last_written_in: None, run: None, last_end: None, last_outcome: None, _quit: quit }
+            Self { output: None, last_written_in: None, run: None, exception_breaks: None, last_end: None, last_outcome: None, _quit: quit }
         });
         app.set_global(MainDebug(service.clone()));
         // The output comes with the first session, and the user can switch its permission on before (DEBUGRUN-082).
@@ -132,6 +152,11 @@ impl DebugService {
         app.try_global::<MainDebug>().and_then(|main| main.0.read(app).session()).map_or(DebugPhase::Stopped, phase_of)
     }
 
+    /// Returns whether [`DebugService::stop`] has something to stop: a session, or a debugger that is still being started for one (DEBUGRUN-085).
+    pub fn can_stop(app: &App) -> bool {
+        app.try_global::<MainDebug>().is_some_and(|main| main.0.read(app).run.is_some())
+    }
+
     /// Returns the name of the project whose program is being debugged, for what has to name it; `None` while there is no session, which includes the
     /// time in which its debugger is being started (DEBUGRUN-028).
     pub(crate) fn debugged_program(app: &App) -> Option<String> {
@@ -144,6 +169,12 @@ impl DebugService {
     pub fn paused_frames(&self) -> Option<(u64, &PausedFrames)> {
         let session = self.session()?;
         matches!(session.state(), DebugSessionState::Paused { .. }).then(|| (session.pause_count(), session.frames()))
+    }
+
+    /// Returns how long the program took to the pause that it is in, from the step or the Continue before it; `None` when there is no such time
+    /// ([`DebugSession::elapsed_time`], DEBUGRUN-042).
+    pub fn elapsed_time(&self) -> Option<Duration> {
+        self.session()?.elapsed_time()
     }
 
     /// Returns on whose behalf a feature opens the file in which the program has paused (DEBUGRUN-081): in a session that was begun for an agent, the one for
@@ -190,7 +221,9 @@ impl DebugService {
         }
         OutputService::choose(context, DEBUG_OUTPUT);
         let DebugStart { number, project, name, launch, connect } = start;
-        let (session, step) = DebugSession::start(DebugAdapterClient::with_connection(connect, ANSWER_TIME_LIMIT), launch);
+        let module_name = launch.module_name();
+        let (mut session, step) = DebugSession::start(DebugAdapterClient::with_connection(connect, ANSWER_TIME_LIMIT), launch);
+        let set = self.exception_breaks.clone().map(|breaks| session.set_exception_breaks(breaks));
         let adapter_events = session.adapter_events();
         let following = context.spawn(async move |service, task_context| {
             while let Ok(event) = adapter_events.recv().await {
@@ -206,6 +239,7 @@ impl DebugService {
             number,
             project,
             name,
+            module_name,
             session,
             has_run: false,
             begun_for,
@@ -213,9 +247,29 @@ impl DebugService {
             let_run_before: None,
         });
         self.last_outcome = None;
+        for (source, lines) in BreakpointService::begin_session(context) {
+            self.set_breakpoints(source, lines, context);
+        }
         self.apply(number, step, context);
+        if let Some(telling) = set {
+            self.apply(number, telling, context);
+        }
         Self::tell(context);
         Ok(())
+    }
+
+    /// Makes the program of the session, and of every later one, pause at the exceptions of `breaks` in place of those told before (DEBUGRUN-065). The
+    /// debugger of a session is told at once. What it refuses is told in the status bar.
+    pub fn set_exception_breaks(&mut self, breaks: ExceptionBreaks, context: &mut Context<'_, Self>) {
+        if self.exception_breaks.as_ref() == Some(&breaks) {
+            return;
+        }
+        self.exception_breaks = Some(breaks.clone());
+        if let Some(run) = &mut self.run {
+            let number = run.number;
+            let step = run.session.set_exception_breaks(breaks);
+            self.apply(number, step, context);
+        }
     }
 
     /// Asks the debugger to let the paused program run on (DEBUGRUN-075).
@@ -245,13 +299,40 @@ impl DebugService {
         self.let_run(|session| session.step(kind), context)
     }
 
-    /// Ends the session, the debugger and the program at once and without a question (DEBUGRUN-022).
+    /// Returns why the program is paused; `None` while it is not.
+    pub(crate) fn pause_reason(&self) -> Option<PauseReason> {
+        match self.session()?.state() {
+            DebugSessionState::Paused { reason, .. } => Some(*reason),
+            DebugSessionState::Starting | DebugSessionState::Running | DebugSessionState::Ended(_) => None,
+        }
+    }
+
+    /// Makes `lines` of `source` the ones at which the program pauses, in place of the file's earlier ones. Nothing happens when no debugger is there.
+    pub(crate) fn set_breakpoints(&mut self, source: SourceFile, lines: Vec<u32>, context: &mut Context<'_, Self>) {
+        let Some(run) = self.run.as_mut() else { return };
+        let number = run.number;
+        let step = run.session.set_breakpoints(source, lines);
+        self.apply(number, step, context);
+    }
+
+    /// Returns what the debugger says of the breakpoint that was set on `line` of the file at `path`; `None` when there is no debugger or none was set there.
+    pub(crate) fn breakpoint_binding(app: &App, path: &Path, line: u32) -> Option<BreakpointBinding> {
+        let run = app.try_global::<MainDebug>()?.0.read(app).run.as_ref()?;
+        run.session.breakpoints_of(&path.to_string_lossy()).iter().find(|breakpoint| breakpoint.line == line).map(|breakpoint| breakpoint.binding.clone())
+    }
+
+    /// Ends the session, the debugger and the program at once and without a question (DEBUGRUN-022), or gives up the start whose debugger is still being
+    /// started (DEBUGRUN-085).
     ///
     /// # Errors
     ///
-    /// Returns [`DebugServiceError::NoSession`] without a session.
+    /// Returns [`DebugServiceError::NoSession`] when there is no session and no debugger is being started.
     pub fn stop(&mut self, context: &mut Context<'_, Self>) -> Result<(), DebugServiceError> {
-        self.command(|session| Ok(session.stop()), context)
+        if self.run.is_none() {
+            return Err(DebugServiceError::NoSession);
+        }
+        self.end_everything(context);
+        Ok(())
     }
 
     /// Ends the session and the debugger at once, also a debugger that is still being started: nothing of them stays behind (DEBUGRUN-026).
@@ -260,6 +341,12 @@ impl DebugService {
         let number = run.number;
         let step = run.session.stop();
         self.apply(number, step, context);
+    }
+
+    /// Says `text` about the session as a warning: in the status bar, which agents read without a permission, and in the output "Debug".
+    pub fn warn(&self, text: String, context: &mut Context<'_, Self>) {
+        StatusMessage::set(context, text.clone());
+        self.write(OutputLineKind::Warning, text);
     }
 
     /// Registers the state `debug.session` (DEBUGRUN-076).
@@ -272,7 +359,7 @@ impl DebugService {
         StateRegistry::register(
             app,
             "debug.session",
-            "The debugging session: its state (stopped, starting, running or paused). While there is a session: the number of its start in debug.starts, the path and the name of the project, how often the program has paused, and the program's process once the debugger told it. While paused: the reason (step, breakpoint, exception, break or entry), the thread, and what the debugger says about the pause, which can be the message of an exception: while it is kept from AI agents, withheld says so instead and names the permission that the user can switch on. Without a session: how the last one ended (exited with the exit code, stopped, or debuggerFailed with the reason).",
+            "The debugging session: its state (stopped, starting, running or paused). While there is a session: the number of its start in debug.starts, the path and the name of the project, how often the program has paused, and the program's process once the debugger told it. While paused: the reason (step, breakpoint, exception, break or entry), the thread, and what the debugger says about the pause, which can be the message of an exception: while it is kept from AI agents, withheld says so instead and names the permission that the user can switch on. Without a session: how the last one ended (exited, with the exit code unless an unhandled exception ended the program and the debugger did not tell its code, stopped, or debuggerFailed with the reason).",
             Rc::new(move |reader_app| service.read(reader_app).state(reader_app)),
         )
     }
@@ -386,19 +473,32 @@ impl DebugService {
     /// Takes `event` of the session: writes to the output what it reports, and returns whether what the service tells its observers may have changed.
     fn take_session_event(&mut self, event: DebugSessionEvent, context: &mut Context<'_, Self>) -> bool {
         match event {
-            // The frames of a pause are part of what the service tells its observers (DEBUGRUN-044).
-            DebugSessionEvent::StateChanged | DebugSessionEvent::FramesChanged => return true,
+            // The frames of a pause and what the debugger says of breakpoints are part of what the service tells its observers (DEBUGRUN-044, BREAKPOINT-013).
+            DebugSessionEvent::StateChanged | DebugSessionEvent::FramesChanged | DebugSessionEvent::BreakpointsChanged => return true,
             DebugSessionEvent::Output { category, text } => self.write_program_text(category, &text),
             DebugSessionEvent::ModuleLoaded { path, symbol_status, .. } => {
+                self.tell_module(&path, symbol_status.as_deref(), context);
                 let status = symbol_status.map_or_else(String::new, |status| format!(" {}", in_one_line(&status)));
                 self.write(OutputLineKind::BuildMessage, format!("Loaded {}.{status}", in_one_line(&path)));
             }
             DebugSessionEvent::ThreadEnded { thread_id } => self.write(OutputLineKind::BuildMessage, format!("Thread {thread_id} has ended.")),
             DebugSessionEvent::ExceptionChanged => self.write_exception(),
             DebugSessionEvent::CommandRefused { reason } => StatusMessage::set(context, reason),
-            DebugSessionEvent::BreakpointsChanged | DebugSessionEvent::ScopesListed { .. } | DebugSessionEvent::VariablesListed { .. } => {}
+            DebugSessionEvent::ScopesListed { .. } | DebugSessionEvent::VariablesListed { .. } => {}
         }
         false
+    }
+
+    /// Tells the subscribers that the module at `path` was loaded, of whose symbols the debugger says `symbol_status`.
+    fn tell_module(&self, path: &str, symbol_status: Option<&str>, context: &mut Context<'_, Self>) {
+        let Some(run) = &self.run else { return };
+        let file_name = path.rsplit(['/', '\\']).next().unwrap_or_default();
+        context.emit(DebuggedModule {
+            path: PathBuf::from(path),
+            has_symbols: symbol_status.and_then(has_symbols),
+            is_program: run.module_name.as_ref().is_some_and(|name| name.eq_ignore_ascii_case(file_name)),
+            project_name: run.name.clone(),
+        });
     }
 
     /// Writes the exception that the program paused at, once the debugger has told of it (DEBUGRUN-025).
@@ -430,13 +530,13 @@ impl DebugService {
             DebugSessionState::Ended(end) => end.clone(),
         };
         let Some(ended) = self.run.take() else { return };
-        let (progress, kind, line) = ended.outcome(&end);
+        let ToldEnd { progress, kind, status, output } = ended.outcome(&end);
         if let Some(last_end) = ended.session.has_begun().then(|| last_end_state(ended.number, &end)).flatten() {
             self.last_end = Some(last_end);
         }
         self.last_outcome = Some((ended.number, progress));
-        StatusMessage::set(context, line.clone());
-        self.write(kind, line);
+        StatusMessage::set(context, status);
+        self.write(kind, output);
     }
 
     /// Writes `text` to the output "Debug" in lines of its own, which have the kind `kind` (OUTCOLOR-003).
@@ -511,8 +611,8 @@ impl DebugRun {
         }
     }
 
-    /// Returns how far the start has come now that the session has ended as `end` says, and the line that tells the user of the end, with its kind.
-    fn outcome(&self, end: &DebugSessionEnd) -> (DebugProgress, OutputLineKind, String) {
+    /// Returns what is told now that the session has ended as `end` says.
+    fn outcome(&self, end: &DebugSessionEnd) -> ToldEnd {
         let process_id = self.session.process_id();
         let program = match (self.session.process_name(), process_id) {
             (Some(process_name), Some(id)) => format!("The program '{process_name}' (process {id})"),
@@ -520,10 +620,14 @@ impl DebugRun {
             (None, _) => format!("The program of {}", self.name),
         };
         let has_ended = |exit_code| DebugProgress::Ended { process_id, exit_code };
-        match end {
+        let (progress, kind, line) = match end {
             DebugSessionEnd::Exited { exit_code } => {
-                let line = exit_code.map_or_else(|| format!("{program} has ended."), |code| format!("{program} has ended with exit code {code}."));
-                (has_ended(*exit_code), OutputLineKind::BuildMessage, line)
+                let progress = has_ended(*exit_code);
+                let exception = self.session.unhandled_exception();
+                let status = exited_line(&program, *exit_code, exception.map(|_| "an unhandled exception"));
+                let named = exception.and_then(|unhandled| unhandled.type_name.as_ref()).map(|type_name| format!("the unhandled exception {type_name}"));
+                let output = named.map_or_else(|| status.clone(), |words| exited_line(&program, *exit_code, Some(&words)));
+                return ToldEnd { progress, kind: OutputLineKind::BuildMessage, status, output };
             }
             DebugSessionEnd::Stopped if self.has_run => {
                 (has_ended(None), OutputLineKind::BuildMessage, format!("{program} was ended, because debugging was stopped."))
@@ -541,7 +645,31 @@ impl DebugRun {
                 let line = format!("{} is not debugged. {}", self.name, as_sentence(reason));
                 (DebugProgress::NotStarted { cause: as_clause(reason) }, OutputLineKind::Error, line)
             }
-        }
+        };
+        ToldEnd { progress, kind, status: line.clone(), output: line }
+    }
+}
+
+/// What is told of the end of a session.
+struct ToldEnd {
+    /// How far the start has come.
+    progress: DebugProgress,
+    /// The kind of the line in the output "Debug".
+    kind: OutputLineKind,
+    /// What the status bar says. Agents read it without a permission, so it names no exception (DEBUGRUN-082).
+    status: String,
+    /// The line in the output "Debug".
+    output: String,
+}
+
+/// Returns the line that says that `program` ended by itself with `exit_code`, if one is known, and by `exception`, which are the words for the unhandled
+/// exception that ended it, if one did (DEBUGRUN-063).
+fn exited_line(program: &str, exit_code: Option<i64>, exception: Option<&str>) -> String {
+    match (exit_code, exception) {
+        (None, None) => format!("{program} has ended."),
+        (Some(code), None) => format!("{program} has ended with exit code {code}."),
+        (None, Some(words)) => format!("{program} was ended by {words}."),
+        (Some(code), Some(words)) => format!("{program} has ended with exit code {code}, by {words}."),
     }
 }
 

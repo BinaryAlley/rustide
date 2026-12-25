@@ -144,7 +144,7 @@ pub(crate) const STEP_OVER: CommandId = CommandId::new("debug.step-over");
 pub(crate) const STEP_OUT: CommandId = CommandId::new("debug.step-out");
 /// Ends the session and starts the startup item again; it does nothing yet (DEBUGRUN-010).
 pub(crate) const RESTART: CommandId = CommandId::new("debug.restart");
-/// Shows the statement that the paused program runs next; it does nothing yet (DEBUGRUN-010).
+/// Brings the statement that the paused program runs next into view (DEBUGRUN-010, DEBUGRUN-046).
 pub(crate) const SHOW_NEXT_STATEMENT: CommandId = CommandId::new("debug.show-next-statement");
 /// Marks in the editor where the threads of the paused program are; it does nothing yet (DEBUGRUN-010).
 pub(crate) const SHOW_THREADS_IN_SOURCE: CommandId = CommandId::new("debug.show-threads-in-source");

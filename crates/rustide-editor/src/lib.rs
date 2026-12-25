@@ -94,7 +94,7 @@ pub use display_map::DisplayMap;
 pub use display_row::DisplayRow;
 pub use editor_model::{CommentAction, DiscardedSteps, EditorModel, LetterCase};
 pub use editor_settings::{EditorSettings, Indentation};
-pub use error::EditorError;
+pub use error::{EditorError, ZoomLevelError};
 pub use indentation_provider::IndentationProvider;
 pub use invisible_characters::InvisibleCharacters;
 pub use line_measuring::LineMeasuring;

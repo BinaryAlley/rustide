@@ -351,6 +351,18 @@ impl EditorView {
         Some(self.split.as_ref().filter(|split| split.embedded_in != split.held()).map_or(own, |split| split.kept.view.zoom))
     }
 
+    /// Returns where the text area of the pane was drawn last that shows the editor embedded in this one: that of the editor while it is one pane.
+    pub(crate) fn text_bounds_of_embedded_pane(&self) -> Option<Bounds<Pixels>> {
+        let kept = self.split.as_ref().filter(|split| split.embedded_in != split.held()).map(|split| &split.kept.text_bounds);
+        kept.unwrap_or(&self.text_bounds).get()
+    }
+
+    /// Lets the pane of a split editor that is kept aside find its lines now, as it does with every drawing, so that its state is right before the next one.
+    pub(crate) fn settle_other_pane(&mut self) {
+        self.exchange_panes();
+        self.exchange_panes();
+    }
+
     /// Returns `state`, what automation shows of the document, with the split added (SPLIT-021).
     pub(crate) fn with_split(&self, mut state: Value) -> Value {
         if let Some(fields) = state.as_object_mut() {

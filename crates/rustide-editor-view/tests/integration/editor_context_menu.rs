@@ -109,7 +109,7 @@ fn place_of(shell: &mut SurfaceShell, range: Range<usize>) -> Point<Pixels> {
 }
 
 /// Presses the right mouse button at `position`.
-fn right_click(shell: &mut SurfaceShell, position: Point<Pixels>) {
+pub(crate) fn right_click(shell: &mut SurfaceShell, position: Point<Pixels>) {
     let modifiers = Modifiers::none();
     shell.window.simulate_event(MouseDownEvent { button: MouseButton::Right, position, modifiers, click_count: 1, first_mouse: false });
     shell.window.simulate_event(MouseUpEvent { button: MouseButton::Right, position, modifiers, click_count: 1 });

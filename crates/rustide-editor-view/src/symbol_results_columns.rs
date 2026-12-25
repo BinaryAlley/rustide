@@ -1,10 +1,28 @@
 //! The columns of the Find Symbol Results window and what stands in them (GODEF-004, GODEF-017, GODEF-018).
 
 use gpui::SharedString;
+use rustide_commands::CommandId;
 use rustide_theme::ThemeMetrics;
-use rustide_user_interface::{ColumnListContent, ColumnWidth, ListCell, ListColumn, RowExpansion};
+use rustide_user_interface::{ArrangedColumns, ColumnArrangement, ColumnListContent, ColumnWidth, ListCell, ListColumn, RowExpansion, Setting};
 
 use crate::symbol_results_rows::{SymbolResultRowRef, SymbolResultsRows};
+
+/// How the user arranged the columns (GODEF-021).
+pub(crate) const COLUMNS_SETTING: Setting<ColumnArrangement> = Setting {
+    name: "symbol-results.columns",
+    default: ColumnArrangement::DEFAULT,
+    description: "The columns of the Find Symbol Results window: their order and the widths of those that were dragged.",
+};
+
+/// The columns with the commands that arrange them as the mouse does (LISTCOL-011). Code stays the first one, because the strip of the groups is drawn over it
+/// (LISTCOL-009).
+pub(crate) const ARRANGED_COLUMNS: ArrangedColumns = ArrangedColumns {
+    move_command: (CommandId::new("symbol-results.move-column"), "Move Symbol Results Column"),
+    width_command: (CommandId::new("symbol-results.set-column-width"), "Set Width of Symbol Results Column"),
+    setting: COLUMNS_SETTING,
+    tables: &[&[CODE, FILE, LINE, COLUMN, PROJECT, PATH]],
+    is_first_fixed: true,
+};
 
 /// The column with the declaration's label.
 const CODE: &str = "code";

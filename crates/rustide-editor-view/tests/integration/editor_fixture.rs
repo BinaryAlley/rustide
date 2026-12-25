@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 
-use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext};
+use gpui::{AppContext as _, Entity, TestAppContext, TestDispatcher, VisualTestContext};
 use rustide_commands::{Command, CommandArguments, CommandId, CommandOutcome};
 use rustide_editor::{BracketPair, IndentationProvider, OpeningBraceStyle, StructureProvider};
 use rustide_editor_view::{LanguageSupport, register_language, register_symbol_results_window, register_text_editor};
@@ -72,7 +72,24 @@ impl EditorFixture {
     ///
     /// Returns why the shell could not be set up.
     pub(crate) fn with_settings_folder(settings_folder: Option<&Path>) -> Result<Self, String> {
-        let context = TestAppContext::single();
+        Self::in_context(TestAppContext::single(), settings_folder)
+    }
+
+    /// Creates the shell and registers the text editor, without a settings file. What waits in the background goes on in an order that `seed` decides.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the shell could not be set up.
+    pub(crate) fn with_seed(seed: u64) -> Result<Self, String> {
+        Self::in_context(TestAppContext::build(TestDispatcher::new(seed), None), None)
+    }
+
+    /// Creates the shell in `context` and registers the text editor, with the settings file in `settings_folder` read, or no settings file at all.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the shell could not be set up.
+    fn in_context(context: TestAppContext, settings_folder: Option<&Path>) -> Result<Self, String> {
         let (documents, docking, registered) = context.update(|app| {
             if let Some(settings_folder) = settings_folder {
                 SettingsRegistry::start(app, Some(settings_folder.to_path_buf()));

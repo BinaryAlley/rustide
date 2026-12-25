@@ -2,7 +2,7 @@
 //! DEBUGRUN-020, DEBUGRUN-077).
 
 use std::{
-    collections::{BTreeMap, VecDeque},
+    collections::VecDeque,
     path::{Path, PathBuf},
     rc::Rc,
     sync::Arc,
@@ -15,8 +15,8 @@ use rustide_commands::CommandOrigin;
 use rustide_debug_adapter::LaunchRequest;
 use rustide_host_protocol::StartTarget;
 use rustide_user_interface::{
-    CommandDispatcher, DebugProgress, DebugService, DebugStart, DebuggerStarter, RegistrationError, SolutionService, StateRegistry, StatusMessage,
-    refresh_main_window_overlays,
+    CommandDispatcher, DebugProgress, DebugService, DebugStart, DebuggerStarter, RegistrationError, SettingsRegistry, SolutionService, StateRegistry,
+    StatusMessage, refresh_main_window_overlays,
 };
 use rustide_workspace::ProjectState;
 use serde_json::{Value, json};
@@ -27,6 +27,7 @@ use crate::{
     build_state::BuildState,
     configuration_service::ConfigurationService,
     debug_commands::{START_WITHOUT_DEBUGGING, start_without_debugging_command},
+    debugger_options::{MY_CODE_ONLY, STEP_OVER_PROPERTIES, environment_of_start},
     program_start::{ProgramStart, ProgramStarter},
     session_commands::register_session_commands,
 };
@@ -220,10 +221,10 @@ impl StartService {
                     program: target.command,
                     arguments: target.arguments,
                     working_directory: target.working_directory,
-                    environment: BTreeMap::new(),
+                    environment: environment_of_start(context),
                     should_stop_at_entry,
-                    is_limited_to_user_code: true,
-                    should_step_over_properties: true,
+                    is_limited_to_user_code: SettingsRegistry::get(context, &MY_CODE_ONLY),
+                    should_step_over_properties: SettingsRegistry::get(context, &STEP_OVER_PROPERTIES),
                 };
                 self.start_debugging(DebugStart { number, project, name, launch, connect: self.debugger_starter() }, origin, context);
             }

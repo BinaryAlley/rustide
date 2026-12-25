@@ -8,7 +8,7 @@ use gpui::{
 };
 use rustide_platform::NativeWindow;
 
-use crate::{CommandDispatcher, DialogError, WindowActivation, options_window::OptionsWindow};
+use crate::{CommandDispatcher, DialogError, WindowActivation, options_window::OptionsWindow, program_window_options};
 
 /// Above everything that a window draws, its menus and lists included.
 const BLOCKER_PRIORITY: usize = usize::MAX;
@@ -368,7 +368,7 @@ impl<M: FnOnce(&Window, &App) -> Size<Pixels>, B> DialogWindow<M, B> {
             is_minimizable: false,
             display_id,
             window_decorations: Some(WindowDecorations::Client),
-            ..WindowOptions::default()
+            ..program_window_options(app)
         };
         let close_request = Rc::clone(&give_up);
         let opening = app.open_window(options, move |window, dialog_app| {

@@ -6,7 +6,7 @@ use rustide_platform::monitor_scale_factor;
 use crate::{FloatingBounds, MonitorId};
 
 /// What gpui calls the kind of desktop that keeps the places of windows to itself.
-const WAYLAND: &str = "Wayland";
+pub(crate) const WAYLAND: &str = "Wayland";
 
 /// How much of the width of a title bar must be seen so that the user can take hold of it, in logical pixels (DOCK-051).
 const REACHABLE_WIDTH: f32 = 64.0;

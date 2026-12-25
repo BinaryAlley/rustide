@@ -9,6 +9,7 @@ use rustide_platform::NativeWindow;
 use crate::{
     ActiveTheme,
     dock_overlay::{ShownGuides, render_dock_overlay},
+    program_window_options,
     screen_places::rectangle_on_screen,
 };
 
@@ -119,7 +120,7 @@ async fn opened_over(guides: Entity<GuideWindow>, area: Bounds<Pixels>, main: An
         is_minimizable: false,
         display_id: place.display,
         window_background: WindowBackgroundAppearance::Transparent,
-        ..WindowOptions::default()
+        ..app.update(|options_app| program_window_options(options_app))
     };
     let content = guides.clone();
     let window: AnyWindowHandle = match app.update(|open_app| open_app.open_window(options, move |_, _| content)).await {

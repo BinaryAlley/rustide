@@ -74,6 +74,16 @@ impl OutputWindowShell {
     ///
     /// Returns why the shell could not be set up.
     pub(crate) fn new() -> Result<Self, String> {
+        Self::after_preparing(|_, _| Ok(()))
+    }
+
+    /// Sets up the shell as [`Self::new`] does, but lets `prepare` do something with the Output window before the main window opens, when nothing was drawn
+    /// yet.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the shell could not be set up, or the error of `prepare`.
+    pub(crate) fn after_preparing(prepare: impl FnOnce(&TestAppContext, &Entity<OutputWindow>) -> Result<(), String>) -> Result<Self, String> {
         let mut context = TestAppContext::single();
         let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
         let (solution, documents, docking, view) = context.update(|app| {
@@ -91,6 +101,7 @@ impl OutputWindowShell {
             install_key_bindings(app);
             Ok::<_, String>((solution, documents, docking, view))
         })?;
+        prepare(&context, &view)?;
         let window_solution = solution.clone();
         let (_main_window, window) =
             context.add_window_view(move |window, window_context| MainWindow::new(window_solution, docking, documents, window, window_context));

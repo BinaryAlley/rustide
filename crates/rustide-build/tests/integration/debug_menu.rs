@@ -1,8 +1,10 @@
 //! Behavior tests for the Debug menu and its Windows submenu (specs/debugger/running-and-stepping.md, DEBUGRUN-013 and DEBUGRUN-014), read as automation
 //! reads them.
 
+use std::path::Path;
+
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome, shortcut_keystrokes};
-use rustide_user_interface::CommandDispatcher;
+use rustide_user_interface::{CommandDispatcher, submenu_icon};
 use serde_json::{Value, json};
 
 use crate::{
@@ -30,14 +32,27 @@ enum Row {
     Shows(&'static str, &'static str),
     /// A red row with this label that opens a submenu, which has no rows yet.
     Opens(&'static str),
+    /// A red row with this label that opens a submenu with these rows, none of which does anything yet.
+    Holds(&'static str, &'static [Self]),
     /// A separator line.
     Line,
 }
 
+/// The rows of the submenu Other Debug Targets (DEBUGRUN-013).
+const OTHER_DEBUG_TARGETS: &[Row] = &[Row::Red("debug.debug-installed-app-package", "Debug Installed App Package...")];
+
+/// The rows of the submenu New Breakpoint (DEBUGRUN-013).
+const NEW_BREAKPOINT: &[Row] = &[
+    Row::Red("debug.new-breakpoint-group", "Breakpoint Group..."),
+    Row::Red("debug.new-function-breakpoint", "Function Breakpoint..."),
+    Row::Red("debug.new-data-breakpoint", "Data Breakpoint..."),
+];
+
 /// The rows below the Windows submenu while there is no session and the startup project is Zeta (DEBUGRUN-013).
 const ROWS_WITHOUT_A_SESSION: &[Row] = &[
     Row::Line,
-    Row::Runs(START, "Start"),
+    Row::Opens("New Profile"),
+    Row::Runs(START, "Start Debugging"),
     Row::Runs(START_WITHOUT_DEBUGGING, "Start Without Debugging"),
     Row::Red("debug.hot-reload", "Apply Code Changes"),
     Row::Red("debug.performance-profiler", "Performance Profiler..."),
@@ -45,26 +60,27 @@ const ROWS_WITHOUT_A_SESSION: &[Row] = &[
     Row::Red("debug.attach-to-process", "Attach to Process..."),
     Row::Red("debug.reattach-to-process", "Reattach to Process"),
     Row::Red("debug.debug-dump-file", "Debug Dump File"),
-    Row::Opens("Other Debug Targets"),
+    Row::Holds("Other Debug Targets", OTHER_DEBUG_TARGETS),
     Row::Line,
     Row::Runs(STEP_INTO, "Step Into"),
     Row::Runs(STEP_OVER, "Step Over"),
     Row::Line,
     Row::Red("debug.toggle-breakpoint", "Toggle Breakpoint"),
-    Row::Opens("New Breakpoint"),
+    Row::Holds("New Breakpoint", NEW_BREAKPOINT),
     Row::Red("debug.delete-all-breakpoints", "Delete All Breakpoints"),
     Row::Line,
     Row::Red("debug.clear-all-data-tips", "Clear All Data Tips"),
     Row::Red("debug.export-data-tips", "Export Data Tips..."),
     Row::Red("debug.import-data-tips", "Import Data Tips..."),
     Row::Line,
-    Row::Red("debug.options", "Options..."),
+    Row::Runs("debug.options", "Options..."),
     Row::Red(DEBUG_PROPERTIES, "Zeta Debug Properties"),
 ];
 
 /// The rows below the Windows submenu while the program of Zeta is paused (DEBUGRUN-013).
 const ROWS_WHILE_PAUSED: &[Row] = &[
     Row::Line,
+    Row::Opens("New Profile"),
     Row::Runs(START, "Continue"),
     Row::Runs(BREAK_ALL, "Break All"),
     Row::Runs(STOP_DEBUGGING, "Stop Debugging"),
@@ -76,7 +92,7 @@ const ROWS_WHILE_PAUSED: &[Row] = &[
     Row::Red("debug.relaunch-performance-profiler", "Relaunch Performance Profiler"),
     Row::Red("debug.attach-to-process", "Attach to Process..."),
     Row::Red("debug.debug-dump-file", "Debug Dump File"),
-    Row::Opens("Other Debug Targets"),
+    Row::Holds("Other Debug Targets", OTHER_DEBUG_TARGETS),
     Row::Line,
     Row::Runs(STEP_INTO, "Step Into"),
     Row::Runs(STEP_OVER, "Step Over"),
@@ -85,7 +101,7 @@ const ROWS_WHILE_PAUSED: &[Row] = &[
     Row::Red("debug.quick-watch", "Quick Watch..."),
     Row::Line,
     Row::Red("debug.toggle-breakpoint", "Toggle Breakpoint"),
-    Row::Opens("New Breakpoint"),
+    Row::Holds("New Breakpoint", NEW_BREAKPOINT),
     Row::Red("debug.delete-all-breakpoints", "Delete All Breakpoints"),
     Row::Line,
     Row::Red("debug.clear-all-data-tips", "Clear All Data Tips"),
@@ -94,11 +110,21 @@ const ROWS_WHILE_PAUSED: &[Row] = &[
     Row::Line,
     Row::Red("debug.save-dump-as", "Save Dump As..."),
     Row::Line,
-    Row::Red("debug.options", "Options..."),
+    Row::Runs("debug.options", "Options..."),
     Row::Red(DEBUG_PROPERTIES, "Zeta Debug Properties"),
 ];
 
-/// The rows of the Windows submenu, with and without a session (DEBUGRUN-014).
+/// The rows of the Windows submenu without a session (DEBUGRUN-014).
+const WINDOWS_WITHOUT_A_SESSION: &[Row] = &[
+    Row::Red("view.breakpoints", "Breakpoints"),
+    Row::Red("view.exception-settings", "Exception Settings"),
+    Row::Shows(OUTPUT, "Output"),
+    Row::Red("view.diagnostic-tools", "Show Diagnostic Tools"),
+    Row::Line,
+    Row::Red("view.immediate", "Immediate"),
+];
+
+/// The rows of the Windows submenu during a session (DEBUGRUN-014).
 const WINDOWS: &[Row] = &[
     Row::Red("view.breakpoints", "Breakpoints"),
     Row::Red("view.exception-settings", "Exception Settings"),
@@ -118,10 +144,22 @@ const WINDOWS: &[Row] = &[
     Row::Red("view.threads", "Threads"),
     Row::Red("view.modules", "Modules"),
     Row::Red("view.processes", "Processes"),
+    Row::Red("view.diagnostic-analysis", "Diagnostic Analysis"),
     Row::Line,
     Row::Opens("Memory"),
     Row::Red("view.disassembly", "Disassembly"),
     Row::Red("view.registers", "Registers"),
+];
+
+/// The red rows that have no icon (DEBUGRUN-013).
+const WITHOUT_AN_ICON: &[&str] = &[
+    "debug.terminate-all",
+    "debug.toggle-breakpoint",
+    "debug.clear-all-data-tips",
+    "debug.export-data-tips",
+    "debug.import-data-tips",
+    "debug.save-dump-as",
+    DEBUG_PROPERTIES,
 ];
 
 /// Returns the Debug menu, as the state `shell.menus` lists it.
@@ -155,6 +193,11 @@ fn is_as_expected(shell: &BuildShell, row: &Value, expected: Row) -> bool {
     let (command, label, is_implemented) = match expected {
         Row::Line => return *row == json!({ "kind": "separator" }),
         Row::Opens(label) => return *row == json!({ "kind": "submenu", "label": label, "isImplemented": false, "rows": [] }),
+        Row::Holds(label, held) => {
+            let rows = row.get("rows").and_then(Value::as_array).cloned().unwrap_or_default();
+            let told = ["kind", "label", "isImplemented"].map(|name| row.get(name).cloned().unwrap_or_default());
+            return told == [json!("submenu"), json!(label), json!(false)] && differences(shell, &rows, held).is_empty();
+        }
         Row::Runs(command, label) => (command, label, true),
         Row::Shows(command, label) => (command, label, is_implemented(shell, command)),
         Row::Red(command, label) => (command, label, false),
@@ -187,7 +230,7 @@ fn debug_menu_when_there_is_no_session_should_list_its_rows_in_order() {
 }
 
 /// Covers DEBUGRUN-013 and DEBUGRUN-075: during a session the menu lists the rows that the table names for it and leaves out those that it names for no
-/// session; Start reads Continue while the program is paused. When the session has ended the rows are those without a session again.
+/// session; Start Debugging reads Continue while the program is paused. When the session has ended the rows are those without a session again.
 #[test]
 fn debug_menu_when_the_program_is_paused_should_list_the_rows_of_a_session() {
     // Arrange
@@ -227,10 +270,7 @@ fn debug_menu_when_the_session_changes_should_enable_the_rows_whose_commands_can
     let while_running = enabled(&[START, BREAK_ALL, STOP_DEBUGGING, STEP_INTO, STEP_OVER, STEP_OUT]);
 
     // Assert
-    assert_eq!(
-        at_rest,
-        [(START, Some(true), true), (START_WITHOUT_DEBUGGING, Some(true), true), (STEP_INTO, Some(true), true), (STEP_OVER, Some(false), false)]
-    );
+    assert_eq!(at_rest, [(START, Some(true), true), (START_WITHOUT_DEBUGGING, Some(true), true), (STEP_INTO, Some(true), true), (STEP_OVER, Some(true), true)]);
     assert_eq!(
         while_running,
         [
@@ -244,28 +284,69 @@ fn debug_menu_when_the_session_changes_should_enable_the_rows_whose_commands_can
     );
 }
 
-/// Covers DEBUGRUN-014 and NOTDONE-002: the Windows submenu is the first row of the menu and holds the debugger's windows in their groups, the same with
-/// and without a session. Its row is red until one of its rows works, which Output does where the Output window is there.
+/// Covers DEBUGRUN-013: the row of Start has its longer name also while the program starts and runs, and only the row has it: the command is called Start.
+#[test]
+fn start_row_when_the_program_is_not_paused_should_read_start_debugging_while_the_command_is_called_start() {
+    for state in ["stopped", "starting", "running"] {
+        // Arrange
+        let (debugging, _program) = DebuggingShell::in_state(state).expect("the session gets into the state");
+
+        // Act
+        let row = rows(&debugging.shell).into_iter().find(|row| row.get("command") == Some(&json!(START))).unwrap_or_default();
+
+        // Assert
+        assert_eq!(row.get("label"), Some(&json!("Start Debugging")), "{state}");
+        let label = debugging.shell.context.read(|app| CommandDispatcher::label(app, CommandId::new(START)));
+        assert_eq!(label.as_ref(), "Start", "{state}");
+    }
+}
+
+/// Covers DEBUGRUN-013, DEBUGRUN-014, MENUBAR-056 and AGENTS.md rule 16: of the rows that open a submenu only New Profile has an icon, the gear, which was
+/// drawn.
+#[test]
+fn submenu_icon_when_the_menu_is_registered_should_be_the_gear_of_new_profile_only() {
+    // Arrange
+    let debugging = DebuggingShell::new().expect("the shell can be set up");
+    let rows = ROWS_WITHOUT_A_SESSION.iter().chain(ROWS_WHILE_PAUSED).chain(WINDOWS);
+    let submenus = rows.filter_map(|row| if let Row::Opens(label) | Row::Holds(label, _) = row { Some(*label) } else { None }).chain(["Windows"]);
+
+    for label in submenus {
+        // Act
+        let icon = debugging.shell.context.read(|app| submenu_icon(label, app));
+
+        // Assert
+        assert_eq!(icon, (label == "New Profile").then_some("gear"), "{label}");
+    }
+    assert!(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/icons/source/gear.pcraft").is_file(), "the gear was not drawn");
+}
+
+/// Covers DEBUGRUN-014 and NOTDONE-002: the Windows submenu is the first row of the menu and holds the debugger's windows in their groups, those that show
+/// something of a running program only during a session. Its row is red until one of its rows works, which Output does where the Output window is there.
 #[test]
 fn windows_submenu_when_read_should_list_the_windows_of_the_debugger_in_their_groups() {
     // Arrange
     let debugging = DebuggingShell::new().expect("the shell can be set up");
-    let read = || {
+    let read = |expected: &[Row]| {
         let submenu = windows(&debugging.shell);
         let inside = submenu.get("rows").and_then(Value::as_array).cloned().unwrap_or_default();
         let told = ["kind", "label", "isImplemented"].map(|name| submenu.get(name).cloned().unwrap_or_default());
-        (told, differences(&debugging.shell, &inside, WINDOWS))
+        (told, differences(&debugging.shell, &inside, expected))
     };
 
     // Act
-    let without_a_session = read();
+    let without_a_session = read(WINDOWS_WITHOUT_A_SESSION);
     let _program = debugging.start_running().expect("the program runs");
-    let during_a_session = read();
+    let during_a_session = read(WINDOWS);
+    debugging.shell.run(STOP_DEBUGGING);
+    let has_ended = debugging.wait_for_session("stopped");
+    let afterwards = read(WINDOWS_WITHOUT_A_SESSION);
 
     // Assert
     let expected = ([json!("submenu"), json!("Windows"), json!(is_implemented(&debugging.shell, OUTPUT))], Vec::new());
     assert_eq!(without_a_session, expected, "without a session");
     assert_eq!(during_a_session, expected, "during a session");
+    assert!(has_ended, "the session goes on: {}", debugging.session());
+    assert_eq!(afterwards, expected, "after the session");
 }
 
 /// Covers DEBUGRUN-013: the last row is called after the startup project, and Debug Properties alone while there is none.
@@ -294,7 +375,7 @@ fn debug_properties_row_when_the_startup_project_changes_should_be_called_after_
 fn run_when_the_command_of_a_red_row_runs_should_say_that_it_is_not_implemented() {
     // Arrange
     let debugging = DebuggingShell::new().expect("the shell can be set up");
-    let rows = ROWS_WITHOUT_A_SESSION.iter().chain(ROWS_WHILE_PAUSED).chain(WINDOWS);
+    let rows = ROWS_WITHOUT_A_SESSION.iter().chain(ROWS_WHILE_PAUSED).chain(WINDOWS).chain(OTHER_DEBUG_TARGETS).chain(NEW_BREAKPOINT);
     let red = rows.filter_map(|row| if let Row::Red(id, _) = row { Some(*id) } else { None });
 
     for id in red {
@@ -307,4 +388,45 @@ fn run_when_the_command_of_a_red_row_runs_should_say_that_it_is_not_implemented(
         assert!(matches!(outcome, CommandOutcome::NotImplemented { .. }), "{id}: {outcome:?}");
         assert!(shortcuts.as_ref().is_some_and(|texts| texts.iter().all(|text| shortcut_keystrokes(text).is_some())), "{id}: {shortcuts:?}");
     }
+}
+
+/// Covers DEBUGRUN-013, DEBUGRUN-014 and AGENTS.md rule 16: the rows for which the spec names an icon have one, which was drawn, and those for which it
+/// says that they have none have none.
+#[test]
+fn commands_of_the_menu_when_registered_should_have_the_icons_that_were_drawn_for_them() {
+    // Arrange
+    let debugging = DebuggingShell::new().expect("the shell can be set up");
+    let sources = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/icons/source");
+    let rows = || ROWS_WITHOUT_A_SESSION.iter().chain(ROWS_WHILE_PAUSED).chain(WINDOWS);
+    let red = rows().filter_map(|row| if let Row::Red(id, _) = row { Some(*id) } else { None });
+
+    for id in red {
+        // Act
+        let command = debugging.shell.context.read(|app| CommandDispatcher::command(app, CommandId::new(id)));
+
+        // Assert
+        let icon = command.and_then(|registered| registered.icon);
+        assert_eq!(icon.is_some(), !WITHOUT_AN_ICON.contains(&id), "{id}: {icon:?}");
+        assert!(icon.is_none_or(|name| sources.join(format!("{name}.pcraft")).is_file()), "{id}: {icon:?} was not drawn");
+    }
+}
+
+/// Covers DEBUGRUN-034 and AGENTS.md rule 30: Set Next Statement, which the debugger cannot do, is there as not implemented with what it takes, and
+/// changes nothing when it runs.
+#[test]
+fn run_when_set_next_statement_runs_should_say_that_it_is_not_implemented() {
+    // Arrange
+    let debugging = DebuggingShell::new().expect("the shell can be set up");
+    let _program = debugging.start_paused().expect("the program pauses");
+    let id = "debug.set-next-statement";
+    let before = debugging.look();
+
+    // Act
+    let outcome = debugging.shell.run_with(id, &CommandArguments::default().with("file", "Cart.cs").with("line", "3"));
+
+    // Assert
+    let command = debugging.shell.context.read(|app| CommandDispatcher::command(app, CommandId::new(id))).expect("the command is registered");
+    assert_eq!(command.parameters.iter().map(|parameter| parameter.name).collect::<Vec<_>>(), ["file", "line"]);
+    assert!(matches!(outcome, CommandOutcome::NotImplemented { .. }), "{outcome:?}");
+    assert_eq!(debugging.look(), before);
 }

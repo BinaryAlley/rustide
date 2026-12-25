@@ -188,6 +188,9 @@ const SUBMENU_ROWS: [(&str, &[Row]); 8] = [
     ),
 ];
 
+/// The submenus with working rows that are left out while no document is active (MENUBAR-030).
+const SUBMENUS_OF_A_DOCUMENT: [&str; 3] = ["Outlining", "Completion List", "Multiple Carets"];
+
 /// The first row of Outlining while something is selected (MENUBAR-031).
 const HIDE_SELECTION: Row = Row::Red("edit.hide-selection", "Hide Selection", None, None);
 
@@ -262,14 +265,20 @@ fn can_meet(first: &Command, second: &Command) -> bool {
 pub(crate) fn is_enabled(shell: &EditShell, command: &'static str) -> Option<bool> {
     let rows = command_rows(&shell.edit_menu());
     let row = rows.iter().find(|row| text(row, "command") == command)?.get("isEnabled")?.as_bool()?;
-    (row == shell.context.read(|app| CommandDispatcher::is_enabled(app, CommandId::new(command)))).then_some(row)
+    (row == can_run(shell, command)).then_some(row)
 }
 
-/// Covers MENUBAR-028, MENUBAR-029, MENUBAR-032, UNDOREDO-071, THEMEDARK-144, NOTDONE-001 and NOTDONE-002.
+/// Returns whether `command` itself is enabled, whether or not a row runs it.
+fn can_run(shell: &EditShell, command: &'static str) -> bool {
+    shell.context.read(|app| CommandDispatcher::is_enabled(app, CommandId::new(command)))
+}
+
+/// Covers MENUBAR-028, MENUBAR-029, MENUBAR-032, UNDOREDO-071, THEMEDARK-144, NOTDONE-001 and NOTDONE-002. While a document is active no row is left out.
 #[test]
 fn menus_state_when_read_should_list_every_row_of_the_edit_menu_in_order() {
     // Arrange
     let shell = EditShell::new().expect("the workbench opens");
+    shell.open("Sample.cs", "class Sample\n{\n}\n").expect("the file opens");
 
     // Act
     let rows = shell.edit_menu();
@@ -374,23 +383,22 @@ fn create_when_called_should_give_the_red_rows_of_the_edit_menu_keys_of_their_ow
     assert!(differences.is_empty(), "{}", differences.join("\n"));
 }
 
-/// Covers MENUBAR-029: Duplicate works with the shortcut its row shows and with Ctrl+D.
+/// Covers MENUBAR-029: Duplicate works with the shortcut its row shows. Ctrl+D only begins the shortcuts of the debugger.
 #[test]
-fn simulate_keystrokes_when_either_shortcut_of_duplicate_is_pressed_should_duplicate() {
-    for keys in ["ctrl-e v", "ctrl-d"] {
-        // Arrange
-        let mut shell = EditShell::new().expect("the workbench opens");
-        shell.open("notes.txt", "one\ntwo\n").expect("the file opens");
+fn simulate_keystrokes_when_the_shortcut_of_duplicate_is_pressed_should_duplicate() {
+    // Arrange
+    let mut shell = EditShell::new().expect("the workbench opens");
+    shell.open("notes.txt", "one\ntwo\n").expect("the file opens");
 
-        // Act
-        shell.press(keys);
+    // Act
+    shell.press("ctrl-e v");
 
-        // Assert
-        assert_eq!(shell.text(), "one\none\ntwo\n", "case: {keys}");
-    }
+    // Assert
+    assert_eq!(shell.text(), "one\none\ntwo\n");
 }
 
-/// Covers MENUBAR-030: the rows that act on what has the focus, and those that act on the active document.
+/// Covers MENUBAR-030 and MENUBAR-052: the rows that act on what has the focus, and those that act on the active document. A row that is left out without a
+/// document has a command that cannot run then.
 #[test]
 fn is_enabled_when_the_focus_is_in_different_places_should_follow_what_the_rows_act_on() {
     let all = [true; 6];
@@ -432,9 +440,17 @@ fn is_enabled_when_the_focus_is_in_different_places_should_follow_what_the_rows_
 
         // Assert
         let case = format!("document: {has_document}, focus: {place:?}, selected: {is_selected}, clipboard: {has_clipboard_text}");
-        assert_eq!(FOCUSED_COMMANDS.map(|command| is_enabled(&shell, command)), expected.map(Some), "case: {case}");
-        for row in SUBMENU_ROWS.iter().flat_map(|(_, rows)| *rows) {
+        for (command, is_expected) in FOCUSED_COMMANDS.into_iter().zip(expected) {
+            let is_listed = has_document || command != "edit.duplicate";
+            assert_eq!(is_enabled(&shell, command), is_listed.then_some(is_expected), "case: {case}: {command}");
+            assert!(is_listed || !can_run(&shell, command), "case: {case}: {command}");
+        }
+        for (submenu, row) in SUBMENU_ROWS.iter().flat_map(|(label, rows)| rows.iter().map(move |row| (*label, row))) {
             let Row::Runs(command, ..) = *row else { continue };
+            if !has_document && SUBMENUS_OF_A_DOCUMENT.contains(&submenu) {
+                assert_eq!((is_enabled(&shell, command), can_run(&shell, command)), (None, false), "case: {case}: {command}");
+                continue;
+            }
             // Find in Files and Replace in Files open a window and need neither a document nor the focus (FINDFILES-001). Without a document Quick Find and
             // Quick Replace open the same window (QUICKFIND-001).
             let opens_the_window = matches!(command, "edit.find-in-files" | "edit.replace-in-files" | "edit.quick-find" | "edit.quick-replace");

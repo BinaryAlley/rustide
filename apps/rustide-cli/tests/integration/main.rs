@@ -1,5 +1,6 @@
 //! Integration tests for the public API of `rustide-cli`.
 
+mod breakpoints_over_mcp;
 mod build_configurations_over_mcp;
 mod console_host;
 mod console_host_window;
@@ -21,6 +22,7 @@ mod git_folder_over_mcp;
 mod git_over_mcp;
 mod git_while_exiting;
 mod hostile_input;
+mod last_zoom_over_mcp;
 mod later_work_over_mcp;
 mod mcp_server;
 mod mcp_session;

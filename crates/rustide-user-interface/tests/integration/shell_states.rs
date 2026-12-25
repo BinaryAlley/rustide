@@ -62,11 +62,15 @@ fn read_when_a_solution_is_opened_by_command_should_show_its_projects_and_then_n
 
 /// Guards that what the shell lists itself stays as it is when features can contribute the rest: the rows, groups and separators of the File menu
 /// (MENUBAR-020, MENUBAR-022) and the View menu (MENUBAR-024), and the toolbar's first two groups (MAINWIN-039, MAINWIN-044). The Edit menu has its own
-/// tests.
+/// tests. A solution and a document are open when the menus are read, so no row about them is left out (MENUBAR-052).
 #[test]
 fn read_when_no_feature_contributes_should_list_the_shells_own_rows_groups_and_separators() {
     // Arrange
-    let shell = FileCommandShell::new().expect("the shell can be set up");
+    let mut shell = FileCommandShell::new().expect("the shell can be set up");
+    let toolbar = toolbar_outline(&shell).join("|");
+    let status_bar = shell.state("shell.status-bar");
+    shell.open_solution().expect("the solution file can be written");
+    shell.open("own-rows.txt");
     let file = [
         "New >|Open >|file.clone-repository|file.start-window",
         "Add >",
@@ -81,10 +85,9 @@ fn read_when_no_feature_contributes_should_list_the_shells_own_rows_groups_and_s
     let open = ["file.open-project-solution|file.open-folder|file.open-workspace|file.open-web-site", "file.open-file"];
     let view = [
         "view.open|view.open-with",
-        "view.solution-explorer|view.git-changes|view.git-repository|view.server-explorer|\
-         view.database-object-explorer|view.test-explorer",
+        "view.solution-explorer|view.git-changes|view.git-repository|view.server-explorer|view.test-explorer",
         "view.bookmark-window|view.call-hierarchy|view.class-view|view.code-definition-window|view.object-browser",
-        "view.error-list|view.output|view.task-list|view.toolbox|view.notifications|view.terminal|Find Results >|Other Windows >",
+        "view.error-list|view.output|view.task-list|view.toolbox|view.notifications|view.terminal|Other Windows >",
         "Toolbars >|view.full-screen|view.all-windows",
         "view.navigate-backward|view.navigate-forward|view.next-task|view.previous-task",
         "view.properties-window|view.property-pages",
@@ -98,8 +101,7 @@ fn read_when_no_feature_contributes_should_list_the_shells_own_rows_groups_and_s
         // Assert
         assert_eq!(rows.join("|"), expected.join("|-|"), "case: {path:?}");
     }
-    let toolbar = toolbar_outline(&shell).join("|");
     let first_groups = "view.navigate-backward|view.navigate-forward|-|file.new-project|file.open-file|file.save|file.save-all|-";
     assert!(toolbar.starts_with(first_groups), "toolbar: {toolbar}");
-    assert_eq!(shell.state("shell.status-bar"), json!({ "text": StatusMessage::READY }), "the status bar holds only its message");
+    assert_eq!(status_bar, json!({ "text": StatusMessage::READY }), "the status bar holds only its message");
 }

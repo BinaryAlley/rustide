@@ -16,6 +16,7 @@ use crate::{
     editor_frame::{CollapsedBox, EditorFrame, FrameOutline, FrameRectangle, FrameRow},
     editor_geometry::{EditorGeometry, mark_top, to_float, vertical_thumb},
     invisible_characters::InvisibleCharacterMarks,
+    scroll_arrows::VerticalArrows,
     text_pieces::runs_within,
 };
 
@@ -67,6 +68,8 @@ pub(crate) struct EditorPaint {
     pub(crate) guide_pattern: (f32, f32),
     /// The vertical scroll bar's width and its thumb's width.
     pub(crate) scroll_bar: (f32, f32),
+    /// The arrows of the scroll bar, between which the thumb and the marks are (EDITOR-036).
+    pub(crate) scroll_arrows: VerticalArrows,
     /// The caret mark's height in the scroll bar.
     pub(crate) scroll_caret_mark: f32,
     /// The font of the reference hints and its size at the zoom.
@@ -463,35 +466,39 @@ fn paint_outline(outline: FrameOutline, at: &impl Fn(f32, f32) -> gpui::Point<Pi
     }
 }
 
-/// Paints the vertical scroll bar at the right of `bounds`, with the marks of features over the thumb (THEMEDARK-325) and the caret's mark over these
-/// (EDITOR-036, EDITOR-037).
+/// Paints the vertical scroll bar at the right of `bounds` without its arrows, with the marks of features over the thumb (THEMEDARK-325) and the caret's mark
+/// over these (EDITOR-036, EDITOR-037).
 fn paint_scroll_bar(bounds: Bounds<Pixels>, area: Bounds<Pixels>, paint: &EditorPaint, window: &mut Window) {
     let (bar_width, thumb_width) = paint.scroll_bar;
     let (scroll_top, caret_offset) = paint.rows;
-    let track = f32::from(bounds.size.height);
+    let track = paint.scroll_arrows.track(f32::from(bounds.size.height));
     let bar_left = area.origin.x + area.size.width;
     window.paint_quad(fill(Bounds::new(point(bar_left, bounds.origin.y), size(px(bar_width), bounds.size.height)), to_color(paint.colors.scroll_bar_track)));
-    let visible = paint.geometry.rows_in(track);
-    let (thumb_top, thumb_height) = vertical_thumb(scroll_top, paint.scrolled_height, visible, track);
+    if track.length <= 0.0 {
+        return;
+    }
+    let track_top = bounds.origin.y + px(track.start);
+    let visible = paint.geometry.rows_in(f32::from(bounds.size.height));
+    let (thumb_top, thumb_height) = vertical_thumb(scroll_top, paint.scrolled_height, visible, track.length);
     let thumb_left = bar_left + px((bar_width - thumb_width) / 2.0);
     window.paint_quad(fill(
-        Bounds::new(point(thumb_left, bounds.origin.y + px(thumb_top)), size(px(thumb_width), px(thumb_height))),
+        Bounds::new(point(thumb_left, track_top + px(thumb_top)), size(px(thumb_width), px(thumb_height))),
         to_color(paint.colors.scroll_bar_thumb),
     ));
-    let change_at = |x: f32, y: f32| point(bar_left + px(x), bounds.origin.y + px(y));
+    let change_at = |x: f32, y: f32| point(bar_left + px(x), track_top + px(y));
     for mark in paint.scroll_bar_change_marks.iter() {
         paint_scroll_bar_change_mark(mark, &change_at, paint, window);
     }
     let (mark_left, mark_width) = paint.scroll_bar_mark_place;
     for marks in &paint.scroll_bar_marks {
         for place in &marks.places {
-            let origin = point(bar_left + px(mark_left), bounds.origin.y + px(place.start));
+            let origin = point(bar_left + px(mark_left), track_top + px(place.start));
             window.paint_quad(fill(Bounds::new(origin, size(px(mark_width), px(place.end - place.start))), to_color(marks.color)));
         }
     }
-    let caret_top = mark_top(caret_offset, paint.scrolled_height, visible, track, paint.scroll_caret_mark);
+    let caret_top = mark_top(caret_offset, paint.scrolled_height, visible, track.length, paint.scroll_caret_mark);
     window.paint_quad(fill(
-        Bounds::new(point(bar_left, bounds.origin.y + px(caret_top)), size(px(bar_width), px(paint.scroll_caret_mark))),
+        Bounds::new(point(bar_left, track_top + px(caret_top)), size(px(bar_width), px(paint.scroll_caret_mark))),
         to_color(paint.colors.scroll_bar_caret_mark),
     ));
 }

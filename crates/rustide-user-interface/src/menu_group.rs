@@ -6,7 +6,7 @@ use gpui::{App, Global};
 use rustide_commands::MenuItem;
 
 use crate::{
-    CommandDispatcher, GroupPlace, RegistrationError, TopLevelMenu,
+    CommandDispatcher, CommandVisibility, GroupPlace, RegistrationError, TopLevelMenu,
     contributed_groups::{ContributedGroup, ContributedGroups, merge_groups},
     main_menus,
 };
@@ -14,13 +14,17 @@ use crate::{
 /// Returns the rows of a submenu as they are now, such as those of the recent solutions or of the local repositories (RECENTSLN-001, GITBAR-013).
 pub type SubmenuRowsReader = Rc<dyn Fn(&App) -> Vec<MenuItem>>;
 
-/// The features' readers of the rows of the submenus and groups that change while Rustide runs.
+/// What says which rows the submenus and groups that change while Rustide runs have, which submenus are there, and which of their rows have an icon.
 #[derive(Default)]
 struct SubmenuRows {
     /// Each submenu's label and the reader of its rows.
     rows: Vec<(&'static str, SubmenuRowsReader)>,
     /// The identifier of each group of a menu, and the reader of its rows.
     groups: Vec<(&'static str, SubmenuRowsReader)>,
+    /// The label of each submenu that comes and goes, and what says whether it is there.
+    visibilities: Vec<(&'static str, CommandVisibility)>,
+    /// The label of each submenu whose row has an icon, and the name of the icon.
+    icons: Vec<(&'static str, &'static str)>,
 }
 
 impl Global for SubmenuRows {}
@@ -53,6 +57,45 @@ fn submenu_rows(label: &str, app: &App) -> Option<Vec<MenuItem>> {
     let registered = app.try_global::<SubmenuRows>()?;
     let (_, rows) = registered.rows.iter().find(|(known, _)| *known == label)?;
     Some(rows(app))
+}
+
+/// Makes menus list the submenus labelled `label` only while `visibility` says so (MENUBAR-052); it replaces an earlier visibility of the same label. The row
+/// that opens the submenu goes with it, and so does a separator that is left with no rows on one of its sides.
+///
+/// This is for submenus what [`CommandDispatcher::set_visibility`] is for the rows of a command, with the same rules: it is asked when a menu opens or
+/// automation reads the menus, and answers from memory only. As with [`register_submenu_rows`], the label alone says which submenu is meant, in whichever menu
+/// it stands.
+pub fn set_submenu_visibility(app: &mut App, label: &'static str, visibility: CommandVisibility) {
+    let visibilities = &mut app.default_global::<SubmenuRows>().visibilities;
+    visibilities.retain(|(known, _)| *known != label);
+    visibilities.push((label, visibility));
+}
+
+/// Returns whether menus list the submenu `label` right now: it has no visibility, or its visibility says so.
+fn is_submenu_visible(label: &str, app: &App) -> bool {
+    let visibility = app.try_global::<SubmenuRows>().and_then(|registered| registered.visibilities.iter().find(|(known, _)| *known == label));
+    visibility.is_none_or(|(_, visibility)| visibility(app))
+}
+
+/// Makes every menu draw the icon named `icon` in the row that opens a submenu labelled `label` (MENUBAR-056); it replaces an earlier icon of the same label.
+/// It is drawn as the icon of a command's row is, and marked with its row while nothing in the submenu is implemented.
+///
+/// As with [`set_submenu_visibility`], the label alone says which submenu is meant, in whichever menu it stands.
+pub fn set_submenu_icon(app: &mut App, label: &'static str, icon: &'static str) {
+    let icons = &mut app.default_global::<SubmenuRows>().icons;
+    icons.retain(|(known, _)| *known != label);
+    icons.push((label, icon));
+}
+
+/// Returns the name of the icon in the row that opens the submenu `label`, or `None` when it has none.
+pub fn submenu_icon(label: &str, app: &App) -> Option<&'static str> {
+    let registered = app.try_global::<SubmenuRows>()?;
+    registered.icons.iter().find(|(known, _)| *known == label).map(|(_, icon)| *icon)
+}
+
+/// Returns whether a feature gives the submenu `label` rows right now.
+pub(crate) fn has_submenu_rows(label: &str, app: &App) -> bool {
+    submenu_rows(label, app).is_some_and(|rows| !rows.is_empty())
 }
 
 /// Makes the menu group `id` take its rows from `rows` each time its menu opens or automation reads the menus, in place of [`MenuGroup::items`]. A group whose
@@ -145,8 +188,9 @@ fn rows_with_groups(own: Vec<MenuItem>, path: &[&'static str], groups: &[MenuGro
     rows
 }
 
-/// Returns the rows of `items` that a menu lists right now, at any depth: those whose commands are visible ([`CommandDispatcher::set_visibility`]), without
-/// the separators that the others leave behind. A submenu that a feature gives rows gets them here, each time, because they can change while Rustide runs.
+/// Returns the rows of `items` that a menu lists right now, at any depth: those whose commands and submenus are visible
+/// ([`CommandDispatcher::set_visibility`], [`set_submenu_visibility`]), without the separators that the others leave behind. A submenu that a feature gives
+/// rows gets them here, each time, because they can change while Rustide runs.
 pub(crate) fn visible_rows(items: Vec<MenuItem>, app: &App) -> Vec<MenuItem> {
     let all_count = items.len();
     let rows: Vec<MenuItem> = items
@@ -154,10 +198,10 @@ pub(crate) fn visible_rows(items: Vec<MenuItem>, app: &App) -> Vec<MenuItem> {
         .filter_map(|item| match item {
             MenuItem::Command(id) | MenuItem::DisabledCommand(id) => CommandDispatcher::is_visible(app, id).then_some(item),
             MenuItem::CommandRow(row) => CommandDispatcher::is_visible(app, row.command).then_some(MenuItem::CommandRow(row)),
-            MenuItem::Submenu { label, items: submenu_items } => {
+            MenuItem::Submenu { label, items: submenu_items } => is_submenu_visible(label, app).then(|| {
                 let rows_inside = submenu_rows(label, app).unwrap_or(submenu_items);
-                Some(MenuItem::Submenu { label, items: visible_rows(rows_inside, app) })
-            }
+                MenuItem::Submenu { label, items: visible_rows(rows_inside, app) }
+            }),
             MenuItem::Separator => Some(item),
         })
         .collect();

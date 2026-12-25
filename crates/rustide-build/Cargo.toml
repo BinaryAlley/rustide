@@ -23,10 +23,12 @@ rustide-user-interface.workspace = true
 rustide-workspace.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
+proptest.workspace = true
 rustide-debug-adapter = { workspace = true, features = ["fixtures"] }
 rustide-editor-view.workspace = true
 rustide-user-interface = { workspace = true, features = ["fixtures"] }

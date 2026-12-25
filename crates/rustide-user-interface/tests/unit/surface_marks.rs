@@ -7,7 +7,7 @@ use rustide_editor::{EditorModel, EditorSettings, TextMarks};
 use rustide_text::{ByteOffset, LineEnding, LineIndex};
 use rustide_theme::Theme;
 
-use crate::{MarkTrack, ShownLine, SurfaceMarks, TextMarkKind};
+use crate::{MarkTrack, MarkWords, ShownLine, SurfaceMarks, TextMarkKind};
 
 /// The kind of the marks in these tests.
 static KIND: TextMarkKind =
@@ -104,6 +104,79 @@ fn margin_icons_when_a_mark_spans_lines_should_tell_the_line_in_which_it_begins(
 
     // Assert
     assert_eq!(icons, [(1, "show-next-statement")]);
+}
+
+/// Returns the words `after_line` for behind a line and `tooltip` for the icon.
+fn words(after_line: &'static str, tooltip: &'static str) -> MarkWords {
+    MarkWords { after_line: Some(after_line.into()), icon_tooltip: Some(tooltip.into()) }
+}
+
+/// Covers DEBUGRUN-042: the words of a kind stand behind the line in which its mark ends, and behind none of the lines before, also when the mark ends right
+/// where the text does.
+#[test]
+fn words_after_lines_when_a_mark_spans_lines_should_tell_the_line_in_which_it_ends() {
+    for (case, text, place, expected) in
+        [("inside", "one\ntwo(\n  three);\nfour\n", 4..18, 2_usize), ("one line", "one\ntwo\n", 0..3, 0), ("the end of the text", "one\ntwo", 4..7, 1)]
+    {
+        // Arrange
+        let model = EditorModel::new(text, LineEnding::LineFeed, EditorSettings::default());
+        let mut marks = SurfaceMarks::default();
+        marks.set(&STATEMENT, Some(mark_at(&model, place)));
+        marks.set_words(&STATEMENT, Some(words("told", "tooltip")));
+
+        // Act
+        let told = marks.words_after_lines(&model, (0..4).map(|line| (line, LineIndex::new(line))));
+
+        // Assert
+        assert_eq!(told, [(expected, "told".into())], "case: {case}");
+    }
+}
+
+/// Covers DEBUGRUN-042 and the contract of the words: they are there only while their kind has marks, go with them, and do not come back with later marks. A
+/// kind without words costs nothing, so the lines are not even looked at.
+#[test]
+fn words_after_lines_when_the_marks_or_the_words_are_taken_away_should_be_empty() {
+    // Arrange
+    let model = EditorModel::new("one two\n", LineEnding::LineFeed, EditorSettings::default());
+    let mut marks = SurfaceMarks::default();
+    let looked_at = Cell::new(0_usize);
+    let read = |shown: &SurfaceMarks| {
+        let lines = (0..1).inspect(|_| looked_at.set(looked_at.get() + 1)).map(|line| (line, LineIndex::new(line)));
+        (shown.words_after_lines(&model, lines).len(), shown.icon_tooltip("show-next-statement").is_some())
+    };
+
+    // Act
+    marks.set_words(&STATEMENT, Some(words("told", "tooltip")));
+    let without_marks = read(&marks);
+    marks.set(&STATEMENT, Some(mark_at(&model, 0..3)));
+    let with_later_marks = read(&marks);
+    let looked_at_without_words = looked_at.get();
+    marks.set_words(&STATEMENT, Some(words("told", "tooltip")));
+    let with_both = read(&marks);
+    marks.set(&STATEMENT, Some(mark_at(&model, 4..7)));
+    let with_newer_marks = read(&marks);
+    marks.set_words(&STATEMENT, None);
+    let with_marks_alone = read(&marks);
+
+    // Assert
+    assert_eq!((without_marks, with_later_marks, looked_at_without_words), ((0, false), (0, false), 0));
+    assert_eq!((with_both, with_newer_marks, with_marks_alone), ((1, true), (1, true), (0, false)));
+}
+
+/// Covers DEBUGRUN-047: the tooltip belongs to the icon of its kind, and other icons have none.
+#[test]
+fn icon_tooltip_when_a_kind_has_one_should_be_that_of_its_icon_only() {
+    // Arrange
+    let model = EditorModel::new("one two\n", LineEnding::LineFeed, EditorSettings::default());
+    let mut marks = SurfaceMarks::default();
+    marks.set(&STATEMENT, Some(mark_at(&model, 0..3)));
+    marks.set_words(&STATEMENT, Some(words("told", "tooltip")));
+
+    // Act
+    let tooltips = ["show-next-statement", "breakpoint"].map(|icon| marks.icon_tooltip(icon));
+
+    // Assert
+    assert_eq!(tooltips, [Some("tooltip".into()), None]);
 }
 
 /// Covers the contract of [`TextMarkKind`]: kinds that leave the text its colors and have no icon cost nothing, so the lines are not even looked at.

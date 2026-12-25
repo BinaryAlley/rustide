@@ -1,10 +1,33 @@
 //! What the shared list with columns shows of the rows of each detail tab (CONTAINERS-040 to CONTAINERS-046).
 
 use gpui::SharedString;
+use rustide_commands::CommandId;
 use rustide_theme::ThemeMetrics;
-use rustide_user_interface::{ColumnListContent, ColumnListLook, ColumnWidth, ListCell, ListColumn};
+use rustide_user_interface::{ArrangedColumns, ColumnArrangement, ColumnListContent, ColumnListLook, ColumnWidth, ListCell, ListColumn, Setting};
 
 use crate::{detail_rows::DetailRows, detail_tab::DetailTab};
+
+/// How the user arranged the columns of all tables (CONTAINERS-046).
+pub(crate) const COLUMNS_SETTING: Setting<ColumnArrangement> = Setting {
+    name: "containers.columns",
+    default: ColumnArrangement::DEFAULT,
+    description: "The columns of the tables in the Containers window: their order and the widths of those that were dragged.",
+};
+
+/// The columns with the commands that arrange them as the mouse does (CONTAINERS-046, LISTCOL-011). The tables are those of [`DetailTab::columns`]: the first
+/// one is that of Environment and of Labels.
+pub(crate) const ARRANGED_COLUMNS: ArrangedColumns = ArrangedColumns {
+    move_command: (CommandId::new("containers.move-column"), "Move Containers Column"),
+    width_command: (CommandId::new("containers.set-column-width"), "Set Width of Containers Column"),
+    setting: COLUMNS_SETTING,
+    tables: &[
+        &["name", "value"],
+        &["containerPort", "hostPort", "hostIpAddress", "portType"],
+        &["type", "source", "destination", "permissions", "driver"],
+        &["number", "createdBy", "size"],
+    ],
+    is_first_fixed: false,
+};
 
 /// The one column of a tab that shows lines of text.
 const TEXT_COLUMN: &str = "text";

@@ -7,7 +7,7 @@ const DEFAULT_CARET_BLINK_INTERVAL: Duration = Duration::from_millis(530);
 
 /// Returns the blink interval for the blink time `milliseconds` that Windows reports: `u32::MAX` when blinking is
 /// turned off, and 0 when it could not tell.
-#[cfg_attr(not(windows), expect(dead_code, reason = "only the Windows build reads the blink time; the tests check it on every platform"))]
+#[cfg_attr(not(any(windows, test)), expect(dead_code, reason = "only the Windows build reads the blink time; the tests check it on every platform"))]
 pub(crate) fn interval_from_windows(milliseconds: u32) -> Option<Duration> {
     match milliseconds {
         u32::MAX => None,

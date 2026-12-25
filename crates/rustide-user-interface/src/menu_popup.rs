@@ -1,4 +1,4 @@
-//! The [`MenuPopup`] type: a drop-down or context menu, with its open submenus (MENUBAR-008 to MENUBAR-019,
+//! The [`MenuPopup`] type: a drop-down or context menu, with its open submenus (MENUBAR-008 to MENUBAR-019, MENUBAR-056,
 //! CTXMENU-001 to CTXMENU-009), its rows marked while their commands are not implemented (NOTDONE-001 to NOTDONE-003).
 
 use std::{cmp::Reverse, ops::Range, rc::Rc};
@@ -14,7 +14,7 @@ use rustide_theme::Theme;
 
 use crate::{
     ActiveTheme, CommandDispatcher, MenuChoice, MenuGeometry, MenuRowShape, RowHighlight, TooltipView, icon_of_size,
-    menu_group::visible_rows,
+    menu_group::{submenu_icon, visible_rows},
     menu_place::{menu_place, submenu_place},
     popup_layer::{Popup, PopupFocus, PressBeside, popup_backdrop, popup_panel},
     text_measure::text_width,
@@ -701,7 +701,8 @@ fn resolve_row(item: &MenuItem, is_in_submenu: bool, app: &App) -> ResolvedRow {
             }
         }
         MenuItem::Submenu { label, .. } => {
-            ResolvedRow { action: RowAction::OpenSubmenu, label: (*label).into(), shortcut: None, icon: None, is_implemented, tooltip: None }
+            let icon = submenu_icon(label, app);
+            ResolvedRow { action: RowAction::OpenSubmenu, label: (*label).into(), shortcut: None, icon, is_implemented, tooltip: None }
         }
         MenuItem::Separator => {
             ResolvedRow { action: RowAction::Separator, label: SharedString::default(), shortcut: None, icon: None, is_implemented, tooltip: None }

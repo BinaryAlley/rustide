@@ -1,14 +1,15 @@
 //! Unit tests for [`DockingService`].
 
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
-use gpui::{App, AppContext as _, Context, Entity, FocusHandle, Focusable, IntoElement, Render, TestAppContext, Window, div};
+use gpui::{App, AppContext as _, Context, Entity, FocusHandle, Focusable, IntoElement, Render, TestAppContext, Window, div, px, white};
 use rustide_commands::{Command, CommandArguments, CommandId, CommandOutcome};
 use serde_json::json;
 
 use crate::{
-    CommandDispatcher, DefaultPlace, DockSide, DockingError, DockingService, FloatingBounds, RegisteredToolWindow, ToolWindowEntry, ToolWindowId,
-    register_tool_window, show_tool_window, stored_tool_windows::StoredToolWindows, tool_window, tool_window_in_use::ToolWindowInUse,
+    CommandDispatcher, DefaultPlace, DockSide, DockingError, DockingService, FloatingBounds, FloatingHost, RegisteredToolWindow, TextField, TextFieldStyle,
+    ToolWindowArrangement, ToolWindowEntry, ToolWindowId, register_tool_window, show_tool_window, stored_tool_windows::StoredToolWindows,
+    text_field_in_use::TextFieldInUse, tool_window, tool_window_in_use::ToolWindowInUse,
 };
 
 /// The tool window that floats.
@@ -105,6 +106,80 @@ fn reset_when_the_window_in_use_floats_by_default_should_leave_it() {
     assert_eq!(shown, Ok(()));
     assert_eq!(used_before, (Some(OUTPUT), Some(OUTPUT)));
     assert_eq!(context.read(|app| (docking.read(app).active(), ToolWindowInUse::current(app))), (None, None));
+}
+
+/// Covers DOCK-064 with DOCK-054: a layout that was read while the arrangement of a feature is in force is that of the usual one, which is there once the
+/// feature leaves. An arrangement that was read does not replace the one of the same name that is in use already.
+#[test]
+fn restore_when_an_arrangement_of_a_feature_is_in_force_should_place_the_windows_of_the_usual_one() {
+    // Arrange
+    let arrangement = ToolWindowArrangement { name: "comparing", opens: &[] };
+    let context = TestAppContext::single();
+    let docking = context.update(|app| {
+        let docking = app.new(|_| DockingService::new(0.25));
+        register(&docking, FILES, DockSide::Right, app);
+        docking.update(app, |service, docking_context| service.use_arrangement(arrangement, docking_context));
+        docking
+    });
+    let stored = |axis: &str| {
+        let group = json!({ "kind": "group", "windows": ["files"] });
+        let children = json!([{ "share": 1, "node": group }, { "share": 1, "node": { "kind": "documents" } }]);
+        StoredToolWindows::read(&json!({ "docked": { "kind": "split", "axis": axis, "children": children } })).expect("the layout can be")
+    };
+    let side = || context.read(|app| docking.read(app).layout().group_of(FILES).map(|group| docking.read(app).layout().auto_hide_side(group.id)));
+
+    // Act
+    context.update(|app| {
+        docking.update(app, |service, docking_context| {
+            service.restore(stored("row"), docking_context);
+            service.adopt_arrangements(BTreeMap::from([("comparing".to_owned(), stored("column"))]));
+        });
+    });
+    let in_the_arrangement = side();
+    context.update(|app| docking.update(app, |service, docking_context| service.leave_arrangement(arrangement, docking_context)));
+
+    // Assert
+    assert_eq!((in_the_arrangement, side()), (Some(DockSide::Right), Some(DockSide::Left)));
+}
+
+/// Covers DOCK-064: the text field in use stays that while its tool window stays where it is, and no longer when the window is in another window of the
+/// operating system or closed.
+#[test]
+fn use_arrangement_when_a_text_field_is_in_use_should_keep_it_while_its_window_stays_in_place() {
+    const BOUNDS: FloatingBounds = FloatingBounds { x: 10.0, y: 10.0, width: 300.0, height: 200.0 };
+    let cases: [(&str, &DockingAction, bool); 3] = [
+        ("hidden at the edge", &|service, context| service.toggle_auto_hide(FILES, context), true),
+        ("floating", &|service, context| service.float(FILES, BOUNDS, context), false),
+        ("closed", &|service, context| service.close(FILES, context), false),
+    ];
+    for (case, arrange, stays) in cases {
+        // Arrange
+        let arrangement = ToolWindowArrangement { name: "comparing", opens: &[] };
+        let context = TestAppContext::single();
+        let style = TextFieldStyle { caret: white(), caret_width: px(1.0), selection: white() };
+        let field = context.update(|app| app.new(|field_context| TextField::new("text", style, field_context)));
+        let docking = context.update(|app| {
+            let docking = app.new(|_| DockingService::new(0.25));
+            register(&docking, FILES, DockSide::Right, app);
+            docking
+        });
+        let arranged = context.update(|app| {
+            docking.update(app, |service, docking_context| {
+                service.use_arrangement(arrangement, docking_context);
+                let arranged = arrange(service, docking_context);
+                service.leave_arrangement(arrangement, docking_context);
+                arranged.and_then(|()| service.show(FILES, docking_context))
+            })
+        });
+        context.update(|app| TextFieldInUse::enter(app, field.downgrade()));
+
+        // Act
+        context.update(|app| docking.update(app, |service, docking_context| service.use_arrangement(arrangement, docking_context)));
+
+        // Assert
+        assert_eq!(arranged, Ok(()), "{case}");
+        assert_eq!(context.read(|app| TextFieldInUse::current(app).is_some()), stays, "{case}");
+    }
 }
 
 /// Returns a tool window that is docked at the right and closed at first.
@@ -299,5 +374,30 @@ fn restore_when_a_slid_out_window_was_resized_should_have_the_size_of_the_stored
         let shown = context.update(|app| docking.update(app, |service, docking_context| service.show(FILES, docking_context)));
         assert_eq!((resized, shown), (Ok(()), Ok(())), "{case}");
         assert_eq!(context.read(|app| (docking.read(app).slid_out(), docking.read(app).slid_out_size())), (Some(FILES), expected), "{case}");
+    }
+}
+
+/// Covers DOCK-070: only panels inside the main window have an order that a press changes. Windows of the desktop are put in front by the desktop.
+#[test]
+fn bring_panel_to_front_when_floating_windows_are_panels_or_not_should_change_the_order_or_not() {
+    for (host, expected) in [(FloatingHost::MainWindow, [FILES, OUTPUT]), (FloatingHost::OwnWindow, [OUTPUT, FILES])] {
+        // Arrange
+        let context = TestAppContext::single();
+        let docking = context.update(|app| {
+            let docking = app.new(|_| DockingService::new(0.25).with_floating_host(host));
+            for id in [OUTPUT, FILES] {
+                register(&docking, id, DefaultPlace::Floating { width: 300, height: 200, dock_beside: FILES }, app);
+            }
+            docking
+        });
+        let group = context.read(|app| docking.read(app).layout().group_of(OUTPUT).map(|group| group.id)).expect("the output floats");
+
+        // Act
+        context.update(|app| docking.update(app, |service, docking_context| service.bring_panel_to_front(group, docking_context)));
+
+        // Assert
+        let order: Vec<ToolWindowId> =
+            context.read(|app| docking.read(app).layout().floating().iter().flat_map(|floating| floating.group.windows.clone()).collect());
+        assert_eq!(order, expected, "{host:?}");
     }
 }

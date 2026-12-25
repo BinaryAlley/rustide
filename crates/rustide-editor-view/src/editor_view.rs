@@ -29,9 +29,9 @@ use rustide_platform::PathDestination;
 use rustide_syntax::{ClassificationUpdate, DocumentClassifier};
 use rustide_text::{Bias, ByteOffset, EncodingDetection, LineEnding, LineIndex, ReversibleEdits, TextEncoding, TextPosition, TextSnapshot, TextVersion};
 use rustide_user_interface::{
-    ActiveTheme, CaretBlink, DocumentVisibility, FileAccess, FilesInChange, LanguageKnowledge, MenuPopup, OpenSolutionSaves, Span, StatusMessage,
-    SurfaceCorner, SystemEncoding, TextField, TextFieldEvent, TextFieldStyle, TextFromDisk, TextStep, TextSurfaceFocus, TextSurfaceHandle, TypingReceiver,
-    UndoDirection, UnfinishedSaves, drop_in_background, first_beside_corner, first_to_show, menu_rows_state, to_color,
+    ActiveTheme, CaretBlink, DocumentVisibility, FileAccess, FilesInChange, HeldRepeat, LanguageKnowledge, MenuPopup, OpenSolutionSaves, SettingsRegistry,
+    Span, StatusMessage, SurfaceCorner, SystemEncoding, TextField, TextFieldEvent, TextFieldStyle, TextFromDisk, TextStep, TextSurfaceFocus, TextSurfaceHandle,
+    TypingReceiver, UndoDirection, UnfinishedSaves, drop_in_background, first_beside_corner, first_to_show, menu_rows_state, to_color,
 };
 use rustide_workspace::{RecoveredSave, TextFile};
 use serde_json::{Value, json};
@@ -49,14 +49,16 @@ use crate::{
     failed_requests::FailedRequests,
     followed_settings::{EditorSwitch, FollowedSettings},
     go_to_line::GoToLineForm,
-    horizontal_scroll_bar::HorizontalScrollBarPlace,
+    horizontal_scroll_bar::{HeldThumb, HorizontalScrollBarPlace},
     inheritance_margin::InheritanceMargin,
     inheritance_menu::InheritanceMenu,
     language_support::{
         bracket_pairs_for, classifier_for, indentation_provider_for, language_service_for, line_comment_for, opening_brace_style_for, structure_provider_for,
     },
+    last_zoom::{LAST_ZOOM, remember_zoom},
     navigation_bar::NavigationBarState,
     peek_definition::PeekSession,
+    scroll_arrows::HeldArrow,
     scrolled_rows::TopRow,
     selection_count::{CountedSelections, with_selection_count},
     shared_language_document::SharedLanguageDocument,
@@ -124,6 +126,8 @@ pub struct EditorView {
     pub(crate) followed_settings: FollowedSettings,
     /// What the pointer is dragging.
     pub(crate) drag: Option<PointerDrag>,
+    /// Scrolls on while an arrow of a scroll bar is held (EDITOR-138).
+    pub(crate) arrow_repeat: HeldRepeat,
     /// The text an input method is composing, which it may still replace.
     pub(crate) marked: Option<Range<ByteOffset>>,
     /// Finds the text's regions; `None` for files no provider serves.
@@ -366,6 +370,10 @@ pub(crate) enum PointerDrag {
     Column(LineIndex, usize),
     /// The vertical scroll bar's thumb, held this far below its top.
     Thumb(f32),
+    /// The horizontal scroll bar's thumb (EDITOR-137).
+    HorizontalThumb(HeldThumb),
+    /// An arrow of a scroll bar, held where it is (EDITOR-138).
+    Arrow(HeldArrow),
 }
 
 impl fmt::Debug for EditorView {
@@ -406,6 +414,7 @@ impl EditorView {
                 bottom_bar_room: 0.0,
                 followed_settings: FollowedSettings::read(context),
                 drag: None,
+                arrow_repeat: HeldRepeat::default(),
                 marked: None,
                 structure_provider: opened.structure_provider,
                 line_comment: opened.line_comment,
@@ -546,7 +555,8 @@ impl EditorView {
     }
 
     /// Starts reading the file on a background thread, where it turns out first whether an agent that opens it may see it. An embedded editor reads on
-    /// behalf of the one who asked for it.
+    /// behalf of the one who asked for it. A document also waits for the settings, which are read when Rustide starts: they have the zoom that it opens at
+    /// (EDITOR-139).
     pub(crate) fn load(&mut self, context: &mut Context<'_, Self>) {
         let path = self.path.clone();
         let access = self.embedding.access().cloned().unwrap_or_else(|| FileAccess::now(context));
@@ -559,8 +569,10 @@ impl EditorView {
             let saves = RecoveredSave::of_file(&path);
             Ok((destination, TextFile::read_as(&path, detection), saves))
         });
+        let settings_loaded = if self.embedding.is_inside() { Task::ready(()) } else { SettingsRegistry::loaded(context) };
         self.load_task = Some(context.spawn(async move |view, task_context| {
             let result = read.await;
+            settings_loaded.await;
             let finished = view.update(task_context, |this, update_context| {
                 this.is_refused = result.is_err();
                 let file = result.and_then(|(destination, file, saves)| {
@@ -589,6 +601,8 @@ impl EditorView {
         self.take_file_from_embedded(context);
         // An embedded editor that showed the text of a document until that closed keeps what it has beside its text.
         let kept = self.place_to_keep(context);
+        // An embedded editor zooms by itself (EDITOR-140).
+        let zoom = if self.embedding.is_inside() { ZoomLevel::NORMAL } else { SettingsRegistry::get(context, &LAST_ZOOM) };
         let mut marked_block = None;
         let opened = result.map(|file| {
             let indentation = Indentation::detect(&file.text).unwrap_or(Indentation::Spaces);
@@ -597,6 +611,7 @@ impl EditorView {
             model.set_indentation_provider(self.indentation_provider.clone());
             model.set_bracket_pairs(self.bracket_pairs);
             model.set_opening_brace_style(self.opening_brace_style);
+            model.set_zoom(zoom);
             marked_block = kept.as_ref().and_then(|place| place.put(&mut model));
             (model, file.encoding)
         });
@@ -1067,7 +1082,7 @@ impl EditorView {
             },
             EditorAction::Outlining(outlining) => apply_outlining(model, outlining, arguments)?,
             EditorAction::View(view) => {
-                self.apply_view(view, arguments)?;
+                self.apply_view(view, arguments, context)?;
                 if self.embedded().is_some() {
                     self.fit_embedded(&ActiveTheme::of(context).metrics);
                 }
@@ -1154,8 +1169,8 @@ impl EditorView {
         self.scroll_to(self.offset_of_row(row) - offset_from_top, self.scroll_left);
     }
 
-    /// Scrolls or zooms the view.
-    fn apply_view(&mut self, action: ViewAction, arguments: &CommandArguments) -> Result<(), String> {
+    /// Scrolls or zooms the view. Every way of zooming comes here, so this is where the zoom of a document is remembered (EDITOR-140).
+    fn apply_view(&mut self, action: ViewAction, arguments: &CommandArguments, context: &mut Context<'_, Self>) -> Result<(), String> {
         let zoom = match action {
             ViewAction::ScrollLineUp => {
                 self.scroll_to(self.scroll_top - 1.0, self.scroll_left);
@@ -1175,6 +1190,9 @@ impl EditorView {
         };
         if let (Some(zoom), Ok(model)) = (zoom, self.model_mut()) {
             model.set_zoom(zoom);
+            if !self.embedding.is_inside() {
+                remember_zoom(context, zoom);
+            }
         }
         Ok(())
     }
@@ -1307,10 +1325,11 @@ impl EditorView {
     }
 
     /// Returns whether the horizontal scroll bar is needed while the view is scrolled `scroll_left` columns right: the widest line is wider than the text
-    /// area, or the view is scrolled to the right at all (EDITOR-136).
+    /// area, or the view is scrolled to the right at all (EDITOR-136). It stays while its thumb is dragged (EDITOR-137) and while one of its arrows is held
+    /// (EDITOR-138).
     pub(crate) fn needs_horizontal_scroll_bar(&self, model: &EditorModel, scroll_left: f32) -> bool {
         let is_too_wide = || self.shown_columns().is_some_and(|columns| model.widest_columns() > columns);
-        scroll_left > 0.0 || is_too_wide()
+        scroll_left > 0.0 || is_too_wide() || self.held_horizontal_thumb().is_some() || self.holds_horizontal_arrow()
     }
 
     /// Returns how many whole columns of text are in view, or `None` before the text was drawn.
@@ -1533,7 +1552,7 @@ impl EditorView {
 }
 
 /// The rows a page moves before the view has been drawn.
-const DEFAULT_PAGE_ROWS: usize = 30;
+pub(crate) const DEFAULT_PAGE_ROWS: usize = 30;
 
 /// Returns the number of rows that a page moves in a view that was drawn with `geometry` in `text_bounds`: the rows that fit in it, or a default before it
 /// is drawn.

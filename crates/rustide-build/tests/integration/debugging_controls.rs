@@ -1,6 +1,7 @@
 //! Behavior tests for what the main toolbar shows of a debugging session, and for what waits until a session has ended: the session's controls, what Start is
-//! called, and the builds, the configuration boxes and the start controls (specs/debugger/running-and-stepping.md, DEBUGRUN-002, DEBUGRUN-010, DEBUGRUN-012
-//! and the edge cases; specs/build/start-toolbar.md, STARTBAR-006).
+//! called, and the builds, the configuration boxes and the start controls; and for the arrangement of the tool windows that a session has
+//! (specs/debugger/running-and-stepping.md, DEBUGRUN-002, DEBUGRUN-003, DEBUGRUN-010, DEBUGRUN-012 and the edge cases; specs/build/start-toolbar.md,
+//! STARTBAR-006).
 
 use std::path::Path;
 
@@ -12,6 +13,7 @@ use serde_json::{Value, json};
 use crate::{
     build_shell::{BUILD_SOLUTION, BuildShell},
     debugging_shell::{BREAK_ALL, CONTINUE, DebuggingShell, SESSION_COMMANDS, START, STEP_INTO, STEP_OUT, STEP_OVER, STOP_DEBUGGING, asked_of_debugger},
+    stand_in_windows::{OUTPUT, add_windows},
 };
 
 /// The last of the start controls, right of which the controls of a session stand.
@@ -19,6 +21,9 @@ const LINKED_BROWSERS: &str = "debug.refresh-linked-browsers";
 
 /// The command that starts the startup project without the debugger.
 const START_WITHOUT_DEBUGGING: &str = "debug.start-without-debugging";
+
+/// The command that brings the next statement into view.
+const SHOW_NEXT_STATEMENT: &str = "debug.show-next-statement";
 
 /// The command that opens the list of Start.
 const START_LIST: &str = "debug.start-list";
@@ -30,7 +35,7 @@ const CONTROLS: [Option<(&str, &str, bool)>; 10] = [
     Some((STOP_DEBUGGING, "Stop Debugging (Shift+F5)", true)),
     Some(("debug.restart", "Restart (Ctrl+Shift+F5)", false)),
     None,
-    Some(("debug.show-next-statement", "Show Next Statement (Alt+Num *)", false)),
+    Some((SHOW_NEXT_STATEMENT, "Show Next Statement (Alt+Num *)", true)),
     Some((STEP_INTO, "Step Into (F11)", true)),
     Some((STEP_OVER, "Step Over (F10)", true)),
     Some((STEP_OUT, "Step Out (Shift+F11)", true)),
@@ -39,14 +44,22 @@ const CONTROLS: [Option<(&str, &str, bool)>; 10] = [
 ];
 
 /// The controls of a session that do something already, and whether each is enabled in each state of a session (DEBUGRUN-010).
-const ENABLED_CONTROLS: [(&str, [(&str, bool); 5]); 3] = [
-    ("starting", [(BREAK_ALL, false), (STOP_DEBUGGING, true), (STEP_INTO, false), (STEP_OVER, false), (STEP_OUT, false)]),
-    ("running", [(BREAK_ALL, true), (STOP_DEBUGGING, true), (STEP_INTO, false), (STEP_OVER, false), (STEP_OUT, false)]),
-    ("paused", [(BREAK_ALL, false), (STOP_DEBUGGING, true), (STEP_INTO, true), (STEP_OVER, true), (STEP_OUT, true)]),
+const ENABLED_CONTROLS: [(&str, [(&str, bool); 6]); 3] = [
+    ("starting", [(BREAK_ALL, false), (STOP_DEBUGGING, true), (SHOW_NEXT_STATEMENT, false), (STEP_INTO, false), (STEP_OVER, false), (STEP_OUT, false)]),
+    ("running", [(BREAK_ALL, true), (STOP_DEBUGGING, true), (SHOW_NEXT_STATEMENT, false), (STEP_INTO, false), (STEP_OVER, false), (STEP_OUT, false)]),
+    ("paused", [(BREAK_ALL, false), (STOP_DEBUGGING, true), (SHOW_NEXT_STATEMENT, true), (STEP_INTO, true), (STEP_OVER, true), (STEP_OUT, true)]),
 ];
 
 /// The boxes and start controls that cannot be used during a session (DEBUGRUN-012, STARTBAR-006).
 const DIMMED_DURING_A_SESSION: [&str; 4] = ["build.set-configuration", "build.set-platform", "debug.select-startup-item", START_WITHOUT_DEBUGGING];
+
+/// Shows and hides the controls of a session, from View > Toolbars > Debug (MENUBAR-054).
+const TOOLBAR_DEBUG: &str = "view.toolbar-debug";
+
+/// Returns the rows of the menu or submenu `label` in `entries`, the menus or the rows of one, or null when there is none.
+fn menu_rows(entries: &Value, label: &str) -> Value {
+    entries.as_array().into_iter().flatten().find(|entry| entry["label"] == label).map_or(Value::Null, |entry| entry["rows"].clone())
+}
 
 /// Returns the main toolbar as the state `shell.toolbar` lists it.
 fn toolbar(shell: &BuildShell) -> Vec<Value> {
@@ -119,6 +132,33 @@ fn session_controls_when_there_is_no_session_should_not_be_on_the_toolbar() {
     assert!(has_ended, "the session goes on: {}", debugging.session());
     assert_eq!(during.len(), CONTROLS.iter().flatten().count(), "during a session: {during:?}");
     assert_eq!((before, afterwards), (Vec::new(), Vec::new()));
+}
+
+/// Covers MENUBAR-054: during a session the row Debug of View > Toolbars has a check mark, and choosing it hides the controls of the session and shows them
+/// again.
+#[test]
+fn run_when_the_toolbar_debug_is_chosen_during_a_session_should_hide_the_controls_and_show_them_again() {
+    // Arrange
+    let debugging = DebuggingShell::new().expect("the shell can be set up");
+    let _program = debugging.start_running().expect("the program runs");
+    let read = || {
+        let toolbars = menu_rows(&menu_rows(&debugging.shell.state("shell.menus"), "View"), "Toolbars");
+        let row = toolbars.as_array().into_iter().flatten().find(|row| row["command"] == TOOLBAR_DEBUG).cloned().unwrap_or_default();
+        (row["isEnabled"].clone(), row["isChecked"].clone(), shown_controls(&debugging.shell).len())
+    };
+
+    // Act
+    let at_first = read();
+    let hiding = debugging.shell.run(TOOLBAR_DEBUG);
+    let hidden = read();
+    let showing = debugging.shell.run(TOOLBAR_DEBUG);
+    let again = read();
+
+    // Assert
+    assert_eq!((hiding, showing), (CommandOutcome::Completed, CommandOutcome::Completed));
+    assert_eq!(at_first, (json!(true), json!(true), CONTROLS.iter().flatten().count()));
+    assert_eq!(hidden, (json!(true), json!(false), 0));
+    assert_eq!(again, at_first);
 }
 
 /// Covers DEBUGRUN-002 and DEBUGRUN-075: the Start button reads Continue while the session is paused, in its text and in its tooltip, and Start otherwise.
@@ -279,4 +319,30 @@ fn session_commands_when_registered_should_name_icons_that_were_drawn() {
     }
     let [start, resume, ..] = icons;
     assert_eq!(start, resume, "Start and Continue are one button");
+}
+
+/// Covers DEBUGRUN-003: a session has an arrangement of tool windows of its own, so a window that the user closes during a session is there again when the
+/// session has ended, and is closed again in the next session.
+#[test]
+fn close_tool_window_when_there_is_a_session_should_close_it_in_the_arrangement_of_sessions_only() {
+    // Arrange
+    let debugging = DebuggingShell::new().expect("the shell can be set up");
+    add_windows(&debugging.shell).expect("the windows can be added");
+    let is_open = || debugging.shell.context.read(|app| debugging.shell.docking.read(app).layout().is_open(OUTPUT));
+    let _program = debugging.start_running().expect("the program runs");
+    let at_first = is_open();
+
+    // Act
+    debugging.shell.run_with("window.close-tool-window", &CommandArguments::default().with("toolWindow", OUTPUT.as_str()));
+    let when_closed = is_open();
+    debugging.shell.run(STOP_DEBUGGING);
+    let has_ended = debugging.wait_for_session("stopped");
+    let after_the_session = is_open();
+    let _next_program = debugging.start_running().expect("the program runs again");
+    let in_the_next_session = is_open();
+
+    // Assert
+    assert!(has_ended, "the session goes on: {}", debugging.session());
+    assert_eq!((at_first, when_closed), (true, false), "the window is there in a session and can be closed");
+    assert_eq!((after_the_session, in_the_next_session), (true, false), "after the session, and in the next one");
 }

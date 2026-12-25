@@ -5,7 +5,9 @@ use std::{cell::RefCell, rc::Rc};
 use gpui::{App, KeyDownEvent, Keystroke, Modifiers, MouseButton, TestAppContext, point, px};
 use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandParameter, MenuItem, ParameterKind};
 use rustide_theme::Theme;
-use rustide_user_interface::{CommandDispatcher, CommandHandler, MenuChoice, MenuPopup, MenuPopupEvent, MenuStrip, PressBeside, StatusMessage, TopLevelMenu};
+use rustide_user_interface::{
+    CommandDispatcher, CommandHandler, MenuChoice, MenuPopup, MenuPopupEvent, MenuStrip, PressBeside, StatusMessage, TopLevelMenu, set_submenu_icon,
+};
 
 /// Registers the commands the test menus use.
 fn register_commands(app: &mut App) -> Result<(), CommandError> {
@@ -332,6 +334,34 @@ fn press_key_when_the_list_is_beside_a_text_should_take_only_its_own_keys() {
         // Assert
         assert!(!takes_the_focus, "the list takes the focus");
         assert_eq!((is_done, (*chosen.borrow(), *events.borrow())), (has_done_its_work, expected), "{key} with {marked:?} marked");
+    }
+}
+
+/// Covers MENUBAR-056 and MENUBAR-010: the icon of a row that opens a submenu is drawn in its row, in the same column as the icon of a command's row, in a
+/// menu and in a submenu of it.
+#[test]
+fn render_when_a_submenu_row_has_an_icon_should_draw_it_in_the_icon_column() {
+    let nested = MenuItem::Submenu { label: "Outer", items: items() };
+    for (case, rows, keys, row) in [("in a menu", items(), None, "menu-0-row-4"), ("in a submenu", vec![nested], Some("down enter"), "menu-1-row-4")] {
+        // Arrange
+        let mut context = TestAppContext::single();
+        context.update(register_commands).expect("the ids are new");
+        context.update(|app| set_submenu_icon(app, "Empty", "gear"));
+
+        // Act
+        let (_, window) = context.add_window_view(|window, popup_context| MenuPopup::new(rows, point(px(10.0), px(10.0)), window, popup_context));
+        window.run_until_parked();
+        if let Some(keys) = keys {
+            window.simulate_keystrokes(keys);
+            window.run_until_parked();
+        }
+
+        // Assert
+        let row_bounds = window.debug_bounds(row).expect("the row is drawn");
+        let icon = window.debug_bounds("icon-gear").expect("the row has its icon");
+        let command_icon = window.debug_bounds("icon-folder-open").expect("the row of the command has its icon");
+        assert!(row_bounds.contains(&icon.center()), "{case}: {icon:?} is not in {row_bounds:?}");
+        assert_eq!((icon.left(), icon.size), (command_icon.left(), command_icon.size), "{case}");
     }
 }
 

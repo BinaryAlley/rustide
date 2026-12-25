@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use rustide_text::{ByteOffset, TextChange, TextSnapshot};
+use rustide_text::{TextChange, TextSnapshot};
 
 use crate::SourcePosition;
 
@@ -20,7 +20,10 @@ pub struct DocumentEdit {
 impl DocumentEdit {
     /// Creates the edit that made `after` out of `before` by `change`. However long the text and its lines are, this takes no longer.
     pub fn new(before: &TextSnapshot, after: &TextSnapshot, change: TextChange) -> Self {
-        Self { replaced: position_of(before, change.start)..position_of(before, change.old_end), new_end: position_of(after, change.new_end) }
+        Self {
+            replaced: SourcePosition::of(change.start, before)..SourcePosition::of(change.old_end, before),
+            new_end: SourcePosition::of(change.new_end, after),
+        }
     }
 
     /// Returns the edit that takes this one back.
@@ -60,18 +63,4 @@ impl DocumentEdit {
 /// Returns the column of `position`, which is the first one when only its line is known.
 fn column_of(position: SourcePosition) -> u32 {
     position.column.unwrap_or(1).max(1)
-}
-
-/// Returns the position of `offset` in `text`.
-fn position_of(text: &TextSnapshot, offset: ByteOffset) -> SourcePosition {
-    let line = text.line_of(offset);
-    let start = text.line_start(line).unwrap_or_default();
-    // Both are looked up in the index of the text, which does not read the line.
-    let column = text.utf16_of(offset).saturating_sub(text.utf16_of(start));
-    SourcePosition { line: to_number(line.get()), column: Some(to_number(column)) }
-}
-
-/// Returns the number, counted from 1, of the line or column at `index`, counted from 0.
-fn to_number(index: usize) -> u32 {
-    u32::try_from(index.saturating_add(1)).unwrap_or(u32::MAX)
 }

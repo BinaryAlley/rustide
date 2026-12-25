@@ -271,6 +271,11 @@ pub(crate) fn rows_to_hold(height: f32, metrics: &ThemeMetrics, size: impl Into<
     to_count((height / heights(metrics, size.into()).0).ceil()).max(1)
 }
 
+/// Returns how high `rows` rows are at `zoom`, in pixels.
+pub(crate) fn height_of_rows(rows: usize, metrics: &ThemeMetrics, zoom: ZoomLevel) -> f32 {
+    to_float(rows) * heights(metrics, zoom).0
+}
+
 /// The shortest the vertical scroll bar's thumb gets, so it can still be grabbed.
 const MINIMUM_THUMB: f32 = 16.0;
 
@@ -307,6 +312,13 @@ pub(crate) fn horizontal_thumb(scroll_left: f32, columns: f32, visible: f32, tra
     let columns = columns.max(1.0);
     let thumb = ScrollThumb::new(scroll_left / (columns - visible).max(1.0), visible / columns, track, MINIMUM_HORIZONTAL_THUMB);
     (thumb.start, thumb.length)
+}
+
+/// Returns the columns to scroll right so the thumb's left edge is at `thumb_left`, the inverse of [`horizontal_thumb`]: from none to where the last of
+/// `columns` is the last one in view.
+pub(crate) fn columns_for_thumb(thumb_left: f32, columns: f32, visible: f32, track: f32) -> f32 {
+    let (start, length) = horizontal_thumb(0.0, columns, visible, track);
+    ScrollThumb { start, length }.position_at(thumb_left, track) * (columns - visible).max(0.0)
 }
 
 /// Returns the top and height of the thumb in a track `track` tall beside a list whose first visible row is `first` and that shows `visible` of `rows` rows.

@@ -57,6 +57,33 @@ pub enum DockingError {
         /// The tool window's identifier.
         id: String,
     },
+    /// The tool window does not float, so there is no floating window to move (DOCK-070).
+    #[error("the tool window {id} does not float")]
+    NotFloating {
+        /// The tool window's identifier.
+        id: String,
+    },
+    /// Floating tool windows have windows of their own, which the user moves with what the desktop has for it (DOCK-070).
+    #[error("the floating tool window {id} is a window of the desktop, which only the desktop can move here")]
+    InOwnWindow {
+        /// The tool window's identifier.
+        id: String,
+    },
+    /// Floating tool windows are windows of the desktop anyway, so there are no panels to make windows of, or windows to make panels of (DOCK-071).
+    #[error("floating tool windows are windows of the desktop here, and never panels inside the main window")]
+    NoPanels,
+    /// The panel of the tool window was made a window of the desktop before (DOCK-071).
+    #[error("the tool window {id} is a window of the desktop already")]
+    AlreadyInOwnWindow {
+        /// The tool window's identifier.
+        id: String,
+    },
+    /// The tool window is in the main window, docked or as a panel, so it cannot return there (DOCK-071).
+    #[error("the tool window {id} has no window of its own")]
+    NotInOwnWindow {
+        /// The tool window's identifier.
+        id: String,
+    },
     /// A dock target written as text cannot be read.
     #[error(
         "{text} is not a dock target; write edge:<side>, group:<number>:center, group:<number>:inside:<side>, group:<number>:outside:<side>, documents:center, documents:inside:<side> or documents:outside:<side>"
@@ -339,6 +366,9 @@ pub enum RegistrationError {
         /// The identifier.
         id: &'static str,
     },
+    /// A feature has registered already what the pointer does in the margin of the text editor.
+    #[error("the margin of the text editor belongs to another feature already")]
+    IndicatorMarginTaken,
     /// An overlay of the main window with this identifier is already registered.
     #[error("an overlay with the id {id} is already registered")]
     DuplicateOverlay {

@@ -2,7 +2,8 @@
 
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, ModifiersChangedEvent, MouseButton,
-    NavigationDirection, ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px,
+    MouseDownEvent, NavigationDirection, ParentElement as _, Pixels, Point, Render, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
+    px,
 };
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
 use rustide_theme::Theme;
@@ -12,6 +13,7 @@ use crate::{
     DebugService, DockArea, DockingEvent, DockingService, DocumentWell, DotGripOrientation, MenuChoice, MenuPopup, MenuPopupEvent, MenuStrip, ModalDialog,
     NAVIGATE_BACKWARD, NAVIGATE_FORWARD, NAVIGATION_HISTORY_LIST, NEW_PROJECT_LIST, NavigationService, QuestionId, QuestionService, REDO_LIST, SolutionService,
     StatusMessage, ToolbarItem, UNDO_LIST, UndoDirection, WindowActivation, dot_grip,
+    floating_panels::FloatingPanels,
     focus_holder::FocusHolder,
     icon,
     key_bindings::run_shortcut,
@@ -23,6 +25,7 @@ use crate::{
     quiet_moment::QuietMoment,
     save_service::SaveService,
     shell_commands::EXIT,
+    shown_toolbars::ShownToolbars,
     status_bar::render_status_bar,
     status_bar_item::StatusBarMenuRequest,
     text_field_in_use::TextFieldInUse,
@@ -31,6 +34,7 @@ use crate::{
     toolbar_group::toolbar_with_groups,
     toolbar_list::ToolbarList,
     toolbar_separator,
+    toolbars_menu::toolbars_menu_rows,
     undo_list_popup::UndoListPopup,
     undo_service::UndoService,
 };
@@ -61,6 +65,8 @@ pub struct MainWindow {
     menu_strip: Entity<MenuStrip>,
     /// The docked tool windows around the document well.
     dock_area: Entity<DockArea>,
+    /// The floating tool windows that are inside this window, where they are (DOCK-070).
+    floating_panels: Entity<FloatingPanels>,
     /// The open solution.
     solution: Entity<SolutionService>,
     /// The question whose dialog is open, and that dialog.
@@ -75,8 +81,9 @@ pub struct MainWindow {
     redo_list: ToolbarList<UndoListPopup>,
     /// The open documents, of which the active one gets the focus when its place is gone.
     documents: Entity<DocumentWell>,
-    /// The menu that a status bar item opened above the bar, and the subscription to its events (GITBAR-012).
-    status_menu: Option<(Entity<MenuPopup>, Subscription)>,
+    /// The menu that a status bar item opened above the bar (GITBAR-012) or a right click on the toolbar row at the pointer (MENUBAR-054), and the
+    /// subscription to its events.
+    open_menu: Option<(Entity<MenuPopup>, Subscription)>,
     /// The main window's own focus, for when neither a document nor a tool window holds it.
     focus_handle: FocusHandle,
     /// What held the focus last.
@@ -99,7 +106,8 @@ impl MainWindow {
     ) -> Self {
         let menu_strip = context.new(|strip_context| MenuStrip::reading(menus_with_groups, strip_context));
         let focus_subscriptions = Self::watch_focus(&docking, window, context);
-        let dock_area = context.new(|area_context| DockArea::new(docking, documents.clone(), window, area_context));
+        let dock_area = context.new(|area_context| DockArea::new(docking.clone(), documents.clone(), window, area_context));
+        let floating_panels = context.new(|panels_context| FloatingPanels::new(docking, dock_area.clone(), panels_context));
         window
             .on_window_should_close(context, |_, close_app| CommandDispatcher::run(EXIT, &CommandArguments::default(), close_app) == CommandOutcome::Completed);
         let focus_handle = context.focus_handle();
@@ -110,6 +118,7 @@ impl MainWindow {
             }),
             context.observe_global_in::<StatusMessage>(window, |_, _, context| context.notify()),
             context.observe_global_in::<MainWindowOverlays>(window, |_, _, context| context.notify()),
+            context.observe_global_in::<ShownToolbars>(window, |_, _, context| context.notify()),
             context.observe_global_in::<NewProjectList>(window, |this, window, context| {
                 this.sync_new_project_list(window, context);
                 context.notify();
@@ -128,6 +137,7 @@ impl MainWindow {
         Self {
             menu_strip,
             dock_area,
+            floating_panels,
             solution,
             question_dialog: None,
             history_list: ToolbarList::default(),
@@ -135,7 +145,7 @@ impl MainWindow {
             undo_list: ToolbarList::default(),
             redo_list: ToolbarList::default(),
             documents,
-            status_menu: None,
+            open_menu: None,
             focus_handle,
             focus_holder: FocusHolder::default(),
             _subscriptions: subscriptions,
@@ -237,13 +247,29 @@ impl MainWindow {
     fn sync_status_menu(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
         let Some(request) = StatusBarMenuRequest::take(context) else { return };
         let popup = context.new(|popup_context| MenuPopup::new_above(request.items, request.origin, window, popup_context));
+        self.keep_menu(popup, context);
+    }
+
+    /// Opens the menu of the toolbars at `position` (MENUBAR-054).
+    fn open_toolbars_menu(&mut self, position: Point<Pixels>, window: &mut Window, context: &mut Context<'_, Self>) {
+        let rows = toolbars_menu_rows(context);
+        if rows.is_empty() {
+            return;
+        }
+        let popup = context.new(|popup_context| MenuPopup::new(rows, position, window, popup_context));
+        self.keep_menu(popup, context);
+        context.notify();
+    }
+
+    /// Shows `popup`, in place of the menu that is open, until it is dismissed.
+    fn keep_menu(&mut self, popup: Entity<MenuPopup>, context: &mut Context<'_, Self>) {
         let subscription = context.subscribe(&popup, |this, _, event: &MenuPopupEvent, context| match event {
             MenuPopupEvent::Dismissed => {
-                this.status_menu = None;
+                this.open_menu = None;
                 context.notify();
             }
         });
-        self.status_menu = Some((popup, subscription));
+        self.open_menu = Some((popup, subscription));
     }
 
     /// Opens the popup of the New Project list under its button when the list is open, and closes it when it is closed
@@ -268,11 +294,15 @@ impl MainWindow {
 
     /// Returns the toolbar row: the grip, then the main toolbar's buttons, those with a list recording where the list hangs
     /// from (MAINWIN-012, MAINWIN-039 to MAINWIN-044). A press on the row leaves the focus where it is, so a button acts on
-    /// what the user is working in (FILECMD-005).
+    /// what the user is working in (FILECMD-005). A press with the right button opens the menu of the toolbars, also when all of them are hidden (MENUBAR-054).
     fn render_toolbar_row(&self, theme: &Theme, context: &Context<'_, Self>) -> impl IntoElement {
         let colors = &theme.colors;
         let metrics = &theme.metrics;
-        let items = toolbar_with_groups(context).into_iter().map(|item| -> AnyElement {
+        let shown_items = toolbar_with_groups(context);
+        let grip = (!shown_items.is_empty()).then(|| {
+            div().w(px(5.0)).h(px(17.0)).mr(px(metrics.toolbar_grip_gap.get())).child(dot_grip(DotGripOrientation::Vertical, to_color(colors.grip_dots)))
+        });
+        let items = shown_items.into_iter().map(|item| -> AnyElement {
             match item {
                 ToolbarItem::Button(button) => match button.drop_down_command() {
                     Some(NAVIGATION_HISTORY_LIST) => button.recording_bounds(self.history_list.button()).into_any_element(),
@@ -287,15 +317,17 @@ impl MainWindow {
         });
         div()
             .on_any_mouse_down(|_, row_window, _| row_window.prevent_default())
+            .on_mouse_down(
+                MouseButton::Right,
+                context.listener(|this, event: &MouseDownEvent, window, context| this.open_toolbars_menu(event.position, window, context)),
+            )
             .flex()
             .flex_row()
             .items_center()
             .h(px(metrics.toolbar_row_height.get()))
             .flex_none()
             .pl(px(12.0))
-            .child(
-                div().w(px(5.0)).h(px(17.0)).mr(px(metrics.toolbar_grip_gap.get())).child(dot_grip(DotGripOrientation::Vertical, to_color(colors.grip_dots))),
-            )
+            .children(grip)
             .children(items)
     }
 
@@ -413,12 +445,14 @@ impl Render for MainWindow {
             .child(div().h(px(metrics.toolbar_gap.get())).flex_none())
             .child(div().flex_1().min_h_0().child(self.dock_area.clone()))
             .child(status_bar)
+            // What comes after them, and everything that is drawn later, such as menus, tooltips and the dock guides, lies above the panels.
+            .child(self.floating_panels.clone())
             .children(self.history_list.popup())
             .children(self.new_project_list.popup())
             .children(self.undo_list.popup())
             .children(self.redo_list.popup())
             .children(main_window_overlays(window, context))
-            .children(self.status_menu.as_ref().map(|(popup, _)| popup.clone()))
+            .children(self.open_menu.as_ref().map(|(popup, _)| popup.clone()))
             .children(modal_blocker(window, context))
     }
 }

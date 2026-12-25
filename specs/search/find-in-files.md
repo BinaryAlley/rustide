@@ -285,7 +285,10 @@ All of this is decision, 2026-12-19, except where marked.
     `text`. While it is on, Show Columns is not in the menu, and a grouping that is chosen then shows
     afterwards.
   - The commands are `find-in-files.toggle-column` with `column` (`code`, `file`, `line`, `column`, `path` or `extension`) and
-    `find-in-files.lock-column-widths`. Widths that were dragged are kept over a restart too. A right click on one of
+    `find-in-files.lock-column-widths`. Dragging a heading moves its column (asked for by the operator, 2026-12-24), as
+    [../shell/list-columns.md](../shell/list-columns.md) says for every list (LISTCOL-002 to LISTCOL-012), with the commands
+    `find-in-files.move-column` and `find-in-files.set-column-width`. Like the other two they cannot be used in List View.
+    Widths that were dragged and the order are kept over a restart too. A right click on one of
     several selected rows keeps them all selected, as in the Error List. The line between two headings reacts 2 px beside
     it too. Dragging it changes only the column at its left; those at its right keep their widths and move along, and room may
     stay free behind the last one. File gets no narrower than 100 px and Line no narrower than its 35 px (observed,

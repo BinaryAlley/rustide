@@ -2,7 +2,7 @@
 
 use std::mem;
 
-use gpui::{Context, Subscription};
+use gpui::{Context, Pixels, Subscription};
 use rustide_theme::ThemeMetrics;
 use rustide_user_interface::{Setting, SettingsRegistry};
 
@@ -46,6 +46,19 @@ pub(crate) struct DrawnScrollBar {
     is_shown: bool,
     /// How high the row above the bottom bar is that the scroll bar has when it is shown, or `None` when its place is in the bottom bar.
     row_height: Option<f32>,
+}
+
+/// The thumb of the horizontal scroll bar while it is dragged (EDITOR-137).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct HeldThumb {
+    /// How far right of its left edge the pointer holds it.
+    pub(crate) grab: f32,
+    /// How many columns the whole bar stood for when the drag began. It stands for as many until the release, so that the thumb keeps its width.
+    pub(crate) columns: f32,
+    /// Where its track begins, from the left edge of the window.
+    pub(crate) track_left: Pixels,
+    /// How wide the track is.
+    pub(crate) track: f32,
 }
 
 impl HorizontalScrollBarPlace {

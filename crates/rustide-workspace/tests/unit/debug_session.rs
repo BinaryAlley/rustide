@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, VecDeque};
 
 use rustide_debug_adapter::{
     AdapterBreakpointId, AdapterRequest, BreakpointLine, BreakpointStatus, CallFrame, CallFrameId, DebugAdapterEvent, DebuggedThreadId, DebuggedVariable,
-    LaunchRequest, OutputCategory, PauseReason, SourceFile, VariableScope, VariableSetId,
+    ExceptionBreaks, ExceptionSelection, LaunchRequest, OutputCategory, PauseReason, SourceFile, VariableScope, VariableSetId,
     fixtures::{FakeAdapterProcess, FakeDebugAdapter, ReceivedMessage},
 };
 use serde_json::{Value, json};
@@ -14,6 +14,9 @@ use crate::{
     BreakpointBinding, DebugSession, DebugSessionEnd, DebugSessionError, DebugSessionEvent, DebugSessionState, DebugSessionStep, DebugStepKind,
     LISTED_FRAME_LIMIT, PausedFrames, PendingDebugAnswer, SessionBreakpoint,
 };
+
+/// A command of the session that lets the paused program run.
+type SessionCommand = fn(&mut DebugSession) -> Result<DebugSessionStep, DebugSessionError>;
 
 /// The thread that the program of these tests starts with.
 const MAIN_THREAD: DebuggedThreadId = DebuggedThreadId::new(4348);
@@ -934,6 +937,72 @@ fn step_when_the_debugger_refuses_should_stay_paused_and_report_the_refusal() {
     assert_eq!(again, Ok(()));
 }
 
+/// Covers DEBUGRUN-042: after a step or Continue the session knows how long the program took to pause again, whatever paused it. The first pause has no such
+/// time, and none is told while the program runs.
+#[test]
+fn elapsed_time_when_the_program_pauses_after_a_step_or_continue_should_be_known_until_it_runs_on() {
+    // Arrange
+    let commands: [(&str, SessionCommand); 2] = [("step", |session| session.step(DebugStepKind::Over)), ("continue", DebugSession::resume)];
+    for (case, command) in commands {
+        let mut played = PlayedSession::start_paused().expect("the program is paused");
+        let at_first_pause = played.session.elapsed_time();
+
+        // Act
+        played.run(command).expect("a paused program can go on");
+        played.report(DebugAdapterEvent::Resumed { thread_id: Some(MAIN_THREAD) });
+        let while_running = played.session.elapsed_time();
+        played.report(paused(PauseReason::Breakpoint, Some(MAIN_THREAD)));
+
+        // Assert
+        assert_eq!((at_first_pause, while_running), (None, None), "case: {case}");
+        assert!(played.session.elapsed_time().is_some(), "case: {case}");
+    }
+}
+
+/// Covers DEBUGRUN-042: a pause that no step or Continue came before has no time, also when an earlier one had one.
+#[test]
+fn elapsed_time_when_the_program_pauses_without_being_let_run_should_be_none() {
+    // Arrange
+    let mut played = PlayedSession::start_paused().expect("the program is paused");
+    played.run(|session| session.step(DebugStepKind::Over)).expect("a paused program can take a step");
+    played.report(DebugAdapterEvent::Resumed { thread_id: Some(MAIN_THREAD) });
+    played.report(paused(PauseReason::Step, Some(MAIN_THREAD)));
+    let after_the_step = played.session.elapsed_time();
+
+    // Act
+    played.report(paused(PauseReason::Breakpoint, Some(MAIN_THREAD)));
+
+    // Assert
+    assert!(after_the_step.is_some());
+    assert_eq!(played.session.elapsed_time(), None);
+}
+
+/// Covers DEBUGRUN-042: a step or Continue that the debugger refuses leaves the time of the pause as it was, and does not count for a later pause.
+#[test]
+fn elapsed_time_when_the_debugger_refuses_should_stay_that_of_the_pause() {
+    // Arrange
+    let commands: [(&str, SessionCommand); 2] = [("step", |session| session.step(DebugStepKind::Out)), ("continue", DebugSession::resume)];
+    for (case, command) in commands {
+        let mut played = PlayedSession::start_paused().expect("the program is paused");
+        played.run(|session| session.step(DebugStepKind::Over)).expect("a paused program can take a step");
+        played.answer_next().expect("the debugger takes the step");
+        played.report(paused(PauseReason::Step, Some(MAIN_THREAD)));
+        played.list_frames(&json!([])).expect("the debugger lists the frames");
+        let before = played.session.elapsed_time();
+
+        // Act
+        played.run(command).expect("a paused program can go on");
+        played.refuse_next("the thread is not in managed code").expect("the debugger refuses");
+        let after_the_refusal = played.session.elapsed_time();
+        played.report(paused(PauseReason::Breakpoint, Some(MAIN_THREAD)));
+
+        // Assert
+        assert!(before.is_some(), "case: {case}");
+        assert_eq!(after_the_refusal, before, "case: {case}");
+        assert_eq!(played.session.elapsed_time(), None, "case: {case}");
+    }
+}
+
 /// Returns the frame of the method `name` at `line` of `Cart.cs`, as the protocol writes it.
 fn frame_json(id: i64, name: &str, line: u32) -> Value {
     json!({"id": id, "name": name, "line": line, "column": 9, "endLine": line, "endColumn": 30, "moduleId": "m", "source": {"name": "Cart.cs", "path": "shop/Cart.cs"}})
@@ -1664,4 +1733,141 @@ fn debugger_words_when_they_have_line_breaks_should_be_one_line_wherever_the_ses
     // Assert
     let wrong: Vec<_> = told.iter().filter(|(_, text)| !text.contains(expected)).collect();
     assert!(wrong.is_empty(), "not in one line: {wrong:?}");
+}
+
+/// Pauses the running program of `played` at an exception, of which the debugger says `description`, or refuses to say anything without one, and lets the
+/// program run on.
+fn pass_exception(played: &mut PlayedSession, description: Option<&Value>) -> Option<()> {
+    played.report(paused(PauseReason::Exception, Some(MAIN_THREAD)));
+    played.list_frames(&json!([]))?;
+    match description {
+        Some(told) => {
+            let (sequence, request) = played.receive()?;
+            played.answer(sequence, &request, told)?;
+        }
+        None => {
+            played.refuse_next("the thread is not paused at an exception")?;
+        }
+    }
+    played.report(DebugAdapterEvent::Resumed { thread_id: Some(MAIN_THREAD) });
+    Some(())
+}
+
+/// Covers DEBUGRUN-063 and AGENTS.md rule 30: after a pause at an unhandled exception the exit code 0 is that of the pinned debugger and not of the program,
+/// so the session ends without one. That holds also when the debugger does not say what kind of exception it was, and when it is gone before it says that
+/// debugging is over. Every other code is told, and so is a 0 after an exception that something handles.
+#[test]
+fn handle_event_when_the_program_ends_after_an_exception_should_not_pass_on_a_zero_unless_it_was_handled() {
+    let unhandled = thrown("the cart is empty");
+    let mut handled = unhandled.clone();
+    handled["breakMode"] = json!("always");
+    let known = Some(Some("System.InvalidOperationException"));
+    let over = DebugAdapterEvent::Terminated;
+    let gone = DebugAdapterEvent::AdapterStopped { reason: "the debugger exited".to_owned() };
+    let cases = [
+        ("an unhandled exception", Some(&unhandled), 0, &over, None, known),
+        ("an unhandled exception, and the debugger goes", Some(&unhandled), 0, &gone, None, known),
+        ("an exception of which the debugger tells nothing", None, 0, &over, None, Some(None)),
+        ("an unhandled exception with another code", Some(&unhandled), -532_462_766, &over, Some(-532_462_766), known),
+        ("an exception that something handles", Some(&handled), 0, &over, Some(0), None),
+    ];
+
+    for (case, description, told_code, last_event, expected, expected_type) in cases {
+        // Arrange
+        let mut played = PlayedSession::start_running().expect("the program runs");
+        pass_exception(&mut played, description).expect("the session asks for the frames and the exception");
+
+        // Act
+        played.report(DebugAdapterEvent::Exited { exit_code: told_code });
+        played.report(last_event.clone());
+
+        // Assert
+        assert_eq!(played.session.state(), &DebugSessionState::Ended(DebugSessionEnd::Exited { exit_code: expected }), "case: {case}");
+        let type_name = played.session.unhandled_exception().map(|exception| exception.type_name.as_deref());
+        assert_eq!(type_name, expected_type, "case: {case}");
+    }
+}
+
+/// Returns the choice that every exception of the type `type_name` pauses the program where it is thrown.
+fn breaks_at(type_name: &str) -> ExceptionBreaks {
+    ExceptionBreaks { thrown: ExceptionSelection::Only(vec![type_name.to_owned()]), unhandled_by_user: ExceptionSelection::None }
+}
+
+/// Covers DEBUGRUN-065: exceptions that are chosen before the debugger is ready are told to it before the program starts, and only the last choice.
+#[test]
+fn set_exception_breaks_when_the_debugger_is_not_ready_yet_should_tell_them_before_the_program_starts() {
+    // Arrange
+    let mut played = PlayedSession::start().expect("the session starts its debugger");
+
+    // Act
+    for type_name in ["System.Exception", "System.FormatException"] {
+        let step = played.session.set_exception_breaks(breaks_at(type_name));
+        assert_eq!(step.pending.len(), 0, "the debugger is told nothing yet");
+    }
+    let opened = played.answer_next();
+    let launched = played.answer_next();
+    played.report(DebugAdapterEvent::Initialized);
+    let told = played.receive().map(|(_, request)| request);
+    let then = played.receive().map(|(_, request)| request);
+
+    // Assert
+    assert!(matches!((opened, launched), (Some(AdapterRequest::Initialize { .. }), Some(AdapterRequest::Launch(_)))), "the program is handed over");
+    let expected = AdapterRequest::set_exception_breakpoints(&breaks_at("System.FormatException"));
+    assert_eq!((told, then), (Some(expected), Some(AdapterRequest::ConfigurationDone)));
+}
+
+/// Brings a session into a state.
+type StartSession = fn() -> Option<PlayedSession>;
+
+/// Covers DEBUGRUN-065: exceptions that are chosen while the program runs or is paused are told to the debugger at once, and the session stays as it is.
+#[test]
+fn set_exception_breaks_when_the_program_runs_or_is_paused_should_tell_them_at_once() {
+    let cases: [(StartSession, &str); 2] = [(PlayedSession::start_running, "running"), (PlayedSession::start_paused, "paused")];
+    for (start, state) in cases {
+        // Arrange
+        let mut played = start().expect("the session comes this far");
+        let events_before = played.events.clone();
+
+        // Act
+        let step = played.session.set_exception_breaks(breaks_at("System.FormatException"));
+        played.take(step);
+        let told = played.answer_next();
+
+        // Assert
+        assert_eq!(told, Some(AdapterRequest::set_exception_breakpoints(&breaks_at("System.FormatException"))), "state: {state}");
+        assert_eq!((played.session.state().name(), &played.events), (state, &events_before));
+    }
+}
+
+/// Covers DEBUGRUN-065 and AGENTS.md rule 30: when the debugger does not take the chosen exceptions, the user is told, and the session goes on.
+#[test]
+fn set_exception_breaks_when_the_debugger_refuses_should_say_so_and_go_on() {
+    // Arrange
+    let mut played = PlayedSession::start_running().expect("the program runs");
+
+    // Act
+    let step = played.session.set_exception_breaks(breaks_at("System.FormatException"));
+    played.take(step);
+    let refused = played.refuse_next("no such\nfilter");
+
+    // Assert
+    assert!(refused.is_some(), "the debugger is told");
+    let expected = DebugSessionEvent::CommandRefused { reason: "The debugger did not take the exceptions to pause at: no such filter".to_owned() };
+    assert_eq!(played.events.last(), Some(&expected));
+    assert_eq!(played.session.state().name(), "running");
+}
+
+/// Covers DEBUGRUN-065: nothing is told to a debugger whose session has ended.
+#[test]
+fn set_exception_breaks_when_the_session_has_ended_should_do_nothing() {
+    // Arrange
+    let mut played = PlayedSession::start_running().expect("the program runs");
+    let stopped = played.session.stop();
+    played.take(stopped);
+
+    // Act
+    let step = played.session.set_exception_breaks(breaks_at("System.FormatException"));
+
+    // Assert
+    assert_eq!((step.pending.len(), step.events.len()), (0, 0));
 }

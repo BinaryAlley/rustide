@@ -11,6 +11,7 @@ use rustide_user_interface::{
 use crate::{
     container_entry::ContainerEntry,
     containers_service::ContainersService,
+    containers_view::ContainersView,
     detail_tab::DetailTab,
     list_tab::ListTab,
     read_status::ReadStatus,
@@ -64,13 +65,13 @@ pub(crate) fn register_service_commands(app: &mut App, service: &Entity<Containe
     Ok(())
 }
 
-/// Registers the two states of the window, which give what `service` shows (CONTAINERS-121).
+/// Registers the two states of the window, which give what `service` shows (CONTAINERS-121), and how the columns stand in `view` (LISTCOL-012).
 ///
 /// # Errors
 ///
 /// Returns [`RegistrationError::DuplicateState`] when a state is registered already.
-pub(crate) fn register_service_states(app: &mut App, service: &Entity<ContainersService>) -> Result<(), RegistrationError> {
-    let (window, details) = (service.clone(), service.clone());
+pub(crate) fn register_service_states(app: &mut App, service: &Entity<ContainersService>, view: &Entity<ContainersView>) -> Result<(), RegistrationError> {
+    let (window, details, shown) = (service.clone(), service.clone(), view.clone());
     StateRegistry::register_long(
         app,
         WINDOW_STATE,
@@ -81,8 +82,11 @@ pub(crate) fn register_service_states(app: &mut App, service: &Entity<Containers
     StateRegistry::register_long(
         app,
         DETAILS_STATE,
-        "The right pane of the Containers window: the detail tabs, the selected one, the container or image it is about, whether its content was read or why not, its columns and its rows. The values of environment variables, the text of Details and the lines of a log are given only while Read Container Contents is on; `withheld` says when they are left out. Its list is `rows`.",
-        Rc::new(move |reader_app: &App, part: StatePart| details.read(reader_app).details_state(reader_app, part)),
+        "The right pane of the Containers window: the detail tabs, the selected one, the container or image it is about, whether its content was read or why not, its columns in the order shown, their widths in pixels (columnWidths, null for the one that takes the rest), and its rows. The values of environment variables, the text of Details and the lines of a log are given only while Read Container Contents is on; `withheld` says when they are left out. Its list is `rows`.",
+        Rc::new(move |reader_app: &App, part: StatePart| {
+            let list = shown.read(reader_app).details().read(reader_app);
+            details.read(reader_app).details_state(list, reader_app, part)
+        }),
     )
     .map_err(|id| RegistrationError::DuplicateState { id })
 }

@@ -4,22 +4,29 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Entity, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement as _,
+    AnyElement, App, Entity, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, Window, WindowControlArea, div, prelude::FluentBuilder as _, px,
 };
 use rustide_commands::{CommandArguments, CommandId};
 use rustide_theme::Theme;
 
 use crate::{
-    AUTO_HIDE, CLOSE_TOOL_WINDOW, CommandDispatcher, DOCK, DockingService, DotGripOrientation, FLOAT, GO_TO_ACTIVE_DOCUMENT, NavigationService, POSITION_MENU,
-    SHOW_TOOL_WINDOW, SettingsRegistry, ToolWindowGroup, ToolWindowId, TooltipMemory, active_document,
-    docking_commands::CLOSE_BUTTON_AFFECTS_ACTIVE_TOOL_WINDOW_ONLY, dot_grip, icon, pin::Pin, to_color,
+    AUTO_HIDE, CLOSE_TOOL_WINDOW, CommandDispatcher, DOCK, DockingService, DotGripOrientation, FLOAT, FloatingHost, GO_TO_ACTIVE_DOCUMENT, NavigationService,
+    POSITION_MENU, RETURN_TO_MAIN_WINDOW, SHOW_TOOL_WINDOW, SettingsRegistry, ToolWindowGroup, ToolWindowId, ToolWindowInUse, TooltipMemory, UNDOCK_TO_WINDOW,
+    active_document, docking_commands::CLOSE_BUTTON_AFFECTS_ACTIVE_TOOL_WINDOW_ONLY, dot_grip, icon, pin::Pin, to_color,
 };
+
+/// What gpui calls the kind of desktop that moves a window only when the program asks for it at a press.
+const X11: &str = "X11";
+
+/// The tooltip of the button that makes a panel again of a window. It says why the window cannot be docked by dragging (DOCK-071).
+const RETURN_TOOLTIP: &str = "Return to Main Window, where it can be docked by dragging";
 
 /// The width of the title bar buttons of a tool window.
 const TITLE_BUTTON_WIDTH: f32 = 16.0;
 
-/// What a press on a title bar or on a tab does beyond the shell's own handling: the dock area starts a drag from it.
+/// What a press on a title bar or on a tab does beyond the shell's own handling: the dock area and the floating panels start a drag from it. Without it, the
+/// title bar of a floating group moves the window of the desktop that the group has.
 pub(crate) type HandlePress = Rc<dyn Fn(ToolWindowId, DragHandle, &MouseDownEvent, &mut Window, &mut App)>;
 
 /// What a tool window is dragged by.
@@ -38,8 +45,22 @@ pub(crate) enum FramePlace {
     Docked,
     /// Slid out from an auto-hide tab: the same buttons, the pin lying down, and no tabs (DOCK-034, DOCK-048).
     SlidOut,
-    /// In its own window: position menu, maximize, close; the title bar moves the window (DOCK-010).
+    /// In its own window: position menu, maximize, close; the title bar moves it (DOCK-010).
     Floating,
+    /// As a panel inside the main window: the same buttons, and one that makes a window of it (DOCK-070, DOCK-071).
+    Panel,
+    /// In a window that the user made of a panel: the same buttons, and one that makes a panel of it again (DOCK-071).
+    Undocked,
+}
+
+impl FramePlace {
+    /// Returns whether the group floats, in whatever.
+    const fn is_floating(self) -> bool {
+        match self {
+            Self::Floating | Self::Panel | Self::Undocked => true,
+            Self::Docked | Self::SlidOut => false,
+        }
+    }
 }
 
 /// Runs `command` for the tool window `id`, as a click on one of its controls does.
@@ -57,18 +78,19 @@ fn press_close_button(id: ToolWindowId, place: FramePlace, app: &mut App) {
     tracing::debug!(%id, ?outcome, "close button of a tool window used");
 }
 
-/// Returns the window position menu of `id` (DOCK-021): what does not apply where the window is, is disabled.
+/// Returns the window position menu of `id` (DOCK-021): what does not apply where the window is, is disabled. Where floating windows are panels, there is a row
+/// that makes a window of the desktop of this one, or a panel again (DOCK-071).
 pub(crate) fn position_menu_items(service: &DockingService, id: ToolWindowId) -> Vec<rustide_commands::MenuItem> {
     use rustide_commands::MenuItem;
     let is_floating = service.layout().is_floating(id);
     let enabled_when = |is_enabled: bool, command: CommandId| if is_enabled { MenuItem::Command(command) } else { MenuItem::DisabledCommand(command) };
-    vec![
-        enabled_when(!is_floating, FLOAT),
-        enabled_when(is_floating, DOCK),
-        MenuItem::Command(crate::DOCK_AS_TABBED_DOCUMENT),
-        enabled_when(!is_floating, AUTO_HIDE),
-        MenuItem::Command(CLOSE_TOOL_WINDOW),
-    ]
+    let change = match service.floating_host() {
+        FloatingHost::MainWindow => Some(if service.is_in_own_window(id) { RETURN_TO_MAIN_WINDOW } else { UNDOCK_TO_WINDOW }),
+        FloatingHost::OwnWindow => None,
+    };
+    let first = [enabled_when(!is_floating, FLOAT), enabled_when(is_floating, DOCK)];
+    let last = [MenuItem::Command(crate::DOCK_AS_TABBED_DOCUMENT), enabled_when(!is_floating, AUTO_HIDE), MenuItem::Command(CLOSE_TOOL_WINDOW)];
+    first.into_iter().chain(change.map(MenuItem::Command)).chain(last).collect()
 }
 
 /// Returns the frame of `group`, or `None` when none of its windows is open or registered.
@@ -90,13 +112,16 @@ pub(crate) fn render_group_frame(
     let has_tabs = titles.len() > 1 && place != FramePlace::SlidOut;
     let theme = crate::ActiveTheme::of(app);
     let colors = &theme.colors;
-    let is_active = entry.focus_handle().contains_focused(window, app);
+    // Not whoever has the focus: a menu or a list takes that while it is open, and the user still works in the tool window (DOCK-072).
+    let is_active = ToolWindowInUse::current(app) == Some(shown);
     let active_docking = docking.clone();
     let content_focus = entry.focus_handle().clone();
+    let enter_after_left = entering_after_press(shown, docking, &content_focus);
+    let enter_by_right = entering_by_right(shown, docking, &content_focus);
     let border_width = px(theme.metrics.pane_border_width.get());
-    let border_color = to_color(if place == FramePlace::Floating { colors.accent } else { colors.pane_border });
+    let border_color = to_color(if place.is_floating() { colors.accent } else { colors.pane_border });
     // A floating window's accent border goes around its tab strip too; a docked pane's side borders end at the strip, which has no frame of its own.
-    let border_around_strip = has_tabs && place == FramePlace::Floating;
+    let border_around_strip = has_tabs && place.is_floating();
     let content = div()
         .flex()
         .flex_col()
@@ -106,7 +131,14 @@ pub(crate) fn render_group_frame(
             content.border(border_width).border_color(border_color).when(has_tabs && place == FramePlace::Docked, gpui::Styled::border_b_0)
         })
         .child(render_title_bar(TitleBar { id: shown, title: entry.title().clone(), is_active, place }, on_press.cloned(), &theme, window, app))
-        .child(div().flex_1().min_h_0().child(entry.view().clone()));
+        .child(
+            div()
+                .debug_selector(|| format!("tool-window-content-{shown}"))
+                .flex_1()
+                .min_h_0()
+                .capture_any_mouse_down(enter_after_left)
+                .child(entry.view().clone()),
+        );
     let frame = div()
         .id(gpui::ElementId::Name(format!("tool-window-group-{}", group.id.0).into()))
         .flex()
@@ -115,18 +147,64 @@ pub(crate) fn render_group_frame(
         .when(border_around_strip, |frame| frame.border(border_width).border_color(border_color))
         .bg(to_color(colors.tool_window_background))
         .on_mouse_down(MouseButton::Left, move |_, mouse_window, mouse_app| {
-            NavigationService::record_tool_window_activation(mouse_app, shown);
-            active_docking.update(mouse_app, |docking_service, context| docking_service.set_active(shown, context));
+            activate(shown, &active_docking, mouse_app);
             // A press on the title bar or the tab strip, where nothing takes the focus itself, focuses the content.
             if !mouse_window.default_prevented() {
                 mouse_window.focus(&content_focus, mouse_app);
                 mouse_window.prevent_default();
             }
         })
+        // The right button opens a menu, which gives the focus back to what had it before: the window has to have it first.
+        .capture_any_mouse_down(enter_by_right)
+        // Otherwise the main window around the frame takes the focus from it at the same press.
+        .on_mouse_down(MouseButton::Right, |_, mouse_window, _| mouse_window.prevent_default())
         .on_key_down(|event, _, key_app| press_key(event, key_app))
         .child(content)
         .when(has_tabs, |frame| frame.child(render_tab_strip(&titles, shown, on_press, &theme)));
     Some(frame.into_any_element())
+}
+
+/// Makes the tool window `id` of `docking` the one that the user works in, with the focus on its content, `focus`. When it is that already, nothing happens, so
+/// that the focus stays where it is in it.
+fn enter(id: ToolWindowId, docking: &Entity<DockingService>, focus: &FocusHandle, window: &mut Window, app: &mut App) {
+    if ToolWindowInUse::current(app) != Some(id) {
+        activate(id, docking, app);
+        window.focus(focus, app);
+    }
+}
+
+/// Returns what a press of the right button does: what [`enter`] does, before anything under the pointer hears of it.
+fn entering_by_right(id: ToolWindowId, docking: &Entity<DockingService>, focus: &FocusHandle) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + use<> {
+    let (docking, focus) = (docking.clone(), focus.clone());
+    move |event, window, app| {
+        if event.button == MouseButton::Right {
+            enter(id, &docking, &focus, window, app);
+        }
+    }
+}
+
+/// Returns what a press of the left button does: what [`enter`] does once everything under the pointer has had the press, unless something there took the focus
+/// or said that the press moves it nowhere, as a button of a toolbar does, with [`Window::prevent_default`]. So it also works for a control that keeps the
+/// press to itself, such as the thumb of a scroll bar (DOCK-072).
+fn entering_after_press(id: ToolWindowId, docking: &Entity<DockingService>, focus: &FocusHandle) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + use<> {
+    let (docking, focus) = (docking.clone(), focus.clone());
+    move |event, window, app| {
+        if event.button != MouseButton::Left {
+            return;
+        }
+        let (later_docking, later_focus) = (docking.clone(), focus.clone());
+        window.defer(app, move |later_window, later_app| {
+            if !later_window.default_prevented() {
+                enter(id, &later_docking, &later_focus, later_window, later_app);
+            }
+        });
+    }
+}
+
+/// Makes the tool window `id` of `docking` the one that the user works in, because its frame or its content was pressed.
+fn activate(id: ToolWindowId, docking: &Entity<DockingService>, app: &mut App) {
+    NavigationService::record_tool_window_activation(app, id);
+    docking.update(app, |docking_service, context| docking_service.set_active(id, context));
 }
 
 /// Goes to the active document when Esc is pressed in a tool window (DOCK-059). The key comes here only after everything in the window, which had it first. One
@@ -146,33 +224,25 @@ struct TitleBar {
     id: ToolWindowId,
     /// Its title.
     title: gpui::SharedString,
-    /// Whether it holds the focus.
+    /// Whether it is the one that the user works in.
     is_active: bool,
     /// Where the group is drawn.
     place: FramePlace,
 }
 
-/// Returns the title bar of a group (DOCK-002, DOCK-003, DOCK-010, DOCK-018).
+/// Returns the title bar of a group (DOCK-002, DOCK-003, DOCK-010, DOCK-018, DOCK-071).
 fn render_title_bar(bar: TitleBar, on_press: Option<HandlePress>, theme: &Theme, window: &mut Window, app: &mut App) -> AnyElement {
     let TitleBar { id, title, is_active, place } = bar;
     let colors = &theme.colors;
     let metrics = &theme.metrics;
     let title_color = if is_active { colors.text_primary } else { colors.text_dim };
-    let mut button = |name, icon_name, tooltip, command| {
-        let press: Rc<dyn Fn(&mut App)> = Rc::new(move |press_app| run_for(command, id, press_app));
-        render_title_button(TitleButton { id, name, icon_name, tooltip, press }, window, app)
-    };
-    let middle_button = match place {
-        FramePlace::Docked => button("title-pin", Pin::Upright.icon_name(), "Auto Hide", AUTO_HIDE),
-        FramePlace::SlidOut => button("title-pin", Pin::Lying.icon_name(), "Dock", AUTO_HIDE),
-        FramePlace::Floating => button("title-maximize", "maximize", "Maximize", FLOAT),
-    };
-    let position_button = button("title-position-menu", "dropdown-arrow", "Window Position", POSITION_MENU);
-    let press_close: Rc<dyn Fn(&mut App)> = Rc::new(move |press_app| press_close_button(id, place, press_app));
-    let close_button = render_title_button(TitleButton { id, name: "title-close", icon_name: "close", tooltip: "Close", press: press_close }, window, app);
-    let grip = div().flex_1().h_full().mx(px(4.0)).when(is_active, |grip| grip.child(dot_grip(DotGripOrientation::Horizontal, to_color(colors.grip_dots))));
+    let buttons = render_title_buttons(id, place, window, app);
+    let grip = div().flex_1().h_full().mx(px(4.0)).when(is_active, |grip| {
+        grip.debug_selector(|| format!("tool-window-active-grip-{id}")).child(dot_grip(DotGripOrientation::Horizontal, to_color(colors.grip_dots)))
+    });
     let row = div()
         .id("tool-window-title")
+        .debug_selector(|| format!("tool-window-title-{id}"))
         .flex()
         .flex_row()
         .items_center()
@@ -182,33 +252,60 @@ fn render_title_bar(bar: TitleBar, on_press: Option<HandlePress>, theme: &Theme,
         .pl(px(5.0))
         .pr(px(2.0))
         .text_color(to_color(title_color))
-        .when(place == FramePlace::Floating, |row| row.window_control_area(WindowControlArea::Drag))
+        .when(matches!(place, FramePlace::Floating | FramePlace::Undocked), |row| row.window_control_area(WindowControlArea::Drag))
         .on_mouse_down(MouseButton::Left, move |event, press_window, press_app| {
             if event.click_count == 2 && event.modifiers.control {
-                let command = if place == FramePlace::Floating { DOCK } else { FLOAT };
+                let command = if place.is_floating() { DOCK } else { FLOAT };
                 run_for(command, id, press_app);
                 return;
             }
             if let Some(on_press) = &on_press {
                 on_press(id, DragHandle::TitleBar, event, press_window, press_app);
+            } else if moves_by_press(place, press_app.compositor_name()) {
+                press_window.start_window_move();
             }
         })
         .on_mouse_down(MouseButton::Right, move |_, _, press_app| run_for(POSITION_MENU, id, press_app))
         // A title that does not fit is cut off before the buttons.
         .child(div().debug_selector(|| "tool-window-title-text".to_owned()).min_w_0().truncate().child(title))
         .child(grip)
-        .child(position_button)
-        .child(middle_button)
-        .child(close_button);
-    div()
-        .flex()
-        .flex_col()
-        .h(px(metrics.tool_window_title_height.get()))
-        .flex_none()
-        .child(div().h(px(metrics.accent_line_height.get())).flex_none().w_full().when(is_active, |line| line.bg(to_color(colors.accent))))
-        .child(row)
-        .into_any_element()
+        .children(buttons);
+    div().flex().flex_col().h(px(metrics.tool_window_title_height.get())).flex_none().pt(px(metrics.accent_line_height.get())).child(row).into_any_element()
 }
+
+/// Returns the buttons of the title bar of `id` at `place`, from left to right: position menu, making a window of a panel or a panel of that (DOCK-071), pin or
+/// maximize, close.
+fn render_title_buttons(id: ToolWindowId, place: FramePlace, window: &mut Window, app: &mut App) -> Vec<AnyElement> {
+    let run = |command: CommandId| -> TitleButtonPress { Rc::new(move |_, press_app| run_for(command, id, press_app)) };
+    let position = TitleButton { id, name: "title-position-menu", icon_name: "dropdown-arrow", tooltip: "Window Position", press: run(POSITION_MENU) };
+    let change = match place {
+        FramePlace::Panel => {
+            let press = run(UNDOCK_TO_WINDOW);
+            Some(TitleButton { id, name: "title-undock-to-window", icon_name: "undock-to-window", tooltip: "Undock to Window", press })
+        }
+        FramePlace::Undocked => {
+            let press = run(RETURN_TO_MAIN_WINDOW);
+            Some(TitleButton { id, name: "title-return-to-main-window", icon_name: "return-to-main-window", tooltip: RETURN_TOOLTIP, press })
+        }
+        FramePlace::Docked | FramePlace::SlidOut | FramePlace::Floating => None,
+    };
+    let middle = match place {
+        FramePlace::Docked => TitleButton { id, name: "title-pin", icon_name: Pin::Upright.icon_name(), tooltip: "Auto Hide", press: run(AUTO_HIDE) },
+        FramePlace::SlidOut => TitleButton { id, name: "title-pin", icon_name: Pin::Lying.icon_name(), tooltip: "Dock", press: run(AUTO_HIDE) },
+        FramePlace::Floating | FramePlace::Panel => TitleButton { id, name: "title-maximize", icon_name: "maximize", tooltip: "Maximize", press: run(FLOAT) },
+        FramePlace::Undocked => {
+            let press: TitleButtonPress = Rc::new(|press_window, _| press_window.zoom_window());
+            TitleButton { id, name: "title-maximize", icon_name: "maximize", tooltip: "Maximize", press }
+        }
+    };
+    let press_close: TitleButtonPress = Rc::new(move |_, press_app| press_close_button(id, place, press_app));
+    let close = TitleButton { id, name: "title-close", icon_name: "close", tooltip: "Close", press: press_close };
+    let buttons = [Some(position), change, Some(middle), Some(close)];
+    buttons.into_iter().flatten().map(|button| render_title_button(button, window, app).into_any_element()).collect()
+}
+
+/// What a click on a button of a title bar does.
+type TitleButtonPress = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// A button of a title bar.
 struct TitleButton {
@@ -221,7 +318,7 @@ struct TitleButton {
     /// Its tooltip.
     tooltip: &'static str,
     /// What a click on it does.
-    press: Rc<dyn Fn(&mut App)>,
+    press: TitleButtonPress,
 }
 
 /// Returns `title_button`.
@@ -229,6 +326,7 @@ fn render_title_button(title_button: TitleButton, window: &mut Window, app: &mut
     let TitleButton { id, name, icon_name, tooltip, press } = title_button;
     let button = div()
         .id(name)
+        .debug_selector(move || format!("{name}-{id}"))
         .relative()
         .flex_none()
         .w(px(TITLE_BUTTON_WIDTH))
@@ -239,11 +337,17 @@ fn render_title_button(title_button: TitleButton, window: &mut Window, app: &mut
         .overflow_hidden()
         .child(icon(icon_name, window))
         .on_mouse_down(MouseButton::Left, |_, _, press_app| press_app.stop_propagation())
-        .on_click(move |_, _, click_app| press(click_app));
+        .on_click(move |_, click_window, click_app| press(click_window, click_app));
     TooltipMemory::attach(button, &format!("{name}-{id}"), move |_| tooltip.into(), false, window, app)
 }
 
-/// Returns the tab strip of a group showing `titles`, with `selected` selected (DOCK-005 to DOCK-007). A press on a tab also does what `on_press` says.
+/// Returns the debug selector of the line under the tab of `id` while that window is the one in view (DOCK-073).
+pub(crate) fn shown_mark(id: ToolWindowId) -> String {
+    format!("tool-window-shown-mark-{id}")
+}
+
+/// Returns the tab strip of a group showing `titles`, with `selected` selected (DOCK-005 to DOCK-007) and marked (DOCK-073). A press on a tab also does what
+/// `on_press` says.
 fn render_tab_strip(titles: &[(ToolWindowId, gpui::SharedString)], selected: ToolWindowId, on_press: Option<&HandlePress>, theme: &Theme) -> AnyElement {
     let colors = &theme.colors;
     let metrics = &theme.metrics;
@@ -262,11 +366,16 @@ fn render_tab_strip(titles: &[(ToolWindowId, gpui::SharedString)], selected: Too
             .items_center()
             .px(px(metrics.tab_padding.get()))
             .when(is_selected, |tab| {
-                tab.bg(to_color(colors.tool_window_background))
-                    .border_l_1()
-                    .border_r_1()
-                    .border_color(line)
-                    .child(div().absolute().bottom_0().left_0().right_0().h(px(1.0)).bg(line))
+                tab.bg(to_color(colors.tool_window_background)).border_l_1().border_r_1().border_color(line).child(
+                    div()
+                        .debug_selector(move || shown_mark(id))
+                        .absolute()
+                        .bottom_0()
+                        .left_0()
+                        .right_0()
+                        .h(px(metrics.accent_line_height.get()))
+                        .bg(to_color(colors.accent)),
+                )
             })
             .when(!is_selected, |tab| tab.child(div().absolute().top_0().left_0().right_0().h(px(1.0)).bg(line)))
             .text_color(to_color(if is_selected { colors.text_primary } else { colors.text_dim }))
@@ -286,3 +395,23 @@ fn render_tab_strip(titles: &[(ToolWindowId, gpui::SharedString)], selected: Too
         .child(div().relative().flex_1().h_full().child(div().absolute().top_0().left_0().right_0().h(px(1.0)).bg(line)))
         .into_any_element()
 }
+
+/// Returns whether a press on the title bar of a group at `place` asks the desktop, which gpui calls `desktop`, to move the window. For a window that was a
+/// panel it always does, because the desktops that have those never move a window by themselves (DOCK-071).
+fn moves_by_press(place: FramePlace, desktop: &str) -> bool {
+    match place {
+        FramePlace::Undocked => true,
+        FramePlace::Floating => is_move_asked_for(desktop),
+        FramePlace::Panel | FramePlace::Docked | FramePlace::SlidOut => false,
+    }
+}
+
+/// Returns whether a press on the title bar of a floating window has to ask the kind of desktop that gpui calls `desktop` for the move. Windows takes the area
+/// of the title bar for its own and moves the window by itself.
+fn is_move_asked_for(desktop: &str) -> bool {
+    desktop == X11
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/tool_window_frame.rs"]
+mod tests;

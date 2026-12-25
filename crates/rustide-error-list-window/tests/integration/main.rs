@@ -1,5 +1,6 @@
 //! Integration tests for the public API of `rustide-error-list-window`.
 
+mod arranging_columns;
 mod context_menu;
 mod entries_from_builds;
 mod error_list_shell;

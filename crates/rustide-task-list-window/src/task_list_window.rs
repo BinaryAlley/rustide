@@ -76,7 +76,7 @@ pub fn register_task_list_window(
     StateRegistry::register(
         app,
         WINDOW_STATE,
-        "The Task List's window: its title, its toolbar, the scope, the text of the search box, the columns, the sorting, the grouping (the names of its columns from the outermost on, joined by -then-), up to 200 rows with the text of each column and for a group its level, the number of rows (rowCount) and the position of the first one given (firstRow), the text in place of rows, and the context menu of a task or a heading. The rows are the first ones, or those that end with the row of them that was selected last, wherever the window is scrolled to. Tasks of files that not every AI agent may use are left out. The state task-list.entries holds all the others.",
+        "The Task List's window: its title, its toolbar, the scope, the text of the search box, the columns in the order shown, their widths in pixels (columnWidths, null for the one that takes the rest), the sorting, the grouping (the names of its columns from the outermost on, joined by -then-), up to 200 rows with the text of each column and for a group its level, the number of rows (rowCount) and the position of the first one given (firstRow), the text in place of rows, and the context menu of a task or a heading. The rows are the first ones, or those that end with the row of them that was selected last, wherever the window is scrolled to. Tasks of files that not every AI agent may use are left out. The state task-list.entries holds all the others.",
         Rc::new(move |reader_app| shown.read(reader_app).state(reader_app)),
     )
     .map_err(|id| RegistrationError::DuplicateState { id })?;
@@ -298,13 +298,13 @@ impl TaskListWindow {
                     tracing::debug!(column, ?outcome, "a heading of the Task List was clicked");
                 });
             }
-            ColumnListEvent::WidthsChanged => {
+            ColumnListEvent::WidthsChanged | ColumnListEvent::ColumnMoved => {
                 if let Some(arrangement) = self.list.read(context).arrangement().cloned() {
                     context.defer(move |app| SettingsRegistry::set(app, &COLUMNS_SETTING, arrangement));
                 }
             }
             // Its columns have no filters.
-            ColumnListEvent::FilterRequested(_) => {}
+            ColumnListEvent::CheckClicked(_) | ColumnListEvent::FilterRequested(_) => {}
         }
     }
 
@@ -393,6 +393,7 @@ impl TaskListWindow {
             "scope": service.scope().name(),
             "search": service.search(),
             "columns": list.columns_state(),
+            "columnWidths": list.column_widths_state(app),
             "sorting": service.sorting().map(|sorting| json!({ "column": sorting.column, "direction": sorting.direction.name() })),
             "grouping": SettingsRegistry::get(app, &GROUPING_SETTING).name(),
             "rows": rows,

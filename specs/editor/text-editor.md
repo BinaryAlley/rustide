@@ -442,7 +442,11 @@ given at 100% by dividing by 0.9, marked "about"; the fourth round's captures at
 - **EDITOR-036** — The vertical scroll bar runs along the editor's right edge from below the navigation bar's split
   button down to the bottom bar, 20 px wide (19 to 20 px measured; not affected by the zoom, inferred). It has a dark
   track, an 11 px wide lighter thumb centered in it, and small gray triangles pointing up at its top and down at its
-  bottom (THEMEDARK-017) (capture).
+  bottom (THEMEDARK-017) (capture). A triangle is 9 px wide, 5 px tall and 6 px from the end of the bar (capture). The
+  thumb, the marks of EDITOR-037 and EDITOR-038 and the pages of a press have the track between the triangles, which
+  begins as far behind a triangle as that is from the end of the bar, so 17 px from the end (decision, after the
+  measured horizontal bar). A bar too short for both gives each triangle half of it, and no triangle, thumb or mark is
+  drawn that does not fit (decision). A peek view has the same bar (PEEK-005) (capture).
 - **EDITOR-037** — The vertical scroll bar marks the caret's line with a 2 px light gray horizontal line across the
   bar's full width, at the place in the bar that matches the caret's line in the document (capture; THEMEDARK-061). It
   is beside the thumb while the line is in view, and beside its middle when the line is in the middle of the view
@@ -456,7 +460,8 @@ given at 100% by dividing by 0.9, marked "about"; the fourth round's captures at
   as tall as the lines it covers and at least 3 px tall (decision). Other marks (errors, breakpoints, find results) are
   out of scope.
 - **EDITOR-039** — **The horizontal scroll bar** is a left triangle, a thumb 9 px tall in the same gray as the vertical
-  thumb, and a right triangle (capture). Where it is, is the setting `editor.horizontal-scroll-bar-location` (options
+  thumb, and a right triangle (capture). The triangles are those of EDITOR-036, lying on their side: 5 px long and 9 px
+  tall, 6 px from the ends of the bar and 6 px from the track between them (capture). Where the bar is, is the setting `editor.horizontal-scroll-bar-location` (options
   page, "Editor horizontal scrollbar location"), which agents may change:
 
   | Choice | Value | Where |
@@ -472,6 +477,26 @@ given at 100% by dividing by 0.9, marked "about"; the fourth round's captures at
   count, and the caret position counts with a fixed width, enough for a line and a column of seven digits each
   (decision, 2026-12-19). The row above takes its height from the text area, and the first visible
   line stays the first.
+- **EDITOR-137** — **The mouse on the horizontal scroll bar** (reported by the operator, 2026-12-24: the bar did nothing when
+  it was pressed; decision for the details, after the vertical scroll bar). It works in both places of the bar
+  (EDITOR-039), in each pane of a split editor (SPLIT-007) and in a peek view (PEEK-005). Dragging the thumb scrolls the
+  view to the side: the thumb stays under the pointer as far as the bar goes, also while the pointer is above or below
+  the bar, until the button is released. The end of the bar is where the widest line ends. A press beside the thumb
+  scrolls by a page, as many columns as are in view, toward the press and no further than the text goes. While the thumb
+  is dragged, neither the bar nor the thumb changes its width, and the bar does not go away, whatever EDITOR-136 says
+  about the place the view has come to; it follows that again when the button is released. A press on the bar gives the
+  editor the keyboard focus, as one on the vertical scroll bar does, and moves no caret.
+- **EDITOR-138** — **The arrows of the scroll bars** (the operator pointed out on 2026-12-24 that both bars have them;
+  decision for what they do, which no source shows). A press of the left button on an arrow scrolls the view by one line
+  up or down, or by the width of one character to the left or right. The place to press is the whole width of the bar
+  from its end to the track, 17 px long. While the button is held, the view scrolls on after 400 ms, a step every 50 ms.
+  That ends when the button is released, when the view cannot scroll further, when the other pane of a split editor gets
+  the focus, and when the document or the peek view is not on the screen any more. While the pointer is off the arrow
+  with the button held the view rests, and goes on when the pointer comes back. Downward the last line can go to the top
+  (EDITOR-029); to the right the view goes as far as the thumb does (EDITOR-137), and a view that is past that already
+  stays. While an arrow of the horizontal bar is held, the bar does not go away. A press gives the editor the keyboard
+  focus and moves no caret. The arrows have one color, #999999, also under the pointer, pressed and at the end of the
+  text, since no other is measured.
 - **EDITOR-040** — Mouse wheel scrolls the view vertically; Shift with the wheel scrolls it horizontally (inferred).
   Ctrl+Up and Ctrl+Down scroll the view one line without moving the caret (public documentation).
 
@@ -525,6 +550,8 @@ given at 100% by dividing by 0.9, marked "about"; the fourth round's captures at
 - **EDITOR-043** — Zoom scales the editor's text, line height and left margins together (capture: all of them at 90%;
   inferred as a rule). It does not scale the bottom bar (EDITOR-041). Zoom belongs to each editor view: zooming one
   document does not zoom the others (public documentation: product blog). The zoom of a newly opened document is 100% (inferred).
+  *Revised (operator, 2026-12-23):* a newly opened document starts at the level that the user set last, and at 100%
+  only until the user has set one (EDITOR-139).
   *Revised (operator, 2026-12-23):* in an editor that is split in two panes the zoom belongs to each pane, not to the
   editor. The zoom box (EDITOR-042), Ctrl with the wheel (EDITOR-044) and the zoom commands (EDITOR-078) then act on
   one pane, and the state (EDITOR-085) has the zoom of each; [split-editor.md](split-editor.md) says which pane and
@@ -539,6 +566,24 @@ given at 100% by dividing by 0.9, marked "about"; the fourth round's captures at
   multiple of 10 adds or subtracts 10 (155% becomes 165% or 145%) (inferred). One wheel notch is one step; on a
   touchpad or a wheel that reports smaller movements, movements add up until they make a notch's worth (inferred).
   The zoom box shows the new value at once (inferred).
+- **EDITOR-139** — **A document starts at the last zoom** (operator, 2026-12-23 and 2026-12-24). A document that is
+  opened starts at the zoom that the user set last, in this run of Rustide or an earlier one, whoever opens it, also
+  when the same file was open before at another zoom. Before the user has set one, it starts at 100%. A document that is
+  opened while Rustide still reads its settings waits for them, so that the first one after a start is right too
+  (decision). Documents that are open keep their zoom when another one is zoomed (EDITOR-043), and a new pane still
+  starts at that of the pane it is split from (SPLIT-023).
+- **EDITOR-140** — **What counts as set by the user** (operator, 2026-12-24; decision where marked). Every way of
+  zooming the editor of a document counts: Ctrl with the wheel (EDITOR-044), a level typed into the zoom box or chosen
+  from its list (EDITOR-042), and the zoom commands (EDITOR-078). What counts is the level that this gives, also when
+  it is the one that the editor had already (decision). In a split editor it is the level of the pane that is zoomed,
+  whether that pane has the focus or not (SPLIT-022); going to the other pane and removing the split set nothing. Not
+  counted are a level that is refused, the zoom of an agent, which changes the editor and nothing else, and the zoom of
+  an editor inside another one (PEEK-005), which zooms by itself and starts at 100% as before (decision).
+- **EDITOR-141** — **Where the last zoom is kept** (operator, 2026-12-23; decision for the name). It is the setting
+  `editor.last-zoom`, one for all solutions, a whole number of percent from 20 to 400. It is on no page of the options
+  window: it changes where the user zooms, and only there, so agents can read it (OPTIONS-083) and not set it. The
+  file is written in the background, once for steps that follow each other quickly, such as those of the wheel, and at
+  the latest when Rustide exits. A value in the file that is no such number counts as 100%.
 - **EDITOR-045** — The file health indicator shows a green round check glyph and "No issues found" when the file has
   no errors or warnings (capture; public documentation: options page, "Show file health indicator"). It needs
   diagnostics from language services; until then Rustide shows it only when it can tell the truth (AGENTS.md rule 30),
@@ -902,7 +947,7 @@ submenu; its exact items are inferred from the command names).
   move with the text (public documentation for the keys and labels; behavior inferred). At the first or last line
   nothing moves. A collapsed region next to the moved lines is passed as one line (inferred). With several carets,
   each caret's lines move (inferred).
-- **EDITOR-106** — **Duplicate** (Ctrl+D) inserts a copy of the caret's line below it when nothing is selected, or a
+- **EDITOR-106** — **Duplicate** (Ctrl+E, V) inserts a copy of the caret's line below it when nothing is selected, or a
   copy of the selected text right after the selection, and leaves the clipboard unchanged (public documentation:
   product blog). The caret moves into the copy (inferred).
 - **EDITOR-107** — **Line Open Above** (Ctrl+Enter) and **Line Open Below** (Ctrl+Shift+Enter) insert an empty line
@@ -1078,6 +1123,7 @@ minus the x of the document well's left border.
 | Hollow change mark | 1 px outline #BA9F30 (corners #CDAE31), 5 × 15 px | fourth round: 1 px outline #D0B132, 5 px wide, around a run of rows | pixel rows |
 | Plain text | brightest #D9D9D9 | — | glyph samples |
 | Vertical scroll bar | about 20 px wide; thumb 11 px wide #4D4D4D; track #2E2E2E; arrows #999999, 5 px tall | same (inferred) | pixel rows and columns |
+| Arrows of both scroll bars (peek view captures of 2026-12-22) | 9 px across, 5 px long, 6 px from the end of the bar; horizontal thumb 6 px from the arrow | — | pixel rows and columns |
 | Caret mark in scroll bar | 2 px tall, full bar width, #DCDCDC | — | pixel column |
 | Bottom bar | 17 px tall, fill #2E2E2E, followed by the well's 1 px bottom border | 17 px tall, measured at 100% (fourth round): the bar does not scale | pixel column |
 | Zoom box | offsets 1–60 (60 px) × 17 px; fill #383838; border #424242; text from offset 3, #F6F6F6; arrow offsets 52–57, #D6D6D6 | — | pixel extents |

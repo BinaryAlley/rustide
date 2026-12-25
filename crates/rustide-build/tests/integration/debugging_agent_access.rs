@@ -135,6 +135,24 @@ fn start_when_an_agent_runs_it_with_the_permission_should_build_and_start_under_
     assert_eq!(debugging.fake_adapter.start_count(), 1);
 }
 
+/// Covers DEBUGRUN-078 and DEBUGRUN-021: with Run Programs on, Step Over without a session starts one for an agent as for a person, which pauses at the first
+/// statement.
+#[test]
+fn step_over_when_an_agent_runs_it_with_the_permission_and_without_a_session_should_start_one_that_pauses() {
+    // Arrange
+    let debugging = DebuggingShell::new().expect("the shell can be set up");
+
+    // Act
+    let outcome = debugging.run_as_allowed_agent(STEP_OVER);
+    let program = debugging.finish_start(&outcome).expect("the start goes on");
+    let has_paused = debugging.wait_for_pause(1);
+
+    // Assert
+    assert_eq!(outcome, CommandOutcome::Started { operation: 1 });
+    assert!(has_paused, "the program does not pause: {}, {program:?}", debugging.session());
+    assert_eq!(debugging.session().get("pauseReason"), Some(&json!("entry")));
+}
+
 /// Covers DEBUGRUN-078 and DEBUGRUN-073: with Run Programs on, an agent pauses, steps, continues and stops a session as a person does. The permission is
 /// all that stands between an agent and these commands.
 #[test]

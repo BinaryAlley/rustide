@@ -50,8 +50,21 @@ The stages are shared by the three specs of this folder.
   (observed: both arrangements; the keeping is inferred). Documents stay as they are (observed). By default the bottom
   holds Autos, Locals and Watch 1, and Call Stack, Breakpoints, Exception Settings and Output (inferred: the observed
   arrangement was the operator's).
+  - The first session begins with the arrangement that the user has at that moment, and with those of the windows named
+    above that exist open in it: one that was closed opens at its place, behind the tab in view there. Every later
+    session begins with what the last one left (decision, 2026-12-24).
+  - The arrangement comes when the session begins and goes when it has ended (DEBUGRUN-076), not at a pause. A start
+    that is given up or fails before there is a session changes nothing (DEBUGRUN-085) (decision, 2026-12-24).
+  - What an arrangement is, what happens to the focus, how it is reset and that both are kept from one run to the next
+    is in DOCK-064 of [../shell/docking.md](../shell/docking.md) (decision, 2026-12-24).
 - **DEBUGRUN-004** (stage 1) — When the program pauses, Rustide comes to the front, if the option says so
   (OPTDEBUG-001; observed as on).
+  - **How** (decision, 2026-12-24): the setting is `debug.bring-to-front-on-pause`, on by default, and a change counts
+    from the next pause on. Each pause brings Rustide forward once, whoever let the program run, so also after a
+    command of an agent. The main window comes, or the dialog that waits for an answer, with the keyboard focus in it
+    where it was. While a window of Rustide is active, or a file picker of the operating system that Rustide opened,
+    nothing changes: the user is working there. An operating system that lets no program come forward by itself shows
+    only that Rustide asks for attention.
 - **DEBUGRUN-005** (stage 1) — **A console program** runs in a console window of its own. After the session ends it
   stays open until the user closes it, unless the option closes it (OPTDEBUG-001; observed with the option off).
 - **DEBUGRUN-006** (stage 1) — **Until Rustide can give a debugged console program a window** (open question 4): what
@@ -73,17 +86,19 @@ The stages are shared by the three specs of this folder.
   | Stop Debugging | red square | Shift+F5 | starting, running, paused | 1 |
   | Restart | round arrow, blue | Ctrl+Shift+F5 | running, paused | 3 |
   | — | separator | | | |
-  | Show Next Statement | arrow to the right, white | Alt+Num * | paused | 1 |
-  | Step Into | blue arrow down to a dot | F11 | paused | 1 |
-  | Step Over | blue arrow over a dot | F10 | paused | 1 |
-  | Step Out | blue arrow up from a dot | Shift+F11 | paused | 1 |
+  | Show Next Statement | thin arrow to the right, white | Alt+Num * | paused | 1 |
+  | Step Into | blue arrow down to a blue dot | F11 | paused | 1 |
+  | Step Over | blue arrow over a blue dot | F10 | paused | 1 |
+  | Step Out | blue arrow up from a blue dot | Shift+F11 | paused | 1 |
   | — | separator | | | |
   | Show Threads in Source | two threads | | paused | 3 |
 
   The controls are on the toolbar from the moment a session begins until it has ended, also while it is starting,
   when only Stop Debugging is enabled (decision, DEBUGRUN-075). Break All, Stop Debugging and the three steps run the
   commands of DEBUGRUN-075; Restart is `debug.restart`, Show Next Statement `debug.show-next-statement` and Show
-  Threads in Source `debug.show-threads-in-source` (decision).
+  Threads in Source `debug.show-threads-in-source` (decision). The tooltip of each control is its label with the
+  shortcut in parentheses, such as "Step Into (F11)", and the label alone where there is no shortcut (operator's
+  capture, 2026-12-24). The dots of the steps and the thin arrow are from the same captures.
 
 - **DEBUGRUN-011** (stage 3) — **A second row** holds Process, Thread and Stack Frame, each a label and a list that
   shows and changes the current one, and buttons that flag threads (observed). An entry reads "[16116] Shop.App.exe" or
@@ -101,10 +116,11 @@ The stages are shared by the three specs of this folder.
   | Row | Command | Shortcut | When |
   |---|---|---|---|
   | Windows ▸ (DEBUGRUN-014) | | | |
-  | — Start; Continue while the session is paused (DEBUGRUN-075) | `debug.start` | F5 | |
+  | — New Profile ▸ | | | |
+  | Start Debugging; Continue while the session is paused | `debug.start` | F5 | |
   | Start Without Debugging | `debug.start-without-debugging` | Ctrl+F5 | not during a session |
   | Break All | `debug.break-all` | Ctrl+Alt+Break | during a session |
-  | Stop Debugging | `debug.stop-debugging` | Shift+F5 | during a session |
+  | Stop Debugging | `debug.stop-debugging` | Shift+F5 | during a session, and while its debugger is being started (DEBUGRUN-085) |
   | Detach All | `debug.detach-all` | | during a session |
   | Terminate All | `debug.terminate-all` | | during a session |
   | Restart | `debug.restart` | Ctrl+Shift+F5 | during a session |
@@ -114,13 +130,13 @@ The stages are shared by the three specs of this folder.
   | Attach to Process... | `debug.attach-to-process` | Ctrl+Alt+P | |
   | Reattach to Process | `debug.reattach-to-process` | Shift+Alt+P | not during a session |
   | Debug Dump File | `debug.debug-dump-file` | | |
-  | Other Debug Targets ▸ | | | |
+  | Other Debug Targets ▸, with the row Debug Installed App Package... | `debug.debug-installed-app-package` | | |
   | — Step Into | `debug.step-into` | F11 | |
   | Step Over | `debug.step-over` | F10 | |
   | Step Out | `debug.step-out` | Shift+F11 | during a session |
   | — Quick Watch... (VARIABLES-040) | `debug.quick-watch` | Ctrl+D, Q | during a session |
   | — Toggle Breakpoint | `debug.toggle-breakpoint` | F9 | |
-  | New Breakpoint ▸ | | | |
+  | New Breakpoint ▸, with the rows Breakpoint Group..., Function Breakpoint... and Data Breakpoint... | `debug.new-breakpoint-group`, `debug.new-function-breakpoint`, `debug.new-data-breakpoint` | Ctrl+K, B for the second | the last one, once it does something, is dimmed without a session |
   | Delete All Breakpoints | `debug.delete-all-breakpoints` | Ctrl+Shift+F9 | dimmed without any |
   | Disable All Breakpoints | `debug.disable-all-breakpoints` | | shown with any |
   | — Clear All Data Tips, Export Data Tips..., Import Data Tips... | `debug.clear-all-data-tips`, `debug.export-data-tips`, `debug.import-data-tips` | | |
@@ -128,10 +144,24 @@ The stages are shared by the three specs of this folder.
   | — Options... | `debug.options` | | |
   | the startup project's name and "Debug Properties" | `debug.debug-properties` | | |
 
-  The first row of the second group is called as its command is: Start, where the product's row reads "Start
-  Debugging" (decision: one command has one label, and the toolbar calls it Start, STARTBAR-001; open question 7).
-  The last row reads "Debug Properties" alone while there is no startup project (decision). Quick Watch... has no
-  shortcut in Rustide yet and its row shows none, because its keys begin with Ctrl+D (open question 13).
+  The row of `debug.start` reads "Start Debugging" without a session and "Continue" while the session is paused (operator's
+  captures, 2026-12-24). While the program starts or runs, the row is dimmed and reads "Start Debugging" (decision; not
+  captured). Only this row has the longer name: the command is called Start everywhere else, as on the toolbar and in its
+  list (STARTBAR-001, STARTBAR-021).
+  The last row reads "Debug Properties" alone while there is no startup project (decision). Ctrl+D begins the shortcuts of
+  the debugger, here and in DEBUGRUN-014, wherever the focus is. By itself it does nothing: it waits for the second key and
+  changes no text (decision of the operator, open question 13).
+
+  **Compared with the operator's captures of 2026-12-24**, without a session and while paused:
+  - New Profile ▸ and the rows of the submenus Other Debug Targets ▸ and New Breakpoint ▸ come from them. What New Profile ▸
+    holds was not captured (open question 14). Rows for products of one vendor are left out (decision).
+  - **Icons** (observed; the drawings are ours): New Profile ▸ and Options... a gear; Detach All a red cross; the two rows of
+    the profiler a chart with a green triangle; Attach to Process... and Reattach to Process two gears; Debug Dump File two
+    sheets; Quick Watch... glasses; Delete All Breakpoints two dots with a red cross; Disable All Breakpoints two rings; the
+    others that have one on the toolbar that one. The other rows, and those that open the other submenus, have none. The
+    icon of New Profile ▸ is that of a row that opens a submenu (MENUBAR-056).
+  - Step Over is enabled there without a session (DEBUGRUN-021), and the row of the debug properties is in neither; it
+    stays (open question 15).
 
 - **DEBUGRUN-014** (stage 1, as above) — **Windows ▸** during a session holds (observed): Breakpoints (Ctrl+D, B),
   Exception Settings (Ctrl+Alt+E), Output, Show Diagnostic Tools (Ctrl+Alt+F2); Tasks (Ctrl+Shift+D, K), Parallel Stacks
@@ -139,18 +169,30 @@ The stages are shared by the three specs of this folder.
   (Ctrl+D, C), Threads (Ctrl+D, T), Modules (Ctrl+D, M), Processes (Ctrl+D, P); Memory ▸, Disassembly (Ctrl+Alt+D),
   Registers (Ctrl+D, R). Rows for single frameworks and for graphics processors are left out (decision). The rows run
   the commands that show these windows, which are named after them, such as `view.breakpoints`, `view.call-stack` and
-  `view.locals`; Output runs `view.output`, and Show Diagnostic Tools `view.diagnostic-tools` (decision). The submenu
-  holds the same rows without a session (decision: what it holds then was not captured). The ten rows whose keys begin
-  with Ctrl+D have no shortcut in Rustide yet and show none (open question 13).
+  `view.locals`; Output runs `view.output`, and Show Diagnostic Tools `view.diagnostic-tools` (decision). Diagnostic
+  Analysis (Ctrl+Shift+Alt+D), `view.diagnostic-analysis`, follows Processes (operator's capture, 2026-12-24).
+  - **Without a session** the submenu holds only Breakpoints, Exception Settings, Output and Show Diagnostic Tools, and after
+    a separator Immediate (operator's capture, 2026-12-24).
+  - **Icons** (operator's captures, 2026-12-24; the drawings are ours): every row has one but Parallel Watch ▸, Watch ▸ and
+    Memory ▸.
 
 ### Starting and stopping
 
 - **DEBUGRUN-020** (stage 1) — **Start Debugging** builds what is out of date, as STARTBAR-020 says, and starts the
   program under the debugger. If the build fails, the program is not started (inferred).
 - **DEBUGRUN-021** (stage 1) — **Step Into without a session** starts it and pauses at the program's first statement
-  (observed).
+  (observed). **Step Over without a session** does the same (decision, 2026-12-24; the operator's capture shows its row
+  enabled then): it builds, starts and pauses as Step Into does, under the same conditions, and an agent needs the same
+  permission for it (DEBUGRUN-078). Step Out has nothing to step out of and stays disabled.
 - **DEBUGRUN-022** (stage 1) — **Stop Debugging** ends the program at once and without a question (observed). **Detach
   All** lets it go on without the debugger (inferred), stage 3.
+- **DEBUGRUN-085** (stage 1) — **Stop Debugging while the debugger is being started** and has not answered yet, when there is
+  no session (DEBUGRUN-076), gives the start up (decision, answers open question 9: starting may take over a minute, and
+  whoever started something can stop it). From the moment the debugger is being started, `debug.stop-debugging` is enabled,
+  in the menu, by its shortcut and for automation. It returns at once, the debugger's process is ended with everything it
+  started, also one that comes later, and the start is `notStarted` with the reason that it was stopped. That is no
+  failure: no question, no error and no window tells of it. The next start can begin right away. The state `debug.session`
+  stays as it was: `stopped`, and without a `lastEnd` of this start, which never had a session.
 - **DEBUGRUN-023** (stage 1) — **The program ends by itself**: the session ends, and the Output window says with which
   exit code (inferred).
 - **DEBUGRUN-024** (stage 1) — **Break All** pauses the running program (public documentation); the next statement may
@@ -175,6 +217,12 @@ The stages are shared by the three specs of this folder.
     (DEBUGRUN-027), is dropped. An event that Rustide does not know is passed over: the protocol gets new ones, and
     debuggers add their own. What the debugger asks of Rustide is refused. Each time the session goes on, and a request
     that still waits keeps its 20 seconds: a debugger that only reports does not answer.
+  - **From when the time counts** (decision): the 20 seconds of a request count from when the debugger's process runs
+    and the request has been written to it, and anew from each answer to a request that was written before it, because
+    a debugger works on one request after the other. Writing one message may take 20 seconds as well.
+  - **How long a start may take** (decision): starting the debugger's process may take 60 seconds, so that a cold disk
+    or a virus scanner does not end a healthy debugger. After that the start is given up like one that failed, with a
+    reason of its own that says that the debugger did not start, and a process that still comes is ended at once.
 - **DEBUGRUN-027** (stage 1) — **A request that is no longer wanted** is cancelled at the debugger, and an answer that
   comes all the same is dropped (decision; AGENTS.md rule 26 asks the same of the language host).
   - **What is no longer wanted** (decision): what Rustide asked about a pause that is over, which is the frames of the
@@ -231,11 +279,16 @@ The stages are shared by the three specs of this folder.
 - **DEBUGRUN-031** (stage 1) — Braces count as places to stop: the opening brace of a body and the closing brace of a
   loop or a method (observed).
 - **DEBUGRUN-032** (stage 1) — **Only the user's own code**: steps do not stop in code without symbols, such as the
-  framework's (observed; the option "Enable My Code Only", OPTDEBUG-001, is on).
+  framework's (observed; the option "Enable My Code Only" is on, and OPTDEBUG-021 says what it changes).
 - **DEBUGRUN-033** (stage 1) — A breakpoint that is reached during a step ends it there (inferred).
 - **DEBUGRUN-034** (stage 2) — **Run to Cursor** (Ctrl+F10) runs until the line of the caret (public documentation).
   **Set Next Statement** moves the next statement without running what is between (inferred). Both are in the editor's
   context menu.
+  - **Set Next Statement cannot be done yet** (tried 2026-12-24 with the pinned debugger). The Debug Adapter Protocol has
+    two requests for it, `gotoTargets` and `goto`. The debugger does not say that it knows them, and refuses both. So
+    the command `debug.set-next-statement`, with `file` and `line`, counted from one, is registered as not implemented,
+    the arrow in the margin cannot be dragged, and no text of Rustide says that it can (AGENTS.md rule 30; decision). For an
+    agent the command needs Run Programs, because it changes what the program does.
 - **DEBUGRUN-035** (stage 1) — While the program is paused the user may edit. Whether the change reaches the running
   program belongs to Hot Reload (STARTBAR-030). Marks move with the text (observed: a line inserted above the next
   statement moved it and the breakpoint).
@@ -245,12 +298,31 @@ The stages are shared by the three specs of this folder.
 - **DEBUGRUN-040** (stage 1) — **The next statement** has a yellow fill behind exactly its text, with black text, and a
   yellow arrow in the breakpoint margin, over the dot if there is a breakpoint (observed). The document comes to the
   front, with the caret at the statement, and scrolls only if it is not in view (observed). It gets the keyboard focus
-  (inferred). The arrow is the icon of Show Next Statement (decision: one drawing for one meaning, AGENTS.md rule 16).
+  (inferred). The arrow is a thick one with a light border, a drawing of its own: that of Show Next Statement on the
+  toolbar is thin and white (operator's captures, 2026-12-24; the color is in THEMEDARK-312).
 - **DEBUGRUN-041** (stage 1) — **Another current frame**: its call has a gray-green fill and a bent green arrow in the
   margin (observed); its document is shown as above. Calls of the other frames on the stack have a gray fill, without an
   arrow (observed).
-- **DEBUGRUN-042** (stage 3) — **How long the last step took** stands after the next statement, small and gray, such as
-  "≤ 2ms elapsed" (observed; option of OPTDEBUG-001).
+  - **The other calls** (decision, 2026-12-24) are marked in every open document that has any, as soon as it has loaded,
+    and no document is opened for them. Frames at the same place make one mark, and calls that overlap have one
+    together, so an endless recursion marks its call once. The marks lie under the next statement and under the matches
+    of a search. Which frame is the current one changes only with the Call Stack (DEBUGRUN-052); until then it is the
+    newest.
+- **DEBUGRUN-042** (stage 1) — **How long the last step took** stands after the next statement, small and gray, such as
+  "≤ 2ms elapsed" (observed; option of OPTDEBUG-001; colors and sizes in THEMEDARK-620).
+  - **What is measured** (decision, 2026-12-24): the time from the moment Rustide asks the debugger for a step, or to let the
+    program run on, until the debugger's message that the program has paused has come to the session, whatever paused
+    it. The debugger's own work is in it, so the program ran for that long at most, which the sign says. The time is
+    rounded up to whole milliseconds, is at least 1, and is always told in milliseconds ("≤ 309ms elapsed", operator's
+    capture, 2026-12-24).
+  - **When there is none** (decision, 2026-12-24): at the first pause of a session, and at any other that comes without a
+    step or Continue before it. A step that the debugger refuses leaves the time of the pause as it was.
+  - **Where it stands** (decision, 2026-12-24): after the end of the line in which the statement ends, so that it covers
+    neither a comment nor anything else behind the statement. It is no text of the document: it does not move, wrap or
+    widen the line, cannot be selected, and the horizontal scroll bar does not count it. It moves with the line, and a line
+    that is collapsed shows none. It comes and goes with the mark of the statement.
+  - **The option** is the setting `debug.show-elapsed-time`, on by default. A change counts at once, also while the
+    program is paused.
 - **DEBUGRUN-043** (stage 1) — All marks go when the program runs on or the session ends (observed for the end).
 - **DEBUGRUN-044** (stage 1) — **Where the next statement is** comes from the debugger (decision): it is the place of
   the newest frame of the thread that paused, with the file, and the line and the column at which the statement begins
@@ -270,7 +342,22 @@ The stages are shared by the three specs of this folder.
   `isMarked`, which says whether an open document shows the mark: it is false after the user has closed the document.
   While the program is paused and nothing can be marked, it has `reason`, the sentence of DEBUGRUN-044; a place that
   the debugger told and that cannot be marked has both, the place and the reason. In every other case, which includes
-  the time until the debugger has listed the frames, it has no fields.
+  the time until the debugger has listed the frames, it has no fields. While the program is paused it also has
+  `elapsedMilliseconds`, the time of DEBUGRUN-042 as a number, whenever there is one and any other field: also when the
+  setting hides it in the editor, and without a permission (decision, 2026-12-24).
+- **DEBUGRUN-046** (stage 1) — **Show Next Statement** (Alt+Num *), `debug.show-next-statement`, brings the document of
+  the next statement to the front, with the caret where the statement begins, and scrolls if the statement is not in view.
+  A document that was closed is opened again and gets its mark (operator's request, 2026-12-24).
+  - **When** (decision): it is enabled while the program is paused, and fails otherwise as the commands of DEBUGRUN-075 do.
+    When no place of the statement is known, or the path alone says that its file is not opened, it fails with the reason of
+    DEBUGRUN-044. The file is read in the background, so what only the disk tells, such as that it is gone, comes after the
+    command has returned: in the status bar and as `reason` (DEBUGRUN-045).
+  - **For whom** (decision): the file is opened for whoever runs the command, by the rules of DEBUGRUN-081. An agent
+    needs no permission for it. When the file lies outside the folders that it may use, or is closed to it otherwise, the
+    command fails with the refusal of MCPOPTIONS-059 and changes nothing, also when the file is open already.
+- **DEBUGRUN-047** (stage 1) — **The tooltip of the arrow** in the margin says in our own words that this statement runs
+  next when the program goes on. The product's says also that the arrow can be dragged; Rustide's does not, as long as
+  that cannot be done (DEBUGRUN-034; decision, 2026-12-24).
 
 ### Call Stack
 
@@ -310,12 +397,107 @@ The stages are shared by the three specs of this folder.
   (observed): a check box to break whenever this type is thrown, with one per module to leave it out, and links to the
   window of DEBUGRUN-064 and to the conditions.
 - **DEBUGRUN-063** (stage 1) — **Continue** after an unhandled exception ends the program (inferred). An exception that
-  the program handles does not pause it, unless the settings say so (inferred); it is reported in Output (observed for
-  an unhandled one).
-- **DEBUGRUN-064** (stage 2) — **The window Exception Settings** (Ctrl+Alt+E) is a tree "Break When Thrown" with a
-  column Conditions: groups of exceptions by platform, with check boxes of three states, and the types below them
-  (observed). Its toolbar has a filter, add, remove, edit the conditions, and put the defaults back, and a search box at
-  the right (observed). Rustide shows only the groups its debugger knows (decision).
+  the program handles does not pause it, unless the settings say so (inferred). One that nothing handles is reported in
+  Output (observed).
+  - **Handled exceptions are not reported** (decision, 2026-12-24): the pinned debugger tells of one only by pausing the
+    program at it. Pausing at each and going on at once would slow a program down that throws many, and would show
+    pauses that nobody asked for.
+  - **How such a program ended** (decision, 2026-12-24; AGENTS.md rule 30): the pinned debugger tells the exit code 0 for a
+    program that an unhandled exception ended, which would make a crash look like a success. When a session was paused at an
+    unhandled exception and the program ends after Continue, a 0 is therefore not passed on: Output says that the program
+    was ended by the unhandled exception, with its type, and `lastEnd` and the start in `debug.starts` have no `exitCode`.
+    Any other code is told as always, beside the exception.
+  - **Details of it** (decision, 2026-12-24): an exception of which the debugger did not tell what it is counts as
+    unhandled, because it pauses at no other by itself; Output then says that an unhandled exception ended the program.
+    The status bar says that too and leaves out the type, which stands in Output: an agent reads the status bar without
+    Read Program Output (DEBUGRUN-082).
+- **DEBUGRUN-064** (stage 2) — **The window Exception Settings** (Debug > Windows > Exception Settings, Ctrl+Alt+E) says at
+  which exceptions the program pauses (operator's captures, 2026-12-24).
+  - **The list** is a tree with the columns Break When Thrown, Conditions and Additional Actions, which can be resized and
+    moved ([../shell/list-columns.md](../shell/list-columns.md)). Additional Actions is hidden at first. A group is one row
+    with an arrow, a check box and its name, collapsed at first. Below it stands first a row for all types that are not in
+    the list, then the types in alphabetical order, each with a check box and its full name (observed). The first is called
+    `<All types that are not in this list>` (our own words). One row is selected at a time (decision).
+  - **Groups**: only the one of the .NET runtime, called ".NET Runtime Exceptions", because the debugger knows no other
+    (decision). Its types are the public ones that the documentation of the .NET class library lists, without the obsolete
+    ones, those of a browser and those of one vendor's user interface frameworks (decision).
+  - **The toolbar**, left to right (observed): show only what is checked; a line; add a type, delete the selected one, edit
+    its conditions, put the defaults back; at the right the search box. Adding, deleting and the conditions are dimmed
+    while no row is selected (observed). Deleting is dimmed too for a group and for the row of the types not in the list,
+    which cannot be deleted (decision). The tooltips are in our own words.
+  - **The search box** shows the types whose names contain the text, whatever its capitals, below their group,
+    without the row of the types not in the list (decision). Beginning a
+    search, and showing only what is checked, expands the groups, which can be collapsed again. When nothing is left the
+    window says so. Esc empties the box (decision). Neither is kept over a restart (decision).
+  - **The context menu** (observed): Add, Delete, Edit Conditions, Restore Defaults; a line; Continue When Unhandled in User
+    Code, with a check mark when it is on for the row; a line; Show Columns with Additional Actions.
+  - **Keys**: Space turns the check box of the selected row around, Del deletes the type, Right and Left expand and collapse
+    a group, and Enter does so too (decision).
+- **DEBUGRUN-065** (stage 2) — **A checked type pauses the program where it is thrown**, whether or not something handles it
+  (documentation). An unchecked one does not: then only DEBUGRUN-063 and DEBUGRUN-067 hold. At first nothing is checked
+  (decision; the captures show one type of a vendor's framework checked, which Rustide does not list).
+  - **Exact types**: only the type itself counts, not those derived from it (observed with the pinned debugger).
+  - **The row of the types not in the list** stands for every other type, also those of the program and those that were
+    deleted from the list.
+  - **The box of a group** is checked when all below it are, empty when none is, and filled with a square otherwise
+    (observed). A click checks all, or unchecks all when all are checked (decision). It counts the row of the types not in
+    the list too, and all types, whatever a search shows (decision).
+  - **During a session** a change holds at once, while the program runs and while it is paused (tried with the pinned
+    debugger, 2026-12-24).
+  - **An unhandled exception of a checked type** pauses the program twice: where it is thrown, and again as unhandled when it
+    runs on (tried with the pinned debugger).
+  - **Conditions** are not available (decision, 2026-12-24): the pinned debugger cannot limit a pause to modules. Rustide
+    could do it only by pausing at each such exception and going on at once, which slows the program down (DEBUGRUN-063).
+    The column stays empty, and Edit Conditions is marked as not implemented.
+- **DEBUGRUN-066** (stage 2) — **Adding, deleting and the defaults.**
+  - **Add** opens a line with a text box above the list; Enter adds the type and Esc closes the line (decision; no capture
+    shows how the name is asked for). The new type stands in alphabetical order and is checked (documentation), its
+    group is expanded and it is selected (decision). A type that is in the list already is checked. Rustide cannot tell
+    whether a type exists (documentation).
+  - **Names** are full names with their namespace. Spaces around one are dropped, and the plus sign before a nested type is
+    written as a dot, as the debugger does. A name can have letters, digits, `_`, `.`, `+` and the backtick, begins with a
+    letter or `_`, and is at most 512 characters long; any other is refused with the reason. At most 1,000 types can be
+    added (decision).
+  - **Generic types**: the pinned debugger does not pause at a name with a backtick, such as ``Shop.App.Wrapped`1`` (tried,
+    2026-12-24). Such a name can be added (decision), and the status bar says that the program will not pause at it.
+  - **Delete** takes a type out of the list without a question. It then counts as not in the list.
+  - **Restore Defaults** brings back the deleted types, takes out the added ones, and unchecks everything, without a
+    question. The columns stay as they are (decision).
+- **DEBUGRUN-067** (stage 2) — **An exception that code of the user does not handle but other code does**, such as the
+  framework's, pauses the program (documentation). **Continue When Unhandled in User Code** switches that off for a type,
+  for the types not in the list, or for a whole group; the column Additional Actions says for which it is off
+  (documentation). It holds only while the debugger is limited to the user's code (documentation; tried with the pinned
+  debugger). An exception that an asynchronous method throws and code of the user catches does not pause it (tried).
+- **DEBUGRUN-068** (stage 2) — **What is kept**: which types are checked, added, deleted and continued at, in the user's own
+  settings as `debug.exceptions`, and the columns as `debug.exception-settings-columns`. Both hold for every solution and
+  are never written into one (decision). The settings file holds only what differs from the defaults (decision).
+- **DEBUGRUN-069** (stage 2) — **Commands and states** (decision). All commands work without a window, and none needs a
+  permission: they change what a program that the user starts is paused at, and can be undone. The states withhold nothing.
+
+  | Id | Arguments | What it does |
+  |---|---|---|
+  | `view.exception-settings` | | shows the window |
+  | `debug.set-exception-break` | `type` or `group`, `on` | checks or unchecks a type of the list, or a group. The type `*` is the row of the types not in the list. A type that is not in the list is refused |
+  | `debug.set-exception-continue` | `type` or `group`, `on` | Continue When Unhandled in User Code, for the same |
+  | `debug.add-exception` | `type` | adds a type and checks it |
+  | `debug.delete-exception` | `type` | deletes a type |
+  | `debug.restore-exception-defaults` | | Restore Defaults |
+  | `exception-settings.select-row` | `type` or `group` | selects a row that is shown |
+  | `exception-settings.toggle-group` | `group` | expands or collapses a group |
+  | `exception-settings.search` | `text` | fills the search box |
+  | `exception-settings.show-only-enabled` | | shows only what is checked, or everything again |
+  | `exception-settings.add` | | opens the line for the name, or closes it |
+  | `exception-settings.delete` | | deletes the selected type |
+  | `exception-settings.edit-conditions` | | not implemented |
+  | `exception-settings.continue-when-unhandled` | | turns Continue When Unhandled in User Code around for the selected row |
+  | `exception-settings.toggle-column` | `column` | shows or hides Additional Actions |
+  | `exception-settings.move-column`, `exception-settings.set-column-width` | as LISTCOL-011 | arrange the columns |
+
+  The state `debug.exception-settings` has the `groups`, each with `group`, `name`, `breaks` (`all`, `some` or `none`) and
+  its `types`: each with `type`, `breaks`, `continuesWhenUnhandled` and `isAdded`, the first one being `*`. The state
+  `exception-settings.window` tells what the window shows: the toolbar, the text of the search box, whether only what is
+  checked is shown, whether the line for a name is open, the columns with their widths, the rows on the screen, the text in
+  place of rows, and the context menu.
 
 ### Settings and automation
 
@@ -341,10 +523,10 @@ The stages are shared by the three specs of this folder.
   |---|---|---|---|---|
   | `debug.start` | Start; Continue while a session is paused | F5 | without a session: when Start Without Debugging is (STARTBAR-006); paused: yes; starting or running: no | without a session: builds and starts the startup item under the debugger, as STARTBAR-022 says step by step for a start without it, and returns the number of the start; paused: lets the program run on |
   | `debug.continue` | Continue | none of its own | paused | lets the program run on |
-  | `debug.stop-debugging` | Stop Debugging | Shift+F5 | starting, running or paused | ends the program and the session at once (DEBUGRUN-022) |
+  | `debug.stop-debugging` | Stop Debugging | Shift+F5 | starting, running or paused, and while the debugger is being started (DEBUGRUN-085) | ends the program and the session at once (DEBUGRUN-022), or gives the start up (DEBUGRUN-085) |
   | `debug.break-all` | Break All | Ctrl+Alt+Break | running | pauses the program (DEBUGRUN-024) |
   | `debug.step-into` | Step Into | F11 | paused; without a session as `debug.start` | DEBUGRUN-030; without a session DEBUGRUN-021 |
-  | `debug.step-over` | Step Over | F10 | paused | DEBUGRUN-030 |
+  | `debug.step-over` | Step Over | F10 | paused; without a session as `debug.start` | DEBUGRUN-030; without a session DEBUGRUN-021 |
   | `debug.step-out` | Step Out | Shift+F11 | paused | DEBUGRUN-030 |
 
 - **DEBUGRUN-076** (stage 1) — **State `debug.session`** (decision; part of DEBUGRUN-072, whose threads, frames and
@@ -483,14 +665,15 @@ THEMEDARK-308 to THEMEDARK-312.
 | Second toolbar row | 26 px tall; lists 200, 200 and 240 px wide | capture |
 | Arrow in the margin | 14 × 13 px, in the 16 px margin left of the line numbers | capture |
 | Fill of the next statement | the statement's text, 15 px tall | capture |
-| Elapsed time | 18 px after the statement, 12 px text | capture, approximate |
+| Elapsed time | 18 px after the statement, 12 px text, #969696 | operator's capture, 2026-12-24 |
 | Exception window | 414 × 110 px, 180 px with its settings open; its tip is 12 px | capture |
+| Rows of Exception Settings | 17 px, without lines between them; the box of a row is 12 px | operator's capture, 2026-12-24 |
 | Rows of Call Stack | 17 px, separated by lines of 1 px | row pitch |
 
 ## Edge cases
 
 - **The source changed after the build**: the product asks for the right file (OPTDEBUG-001). In stage 1 Rustide says
-  so and shows the file it has (decision).
+  so and shows the file it has (decision), without a mark on the statement (OPTDEBUG-025).
 - **Closing Rustide or the solution during a session** asks whether to stop it (inferred; DEBUGRUN-028).
 - **Building during a session** is not possible; the commands are dimmed (inferred). One that is run all the same
   fails, says that a program is being debugged, and builds nothing (decision).
@@ -576,13 +759,12 @@ arrangement of windows during the session was the operator's. The captures named
    it was, without a new `lastEnd`; the start is `notStarted` with the reason; and the user is told as DEBUGRUN-026
    says.
 7. Should the Debug menu's first command row read "Start Debugging", as in the product, while the toolbar's button
-   reads "Start"? Default: both read Start, the label of `debug.start` (DEBUGRUN-013).
+   reads "Start"? *Answered (operator's captures, 2026-12-24):* yes (DEBUGRUN-013).
 8. Should the Debug menu list the rows of what is out of scope here (profiling, dumps, diagnostic tools, memory,
    disassembly, registers)? Default: yes, in the not-implemented red, as DEBUGRUN-013 and DEBUGRUN-014 list them.
-9. Can a start be given up while its debugger is being started and has not answered yet? There is no session
-   then (DEBUGRUN-076), so Stop Debugging is not enabled, and a debugger that starts but never answers holds the
-   start for the 20 seconds of DEBUGRUN-026. Default: it cannot; the start is `starting` meanwhile and no other
-   start begins.
+9. Can a start be given up while its debugger is being started and has not answered yet? *Answered (decision,
+   2026-12-24):* yes, by Stop Debugging (DEBUGRUN-085). Until then the start is `starting` and no other start begins.
+   Closing the solution or Rustide ends it as well (DEBUGRUN-028).
 10. Is the Output source "Debug" emptied when a session begins (DEBUGRUN-025)? Default: no, the sessions follow
     each other in it.
     **Observed 2026-12-23:** It is emptied. In the second session its first line was the first module that this session
@@ -600,6 +782,7 @@ arrangement of windows during the session was the operator's. The captures named
     dot stayed in the margin, and so did the round red mark of the exception, the time after the statement and the
     exception window. Captures 2026-12-23-23-12-11.png (on) and 2026-12-23-23-13-29.png (off). What it does to the
     green and gray fills of other frames was not looked at.
+    *Decided (2026-12-24):* Rustide has the setting (OPTDEBUG-026).
 12. Should opening another solution during a session ask as closing does (DEBUGRUN-028)? Default: no; the session
     ends with the solution that it belongs to.
     **Observed 2026-12-23**, what the product does: it does not come to that. While the program was paused, the rows
@@ -617,10 +800,15 @@ arrangement of windows during the session was the operator's. The captures named
     shows, MENUBAR-029). A key that is a whole shortcut and also begins a longer one cannot do both at once: either it
     waits for the next key, and Duplicate comes late, or it acts, and the longer shortcut is never reached. The
     captures show Ctrl+E, V for Duplicate, so in the product that was captured Ctrl+D seems to begin shortcuts only,
-    as Ctrl+B does (BUILD-002). Default, which Rustide follows: Duplicate keeps Ctrl+D, and these eleven commands have
-    no shortcut and their rows show none. The other way is that Duplicate keeps Ctrl+E, V only and the eleven get
-    their captured keys.
+    as Ctrl+B does (BUILD-002). *Decided (operator, 2026-12-24):* Ctrl+D begins shortcuts only. The eleven commands get
+    their captured keys, and Duplicate keeps Ctrl+E, V only (EDITOR-106, MENUBAR-029).
     **Observed 2026-12-23**, what the product does (which keys Rustide gives is a decision): in the operator's keyboard
     profile Ctrl+D only begins a shortcut. Pressed in the editor during a paused session it changed nothing in the text;
     the text "Ready" of the status bar went away (2026-12-23-23-11-43.png). L pressed 1.5 s later opened Locals and gave
     it the focus (2026-12-23-23-11-49.png). This confirms the reading above that Ctrl+D is not Duplicate there.
+14. What does New Profile ▸ in the Debug menu hold (DEBUGRUN-013)? Default: the row is there, red and without rows, until a
+    capture shows the submenu.
+15. Two differences between DEBUGRUN-013 and the operator's captures of 2026-12-24: Step Over is enabled there without a
+    session, while DEBUGRUN-075 enabled it only while the program is paused; and the row of the debug properties, which
+    was observed on 2026-12-19, is in neither capture. *Decided (2026-12-24):* Step Over follows the capture and starts
+    debugging as Step Into does (DEBUGRUN-021, DEBUGRUN-075); the row of the debug properties stays.

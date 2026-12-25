@@ -13,6 +13,7 @@ flowchart TB
     subgraph features["Features"]
         solution_explorer["rustide-solution-explorer<br/><i>Solution Explorer tool window</i>"]
         error_list_window["rustide-error-list-window<br/><i>Error List tool window</i>"]
+        exception_settings_window["rustide-exception-settings-window<br/><i>Exception Settings tool window</i>"]
         output_window["rustide-output-window<br/><i>Output tool window</i>"]
         csharp["rustide-csharp<br/><i>C# language: grammar, coloring, language service</i>"]
     end
@@ -50,6 +51,11 @@ flowchart TB
     error_list_window --> workspace
     error_list_window --> commands
     error_list_window --> theme
+    rustide --> exception_settings_window
+    exception_settings_window --> user_interface
+    exception_settings_window --> commands
+    exception_settings_window --> theme
+    exception_settings_window --> debug_adapter
     rustide --> output_window
     output_window --> user_interface
     output_window --> workspace

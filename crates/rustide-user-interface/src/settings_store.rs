@@ -220,16 +220,21 @@ impl SettingsStore {
         self.reading.is_some()
     }
 
+    /// Returns what tells when the file was read, or `None` when nothing is to be waited for.
+    pub(crate) fn wait_for_file(&mut self) -> Option<oneshot::Receiver<()>> {
+        self.is_loading().then(|| {
+            let (sender, receiver) = oneshot::channel();
+            self.waiting_for_file.push(sender);
+            receiver
+        })
+    }
+
     /// Looks into the file again, once it was read at all, and switches each on/off setting off whose name `decides` accepts, unless the file says exactly that
     /// it is on or the user has just chosen something else here (MCPOPTIONS-044). What was switched on in the file stays off here, and nothing is written. The
     /// returned task ends when the settings follow.
     pub(crate) fn switch_off_as_in_file(&mut self, decides: fn(&str) -> bool, context: &mut Context<'_, Self>) -> Task<()> {
         let Some(orders) = self.orders.clone() else { return Task::ready(()) };
-        let loaded = self.is_loading().then(|| {
-            let (sender, receiver) = oneshot::channel();
-            self.waiting_for_file.push(sender);
-            receiver
-        });
+        let loaded = self.wait_for_file();
         context.spawn(async move |store, task_context| {
             if let Some(loaded) = loaded
                 && loaded.await.is_err()

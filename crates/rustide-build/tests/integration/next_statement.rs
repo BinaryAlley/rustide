@@ -1,6 +1,6 @@
-//! Integration tests for the next statement of a paused program (DEBUGRUN-040, DEBUGRUN-043, DEBUGRUN-044, DEBUGRUN-045): the shell of the debugging tests
-//! with the text editor, so that the document, its caret and its mark are those that a user gets. What a mark looks like is tested with the text editor;
-//! here only that it is there, in the colors of the theme.
+//! Integration tests for the next statement of a paused program (DEBUGRUN-040, DEBUGRUN-041, DEBUGRUN-043, DEBUGRUN-044, DEBUGRUN-045): the shell of the
+//! debugging tests with the text editor, so that the document, its caret and its mark are those that a user gets. What a mark looks like is tested with the
+//! text editor; here only that it is there, in the colors of the theme.
 
 use std::{
     fs,
@@ -17,19 +17,19 @@ use serde_json::{Value, json};
 use crate::debugging_shell::{CONTINUE, DebuggingShell, STEP_OVER, STOP_DEBUGGING};
 
 /// The state that tells the next statement (DEBUGRUN-045).
-const NEXT_STATEMENT: &str = "debug.next-statement";
+pub(crate) const NEXT_STATEMENT: &str = "debug.next-statement";
 
 /// The text of the file in which the program of these tests pauses. Its seventh and eighth line are statements that begin at the ninth column.
 const CART: &str = "namespace Shop;\n\nclass Cart\n{\n    decimal Total()\n    {\n        var total = Sum(prices);\n        return total;\n    }\n}\n";
 
 /// Where the statement of the seventh line is, as the debugger tells it: the lines and columns of its beginning and of its end.
-const SEVENTH: [u32; 4] = [7, 9, 7, 33];
+pub(crate) const SEVENTH: [u32; 4] = [7, 9, 7, 33];
 
 /// Where the statement of the eighth line is.
-const EIGHTH: [u32; 4] = [8, 9, 8, 22];
+pub(crate) const EIGHTH: [u32; 4] = [8, 9, 8, 22];
 
 /// Returns a frame of the call stack as the protocol writes it, at `place` of the file at `path` if there is one.
-fn frame_at(path: Option<&Path>, place: [u32; 4]) -> Value {
+pub(crate) fn frame_at(path: Option<&Path>, place: [u32; 4]) -> Value {
     let [line, column, end_line, end_column] = place;
     let mut frame =
         json!({"id": 10, "name": "Shop.Cart.Total()", "line": line, "column": column, "endLine": end_line, "endColumn": end_column, "moduleId": "m"});
@@ -40,11 +40,11 @@ fn frame_at(path: Option<&Path>, place: [u32; 4]) -> Value {
 }
 
 /// The debugging shell with the text editor and the source file `Cart.cs`.
-struct StatementShell {
+pub(crate) struct StatementShell {
     /// The shell.
-    debugging: DebuggingShell,
+    pub(crate) debugging: DebuggingShell,
     /// The path of `Cart.cs`.
-    cart: PathBuf,
+    pub(crate) cart: PathBuf,
 }
 
 impl StatementShell {
@@ -53,7 +53,7 @@ impl StatementShell {
     /// # Errors
     ///
     /// Returns why the shell could not be set up.
-    fn new() -> Result<Self, String> {
+    pub(crate) fn new() -> Result<Self, String> {
         let debugging = DebuggingShell::new()?;
         debugging.shell.context.update(register_text_editor).map_err(|error| error.to_string())?;
         let cart = debugging.shell.path_of("Cart.cs");
@@ -62,28 +62,39 @@ impl StatementShell {
     }
 
     /// Makes the debugger tell that a paused program is at `place` of `Cart.cs`.
-    fn set_place(&self, place: [u32; 4]) {
+    pub(crate) fn set_place(&self, place: [u32; 4]) {
         self.debugging.fake_adapter.set_frames(vec![frame_at(Some(&self.cart), place)]);
     }
 
     /// Returns the state of the next statement.
-    fn statement(&self) -> Value {
+    pub(crate) fn statement(&self) -> Value {
         self.debugging.shell.state(NEXT_STATEMENT)
     }
 
     /// Returns what the state tells of a statement at `place` of `Cart.cs` that is marked or not.
-    fn told(&self, place: [u32; 4], is_marked: bool) -> Value {
+    pub(crate) fn told(&self, place: [u32; 4], is_marked: bool) -> Value {
         let [line, column, end_line, end_column] = place;
         json!({"path": self.cart.to_string_lossy(), "line": line, "column": column, "endLine": end_line, "endColumn": end_column, "isMarked": is_marked})
     }
 
     /// Waits until the state of the next statement is `expected`, and returns whether that happened in time.
-    fn wait_for(&self, expected: &Value) -> bool {
+    pub(crate) fn wait_for(&self, expected: &Value) -> bool {
         self.debugging.shell.wait_until_shown(|waiting| waiting.state(NEXT_STATEMENT) == *expected)
     }
 
+    /// Waits until the state of the next statement is `expected` with the time of the last step beside it, which is at least one millisecond
+    /// (DEBUGRUN-042, DEBUGRUN-045), and returns the time; `None` when that did not happen in time.
+    pub(crate) fn wait_for_with_time(&self, expected: &Value) -> Option<u64> {
+        let time_beside = |mut state: Value| {
+            let time = state.as_object_mut()?.remove("elapsedMilliseconds")?.as_u64()?;
+            (state == *expected && time > 0).then_some(time)
+        };
+        self.debugging.shell.wait_until_shown(|waiting| time_beside(waiting.state(NEXT_STATEMENT)).is_some());
+        time_beside(self.statement())
+    }
+
     /// Waits until the state of the next statement has a reason, and returns it; empty when none came in time.
-    fn wait_for_reason(&self) -> String {
+    pub(crate) fn wait_for_reason(&self) -> String {
         let reason = |state: &Value| state.get("reason").and_then(Value::as_str).map(str::to_owned);
         self.debugging.shell.wait_until_shown(|waiting| reason(&waiting.state(NEXT_STATEMENT)).is_some());
         reason(&self.statement()).unwrap_or_default()
@@ -91,7 +102,7 @@ impl StatementShell {
 
     /// Returns the file of the document in front with the line and the byte in it at which its caret is, both counted from zero; `None` when no document
     /// is open or the one in front has no caret.
-    fn caret(&self) -> Option<(PathBuf, usize, usize)> {
+    pub(crate) fn caret(&self) -> Option<(PathBuf, usize, usize)> {
         self.debugging.shell.context.read(|app| {
             let entry = active_document(app)?;
             let caret = entry.caret_position(app)?;
@@ -100,7 +111,7 @@ impl StatementShell {
     }
 
     /// Runs the command `id` with the path of `Cart.cs`.
-    fn run_on_cart(&self, id: &'static str) {
+    pub(crate) fn run_on_cart(&self, id: &'static str) {
         let arguments = CommandArguments::default().with("path", self.cart.to_string_lossy());
         self.debugging.shell.run_with(id, &arguments);
         self.debugging.shell.settle();
@@ -169,7 +180,7 @@ fn step_when_the_program_pauses_again_should_move_the_mark_and_the_caret() {
     // Act
     shell.set_place(EIGHTH);
     shell.debugging.shell.run(STEP_OVER);
-    let is_marked = shell.wait_for(&shell.told(EIGHTH, true));
+    let is_marked = shell.wait_for_with_time(&shell.told(EIGHTH, true)).is_some();
 
     // Assert
     assert!(was_marked && is_marked, "the statement is not marked: {}", shell.statement());
@@ -194,7 +205,7 @@ fn continue_and_stop_when_the_program_is_not_paused_any_more_should_take_the_mar
     let has_run_on = shell.wait_for(&json!({}));
     let painted_running = (painted_in(&mut window, fill), window.debug_bounds("editor-mark-icon-7").is_some());
     program.pause("breakpoint");
-    let is_marked_again = shell.wait_for(&shell.told(SEVENTH, true));
+    let is_marked_again = shell.wait_for_with_time(&shell.told(SEVENTH, true)).is_some();
     let painted_again = painted_in(&mut window, fill);
     shell.debugging.shell.run(STOP_DEBUGGING);
     let has_ended = shell.debugging.wait_for_session("stopped") && shell.wait_for(&json!({}));
@@ -391,4 +402,31 @@ fn document_when_closed_and_opened_again_while_paused_should_get_the_mark_again(
 
     // Assert
     assert!(was_marked && is_unmarked && is_marked_again, "state: {}", shell.statement());
+}
+
+/// Covers DEBUGRUN-041 as far as it needs no Call Stack: while the newest frame is the current one, the call of the other frame on the stack has the gray fill
+/// of THEMEDARK-312 and no arrow, and both marks go when the program runs on (DEBUGRUN-043).
+#[test]
+fn pause_when_the_stack_has_another_frame_should_fill_its_call_in_gray_without_an_arrow() {
+    // Arrange
+    let mut shell = StatementShell::new().expect("the shell can be set up");
+    let mut window = shell.debugging.shell.open_window();
+    let call_fill: fn(&ThemeColors) -> ThemeColor = |_| ThemeColor::rgb(0x4E, 0x4E, 0x4E);
+    let mut caller = frame_at(Some(&shell.cart), EIGHTH);
+    caller["id"] = json!(11);
+    shell.debugging.fake_adapter.set_frames(vec![frame_at(Some(&shell.cart), SEVENTH), caller]);
+
+    // Act
+    shell.debugging.start_paused().expect("the program pauses");
+    let was_marked = shell.wait_for(&shell.told(SEVENTH, true));
+    let painted_paused = painted_in(&mut window, call_fill);
+    let arrows = ["editor-mark-icon-7", "editor-mark-icon-8"].map(|selector| window.debug_bounds(selector).is_some());
+    shell.debugging.shell.run(CONTINUE);
+    let has_run_on = shell.wait_for(&json!({}));
+    let painted_running = painted_in(&mut window, call_fill);
+
+    // Assert
+    assert!(was_marked && has_run_on, "state: {}", shell.statement());
+    assert_eq!(arrows, [true, false]);
+    assert_eq!(painted_paused, painted_running + 1, "the call of the other frame has no gray fill");
 }

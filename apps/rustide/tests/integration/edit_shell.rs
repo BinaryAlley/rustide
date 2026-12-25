@@ -212,9 +212,14 @@ impl EditShell {
 
     /// Returns the rows of the Edit menu, as the `shell.menus` state lists them.
     pub(crate) fn edit_menu(&self) -> Vec<Value> {
+        self.menu("Edit")
+    }
+
+    /// Returns the rows of the menu `label`, as the `shell.menus` state lists them.
+    pub(crate) fn menu(&self, label: &str) -> Vec<Value> {
         let menus = self.state("shell.menus").as_array().cloned().unwrap_or_default();
-        let edit = menus.into_iter().find(|menu| menu.get("label") == Some(&json!("Edit"))).unwrap_or_default();
-        edit.get("rows").and_then(Value::as_array).cloned().unwrap_or_default()
+        let found = menus.into_iter().find(|menu| menu.get("label") == Some(&json!(label))).unwrap_or_default();
+        found.get("rows").and_then(Value::as_array).cloned().unwrap_or_default()
     }
 }
 

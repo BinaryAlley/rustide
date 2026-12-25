@@ -17,7 +17,7 @@ pub struct ThemeColors {
     pub splitter_line: ThemeColor,
     /// The same line beside a window slid into view at the left edge (THEMEDARK-541).
     pub slid_out_left_splitter_line: ThemeColor,
-    /// The accent: the active tool window's top line and the border of checked toolbar buttons.
+    /// The accent: the line of the tool window tab that is shown (DOCK-073) and the border of checked toolbar buttons.
     pub accent: ThemeColor,
     /// The grip dots in an active tool window's title bar and in the toolbar row.
     pub grip_dots: ThemeColor,
@@ -85,6 +85,8 @@ pub struct ThemeColors {
     pub scroll_bar_track: ThemeColor,
     /// The scroll bar thumb.
     pub scroll_bar_thumb: ThemeColor,
+    /// The arrows at the ends of a scroll bar.
+    pub scroll_bar_arrow: ThemeColor,
     /// The fill of the solution name badge.
     pub badge_fill: ThemeColor,
     /// The status bar's fill.
@@ -675,6 +677,24 @@ pub struct ThemeColors {
     pub next_statement_fill: ThemeColor,
     /// The text of the statement that a paused program runs next (THEMEDARK-312).
     pub next_statement_text: ThemeColor,
+    /// The fill behind the call of each other frame on the stack of a paused program (THEMEDARK-312).
+    pub other_call_fill: ThemeColor,
+    /// The fill behind a statement with a breakpoint (THEMEDARK-309).
+    pub breakpoint_fill: ThemeColor,
+    /// The text of a statement with a breakpoint (THEMEDARK-309).
+    pub breakpoint_text: ThemeColor,
+    /// The fill behind a statement with a breakpoint in the line of the caret (THEMEDARK-309).
+    pub breakpoint_caret_fill: ThemeColor,
+    /// The border of a statement with a breakpoint in the line of the caret (THEMEDARK-611).
+    pub breakpoint_caret_border: ThemeColor,
+    /// What is behind a statement whose breakpoint stops nothing, and behind every statement when they are not highlighted: nothing (BREAKPOINT-057).
+    pub breakpoint_no_fill: ThemeColor,
+    /// The border of a statement whose breakpoint is disabled or not bound (THEMEDARK-611).
+    pub breakpoint_disabled_border: ThemeColor,
+    /// The mark of a breakpoint in the scroll bar (THEMEDARK-611).
+    pub breakpoint_scroll_bar: ThemeColor,
+    /// What stands behind a line of code without being part of it, such as the time of the last step (THEMEDARK-620).
+    pub line_note_text: ThemeColor,
     /// The text of a faded cell in a list with columns, such as a test that is not run (THEMEDARK-420).
     pub list_faded_text: ThemeColor,
     /// The text of a cell that warns, such as the duration of a slow test (THEMEDARK-421).

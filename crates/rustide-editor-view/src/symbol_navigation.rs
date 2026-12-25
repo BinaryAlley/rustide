@@ -9,7 +9,8 @@ use rustide_editor::EditorModel;
 use rustide_language::{LanguageServiceError, SymbolLocation, SymbolLocations, SymbolRelation};
 use rustide_text::{ByteOffset, TextVersion};
 use rustide_user_interface::{
-    AgentConnections, BackgroundDrop, CommandDispatcher, Setting, SettingsRegistry, SolutionService, StatusMessage, WorkGuard, main_document_well, open_at_name,
+    AgentConnections, BackgroundDrop, CommandDispatcher, Setting, SettingsRegistry, SolutionService, StatusMessage, WorkGuard, main_document_well,
+    open_at_name, register_column_commands,
 };
 use rustide_workspace::SourcePosition;
 
@@ -23,6 +24,7 @@ use crate::{
         CLEAR_ALL_FILTERS, COPY, GROUP_BY, KEEP_RESULTS, LIST_VIEW, NEXT_LOCATION, OPEN_RESULT, PREVIOUS_LOCATION, SCOPE, SEARCH, SELECT_RESULT, SymbolResults,
         TOGGLE_GROUP, open_result, select_result, show_results, toggle_group,
     },
+    symbol_results_columns::{ARRANGED_COLUMNS, COLUMNS_SETTING},
 };
 
 /// Go To Definition (GODEF-001).
@@ -122,7 +124,8 @@ struct GroupingResults {
     guard: WorkGuard,
 }
 
-/// Registers the commands, their shortcuts and the settings of going to a symbol's destinations (GODEF-001, GODEF-007).
+/// Registers the commands, their shortcuts and the settings of going to a symbol's destinations (GODEF-001, GODEF-007), with those for the columns of the
+/// window that shows them (GODEF-021).
 ///
 /// # Errors
 ///
@@ -151,6 +154,8 @@ pub(crate) fn register_symbol_navigation(app: &mut App) -> Result<(), CommandErr
         });
         CommandDispatcher::register(app, command, Some(run))?;
     }
+    SettingsRegistry::register(app, &COLUMNS_SETTING).map_err(|name| CommandError::DuplicateId { id: CommandId::new(name) })?;
+    register_column_commands(app, ARRANGED_COLUMNS, |_| {})?;
     let open = Rc::new(|arguments: &CommandArguments, run_app: &mut App| open_result(arguments, run_app));
     CommandDispatcher::register(app, Command::new(OPEN_RESULT, "Open Symbol Result").with_parameters(OPEN_RESULT_PARAMETERS), Some(open))?;
     let toggle = Rc::new(|arguments: &CommandArguments, run_app: &mut App| toggle_group(arguments, run_app));

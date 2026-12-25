@@ -361,7 +361,8 @@ impl CommandDispatcher {
     /// It is asked when a menu that names the command opens and when automation reads such a menu, never while menus are only drawn, so an open menu keeps its
     /// rows. It answers from what is in memory, and not from the view that opens the menu, which cannot be read at that moment.
     ///
-    /// A separator that is left with no rows on one of its sides goes too, and a submenu left with no rows is drawn as an empty one. The title of a menu of
+    /// A separator that is left with no rows on one of its sides goes too, and a submenu left with no rows is drawn as an empty one, unless it has a
+    /// visibility of its own. The title of a menu of
     /// the menu strip is marked by all the rows the menu can have (NOTDONE-002). Only menu rows follow the visibility: the command's shortcuts and runs from
     /// elsewhere go by its enablement.
     pub fn set_visibility(app: &mut App, id: CommandId, visibility: CommandVisibility) {

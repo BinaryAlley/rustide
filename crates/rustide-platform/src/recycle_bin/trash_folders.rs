@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::{RecycleBinError, recycle_bin::trash_folder::TrashFolder};
+use crate::{RecycleBinError, recycle_bin::trash_folder::TrashFolder, user_data_folder::user_data_folder};
 
 /// The bit of a folder for everybody that keeps users from deleting what belongs to others.
 const STICKY: u32 = 0o1000;
@@ -24,9 +24,7 @@ pub(crate) struct TrashFolders {
 impl TrashFolders {
     /// Returns those of this user.
     pub(crate) fn of_the_user() -> Self {
-        let folder_in = |name: &str| env::var_os(name).map(PathBuf::from).filter(|folder| folder.is_absolute());
-        let data = folder_in("XDG_DATA_HOME").or_else(|| folder_in("HOME").map(|home| home.join(".local").join("share")));
-        Self { home: data.map(|folder| folder.join("Trash")), drives: None }
+        Self { home: user_data_folder(|name| env::var_os(name)).map(|folder| folder.join("Trash")), drives: None }
     }
 
     /// Returns those with the folder `home` for everything that is not below one of `drives`, which count as drives.

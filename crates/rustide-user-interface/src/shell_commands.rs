@@ -7,13 +7,14 @@ use rustide_commands::{AgentAccess, Command, CommandError, CommandId, CommandPar
 
 use crate::{
     CommandDispatcher, CommandHandler, DocumentWell, EXIT_RUSTIDE, FileAccess, NAVIGATE_BACKWARD, NAVIGATE_FORWARD, NAVIGATION_HISTORY_LIST, NEW_PROJECT,
-    NEW_PROJECT_LIST, NavigationService, OPEN_FILE, OPEN_SOLUTIONS, PathDialog, RUN_PROGRAMS, SAVE, SAVE_ALL, SolutionService, StatusMessage, ToolbarButton,
-    ToolbarItem, TopLevelMenu,
+    NEW_PROJECT_LIST, NavigationService, OPEN_FILE, OPEN_SOLUTIONS, PathDialog, RUN_PROGRAMS, SAVE, SAVE_ALL, SelectedKind, SolutionService, StatusMessage,
+    ToolbarButton, ToolbarItem, TopLevelMenu, active_document,
     agent_permissions::register_agent_permissions,
     document_commands::register_document_commands,
     document_well_settings::register_document_well_settings,
     edit_menu::{edit_menu, register_edit_menu_commands},
     environment_settings::register_environment_settings,
+    menu_group::{has_submenu_rows, set_submenu_visibility},
     message_place::register_message_commands,
     navigation_commands::register_navigation_commands,
     new_project_commands::{NewProjectList, register_new_project_commands},
@@ -23,6 +24,7 @@ use crate::{
     recent_solutions::{RECENT_SOLUTIONS_MENU, register_recent_solutions},
     solution_during_session::{check_no_program_is_debugged, keep_solution_from_shell_commands},
     stopping_before_closing::{close_solution_or_ask_to_stop, exit_or_ask_to_stop, register_stopping_questions},
+    toolbars_menu::register_toolbars_menu,
     tools_menu::{register_tools_menu_commands, tools_menu},
     undo_commands::{register_undo_commands, undo_toolbar_group},
 };
@@ -62,16 +64,24 @@ const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 12] = [
     ("window.tab-well-options", "Tab Well Options", None, Some("gear")),
 ];
 
+/// File > Add, which is there only while a solution is open (MENUBAR-021).
+const ADD_MENU: &str = "Add";
+
+/// View > Find Results, whose rows the feature that has windows with results gives. It is there only while there are such windows (MENUBAR-055).
+const FIND_RESULTS_MENU: &str = "Find Results";
+
+/// The commands of the File menu that do something with the active document, and are disabled while there is none (MENUBAR-021).
+const NEEDS_DOCUMENT: [&str; 4] = ["file.close", "file.save-as", "file.page-setup", "file.print"];
+
 /// The View menu's commands that do nothing without the feature that brings them (MENUBAR-024): identifier, label, shortcut
 /// text and icon. Each is a placeholder, which the command that a feature registers, such as with its tool window, replaces.
-const VIEW_NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 25] = [
+const VIEW_NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 26] = [
     (VIEW_SOLUTION_EXPLORER.as_str(), "Solution Explorer", Some("Ctrl+W, S"), Some("solution")),
     ("view.open", "Open", None, None),
     ("view.open-with", "Open With...", None, None),
     ("view.git-changes", "Git Changes", Some("Ctrl+0, Ctrl+G"), None),
     ("view.git-repository", "Git Repository", Some("Ctrl+0, Ctrl+R"), Some("view-history")),
     ("view.server-explorer", "Server Explorer", Some("Ctrl+W, L"), None),
-    ("view.database-object-explorer", "Database Object Explorer", Some("Ctrl+\\, Ctrl+S"), None),
     ("view.test-explorer", "Test Explorer", Some("Ctrl+E, T"), None),
     ("view.bookmark-window", "Bookmark Window", Some("Ctrl+W, B"), None),
     ("view.call-hierarchy", "Call Hierarchy", Some("Ctrl+W, K"), None),
@@ -84,6 +94,8 @@ const VIEW_NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 25] = [
     ("view.toolbox", "Toolbox", Some("Ctrl+W, X"), None),
     ("view.notifications", "Notifications", Some("Ctrl+\\, Ctrl+N"), None),
     ("view.terminal", "Terminal", Some("Ctrl+`"), None),
+    ("view.containers", "Containers", Some("Ctrl+K, Ctrl+O"), Some("containers")),
+    ("view.code-coverage", "Code Coverage", None, None),
     ("view.full-screen", "Full Screen", Some("Shift+Alt+Enter"), None),
     ("view.all-windows", "All Windows", Some("Shift+Alt+M"), None),
     ("view.next-task", "Next Task", None, None),
@@ -107,7 +119,7 @@ pub fn register_shell_commands(app: &mut App, solution: &Entity<SolutionService>
     SolutionService::set_main(app, solution);
     register_question_commands(app)?;
     register_new_project_commands(app)?;
-    register_document_commands(app, documents, solution)?;
+    register_document_commands(app, documents)?;
     register_document_well_settings(app)?;
     register_environment_settings(app)?;
     documents.update(app, |well, context| well.color_tabs(solution, context));
@@ -118,6 +130,7 @@ pub fn register_shell_commands(app: &mut App, solution: &Entity<SolutionService>
     register_edit_menu_commands(app)?;
     register_options_commands(app)?;
     register_tools_menu_commands(app)?;
+    register_toolbars_menu(app)?;
     register_recent_solutions(app, solution, OPEN_ACCESS)?;
     let open_solution = solution.clone();
     let open: CommandHandler = Rc::new(move |arguments, handler_app| {
@@ -153,8 +166,34 @@ pub fn register_shell_commands(app: &mut App, solution: &Entity<SolutionService>
         CommandDispatcher::register_placeholder(app, command)?;
     }
     keep_solution_from_shell_commands(app);
+    follow_what_is_open(app, solution);
     StatusMessage::set(app, StatusMessage::READY);
     Ok(())
+}
+
+/// Makes the rows of the File and View menus go by what is open and by what is selected in the tool window in use (MENUBAR-021, MENUBAR-024).
+fn follow_what_is_open(app: &mut App, solution: &Entity<SolutionService>) {
+    for id in NEEDS_DOCUMENT {
+        CommandDispatcher::set_enablement(app, CommandId::new(id), Rc::new(|enabled_app| active_document(enabled_app).is_some()));
+    }
+    let open_solution = solution.clone();
+    // Closing a solution that is still being opened stops that.
+    let can_close = move |enabled_app: &App| {
+        let service = open_solution.read(enabled_app);
+        service.session().is_some() || service.is_loading()
+    };
+    CommandDispatcher::set_enablement(app, CLOSE_SOLUTION, Rc::new(can_close));
+    set_submenu_visibility(app, FIND_RESULTS_MENU, Rc::new(|listed_app| has_submenu_rows(FIND_RESULTS_MENU, listed_app)));
+    for id in ["view.open", "view.open-with"] {
+        CommandDispatcher::set_visibility(app, CommandId::new(id), Rc::new(SelectedKind::is_about_file));
+    }
+    CommandDispatcher::set_enablement(
+        app,
+        CommandId::new("view.property-pages"),
+        Rc::new(|enabled_app| SelectedKind::current(enabled_app) == Some(SelectedKind::Project)),
+    );
+    let with_solution = solution.clone();
+    set_submenu_visibility(app, ADD_MENU, Rc::new(move |listed_app| with_solution.read(listed_app).session().is_some()));
 }
 
 /// Opens the solution at `path`, unless it is closed to the agent that wants it (GITBASE-098, MCPOPTIONS-054). [`SolutionService::open`] also follows links,
@@ -212,13 +251,13 @@ pub fn main_menus() -> Vec<TopLevelMenu> {
         command("file.clone-repository"),
         command("file.start-window"),
         MenuItem::Separator,
-        submenu("Add", Vec::new()),
+        submenu(ADD_MENU, Vec::new()),
         MenuItem::Separator,
         command("file.close"),
         MenuItem::Command(CLOSE_SOLUTION),
         MenuItem::Separator,
         MenuItem::Command(SAVE),
-        MenuItem::DisabledCommand(CommandId::new("file.save-as")),
+        command("file.save-as"),
         MenuItem::Command(SAVE_ALL),
         MenuItem::Separator,
         command("file.page-setup"),
@@ -292,7 +331,6 @@ pub fn command_tooltip(id: CommandId, app: &App) -> SharedString {
 /// Returns the View menu (MENUBAR-024).
 fn view_menu() -> Vec<MenuItem> {
     let command = |id: &'static str| MenuItem::Command(CommandId::new(id));
-    let disabled = |id: &'static str| MenuItem::DisabledCommand(CommandId::new(id));
     let submenu = |label: &'static str| MenuItem::Submenu { label, items: Vec::new() };
     vec![
         command("view.open"),
@@ -302,7 +340,6 @@ fn view_menu() -> Vec<MenuItem> {
         command("view.git-changes"),
         command("view.git-repository"),
         command("view.server-explorer"),
-        command("view.database-object-explorer"),
         command("view.test-explorer"),
         MenuItem::Separator,
         command("view.bookmark-window"),
@@ -317,12 +354,12 @@ fn view_menu() -> Vec<MenuItem> {
         command("view.toolbox"),
         command("view.notifications"),
         command("view.terminal"),
-        submenu("Find Results"),
-        submenu("Other Windows"),
+        submenu(FIND_RESULTS_MENU),
+        MenuItem::Submenu { label: "Other Windows", items: vec![command("view.containers"), command("view.code-coverage")] },
         MenuItem::Separator,
         submenu("Toolbars"),
         command("view.full-screen"),
-        disabled("view.all-windows"),
+        MenuItem::DisabledCommand(CommandId::new("view.all-windows")),
         MenuItem::Separator,
         MenuItem::Command(NAVIGATE_BACKWARD),
         MenuItem::Command(NAVIGATE_FORWARD),
@@ -330,7 +367,7 @@ fn view_menu() -> Vec<MenuItem> {
         command("view.previous-task"),
         MenuItem::Separator,
         command("view.properties-window"),
-        disabled("view.property-pages"),
+        command("view.property-pages"),
     ]
 }
 

@@ -4,15 +4,17 @@
 use std::{cell::Cell, mem, rc::Rc};
 
 use gpui::{
-    AnyElement, AppContext as _, AvailableSpace, Bounds, Context, CursorStyle, Div, Focusable as _, HitboxBehavior, InteractiveElement as _, IntoElement,
+    AnyElement, App, AppContext as _, AvailableSpace, Bounds, Context, CursorStyle, Div, Focusable as _, HitboxBehavior, InteractiveElement as _, IntoElement,
     MouseButton, MouseDownEvent, ParentElement as _, Pixels, Render, SharedString, Size, StatefulInteractiveElement as _, Styled as _, Window, canvas, div,
     point, px, size,
 };
 use rustide_commands::MenuItem;
-use rustide_editor::EditorModel;
+use rustide_editor::{EditorModel, visual_column};
+use rustide_text::LineIndex;
 use rustide_theme::{LogicalPixels, Theme};
 use rustide_user_interface::{
-    ActiveTheme, MarkTrack, MenuPopup, MenuPopupEvent, TooltipView, character_width, editor_font, icon, icon_of_size, text_width, to_color, to_pixels,
+    ActiveTheme, MarkTrack, MenuPopup, MenuPopupEvent, ScrollArrow, TooltipView, character_width, editor_font, icon, icon_of_size, text_width, to_color,
+    to_pixels,
 };
 
 use crate::{
@@ -21,6 +23,7 @@ use crate::{
     change_tracking::{FrameChangeMark, ScrollBarChangeMark, ScrollBarLayout},
     completion_commands::OPEN_LIST_KEY_CONTEXT,
     editor_commands::{KEY_CONTEXT, ZOOM_PRESET_COMMANDS},
+    editor_context_menu::editor_context_menu,
     editor_frame::{EditorFrame, Viewport},
     editor_geometry::{EditorGeometry, horizontal_thumb, marked_part, to_float},
     editor_painter::{ChangeMarkMetrics, EditorPaint, paint_editor, text_area},
@@ -36,7 +39,7 @@ const WIDEST_CARET_POSITION: &str = "Ln: 9999999   Ch: 9999999";
 impl EditorView {
     /// Returns the text area and its margins, painted from the model.
     fn render_text_area(&mut self, theme: &Theme, window: &mut Window, context: &mut Context<'_, Self>) -> AnyElement {
-        self.follow_scroll_bar_marks(theme, window);
+        self.follow_scroll_bar_marks(theme, window, context);
         self.uncover_caret();
         let Some(model) = self.model() else { return div().into_any_element() };
         let font = editor_font(&theme.fonts, window, context);
@@ -56,7 +59,9 @@ impl EditorView {
         let display = model.outlining().display_map();
         let caret_row = display.row_of_line(snapshot.line_of(model.selection().head));
         let metrics = &theme.metrics;
-        let (change_marks, scroll_bar_change_marks, mark_tooltips) = self.change_mark_frame(theme, model, &frame, &geometry, viewport.height);
+        let scroll_arrows = self.vertical_arrows(metrics, context);
+        let scroll_bar_rows = (geometry.rows_in(viewport.height), scroll_arrows.track(viewport.height).length);
+        let (change_marks, scroll_bar_change_marks, mark_tooltips) = self.change_mark_frame(theme, model, &frame, &geometry, scroll_bar_rows);
         let is_pane_with_focus = self.holds_focused_pane();
         let paint = EditorPaint {
             searched_area: self.marks.searched_area(model, &frame, (&geometry, viewport)),
@@ -82,6 +87,7 @@ impl EditorView {
             caret_line_border: metrics.editor_caret_line_border.get(),
             guide_pattern: (metrics.editor_guide_dash.get() * geometry.scale, metrics.editor_guide_gap.get() * geometry.scale),
             scroll_bar: (scroll_bar_width, metrics.editor_scroll_thumb_width.get()),
+            scroll_arrows,
             scroll_caret_mark: metrics.editor_scroll_caret_mark.get(),
             hint_font: (gpui::font(theme.fonts.user_interface_family), px(theme.fonts.reference_hint_size.get() * zoom.factor())),
             scrolled_height: self.scrolled_height(),
@@ -98,8 +104,8 @@ impl EditorView {
         self.render_text_container(paint, scroll_bar_width, mark_tooltips, over_text, context)
     }
 
-    /// Returns what lies over the text canvas, from the lowest to the uppermost: icons, the marked block, the embedded editor, the sticky lines and the caret
-    /// that shows where dragged text would go.
+    /// Returns what lies over the text canvas, from the lowest to the uppermost: icons, the notes behind lines, the marked block, the arrows of the scroll bar,
+    /// the embedded editor, the sticky lines and the caret that shows where dragged text would go.
     fn render_over_text(
         &self,
         model: &EditorModel,
@@ -109,9 +115,12 @@ impl EditorView {
         context: &mut Context<'_, Self>,
     ) -> Vec<AnyElement> {
         let scroll_bar_width = theme.metrics.editor_scroll_bar_width.get();
-        let mut elements = self.render_inheritance_icons(paint, theme, window, context);
+        let mut elements = self.render_indicator_margin(paint, theme, window, context);
+        elements.extend(self.render_inheritance_icons(paint, theme, window, context));
         elements.extend(self.render_mark_icons(model, paint, theme, window));
+        elements.extend(self.render_line_notes(model, paint, theme));
         elements.extend(self.render_marked_block(&paint.geometry, theme));
+        elements.extend(self.render_vertical_arrows(scroll_bar_width, theme, context));
         elements.extend(self.render_embedded(&paint.geometry, scroll_bar_width, theme, window, context));
         elements.extend(self.render_sticky_lines(paint, scroll_bar_width, context));
         elements.extend(self.render_drop_caret(&paint.geometry, theme));
@@ -134,20 +143,50 @@ impl EditorView {
                 let selector = format!("editor-mark-icon-{line}");
                 let top = row_top + (geometry.line_height - side) / 2.0;
                 let drawn = icon_of_size(name, LogicalPixels::new(side), window);
-                div().debug_selector(move || selector).absolute().left(px(left)).top(px(top)).child(drawn).into_any_element()
+                let placed = div().absolute().left(px(left)).top(px(top)).child(drawn);
+                match self.marks.icon_tooltip(name) {
+                    Some(told) => {
+                        let id = gpui::ElementId::Name(format!("{selector}-{name}").into());
+                        placed.id(id).debug_selector(move || selector).tooltip(TooltipView::builder(told)).into_any_element()
+                    }
+                    None => placed.debug_selector(move || selector).into_any_element(),
+                }
             })
             .collect()
     }
 
+    /// Returns the words that marks have behind lines in view, over the text canvas and cut off where the text is, or `None` while there are none
+    /// (DEBUGRUN-042). They are elements of their own, so that the text, its width and the horizontal scroll bar know nothing of them.
+    fn render_line_notes(&self, model: &EditorModel, paint: &EditorPaint, theme: &Theme) -> Option<AnyElement> {
+        let told = self.marks.words_after_lines(model, &paint.frame);
+        if told.is_empty() {
+            return None;
+        }
+        let geometry = &paint.geometry;
+        let snapshot = model.snapshot();
+        let gap = theme.metrics.editor_line_note_gap.get() * geometry.scale;
+        let notes = told.into_iter().filter_map(|(row, words)| {
+            let line_end = snapshot.line_end(LineIndex::new(row.number.saturating_sub(1)))?;
+            let end_column = to_float(visual_column(&snapshot, line_end, model.settings().column_layout()));
+            let left = geometry.x_of_column(end_column, self.scroll_left) - geometry.text_left + gap;
+            let selector = format!("editor-line-note-{}", row.number);
+            let note = div().debug_selector(move || selector).absolute().left(px(left)).top(px(row.top)).h(px(geometry.line_height));
+            Some(note.flex().items_center().whitespace_nowrap().child(words))
+        });
+        let area = div().absolute().left(px(geometry.text_left)).right(px(paint.scroll_bar.0)).top_0().bottom_0().overflow_hidden();
+        let styled = area.font_family(theme.fonts.user_interface_family).text_size(px(theme.fonts.line_note_size.get() * geometry.scale));
+        Some(styled.text_color(to_color(theme.colors.line_note_text)).children(notes).into_any_element())
+    }
+
     /// Returns the change marks of the margin and of the scroll bar for the frame, and an invisible element with a tooltip over each margin mark
-    /// (EDITOR-038, EDITOR-133).
+    /// (EDITOR-038, EDITOR-133). The scroll bar shows `visible` rows and its track is `track` high.
     fn change_mark_frame(
         &self,
         theme: &Theme,
         model: &EditorModel,
         frame: &EditorFrame,
         geometry: &EditorGeometry,
-        track_height: f32,
+        (visible, track): (usize, f32),
     ) -> (Vec<FrameChangeMark>, Rc<[ScrollBarChangeMark]>, Vec<AnyElement>) {
         let metrics = &theme.metrics;
         let display = model.outlining().display_map();
@@ -156,12 +195,6 @@ impl EditorView {
             self.change_tracking.frame_marks(model, frame, geometry, self.scroll_top, triangle_height)
         } else {
             Vec::new()
-        };
-        let layout = ScrollBarLayout {
-            rows: display.row_count().max(1),
-            visible: geometry.rows_in(track_height),
-            track: track_height,
-            minimum: metrics.editor_change_mark_scroll_min_height.get(),
         };
         let scroll_bar = self.change_tracking.scroll_bar_marks(display, model.snapshot().line_count(), layout);
         let tooltips = change_mark_tooltips(&marks, geometry);
@@ -239,29 +272,33 @@ impl EditorView {
     }
 
     /// Brings the marks in the vertical scroll bar up to date with the text.
-    fn follow_scroll_bar_marks(&mut self, theme: &Theme, window: &Window) {
+    fn follow_scroll_bar_marks(&mut self, theme: &Theme, window: &Window, app: &App) {
         let height = f32::from(self.text_area_size(theme, window).height);
+        let track = self.vertical_arrows(&theme.metrics, app).track(height).length;
         let mut marks = mem::take(&mut self.marks);
         if let Some(model) = self.model() {
             let mark_height = theme.metrics.editor_scroll_mark_height.get();
             let visible = self.geometry.map_or(1, |geometry| geometry.rows_in(height));
-            let (top, marked_height) = marked_part(self.scrolled_height(), visible, height, mark_height);
+            let (top, marked_height) = marked_part(self.scrolled_height(), visible, track, mark_height);
             marks.follow_scroll_bar(model, MarkTrack { top, height: marked_height, mark_height, hint_height: self.hint_height });
         }
         self.marks = marks;
     }
 
-    /// Returns the horizontal scroll bar, which fills the width and height it is given (EDITOR-039).
-    fn render_horizontal_scroll_bar(&self, model: &EditorModel, theme: &Theme) -> AnyElement {
-        let shown_columns = to_float(self.shown_columns().unwrap_or(1));
+    /// Returns the horizontal scroll bar with its arrows, which fills the width and height it is given (EDITOR-039) and takes the mouse (EDITOR-137,
+    /// EDITOR-138).
+    fn render_horizontal_scroll_bar(&self, model: &EditorModel, theme: &Theme, context: &Context<'_, Self>) -> AnyElement {
         let scroll_left = self.scroll_left;
-        // One column more than the widest line has, for the caret at its end, so that going there changes nothing.
-        let total_columns = to_float(model.widest_columns().saturating_add(1)).max(scroll_left + shown_columns);
+        let (total_columns, shown_columns) = self.scrolled_columns(model);
         let thumb_color = to_color(theme.colors.scroll_bar_thumb);
         let thumb_height = to_pixels(theme.metrics.editor_horizontal_thumb_height);
-        // How long the thumb is follows from the width the bar is given, so it is made once that is known.
+        // Each pane of a split editor has a bar, so the place of this one goes with a press on it.
+        let drawn_place = Rc::new(Cell::new(Bounds::default()));
+        let pressed_place = Rc::clone(&drawn_place);
+        // How long the thumb is follows from the width the track is given, so it is made once that is known.
         let thumb = canvas(
             move |bounds, prepaint_window, app| {
+                drawn_place.set(bounds);
                 let (left, width) = horizontal_thumb(scroll_left, total_columns, shown_columns, f32::from(bounds.size.width));
                 let origin = point(bounds.origin.x + px(left), bounds.origin.y + (bounds.size.height - thumb_height) / 2.0);
                 let shape = div().debug_selector(|| "editor-horizontal-scroll-thumb".to_owned()).w(px(width)).h(thumb_height).bg(thumb_color);
@@ -271,13 +308,29 @@ impl EditorView {
             },
             |_, mut drawn, paint_window, app| drawn.paint(paint_window, app),
         );
-        div()
-            .debug_selector(|| "editor-horizontal-scroll-bar".to_owned())
+        let track = div()
+            .debug_selector(|| "editor-horizontal-scroll-track".to_owned())
             .flex_1()
             .min_w_0()
             .h_full()
             .overflow_hidden()
             .child(thumb.size_full())
+            .on_mouse_down(
+                MouseButton::Left,
+                context.listener(move |view, event: &MouseDownEvent, window, press_context| {
+                    view.horizontal_scroll_bar_down(event.position, pressed_place.get(), window, press_context);
+                }),
+            );
+        div()
+            .debug_selector(|| "editor-horizontal-scroll-bar".to_owned())
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .overflow_hidden()
+            .child(Self::render_horizontal_arrow(ScrollArrow::Left, theme, context))
+            .child(track)
+            .child(Self::render_horizontal_arrow(ScrollArrow::Right, theme, context))
             .into_any_element()
     }
 
@@ -321,7 +374,7 @@ impl EditorView {
         if !self.horizontal_scroll_bar.is_shown() {
             return vec![self.render_bottom_bar(empty(), model, theme, window, context)];
         }
-        let scroll_bar = self.render_horizontal_scroll_bar(model, theme);
+        let scroll_bar = self.render_horizontal_scroll_bar(model, theme, context);
         let Some(height) = self.horizontal_scroll_bar.row_height() else {
             return vec![self.render_bottom_bar(scroll_bar, model, theme, window, context)];
         };
@@ -431,7 +484,7 @@ impl EditorView {
 impl Render for EditorView {
     fn render(&mut self, window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
         if let Some(position) = self.pending_context_menu.take() {
-            Self::defer_open_context_menu(position, window, context);
+            Self::defer_open_context_menu(editor_context_menu(), position, window, context);
         }
         // The view may have scrolled by the wheel or the scroll bar to text the semantic pass has not classified yet.
         self.refresh_semantics(context);
@@ -475,6 +528,7 @@ impl Render for EditorView {
             .children(panes)
             .children(self.render_split_drag(context))
             .children(text_drag)
+            .children(self.render_embedded_drag(context))
             .children(self.zoom_menu.as_ref().map(|(popup, _)| popup.clone()))
             .children(self.context_menu.as_ref().map(|(popup, _)| popup.clone()))
             .children(navigation_popup)

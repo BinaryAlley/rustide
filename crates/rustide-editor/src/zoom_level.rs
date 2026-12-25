@@ -2,8 +2,11 @@
 
 use std::fmt;
 
-/// How large the editor draws its text, in percent of the normal size.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+use crate::ZoomLevelError;
+
+/// How large the editor draws its text, in percent of the normal size. It is within the limits also when it was read from the settings file (EDITOR-141).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(try_from = "u16", into = "u16")]
 pub struct ZoomLevel(u16);
 
 impl ZoomLevel {
@@ -42,8 +45,7 @@ impl ZoomLevel {
         if number.is_empty() || !number.bytes().all(|byte| byte.is_ascii_digit()) {
             return None;
         }
-        let percent = number.parse::<u16>().ok()?;
-        (Self::MINIMUM.0..=Self::MAXIMUM.0).contains(&percent).then_some(Self(percent))
+        Self::try_from(number.parse::<u16>().ok()?).ok()
     }
 
     /// Returns this zoom changed by `points` percentage points, kept between [`Self::MINIMUM`] and [`Self::MAXIMUM`].
@@ -76,6 +78,23 @@ impl Default for ZoomLevel {
 impl fmt::Display for ZoomLevel {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(formatter, "{} %", self.0)
+    }
+}
+
+impl From<ZoomLevel> for u16 {
+    fn from(zoom: ZoomLevel) -> Self {
+        zoom.get()
+    }
+}
+
+impl TryFrom<u16> for ZoomLevel {
+    type Error = ZoomLevelError;
+
+    fn try_from(percent: u16) -> Result<Self, Self::Error> {
+        if !(Self::MINIMUM.0..=Self::MAXIMUM.0).contains(&percent) {
+            return Err(ZoomLevelError { percent, smallest: Self::MINIMUM.0, largest: Self::MAXIMUM.0 });
+        }
+        Ok(Self(percent))
     }
 }
 

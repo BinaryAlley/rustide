@@ -267,3 +267,37 @@ fn session_when_the_program_pauses_at_an_exception_should_withhold_its_words_fro
     assert_eq!((allowed.get("pauseText"), allowed.get("withheld")), (Some(&json!(words)), None), "{allowed}");
     assert_eq!(allowed, debugging.session(), "a person sees something else");
 }
+
+/// Covers DEBUGRUN-032: the debugger is told to stop steps only in the user's own code. That it does so is tested with the real debugger.
+#[test]
+fn start_when_the_program_is_handed_to_the_debugger_should_limit_steps_to_the_code_of_the_user() {
+    // Arrange
+    let debugging = DebuggingShell::new().expect("the shell can be set up");
+
+    // Act
+    let program = debugging.start_running().expect("the program runs");
+
+    // Assert
+    assert_eq!(launch_of(&program).map(|launch| launch.is_limited_to_user_code), Some(true));
+}
+
+/// Covers DEBUGRUN-004: when the program pauses while the user works in another program, Rustide comes to the front, as long as nobody has switched the option
+/// for it off, which is on at first.
+#[test]
+fn session_when_the_program_pauses_behind_another_program_should_bring_the_main_window_to_the_front() {
+    // Arrange
+    let mut debugging = DebuggingShell::new().expect("the shell can be set up");
+    let mut window = debugging.shell.open_window();
+    let program = debugging.start_running().expect("the program runs");
+    window.deactivate_window();
+    let was_in_front = window.update(|shown, _| shown.is_window_active());
+
+    // Act
+    program.pause("breakpoint");
+    let has_paused = debugging.wait_for_pause(1);
+    debugging.shell.settle();
+
+    // Assert
+    assert!(has_paused && !was_in_front, "in front before: {was_in_front}, session: {}", debugging.session());
+    assert!(window.update(|shown, _| shown.is_window_active()), "the program has paused and Rustide stays behind the other program");
+}

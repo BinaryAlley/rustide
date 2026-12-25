@@ -18,6 +18,7 @@ pub(crate) fn dark_theme() -> Theme {
             editor_fallback_families: &["Consolas", "DejaVu Sans Mono", "Menlo"],
             editor_size: LogicalPixels::new(13.0),
             reference_hint_size: LogicalPixels::new(9.75),
+            line_note_size: LogicalPixels::new(12.0), // THEMEDARK-620
         },
     }
 }
@@ -66,6 +67,7 @@ const fn dark_colors() -> ThemeColors {
         inheritance_menu_scroll_arrow: ThemeColor::rgb(0x99, 0x99, 0x99), // THEMEDARK-334
         scroll_bar_track: ThemeColor::rgb(0x2E, 0x2E, 0x2E),
         scroll_bar_thumb: ThemeColor::rgb(0x4D, 0x4D, 0x4D),
+        scroll_bar_arrow: ThemeColor::rgb(0x99, 0x99, 0x99), // THEMEDARK-017
         badge_fill: ThemeColor::rgb(0x42, 0x42, 0x42),
         status_bar_fill: ThemeColor::rgb(0x42, 0x42, 0x42),
         status_bar_text: ThemeColor::rgb(0xFA, 0xFA, 0xFA),
@@ -366,6 +368,15 @@ const fn dark_colors() -> ThemeColors {
         status_bar_debugging_fill: ThemeColor::rgb(0x86, 0x1B, 0x2D),           // THEMEDARK-308
         next_statement_fill: ThemeColor::rgb(0xC5, 0xC8, 0x70),                 // THEMEDARK-312
         next_statement_text: ThemeColor::rgb(0x00, 0x00, 0x00),                 // THEMEDARK-312
+        other_call_fill: ThemeColor::rgb(0x4E, 0x4E, 0x4E),                     // THEMEDARK-312
+        breakpoint_fill: ThemeColor::rgb(0x76, 0x2C, 0x2C),                     // THEMEDARK-309
+        breakpoint_text: ThemeColor::rgb(0xFF, 0xFF, 0xFF),                     // THEMEDARK-309
+        breakpoint_caret_fill: ThemeColor::rgb(0x7C, 0x3B, 0x3B),               // THEMEDARK-309
+        breakpoint_caret_border: ThemeColor::rgb(0xC3, 0x51, 0x5C),             // THEMEDARK-611
+        breakpoint_no_fill: ThemeColor::rgba(0x00, 0x00, 0x00, 0x00),           // THEMEDARK-309
+        breakpoint_disabled_border: ThemeColor::rgb(0x8A, 0x8A, 0x8A),          // THEMEDARK-611
+        breakpoint_scroll_bar: ThemeColor::rgb(0x9B, 0x3B, 0x45),               // THEMEDARK-611
+        line_note_text: ThemeColor::rgb(0x96, 0x96, 0x96),                      // THEMEDARK-620
         list_faded_text: ThemeColor::rgb(0x7B, 0x7B, 0x7B),                     // THEMEDARK-420
         list_warning_text: ThemeColor::rgb(0xFF, 0xDE, 0x91),                   // THEMEDARK-421
         tool_window_tab_frame: ThemeColor::rgb(0x99, 0x99, 0x99),               // THEMEDARK-501
@@ -391,6 +402,7 @@ const fn dark_metrics() -> ThemeMetrics {
         slid_out_left_splitter_width: LogicalPixels::new(6.0),
         slid_out_smallest_size: LogicalPixels::new(27.0),
         slid_out_visible_behind: LogicalPixels::new(14.0),
+        floating_panel_smallest_width: LogicalPixels::new(100.0),
         status_bar_height: LogicalPixels::new(24.0),
         status_bar_message_left: LogicalPixels::new(28.0),
         status_bar_message_gap: LogicalPixels::new(16.0),
@@ -507,9 +519,13 @@ const fn dark_metrics() -> ThemeMetrics {
         editor_caret_line_border: LogicalPixels::new(2.0),
         editor_line_height: LogicalPixels::new(17.0),
         editor_reference_hint_height: LogicalPixels::new(12.75),
+        editor_line_note_gap: LogicalPixels::new(18.0), // THEMEDARK-620
         editor_line_number_leading: LogicalPixels::new(27.0),
         editor_scroll_bar_width: LogicalPixels::new(20.0),
         editor_scroll_thumb_width: LogicalPixels::new(11.0),
+        scroll_arrow_length: LogicalPixels::new(5.0),
+        scroll_arrow_breadth: LogicalPixels::new(9.0),
+        scroll_arrow_inset: LogicalPixels::new(6.0),
         editor_horizontal_thumb_height: LogicalPixels::new(9.0),
         editor_horizontal_scroll_bar_room: LogicalPixels::new(120.0),
         editor_scroll_caret_mark: LogicalPixels::new(2.0),
@@ -589,6 +605,9 @@ const fn dark_metrics() -> ThemeMetrics {
         toolbar_drop_down_width: LogicalPixels::new(10.0),
         toolbar_grip_gap: LogicalPixels::new(3.0),
         toolbar_group_gap: LogicalPixels::new(4.0),
+        breakpoint_bar_width: LogicalPixels::new(220.0),
+        breakpoint_bar_height: LogicalPixels::new(22.0),
+        breakpoint_bar_line_height: LogicalPixels::new(20.0),
         tooltip_gap: LogicalPixels::new(4.0),
         tooltip_height: LogicalPixels::new(25.0),
         tooltip_line_height: LogicalPixels::new(20.0),
@@ -599,6 +618,7 @@ const fn dark_metrics() -> ThemeMetrics {
         list_cell_inset: LogicalPixels::new(4.0),
         column_minimum_width: LogicalPixels::new(35.0),
         column_line_reach: LogicalPixels::new(2.0),
+        column_landing_mark_width: LogicalPixels::new(2.0),
         column_sort_mark_width: LogicalPixels::new(7.0),
         column_sort_mark_height: LogicalPixels::new(4.0),
         list_level_indent: LogicalPixels::new(10.0),
@@ -685,6 +705,13 @@ const fn dark_metrics() -> ThemeMetrics {
         task_list_line_width: LogicalPixels::new(50.0),
         task_list_path_width: LogicalPixels::new(300.0),
         task_list_column_width: LogicalPixels::new(60.0),
+        exception_settings_break_width: LogicalPixels::new(933.0),
+        exception_settings_conditions_width: LogicalPixels::new(466.0),
+        exception_settings_actions_width: LogicalPixels::new(260.0),
+        exception_settings_search_box_width: LogicalPixels::new(776.0),
+        exception_settings_name_box_width: LogicalPixels::new(400.0),
+        list_check_box_size: LogicalPixels::new(12.0),
+        list_check_box_gap: LogicalPixels::new(4.0),
         output_text_inset: LogicalPixels::new(13.0),
         output_source_box_width: LogicalPixels::new(230.0),
         output_source_box_minimum_width: LogicalPixels::new(80.0),

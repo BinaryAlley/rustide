@@ -233,6 +233,8 @@ impl ResultsWindow {
                 context.notify();
                 return;
             }
+            // Its rows have no check boxes.
+            ColumnListEvent::CheckClicked(_) => return,
             ColumnListEvent::HeadingClicked(column) => {
                 let sorting = ColumnSorting::after_click(self.set.read(context).sorting, column);
                 context.defer(move |app| {
@@ -249,7 +251,7 @@ impl ResultsWindow {
                 });
                 return;
             }
-            ColumnListEvent::WidthsChanged => {
+            ColumnListEvent::WidthsChanged | ColumnListEvent::ColumnMoved => {
                 if let Some(arrangement) = self.list.read(context).arrangement().cloned() {
                     context.defer(move |app| SettingsRegistry::set(app, &COLUMNS_SETTING, arrangement));
                 }
@@ -419,6 +421,7 @@ impl ResultsWindow {
             "columnFilter": self.column_filter.as_ref().and_then(|open| open.state(app)),
             "description": set.search.as_ref().map(description),
             "columns": list.columns_state(),
+            "columnWidths": list.column_widths_state(app),
             "rows": rows,
             "unwrittenFiles": set.results.replaced().map(ReplacedFiles::unwritten_to_json),
             "contextMenu": menu_rows_state(&results_menu(app), app),

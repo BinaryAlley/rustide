@@ -11,6 +11,7 @@ mod navigation_history;
 mod output_line_kinds;
 mod output_text;
 mod real_debugger;
+mod real_debugger_exceptions;
 mod recent_solutions_file;
 mod sample_solution_folder;
 mod settings_file;

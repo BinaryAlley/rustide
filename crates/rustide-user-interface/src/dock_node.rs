@@ -49,21 +49,33 @@ pub struct ToolWindowGroup {
     pub is_auto_hidden: bool,
 }
 
-/// A tool window group floating in its own window (DOCK-009).
+/// A tool window group floating in its own window (DOCK-009), or as a panel inside the main window (DOCK-070).
 #[derive(Debug, Clone, PartialEq)]
 pub struct FloatingGroup {
     /// The group.
     pub group: ToolWindowGroup,
-    /// Where its window is, in logical pixels of its monitor.
+    /// Where its window is, in logical pixels of its monitor, or where its panel is in the main window.
     pub bounds: FloatingBounds,
     /// The monitor that its window is on; `None` when only the place is known.
     pub monitor: Option<MonitorId>,
+    /// The size of the window of the desktop that the user has made of the panel, or `None` while it is one (DOCK-071). It says nothing where floating groups
+    /// are windows of the desktop anyway.
+    pub window_size: Option<FloatingWindowSize>,
+}
+
+/// The size of a window that was a panel inside the main window, in logical pixels (DOCK-071). Its place is not known, since the desktop does not tell it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FloatingWindowSize {
+    /// The width.
+    pub width: f32,
+    /// The height.
+    pub height: f32,
 }
 
 /// Where a floating window opens when nobody says where.
 pub(crate) const FLOATING_ORIGIN: (f32, f32) = (200.0, 150.0);
 
-/// The position and size of a floating window, in logical pixels on the screen.
+/// The position and size of a floating window, in logical pixels on the screen, or in the main window when it is a panel there (DOCK-070).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FloatingBounds {
     /// The left edge.
@@ -138,6 +150,15 @@ impl DockNode {
             Self::DocumentWell => Vec::new(),
             Self::Group(group) => vec![group],
             Self::Split(split) => split.children.iter().flat_map(|child| child.node.groups()).collect(),
+        }
+    }
+
+    /// Returns every group in this subtree, depth first, for changing it.
+    pub(crate) fn groups_mut(&mut self) -> Vec<&mut ToolWindowGroup> {
+        match self {
+            Self::DocumentWell => Vec::new(),
+            Self::Group(group) => vec![group],
+            Self::Split(split) => split.children.iter_mut().flat_map(|child| child.node.groups_mut()).collect(),
         }
     }
 }

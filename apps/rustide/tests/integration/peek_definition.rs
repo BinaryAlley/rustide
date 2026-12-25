@@ -3,7 +3,7 @@
 
 use std::{collections::BTreeMap, fs, path::Path, sync::Arc};
 
-use rustide_automation::{AutomationRequest, AutomationResponse, RunOutcome, answer_request};
+use rustide_automation::{AgentAccessDescription, AutomationRequest, AutomationResponse, RunOutcome, answer_request};
 use rustide_language::{SymbolLocation, SymbolRelation, fixtures::FakeLanguageService};
 use serde_json::{Value, json};
 
@@ -140,6 +140,43 @@ fn answer_request_when_an_agent_lists_the_commands_should_find_those_of_the_peek
     assert!(!is_completed(closed.as_ref()), "without a peek view, closing it does not look like it worked: {closed:?}");
 }
 
+/// Covers PEEK-027 and PEEK-016: an agent finds the command for the height of the peek view, which needs no permission, changes the height with it, reads the
+/// new one in the state, and is told why when it names no number or no view is open.
+#[test]
+fn answer_request_when_an_agent_sets_the_height_of_the_peek_view_should_change_it_and_show_it_in_state() {
+    // Arrange
+    let shell = EditShell::new().expect("the workbench opens");
+    let service = Arc::new(FakeLanguageService::default());
+    use_language_service(&shell, &service);
+    let source = shell.open("Use.cs", USE).expect("the source opens");
+    let target = shell.folder().join("Target.cs");
+    fs::write(&target, TARGET).expect("the target can be written");
+    service.set_symbol_locations(SymbolRelation::Definition, vec![location(&target, 2)]);
+    let set_height = |rows: &str| run_as_agent(&shell, "editor.peek-set-height", &[("rows", rows)]);
+    let rows = || document_state(&shell, &source)["peekDefinition"]["rows"].clone();
+
+    // Act
+    let listed = shell.context.update(|app| answer_request(AutomationRequest::ListCommands, app));
+    let without_view = set_height("12");
+    run_as_agent(&shell, "editor.set-selection", &[("anchor", "12"), ("head", "12")]);
+    run_as_agent(&shell, "edit.peek-definition", &[]);
+    let (usual, set, now) = (rows(), set_height("12"), rows());
+    let (refused, after) = (set_height("high"), rows());
+
+    // Assert
+    let AutomationResponse::Commands { commands } = listed else {
+        panic!("automation lists the commands");
+    };
+    let command = commands.iter().find(|command| command.id == "editor.peek-set-height").expect("the command is registered");
+    assert!(command.is_implemented);
+    assert_eq!(command.agent_access, AgentAccessDescription::Harmless);
+    assert!(!is_completed(without_view.as_ref()), "{without_view:?}");
+    assert!(is_completed(set.as_ref()), "{set:?}");
+    assert_ne!(usual, json!(12));
+    assert_eq!((now, after), (json!(12), json!(12)));
+    assert!(matches!(&refused, Some(RunOutcome::Failed { message }) if message.contains("rows")), "{refused:?}");
+}
+
 /// Covers PEEK-001 and PEEK-013: with a peek view open, Shift+Esc moves the keyboard between the view and the document while the editor has the focus, and
 /// still closes a tool window that has it.
 #[test]
@@ -171,4 +208,36 @@ fn press_when_a_peek_view_is_open_should_switch_the_keyboard_in_the_editor_and_c
     assert!(was_open, "Shift+Esc in the editor closes no tool window while a peek view is open");
     assert!(!is_explorer_open(&shell), "PEEK-001: Shift+Esc closes the tool window that has the focus, as before");
     assert_eq!(has_keyboard(&shell), json!(false), "and leaves the peek view as it was");
+}
+
+/// Covers PEEK-028 and AGENTS.md rules 61 to 63: an agent reads the rows of the menu of the file's tab, copies the path, and saves the document that has the
+/// file open, without a permission, as with Save.
+#[test]
+fn answer_request_when_an_agent_uses_the_menu_of_the_tab_should_save_and_copy_the_file_in_the_view() {
+    // Arrange
+    let shell = EditShell::new().expect("the workbench opens");
+    let service = Arc::new(FakeLanguageService::default());
+    use_language_service(&shell, &service);
+    let target = shell.open("Target.cs", TARGET).expect("the target opens");
+    run_as_agent(&shell, "editor.insert-text", &[("text", "// new\n")]);
+    let source = shell.open("Use.cs", USE).expect("the source opens");
+    service.set_symbol_locations(SymbolRelation::Definition, vec![location(Path::new(&target), 2)]);
+    run_as_agent(&shell, "editor.set-selection", &[("anchor", "12"), ("head", "12")]);
+    run_as_agent(&shell, "edit.peek-definition", &[]);
+    let on_disk = || fs::read_to_string(&target).unwrap_or_default().contains("// new");
+
+    // Act
+    let labels: Vec<Value> =
+        document_state(&shell, &source)["peekDefinition"]["tabMenu"].as_array().into_iter().flatten().map(|row| row["label"].clone()).collect();
+    let was_saved = on_disk();
+    let saved = run_as_agent(&shell, "editor.peek-save", &[]);
+    let copied = run_as_agent(&shell, "editor.peek-copy-full-path", &[]);
+    let opened = run_as_agent(&shell, "editor.peek-open-containing-folder", &[]);
+
+    // Assert
+    assert_eq!(labels, [json!("Save Target.cs"), json!("Copy Full Path"), json!("Open Containing Folder"), json!("Keep Tab Open")]);
+    assert!(is_completed(saved.as_ref()) && is_completed(copied.as_ref()), "{saved:?}, {copied:?}");
+    assert_eq!((was_saved, on_disk()), (false, true));
+    assert_eq!(shell.context.read_from_clipboard().and_then(|item| item.text()), Some(target));
+    assert!(!is_completed(opened.as_ref()), "a command that does nothing yet says so: {opened:?}");
 }

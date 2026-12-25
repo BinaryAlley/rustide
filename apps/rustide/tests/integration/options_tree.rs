@@ -57,6 +57,20 @@ const EDITOR_SETTINGS: [&str; 38] = [
     "editor.view-zero-width-characters",
 ];
 
+/// The settings of the debugger that work, in the order of their names (OPTDEBUG-001).
+const DEBUGGER_SETTINGS: [&str; 10] = [
+    "debug.bring-to-front-on-pause",
+    "debug.confirm-delete-all-breakpoints",
+    "debug.highlight-statements",
+    "debug.my-code-only",
+    "debug.prevent-precompiled-code",
+    "debug.require-matching-source",
+    "debug.show-elapsed-time",
+    "debug.step-over-properties",
+    "debug.suppress-optimization",
+    "debug.warn-without-my-code",
+];
+
 /// The settings of Quick Find that work, in the order of their names (QUICKFIND-042).
 const QUICK_FIND_SETTINGS: [&str; 4] = ["find.fill-from-editor", "find.limit-to-selection", "find.show-informational-messages", "find.show-warning-messages"];
 
@@ -429,6 +443,8 @@ fn options_window_when_opened_should_show_everything_in_red_that_does_not_work()
         "Text Editor > C#",
         "Text Editor > C# > Advanced",
         "Text Editor > C# > Completion List",
+        "Debugging",
+        "Debugging > General",
         "Container Tools",
         "Container Tools > Containers Window",
     ];
@@ -699,10 +715,10 @@ fn options_settings_when_read_should_name_the_page_only_of_the_settings_that_are
         "csharp.colorize-regular-expressions",
         "csharp.fade-out-unreachable-code",
         "csharp.fade-out-unused-usings",
-        "docking.close-button-affects-active-tool-window-only",
-        ASK_BEFORE_GLOBAL_UNDO,
     ]
     .into_iter()
+    .chain(DEBUGGER_SETTINGS)
+    .chain(["docking.close-button-affects-active-tool-window-only", ASK_BEFORE_GLOBAL_UNDO])
     .chain(EDITOR_SETTINGS)
     .chain([
         "environment.recent-item-count",

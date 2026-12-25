@@ -108,7 +108,7 @@ fn is_csharp(path: &Path) -> bool {
 /// # Errors
 ///
 /// Returns why the window or the file could not be opened.
-fn shell_with_navigation_bar() -> Result<SurfaceShell, String> {
+pub(crate) fn shell_with_navigation_bar() -> Result<SurfaceShell, String> {
     let mut shell = SurfaceShell::new("notes.txt", "notes\n")?;
     let provider = FakeNavigationProvider::new(|snapshot| NavigationOutline::new(Vec::new(), snapshot));
     shell.fixture.register_structure_provider(is_csharp, Arc::new(provider));
@@ -120,13 +120,13 @@ fn shell_with_navigation_bar() -> Result<SurfaceShell, String> {
 }
 
 /// Returns where the element `selector` of the window of `shell` is, or an empty place at the origin when it is not drawn, which fails the test that needs it.
-fn bounds(shell: &mut SurfaceShell, selector: &'static str) -> Bounds<Pixels> {
+pub(crate) fn bounds(shell: &mut SurfaceShell, selector: &'static str) -> Bounds<Pixels> {
     shell.window.debug_bounds(selector).unwrap_or_default()
 }
 
 /// Presses the left button at `from`, moves the pointer to each of `places` with the button held, drawing after each step, and releases it at the last one
 /// when `releases` says so.
-fn drag(shell: &mut SurfaceShell, from: Point<Pixels>, places: &[Point<Pixels>], releases: bool) {
+pub(crate) fn drag(shell: &mut SurfaceShell, from: Point<Pixels>, places: &[Point<Pixels>], releases: bool) {
     shell.window.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
     shell.draw();
     for place in places {
@@ -140,7 +140,7 @@ fn drag(shell: &mut SurfaceShell, from: Point<Pixels>, places: &[Point<Pixels>],
 }
 
 /// Returns a place in the text of the zoom box of the pane `selector` in the window of `shell`: at the left end of the bottom bar that the pane ends with.
-fn zoom_box_of(shell: &mut SurfaceShell, selector: &'static str) -> Point<Pixels> {
+pub(crate) fn zoom_box_of(shell: &mut SurfaceShell, selector: &'static str) -> Point<Pixels> {
     let pane = bounds(shell, selector);
     point(pane.left() + px(8.0), pane.bottom() - px(Theme::dark().metrics.editor_bottom_bar_height.get() / 2.0))
 }
@@ -156,7 +156,7 @@ fn shown_in_zoom_box(shell: &mut SurfaceShell, selector: &'static str) -> Option
 }
 
 /// Turns the wheel by `delta` with Ctrl held, with the pointer in the middle of the pane `selector`, and draws what came of it.
-fn turn_wheel_with_ctrl(shell: &mut SurfaceShell, selector: &'static str, delta: ScrollDelta) {
+pub(crate) fn turn_wheel_with_ctrl(shell: &mut SurfaceShell, selector: &'static str, delta: ScrollDelta) {
     let position = bounds(shell, selector).center();
     shell.window.simulate_event(ScrollEvent { position, delta, modifiers: Modifiers::control(), ..ScrollEvent::default() });
     shell.draw();

@@ -77,10 +77,10 @@ repeated here.
   It is the same gap as the splitter between docked panes (DOCK-019).
 - **SPLIT-009** — **While the editor is split, the split button is not shown.** The upper pane's vertical scroll bar
   begins in the navigation bar's row instead, at its right end, where the button was: after 1 px of the bar's
-  background, 19 px wide, with its up arrow there (capture). In Rustide that place shows the scroll bar's track; the
-  arrow is drawn once the editor's scroll bars draw theirs (EDITOR-036), and the scroll bar's thumb and marks stay
-  beside the pane's text (decision, 5 px less of track than captured). With the navigation bar hidden nothing changes
-  above the upper pane.
+  background, 19 px wide, with its up arrow there (capture), which works as every arrow does (EDITOR-138) and gives
+  the upper pane the focus (SPLIT-013). The scroll bar's thumb and marks stay beside the pane's text (decision), so
+  the track begins at the top of that text and ends above the down arrow. With the navigation bar hidden nothing
+  changes above the upper pane, and its scroll bar has both arrows beside the text.
 
 ### The two panes
 
@@ -129,8 +129,8 @@ repeated here.
     the pane with the focus, the pane it is in (SPLIT-015) (inferred).
 - **SPLIT-023** — **The zoom of a new pane** (operator, 2026-12-23). When the editor is split, the new upper pane
   (SPLIT-005) starts at the level of the pane it was split from: the editor as it was, which keeps that level as the
-  lower pane. So a split changes the size of nothing on the screen: the new pane does not start at 100%, the level
-  of a newly opened document (EDITOR-043).
+  lower pane. So a split changes the size of nothing on the screen: the new pane does not start at the level of a newly
+  opened document, which is the one that the user set last in any editor (EDITOR-139).
 - **SPLIT-024** — **The zoom after the split is removed** (operator, 2026-12-23). The pane that stays (SPLIT-017,
   SPLIT-018) keeps the level it had, as it keeps its carets, selections and scroll position, and the other pane's
   level is forgotten with them.
@@ -246,8 +246,6 @@ split made by dragging; the capture does not show a split in half.
 ## Out of scope
 
 - Splitting side by side, more than two panes, and Window > New Window (a second tab for the same document).
-- The up and down arrows of the editor's scroll bars (EDITOR-036), and with them the arrow in the navigation bar's
-  row (SPLIT-009).
 - The box about the symbol under the pointer (SYMINFO) over the pane without the focus: it shows over the pane with
   the focus only, until that pane is clicked.
 - Keeping the split when a solution is closed and opened again.

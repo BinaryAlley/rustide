@@ -1,20 +1,22 @@
-//! The editor's mouse handling: placing the caret, selecting by dragging, clicking outlining glyphs, the scroll bar
-//! and the wheel (EDITOR-014, EDITOR-040, EDITOR-044, EDITOR-059 to EDITOR-062, EDITOR-096, EDITOR-104).
+//! The editor's mouse handling: placing the caret, selecting by dragging, clicking outlining glyphs, the scroll bars
+//! and the wheel (EDITOR-014, EDITOR-040, EDITOR-044, EDITOR-059 to EDITOR-062, EDITOR-096, EDITOR-104, EDITOR-137, EDITOR-138).
 
-use gpui::{Context, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent, Window, point, px};
+use gpui::{App, Bounds, Context, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent, Window, point, px};
 use rustide_commands::CommandArguments;
 use rustide_editor::{EditorModel, Selection, ZoomLevel};
 use rustide_text::{ByteOffset, LineIndex};
-use rustide_user_interface::CommandDispatcher;
+use rustide_user_interface::{ActiveTheme, CommandDispatcher};
 
 use crate::{
     EditorView,
     editor_commands::{CaretAction, EditorAction, OutliningAction, ViewAction},
-    editor_geometry::{EditorArea, scroll_for_thumb, to_count, to_float, vertical_thumb},
+    editor_geometry::{EditorArea, columns_for_thumb, horizontal_thumb, scroll_for_thumb, to_count, to_float, vertical_thumb},
     editor_navigation::NavigationReport,
     editor_view::{PointerDrag, report},
     followed_settings::EditorSwitch,
+    horizontal_scroll_bar::HeldThumb,
     peek_definition::PEEK_DEFINITION,
+    scroll_arrows::ScrollTrack,
     symbol_navigation::GO_TO_DEFINITION,
 };
 
@@ -29,7 +31,7 @@ impl EditorView {
         let (Some(geometry), Some(bounds)) = (self.geometry, self.text_bounds.get()) else { return };
         let local_x = f32::from(event.position.x - bounds.origin.x);
         if local_x >= f32::from(bounds.size.width) {
-            self.scroll_bar_down(event.position);
+            self.scroll_bar_down(event.position, context);
             context.notify();
             return;
         }
@@ -83,6 +85,11 @@ impl EditorView {
 
     /// Handles the pointer moving: extends a drag.
     pub(crate) fn pointer_moved(&mut self, event: &MouseMoveEvent, _: &mut Window, context: &mut Context<'_, Self>) {
+        if event.pressed_button.is_none() && matches!(self.drag, Some(PointerDrag::Arrow(_))) {
+            // The button was released where the window did not hear of it.
+            self.drag = None;
+            context.notify();
+        }
         let Some(drag) = self.drag.filter(|_| event.pressed_button.is_some()) else { return };
         self.scroll_while_dragging(event.position);
         self.is_following_pointer = true;
@@ -94,7 +101,15 @@ impl EditorView {
             }
             PointerDrag::Column(line, column) => self.cell_at(event.position).map_or(Ok(()), |head| self.select_column((line, column), head, context)),
             PointerDrag::Thumb(grab) => {
-                self.move_thumb(event.position, grab);
+                self.move_thumb(event.position, grab, context);
+                Ok(())
+            }
+            PointerDrag::HorizontalThumb(held) => {
+                self.move_horizontal_thumb(event.position, held);
+                Ok(())
+            }
+            PointerDrag::Arrow(held) => {
+                self.follow_held_arrow(event.position, held);
                 Ok(())
             }
         };
@@ -259,7 +274,7 @@ impl EditorView {
     /// Scrolls a row when a drag goes above or below the text area.
     fn scroll_while_dragging(&mut self, position: Point<Pixels>) {
         let Some(bounds) = self.text_bounds.get() else { return };
-        if matches!(self.drag, Some(PointerDrag::Thumb(_))) {
+        if matches!(self.drag, Some(PointerDrag::Thumb(_) | PointerDrag::HorizontalThumb(_) | PointerDrag::Arrow(_))) {
             return;
         }
         if position.y < bounds.top() {
@@ -269,14 +284,17 @@ impl EditorView {
         }
     }
 
-    /// Presses the vertical scroll bar at `position`: grabs the thumb, or pages toward the press.
-    fn scroll_bar_down(&mut self, position: Point<Pixels>) {
+    /// Presses the vertical scroll bar at `position`: grabs the thumb, or pages toward the press. The arrows take the presses beside the track themselves.
+    fn scroll_bar_down(&mut self, position: Point<Pixels>, app: &App) {
         let Some(bounds) = self.text_bounds.get() else { return };
         let rows = self.scrolled_height();
-        let track = f32::from(bounds.size.height);
+        let track = self.vertical_track(bounds, app);
         let visible = self.page_rows().saturating_add(1);
-        let (thumb_top, thumb_height) = vertical_thumb(self.scroll_top, rows, visible, track);
-        let local_y = f32::from(position.y - bounds.origin.y);
+        let (thumb_top, thumb_height) = vertical_thumb(self.scroll_top, rows, visible, track.length);
+        let local_y = f32::from(position.y - bounds.origin.y) - track.start;
+        if local_y < 0.0 || local_y >= track.length {
+            return;
+        }
         if local_y >= thumb_top && local_y <= thumb_top + thumb_height {
             self.drag = Some(PointerDrag::Thumb(local_y - thumb_top));
         } else {
@@ -287,13 +305,63 @@ impl EditorView {
     }
 
     /// Moves the thumb, held `grab` below its top, to follow the pointer at `position`.
-    fn move_thumb(&mut self, position: Point<Pixels>, grab: f32) {
+    fn move_thumb(&mut self, position: Point<Pixels>, grab: f32, app: &App) {
         let Some(bounds) = self.text_bounds.get() else { return };
         let rows = self.scrolled_height();
         let visible = self.page_rows().saturating_add(1);
-        let thumb_top = f32::from(position.y - bounds.origin.y) - grab;
-        let top = scroll_for_thumb(thumb_top, rows, visible, f32::from(bounds.size.height));
+        let track = self.vertical_track(bounds, app);
+        let thumb_top = f32::from(position.y - bounds.origin.y) - track.start - grab;
+        let top = scroll_for_thumb(thumb_top, rows, visible, track.length);
         self.scroll_to(top, self.scroll_left);
+    }
+
+    /// Returns the track of the vertical scroll bar beside the text area at `bounds`.
+    fn vertical_track(&self, bounds: Bounds<Pixels>, app: &App) -> ScrollTrack {
+        self.vertical_arrows(&ActiveTheme::of(app).metrics, app).track(f32::from(bounds.size.height))
+    }
+
+    /// Returns how many columns the whole horizontal scroll bar stands for, and how many of them are in view.
+    pub(crate) fn scrolled_columns(&self, model: &EditorModel) -> (f32, f32) {
+        let shown = to_float(self.shown_columns().unwrap_or(1));
+        // One column more than the widest line has, for the caret at its end, so that going there changes nothing.
+        let of_text = || to_float(model.widest_columns().saturating_add(1)).max(self.scroll_left + shown);
+        (self.held_horizontal_thumb().map_or_else(of_text, |held| held.columns), shown)
+    }
+
+    /// Returns the thumb of the horizontal scroll bar while it is dragged in the pane that the editor's own fields are about.
+    pub(crate) fn held_horizontal_thumb(&self) -> Option<HeldThumb> {
+        let Some(PointerDrag::HorizontalThumb(held)) = self.drag else { return None };
+        self.holds_focused_pane().then_some(held)
+    }
+
+    /// Presses the track of the horizontal scroll bar, which is at `track_place`, at `position`: grabs the thumb, or pages toward the press (EDITOR-137).
+    pub(crate) fn horizontal_scroll_bar_down(
+        &mut self,
+        position: Point<Pixels>,
+        track_place: Bounds<Pixels>,
+        window: &mut Window,
+        context: &mut Context<'_, Self>,
+    ) {
+        window.focus(&self.focus_handle, context);
+        self.take_keyboard(context);
+        let Some((columns, shown)) = self.model().map(|model| self.scrolled_columns(model)) else { return };
+        let track = f32::from(track_place.size.width);
+        let (thumb_left, thumb_width) = horizontal_thumb(self.scroll_left, columns, shown, track);
+        let local_x = f32::from(position.x - track_place.left());
+        if local_x >= thumb_left && local_x <= thumb_left + thumb_width {
+            self.drag = Some(PointerDrag::HorizontalThumb(HeldThumb { grab: local_x - thumb_left, columns, track_left: track_place.left(), track }));
+        } else {
+            let left = if local_x < thumb_left { self.scroll_left - shown } else { (self.scroll_left + shown).min(columns - shown) };
+            self.scroll_to(self.scroll_top, left);
+        }
+        context.notify();
+    }
+
+    /// Moves the thumb of the horizontal scroll bar, which is `held`, to follow the pointer at `position`.
+    fn move_horizontal_thumb(&mut self, position: Point<Pixels>, held: HeldThumb) {
+        let shown = to_float(self.shown_columns().unwrap_or(1));
+        let thumb_left = f32::from(position.x - held.track_left) - held.grab;
+        self.scroll_to(self.scroll_top, columns_for_thumb(thumb_left, held.columns, shown, held.track));
     }
 
     /// Returns whether a reference hint is at `position`, where a press does nothing (REFHINT-006).

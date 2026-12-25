@@ -35,6 +35,8 @@ $exportedIcons = Join-Path $repositoryRoot 'assets/icons/exported'
 if (-not (Test-Path (Join-Path $exportedIcons 'application/rustide.ico'))) {
     throw 'The icons are not exported yet: run .\build\export-icons.ps1 first.'
 }
+# On Linux, Rustide puts the PNG files beside that one into the application menu of the user, from assets/icons/application/
+# beside the executables, where they are copied with all others below (MAINWIN-050).
 
 # The debugger is checked before building too. Rustide runs it as a process of its own, from the folder netcoredbg
 # beside the executables. build/install-tools.ps1 installs it for Windows on x64 only; elsewhere Rustide is built

@@ -115,6 +115,17 @@ impl SettingsRegistry {
             .map_or_else(Vec::new, |registry| registry.store.read(app).settings().map(|setting| (setting.name(), setting.description())).collect())
     }
 
+    /// Returns a task that ends once the settings file was read, for what must not go by a default that the user has changed. It ends at once when the settings
+    /// have no file.
+    pub fn loaded(app: &mut App) -> Task<()> {
+        let Some(loaded) = Self::store(app).update(app, |settings, _| settings.wait_for_file()) else { return Task::ready(()) };
+        app.background_spawn(async move {
+            if loaded.await.is_err() {
+                tracing::debug!("the settings were gone before their file was read");
+            }
+        })
+    }
+
     /// Returns the value of `setting`: what the user chose, or else its default.
     pub fn get<T>(app: &App, setting: &Setting<T>) -> T
     where

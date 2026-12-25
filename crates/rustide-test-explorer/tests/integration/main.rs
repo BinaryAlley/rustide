@@ -1,5 +1,6 @@
 //! Integration tests for the public API of `rustide-test-explorer`.
 
+mod arranging_columns;
 mod clearing_results;
 mod details;
 mod details_border;

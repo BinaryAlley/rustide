@@ -1,6 +1,7 @@
 //! Unit tests for [`SearchableText`].
 
 use proptest::{prelude::*, test_runner::TestCaseError};
+use rustide_editor::TextMarks;
 use rustide_text::{Bias, ByteOffset, LineIndex, TextError, TextVersion};
 use rustide_user_interface::{MarkedText as _, OutputPlace};
 use rustide_workspace::{OutputEntry, OutputLimits, OutputSnapshot, OutputText};
@@ -172,4 +173,19 @@ fn line_of_when_the_output_is_ahead_should_find_the_lines_that_the_text_has() {
     assert_eq!(found.get(1..).map(<[_]>::to_vec), shown.get(1..).map(|rest| rest.iter().map(expected).collect()));
     output.clear();
     assert_eq!(text.line_of(0, &output.snapshot()), None);
+}
+
+/// Covers QUICKFIND-036 and AGENTS.md rule 25: marks in the text that was there before this one began are not drawn in it.
+#[test]
+fn knows_when_the_marks_are_of_the_text_before_should_be_false() {
+    // Arrange
+    let marks_at = |version: TextVersion| TextMarks::new(vec![ByteOffset::new(0)..ByteOffset::new(1)].into(), version).expect("the marks are in order");
+    let before = TextVersion::default().next();
+    let text = SearchableText::after(before);
+
+    // Act
+    let known = [before, text.version(), text.version().next()].map(|version| text.knows(&marks_at(version)));
+
+    // Assert
+    assert_eq!(known, [false, true, false]);
 }

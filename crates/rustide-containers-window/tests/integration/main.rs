@@ -2,6 +2,7 @@
 
 mod actions;
 mod agent_limits;
+mod arranging_columns;
 mod client_processes;
 mod containers_shell;
 mod cut_log;

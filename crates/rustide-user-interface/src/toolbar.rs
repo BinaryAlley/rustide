@@ -392,7 +392,11 @@ impl RenderOnce for ToolbarButton {
             button = button.child(self.render_drop_down_part(drop_down_command, &group, &theme, window, app));
         }
         if self.press_reach == PressReach::Button {
-            button = button.on_mouse_down(MouseButton::Left, |_, _, press_app| press_app.stop_propagation());
+            button = button.on_mouse_down(MouseButton::Left, |_, press_window, press_app| {
+                press_app.stop_propagation();
+                // The focus stays where it is, also for the frame of a tool window, which hears of every press.
+                press_window.prevent_default();
+            });
         }
         if self.is_drop_down_open {
             button = button.bg(to_color(colors.menu_fill)).border_color(to_color(colors.highlight_border)).border_b_0();

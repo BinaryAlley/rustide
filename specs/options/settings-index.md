@@ -243,6 +243,15 @@ A setting that depends on one whose behavior is missing has no row of its own; i
 | Build | Stop the build after the first failed project | [Output Coloring > General](pages/output-coloring.md), OPTOUTCOLOR-001 | OUTCOLOR-040 | off | off | fixed in the spec | `build.stop-after-first-failed-project` |
 | Build | Show a list of the projects at the end of a build | [Output Coloring > General](pages/output-coloring.md), OPTOUTCOLOR-001 | OUTCOLOR-043 | off | off | fixed in the spec | `build.show-report` |
 | Build | Show when a build ended and how long it took | [Output Coloring > General](pages/output-coloring.md), OPTOUTCOLOR-001 | OUTCOLOR-042 | off | off | fixed in the spec | `build.show-end-time` |
+| Debugger | Show elapsed time in the editor while debugging | [Debugging > General](pages/debugging.md), OPTDEBUG-001 | DEBUGRUN-042 | on | on | setting exists | `debug.show-elapsed-time` |
+| Debugger | Bring Rustide to the foreground when breaking in the debugger | [Debugging > General](pages/debugging.md), OPTDEBUG-001 | DEBUGRUN-004 | on | on | setting exists | `debug.bring-to-front-on-pause` |
+| Debugger | Enable My Code Only | [Debugging > General](pages/debugging.md), OPTDEBUG-001 | OPTDEBUG-021 | on | on | setting exists | `debug.my-code-only` |
+| Debugger | Warn if no user code on start debugging | [Debugging > General](pages/debugging.md), OPTDEBUG-001 | OPTDEBUG-022 | on | on | setting exists | `debug.warn-without-my-code` |
+| Debugger | Suppress JIT optimization on module load | [Debugging > General](pages/debugging.md), OPTDEBUG-001 | OPTDEBUG-023 | off | off | setting exists | `debug.suppress-optimization` |
+| Debugger | Prevent using precompiled images on module load | [Debugging > General](pages/debugging.md), OPTDEBUG-001 | OPTDEBUG-023 | off | off | setting exists | `debug.prevent-precompiled-code` |
+| Debugger | Step over properties and operators | [Debugging > General](pages/debugging.md), OPTDEBUG-001 | OPTDEBUG-024 | on | on | setting exists | `debug.step-over-properties` |
+| Debugger | Require source files to exactly match the original version | [Debugging > General](pages/debugging.md), OPTDEBUG-001 | OPTDEBUG-025 | on | on | setting exists | `debug.require-matching-source` |
+| Debugger | Highlight current statement and statements with breakpoints | [Debugging > General](pages/debugging.md), OPTDEBUG-001 | OPTDEBUG-026 | on | on | setting exists | `debug.highlight-statements`; the fill of breakpoints comes with them |
 | Output and Error List | Show Output window when build starts | [Projects and Solutions > General](pages/projects-and-solutions.md), OPTPROJ-001 | BUILD-050 | on | on | fixed in the spec | OPTIONS-079 |
 | Output and Error List | Always show Error List if build finishes with errors | [Projects and Solutions > General](pages/projects-and-solutions.md), OPTPROJ-001 | BUILD-051 | on | on | fixed in the spec | OPTIONS-079 |
 | Output Coloring | Color the lines of the output | [Output Coloring > General](pages/output-coloring.md), OPTOUTCOLOR-001 | OUTCOLOR-006 | on | not on the page | fixed in the spec | `output.color-lines` |
@@ -328,14 +337,18 @@ They are changed where they are used, and are settings like all others (ADR 0004
 |---|---|---|
 | Solution Explorer search | Search within file contents | SESEARCH-017, SESEARCH-072 |
 | Completion list | `completion-list.last-mode`, the mode in use when Rustide was last closed | COMPLETION-080 |
+| Editor | `editor.last-zoom`, the zoom that the user set last, at which documents open | EDITOR-139 to EDITOR-141 |
 | Error List | `error-list.show-errors`, `error-list.show-warnings`, `error-list.show-messages` | ERRORLIST-012 |
-| Error List | the columns shown, their widths and order | ERRORLIST-018 |
+| Error List | `error-list.columns`, the widths and the order of the columns, later also which are shown | ERRORLIST-017, ERRORLIST-018 |
+| Test Explorer | `test-explorer.columns`, the widths and the order of the columns | TESTEXP-049 |
+| Find Symbol Results | `symbol-results.columns`, the widths and the order of the columns | GODEF-021 |
+| Containers window | `containers.columns`, the widths and the order of the columns of all tables in the details | CONTAINERS-046 |
 | Output | `output.word-wrap` | OUTPUT-033 |
 | Git Changes | the default action, list or tree | GITCHANGES-080 |
 
 ## Out of scope
 
-- The pages of features no spec describes yet: debugging, tests except code coverage, containers, databases,
+- The pages of features no spec describes yet: debugging except the rows above, tests except code coverage, containers, databases,
   designers, the terminal, the task list, templates, package sources, and languages other than C#. Their settings are in
   [pages/](pages/) and get rows here when such a feature gets its spec.
 - The preferences for code style, naming and formatting (OPTCSHARP-005 to OPTCSHARP-011), except the two behaviors that

@@ -21,8 +21,12 @@ use crate::{
     read_adapter_message, write_adapter_message,
 };
 
-/// How long a request may stay without an answer before the debugger counts as not answering (DEBUGRUN-026).
+/// How long a request may stay without an answer before the debugger counts as not answering, and how long the debugger may take to take one message
+/// (DEBUGRUN-026).
 pub const ANSWER_TIME_LIMIT: Duration = Duration::from_secs(20);
+
+/// How long the debugger's process may take to start before the start is given up (DEBUGRUN-026).
+pub const START_TIME_LIMIT: Duration = Duration::from_mins(1);
 
 /// The connection to one debugger, for one debugging session. Clones share the debugger.
 ///
@@ -30,13 +34,17 @@ pub const ANSWER_TIME_LIMIT: Duration = Duration::from_secs(20);
 /// in the order they are given and matched to their answers by their sequence numbers, so any number can wait at once;
 /// dropping a [`PendingAdapterResponse`] before it is ready cancels its request at the debugger (DEBUGRUN-027).
 ///
-/// The debugger stops once, and is never started again (DEBUGRUN-026): when it cannot be started, when its process
-/// ends or its streams break, when it sends something that is not a message of the protocol as this crate knows it,
-/// when a request waits longer than the time limit for its answer, when [`DebugAdapterClient::stop`] is called, or
-/// when the last clone is dropped. Its process is ended by force then with everything it started, every waiting request fails
-/// with [`DebugAdapterError::AdapterStopped`], one [`DebugAdapterEvent::AdapterStopped`] is sent, and later requests
-/// fail at once. The client's writer thread then waits until the debugger's process is gone, so that nothing is left of it
-/// (DEBUGRUN-029); [`DebugAdapterClient::is_debugger_gone`] tells when.
+/// The debugger stops once, and is never started again (DEBUGRUN-026): when it cannot be started or does not start within
+/// [`START_TIME_LIMIT`], when its process ends or its streams break, when it sends something that is not a message of the
+/// protocol as this crate knows it, when a request waits longer than the time limit for its answer, when
+/// [`DebugAdapterClient::stop`] is called, or when the last clone is dropped. Its process is ended by force then with
+/// everything it started, every waiting request fails with [`DebugAdapterError::AdapterStopped`], one
+/// [`DebugAdapterEvent::AdapterStopped`] is sent, and later requests fail at once. The client's writer thread then waits
+/// until the debugger's process is gone, so that nothing is left of it (DEBUGRUN-029);
+/// [`DebugAdapterClient::is_debugger_gone`] tells when.
+///
+/// The time of a request counts from when it is written, and anew from each answer to a request that was written before it,
+/// because the debugger works on one after the other.
 #[derive(Debug, Clone)]
 pub struct DebugAdapterClient {
     /// The queue of messages to write, which the writer thread empties; the thread ends when every clone is dropped.
@@ -60,14 +68,95 @@ struct ClientState {
     is_gone: bool,
     /// Why the debugger stopped, once it did.
     stop_reason: Option<String>,
-    /// How long a request may wait for its answer.
+    /// What the writer thread is busy with; `None` while it waits for the next message.
+    writer_step: Option<WriterStep>,
+    /// How long the debugger's process may take to start.
+    start_time_limit: Duration,
+    /// How long a request may wait for its answer, and how long writing one message may take.
     answer_time_limit: Duration,
     /// Where the client's events go.
     events: Sender<DebugAdapterEvent>,
-    /// Wakes the thread that watches the time limit, when a request starts to wait or the debugger stops.
+    /// Wakes the thread that watches the time limits, when a time begins to count or the debugger stops.
     time_limit_watch: mpsc::Sender<()>,
     /// The queue of the writer thread, to tell it that the debugger stopped.
     outgoing: WeakSender<Outgoing>,
+}
+
+impl ClientState {
+    /// Returns when the first of the times that count now is over; `None` while none does.
+    fn earliest_deadline(&self) -> Option<Instant> {
+        let writer_deadline = self.writer_step.as_ref().map(|step| step.deadline);
+        self.waiting.values().filter_map(|waiting| waiting.deadline).chain(writer_deadline).min()
+    }
+
+    /// Returns what the debugger did not do in time, as the reason to give it up; `None` when no time is over at `now`.
+    fn overdue(&self, now: Instant) -> Option<String> {
+        if let Some(step) = self.writer_step.as_ref().filter(|step| step.deadline <= now) {
+            return Some(match step.activity {
+                WriterActivity::Starting => format!("the debugger did not start within {:?}", self.start_time_limit),
+                WriterActivity::Writing { command: Some(command) } => {
+                    format!("the debugger did not take the request {command} within {:?}", self.answer_time_limit)
+                }
+                WriterActivity::Writing { command: None } => format!("the debugger did not take a message within {:?}", self.answer_time_limit),
+            });
+        }
+        let unanswered = self.waiting.values().find(|waiting| waiting.deadline.is_some_and(|deadline| deadline <= now))?;
+        Some(format!("no answer to the request {} within {:?}", unanswered.command, self.answer_time_limit))
+    }
+
+    /// Notes that the writer thread begins to write a message: the request `command`, or `None` for one that is no request.
+    fn begin_writing(&mut self, command: Option<&'static str>) {
+        self.writer_step = Some(WriterStep { activity: WriterActivity::Writing { command }, deadline: Instant::now() + self.answer_time_limit });
+        self.wake_time_limit_watch();
+    }
+
+    /// Notes that the message `sequence` is written: if it is a request that still waits, the time for its answer begins.
+    fn finish_writing(&mut self, sequence: u64) {
+        self.writer_step = None;
+        if let Some(waiting) = self.waiting.get_mut(&sequence) {
+            waiting.deadline = Some(Instant::now() + self.answer_time_limit);
+            self.wake_time_limit_watch();
+        }
+    }
+
+    /// Takes the request `sequence`, which was answered; `None` when it does not wait. The debugger works on one request after the other, so the time of
+    /// those that were written after this one begins anew.
+    fn take_answered(&mut self, sequence: u64) -> Option<WaitingRequest> {
+        let answered = self.waiting.remove(&sequence)?;
+        let deadline = Instant::now() + self.answer_time_limit;
+        for (_, later) in self.waiting.iter_mut().filter(|(later_sequence, later)| **later_sequence > sequence && later.deadline.is_some()) {
+            later.deadline = Some(deadline);
+        }
+        Some(answered)
+    }
+
+    /// Lets the thread that watches the time limits look again.
+    fn wake_time_limit_watch(&self) {
+        if self.time_limit_watch.send(()).is_err() {
+            tracing::debug!("nothing watches the time limits of the debugger");
+        }
+    }
+}
+
+/// Something the writer thread does that the debugger can hold up.
+#[derive(Debug)]
+struct WriterStep {
+    /// What the thread does.
+    activity: WriterActivity,
+    /// When the debugger is given up if the thread is still at it.
+    deadline: Instant,
+}
+
+/// What the writer thread does in a [`WriterStep`].
+#[derive(Debug)]
+enum WriterActivity {
+    /// It starts the debugger's process.
+    Starting,
+    /// It writes a message, which the debugger has to take.
+    Writing {
+        /// The command of the request that is written; `None` for a message that is no request.
+        command: Option<&'static str>,
+    },
 }
 
 /// A request that waits for its answer.
@@ -77,8 +166,8 @@ struct WaitingRequest {
     command: &'static str,
     /// Where the answer goes.
     sender: AdapterResponseSender,
-    /// When the debugger counts as not answering.
-    deadline: Instant,
+    /// When the debugger counts as not answering; `None` until the request is written.
+    deadline: Option<Instant>,
 }
 
 /// A message queued for the writer thread.
@@ -110,6 +199,8 @@ impl DebugAdapterClient {
             process: None,
             is_gone: false,
             stop_reason: None,
+            writer_step: Some(WriterStep { activity: WriterActivity::Starting, deadline: Instant::now() + START_TIME_LIMIT }),
+            start_time_limit: START_TIME_LIMIT,
             answer_time_limit,
             events: event_sender,
             time_limit_watch,
@@ -145,11 +236,7 @@ impl DebugAdapterClient {
             sender.fail(DebugAdapterError::AdapterStopped { reason: reason.clone() });
             return pending;
         }
-        let deadline = Instant::now() + state.answer_time_limit;
-        state.waiting.insert(sequence, WaitingRequest { command, sender, deadline });
-        if state.time_limit_watch.send(()).is_err() {
-            tracing::debug!("nothing watches the time limit of the debugger's answers");
-        }
+        state.waiting.insert(sequence, WaitingRequest { command, sender, deadline: None });
         drop(state);
         if self.outgoing.try_send(Outgoing::Request(sequence, request)).is_err() {
             tracing::debug!("a request to the debugger was dropped because the client is stopping");
@@ -157,7 +244,8 @@ impl DebugAdapterClient {
         pending
     }
 
-    /// Lets each request wait `answer_time_limit` for its answer from now on. A request that waits already gets that long from this moment.
+    /// Lets each request wait `answer_time_limit` for its answer from now on. A request that is written already, and a message that is being written, gets
+    /// that long from this moment.
     ///
     /// This is for tests only: in Rustide itself the limit of a client never changes. A test that needs a debugger that is too slow shortens the limit once
     /// everything that the debugger is to answer has been answered, so that no answer has to be faster than a short limit, which a busy machine does not
@@ -167,12 +255,25 @@ impl DebugAdapterClient {
         let mut state = self.state.lock();
         state.answer_time_limit = answer_time_limit;
         let deadline = Instant::now() + answer_time_limit;
-        for waiting in state.waiting.values_mut() {
-            waiting.deadline = deadline;
+        for waiting in state.waiting.values_mut().filter(|waiting| waiting.deadline.is_some()) {
+            waiting.deadline = Some(deadline);
         }
-        if state.time_limit_watch.send(()).is_err() {
-            tracing::debug!("nothing watches the time limit of the debugger's answers");
+        if let Some(step) = state.writer_step.as_mut().filter(|step| matches!(step.activity, WriterActivity::Writing { .. })) {
+            step.deadline = deadline;
         }
+        state.wake_time_limit_watch();
+    }
+
+    /// Lets the start of the debugger's process, if it still goes on, take `start_time_limit` from this moment. This is for tests only, as
+    /// [`DebugAdapterClient::set_answer_time_limit`] is.
+    #[cfg(any(test, feature = "fixtures"))]
+    pub fn set_start_time_limit(&self, start_time_limit: Duration) {
+        let mut state = self.state.lock();
+        state.start_time_limit = start_time_limit;
+        if let Some(step) = state.writer_step.as_mut().filter(|step| matches!(step.activity, WriterActivity::Starting)) {
+            step.deadline = Instant::now() + start_time_limit;
+        }
+        state.wake_time_limit_watch();
     }
 
     /// Ends the debugger and everything it started, the debugged program too, by force and without waiting until they are gone. Requests that wait fail,
@@ -223,15 +324,17 @@ const fn take_sequence(state: &mut ClientState) -> u64 {
 fn write_messages(queue: &Receiver<Outgoing>, state: &Arc<Mutex<ClientState>>, connect: impl FnOnce() -> Result<AdapterConnection, DebugAdapterError>) {
     if let Some(mut writer) = start_adapter(state, connect) {
         while let Ok(outgoing) = queue.recv_blocking() {
-            let body = match &outgoing {
-                Outgoing::Request(sequence, request) => encode_request(*sequence, request),
-                Outgoing::Refusal(sequence, request_sequence, command) => encode_refusal(*sequence, *request_sequence, command),
+            let (sequence, command, body) = match &outgoing {
+                Outgoing::Request(sequence, request) => (*sequence, Some(request.command()), encode_request(*sequence, request)),
+                Outgoing::Refusal(sequence, request_sequence, command) => (*sequence, None, encode_refusal(*sequence, *request_sequence, command)),
                 Outgoing::Close => break,
             };
+            state.lock().begin_writing(command);
             if let Err(error) = body.and_then(|body| write_adapter_message(&mut writer, &body)) {
                 stopped(state, &error.to_string());
                 break;
             }
+            state.lock().finish_writing(sequence);
         }
     }
     stopped(state, "the debugging session was ended");
@@ -262,6 +365,7 @@ fn start_adapter(state: &Arc<Mutex<ClientState>>, connect: impl FnOnce() -> Resu
     {
         let mut current = state.lock();
         current.process = connection.process;
+        current.writer_step = None;
         if current.stop_reason.is_some() {
             // The debugger was stopped while it was being started, so nothing ended this process yet.
             end_adapter(current.process.as_ref());
@@ -299,7 +403,7 @@ fn read_messages(mut reader: Box<dyn BufRead + Send>, state: &Mutex<ClientState>
 fn handle_message(message: MessageFromAdapter, state: &Mutex<ClientState>) -> Result<(), DebugAdapterError> {
     match message {
         MessageFromAdapter::Response { request_seq, success, message, body, .. } => {
-            let Some(waiting) = state.lock().waiting.remove(&request_seq) else {
+            let Some(waiting) = state.lock().take_answered(request_seq) else {
                 tracing::debug!(request_seq, "an answer came for a request that no longer waits");
                 return Ok(());
             };
@@ -333,8 +437,8 @@ fn handle_message(message: MessageFromAdapter, state: &Mutex<ClientState>) -> Re
     Ok(())
 }
 
-/// The thread that watches the time limit: stops the debugger when a request has waited for its answer longer than
-/// the limit. It ends when the debugger stopped or nothing is left of the client.
+/// The thread that watches the time limits: stops the debugger when it took too long to start, to take a message or to
+/// answer a request. It ends when the debugger stopped or nothing is left of the client.
 fn watch_time_limit(state: &Weak<Mutex<ClientState>>, woken: &mpsc::Receiver<()>) {
     loop {
         let earliest_deadline = {
@@ -343,7 +447,7 @@ fn watch_time_limit(state: &Weak<Mutex<ClientState>>, woken: &mpsc::Receiver<()>
             if current.stop_reason.is_some() {
                 return;
             }
-            current.waiting.values().map(|waiting| waiting.deadline).min()
+            current.earliest_deadline()
         };
         let waited = match earliest_deadline {
             Some(deadline) => woken.recv_timeout(deadline.saturating_duration_since(Instant::now())),
@@ -354,13 +458,8 @@ fn watch_time_limit(state: &Weak<Mutex<ClientState>>, woken: &mpsc::Receiver<()>
             Err(RecvTimeoutError::Disconnected) => return,
             Err(RecvTimeoutError::Timeout) => {
                 let Some(state) = state.upgrade() else { return };
-                let now = Instant::now();
-                let unanswered = {
-                    let current = state.lock();
-                    let overdue = current.waiting.values().find(|waiting| waiting.deadline <= now).map(|waiting| waiting.command);
-                    overdue.map(|command| format!("no answer to the request {command} within {:?}", current.answer_time_limit))
-                };
-                if let Some(reason) = unanswered {
+                let overdue = state.lock().overdue(Instant::now());
+                if let Some(reason) = overdue {
                     stopped(&state, &reason);
                     return;
                 }
@@ -386,9 +485,7 @@ fn stopped(state: &Mutex<ClientState>, reason: &str) {
     for (_, waiting) in current.waiting.drain() {
         waiting.sender.fail(DebugAdapterError::AdapterStopped { reason: reason.to_owned() });
     }
-    if current.time_limit_watch.send(()).is_err() {
-        tracing::debug!("nothing watches the time limit of the debugger's answers");
-    }
+    current.wake_time_limit_watch();
     if current.outgoing.upgrade().is_some_and(|outgoing| outgoing.try_send(Outgoing::Close).is_err()) {
         tracing::debug!("the debugger's writer thread is gone already");
     }

@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use proptest::prelude::*;
 
-use crate::{AdapterRequest, BreakpointLine, CallFrameId, DebuggedThreadId, LaunchRequest, SourceFile, VariableSetId};
+use crate::{AdapterRequest, BreakpointLine, CallFrameId, DebuggedThreadId, ExceptionBreaks, ExceptionSelection, LaunchRequest, SourceFile, VariableSetId};
 
 /// Returns a strategy for the requests that carry a thread or a number, each kind with generated values.
 fn request_with_numbers() -> impl Strategy<Value = AdapterRequest> {
@@ -104,6 +104,7 @@ fn command_when_called_should_return_the_name_that_is_written() {
         AdapterRequest::StepOut { thread_id },
         AdapterRequest::StackTrace { thread_id, first_frame: 0, frame_limit: 1 },
         AdapterRequest::SetBreakpoints { source: SourceFile { name: "a.cs".to_owned(), path: "a.cs".to_owned() }, breakpoints: Vec::new() },
+        AdapterRequest::set_exception_breakpoints(&ExceptionBreaks::default()),
         AdapterRequest::Scopes { frame_id: CallFrameId::new(0) },
         AdapterRequest::ExceptionInfo { thread_id },
         AdapterRequest::Variables { set: VariableSetId::from_reference(1).expect("a reference that is not zero names a set"), first: 0, count: 0 },
@@ -118,6 +119,35 @@ fn command_when_called_should_return_the_name_that_is_written() {
         // Assert
         let written = serde_json::to_value(&request).expect("a request always serializes");
         assert_eq!(written.get("command").and_then(|name| name.as_str()), Some(command), "request: {request:?}");
+    }
+}
+
+/// Covers DEBUGRUN-065 and DEBUGRUN-067: the debugger is told all types, only some, or all but some, each for the two occasions at which it can pause, and
+/// nothing for an occasion at which it is to pause at no type.
+#[test]
+fn set_exception_breakpoints_when_called_should_name_the_types_as_the_debugger_reads_them() {
+    // Arrange
+    let types = || vec!["System.FormatException".to_owned(), "Shop.App.CartException".to_owned()];
+    let cases = [
+        (ExceptionSelection::None, ExceptionSelection::None, "[]"),
+        (ExceptionSelection::All, ExceptionSelection::None, r#"[{"filterId":"all"}]"#),
+        (ExceptionSelection::None, ExceptionSelection::All, r#"[{"filterId":"user-unhandled"}]"#),
+        (
+            ExceptionSelection::Only(types()),
+            ExceptionSelection::AllBut(types()),
+            r#"[{"filterId":"all","condition":"System.FormatException Shop.App.CartException"},{"filterId":"user-unhandled","condition":"!System.FormatException Shop.App.CartException"}]"#,
+        ),
+        // A condition without a type means every type to the debugger.
+        (ExceptionSelection::Only(Vec::new()), ExceptionSelection::AllBut(Vec::new()), r#"[{"filterId":"user-unhandled"}]"#),
+    ];
+
+    for (thrown, unhandled_by_user, expected) in cases {
+        // Act
+        let request = AdapterRequest::set_exception_breakpoints(&ExceptionBreaks { thrown, unhandled_by_user });
+
+        // Assert
+        let json = serde_json::to_string(&request).expect("a request always serializes");
+        assert_eq!(json, format!(r#"{{"command":"setExceptionBreakpoints","arguments":{{"filters":[],"filterOptions":{expected}}}}}"#));
     }
 }
 

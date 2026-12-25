@@ -6,6 +6,7 @@ use std::{
     collections::BTreeMap,
     path::PathBuf,
     rc::Rc,
+    sync::mpsc,
     thread,
     time::{Duration, Instant},
 };
@@ -13,13 +14,13 @@ use std::{
 use gpui::{App, Context, Entity, Hsla, TestAppContext, VisualTestContext};
 use rustide_commands::CommandOrigin;
 use rustide_debug_adapter::{
-    AdapterRequest, DebuggedThreadId, LaunchRequest,
-    fixtures::{FakeDebugAdapter, FakeDebuggedProgram},
+    AdapterRequest, DebuggedThreadId, ExceptionBreaks, ExceptionSelection, LaunchRequest,
+    fixtures::{FakeDebugAdapter, FakeDebuggedProgram, ReceivedMessage},
 };
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    CommandDispatcher, DebugPhase, DebugProgress, DebugService, DebugServiceError, DebugStart, OutputService, StatusMessage, fixtures::expect_other_threads,
-    to_color,
+    CommandDispatcher, DebugPhase, DebugProgress, DebugService, DebugServiceError, DebugStart, DebuggedModule, OutputService, StatusMessage,
+    fixtures::expect_other_threads, to_color,
 };
 use rustide_workspace::{DebugStepKind, HELD_OUTPUT_PATIENCE, PausedFrames};
 use serde_json::{Value, json};
@@ -274,16 +275,93 @@ fn begin_when_the_debugger_has_not_taken_up_the_conversation_should_show_no_sess
     let begun = debugged.begin(1, false);
     let mut process = debugged.fake_adapter.next_start().expect("the debugger was started");
     let (session, progress, phase) = (debugged.session(), debugged.progress(1), debugged.phase());
-    let (second, stopping) = (debugged.begin(2, false), debugged.command(DebugService::stop));
+    let second = debugged.begin(2, false);
     debugged.command(DebugService::end_everything);
 
     // Assert
     assert_eq!((begun, session, progress), (Ok(()), json!({"state": "stopped"}), Some(DebugProgress::Starting)));
     assert_eq!(phase, DebugPhase::Stopped, "a debugger that is being started is no session yet");
-    assert_eq!((second, stopping), (Err(DebugServiceError::DebuggerStarting), Err(DebugServiceError::NoSession)));
+    assert_eq!(second, Err(DebugServiceError::DebuggerStarting));
     assert!(process.wait_until_closed(), "the debugger runs on");
     assert!(matches!(debugged.progress(1), Some(DebugProgress::NotStarted { .. })), "progress: {:?}", debugged.progress(1));
     assert_eq!((debugged.session(), debugged.fake_adapter.start_count()), (json!({"state": "stopped"}), 1));
+}
+
+/// Covers DEBUGRUN-085: Stop Debugging gives up a start whose debugger has not answered yet. The debugger is ended, there was no session, and the next start
+/// can begin.
+#[test]
+fn stop_when_the_debugger_has_not_taken_up_the_conversation_should_give_the_start_up() {
+    // Arrange
+    let debugged = DebuggedShell::with_debugger(FakeDebugAdapter::default()).expect("the shell can be set up");
+    debugged.begin(1, false).expect("the start begins");
+    let mut process = debugged.fake_adapter.next_start().expect("the debugger was started");
+
+    // Act
+    let stopping = debugged.command(DebugService::stop);
+    let progress = debugged.progress(1);
+    let next = debugged.begin(2, false);
+
+    // Assert
+    assert_eq!((stopping, next), (Ok(()), Ok(())));
+    assert!(matches!(progress, Some(DebugProgress::NotStarted { .. })), "progress: {progress:?}");
+    assert!(process.wait_until_closed(), "the debugger runs on");
+    assert_eq!((debugged.session(), debugged.progress(2)), (json!({"state": "stopped"}), Some(DebugProgress::Starting)));
+}
+
+/// Covers DEBUGRUN-085: a debugger whose process comes only after its start was given up is ended when it comes, and nothing tells of it.
+#[test]
+fn stop_when_the_process_of_the_debugger_comes_later_should_end_it_then_and_change_nothing() {
+    // Arrange
+    let debugged = DebuggedShell::with_debugger(FakeDebugAdapter::default()).expect("the shell can be set up");
+    let (let_come, held_back) = mpsc::channel::<()>();
+    let connect = debugged.fake_adapter.connector();
+    let connect_later = move || {
+        let _was_let_come: bool = held_back.recv_timeout(WAIT_LIMIT).is_ok();
+        connect()
+    };
+    let held_start = DebugStart { connect: Box::new(connect_later), ..start(&debugged.fake_adapter, 1, false) };
+    debugged.command(|service, context| service.begin(held_start, context)).expect("the start begins");
+    let look = || (debugged.progress(1), debugged.session(), debugged.output(), debugged.shell.status());
+
+    // Act
+    let stopping = debugged.command(DebugService::stop);
+    let (told, started_before) = (look(), debugged.fake_adapter.start_count());
+    let is_let_come = let_come.send(()).is_ok();
+    let mut process = debugged.fake_adapter.next_start().expect("the process comes");
+    let is_closed = process.wait_until_closed();
+    debugged.shell.context.run_until_parked();
+
+    // Assert
+    assert_eq!((stopping, started_before, is_let_come), (Ok(()), 0, true));
+    assert!(matches!(&told.0, Some(DebugProgress::NotStarted { cause }) if cause.contains("stopped")), "progress: {:?}", told.0);
+    assert!(is_closed, "the debugger that came later runs on");
+    assert_eq!(look(), told, "the debugger that came later changed something");
+}
+
+/// Covers DEBUGRUN-085: the first answer of a debugger whose start was given up begins no session, and the debugger is not handed the program.
+#[test]
+fn stop_when_the_debugger_answers_later_should_change_nothing() {
+    // Arrange
+    let debugged = DebuggedShell::with_debugger(FakeDebugAdapter::default()).expect("the shell can be set up");
+    debugged.begin(1, false).expect("the start begins");
+    let mut process = debugged.fake_adapter.next_start().expect("the debugger was started");
+    let (sequence, _) = process.receive_request().expect("the debugger is asked for its first answer");
+    let look = || (debugged.progress(1), debugged.session(), debugged.output(), debugged.shell.status());
+
+    // Act
+    let stopping = debugged.command(DebugService::stop);
+    let told = look();
+    // Whether the answer can still be written depends on how far the connection is closed by then.
+    let _was_written: bool = process.respond(sequence, "initialize", &json!({})).is_ok();
+    let is_closed = process.wait_until_closed();
+    debugged.shell.context.run_until_parked();
+
+    // Assert
+    assert_eq!((stopping, is_closed), (Ok(()), true));
+    assert_eq!(look(), told, "the late answer changed something");
+    assert_eq!(told.1, json!({"state": "stopped"}), "there was no session, so none has ended");
+    let is_launch = |message: &ReceivedMessage| matches!(message, ReceivedMessage::Request { request: AdapterRequest::Launch(_), .. });
+    assert!(!process.received().iter().any(is_launch), "the debugger was handed the program: {:?}", process.received());
 }
 
 /// Covers DEBUGRUN-026 and EXITING-014: no debugger and no debugged program stays behind when Rustide ends.
@@ -545,6 +623,54 @@ fn session_when_the_program_and_the_debugger_report_should_write_it_to_the_outpu
         [Some("buildMessage"), Some("buildText"), Some("buildText")]
     );
     assert!(lines.iter().any(|(line, _)| line.contains("Symbols loaded.")), "the module's symbols are not told: {lines:?}");
+}
+
+/// Covers OPTDEBUG-022 and OPTDEBUG-025: whoever subscribes to the service is told each module that the program loads, whether it has symbols, and which of
+/// them is the program itself.
+#[test]
+fn session_when_the_program_loads_modules_should_tell_the_subscribers() {
+    // Arrange
+    let debugged = DebuggedShell::new().expect("the shell can be set up");
+    let told: Rc<RefCell<Vec<DebuggedModule>>> = Rc::default();
+    let receiver = Rc::clone(&told);
+    let _subscription =
+        debugged.shell.context.update(|app| app.subscribe(&debugged.service, move |_, module: &DebuggedModule, _| receiver.borrow_mut().push(module.clone())));
+    let program = debugged.begin_running(1).expect("the program runs");
+    let load = |path: &str, status: Value| {
+        program.report("module", json!({"reason": "new", "module": {"id": path, "name": "a name", "path": path, "symbolStatus": status}}));
+    };
+
+    // Act
+    load("shop/bin/Shop.App.dll", json!("Symbols not found."));
+    load("shop/bin/Shop.Cart.dll", json!("Symbols loaded."));
+    load("shop/bin/Shop.Price.dll", Value::Null);
+    let were_all_told = debugged.wait_until(|_| told.borrow().len() == 3);
+
+    // Assert
+    assert!(were_all_told, "told: {told:?}");
+    let module = |path: &str, has_symbols, is_program| DebuggedModule { path: PathBuf::from(path), has_symbols, is_program, project_name: "Shop".to_owned() };
+    let expected = [
+        module("shop/bin/Shop.App.dll", Some(false), true),
+        module("shop/bin/Shop.Cart.dll", Some(true), false),
+        module("shop/bin/Shop.Price.dll", None, false),
+    ];
+    assert_eq!(*told.borrow(), expected);
+}
+
+/// Covers OPTDEBUG-022: a warning about the session is in the status bar and a line of its own in the output, and the session goes on.
+#[test]
+fn warn_when_a_program_runs_should_say_it_in_the_status_bar_and_the_output() {
+    // Arrange
+    let debugged = DebuggedShell::new().expect("the shell can be set up");
+    let _program = debugged.begin_running(1).expect("the program runs");
+
+    // Act
+    debugged.command(|service, context| service.warn("Shop has no symbols.".to_owned(), context));
+
+    // Assert
+    assert_eq!(debugged.wait_for_line("Shop has no symbols.").as_deref(), Some("warning"), "output: {:?}", debugged.output());
+    assert_eq!(debugged.shell.context.read(|app| StatusMessage::text(app).to_string()), "Shop has no symbols.");
+    assert_eq!(debugged.phase(), DebugPhase::Running);
 }
 
 /// Covers DEBUGRUN-075 and DEBUGRUN-076: when the debugger refuses what a command asked, the state stays as it was and the user is told.
@@ -821,4 +947,128 @@ fn output_when_the_program_writes_an_error_after_a_question_should_give_it_a_lin
     // Assert
     assert!(question_has_arrived && error_has_arrived, "{:?}", debugged.output());
     assert_eq!(lines_with(&debugged, &["name"]), ["name? ", "no name"]);
+}
+
+/// Returns what the fake debugger tells of an unhandled exception of the type `Shop.EmptyCartException`.
+fn unhandled_exception() -> Value {
+    json!({
+        "breakMode": "unhandled", "description": "An unhandled exception", "exceptionId": "CLR/Shop.EmptyCartException",
+        "details": {
+            "evaluateName": "$exception", "formattedDescription": "**Shop.EmptyCartException**", "fullTypeName": "Shop.EmptyCartException",
+            "message": "the cart is empty", "source": "Shop.App", "stackTrace": "   at Shop.App.Program.Main()", "typeName": "EmptyCartException"
+        },
+    })
+}
+
+/// Covers DEBUGRUN-063, DEBUGRUN-076 and AGENTS.md rule 30: when a program ends after Continue at an unhandled exception, the output says that this exception
+/// ended it, with its type. A 0 is told nowhere, because the debugger says it of every such program; any other code is told beside the exception. The status
+/// bar, which agents read without a permission, says nothing of what the exception was.
+#[test]
+fn session_when_an_unhandled_exception_ends_the_program_should_tell_the_exception_and_no_exit_code_of_zero() {
+    for (told_code, expected_code) in [(0, None), (3, Some(3))] {
+        // Arrange
+        let debugged = DebuggedShell::new().expect("the shell can be set up");
+        debugged.fake_adapter.set_exception(unhandled_exception());
+        let program = debugged.begin_running(4).expect("the program runs");
+        program.pause("exception");
+        let is_told = debugged.wait_for_line("Exception Shop.EmptyCartException").is_some();
+        let resuming = debugged.command(DebugService::resume);
+        let has_run_on = debugged.wait_for_state("running");
+        let line_count = debugged.output().1.len();
+
+        // Act
+        program.exit(told_code);
+        let has_ended = debugged.wait_for_state("stopped");
+
+        // Assert
+        assert_eq!((is_told, resuming, has_run_on, has_ended), (true, Ok(()), true, true), "code {told_code}: {}", debugged.session());
+        let mut last_end = json!({"startNumber": 4, "how": "exited"});
+        if let (Some(code), Some(fields)) = (expected_code, last_end.as_object_mut()) {
+            fields.insert("exitCode".to_owned(), json!(code));
+        }
+        assert_eq!(debugged.session(), json!({"state": "stopped", "lastEnd": last_end}));
+        assert_eq!(debugged.progress(4), Some(DebugProgress::Ended { process_id: Some(PROCESS_ID), exit_code: expected_code }));
+        let lines = debugged.output().1;
+        let ending = lines.get(line_count..).unwrap_or_default();
+        assert!(ending.iter().any(|(line, _)| line.contains("unhandled exception Shop.EmptyCartException")), "code {told_code}: {ending:?}");
+        let tells_code = |text: &str| text.contains(&format!("exit code {told_code}"));
+        assert_eq!(ending.iter().any(|(line, _)| tells_code(line)), expected_code.is_some(), "code {told_code}: {ending:?}");
+        let status = debugged.shell.status();
+        assert_eq!((status.contains("unhandled exception"), tells_code(&status)), (true, expected_code.is_some()), "status: {status}");
+        assert!(!status.contains("EmptyCart"), "status: {status}");
+    }
+}
+
+/// Covers DEBUGRUN-063: what an exception did to one program says nothing of the next one.
+#[test]
+fn session_when_the_one_before_ended_by_an_exception_should_tell_its_own_exit_code() {
+    // Arrange
+    let debugged = DebuggedShell::new().expect("the shell can be set up");
+    debugged.fake_adapter.set_exception(unhandled_exception());
+    let crashing = debugged.begin_running(1).expect("the program runs");
+    crashing.pause("exception");
+    let is_told = debugged.wait_for_line("Exception Shop.EmptyCartException").is_some();
+    debugged.command(DebugService::resume).expect("the program is paused");
+    let has_run_on = debugged.wait_for_state("running");
+    crashing.exit(0);
+    let has_crashed = debugged.wait_for_state("stopped");
+
+    // Act
+    let program = debugged.begin_running(2).expect("the program runs");
+    program.exit(0);
+    let has_ended = debugged.wait_for_state("stopped");
+
+    // Assert
+    assert!(is_told && has_run_on && has_crashed && has_ended, "session: {}", debugged.session());
+    assert_eq!(debugged.session(), json!({"state": "stopped", "lastEnd": {"startNumber": 2, "how": "exited", "exitCode": 0}}));
+}
+
+/// Returns the choice that every exception of the type `type_name` pauses the program where it is thrown.
+fn breaks_at(type_name: &str) -> ExceptionBreaks {
+    ExceptionBreaks { thrown: ExceptionSelection::Only(vec![type_name.to_owned()]), unhandled_by_user: ExceptionSelection::None }
+}
+
+/// Returns what `program` was told about exceptions so far, in order.
+fn told_exceptions(program: &FakeDebuggedProgram) -> Vec<AdapterRequest> {
+    program.requests().into_iter().filter(|request| matches!(request, AdapterRequest::SetExceptionBreakpoints { .. })).collect()
+}
+
+/// Covers DEBUGRUN-065: the exceptions that a feature has told hold for every later session, a change reaches the debugger of the session at once, and the
+/// same choice is not told again.
+#[test]
+fn set_exception_breaks_when_told_before_and_during_a_session_should_reach_the_debugger_of_every_session() {
+    // Arrange
+    let debugged = DebuggedShell::new().expect("the shell can be set up");
+    let set = |type_name: &str| debugged.command(|service, context| service.set_exception_breaks(breaks_at(type_name), context));
+    let request = |type_name: &str| AdapterRequest::set_exception_breakpoints(&breaks_at(type_name));
+    set("System.FormatException");
+
+    // Act
+    let first = debugged.begin_running(1).expect("the program runs");
+    let at_the_start = told_exceptions(&first);
+    set("System.IO.IOException");
+    set("System.IO.IOException");
+    let is_told = first.wait_for_request(|told| told == &request("System.IO.IOException")).is_some();
+    first.exit(0);
+    let has_ended = debugged.wait_for_state("stopped");
+    let second = debugged.begin_running(2).expect("the program runs");
+
+    // Assert
+    assert_eq!(at_the_start, [request("System.FormatException")]);
+    assert_eq!((is_told, has_ended), (true, true));
+    assert_eq!(told_exceptions(&first), [request("System.FormatException"), request("System.IO.IOException")]);
+    assert_eq!(told_exceptions(&second), [request("System.IO.IOException")]);
+}
+
+/// Covers DEBUGRUN-063: while no feature has told any exceptions, the debugger is told nothing about them.
+#[test]
+fn begin_when_no_exceptions_were_told_should_tell_the_debugger_nothing_about_them() {
+    // Arrange
+    let debugged = DebuggedShell::new().expect("the shell can be set up");
+
+    // Act
+    let program = debugged.begin_running(1).expect("the program runs");
+
+    // Assert
+    assert_eq!(told_exceptions(&program), []);
 }

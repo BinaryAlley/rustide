@@ -7,7 +7,7 @@ use rustide_syntax::Classification;
 use rustide_theme::Theme;
 
 use crate::{
-    CellTone, RowExpansion, single_line,
+    CellTone, CheckState, RowExpansion, single_line,
     single_line::{long_line, single_line_of_parts},
     to_color,
 };
@@ -44,6 +44,8 @@ pub struct ListCell {
     is_bold: bool,
     /// How the row is folded, when the cell is that of a row of a tree.
     tree_expansion: Option<RowExpansion>,
+    /// What the check box before the text says, if there is one.
+    check: Option<CheckState>,
     /// The icon before the text, if any.
     leading_icon: Option<&'static str>,
     /// Whether the text stands at the right of its column.
@@ -65,6 +67,7 @@ impl ListCell {
             level: 0,
             is_bold: false,
             tree_expansion: None,
+            check: None,
             leading_icon: None,
             is_aligned_right: false,
             tone: CellTone::Usual,
@@ -152,6 +155,14 @@ impl ListCell {
     #[must_use]
     pub const fn in_tree(mut self, expansion: RowExpansion) -> Self {
         self.tree_expansion = Some(expansion);
+        self
+    }
+
+    /// Returns the cell with a check box before its text, behind the arrow of a row of a tree and before an icon. A click on the box is told as
+    /// [`crate::ColumnListEvent::CheckClicked`] and selects nothing. The list changes nothing itself: the owner does, and draws the list again.
+    #[must_use]
+    pub const fn with_check(mut self, check: CheckState) -> Self {
+        self.check = Some(check);
         self
     }
 
@@ -250,6 +261,11 @@ impl ListCell {
     /// or a text with an icon before it.
     pub(crate) const fn is_indented_as_a_whole(&self) -> bool {
         self.tree_expansion.is_some() || self.leading_icon.is_some() || self.is_across_the_columns()
+    }
+
+    /// Returns what the check box before the text says.
+    pub(crate) const fn check(&self) -> Option<CheckState> {
+        self.check
     }
 
     /// Returns the name of the icon before the text.

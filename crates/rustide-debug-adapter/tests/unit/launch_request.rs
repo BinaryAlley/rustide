@@ -47,6 +47,39 @@ fn deserialize_when_json_has_an_unknown_field_should_fail() {
     assert!(error.to_string().contains("console"), "unexpected error: {error}");
 }
 
+/// Covers OPTDEBUG-022: the file with the program's own code, for each way in which a program is started.
+#[test]
+fn module_name_when_called_should_return_the_file_with_the_code_of_the_program() {
+    // Arrange
+    let cases: [(&str, &[&str], Option<&str>); 7] = [
+        ("C:\\shop\\Shop.App.exe", &["other.dll"], Some("Shop.App.dll")),
+        ("/shop/Shop.App", &[], Some("Shop.App.dll")),
+        ("/shop/Shop.App.dll", &["--verbose"], Some("Shop.App.dll")),
+        ("C:\\tools\\dotnet.exe", &["exec", "C:\\shop\\Shop.App.dll", "other.dll"], Some("Shop.App.dll")),
+        ("dotnet", &["run"], None),
+        ("\u{e9}", &[], Some("\u{e9}.dll")),
+        ("", &[], Some(".dll")),
+    ];
+
+    for (program, arguments, expected) in cases {
+        let request = LaunchRequest {
+            program: program.to_owned(),
+            arguments: arguments.iter().map(|argument| (*argument).to_owned()).collect(),
+            working_directory: String::new(),
+            environment: BTreeMap::new(),
+            should_stop_at_entry: false,
+            is_limited_to_user_code: true,
+            should_step_over_properties: true,
+        };
+
+        // Act
+        let name = request.module_name();
+
+        // Assert
+        assert_eq!(name.as_deref(), expected, "program: {program}");
+    }
+}
+
 proptest! {
     #[test]
     fn deserialize_when_given_serialized_request_should_return_the_same_request(

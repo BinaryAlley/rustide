@@ -6,7 +6,7 @@ use gpui::{Context, Entity, Focusable, Render};
 use rustide_editor::{StructureProvider, TextMarks, ZoomLevel};
 use rustide_text::{Bias, ByteOffset, TextSnapshot, TextVersion};
 
-use crate::{CornerBox, ScrollPlace, TextMarkKind, TextSurfaceFocus, TypingReceiver};
+use crate::{CornerBox, MarkWords, ScrollPlace, TextMarkKind, TextSurfaceFocus, TypingReceiver};
 
 /// A view that shows a text which features can mark, select in and put a box over, such as the text editor.
 ///
@@ -21,7 +21,8 @@ use crate::{CornerBox, ScrollPlace, TextMarkKind, TextSurfaceFocus, TypingReceiv
 /// - Marks move with edits at once and by themselves. The feature replaces them when it has newer ones, and need not hurry.
 /// - Marks of a version that the text does not know are not drawn, and a view that begins with a new text takes all marks away.
 /// - What a mark looks like is all in its kind ([`TextMarkKind`]). Every view draws the fill and the border. The color of the text over a mark and the icon in
-///   the margin are drawn by the text editor; a view that colors no text or has no such margin, such as the Output window, leaves them out.
+///   the margin are drawn by the text editor; a view that colors no text or has no such margin, such as the Output window, leaves them out. So it is with the
+///   words that a feature gives its marks ([`Self::set_mark_words`]).
 /// - Only marks in view are looked up for drawing. Those of the scroll bar are worked out again only when the marks, the text, the collapsed regions or the
 ///   height change, in a time that grows with the height of the bar and not with the number of marks. For that, after an edit that deleted or replaced very
 ///   many marks one by one, the bar may leave some of the others out until there are newer ones ([`TextMarks::first_from`]).
@@ -93,6 +94,11 @@ pub trait TextSurface: Render + Focusable {
 
     /// Shows `marks` as those of `kind`, in place of the ones before; `None` takes them away. This costs the same however many there are.
     fn set_marks(&mut self, kind: &'static TextMarkKind, marks: Option<TextMarks>, context: &mut Context<'_, Self>);
+
+    /// Shows `words` with the marks that `kind` has now, in place of the ones before; `None` takes them away, and so does taking the marks away. The words are
+    /// no part of the text: they move and widen nothing, cannot be selected, and go with their marks after an edit. A line that is collapsed shows none. Only
+    /// marks in view are looked up for them, and nothing while no kind has words. A view that draws no words leaves them out (DEBUGRUN-042, DEBUGRUN-047).
+    fn set_mark_words(&mut self, _kind: &'static TextMarkKind, _words: Option<MarkWords>, _context: &mut Context<'_, Self>) {}
 
     /// Draws the part of the text that a search is limited to (QUICKFIND-034, QUICKFIND-038) as `area`, in place of the one before; `None` takes it away. It
     /// moves with edits as marks do. Every line of it has a rectangle with a border, below the selection and all marks, and it has nothing in the scroll bar. A

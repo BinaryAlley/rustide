@@ -1,7 +1,47 @@
-//! The [`FolderWatchError`] and [`DownloadError`] types.
+//! The [`FolderWatchError`], [`DownloadError`] and [`DesktopEntryError`] types.
 
-use std::path::PathBuf;
+use std::{io, path::PathBuf};
 
+/// Why Rustide is not added to the application menu of a Linux desktop, or not taken away from it. The messages name no path, because the status bar shows
+/// them, which agents read.
+#[derive(Debug, thiserror::Error)]
+pub enum DesktopEntryError {
+    /// Root runs Rustide.
+    #[error("Rustide writes nothing there for root")]
+    Superuser,
+    /// The system brings an entry for all users.
+    #[error("the system has an entry for Rustide already")]
+    SystemHasOne {
+        /// That entry.
+        path: PathBuf,
+    },
+    /// Something that Rustide did not write has the name of the entry.
+    #[error("an entry that Rustide did not write is there")]
+    NotRustides {
+        /// That entry.
+        path: PathBuf,
+    },
+    /// A desktop cannot start the program at its path.
+    #[error("a desktop cannot start Rustide where it is")]
+    UnusableProgram {
+        /// The path of the program.
+        path: PathBuf,
+    },
+    /// The icons are not where they belong.
+    #[error("the icons of Rustide are missing")]
+    NoIcons {
+        /// The folder that they belong in.
+        path: PathBuf,
+    },
+    /// A file could not be read, written or deleted.
+    #[error("{source}")]
+    Failed {
+        /// The file or folder.
+        path: PathBuf,
+        /// What the operating system reported.
+        source: io::Error,
+    },
+}
 /// Why a resource could not be downloaded from a web address.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum DownloadError {

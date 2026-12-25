@@ -2,11 +2,12 @@
 
 use std::{mem, ops::Range};
 
+use gpui::SharedString;
 use rustide_editor::TextMarks;
 use rustide_text::{ByteOffset, LineIndex};
 use rustide_theme::{ThemeColor, ThemeColors};
 
-use crate::{MarkTrack, MarkedText, ShownLine, TextMarkKind, scroll_bar_marks::ScrollBarMarks};
+use crate::{MarkTrack, MarkWords, MarkedText, ShownLine, TextMarkKind, scroll_bar_marks::ScrollBarMarks};
 
 /// What features have put on the text of a [`crate::TextSurface`]: the marks (QUICKFIND-014), where those of the scroll bar are, and the area that a search is
 /// limited to (QUICKFIND-038). The surface keeps one of these, hands on what features set, and asks for the columns to draw in the lines in view.
@@ -14,6 +15,8 @@ use crate::{MarkTrack, MarkedText, ShownLine, TextMarkKind, scroll_bar_marks::Sc
 pub struct SurfaceMarks {
     /// The marks of each kind that has some, in the order in which they are drawn.
     kinds: Vec<(&'static TextMarkKind, TextMarks)>,
+    /// The words of the kinds that have some, by the kind's name. Each of these kinds has marks.
+    words: Vec<(&'static str, MarkWords)>,
     /// Where the marks in the scroll bar are; `None` after the marks have changed.
     scroll_bar: Option<ScrollBarMarks>,
     /// Where they are in the scroll bar of the other view of the text, while two views take turns ([`Self::exchange_scroll_bars`]).
@@ -49,9 +52,20 @@ impl SurfaceMarks {
         if let Some(added) = marks {
             let place = self.kinds.partition_point(|(known, _)| known.order <= kind.order);
             self.kinds.insert(place, (kind, added));
+        } else {
+            self.set_words(kind, None);
         }
         self.scroll_bar = None;
         self.other_scroll_bar = None;
+    }
+
+    /// Gives the marks that `kind` has now, and those that take their place, the words `words`, in place of the ones before, or takes these away. A kind
+    /// without marks gets none.
+    pub fn set_words(&mut self, kind: &'static TextMarkKind, words: Option<MarkWords>) {
+        self.words.retain(|(known, _)| *known != kind.id);
+        if let Some(added) = words.filter(|_| self.kinds.iter().any(|(known, _)| known.id == kind.id)) {
+            self.words.push((kind.id, added));
+        }
     }
 
     /// Makes `area` the part of the text that a search is limited to, or none.
@@ -141,6 +155,31 @@ impl SurfaceMarks {
             icons.extend(begun.map(|(icon, ..)| (row, *icon)));
         }
         icons
+    }
+
+    /// Returns the words ([`MarkWords::after_line`]) for behind each of `lines` of `text` in which a mark of a kind with some ends, with what tells the
+    /// line. While no kind with marks has any, `lines` are not looked at.
+    pub fn words_after_lines<Row: Copy>(&self, text: &impl MarkedText, lines: impl IntoIterator<Item = (Row, LineIndex)>) -> Vec<(Row, SharedString)> {
+        let words_of = |kind: &TextMarkKind| self.words.iter().find(|(id, _)| *id == kind.id).and_then(|(_, words)| words.after_line.clone());
+        let with_words: Vec<_> = self.known_kinds(text).filter_map(|(kind, marks)| Some((words_of(kind)?, marks, text.map_from(marks)))).collect();
+        if with_words.is_empty() {
+            return Vec::new();
+        }
+        let snapshot = text.snapshot();
+        let mut told = Vec::new();
+        for (row, line) in lines {
+            let (Some(start), Some(end)) = (snapshot.line_start(line), snapshot.line_end(line)) else { continue };
+            let is_end_here = |mark: &Range<ByteOffset>| (start..=end).contains(&mark.end);
+            let ended = with_words.iter().filter(|(_, marks, map)| marks.touching(start..end, map).iter().any(is_end_here));
+            told.extend(ended.map(|(words, ..)| (row, words.clone())));
+        }
+        told
+    }
+
+    /// Returns the tooltip ([`MarkWords::icon_tooltip`]) of the margin icon `icon`, as [`Self::margin_icons`] tells it.
+    pub fn icon_tooltip(&self, icon: &str) -> Option<SharedString> {
+        let mut with_icon = self.kinds.iter().rev().filter(|(kind, _)| kind.margin_icon == Some(icon));
+        with_icon.find_map(|(kind, _)| self.words.iter().find(|(id, _)| *id == kind.id)?.1.icon_tooltip.clone())
     }
 
     /// Brings the places of the marks in the scroll bar up to date, which are in `track`.

@@ -5,7 +5,6 @@ Solution Explorer, Error List or Output are used as they are and are not listed.
 
 | Our name | What it is |
 | --- | --- |
-| Database Object Explorer | The tool window that browses database servers and their objects. |
 | Reference hints | The small line above a type or member that says how often it is used. |
 | Completion list | The list of suggestions that appears in the text editor while typing code, with its description box and filter bar. |
 | Repeated Edit Suggestions | The submenu and feature that notice an edit the user repeats and offer it at the other places. |
