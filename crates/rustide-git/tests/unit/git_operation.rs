@@ -4,7 +4,7 @@ use std::path::Path;
 
 use rustide_workspace::{AgentChange, EvaluationCause, EvaluationGate, EvaluationWork};
 
-use crate::{BranchReference, GitOperation, RepositoryPath};
+use crate::{BranchReference, CommitScope, GitOperation, RepositoryPath, ResetMode};
 
 #[test]
 fn full_name_when_called_should_tell_branches_from_tags_and_commits() {
@@ -63,6 +63,29 @@ fn from_kind_and_name_when_kind_is_unknown_should_return_none() {
 
     // Assert
     assert_eq!(result, None);
+}
+
+/// Covers DIAG-016: an operation that writes files can change them, and so can the user's hooks at a commit. What only moves the branch or the index cannot.
+#[test]
+fn can_change_files_when_called_should_count_commits_and_leave_out_what_only_moves_the_branch() {
+    // Arrange
+    let reset = |mode| GitOperation::ResetBranch { commit: "abc123".to_owned(), mode };
+    let cases = [
+        (GitOperation::CheckoutBranch { branch: "topic".to_owned() }, true),
+        (GitOperation::Commit { message: "message".to_owned(), scope: CommitScope::Staged }, true),
+        (reset(ResetMode::DeleteChanges), true),
+        (reset(ResetMode::KeepChanges), false),
+        (GitOperation::Stage { paths: Vec::new() }, false),
+        (GitOperation::Fetch { remote: "origin".to_owned() }, false),
+    ];
+
+    for (operation, expected) in cases {
+        // Act
+        let can_change = operation.can_change_files(Path::new("work"));
+
+        // Assert
+        assert_eq!(can_change, expected, "case: {operation:?}");
+    }
 }
 
 /// Covers MCPOPTIONS-061: an operation that changes files of the work tree counts for the project files among them, for every file when nobody knows which ones

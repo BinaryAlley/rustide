@@ -567,6 +567,14 @@ impl GitOperation {
         }
     }
 
+    /// Returns whether files of the work tree below `top_folder` can be other ones after the operation, by itself or by the user's hooks, which may write files
+    /// before a commit (DIAG-016).
+    pub(crate) fn can_change_files(&self, top_folder: &Path) -> bool {
+        let runs_commit_hooks = matches!(self, Self::Commit { .. } | Self::Amend { .. } | Self::AmendMessage { .. } | Self::CommitAndPush { .. });
+        let only_moves_branch = matches!(self, Self::ResetBranch { mode: ResetMode::KeepChanges, .. } | Self::UndoBranchChange { .. });
+        runs_commit_hooks || (!only_moves_branch && self.work_tree_change(top_folder).is_some())
+    }
+
     /// Returns whether the operation can replace files of the working folder, so that open documents have to follow what changes (GITBRANCH-024).
     pub(crate) const fn changes_worktree(&self) -> bool {
         matches!(

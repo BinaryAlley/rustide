@@ -23,6 +23,7 @@ mod branch_reading;
 mod branches_data;
 mod change_marks;
 mod changed_file;
+mod changed_file_telling;
 mod changes_commands;
 mod changes_filter;
 mod changes_model;
@@ -99,6 +100,8 @@ mod solution_explorer_status;
 mod stash;
 mod stash_details;
 mod stash_questions;
+mod untold_operations;
+mod work_tree_before;
 
 #[cfg(any(test, feature = "fixtures"))]
 #[path = "../tests/fixtures/fixtures.rs"]

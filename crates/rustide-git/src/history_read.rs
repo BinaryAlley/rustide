@@ -251,6 +251,18 @@ pub(crate) fn count_commits_on_no_branch(program: &GitProgram, top_folder: &Path
     parse_count(&output)
 }
 
+/// Reads the files in which the commit `before` and the one that is checked out differ, or all files of the latter without one (DIAG-016). Git compares the ids
+/// of folders and files, so what is the same costs nothing, and what is in a file is never read. What another repository inside this one has checked out is
+/// left out.
+pub(crate) fn read_files_changed_since(program: &GitProgram, top_folder: &Path, before: Option<&str>) -> Result<Vec<RepositoryPath>, String> {
+    let output = match before {
+        Some(commit) if commit.is_empty() || commit.starts_with('-') => return Err(format!("{commit} is not a commit.")),
+        Some(commit) => run(program, top_folder, &["diff-tree", "-r", "-z", "--name-only", "--no-renames", "--ignore-submodules=all", commit, "HEAD"])?,
+        None => run(program, top_folder, &["ls-tree", "-r", "-z", "--name-only", "--full-tree", "HEAD"])?,
+    };
+    Ok(output.split(|byte| *byte == 0).filter(|path| !path.is_empty()).map(|path| RepositoryPath::from_bytes(path.to_vec())).collect())
+}
+
 /// Parses the number that `git rev-list --count` printed.
 fn parse_count(output: &[u8]) -> Result<u64, String> {
     let text = String::from_utf8_lossy(output);

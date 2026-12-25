@@ -80,6 +80,16 @@ pub trait RepositoryReader: fmt::Debug + Send + Sync {
     fn count_commits_on_no_branch(&self, _top_folder: &Path) -> Result<u64, String> {
         Ok(0)
     }
+
+    /// Reads the files in which the commit `before` and the one that is checked out now differ, blocking, or all files of the latter when there was no commit
+    /// before (DIAG-016). A renamed file has two names.
+    ///
+    /// # Errors
+    ///
+    /// Returns what Git said when it could not compare them, in a sentence.
+    fn read_files_changed_since(&self, _top_folder: &Path, _before: Option<&str>) -> Result<Vec<RepositoryPath>, String> {
+        Err("This reader cannot compare the files of two commits.".to_owned())
+    }
 }
 
 /// A read that was started. Dropping it ends the read, because nobody wants its result any more.

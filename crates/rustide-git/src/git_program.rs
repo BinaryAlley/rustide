@@ -279,4 +279,8 @@ impl RepositoryReader for GitProgram {
     fn count_commits_on_no_branch(&self, top_folder: &Path) -> Result<u64, String> {
         history_read::count_commits_on_no_branch(self, top_folder)
     }
+
+    fn read_files_changed_since(&self, top_folder: &Path, before: Option<&str>) -> Result<Vec<RepositoryPath>, String> {
+        history_read::read_files_changed_since(self, top_folder, before)
+    }
 }

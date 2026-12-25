@@ -10,15 +10,15 @@ use std::{
 };
 
 use async_channel::{Receiver, Sender};
-use gpui::{App, AppContext as _, AsyncApp, Context, Entity, Image, SharedString, Subscription, Task, WeakEntity};
+use gpui::{App, AppContext as _, AsyncApp, BackgroundExecutor, Context, Entity, Image, SharedString, Subscription, Task, WeakEntity};
 use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandOrigin, CommandParameter, ParameterKind, PermissionNeed};
 use rustide_platform::{FolderDepth, FolderWatch, FolderWatchEvents};
 use rustide_user_interface::{
     AgentPermissions, BackgroundDrop, CHANGE_CLOSED_FILES, ClosedFolder, ClosedFolders, CommandAgentNeeds, CommandDispatcher, CommandHandler, CommandRunCheck,
-    DocumentEntry, DocumentWell, Evaluations, ExitWork, FileAccess, GIT_FOLDER_REFUSAL, MaybeStartingCommandHandler, OutputService, Question, QuestionId,
-    QuestionService, RUN_PROGRAMS, RecentSolutions, RenamedFiles, SaveProblem, SavePurpose, SavedDocuments, Setting, SettingsRegistry, SolutionService,
-    StatePart, StateRegistry, StatusMessage, ToolbarButtonBounds, agent_refusal, drop_in_background, follow_changed_files, refresh_main_window_overlays,
-    register_exit_work, save_documents,
+    DocumentEntry, DocumentWell, Evaluations, ExitWork, FileAccess, GIT_FOLDER_REFUSAL, LanguageHost, MaybeStartingCommandHandler, OutputService, Question,
+    QuestionId, QuestionService, RUN_PROGRAMS, RecentSolutions, RenamedFiles, SaveProblem, SavePurpose, SavedDocuments, Setting, SettingsRegistry,
+    SolutionService, StatePart, StateRegistry, StatusMessage, ToolbarButtonBounds, agent_refusal, drop_in_background, follow_changed_files,
+    refresh_main_window_overlays, register_exit_work, save_documents,
 };
 use rustide_workspace::{AgentWriting, OutputEntry, OutputText};
 use serde_json::{Value, json};
@@ -26,7 +26,7 @@ use serde_json::{Value, json};
 use crate::{
     ALLOW_FORCE_PUSH, ASK_BEFORE_USING_UNSAVED_FILES, COMMIT_ALL_INCLUDES_NEW_FILES, ChangeKind, ChangeSection, CommitFile, CommitScope,
     DOWNLOAD_AUTHOR_IMAGES, FailureReason, GitOperation, GitServiceOptions, OngoingOperationKind, OperationOutcome, OperationProgress, OperationReport,
-    OperationRunner, RepositoryPath, RepositoryReader, RepositoryReading, RepositorySnapshot, ResetMode, SHOW_TOOLBAR_FETCH, SHOW_TOOLBAR_PULL,
+    OperationRunner, RepositoryPath, RepositoryReader, RepositoryReading, RepositorySnapshot, ResetMode, RunningRead, SHOW_TOOLBAR_FETCH, SHOW_TOOLBAR_PULL,
     SHOW_TOOLBAR_PUSH, SHOW_TOOLBAR_SYNC, Stash, StashKind, StashReapply, SwitchKind,
     agent_operations::{AgentClaim, AgentLookUp},
     author_image_downloader::AuthorImageDownloader,
@@ -40,6 +40,7 @@ use crate::{
     branch_question::{CANCEL_ANSWER as BRANCH_CANCEL_ANSWER, DELETE_ANSWER, DeleteFacts, LeavingCommitsFacts, NoBranchCount, delete_question},
     branches_data::BranchesData,
     change_marks,
+    changed_file_telling::{ChangedFileTelling, ToldFiles},
     changes_commands::{MANAGE_REMOTES, OPEN_IN_BROWSER, STAGE_RENAME},
     changes_questions::{
         AMEND_ANSWER, AmendFacts, CANCEL_ANSWER, STAGE_ANYWAY_ANSWER, StageMarkersFacts, UNDO_ANSWER, UndoFacts, amend_question, register_change_questions,
@@ -82,6 +83,8 @@ use crate::{
         BranchQuestionFacts, DROP_ALL_ANSWER, DROP_ANSWER, DropAllFacts, DropFacts, MERGE_ANSWER, REBASE_ANSWER, STASH_AND_LEAVE_ANSWER,
         STASH_AND_REAPPLY_ANSWER, SwitchFacts, drop_all_question, drop_question, merge_question, rebase_question, register_stash_questions, switch_question,
     },
+    untold_operations::UntoldOperations,
+    work_tree_before::WorkTreeBefore,
 };
 
 /// The command that ticks or unticks a button beside the branch box (GITREMOTE-002).
@@ -171,6 +174,8 @@ pub struct GitService {
     pub(crate) operation_runner: Option<Arc<dyn OperationRunner>>,
     /// The operations.
     operations: OperationList,
+    /// The operations whose changed files the language host has not heard of yet (DIAG-016).
+    untold_operations: UntoldOperations,
     /// How many operations start once the documents are saved that the user wanted to save for them.
     prepared_count: usize,
     /// Closes when the look-up that began last is over and what came after it was done, so that the next one goes on in its order (GITBASE-085).
@@ -524,6 +529,18 @@ pub(crate) struct AnsweredConfirmation {
     answer: &'static str,
 }
 
+/// What was found out from a read of the repository, away from the user interface thread.
+struct EndedRead {
+    /// The folders with the repository's own data.
+    data_folders: Vec<ClosedFolder>,
+    /// The state, or nothing when it is the same as before.
+    state: BackgroundDrop<Option<RepositoryState>>,
+    /// The commits on no branch.
+    no_branch: CountedNoBranch,
+    /// The files that the language host was told of, after operations that can have changed some.
+    told: Option<ToldFiles>,
+}
+
 /// An operation whose turn has come.
 struct OperationTurn {
     /// Its number.
@@ -714,6 +731,7 @@ impl GitService {
             documents: documents.clone(),
             operation_runner,
             operations: OperationList::default(),
+            untold_operations: UntoldOperations::default(),
             prepared_count: 0,
             last_look_up: None,
             question: None,
@@ -1764,7 +1782,10 @@ impl GitService {
 
     /// Starts reading the repository of the open solution, or the repository the user chose (GITBAR-013), if any. All changes up to now are read with it.
     fn start_read(&mut self, context: &mut Context<'_, Self>) {
-        let Some(folder) = self.read_folder() else { return };
+        let Some(folder) = self.read_folder() else {
+            drop_in_background(self.untold_operations.take_ended(), context);
+            return;
+        };
         self.is_refresh_wanted = false;
         self.changes = None;
         self.pause = None;
@@ -1786,22 +1807,16 @@ impl GitService {
             }
         }));
         let running = self.reader.start_read(&folder);
-        let known = Arc::clone(&self.state);
-        let counting_reader = Arc::clone(&self.reader);
         let executor = context.background_executor().clone();
         let started = executor.now();
         let read_rename_epoch = self.rename_epoch;
-        let read = context.background_spawn(async move {
-            let reading = running.result.recv().await.ok();
-            // Naming the whole value here keeps what ends the read until the result is there.
-            drop(running);
-            let data_folders = reading.as_ref().map_or_else(Vec::new, closed_folders);
-            let no_branch = count_no_branch(counting_reader.as_ref(), reading.as_ref());
-            (data_folders, BackgroundDrop::new(known.after_read(reading), executor), no_branch)
-        });
+        let read = context.background_spawn(end_read(running, Arc::clone(&self.state), Arc::clone(&self.reader), self.start_telling(context), executor));
         self.read = Some(context.spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
-            let (data_folders, mut state, no_branch) = read.await;
+            let EndedRead { data_folders, mut state, no_branch, told } = read.await;
             let finished = service.update(task_context, |this, update_context| {
+                if let Some(ToldFiles { numbers, paths }) = told {
+                    drop_in_background(this.untold_operations.take_told(&numbers, &paths), update_context);
+                }
                 for data_folder in data_folders {
                     ClosedFolders::close(update_context, data_folder);
                 }
@@ -1812,6 +1827,16 @@ impl GitService {
             }
         }));
         context.notify();
+    }
+
+    /// Begins to find the files that the operations have changed that have ended since the last read, for the language host, if there is one (DIAG-016).
+    fn start_telling(&self, context: &Context<'_, Self>) -> Option<ChangedFileTelling> {
+        let ended = self.untold_operations.ended();
+        if ended.is_empty() {
+            return None;
+        }
+        let client = LanguageHost::client(context)?;
+        Some(ChangedFileTelling::start(client, &self.reader, ended, context.background_executor()))
     }
 
     /// Takes over the result of the read that was started at `started`, when the last rename report had the epoch `read_rename_epoch`: `state`, or nothing
@@ -3141,7 +3166,18 @@ impl GitService {
             }
             return;
         }
-        let Ok(running) = service.update(context, |this, update_context| this.run_operation(turn, update_context)) else { return };
+        let Ok(looking) = service.update(context, |this, update_context| this.look_before(&turn, update_context)) else { return };
+        let before = match looking {
+            Some(looking) => Some(looking.await),
+            None => None,
+        };
+        let running = service.update(context, |this, update_context| {
+            if let Some(before) = before {
+                this.untold_operations.start(number, before);
+            }
+            this.run_operation(turn, update_context)
+        });
+        let Ok(running) = running else { return };
         let outcome = match running {
             Some(outcome) => outcome.recv().await.ok(),
             None => None,
@@ -3150,6 +3186,16 @@ impl GitService {
         if service.update(context, |this, update_context| this.finish_operation(outcome, update_context)).is_err() {
             tracing::debug!("an operation ended after the Git service was gone");
         }
+    }
+
+    /// Looks in the background at the files that the operation of `turn` can change, when there is a language host that has to hear of them (DIAG-016).
+    fn look_before(&self, turn: &OperationTurn, context: &Context<'_, Self>) -> Option<Task<WorkTreeBefore>> {
+        let is_shown = self.state.snapshot().is_some_and(|snapshot| snapshot.top_folder == turn.top_folder);
+        if !is_shown || !turn.operation.can_change_files(&turn.top_folder) || LanguageHost::client(context).is_none() {
+            return None;
+        }
+        let state = Arc::clone(&self.state);
+        Some(context.background_spawn(async move { WorkTreeBefore::look(state) }))
     }
 
     /// Has the operation of `turn` done, and returns where its outcome arrives.
@@ -3307,6 +3353,9 @@ impl GitService {
                     | OperationOutcome::Failed { reason: FailureReason::AfterCommit, .. }
             )
         );
+        if let Some(running) = self.operations.running() {
+            self.untold_operations.end(running.number);
+        }
         let started = self.operations.end(outcome);
         if let Some(started) = started.as_ref().filter(|started| started.is_from_dialog)
             && self.is_current_repository(&started.top_folder)
@@ -3324,6 +3373,7 @@ impl GitService {
         self.go_on_after_operation(context);
         if self.refresh(context).is_err() {
             // There is no solution whose repository could be read.
+            drop_in_background(self.untold_operations.take_ended(), context);
             self.take_over_operations(true, context);
         }
     }
@@ -4089,6 +4139,32 @@ fn success_message_of(operation: &GitOperation, snapshot: &RepositorySnapshot) -
         | GitOperation::AmendMessage { .. }
         | GitOperation::UndoBranchChange { .. } => None,
     }
+}
+
+/// Waits for the result of `running` and finds out everything that takes long from it, where `known` is the state before. The language host hears of the files
+/// that operations have changed before the result is there (DIAG-016).
+async fn end_read(
+    running: RunningRead,
+    known: Arc<RepositoryState>,
+    reader: Arc<dyn RepositoryReader>,
+    telling: Option<ChangedFileTelling>,
+    executor: BackgroundExecutor,
+) -> EndedRead {
+    let reading = running.result.recv().await.ok();
+    // Naming the whole value here keeps what ends the read until the result is there.
+    drop(running);
+    let data_folders = reading.as_ref().map_or_else(Vec::new, closed_folders);
+    let no_branch = count_no_branch(reader.as_ref(), reading.as_ref());
+    let has_reading = reading.is_some();
+    let state = known.after_read(reading);
+    let told = match telling {
+        Some(telling) => {
+            let after = has_reading.then(|| state.as_ref().unwrap_or(&known).snapshot()).flatten();
+            Some(telling.finish(after).await)
+        }
+        None => None,
+    };
+    EndedRead { data_folders, state: BackgroundDrop::new(state, executor), no_branch, told }
 }
 
 /// Returns what the read `reading` counted of the commits that the checked-out commit has on no branch and no branch of the server (GITBRANCH-033).
