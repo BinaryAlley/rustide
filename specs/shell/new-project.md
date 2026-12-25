@@ -45,7 +45,17 @@ of this project). Labels in quotes are the observed ones. The examples use a sol
 - **NEWPROJ-011** (stage 1) — **Which kinds are offered**: those of the .NET SDK that Rustide uses for the solution, as `dotnet new list` names them,
   with those the user has installed there; only kinds of projects, not of single files or solutions (decision). Rustide keeps
   no list of its own. For the usual kinds it has an icon and one sentence of its own; any other kind shows its name, the
-  author's description when it has one, and a general icon (decision).
+  author's description when it has one, and a general icon (decision). A kind that says itself that it cannot be used here, for example
+  on this operating system, is left out, as `dotnet new list` does. Names and descriptions are in English, as all of Rustide is,
+  whatever the language of the system (decision, 2026-12-26).
+- **NEWPROJ-057** (stage 1) — **Which SDK** (decision, 2026-12-26): for the open solution the one that its folder chooses, by a
+  `global.json` there or above; for a new one the one that the remembered location chooses (NEWPROJ-030). The project is always
+  created with the SDK that the folder it goes to chooses. If the user picks a location where that is another one, and it does not
+  offer the kind or a chosen option, "Create" fails as NEWPROJ-045 says and names the SDK and the `global.json`.
+- **NEWPROJ-058** (stage 1) — **One row for each kind and language**, also when several versions of .NET offer it: each version of the SDK
+  brings its own edition of the kind, and the framework chosen on the third page decides which edition is used (decision, 2026-12-26).
+- **NEWPROJ-059** (stage 2) — The kinds that come with optional parts of the SDK (workloads, such as those for phones) are offered too. Until
+  then they are missing (decision, 2026-12-26).
 - **NEWPROJ-012** (stage 1) — **A row** (observed) has an icon at the left, the name, below it the description, which wraps to a second line when
   it is long, and below that a line of small labels: the language, the platforms and the types of project. The name is not
   bold. A kind that exists in several languages has one row for each, with the language in the icon and as the first label.
@@ -77,7 +87,8 @@ of this project). Labels in quotes are the observed ones. The examples use a sol
   (tooltip "Browse") for choosing a folder; "Solution"; "Solution name"; the check box "Place solution and project in the same
   directory"; and a line that says in which folder the project will be created.
 - **NEWPROJ-021** (stage 1) — **The project name** has the focus and is selected, so typing replaces it. It is at first the short name of the kind with
-  the lowest number whose folder does not exist yet: `ConsoleApp1`, `ClassLibrary1` (observed for 1; the counting is inferred).
+  the lowest number whose folder does not exist yet: `ConsoleApp1`, `ClassLibrary1` (observed for 1; the counting is inferred). The short
+  name is the one that the kind itself suggests, without a number at its end; a kind that suggests none gets `Project1` (decision).
 - **NEWPROJ-022** (stage 1) — **The solution name follows the project name** with every key, until the user types into it. From then on it stays as
   typed when the project name changes. Checking and unchecking the box for the same directory makes it follow again (observed).
 - **NEWPROJ-023** (stage 1) — **The folders** (observed):
@@ -121,14 +132,20 @@ of this project). Labels in quotes are the observed ones. The examples use a sol
 - **NEWPROJ-035** (stage 1) — **Parts** (observed). The heading is "Additional information", then the kind and its labels as on the second page, then the options,
   one below the other. The first is "Framework", a drop-down list. A round blue "i" beside an option has a tooltip that says
   what it does. A kind without any option skips the page, and the second page has "Create" (inferred).
-- **NEWPROJ-036** (stage 1) — **Frameworks**: the versions that the installed SDKs can build and the kind allows, oldest first, with a remark behind a version
-  that is no longer supported. A console program offered the two .NET versions, a library also two versions of .NET Standard
-  in front of them (observed). At first the framework chosen last is selected, else the newest (the first is inferred, the second
+- **NEWPROJ-036** (stage 1) — **Frameworks**: the versions that the kind offers in all its editions (NEWPROJ-058), oldest first, .NET Standard in front.
+  An SDK brings the edition of its own version only, so an older .NET is there when an SDK of that version is installed too. A
+  console program offered the two .NET versions, a library also two versions of .NET Standard
+  in front of them (observed). The product puts a remark behind a version that is no longer supported; Rustide leaves it out, because
+  the kinds do not say it, and the build warns of such a version by itself (decision, 2026-12-26). At first the framework chosen last is selected, else the newest (the first is inferred, the second
   observed: the newest one was selected).
 - **NEWPROJ-037** (stage 1) — **Other options** are those that the kind itself declares to `dotnet new`: a choice is a list, a yes or no is a check box
   (decision). For a console program the product showed (observed): container support with the container's system and way of
   building, both disabled while it is off; "Do not use top-level statements"; and "Enable native AOT publish". Rustide leaves the
   options for containers out (decision). The value chosen last for an option is used the next time (inferred).
+  Further (decisions, 2026-12-26): an option has the name that the kind gives it for display, else its name for `dotnet new`. One that depends on
+  another is disabled while it has no effect. An option for a text or a number is not shown, because these are ports, addresses and
+  the like with a value that works; only when the kind demands one, it is there as a box that has to be filled in. The option not to
+  restore the packages is never shown.
 - **NEWPROJ-038** (stage 1) — **Back** keeps everything that was typed and chosen, on every page, also the search (observed for the search, the names and
   the location). Choosing another kind keeps the names only when the user has typed them (decision).
 
@@ -147,12 +164,16 @@ of this project). Labels in quotes are the observed ones. The examples use a sol
   the tree and selected, and its main code file is open with the caret at its start. The first project of a new solution is
   the startup project; adding another does not change that,
   opens its code file as well and leaves the open documents open.
-- **NEWPROJ-044** (stage 1) — **The solution file of an open solution** is written with Save All, not earlier (on closing and before a build as well, inferred): right after adding, the project
-  was on the disk and not yet in the solution file (observed), as for the other changes of a solution (FILEOP-162). If the
-  user then closes without saving, the project's folder stays (inferred).
+- **NEWPROJ-044** (stage 1) — **The solution file of an open solution** is written at once, as FILEOP-162 says for every change of it (decision, 2026-12-26;
+  the product writes it only with Save All: right after adding, the project was on the disk and not yet in the solution file,
+  observed). Everything else in it stays byte for byte (FILEOP-090), and in the older format the project gets an entry for each
+  configuration and platform of the solution. If the file has unsaved edits or cannot be written, FILEOP-094 and FILEOP-095 hold,
+  before anything is created.
 - **NEWPROJ-045** (stage 1) — **When it fails** — the SDK says no, a folder cannot be written — a message in our own words with what the SDK said comes over
   the dialog, which stays as it was, so the user can change something and try again (observed for a folder that exists). What was
-  created so far is taken away again, but never a file that was there before (decision).
+  created so far is taken away again, but never a file that was there before (decision). That holds too when the program that creates
+  the files ends in the middle: Rustide knows before the first file is written which ones it will be. A folder is removed only
+  when this creation made it and nothing else is in it (decision, 2026-12-26).
 - **NEWPROJ-046** (stage 1) — **No SDK**: the first page says that the .NET SDK is needed to create projects and was not found, in the place of the list (decision).
 
 ### Add > Existing Project
@@ -173,6 +194,16 @@ of this project). Labels in quotes are the observed ones. The examples use a sol
   (RECENTSLN-007). A project is added only inside the folder of the solution or a folder that was passed on the command line. A kind of
   project that would run a program of its own after it was created is created without running it, for people and agents alike, and the
   result says so.
+- **NEWPROJ-060** (stage 1) — **What a kind may do after its files are there** (decision, 2026-12-26). Of the steps that a kind can ask for, Rustide does three in its
+  own way: restoring the packages, adding all its projects to the solution, and opening a file. Any other step is not done. When
+  one was left out, the status bar says so, and the result for an agent holds the text with which the kind describes it. So nothing outside the project's
+  folder is changed, such as a `global.json` further up.
+- **NEWPROJ-061** (stage 1) — **Only in its folder** (decision, 2026-12-26). A kind that would write a file outside the folder of NEWPROJ-023, or over a file that exists,
+  is refused before anything is written, for people and agents alike. For agents the place that the location leads to on the disk
+  counts, as for a solution (RECENTSLN-012).
+- **NEWPROJ-062** (stage 1) — **Restoring for an agent** (decision, 2026-12-26). A new solution is restored as after opening it (RESTORE-041). After adding a project to the open
+  solution the packages are restored only when the agent has Run Programs (BUILDBASE-054); otherwise the project is there without
+  them, and the result says so.
 
 ## Measurements
 
@@ -219,5 +250,5 @@ to the open solution), 2026-12-25-23-19-31.png and 2026-12-25-23-19-41.png (thir
 
 1. The kinds used last, at the left of the first page: how many, in which order, can one be pinned or removed, and what stands
    there before any was used? Not looked at, since the list is the operator's. Default until it is seen: at most ten, the last used on top.
-2. For the operator: the product writes the older solution format (`.sln`) for a new solution. Rustide reads `.slnx` as well, and the newest SDKs
-   create it by default. Which one should a new solution have? Default: what the SDK in use creates.
+2. Answered (2026-12-25): a new solution has the format that the SDK in use creates. The product writes the older one (`.sln`). The SDKs
+   10.0.100 and 11.0.101 both create `.slnx` (tried with 11.0.101, read in the package of 10.0.100).
