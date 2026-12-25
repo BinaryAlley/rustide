@@ -5,7 +5,7 @@ use std::fs;
 
 use gpui::App;
 use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome};
-use rustide_user_interface::{CommandDispatcher, DETECT_UTF8, GIT_FOLDER_REFUSAL, SettingsRegistry};
+use rustide_user_interface::{CommandDispatcher, DETECT_UTF8, GIT_FOLDER_REFUSAL, OPEN_SOLUTIONS, SettingsRegistry};
 use serde_json::{Value, json};
 
 use crate::file_shell::{ADD_NEW_FOLDER, ADD_NEW_ITEM, CONFIRM_NEW_ITEM, FileShell, SET_NEW_ITEM_NAME};
@@ -593,5 +593,26 @@ fn add_new_item_when_utf8_is_not_detected_should_sign_a_file_with_other_characte
         let text = files.text(&format!("Sample.Library/{name}")).unwrap_or_default();
         assert!(text.contains(name), "{name}: {text:?}");
         assert_eq!(text.starts_with('\u{feff}'), is_signed, "{name}, detects UTF-8: {detects_utf8}");
+    }
+}
+
+/// Covers MCPOPTIONS-061 and FILEOP-211: an agent adds a file that the build reads with Open Solutions only, and any other file without it.
+#[test]
+fn add_new_item_when_an_agent_adds_a_file_the_build_reads_should_make_it_with_open_solutions_only() {
+    for (name, is_open_solutions_on, is_made) in [("Extra.props", false, false), ("Extra.props", true, true), ("Order.cs", false, true)] {
+        // Arrange
+        let files = FileShell::new().expect("the shell can be set up");
+        let arguments = CommandArguments::default().with("node", files.key("Sample.Library")).with("name", name);
+        let names_on = is_open_solutions_on.then_some(OPEN_SOLUTIONS.name).into_iter().collect();
+        let run = |app: &mut App| CommandDispatcher::run(CommandId::new(ADD_NEW_ITEM), &arguments, app);
+
+        // Act
+        let outcome = files.shell.context.update(|app| CommandDispatcher::run_with_permissions(app, CommandOrigin::Agent(None), names_on, run));
+        files.shell.context.run_until_parked();
+
+        // Assert
+        let case = format!("case: {name}, Open Solutions: {is_open_solutions_on}");
+        assert_eq!(matches!(outcome, CommandOutcome::Started { .. }), is_made, "{case}: {outcome:?}");
+        assert_eq!(files.files.path("Sample.Library").join(name).is_file(), is_made, "{case}");
     }
 }

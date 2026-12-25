@@ -92,7 +92,7 @@ async fn replace(
 ) -> Result<(), String> {
     let ReplacementRequest { pattern, new_text, files, part, access, may_write_closed_files, origin, description } = request;
     let open_files: HashSet<PathKey> = task_app.update(|app| OpenFiles::now(app).real_paths().iter().map(|path| PathKey::new(path)).collect());
-    let saves = task_app.update(|app| OpenSolutionSaves::now(app));
+    let saves = task_app.update(OpenSolutionSaves::now);
     let work = Arc::new(ReplacementWork {
         shared,
         pattern,
