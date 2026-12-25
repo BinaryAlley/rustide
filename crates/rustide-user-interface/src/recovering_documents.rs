@@ -53,16 +53,9 @@ pub(crate) async fn recover_document(
     opened(&entry, app).await;
     let base = document.base.unwrap_or_else(|| FileFingerprint::of(text.as_bytes()));
     put_text(&entry, Arc::from(text), &document, app).await?;
-    app.update(|state_app| {
-        let state = match disk_state {
-            None | Some(CopyDiskState::Unchanged | CopyDiskState::SameAsCopy) => return,
-            Some(CopyDiskState::Changed | CopyDiskState::Unreadable { .. }) => DiskState::Differs,
-            Some(CopyDiskState::Missing) => DiskState::Missing,
-        };
-        // Saving asks, because the file does not hold what the changes were made to (OUTSIDE-040).
-        entry.set_disk_content(base, state_app);
-        entry.set_disk_state(state);
-    });
+    if let Some(compared) = disk_state {
+        app.update(|state_app| set_base(&entry, base, &compared, state_app));
+    }
     let view = entry.view().entity_id();
     let (is_keeping, copying) = app.update(|copy_app| work.update(copy_app, |service, context| (service.is_keeping(), service.copy(view, context))));
     let is_copied = copying.await;
@@ -76,6 +69,18 @@ pub(crate) async fn recover_document(
         }
     });
     Ok(())
+}
+
+/// Makes `base`, which the recovered changes were made to, what saving compares the file of `entry` with, so that it asks when the file holds something else
+/// (OUTSIDE-040). `compared` says how the file was before it was opened; it can have changed until the editor read it, which counts too.
+fn set_base(entry: &DocumentEntry, base: FileFingerprint, compared: &CopyDiskState, app: &mut App) {
+    let is_read_differently = entry.unsaved_text(app).and_then(|unsaved| unsaved.disk_content).is_some_and(|read| read != base);
+    entry.set_disk_content(base, app);
+    match compared {
+        CopyDiskState::Unchanged if !is_read_differently => {}
+        CopyDiskState::Missing if !is_read_differently => entry.set_disk_state(DiskState::Missing),
+        _ => entry.set_disk_state(DiskState::Differs),
+    }
 }
 
 /// Opens `document`, or goes to it when its file is open already, and returns it.
