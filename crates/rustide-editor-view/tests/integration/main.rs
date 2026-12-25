@@ -33,6 +33,7 @@ mod margin_settings;
 mod navigation_bar;
 mod new_file_contents;
 mod opening_at_places;
+mod options_sweep;
 mod overwrite_mode;
 mod peek_definition;
 mod peek_definition_and_its_document;

@@ -5,6 +5,7 @@ use std::{fs, path::Path, slice};
 
 use rustide_text::TextEncoding;
 use rustide_user_interface::{DETECT_UTF8, StatusMessage, SystemEncoding, follow_changed_files};
+use rustide_workspace::{SettingsFile, SolutionFile};
 use serde_json::{Value, json};
 
 use crate::{
@@ -152,6 +153,45 @@ fn follow_changed_files_when_the_file_is_in_the_code_page_should_read_it_as_open
     assert_eq!(unreadable, hebrew);
     let status = fixture.context.read(StatusMessage::text);
     assert!(status.contains("neither UTF-8 nor windows-1255"), "{status}");
+}
+
+/// Covers ENCODING-010 and ENCODING-020: when another program writes the same text in another encoding, that is the one the file is saved in.
+#[test]
+fn save_when_only_the_encoding_of_the_file_changed_should_keep_the_new_one() {
+    // Arrange
+    let fixture = fixture_with(1252, true).expect("the shell can be set up");
+    let path = fixture.file("notes.txt", b"caf\xE9").expect("the file can be written");
+    open(&fixture, &path);
+    fs::write(&path, b"caf\xC3\xA9").expect("the file can be written");
+    fixture.context.update(|app| follow_changed_files(&fixture.documents, slice::from_ref(&path), app));
+    fixture.settle();
+
+    // Act
+    fixture.run("editor.insert-text", &[("text", "\u{4e2d}")]);
+    fixture.run("file.save", &[]);
+
+    // Assert
+    assert_eq!(encoding(&fixture), "UTF-8");
+    assert_eq!(fs::read(&path).ok().as_deref(), Some("\u{4e2d}caf\u{e9}".as_bytes()));
+}
+
+/// Covers ENCODING-021: solutions and settings are UTF-8, whatever the option and the code page of the system say.
+#[test]
+fn read_when_a_format_says_its_encoding_should_not_use_that_of_the_system() {
+    // Arrange
+    let fixture = fixture_with(1252, false).expect("the shell can be set up");
+    let solution = fixture.file("Caf.slnx", "<Solution><Project Path=\"Caf\u{e9}.csproj\" /></Solution>").expect("the file can be written");
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let settings = SettingsFile::new(folder.path());
+    fs::write(settings.path(), "{\"notes.name\": \"caf\u{e9}\"}").expect("the file can be written");
+
+    // Act
+    let (solution, settings) = (SolutionFile::read(&solution), settings.read());
+
+    // Assert
+    let names: Vec<_> = solution.expect("the solution can be read").project_paths().iter().filter_map(|path| path.file_name().map(ToOwned::to_owned)).collect();
+    assert_eq!(names, ["Caf\u{e9}.csproj"]);
+    assert_eq!(settings.expect("the settings can be read").get("notes.name"), Some(&json!("caf\u{e9}")));
 }
 
 /// Covers ENCODING-020: the peek view reads the file as its document would.
