@@ -228,10 +228,22 @@ The stages are shared by the three specs of this folder.
     - An event is left out, and the Output source "Debug" (DEBUGRUN-025) says once in a session that a message of the
       debugger was too long and was left out.
       That holds for an event without a name too.
+    - **What the session takes from an event that is left out** (decision, 2026-12-25) is what its name alone tells, so
+      that it believes nothing wrong:
+      - `stopped`, for which an exception with a very long text is enough: the program has paused, and the debugger did
+        not say why, nor in which thread. The frames are those of DEBUGRUN-056 for a pause without a thread. Continue, the
+        steps and Stop Debugging work as at any other pause, and a place that the program was to run to is forgotten
+        (DEBUGRUN-120).
+      - `continued`: the program runs on. `terminated`: the session ends, as with a short one.
+      - `exited`: the program has ended, and nobody knows its exit code. The end is told without one, never as 0.
+      - An exit code of 0 that comes after a pause without a reason, with no other pause between them, is not told either:
+        the pause may have been at an exception that nothing handles, after which the pinned debugger tells 0
+        (DEBUGRUN-063).
+      - Every other event changes nothing.
     - A message with a larger announced length, or one whose kind cannot be told, is the debugger breaking down. So is a
       request of the debugger that is too long, an answer without the number of its request, and a message that gives its
-      kind or that number twice, or not as plain text and a plain number. A stream that ends in the middle of a message is
-      breaking down, as always.
+      kind or that number twice, or not as plain text and a plain number, or an event that gives its name twice. A stream
+      that ends in the middle of a message is breaking down, as always.
     - What lies behind the kind and the number is not checked for being valid (decision, 2026-12-25).
     - While its bytes arrive the debugger counts as answering, so the 20 seconds of the requests that wait run anew from
       each piece. When the bytes stop before the message is whole, they run out as always.
@@ -709,7 +721,8 @@ The stages are shared by the three specs of this folder.
   was started, and `name` the project's name. `pauseCount` says how often this session has paused so far: it is there
   from the start of the session, 0 until the first pause, and it keeps its count while the program runs on.
   `pauseReason` is one of `step`, `breakpoint`, `exception`, `break` (the user or an agent asked; the debugger calls
-  this `pause`) and `entry` (the first statement). `pausedThread` is the debugger's number of the thread that paused.
+  this `pause`), `entry` (the first statement) and `unknown` (what the debugger said was too long to be read,
+  DEBUGRUN-026). `pausedThread` is the debugger's number of the thread that paused.
   `lastEnd` tells how the last session ended, and is there only while there is no session: its `startNumber`; `how`,
   one of `exited` (the program ended by itself), `stopped` (Stop Debugging, in whatever state the session was) and
   `debuggerFailed` (DEBUGRUN-026); the `exitCode` only for `exited`, when the debugger told it; and the `reason`, as a

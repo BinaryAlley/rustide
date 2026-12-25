@@ -474,7 +474,7 @@ this list (see `docs/technical/templates/RustConventions.md`).
 - **Exception choices**: what the user set in Exception Settings, as far as it differs from the defaults
   (`ExceptionChoices`), by **exception group**: the exceptions of one platform (`ExceptionGroup`).
 - **Pause reason**: why the debugged program paused (`PauseReason`): a step ended, a breakpoint, an exception, the user
-  asked, or the program's first statement.
+  asked, the program's first statement, or a reason that is not known because the message was too long.
 - **Answer time limit**: how long a request to the debugger may wait for its answer before the debugger counts as not
   answering and is stopped (`ANSWER_TIME_LIMIT`).
 - **The debugger stopped**: the one end of a debugger: its process ended or could not be started, it broke the protocol,

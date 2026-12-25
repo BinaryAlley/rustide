@@ -195,7 +195,9 @@ Requirements are marked **observed**, **public documentation** with the number o
   Duration how long it ran before, "5,167ms"; Thread the number in brackets, "[24060]" (observed).
 - **DIAGTOOLS-071** (stage 1) — **Pauses** are listed as a kind in bold and the place: "Break All: Program.cs line 33",
   "Step: Program.cs line 21", "Breakpoint: Program.cs line 20", "Stop at Exception: Program.cs line 18" (observed). A
-  yellow arrow marks the pause that the program stands at (observed).
+  yellow arrow marks the pause that the program stands at (observed). A pause of which the debugger did not say why
+  (DEBUGRUN-026) is a "Pause", `pause` in the states, and its edge (DIAGTOOLS-051) has the color of Break All (decision,
+  2026-12-25).
 - **DIAGTOOLS-072** (stage 1) — **A selected row** gets a second line with the link Go to Source Code (observed), which
   opens the file at the line (inferred).
 - **DIAGTOOLS-073** (stage 1) — **Exceptions that the program handles, and output,** are no events in the observed
@@ -338,7 +340,8 @@ All of these are decisions. DIAGTOOLS-149 is kept for this window and not used y
   in the state of the window `search` is null then, and `withheld` names the permission (decision, 2026-12-25).
 - **DIAGTOOLS-140** (stage 1) — **When time runs**: it begins when the program begins to run, so while the debugger starts
   it is 0. It stands still from the moment the debugger tells of a pause, before the calls of the paused thread are
-  known, and goes on when the program does. The place of a pause is added to its event when the debugger has told it. A
+  known, and goes on when the program does. The place of a pause is added to its event when the debugger has told it,
+  also when no thread of the pause was known at first and one becomes known during it (DEBUGRUN-056). A
   pause that is none for the user, because a condition did not hold or the breakpoint only writes a message
   (BREAKPOINT-032, BREAKPOINT-034), is no event, and the time goes on over it.
 - **DIAGTOOLS-141** (stage 1) — **Which process**: the one that the debugger names as the program. If it has named none
