@@ -47,12 +47,13 @@ enum Input {
     Paste,
 }
 
-/// Does `input` in a file that is open for nothing else, and returns how many requests to format it makes, with `setting` switched off if there is one.
+/// Does `input` in a file that is open for nothing else, and returns how many requests to format it makes, with `setting` switched off if there is one. It
+/// waits until `expected` requests came, and then a moment for more.
 ///
 /// # Errors
 ///
 /// Returns why the file could not be opened.
-fn requests_after(input: Input, setting: Option<&Setting<bool>>) -> Result<usize, String> {
+fn requests_after(input: Input, setting: Option<&Setting<bool>>, expected: usize) -> Result<usize, String> {
     let text = "class Use\n{\n    void Read() {}\n    \n}\n";
     let opened = DiagnosticsShell::open(text)?;
     if let Some(setting) = setting {
@@ -72,6 +73,7 @@ fn requests_after(input: Input, setting: Option<&Setting<bool>>) -> Result<usize
             opened.run_with("edit.paste", &[]);
         }
     }
+    opened.shell.wait_until(|_| opened.host.received("formatRequest").len() >= expected);
     opened.shell.settle();
     Ok(opened.host.received("formatRequest").len())
 }
@@ -94,7 +96,7 @@ fn choose_when_a_setting_is_off_should_format_only_after_the_others() {
     for (setting, counts) in cases {
         for (input, expected) in inputs.into_iter().zip(counts) {
             // Act
-            let requests = requests_after(input, setting);
+            let requests = requests_after(input, setting, expected);
 
             // Assert
             assert_eq!(requests, Ok(expected), "{input:?} with {:?} off", setting.map(|setting| setting.name));
@@ -115,6 +117,7 @@ fn choose_when_a_setting_is_switched_on_again_should_format_in_the_open_document
     // Act
     opened.choose(&ON_SEMICOLON, true);
     opened.replace(&(1..1), ";");
+    opened.shell.wait_until(|_| !opened.host.received("formatRequest").is_empty());
     opened.shell.settle();
 
     // Assert
