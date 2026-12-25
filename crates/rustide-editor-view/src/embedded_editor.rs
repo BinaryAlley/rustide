@@ -716,11 +716,7 @@ impl EditorView {
         window: &mut Window,
         context: &mut Context<'_, Self>,
     ) -> Vec<AnyElement> {
-        let (Some(part), Some(place)) = (self.embedded_part(), self.drawn_room(geometry)) else { return Vec::new() };
-        let (top, height) = (place.top, place.height);
-        if !place.is_in_view {
-            return Vec::new();
-        }
+        let (Some(part), Some(RoomPlace { top, height, is_in_view: true })) = (self.embedded_part(), self.drawn_room(geometry)) else { return Vec::new() };
         let pane = self.held_pane();
         let frame_line = || div().flex_none().h(px(theme.metrics.embedded_editor_frame.get())).bg(to_color(theme.colors.embedded_editor_frame));
         if let Some(other) = pane.filter(|held| self.embedded_pane() != Some(*held)) {

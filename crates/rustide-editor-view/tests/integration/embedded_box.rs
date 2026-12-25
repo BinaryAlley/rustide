@@ -4,8 +4,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyView, AppContext as _, Bounds, Entity, FocusHandle, InteractiveElement as _, IntoElement as _, Modifiers, MouseButton, Pixels, ScrollDelta,
-    ScrollWheelEvent, Styled as _, div, point, px,
+    AnyView, AppContext as _, Bounds, Entity, FocusHandle, InteractiveElement as _, IntoElement as _, Modifiers, MouseButton, Pixels, ScrollDelta, ScrollEvent,
+    Styled as _, div, point, px,
 };
 use rustide_editor_view::{EditorView, EmbeddedBox, EmbeddedStrip};
 use rustide_text::LineIndex;
@@ -217,11 +217,11 @@ fn embedded_box_when_the_wheel_turns_over_it_should_scroll_the_document() {
     let beside = point(drawn.left() - px(4.0), drawn.center().y);
     shell.window.simulate_mouse_down(beside, MouseButton::Left, Modifiers::default());
     shell.window.simulate_mouse_up(beside, MouseButton::Left, Modifiers::default());
-    shell.window.simulate_event(ScrollWheelEvent {
+    shell.window.simulate_event(ScrollEvent {
         position: drawn.center(),
         delta: ScrollDelta::Lines(point(0.0, -1.0)),
         modifiers: Modifiers::default(),
-        ..ScrollWheelEvent::default()
+        ..ScrollEvent::default()
     });
     shell.draw();
 
