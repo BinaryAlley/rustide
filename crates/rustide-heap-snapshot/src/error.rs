@@ -57,3 +57,7 @@ pub enum HeapSnapshotError {
         place: usize,
     },
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/error.rs"]
+mod tests;
