@@ -111,6 +111,9 @@ internal sealed class HostSession(TextReader input, MessageWriter output, TextWr
             case DiagnosticsRequest request:
                 StartRequest(request.RequestId, cancellationToken => AnswerDiagnosticsAsync(request, cancellationToken), readsDocuments: true);
                 break;
+            case FormatRequest request:
+                StartRequest(request.RequestId, cancellationToken => AnswerFormatAsync(request, cancellationToken), readsDocuments: true);
+                break;
             case WorkspaceClosedNotification:
                 _workspace.CloseSolution();
                 break;
@@ -311,6 +314,20 @@ internal sealed class HostSession(TextReader input, MessageWriter output, TextWr
             outcome = new DiagnosticsOutcome.Failed(exception.Message);
         }
         output.Write(new DiagnosticsResponse(request.RequestId, outcome));
+    }
+
+    private async Task AnswerFormatAsync(FormatRequest request, CancellationToken cancellationToken)
+    {
+        FormatOutcome outcome;
+        try
+        {
+            outcome = await _workspace.FormatAsync(request.Path, request.Version, request.Scope, request.Style, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            outcome = new FormatOutcome.Failed(exception.Message);
+        }
+        output.Write(new FormatResponse(request.RequestId, outcome));
     }
 
     /// <summary>

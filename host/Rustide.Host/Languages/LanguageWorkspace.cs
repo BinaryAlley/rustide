@@ -819,6 +819,51 @@ internal sealed class LanguageWorkspace : IDisposable
         }
     }
 
+    /// <summary>
+    /// Finds the edits that format code of the open document at <paramref name="path"/> (FORMAT-019 to FORMAT-022), in the text as it is
+    /// when it is called.
+    /// </summary>
+    /// <param name="path">The document's absolute path.</param>
+    /// <param name="version">The version of the text to format.</param>
+    /// <param name="scope">Which code is formatted.</param>
+    /// <param name="style">What the editor uses for the document.</param>
+    /// <param name="cancellationToken">Cancels the request.</param>
+    /// <returns>
+    /// The edits, none when nothing has to change; or cancelled when the document is not open at that version or the request was
+    /// cancelled; or failed when the scope or the style makes no sense for the text.
+    /// </returns>
+    public async Task<FormatOutcome> FormatAsync(string path, ulong version, FormatScope scope, FormatStyle style, CancellationToken cancellationToken)
+    {
+        using IDisposable waiting = _backgroundWork.GiveWay();
+        Document? roslynDocument;
+        lock (_lock)
+        {
+            if (!_documents.TryGetValue(path, out MirroredDocument? document) || document.Version != version)
+            {
+                return new FormatOutcome.Cancelled();
+            }
+            if (CodeFormatting.WhatIsWrong(document.Text, scope, style) is { } wrong)
+            {
+                return new FormatOutcome.Failed(wrong);
+            }
+            roslynDocument = (document.IsLoose ? _looseSolution : _solution)?.GetDocument(document.Id);
+        }
+        if (roslynDocument is null)
+        {
+            return new FormatOutcome.Cancelled();
+        }
+        // The document is read: the rest runs off the thread that reads the frontend's messages.
+        await Task.Yield();
+        try
+        {
+            return new FormatOutcome.Formatted(await CodeFormatting.FormatAsync(roslynDocument, scope, style, cancellationToken).ConfigureAwait(false));
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return new FormatOutcome.Cancelled();
+        }
+    }
+
     /// <inheritdoc/>
     public void Dispose()
     {
