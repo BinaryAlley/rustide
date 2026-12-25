@@ -1376,7 +1376,7 @@ impl EditorModel {
         if change.edits.is_empty() || !change.changes_text {
             return Ok(());
         }
-        self.take_over(change, place_beside)?;
+        self.take_over(change, |edits, _, offset| place_beside(edits, offset))?;
         Ok(())
     }
 
@@ -1398,19 +1398,20 @@ impl EditorModel {
     ///
     /// Returns [`EditorError::ChangeOutdated`] when the document does not take it any more ([`Self::takes`]); nothing changes then.
     pub fn put_change(&mut self, change: PreparedChange, name: &'static str) -> Result<Option<StepId>, EditorError> {
-        if !self.takes(&change) {
-            return Err(EditorError::ChangeOutdated);
-        }
-        if change.edits.is_empty() || !change.changes_text {
-            return Ok(None);
-        }
-        let (step, other_side) = self.take_over(change, place_beside)?;
-        self.history.name_next(name);
-        self.history.record(step, EditKind::Other);
-        if let Some(kept) = other_side {
-            self.history.keep_other_side(HistoryDirection::Undo, kept);
-        }
-        Ok(self.history.newest())
+        self.put_step(change, name, |edits, _, offset| place_beside(edits, offset))
+    }
+
+    /// Takes `change`, which formats code and so changes nothing but white space, over as one undoable step called `name`. Every caret stays before the same
+    /// character, also when white space comes right there, and a selection keeps the code that it had (FORMAT-002). A single caret on an empty line stands at
+    /// the indentation that the line needs then, also when nothing had to change (FORMAT-013). Returns which step it is, or `None` when there is none.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EditorError::ChangeOutdated`] when the document does not take it any more ([`Self::takes`]); nothing changes then.
+    pub fn put_formatting(&mut self, change: PreparedChange, name: &'static str) -> Result<Option<StepId>, EditorError> {
+        let step = self.put_step(change, name, place_after_formatting)?;
+        self.place_caret_at_indentation();
+        Ok(step)
     }
 
     /// Takes the text of the file on the disk over, which `change` makes of this one, with `line_ending` for new lines, as one undoable step called `name`. The
@@ -1431,7 +1432,7 @@ impl EditorModel {
             return Ok(None);
         }
         let before = self.buffer.snapshot();
-        let (step, other_side) = self.take_over(change, |edits, offset| place_after_loading(edits, offset, &before))?;
+        let (step, other_side) = self.take_over(change, |edits, _, offset| place_after_loading(edits, offset, &before))?;
         let is_new_step = self.history.record_loading(step, name)?;
         if let Some(kept) = other_side.filter(|_| is_new_step) {
             self.history.keep_other_side(HistoryDirection::Undo, kept);
@@ -1458,7 +1459,7 @@ impl EditorModel {
         }
         let back = self.text_to_change().change(change.inverse().to_vec())?;
         self.inserted_pairs.clear();
-        let (UndoStep { edits, inverse, before, after }, other_side) = self.take_over(back, |_, _| EndPlace::Beside(Bias::Left))?;
+        let (UndoStep { edits, inverse, before, after }, other_side) = self.take_over(back, |_, _, _| EndPlace::Beside(Bias::Left))?;
         let id = self.history.record_undone(UndoStep { edits: inverse, inverse: edits, before: after, after: before }, name);
         if let Some(kept) = other_side {
             self.history.keep_other_side(HistoryDirection::Redo, kept);
@@ -1584,12 +1585,35 @@ impl EditorModel {
         Ok(())
     }
 
-    /// Makes the text of `change` the text, with every end of a selection where `place_of` says for it and the edits. Returns the step that this was, and the
-    /// side that was left when the edits are so many that it is worth keeping.
+    /// Takes `change` over as one undoable step called `name`, with every end of a selection where `place_of` says ([`Self::take_over`]). Returns which step it
+    /// is, or `None` when the text was that already.
+    fn put_step(
+        &mut self,
+        change: PreparedChange,
+        name: &'static str,
+        place_of: impl Fn(&[TextEdit], Selection, ByteOffset) -> EndPlace,
+    ) -> Result<Option<StepId>, EditorError> {
+        if !self.takes(&change) {
+            return Err(EditorError::ChangeOutdated);
+        }
+        if change.edits.is_empty() || !change.changes_text {
+            return Ok(None);
+        }
+        let (step, other_side) = self.take_over(change, place_of)?;
+        self.history.name_next(name);
+        self.history.record(step, EditKind::Other);
+        if let Some(kept) = other_side {
+            self.history.keep_other_side(HistoryDirection::Undo, kept);
+        }
+        Ok(self.history.newest())
+    }
+
+    /// Makes the text of `change` the text, with every end of a selection where `place_of` says for the edits, the selection and that end. Returns the step
+    /// that this was, and the side that was left when the edits are so many that it is worth keeping.
     fn take_over(
         &mut self,
         change: PreparedChange,
-        place_of: impl Fn(&[TextEdit], ByteOffset) -> EndPlace,
+        place_of: impl Fn(&[TextEdit], Selection, ByteOffset) -> EndPlace,
     ) -> Result<(UndoStep, Option<OtherSide>), EditorError> {
         let PreparedChange { edits, inverse, edited, followers, was_classified, .. } = change;
         let before_change = self.buffer.snapshot();
@@ -1604,11 +1628,11 @@ impl EditorModel {
         }
         self.move_inserted_pairs(&edits, version);
         let before = self.selections.without_goals();
-        let place = |offset: ByteOffset| match place_of(&edits, offset) {
+        let place = |selection: Selection, offset: ByteOffset| match place_of(&edits, selection, offset) {
             EndPlace::Beside(bias) => self.buffer.map_offset(offset, version, bias).unwrap_or(offset),
             EndPlace::SameLineAndColumn => text.offset_of(before_change.position_of(offset)),
         };
-        let moved = self.selections.all().map(|selection| Selection::new(place(selection.anchor), place(selection.head)));
+        let moved = self.selections.all().map(|selection| Selection::new(place(selection, selection.anchor), place(selection, selection.head)));
         self.replace_selections(Selections::from_selections(moved, self.selections.primary_index()));
         let other_side = (edits.len() >= EDITS_OF_A_LARGE_CHANGE).then_some(OtherSide { edited, followers: left_followers });
         Ok((UndoStep { edits, inverse, before, after: self.selections.without_goals() }, other_side))
@@ -2619,6 +2643,15 @@ enum EndPlace {
 fn place_beside(edits: &[TextEdit], offset: ByteOffset) -> EndPlace {
     let begins_at_edit = edits.binary_search_by_key(&offset, |edit| edit.range.start).is_ok();
     EndPlace::Beside(if begins_at_edit { Bias::Left } else { Bias::Right })
+}
+
+/// Returns where the end of `selection` at `offset` goes when `edits` format the code around it (FORMAT-002): behind white space that is put in right there, so
+/// that it stays before the same character, except for the later end of a selection, and before white space that is replaced from there on.
+fn place_after_formatting(edits: &[TextEdit], selection: Selection, offset: ByteOffset) -> EndPlace {
+    let beginning = edits.partition_point(|edit| edit.range.start < offset);
+    let replaces_from_here = edits.get(beginning).is_some_and(|edit| edit.range.start == offset && !edit.range.is_empty());
+    let ends_selection = !selection.is_empty() && offset == selection.end();
+    EndPlace::Beside(if replaces_from_here || ends_selection { Bias::Left } else { Bias::Right })
 }
 
 /// Returns where an end of a selection at `offset` of the text `before` goes when `edits` put the text of the disk in place (OUTSIDE-011, OUTSIDE-012).
