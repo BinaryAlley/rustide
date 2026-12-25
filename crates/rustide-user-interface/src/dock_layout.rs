@@ -231,6 +231,7 @@ impl DockLayout {
         }
         match default_place.into() {
             DefaultPlace::Edge(side) => self.insert_at_edge(id, side),
+            DefaultPlace::BesideDocuments(side) => self.insert_before_edge(id, side),
             DefaultPlace::BelowDocuments(place) => self.insert_below_documents(id, place),
             DefaultPlace::TabAfter(neighbor) => {
                 self.tabs_after.insert(id, neighbor);
@@ -254,7 +255,7 @@ impl DockLayout {
             return;
         }
         match default_place {
-            DefaultPlace::Edge(side) => self.hide_at_edge(id, side),
+            DefaultPlace::Edge(side) | DefaultPlace::BesideDocuments(side) => self.hide_at_edge(id, side),
             DefaultPlace::BelowDocuments(place) => self.hide_below_documents(id, place),
             DefaultPlace::TabAfter(neighbor) => {
                 let docked = self.docked_group_of(neighbor).map(|group| group.id);
@@ -526,7 +527,9 @@ impl DockLayout {
                 self.insert_tab_after(id, dock_beside);
                 self.select(id);
             }
-            docked @ (DefaultPlace::Edge(_) | DefaultPlace::BelowDocuments(_) | DefaultPlace::TabAfter(_)) => self.show(id, docked),
+            docked @ (DefaultPlace::Edge(_) | DefaultPlace::BesideDocuments(_) | DefaultPlace::BelowDocuments(_) | DefaultPlace::TabAfter(_)) => {
+                self.show(id, docked);
+            }
         }
         Ok(())
     }
@@ -797,6 +800,22 @@ impl DockLayout {
         self.insert_at_root_edge(group, side, self.edge_share);
     }
 
+    /// Docks `id` in a new group between the documents and what is docked along the `side` edge of the main window.
+    fn insert_before_edge(&mut self, id: ToolWindowId, side: DockSide) {
+        let group = self.new_group(id);
+        let share = self.edge_share;
+        if let DockNode::Split(split) = &mut self.root
+            && split.axis == side.axis()
+            && let Some(documents) =
+                split.children.iter().position(|child| child.node.find_path(&|node| matches!(node, DockNode::DocumentWell)).is_some())
+        {
+            let child = SplitChild { node: DockNode::Group(group), weight: weight_of_share(split, share) };
+            split.children.insert(if side.comes_first() { documents } else { documents.saturating_add(1) }, child);
+        } else {
+            self.insert_at_root_edge(group, side, share);
+        }
+    }
+
     /// Docks `id` below the documents: in the group there at the tab that `place` gives it, or in a new pane when there is none.
     fn insert_below_documents(&mut self, id: ToolWindowId, place: GroupPlace) {
         self.below_documents.insert(id, place);
@@ -852,9 +871,7 @@ impl DockLayout {
         let new_node = DockNode::Group(group);
         match &mut self.root {
             DockNode::Split(split) if split.axis == side.axis() => {
-                let total: f32 = split.children.iter().map(|child| child.weight).sum();
-                let weight = total * share / (1.0 - share);
-                let child = SplitChild { node: new_node, weight };
+                let child = SplitChild { node: new_node, weight: weight_of_share(split, share) };
                 if side.comes_first() {
                     split.children.insert(0, child);
                 } else {
@@ -987,6 +1004,12 @@ impl DockLayout {
 /// Returns whether two floating groups are at the same place of the same monitor.
 fn is_at_same_place(one: &FloatingGroup, other: &FloatingGroup) -> bool {
     one.bounds == other.bounds && one.monitor == other.monitor
+}
+
+/// Returns the weight with which a new child of `split` gets `share` of its space.
+fn weight_of_share(split: &DockSplit, share: f32) -> f32 {
+    let total: f32 = split.children.iter().map(|child| child.weight).sum();
+    total * share / (1.0 - share)
 }
 
 #[cfg(test)]

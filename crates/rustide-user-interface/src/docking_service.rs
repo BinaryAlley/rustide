@@ -833,11 +833,14 @@ impl DockingService {
         if self.arrangement().is_some_and(|in_force| in_force.name == arrangement.name) {
             return;
         }
-        let next = self.arrangements.remove(arrangement.name).unwrap_or_else(|| {
+        let next = if let Some(mut kept) = self.arrangements.remove(arrangement.name) {
+            self.open_new_windows_of(arrangement, &mut kept);
+            kept
+        } else {
             let mut copy = self.layout.clone();
             self.open_windows_of(arrangement, &mut copy);
             copy
-        });
+        };
         let left = self.switch_to(next, context);
         let usual = match self.in_force.take() {
             Some(before) => {
@@ -879,6 +882,17 @@ impl DockingService {
         for id in arrangement.opens {
             if let Some(tool_window) = self.tool_windows.get(id) {
                 layout.show_behind(*id, tool_window.default_place);
+            }
+        }
+    }
+
+    /// Opens the windows in `layout` that `arrangement` names and `layout` has never known, because they came with a newer Rustide than it. One that the user
+    /// has closed stays closed (DOCK-064).
+    fn open_new_windows_of(&self, arrangement: ToolWindowArrangement, layout: &mut DockLayout) {
+        let new_ids = arrangement.opens.iter().filter(|id| !layout.contains(**id) && !layout.is_absent(**id)).copied().collect::<Vec<_>>();
+        for id in new_ids {
+            if let Some(tool_window) = self.tool_windows.get(&id) {
+                layout.show_behind(id, tool_window.default_place);
             }
         }
     }

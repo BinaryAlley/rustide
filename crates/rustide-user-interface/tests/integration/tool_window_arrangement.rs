@@ -347,6 +347,37 @@ fn use_arrangement_when_a_window_is_new_since_it_was_kept_should_hide_it_at_its_
     assert_eq!(new.panes(), panes);
 }
 
+/// Covers DOCK-064, DEBUGRUN-003 and DIAGTOOLS-002: a window that the feature names since a newer version opens in an arrangement that was kept before, and once
+/// the user has closed it there it stays closed.
+#[test]
+fn use_arrangement_when_the_feature_names_a_window_since_it_was_kept_should_open_it_until_it_is_closed() {
+    // Arrange
+    let newer = ToolWindowArrangement { name: DEBUGGING.name, opens: &[OUTPUT.id, HISTORY.id] };
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let old = LayoutShell::open(folder.path(), &[EXPLORER, ERRORS]).expect("the commands are new");
+    switch(&old, true);
+    old.run(CLOSE_TOOL_WINDOW, EXPLORER, &[]);
+    old.settle();
+    let new = LayoutShell::open(folder.path(), &[EXPLORER, ERRORS, HISTORY]).expect("the commands are new");
+
+    // Act
+    new.context.update(|app| begin(&new.docking, newer, app));
+    let at_first = new.place_of(HISTORY).expect("the new window is somewhere");
+    let is_explorer_open = are_open(&new, [EXPLORER]);
+    new.run(CLOSE_TOOL_WINDOW, HISTORY, &[]);
+    new.context.update(|app| end(&new.docking, newer, app));
+    new.context.update(|app| begin(&new.docking, newer, app));
+    let closed = are_open(&new, [HISTORY]);
+    new.settle();
+    let later = LayoutShell::open(folder.path(), &[EXPLORER, ERRORS, HISTORY]).expect("the commands are new");
+    later.context.update(|app| begin(&later.docking, newer, app));
+
+    // Assert
+    assert_eq!((at_first.is_open, at_first.is_auto_hidden, at_first.side), (true, false, Some(DockSide::Left)));
+    assert_eq!(is_explorer_open, [false], "what the user closed stays closed");
+    assert_eq!((closed, are_open(&later, [HISTORY])), ([false], [false]));
+}
+
 /// Covers DOCK-064: a window that floats in one arrangement only has a window of the operating system only there. One that floats at the same place in both
 /// keeps its window, and one that floats elsewhere is at the place that it has in each.
 #[test]

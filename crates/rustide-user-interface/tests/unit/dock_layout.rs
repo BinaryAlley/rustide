@@ -310,6 +310,37 @@ const fn below(position: u32) -> DefaultPlace {
     DefaultPlace::BelowDocuments(GroupPlace::new(position))
 }
 
+/// Covers DIAGTOOLS-010: a window beside the documents gets a pane over the whole length of the main window, between them and what is at that edge.
+#[test]
+fn add_when_a_window_belongs_beside_the_documents_should_put_it_before_what_is_at_the_edge() {
+    let sides = |layout: &DockLayout| match &layout.root {
+        DockNode::Split(split) => split.children.iter().map(|child| child.node.groups().iter().flat_map(|group| group.windows.clone()).collect()).collect(),
+        DockNode::DocumentWell | DockNode::Group(_) => Vec::<Vec<ToolWindowId>>::new(),
+    };
+    for (side, expected) in [(DockSide::Right, [vec![OUTPUT], vec![PROPERTIES], vec![EXPLORER]]), (DockSide::Left, [vec![EXPLORER], vec![PROPERTIES], vec![OUTPUT]])] {
+        // Arrange
+        let mut layout = DockLayout::new(0.25);
+        layout.add(EXPLORER, DefaultPlace::Edge(side));
+        layout.add(OUTPUT, below(100));
+
+        // Act
+        layout.add(PROPERTIES, DefaultPlace::BesideDocuments(side));
+
+        // Assert
+        assert_eq!(sides(&layout), expected, "{side:?}");
+        assert!(layout.is_open(PROPERTIES));
+    }
+
+    // Arrange
+    let mut empty = DockLayout::new(0.25);
+
+    // Act
+    empty.add(PROPERTIES, DefaultPlace::BesideDocuments(DockSide::Right));
+
+    // Assert
+    assert_eq!(sides(&empty), [vec![], vec![PROPERTIES]]);
+}
+
 /// Returns the windows in the group right below the document well, or `None` when there is no such group. The second value is the group's share of the height.
 fn group_below_documents(layout: &DockLayout) -> Option<(Vec<ToolWindowId>, f32)> {
     let path = layout.root().find_path(&|node| matches!(node, DockNode::DocumentWell))?;

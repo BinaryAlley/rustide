@@ -18,6 +18,8 @@ use crate::{DockSide, GroupPlace, ToolWindowId};
 pub enum DefaultPlace {
     /// A pane of its own along an edge of the main window.
     Edge(DockSide),
+    /// A pane of its own between the documents, with what is below them, and the panes along an edge of the main window (DIAGTOOLS-010).
+    BesideDocuments(DockSide),
     /// The pane below the documents, which the panes at the sides do not give way to (BUILDBASE-002). The windows there are the tabs of one group, whose
     /// order is that of their [`GroupPlace`]s, whichever feature registers first, and the first of them is selected.
     BelowDocuments(GroupPlace),
