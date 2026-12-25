@@ -6,11 +6,23 @@ use gpui::{App, AppContext as _, Entity};
 use rustide_user_interface::{BreakpointService, DockingService, DocumentWell, RegistrationError, SettingsRegistry, SolutionService};
 
 use crate::{
-    breakpoint_column::COLUMNS_SETTING, breakpoint_commands::register_breakpoint_commands, breakpoint_exchange::register_breakpoint_exchange,
-    breakpoint_margin::register_breakpoint_margin, breakpoint_marks::register_breakpoint_marks, breakpoint_settings::register_breakpoint_settings,
-    breakpoints_state::register_breakpoints_state, breakpoints_view::BreakpointsView, breakpoints_window::register_breakpoints_window,
-    changing_all::register_changing_all, changing_shown::register_changing_shown, condition_commands::register_condition_commands,
-    labels_and_groups::register_labels_and_groups, window_commands::register_window_commands,
+    breakpoint_column::COLUMNS_SETTING,
+    breakpoint_commands::register_breakpoint_commands,
+    breakpoint_exchange::register_breakpoint_exchange,
+    breakpoint_margin::register_breakpoint_margin,
+    breakpoint_marks::register_breakpoint_marks,
+    breakpoint_settings::register_breakpoint_settings,
+    breakpoints_state::register_breakpoints_state,
+    breakpoints_view::BreakpointsView,
+    breakpoints_window::register_breakpoints_window,
+    changing_all::register_changing_all,
+    changing_shown::register_changing_shown,
+    condition_commands::register_condition_commands,
+    inserting_breakpoints::register_inserting,
+    labels_and_groups::register_labels_and_groups,
+    settings_box_commands::{SettingsBoxes, register_settings_box_commands},
+    settings_box_state::register_settings_box_state,
+    window_commands::register_window_commands,
 };
 
 /// Adds breakpoints to the editors of `documents`: starts the [`BreakpointService`] for `solution`, which keeps them in `folder` or, without one, only in
@@ -36,6 +48,10 @@ pub fn register_breakpoints(
     register_breakpoints_state(app, &service)?;
     register_breakpoint_marks(app, &service, documents);
     register_window_commands(app, &view, documents)?;
+    let boxes = SettingsBoxes::new(&view, documents, app);
+    register_settings_box_commands(app, &boxes)?;
+    register_settings_box_state(app, documents)?;
+    register_inserting(app, &boxes)?;
     register_changing_shown(app, &view)?;
     register_labels_and_groups(app, &view, documents)?;
     register_breakpoint_exchange(app, &view, solution, documents)?;

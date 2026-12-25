@@ -127,9 +127,9 @@ fn bar_when_the_pointer_rests_on_the_dot_should_open_and_disable_the_breakpoint(
     assert_eq!(shell.lines(), [(5, false)]);
 }
 
-/// Covers BREAKPOINT-020: a right click on the dot opens its menu, and one beside a line without a breakpoint opens none.
+/// Covers BREAKPOINT-020 and BREAKPOINT-100: a right click opens the menu of the dot, or beside a line without a breakpoint the one that inserts one.
 #[test]
-fn menu_when_the_dot_is_right_clicked_should_open() {
+fn menu_when_the_margin_is_right_clicked_should_be_that_of_the_dot_or_of_the_empty_line() {
     // Arrange
     let mut shell = BreakpointsShell::new().expect("the shell can be set up");
     let mut window = shell.open_window();
@@ -138,12 +138,18 @@ fn menu_when_the_dot_is_right_clicked_should_open() {
 
     // Act
     press(&mut window, position, MouseButton::Right);
-    let without = is_open(&shell);
-    shell.run_at("debug.set-breakpoint", &shell.cart(), 5);
+    let empty_line = (is_open(&shell), shell.lines());
+    window.simulate_keystrokes("down down down enter");
+    draw(&mut window);
+    let inserted = (is_open(&shell), shell.lines(), shell.breakpoints().first().and_then(|entry| entry.get("isDisabledOnceHit").cloned()));
     press(&mut window, position, MouseButton::Right);
-    let with = is_open(&shell);
+    let dot = (is_open(&shell), shell.lines());
+    window.simulate_keystrokes("down enter");
+    draw(&mut window);
 
     // Assert
-    assert_eq!((without, with), (Some(false), Some(true)));
-    assert_eq!(shell.lines(), [(5, true)], "a right click changes nothing");
+    assert_eq!(empty_line, (Some(true), Vec::new()), "a right click alone changes nothing");
+    assert_eq!(inserted, (Some(false), vec![(5, true)], Some(json!(true))), "the third row inserts a temporary breakpoint");
+    assert_eq!(dot, (Some(true), vec![(5, true)]));
+    assert_eq!(shell.lines(), [], "the first row of the menu of the dot deletes it");
 }

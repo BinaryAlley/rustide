@@ -44,6 +44,7 @@ const STATES: &[&str] = &[
     "containers.details",
     "containers.window",
     "debug.autos",
+    "debug.breakpoint-settings",
     "debug.breakpoints",
     "debug.diagnostic-events",
     "debug.diagnostic-memory",

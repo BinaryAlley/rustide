@@ -511,8 +511,8 @@ THEMEDARK-309, THEMEDARK-310 and THEMEDARK-680 to THEMEDARK-685.
 ## Open questions
 
 1. What happens to a click in the margin of a line without code?
-2. How do the lists for the kind of condition and the comparison look when they are open, and what is in them?
-   **Observed 2026-12-25** (dark theme, 100%; captures in `plan/inspiration/observer-2026-12-25/`):
+2. How do the lists for the kind of condition and the comparison look when they are open, and what is in them? Answered by
+   BREAKPOINT-092, BREAKPOINT-093 and BREAKPOINT-096. **Observed 2026-12-25** (dark theme, 100%; captures in `plan/inspiration/observer-2026-12-25/`):
    - **Kinds**: Conditional Expression, Hit Count, Filter (2026-12-25-00-45-49.png).
    - **Comparisons**: of an expression "Is true" and "When changed" (2026-12-25-00-46-18.png); of the hit count "=", "Is a
      multiple of" and ">=" (2026-12-25-00-46-28.png); of a filter only "Is true" (2026-12-25-00-46-43.png). This matches what

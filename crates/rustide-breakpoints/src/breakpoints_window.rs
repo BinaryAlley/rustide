@@ -28,7 +28,7 @@ use crate::{
 };
 
 /// The tool window identifier of Breakpoints.
-const BREAKPOINTS_WINDOW: ToolWindowId = ToolWindowId::new("breakpoints");
+pub(crate) const BREAKPOINTS_WINDOW: ToolWindowId = ToolWindowId::new("breakpoints");
 
 /// What the tab and the title bar say.
 const TITLE: &str = "Breakpoints";

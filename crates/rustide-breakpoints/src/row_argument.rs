@@ -85,7 +85,7 @@ impl RowArgument {
     }
 
     /// Returns the arguments that name `listed`.
-    fn arguments_for_breakpoint(listed: &ListedBreakpoint) -> CommandArguments {
+    pub(crate) fn arguments_for_breakpoint(listed: &ListedBreakpoint) -> CommandArguments {
         let breakpoint = &listed.breakpoint;
         let place = CommandArguments::default().with(FILE, breakpoint.path.to_string_lossy()).with(LINE, breakpoint.line().to_string());
         place.with(CHARACTER, breakpoint.column().to_string())

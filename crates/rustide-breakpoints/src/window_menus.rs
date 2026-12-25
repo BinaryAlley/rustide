@@ -9,7 +9,9 @@ use rustide_user_interface::{BreakpointId, SettingsRegistry, SortDirection};
 use crate::{
     breakpoint_column::{BreakpointColumn, COLUMNS_SETTING},
     breakpoint_commands::SETTINGS,
+    breakpoint_target::{CHARACTER, FILE, LINE},
     breakpoints_view::BreakpointsView,
+    row_argument::RowArgument,
     window_commands::{
         ADD_TO_GROUP, ADD_TO_NEW_GROUP, DELETE, EDIT_LABELS, EXPORT_SELECTED, GO_TO_DISASSEMBLY, GO_TO_SOURCE, GROUP, NEW_DATA, NEW_FUNCTION, NEW_GROUP,
         SHOW_LATER_COLUMN, SORT, TOGGLE_COLUMN,
@@ -65,13 +67,20 @@ pub(crate) fn columns_menu(app: &App) -> Vec<MenuItem> {
 /// Returns the menu of the selected rows of `view`.
 pub(crate) fn row_menu(view: &BreakpointsView, app: &App) -> Vec<MenuItem> {
     let selected = view.selected_with_members(app);
+    let current = view.current_breakpoint(app).and_then(|id| view.service().read(app).get(id));
+    let settings = MenuCommandRow::new(SETTINGS).with_label("Settings...").available_when(current.is_some());
+    let place = current.map_or_default(RowArgument::arguments_for_breakpoint);
+    let settings = [FILE, LINE, CHARACTER]
+        .into_iter()
+        .filter_map(|name| Some((name, place.get(name)?)))
+        .fold(settings, |row, (name, value)| row.with_argument(name, value));
     vec![
         MenuItem::Command(DELETE),
         MenuItem::Separator,
         MenuItem::Command(GO_TO_SOURCE),
         MenuItem::Command(GO_TO_DISASSEMBLY),
         MenuItem::Separator,
-        MenuItem::CommandRow(MenuCommandRow::new(SETTINGS).with_label("Settings...")),
+        MenuItem::CommandRow(settings),
         MenuItem::Command(EDIT_LABELS),
         MenuItem::Separator,
         MenuItem::Command(EXPORT_SELECTED),
