@@ -98,6 +98,7 @@ All of it is a decision of 2026-12-25.
     from the new one, and does not fail because of it.
   - A file that is gone declares nothing any more. Its projects still have it: when it is there again and the host is told,
     it counts again.
+  - An empty file and one that is gone count as the same, since neither declares anything (decision, 2026-12-26).
   - A file that is there but cannot be read keeps the last text that was read.
   - An open document keeps the text of the editor. When it is closed, DIAG-008 holds.
   - Files that no project of the solution has are ignored, also when a pattern of a project would take them: a project
@@ -112,7 +113,14 @@ All of it is a decision of 2026-12-25.
   - Git operations: every file that the operation changed in the working folder, whichever command did it, also when it
     stopped at conflicts or failed after a part of its work. The host is told at the latest when the state that is
     read after the operation is there. An operation that changes no such file, such as staging or
-    committing, tells nothing;
+    committing, tells nothing.
+    How the files are found is a decision of 2026-12-26: from the commit and the changed files that Git names before and after
+    the operation, the files in which the two commits differ, and the length and the time of the files that had changes
+    before. No text of a file is read or compared, so line endings and filters do not matter. A file that a hook of the user
+    writes during a commit is found this way too. With more than 5,000 files with changes before the operation, all
+    of those are named, changed or not, so that the operation does not wait for looking at them; the host finds
+    that they have the same text. Not found are files that Git ignores before and after, and files of another repository
+    inside this one;
   - operations of the Solution Explorer: renaming and moving name the old path and the new one, deleting the path that is gone,
     and pasting the files that were replaced or made. A new item of a project is told by the message of FILEOP-192, and needs
     no other;
