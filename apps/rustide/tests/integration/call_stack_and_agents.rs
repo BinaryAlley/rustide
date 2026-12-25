@@ -97,8 +97,8 @@ fn set_current_frame_when_a_person_chooses_one_outside_should_show_its_source() 
     assert!(!for_an_agent.to_string().contains(r#""isCurrent":true"#), "{for_an_agent}");
 }
 
-/// Covers DEBUGRUN-118 with AGENTS.md rule 63: with every row selected, also those outside the solution's folder, an agent copies nothing, with the permission to
-/// read as without it, and no state tells it more than before. It copies the rows that it is told of once only these are selected.
+/// Covers DEBUGRUN-118 with AGENTS.md rule 63: with every row selected, also those outside the solution's folder, an agent copies nothing, with the permission
+/// to read as without it, and no state tells it more than before. It copies the rows that it is told of once only these are selected.
 #[test]
 fn copy_when_frames_outside_are_selected_should_be_refused_to_an_agent() {
     // Arrange
