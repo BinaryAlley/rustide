@@ -423,6 +423,37 @@ public sealed class HostSessionTests
         Assert.Equal(new CompletionCommitResponse(20, new CompletionCommitOutcome.Cancelled()), Assert.Single(output.CompletionCommitResponses));
     }
 
+    /// <summary>Covers COMPLETION-183: the version that a commit names is that of its list, not the one the document has by then.</summary>
+    [Fact]
+    public async Task RunAsync_WhenAnEntryIsCommittedAfterMoreLetters_ShouldAnswerWithTheEditsForTheVersionOfTheList()
+    {
+        // Arrange (COMPLETION-183)
+        const string Text = "class Shelf;\nclass Use { void Fill() { S } }\n";
+        uint position = (uint)Text.IndexOf("S }", StringComparison.Ordinal) + 1;
+        await using HostConversation host = new();
+        await host.SendAsync(DocumentOpenedLine(SampleCode.LoosePath, 1, Text));
+        await host.SendAsync(CompletionLine(31, SampleCode.LoosePath, 1, position, new { kind = "typed", character = "S" }));
+        CompletionResponse list = await host.ReceiveAsync("completionResponse", ProtocolJsonContext.Default.CompletionResponse);
+        uint entryId = CompletionResults.EntryOf(list.Outcome, "Shelf", "class").Id;
+        await host.SendAsync(JsonSerializer.Serialize(new
+        {
+            type = "documentChangedNotification",
+            body = new { path = SampleCode.LoosePath, version = 2UL, changes = new[] { new { start = position, end = position, text = "he" } } },
+        }));
+
+        // Act
+        await host.SendAsync(CompletionCommitLine(32, SampleCode.LoosePath, 2, entryId));
+        CompletionCommitResponse forThePresentVersion = await host.ReceiveAsync("completionCommitResponse", ProtocolJsonContext.Default.CompletionCommitResponse);
+        await host.SendAsync(CompletionCommitLine(33, SampleCode.LoosePath, 1, entryId));
+        CompletionCommitResponse forTheVersionOfTheList = await host.ReceiveAsync("completionCommitResponse", ProtocolJsonContext.Default.CompletionCommitResponse);
+
+        // Assert
+        Assert.Equal(new CompletionCommitResponse(32, new CompletionCommitOutcome.Cancelled()), forThePresentVersion);
+        Assert.Equal(33UL, forTheVersionOfTheList.RequestId);
+        CompletionCommitOutcome.Committed committed = Assert.IsType<CompletionCommitOutcome.Committed>(forTheVersionOfTheList.Outcome);
+        Assert.Equal("class Shelf;\nclass Use { void Fill() { Shelf } }\n", CompletionResults.Apply(Text, committed.Edits));
+    }
+
     [Fact]
     public async Task RunAsync_WhenAPendingCompletionIsCancelled_ShouldAnswerItOnceWithoutFailing()
     {
@@ -920,4 +951,7 @@ public sealed class HostSessionTests
 
     private static string CompletionLine(ulong requestId, string path, ulong version, uint position, object trigger) =>
         JsonSerializer.Serialize(new { type = "completionRequest", body = new { requestId, path, version, position, trigger } });
+
+    private static string CompletionCommitLine(ulong requestId, string path, ulong version, uint entryId) =>
+        JsonSerializer.Serialize(new { type = "completionCommitRequest", body = new { requestId, path, version, entryId, commitCharacter = (string?)null } });
 }

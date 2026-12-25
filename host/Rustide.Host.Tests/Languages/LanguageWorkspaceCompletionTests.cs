@@ -837,10 +837,11 @@ public sealed class LanguageWorkspaceCompletionTests(CompletionSolution solution
         Assert.IsType<CompletionCommitOutcome.Committed>(latestOutcome);
     }
 
+    /// <summary>Covers COMPLETION-183.</summary>
     [Fact]
-    public async Task CommitCompletionAsync_WhenTheDocumentHasChangedSinceTheVersionNamed_ShouldAnswerCancelled()
+    public async Task CommitCompletionAsync_WhenTheDocumentHasChangedSinceTheListAndItsVersionIsNamed_ShouldAnswerWithTheEdits()
     {
-        // Arrange
+        // Arrange (COMPLETION-183)
         OpenedText opened = solution.Open(CompletionCode.InBody("        StrBu$$"));
         CompletionEntry builder = CompletionResults.EntryOf(await CompleteAsync(opened, Invoked), "StringBuilder", "class");
         uint end = (uint)opened.Text.Length;
@@ -850,7 +851,7 @@ public sealed class LanguageWorkspaceCompletionTests(CompletionSolution solution
         CompletionCommitOutcome outcome = await solution.Workspace.CommitCompletionAsync(solution.DocumentPath, opened.Version, builder.Id, null, TestContext.Current.CancellationToken);
 
         // Assert
-        Assert.IsType<CompletionCommitOutcome.Cancelled>(outcome);
+        Assert.IsType<CompletionCommitOutcome.Committed>(outcome);
     }
 
     [Fact]

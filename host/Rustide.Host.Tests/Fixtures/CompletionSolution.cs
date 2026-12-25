@@ -60,6 +60,32 @@ public sealed class CompletionSolution : IAsyncLifetime
         Assert.True(Workspace.ChangeDocument(DocumentPath, version, changes), "the change does not fit the document");
         return version;
     }
+
+    /// <summary>
+    /// Turns the document's text into <paramref name="later"/> with one change, which covers all that differs, making a new
+    /// version. Does nothing when the texts are the same.
+    /// </summary>
+    /// <param name="current">The document's current text.</param>
+    /// <param name="later">The text it gets.</param>
+    internal void ChangeTo(string current, string later)
+    {
+        if (current == later)
+        {
+            return;
+        }
+        int shorter = Math.Min(current.Length, later.Length);
+        int start = 0;
+        while (start < shorter && current[start] == later[start])
+        {
+            start++;
+        }
+        int same = 0;
+        while (same < shorter - start && current[^(same + 1)] == later[^(same + 1)])
+        {
+            same++;
+        }
+        Change(new DocumentChange((uint)start, (uint)(current.Length - same), later[start..^same]));
+    }
 }
 
 /// <summary>A text the tests opened.</summary>
