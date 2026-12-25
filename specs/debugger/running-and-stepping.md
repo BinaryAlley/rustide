@@ -629,6 +629,20 @@ The stages are shared by the three specs of this folder.
   red mark and the window go until this one is chosen again. When no frame has a source, there is no place for the mark and the window; the
   state and Output tell the exception (decisions, 2026-12-25). An agent that let the program run gets no file opened that it may not
   use (DEBUGRUN-081).
+- **DEBUGRUN-129** (stage 1) (decision, 2026-12-25): **The calls at an exception are those of the stopped program**, with their
+  arguments and local variables. When the newest call has no line, the pinned debugger answers with calls that it reads out of
+  the text of the exception, which have no variables, or those of another call.
+  - Such an answer shows itself: each of its calls has a source and neither a module nor a column. Only then, and only at an
+    exception, the debugger is asked again from the second call on, from the third, and so on, until it lists calls of another
+    kind, at most 32 times. A pause without such an answer costs no second request, and until the calls are known they
+    count as being fetched.
+  - The two newest calls are those with which the runtime throws, and belong to no code that anybody wrote: they are left out,
+    and so are calls of the runtime's exception handling that are listed behind them. They do not count as calls that are not
+    listed (DEBUGRUN-056). A statement of the program that throws is therefore the next statement (DEBUGRUN-060).
+  - Every other call that the debugger passes over in this way has no source. It is external code without a name
+    of its own: "[External Code]", also while external code is shown. DEBUGRUN-126 holds then.
+  - When the debugger refuses one of the further requests, or never lists other calls, the calls of the first answer stay.
+  - Of a call stack of more than 1,000 calls no call beyond the newest 1,000 is asked for (DEBUGRUN-056).
 - **DEBUGRUN-127** (stage 1) — **Commands** (decision, 2026-12-25). All work without a window. Those with a mark need Read
   Program Output, because they give away what the program holds: the clipboard, how long the text is, whether the debugger
   told a type, which alone has settings, or, for the check box, the name of the type in `debug.exception-settings`. A type

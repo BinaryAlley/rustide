@@ -198,7 +198,8 @@ Requirements are marked **observed**, **public documentation** with the number o
   (observed), the oldest at the top (observed). Time is the session time at which the program paused, "485.72s";
   Duration how long it ran before, "5,167ms"; Thread the number in brackets, "[24060]" (observed).
 - **DIAGTOOLS-071** (stage 1) — **Pauses** are listed as a kind in bold and the place: "Break All: Program.cs line 33",
-  "Step: Program.cs line 21", "Breakpoint: Program.cs line 20", "Stop at Exception: Program.cs line 18" (observed). A
+  "Step: Program.cs line 21", "Breakpoint: Program.cs line 20", "Stop at Exception: Program.cs line 18" (observed). The place
+  of an exception that code without a source threw is the newest call that has one (decision, 2026-12-25; DEBUGRUN-126). A
   yellow arrow marks the pause that the program stands at (observed). A pause of which the debugger did not say why
   (DEBUGRUN-026) is a "Pause", `pause` in the states, and its edge (DIAGTOOLS-051) has the color of Break All (decision,
   2026-12-25).
