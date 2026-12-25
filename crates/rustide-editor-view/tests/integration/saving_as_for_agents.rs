@@ -236,7 +236,8 @@ fn save_as_when_the_path_is_one_of_the_device_namespace_should_not_reach_a_close
 }
 
 /// Covers FILECMD-052: a name that Windows keeps for a device, and one that names a part of a file behind a colon, is no file to save to. The document keeps
-/// its unsaved change, which would be lost in a device, and no file is written or gets a hidden part.
+/// its unsaved change, which would be lost in a device, and no file is written or gets a hidden part. This is so on Windows only: elsewhere these are names of
+/// ordinary files, and a colon is a letter like any other.
 #[test]
 fn save_as_when_the_name_is_that_of_no_ordinary_file_should_keep_the_unsaved_change() {
     let names = if cfg!(windows) { vec!["NUL", "nul.txt", "sub/NUL", "there.txt:hidden", "new.txt:hidden"] } else { Vec::new() };
@@ -376,6 +377,38 @@ fn save_as_when_something_changes_before_the_writing_should_write_nothing() {
         let is_reason_told = told.contains("new.txt") && told.contains(reason);
         if !(is_nothing_written && agent.is_document_unchanged() && is_reason_told) {
             problems.push(format!("{change}: nothing written: {is_nothing_written}, document unchanged: {}, told: {told}", agent.is_document_unchanged()));
+        }
+    }
+    assert!(problems.is_empty(), "{problems:#?}");
+}
+
+/// Covers FILECMD-052 with MCPOPTIONS-041 and MCPOPTIONS-043: when MCP itself was switched off before a file that is there would be replaced, the refusal says
+/// that and names no permission, whether Delete Files is on or off, and whether the file was there before or appears meanwhile.
+#[test]
+fn save_as_when_mcp_is_switched_off_and_a_file_is_there_should_name_mcp_and_no_permission() {
+    let mut problems = Vec::new();
+    for permitted in [&[][..], &[DELETE_FILES.name]] {
+        for appears in [false, true] {
+            // Arrange
+            let agent = SavingAgent::new(permitted).expect("the shell can be set up");
+            let target = agent.folder.join("there.txt");
+            if !appears {
+                fs::write(&target, THEIRS).expect("the file can be written");
+            }
+
+            // Act
+            let (_, told) = agent.save_as_while(&target, |app| {
+                switch_mcp(app, false);
+                if appears {
+                    fs::write(&target, THEIRS).expect("another program can write the file");
+                }
+            });
+
+            // Assert
+            let is_kept = fs::read_to_string(&target).ok().as_deref() == Some(THEIRS) && agent.is_document_unchanged();
+            if !(is_kept && told.contains("there.txt") && told.contains(SWITCHED_OFF) && !told.contains(DELETE_FILES.name)) {
+                problems.push(format!("on: {permitted:?}, the file appears meanwhile: {appears}: everything is as it was: {is_kept}, told: {told}"));
+            }
         }
     }
     assert!(problems.is_empty(), "{problems:#?}");

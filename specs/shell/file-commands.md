@@ -311,13 +311,15 @@ Everything here is decision, 2026-12-25, where nothing else is said.
     refused and the file stays as it is, also when it appears only while Rustide is about to write. A path that is given
     without the dialog by the user is refused in the same way, since nobody was asked.
   - **However the path is spelled** (decision, 2026-12-25): what counts is where it leads, through links, parent segments and
-    other spellings of a name. A path that leads outside is refused with the same words whatever is there (MCPOPTIONS-062). A
-    name that is that of no ordinary file, such as one that Windows keeps for a device, or one that names a part of a file
-    behind a colon, is refused; the document keeps its changes.
+    other spellings of a name. A path that leads outside is refused with the same words whatever is there (MCPOPTIONS-062). On
+    Windows a name that is that of no ordinary file is refused, and the document keeps its changes: one that Windows keeps
+    for a device, or one that names a part of a file behind a colon. On other systems these are ordinary names, and a colon
+    is a letter like any other.
   - **It is asked again right before the writing** (decision, 2026-12-25) whether MCP and the permissions are still on, and
     whether the path still leads into a folder of the agent. If not, nothing is written, the document stays that of its old
-    file, and the status bar names the file and the reason. A save whose agent has ended its connection meanwhile keeps the
-    limits of the agent.
+    file, and the status bar names the file and the reason. When MCP itself was switched off, that is the reason, and no
+    permission is named, also when a file is there that would be replaced (MCPOPTIONS-043). A save whose
+    agent has ended its connection meanwhile keeps the limits of the agent.
   - **What is written counts as written by an agent** as MCPOPTIONS-061 says.
   - The answer is "started", and how it ended is read as state (FILECMD-045).
   - Save, Save All and the questions leave a new document without a file unsaved for an agent, and say so.
