@@ -86,13 +86,14 @@ impl EncodingDetection {
         }
     }
 
-    /// Reads `bytes`, which are the whole file at `path`, as text, in the encoding that its format says, if it says one.
+    /// Reads `bytes`, which are the whole file at `path`, as text, in the encoding that its format says, if it says one. A file that is not in it is read like
+    /// any other, so that an old one with characters of a code page still opens (ENCODING-021).
     ///
     /// # Errors
     ///
-    /// Returns what [`Self::decode`] returns.
+    /// Returns what [`Self::decode`] returns for the encoding of the format, when the file cannot be read like any other either.
     pub fn decode_file(self, path: &Path, bytes: &[u8]) -> Result<DecodedText, TextError> {
-        self.for_file(path, bytes).decode(bytes)
+        self.for_file(path, bytes).decode(bytes).or_else(|by_format| self.decode(bytes).map_err(|_| by_format))
     }
 
     /// Returns the encoding that a new file with `text` gets: UTF-8, with a signature when UTF-8 is not detected and the text has a character outside of ASCII
