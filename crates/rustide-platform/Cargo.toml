@@ -9,8 +9,8 @@ publish.workspace = true
 autotests = false
 
 [features]
-# Saves that stop on their way and recycle bins in folders, for the tests of other crates.
-fixtures = ["dep:jiff"]
+# Saves that stop on their way, recycle bins in folders and something to connect to, for the tests of other crates.
+fixtures = ["dep:jiff", "windows-sys/Win32_System_Pipes"]
 
 [dependencies]
 async-channel.workspace = true
@@ -26,12 +26,14 @@ ureq.workspace = true
 xxhash-rust.workspace = true
 
 [target.'cfg(unix)'.dependencies]
-rustix = { workspace = true, features = ["fs", "process"] }
+rustix = { workspace = true, features = ["fs", "net", "process"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 jiff.workspace = true
+rustix = { workspace = true, features = ["param"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+libc.workspace = true
 objc2.workspace = true
 objc2-foundation.workspace = true
 
@@ -53,6 +55,7 @@ windows-sys = { workspace = true, features = [
     "Win32_Graphics_Gdi",
     "Win32_Security",
     "Win32_Storage_FileSystem",
+    "Win32_System_IO",
     "Win32_System_JobObjects",
     "Win32_System_ProcessStatus",
     "Win32_System_Threading",

@@ -7,15 +7,12 @@ use std::{
     ptr,
 };
 
-use windows_sys::Win32::{
-    Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT},
-    System::{
-        JobObjects::{AssignProcessToJobObject, CreateJobObjectW, TerminateJobObject},
-        Threading::{INFINITE, WaitForSingleObject},
-    },
+use windows_sys::Win32::System::{
+    JobObjects::{AssignProcessToJobObject, CreateJobObjectW, TerminateJobObject},
+    Threading::INFINITE,
 };
 
-use crate::background_process::hide_console_window;
+use crate::{background_process::hide_console_window, handle_wait::wait_for_handle};
 
 /// The exit code of programs that were ended. Like every code other than 0 it means that they did not succeed.
 const ENDED_EXIT_CODE: u32 = 1;
@@ -60,7 +57,7 @@ impl JobObject {
     ///
     /// Returns the operating system's error when it cannot wait.
     pub(crate) fn wait_for_program(&self) -> io::Result<()> {
-        wait(self.program.as_handle(), INFINITE).map(drop)
+        wait_for_handle(self.program.as_handle(), INFINITE).map(drop)
     }
 
     /// Ends every program of the job.
@@ -88,21 +85,9 @@ impl JobObject {
     fn adopt(job: OwnedHandle, program: BorrowedHandle<'_>) -> io::Result<Self> {
         let adopted = Self { job, program: program.try_clone_to_owned()? };
         match assign(adopted.job.as_handle(), program) {
-            Err(error) if !wait(program, ENDING_TIME)? => Err(error),
+            Err(error) if !wait_for_handle(program, ENDING_TIME)? => Err(error),
             _ => Ok(adopted),
         }
-    }
-}
-
-/// Waits until `program` has ended, at most for `milliseconds`, and returns whether it has.
-#[expect(unsafe_code, reason = "waiting for a program while another thread may end it is a call into kernel32, which Rust can only make as unsafe code")]
-fn wait(program: BorrowedHandle<'_>, milliseconds: u32) -> io::Result<bool> {
-    // SAFETY: The handle is borrowed, so it stays open during the call, which touches no memory of ours.
-    let result = unsafe { WaitForSingleObject(program.as_raw_handle(), milliseconds) };
-    match result {
-        WAIT_OBJECT_0 => Ok(true),
-        WAIT_TIMEOUT => Ok(false),
-        _ => Err(io::Error::last_os_error()),
     }
 }
 

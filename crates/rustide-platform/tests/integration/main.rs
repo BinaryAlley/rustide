@@ -10,8 +10,10 @@ mod console_window;
 mod desktop_entry;
 mod folder_watch;
 mod hidden_folder;
+mod local_connection;
 #[cfg(windows)]
 mod named_files;
+mod process_meter;
 mod process_tree;
 mod recycle_bin;
 mod taskbar_progress;
