@@ -1242,7 +1242,7 @@ fn dark_theme_when_called_should_fade_unnecessary_code_nearly_to_the_measured_co
 fn dark_theme_when_called_should_have_the_colors_of_the_lines_under_diagnostics() {
     let colors = dark_theme().colors;
 
-    assert_eq!(colors.error_line, ThemeColor::rgb(0xF1, 0x4B, 0x5C), "THEMEDARK-590");
-    assert_eq!(colors.warning_line, ThemeColor::rgb(0xFF, 0xDE, 0x91), "THEMEDARK-591");
+    assert_eq!(colors.error_line, ThemeColor::rgb(0xFB, 0x3E, 0x37), "THEMEDARK-590");
+    assert_eq!(colors.warning_line, ThemeColor::rgb(0x95, 0xDA, 0x7C), "THEMEDARK-591");
     assert_eq!(colors.message_line, ThemeColor::rgb(0x51, 0xB4, 0xFF), "THEMEDARK-592");
 }
