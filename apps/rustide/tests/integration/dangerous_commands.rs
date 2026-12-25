@@ -1120,6 +1120,7 @@ const QUESTIONS: &[(&str, DecidedAnswers)] = &[
     ("git.stage-with-markers", Some(&[("stage-anyway", &[]), ("cancel", &[])])),
     ("git.undo-changes", Some(&[("undo", &[&DISCARD_UNSAVED_WORK]), ("cancel", &[])])),
     ("documents.lose-contents", Some(&[("close", &[&DELETE_FILES]), ("cancel", &[])])),
+    ("documents.lose-contents-before-closing-solution", Some(&[("close", &[&DELETE_FILES, &OPEN_SOLUTIONS]), ("cancel", &[])])),
     ("documents.lose-contents-before-exit", Some(&[("close", &[&DELETE_FILES, &EXIT_RUSTIDE]), ("cancel", &[])])),
     ("mcp.enable-all-permissions", None),
     ("memory-profiler.delete-snapshot", Some(&[("delete", &[&DELETE_FILES]), ("cancel", &[])])),

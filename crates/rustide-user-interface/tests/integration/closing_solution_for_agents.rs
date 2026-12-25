@@ -2,7 +2,7 @@
 //! (specs/shell/recent-solutions.md, RECENTSLN-010 and RECENTSLN-012; QUESTION-062; MCPOPTIONS-061, MCPOPTIONS-065 and MCPOPTIONS-066), written from the
 //! specification by a session that knows no implementation.
 
-use std::{collections::BTreeSet, fs, path::PathBuf};
+use std::{collections::BTreeSet, fs, iter, path::PathBuf};
 
 use gpui::App;
 use rustide_commands::{AgentPermission, CommandArguments, CommandId, CommandOrigin, CommandOutcome};
@@ -13,7 +13,7 @@ use rustide_user_interface::{
 use rustide_workspace::{AgentChange, EvaluationWork, fixtures::SolutionOnDisk};
 use serde_json::{Value, json};
 
-use crate::closing_solution::{AGENT, CLOSE, OPEN, SAVE_CHANGES, SAVE_OVER_CHANGES, Solutions, number, tabs};
+use crate::closing_solution::{AGENT, CLOSE, LOSE_CONTENTS, OPEN, SAVE_CHANGES, SAVE_OVER_CHANGES, Solutions, number, tabs};
 
 /// The command that answers the open question.
 const ANSWER: &str = "window.answer-question";
@@ -605,6 +605,36 @@ fn read_question_when_something_closes_should_list_what_each_answer_needs_and_wh
                 assert_eq!(told, (json!(kind), expected), "{command}, on: {names_on:?}");
             }
             answer_for(&solutions, CommandOrigin::User, "save");
+        }
+    }
+}
+
+/// Covers RECENTSLN-012 with MEMPROF-142 and QUESTION-060: the question about what a document keeps nowhere else is of a kind of its own before the solution
+/// closes or another one opens. "Close" lists Open Solutions there beside Delete Files, so that an agent is told that it can give the answer only when it can.
+/// Before an exit it lists Exit Rustide in its place, and before a document closes only Delete Files. Cancel needs nothing.
+#[test]
+fn read_question_when_contents_would_be_lost_should_list_what_closing_needs_and_whether_an_agent_may_give_it() {
+    for (command, closing_needs, kind) in [
+        (CLOSE, Some(OPEN_SOLUTIONS.name), LOSE_CONTENTS),
+        (OPEN, Some(OPEN_SOLUTIONS.name), LOSE_CONTENTS),
+        ("file.exit", Some(EXIT_RUSTIDE.name), "documents.lose-contents-before-exit"),
+        ("window.close-document", None, "documents.lose-contents"),
+    ] {
+        // Arrange
+        let solutions = solutions_open_to_agents().expect("the solutions can be written");
+        solutions.open_view("heap", |view| (view.is_file, view.loss_on_closing) = (true, Some("2 snapshots")));
+        ask_a_person(&solutions, command);
+        let needed: BTreeSet<String> = iter::once(DELETE_FILES.name).chain(closing_needs).map(str::to_owned).collect();
+
+        for names_on in [&[][..], &[DELETE_FILES.name], &[OPEN_SOLUTIONS.name], &[DELETE_FILES.name, OPEN_SOLUTIONS.name]] {
+            // Act
+            leave_only(&solutions, names_on);
+            let told = (solutions.shell.state("shell.question")["kind"].clone(), answers(&solutions));
+
+            // Assert
+            let can_close = needed.iter().all(|name| names_on.contains(&name.as_str()));
+            let expected = vec![("close".to_owned(), needed.clone(), can_close), ("cancel".to_owned(), BTreeSet::new(), true)];
+            assert_eq!(told, (json!(kind), expected), "{command}, on: {names_on:?}");
         }
     }
 }

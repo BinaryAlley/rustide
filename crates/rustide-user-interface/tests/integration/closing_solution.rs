@@ -35,6 +35,9 @@ pub(crate) const SAVE_CHANGES: &str = "documents.save-changes-before-closing-sol
 /// The kind of the question about files that another program has changed, before the solution closes or another one opens (OUTSIDE-103).
 pub(crate) const SAVE_OVER_CHANGES: &str = "documents.save-over-changes-before-closing-solution";
 
+/// The kind of the question about what documents keep nowhere else, before the solution closes or another one opens (RECENTSLN-012).
+pub(crate) const LOSE_CONTENTS: &str = "documents.lose-contents-before-closing-solution";
+
 /// An agent with no folders but those of the open solution.
 pub(crate) const AGENT: CommandOrigin = CommandOrigin::Agent(None);
 
@@ -73,7 +76,7 @@ impl Solutions {
     }
 
     /// Opens a document with the identifier `name`, changed by `change`.
-    fn open_view(&self, name: &str, change: impl FnOnce(&mut FakeDocumentView)) {
+    pub(crate) fn open_view(&self, name: &str, change: impl FnOnce(&mut FakeDocumentView)) {
         self.shell.context.update(|app| {
             let view = app.new(|context| {
                 let mut created = FakeDocumentView::new(Path::new(name), context);
@@ -422,10 +425,9 @@ fn close_solution_when_a_tab_without_a_file_keeps_something_should_leave_it_and_
 /// the solution closes with a file that keeps something. Cancel in the second leaves everything, the changes that were given up in the first included.
 #[test]
 fn answer_question_when_changes_and_contents_would_be_lost_should_ask_about_one_after_the_other() {
-    for (command, is_file, kinds) in [
-        ("file.exit", false, ["documents.save-changes-before-exit", "documents.lose-contents-before-exit"]),
-        (CLOSE, true, [SAVE_CHANGES, "documents.lose-contents"]),
-    ] {
+    for (command, is_file, kinds) in
+        [("file.exit", false, ["documents.save-changes-before-exit", "documents.lose-contents-before-exit"]), (CLOSE, true, [SAVE_CHANGES, LOSE_CONTENTS])]
+    {
         // Arrange
         let solutions = Solutions::new().expect("the solutions can be written");
         let changed = solutions.open_document("One/a.txt");
