@@ -61,6 +61,7 @@ Each requirement names its source: **observed**, **documented** (public document
 - **FORMAT-007** — **Left alone** (observed):
   - blank lines, also several one after the other;
   - line breaks inside a statement: no line is joined and none is broken for its length;
+  - one exception comes from Roslyn and is passed on as it is: a statement behind a `/* */` comment that begins the line goes to a line of its own (decision, 2026-12-25);
   - two statements in one line, `int aligned = 1; int other = 2;`, and a block in one line, `{ first += i; }`;
   - the indentation of a statement's or a parameter list's following lines (parameters that stood on lines of their own kept
     their places);
