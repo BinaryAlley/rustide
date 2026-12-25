@@ -13,8 +13,8 @@ use rustide_theme::{LogicalPixels, Theme};
 use serde_json::{Map, Value, json};
 
 use crate::{
-    ActiveTheme, CheckState, ColumnArrangement, ColumnSorting, ColumnWidth, CommandDispatcher, ListCell, ListColumn, ListRows, ListSelection, RowExpansion,
-    SelectionChange, SortDirection, TooltipView,
+    ActiveTheme, CheckState, ColumnArrangement, ColumnSorting, ColumnWidth, CommandDispatcher, HeadingTone, ListCell, ListColumn, ListRows, ListSelection,
+    RowExpansion, SelectionChange, SortDirection, TooltipView,
     check_box::{mixed_check_box, outlined_check_box},
     dotted_line::dotted_outline,
     drop_in_background, editor_font, icon,
@@ -166,6 +166,7 @@ struct FrameColumns {
 /// - An owner whose command for a click on a heading is not built yet names it ([`Self::with_heading_command`]), so that the headings are marked.
 /// - An owner that sorts its rows gets a click on a heading ([`Self::with_sortable_headings`]), finds out with [`ColumnSorting::after_click`] what it means,
 ///   and says by which column the rows are sorted then ([`Self::set_sorting`]).
+/// - An owner whose rows are not up to date for a while dims the headings ([`Self::set_heading_tone`]). They work as before.
 /// - As text ([`ColumnListLook::Text`]) it scrolls to the side as far as its widest line goes ([`ListRows::widest_row`]).
 /// - It can show a tree: the owner gives it the rows that are unfolded, each with its level, and marks the cells of one column as those of a tree
 ///   ([`ListCell::in_tree`]). The arrow of a row that can be folded activates the row when it is clicked, and the owner folds it or unfolds it and gives the
@@ -199,6 +200,8 @@ pub struct ColumnList<R: ListRows> {
     heading_command: Option<CommandId>,
     /// The column that the rows are sorted by.
     sorting: Option<ColumnSorting>,
+    /// The color of the names in the headings.
+    heading_tone: HeadingTone,
     /// The id of the column whose heading the pointer is over.
     hovered_heading: Option<&'static str>,
     /// The id of the column whose heading has the focus in place of the rows.
@@ -274,6 +277,7 @@ impl<R: ListRows> ColumnList<R> {
             has_sortable_headings: false,
             heading_command: None,
             sorting: None,
+            heading_tone: HeadingTone::default(),
             hovered_heading: None,
             focused_heading: None,
             drag: None,
@@ -352,6 +356,19 @@ impl<R: ListRows> ColumnList<R> {
             self.sorting = sorting;
             context.notify();
         }
+    }
+
+    /// Draws the names in the headings in the color of `tone`. Those in the red of what is not implemented keep it ([`Self::with_heading_command`]).
+    pub fn set_heading_tone(&mut self, tone: HeadingTone, context: &mut Context<'_, Self>) {
+        if self.heading_tone != tone {
+            self.heading_tone = tone;
+            context.notify();
+        }
+    }
+
+    /// Returns whether the headings are dimmed ([`Self::set_heading_tone`]), for the owner's state.
+    pub fn are_headings_dimmed(&self) -> bool {
+        self.heading_tone == HeadingTone::Dimmed
     }
 
     /// Makes room before the columns and their headings for the names of `levels` levels of groups that stand inside each other (TASKLIST-038), or for none
@@ -436,6 +453,16 @@ impl<R: ListRows> ColumnList<R> {
             self.scroll.scroll_to_item(position, ScrollStrategy::Nearest);
             context.notify();
         }
+    }
+
+    /// Returns where in the window the context menu opens that a key asks for ([`crate::is_context_menu_key`]): at the left edge, directly below the row `key`,
+    /// or at the top of the rows when there is no such row. For a row out of sight it is the edge of the list next to that.
+    pub fn menu_place(&self, key: Option<R::Key>, app: &App) -> Point<Pixels> {
+        let handle = self.scroll.0.borrow().base_handle.clone();
+        let bounds = handle.bounds();
+        let below = |position: usize| bounds.top() + handle.offset().y + self.row_height(app) * position.saturating_add(1);
+        let top = key.and_then(|row| self.rows.position(row)).map_or_else(|| bounds.top(), below);
+        point(bounds.left(), top.max(bounds.top()).min(bounds.bottom()))
     }
 
     /// Scrolls to the first row, for rows that have nothing to do with the ones before. [`Self::set_rows`] alone stays as far down as the list was.
@@ -913,7 +940,7 @@ impl<R: ListRows> ColumnList<R> {
             .ml(px(metrics.list_cell_inset.get()))
             .w(px(metrics.column_sort_mark_width.get()))
             .h(px(metrics.column_sort_mark_height.get()))
-            .child(triangle(corners, to_color(theme.colors.column_heading_text)).size_full())
+            .child(triangle(corners, to_color(self.heading_tone.color(&theme.colors))).size_full())
     }
 
     /// Returns the headings of the columns in `frame`, with a line below them and one after each.
@@ -939,7 +966,7 @@ impl<R: ListRows> ColumnList<R> {
             .pr(px(frame.right_inset))
             .border_b_1()
             .border_color(to_color(colors.column_heading_line))
-            .text_color(to_color(colors.column_heading_text))
+            .text_color(to_color(self.heading_tone.color(colors)))
             .on_mouse_down(
                 MouseButton::Right,
                 context.listener(|_, event: &MouseDownEvent, _, menu_context| {

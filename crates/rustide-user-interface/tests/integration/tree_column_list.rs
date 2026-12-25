@@ -170,3 +170,18 @@ fn rows_state_when_cells_are_of_a_tree_should_have_their_texts() {
     // Assert
     assert_eq!(state.get(0), Some(&json!({ "test": "CartTests (1)", "duration": "1.2 sec" })));
 }
+
+/// Covers DEBUGRUN-118: a context menu that a key asks for opens at the left edge of the list, directly below its row, or at the top of the rows without one.
+#[test]
+fn menu_place_when_a_row_is_given_should_be_directly_below_it() {
+    // Arrange
+    let (tree_window, _events, mut window) = shown_tree();
+    let rows = bounds(&mut window, "tree-rows");
+    let row = bounds(&mut window, "tree-row-1");
+
+    // Act
+    let places = window.update(|_, app| [Some(1), None, Some(9)].map(|key| tree_window.read(app).list.read(app).menu_place(key, app)));
+
+    // Assert
+    assert_eq!(places, [row.bottom_left(), rows.origin, rows.origin]);
+}

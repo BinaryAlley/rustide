@@ -39,9 +39,9 @@ impl SelectionChange {
 /// It belongs to the list's owner, outside any window, so that commands work on it headless; [`crate::ColumnList`] draws it. A selected row stays selected when
 /// other rows come and go and when it moves. A row that is gone is not selected any more, and a new one never is, also after all were selected.
 ///
-/// No change and no question takes longer the more rows there are or are selected: the selection is a range of the rows as they were when it was made, with
-/// those rows that were turned around one by one since. That is why it keeps those rows. When it lets go of them it returns them, so that its owner can free
-/// them off the user interface thread ([`crate::drop_in_background`]).
+/// No change and no question but those for all selected rows takes longer the more rows there are or are selected: the selection is a range of the rows as they
+/// were when it was made, with those rows that were turned around one by one since. That is why it keeps those rows. When it lets go of them it returns them,
+/// so that its owner can free them off the user interface thread ([`crate::drop_in_background`]).
 pub struct ListSelection<R: ListRows> {
     /// The rows as they were when [`Self::range`] was selected, or `None` when no range is.
     rows: Option<R>,
@@ -96,6 +96,13 @@ impl<R: ListRows> ListSelection<R> {
         in_range.filter(|key| !self.turned.contains(key)).chain(self.turned.iter().copied().filter(|key| !self.is_in_range(*key)))
     }
 
+    /// Returns where the selected rows are among `rows`, from the top down. Those that are gone are left out.
+    pub fn positions(&self, rows: &R) -> Vec<usize> {
+        let mut positions: Vec<usize> = self.keys().filter_map(|key| rows.position(key)).collect();
+        positions.sort_unstable();
+        positions
+    }
+
     /// Selects the row `key` of `rows` in the way `change` says, and returns the rows that the selection let go of. A range whose start is gone holds only the
     /// row itself.
     #[must_use = "the rows may be many, so they are dropped off the user interface thread"]
@@ -120,13 +127,17 @@ impl<R: ListRows> ListSelection<R> {
         }
     }
 
-    /// Selects all of `rows`, and returns the rows that the selection let go of.
+    /// Selects all of `rows` but those at the top and at the bottom that cannot be selected ([`ListRows::can_be_selected`]), and returns the rows that the
+    /// selection let go of. Rows that cannot be selected belong at the ends: one between others is selected with them.
     #[must_use = "the rows may be many, so they are dropped off the user interface thread"]
     pub fn select_all(&mut self, rows: &R) -> Option<R> {
-        let first = rows.key_at(0);
-        self.anchor = self.current(rows).or(first);
+        let is_selectable = |position: &usize| rows.key_at(*position).is_some_and(|key| rows.can_be_selected(key));
+        let count = rows.row_count();
+        let start = (0..count).find(is_selectable).unwrap_or(count);
+        let end = (start..count).rev().find(is_selectable).map_or(start, |last| last.saturating_add(1));
+        self.anchor = self.current(rows).or_else(|| rows.key_at(start));
         self.current = self.anchor;
-        self.select_range(rows, 0..rows.row_count())
+        self.select_range(rows, start..end)
     }
 
     /// Selects nothing, and returns the rows that the selection let go of.
