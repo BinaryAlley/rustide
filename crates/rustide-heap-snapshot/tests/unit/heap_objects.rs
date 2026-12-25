@@ -1,6 +1,11 @@
 //! Unit tests for [`HeapObjects`].
 
-use crate::{AnalysisProgress, HeapObjects, HeapSnapshotError, MAXIMUM_TYPE_COUNT, ObjectNumber, ObjectSizesBuffer, SnapshotPart, TypeNumber};
+use std::sync::Arc;
+
+use crate::{
+    AnalysisProgress, HeapObjects, HeapObjectsBuffer, HeapSnapshotError, MAXIMUM_TYPE_COUNT, ObjectAddresses, ObjectNumber, ObjectNumbering, ObjectSizesBuffer,
+    SnapshotPart, TypeNumber,
+};
 
 /// What a case of arrays that do not fit is about, the addresses, the types, how many of these there are, and the error.
 type WrongObjects = (&'static str, &'static [u64], &'static [u32], usize, HeapSnapshotError);
@@ -74,4 +79,34 @@ fn object_around_when_address_is_inside_of_an_object_should_find_it() {
         // Assert
         assert_eq!(found, expected.map(ObjectNumber::new), "address: {address}");
     }
+}
+
+/// Covers MEMPROF-120: whoever keeps a snapshot keeps the addresses once, also while the numbering still needs them.
+#[test]
+fn as_objects_when_the_arrays_are_kept_should_give_the_objects_without_a_copy_of_the_addresses() {
+    // Arrange
+    let progress = AnalysisProgress::default();
+    let numbering = ObjectNumbering::new(&[0x40, 0x10], &progress).expect("each address is there once");
+    let sizes = ObjectSizesBuffer::new(&[24, 32], &progress).expect("the sizes are allowed");
+    let buffer = HeapObjectsBuffer::new(numbering.shared_addresses(), vec![1, 0], sizes, 2, &progress).expect("the arrays fit together");
+
+    // Act
+    let objects = buffer.as_objects();
+
+    // Assert
+    let second = ObjectNumber::new(1);
+    assert_eq!((objects.address_of(second), objects.type_of(second), objects.size_of(second)), (Some(0x40), Some(TypeNumber::new(0)), 32));
+    assert_eq!((objects.object_count(), objects.type_count(), Arc::strong_count(&numbering.shared_addresses())), (2, 2, 3));
+}
+
+#[test]
+fn new_of_a_buffer_when_arrays_do_not_fit_together_should_say_what_is_wrong() {
+    // Arrange
+    let sizes = ObjectSizesBuffer::new(&[24, 32], &AnalysisProgress::default()).expect("the sizes are allowed");
+
+    // Act
+    let result = HeapObjectsBuffer::new(Arc::new(ObjectAddresses::new(vec![1, 2])), vec![0, 1], sizes, 1, &AnalysisProgress::default());
+
+    // Assert
+    assert_eq!(result.err(), Some(HeapSnapshotError::OutOfRange { part: SnapshotPart::Types, place: 1, number: 1, count: 1 }));
 }

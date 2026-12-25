@@ -67,11 +67,16 @@ impl HeapSnapshotCapture {
         let shared = Arc::new(SharedHeapSnapshot::new());
         let (signal, receiver) = async_channel::bounded(1);
         let capture = Self { shared: Arc::clone(&shared), signal: signal.downgrade(), clock: clock.clone() };
-        let events = HeapSnapshotEvents::new(Arc::clone(&shared), receiver);
+        let (presence, gone) = async_channel::bounded(1);
+        let events = HeapSnapshotEvents::new(Arc::clone(&shared), receiver, gone);
         let reporter = HeapSnapshotReporter::new(shared, signal);
         let space = DriveSpace::new(&path, &limits, Box::new(free_space));
         let taker = HeapSnapshotTaker { reporter: reporter.clone(), clock: clock.clone(), limits };
-        if let Err(error) = thread::Builder::new().name("heap snapshot".to_owned()).spawn(move || taker.run(path, space, find)) {
+        let work = move || {
+            taker.run(path, space, find);
+            drop(presence);
+        };
+        if let Err(error) = thread::Builder::new().name("heap snapshot".to_owned()).spawn(work) {
             let error = ProcessDiagnosticsError::NoThread { reason: error.to_string() };
             reporter.report_outcome(Err(HeapSnapshotError::Runtime { error }));
         }

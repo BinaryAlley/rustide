@@ -1,7 +1,9 @@
 //! The [`ObjectNumbering`] type.
 
+use std::sync::Arc;
+
 use crate::{
-    AnalysisProgress, HeapSnapshotError, NumberGroupsBuffer, ObjectNumber, SnapshotPart,
+    AnalysisProgress, HeapSnapshotError, NumberGroupsBuffer, ObjectAddresses, ObjectNumber, SnapshotPart,
     analysis_progress::WorkMeter,
     heap_objects::check_object_count,
     merge_sort::merge_sort,
@@ -18,7 +20,7 @@ const OBJECTS_BETWEEN_LANDMARKS: usize = 256;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ObjectNumbering {
     /// The address of each object by its number.
-    addresses: Vec<u64>,
+    addresses: Arc<ObjectAddresses>,
     /// As which one each object arrived, by its number.
     arrivals: Vec<u32>,
     /// The address of one object in [`OBJECTS_BETWEEN_LANDMARKS`]. They are so few that they stay in the memory of the processor, where looking is fast.
@@ -46,12 +48,17 @@ impl ObjectNumbering {
         }
         meter.finish();
         let landmarks = addresses.iter().copied().step_by(OBJECTS_BETWEEN_LANDMARKS).collect();
-        Ok(Self { addresses, arrivals, landmarks })
+        Ok(Self { addresses: Arc::new(ObjectAddresses::new(addresses)), arrivals, landmarks })
     }
 
     /// Returns the address of each object by its number.
     pub fn addresses(&self) -> &[u64] {
-        &self.addresses
+        self.addresses.as_slice()
+    }
+
+    /// Returns the same addresses for somebody who keeps them longer than the numbering, so that they are in memory only once.
+    pub fn shared_addresses(&self) -> Arc<ObjectAddresses> {
+        Arc::clone(&self.addresses)
     }
 
     /// Returns `values`, one for each object in the order of their arrival, in the order of the numbers.
@@ -77,8 +84,8 @@ impl ObjectNumbering {
     #[inline]
     pub fn object_at(&self, address: u64) -> Option<ObjectNumber> {
         let start = self.landmarks.partition_point(|landmark| *landmark <= address).checked_sub(1)?.saturating_mul(OBJECTS_BETWEEN_LANDMARKS);
-        let end = start.saturating_add(OBJECTS_BETWEEN_LANDMARKS).min(self.addresses.len());
-        let place = self.addresses.get(start..end)?.binary_search(&address).ok()?;
+        let end = start.saturating_add(OBJECTS_BETWEEN_LANDMARKS).min(self.arrivals.len());
+        let place = self.addresses().get(start..end)?.binary_search(&address).ok()?;
         Some(ObjectNumber::new(to_number(start.saturating_add(place))))
     }
 
@@ -88,7 +95,7 @@ impl ObjectNumbering {
     ///
     /// Returns a [`HeapSnapshotError`] when the counts do not fit to the objects or to the targets, there are too many references, or `progress` is canceled.
     pub fn references(&self, arrived: &ArrivedReferences<'_>, progress: &AnalysisProgress) -> Result<ResolvedReferences, HeapSnapshotError> {
-        let (part, count) = (SnapshotPart::References, self.addresses.len());
+        let (part, count) = (SnapshotPart::References, self.arrivals.len());
         if arrived.counts.len() != count {
             return Err(HeapSnapshotError::LengthMismatch { part, expected: count, actual: arrived.counts.len() });
         }

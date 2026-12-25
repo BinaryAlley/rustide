@@ -1,7 +1,9 @@
 //! The [`HeapObjects`] type.
 
+use std::sync::Arc;
+
 use crate::{
-    AnalysisProgress, HeapSnapshotError, ObjectNumber, ObjectSizes, SnapshotPart, TypeNumber,
+    AnalysisProgress, HeapSnapshotError, ObjectAddresses, ObjectNumber, ObjectSizes, ObjectSizesBuffer, SnapshotPart, TypeNumber,
     number_groups::check_numbers,
     numbers::{to_count, to_number, to_place},
 };
@@ -99,6 +101,52 @@ impl<'snapshot> HeapObjects<'snapshot> {
         let place = self.addresses.partition_point(|start| *start <= address).checked_sub(1)?;
         let (start, object) = (self.addresses.get(place)?, ObjectNumber::new(to_number(place)));
         (address == *start || address.saturating_sub(*start) < self.size_of(object)).then_some(object)
+    }
+}
+
+/// The arrays of [`HeapObjects`] for whoever keeps them in memory. They were checked once, so looking at them costs nothing.
+#[derive(Debug, Clone)]
+pub struct HeapObjectsBuffer {
+    /// The address of each object.
+    addresses: Arc<ObjectAddresses>,
+    /// The type of each object.
+    types: Vec<u32>,
+    /// The size of each object.
+    sizes: ObjectSizesBuffer,
+    /// How many types there are.
+    type_count: usize,
+}
+
+impl HeapObjectsBuffer {
+    /// Creates the arrays from the address, the type and the size of each object, as [`HeapObjects::new`] does.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`HeapObjects::new`].
+    pub fn new(
+        addresses: Arc<ObjectAddresses>,
+        types: Vec<u32>,
+        sizes: ObjectSizesBuffer,
+        type_count: usize,
+        progress: &AnalysisProgress,
+    ) -> Result<Self, HeapSnapshotError> {
+        HeapObjects::new(addresses.as_slice(), &types, sizes.as_sizes(), type_count, progress)?;
+        Ok(Self { addresses, types, sizes, type_count })
+    }
+
+    /// Returns the objects.
+    pub fn as_objects(&self) -> HeapObjects<'_> {
+        HeapObjects { addresses: self.addresses.as_slice(), types: &self.types, sizes: self.sizes.as_sizes(), type_count: self.type_count }
+    }
+
+    /// Returns the type of each object by its number.
+    pub fn types(&self) -> &[u32] {
+        &self.types
+    }
+
+    /// Returns the size of each object.
+    pub fn sizes(&self) -> ObjectSizes<'_> {
+        self.sizes.as_sizes()
     }
 }
 

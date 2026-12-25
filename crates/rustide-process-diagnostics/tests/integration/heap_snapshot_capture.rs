@@ -862,3 +862,44 @@ fn start_when_there_is_no_such_process_should_fail_and_leave_no_file() {
     assert!(matches!(outcome, Err(HeapSnapshotError::Runtime { .. } | HeapSnapshotError::Incomplete { .. })), "{outcome:?}");
     assert!(!path.exists());
 }
+
+/// Covers MEMPROF-035: whoever has canceled learns when nothing is left of the snapshot, without looking for it again and again.
+#[test]
+fn wait_until_gone_when_the_snapshot_was_canceled_should_return_when_no_file_and_no_thread_is_left() {
+    // Arrange
+    let runtime = FakeHeapRuntime::telling(&FakeHeapStep::unfinished_small_heap());
+    let (_folder, path) = place();
+    let (capture, mut events) = runtime.start(&SessionClock::start(), path.clone());
+    let first = events.next_blocking();
+    drop(capture);
+    let after_cancel = events.next_blocking();
+
+    // Act
+    events.wait_until_gone();
+
+    // Assert
+    assert!(matches!(first, Some(HeapSnapshotEvent::Progressed(_))), "{first:?}");
+    assert!(after_cancel.is_none(), "{after_cancel:?}");
+    assert!(!path.exists());
+    assert!(runtime.is_left_alone() && is_stopped(&runtime));
+}
+
+/// Covers MEMPROF-033: a thread that has nothing else to do reads the same events as somebody who polls for them.
+#[test]
+fn next_blocking_when_the_heap_is_told_should_give_progress_and_one_end() {
+    // Arrange
+    let runtime = FakeHeapRuntime::telling(&FakeHeapStep::small_heap());
+    let (_folder, path) = place();
+    let (_capture, mut events) = runtime.start(&SessionClock::start(), path);
+    let mut told = Vec::new();
+
+    // Act
+    while let Some(event) = events.next_blocking() {
+        told.push(event);
+    }
+
+    // Assert
+    let end = told.pop();
+    assert!(matches!(end, Some(HeapSnapshotEvent::Finished(_))), "{end:?}");
+    assert!(told.iter().all(|event| matches!(event, HeapSnapshotEvent::Progressed(_))), "{told:?}");
+}

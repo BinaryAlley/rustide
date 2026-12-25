@@ -21,6 +21,7 @@ mod local_state_folder;
 mod named_files;
 mod new_file_bytes;
 mod private_file;
+mod private_folder;
 mod process_meter;
 mod process_tree;
 mod recycle_bin;
