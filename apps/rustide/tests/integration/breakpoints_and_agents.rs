@@ -39,7 +39,7 @@ const DISABLE_ALL: &str = "debug.disable-all-breakpoints";
 /// Enables every breakpoint.
 const ENABLE_ALL: &str = "debug.enable-all-breakpoints";
 
-/// The commands that take a file and a line and need no permission.
+/// The commands that take a file and a line. They need no permission, except that [`ENABLE`] needs one for a breakpoint with an expression or a message.
 const AT_A_LINE: [&str; 5] = [TOGGLE, SET, REMOVE, ENABLE, DISABLE];
 
 /// The commands for every breakpoint, which need the permission Run Programs.
@@ -82,21 +82,26 @@ fn alike(outcome: &CommandOutcome) -> String {
     failure(outcome).to_lowercase().replace(&MISSING.to_lowercase(), &OUTSIDE.to_lowercase())
 }
 
-/// Covers BREAKPOINT-050, BREAKPOINT-052 and ADR 0006, points 2 and 8: each command is registered with what an agent needs for it, and those for one breakpoint
-/// take a file and a line. Waits for the feature "breakpoints".
+/// Covers BREAKPOINT-050, BREAKPOINT-052, BREAKPOINT-088 and ADR 0006, points 2 and 8: each command is registered with what an agent needs for it, and those
+/// for one breakpoint take a file and a line. What switching one on needs depends on whether the breakpoint has an expression or a message.
 #[test]
 fn create_when_called_should_register_the_commands_of_breakpoints_with_what_an_agent_needs() {
     // Arrange
     let shell = DebugLimitsShell::new().expect("the workbench opens");
-    let needs = AT_A_LINE.map(|id| (id, AgentAccess::Harmless)).into_iter().chain(FOR_ALL.map(|id| (id, RUN_PROGRAMS_ALONE)));
 
-    for (id, expected) in needs {
+    for id in AT_A_LINE.into_iter().chain(FOR_ALL) {
         // Act
         let registration = shell.registration(id);
 
         // Assert
         let (access, parameters) = registration.unwrap_or_else(|| panic!("{id} is not registered"));
-        assert_eq!(access, expected, "{id}");
+        let is_what_it_needs = match access {
+            AgentAccess::Harmless => AT_A_LINE.contains(&id) && id != ENABLE,
+            AgentAccess::DependsOnState { .. } => id == ENABLE,
+            AgentAccess::NeedsPermissions(_) => FOR_ALL.contains(&id) && access == RUN_PROGRAMS_ALONE,
+            AgentAccess::UserOnly { .. } => false,
+        };
+        assert!(is_what_it_needs, "{id} is registered as {access:?}");
         let takes_a_place = ["file", "line"].iter().all(|name| parameters.contains(name));
         assert_eq!(takes_a_place, AT_A_LINE.contains(&id), "{id} takes {parameters:?}");
     }
