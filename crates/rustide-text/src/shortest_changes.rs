@@ -4,6 +4,8 @@
 //! distance between the places in both sequences, the furthest place that can be reached. Equal elements cost nothing. Its time grows with the square of the
 //! number of changes, so after [`MOST_CHANGES`] the best place so far is taken for good, and it begins anew from there.
 
+use std::collections::HashSet;
+
 /// How many changes are looked at together. Up to so many, the result is the best possible one.
 const MOST_CHANGES: usize = 512;
 
@@ -13,16 +15,48 @@ type Reach = Vec<Option<usize>>;
 
 /// Returns the indexes of equal elements of `left` and `right` in the order of both sequences, as many as possible as long as there are few changes.
 pub(crate) fn equal_pairs(left: &[usize], right: &[usize]) -> Vec<(usize, usize)> {
+    equal_pairs_until(left, right, || false)
+}
+
+/// Returns what [`equal_pairs`] does, or only the first of these pairs when `is_stopped` says meanwhile that they are no longer needed.
+pub(crate) fn equal_pairs_until(left: &[usize], right: &[usize], is_stopped: impl Fn() -> bool) -> Vec<(usize, usize)> {
     let mut pairs = Vec::new();
     let (mut left_start, mut right_start) = (0, 0);
     while let (Some(left_rest @ [_, ..]), Some(right_rest @ [_, ..])) = (left.get(left_start..), right.get(right_start..)) {
+        if is_stopped() {
+            break;
+        }
         let part = Part { left: left_rest, right: right_rest };
-        let (found, (left_count, right_count)) = part.first_pairs();
+        let (found, (left_count, right_count)) = part.first_pairs(&is_stopped);
         pairs.extend(found.into_iter().map(|(left_index, right_index)| (left_start + left_index, right_start + right_index)));
         left_start += left_count;
         right_start += right_count;
     }
     pairs
+}
+
+/// Returns the pairs of equal elements that are to be beside each other, in order. `find` returns those of two sequences, as [`equal_pairs`] does.
+pub(crate) fn matched_elements(left: &[usize], right: &[usize], find: impl Fn(&[usize], &[usize]) -> Vec<(usize, usize)>) -> Vec<(usize, usize)> {
+    // What both sequences end with stays beside each other, so that a final empty line after the last line break is not paired with a blank line inside the
+    // other text (a line break does not count; EDITOR-133).
+    let suffix = left.iter().rev().zip(right.iter().rev()).take_while(|(one, other)| one == other).count();
+    let left_part = left.get(..left.len().saturating_sub(suffix)).unwrap_or_default();
+    let right_part = right.get(..right.len().saturating_sub(suffix)).unwrap_or_default();
+    // An element that the other side does not have at all is never in a pair. Without those, texts with nothing in common are no work.
+    let (left_elements, left_places) = elements_also_in(left_part, right_part);
+    let (right_elements, right_places) = elements_also_in(right_part, left_part);
+    let mut pairs: Vec<(usize, usize)> = find(&left_elements, &right_elements)
+        .into_iter()
+        .filter_map(|(left_index, right_index)| left_places.get(left_index).copied().zip(right_places.get(right_index).copied()))
+        .collect();
+    pairs.extend((left.len() - suffix..left.len()).zip(right.len() - suffix..right.len()));
+    pairs
+}
+
+/// Returns those of `elements` that are in `others` too, and the index that each of them has in `elements`.
+fn elements_also_in(elements: &[usize], others: &[usize]) -> (Vec<usize>, Vec<usize>) {
+    let known: HashSet<usize> = others.iter().copied().collect();
+    elements.iter().enumerate().filter(|(_, element)| known.contains(element)).map(|(index, element)| (*element, index)).unzip()
 }
 
 /// What is left of both sequences.
@@ -35,7 +69,8 @@ struct Part<'lines> {
 
 impl Part<'_> {
     /// Returns the pairs of equal elements up to the end, or up to the best place that [`MOST_CHANGES`] reach, and the place in both sequences where they end.
-    fn first_pairs(&self) -> (Vec<(usize, usize)>, (usize, usize)) {
+    /// Once `is_stopped` says so, it is the best place so far.
+    fn first_pairs(&self, is_stopped: &impl Fn() -> bool) -> (Vec<(usize, usize)>, (usize, usize)) {
         let mut reaches: Vec<Reach> = Vec::new();
         for changes in 0..=MOST_CHANGES {
             let before = reaches.last().map_or(&[][..], Vec::as_slice);
@@ -43,7 +78,7 @@ impl Part<'_> {
                 (0..=changes).map(|index| self.start(before, changes, index).map(|(start, _)| start + self.equal_after(start, changes, index))).collect();
             let is_at_end = reach.iter().enumerate().any(|(index, left)| left.is_some_and(|place| self.is_end(place, changes, index)));
             reaches.push(reach);
-            if is_at_end {
+            if is_at_end || is_stopped() {
                 break;
             }
         }

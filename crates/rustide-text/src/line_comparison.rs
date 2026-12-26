@@ -1,18 +1,17 @@
 //! The [`LineComparison`] type.
 
-use std::{
-    borrow::Cow,
-    collections::{HashMap, HashSet},
-    ops::Range,
-};
+use std::{borrow::Cow, collections::HashMap, ops::Range};
 
-use crate::{ComparedRow, LineIndex, TextSnapshot, shortest_changes::equal_pairs};
+use crate::{
+    ComparedRow, LineIndex, TextSnapshot, WhiteSpaceAtEnds,
+    shortest_changes::{equal_pairs, matched_elements},
+};
 
 /// Two texts beside each other, line by line: equal lines are in the same row, and where one side has no line there is a gap.
 ///
 /// Lines are equal when their texts are, with upper and lower case and all spaces; how a line ends does not count. Small texts, and large ones with few
 /// changes, have as many equal lines beside each other as possible. With many changes there can be fewer, so that comparing always takes about as long as the
-/// texts are. Comparing large texts still takes time, so it belongs on a background thread.
+/// texts are. Comparing large texts still takes time, so it belongs on a background thread. [`crate::TextComparison`] adds the changed words, and more.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LineComparison {
     /// The rows, with every line of both texts in order.
@@ -24,17 +23,7 @@ pub struct LineComparison {
 impl LineComparison {
     /// Compares `left` with `right`.
     pub fn new(left: &TextSnapshot, right: &TextSnapshot) -> Self {
-        let mut numbers = HashMap::new();
-        let (left_lines, right_lines) = (numbered_lines(left, &mut numbers), numbered_lines(right, &mut numbers));
-        let rows = rows_of(&left_lines, &right_lines, &matched_lines(&left_lines, &right_lines));
-        let mut differences: Vec<Range<usize>> = Vec::new();
-        for (index, _) in rows.iter().enumerate().filter(|(_, row)| !row.is_equal) {
-            match differences.last_mut().filter(|last| last.end == index) {
-                Some(last) => last.end = index + 1,
-                None => differences.push(index..index + 1),
-            }
-        }
-        Self { rows, differences }
+        Self::of_lines(&lines_of(left, || false), &lines_of(right, || false), WhiteSpaceAtEnds::Counted, equal_pairs)
     }
 
     /// Returns the rows from top to bottom.
@@ -46,43 +35,42 @@ impl LineComparison {
     pub fn differences(&self) -> &[Range<usize>] {
         &self.differences
     }
+
+    /// Compares the texts with the lines `left` and `right`. `find` returns the pairs of equal elements of two sequences.
+    pub(crate) fn of_lines(
+        left: &[Cow<'_, str>],
+        right: &[Cow<'_, str>],
+        white_space: WhiteSpaceAtEnds,
+        find: impl Fn(&[usize], &[usize]) -> Vec<(usize, usize)>,
+    ) -> Self {
+        let mut numbers = HashMap::new();
+        let (left_lines, right_lines) = (numbered_lines(left, white_space, &mut numbers), numbered_lines(right, white_space, &mut numbers));
+        let rows = rows_of(&left_lines, &right_lines, &matched_elements(&left_lines, &right_lines, find));
+        let mut differences: Vec<Range<usize>> = Vec::new();
+        for (index, _) in rows.iter().enumerate().filter(|(_, row)| !row.is_equal) {
+            match differences.last_mut().filter(|last| last.end == index) {
+                Some(last) => last.end = index + 1,
+                None => differences.push(index..index + 1),
+            }
+        }
+        Self { rows, differences }
+    }
 }
 
-/// Returns a number for each line of `text`, the same one for equal lines. `numbers` holds those given so far.
-fn numbered_lines<'text>(text: &'text TextSnapshot, numbers: &mut HashMap<Cow<'text, str>, usize>) -> Vec<usize> {
-    let mut lines: Vec<usize> = text
-        .line_texts_above(LineIndex::new(text.line_count()))
-        .map(|line| {
-            let next = numbers.len();
-            *numbers.entry(line).or_insert(next)
-        })
-        .collect();
+/// Returns the lines of `text` without their line breaks, or only some of them once `is_stopped` says so.
+pub(crate) fn lines_of(text: &TextSnapshot, is_stopped: impl Fn() -> bool) -> Vec<Cow<'_, str>> {
+    let mut lines: Vec<Cow<'_, str>> = text.line_texts_above(LineIndex::new(text.line_count())).take_while(|_| !is_stopped()).collect();
     lines.reverse();
     lines
 }
 
-/// Returns the pairs of equal lines that are to be beside each other, from top to bottom.
-fn matched_lines(left: &[usize], right: &[usize]) -> Vec<(usize, usize)> {
-    // The lines both texts end with stay beside each other, so that a final empty line after the last line break is not paired with a blank line inside
-    // the other text (a line break does not count; EDITOR-133).
-    let suffix = left.iter().rev().zip(right.iter().rev()).take_while(|(one, other)| one == other).count();
-    let left_part = left.get(..left.len().saturating_sub(suffix)).unwrap_or_default();
-    let right_part = right.get(..right.len().saturating_sub(suffix)).unwrap_or_default();
-    // A line that the other side does not have at all is never in a pair. Without those, texts with nothing in common are no work.
-    let (left_lines, left_places) = lines_also_in(left_part, right_part);
-    let (right_lines, right_places) = lines_also_in(right_part, left_part);
-    let mut pairs: Vec<(usize, usize)> = equal_pairs(&left_lines, &right_lines)
-        .into_iter()
-        .filter_map(|(left_index, right_index)| left_places.get(left_index).copied().zip(right_places.get(right_index).copied()))
-        .collect();
-    pairs.extend((left.len() - suffix..left.len()).zip(right.len() - suffix..right.len()));
-    pairs
-}
-
-/// Returns those of `lines` that are in `others` too, and the index that each of them has in `lines`.
-fn lines_also_in(lines: &[usize], others: &[usize]) -> (Vec<usize>, Vec<usize>) {
-    let known: HashSet<usize> = others.iter().copied().collect();
-    lines.iter().enumerate().filter(|(_, line)| known.contains(line)).map(|(index, line)| (*line, index)).unzip()
+/// Returns a number for each of `lines`, the same one for equal lines. `numbers` holds those given so far.
+fn numbered_lines<'text>(lines: &'text [Cow<'_, str>], white_space: WhiteSpaceAtEnds, numbers: &mut HashMap<&'text str, usize>) -> Vec<usize> {
+    let number_of = |line: &'text Cow<'_, str>| {
+        let next = numbers.len();
+        *numbers.entry(line.get(white_space.compared_part(line)).unwrap_or_default()).or_insert(next)
+    };
+    lines.iter().map(number_of).collect()
 }
 
 /// Returns the rows for `left` and `right` with the lines of each of `pairs` beside each other. What is between two pairs is beside each other from its first
