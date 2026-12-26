@@ -4,7 +4,7 @@
 use std::ops::Range;
 
 use gpui::{Context, Pixels, Point};
-use rustide_editor::{RowArrangement, Selection, SelectionMode, offset_at_visual_column};
+use rustide_editor::{DisplayRow, RowArrangement, Selection, SelectionMode, offset_at_visual_column};
 use rustide_text::{ByteOffset, ComparedRow, ComparedSide, LineIndex, TextComparison, TextPosition};
 
 use crate::{
@@ -118,11 +118,10 @@ impl EditorView {
     fn joined_target(&self, distance: isize) -> Option<(ComparedSide, LineIndex, usize)> {
         let model = self.model().filter(|model| model.selections().is_single())?;
         let rows = model.outlining().display_map().compared_rows().filter(|rows| rows.arrangement() == RowArrangement::Joined)?;
-        let (comparison, side, line) = (rows.comparison(), rows.side(), model.caret_line());
-        let last_row = comparison.joined_row_count().saturating_sub(1);
-        let row = comparison.joined_row_of(side, line)?.saturating_add_signed(distance).min(last_row);
-        let shown = shown_line(comparison, row)?;
-        let alone = LineIndex::new(line.get().saturating_add_signed(distance)).min(comparison.text(side).last_line());
+        let (side, line, display) = (rows.side(), model.caret_line(), model.outlining().display_map());
+        let row = rows.place_of_line(line)?.saturating_add_signed(distance).min(rows.row_count().saturating_sub(1));
+        let shown = in_joined_row(rows.row(row)?)?;
+        let alone = display.line_of_row(DisplayRow::new(display.row_of_line(line).get().saturating_add_signed(distance)));
         (shown != (side, alone)).then(|| (shown.0, shown.1, model.goal_column()))
     }
 
@@ -150,8 +149,10 @@ impl EditorView {
         let Some(rows) = model.outlining().display_map().compared_rows() else { return };
         let is_own = rows.side() == side;
         let (version, anchor) = (model.version(), model.selection().anchor);
-        let head = offset_at_visual_column(rows.comparison().text(side), line, column, model.settings().column_layout());
         let goal = goal.unwrap_or(column);
+        // In the row for folded lines the caret is at the start (COMPARE-055).
+        let column = if rows.clone().on_side(side).folded_at(line).is_some() { 0 } else { column };
+        let head = offset_at_visual_column(rows.comparison().text(side), line, column, model.settings().column_layout());
         if is_own {
             let selection = match mode {
                 SelectionMode::Move => Selection::caret(head),
@@ -245,11 +246,6 @@ impl ComparisonDocument {
             self.editor(side).clone().update(context, |view, _| view.set_mixed_selection(known));
         }
     }
-}
-
-/// Returns the line that is shown in the row `row` of the joined texts, with its side: an equal line is that of the right text.
-fn shown_line(comparison: &TextComparison, row: usize) -> Option<(ComparedSide, LineIndex)> {
-    in_joined_row(comparison.joined_row(row)?)
 }
 
 /// Returns the line that is shown of `found`, a row of the joined texts, with its side.

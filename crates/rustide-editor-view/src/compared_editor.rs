@@ -17,6 +17,7 @@ use crate::{
     EditorView,
     change_tracking::ScrollBarLayout,
     comparison_marks::ComparisonMarks,
+    editor_navigation::expand_regions_hiding,
     editor_view::TextSource,
     embedded_editor::Embedding,
     joined_selection::{LeavingCaret, MixedSelection},
@@ -183,6 +184,7 @@ impl EditorView {
         let changed = self.model_mut()?;
         changed.exchange_carets(&mut foreign.carets.for_same_text(changed.version()));
         changed.set_typing_mode(foreign.typing_mode);
+        expand_regions_hiding(changed, changed.selection().head);
         let selections = changed.selections().clone();
         if let Some(role) = self.embedding.compared_role_mut() {
             role.last_carets = Some(selections);
@@ -258,6 +260,7 @@ impl EditorView {
         };
         if let Ok(model) = self.model_mut() {
             model.set_selections(&selections);
+            expand_regions_hiding(model, model.selection().head);
             self.reveal_caret();
         }
     }
@@ -343,8 +346,16 @@ impl EditorView {
     /// the line at the top (COMPARE-015, COMPARE-050).
     pub(crate) fn place_beside(&mut self, rows: ComparedRows, context: &mut Context<'_, Self>) {
         let anchor = self.line_to_keep();
+        let has_keyboard = !self.rests_in_comparison();
         let Ok(model) = self.model_mut() else { return };
+        let caret_line = model.caret_line();
+        let display = model.outlining().display_map();
+        let is_caret_seen = display.compared_rows().is_some_and(|known| known.summary().is_some()) && !display.is_hidden(caret_line);
         model.set_compared_rows(Some(rows));
+        if is_caret_seen && has_keyboard {
+            // A line that is equal now is not taken away from under the caret (COMPARE-055).
+            model.show_folded_lines(caret_line);
+        }
         if let Some(role) = self.embedding.compared_role_mut() {
             role.marks.clear();
         }
@@ -363,6 +374,17 @@ impl EditorView {
         let Some(role) = self.embedding.compared_role() else { return (Rc::from([]), border) };
         let layout = ScrollBarLayout { rows: self.scrolled_height(), visible, track, minimum: theme.metrics.comparison_scroll_mark_height.get() };
         (role.marks.places(model.version(), model.outlining().display_map(), self.hint_height, layout), border)
+    }
+
+    /// Shows the lines that the summary of a comparison folds around `line`, when it is one of them, and returns whether it was (COMPARE-055).
+    pub(crate) fn open_folded_lines(&mut self, line: LineIndex, context: &mut Context<'_, Self>) -> bool {
+        let was_folded = self.model_mut().is_ok_and(|model| model.show_folded_lines(line));
+        if was_folded {
+            self.reveal_caret();
+            self.restart_caret_blink(context);
+            context.notify();
+        }
+        was_folded
     }
 
     /// Returns the line that stays where it is, and how far below the top of the view its row is.

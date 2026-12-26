@@ -7,7 +7,7 @@ use rustide_editor::{
     text_columns, visual_column,
 };
 use rustide_syntax::{Classification, ClassifiedSpan};
-use rustide_text::{ByteOffset, LineIndex, TextSnapshot};
+use rustide_text::{ByteOffset, FoldedLines, LineIndex, TextSnapshot};
 
 use crate::{
     editor_geometry::{EditorGeometry, to_count, to_float},
@@ -73,6 +73,9 @@ pub(crate) struct FrameRow {
     pub(crate) has_placeholders: bool,
     /// The box that stands for the hidden text, when the row is a collapsed region (EDITOR-016).
     pub(crate) collapsed_box: Option<CollapsedBox>,
+    /// Whether the row stands for the folded lines of a comparison, with `number` that of the first one, and shows how many there are in its box
+    /// (COMPARE-055).
+    pub(crate) is_folded: bool,
 }
 
 /// A run of a row's visible text and its classification, which decides its color (specs/editor/syntax-coloring.md).
@@ -206,6 +209,10 @@ impl EditorFrame {
         let layout = model.settings().column_layout();
         let line = model.outlining().display_map().line_of_row(row);
         let top = geometry.y_of_shown_row(model.outlining().display_map(), row, viewport.scroll_top);
+        if let Some(folded) = model.outlining().display_map().folded_at(line) {
+            self.add_folded_row(input, folded, top);
+            return;
+        }
         let text = snapshot.line_text(line).unwrap_or_default();
         let first_column = to_count(viewport.scroll_left.floor());
         let shown = ShownColumns { first: first_column, count: geometry.columns_in(viewport.width).saturating_add(2), layout };
@@ -252,6 +259,44 @@ impl EditorFrame {
             first_character,
             has_placeholders,
             collapsed_box,
+            is_folded: false,
+        });
+    }
+
+    /// Adds the row at `top` that stands for `folded`, lines of a comparison that are not shown (COMPARE-055). A caret in them is at its start.
+    fn add_folded_row(&mut self, input: &FrameInput<'_>, folded: FoldedLines, top: f32) {
+        let FrameInput { model, snapshot, geometry, viewport } = input;
+        let text = format!("{} equal lines", folded.count);
+        let left = geometry.x_of_column(0.0, viewport.scroll_left);
+        let width = geometry.character_width * to_float(text.chars().count());
+        let rectangle = FrameRectangle { left, top, width, height: geometry.line_height };
+        let lines = folded.first..LineIndex::new(folded.first.get().saturating_add(folded.count));
+        let start = snapshot.line_start(lines.start).unwrap_or_default();
+        let end = snapshot.line_start(lines.end).unwrap_or_else(|| snapshot.length());
+        for (selection, _) in model.selections().overlapping(start..end) {
+            if selection.start() < end && start < selection.end() {
+                self.selection.push(rectangle);
+            }
+            if lines.contains(&snapshot.line_of(selection.head)) {
+                self.carets.push((left, top));
+            }
+        }
+        let is_caret_line = lines.contains(&model.caret_line());
+        if is_caret_line {
+            self.caret_line_top = (model.selections().is_single() && model.selection().is_empty()).then_some(top);
+        }
+        self.rows.push(FrameRow {
+            top,
+            number: folded.first.get().saturating_add(1),
+            is_caret_line,
+            text: String::new(),
+            runs: Vec::new(),
+            text_left: left,
+            first_column: 0,
+            first_character: None,
+            has_placeholders: false,
+            collapsed_box: Some(CollapsedBox { rectangle, text }),
+            is_folded: true,
         });
     }
 

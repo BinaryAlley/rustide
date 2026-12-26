@@ -20,7 +20,7 @@ use rustide_commands::{
 };
 use rustide_editor::{ComparedRows, DisplayRow, EditorModel, RowGap, Selection, ZoomLevel};
 use rustide_platform::is_same_path;
-use rustide_text::{ComparedSide, LineEnding, TextComparison, TextEncoding, TextPosition, TextVersion, WhiteSpaceAtEnds};
+use rustide_text::{ComparedSide, ComparisonSummary, LineEnding, TextComparison, TextEncoding, TextPosition, TextVersion, WhiteSpaceAtEnds};
 use rustide_theme::Theme;
 use rustide_user_interface::{
     ActiveTheme, CommandDispatcher, DocumentEntry, DocumentView, DocumentVisibility, DocumentWell, DocumentWellEvent, FileAccess, SecondView, SettingsRegistry,
@@ -36,6 +36,7 @@ use crate::{
     comparison_modes::{ComparisonMode, DISPLAY_MODE, DifferenceDisplay, OptionsMenu, VIEW_MODE},
     comparison_options::ComparisonOptions,
     comparison_state::lines_on,
+    comparison_summary::{ShownLines, compared_rows},
     comparison_upper_line::render_failure,
     editor_navigation::NavigationReport,
     editor_view::PlaceToShow,
@@ -100,6 +101,9 @@ enum RightText {
 /// How far an editor is scrolled, and how large it draws.
 type SeenView = (f32, f32, Option<ZoomLevel>);
 
+/// The version of a text, with the hints, the gap and the folded lines that its rows have.
+type PlacedRows = (TextVersion, Arc<[DisplayRow]>, Option<RowGap>, Option<ComparisonSummary>);
+
 /// Two texts that are compared, the left one first, and how.
 type ComparedVersions = (TextVersion, TextVersion, WhiteSpaceAtEnds);
 
@@ -124,6 +128,8 @@ pub struct ComparisonDocument {
     right_text: RightText,
     /// The line ending of the earlier text, unless it has a single line.
     pub(crate) earlier_line_ending: Option<LineEnding>,
+    /// Which lines are shown (COMPARE-055).
+    pub(crate) shown_lines: ShownLines,
     /// Whether the left text is a new one whose differences are not known, so that the rows known until now do not fit it.
     is_left_text_new: bool,
     /// The editors, the left one first.
@@ -134,8 +140,8 @@ pub struct ComparisonDocument {
     focus_handle: FocusHandle,
     /// How far each editor was scrolled when both were brought together last.
     seen: [SeenView; 2],
-    /// The rows of the right text that the left one was last placed beside: its version, the hints and the gap.
-    placed_beside: Option<(TextVersion, Arc<[DisplayRow]>, Option<RowGap>)>,
+    /// The rows of the right text that the left one was last placed beside: its version, the hints, the gap and what the summary folds.
+    placed_beside: Option<PlacedRows>,
     /// The versions of both texts whose differences are found or being looked for, and whether white space at the ends of lines counts for them.
     compared: Option<ComparedVersions>,
     /// What looks for the differences, and what stops it.
@@ -283,6 +289,7 @@ impl ComparisonDocument {
             document,
             right_text,
             earlier_line_ending,
+            shown_lines: ShownLines::default(),
             is_left_text_new: false,
             editors: [left, right],
             keyboard,
@@ -442,6 +449,7 @@ impl ComparisonDocument {
     /// left rows stay beside the right ones.
     fn follow_editor(&mut self, side: ComparedSide, context: &mut Context<'_, Self>) {
         self.compare(context);
+        self.follow_opened_lines(side, context);
         self.place_left_beside_right(context);
         self.scroll_together(side, context);
         self.follow_joined_selection(side, context);
@@ -513,7 +521,8 @@ impl ComparisonDocument {
             return;
         }
         self.comparing = None;
-        if mem::take(&mut self.is_left_text_new) {
+        let is_left_text_new = mem::take(&mut self.is_left_text_new);
+        if is_left_text_new {
             // The new left text is at its start, and comes to where the right one is.
             self.seen = [(f32::NAN, f32::NAN, None); 2];
         }
@@ -522,6 +531,10 @@ impl ComparisonDocument {
             top <= 0.0 && left <= 0.0
         });
         let rows = ComparedRows::new(comparison.clone(), ComparedSide::Right).with_arrangement(self.mode.arrangement());
+        // What was opened is known by the lines of the left text.
+        let known = compared_rows(self.editor(ComparedSide::Right).read(context)).filter(|_| !is_left_text_new);
+        let summary = self.summary_of(&rows, known);
+        let rows = rows.with_summary(summary);
         self.editor(ComparedSide::Right).clone().update(context, |view, editor_context| view.place_beside(rows, editor_context));
         self.placed_beside = None;
         self.place_left_beside_right(context);
@@ -558,11 +571,13 @@ impl ComparisonDocument {
         }) else {
             return;
         };
-        let is_placed = self.placed_beside.as_ref().is_some_and(|(known, hints, room)| *known == version && Arc::ptr_eq(hints, &hint_rows) && *room == gap);
+        let is_placed = self.placed_beside.as_ref().is_some_and(|(known, hints, room, summary)| {
+            *known == version && Arc::ptr_eq(hints, &hint_rows) && *room == gap && summary.as_ref() == rows.summary()
+        });
         if is_placed {
             return;
         }
-        self.placed_beside = Some((version, Arc::clone(&hint_rows), gap));
+        self.placed_beside = Some((version, Arc::clone(&hint_rows), gap, rows.summary().cloned()));
         let beside = rows.on_side(ComparedSide::Left).with_hints_beside(hint_rows).with_gap_beside(gap);
         self.editor(ComparedSide::Left).clone().update(context, |view, editor_context| view.place_beside(beside, editor_context));
     }
@@ -610,15 +625,14 @@ impl ComparisonDocument {
         self.scroll_together(side, context);
     }
 
-    /// Arranges the rows of both texts as the mode says.
+    /// Arranges the rows of both texts as the mode says, with or without the equal lines far from what differs.
     pub(crate) fn arrange_rows(&mut self, context: &mut Context<'_, Self>) {
-        let arrangement = self.mode.arrangement();
-        self.editor(ComparedSide::Right).clone().update(context, |view, editor_context| {
-            let rows = view.model().and_then(|model| model.outlining().display_map().compared_rows().cloned());
-            if let Some(rows) = rows {
-                view.place_beside(rows.with_arrangement(arrangement), editor_context);
-            }
-        });
+        let right = self.editor(ComparedSide::Right).clone();
+        if let Some(rows) = compared_rows(right.read(context)).cloned() {
+            let summary = self.summary_of(&rows, Some(&rows));
+            let arranged = rows.with_arrangement(self.mode.arrangement()).with_summary(summary);
+            right.update(context, |view, editor_context| view.place_beside(arranged, editor_context));
+        }
         self.placed_beside = None;
         self.place_left_beside_right(context);
     }

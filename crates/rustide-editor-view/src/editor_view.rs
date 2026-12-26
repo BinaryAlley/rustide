@@ -44,6 +44,7 @@ use crate::{
     classified_ranges::ClassifiedRanges,
     code_formatting::EditorFormatting,
     coming_back::{ComingBack, put_selections},
+    comparison_summary::show_folded_caret,
     completion_list_view::{EditorCompletion, completion_mode_name},
     diagnostics::DiagnosticsRequests,
     editor_commands::{CaretAction, CaretTarget, EditAction, EditorAction, OutliningAction, ViewAction},
@@ -1286,7 +1287,7 @@ impl EditorView {
             }
         }
         if self.compared_side().is_some() && matches!(action, EditorAction::Outlining(_)) {
-            return Err("All lines of a comparison are shown, so none can be collapsed.".to_owned());
+            return Err("Parts of the text cannot be collapsed in a comparison.".to_owned());
         }
         if self.changes_document() && action.changes_text() {
             return self.change_document(context, |view, document_context| view.run_editor_action(action, arguments, document_context));
@@ -1303,7 +1304,10 @@ impl EditorView {
         let model = if action.changes_text() { self.model_to_change(context)? } else { self.model_mut()? };
         let version = model.version();
         match action {
-            EditorAction::Caret(caret) => apply_caret(model, caret, arguments, page, first_row)?,
+            EditorAction::Caret(caret) => {
+                apply_caret(model, caret, arguments, page, first_row)?;
+                show_folded_caret(model);
+            }
             EditorAction::Edit(edit) => match edit_lines(model, edit, line_comment) {
                 Some(result) => result?,
                 None => apply_edit(model, edit, arguments, context)?,
@@ -1614,6 +1618,9 @@ impl EditorView {
         let display = model.outlining().display_map();
         let row = geometry.place_at(display, local_y.max(0.0), self.scroll_top).row;
         let line = display.line_of_row(row);
+        if display.folded_at(line).is_some() {
+            return snapshot.line_start(line);
+        }
         let column = geometry.column_at(local_x, self.scroll_left);
         let offset = offset_at_visual_column(&snapshot, line, column, model.settings().column_layout());
         let line_end = snapshot.line_end(line).unwrap_or(offset);

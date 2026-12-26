@@ -24,6 +24,7 @@ mod comparison_modes;
 mod comparison_moving;
 mod comparison_options;
 mod comparison_state;
+mod comparison_summary;
 mod comparison_upper_line;
 mod completion_commands;
 mod completion_description;

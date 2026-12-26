@@ -633,13 +633,13 @@ fn upper_line_when_drawn_should_show_the_counts_that_there_is_room_for() {
 fn commands_when_their_stage_is_not_built_should_not_be_implemented() {
     // Arrange
     let fixture = EditorFixture::new().expect("the shell can be set up");
-    let ids = ["comparison.toggle-summary", "comparison.toggle-staging-controls"].map(CommandId::new);
+    let ids = ["comparison.toggle-staging-controls"].map(CommandId::new);
 
     // Act
     let is_implemented = fixture.context.read(|app| ids.map(|id| CommandDispatcher::is_implemented(app, id)));
 
     // Assert
-    assert_eq!(is_implemented, [false; 2]);
+    assert_eq!(is_implemented, [false]);
     assert!(fixture.context.read(|app| ids.iter().all(|id| CommandDispatcher::command(app, *id).is_some())));
 }
 

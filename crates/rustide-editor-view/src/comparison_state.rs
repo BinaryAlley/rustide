@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use crate::{
     ComparisonDocument,
     comparison_document::{active_comparison, file_name, side_name},
+    comparison_summary::ShownLines,
 };
 
 /// The state.
@@ -50,6 +51,7 @@ impl ComparisonDocument {
             "mode": self.mode.name(),
             "ignoresTrimWhitespace": self.options.ignores_white_space(),
             "synchronizesViews": self.options.synchronizes_views,
+            "isSummary": self.shown_lines == ShownLines::Differing,
             "keyboardSide": side_name(self.keyboard_side()),
             "left": self.side_state(ComparedSide::Left, app),
             "right": self.side_state(ComparedSide::Right, app),

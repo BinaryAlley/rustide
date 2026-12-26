@@ -15,13 +15,8 @@ use crate::{
     comparison_modes::{SHOW_OPTIONS, comparison_options_menu},
     comparison_moving::{NEXT_DIFFERENCE, NEXT_DIFFERENCE_ICON, PREVIOUS_DIFFERENCE, PREVIOUS_DIFFERENCE_ICON, READ_AGAIN, in_comparison},
     comparison_options::TOGGLE_IGNORE_TRIM_WHITESPACE,
+    comparison_summary::{SUMMARY_ICON, ShownLines, TOGGLE_SUMMARY},
 };
-
-/// Shows only what differs (COMPARE-055), which is not built yet.
-const TOGGLE_SUMMARY: CommandId = CommandId::new("comparison.toggle-summary");
-
-/// The icon of [`TOGGLE_SUMMARY`], a page with a plus and a minus (COMPARE-020).
-const SUMMARY_ICON: &str = "comparison-summary";
 
 /// Shows or hides what stages single differences (COMPARE-084), which is not built yet.
 const TOGGLE_STAGING_CONTROLS: CommandId = CommandId::new("comparison.toggle-staging-controls");
@@ -84,13 +79,16 @@ impl ComparisonDocument {
                 line_count("comparison-added-lines", (added > 0).then(|| format!("+{added}")), colors.comparison_added_line, "Added lines", theme),
             ]
         });
-        let not_built = div()
+        let summary = button(TOGGLE_SUMMARY, SUMMARY_ICON, "Show Only What Differs (Ctrl+\\, Ctrl+5)")
+            .with_text("Summary")
+            .checked(self.shown_lines == ShownLines::Differing);
+        let switches = div()
             .flex()
             .items_center()
             .min_w_0()
             .overflow_hidden()
             .child(button(TOGGLE_STAGING_CONTROLS, STAGING_CONTROLS_ICON, "Toggle staging controls visibility").with_text("Show Staging Controls"))
-            .child(button(TOGGLE_SUMMARY, SUMMARY_ICON, "Show Only What Differs (Ctrl+\\, Ctrl+5)").with_text("Summary"));
+            .child(summary);
         div()
             .debug_selector(|| "comparison-upper-line".to_owned())
             .flex_none()
@@ -104,7 +102,7 @@ impl ComparisonDocument {
             .child(changes)
             .children(line_counts.into_iter().flatten().flatten())
             .child(div().flex_1())
-            .child(not_built)
+            .child(switches)
             .child(toolbar_separator(app))
             .child(
                 button(SHOW_OPTIONS, "gear", "Comparison Options")
@@ -137,15 +135,12 @@ fn line_count(selector: &'static str, text: Option<String>, ground: ThemeColor, 
     })
 }
 
-/// Registers the commands of the upper line whose stage is not built, which are red until then.
+/// Registers the command of the upper line whose stage is not built, which is red until then.
 ///
 /// # Errors
 ///
-/// Returns [`CommandError::DuplicateId`] when one of them is already registered.
+/// Returns [`CommandError::DuplicateId`] when it is already registered.
 pub(crate) fn register_upper_line(app: &mut App) -> Result<(), CommandError> {
-    let commands = [
-        Command::new(TOGGLE_SUMMARY, "Summary").with_shortcut("Ctrl+\\, Ctrl+5").with_icon(SUMMARY_ICON),
-        Command::new(TOGGLE_STAGING_CONTROLS, "Show Staging Controls").with_icon(STAGING_CONTROLS_ICON),
-    ];
-    commands.into_iter().try_for_each(|command| CommandDispatcher::register_placeholder(app, in_comparison(command)))
+    let command = Command::new(TOGGLE_STAGING_CONTROLS, "Show Staging Controls").with_icon(STAGING_CONTROLS_ICON);
+    CommandDispatcher::register_placeholder(app, in_comparison(command))
 }

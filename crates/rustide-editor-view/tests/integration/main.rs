@@ -16,6 +16,7 @@ mod comparison_files;
 mod comparison_modes;
 mod comparison_options;
 mod comparison_state;
+mod comparison_summary;
 mod completion_list_view;
 mod corner_box;
 mod csharp_options;

@@ -20,6 +20,7 @@ use crate::{
     comparison_modes::register_modes,
     comparison_moving::register_moving,
     comparison_state::register_comparison_state,
+    comparison_summary::register_summary,
     comparison_upper_line::register_upper_line,
     completion_commands::register_completion_commands,
     completion_list_view::register_completion_preferences,
@@ -146,6 +147,7 @@ fn register_code_features(app: &mut App) -> Result<(), CommandError> {
     register_comparing_files(app)?;
     register_moving(app)?;
     register_comparison_state(app)?;
+    register_summary(app)?;
     register_upper_line(app)?;
     register_modes(app)?;
     register_editor_context_menu(app)?;

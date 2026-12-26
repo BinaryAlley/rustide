@@ -9,7 +9,7 @@ use rustide_user_interface::{ActiveTheme, CommandDispatcher};
 
 use crate::{
     EditorView,
-    editor_commands::{CaretAction, EditorAction, OutliningAction, ViewAction},
+    editor_commands::{CaretAction, EditAction, EditorAction, OutliningAction, ViewAction},
     editor_geometry::{EditorArea, columns_for_thumb, horizontal_thumb, scroll_for_thumb, to_count, to_float, vertical_thumb},
     editor_navigation::NavigationReport,
     editor_view::{PointerDrag, report},
@@ -39,6 +39,12 @@ impl EditorView {
             return;
         }
         let Some(line) = self.line_at(event.position) else { return };
+        if self.model().is_some_and(|model| model.outlining().display_map().folded_at(line).is_some()) {
+            if let Err(message) = self.open_row_of_folded_lines(line, context) {
+                report(context, message);
+            }
+            return;
+        }
         let result = match geometry.area_at(local_x) {
             EditorArea::InheritanceMargin => Ok(()),
             EditorArea::Outlining => self.click_outlining(line, context),
@@ -168,6 +174,13 @@ impl EditorView {
         if let Err(message) = self.run_action(EditorAction::View(ViewAction::SetZoom), &arguments, context) {
             report(context, message);
         }
+    }
+
+    /// Clicks the row for folded lines, of which `line` is the first: puts the caret there and shows them, as Enter in that row does (COMPARE-055).
+    fn open_row_of_folded_lines(&mut self, line: LineIndex, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let start = self.model().and_then(|model| model.snapshot().line_start(line)).unwrap_or_default();
+        self.set_selection(Selection::caret(start), context)?;
+        self.run_action(EditorAction::Edit(EditAction::NewLine), &CommandArguments::default(), context)
     }
 
     /// Clicks the outlining margin on `line`: collapses or expands the region whose glyph is there, if any.

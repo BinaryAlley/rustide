@@ -2,8 +2,8 @@
 
 use std::sync::atomic::AtomicBool;
 
-use rustide_editor::{ComparedRows, DeclaredName, EditorModel, EditorSettings, ReferenceHints, RowArrangement, ZoomLevel};
-use rustide_text::{ByteOffset, ComparedSide, LineEnding, TextComparison, WhiteSpaceAtEnds};
+use rustide_editor::{ComparedRows, DeclaredName, EditorModel, EditorSettings, ReferenceHints, RowArrangement, Selection, ZoomLevel};
+use rustide_text::{ByteOffset, ComparedSide, ComparisonSummary, LineEnding, LineIndex, TextComparison, WhiteSpaceAtEnds};
 use rustide_theme::Theme;
 
 use crate::{
@@ -187,4 +187,29 @@ fn line_outlines_when_the_run_goes_on_out_of_view_should_go_on_too() {
     // Assert
     let [outline] = outlines.as_slice() else { panic!("there is one run: {outlines:?}") };
     assert!(outline.top < 0.0 && outline.top + outline.height > VIEWPORT.height, "{outline:?}");
+}
+
+/// Covers COMPARE-055: the row for folded lines says how many there are, has no number, and holds the caret at its start wherever that is in them.
+#[test]
+fn build_when_lines_are_folded_should_show_how_many_in_one_row() {
+    // Arrange
+    let text = |changed: &str| (0..20).map(|line| if line == 10 { changed.to_owned() } else { format!("line {line}") }).collect::<Vec<_>>().join("\n");
+    let mut model = EditorModel::new(&text("new"), LineEnding::LineFeed, EditorSettings::default());
+    let left = EditorModel::new(&text("old"), LineEnding::LineFeed, EditorSettings::default()).snapshot();
+    let comparison = TextComparison::try_new(&left, &model.snapshot(), WhiteSpaceAtEnds::Counted, &AtomicBool::new(false)).expect("nobody stops it");
+    model.set_compared_rows(Some(ComparedRows::new(comparison, ComparedSide::Right).with_summary(Some(ComparisonSummary::default()))));
+    let inside = model.snapshot().line_start(LineIndex::new(4)).expect("the line is in the text");
+    model.set_selection(Selection::caret(ByteOffset::new(inside.get() + 3)));
+    let geometry = geometry(&model);
+
+    // Act
+    let frame = EditorFrame::build(&model, &geometry, VIEWPORT);
+
+    // Assert
+    let boxes: Vec<Option<&str>> = frame.rows.iter().map(|row| row.collapsed_box.as_ref().map(|folded| folded.text.as_str())).collect();
+    assert_eq!(boxes, [Some("7 equal lines"), None, None, None, None, None, None, None, Some("6 equal lines")]);
+    assert_eq!(frame.rows.iter().map(|row| row.is_folded).collect::<Vec<_>>(), boxes.iter().map(Option::is_some).collect::<Vec<_>>());
+    assert!(frame.rows.iter().all(|row| row.is_folded == row.text.is_empty()), "the text of a folded line is not seen");
+    assert_eq!(frame.carets, [(geometry.text_left, 0.0)]);
+    assert_eq!(frame.caret_line_top, Some(0.0));
 }

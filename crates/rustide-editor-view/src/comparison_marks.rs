@@ -86,13 +86,13 @@ impl MarkedBar<'_> {
 
     /// Returns the top of the mark of `lines`.
     fn top(&self, lines: &Range<LineIndex>) -> f32 {
-        self.place_of(self.display.offset_of_row(DisplayRow::new(lines.start.get()), self.hint_height))
+        self.place_of(self.display.offset_of_row(self.display.row_of_line(lines.start), self.hint_height))
     }
 
     /// Returns the bottom of the mark of `lines`.
     fn bottom(&self, lines: &Range<LineIndex>) -> f32 {
         let last = lines.end.get().saturating_sub(1).max(lines.start.get());
-        let end = self.place_of(self.display.offset_of_row(DisplayRow::new(last), self.hint_height) + 1.0);
+        let end = self.place_of(self.display.offset_of_row(self.display.row_of_line(LineIndex::new(last)), self.hint_height) + 1.0);
         end.max(self.top(lines) + self.layout.minimum)
     }
 

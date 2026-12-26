@@ -163,6 +163,13 @@ impl EditorView {
     /// Returns why the action could not run: the document is closed to the agent that wants this, the file is not open, an
     /// argument is missing or wrong, or the edit was rejected.
     pub(crate) fn run_action(&mut self, action: EditorAction, arguments: &CommandArguments, context: &mut Context<'_, Self>) -> Result<(), String> {
+        // In the row for folded lines Enter changes nothing, so it works in a text too that nobody can type in (COMPARE-055).
+        if action == EditorAction::Edit(EditAction::NewLine)
+            && let Some(line) = self.model().filter(|model| model.selection().is_empty()).map(EditorModel::caret_line)
+            && self.open_folded_lines(line, context)
+        {
+            return Ok(());
+        }
         if action.changes_text() {
             // Before the list does anything, so that an agent that is refused does not disturb what the user is doing.
             self.check_access(context)?;

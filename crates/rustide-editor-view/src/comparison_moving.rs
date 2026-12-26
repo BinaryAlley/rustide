@@ -244,7 +244,7 @@ pub(crate) const fn in_comparison(command: Command) -> Command {
 /// # Errors
 ///
 /// Returns [`CommandError::DuplicateId`] when it is already registered.
-fn register(
+pub(crate) fn register(
     app: &mut App,
     command: Command,
     run: impl Fn(&mut ComparisonDocument, &CommandArguments, &mut Context<'_, ComparisonDocument>) -> Result<(), String> + 'static,

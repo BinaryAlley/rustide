@@ -329,10 +329,11 @@ fn paint_indicator_margin(paint: &EditorPaint, height: f32, at: &impl Fn(f32, f3
     }
 }
 
-/// Paints the numbers of all lines. Removed lines among those of the other text have none (COMPARE-053).
+/// Paints the numbers of all lines. Removed lines among those of the other text have none (COMPARE-053), and neither has the
+/// row for folded ones (COMPARE-055).
 fn paint_line_numbers(paint: &EditorPaint, at: &impl Fn(f32, f32) -> gpui::Point<Pixels>, window: &mut Window, app: &mut App) {
     if paint.place == PaintedPlace::Own {
-        for row in &paint.frame.rows {
+        for row in paint.frame.rows.iter().filter(|row| !row.is_folded) {
             paint_line_number(row, at, paint, window, app);
         }
     }

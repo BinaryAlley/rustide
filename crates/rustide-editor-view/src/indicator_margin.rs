@@ -31,7 +31,7 @@ impl EditorView {
         let geometry = &paint.geometry;
         let side = theme.metrics.icon_size.get() * geometry.scale;
         let mut cells = Vec::with_capacity(paint.frame.rows.len());
-        for row in &paint.frame.rows {
+        for row in paint.frame.rows.iter().filter(|row| !row.is_folded) {
             let Ok(line) = u32::try_from(row.number) else { continue };
             if line == 0 {
                 continue;
