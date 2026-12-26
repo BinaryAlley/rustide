@@ -72,5 +72,9 @@ internal sealed class BuildProgram(params (string Name, string Value)[] variable
 
     /// <summary>Ends the program's input, as the frontend does after a build, and waits until the program has ended.</summary>
     /// <returns>The program's exit code.</returns>
-    public async Task<int> CloseAsync() => (await EndInputAsync()).ExitCode;
+    public async Task<int> CloseAsync() => (await CloseAndReadAsync()).ExitCode;
+
+    /// <summary>Ends the program as <see cref="CloseAsync"/> does.</summary>
+    /// <returns>The program's exit code, and the lines it still wrote to the frontend.</returns>
+    public Task<(int ExitCode, string[] Lines)> CloseAndReadAsync() => EndInputAsync();
 }

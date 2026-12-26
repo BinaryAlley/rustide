@@ -5,6 +5,7 @@ using Microsoft.CodeAnalysis.Completion;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.FindSymbols;
 using Microsoft.CodeAnalysis.Text;
+using Rustide.Host.Building;
 using Rustide.Host.Evaluation;
 using Rustide.Host.Protocol;
 using CompletionTrigger = Rustide.Host.Protocol.CompletionTrigger;
@@ -76,9 +77,16 @@ internal sealed class LanguageWorkspace : IDisposable
             return new EvaluationCompletion.Cancelled();
         }
         string solutionFolder = Path.GetDirectoryName(solutionPath) ?? solutionPath;
-        if (!MSBuildRegistration.TryRegister(solutionFolder, out string? failure))
+        try
         {
-            return new EvaluationCompletion.Failed(failure);
+            if (!await MSBuildRegistration.TryRegisterAsync(solutionFolder, Console.Error, cancellationToken).ConfigureAwait(false))
+            {
+                return new EvaluationCompletion.Failed(RequestedSdk.DescribeMissingForLoading(solutionFolder));
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return new EvaluationCompletion.Cancelled();
         }
         lock (_lock)
         {

@@ -12,7 +12,7 @@ namespace Rustide.Host.Testing;
 /// <summary>
 /// Finds the test projects of a solution and what each of them builds. A test project is one that says so in its
 /// evaluation, with the property <c>IsTestProject</c>. It uses MSBuild's types, so it must not be reached before
-/// <see cref="MSBuildRegistration.TryRegister"/> has succeeded.
+/// <see cref="MSBuildRegistration.TryRegisterAsync"/> has succeeded.
 /// </summary>
 internal static class TestTargets
 {

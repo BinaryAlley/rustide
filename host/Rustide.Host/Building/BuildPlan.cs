@@ -12,7 +12,7 @@ namespace Rustide.Host.Building;
 
 /// <summary>
 /// What a build of a solution covers: which projects, each in which configuration and platform, and which ones each of
-/// them needs. It uses MSBuild's types, so it must not be reached before <see cref="MSBuildRegistration.TryRegister"/> has
+/// them needs. It uses MSBuild's types, so it must not be reached before <see cref="MSBuildRegistration.TryRegisterAsync"/> has
 /// succeeded.
 /// </summary>
 internal sealed class BuildPlan

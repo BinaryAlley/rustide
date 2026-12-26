@@ -64,7 +64,7 @@ internal sealed class SolutionTests(string solutionPath, string? configuration, 
         }
     }
 
-    // Does the work on another thread and returns the outcome, one of TestRequestOutcome. The work returns whether it could be done at all.
+    // Finds the SDK, does the work on another thread and returns the outcome, one of TestRequestOutcome. The work returns whether it could be done at all.
     private async Task<string> AnswerAsync(Func<bool> work, CancellationToken cancellationToken)
     {
         try
@@ -72,7 +72,7 @@ internal sealed class SolutionTests(string solutionPath, string? configuration, 
             StartedPrograms programs = StartedPrograms.Track();
             try
             {
-                Task<bool> task = Task.Run(work, CancellationToken.None);
+                Task<bool> task = Task.Run(async () => await FindSdkAsync(cancellationToken).ConfigureAwait(false) && work(), CancellationToken.None);
                 return await EndInTimeAsync(task, programs, cancellationToken).ConfigureAwait(false);
             }
             finally
@@ -145,7 +145,7 @@ internal sealed class SolutionTests(string solutionPath, string? configuration, 
 
     private bool Discover(IReadOnlyList<string>? projectPaths, CancellationToken cancellationToken)
     {
-        if (ReadTargets(cancellationToken) is not { } targets)
+        if (FindTargets(cancellationToken) is not { } targets)
         {
             return false;
         }
@@ -169,7 +169,7 @@ internal sealed class SolutionTests(string solutionPath, string? configuration, 
 
     private bool Run(IReadOnlyList<TestProjectSelection>? selections, CancellationToken cancellationToken)
     {
-        if (ReadTargets(cancellationToken) is not { } targets)
+        if (FindTargets(cancellationToken) is not { } targets)
         {
             return false;
         }
@@ -269,16 +269,15 @@ internal sealed class SolutionTests(string solutionPath, string? configuration, 
         return [.. chosen.Where(target => target.IsBuilt)];
     }
 
-    private IReadOnlyList<TestTarget>? ReadTargets(CancellationToken cancellationToken)
+    private async Task<bool> FindSdkAsync(CancellationToken cancellationToken)
     {
         string solutionFolder = Path.GetDirectoryName(solutionPath) ?? solutionPath;
-        if (!MSBuildRegistration.TryRegister(solutionFolder, out string? failure))
+        if (await MSBuildRegistration.TryRegisterAsync(solutionFolder, diagnostics, cancellationToken).ConfigureAwait(false))
         {
-            diagnostics.WriteLine(failure);
-            reporter.AddOutput(TestOutputSeverity.Error, RequestedSdk.DescribeMissing(solutionFolder));
-            return null;
+            return true;
         }
-        return FindTargets(cancellationToken);
+        reporter.AddOutput(TestOutputSeverity.Error, RequestedSdk.DescribeMissing(solutionFolder));
+        return false;
     }
 
     // Reaches MSBuild's types, so it must not be compiled before MSBuild is registered.

@@ -7,8 +7,7 @@ using Rustide.Host.Protocol;
 namespace Rustide.Host.Tests.Fixtures;
 
 /// <summary>
-/// The real host program in one of the modes that answer one request, started as the frontend starts it, with the test in
-/// the frontend's place. Disposing it ends the program and everything it started.
+/// The real host program in one of its modes, started as the frontend starts it, with the test in the frontend's place. Disposing it ends the program and everything it started.
 /// </summary>
 internal abstract class HostProgram : IDisposable
 {
@@ -28,11 +27,11 @@ internal abstract class HostProgram : IDisposable
     private readonly StringBuilder _diagnostics = new();
 
     /// <summary>Starts the program.</summary>
-    /// <param name="mode">Its argument, such as <c>build</c>.</param>
+    /// <param name="mode">Its argument, such as <c>build</c>, or <see langword="null"/> for none, which is the mode of the language services.</param>
     /// <param name="variables">The environment variables it gets besides or instead of those of the tests.</param>
-    protected HostProgram(string mode, IReadOnlyDictionary<string, string>? variables = null)
+    protected HostProgram(string? mode, IReadOnlyDictionary<string, string>? variables = null)
     {
-        ProcessStartInfo start = new(DotnetPath, [Path.Combine(AppContext.BaseDirectory, "Rustide.Host.dll"), mode])
+        ProcessStartInfo start = new(DotnetPath, [Path.Combine(AppContext.BaseDirectory, "Rustide.Host.dll"), .. mode is null ? Array.Empty<string>() : [mode]])
         {
             RedirectStandardInput = true,
             RedirectStandardOutput = true,

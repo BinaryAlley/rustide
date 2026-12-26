@@ -107,31 +107,8 @@ internal sealed class ProjectWork(MessageWriter output, TextWriter diagnostics)
         return Describe(exception.Message);
     }
 
-    private async Task<string?> FindSdkAsync(string folder, CancellationToken cancellationToken)
-    {
-        // The project's folder is usually not there yet, and then those above it count.
-        DirectoryInfo? existing = new(folder);
-        while (existing is { Exists: false })
-        {
-            existing = existing.Parent;
-        }
-        string place = existing?.FullName ?? folder;
-        if (RequestedSdk.FindFile(place) is not null)
-        {
-            string? sdkFolder = await SdkLocator.FindAsync(place, cancellationToken).ConfigureAwait(false);
-            if (sdkFolder is not null)
-            {
-                MSBuildRegistration.Register(sdkFolder);
-            }
-            return sdkFolder;
-        }
-        if (MSBuildRegistration.TryRegister(place, out string? failure))
-        {
-            return MSBuildRegistration.SdkFolder;
-        }
-        diagnostics.WriteLine(failure);
-        return null;
-    }
+    private async Task<string?> FindSdkAsync(string folder, CancellationToken cancellationToken) =>
+        await MSBuildRegistration.TryRegisterAsync(folder, diagnostics, cancellationToken).ConfigureAwait(false) ? MSBuildRegistration.SdkFolder : null;
 
     // Reaches the types of the engine, so it must not be compiled before the SDK is registered.
     [MethodImpl(MethodImplOptions.NoInlining)]

@@ -12,7 +12,7 @@ namespace Rustide.Host.Evaluation;
 
 /// <summary>
 /// Evaluates projects with MSBuild. Every use of MSBuild's types is in this class, in <see cref="SolutionPairs"/>, in <see cref="EvaluationInputs"/> and in <see cref="RestoreInputs"/>, which must not be reached before
-/// <see cref="MSBuildRegistration.TryRegister"/> has succeeded.
+/// <see cref="MSBuildRegistration.TryRegisterAsync"/> has succeeded.
 /// </summary>
 internal static class ProjectEvaluator
 {

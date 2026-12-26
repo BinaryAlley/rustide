@@ -4,7 +4,7 @@ The language host is the .NET side of Rustide: a console program that the Rust f
 
 The frontend and the host talk over the host's standard input and output, one JSON message per line. The protocol is defined in the Rust crate `crates/rustide-host-protocol`; this program follows that definition exactly. Standard output carries protocol messages only. Diagnostics go to standard error.
 
-MSBuild is not shipped with the host. On the first request, the host locates the .NET SDK that the `dotnet` command would choose in the solution's folder, honoring a `global.json` there or above, and loads that SDK's MSBuild.
+MSBuild is not shipped with the host. On the first request, the host locates the .NET SDK that the `dotnet` command would choose in the solution's folder, honoring a `global.json` there or above, and loads that SDK's MSBuild (`MSBuildRegistration`). When a `global.json` applies, a second, short process of the host looks for the SDK (`SdkLocator`), because the .NET runtime writes to standard output when the SDK that is asked for is missing. This holds for every mode of the host. When there is no SDK, the user reads which version is missing and which file asks for it (`RequestedSdk`).
 
 The frontend names the configuration and platform of the solution only. Which ones each project has in them stands in the solution file, and one place reads it for building, evaluating and the language services: `SolutionPairs`. It reads the file once for each state of it, not once for each request. Roslyn loads everything in one pair, so projects with different ones are loaded pair by pair and then joined (`SolutionLoader`); for each part, Roslyn reads a filter file (`.slnf`) that is written to the temporary folder and deleted at once.
 
@@ -53,7 +53,7 @@ The built files are looked through and run one after the other. A project that r
 Started with the argument `projects`, the same program lists the kinds of projects that `dotnet new` knows, or creates one project, and does nothing else (NEWPROJ-080 to NEWPROJ-088 in `specs/shell/new-project.md`). The frontend starts a new process each time:
 
 1. The host announces itself and waits for one `listProjectKindsRequest` or one `createProjectRequest`. It ignores a second one and any other request, with a line on standard error.
-2. It checks the names and folders of the request (`ProjectPlaceRule`) and finds the .NET SDK for the folder. When a `global.json` applies, a second, short process of the host does that (`SdkLocator`), because the .NET runtime writes to standard output when the SDK that is asked for is missing.
+2. It checks the names and folders of the request (`ProjectPlaceRule`) and finds the .NET SDK for the folder.
 3. It loads the template engine of that SDK, the library behind `dotnet new` (`ProjectKindEngine`). Like MSBuild, the engine is not shipped with the host: the host is compiled against the engine of the oldest SDK we support.
 4. For a list it describes each kind with its editions and options (`ProjectKindReader`). The condition of an option is told as the combinations of values for which the engine says that it holds (`OptionCondition`).
 5. For a creation the engine makes the project and the empty solution in memory (`ProducedFiles`). The host checks every place (`CreationPlan`), sends the plan, and only then writes (`CreationWriter`), looking at each place once more: it never writes over a file and never follows a link inside the project's folder.

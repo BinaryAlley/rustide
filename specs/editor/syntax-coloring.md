@@ -77,7 +77,10 @@ The product's own labels for these kinds in its options were not recorded.
   rules 26 and 30). If the language host cannot be started, cannot load the solution, or cannot load a project of it,
   the status bar says once for each opening of the solution what does not work and why, with the way out when it is known:
   "Colors by meaning and completion are off, because no .NET SDK was found. Install one from
-  https://dotnet.microsoft.com/download and open the solution again." For projects: "3 projects could not be loaded, so
+  https://dotnet.microsoft.com/download and open the solution again." When a `global.json` asks for a version that is not
+  installed, the reason names the version and the file. A file above the solution's folder is named without its folder,
+  such as "the global.json 2 folders above the solution's folder", because agents read the reason too (decision,
+  2026-12-26). For projects: "3 projects could not be loaded, so
   colors by meaning and completion are missing there.", with the reasons in the Output window. Agents read the same in
   the state of the solution. What Rustide itself can color stays.
 - **SYNTAX-083** — **The colors by meaning follow what Rustide knows** (operator, 2026-12-19: files that were opened

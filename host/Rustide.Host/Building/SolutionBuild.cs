@@ -119,9 +119,8 @@ internal sealed class SolutionBuild(BuildSolutionRequest request, BuildReporter 
             return false;
         }
         string solutionFolder = Path.GetDirectoryName(request.SolutionPath) ?? request.SolutionPath;
-        if (!MSBuildRegistration.TryRegister(solutionFolder, out string? failure))
+        if (!await MSBuildRegistration.TryRegisterAsync(solutionFolder, diagnostics, cancellationToken).ConfigureAwait(false))
         {
-            diagnostics.WriteLine(failure);
             reporter.AddError(null, RequestedSdk.DescribeMissing(solutionFolder));
             return true;
         }

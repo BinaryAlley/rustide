@@ -269,7 +269,9 @@ What has to arrive at the frontend, not how it is produced. The number in bracke
 
 - **The solution is closed or Rustide exits during a build**: BUILD-043.
 - **No .NET SDK, or not the one the solution asks for**: the build fails at once with one error entry without a file,
-  which says what is missing and how to get it (decision). MSBuild's own message, if there is one, goes to the Output
+  which says what is missing and how to get it (decision). When a `global.json` asks for the version, the entry names the
+  version and the file with its path, which is read like the text of any message (BUILDBASE-053). Finding or running
+  tests says the same in its output (decision, 2026-12-26). MSBuild's own message, if there is one, goes to the Output
   window unchanged.
 - **A solution with 1,000 projects**: lists, grids and dialogs draw only their visible rows.
 

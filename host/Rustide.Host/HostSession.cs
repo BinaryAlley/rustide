@@ -1,3 +1,4 @@
+using Rustide.Host.Building;
 using Rustide.Host.Evaluation;
 using Rustide.Host.Languages;
 using Rustide.Host.Protocol;
@@ -463,12 +464,13 @@ internal sealed class HostSession(TextReader input, MessageWriter output, TextWr
         {
             return new EvaluationCompletion.Failed("The projects were not read, because the path of the solution or of a project is not absolute.");
         }
-        if (!MSBuildRegistration.TryRegister(Path.GetDirectoryName(request.SolutionPath) ?? request.SolutionPath, out string? failure))
-        {
-            return new EvaluationCompletion.Failed(failure);
-        }
+        string folder = Path.GetDirectoryName(request.SolutionPath) ?? request.SolutionPath;
         try
         {
+            if (!await MSBuildRegistration.TryRegisterAsync(folder, _diagnostics, cancellationToken).ConfigureAwait(false))
+            {
+                return new EvaluationCompletion.Failed(RequestedSdk.DescribeMissingForLoading(folder));
+            }
             await ProjectEvaluator.EvaluateAsync(
                     request.SolutionPath,
                     request.ProjectPaths,
