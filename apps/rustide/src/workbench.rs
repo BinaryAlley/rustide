@@ -3,7 +3,9 @@
 use std::{
     convert, env,
     path::{Path, PathBuf},
+    process,
     rc::Rc,
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 use gpui::{App, AppContext as _, Bounds, Context, Entity, Focusable as _, QuitMode, Task, WindowBounds, WindowOptions, px, size};
@@ -24,9 +26,9 @@ use rustide_find_in_files::{FindInFiles, register_find_windows};
 use rustide_git::{GitService, GitServiceOptions, register_git_changes_window, register_git_repository_window};
 use rustide_immediate_window::register_immediate_window;
 use rustide_memory_profiler_window::{MemoryProfilerService, register_memory_profiler};
-use rustide_new_project::register_new_project;
+use rustide_new_project::{ProjectCreationOptions, register_new_project, register_project_creation};
 use rustide_output_window::OutputWindow;
-use rustide_platform::{can_show_console_window, show_console_window, system_code_page, windows_bring_an_icon};
+use rustide_platform::{can_show_console_window, local_state_folder, show_console_window, system_code_page, windows_bring_an_icon};
 use rustide_quick_find::{register_quick_find, register_quick_find_options};
 use rustide_solution_explorer::{SOLUTION_EXPLORER_WINDOW, SolutionExplorer};
 use rustide_task_list_window::register_task_list_window;
@@ -35,9 +37,10 @@ use rustide_text::TextEncoding;
 use rustide_theme::Theme;
 use rustide_user_interface::{
     ActiveTheme, CommandDispatcher, DockingService, DocumentWell, ExitProgress, FloatingHost, LanguageHost, MainWindow, PathDialog, ProgramIcon,
-    RecoveryService, SolutionDocuments, SolutionService, StatusMessage, SystemEncoding, UnsavedWork, WindowLayout, exit_progress, exit_rustide,
-    exit_rustide_unasked, install_key_bindings, program_window_options, register_application_menu_entry, register_docking_commands, register_documents_page,
-    register_environment_general_page, register_mcp, register_recovery_page, register_shell_commands, register_shell_states, register_unfinished_saves,
+    RecoveryService, SolutionDocuments, SolutionService, StatusMessage, SystemEncoding, UnsavedWork, WindowLayout, configuration_folder, exit_progress,
+    exit_rustide, exit_rustide_unasked, install_key_bindings, program_window_options, register_application_menu_entry, register_docking_commands,
+    register_documents_page, register_environment_general_page, register_mcp, register_recovery_page, register_shell_commands, register_shell_states,
+    register_unfinished_saves,
 };
 use rustide_variables_window::register_variables_windows;
 use rustide_workspace::{HostLaunchOptions, LanguageHostClient, MemoryProfiler};
@@ -151,10 +154,10 @@ impl Workbench {
         register_csharp(app)?;
         register_error_list_window(app, &solution, &docking)?;
         register_task_list_window(app, &solution, &documents, &docking)?;
-        register_new_project(app, &solution, Rc::new(|picker_app, take| PathDialog::File("Add").ask(picker_app, take)))?;
+        register_projects(app, &solution, &host_options)?;
         let output_window = OutputWindow::create(app)?;
         OutputWindow::register_tool_window(&output_window, &docking, app)?;
-        let configuration_folder = rustide_user_interface::configuration_folder(app);
+        let configuration_folder = configuration_folder(app);
         let build_options =
             configure(BuildOptions::new(host_options.clone()).with_configuration_folder(configuration_folder.clone()).with_console_host(console_host()));
         register_build(app, &solution, &documents, &docking, build_options)?;
@@ -184,6 +187,29 @@ impl Workbench {
 /// Starts the profiler that reaches the programs of this computer.
 fn real_profiler() -> MemoryProfiler {
     MemoryProfiler::start(env::temp_dir())
+}
+
+/// Registers what adds projects to the open solution of `solution` and creates new ones, with hosts that are started with `host_options`.
+///
+/// # Errors
+///
+/// Returns an error when something of it is registered already.
+fn register_projects(app: &mut App, solution: &Entity<SolutionService>, host_options: &HostLaunchOptions) -> anyhow::Result<()> {
+    register_new_project(app, solution, Rc::new(|picker_app, take| PathDialog::File("Add").ask(picker_app, take)))?;
+    // Without a folder for settings, as in tests, nothing of this user is read and nothing is kept in the user's folders.
+    let has_a_user = configuration_folder(app).is_some();
+    let kept_folder = local_state_folder().filter(|_| has_a_user).map(|folder| folder.join("project-kinds"));
+    let cache_folder = kept_folder.unwrap_or_else(|| env::temp_dir().join(unforeseen_folder_name()));
+    let sdk_home = env::var_os("DOTNET_CLI_HOME").map(PathBuf::from).or_else(env::home_dir).filter(|_| has_a_user);
+    let options = ProjectCreationOptions::new(host_options.clone(), cache_folder, sdk_home.map(|home| home.join(".templateengine")));
+    register_project_creation(app, solution, &options)?;
+    Ok(())
+}
+
+/// Returns a name for a folder among those of other users that none of them can know beforehand and prepare something in.
+fn unforeseen_folder_name() -> String {
+    let moment = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+    format!("rustide-project-kinds-{}-{}", process::id(), moment.as_nanos())
 }
 
 /// Returns where Rustide's console host stands, under which the console programs that it starts run: `rustide-cli` beside this executable, which may be
