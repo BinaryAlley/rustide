@@ -60,7 +60,7 @@ impl ComparedFixture {
             earlier_path: file.clone(),
             file: file.clone(),
             earlier_version: "a1b2c3d4".into(),
-            earlier_text: TextFile { text: earlier.to_owned(), encoding: TextEncoding::Utf8, line_ending: None },
+            earlier_text: TextFile { text: earlier.to_owned(), encoding: TextEncoding::Utf8, line_ending: None }.into(),
             version: "Working tree".into(),
         };
         editor.context.update(|app| compared.open(app))?;

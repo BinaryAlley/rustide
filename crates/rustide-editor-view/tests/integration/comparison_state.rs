@@ -40,7 +40,7 @@ fn compare_file(fixture: &EditorFixture, earlier_name: &str, earlier: &str, now:
         earlier_path: file.with_file_name(earlier_name),
         file,
         earlier_version: "a1b2c3d4".into(),
-        earlier_text: TextFile { text: earlier.to_owned(), encoding: TextEncoding::Utf8, line_ending: None },
+        earlier_text: TextFile { text: earlier.to_owned(), encoding: TextEncoding::Utf8, line_ending: None }.into(),
         version: "Working tree".into(),
     };
     fixture.context.update(|app| {
@@ -196,7 +196,7 @@ fn open_when_a_side_is_in_gits_folder_should_refuse_an_agent() {
             earlier_path: earlier_path.clone(),
             file: right.clone(),
             earlier_version: "a1b2c3d4".into(),
-            earlier_text: TextFile { text: "old\n".to_owned(), encoding: TextEncoding::Utf8, line_ending: None },
+            earlier_text: TextFile { text: "old\n".to_owned(), encoding: TextEncoding::Utf8, line_ending: None }.into(),
             version: "Working tree".into(),
         };
 

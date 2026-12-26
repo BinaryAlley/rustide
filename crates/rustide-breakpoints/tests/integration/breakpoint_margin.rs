@@ -115,7 +115,7 @@ fn compare_cart(shell: &BreakpointsShell, window: &mut VisualTestContext, earlie
         file: shell.cart(),
         earlier_path: shell.cart(),
         earlier_version: "a1b2c3d4".into(),
-        earlier_text: TextFile { text: earlier.to_owned(), encoding: TextEncoding::Utf8, line_ending: None },
+        earlier_text: TextFile { text: earlier.to_owned(), encoding: TextEncoding::Utf8, line_ending: None }.into(),
         version: "Working tree".into(),
     };
     shell.context.update(|app| comparison.open(app))?;

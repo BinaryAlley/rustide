@@ -274,7 +274,7 @@ impl WantedComparison {
             ExistingVersions::Present => (MISSING_VERSION.into(), "Working tree".into()),
             ExistingVersions::Committed => (short_id(&self.commit).into(), MISSING_VERSION.into()),
         };
-        ComparisonWithFile { file: self.file, earlier_path: self.committed_path, earlier_version: earlier, earlier_text, version: present }
+        ComparisonWithFile { file: self.file, earlier_path: self.committed_path, earlier_version: earlier, earlier_text: earlier_text.into(), version: present }
     }
 }
 

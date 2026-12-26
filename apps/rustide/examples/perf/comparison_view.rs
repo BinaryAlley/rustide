@@ -100,7 +100,7 @@ fn open_comparison(shell: &EditorShell, file: &Path, earlier: &str, number: usiz
         file: file.to_owned(),
         earlier_path: PathBuf::from(file),
         earlier_version: format!("version{number}").into(),
-        earlier_text: TextFile { text: earlier.to_owned(), encoding: TextEncoding::Utf8, line_ending: None },
+        earlier_text: TextFile { text: earlier.to_owned(), encoding: TextEncoding::Utf8, line_ending: None }.into(),
         version: "Working tree".into(),
     };
     let started = Instant::now();

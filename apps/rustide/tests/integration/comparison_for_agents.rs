@@ -138,7 +138,7 @@ impl ComparisonShell {
             earlier_path,
             file,
             earlier_version: "a1b2c3d4".into(),
-            earlier_text: TextFile { text: EARLIER.to_owned(), encoding: TextEncoding::Utf8, line_ending: None },
+            earlier_text: TextFile { text: EARLIER.to_owned(), encoding: TextEncoding::Utf8, line_ending: None }.into(),
             version: "Working tree".into(),
         })
     }

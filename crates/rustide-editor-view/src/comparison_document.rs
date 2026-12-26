@@ -38,6 +38,7 @@ use crate::{
     comparison_state::lines_on,
     comparison_summary::{ShownLines, compared_rows},
     comparison_upper_line::render_failure,
+    earlier_text::{EarlierSide, EarlierText, empty_text},
     editor_navigation::NavigationReport,
     editor_view::PlaceToShow,
     held_documents::{document_to_compare, give_tab, hold_document},
@@ -81,8 +82,8 @@ pub struct ComparisonWithFile {
     pub earlier_path: PathBuf,
     /// What the earlier version is called, such as the short id of a commit.
     pub earlier_version: SharedString,
-    /// The text of the earlier version.
-    pub earlier_text: TextFile,
+    /// What the earlier version is: a text, or why there is none.
+    pub earlier_text: EarlierText,
     /// What the file as it is now is called, such as "Working tree".
     pub version: SharedString,
 }
@@ -126,8 +127,8 @@ pub struct ComparisonDocument {
     document: Entity<EditorView>,
     /// What is at the right: the document, or nothing.
     right_text: RightText,
-    /// The line ending of the earlier text, unless it has a single line.
-    pub(crate) earlier_line_ending: Option<LineEnding>,
+    /// What the version at the left is, beside its text.
+    pub(crate) earlier: EarlierSide,
     /// Which lines are shown (COMPARE-055).
     pub(crate) shown_lines: ShownLines,
     /// Whether the left text is a new one whose differences are not known, so that the rows known until now do not fit it.
@@ -253,16 +254,19 @@ impl ComparisonDocument {
     ) -> Self {
         let ComparisonWithFile { file, earlier_path, earlier_version, earlier_text, version } = comparison;
         let keyboard = Rc::new(Cell::new(ComparedSide::Right));
-        let earlier_line_ending = LineEnding::detect(&earlier_text.text);
+        let (earlier, earlier_text) = earlier_text.into_side();
         let role = |side: ComparedSide| ComparedRole::new(side, Rc::clone(&keyboard));
-        let left = EditorView::open_compared_text(earlier_path.clone(), earlier_text, role(ComparedSide::Left), context);
+        let (text, reason) = earlier_text.map_or_else(|reason| (empty_text(), Some(reason)), |text| (text, None));
+        let left = EditorView::open_compared_text(earlier_path.clone(), text, role(ComparedSide::Left), context);
+        if let Some(reason) = reason {
+            left.update(context, |view, editor_context| view.finish_load(Err(reason), editor_context));
+        }
         let (document, right) = if let Some(open) = document {
             hold_document(&open, context);
             let right = EditorView::open_compared_document(&open, Rc::clone(&keyboard), context);
             (open, right)
         } else {
-            let nothing = TextFile { text: String::new(), encoding: TextEncoding::Utf8, line_ending: None };
-            let right = EditorView::open_compared_text(file.clone(), nothing, role(ComparedSide::Right), context);
+            let right = EditorView::open_compared_text(file.clone(), empty_text(), role(ComparedSide::Right), context);
             (right.clone(), right)
         };
         let subscriptions = vec![
@@ -291,7 +295,7 @@ impl ComparisonDocument {
             is_unsaved: document.read(context).is_dirty(),
             document,
             right_text,
-            earlier_line_ending,
+            earlier,
             shown_lines: ShownLines::default(),
             is_left_text_new: false,
             editors: [left, right],
@@ -351,16 +355,17 @@ impl ComparisonDocument {
         self.follow_paths(context);
         context.notify();
         let left = self.editor(ComparedSide::Left).clone();
-        self.earlier_line_ending = LineEnding::detect(&earlier_text.text);
+        let (earlier, earlier_text) = earlier_text.into_side();
+        self.earlier = earlier;
         let known = left.read(context).model().map(|model| (model.snapshot(), model.snapshot().position_of(model.selection().head)));
-        if known.as_ref().is_some_and(|(text, _)| text.has_text(&earlier_text.text)) {
+        if known.as_ref().zip(earlier_text.as_ref().ok()).is_some_and(|((shown, _), file)| shown.has_text(&file.text)) {
             return;
         }
         self.compared = None;
         self.is_left_text_new = true;
         self.shows_first_difference = false;
         left.update(context, |view, editor_context| {
-            view.finish_load(Ok(earlier_text), editor_context);
+            view.finish_load(earlier_text, editor_context);
             if let Some((_, caret)) = known {
                 view.go_to_place(caret..caret, PlaceToShow::Caret, NavigationReport::Nothing, editor_context);
             }
@@ -373,7 +378,7 @@ impl ComparisonDocument {
     pub fn message(&self, app: &App) -> Option<SharedString> {
         let hidden = self.lines_hidden_in_equal_texts(app)?;
         let (_, line_ending) = self.document.read(app).written_as()?;
-        let endings = self.earlier_line_ending.filter(|earlier| *earlier != line_ending).map(|earlier| (earlier.name(), line_ending.name()));
+        let endings = self.earlier.line_ending().filter(|earlier| *earlier != line_ending).map(|earlier| (earlier.name(), line_ending.name()));
         let lines = if hidden == 1 { "1 line".to_owned() } else { format!("{hidden} lines") };
         let what_differs = match (endings, hidden) {
             (None, 0) => return None,

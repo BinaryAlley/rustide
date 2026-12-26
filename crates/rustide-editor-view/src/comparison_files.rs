@@ -54,7 +54,7 @@ fn compare_files(arguments: &CommandArguments, app: &mut App) -> Result<(), Stri
         // What refuses an agent names no file.
         access.check_on_disk(&left).and_then(|()| access.check_on_disk(&right)).map_err(TextByReader::new)?;
         match TextFile::read_as(&left, detection) {
-            Ok(earlier_text) => Ok(ComparisonWithFile { file: right, earlier_path: left, earlier_version: "".into(), earlier_text, version: "".into() }),
+            Ok(earlier_text) => Ok(ComparisonWithFile { file: right, earlier_path: left, earlier_version: "".into(), earlier_text: earlier_text.into(), version: "".into() }),
             Err(error) => {
                 tracing::warn!(%error, "a file to compare cannot be read");
                 let message = format!("{} cannot be compared, because it cannot be read as text.", file_name(&left));
