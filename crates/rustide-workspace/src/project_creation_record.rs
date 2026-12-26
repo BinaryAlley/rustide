@@ -91,6 +91,7 @@ impl ProjectCreationRecord {
                 if let Some(path) = project_paths.iter().chain(solution_path).chain(file_to_open).find(|path| !planned.contains(path.as_str())) {
                     return Err(format!("The language host names a file that it did not plan: {path}"));
                 }
+                self.check_solution(solution_path.as_deref())?;
             }
             CreateProjectOutcome::Refused { .. } if self.plan.is_some() => {
                 return Err("The language host refused the project after it had planned it.".to_owned());
@@ -98,6 +99,15 @@ impl ProjectCreationRecord {
             CreateProjectOutcome::Refused { .. } | CreateProjectOutcome::Cancelled | CreateProjectOutcome::Failed { .. } => {}
         }
         Ok(ProjectCreationProgress::Ended(outcome))
+    }
+
+    /// Checks that the response names `solution_path` exactly when a solution was asked for, and that it can be the file of that one: it is written to next.
+    fn check_solution(&self, solution_path: Option<&str>) -> Result<(), String> {
+        match (solution_path, &self.request.solution) {
+            (None, Some(_)) => Err("The language host created the project without the solution that was asked for.".to_owned()),
+            (Some(path), _) if !self.is_solution_file(path) => Err(format!("The language host names a solution file that was not asked for: {path}")),
+            (Some(_) | None, _) => Ok(()),
+        }
     }
 
     /// Returns the first place of `plan` where nothing of this creation can be.

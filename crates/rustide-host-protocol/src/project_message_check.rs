@@ -79,9 +79,10 @@ fn check_option(option: &ProjectKindOption) -> Result<(), ProtocolError> {
     option.usable_with.as_ref().map_or(Ok(()), check_use)
 }
 
-/// Checks with what an option can be used: each combination has one value for each of the options.
+/// Checks with what an option can be used: with at least one other option, and each combination has one value for each of them.
 fn check_use(option_use: &ProjectKindOptionUse) -> Result<(), ProtocolError> {
-    option_use.option_names.iter().try_for_each(|name| check_name("optionNames", name))?;
+    check_not_empty("optionNames", option_use.option_names.is_empty())?;
+    check_names("optionNames", &option_use.option_names, ProjectMessageLimits::OPTION_COUNT)?;
     check_count("valueCombinations", &option_use.value_combinations, ProjectMessageLimits::CHOICE_COUNT)?;
     for combination in &option_use.value_combinations {
         if combination.len() != option_use.option_names.len() {

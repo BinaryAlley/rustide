@@ -23,6 +23,9 @@ const BUILD_MODE: &str = "build";
 /// The argument that makes the host find or run tests instead of running the language services.
 const TEST_MODE: &str = "test";
 
+/// The argument that makes the host list the kinds of projects or create a project instead of running the language services.
+const PROJECTS_MODE: &str = "projects";
+
 /// How to start the language host: which `dotnet` runs it, where its assembly is, and what it is started for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HostLaunchOptions {
@@ -70,11 +73,9 @@ impl HostLaunchOptions {
 
     /// Returns the options that start the same program to list the kinds of projects or to create one, in a process of its own (NEWPROJ-080). Such a host takes
     /// one [`rustide_host_protocol::ListProjectKindsRequest`] or one [`rustide_host_protocol::CreateProjectRequest`] and nothing else.
-    ///
-    /// The mode is not set yet, so the program that starts is the one with the language services.
     #[must_use]
-    pub const fn for_projects(self) -> Self {
-        self
+    pub fn for_projects(self) -> Self {
+        Self { mode: Some(PROJECTS_MODE), ..self }
     }
 
     /// Returns the `dotnet` program that runs the host.
