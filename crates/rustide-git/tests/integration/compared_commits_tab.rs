@@ -3,11 +3,12 @@
 
 use std::{fs, path::Path};
 
+use gpui::Focusable as _;
 use rustide_commands::{CommandOrigin, CommandOutcome};
 use rustide_editor_view::{ComparisonDocument, MAXIMUM_COMPARED_BYTES, register_text_editor};
 use rustide_git::{BRANCHES_FROM_MERGE_BASE, fixtures::TestRepository};
 use rustide_text::ComparedSide;
-use rustide_user_interface::{CommandDispatcher, SettingsRegistry, StatePart, StateRegistry, active_document};
+use rustide_user_interface::{CommandDispatcher, SettingsRegistry, StatePart, StateRegistry, StatusMessage, active_document};
 use serde_json::{Value, json};
 
 use crate::{
@@ -377,6 +378,152 @@ fn read_again_when_git_has_the_right_version_again_should_compare_it() {
     let read = finished_comparison(&shell);
     assert!(failed["message"].as_str().is_some_and(|message| message.starts_with("Git cannot read this version")), "{failed}");
     assert_eq!((outcome, &read["message"], &read["differenceCount"]), (CommandOutcome::Completed, &Value::Null, &json!(1)), "{read}");
+}
+
+/// Returns a shell that compares two commits in which `folder/a.txt` differs twice, `folder/b.png` is no text, `c.txt` differs once and `d.txt` twice, in the
+/// order of the tree.
+#[expect(clippy::expect_used, reason = "the repository must be possible to create, or the test that asks for it fails")]
+fn compare_four_files() -> (TestRepository, GitShell) {
+    let repository = TestRepository::new().expect("git works");
+    fs::create_dir_all(repository.path("folder")).expect("the folder is new");
+    for (message, version) in [("Before", "old"), ("After", "new")] {
+        for (name, text) in
+            [("folder/a.txt", format!("{version}\nsame\n{version}\n")), ("c.txt", format!("{version}\n")), ("d.txt", format!("{version}\nsame\n{version}\n"))]
+        {
+            fs::write(repository.path(name), text).expect("the file can be written");
+        }
+        fs::write(repository.path("folder/b.png"), [b"\x89PNG", version.as_bytes()].concat()).expect("the file can be written");
+        commit_all(&repository, message);
+    }
+    let mut shell = shell_with_editor(&repository);
+    let (before, after) = (short(&repository, "HEAD~1"), short(&repository, "HEAD"));
+    shell.run("git.compare-commits", &[("commit", &before), ("other-commit", &after)]);
+    finished_comparison(&shell);
+    (repository, shell)
+}
+
+/// Runs `command`, waits until what it shows is compared, and returns the file and the number of the difference with the caret.
+fn stop_after(shell: &mut GitShell, command: &'static str) -> (String, Value) {
+    shell.run(command, &[]);
+    place_in(shell)
+}
+
+/// Returns the file that is compared, once it is, and the number of the difference with the caret.
+fn place_in(shell: &GitShell) -> (String, Value) {
+    let difference = finished_comparison(shell)["currentDifference"].clone();
+    (state(shell, "comparison.files")["chosenFile"]["path"].as_str().unwrap_or_default().to_owned(), difference)
+}
+
+/// Covers COMPARE-041: F8 goes through the differences of all files in the order of the tree and Shift+F8 back again, to the last difference of each.
+#[test]
+fn next_difference_when_commits_are_compared_should_go_through_all_files_and_back() {
+    // Arrange
+    let (_repository, mut shell) = compare_four_files();
+    let stop = |file: &str, difference: Value| (file.to_owned(), difference);
+    let (picture, first) = ("folder/b.png", place_in(&shell));
+
+    // Act
+    let forwards = [(); 9].map(|()| stop_after(&mut shell, "comparison.next-difference"));
+    let backwards = [(); 9].map(|()| stop_after(&mut shell, "comparison.previous-difference"));
+
+    // Assert
+    assert_eq!(first, stop("folder/a.txt", json!(0)));
+    let expected_forwards = [
+        stop("folder/a.txt", json!(1)),
+        stop("folder/a.txt", json!(1)),
+        stop(picture, Value::Null),
+        stop(picture, Value::Null),
+        stop("c.txt", json!(0)),
+        stop("c.txt", json!(0)),
+        stop("d.txt", json!(0)),
+        stop("d.txt", json!(1)),
+        stop("d.txt", json!(1)),
+    ];
+    assert_eq!(forwards, expected_forwards);
+    let expected_backwards = [
+        stop("d.txt", json!(0)),
+        stop("d.txt", json!(0)),
+        stop("c.txt", json!(0)),
+        stop("c.txt", json!(0)),
+        stop(picture, Value::Null),
+        stop(picture, Value::Null),
+        stop("folder/a.txt", json!(1)),
+        stop("folder/a.txt", json!(0)),
+        stop("folder/a.txt", json!(0)),
+    ];
+    assert_eq!(backwards, expected_backwards);
+}
+
+/// Covers COMPARE-041: files in a collapsed folder are left out, and from one of them it goes on from the folder.
+#[test]
+fn next_difference_when_the_folder_is_collapsed_should_go_on_from_the_folder() {
+    // Arrange
+    let (_repository, mut shell) = compare_four_files();
+    shell.run("git.toggle-compared-folder", &[("path", "folder")]);
+    shell.context.run_until_parked();
+
+    // Act
+    let forwards = [(); 3].map(|()| stop_after(&mut shell, "comparison.next-difference").0);
+    let backwards = [(); 2].map(|()| stop_after(&mut shell, "comparison.previous-difference").0);
+
+    // Assert
+    assert_eq!(forwards, ["folder/a.txt", "folder/a.txt", "c.txt"]);
+    assert_eq!(backwards, ["c.txt", "c.txt"], "above it is nothing but the collapsed folder");
+}
+
+/// Covers COMPARE-041: the keyboard goes along from text to text, also through a file without a text, and stays in the tree when it was there.
+#[test]
+fn f8_when_the_text_has_the_keyboard_should_take_it_along() {
+    // Arrange
+    let (_repository, shell) = compare_four_files();
+    let mut window = GitWindow::new(shell).expect("the window can be opened");
+    let has_keyboard = |shown: &mut GitWindow| {
+        shown.window.run_until_parked();
+        shown.window.update(|drawn, app| {
+            let comparison = active_document(app).and_then(|entry| entry.main_view(app).downcast::<ComparisonDocument>().ok());
+            comparison.is_some_and(|view| view.focus_handle(app).contains_focused(drawn, app))
+        })
+    };
+    let in_tree = has_keyboard(&mut window);
+    window.shell.run("git.choose-compared-file", &[("path", "c.txt")]);
+    finished_comparison(&window.shell);
+    let still_in_tree = has_keyboard(&mut window);
+    window.shell.run("git.choose-compared-file", &[("path", "folder/a.txt")]);
+    finished_comparison(&window.shell);
+    assert!(window.click("comparison-text-right"));
+
+    // Act
+    let mut stops = Vec::new();
+    for _ in 0..8 {
+        window.window.simulate_keystrokes("f8");
+        stops.push((place_in(&window.shell).0, has_keyboard(&mut window)));
+    }
+
+    // Assert
+    assert_eq!((in_tree, still_in_tree), (false, false));
+    assert!(stops.iter().all(|(_, is_in_text)| *is_in_text), "{stops:?}");
+    assert_eq!(stops.last().map(|(file, _)| file.as_str()), Some("d.txt"), "{stops:?}");
+}
+
+/// Covers COMPARE-041 and COMPARE-105: for an agent only files that are open to it count, and nothing tells it of the others.
+#[test]
+fn next_difference_when_the_other_files_are_closed_to_the_agent_should_say_that_there_are_no_more() {
+    // Arrange
+    let (_repository, shell) = compare_with_the_solution_in_a_folder();
+    shell.context.update(register_text_editor).expect("nothing else has registered it");
+    run_as_agent(&shell, None, &[], "git.choose-compared-file", &[("path", "folder/open.txt")]);
+    finished_comparison(&shell);
+    let mut told = Vec::new();
+
+    // Act
+    for command in ["comparison.next-difference", "comparison.next-difference", "comparison.previous-difference", "comparison.previous-difference"] {
+        let outcome = run_as_agent(&shell, None, &[], command, &[]);
+        told.push((outcome, shell.context.read(StatusMessage::text).to_string(), place_in(&shell).0));
+    }
+
+    // Assert
+    let expected = (CommandOutcome::Completed, "There are no more differences.".to_owned(), "folder/open.txt".to_owned());
+    assert_eq!(told, vec![expected; 4]);
 }
 
 /// Covers COMPARE-077: a branch that moves changes nothing until the newest is asked for.

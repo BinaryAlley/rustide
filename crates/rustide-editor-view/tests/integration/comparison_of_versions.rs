@@ -1,19 +1,27 @@
 //! Integration tests for [`ComparisonOfVersions`], which a tab of another feature holds (COMPARE-073, COMPARE-101, COMPARE-105).
 
 use std::{
+    cell::RefCell,
     fs,
     path::{Path, PathBuf},
+    rc::Rc,
 };
 
 use gpui::{AnyView, App, AppContext as _, Context, Entity, FocusHandle, Focusable, IntoElement, ParentElement as _, Render, SharedString, Task, Window, div};
-use rustide_commands::{CommandOrigin, CommandOutcome};
-use rustide_editor_view::{ComparedVersion, ComparisonDocument, ComparisonOfVersions, EarlierText, SameVersionCheck, VersionReading, VersionWithoutText};
+use rustide_commands::{CommandId, CommandOrigin, CommandOutcome};
+use rustide_editor_view::{
+    ComparedFileList, ComparedVersion, ComparisonDocument, ComparisonOfVersions, EarlierText, SameVersionCheck, StepDirection, VersionReading,
+    VersionWithoutText,
+};
 use rustide_text::{ComparedSide, TextEncoding};
 use rustide_user_interface::{CommandDispatcher, DocumentEntry, DocumentView, StateRegistry, active_document};
 use rustide_workspace::TextFile;
 use serde_json::{Value, json};
 
-use crate::editor_fixture::EditorFixture;
+use crate::{
+    comparison_document::{place, status},
+    editor_fixture::EditorFixture,
+};
 
 /// A tab that holds a comparison.
 struct Holder {
@@ -107,11 +115,24 @@ fn hold(fixture: &EditorFixture, left: &str, right: &str) -> Result<Entity<Compa
 ///
 /// Returns why there is none.
 fn hold_versions(fixture: &EditorFixture, left: EarlierText, right: EarlierText) -> Result<Entity<ComparisonDocument>, String> {
+    hold_created(fixture, (left, right), ComparisonOfVersions::create)
+}
+
+/// Opens a tab that holds the comparison of both `texts` that `create` makes.
+///
+/// # Errors
+///
+/// Returns why there is none.
+fn hold_created(
+    fixture: &EditorFixture,
+    (left, right): (EarlierText, EarlierText),
+    create: impl FnOnce(ComparisonOfVersions, &mut App) -> Result<Entity<ComparisonDocument>, String>,
+) -> Result<Entity<ComparisonDocument>, String> {
     let left = ComparedVersion { text: left, ..version(fixture, "a1b2c3d4", "")? };
     let right = ComparedVersion { text: right, ..version(fixture, "e5f6a7b8", "")? };
     let versions = ComparisonOfVersions { left, right };
     let comparison = fixture.context.update(|app| {
-        let comparison = versions.create(app)?;
+        let comparison = create(versions, app)?;
         let held = comparison.clone();
         let holder = app.new(|context| Holder { comparison: held, path: "held:1".into(), focus_handle: context.focus_handle() });
         let entry = DocumentEntry::new(&holder, app);
@@ -277,4 +298,153 @@ fn create_when_a_path_is_closed_to_the_agent_should_refuse() {
     // Assert
     let refusal = result.err().unwrap_or_default();
     assert!(!refusal.is_empty(), "the agent is told why");
+}
+
+/// A list with a file in some directions, which notes what it is asked to open.
+struct ListOfFiles {
+    /// The directions in which there is another file.
+    there: Vec<StepDirection>,
+    /// The directions in which a file was opened.
+    opened: RefCell<Vec<StepDirection>>,
+}
+
+impl ComparedFileList for ListOfFiles {
+    fn has_file(&self, direction: StepDirection, _: &App) -> bool {
+        self.there.contains(&direction)
+    }
+
+    fn open_file(&self, direction: StepDirection, _: &mut App) -> Result<(), String> {
+        self.opened.borrow_mut().push(direction);
+        Ok(())
+    }
+}
+
+/// Opens a tab that holds the comparison of both `texts`, gone to in `direction` in a list with files in the directions `there`, and returns both.
+///
+/// # Errors
+///
+/// Returns why there is none.
+fn hold_in_list(
+    fixture: &EditorFixture,
+    texts: (EarlierText, EarlierText),
+    direction: StepDirection,
+    there: &[StepDirection],
+) -> Result<(Entity<ComparisonDocument>, Rc<ListOfFiles>), String> {
+    let list = Rc::new(ListOfFiles { there: there.to_vec(), opened: RefCell::default() });
+    let given: Rc<dyn ComparedFileList> = Rc::<ListOfFiles>::clone(&list);
+    let comparison = hold_created(fixture, texts, move |versions, app| versions.create_in_list(given, direction, app))?;
+    Ok((comparison, list))
+}
+
+/// Returns two texts whose second and last lines differ.
+fn two_differences() -> (EarlierText, EarlierText) {
+    (text_in("one\ntwo\nthree\nfour\n", TextEncoding::Utf8), text_in("one\nTWO\nthree\nFOUR\n", TextEncoding::Utf8))
+}
+
+/// Covers COMPARE-041: at the last difference in a direction the first press says how to go on, the second one opens the next file, and a third one no other.
+#[test]
+fn step_when_the_file_is_in_a_list_should_go_on_with_the_second_press() {
+    let cases = [
+        ("comparison.next-difference", StepDirection::Previous, StepDirection::Next, "Press F8 again for the next file."),
+        ("comparison.previous-difference", StepDirection::Next, StepDirection::Previous, "Press Shift+F8 again for the previous file."),
+    ];
+    for (command, arrival, direction, expected) in cases {
+        // Arrange
+        let fixture = EditorFixture::new().expect("the shell can be set up");
+        let (_comparison, list) = hold_in_list(&fixture, two_differences(), arrival, &[direction]).expect("the comparison is created");
+
+        // Act
+        let first = (fixture.run(command, &[]), status(&fixture), list.opened.borrow().len());
+        let second = (fixture.run(command, &[]), list.opened.borrow().clone());
+        let third = fixture.run(command, &[]);
+
+        // Assert
+        assert_eq!(first, (CommandOutcome::Completed, expected.to_owned(), 0), "{command}");
+        assert_eq!(second, (CommandOutcome::Completed, vec![direction]), "{command}");
+        assert!(matches!(third, CommandOutcome::Failed { .. }) && list.opened.borrow().len() == 1, "{command}: {third:?}");
+    }
+}
+
+/// Covers COMPARE-041: a file that was gone to backwards begins at its last difference, any other at its first one.
+#[test]
+fn create_in_list_when_the_file_was_gone_to_should_begin_at_the_end_it_was_come_from() {
+    for (direction, line) in [(StepDirection::Next, 2), (StepDirection::Previous, 4)] {
+        // Arrange
+        let fixture = EditorFixture::new().expect("the shell can be set up");
+
+        // Act
+        let (comparison, _list) = hold_in_list(&fixture, two_differences(), direction, &[]).expect("the comparison is created");
+
+        // Assert
+        assert_eq!(place(&fixture, &comparison), (ComparedSide::Right, line), "{direction:?}");
+    }
+}
+
+/// Covers COMPARE-041: another movement between two presses makes the second one a first one again.
+#[test]
+fn step_when_the_caret_moved_since_the_first_press_should_say_it_again() {
+    let movements: [&[&'static str]; 3] =
+        [&["editor.caret-right"], &["editor.caret-right", "editor.caret-left"], &["comparison.previous-difference", "comparison.next-difference"]];
+    for movement in movements {
+        // Arrange
+        let fixture = EditorFixture::new().expect("the shell can be set up");
+        let (_comparison, list) =
+            hold_in_list(&fixture, two_differences(), StepDirection::Previous, &[StepDirection::Next]).expect("the comparison is created");
+        fixture.run("comparison.next-difference", &[]);
+        for command in movement {
+            assert_eq!(fixture.run(command, &[]), CommandOutcome::Completed, "{command}");
+        }
+
+        // Act
+        fixture.run("comparison.next-difference", &[]);
+
+        // Assert
+        let after_one = list.opened.borrow().len();
+        fixture.run("comparison.next-difference", &[]);
+        assert_eq!((after_one, list.opened.borrow().len()), (0, 1), "{movement:?}");
+    }
+}
+
+/// Covers COMPARE-041: without another file that way the status bar says that there are no more, however often the key is pressed.
+#[test]
+fn step_when_there_is_no_other_file_should_say_that_there_are_no_more() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    let (comparison, list) = hold_in_list(&fixture, two_differences(), StepDirection::Previous, &[StepDirection::Previous]).expect("the comparison is created");
+    let before = place(&fixture, &comparison);
+
+    // Act
+    let told = [(); 2].map(|()| (fixture.run("comparison.next-difference", &[]), status(&fixture)));
+
+    // Assert
+    let expected = (CommandOutcome::Completed, "There are no more differences.".to_owned());
+    assert_eq!(told, [expected.clone(), expected]);
+    assert_eq!((place(&fixture, &comparison), list.opened.borrow().len()), (before, 0));
+}
+
+/// Covers COMPARE-041: a file without differences to go to is passed with two presses, and only in the direction in which there is another file.
+#[test]
+fn step_when_the_file_has_no_differences_should_go_on_where_another_file_is() {
+    let equal = || text_in("one\n", TextEncoding::Utf8);
+    let cases = [
+        ("equal texts", equal(), equal()),
+        ("no text", without_text(Some(false)), without_text(Some(false))),
+        ("not to be read", equal(), reading_of("nothing is here".into())),
+    ];
+    for (case, left, right) in cases {
+        // Arrange
+        let fixture = EditorFixture::new().expect("the shell can be set up");
+        let (_comparison, list) = hold_in_list(&fixture, (left, right), StepDirection::Next, &[StepDirection::Next]).expect("the comparison is created");
+        let commands = ["comparison.next-difference", "comparison.previous-difference"].map(CommandId::new);
+
+        // Act
+        let enabled = fixture.context.read(|app| commands.map(|id| CommandDispatcher::is_enabled(app, id)));
+        fixture.run("comparison.next-difference", &[]);
+        let told = (status(&fixture), list.opened.borrow().len());
+        fixture.run("comparison.next-difference", &[]);
+
+        // Assert
+        assert_eq!((enabled, told), ([true, false], ("Press F8 again for the next file.".to_owned(), 0)), "{case}");
+        assert_eq!(*list.opened.borrow(), [StepDirection::Next], "{case}");
+    }
 }

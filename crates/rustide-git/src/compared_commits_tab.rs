@@ -4,7 +4,7 @@
 use std::{
     cell::RefCell,
     collections::{BTreeSet, HashSet},
-    fmt,
+    fmt, mem,
     ops::Range,
     path::{Path, PathBuf},
     rc::Rc,
@@ -15,7 +15,7 @@ use gpui::{
     AnyView, App, AppContext as _, AsyncApp, Context, Entity, FocusHandle, Focusable, ScrollHandle, SharedString, Subscription, Task, WeakEntity, Window,
 };
 use rustide_commands::{CommandArguments, CommandId};
-use rustide_editor_view::{ComparedVersion, ComparisonDocument, ComparisonOfVersions, EarlierText};
+use rustide_editor_view::{ComparedFileList, ComparedVersion, ComparisonDocument, ComparisonOfVersions, EarlierText, StepDirection};
 use rustide_text::{ComparedSide, EncodingDetection};
 use rustide_user_interface::{
     ActiveTheme, CommandDispatcher, DocumentEntry, DocumentView, DocumentVisibility, FileAccess, ListScrollBar, SecondView, SystemEncoding, TextPart, TreeView,
@@ -79,6 +79,8 @@ pub(crate) struct ComparedCommitsTab {
     pub(crate) moved: Vec<String>,
     /// What looks whether a branch has moved, with the number of the repository's state that it looks at.
     looking: Option<(u64, Task<()>)>,
+    /// The comparison that was drawn last, when another one has taken its place since: if it had the keyboard, that one gets it.
+    replaced: Option<Entity<ComparisonDocument>>,
     /// Whether the comparison gets the keyboard when it is drawn next.
     wants_text_focus: bool,
     /// Whether the tab is on screen.
@@ -115,6 +117,9 @@ struct ReadAhead {
     /// The read, which ends with this.
     _reading: Task<()>,
 }
+
+/// The files of a tab, from which its comparison goes on to the next one (COMPARE-041).
+struct FilesOfTab(WeakEntity<ComparedCommitsTab>);
 
 /// What it takes to read both versions of a file in the background.
 struct WantedVersions {
@@ -176,6 +181,7 @@ impl ComparedCommitsTab {
             ahead: None,
             moved: Vec::new(),
             looking: None,
+            replaced: None,
             wants_text_focus: false,
             visibility: DocumentVisibility::Hidden,
             message_scrolls: [ScrollHandle::new(), ScrollHandle::new()],
@@ -316,7 +322,41 @@ impl ComparedCommitsTab {
         self.check_path(path, &access)?;
         let file = self.file(path).cloned().ok_or_else(|| format!("{} is not one of the files that differ.", path.to_shown_text()))?;
         self.check(&file, &access)?;
-        self.show(&file, context);
+        self.show(&file, StepDirection::Next, context);
+        Ok(())
+    }
+
+    /// Returns the nearest file in `direction` from the chosen one, in the order of the tree, that can be compared for whoever `access` belongs to. From a file
+    /// in a collapsed folder it goes on from the folder (COMPARE-041).
+    fn neighbor(&self, direction: StepDirection, access: &FileAccess) -> Option<&CommitFile> {
+        let row = self.chosen_row().or_else(|| self.collapsed_folder_row())?;
+        let is_shown_for = |file: &&CommitFile| {
+            let has_place = |path: &RepositoryPath| absolute_os_path(&self.top_folder, path).is_some();
+            has_place(&file.path) && file.old_path.as_ref().is_none_or(has_place) && self.check(file, access).is_ok()
+        };
+        let file_of = |shown: &CommitTreeRow| self.file(shown.path.as_ref()?);
+        match direction {
+            StepDirection::Next => self.rows.iter().skip(row.saturating_add(1)).filter_map(file_of).find(is_shown_for),
+            StepDirection::Previous => self.rows.get(..row)?.iter().rev().filter_map(file_of).find(is_shown_for),
+        }
+    }
+
+    /// Returns the row of the collapsed folder that the chosen file is in.
+    fn collapsed_folder_row(&self) -> Option<usize> {
+        let chosen = self.chosen.as_ref()?.to_shown_text();
+        let is_around = |row: &CommitTreeRow| chosen.strip_prefix(row.tooltip.as_str()).is_some_and(|rest| rest.starts_with('/'));
+        self.rows.iter().position(|row| row.is_expanded == Some(false) && is_around(row))
+    }
+
+    /// Shows the comparison of the nearest file in `direction`, once it is read, on behalf of whoever runs the command (COMPARE-041).
+    ///
+    /// # Errors
+    ///
+    /// Returns that there is none.
+    fn go_on(&mut self, direction: StepDirection, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let next = self.neighbor(direction, &FileAccess::now(context)).cloned();
+        let file = next.ok_or_else(|| "There is no other file to compare.".to_owned())?;
+        self.show(&file, direction, context);
         Ok(())
     }
 
@@ -402,7 +442,7 @@ impl ComparedCommitsTab {
                 let kept = self.chosen_file().filter(|file| self.check(file, &access).is_ok()).cloned();
                 let first = kept.or_else(|| self.files_in_order().find(|file| self.check(file, &access).is_ok()).cloned());
                 if let Some(file) = first {
-                    self.show(&file, context);
+                    self.show(&file, StepDirection::Next, context);
                 } else {
                     self.chosen = None;
                     self.shown = ShownFile::Nothing;
@@ -449,8 +489,8 @@ impl ComparedCommitsTab {
         self.rows.iter().position(|row| row.path.as_ref() == Some(chosen))
     }
 
-    /// Chooses `file` and shows its comparison once both versions are read. A read of another file that has not begun is given up.
-    fn show(&mut self, file: &CommitFile, context: &mut Context<'_, Self>) {
+    /// Chooses `file`, gone to in `direction`, and shows its comparison once both versions are read. A read of another file that has not begun is given up.
+    fn show(&mut self, file: &CommitFile, direction: StepDirection, context: &mut Context<'_, Self>) {
         self.chosen = Some(file.path.clone());
         let row = self.chosen_row();
         self.tree.update(context, |tree, tree_context| {
@@ -464,7 +504,7 @@ impl ComparedCommitsTab {
         let ready =
             self.ahead.take_if(|ahead| ahead.path == file.path && ahead.versions.is_some() && access.is_unrestricted()).and_then(|ahead| ahead.versions);
         if let Some(versions) = ready {
-            self.show_versions(versions, context);
+            self.show_versions(versions, direction, context);
             return;
         }
         self.ahead = None;
@@ -479,7 +519,7 @@ impl ComparedCommitsTab {
                 CommandDispatcher::run_for(app, origin, |origin_app| {
                     tab.update(origin_app, |this, update_context| {
                         this.reading_file = None;
-                        this.show_versions(versions, update_context);
+                        this.show_versions(versions, direction, update_context);
                     })
                 })
             });
@@ -488,15 +528,20 @@ impl ComparedCommitsTab {
         self.tell(context);
     }
 
-    /// Shows the chosen file, of which `versions` was read, and reads the next one ahead.
-    fn show_versions(&mut self, versions: ReadVersions, context: &mut Context<'_, Self>) {
-        self.shown = match versions.and_then(|both| both.create(context)) {
+    /// Shows the chosen file, gone to in `direction`, of which `versions` was read, and reads the next one ahead.
+    fn show_versions(&mut self, versions: ReadVersions, direction: StepDirection, context: &mut Context<'_, Self>) {
+        let files = Rc::new(FilesOfTab(context.weak_entity()));
+        let shown = match versions.and_then(|both| both.create_in_list(files, direction, context)) {
             Ok(comparison) => {
                 comparison.update(context, |view, view_context| view.set_visibility(self.visibility, view_context));
                 ShownFile::Comparison(comparison)
             }
             Err(sentence) => ShownFile::Sentence(sentence.into()),
         };
+        if let ShownFile::Comparison(before) = mem::replace(&mut self.shown, shown) {
+            // One that was never drawn cannot have the keyboard.
+            self.replaced.get_or_insert(before);
+        }
         if let Some(path) = &self.chosen {
             self.opened.borrow_mut().insert(path.clone());
         }
@@ -630,8 +675,11 @@ impl ComparedCommitsTab {
         if let ShownFile::Comparison(comparison) = &self.shown { Some(comparison) } else { None }
     }
 
-    /// Gives the comparison the keyboard when Enter was pressed in the tree, as soon as the chosen file is shown.
+    /// Gives the comparison the keyboard when Enter was pressed in the tree or the one before had it (COMPARE-041), as soon as the chosen file is shown.
     pub(crate) fn hand_focus_on(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
+        if self.replaced.take().is_some_and(|before| before.focus_handle(context).contains_focused(window, context)) {
+            self.wants_text_focus = true;
+        }
         if !self.wants_text_focus || self.reading_file.is_some() {
             return;
         }
@@ -717,6 +765,17 @@ impl Focusable for ComparedCommitsTab {
     }
 }
 
+impl ComparedFileList for FilesOfTab {
+    fn has_file(&self, direction: StepDirection, app: &App) -> bool {
+        self.0.upgrade().is_some_and(|tab| tab.read(app).neighbor(direction, &FileAccess::now(app)).is_some())
+    }
+
+    fn open_file(&self, direction: StepDirection, app: &mut App) -> Result<(), String> {
+        let tab = self.0.upgrade().ok_or_else(|| "The tab is closed.".to_owned())?;
+        tab.update(app, |shown, context| shown.go_on(direction, context))
+    }
+}
+
 impl WantedVersions {
     /// Reads both versions in the background, at the same time, once it is known that whoever `access` belongs to may use both paths (COMPARE-104).
     fn read(self, access: FileAccess, context: &Context<'_, ComparedCommitsTab>) -> Task<ReadVersions> {
@@ -754,6 +813,7 @@ impl WantedVersions {
         ComparedVersion { path: path.clone(), version: short_id(this.0).into(), text: reading.read_or_tell() }
     }
 }
+
 /// Runs `command` with `path` once the event at hand is over.
 fn run_later(command: CommandId, path: String, context: &mut Context<'_, ComparedCommitsTab>) {
     context.defer(move |app| {

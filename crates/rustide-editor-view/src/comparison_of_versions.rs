@@ -1,13 +1,14 @@
 //! The [`ComparisonOfVersions`] type.
 
-use std::path::PathBuf;
+use std::{path::PathBuf, rc::Rc};
 
 use gpui::{App, AppContext as _, Entity, SharedString};
 use rustide_user_interface::{FileAccess, main_document_well};
 
 use crate::{
-    ComparisonDocument, ComparisonWithFile, EarlierText,
+    ComparedFileList, ComparisonDocument, ComparisonWithFile, EarlierText, StepDirection,
     comparison_document::{RightSource, RightText},
+    comparison_file_list::PlaceInFileList,
 };
 
 /// A comparison of two versions of a file of which neither is the file itself, for whoever shows it in a tab of its own beside a list of files (COMPARE-073).
@@ -23,6 +24,8 @@ use crate::{
 /// It gets in return: the view with its upper line, its modes and options, and every command of comparisons and the state `comparison.active` while the
 /// feature's tab is the active one. Neither text can be edited, and no document is opened or kept for them. The view hands the focus that it gets on to the
 /// side with the keyboard. The editor knows nothing about where the versions are from.
+///
+/// A feature with a list of files makes the view with [`Self::create_in_list`] instead, so that F8 goes on from file to file ([`ComparedFileList`]).
 ///
 /// For an agent the rules of [`ComparisonWithFile`] hold: whoever creates one for it has asked [`FileAccess::follow`] about both paths before, in the
 /// background, and creates it on behalf of the agent (COMPARE-105).
@@ -62,5 +65,21 @@ impl ComparisonOfVersions {
         let comparison =
             ComparisonWithFile { file: right.path, earlier_path: left.path, earlier_version: left.version, earlier_text: left.text, version: right.version };
         Ok(app.new(|context| ComparisonDocument::new(comparison, (identifier, RightText::Version), RightSource::Version(right.text), &well, context)))
+    }
+
+    /// Creates the view of the comparison as [`Self::create`] does, of a file in `list` that was gone to in `direction`: forwards it begins at its first
+    /// difference, backwards at its last one (COMPARE-041).
+    ///
+    /// # Errors
+    ///
+    /// Returns what [`Self::create`] returns.
+    pub fn create_in_list(self, list: Rc<dyn ComparedFileList>, direction: StepDirection, app: &mut App) -> Result<Entity<ComparisonDocument>, String> {
+        let comparison = self.create(app)?;
+        // The differences are found in the background, so none is shown yet.
+        comparison.update(app, |view, _| {
+            view.in_list = Some(PlaceInFileList::new(list));
+            view.begins_going = direction;
+        });
+        Ok(comparison)
     }
 }

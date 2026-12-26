@@ -30,9 +30,10 @@ use rustide_workspace::TextFile;
 use serde_json::{Value, json};
 
 use crate::{
-    EditorView,
+    EditorView, StepDirection,
     compared_editor::{ComparedRole, KeyboardSide, join_editors},
     comparison_access::{FollowedPaths, number_of_name},
+    comparison_file_list::PlaceInFileList,
     comparison_modes::{ComparisonMode, DISPLAY_MODE, DifferenceDisplay, OptionsMenu, VIEW_MODE},
     comparison_options::ComparisonOptions,
     comparison_state::lines_on,
@@ -184,6 +185,10 @@ pub struct ComparisonDocument {
     pub(crate) comparing: Option<(Task<()>, Arc<AtomicBool>)>,
     /// Whether the first difference is still to be shown, which it is when it is found, unless somebody has scrolled by then (COMPARE-015).
     pub(crate) shows_first_difference: bool,
+    /// Which way the file was gone to: backwards, the last difference is shown in place of the first one (COMPARE-041).
+    pub(crate) begins_going: StepDirection,
+    /// The list of files that the comparison belongs to, if it does.
+    pub(crate) in_list: Option<PlaceInFileList>,
     /// The left text's part of the width (COMPARE-044).
     left_share: f32,
     /// How far right of its left edge the pointer holds the line between the texts, while it is dragged.
@@ -331,6 +336,8 @@ impl ComparisonDocument {
             compared: None,
             comparing: None,
             shows_first_difference: true,
+            begins_going: StepDirection::Next,
+            in_list: None,
             left_share: 0.5,
             drag: None,
             area: Rc::default(),
@@ -450,6 +457,7 @@ impl ComparisonDocument {
         self.place_left_beside_right(context);
         self.scroll_together(side, context);
         self.follow_joined_selection(side, context);
+        self.follow_caret_after_press(context);
         context.notify();
     }
 
@@ -538,15 +546,20 @@ impl ComparisonDocument {
         self.place_left_beside_right(context);
         self.scroll_together(ComparedSide::Right, context);
         if mem::take(&mut self.shows_first_difference) && is_untouched {
-            self.show_first_difference(comparison, context);
+            self.show_difference_at_start(comparison, context);
             self.bring_together(self.keyboard_side(), context);
         }
         context.notify();
     }
 
-    /// Puts the caret in the first line of the first difference, in the right text, or in the left one when nothing was added there (COMPARE-014).
-    fn show_first_difference(&self, comparison: &TextComparison, context: &mut Context<'_, Self>) {
-        let Some(difference) = comparison.difference(0) else { return };
+    /// Puts the caret in the first line of the first difference, in the right text, or in the left one when nothing was added there (COMPARE-014). In a file
+    /// that was gone to backwards it is the last difference (COMPARE-041).
+    fn show_difference_at_start(&self, comparison: &TextComparison, context: &mut Context<'_, Self>) {
+        let index = match self.begins_going {
+            StepDirection::Next => 0,
+            StepDirection::Previous => comparison.difference_count().saturating_sub(1),
+        };
+        let Some(difference) = comparison.difference(index) else { return };
         let difference_shown = difference.clone();
         let (side, lines) =
             if difference.right_lines.is_empty() { (ComparedSide::Left, difference.left_lines) } else { (ComparedSide::Right, difference.right_lines) };

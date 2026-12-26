@@ -1,4 +1,4 @@
-//! Going from difference to difference and from side to side in a comparison (COMPARE-040, COMPARE-045).
+//! Going from difference to difference and from side to side in a comparison (COMPARE-040, COMPARE-041, COMPARE-045).
 
 use std::rc::Rc;
 
@@ -6,10 +6,10 @@ use gpui::{App, Context, Entity};
 use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandParameter, ParameterKind};
 use rustide_editor::EditorModel;
 use rustide_text::{ComparedSide, LineIndex, TextComparison, TextDifference, TextPosition};
-use rustide_user_interface::{CommandDispatcher, CommandHandler, StatusMessage};
+use rustide_user_interface::{CommandDispatcher, CommandHandler};
 
 use crate::{
-    ComparisonDocument,
+    ComparisonDocument, StepDirection,
     comparison_document::{COMPARISON_KEY_CONTEXT, active_comparison, enable_in_comparison},
     comparison_state::lines_on,
     editor_navigation::NavigationReport,
@@ -45,35 +45,29 @@ const DIFFERENCE_PARAMETERS: &[CommandParameter] = &[CommandParameter {
     is_required: true,
 }];
 
-/// What the status bar says when there is no difference in the direction (COMPARE-040).
-const NO_MORE_DIFFERENCES: &str = "There are no more differences.";
-
-/// Where a step from the caret's row leads.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum StepDirection {
-    /// To the next difference that starts below it.
-    Next,
-    /// To the nearest one that starts above it.
-    Previous,
-}
-
 impl ComparisonDocument {
-    /// Goes to the neighboring difference in `direction` from the caret's row, or says that there is none.
+    /// Goes to the neighboring difference in `direction` from the caret's row, or on to the next file (COMPARE-041), or says that there is none.
     ///
     /// # Errors
     ///
-    /// Returns that the differences are not known yet.
+    /// Returns that the differences are not known yet, or why the next file cannot be opened.
     fn step(&mut self, direction: StepDirection, context: &mut Context<'_, Self>) -> Result<(), String> {
-        let comparison = self.comparison(context).ok_or_else(not_compared)?;
+        let Some(comparison) = self.comparison(context) else {
+            // Versions without a text have no differences to go to.
+            return if self.is_comparing() || self.in_list.is_none() { Err(not_compared()) } else { self.step_to_file(direction, context) };
+        };
         let found = match self.mode.only_side() {
             Some(side) => neighbor_alone(&comparison, side, self.caret_line(context), direction),
             None => neighbor(&comparison, self.caret_row(&comparison, context), direction),
         };
         match found {
-            Some(difference) => self.show_difference(&comparison, difference, context),
-            None => StatusMessage::set(context, NO_MORE_DIFFERENCES),
+            Some(difference) => {
+                self.forget_first_press();
+                self.show_difference(&comparison, difference, context);
+                Ok(())
+            }
+            None => self.step_to_file(direction, context),
         }
-        Ok(())
     }
 
     /// Goes to the difference number `index` from the top.
@@ -219,6 +213,10 @@ pub(crate) fn register_moving(app: &mut App) -> Result<(), CommandError> {
     for (id, label, shortcut, icon, direction) in steps {
         let command = in_comparison(Command::new(id, label).with_shortcut(shortcut).with_icon(icon));
         register(app, command, move |view, _, context| view.step(direction, context))?;
+        enable_in_comparison(app, id, move |view, enabled_app| {
+            let shown = view.read(enabled_app);
+            has_differences(view, enabled_app) || (!shown.is_comparing() && shown.has_file(direction, enabled_app))
+        });
     }
     let go_to = in_comparison(Command::new(GO_TO_DIFFERENCE, "Go To Difference").with_parameters(DIFFERENCE_PARAMETERS));
     register(app, go_to, |view, arguments, context| {
@@ -226,9 +224,7 @@ pub(crate) fn register_moving(app: &mut App) -> Result<(), CommandError> {
         let index = text.trim().parse().map_err(|_| format!("The number of a difference is a whole number from 0 on, not \"{text}\"."))?;
         view.go_to_difference(index, context)
     })?;
-    for id in [NEXT_DIFFERENCE, PREVIOUS_DIFFERENCE, GO_TO_DIFFERENCE] {
-        enable_in_comparison(app, id, has_differences);
-    }
+    enable_in_comparison(app, GO_TO_DIFFERENCE, has_differences);
     let switch = in_comparison(Command::new(SWITCH_SIDE, "Switch Between the Compared Texts").with_shortcut("Ctrl+\\, Ctrl+Tab"));
     register(app, switch, |view, _, context| view.switch_side(context))?;
     enable_in_comparison(app, SWITCH_SIDE, |view, enabled_app| view.read(enabled_app).mode.only_side().is_none());

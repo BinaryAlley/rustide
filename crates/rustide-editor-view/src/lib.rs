@@ -17,6 +17,7 @@ mod committed_edits;
 mod compared_editor;
 mod comparison_access;
 mod comparison_document;
+mod comparison_file_list;
 mod comparison_files;
 mod comparison_frame;
 mod comparison_marks;
@@ -134,6 +135,7 @@ mod whole_versions;
 mod written_file;
 
 pub use comparison_document::{ComparisonDocument, ComparisonWithFile};
+pub use comparison_file_list::{ComparedFileList, StepDirection};
 pub use comparison_modes::comparison_options_menu;
 pub use comparison_of_versions::{ComparedVersion, ComparisonOfVersions};
 pub use completion_commands::CompletionAction;
