@@ -59,6 +59,7 @@ const STATES: &[&str] = &[
     "debug.diagnostic-tools",
     "debug.exception",
     "debug.exception-settings",
+    "debug.immediate",
     "debug.locals",
     "debug.memory-profiler",
     "debug.next-statement",
