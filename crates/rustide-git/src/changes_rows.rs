@@ -308,7 +308,8 @@ fn file_menu(section: ChangeSection, file_kind: ChangeKind, on_row: &impl Fn(Com
         }
     }
     rows.push(MenuItem::Separator);
-    let compare = MenuItem::CommandRow(MenuCommandRow::new(COMPARE_WITH_UNMODIFIED).with_argument("path", path));
+    let compare =
+        MenuItem::CommandRow(MenuCommandRow::new(COMPARE_WITH_UNMODIFIED).with_argument("path", path).with_argument("section", section_name(section)));
     if is_untracked {
         rows.extend([
             MenuItem::DisabledCommand(VIEW_FILE_HISTORY),

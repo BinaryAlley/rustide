@@ -531,3 +531,78 @@ fn name_above_when_a_renamed_file_is_shown_in_one_editor_should_name_both_versio
         assert_eq!((outcome, name.as_ref()), (CommandOutcome::Completed, expected), "case: {case}");
     }
 }
+
+/// Opens the comparison of `left` with `right` in a tab of its own, kept as `name`, with `commit` in the title.
+///
+/// # Errors
+///
+/// Returns why there is none.
+fn open_kept(fixture: &EditorFixture, texts: [EarlierText; 2], name: &str, commit: Option<&str>) -> Result<Entity<ComparisonDocument>, String> {
+    let [left, right] = texts;
+    let left = ComparedVersion { text: left, ..version(fixture, "a1b2c3d4", "")? };
+    let right = ComparedVersion { text: right, ..version(fixture, "Staged", "")? };
+    let opened = fixture.context.update(|app| ComparisonOfVersions { left, right }.open_kept_as(name, commit, app))?;
+    fixture.wait_for_structure();
+    opened.upgrade().ok_or_else(|| "the tab was closed".to_owned())
+}
+
+/// Returns the texts that `comparison` shows.
+fn texts_of(fixture: &EditorFixture, comparison: &Entity<ComparisonDocument>) -> [Option<String>; 2] {
+    fixture.context.read(|app| {
+        [ComparedSide::Left, ComparedSide::Right].map(|side| comparison.read(app).editor(side).read(app).model().map(|model| model.snapshot().to_text()))
+    })
+}
+
+/// Covers COMPARE-013 and COMPARE-051: the comparison kept under a name is one tab, which takes later versions over. Another name has its own tab.
+#[test]
+fn open_kept_as_when_the_tab_is_there_should_show_the_later_versions_in_it() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    let texts = |left: &str, right: &str| [left, right].map(|text| text_in(text, TextEncoding::Utf8));
+    let first = open_kept(&fixture, texts("one\n", "two\n"), "the staged version", None).expect("the comparison opens");
+
+    // Act
+    let again = open_kept(&fixture, texts("one\n", "three\n"), "the staged version", None).expect("the comparison opens");
+    let other = open_kept(&fixture, texts("one\n", "two\n"), "another version", None).expect("the comparison opens");
+
+    // Assert
+    assert_eq!(first, again);
+    assert_eq!(texts_of(&fixture, &first), [Some("one\n".to_owned()), Some("three\n".to_owned())]);
+    assert_ne!(first, other);
+}
+
+/// Covers COMPARE-011 and COMPARE-105: the title names the commit of the right version for a person. What the tab is kept as names neither that nor the name.
+#[test]
+fn open_kept_as_when_the_right_version_is_of_a_commit_should_name_it_in_the_title() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+
+    // Act
+    open_kept(&fixture, ["one\n", "two\n"].map(|text| text_in(text, TextEncoding::Utf8)), "commit e5f6a7b8", Some("e5f6a7b8")).expect("the comparison opens");
+
+    // Assert
+    let drawn = fixture.context.read(|app| active_document(app).map(|entry| (entry.title(app).to_string(), entry.path().display().to_string())));
+    let (title, path) = drawn.expect("a tab is active");
+    assert_eq!(title, "Diff - Sample.cs (e5f6a7b8)");
+    assert!(!path.contains("e5f6a7b8"), "{path}");
+}
+
+/// Covers COMPARE-051 and COMPARE-064: versions that are handed in later replace both texts and both names, also with one that does not exist.
+#[test]
+fn take_versions_when_one_does_not_exist_any_more_should_be_empty_there() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    let comparison = open_kept(&fixture, ["one\n", "two\n"].map(|text| text_in(text, TextEncoding::Utf8)), "kept", None).expect("the comparison opens");
+    let left = version(&fixture, "Does not exist", "").expect("the file can be written");
+    let right = version(&fixture, "e5f6a7b8", "two\nthree\n").expect("the file can be written");
+    let versions = ComparisonOfVersions { left: ComparedVersion { text: EarlierText::Missing, ..left }, right };
+
+    // Act
+    fixture.context.update(|app| comparison.update(app, |view, context| view.take_versions(versions, context)));
+    fixture.wait_for_structure();
+
+    // Assert
+    let state = state(&fixture);
+    assert_eq!((&state["left"]["version"], &state["right"]["version"]), (&json!("Does not exist"), &json!("e5f6a7b8")), "{state}");
+    assert_eq!((&state["removedLineCount"], &state["addedLineCount"]), (&json!(0), &json!(2)), "{state}");
+}

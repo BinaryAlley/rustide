@@ -14,28 +14,40 @@ use rustide_text::EncodingDetection;
 use rustide_user_interface::{CommandDispatcher, DocumentEntry, FileAccess, SettingsRegistry, SystemEncoding, active_document};
 
 use crate::{
-    ChangeKind, CommittedVersion, GitService, RepositoryPath, RepositoryReader,
+    ChangeKind, ChangeSection, CommittedVersion, GitService, IndexStage, RepositoryPath, RepositoryReader,
     changes_commands::{COMPARE_WITH_UNMODIFIED, TOGGLE_OPEN_AS_DEFAULT_ACTION},
     changes_rows::absolute_os_path,
-    changes_window::short_id,
+    changes_window::{section_named, short_id},
+    compared_versions::WORKING_TREE,
     git_settings::OPEN_FILE_AS_DEFAULT_ACTION,
     reading_guard::{LookedUp, ReadingGuard},
     repository_snapshot::document_path_in,
 };
 
 /// The input of the command.
-const PARAMETERS: &[CommandParameter] = &[CommandParameter {
-    name: "path",
-    description: "The absolute path of the file; the file of the active document when left out.",
-    kind: ParameterKind::Path,
-    is_required: false,
-}];
+const PARAMETERS: &[CommandParameter] = &[
+    CommandParameter {
+        name: "path",
+        description: "The absolute path of the file; the file of the active document when left out.",
+        kind: ParameterKind::Path,
+        is_required: false,
+    },
+    CommandParameter {
+        name: "section",
+        description: "The section of the Git Changes window that the file is in, staged or changes; the last commit is compared with the file when left out.",
+        kind: ParameterKind::Text,
+        is_required: false,
+    },
+];
 
 /// The version of a text that does not exist, as the comparison names it (COMPARE-064).
 pub(crate) const MISSING_VERSION: &str = "Does not exist";
 
 /// What the message bar says when the last commit has no text to compare. Agents can read it, so it says no more than that (GITLINK-027, COMPARE-105).
 const NO_COMMITTED_TEXT: &str = "The last commit has no text of this file that can be compared.";
+
+/// What is said when the staged version has no text to compare, with the same limits.
+const NO_STAGED_TEXT: &str = "The staged version has no text that can be compared.";
 
 /// Why a version that a commit has is not shown when it is no file (COMPARE-073).
 const NO_FILE: &str = "Git has no text of this file, as for a repository inside this one.";
@@ -115,7 +127,8 @@ pub(crate) fn register_compare_with_unmodified(app: &mut App, service: &Entity<G
         .with_agent_access(AgentAccess::Harmless);
     let run = Rc::new(move |arguments: &CommandArguments, run_app: &mut App| {
         let known = compared.upgrade().ok_or_else(|| "The Git feature has ended.".to_owned())?;
-        known.update(run_app, |git, context| git.compare_with_unmodified(arguments.get("path"), context))
+        let section = arguments.get("section").map(section_named).transpose()?;
+        known.update(run_app, |git, context| git.compare_with_unmodified(arguments.get("path"), section, context))
     });
     CommandDispatcher::register(app, command, Some(run))?;
     let toggle = Rc::new(|_: &CommandArguments, toggle_app: &mut App| {
@@ -129,23 +142,28 @@ pub(crate) fn register_compare_with_unmodified(app: &mut App, service: &Entity<G
 impl GitService {
     /// Shows the version of the last commit of the file at `path`, or of that of the active document, beside the file, once it is read. What goes wrong then
     /// is said in the message bar. For an agent the file and the path that it had in the commit must both be in its folders (COMPARE-105): their names decide
-    /// here, and where they lead is looked up before Git reads anything.
+    /// here, and where they lead is looked up before Git reads anything. From a `section` of the Git Changes window, the staged version has part in it
+    /// (COMPARE-071).
     ///
     /// # Errors
     ///
     /// Returns why nothing is compared: there is no usable repository or no commit, the path names no file that can be compared, or an agent may not use it.
-    fn compare_with_unmodified(&mut self, path: Option<&str>, context: &mut Context<'_, Self>) -> Result<(), String> {
+    fn compare_with_unmodified(&mut self, path: Option<&str>, section: Option<ChangeSection>, context: &mut Context<'_, Self>) -> Result<(), String> {
         let (origin, access) = (CommandDispatcher::origin(context), FileAccess::now(context));
         if let Some(named) = path.map(Path::new).filter(|named| named.is_absolute()) {
             // First, so that nothing else is said about a file outside (MCPOPTIONS-062).
             access.check(named, None)?;
         }
-        let wanted = self.wanted_comparison(path, context).inspect_err(|message| {
+        let found = self.wanted_comparison(path, context).and_then(|(place, wanted)| Ok((self.index_comparison(section, &place)?, place, wanted)));
+        let (in_index, place, wanted) = found.inspect_err(|message| {
             if !matches!(origin, CommandOrigin::Agent(_)) {
                 self.show_information(message.clone(), context);
             }
         })?;
         access.check(&wanted.file, None)?;
+        if let Some(kind) = in_index {
+            return self.compare_in_index(kind, &place, context);
+        }
         access.check(&wanted.committed_path, None)?;
         let reading = self.read_committed(wanted, access, context);
         context
@@ -214,7 +232,7 @@ impl GitService {
             outdated.push((known.view.clone(), known.file.clone()));
         }
         for (view, file) in outdated {
-            let Ok(wanted) = self.wanted_comparison(file.to_str(), context) else { continue };
+            let Ok((_, wanted)) = self.wanted_comparison(file.to_str(), context) else { continue };
             // This goes on with what is open, whoever has opened it. Agents are told of it by the paths as they are then.
             let reading = self.read_committed(wanted, FileAccess::of(context, CommandOrigin::Rustide), context);
             context
@@ -255,12 +273,12 @@ impl GitService {
         }
     }
 
-    /// Returns what [`Self::compare_with_unmodified`] compares.
+    /// Returns what [`Self::compare_with_unmodified`] compares, with the path of the file in the repository.
     ///
     /// # Errors
     ///
     /// Returns why nothing can be compared, in a sentence.
-    fn wanted_comparison(&self, path: Option<&str>, app: &App) -> Result<WantedComparison, String> {
+    fn wanted_comparison(&self, path: Option<&str>, app: &App) -> Result<(RepositoryPath, WantedComparison), String> {
         let snapshot = self.state().usable_snapshot()?;
         let place = if let Some(text) = path {
             snapshot.named_place(text)?
@@ -282,7 +300,7 @@ impl GitService {
         let committed_place = changed.clone().find_map(|file| file.old_path.clone()).unwrap_or_else(|| place.clone());
         let on_this_computer =
             |of: &RepositoryPath| absolute_os_path(&snapshot.top_folder, of).ok_or_else(|| format!("{name} cannot be opened on this computer."));
-        Ok(WantedComparison {
+        let wanted = WantedComparison {
             existing,
             top_folder: snapshot.top_folder.clone(),
             commit,
@@ -290,7 +308,8 @@ impl GitService {
             committed_path: on_this_computer(&committed_place)?,
             committed_place,
             detection: SystemEncoding::detection(app),
-        })
+        };
+        Ok((place, wanted))
     }
 }
 
@@ -309,8 +328,8 @@ impl WantedComparison {
     /// Returns the comparison for the editor, with `earlier_text` as what the last commit has.
     fn into_comparison(self, earlier_text: EarlierText) -> ComparisonWithFile {
         let (earlier, present) = match self.existing {
-            ExistingVersions::Both => (short_id(&self.commit).into(), "Working tree".into()),
-            ExistingVersions::Present => (MISSING_VERSION.into(), "Working tree".into()),
+            ExistingVersions::Both => (short_id(&self.commit).into(), WORKING_TREE.into()),
+            ExistingVersions::Present => (MISSING_VERSION.into(), WORKING_TREE.into()),
             ExistingVersions::Committed => (short_id(&self.commit).into(), MISSING_VERSION.into()),
         };
         ComparisonWithFile { file: self.file, earlier_path: self.committed_path, earlier_version: earlier, earlier_text, version: present }
@@ -334,6 +353,7 @@ impl CommittedReading {
             CommittedVersion::NotThere if self.compared_with.is_some() => without_text(NO_FILE.to_owned(), None, None),
             CommittedVersion::NotText { reason, size, date } => without_text(VersionWithoutText::reason_of_no_text(&reason.to_string()), Some(size), date),
             CommittedVersion::TooLarge { size, date } => without_text(VersionWithoutText::TOO_LARGE.to_owned(), size, date),
+            CommittedVersion::NotThere if IndexStage::from_name(&self.commit).is_some() => Err(NO_STAGED_TEXT.to_owned()),
             CommittedVersion::NotThere => Err(NO_COMMITTED_TEXT.to_owned()),
             CommittedVersion::Unreadable { message } => Ok(self.unreadable(format!("Git cannot read this version: {}", message.reason()))),
         }

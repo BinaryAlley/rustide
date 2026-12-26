@@ -31,6 +31,17 @@ pub(crate) fn read_compared(program: GitProgram, top_folder: PathBuf, names: &Co
     }
 }
 
+/// Finds the commit whose id begins with `id` in the repository at `top_folder` (COMPARE-072, COMPARE-106).
+///
+/// # Errors
+///
+/// Returns in a sentence that there is none, or what Git said.
+pub(crate) fn find_commit(program: GitProgram, top_folder: PathBuf, id: &str) -> Result<HistoryCommit, String> {
+    let read = ComparedRead(RepositoryRead::new(program, top_folder, Arc::default()));
+    let id = read.find_commit(id)?;
+    read.describe([&id, &id]).map(|[commit, _]| commit)
+}
+
 impl ComparedRead {
     /// Compares the branches called `base` and `compare` the way `way`, or directly when they have no commit in common.
     fn branches(&self, base: &str, compare: &str, way: ComparedWay) -> Result<ComparedCommits, String> {

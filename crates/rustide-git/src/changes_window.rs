@@ -1456,26 +1456,25 @@ impl GitChangesWindow {
         let Some((arguments, is_file)) = self.row_arguments(section, index) else { return };
         if is_file {
             let path = arguments.get("path").unwrap_or_default().to_owned();
-            let command = self.default_action(&path, context);
-            let named = CommandArguments::default().with("path", path);
-            // A comparison is a preview anyway (COMPARE-013).
-            let wanted = if command == OPEN_CHANGED_FILE { named.with("preview", "true") } else { named };
+            let command = self.default_action(section, &path, context);
+            // A comparison is a preview anyway (COMPARE-013), and is that of the section (COMPARE-071).
+            let wanted = if command == OPEN_CHANGED_FILE { CommandArguments::default().with("path", path).with("preview", "true") } else { arguments };
             run_command_later(context, command, wanted);
         } else {
             run_command_later(context, TOGGLE_CHANGES_NODE, arguments);
         }
     }
 
-    /// Returns what Enter or a double click does with the changed file at `path`: it is compared with its unmodified version, or opened when
+    /// Returns what Enter or a double click does with the changed file at `path` in `section`: it is compared with its unmodified version, or opened when
     /// the setting says so and when there is no pair to compare: it is new, in conflict (GITCONFLICT-012), or deleted, which opening says.
-    fn default_action(&self, path: &str, app: &App) -> CommandId {
+    fn default_action(&self, section: ChangeSection, path: &str, app: &App) -> CommandId {
         let state = self.service.read(app).state();
         let place = state.snapshot().and_then(|snapshot| Some((snapshot, snapshot.named_place(path).ok()??)));
         let has_both = place.is_some_and(|(snapshot, named)| {
             snapshot
                 .files
                 .iter()
-                .filter(|file| file.path == named)
+                .filter(|file| file.section == section && file.path == named)
                 .all(|file| !matches!(file.kind, ChangeKind::Added | ChangeKind::Deleted | ChangeKind::InConflict(_)))
         });
         if has_both && !SettingsRegistry::get(app, &OPEN_FILE_AS_DEFAULT_ACTION) { COMPARE_WITH_UNMODIFIED } else { OPEN_CHANGED_FILE }
@@ -1919,7 +1918,15 @@ fn count_64(count: usize) -> u64 {
 
 /// Returns the section that `arguments` names.
 fn section_argument(arguments: &CommandArguments) -> Result<ChangeSection, String> {
-    let name = arguments.get("section").ok_or_else(|| "The section is missing.".to_owned())?;
+    section_named(arguments.get("section").ok_or_else(|| "The section is missing.".to_owned())?)
+}
+
+/// Returns the section called `name`.
+///
+/// # Errors
+///
+/// Returns that there is none.
+pub(crate) fn section_named(name: &str) -> Result<ChangeSection, String> {
     section_of_name(name).ok_or_else(|| format!("There is no section {name}."))
 }
 

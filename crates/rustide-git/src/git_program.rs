@@ -17,12 +17,12 @@ use rustide_text::EncodingDetection;
 use rustide_workspace::find_program;
 
 use crate::{
-    CommitFile, CommitSets, CommittedVersion, ComparedNames, GitConfiguration, GitMessage, GitOperation, HistoryReading, HistoryRequest, OperationRunner,
-    RefsReading, RepositoryPath, RepositoryReader, RunningBranchRead, RunningComparedRead, RunningOperation, RunningRead,
+    CommitFile, CommitSets, CommittedVersion, ComparedNames, GitConfiguration, GitMessage, GitOperation, HistoryCommit, HistoryReading, HistoryRequest,
+    OperationRunner, RefsReading, RepositoryPath, RepositoryReader, RunningBranchRead, RunningComparedRead, RunningOperation, RunningRead,
     branch_read::read_branch_list,
     commit_cancellation::CommitCancellation,
     commit_files, committed_file,
-    compared_commits_read::read_compared,
+    compared_commits_read::{find_commit, read_compared},
     git_configuration::read_configuration,
     history_read,
     operation_run::OperationRun,
@@ -305,6 +305,14 @@ impl RepositoryReader for GitProgram {
 
     fn are_same_versions(&self, top_folder: &Path, one: (&str, &RepositoryPath), other: (&str, &RepositoryPath)) -> Option<bool> {
         committed_file::are_same_versions(self, top_folder, one, other)
+    }
+
+    fn read_version_id(&self, top_folder: &Path, commit: &str, path: &RepositoryPath) -> Result<Option<String>, GitMessage> {
+        committed_file::read_id(self, top_folder, commit, path)
+    }
+
+    fn find_commit(&self, top_folder: &Path, id: &str) -> Result<HistoryCommit, String> {
+        find_commit(self.clone(), top_folder.to_owned(), id)
     }
 
     fn read_commit_files(&self, top_folder: &Path, commit: &str) -> Result<Vec<CommitFile>, GitMessage> {

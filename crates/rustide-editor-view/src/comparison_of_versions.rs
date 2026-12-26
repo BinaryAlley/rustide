@@ -2,11 +2,12 @@
 
 use std::{path::PathBuf, rc::Rc};
 
-use gpui::{App, AppContext as _, Entity, SharedString};
-use rustide_user_interface::{FileAccess, main_document_well};
+use gpui::{App, AppContext as _, Entity, SharedString, WeakEntity};
+use rustide_user_interface::{DocumentEntry, DocumentWell, FileAccess, main_document_well};
 
 use crate::{
     ComparedFileList, ComparisonDocument, ComparisonWithFile, EarlierText, StepDirection,
+    comparison_access::number_of_name,
     comparison_document::{RightSource, RightText},
     comparison_file_list::PlaceInFileList,
 };
@@ -24,6 +25,9 @@ use crate::{
 /// It gets in return: the view with its upper line, its modes and options, and every command of comparisons and the state `comparison.active` while the
 /// feature's tab is the active one. Neither text can be edited, and no document is opened or kept for them. The view hands the focus that it gets on to the
 /// side with the keyboard. The editor knows nothing about where the versions are from.
+///
+/// A feature without a tab of its own shows the comparison with [`Self::open_kept_as`], and hands in other versions later with
+/// [`ComparisonDocument::take_versions`].
 ///
 /// A feature with a list of files makes the view with [`Self::create_in_list`] instead, so that F8 goes on from file to file ([`ComparedFileList`]).
 ///
@@ -55,16 +59,36 @@ impl ComparisonOfVersions {
     ///
     /// Returns why there is none: an agent wants it that may not use one of the paths, or there is no main window.
     pub fn create(self, app: &mut App) -> Result<Entity<ComparisonDocument>, String> {
-        let Self { left, right } = self;
-        let access = FileAccess::now(app);
-        access.check(&left.path, None)?;
-        access.check(&right.path, None)?;
-        let well = main_document_well(app).ok_or_else(|| "There is no window to show a comparison in.".to_owned())?;
         // It is in no tab of its own, so nothing finds it by this.
-        let identifier = PathBuf::from(format!("comparison:held:{}", right.path.display()));
-        let comparison =
-            ComparisonWithFile { file: right.path, earlier_path: left.path, earlier_version: left.version, earlier_text: left.text, version: right.version };
-        Ok(app.new(|context| ComparisonDocument::new(comparison, (identifier, RightText::Version), RightSource::Version(right.text), &well, context)))
+        let identifier = PathBuf::from(format!("comparison:held:{}", self.right.path.display()));
+        let well = self.well(app)?;
+        Ok(self.create_as(identifier, &well, app))
+    }
+
+    /// Shows the comparison in a tab, or in the tab that shows the comparison of this file kept under `name`, such as that of the staged version, whichever
+    /// versions these were then. The one that is there takes the versions over (COMPARE-051). The title has `commit` after it, the short id of the commit that
+    /// the right version is of, if there is one (COMPARE-011). Agents read neither `name` nor `commit` from the tab (COMPARE-105). Returns the comparison, so
+    /// that whoever has the versions can hand in others later.
+    ///
+    /// # Errors
+    ///
+    /// Returns what [`Self::create`] returns.
+    pub fn open_kept_as(self, name: &str, commit: Option<&str>, app: &mut App) -> Result<WeakEntity<ComparisonDocument>, String> {
+        let well = self.well(app)?;
+        let identifier = PathBuf::from(format!("comparison:{}:versions:{}", number_of_name(name, app), self.right.path.display()));
+        let shown = well.read(app).find(&identifier).and_then(|entry| entry.view().clone().downcast::<ComparisonDocument>().ok());
+        if let Some(view) = shown {
+            view.update(app, |known, context| known.take_versions(self, context));
+            well.update(app, |open, context| open.activate(&identifier, context)).map_err(|error| error.to_string())?;
+            return Ok(view.downgrade());
+        }
+        let view = self.create_as(identifier, &well, app);
+        if let Some(commit) = commit {
+            view.update(app, |created, _| created.name_commit(commit));
+        }
+        let entry = DocumentEntry::new(&view, app);
+        well.update(app, |open, context| open.open_as_preview(entry, context));
+        Ok(view.downgrade())
     }
 
     /// Creates the view of the comparison as [`Self::create`] does, of a file in `list` that was gone to in `direction`: forwards it begins at its first
@@ -81,5 +105,25 @@ impl ComparisonOfVersions {
             view.begins_going = direction;
         });
         Ok(comparison)
+    }
+
+    /// Returns the tabs that the comparison belongs to.
+    ///
+    /// # Errors
+    ///
+    /// Returns that an agent wants it that may not use one of the paths, or that there is no main window.
+    fn well(&self, app: &App) -> Result<Entity<DocumentWell>, String> {
+        let access = FileAccess::now(app);
+        access.check(&self.left.path, None)?;
+        access.check(&self.right.path, None)?;
+        main_document_well(app).ok_or_else(|| "There is no window to show a comparison in.".to_owned())
+    }
+
+    /// Creates the view of the comparison, kept as `identifier` beside the tabs of `well`.
+    fn create_as(self, identifier: PathBuf, well: &Entity<DocumentWell>, app: &mut App) -> Entity<ComparisonDocument> {
+        let Self { left, right } = self;
+        let comparison =
+            ComparisonWithFile { file: right.path, earlier_path: left.path, earlier_version: left.version, earlier_text: left.text, version: right.version };
+        app.new(|context| ComparisonDocument::new(comparison, (identifier, RightText::Version), RightSource::Version(right.text), well, context))
     }
 }

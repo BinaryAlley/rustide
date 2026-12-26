@@ -12,8 +12,8 @@ use rustide_text::{EncodingDetection, LineEnding, TextEncoding};
 use rustide_workspace::TextFile;
 
 use crate::{
-    BranchListing, CommitFile, CommittedVersion, GitConfiguration, GitMessage, RepositoryPath, RepositoryReader, RepositoryReading, RunningBranchRead,
-    RunningRead,
+    BranchListing, CommitFile, CommittedVersion, GitConfiguration, GitMessage, HistoryCommit, RepositoryPath, RepositoryReader, RepositoryReading,
+    RunningBranchRead, RunningRead,
 };
 
 /// The text each committed file answers with, by commit and path.
@@ -53,6 +53,8 @@ pub struct FakeRepositoryReader {
     commit_file_reads: Arc<Mutex<Vec<(PathBuf, String)>>>,
     /// The files each commit answers with, or what Git said; a missing entry is a failure that says nothing was answered.
     commit_file_answers: Arc<Mutex<CommitFileAnswers>>,
+    /// The commits that can be found.
+    commits: Arc<Mutex<Vec<HistoryCommit>>>,
 }
 
 impl Default for FakeRepositoryReader {
@@ -71,6 +73,7 @@ impl Default for FakeRepositoryReader {
             same_answers: Arc::new(Mutex::new(HashMap::new())),
             commit_file_reads: Arc::new(Mutex::new(Vec::new())),
             commit_file_answers: Arc::new(Mutex::new(HashMap::new())),
+            commits: Arc::new(Mutex::new(Vec::new())),
         }
     }
 }
@@ -116,6 +119,11 @@ impl FakeRepositoryReader {
         self.commit_file_answers.lock().insert(commit.to_owned(), Ok(files));
     }
 
+    /// Lets `commit` be found by the beginning of its id.
+    pub fn add_commit(&self, commit: HistoryCommit) {
+        self.commits.lock().push(commit);
+    }
+
     /// Makes every read of the files of `commit` fail with `message`.
     pub fn fail_commit_files(&self, commit: &str, message: &str) {
         self.commit_file_answers.lock().insert(commit.to_owned(), Err(GitMessage::from_output(message.as_bytes())));
@@ -159,6 +167,18 @@ impl RepositoryReader for FakeRepositoryReader {
 
     fn are_same_versions(&self, _top_folder: &Path, (commit, path): (&str, &RepositoryPath), _other: (&str, &RepositoryPath)) -> Option<bool> {
         self.same_answers.lock().get(&(commit.to_owned(), path.as_bytes().to_vec())).copied()
+    }
+
+    fn read_version_id(&self, _top_folder: &Path, commit: &str, path: &RepositoryPath) -> Result<Option<String>, GitMessage> {
+        // What a version is told to be stands for its id, so that another answer is another version.
+        let key = (commit.to_owned(), path.as_bytes().to_vec());
+        let told = self.version_answers.lock().get(&key).cloned();
+        let version = told.or_else(|| self.committed_answers.lock().get(&key).cloned().flatten().map(version_of_text));
+        Ok(version.map(|answer| format!("{answer:?}")))
+    }
+
+    fn find_commit(&self, _top_folder: &Path, id: &str) -> Result<HistoryCommit, String> {
+        self.commits.lock().iter().find(|commit| commit.id.starts_with(id)).cloned().ok_or_else(|| format!("There is no commit \"{id}\"."))
     }
 
     fn read_commit_files(&self, top_folder: &Path, commit: &str) -> Result<Vec<CommitFile>, GitMessage> {

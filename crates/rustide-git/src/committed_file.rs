@@ -15,11 +15,16 @@ use rustide_text::{EncodingDetection, LineEnding};
 use rustide_user_interface::MAXIMUM_CHANGE_MARK_BYTES;
 use rustide_workspace::TextFile;
 
-use crate::{CommittedVersion, GitMessage, GitProgram, RepositoryPath, commit_files::finish_reading, history_read, repository_snapshot::document_path_in};
+use crate::{
+    CommittedVersion, GitMessage, GitProgram, IndexStage, RepositoryPath, commit_files::finish_reading, history_read, repository_snapshot::document_path_in,
+};
 
 /// How many times larger a text can be in the form that Git stores than in the one that a checkout writes. A character takes at most three bytes in UTF-8 for
 /// each byte in another encoding.
 const LARGEST_SHRINKING: u64 = 3;
+
+/// How Git marks a repository inside this one in the index.
+const REPOSITORY_MODE: &str = "160000";
 
 /// Returns the text of `path` in `commit` of the repository at `top_folder`, with the conversions of a checkout and in the encoding that `detection` finds, or
 /// `None` when it has no version there, Git cannot read it, or it is not text within [`MAXIMUM_CHANGE_MARK_BYTES`]. Blocks, so it is called on a background
@@ -63,7 +68,8 @@ fn find_version(
     }
     let Some((path, entry)) = find_file(program, top_folder, commit, path)? else { return Ok(None) };
     let stored_size = entry.size;
-    let date = commit_date(program, top_folder, commit);
+    // Git does not keep when a file was staged.
+    let date = IndexStage::from_name(commit).is_none().then(|| commit_date(program, top_folder, commit)).flatten();
     let limit = u64::try_from(maximum).unwrap_or(u64::MAX);
     let too_large = CommittedVersion::TooLarge { size: stored_size.filter(|size| *size > limit), date };
     if stored_size.is_some_and(|size| size > limit.saturating_mul(LARGEST_SHRINKING)) {
@@ -130,8 +136,49 @@ fn is_no_commit(commit: &str) -> bool {
     commit.is_empty() || commit.starts_with('-')
 }
 
-/// Returns the path of the file `path` in `commit` as the commit spells it, with its entry there, or `None` when there is no such file.
+/// Returns the id under which Git has what `commit`, or a stage of the index, has at `path`, or `None` when that has nothing there (COMPARE-051). A repository
+/// inside this one has the id of its commit. Blocks, so it is called on a background thread (AGENTS.md rule 24).
+pub(crate) fn read_id(program: &GitProgram, top_folder: &Path, commit: &str, path: &RepositoryPath) -> Result<Option<String>, GitMessage> {
+    if program.is_missing() {
+        return Err(message("Git was not found on this computer."));
+    }
+    if is_no_commit(commit) {
+        return Err(message(&format!("{commit} is not a commit.")));
+    }
+    let mut command = program.reading_command(&["rev-parse", "--verify", "--quiet"]);
+    command.arg(object_in(commit, &path_on_this_computer(path)?)).current_dir(top_folder).stdin(Stdio::null());
+    let output = command.output().map_err(|error| message(&format!("Git could not be run: {error}")))?;
+    let id = str::from_utf8(output.stdout.trim_ascii()).ok().filter(|id| output.status.success() && !id.is_empty());
+    // Asked to be quiet, Git says nothing about a name that stands for nothing.
+    if id.is_none() && !output.stderr.trim_ascii().is_empty() {
+        return Err(GitMessage::from_output(&output.stderr));
+    }
+    Ok(id.map(str::to_owned))
+}
+
+/// Returns the entry of the file `path` in the stage `stage` of the index, or `None` when there is no such file. A repository inside this one is none.
+fn find_in_index(program: &GitProgram, top_folder: &Path, stage: IndexStage, path: &RepositoryPath) -> Result<Option<ListedEntry>, GitMessage> {
+    let mut command = program.reading_command(&["--literal-pathspecs", "ls-files", "--stage", "-z", "--"]);
+    let output = finish_reading(command.arg(path_on_this_computer(path)?).current_dir(top_folder).stdin(Stdio::null()))?;
+    let found = output.split(|byte| *byte == 0).find_map(|record| {
+        let (metadata, name) = split_at_tab(record)?;
+        let mut fields = str::from_utf8(metadata).ok()?.split(' ');
+        let (mode, object, number) = (fields.next()?, fields.next()?, fields.next()?);
+        let is_wanted = name == path.as_bytes() && stage.name().strip_prefix(':') == Some(number) && mode != REPOSITORY_MODE;
+        is_wanted.then(|| object.to_owned())
+    });
+    let Some(object) = found else { return Ok(None) };
+    let size = finish_reading(program.reading_command(&["cat-file", "-s", &object]).current_dir(top_folder).stdin(Stdio::null()))?;
+    let size = str::from_utf8(size.trim_ascii()).ok().and_then(|text| text.parse().ok());
+    Ok(Some(ListedEntry { name: path.as_bytes().to_vec(), object, is_tree: false, size }))
+}
+
+/// Returns the path of the file `path` in `commit` as the commit spells it, with its entry there, or `None` when there is no such file. The index spells it as
+/// whoever asks does, because that comes from the index too.
 fn find_file(program: &GitProgram, top_folder: &Path, commit: &str, path: &RepositoryPath) -> Result<Option<(RepositoryPath, ListedEntry)>, GitMessage> {
+    if let Some(stage) = IndexStage::from_name(commit) {
+        return Ok(find_in_index(program, top_folder, stage, path)?.map(|entry| (path.clone(), entry)));
+    }
     if let Some(entry) = stored_file(program, top_folder, commit, path)? {
         return Ok(Some((path.clone(), entry)));
     }
@@ -304,9 +351,7 @@ fn find_tree_entry(program: &GitProgram, top_folder: &Path, tree: &str, wanted: 
 /// Returns the entry that one record of `ls-tree -z`, also with `--long`, describes, or `None` when it is not one with a name and a known kind.
 fn parse_tree_entry(raw: &[u8]) -> Option<ListedEntry> {
     let raw = raw.strip_suffix(&[0])?;
-    let tab = raw.iter().position(|byte| *byte == b'\t')?;
-    let metadata = raw.get(..tab)?;
-    let name = raw.get(tab.saturating_add(1)..)?;
+    let (metadata, name) = split_at_tab(raw)?;
     let mut fields = metadata.split(|byte| *byte == b' ');
     fields.next()?;
     let kind = fields.next()?;
@@ -322,6 +367,12 @@ fn parse_tree_entry(raw: &[u8]) -> Option<ListedEntry> {
     // The size is padded with spaces at its left.
     let size = fields.find(|field| !field.is_empty()).and_then(|field| str::from_utf8(field).ok()?.parse().ok());
     Some(ListedEntry { name: name.to_vec(), object, is_tree, size })
+}
+
+/// Splits a record in which Git lists a file into what stands before the tab and the name behind it.
+fn split_at_tab(record: &[u8]) -> Option<(&[u8], &[u8])> {
+    let tab = record.iter().position(|byte| *byte == b'\t')?;
+    Some((record.get(..tab)?, record.get(tab.saturating_add(1)..)?))
 }
 
 /// Splits the first name off `bytes`, which holds a path with slashes between its names.

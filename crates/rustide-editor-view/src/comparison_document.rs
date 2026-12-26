@@ -30,7 +30,7 @@ use rustide_workspace::TextFile;
 use serde_json::{Value, json};
 
 use crate::{
-    EditorView, StepDirection,
+    ComparisonOfVersions, EditorView, StepDirection,
     compared_editor::{ComparedRole, KeyboardSide, join_editors},
     comparison_access::{FollowedPaths, number_of_name},
     comparison_file_list::PlaceInFileList,
@@ -152,6 +152,8 @@ pub struct ComparisonDocument {
     identifier: PathBuf,
     /// The title without the star, with what an agent needs to read it.
     title: Guarded<SharedString>,
+    /// The title that agents read in its place, when the title names a commit, which they learn only from the state (COMPARE-011, COMPARE-105).
+    title_for_agents: Option<SharedString>,
     /// The names of the texts with their versions, the left one first (COMPARE-012), each with its full path for the tooltip.
     names: [(SharedString, SharedString); 2],
     /// The document whose text is at the right. It stays open for as long as the comparison is (COMPARE-049).
@@ -316,6 +318,7 @@ impl ComparisonDocument {
             options_menu: OptionsMenu::default(),
             identifier,
             title: title_of(right_text, &earlier_path, &file),
+            title_for_agents: None,
             versions: [earlier_version.clone(), version.clone()],
             followed: FollowedPaths::default(),
             names: [name_of(&earlier_path, &earlier_version), name_of(&file, &version)],
@@ -399,6 +402,27 @@ impl ComparisonDocument {
         self.earlier_path = earlier_path;
         self.follow_paths(context);
         self.take_text(ComparedSide::Left, earlier_text, context);
+    }
+
+    /// Shows the two versions of `versions` in place of those that are there, unless they are the same. What is in view stays (COMPARE-051). A comparison with
+    /// a document at its right keeps that.
+    pub fn take_versions(&mut self, versions: ComparisonOfVersions, context: &mut Context<'_, Self>) {
+        let ComparisonOfVersions { left, right } = versions;
+        self.names = [name_of(&left.path, &left.version), name_of(&right.path, &right.version)];
+        self.versions = [left.version, right.version];
+        self.earlier_path = left.path;
+        self.follow_paths(context);
+        self.take_text(ComparedSide::Left, left.text, context);
+        if !self.has_document() {
+            self.take_text(ComparedSide::Right, right.text, context);
+        }
+    }
+
+    /// Puts `commit`, the short id of the commit that the right version is of, after the title (COMPARE-011).
+    pub(crate) fn name_commit(&mut self, commit: &str) {
+        let title = self.title.unguarded().clone();
+        self.title = Guarded::new(format!("{title} ({commit})").into(), ReadingNeeds::of_closed_file());
+        self.title_for_agents = Some(title);
     }
 
     /// Returns what is said about equal texts of which something that is not shown differs (COMPARE-061): their line endings, their encoding and white
@@ -966,12 +990,16 @@ impl Focusable for ComparisonDocument {
 impl DocumentView for ComparisonDocument {
     fn title(&self) -> SharedString {
         // The document's own tab is asked about its changes, so this one only shows that there are some (COMPARE-011).
-        let title = if self.is_of_two_files() { format!("Compare - {}", self.name(ComparedSide::Right)).into() } else { self.title.unguarded().clone() };
+        let title = if self.is_of_two_files() {
+            format!("Compare - {}", self.name(ComparedSide::Right)).into()
+        } else {
+            self.title_for_agents.clone().unwrap_or_else(|| self.title.unguarded().clone())
+        };
         self.with_star(title)
     }
 
     fn guarded_title(&self) -> Option<Guarded<SharedString>> {
-        self.is_of_two_files().then(|| self.title.clone().map(|title| self.with_star(title)))
+        (self.is_of_two_files() || self.title_for_agents.is_some()).then(|| self.title.clone().map(|title| self.with_star(title)))
     }
 
     fn tooltip(&self) -> SharedString {

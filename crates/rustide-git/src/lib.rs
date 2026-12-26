@@ -51,6 +51,7 @@ mod compared_commits_read;
 mod compared_commits_state;
 mod compared_commits_tab;
 mod compared_commits_view;
+mod compared_versions;
 mod git_commands;
 mod git_configuration;
 mod git_menu;
@@ -78,6 +79,7 @@ mod identity;
 mod identity_dialog;
 mod identity_form;
 mod ignore_rules;
+mod index_stage;
 mod known_repository;
 mod named_places;
 mod ongoing_operation;
@@ -149,6 +151,7 @@ pub use history_types::{
     BranchInfo, CommitLabel, CommitLabelKind, CommitPerson, CommitSets, HistoryCommit, HistoryReading, HistoryRequest, RefsReading, TagInfo,
 };
 pub use history_window::{GitRepositoryWindow, register_git_repository_window};
+pub use index_stage::IndexStage;
 pub use ongoing_operation::{OngoingOperation, OngoingOperationKind, OperationStep};
 pub use operation_progress::OperationProgress;
 pub use operation_runner::{OperationRunner, RunningOperation};

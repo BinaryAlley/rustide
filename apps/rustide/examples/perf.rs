@@ -37,7 +37,7 @@ use rustide_debug_adapter::{LaunchRequest, fixtures::FakeDebugAdapter};
 use rustide_editor_view::{LanguageSupport, register_language, register_text_editor};
 use rustide_git::{
     ChangeKind, ChangeSection, ChangedFile, CommitFile, CommittedVersion, GitConfiguration, GitMessage, GitProgram, GitService, GitServiceOptions,
-    RepositoryPath, RepositoryReader, RepositoryReading, RepositorySnapshot, RunningBranchRead, RunningRead, fixtures::FakeRepositoryReader,
+    HistoryCommit, RepositoryPath, RepositoryReader, RepositoryReading, RepositorySnapshot, RunningBranchRead, RunningRead, fixtures::FakeRepositoryReader,
     measure_state_takeover, register_git_changes_window, register_git_repository_window,
 };
 use rustide_language::{LanguageService, fixtures::FakeLanguageService};
@@ -781,6 +781,14 @@ impl RepositoryReader for StartRecordingReader {
 
     fn are_same_versions(&self, top_folder: &Path, one: (&str, &RepositoryPath), other: (&str, &RepositoryPath)) -> Option<bool> {
         self.inner.are_same_versions(top_folder, one, other)
+    }
+
+    fn read_version_id(&self, top_folder: &Path, commit: &str, path: &RepositoryPath) -> Result<Option<String>, GitMessage> {
+        self.inner.read_version_id(top_folder, commit, path)
+    }
+
+    fn find_commit(&self, top_folder: &Path, id: &str) -> Result<HistoryCommit, String> {
+        self.inner.find_commit(top_folder, id)
     }
 
     fn read_commit_files(&self, top_folder: &Path, commit: &str) -> Result<Vec<CommitFile>, GitMessage> {

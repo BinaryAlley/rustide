@@ -6,8 +6,8 @@ use async_channel::Receiver;
 use rustide_text::EncodingDetection;
 
 use crate::{
-    BranchListing, CommitFile, CommitSets, CommittedVersion, ComparedCommits, ComparedNames, GitConfiguration, GitMessage, HistoryReading, HistoryRequest,
-    RefsReading, RepositoryPath, RepositoryReading,
+    BranchListing, CommitFile, CommitSets, CommittedVersion, ComparedCommits, ComparedNames, GitConfiguration, GitMessage, HistoryCommit, HistoryReading,
+    HistoryRequest, RefsReading, RepositoryPath, RepositoryReading,
 };
 
 /// Reads the state of repositories. [`crate::GitProgram`] does it with the installed Git.
@@ -55,6 +55,24 @@ pub trait RepositoryReader: fmt::Debug + Send + Sync {
     /// one id, or `None` when Git cannot tell it (GITLINK-027). The paths are spelled as the commits have them. Blocks, so it is called on a background
     /// thread (AGENTS.md rule 24).
     fn are_same_versions(&self, top_folder: &Path, one: (&str, &RepositoryPath), other: (&str, &RepositoryPath)) -> Option<bool>;
+
+    /// Returns the id under which Git has what `commit` has at `path` in the repository at `top_folder`, or `None` when it has nothing there, for finding out
+    /// whether a version is another one now (COMPARE-051). The path is spelled as the commit has it. In place of the commit this,
+    /// [`RepositoryReader::read_committed_version`], [`RepositoryReader::is_same_as_committed`] and [`RepositoryReader::are_same_versions`] take the name of
+    /// an [`crate::IndexStage`]. Blocks, so it is called on a background thread (AGENTS.md rule 24).
+    ///
+    /// # Errors
+    ///
+    /// Returns what Git said when it could not tell that.
+    fn read_version_id(&self, top_folder: &Path, commit: &str, path: &RepositoryPath) -> Result<Option<String>, GitMessage>;
+
+    /// Finds the commit whose id begins with `id` in the repository at `top_folder`, with its parents (COMPARE-072). Nothing else that Git can read as a
+    /// commit counts (COMPARE-106). Blocks, so it is called on a background thread (AGENTS.md rule 24).
+    ///
+    /// # Errors
+    ///
+    /// Returns in a sentence that there is none, or what Git said.
+    fn find_commit(&self, top_folder: &Path, id: &str) -> Result<HistoryCommit, String>;
 
     /// Reads the files that the commit or stash `commit` changes in the repository at `top_folder`, with what happened to each (GITHISTORY-091,
     /// GITSTASH-026). Blocks, so it is called on a background thread (AGENTS.md rule 24).

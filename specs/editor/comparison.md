@@ -352,7 +352,15 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
 - **COMPARE-070** (CMP-2) — **Compare with Unmodified** opens a comparison for GITLINK-010, from Git Changes, Solution
   Explorer and the editor. A double click in Git Changes does so (GITCHANGES-054).
 - **COMPARE-071** (CMP-4) — **Staged changes** compare the committed version with the staged one, both read-only, and a
-  file that was changed again after staging compares the staged version with the working file (GITLINK-011).
+  file that was changed again after staging compares the staged version with the working file (GITLINK-011). In detail
+  (decisions):
+  - The section of the Git Changes window that the file is in decides, as the argument `section`: `staged` or `changes`.
+    In `changes` a file of which nothing is staged is compared with the last commit. Without `section` it is always the
+    last commit with the file, as from Solution Explorer and the editor. `staged` for a file that is not staged, and the
+    section of the conflicts (COMPARE-076), are answered with a message.
+  - What a double click does (GITCHANGES-054) depends on the change in that section only: a file that was modified,
+    staged and then deleted still compares in Staged Changes.
+  - The comparison of the staged version with the last commit and that with the working file are two tabs.
 - **COMPARE-072** (CMP-4) — **A file of a commit** compares the version before with that of the commit (observed), inside
   the commit's details (GITHISTORY-050) or in a tab. For the first commit the left side does not exist. A merge is
   compared with its first parent, and the line above the texts says so (decision).
