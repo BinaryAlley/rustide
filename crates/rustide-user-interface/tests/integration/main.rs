@@ -141,6 +141,7 @@ mod solution_explorer_provider;
 mod solution_service;
 mod solution_service_added_items;
 mod solution_service_changed_references;
+mod solution_service_changed_outside;
 mod solution_service_changed_solution;
 mod solution_state;
 mod stage2_sweep;

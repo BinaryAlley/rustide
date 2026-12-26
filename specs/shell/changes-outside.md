@@ -319,7 +319,7 @@ Stages 1 and 2 are what stage 2 of the Git specs waits for (GITBASE-052). Stage 
   - The files that OUTSIDE-066 compares are also compared, in the background, with the files that each project was made
     from when it was last read, those included that were looked for and were not there. A project of which nobody knows
     these files, such as one that could not be read, is read again when its own file changed or one that a build takes by
-    its name (MCPOPTIONS-061).
+    its name (MCPOPTIONS-061), other than the solution file and the files of the other projects.
   - Only these projects are evaluated, and then the language services load the solution again, once for all of them.
   - Nobody has asked for this reading, so it is Rustide's own (MCPOPTIONS-065). While the solution loads it waits.
   - Not yet so: changes by other programs, and saving such a file in an editor of Rustide, cause no reading

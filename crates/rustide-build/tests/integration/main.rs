@@ -7,6 +7,7 @@ mod build_menu;
 mod build_shell;
 mod build_windows;
 mod building;
+mod changed_outside;
 mod command_outcomes;
 mod config_shell;
 mod configurations;
