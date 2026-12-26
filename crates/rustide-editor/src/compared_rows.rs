@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use rustide_text::{ComparedRow, ComparedSide, LineIndex, TextBuffer, TextComparison};
+use rustide_text::{ComparedRow, ComparedSide, ComparisonOrder, ComparisonSummary, FoldedLines, LineIndex, TextBuffer, TextComparison};
 
 use crate::{DisplayRow, RowGap};
 
@@ -23,6 +23,8 @@ pub enum RowArrangement {
 /// that this one lacks, there is room of the height of a row (COMPARE-033), and where it has a hint above a line or a gap below one, room of the same height
 /// (COMPARE-037).
 ///
+/// With a summary the equal lines far from what differs are folded to one row in both texts (COMPARE-055), and all rows here are those that are left.
+///
 /// No list of that room is kept. Everything is looked up in the comparison, in a time logarithmic in the number of its differences, and an edit moves the
 /// comparison along at the cost of that edit (COMPARE-111).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,16 +35,18 @@ pub struct ComparedRows {
     side: ComparedSide,
     /// How the rows of both texts are arranged.
     arrangement: RowArrangement,
-    /// The rows of the other text that have a hint above them, in order. The rows of a compared text are its lines.
+    /// The rows of the other text that have a hint above them, in order.
     hints_beside: Arc<[DisplayRow]>,
     /// The gap between two rows of the other text, if it has one.
     gap_beside: Option<RowGap>,
+    /// Which equal lines are folded, while only what differs is shown.
+    summary: Option<ComparisonSummary>,
 }
 
 impl ComparedRows {
     /// Returns the rows of the text on `side` of `comparison`, beside those of the other text.
     pub fn new(comparison: TextComparison, side: ComparedSide) -> Self {
-        Self { comparison, side, arrangement: RowArrangement::default(), hints_beside: Arc::default(), gap_beside: None }
+        Self { comparison, side, arrangement: RowArrangement::default(), hints_beside: Arc::default(), gap_beside: None, summary: None }
     }
 
     /// Returns these rows with room beside the hints above `rows` of the other text, which are in order. Only one of two compared texts has hints.
@@ -61,6 +65,29 @@ impl ComparedRows {
     #[must_use]
     pub fn with_arrangement(self, arrangement: RowArrangement) -> Self {
         Self { arrangement, ..self }
+    }
+
+    /// Returns these rows with the equal lines folded as `summary` says, or with all of them shown. It has to be of this comparison
+    /// ([`ComparisonSummary::for_comparison`]).
+    #[must_use]
+    pub fn with_summary(self, summary: Option<ComparisonSummary>) -> Self {
+        Self { summary, ..self }
+    }
+
+    /// Returns which equal lines are folded, while only what differs is shown.
+    pub const fn summary(&self) -> Option<&ComparisonSummary> {
+        self.summary.as_ref()
+    }
+
+    /// Returns the folded lines that `line` of this text is one of, if it is.
+    pub fn folded_at(&self, line: LineIndex) -> Option<FoldedLines> {
+        self.summary.as_ref()?.folded_at(&self.comparison, self.side, line)
+    }
+
+    /// Returns these rows with the folded lines shown that `line` of this text is one of, or `None` when it is not folded.
+    pub fn with_shown_line(&self, line: LineIndex) -> Option<Self> {
+        let summary = self.summary.as_ref()?.opened_at(&self.comparison, self.side, line)?;
+        Some(self.clone().with_summary(Some(summary)))
     }
 
     /// Returns the rows of the text on `side` in the same comparison and arrangement, without room beside what the other text has between its lines.
@@ -86,16 +113,39 @@ impl ComparedRows {
 
     /// Returns the rows for the text of `buffer`, which came from this one by edits, or `None` when it cannot be told how.
     pub(crate) fn mapped(&self, buffer: &TextBuffer) -> Option<Self> {
-        Some(Self { comparison: self.comparison.mapped(self.side, buffer)?, ..self.clone() })
+        let comparison = self.comparison.mapped(self.side, buffer)?;
+        let summary = self.summary.as_ref().map(|summary| summary.for_comparison(&comparison));
+        Some(Self { comparison, summary, ..self.clone() })
     }
 
     /// Returns how many rows both texts have together, or this one when it is alone.
-    pub(crate) fn row_count(&self) -> usize {
-        match self.arrangement {
+    pub fn row_count(&self) -> usize {
+        let count = match self.arrangement {
             RowArrangement::Beside => self.comparison.row_count(),
             RowArrangement::Joined => self.comparison.joined_row_count(),
             RowArrangement::Alone => self.comparison.text(self.side).line_count(),
-        }
+        };
+        self.shown_place(self.order(), count)
+    }
+
+    /// Returns how many rows this text has.
+    pub(crate) fn own_row_count(&self) -> usize {
+        self.row_count_on(self.side)
+    }
+
+    /// Returns the row of this text that shows `line`. All folded lines are in one.
+    pub(crate) fn row_of_line(&self, line: LineIndex) -> DisplayRow {
+        DisplayRow::new(self.shown_place(ComparisonOrder::Lines(self.side), line.get()))
+    }
+
+    /// Returns the line that `row` of this text shows, the first one of folded lines. Rows past the end go on below the last line.
+    pub(crate) fn line_of_row(&self, row: DisplayRow) -> LineIndex {
+        self.line_on(self.side, row)
+    }
+
+    /// Returns the row of the comparison that `line` of this text is in, or `None` past its last line.
+    pub fn place_of_line(&self, line: LineIndex) -> Option<usize> {
+        (line.get() < self.comparison.text(self.side).line_count()).then(|| self.place_of(self.row_of_line(line)))
     }
 
     /// Returns the row of the comparison that `row` of this text is in. Rows past the end go on below the last one.
@@ -106,12 +156,11 @@ impl ComparedRows {
     /// Returns the row of this text that is in the row `place` of the comparison: the one above it where this text has none, or the first one when there is
     /// none above it either.
     pub(crate) fn row_at(&self, place: usize) -> DisplayRow {
-        let line_count = self.comparison.text(self.side).line_count();
+        let own_count = self.own_row_count();
         let Some(compared) = self.row(place) else {
-            return DisplayRow::new(line_count.saturating_add(place.saturating_sub(self.row_count())));
+            return DisplayRow::new(own_count.saturating_add(place.saturating_sub(self.row_count())));
         };
-        let line = self.line_in(compared).map_or_else(|| self.rows_above(place, line_count).saturating_sub(1), LineIndex::get);
-        DisplayRow::new(line)
+        self.line_in(compared).map_or_else(|| DisplayRow::new(self.rows_above(place, own_count).saturating_sub(1)), |line| self.row_of_line(line))
     }
 
     /// Returns whether the row `place` of the comparison has a line of the other text and none of this one.
@@ -147,23 +196,57 @@ impl ComparedRows {
 
     /// Returns the row of the comparison that `row` of the text on `side` is in.
     fn place_on(&self, side: ComparedSide, row: DisplayRow) -> usize {
-        let line = LineIndex::new(row.get());
+        let line = self.line_on(side, row);
         let place = match self.arrangement {
             RowArrangement::Beside => self.comparison.row_of(side, line),
             RowArrangement::Joined => self.comparison.joined_row_of(side, line),
             RowArrangement::Alone => return row.get(),
         };
-        place.unwrap_or_else(|| self.row_count().saturating_add(row.get().saturating_sub(self.comparison.text(side).line_count())))
+        place.map_or_else(|| self.row_count().saturating_add(row.get().saturating_sub(self.row_count_on(side))), |place| self.shown_place(self.order(), place))
     }
 
-    /// Returns the lines in the row `place`, or `None` past the last one.
-    pub(crate) fn row(&self, place: usize) -> Option<ComparedRow> {
+    /// Returns how many rows the text on `side` has.
+    fn row_count_on(&self, side: ComparedSide) -> usize {
+        self.shown_place(ComparisonOrder::Lines(side), self.comparison.text(side).line_count())
+    }
+
+    /// Returns the line that `row` of the text on `side` shows.
+    fn line_on(&self, side: ComparedSide, row: DisplayRow) -> LineIndex {
+        LineIndex::new(self.place_shown(ComparisonOrder::Lines(side), row.get()))
+    }
+
+    /// Returns the order that the rows of the comparison are in.
+    const fn order(&self) -> ComparisonOrder {
         match self.arrangement {
-            RowArrangement::Beside => self.comparison.row(place),
-            RowArrangement::Joined => self.comparison.joined_row(place),
+            RowArrangement::Beside => ComparisonOrder::Rows,
+            RowArrangement::Joined => ComparisonOrder::JoinedRows,
+            RowArrangement::Alone => ComparisonOrder::Lines(self.side),
+        }
+    }
+
+    /// Returns where `place` in `order` is among the places that are left when equal lines are folded.
+    fn shown_place(&self, order: ComparisonOrder, place: usize) -> usize {
+        self.summary.as_ref().map_or(place, |summary| summary.shown_place(&self.comparison, order, place))
+    }
+
+    /// Returns the place in `order` that is number `shown` of those that are left when equal lines are folded.
+    fn place_shown(&self, order: ComparisonOrder, shown: usize) -> usize {
+        self.summary.as_ref().map_or(shown, |summary| summary.place_shown(&self.comparison, order, shown))
+    }
+
+    /// Returns the lines in the row `place`, the first ones of folded lines, or `None` past the last one.
+    pub fn row(&self, place: usize) -> Option<ComparedRow> {
+        let among_all = self.place_shown(self.order(), place);
+        match self.arrangement {
+            RowArrangement::Beside => self.comparison.row(among_all),
+            RowArrangement::Joined => self.comparison.joined_row(among_all),
             RowArrangement::Alone => {
-                let line = (place < self.row_count()).then(|| LineIndex::new(place));
-                line.map(|line| ComparedRow { left: Some(line), right: Some(line), is_equal: !self.comparison.is_changed(self.side, line) })
+                let line = LineIndex::new(among_all);
+                (among_all < self.comparison.text(self.side).line_count()).then_some(line).map(|line| ComparedRow {
+                    left: Some(line),
+                    right: Some(line),
+                    is_equal: !self.comparison.is_changed(self.side, line),
+                })
             }
         }
     }

@@ -263,7 +263,7 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   - The caret can stand in that row. Enter there shows the lines and changes nothing. Typing there shows them and types
     at the caret.
   - F8, Go To, an undone step and whatever else puts the caret in a hidden line shows the lines around it. Moving the
-    caret by a row does not. What shows a line without the caret in it, such as a breakpoint, leaves it hidden.
+    caret by a row does not.
   - What was opened stays open while texts are edited and compared again, until Summary is switched off or the left text
     becomes another version. A line that holds the caret and is seen is not hidden by a new comparison.
   - Outlining stays off, as in every comparison (COMPARE-038); Summary is the one thing that hides lines there.

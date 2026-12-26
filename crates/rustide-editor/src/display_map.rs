@@ -5,7 +5,7 @@ use std::{
     sync::Arc,
 };
 
-use rustide_text::{ComparedRow, LineIndex};
+use rustide_text::{ComparedRow, FoldedLines, LineIndex};
 
 use crate::{ComparedRows, DisplayRow, RowGap, RowPlace, to_count, to_float};
 
@@ -19,8 +19,9 @@ use crate::{ComparedRows, DisplayRow, RowGap, RowPlace, to_count, to_float};
 /// A gap ([`RowGap`]) is no row either: it is room below a row, some whole rows high, for something that is no text. The hint of the row below it stands
 /// between the gap and that row.
 ///
-/// The rows of a text that is compared with another one also have room between them where the other text has more ([`ComparedRows`]). Nothing is hidden in
-/// such a text, so its rows are its lines. A gap in one of the two texts is room of the same height in the other one.
+/// The rows of a text that is compared with another one also have room between them where the other text has more ([`ComparedRows`]). No region is
+/// collapsed in such a text (COMPARE-038): only the equal lines that its summary folds are hidden, and which row shows which line is asked there. A gap in one
+/// of the two texts is room of the same height in the other one.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct DisplayMap {
     /// The number of lines in the text.
@@ -67,7 +68,7 @@ impl DisplayMap {
         Self { line_count, hidden: merged, hidden_through, start_rows, hint_rows: Arc::default(), gap: None, compared: None }
     }
 
-    /// Returns the map with its rows placed as `compared` says, for a text without hidden lines.
+    /// Returns the map with its rows placed as `compared` says, for a text without hidden lines. The hints and the gap come after that.
     #[must_use]
     pub fn with_compared_rows(mut self, compared: ComparedRows) -> Self {
         self.compared = Some(compared);
@@ -136,6 +137,9 @@ impl DisplayMap {
 
     /// Returns the number of rows shown.
     pub fn row_count(&self) -> usize {
+        if let Some(compared) = self.folding() {
+            return compared.own_row_count();
+        }
         self.line_count.saturating_sub(self.hidden_through.last().copied().unwrap_or_default()).max(1)
     }
 
@@ -269,8 +273,23 @@ impl DisplayMap {
         &self.hidden
     }
 
-    /// Returns whether `line` is hidden inside a collapsed region.
+    /// Returns the rows of the compared text while its summary hides equal lines.
+    fn folding(&self) -> Option<&ComparedRows> {
+        self.compared.as_ref().filter(|compared| compared.summary().is_some())
+    }
+
+    /// Returns the lines that one row stands for in the summary of a comparison and of which `line` is one, if it is (COMPARE-055). The row is that of the
+    /// first one.
+    pub fn folded_at(&self, line: LineIndex) -> Option<FoldedLines> {
+        self.compared.as_ref()?.folded_at(line)
+    }
+
+    /// Returns whether `line` is hidden inside a collapsed region or folded in the summary of a comparison. The text of no folded line is seen, also not
+    /// that of the first one.
     pub fn is_hidden(&self, line: LineIndex) -> bool {
+        if self.folded_at(line).is_some() {
+            return true;
+        }
         let index = self.hidden.partition_point(|range| *range.end() < line.get());
         self.hidden.get(index).is_some_and(|range| range.contains(&line.get()))
     }
@@ -278,6 +297,9 @@ impl DisplayMap {
     /// Returns the row showing `line`; a hidden line shows as the row of the visible line above it.
     pub fn row_of_line(&self, line: LineIndex) -> DisplayRow {
         let line = line.get().min(self.line_count.saturating_sub(1));
+        if let Some(compared) = self.folding() {
+            return compared.row_of_line(LineIndex::new(line));
+        }
         let index = self.hidden.partition_point(|range| *range.end() < line);
         let hidden_before = index.checked_sub(1).and_then(|before| self.hidden_through.get(before)).copied().unwrap_or_default();
         match self.hidden.get(index) {
@@ -289,6 +311,9 @@ impl DisplayMap {
     /// Returns the line shown in `row`; rows past the end show the last visible line.
     pub fn line_of_row(&self, row: DisplayRow) -> LineIndex {
         let row = row.get().min(self.row_count().saturating_sub(1));
+        if let Some(compared) = self.folding() {
+            return compared.line_of_row(DisplayRow::new(row));
+        }
         let index = self.start_rows.partition_point(|start_row| *start_row <= row);
         let hidden_before = index.checked_sub(1).and_then(|before| self.hidden_through.get(before)).copied().unwrap_or_default();
         LineIndex::new(row.saturating_add(hidden_before).min(self.line_count.saturating_sub(1)))

@@ -157,6 +157,21 @@ impl Outlining {
         self.rebuild(snapshot);
     }
 
+    /// Shows the lines that the summary of a comparison folds around `line`. Returns whether it was one of them.
+    pub(crate) fn show_folded_lines(&mut self, line: LineIndex, snapshot: &TextSnapshot) -> bool {
+        let Some(shown) = self.compared.as_ref().and_then(|compared| compared.with_shown_line(line)) else { return false };
+        self.set_compared_rows(Some(shown), snapshot);
+        true
+    }
+
+    /// Returns the text that one row stands for in the summary of a comparison and in which `offset` is, from the start of its first line to that of the line
+    /// below it.
+    pub(crate) fn folded_range_containing(&self, offset: ByteOffset, snapshot: &TextSnapshot) -> Option<Range<ByteOffset>> {
+        let folded = self.display.folded_at(snapshot.line_of(offset))?;
+        let below = LineIndex::new(folded.first.get().saturating_add(folded.count));
+        Some(snapshot.line_start(folded.first)?..snapshot.line_start(below).unwrap_or_else(|| snapshot.length()))
+    }
+
     /// Takes the places of the rows beside a compared text over from `other`, for the text of `buffer`, which knows how that of `other` became it. When it
     /// does not know, the rows stand by themselves until the texts are compared anew.
     pub(crate) fn take_compared_rows(&mut self, other: &Self, buffer: &TextBuffer) {
@@ -291,9 +306,9 @@ impl Outlining {
         // In a compared text nothing is hidden (COMPARE-038).
         let hidden = self.compared.is_none().then(|| self.regions.hidden_lines(snapshot));
         let display = DisplayMap::new(snapshot.line_count(), hidden.into_iter().flatten());
+        let display = self.compared.iter().cloned().fold(display, DisplayMap::with_compared_rows);
         let hints = if self.are_hints_shown { self.hints.all() } else { &[] };
         let display = display.with_hints(hints.iter().map(|hint: &ReferenceHint| hint.line));
-        let display = self.compared.iter().cloned().fold(display, DisplayMap::with_compared_rows);
         self.display = match self.gap {
             Some((line_start, rows)) => display.with_gap(snapshot.line_of(line_start.min(snapshot.length())), rows),
             None => display,

@@ -1243,11 +1243,20 @@ impl EditorModel {
         self.rows_changed();
     }
 
-    /// Places the rows beside those of a text that this one is compared with, or by themselves again with `None`. All lines show then. The
-    /// rows follow each edit until the texts are compared anew (COMPARE-050).
+    /// Places the rows beside those of a text that this one is compared with, or by themselves again with `None`. All lines show then, but
+    /// for those that a summary folds. The rows follow each edit until the texts are compared anew (COMPARE-050).
     pub fn set_compared_rows(&mut self, compared: Option<ComparedRows>) {
         self.followers.outlining.set_compared_rows(compared, &self.buffer.snapshot());
         self.rows_changed();
+    }
+
+    /// Shows the lines that the summary of a comparison folds around `line`. Returns whether it was one of them (COMPARE-055).
+    pub fn show_folded_lines(&mut self, line: LineIndex) -> bool {
+        let was_folded = self.followers.outlining.show_folded_lines(line, &self.buffer.snapshot());
+        if was_folded {
+            self.rows_changed();
+        }
+        was_folded
     }
 
     /// Shows the hints above declarations, which a new editor does not.
@@ -1955,6 +1964,11 @@ impl EditorModel {
         let (mut target, goal_column) = self.target_of(caret, movement, snapshot);
         if let Some(hidden) = self.followers.outlining.collapsed_range_containing(target, snapshot) {
             target = if target > selection.head { hidden.end } else { hidden.start };
+        }
+        if let Some(folded) = self.followers.outlining.folded_range_containing(target, snapshot) {
+            // The caret stands at the start of the row for folded lines, and goes through them in one step (COMPARE-055).
+            let goes_on = matches!(movement, Movement::Right | Movement::WordRight) && target > folded.start;
+            target = if goes_on || target == snapshot.length() { folded.end } else { folded.start };
         }
         let moved = match mode {
             SelectionMode::Move => Selection::caret(target),
