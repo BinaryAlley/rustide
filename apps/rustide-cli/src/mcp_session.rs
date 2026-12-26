@@ -55,7 +55,7 @@ pub fn start_headless_mcp(
         UnsavedWork::start(app, &workbench.solution, &workbench.documents);
     }
     if let Some(path) = arguments.solution {
-        workbench.solution.update(app, |service, context| service.open(path, context));
+        workbench.solution.update(app, |service, context| service.open_for_session(path, context));
     }
     client.begin_session();
     thread::Builder::new()

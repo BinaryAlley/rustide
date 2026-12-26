@@ -563,7 +563,7 @@ impl GitOperation {
             | Self::ResetBranch { .. }
             | Self::CherryPickCommit { .. }
             | Self::SquashCommits { .. }
-            | Self::UndoBranchChange { .. } => Some(AgentChange::of_unknown_files()),
+            | Self::UndoBranchChange { .. } => Some(AgentChange::of_unknown_files_in(top_folder)),
         }
     }
 

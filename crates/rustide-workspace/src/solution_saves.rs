@@ -95,7 +95,8 @@ impl SolutionSaves {
     ///
     /// # Errors
     ///
-    /// Returns [`TextFileError::Unwritable`] with the reason of `check`, and what [`Self::save`] returns. Then the file is as it was.
+    /// Returns [`TextFileError::Unwritable`] with the reason of `check` or because an agent's write cannot be noted (MCPOPTIONS-067), and what [`Self::save`]
+    /// returns. Then the file is as it was.
     pub fn save_if_allowed(
         &self,
         path: &Path,
@@ -119,12 +120,14 @@ impl SolutionSaves {
                 if !known.contains(&fingerprint) {
                     return Ok(FileSave::Changed(fingerprint));
                 }
-            } else {
+            }
+            let writing = self.note(path)?;
+            if present.is_none() {
                 path.parent().map_or(Ok(()), fs::create_dir_all).map_err(|cause| unwritable(path, &cause))?;
             }
             let expected = present.as_deref().map_or(ExpectedFile::Nothing, ExpectedFile::Holding);
-            let _writing = self.note(path);
             let saved = write_whole_file_if_allowed(self.folder_for(path), path, &content, expected, &|| check(present.is_some()));
+            end_writing(writing);
             match saved.map_err(|error| unwritable(path, &error))? {
                 CheckedSave::InPlace => return Ok(FileSave::Saved(FileFingerprint::of(&content))),
                 // Another program has changed the file while the new text was on its way, so what is there now decides.
@@ -140,11 +143,12 @@ impl SolutionSaves {
     ///
     /// Returns [`TextFileError::Unwritable`] when the file cannot be written.
     fn write_content(&self, path: &Path, content: &[u8]) -> Result<(), TextFileError> {
-        let _writing = self.note(path);
+        let writing = self.note(path)?;
         let written = match self.folder_for(path) {
             Some(folder) => write_whole_file_through(folder, path, content),
             None => write_whole_file(path, content),
         };
+        end_writing(writing);
         written.map_err(|error| unwritable(path, &error))
     }
 
@@ -161,8 +165,10 @@ impl SolutionSaves {
         let (file, bytes) = TextFile::read_expected(path, self.detection, first.expected)?;
         let edited = file.with_changes(path, changes)?;
         let content = encoded(path, &edited.text, edited.encoding)?;
-        let _writing = self.note(path);
-        match replace_whole_file(self.folder_for(path), path, (&bytes, &content)) {
+        let writing = self.note(path)?;
+        let replaced = replace_whole_file(self.folder_for(path), path, (&bytes, &content));
+        end_writing(writing);
+        match replaced {
             Ok(true) => Ok(()),
             Ok(false) => Err(TextFileError::Changed { path: path.to_path_buf() }),
             Err(error) => Err(unwritable(path, &error)),
@@ -192,11 +198,18 @@ impl SolutionSaves {
         TextFile::read_expected(path, self.detection, expected).map(drop)
     }
 
-    /// Notes that the file at `path` is being written until the returned value is dropped, when an agent decides what is in it.
-    fn note(&self, path: &Path) -> Option<AgentWriting> {
-        let gate = self.noting_gate.as_ref()?;
+    /// Notes that the file at `path` is being written until the returned value is ended, when an agent decides what is in it, also for later sessions
+    /// (MCPOPTIONS-067).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TextFileError::Unwritable`] when that cannot be noted. Then the file must not be written.
+    fn note(&self, path: &Path) -> Result<Option<AgentWriting>, TextFileError> {
+        let Some(gate) = &self.noting_gate else { return Ok(None) };
         let followed = PathDestination::of(path).path().map(Path::to_path_buf);
-        Some(gate.begin_writing(AgentChange::of_files([path.to_path_buf()].into_iter().chain(followed))))
+        let writing = gate.begin_writing(AgentChange::of_files([path.to_path_buf()].into_iter().chain(followed)));
+        writing.note().map_err(|error| TextFileError::Unwritable { path: path.to_path_buf(), reason: error.to_string() })?;
+        Ok(Some(writing))
     }
 
     /// Returns the folder for the temporary file of a save of the file at `path`, ready for that as far as possible, or `None` when it goes beside the file.
@@ -223,6 +236,13 @@ impl SolutionSaves {
 /// Returns [`TextFileError::Unwritable`] with the first character that the encoding does not have.
 fn encoded(path: &Path, text: &str, encoding: TextEncoding) -> Result<Vec<u8>, TextFileError> {
     encoding.try_encode(text).map_err(|error| TextFileError::Unwritable { path: path.to_path_buf(), reason: error.to_string() })
+}
+
+/// Says that the write which [`SolutionSaves::note`] has noted is over.
+fn end_writing(writing: Option<AgentWriting>) {
+    if let Some(ended) = writing {
+        ended.end();
+    }
 }
 
 /// Returns the error for the file at `path`, which could not be written because of `error`.

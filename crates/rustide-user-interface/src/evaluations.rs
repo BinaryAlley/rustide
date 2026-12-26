@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use gpui::{App, Global};
+use gpui::{App, AppContext as _, AsyncApp, Global, Task};
 use rustide_commands::{AgentPermission, CommandOrigin};
 use rustide_workspace::{AgentChange, AgentWriting, EvaluationCause, EvaluationClearance, EvaluationGate, EvaluationRefusal, EvaluationWork, is_build_file};
 
@@ -40,11 +40,50 @@ impl Evaluations {
     ///
     /// Returns what an agent is told that lacks a permission for it, or that Rustide waits for a person.
     pub fn clear(app: &mut App, work: EvaluationWork) -> Result<EvaluationClearance, String> {
+        Self::clear_with(app, work, |clearance| clearance)
+    }
+
+    /// Lets whoever is behind what runs right now open the solution at `path`, as [`Self::clear`] does. A person accepts by that what agents have written for
+    /// this solution, and nothing that was noted for the one that is open now (MCPOPTIONS-067).
+    ///
+    /// # Errors
+    ///
+    /// Returns what [`Self::clear`] returns.
+    pub(crate) fn clear_opening(app: &mut App, path: &Path) -> Result<EvaluationClearance, String> {
+        Self::clear_with(app, EvaluationWork::Load, |clearance| clearance.for_solution(path))
+    }
+
+    /// Lets Rustide open the solution at `path` that the command line of a session without a window names: as the agent of the session could, if Open Solutions
+    /// is on, and else as what nobody has asked for just then (MCPOPTIONS-067).
+    ///
+    /// # Errors
+    ///
+    /// Returns that Rustide waits for a person.
+    pub(crate) fn clear_opening_for_session(app: &mut App, path: &Path) -> Result<EvaluationClearance, String> {
+        let cause = if AgentPermissions::is_on(app, &OPEN_SOLUTIONS) {
+            EvaluationCause::Agent { may_open_solutions: true, may_run_programs: AgentPermissions::is_on(app, &RUN_PROGRAMS) }
+        } else {
+            EvaluationCause::Rustide
+        };
+        Self::gate(app).decide(cause, EvaluationWork::Load).map(|clearance| clearance.for_solution(path)).map_err(Self::refusal_text)
+    }
+
+    /// Lets whoever is behind what runs right now do `work`, for the solution that `name_solution` gives the clearance.
+    ///
+    /// # Errors
+    ///
+    /// Returns what [`Self::clear`] returns.
+    fn clear_with(
+        app: &mut App,
+        work: EvaluationWork,
+        name_solution: impl FnOnce(EvaluationClearance) -> EvaluationClearance,
+    ) -> Result<EvaluationClearance, String> {
         let cause = Self::cause(app);
         let is_a_persons = cause == EvaluationCause::Person;
-        let clearance = Self::gate(app).decide(cause, work.clone()).map_err(|refusal| Self::refusal_now(app, refusal, work))?;
+        let clearance = Self::gate(app).decide(cause, work.clone()).map(name_solution).map_err(|refusal| Self::refusal_now(app, refusal, work))?;
         if is_a_persons {
             clearance.accept_changes();
+            Self::settle_notes(app);
             // After the work that the person wants, which comes first.
             app.defer(|later_app| {
                 if let Some(solution) = SolutionService::main(later_app) {
@@ -105,9 +144,71 @@ impl Evaluations {
     }
 
     /// Notes what is about to be written, when an agent is behind what runs right now. The returned value is kept until it is written (MCPOPTIONS-061). Files
-    /// that are written through [`crate::OpenSolutionSaves`] are noted there.
+    /// that are written through [`crate::OpenSolutionSaves`] are noted there. Before anything is written, [`Self::note_on_disk`] notes it for later sessions,
+    /// and [`Self::end_writing`] says that it is over.
     pub fn note_writing(app: &mut App, change: AgentChange) -> Option<AgentWriting> {
         matches!(CommandDispatcher::origin(app), CommandOrigin::Agent(_)).then(|| Self::gate(app).begin_writing(change))
+    }
+
+    /// Notes `writing` in Rustide's private folder, in the background, unless there is nothing to note: then this does not wait (MCPOPTIONS-067).
+    ///
+    /// # Errors
+    ///
+    /// Returns what an agent is told when that is not possible. Then the agent must not write. What a person does goes on.
+    pub async fn note_on_disk(writing: &mut Option<AgentWriting>, context: &AsyncApp) -> Result<(), String> {
+        let Some(noted) = writing.take_if(|begun| begun.has_to_be_noted()) else { return Ok(()) };
+        let (noted, result) = context
+            .background_spawn(async move {
+                let result = noted.note();
+                (noted, result)
+            })
+            .await;
+        *writing = Some(noted);
+        result.map_err(|error| error.to_string())
+    }
+
+    /// Says that what `writing` noted is written, or will never be. When a person has gone on meanwhile, it is noted anew in the background.
+    pub async fn end_writing(writing: Option<AgentWriting>, context: &AsyncApp) {
+        if let Some(ended) = writing {
+            context.background_spawn(async move { ended.end() }).await;
+        }
+    }
+
+    /// Starts to write with `begin`, on behalf of whoever is behind what runs right now, once `writing` is noted on the disk, and at once when there is nothing
+    /// to note. When that cannot be noted, nothing is written for an agent, and a person notices nothing.
+    pub(crate) fn write_noted<Written: 'static>(
+        app: &mut App,
+        mut writing: Option<AgentWriting>,
+        begin: impl FnOnce(&mut App) -> Task<Result<Written, String>> + 'static,
+    ) -> Task<Result<Written, String>> {
+        if !writing.as_ref().is_some_and(AgentWriting::has_to_be_noted) {
+            let written = begin(app);
+            return app.spawn(async move |task_app| {
+                let outcome = written.await;
+                Self::end_writing(writing, task_app).await;
+                outcome
+            });
+        }
+        let origin = CommandDispatcher::origin(app);
+        app.spawn(async move |task_app| {
+            if let Err(refusal) = Self::note_on_disk(&mut writing, task_app).await
+                && matches!(origin, CommandOrigin::Agent(_))
+            {
+                return Err(refusal);
+            }
+            let written = task_app.update(|begin_app| CommandDispatcher::run_for(begin_app, origin, begin));
+            let outcome = written.await;
+            Self::end_writing(writing, task_app).await;
+            outcome
+        })
+    }
+
+    /// Takes away, in the background, the notes that count for nothing any more (MCPOPTIONS-067).
+    pub(crate) fn settle_notes(app: &mut App) {
+        let gate = Self::gate(app);
+        if gate.has_notes_to_settle() {
+            app.background_spawn(async move { gate.settle_notes() }).detach();
+        }
     }
 
     /// Returns what whoever is behind the work is told about `refusal`.

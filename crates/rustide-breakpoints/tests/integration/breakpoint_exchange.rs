@@ -3,7 +3,7 @@
 use std::{fs, path::Path};
 
 use rustide_commands::CommandOutcome;
-use rustide_user_interface::Evaluations;
+use rustide_user_interface::{Evaluations, SolutionState};
 use rustide_workspace::EvaluationWork;
 use serde_json::Value;
 
@@ -238,5 +238,26 @@ fn export_when_the_file_is_one_that_the_build_reads_should_count_only_for_an_age
         let is_waiting = shell.context.update(|app| Evaluations::clear(app, EvaluationWork::Build).is_err());
         assert_eq!(outcome, CommandOutcome::Completed, "case: {name}, by an agent: {is_agent}");
         assert_eq!(is_waiting, is_noted, "case: {name}, by an agent: {is_agent}");
+    }
+}
+
+/// Covers MCPOPTIONS-067, "Notes that cannot be written": an agent's export to a file that the build reads fails and leaves no file, and nothing else does.
+#[test]
+fn export_when_it_cannot_be_noted_should_fail_only_for_an_agent_and_a_file_of_the_build() {
+    for (is_agent, name, is_refused) in [(true, "Directory.Build.json", true), (true, "Kept.json", false), (false, "Directory.Build.json", false)] {
+        // Arrange
+        let shell = shell_with_three().expect("the shell can be set up");
+        let blocked = shell.files.write("Computer", "a file where the folder should be");
+        shell.context.update(|app| SolutionState::start(app, Some(blocked.join("Rustide"))));
+        let path = shell.files.path("Shop").join(name);
+        let text = path.to_string_lossy();
+        let argument = [("path", &*text)];
+
+        // Act
+        let outcome = if is_agent { shell.run_as_agent(&[], "breakpoints.export-shown", &argument) } else { shell.run("breakpoints.export-shown", &argument) };
+
+        // Assert
+        assert_eq!(path.is_file(), !is_refused, "case: {name}, by an agent: {is_agent}: {outcome:?}");
+        assert_eq!(shell.status().contains("could not note"), is_refused, "case: {name}, by an agent: {is_agent}: {}", shell.status());
     }
 }

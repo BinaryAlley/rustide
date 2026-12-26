@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use gpui::{App, Global};
 use rustide_workspace::SolutionStateFolder;
 
-use crate::settings_registry::close_to_agents;
+use crate::{Evaluations, settings_registry::close_to_agents};
 
 /// What Rustide remembers about the open solution, in the hidden folder `.rt` beside it (specs/shell/solution-folder-state.md, ADR 0007).
 ///
@@ -33,13 +33,14 @@ impl Global for SolutionState {}
 impl SolutionState {
     /// Begins to remember, with the key in `key_folder`, which the application gets from `rustide_platform::local_state_folder()`. Without a folder, and when
     /// this is never called, nothing is remembered. The application calls it once, before a solution is opened. The folder of the key is closed to agents
-    /// from then on; every folder named `.rt` always is.
+    /// from then on; every folder named `.rt` always is. What agents write is noted there too, for [`Evaluations`] (MCPOPTIONS-067).
     pub fn start(app: &mut App, key_folder: Option<PathBuf>) {
         if let Some(folder) = &key_folder {
             close_to_agents(app, folder);
         } else {
             tracing::warn!("no folder for what belongs to this computer is known, so nothing is remembered about solutions");
         }
+        Evaluations::gate(app).keep_notes(key_folder.as_deref());
         app.set_global(Self { key_folder, folder: None });
     }
 
@@ -55,6 +56,7 @@ impl SolutionState {
 
     /// Takes the solution at `solution_path` as the open one, or none.
     pub(crate) fn set_solution(app: &mut App, solution_path: Option<&Path>) {
+        Evaluations::gate(app).set_solution(solution_path);
         let Some(key_folder) = app.try_global::<Self>().and_then(|state| state.key_folder.clone()) else { return };
         let folder = solution_path.map(|path| SolutionStateFolder::new(path, &key_folder));
         app.set_global(Self { key_folder: Some(key_folder), folder });

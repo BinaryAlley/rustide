@@ -643,6 +643,14 @@ impl From<ConfigurationFileError> for WindowLayoutFileError {
     }
 }
 
+/// Why an AI agent may not write something: nobody would know of it later (MCPOPTIONS-067). The texts are the ones the agent is told.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum AgentNoteError {
+    /// It would change files that the projects are built from.
+    #[error("This did not run. Rustide could not note that an AI agent changes files that the projects are built from.")]
+    Projects,
+}
+
 /// Why something could not be remembered about a solution.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SolutionStateError {

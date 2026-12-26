@@ -371,17 +371,22 @@ impl DocumentEntry {
         }
         let under_way = Self::saves(app).begin();
         let writing = Self::note_writing((&self.path, self.destination(app)), DocumentEdits::has_text_of_agents(app, &self.path), app);
-        let saving = (self.save)(decided, app);
         let path = self.path().to_path_buf();
-        let saved_count = DocumentEdits::edit_count(app, &path);
+        let saved_count = Rc::new(Cell::new(0));
+        let (save, saved_path, counted) = (Rc::clone(&self.save), path.clone(), Rc::clone(&saved_count));
+        let saving = Evaluations::write_noted(app, writing, move |save_app| {
+            let saving = save(decided, save_app);
+            counted.set(DocumentEdits::edit_count(save_app, &saved_path));
+            saving
+        });
         let disk_state = Rc::clone(&self.disk_state);
         app.spawn(async move |task_app| {
             let outcome = saving.await;
-            drop((under_way, writing));
+            drop(under_way);
             match outcome {
                 Ok(DocumentSave::Saved) => {
                     disk_state.set(DiskState::Same);
-                    task_app.update(|update_app| DocumentEdits::report_saved(update_app, &path, saved_count));
+                    task_app.update(|update_app| DocumentEdits::report_saved(update_app, &path, saved_count.get()));
                 }
                 Ok(DocumentSave::ChangedOnDisk(_)) => disk_state.set(DiskState::Differs),
                 Err(_) => {}
@@ -398,10 +403,11 @@ impl DocumentEntry {
         }
         let under_way = Self::saves(app).begin();
         let writing = Self::note_writing((&target.path, Some(destination)), DocumentEdits::holds_text_of_agents(app, &self.path), app);
-        let saving = (self.save_as)(target, app);
+        let save_as = Rc::clone(&self.save_as);
+        let saving = Evaluations::write_noted(app, writing, move |save_app| save_as(target, save_app));
         app.spawn(async move |_| {
             let outcome = saving.await;
-            drop((under_way, writing));
+            drop(under_way);
             outcome
         })
     }

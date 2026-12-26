@@ -24,7 +24,7 @@ use crate::{
     explorer_commands::{ADD_NEW_FOLDER, CONFIRM_NEW_ITEM},
     explorer_tree::ExplorerTree,
     file_operations::{FileOperationKind, NOT_ADDED, OperationResult},
-    item_creation::{CreationEnd, ItemCreation, WantedItems, first_free_name, first_taken},
+    item_creation::{CreationEnd, CreationFailure, ItemCreation, WantedItems, first_free_name, first_taken},
     new_item_dialog::NewItemDialog,
     new_item_form::{NewItemForm, parse_items},
     new_item_place::NewItemPlace,
@@ -303,15 +303,25 @@ impl SolutionExplorer {
         let stop = Arc::new(AtomicBool::new(false));
         let total = wanted.count();
         let named = AgentChange::of_files(place.build_files(wanted.named(), context));
-        let writing = Evaluations::note_writing(context, named);
+        let mut writing = Evaluations::note_writing(context, named);
+        let place_text = place.text();
         let creation =
             ItemCreation::new(place.folder().to_path_buf(), wanted, FileAccess::now(context), Arc::clone(&stop), self.operations.under_way().clone())
                 .with_detection(SystemEncoding::detection(context));
         let (origin, node) = (CommandDispatcher::origin(context), place.node().clone());
         context
             .spawn(async move |explorer, task_context| {
-                run_operation(&explorer, creation, node, origin, task_context).await;
-                drop(writing);
+                match Evaluations::note_on_disk(&mut writing, task_context).await {
+                    Ok(()) => run_operation(&explorer, creation, node, origin, task_context).await,
+                    Err(message) => {
+                        let failure = CreationFailure { item: place_text, reason: message.clone(), message };
+                        let ended = explorer.update(task_context, |this, end_context| this.end_operation(CreationEnd::Failed(failure), None, end_context));
+                        if ended.is_err() {
+                            tracing::debug!("the Solution Explorer was gone before its operation was refused");
+                        }
+                    }
+                }
+                Evaluations::end_writing(writing, task_context).await;
             })
             .detach();
         let number = self.begin_operation(kind, place.text(), total, stop, context);

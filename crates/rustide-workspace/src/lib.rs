@@ -2,6 +2,7 @@
 //! answers the language services' requests, and the debugging session of a program that runs under the debugger.
 
 mod added_project;
+mod agent_notes;
 mod arrived_links;
 mod arrived_objects;
 mod background_drop;
@@ -220,8 +221,8 @@ pub use entry_place::EntryPlace;
 pub use entry_project::EntryProject;
 pub(crate) use error::ConfigurationFileError;
 pub use error::{
-    BreakpointSettingsError, BreakpointsFileError, DebugSessionError, FileOperationError, HostMessageError, MemoryQueryError, MemorySessionError,
-    MemorySnapshotError, NewItemNameError, ProjectAdditionError, ProjectReferencesError, RecentSolutionsFileError, RecoveryError,
+    AgentNoteError, BreakpointSettingsError, BreakpointsFileError, DebugSessionError, FileOperationError, HostMessageError, MemoryQueryError,
+    MemorySessionError, MemorySnapshotError, NewItemNameError, ProjectAdditionError, ProjectReferencesError, RecentSolutionsFileError, RecoveryError,
     RememberedConfigurationsFileError, SettingsFileError, SharedBreakpointsFileError, SolutionFileEditError, SolutionStateError, TextFileError,
     WindowLayoutFileError, WorkspaceError,
 };

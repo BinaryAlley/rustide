@@ -11,6 +11,7 @@ use rustide_automation::start_automation;
 use rustide_breakpoints::register_breakpoints;
 use rustide_build::{BuildOptions, register_build, use_console_windows};
 use rustide_call_stack_window::register_call_stack_window;
+use rustide_commands::CommandOrigin;
 use rustide_containers_window::register_containers_window;
 use rustide_csharp::register_csharp;
 use rustide_debug_adapter::{AdapterConnection, DebugAdapterError};
@@ -33,9 +34,9 @@ use rustide_test_explorer::{TestExplorerOptions, register_test_explorer};
 use rustide_text::TextEncoding;
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, DockingService, DocumentWell, ExitProgress, FloatingHost, LanguageHost, MainWindow, PathDialog, ProgramIcon, RecoveryService,
-    SolutionDocuments, SolutionService, StatusMessage, SystemEncoding, UnsavedWork, WindowLayout, exit_progress, exit_rustide, exit_rustide_unasked,
-    install_key_bindings, program_window_options, register_application_menu_entry, register_docking_commands, register_documents_page,
+    ActiveTheme, CommandDispatcher, DockingService, DocumentWell, ExitProgress, FloatingHost, LanguageHost, MainWindow, PathDialog, ProgramIcon,
+    RecoveryService, SolutionDocuments, SolutionService, StatusMessage, SystemEncoding, UnsavedWork, WindowLayout, exit_progress, exit_rustide,
+    exit_rustide_unasked, install_key_bindings, program_window_options, register_application_menu_entry, register_docking_commands, register_documents_page,
     register_environment_general_page, register_mcp, register_recovery_page, register_shell_commands, register_shell_states, register_unfinished_saves,
 };
 use rustide_variables_window::register_variables_windows;
@@ -244,7 +245,10 @@ pub fn start_desktop(
             }
             open_main_window(loaded_app, &opened_workbench, bounds);
             if let Some(path) = solution_path {
-                opened_workbench.solution.update(loaded_app, |service, context| service.open(path, context));
+                // A person has started Rustide with it (MCPOPTIONS-067).
+                CommandDispatcher::run_for(loaded_app, CommandOrigin::User, |person_app| {
+                    opened_workbench.solution.update(person_app, |service, context| service.open(path, context));
+                });
             }
         });
     })

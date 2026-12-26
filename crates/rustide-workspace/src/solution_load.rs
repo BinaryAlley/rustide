@@ -81,6 +81,8 @@ impl Drop for SolutionLoad {
 /// Finishes the saves that were cut off in the solution, reads it and has the host evaluate its projects, sending every outcome to `events`. The other folders
 /// are looked through for such saves in the end, so that this holds up nothing.
 fn load_solution(solution_path: &Path, way: (&HostLaunchOptions, &EvaluationClearance), events: &Sender<SolutionLoadEvent>, host: &Mutex<Option<ProcessTree>>) {
+    // Before anything is read, so that what an agent writes from here on stays noted.
+    way.1.settle();
     let mut finisher = SaveFinisher::new(events);
     finisher.finish_before_reading(solution_path);
     let solution = match SolutionFile::read(solution_path) {

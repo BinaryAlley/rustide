@@ -13,7 +13,9 @@ use rustide_user_interface::{
     AgentPermissions, BreakpointId, CommandDispatcher, CommandHandler, DocumentWell, Evaluations, FileAccess, PathDialog, RUN_PROGRAMS, SolutionService,
     StatusMessage, agent_refusal, permission_refusal,
 };
-use rustide_workspace::{AgentChange, KeptBreakpoints, SharedBreakpoints, SharedBreakpointsFile, SharedBreakpointsFileError, shared_breakpoints_file_name};
+use rustide_workspace::{
+    AgentChange, AgentWriting, KeptBreakpoints, SharedBreakpoints, SharedBreakpointsFile, SharedBreakpointsFileError, shared_breakpoints_file_name,
+};
 
 use crate::{
     breakpoint_commands::EXPORT,
@@ -220,8 +222,11 @@ fn write_in_background(path: PathBuf, folder: PathBuf, kept: KeptBreakpoints, ca
     let noted = Evaluations::note_writing(app, AgentChange::of_files([path.clone()]));
     let writing = app.background_executor().spawn(async move {
         access.check_on_disk(&path)?;
+        noted.as_ref().map_or(Ok(()), AgentWriting::note).map_err(|error| error.to_string())?;
         let written = SharedBreakpointsFile::new(path, folder).write(&kept, can_replace);
-        drop(noted);
+        if let Some(ended) = noted {
+            ended.end();
+        }
         written.map_err(|error| format!("The breakpoints were not exported: {error}."))
     });
     app.spawn(async move |task_app| {

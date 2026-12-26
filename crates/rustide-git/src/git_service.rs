@@ -563,24 +563,52 @@ struct OperationTurn {
 struct OperationPreparation {
     /// Says for as long as it is there that files of the solution are written ([`Evaluations::note_writing`]).
     writing: Option<AgentWriting>,
-    /// The saving of the documents.
-    saving: Task<Result<SavedDocuments, SaveProblem>>,
-    /// Whether there are documents to save, for which the operation waits.
+    /// The saving of the documents, or `None` when it begins only once `writing` is noted on the disk (MCPOPTIONS-067).
+    saving: Option<Task<Result<SavedDocuments, SaveProblem>>>,
+    /// Whether the operation waits, for documents to be saved or for the note.
     has_to_wait: bool,
 }
 
 impl OperationTurn {
-    /// Notes that the operation is going to write files, and begins to save its documents.
+    /// Notes that the operation is going to write files, and begins to save its documents unless that has to be noted on the disk first.
     fn prepare(&mut self, app: &mut App) -> OperationPreparation {
         let writing = self
             .operation
             .work_tree_change(&self.top_folder)
             .and_then(|change| CommandDispatcher::run_for(app, self.origin, |writing_app| Evaluations::note_writing(writing_app, change)));
-        let (origin, documents) = (self.origin, mem::take(&mut self.documents));
-        let has_to_wait = !documents.is_empty();
-        let purpose = SavePurpose::before(move |check_app| check_may_let_go_on(origin, check_app));
-        let saving = CommandDispatcher::run_for(app, origin, |save_app| save_documents(documents, purpose, save_app));
+        let is_noted_first = writing.as_ref().is_some_and(AgentWriting::has_to_be_noted);
+        let has_to_wait = is_noted_first || !self.documents.is_empty();
+        let saving = (!is_noted_first).then(|| self.save(app));
         OperationPreparation { writing, saving, has_to_wait }
+    }
+
+    /// Begins to save the documents.
+    fn save(&mut self, app: &mut App) -> Task<Result<SavedDocuments, SaveProblem>> {
+        let (origin, documents) = (self.origin, mem::take(&mut self.documents));
+        let purpose = SavePurpose::before(move |check_app| check_may_let_go_on(origin, check_app));
+        CommandDispatcher::run_for(app, origin, |save_app| save_documents(documents, purpose, save_app))
+    }
+}
+
+impl OperationPreparation {
+    /// Waits until what `turn` writes is noted on the disk and its documents are saved, and returns the note of the writing, which is ended when the operation
+    /// has run.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the operation must not begin: its writing cannot be noted (MCPOPTIONS-067), or a document cannot be saved.
+    async fn finish(self, turn: &mut OperationTurn, context: &mut AsyncApp) -> Result<Option<AgentWriting>, String> {
+        let Self { mut writing, saving, .. } = self;
+        let mut prepared = Evaluations::note_on_disk(&mut writing, context).await;
+        if prepared.is_ok() {
+            let started = saving.unwrap_or_else(|| context.update(|app| turn.save(app)));
+            prepared = started.await.map(drop).map_err(SaveProblem::into_message);
+        }
+        if let Err(problem) = prepared {
+            Evaluations::end_writing(writing, context).await;
+            return Err(problem);
+        }
+        Ok(writing)
     }
 }
 
@@ -3173,15 +3201,21 @@ impl GitService {
         (preparation, claim): (OperationPreparation, Option<AgentClaim>),
         context: &mut AsyncApp,
     ) {
-        let OperationPreparation { writing, saving, has_to_wait } = preparation;
+        let has_to_wait = preparation.has_to_wait;
         let number = turn.number;
-        if let Err(problem) = saving.await.map_err(SaveProblem::into_message) {
-            if service.update(context, |this, update_context| this.refuse_operation(number, &problem, update_context)).is_err() {
-                tracing::debug!("a document could not be saved after the Git service was gone");
+        let writing = match preparation.finish(&mut turn, context).await {
+            Ok(writing) => writing,
+            Err(problem) => {
+                if service.update(context, |this, update_context| this.refuse_operation(number, &problem, update_context)).is_err() {
+                    tracing::debug!("an operation could not be prepared after the Git service was gone");
+                }
+                return;
             }
+        };
+        let Ok(looking) = service.update(context, |this, update_context| this.look_before(&turn, update_context)) else {
+            Evaluations::end_writing(writing, context).await;
             return;
-        }
-        let Ok(looking) = service.update(context, |this, update_context| this.look_before(&turn, update_context)) else { return };
+        };
         let before = match looking {
             Some(looking) => Some(looking.await),
             None => None,
@@ -3198,12 +3232,15 @@ impl GitService {
             Some(claim) => Self::check_for_agent(service, &mut turn, &claim, run, context).await,
             None => service.update(context, |this, update_context| run(this, &mut turn, update_context)).ok(),
         };
-        let Some(running) = running else { return };
+        let Some(running) = running else {
+            Evaluations::end_writing(writing, context).await;
+            return;
+        };
         let outcome = match running {
             Some(outcome) => outcome.recv().await.ok(),
             None => None,
         };
-        drop(writing);
+        Evaluations::end_writing(writing, context).await;
         if service.update(context, |this, update_context| this.finish_operation(outcome, update_context)).is_err() {
             tracing::debug!("an operation ended after the Git service was gone");
         }

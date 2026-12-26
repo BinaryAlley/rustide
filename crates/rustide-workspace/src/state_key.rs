@@ -97,9 +97,14 @@ impl StateKey {
         let mut checksum = Hmac::<Sha256>::new_from_slice(&self.0).expect("a key of any length is taken");
         checksum.update(purpose);
         checksum.update(content);
-        let digits = checksum.finalize().into_bytes().into_iter().flat_map(|byte| [byte >> 4, byte & 0xF]);
-        digits.filter_map(|digit| char::from_digit(u32::from(digit), 16)).collect()
+        hexadecimal(checksum.finalize().into_bytes())
     }
+}
+
+/// Returns `bytes` as hexadecimal digits, two for each.
+pub(crate) fn hexadecimal(bytes: impl IntoIterator<Item = u8>) -> String {
+    let digits = bytes.into_iter().flat_map(|byte| [byte >> 4, byte & 0xF]);
+    digits.filter_map(|digit| char::from_digit(u32::from(digit), 16)).collect()
 }
 
 impl fmt::Debug for StateKey {

@@ -5,7 +5,7 @@ use std::fs;
 
 use gpui::App;
 use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome};
-use rustide_user_interface::{CommandDispatcher, DETECT_UTF8, GIT_FOLDER_REFUSAL, OPEN_SOLUTIONS, SettingsRegistry};
+use rustide_user_interface::{CommandDispatcher, DETECT_UTF8, GIT_FOLDER_REFUSAL, OPEN_SOLUTIONS, SettingsRegistry, SolutionState};
 use serde_json::{Value, json};
 
 use crate::file_shell::{ADD_NEW_FOLDER, ADD_NEW_ITEM, CONFIRM_NEW_ITEM, FileShell, SET_NEW_ITEM_NAME};
@@ -614,5 +614,29 @@ fn add_new_item_when_an_agent_adds_a_file_the_build_reads_should_make_it_with_op
         let case = format!("case: {name}, Open Solutions: {is_open_solutions_on}");
         assert_eq!(matches!(outcome, CommandOutcome::Started { .. }), is_made, "{case}: {outcome:?}");
         assert_eq!(files.files.path("Sample.Library").join(name).is_file(), is_made, "{case}");
+    }
+}
+
+/// Covers MCPOPTIONS-067, "Notes that cannot be written": an agent's new file that the build reads is not made and the reason is said. Any other is made.
+#[test]
+fn add_new_item_when_it_cannot_be_noted_should_make_no_file_of_the_build_for_an_agent() {
+    for (name, is_made) in [("Extra.props", false), ("Order.cs", true)] {
+        // Arrange
+        let files = FileShell::new().expect("the shell can be set up");
+        let blocked = files.files.path("Computer");
+        fs::write(&blocked, "a file where the folder should be").expect("the file can be written");
+        files.shell.context.update(|app| SolutionState::start(app, Some(blocked.join("Rustide"))));
+        let arguments = CommandArguments::default().with("node", files.key("Sample.Library")).with("name", name);
+        let run = |app: &mut App| CommandDispatcher::run(CommandId::new(ADD_NEW_ITEM), &arguments, app);
+
+        // Act
+        let names_on = [OPEN_SOLUTIONS.name].into_iter().collect();
+        let outcome = files.shell.context.update(|app| CommandDispatcher::run_with_permissions(app, CommandOrigin::Agent(None), names_on, run));
+        files.shell.context.run_until_parked();
+
+        // Assert
+        assert!(matches!(outcome, CommandOutcome::Started { .. }), "case: {name}: {outcome:?}");
+        assert_eq!(files.files.path("Sample.Library").join(name).is_file(), is_made, "case: {name}");
+        assert_eq!(files.shell.status().contains("could not note"), !is_made, "case: {name}: {}", files.shell.status());
     }
 }

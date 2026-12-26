@@ -1,10 +1,14 @@
-//! Unit tests for [`EvaluationGate`] (MCPOPTIONS-061, MCPOPTIONS-065, MCPOPTIONS-066).
+//! Unit tests for [`EvaluationGate`] (MCPOPTIONS-061, MCPOPTIONS-065 to MCPOPTIONS-067).
 
-use std::path::{Path, PathBuf};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 use rustide_platform::is_same_path;
+use tempfile::TempDir;
 
-use crate::{AgentChange, EvaluationCause, EvaluationGate, EvaluationRefusal, EvaluationWork};
+use crate::{AgentChange, AgentNoteError, EvaluationCause, EvaluationGate, EvaluationRefusal, EvaluationWork};
 
 /// The project that the tests ask about.
 const PROJECT: &str = "Shop/App/App.csproj";
@@ -226,4 +230,145 @@ fn accept_changes_when_no_person_has_the_whole_solution_evaluated_should_forget_
         // Assert
         assert!(gate.decide(EvaluationCause::Rustide, EvaluationWork::Build).is_err(), "case: {cause:?}, {work:?}");
     }
+}
+
+/// A solution on the disk with the project `App/App.csproj`, and the private folder that Rustides share beside it.
+struct NotingFolder(TempDir);
+
+impl NotingFolder {
+    /// Creates the solution, without a note.
+    #[expect(clippy::expect_used, reason = "a folder that cannot be created must fail the test that needs it")]
+    fn new() -> Self {
+        let folder = tempfile::tempdir().expect("a temporary folder can be created");
+        fs::create_dir_all(folder.path().join("Shop/App")).expect("the folder is writable");
+        fs::write(folder.path().join("Shop/Shop.slnx"), "<Solution />").expect("the folder is writable");
+        Self(folder)
+    }
+
+    /// Returns the path of `name` in the folder of the solution.
+    fn path(&self, name: &str) -> PathBuf {
+        self.0.path().join("Shop").join(name)
+    }
+
+    /// Returns the gate of another Rustide that has the solution open, whose project read `inputs`.
+    fn gate(&self, inputs: Option<&[&str]>) -> EvaluationGate {
+        let gate = EvaluationGate::default();
+        gate.keep_notes(Some(&self.0.path().join("Private")));
+        gate.set_solution(Some(&self.path("Shop.slnx")));
+        gate.set_projects([self.path("App/App.csproj")]);
+        gate.set_inputs(&self.path("App/App.csproj"), inputs.map(|names| names.iter().map(|name| self.path(name)).collect()));
+        gate
+    }
+
+    /// Returns the change of the file `name`.
+    fn change(&self, name: &str) -> AgentChange {
+        AgentChange::of_files([self.path(name)])
+    }
+
+    /// Returns how many notes there are.
+    fn note_count(&self) -> usize {
+        fs::read_dir(self.0.path().join("Private/agent-changes")).map_or(0, Iterator::count)
+    }
+
+    /// Returns whether a Rustide that knows nothing yet has to wait before it opens the solution by itself.
+    #[expect(clippy::expect_used, reason = "a gate that refuses without having seen a write must fail the test")]
+    fn waits_later(&self) -> bool {
+        let gate = EvaluationGate::default();
+        gate.keep_notes(Some(&self.0.path().join("Private")));
+        let clearance = gate.decide(EvaluationCause::Rustide, EvaluationWork::Load).expect("this gate has seen no write");
+        clearance.for_solution(&self.path("Shop.slnx")).still_holds().is_err()
+    }
+}
+
+/// Covers MCPOPTIONS-067: what counts is noted before it is written and found by another Rustide, for an agent without Open Solutions as for Rustide itself,
+/// until a person goes on. Nobody else ends it.
+#[test]
+fn settle_notes_when_a_person_has_gone_on_should_end_it_for_other_rustides() {
+    // Arrange
+    let folder = NotingFolder::new();
+    let gate = folder.gate(Some(&[]));
+    let writing = gate.begin_writing(folder.change("Directory.Build.props"));
+    let is_needed = writing.has_to_be_noted();
+    let noted = writing.note();
+    writing.end();
+    let other = folder.gate(Some(&[]));
+    let answer = |cause| other.decide(cause, EvaluationWork::Build).expect("this gate has seen no write").still_holds();
+
+    // Act
+    let answers = [EvaluationCause::Rustide, RUNNER, TRUSTED, EvaluationCause::Person].map(answer);
+    let has_to_look = [EvaluationCause::Rustide, RUNNER, TRUSTED, EvaluationCause::Person]
+        .map(|cause| other.decide(cause, EvaluationWork::Build).expect("this gate has seen no write").has_to_look());
+    let before = folder.waits_later();
+    other.decide(EvaluationCause::Person, EvaluationWork::Load).expect("a person may").accept_changes();
+    let is_pending = other.has_notes_to_settle();
+    other.settle_notes();
+
+    // Assert
+    assert_eq!((is_needed, noted), (true, Ok(())));
+    assert_eq!(answers, [Err(EvaluationRefusal::Waits), Err(EvaluationRefusal::NeedsOpenSolutions), Ok(()), Ok(())]);
+    assert_eq!(has_to_look, [true, true, true, false]);
+    assert_eq!((before, is_pending, other.has_notes_to_settle(), folder.waits_later(), folder.note_count()), (true, true, false, false, 0));
+}
+
+/// Covers MCPOPTIONS-067: what is still being written when a person goes on stays noted, and is noted again when another Rustide has taken the note away.
+#[test]
+fn end_when_a_person_went_on_during_the_write_should_leave_a_note() {
+    for is_other in [false, true] {
+        // Arrange
+        let folder = NotingFolder::new();
+        let gate = folder.gate(Some(&[]));
+        let writing = gate.begin_writing(folder.change("Directory.Build.props"));
+        writing.note().expect("the folder is writable");
+        let person = if is_other { folder.gate(Some(&[])) } else { gate };
+
+        // Act
+        person.decide(EvaluationCause::Person, EvaluationWork::Load).expect("a person may").accept_changes();
+        person.settle_notes();
+        let during = folder.waits_later();
+        writing.end();
+
+        // Assert
+        assert_eq!((during, folder.waits_later()), (!is_other, true), "another Rustide: {is_other}");
+    }
+}
+
+/// Covers MCPOPTIONS-067: a file that counts only because nobody knows what the projects read is noted until that is known.
+#[test]
+fn settle_notes_when_the_inputs_become_known_should_go_by_them() {
+    for (name, inputs, expected) in [("read", &["shared.xml"][..], true), ("not read", &["other.xml"][..], false)] {
+        // Arrange
+        let folder = NotingFolder::new();
+        let gate = folder.gate(None);
+        let writing = gate.begin_writing(folder.change("shared.xml"));
+        writing.note().expect("the folder is writable");
+        writing.end();
+        let before = folder.waits_later();
+
+        // Act
+        gate.set_inputs(&folder.path("App/App.csproj"), Some(inputs.iter().map(|input| folder.path(input)).collect()));
+        let is_pending = gate.has_notes_to_settle();
+        gate.settle_notes();
+
+        // Assert
+        assert_eq!((before, is_pending, folder.waits_later()), (true, !expected, expected), "case: {name}");
+    }
+}
+
+/// Covers MCPOPTIONS-067: a file that no project reads is not noted, and what counts must not be written when it cannot be noted.
+#[test]
+fn note_when_there_is_no_place_for_notes_should_fail_only_for_what_counts() {
+    // Arrange
+    let folder = NotingFolder::new();
+    fs::write(folder.0.path().join("Private"), "a file where the folder should be").expect("the folder is writable");
+    let gate = folder.gate(Some(&["shared.xml"]));
+    let changes = [folder.change("App/Customer.cs"), folder.change("shared.xml"), AgentChange::of_unknown_files_in(&folder.path(""))];
+
+    // Act
+    let results = changes.map(|change| {
+        let writing = gate.begin_writing(change);
+        (writing.has_to_be_noted(), writing.note())
+    });
+
+    // Assert
+    assert_eq!(results, [(false, Ok(())), (true, Err(AgentNoteError::Projects)), (true, Err(AgentNoteError::Projects))]);
 }

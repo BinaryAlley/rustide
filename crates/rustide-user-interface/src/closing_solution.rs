@@ -3,7 +3,6 @@
 use std::path::PathBuf;
 
 use gpui::{App, Entity};
-use rustide_workspace::EvaluationWork;
 
 use crate::{
     AgentPermissions, DocumentWell, Evaluations, FileAccess, OPEN_SOLUTIONS, SolutionDocuments, SolutionService, check_no_program_is_debugged,
@@ -130,7 +129,7 @@ impl ClosingSolution {
         if let Some(path) = &self.next {
             check_no_program_is_debugged(app)?;
             // Before anything closes, and not sooner: for a person this accepts what agents have written.
-            next = Some((path.clone(), Evaluations::clear(app, EvaluationWork::Load)?));
+            next = Some((path.clone(), Evaluations::clear_opening(app, path)?));
         }
         SolutionDocuments::solution_closes(app);
         documents.update(app, DocumentWell::close_files);

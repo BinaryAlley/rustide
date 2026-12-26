@@ -91,6 +91,7 @@ mod navigation_commands;
 mod navigation_service;
 mod nested_group_list;
 mod new_text;
+mod opening_for_a_session;
 mod options_boxes;
 mod options_dialog;
 mod options_focus_and_agents;

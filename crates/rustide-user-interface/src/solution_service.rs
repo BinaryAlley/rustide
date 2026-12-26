@@ -13,14 +13,14 @@ use rustide_commands::CommandOrigin;
 use rustide_host_protocol::ProjectEvaluationOutcome;
 use rustide_platform::{PathSet, SaveRecovery};
 use rustide_workspace::{
-    ChangedFiles, EvaluationCause, EvaluationClearance, EvaluationGate, EvaluationRefusal, EvaluationWork, HostLaunchOptions, LanguageHostClient,
-    LoadedProject, PendingEvaluation, ProjectRevision, ProjectState, RecoveredSave, SolutionFile, SolutionLoad, SolutionLoadEvent, SolutionSession,
-    SolutionTree, WorkspaceError,
+    ChangedFiles, EvaluationCause, EvaluationClearance, EvaluationRefusal, EvaluationWork, HostLaunchOptions, LanguageHostClient, LoadedProject,
+    PendingEvaluation, ProjectRevision, ProjectState, RecoveredSave, SolutionFile, SolutionLoad, SolutionLoadEvent, SolutionSession, SolutionTree,
+    WorkspaceError,
 };
 
 use crate::{
-    AgentFolders, CommandDispatcher, DebugService, ErrorListService, Evaluations, FileAccess, FolderPlace, LanguageHost, LanguageKnowledge, NavigationService,
-    OpenSolutionSaves, OutputService, RecentSolutions, SolutionBuilds, SolutionDocuments, SolutionState, StatusMessage, UnfinishedSaves,
+    AgentFolders, AgentPermissions, CommandDispatcher, DebugService, ErrorListService, Evaluations, FileAccess, FolderPlace, LanguageHost, LanguageKnowledge,
+    NavigationService, OpenSolutionSaves, OutputService, RecentSolutions, SolutionBuilds, SolutionDocuments, SolutionState, StatusMessage, UnfinishedSaves,
     check_no_program_is_debugged, drop_in_background, workspace_load::WorkspaceLoad,
 };
 
@@ -250,9 +250,37 @@ impl SolutionService {
     /// Closes the open solution, if any, and starts opening the solution at `path` in the background.
     ///
     /// For an agent it first looks in the background whether it may use the file (GITBASE-098, MCPOPTIONS-054, MCPOPTIONS-059). When it may not, the solution
-    /// that is open stays, and the status bar says why. So it does when the projects may not be evaluated for whoever is behind it (MCPOPTIONS-066).
+    /// that is open stays, and the status bar says why. So it does when the projects may not be evaluated for whoever is behind it (MCPOPTIONS-066), also
+    /// because of what an agent has written in an earlier session, which is looked up in the background too (MCPOPTIONS-067).
     pub fn open(&mut self, path: PathBuf, context: &mut Context<'_, Self>) {
-        let clearance = match Evaluations::clear(context, EvaluationWork::Load) {
+        let clearance = Evaluations::clear_opening(context, &path);
+        self.open_if_cleared(path, clearance, context);
+    }
+
+    /// Does what [`Self::open`] does with the solution that the command line of a session without a window names. Nobody has asked for it just then, so it
+    /// waits for a person when an agent has written what the projects are built from, unless the agent of the session could open it itself (MCPOPTIONS-067).
+    /// That is known once the settings have been read.
+    pub fn open_for_session(&mut self, path: PathBuf, context: &mut Context<'_, Self>) {
+        let settings = AgentPermissions::follow_settings_file(context);
+        StatusMessage::set(context, opening_message(&path));
+        self.access_task = Some(context.spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
+            settings.await;
+            let opened = service.update(task_context, |this, update_context| {
+                this.access_task = None;
+                let clearance = Evaluations::clear_opening_for_session(update_context, &path);
+                this.open_if_cleared(path, clearance, update_context);
+                update_context.notify();
+            });
+            if opened.is_err() {
+                tracing::debug!("the solution of a session was to be opened after its service was gone");
+            }
+        }));
+        context.notify();
+    }
+
+    /// Opens the solution at `path` as [`Self::open`] says, with `cleared` as the answer whether its projects may be evaluated.
+    fn open_if_cleared(&mut self, path: PathBuf, cleared: Result<EvaluationClearance, String>, context: &mut Context<'_, Self>) {
+        let clearance = match cleared {
             Ok(clearance) => clearance,
             Err(refusal) => {
                 StatusMessage::set(context, refusal);
@@ -260,13 +288,16 @@ impl SolutionService {
             }
         };
         let (access, origin) = (FileAccess::now(context), CommandDispatcher::origin(context));
-        if access.is_unrestricted() {
+        if access.is_unrestricted() && !clearance.has_to_look() {
             self.start(path, clearance, origin, context);
             return;
         }
         StatusMessage::set(context, opening_message(&path));
-        let checked_path = path.clone();
-        let check = context.background_spawn(async move { access.check_on_disk(&checked_path) });
+        let (checked_path, looking) = (path.clone(), clearance.clone());
+        let check = context.background_spawn(async move {
+            access.check_on_disk(&checked_path)?;
+            looking.still_holds().map_err(Evaluations::refusal_text)
+        });
         self.access_task = Some(context.spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
             let checked = check.await;
             let opened = service.update(task_context, |this, update_context| {
@@ -633,8 +664,31 @@ impl SolutionService {
         context.notify();
     }
 
-    /// Has the language host behind `client` read the project at `project` again, as `clearance` allows.
+    /// Has the language host behind `client` read the project at `project` again, as `clearance` allows. What an agent has written in another Rustide is looked
+    /// up in the background first, so that no host is started for it (MCPOPTIONS-067).
     fn evaluate(&mut self, project: &Path, client: &LanguageHostClient, clearance: EvaluationClearance, context: &mut Context<'_, Self>) {
+        if !clearance.has_to_look() {
+            self.start_reading(project, client, clearance, context);
+            return;
+        }
+        let looking = clearance.clone();
+        let look = context.background_spawn(async move { looking.still_holds() });
+        let (read_project, client) = (project.to_path_buf(), client.clone());
+        let task = context.spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
+            let looked = look.await;
+            let is_taken = service.update(task_context, |this, update_context| match looked {
+                Ok(()) => this.start_reading(&read_project, &client, clearance, update_context),
+                Err(_) => this.put_off_reading(&read_project, update_context),
+            });
+            if is_taken.is_err() {
+                tracing::debug!("a project was to be read again after its service was gone");
+            }
+        });
+        self.readings.insert(project.to_path_buf(), task);
+    }
+
+    /// Asks the language host behind `client` for the project at `project`, which `clearance` allows.
+    fn start_reading(&mut self, project: &Path, client: &LanguageHostClient, clearance: EvaluationClearance, context: &mut Context<'_, Self>) {
         let Some(folder) = self.session.as_ref().map(|session| session.solution().folder().to_path_buf()) else { return };
         let evaluation = client.evaluate_project(&folder, project, clearance.clone());
         let task = Self::follow_reading(project.to_path_buf(), evaluation, clearance, context);
@@ -645,7 +699,12 @@ impl SolutionService {
     /// has written meanwhile what the project is made from, it is dropped unread (MCPOPTIONS-066).
     fn follow_reading(project: PathBuf, evaluation: PendingEvaluation, clearance: EvaluationClearance, context: &mut Context<'_, Self>) -> Task<()> {
         context.spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
-            let outcome = evaluation.await.and_then(|found| clearance.still_holds().map(|()| found).map_err(WorkspaceError::from));
+            let mut outcome = evaluation.await;
+            if outcome.is_ok()
+                && let Err(refusal) = task_context.background_spawn(async move { clearance.still_holds() }).await
+            {
+                outcome = Err(refusal.into());
+            }
             let is_taken = service.update(task_context, |this, update_context| this.finish_reading(&project, outcome, update_context));
             if is_taken.is_err() {
                 tracing::debug!("a project was read again after its service was gone");
@@ -657,7 +716,7 @@ impl SolutionService {
     /// known yet has failed then.
     fn finish_reading(&mut self, project: &Path, outcome: Result<ProjectEvaluationOutcome, WorkspaceError>, context: &mut Context<'_, Self>) {
         self.readings.remove(project);
-        note_inputs(&Evaluations::gate(context), project, outcome.as_ref().ok());
+        note_inputs(project, outcome.as_ref().ok(), context);
         match outcome {
             Ok(evaluated @ ProjectEvaluationOutcome::Evaluated { .. }) => {
                 if let Some(session) = &mut self.session {
@@ -719,7 +778,7 @@ impl SolutionService {
                     self.session = Some(SolutionSession::new(solution));
                 }
                 SolutionLoadEvent::ProjectEvaluated { project_path, outcome } => {
-                    note_inputs(&Evaluations::gate(context), &project_path, Some(&outcome));
+                    note_inputs(&project_path, Some(&outcome), context);
                     if let Some(session) = &mut self.session {
                         session.apply_project_outcome(&project_path, outcome);
                     }
@@ -802,13 +861,15 @@ fn not_loaded_message(error: &WorkspaceError) -> String {
     format!("The solution could not be loaded: {error}")
 }
 
-/// Tells `gate` which files the evaluation of the project at `project` with `outcome` read. Without a result nobody knows them (MCPOPTIONS-061).
-fn note_inputs(gate: &EvaluationGate, project: &Path, outcome: Option<&ProjectEvaluationOutcome>) {
+/// Tells the gate which files the evaluation of the project at `project` with `outcome` read. Without a result nobody knows them (MCPOPTIONS-061). When it is
+/// known by that that no project reads what an agent has written, the note about it goes (MCPOPTIONS-067).
+fn note_inputs(project: &Path, outcome: Option<&ProjectEvaluationOutcome>, app: &mut App) {
     let inputs = match outcome {
         Some(ProjectEvaluationOutcome::Evaluated { project: evaluated }) => evaluated.input_files.as_ref(),
         Some(ProjectEvaluationOutcome::Failed { .. }) | None => None,
     };
-    gate.set_inputs(project, inputs.map(|files| files.iter().map(PathBuf::from).collect()));
+    Evaluations::gate(app).set_inputs(project, inputs.map(|files| files.iter().map(PathBuf::from).collect()));
+    Evaluations::settle_notes(app);
 }
 
 /// Returns what the status bar says while the solution at `path` is opened.
