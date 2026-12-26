@@ -11,6 +11,7 @@ mod closed_texts;
 mod code_formatting;
 mod coming_back;
 mod comparison_document;
+mod comparison_state;
 mod completion_list_view;
 mod corner_box;
 mod csharp_options;

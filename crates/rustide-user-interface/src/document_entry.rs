@@ -247,10 +247,9 @@ impl DocumentEntry {
     }
 
     /// Returns the document that Undo, Redo and Save act on while this one is active: the one whose text it shows ([`DocumentView::shown_document`]), or
-    /// itself. For an agent it is always this one.
+    /// itself. Whether an agent may change it is asked of that document ([`Self::check_access`]).
     pub(crate) fn changed_by_commands(&self, app: &App) -> Self {
-        let is_for_agent = matches!(CommandDispatcher::origin(app), CommandOrigin::Agent(_));
-        (self.shown_document)(app).filter(|_| !is_for_agent).unwrap_or_else(|| self.clone())
+        (self.shown_document)(app).unwrap_or_else(|| self.clone())
     }
 
     /// Returns the view.

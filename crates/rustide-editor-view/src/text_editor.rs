@@ -17,6 +17,7 @@ use crate::{
     code_formatting::register_code_formatting,
     comparison_document::register_comparisons,
     comparison_moving::register_moving,
+    comparison_state::register_comparison_state,
     comparison_upper_line::register_upper_line,
     completion_commands::register_completion_commands,
     completion_list_view::register_completion_preferences,
@@ -141,6 +142,7 @@ fn register_code_features(app: &mut App) -> Result<(), CommandError> {
     register_split_editor(app)?;
     register_comparisons(app)?;
     register_moving(app)?;
+    register_comparison_state(app)?;
     register_upper_line(app)?;
     register_editor_context_menu(app)?;
     register_symbol_navigation(app)?;

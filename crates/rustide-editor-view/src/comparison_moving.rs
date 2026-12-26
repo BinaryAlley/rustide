@@ -10,7 +10,7 @@ use rustide_user_interface::{CommandDispatcher, CommandHandler, StatusMessage};
 
 use crate::{
     ComparisonDocument,
-    comparison_document::{COMPARISON_KEY_CONTEXT, active_comparison, check_not_agent},
+    comparison_document::{COMPARISON_KEY_CONTEXT, active_comparison},
     editor_navigation::NavigationReport,
     editor_view::PlaceToShow,
 };
@@ -212,8 +212,9 @@ fn register(
     run: impl Fn(&ComparisonDocument, &CommandArguments, &mut Context<'_, ComparisonDocument>) -> Result<(), String> + 'static,
 ) -> Result<(), CommandError> {
     let handler: CommandHandler = Rc::new(move |arguments, run_app| {
-        check_not_agent(run_app)?;
-        active_comparison(run_app)?.update(run_app, |view, context| run(view, arguments, context))
+        let comparison = active_comparison(run_app)?;
+        comparison.read(run_app).check_open_to_asker(run_app)?;
+        comparison.update(run_app, |view, context| run(view, arguments, context))
     });
     CommandDispatcher::register(app, command, Some(handler))
 }

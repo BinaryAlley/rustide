@@ -219,8 +219,8 @@ pub trait DocumentView: Render + Focusable {
         Vec::new()
     }
 
-    /// Returns the document that the view shows a text of beside something else, as a comparison does, so that a person's Undo, Redo and Save act on that
-    /// document. A view that is the document itself, or shows none, keeps the default. Agents name the document instead.
+    /// Returns the document that the view shows a text of beside something else, as a comparison does, so that Undo, Redo and Save act on that document. A
+    /// view that is the document itself, or shows none, keeps the default.
     fn shown_document(&self, _app: &App) -> Option<DocumentEntry> {
         None
     }

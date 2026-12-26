@@ -15,14 +15,14 @@ use gpui::{
     AnyElement, App, AppContext as _, Bounds, Context, Div, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
     ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task, WeakEntity, Window, canvas, div, px,
 };
-use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandOrigin, CommandParameter, ParameterKind};
+use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandOrigin, CommandParameter, ParameterKind};
 use rustide_editor::{ComparedRows, DisplayRow, EditorModel, ZoomLevel};
 use rustide_platform::is_same_path;
 use rustide_text::{ComparedSide, LineEnding, TextComparison, TextEncoding, TextPosition, TextVersion, WhiteSpaceAtEnds};
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, CommandDispatcher, DocumentEntry, DocumentView, DocumentVisibility, DocumentWell, DocumentWellEvent, TextPart, TextSurfaceHandle, TooltipView,
-    active_document, main_document_well, open_document, pointer_capture, to_color, to_pixels,
+    ActiveTheme, CommandDispatcher, DocumentEntry, DocumentView, DocumentVisibility, DocumentWell, DocumentWellEvent, FileAccess, TextPart, TextSurfaceHandle,
+    TooltipView, active_document, main_document_well, open_document, pointer_capture, to_color, to_pixels,
 };
 use rustide_workspace::TextFile;
 use serde_json::{Value, json};
@@ -30,6 +30,7 @@ use serde_json::{Value, json};
 use crate::{
     EditorView,
     compared_editor::{ComparedRole, KeyboardSide},
+    comparison_access::{FollowedPaths, number_of_name},
     comparison_upper_line::render_failure,
     editor_navigation::NavigationReport,
     editor_view::PlaceToShow,
@@ -50,9 +51,6 @@ const MOVE_PARAMETERS: &[CommandParameter] = &[CommandParameter {
 /// The context in which the keys of comparisons are bound.
 pub(crate) const COMPARISON_KEY_CONTEXT: &str = "Comparison";
 
-/// What an agent is told that wants something of a comparison.
-const REFUSED_TO_AGENTS: &str = "Comparisons are not available to agents yet.";
-
 /// Both sides, the left one first.
 const SIDES: [ComparedSide; 2] = [ComparedSide::Left, ComparedSide::Right];
 
@@ -64,8 +62,10 @@ const SIDES: [ComparedSide; 2] = [ComparedSide::Left, ComparedSide::Right];
 /// the left of the file. The editor knows nothing about where the version is from.
 ///
 /// It gets in return: the right side is the open document itself, with its unsaved text, its steps to undo and its saving, and the differences follow each
-/// edit. When the same version of the file is compared already, that tab is shown. Agents are refused, and nothing of the texts is in the state that
-/// automation reads.
+/// edit. When the same version of the file is compared already, that tab is shown. An agent opens one only when the paths of
+/// both versions are in its folders (COMPARE-105). Here only the names are checked, because the user interface thread does not look at the disk. So whoever
+/// opens a comparison for an agent has asked [`rustide_user_interface::FileAccess::follow`] about both paths before, in the background, and opens it on
+/// behalf of the agent. The text at the right and the state `comparison.active` look again themselves.
 #[derive(Debug, Clone)]
 pub struct ComparisonWithFile {
     /// The file.
@@ -94,6 +94,12 @@ type SeenView = (f32, f32, Option<ZoomLevel>);
 
 /// The two editors of a comparison with what is above them.
 pub struct ComparisonDocument {
+    /// What the file was called in the version at the left.
+    pub(crate) earlier_path: PathBuf,
+    /// What the versions are called, the left one first.
+    pub(crate) versions: [SharedString; 2],
+    /// Where the paths of both versions lead, as far as somebody looked: what decides about agents.
+    pub(crate) followed: FollowedPaths,
     /// The identifier under which the document well keeps the tab.
     identifier: PathBuf,
     /// The title without the star.
@@ -106,7 +112,7 @@ pub struct ComparisonDocument {
     /// What is at the right: the document, or nothing.
     right_text: RightText,
     /// The line ending of the earlier text, unless it has a single line.
-    earlier_line_ending: Option<LineEnding>,
+    pub(crate) earlier_line_ending: Option<LineEnding>,
     /// Whether the left text is a new one whose differences are not known, so that the rows known until now do not fit it.
     is_left_text_new: bool,
     /// The editors, the left one first.
@@ -142,7 +148,7 @@ impl ComparisonWithFile {
     ///
     /// # Errors
     ///
-    /// Returns why it was not opened: an agent wants it, or there is no main window.
+    /// Returns why it was not opened: an agent wants it that may not use one of the files, or there is no main window.
     pub fn open(self, app: &mut App) -> Result<(), String> {
         let version = self.earlier_version.clone();
         self.open_kept_as(&version, app).map(drop)
@@ -150,13 +156,13 @@ impl ComparisonWithFile {
 
     /// Shows the comparison in a tab, or in the tab that shows the comparison of this file with what `earlier` names, such as the last commit, whichever
     /// that is. The one that is there takes the earlier version over (COMPARE-051). Returns the comparison, so that whoever has the versions can hand in
-    /// another one later.
+    /// another one later. The tab is not kept under the name itself but under a number for it, because agents can read that (COMPARE-105).
     ///
     /// # Errors
     ///
     /// Returns what [`Self::open`] returns.
     pub fn open_kept_as(self, earlier: &str, app: &mut App) -> Result<WeakEntity<ComparisonDocument>, String> {
-        let identifier = PathBuf::from(format!("comparison:{earlier}:{}", self.file.display()));
+        let identifier = PathBuf::from(format!("comparison:{}:{}", number_of_name(earlier, app), self.file.display()));
         self.open_in_tab(identifier, RightText::File, app)
     }
 
@@ -166,13 +172,15 @@ impl ComparisonWithFile {
     ///
     /// Returns what [`Self::open`] returns.
     pub fn open_deleted(self, earlier: &str, app: &mut App) -> Result<WeakEntity<ComparisonDocument>, String> {
-        let identifier = PathBuf::from(format!("comparison:{earlier}:deleted:{}", self.file.display()));
+        let identifier = PathBuf::from(format!("comparison:{}:deleted:{}", number_of_name(earlier, app), self.file.display()));
         self.open_in_tab(identifier, RightText::Missing, app)
     }
 
     /// Shows the comparison in the tab kept as `identifier`.
     fn open_in_tab(self, identifier: PathBuf, right: RightText, app: &mut App) -> Result<WeakEntity<ComparisonDocument>, String> {
-        check_not_agent(app)?;
+        let access = FileAccess::now(app);
+        access.check(&self.earlier_path, None)?;
+        access.check(&self.file, None)?;
         let well = main_document_well(app).ok_or_else(|| "There is no window to show a comparison in.".to_owned())?;
         let shown = well.read(app).find(&identifier).and_then(|entry| entry.view().clone().downcast::<ComparisonDocument>().ok());
         if let Some(view) = shown {
@@ -224,7 +232,10 @@ impl ComparisonDocument {
         let mut view = Self {
             identifier,
             title: format!("Diff - {}", file_name(&file)).into(),
+            versions: [earlier_version.clone(), version.clone()],
+            followed: FollowedPaths::default(),
             names: [name_of(&earlier_path, &earlier_version), name_of(&file, &version)],
+            earlier_path,
             is_unsaved: document.read(context).is_dirty(),
             document,
             right_text,
@@ -243,12 +254,13 @@ impl ComparisonDocument {
             area: Rc::default(),
             _subscriptions: subscriptions,
         };
+        view.follow_paths(context);
         view.compare(context);
         view
     }
 
     /// Returns whether the text at the right is that of a document, because the file exists.
-    const fn has_document(&self) -> bool {
+    pub(crate) const fn has_document(&self) -> bool {
         matches!(self.right_text, RightText::File)
     }
 
@@ -275,6 +287,10 @@ impl ComparisonDocument {
         let ComparisonWithFile { earlier_path, earlier_version, earlier_text, .. } = comparison;
         let [left_name, _] = &mut self.names;
         *left_name = name_of(&earlier_path, &earlier_version);
+        let [left_version, _] = &mut self.versions;
+        *left_version = earlier_version;
+        self.earlier_path = earlier_path;
+        self.follow_paths(context);
         context.notify();
         let left = self.editor(ComparedSide::Left).clone();
         self.earlier_line_ending = LineEnding::detect(&earlier_text.text);
@@ -371,6 +387,10 @@ impl ComparisonDocument {
     /// Takes in whether the document has unsaved changes. One that has gets a tab of its own, so that everything that asks about unsaved changes, saves or
     /// recovers them finds it there (COMPARE-049).
     fn follow_document(&mut self, context: &mut Context<'_, Self>) {
+        if !self.followed.are_of(&self.paths(context)) {
+            // The document has another file since.
+            self.follow_paths(context);
+        }
         let is_unsaved = self.document.read(context).is_dirty();
         if is_unsaved == self.is_unsaved {
             return;
@@ -632,29 +652,21 @@ impl ComparisonDocument {
     }
 }
 
-/// Checks that a person wants something of a comparison, and not an agent.
-///
-/// # Errors
-///
-/// Returns what the agent is told.
-pub(crate) fn check_not_agent(app: &App) -> Result<(), String> {
-    if matches!(CommandDispatcher::origin(app), CommandOrigin::Agent(_)) { Err(REFUSED_TO_AGENTS.to_owned()) } else { Ok(()) }
-}
-
 /// Registers the command that moves the line between two compared texts.
 ///
 /// # Errors
 ///
 /// Returns [`CommandError::DuplicateId`] when it is already registered.
 pub(crate) fn register_comparisons(app: &mut App) -> Result<(), CommandError> {
-    let command = Command::new(MOVE_COMPARISON_DIVIDER, "Move Comparison Divider").with_parameters(MOVE_PARAMETERS);
+    let command = Command::new(MOVE_COMPARISON_DIVIDER, "Move Comparison Divider").with_parameters(MOVE_PARAMETERS).with_agent_access(AgentAccess::Harmless);
     CommandDispatcher::set_enablement(app, MOVE_COMPARISON_DIVIDER, Rc::new(|enabled_app| active_comparison(enabled_app).is_ok()));
     let run = Rc::new(|arguments: &CommandArguments, run_app: &mut App| {
-        check_not_agent(run_app)?;
+        let comparison = active_comparison(run_app)?;
+        comparison.read(run_app).check_open_to_asker(run_app)?;
         let text = arguments.get("share").ok_or_else(|| "The argument share is missing.".to_owned())?;
         let share = text.trim().parse::<f32>().ok().filter(|share| *share > 0.0 && *share < 1.0);
         let share = share.ok_or_else(|| format!("The share of the left text is a number above 0 and below 1, such as 0.5, not \"{text}\"."))?;
-        active_comparison(run_app)?.update(run_app, |view, context| view.move_divider(share, context));
+        comparison.update(run_app, |view, context| view.move_divider(share, context));
         Ok(())
     });
     CommandDispatcher::register(app, command, Some(run))
@@ -689,7 +701,7 @@ fn name_of(path: &Path, version: &str) -> (SharedString, SharedString) {
 }
 
 /// Returns what `side` is called in the state.
-const fn side_name(side: ComparedSide) -> &'static str {
+pub(crate) const fn side_name(side: ComparedSide) -> &'static str {
     match side {
         ComparedSide::Left => "left",
         ComparedSide::Right => "right",
@@ -697,7 +709,7 @@ const fn side_name(side: ComparedSide) -> &'static str {
 }
 
 /// Returns the name of the file at `path`.
-fn file_name(path: &Path) -> String {
+pub(crate) fn file_name(path: &Path) -> String {
     path.file_name().map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned())
 }
 
@@ -774,7 +786,8 @@ impl DocumentView for ComparisonDocument {
     }
 
     fn text_parts(&self, app: &App) -> Vec<TextPart> {
-        if check_not_agent(app).is_err() {
+        // Searching a comparison stays closed to agents until it is decided what they may learn from it.
+        if matches!(CommandDispatcher::origin(app), CommandOrigin::Agent(_)) {
             return Vec::new();
         }
         let with_keyboard = self.keyboard_side();

@@ -6,9 +6,10 @@ use std::{path::Path, rc::Rc};
 use gpui::{App, Entity};
 use rustide_commands::{AgentAccess, Command, CommandError, CommandId, CommandParameter, ParameterKind, PermissionNeed};
 use rustide_editor::EditorModel;
+use rustide_text::ComparedSide;
 use rustide_user_interface::{CommandDispatcher, CommandEnablement, CommandHandler, DocumentEntry, READ_THE_CLIPBOARD, active_document, open_document};
 
-use crate::{ComparisonDocument, EditorView, comparison_document::check_not_agent, embedded_editor::editor_with_keyboard, focused_commands::FocusedAction};
+use crate::{ComparisonDocument, EditorView, embedded_editor::editor_with_keyboard, focused_commands::FocusedAction};
 
 /// The key context of the editor: its commands' shortcuts work only while an editor holds the focus.
 pub(crate) const KEY_CONTEXT: &str = "Editor";
@@ -511,11 +512,14 @@ pub(crate) fn document_editor(path: Option<&str>, app: &App) -> Result<Entity<Ed
 ///
 /// # Errors
 ///
-/// Returns why there is none: another editor shows the document, or an agent wants something of a comparison.
+/// Returns why there is none: another editor shows the document, or the earlier text of a comparison has the keyboard, which is closed to the agent that wants
+/// this (COMPARE-105). The text at the right is the document, whose own rules hold wherever it is shown.
 pub(crate) fn editor_in_use(entry: &DocumentEntry, app: &App) -> Result<Entity<EditorView>, String> {
     let Ok(comparison) = entry.view().clone().downcast::<ComparisonDocument>() else { return editor_of(entry) };
-    check_not_agent(app)?;
     let shown = comparison.read(app);
+    if shown.keyboard_side() == ComparedSide::Left {
+        shown.check_open_to_asker(app)?;
+    }
     Ok(shown.editor(shown.keyboard_side()).clone())
 }
 
