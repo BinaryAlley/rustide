@@ -90,7 +90,7 @@ impl AdditionRun {
     fn restore_packages(&mut self, added: String, app: &mut App) -> String {
         let mut refused = None;
         self.restore_refusal = restore_packages_after_change(app, |reason, _| {
-            refused = Some(format!("{added} Its packages may be missing until the next build, because they were not restored now. {reason}"));
+            refused = Some(format!("{added} Its packages were not restored, and without them the next build can fail. {reason}"));
         });
         if self.restore_refusal.is_none() || refused.is_some() {
             // While packages are restored the bar beside the text says so, and the text goes on saying what was done (NEWPROJ-067).

@@ -292,9 +292,8 @@ of this project). Labels in quotes are the observed ones. The examples use a sol
 - **NEWPROJ-062** (stage 1) — **Restoring the packages** (decision, 2026-12-26). A new solution is restored as after opening it (RESTORE-041). After adding a project to the open
   solution the packages are restored with the one call of RESTORE-045: for a person at once, for an agent only when it has Run Programs (BUILDBASE-054), and
   not when the solution has gone meanwhile (NEWPROJ-075). When nothing may be restored, the project is there without them and the addition has succeeded all the
-  same. `new-project.additions` then says why as `restoreRefusal`. After an addition of a person the status bar says it too, and that the packages may be missing
-  until the next build; after one of an agent it does not. For a project outside the agent's folders (NEWPROJ-073) the agent reads "The packages were not
-  restored." in the place of the reason.
+  same. `new-project.additions` then says why as `restoreRefusal`. After an addition of a person the status bar says it too, and that the next build can fail without them; after one of an agent it does not.
+  For a project outside the agent's folders (NEWPROJ-073) the agent reads "The packages were not restored." in the place of the reason.
 
 ## Measurements
 
