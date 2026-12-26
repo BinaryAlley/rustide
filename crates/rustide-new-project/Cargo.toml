@@ -1,6 +1,6 @@
 [package]
 name = "rustide-new-project"
-description = "Getting projects into the open solution: File > Add > Existing Project, with its command for AI agents and its state."
+description = "Getting projects into solutions: creating one, and adding one that exists, with their commands for AI agents and their states."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,7 +11,9 @@ autotests = false
 [dependencies]
 async-channel.workspace = true
 gpui.workspace = true
+parking_lot.workspace = true
 rustide-commands.workspace = true
+rustide-host-protocol.workspace = true
 rustide-platform.workspace = true
 rustide-text.workspace = true
 rustide-user-interface.workspace = true
@@ -24,7 +26,6 @@ tracing.workspace = true
 gpui = { workspace = true, features = ["test-support"] }
 rustide-debug-adapter.workspace = true
 rustide-editor-view.workspace = true
-rustide-host-protocol.workspace = true
 rustide-theme.workspace = true
 rustide-user-interface = { workspace = true, features = ["fixtures"] }
 rustide-workspace = { workspace = true, features = ["fixtures"] }

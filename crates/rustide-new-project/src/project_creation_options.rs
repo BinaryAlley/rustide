@@ -15,7 +15,6 @@ pub(crate) type ProjectHostConnector = Arc<dyn Fn() -> Result<HostConnection, Wo
 #[derive(Clone)]
 pub struct ProjectCreationOptions {
     /// What starts the process of one request.
-    #[expect(dead_code, reason = "the commands that start a host come with NEWPROJ-089, and only their signature is here")]
     pub(crate) connect: ProjectHostConnector,
     /// The folder of Rustide's for what is remembered about the kinds (NEWPROJ-081).
     pub(crate) cache_folder: PathBuf,
@@ -48,6 +47,11 @@ impl ProjectCreationOptions {
     pub fn with_end_limit(mut self, limit: Duration) -> Self {
         self.end_limit = limit;
         self
+    }
+
+    /// Returns the folder with the user's kinds as a request names it, or nothing when the request `is_for_agent` (NEWPROJ-097).
+    pub(crate) fn user_settings_folder_for(&self, is_for_agent: bool) -> Option<String> {
+        self.user_settings_folder.as_ref().filter(|_| !is_for_agent).map(|folder| folder.to_string_lossy().into_owned())
     }
 }
 

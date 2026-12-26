@@ -1,0 +1,170 @@
+//! Integration tests for what the tests of the commands leave out: solution folders, the documents, and what an agent reads of the host's reasons
+//! (specs/shell/new-project.md, NEWPROJ-043, NEWPROJ-044, NEWPROJ-098 to NEWPROJ-100).
+
+use std::{collections::BTreeSet, fs, path::Path};
+
+use rustide_commands::CommandOrigin;
+use rustide_host_protocol::{CreateProjectOutcome, CreationRefusal, LeftOutStep, MissingOffer};
+use serde_json::{Value, json};
+
+use crate::{
+    creation_shell::{ADD_NEW, CREATIONS, CreationShell, KINDS, NEW, last_of, write_file},
+    new_project_shell::{ADD_EXISTING, SOLUTION, failure, succeeded},
+};
+
+/// The name of a place that no agent may read of.
+const SECRET: &str = "Zanzibar";
+
+/// Covers NEWPROJ-043 and NEWPROJ-044: the project goes into the named solution folder or into the solution itself, only that line is new, and the open
+/// document stays open beside the code file of the project.
+#[test]
+fn add_new_project_when_it_is_created_should_only_add_a_line_and_a_document() {
+    for (folder, line) in [("", "\n  <Project Path=\"New/Gate/Gate.csproj\" />"), ("Tools", "\n    <Project Path=\"New/Gate/Gate.csproj\" />")] {
+        // Arrange
+        let creation = CreationShell::new().expect("the shell can be set up");
+        // The solution is read again with this, and then has the solution folder that the shell has written into its file.
+        creation.shell.run(ADD_EXISTING, &[("path", "Library/Library.csproj")]);
+        let old = creation.shell.files.write("Shop/App/Old.cs", "class Old;");
+        creation.shell.run("file.open-file", &[("path", &old.to_string_lossy())]);
+
+        // Act
+        let pairs = [("kind", "console"), ("name", "Gate"), ("location", "New"), ("folder", folder)];
+        creation.begin(false, ADD_NEW, &pairs).expect("the creation starts");
+        creation.creating_host().expect("the host is asked to create").create();
+        let ended = creation.ended();
+
+        // Assert
+        let text = creation.shell.solution_text();
+        assert_eq!(ended["result"], succeeded(), "case: {folder:?}: {ended}");
+        assert!(text.contains(line) && text.contains("<!-- kept -->") && text.contains("App/App.csproj"), "case: {folder:?}: {text}");
+        let documents: BTreeSet<String> = creation.documents().into_iter().collect();
+        assert_eq!(documents, BTreeSet::from(["Old.cs".to_owned(), "Program.cs".to_owned()]), "case: {folder:?}");
+    }
+}
+
+/// Covers NEWPROJ-046, NEWPROJ-057 and NEWPROJ-100: no state that an agent reads names a place that only the host has named.
+#[test]
+fn creations_when_the_host_names_a_place_outside_should_have_it_in_no_state_of_an_agent() {
+    let path = || format!("C:/{SECRET}/a.cs");
+    let not_offered = CreationRefusal::NotOffered {
+        missing: MissingOffer::Framework,
+        name: "net99.0".to_owned(),
+        sdk_version: "11.0.101".to_owned(),
+        global_json_path: Some(path()),
+    };
+    let refused = |reason| CreateProjectOutcome::Refused { reason };
+    let outcomes = [
+        CreateProjectOutcome::Failed { message: path() },
+        refused(CreationRefusal::NoSdk { requested_version: Some("99.0.100".to_owned()), global_json_path: Some(path()) }),
+        refused(not_offered),
+        refused(CreationRefusal::OutsideFolder { path: path() }),
+        refused(CreationRefusal::AlreadyExists { path: path() }),
+    ];
+    for (number, outcome) in outcomes.into_iter().enumerate() {
+        // Arrange
+        let creation = CreationShell::new().expect("the shell can be set up");
+        creation.begin_gate(true, true).expect("the creation starts");
+        let mut host = creation.creating_host().expect("the host is asked to create");
+
+        // Act
+        host.respond(outcome);
+        drop(host);
+        let by_a_person = creation.ended();
+
+        // Assert
+        assert!(by_a_person["message"].as_str().unwrap_or_default().contains(SECRET), "case: {number}: {by_a_person}");
+        for state in [CREATIONS, KINDS, "shell.status-bar", "shell.question"] {
+            let read = creation.shell.state_for_an_agent(state).to_string();
+            assert!(!read.contains(SECRET), "case: {number}: {state}: {read}");
+        }
+    }
+}
+
+/// Covers NEWPROJ-094 and NEWPROJ-095: once the solution file has the projects, the creation has succeeded, also when the new solution was not opened because
+/// somebody changed something meanwhile and chose Cancel. The message says so, an agent reads none of the reason, and nothing is taken away.
+#[test]
+fn new_project_when_the_new_solution_is_not_opened_should_succeed_and_say_so() {
+    // Arrange
+    let creation = CreationShell::new().expect("the shell can be set up");
+    creation.begin_gate(false, true).expect("the creation starts");
+    let mut host = creation.creating_host().expect("the host is asked to create");
+    creation.shell.change_solution_file(Ok(SOLUTION));
+
+    // Act
+    host.create();
+    let question = creation.wait_for_question();
+    creation.answer(CommandOrigin::User, "cancel");
+    let ended = creation.ended();
+
+    // Assert
+    let by_an_agent = last_of(&creation.shell.state_for_an_agent(CREATIONS));
+    let messages = [&ended, &by_an_agent].map(|state| state["message"].as_str().unwrap_or_default().to_owned());
+    assert!(question.is_some(), "what is unsaved is asked about before anything closes");
+    assert_eq!((&ended["result"], creation.open_solution()), (&succeeded(), Some(creation.shell.files.solution_path())), "{ended}");
+    assert!(messages[0].contains("not opened") && !messages[1].contains("Cancel") && messages[1].contains("Not everything"), "{messages:?}");
+    assert!(fs::read_to_string(creation.shell.files.path("Shop/New/River/River.slnx")).unwrap_or_default().contains("Gate/Gate.csproj"));
+}
+
+/// Covers NEWPROJ-095: when the solution file of the host cannot be read, the creation has failed, and everything of it goes again.
+#[test]
+fn new_project_when_the_new_solution_file_is_broken_should_take_everything_away() {
+    // Arrange
+    let creation = CreationShell::new().expect("the shell can be set up");
+    creation.begin_gate(false, true).expect("the creation starts");
+    let mut host = creation.creating_host().expect("the host is asked to create");
+
+    // Act
+    host.plan_honestly();
+    host.write();
+    write_file(&host.solution_file().expect("a solution was asked for"), "this is no solution");
+    let outcome = host.created(Vec::new());
+    host.respond(outcome);
+    drop(host);
+    let ended = creation.ended();
+
+    // Assert
+    assert_eq!((&ended["result"], &ended["keptFileCount"]), (&json!("failed"), &json!(0)), "{ended}");
+    assert!(!Path::new(&creation.path("Shop/New")).exists() && creation.is_untouched());
+}
+
+/// Covers NEWPROJ-055 and NEWPROJ-089: without parameters a person hears that there is no dialog yet, and an agent which parameter is missing.
+#[test]
+fn new_project_when_nothing_is_given_should_not_look_as_if_it_worked() {
+    // Arrange
+    let creation = CreationShell::new().expect("the shell can be set up");
+
+    for id in [NEW, ADD_NEW] {
+        // Act
+        let [by_a_person, by_an_agent] = [false, true].map(|is_an_agents| failure(&creation.run(is_an_agents, id, &[])).to_owned());
+
+        // Assert
+        assert!(by_a_person.contains("no dialog"), "case: {id}: {by_a_person}");
+        assert!(by_an_agent.contains("kind"), "case: {id}: {by_an_agent}");
+        assert_eq!(creation.last_creation(), Value::Null, "case: {id}");
+    }
+}
+
+/// Covers NEWPROJ-060 and NEWPROJ-097: a person's creation in the agent's folder keeps the kind and its steps from the agent, and the agent's own does not.
+#[test]
+fn creations_when_a_step_was_left_out_should_tell_an_agent_only_about_its_own() {
+    for is_an_agents in [false, true] {
+        // Arrange
+        let creation = CreationShell::new().expect("the shell can be set up");
+        creation.begin_gate(is_an_agents, false).expect("the creation starts");
+        let mut host = creation.creating_host().expect("the host is asked to create");
+
+        // Act
+        host.plan_honestly();
+        host.write();
+        let outcome = host.created(vec![LeftOutStep { description: Some("Runs setup.cmd".to_owned()), instructions: None }]);
+        host.respond(outcome);
+        drop(host);
+        let ended = creation.ended();
+
+        // Assert
+        let read = last_of(&creation.shell.state_for_an_agent(CREATIONS));
+        assert_eq!(ended["result"], succeeded(), "case: an agent's: {is_an_agents}: {ended}");
+        assert_eq!(read["leftOutSteps"].as_array().map(Vec::len), Some(usize::from(is_an_agents)), "case: an agent's: {is_an_agents}: {read}");
+        assert_eq!(read["kind"].is_null(), !is_an_agents, "case: an agent's: {is_an_agents}: {read}");
+    }
+}

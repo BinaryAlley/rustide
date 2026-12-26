@@ -1,17 +1,21 @@
 //! The [`WantedProject`] type.
 
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    slice,
+};
 
 use gpui::App;
 use rustide_platform::normalize_lexically;
 use rustide_text::EncodingDetection;
 use rustide_user_interface::{FileAccess, StatusMessage, WaitingAccess};
-use rustide_workspace::{AddedProject, ProjectAdditionError, ProjectConfigurations, SolutionFile, SolutionSaves, TextFile, TextFileError};
+use rustide_workspace::{AddedProject, ProjectAdditionError, ProjectConfigurations, SolutionFile, SolutionSaves, TextFile};
 
-use crate::{addition_log::AdditionResult, error::AdditionProblem};
-
-/// How often the solution file is read again when another program changes it while the project is written into it (OUTSIDE-076).
-const MOST_ATTEMPTS: usize = 5;
+use crate::{
+    addition_log::AdditionResult,
+    error::AdditionProblem,
+    solution_writing::{name_of, not_changed, write_projects},
+};
 
 /// A project that somebody wants in the open solution. Its functions read and write the disk, so they belong on a background thread. Each asks the disk again
 /// whether the one behind it may use the files, since a name inside an agent's folders can lead out of them (NEWPROJ-056).
@@ -42,7 +46,7 @@ impl WantedProject {
 
     /// Returns the name of the project.
     pub(crate) fn name(&self) -> String {
-        self.path.file_stem().unwrap_or(self.path.as_os_str()).to_string_lossy().into_owned()
+        name_of(&self.path)
     }
 
     /// Shows `text`, which can name the project and the solution file, in the status bar. An agent that may not use one of them reads the sentence of `result`
@@ -87,41 +91,18 @@ impl WantedProject {
         }
         let configurations = ProjectConfigurations::read(&self.path);
         let added = AddedProject { path: self.path.clone(), solution_folder: self.solution_folder.clone(), configurations };
-        let solution = TextFile::read_as(&self.solution, detection).map_err(|error| self.not_changed(&error))?;
+        let solution = TextFile::read_as(&self.solution, detection).map_err(|error| not_changed(&self.solution, slice::from_ref(&added), &error))?;
         added.add_to(&self.solution, &solution.text)?;
         Ok(added)
     }
 
-    /// Writes `added` into the solution file as `saves` do it, and returns the solution as it is then. What another program writes into the file meanwhile
-    /// stays: then the project is added to that (FILEOP-095). `access` says what may still be done at that moment: the user can have switched something off, or
-    /// closed a folder, since the work was handed over (NEWPROJ-069).
+    /// Writes `added` into the solution file, as [`write_projects`] does it.
     ///
     /// # Errors
     ///
-    /// Returns why that is not possible. The file is as it was then.
-    pub(crate) fn write(&self, added: &AddedProject, access: &WaitingAccess, saves: &SolutionSaves) -> Result<SolutionFile, AdditionProblem> {
-        // The place that was checked is written, and not its name, which could lead elsewhere by now.
-        let place = access.place_to_write(&self.solution).map_err(AdditionProblem::Failed)?;
-        self.check_on_disk(&access.files())?;
-        let mut attempts = 1..=MOST_ATTEMPTS;
-        loop {
-            attempts.next();
-            let before = TextFile::read_as(&place, saves.detection()).map_err(|error| self.not_changed(&error))?.text;
-            let edited = added.add_to(&self.solution, &before)?;
-            access.check_place(&place, false).map_err(AdditionProblem::Failed)?;
-            match saves.replace_text(&place, &before, &edited) {
-                Ok(()) => break,
-                Err(TextFileError::Changed { .. }) if !attempts.is_empty() => {}
-                Err(error) => return Err(self.not_changed(&error)),
-            }
-        }
-        SolutionFile::read(&self.solution)
-            .map_err(|error| AdditionProblem::Failed(format!("The solution file was changed, but cannot be read any more: {error}")))
-    }
-
-    /// Returns that the solution file could not be changed because of `error`.
-    fn not_changed(&self, error: &TextFileError) -> AdditionProblem {
-        AdditionProblem::Failed(format!("{} was not added, because {} could not be changed: {}", self.name(), self.solution.display(), error.reason()))
+    /// Returns what [`write_projects`] returns.
+    pub(crate) fn write(&self, added: AddedProject, access: &WaitingAccess, saves: &SolutionSaves) -> Result<SolutionFile, AdditionProblem> {
+        write_projects(&self.solution, &[added], access, saves)
     }
 }
 

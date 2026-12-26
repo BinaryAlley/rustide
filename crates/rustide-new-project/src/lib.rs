@@ -1,15 +1,33 @@
-//! Getting projects into the open solution: File > Add > Existing Project, with its command for AI agents and its state.
+//! Getting projects into solutions: creating one with a new solution or for the open one, and File > Add > Existing Project, with their commands for AI agents
+//! and their states.
 //!
-//! The behavior is specified in `specs/shell/new-project.md`. The text of the solution file is changed by [`rustide_workspace::AddedProject`]; this crate says
-//! when that may happen and for whom, asks about unsaved edits, and brings the project into the open solution.
+//! The behavior is specified in `specs/shell/new-project.md`. The files of a new project are written by a language host of its own; this crate says when that
+//! may happen and for whom, asks about unsaved work, takes away what a creation leaves that breaks off, and brings the project into its solution. The text of
+//! the solution file is changed by [`rustide_workspace::AddedProject`].
 
 mod addition_log;
 mod addition_run;
+mod creation_ground;
+mod creation_log;
+mod creation_run;
 mod error;
+mod followed_creation;
+mod host_sentence;
+mod kind_listings;
+mod kind_request;
+mod kind_state;
 mod new_project;
+mod open_solution_work;
+mod plain_folder;
 mod project_additions;
 mod project_creation;
 mod project_creation_options;
+mod project_creations;
+mod project_host;
+mod project_work;
+mod solution_writing;
+mod stop_signal;
+mod wanted_creation;
 mod wanted_project;
 
 pub use new_project::register_new_project;

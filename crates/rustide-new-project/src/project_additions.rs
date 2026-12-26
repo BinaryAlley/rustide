@@ -4,13 +4,16 @@ use std::{fmt, path::PathBuf, rc::Rc};
 
 use gpui::{App, AsyncApp, Entity};
 use rustide_commands::{CommandArguments, CommandOrigin};
-use rustide_user_interface::{CommandDispatcher, DebugService, FileAccess, SolutionBuilds, SolutionService};
+use rustide_user_interface::{CommandDispatcher, FileAccess, SolutionService};
 use serde_json::Value;
 
 use crate::{
     addition_log::{AdditionLog, AdditionResult},
-    addition_run::{AdditionRun, DEBUGGING},
+    addition_run::AdditionRun,
     error::AdditionProblem,
+    open_solution_work::OpenSolutionWork,
+    project_work::{ADDING, ProjectWork},
+    stop_signal::StopSignal,
     wanted_project::WantedProject,
 };
 
@@ -19,12 +22,6 @@ pub type ProjectTaker = Box<dyn FnOnce(PathBuf, &mut App) -> Result<(), String>>
 
 /// Lets a person choose a file and gives it to the taker; nothing happens when none is chosen. The application hands in the dialog of the operating system.
 pub type ProjectPicker = Rc<dyn Fn(&mut App, ProjectTaker)>;
-
-/// The name under which builds are held off while a project is being added.
-const HOLDER: &str = "new-project";
-
-/// Why no build starts while a project is being added (NEWPROJ-066).
-const HOLD_REASON: &str = "A project is being added to the solution.";
 
 /// Adds projects that are on the disk already to the open solution, one at a time (NEWPROJ-050 to NEWPROJ-068).
 pub(crate) struct ProjectAdditions {
@@ -54,18 +51,13 @@ impl ProjectAdditions {
     ///
     /// Returns why not.
     pub(crate) fn check_can_add(&self, app: &App) -> Result<(), String> {
-        let reason = if self.solution.read(app).session().is_none() {
-            "No solution is open."
-        } else if self.log.is_running() {
-            "Another project is being added to the solution."
-        } else if SolutionBuilds::is_running(app) {
-            "The solution is being built. A project can be added when the build has ended."
-        } else if DebugService::can_stop(app) {
-            DEBUGGING
-        } else {
-            return Ok(());
-        };
-        Err(reason.to_owned())
+        if self.solution.read(app).session().is_none() {
+            return Err("No solution is open.".to_owned());
+        }
+        if self.log.is_running() {
+            return Err(ADDING.to_owned());
+        }
+        ProjectWork::check_can_begin(app)
     }
 
     /// Returns the last additions as state for whoever has `access`.
@@ -123,7 +115,7 @@ impl ProjectAdditions {
         wanted.check_names(&FileAccess::now(app))?;
         let message = format!("Adding {} to the solution...", wanted.name());
         wanted.tell(message.clone(), AdditionResult::Running, app);
-        SolutionBuilds::hold(app, HOLDER, HOLD_REASON);
+        ProjectWork::Adding.begin(app);
         let number = additions.update(app, |adding, context| {
             context.notify();
             let number = adding.log.start(wanted.path.clone(), message);
@@ -131,14 +123,26 @@ impl ProjectAdditions {
             number
         });
         let closing_count = service.read(app).closing_count();
-        let mut run = AdditionRun { service, closing_count, wanted, origin: CommandDispatcher::origin(app), restore_refusal: None };
+        let work = OpenSolutionWork {
+            service,
+            closing_count,
+            solution: wanted.solution.clone(),
+            places: vec![wanted.path.clone(), wanted.solution.clone()],
+            project: wanted.name(),
+            title: "Add Existing Project",
+            origin: CommandDispatcher::origin(app),
+            stop: StopSignal::new(),
+        };
+        let watching = work.watch(app);
+        let mut run = AdditionRun { wanted, work, restore_refusal: None };
         let (additions, folder) = (additions.clone(), folder.map(str::to_owned));
         app.spawn(async move |task_app: &mut AsyncApp| {
             let outcome = run.carry_out(task_app).await;
+            drop(watching);
             task_app.update(|end_app| {
                 Self::end(&additions, &run, &outcome, end_app);
                 if is_chosen && matches!(outcome, Err(AdditionProblem::Refused(_))) {
-                    CommandDispatcher::run_for(end_app, run.origin, |origin_app| Self::pick(&additions, folder.as_deref(), origin_app));
+                    CommandDispatcher::run_for(end_app, run.work.origin, |origin_app| Self::pick(&additions, folder.as_deref(), origin_app));
                 }
             });
         })
@@ -149,7 +153,7 @@ impl ProjectAdditions {
     /// Records the `outcome` of `run`. Why it failed is said in the status bar, unless the solution was closed, which nobody wants to read of any more. A
     /// success was said there already.
     fn end(additions: &Entity<Self>, run: &AdditionRun, outcome: &Result<String, AdditionProblem>, app: &mut App) {
-        SolutionBuilds::release(app, HOLDER);
+        ProjectWork::end(app);
         additions.update(app, |adding, context| {
             adding.log.finish(outcome);
             if let Some(refusal) = &run.restore_refusal {
@@ -158,7 +162,7 @@ impl ProjectAdditions {
             context.notify();
         });
         if let Err(problem) = outcome
-            && run.is_solution_open(app)
+            && run.work.is_solution_open(app)
         {
             run.wanted.tell(problem.to_string(), AdditionResult::of(outcome), app);
         }

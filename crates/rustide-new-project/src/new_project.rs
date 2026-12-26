@@ -9,10 +9,10 @@ use rustide_user_interface::{
     register_menu_group,
 };
 
-use crate::{ProjectPicker, addition_run::SAVE_SOLUTION_FILE, project_additions::ProjectAdditions};
+use crate::{ProjectPicker, open_solution_work::SAVE_SOLUTION_FILE, project_additions::ProjectAdditions};
 
-/// File > Add > New Project..., which is not implemented yet.
-const ADD_NEW_PROJECT: CommandId = CommandId::new("file.add-new-project");
+/// File > Add > New Project... It is not implemented until [`crate::register_project_creation`] has run.
+pub(crate) const ADD_NEW_PROJECT: CommandId = CommandId::new("file.add-new-project");
 
 /// File > Add > Existing Project... (NEWPROJ-050).
 const ADD_EXISTING_PROJECT: CommandId = CommandId::new("file.add-existing-project");
@@ -27,7 +27,7 @@ const ADDITIONS_STATE: &str = "new-project.additions";
 const ADD_MENU: &[&str] = &["File", "Add"];
 
 /// What an agent needs: loading a project runs what is in its file (ADR 0006).
-const AGENT_ACCESS: AgentAccess = AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&OPEN_SOLUTIONS)]);
+pub(crate) const AGENT_ACCESS: AgentAccess = AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&OPEN_SOLUTIONS)]);
 
 /// The input of [`ADD_EXISTING_PROJECT`].
 const PARAMETERS: &[CommandParameter] = &[

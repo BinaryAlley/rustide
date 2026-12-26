@@ -6,6 +6,7 @@ mod adding_projects;
 mod adding_reading;
 mod adding_with_picker;
 mod adding_with_unsaved_edits;
+mod creating_details;
 mod creating_for_agents;
 mod creating_projects;
 mod creating_reading;

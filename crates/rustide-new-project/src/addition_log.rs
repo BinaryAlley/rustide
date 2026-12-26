@@ -73,7 +73,7 @@ impl AdditionResult {
     }
 
     /// Returns the word for it in the state.
-    const fn word(self) -> &'static str {
+    pub(crate) const fn word(self) -> &'static str {
         match self {
             Self::Running => "running",
             Self::Succeeded => "succeeded",
