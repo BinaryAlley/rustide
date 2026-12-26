@@ -102,13 +102,16 @@ public sealed class LanguageWorkspaceChangedFilesTests : IDisposable
 
         // Act
         _workspace.ChangeSourceFiles([ShelfPath]);
-        IReadOnlyList<string> whileGone = [.. await IdsOfAsync("App/Use.cs", UseOfShelf), .. await IdsOfAsync("Second/Use.cs", UseOfShelf)];
+        IReadOnlyList<string> inAppWhileGone = await IdsOfAsync("App/Use.cs", UseOfShelf);
+        IReadOnlyList<string> inSecondWhileGone = await IdsOfAsync("Second/Use.cs", UseOfShelf);
         await AssertToldAsync(1);
         await WriteAsync(ShelfPath, ShelfText);
         _workspace.ChangeSourceFiles([ShelfPath]);
 
         // Assert
-        Assert.Equal([UnknownName, UnknownName], whileGone);
+        Assert.Equal([UnknownName], inAppWhileGone);
+        // `Second` has nothing else of `Models`, so there the namespace of the using directive is unknown too.
+        Assert.Equal([UnknownName, UnknownName], inSecondWhileGone);
         Assert.Empty(await IdsOfAsync("App/Use.cs", UseOfShelf));
         Assert.Empty(await IdsOfAsync("Second/Use.cs", UseOfShelf));
         await AssertToldAsync(2);
