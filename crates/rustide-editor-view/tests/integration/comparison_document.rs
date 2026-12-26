@@ -784,3 +784,22 @@ fn open_when_the_right_text_cannot_be_read_should_keep_the_keyboard() {
     assert!(window.debug_bounds("comparison.read-again-button").is_some(), "the way to read it again is drawn");
     assert!(window.update(|shown, _| right.is_focused(shown)), "the side has the keyboard");
 }
+
+/// Covers COMPARE-063: a text that was read is not read again, so that what was typed in it stays.
+#[test]
+fn read_again_when_the_text_was_read_should_keep_unsaved_changes() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    let (_, comparison) = compare(&fixture, EARLIER, NOW).expect("the comparison opens");
+    fixture.run("editor.insert-text", &[("text", "typed ")]);
+    let before = side(&fixture, &comparison, ComparedSide::Right).map(|(text, ..)| text);
+
+    // Act
+    let outcome = fixture.run("comparison.read-again", &[]);
+
+    // Assert
+    fixture.wait_for_structure();
+    assert_ne!(outcome, CommandOutcome::Completed);
+    assert!(before.as_ref().is_ok_and(|text| text.contains("typed ")), "{before:?}");
+    assert_eq!(side(&fixture, &comparison, ComparedSide::Right).map(|(text, ..)| text), before);
+}

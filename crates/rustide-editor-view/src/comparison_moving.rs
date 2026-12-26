@@ -190,10 +190,7 @@ pub(crate) fn register_moving(app: &mut App) -> Result<(), CommandError> {
     let switch = in_comparison(Command::new(SWITCH_SIDE, "Switch Between the Compared Texts").with_shortcut("Ctrl+\\, Ctrl+Tab"));
     register(app, switch, |view, _, context| view.switch_side(context))?;
     CommandDispatcher::set_enablement(app, SWITCH_SIDE, Rc::new(|enabled_app| active_comparison(enabled_app).is_ok()));
-    register(app, in_comparison(Command::new(READ_AGAIN, "Read the Compared Text Again")), |view, _, context| {
-        view.read_again(context);
-        Ok(())
-    })?;
+    register(app, in_comparison(Command::new(READ_AGAIN, "Read the Compared Text Again")), |view, _, context| view.read_again(context))?;
     let has_failed = |enabled_app: &App| active_comparison(enabled_app).is_ok_and(|view| view.read(enabled_app).failure(enabled_app).is_some());
     CommandDispatcher::set_enablement(app, READ_AGAIN, Rc::new(has_failed));
     Ok(())

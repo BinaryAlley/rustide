@@ -307,10 +307,18 @@ impl ComparisonDocument {
         self.document.read(app).load_error().map(|reason| reason.to_owned().into())
     }
 
-    /// Reads the text at the right again.
-    pub(crate) fn read_again(&self, context: &mut Context<'_, Self>) {
+    /// Reads the text at the right again after that failed.
+    ///
+    /// # Errors
+    ///
+    /// Returns that it was read, because reading it again would give up what was changed in it since.
+    pub(crate) fn read_again(&self, context: &mut Context<'_, Self>) -> Result<(), String> {
+        if self.failure(context).is_none() {
+            return Err("The texts of this comparison were read already.".to_owned());
+        }
         self.document.update(context, EditorView::load);
         context.notify();
+        Ok(())
     }
 
     /// Returns which side has the keyboard: what commands act on (COMPARE-046).
