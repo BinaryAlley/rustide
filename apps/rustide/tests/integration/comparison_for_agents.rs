@@ -69,6 +69,17 @@ const CLOSED_PLACES: [(&str, Place); 5] = [
     ("in Rustide's folder", Place::InRustidesFolder),
 ];
 
+/// Commands that change, save or take back the text with the caret, with their arguments.
+const CHANGING_COMMANDS: [(&str, &[(&str, &str)]); 7] = [
+    ("editor.insert-text", &[("text", "by an agent ")]),
+    ("editor.new-line", &[]),
+    ("edit.line-delete", &[]),
+    ("edit.line-cut", &[]),
+    ("edit.delete", &[]),
+    ("edit.undo", &[]),
+    ("file.save", &[]),
+];
+
 /// The workbench with an empty solution, and a folder outside the solution's.
 struct ComparisonShell {
     /// The workbench and its window.
@@ -452,10 +463,11 @@ fn open_when_an_agent_compares_files_in_its_folders_should_show_them() {
 }
 
 /// Covers COMPARE-104, COMPARE-105, MCPOPTIONS-059 and GITBASE-098: an agent opens no comparison with a side in a closed place, whichever side it is, and is
-/// told so in the sentence for that place.
+/// told so in the sentence for that place. Where a link leads is not known here, because opening never looks at the disk: that is
+/// `open_when_a_link_leads_a_side_outside_should_withhold_the_comparison_from_the_agent`.
 #[test]
 fn open_when_a_side_is_closed_to_the_agent_should_refuse() {
-    let closed = CLOSED_PLACES.into_iter().filter(|(_, place)| *place != Place::InRustidesFolder);
+    let closed = CLOSED_PLACES.into_iter().filter(|(_, place)| ![Place::InRustidesFolder, Place::ThroughALink].contains(place));
     let cases: Vec<(&str, Place, Place)> = closed.flat_map(|(case, place)| [(case, place, Place::Inside), (case, Place::Inside, place)]).collect();
     for (case, earlier, now) in cases {
         // Arrange
@@ -472,6 +484,44 @@ fn open_when_a_side_is_closed_to_the_agent_should_refuse() {
         assert!(comparison.active().is_err(), "case: {case}, {earlier:?} and {now:?}: nothing opens");
         assert_eq!(opened, Err(refusal.to_owned()), "case: {case}, {earlier:?} and {now:?}");
     }
+}
+
+/// Covers COMPARE-104 and COMPARE-105: opening a comparison never looks at the disk, so one that is opened directly for an agent may show a file to which a
+/// link leads out of its folders. The agent is told nothing of that side in any state, and changes and saves nothing there. That the command of Git refuses
+/// such a file is `compare_with_unmodified_when_a_link_leads_out_of_the_agents_folders_should_read_and_show_nothing` in `rustide-git`.
+#[test]
+fn open_when_a_link_leads_a_side_outside_should_withhold_the_comparison_from_the_agent() {
+    let link = Place::ThroughALink;
+    let mut leaks = Vec::new();
+    for (earlier, now) in [(link, Place::Inside), (Place::Inside, link), (link, link)] {
+        // Arrange
+        let comparison = ComparisonShell::new().expect("the workbench opens");
+        let file = comparison.path(now, NOW_NAME);
+        let wanted = ComparisonShell::comparison(comparison.path(earlier, EARLIER_NAME), file.clone()).expect("the file can be written");
+
+        // Act
+        let opened = comparison.shell.context.update(|app| CommandDispatcher::run_for(app, CommandOrigin::Agent(None), |agent_app| wanted.open(agent_app)));
+        comparison.shell.settle();
+
+        // Assert
+        assert_eq!(opened, Ok(()), "case: {earlier:?} and {now:?}");
+        assert_eq!(comparison.read_active(), json!({ "withheld": true }), "case: {earlier:?} and {now:?}");
+        let told = comparison.read_everything();
+        if earlier == link {
+            leaks.extend(states_with(&told, &[EARLIER_WORDS.as_slice(), &[EARLIER_NAME]].concat()).iter().map(|id| format!("earlier: {id}")));
+        }
+        if now == link {
+            leaks.extend(states_with(&told, &NOW_WORDS).iter().map(|id| format!("now: {id}")));
+            // The text may be missing, because the file is not opened for the agent.
+            let before = comparison.right_text();
+            for (id, pairs) in CHANGING_COMMANDS {
+                let answer = comparison.run_as_an_agent(id, pairs);
+                assert_eq!(comparison.right_text(), before, "case: {id}, {earlier:?}: {answer:?}");
+                assert_eq!(fs::read_to_string(&file).ok().as_deref(), Some(NOW), "case: {id}, {earlier:?}: the file on the disk");
+            }
+        }
+    }
+    assert_eq!(leaks, Vec::<String>::new(), "states that tell something of the side outside");
 }
 
 /// Covers COMPARE-100 and COMPARE-104: moving in a comparison is harmless for agents, and comparing with a file from the file picker is for the user only.
