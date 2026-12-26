@@ -20,6 +20,7 @@ mod comparison_document;
 mod comparison_frame;
 mod comparison_marks;
 mod comparison_modes;
+mod comparison_options;
 mod comparison_moving;
 mod comparison_state;
 mod comparison_upper_line;

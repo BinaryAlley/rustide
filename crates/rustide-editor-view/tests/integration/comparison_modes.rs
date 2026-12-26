@@ -206,8 +206,7 @@ fn options_menu_when_a_mode_is_chosen_should_mark_it() {
         .collect();
     let expected = [("Inline Mode", false), ("Side-By-Side Mode", false), ("Left File Only", false), ("Right File Only", true)];
     assert_eq!(shown.get(..4), Some(expected.map(|(label, is_chosen)| (label.to_owned(), Some(is_chosen))).as_slice()));
-    let not_built = ["comparison.toggle-ignore-trim-whitespace", "comparison.toggle-synchronized-views"].map(CommandId::new);
-    assert_eq!(fixture.context.read(|app| not_built.map(|id| CommandDispatcher::is_implemented(app, id))), [false; 2]);
+    assert_eq!(shown.get(4), Some(&("Ignore Trim Whitespace".to_owned(), Some(true))), "it is on at first");
     assert_eq!(rows.len(), 7, "four modes, a line and two options");
 }
 

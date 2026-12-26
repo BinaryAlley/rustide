@@ -14,6 +14,7 @@ use crate::{
     ComparisonDocument,
     comparison_modes::{SHOW_OPTIONS, comparison_options_menu},
     comparison_moving::{NEXT_DIFFERENCE, NEXT_DIFFERENCE_ICON, PREVIOUS_DIFFERENCE, PREVIOUS_DIFFERENCE_ICON, READ_AGAIN, in_comparison},
+    comparison_options::TOGGLE_IGNORE_TRIM_WHITESPACE,
 };
 
 /// Shows only what differs (COMPARE-055), which is not built yet.
@@ -43,18 +44,34 @@ impl ComparisonDocument {
         }
     }
 
+    /// Returns what the number of differences says when it is pointed at: how many lines differ only in white space that is ignored (COMPARE-025).
+    pub fn counts_tooltip(&self, app: &App) -> Option<SharedString> {
+        match self.comparison(app).filter(|_| !self.is_comparing())?.hidden_line_count() {
+            0 => None,
+            1 => Some("1 more line differs only in white space at its start or end".into()),
+            count => Some(format!("{count} more lines differ only in white space at their start or end").into()),
+        }
+    }
+
     /// Returns the line under the upper one that says what differs in equal texts, if there is something (COMPARE-061).
     pub(crate) fn render_message(&self, theme: &Theme, app: &App) -> Option<Div> {
-        let line = div().debug_selector(|| "comparison-message".to_owned()).flex_none().px(to_pixels(theme.metrics.comparison_names_inset));
-        self.message(app).map(|message| line.child(message))
+        let line = div().debug_selector(|| "comparison-message".to_owned()).flex_none().flex().items_center().px(to_pixels(theme.metrics.comparison_names_inset));
+        let show_them = self.lines_hidden_in_equal_texts(app).filter(|hidden| *hidden > 0).map(|_| {
+            let button = ToolbarButton::without_icon(TOGGLE_IGNORE_TRIM_WHITESPACE, "Show Them", "Count White Space at the Start and End of Lines").keeping_focus();
+            div().debug_selector(|| "comparison-show-white-space".to_owned()).child(button)
+        });
+        self.message(app).map(|message| line.child(message).children(show_them))
     }
 
     /// Returns the upper line.
     pub(crate) fn render_upper_line(&self, theme: &Theme, app: &App) -> Div {
         let metrics = &theme.metrics;
         let button = |command: CommandId, icon: &'static str, tooltip: &'static str| ToolbarButton::new(command, icon, tooltip).keeping_focus();
-        let changes =
-            div().debug_selector(|| "comparison-changes".to_owned()).flex_none().px(to_pixels(metrics.comparison_names_inset)).child(self.counts_text(app));
+        let mut changes = div().id("comparison-changes").debug_selector(|| "comparison-changes".to_owned()).flex_none();
+        changes = changes.px(to_pixels(metrics.comparison_names_inset)).child(self.counts_text(app));
+        if let Some(tooltip) = self.counts_tooltip(app) {
+            changes = changes.tooltip(TooltipView::builder(tooltip));
+        }
         // How wide the line is was seen when the texts below it were drawn.
         let has_room = self.width().is_none_or(|width| width >= metrics.comparison_least_width_with_line_counts.get());
         let line_counts = self.comparison(app).filter(|_| has_room && !self.is_comparing()).map(|comparison| {

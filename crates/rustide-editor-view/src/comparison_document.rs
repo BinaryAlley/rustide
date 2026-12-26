@@ -32,6 +32,7 @@ use crate::{
     compared_editor::{ComparedRole, KeyboardSide, join_editors},
     comparison_access::{FollowedPaths, number_of_name},
     comparison_modes::{ComparisonMode, DISPLAY_MODE, DifferenceDisplay, OptionsMenu, VIEW_MODE},
+    comparison_options::ComparisonOptions,
     comparison_state::lines_on,
     comparison_upper_line::render_failure,
     editor_navigation::NavigationReport,
@@ -95,6 +96,9 @@ enum RightText {
 /// How far an editor is scrolled, and how large it draws.
 type SeenView = (f32, f32, Option<ZoomLevel>);
 
+/// Two texts that are compared, the left one first, and how.
+type ComparedVersions = (TextVersion, TextVersion, WhiteSpaceAtEnds);
+
 /// The two editors of a comparison with what is above them.
 pub struct ComparisonDocument {
     /// What the file was called in the version at the left.
@@ -128,8 +132,8 @@ pub struct ComparisonDocument {
     seen: [SeenView; 2],
     /// The rows of the right text that the left one was last placed beside: its version, the hints and the gap.
     placed_beside: Option<(TextVersion, Arc<[DisplayRow]>, Option<RowGap>)>,
-    /// The versions of both texts whose differences are found or being looked for.
-    compared: Option<(TextVersion, TextVersion)>,
+    /// The versions of both texts whose differences are found or being looked for, and whether white space at the ends of lines counts for them.
+    compared: Option<ComparedVersions>,
     /// What looks for the differences, and what stops it.
     comparing: Option<(Task<()>, Arc<AtomicBool>)>,
     /// Whether the first difference is still to be shown, which it is when it is found, unless somebody has scrolled by then (COMPARE-015).
@@ -144,6 +148,8 @@ pub struct ComparisonDocument {
     pub(crate) mode: ComparisonMode,
     /// How the differences are marked.
     pub(crate) display: DifferenceDisplay,
+    /// What is switched on and off in the menu of the gear.
+    pub(crate) options: ComparisonOptions,
     /// The selection of both texts, while they are in one editor.
     pub(crate) joined_selection: Option<JoinedSelection>,
     /// The menu of the gear.
@@ -247,6 +253,7 @@ impl ComparisonDocument {
         let mut view = Self {
             mode,
             display: SettingsRegistry::get(context, &DISPLAY_MODE),
+            options: ComparisonOptions::now(context),
             joined_selection: None,
             options_menu: OptionsMenu::default(),
             identifier,
@@ -329,12 +336,27 @@ impl ComparisonDocument {
         self.compare(context);
     }
 
-    /// Returns what is said about equal texts of which something that is not shown differs (COMPARE-061): their line endings.
+    /// Returns what is said about equal texts of which something that is not shown differs (COMPARE-061): their line endings and white space that is
+    /// ignored.
     pub fn message(&self, app: &App) -> Option<SharedString> {
-        let is_equal = self.has_document() && !self.is_comparing() && self.comparison(app)?.difference_count() == 0;
+        let hidden = self.lines_hidden_in_equal_texts(app)?;
         let (_, line_ending) = self.document.read(app).written_as()?;
-        let earlier = self.earlier_line_ending.filter(|earlier| is_equal && *earlier != line_ending)?;
-        Some(format!("The texts are the same. Only the line endings differ: {} and {}.", earlier.name(), line_ending.name()).into())
+        let endings = self.earlier_line_ending.filter(|earlier| *earlier != line_ending).map(|earlier| (earlier.name(), line_ending.name()));
+        let lines = if hidden == 1 { "1 line".to_owned() } else { format!("{hidden} lines") };
+        let what_differs = match (endings, hidden) {
+            (None, 0) => return None,
+            (Some((earlier, now)), 0) => format!("the line endings differ: {earlier} and {now}."),
+            (None, _) => format!("white space at the start or end of {lines} differs."),
+            (Some((earlier, now)), _) => format!("the line endings, {earlier} and {now}, and white space at the start or end of {lines} differ."),
+        };
+        Some(format!("The texts are the same. Only {what_differs}").into())
+    }
+
+    /// Returns how many lines of texts without any difference are equal only because white space at their ends is ignored, or `None` when the texts differ or
+    /// that is not known.
+    pub(crate) fn lines_hidden_in_equal_texts(&self, app: &App) -> Option<usize> {
+        let comparison = self.comparison(app).filter(|_| self.has_document() && !self.is_comparing())?;
+        (comparison.difference_count() == 0).then(|| comparison.hidden_line_count())
     }
 
     /// Returns why the text at the right cannot be read, when it cannot (COMPARE-063).
@@ -437,9 +459,10 @@ impl ComparisonDocument {
 
     /// Looks for the differences between the texts as they are now, in the background, unless that is done or under way. What was looked for before is of no
     /// use any more. Until the result is there, the old differences stay, moved along with the edits (COMPARE-050).
-    fn compare(&mut self, context: &mut Context<'_, Self>) {
+    pub(crate) fn compare(&mut self, context: &mut Context<'_, Self>) {
         let [Some(left), Some(right)] = self.editors.each_ref().map(|editor| editor.read(context).model().map(EditorModel::snapshot)) else { return };
-        let versions = (left.version(), right.version());
+        let white_space = self.options.white_space;
+        let versions = (left.version(), right.version(), white_space);
         // A document that was read again has a new text, which can have the number of the old one, and no rows beside the other text yet.
         let has_rows = self.editor(ComparedSide::Right).read(context).model().is_some_and(|model| model.outlining().display_map().compared_rows().is_some());
         if self.compared == Some(versions) && (has_rows || self.comparing.is_some()) {
@@ -451,7 +474,7 @@ impl ComparisonDocument {
         self.compared = Some(versions);
         let is_stopped = Arc::new(AtomicBool::new(false));
         let stops = Arc::clone(&is_stopped);
-        let found = context.background_spawn(async move { TextComparison::try_new(&left, &right, WhiteSpaceAtEnds::Counted, &stops) });
+        let found = context.background_spawn(async move { TextComparison::try_new(&left, &right, white_space, &stops) });
         let task = context.spawn(async move |view, task_context| {
             let Some(comparison) = found.await else { return };
             let shown = view.update(task_context, |this, update_context| this.show_differences(&comparison, versions, update_context));
@@ -463,7 +486,7 @@ impl ComparisonDocument {
     }
 
     /// Shows `comparison`, found for the texts at `versions`, on both sides together.
-    fn show_differences(&mut self, comparison: &TextComparison, versions: (TextVersion, TextVersion), context: &mut Context<'_, Self>) {
+    fn show_differences(&mut self, comparison: &TextComparison, versions: ComparedVersions, context: &mut Context<'_, Self>) {
         if self.compared != Some(versions) {
             return;
         }

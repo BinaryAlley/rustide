@@ -12,6 +12,7 @@ use crate::{
     ComparisonDocument, EditorView,
     comparison_document::{active_comparison, enable_in_comparison},
     comparison_moving::{in_comparison, line_beside},
+    comparison_options::{ComparisonOptions, option_rows, register_options},
 };
 
 /// How every comparison shows its texts (COMPARE-090).
@@ -42,12 +43,6 @@ const MODE_PARAMETERS: &[CommandParameter] = &[CommandParameter {
 
 /// Opens the menu of the gear.
 pub(crate) const SHOW_OPTIONS: CommandId = CommandId::new("comparison.show-options");
-
-/// Compares lines without the white space at their ends, which is not built yet (COMPARE-004).
-const TOGGLE_IGNORE_TRIM_WHITESPACE: CommandId = CommandId::new("comparison.toggle-ignore-trim-whitespace");
-
-/// Lets each text scroll by itself, which is not built yet (COMPARE-043).
-const TOGGLE_SYNCHRONIZED_VIEWS: CommandId = CommandId::new("comparison.toggle-synchronized-views");
 
 /// The commands of the modes, each with its label and its key, in the order of the menu.
 const MODE_COMMANDS: [(CommandId, &str, &str, ComparisonMode); 4] = [
@@ -138,6 +133,8 @@ impl ComparisonDocument {
                 self.editor(side).update(context, |_, editor_context| editor_context.notify());
             }
         }
+        self.options = ComparisonOptions::now(context);
+        self.compare(context);
         self.follow_mode(context);
     }
 
@@ -190,8 +187,7 @@ impl ComparisonDocument {
 pub fn comparison_options_menu(app: &App) -> Vec<MenuItem> {
     let chosen = SettingsRegistry::get(app, &VIEW_MODE);
     let modes = MODE_COMMANDS.into_iter().map(|(id, _, _, mode)| MenuItem::CommandRow(MenuCommandRow::new(id).with_check_mark(mode == chosen)));
-    let options = [TOGGLE_IGNORE_TRIM_WHITESPACE, TOGGLE_SYNCHRONIZED_VIEWS].map(MenuItem::Command);
-    modes.chain([MenuItem::Separator]).chain(options).collect()
+    modes.chain([MenuItem::Separator]).chain(option_rows(app)).collect()
 }
 
 /// Registers the settings that every comparison follows.
@@ -201,7 +197,7 @@ fn register_settings(app: &mut App) -> Result<(), CommandError> {
         .map_err(|name| CommandError::DuplicateId { id: CommandId::new(name) })
 }
 
-/// Registers the settings of comparisons, the commands that choose a mode, and those of the menu that are not built yet.
+/// Registers the settings of comparisons, the commands that choose a mode, and the options.
 ///
 /// # Errors
 ///
@@ -234,9 +230,5 @@ pub(crate) fn register_modes(app: &mut App) -> Result<(), CommandError> {
     });
     CommandDispatcher::register(app, in_comparison(Command::new(SHOW_OPTIONS, "Comparison Options").with_icon("gear")), Some(show))?;
     enable_in_comparison(app, SHOW_OPTIONS, |_, _| true);
-    let not_built = [
-        Command::new(TOGGLE_IGNORE_TRIM_WHITESPACE, "Ignore Trim Whitespace").with_shortcut("Ctrl+\\, Ctrl+Space"),
-        Command::new(TOGGLE_SYNCHRONIZED_VIEWS, "Auto-Synchronize Views").with_shortcut("Ctrl+\\, Ctrl+Down Arrow"),
-    ];
-    not_built.into_iter().try_for_each(|command| CommandDispatcher::register_placeholder(app, in_comparison(command)))
+    register_options(app)
 }

@@ -56,8 +56,7 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   - A difference with more than 1,000 lines or 100,000 characters on a side is not compared by word, and is drawn like
     one that has nothing in common.
 - **COMPARE-004** (CMP-1) — **Ignoring white space.** While "Ignore Trim Whitespace" is on (observed: on), spaces and
-  tabs at the start and at the end of a line do not count; those inside a line do. Documentation only speaks of the end
-  of a line; that the start counts too is inferred from "trim" (open question 1). A line that differs in this only is an
+  tabs at the start and at the end of a line do not count; those inside a line do (published). A line that differs in this only is an
   equal line: it has no color, and each side shows its own text. Because this can hide a changed indentation, the
   number of such lines is told (COMPARE-025) (decision).
 - **COMPARE-005** (CMP-1) — **Line endings and encoding** never make a difference (decision, as FILECMD-043). A line
@@ -265,8 +264,8 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   disabled (decision).
 - **COMPARE-061** (CMP-2) — **Equal but for something not shown** (decision). A line under the upper one says so, for
   example "The texts are the same. Only the line endings differ: CRLF and LF.", or that only the encoding, the byte
-  order mark or white space at the start or end of lines differs. For white space a link "Show Them" switches the option
-  off.
+  order mark or white space at the start or end of lines differs: "The texts are the same. Only white space at the start
+  or end of 2 lines differs." For white space a link "Show Them" switches the option off.
 - **COMPARE-062** (CMP-2) — **No text, or too large** (GITLINK-014; decision). In place of a text its side shows size,
   date if known, and the reason. The upper line says "The versions differ." or "The versions are the same." Pictures are
   not compared as pictures.
@@ -409,7 +408,8 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   lines on each side, the texts of those lines, and the marked words as ranges in bytes of their line. Next to it:
   `differenceCount` and `firstDifference`; for each side its name, path, version (commit, `staged` or `workingTree`),
   the version of its snapshot, whether it can be edited, its line endings and encoding; the numbers of added and removed
-  lines and of those hidden by COMPARE-004; the mode and options; `isComputing`; the message of COMPARE-061 to
+  lines and of those hidden by COMPARE-004; the mode and options (`ignoresTrimWhitespace`,
+  `synchronizesViews`, and `isSummary` with COMPARE-055); `isComputing`; the message of COMPARE-061 to
   COMPARE-063; the current difference, the side with the keyboard, and each side's caret and selection. Of one
   difference at most 1,000 lines of each text are given, and no more once these have 1 MiB; it then says `isCutOff`
   beside the full number of lines (decision). What is not known is null: the encoding of an earlier version, and
@@ -526,9 +526,7 @@ there, #256954, are the merge editor's.
 
 ## Open questions
 
-1. Does "Ignore Trim Whitespace" also ignore white space at the start of a line (COMPARE-004)? Please capture a
-   comparison, in Side-By-Side Mode, of a committed C# file in which one line was only indented further and another only
-   got spaces at its end, once with the option on and once off. Until then both ends count as ignored.
+1. Answered: "Ignore Trim Whitespace" ignores white space at both ends of a line (COMPARE-004).
 2. What does the difference overview margin look like (COMPARE-092)? Please switch on Tools > Options > Text Editor >
    Advanced > "Show the difference overview margin" and capture the right edge of a side-by-side comparison with a
    removed, an added and a changed line. Until then the setting stays red.

@@ -13,6 +13,7 @@ mod coming_back;
 mod compared_editor;
 mod comparison_document;
 mod comparison_modes;
+mod comparison_options;
 mod comparison_state;
 mod completion_list_view;
 mod corner_box;
