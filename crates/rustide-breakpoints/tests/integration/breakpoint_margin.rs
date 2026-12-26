@@ -4,9 +4,12 @@
 use std::time::Duration;
 
 use gpui::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, VisualTestContext};
+use rustide_editor_view::ComparisonWithFile;
+use rustide_text::TextEncoding;
+use rustide_workspace::TextFile;
 use serde_json::{Value, json};
 
-use crate::breakpoints_shell::{BreakpointsShell, draw, painted_count};
+use crate::breakpoints_shell::{BreakpointsShell, CART, draw, painted_count};
 
 /// Longer than the pointer has to rest until the bar opens.
 const BAR_WAIT: Duration = Duration::from_secs(2);
@@ -99,6 +102,69 @@ fn marks_when_the_file_is_opened_later_should_be_there_and_move_with_the_text() 
     assert_eq!(moved, (false, 1, 0));
     assert!(window.debug_bounds("editor-mark-icon-6").is_some());
     assert_eq!(shell.lines(), [(6, true)]);
+}
+
+/// Closes the tab of the file with [`CART`] and compares the file with `earlier`, so that it is only at the right of the comparison.
+///
+/// # Errors
+///
+/// Returns why there is no comparison.
+fn compare_cart(shell: &BreakpointsShell, window: &mut VisualTestContext, earlier: &str) -> Result<(), String> {
+    shell.run("file.close", &[]);
+    let comparison = ComparisonWithFile {
+        file: shell.cart(),
+        earlier_path: shell.cart(),
+        earlier_version: "a1b2c3d4".into(),
+        earlier_text: TextFile { text: earlier.to_owned(), encoding: TextEncoding::Utf8, line_ending: None },
+        version: "Working tree".into(),
+    };
+    shell.context.update(|app| comparison.open(app))?;
+    draw(window);
+    Ok(())
+}
+
+/// Covers COMPARE-049: a document that is only at the right of a comparison has its breakpoints there, once, and a click in the margin beside it sets one. The
+/// margin of the earlier text, whose lines are others, takes no click.
+#[test]
+fn margin_when_the_file_is_in_a_comparison_should_set_and_mark_its_breakpoints() {
+    // Arrange
+    let mut shell = BreakpointsShell::new().expect("the shell can be set up");
+    let mut window = shell.open_window();
+    shell.run_at("debug.set-breakpoint", &shell.cart(), 7);
+    compare_cart(&shell, &mut window, "class Cart\n{\n}\n").expect("the comparison opens");
+    let there_before = (window.debug_bounds("editor-mark-icon-7").is_some(), look(&mut window));
+
+    // Act
+    let beside_right = margin(&mut window);
+    press(&mut window, beside_right, MouseButton::Left);
+    let set = (shell.lines(), look(&mut window));
+    let beside_left = Point { x: beside_right.x - gpui::px(760.0), y: beside_right.y };
+    press(&mut window, beside_left, MouseButton::Left);
+
+    // Assert
+    assert_eq!(there_before, (true, (false, 1, 0)));
+    assert_eq!(set, (vec![(5, true), (7, true)], (true, 2, 0)));
+    assert_eq!(shell.lines(), [(5, true), (7, true)]);
+}
+
+/// Covers COMPARE-046 and COMPARE-049: the command that names no place takes the line of the caret at the right of a comparison, and none while the earlier
+/// text has the keyboard.
+#[test]
+fn toggle_breakpoint_when_a_comparison_is_active_should_take_the_caret_at_the_right() {
+    // Arrange
+    let mut shell = BreakpointsShell::new().expect("the shell can be set up");
+    let mut window = shell.open_window();
+    compare_cart(&shell, &mut window, &CART.replace("count();", "other();")).expect("the comparison opens");
+
+    // Act
+    shell.run("debug.toggle-breakpoint", &[]);
+    let at_right = shell.lines();
+    shell.run("comparison.switch-side", &[]);
+    shell.run("debug.toggle-breakpoint", &[]);
+
+    // Assert
+    assert_eq!(at_right, [(5, true)]);
+    assert_eq!(shell.lines(), at_right, "the earlier text has no breakpoints");
 }
 
 /// Covers BREAKPOINT-015: with the pointer on the dot the bar opens, and its link disables the breakpoint.

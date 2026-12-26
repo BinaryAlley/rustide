@@ -77,13 +77,13 @@ impl BreakpointTarget {
         Ok(Self { path: plain_path(&path).unwrap_or(path), line, character, caret: None, access })
     }
 
-    /// Returns the line of the caret in the active document, or `None` when no document shows a text.
+    /// Returns the line of the caret in the active document, or in the view of a file inside it, or `None` when none shows a text.
     ///
     /// # Errors
     ///
     /// Returns why not, when the document is closed to whoever runs the command.
     pub(crate) fn at_caret(documents: &Entity<DocumentWell>, app: &App) -> Result<Option<Self>, String> {
-        let Some(entry) = documents.read(app).active() else { return Ok(None) };
+        let Some(entry) = documents.read(app).active_view(app) else { return Ok(None) };
         let Some(surface) = entry.text_surface(app)? else { return Ok(None) };
         let place = surface.caret(app).zip(surface.text_snapshot(app)).map(|(offset, text)| SourcePosition::of(offset, &text));
         Ok(place.map(|caret| Self { path: entry.path().to_path_buf(), line: caret.line, character: None, caret: Some(caret), access: FileAccess::now(app) }))

@@ -21,8 +21,8 @@ use rustide_platform::is_same_path;
 use rustide_text::{ComparedSide, LineEnding, TextComparison, TextEncoding, TextPosition, TextVersion, WhiteSpaceAtEnds};
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, CommandDispatcher, DocumentEntry, DocumentView, DocumentVisibility, DocumentWell, DocumentWellEvent, FileAccess, TextPart, TextSurfaceHandle,
-    TooltipView, active_document, main_document_well, open_document, pointer_capture, to_color, to_pixels,
+    ActiveTheme, CommandDispatcher, DocumentEntry, DocumentView, DocumentVisibility, DocumentWell, DocumentWellEvent, FileAccess, SecondView, TextPart,
+    TextSurfaceHandle, TooltipView, active_document, main_document_well, open_document, pointer_capture, to_color, to_pixels,
 };
 use rustide_workspace::TextFile;
 use serde_json::{Value, json};
@@ -806,6 +806,11 @@ impl DocumentView for ComparisonDocument {
             TextPart { name: side_name(side), surface: TextSurfaceHandle::new(editor), changes }
         };
         vec![part(with_keyboard), part(with_keyboard.other())]
+    }
+
+    fn second_view(&self, app: &App) -> Option<SecondView> {
+        let entry = self.has_document().then(|| DocumentEntry::new(self.editor(ComparedSide::Right), app))?;
+        Some(SecondView { entry, has_keyboard: self.keyboard_side() == ComparedSide::Right })
     }
 
     fn shown_document(&self, app: &App) -> Option<DocumentEntry> {

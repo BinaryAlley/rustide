@@ -84,8 +84,8 @@ impl EditorView {
         context.notify();
     }
 
-    /// Returns whether this editor shows hints when the setting is on: that of a document, and the second view of one in a comparison (COMPARE-036). An embedded
-    /// editor (PEEK-005) and the earlier text of a comparison have none.
+    /// Returns whether this editor shows hints when the setting is on: that of a document, and the second view of one in a comparison (COMPARE-036). An
+    /// embedded editor (PEEK-005) and the earlier text of a comparison have none.
     fn can_have_hints(&self) -> bool {
         !self.embedding.is_inside() || self.changes_document()
     }

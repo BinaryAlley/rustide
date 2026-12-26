@@ -14,7 +14,9 @@ use gpui::{App, AppContext as _, Context, Entity, EntityId, Global, Subscription
 use rustide_editor::TextMarks;
 use rustide_platform::is_same_path;
 use rustide_text::{ByteOffset, TextSnapshot};
-use rustide_user_interface::{BreakpointService, ChangedBreakpoints, DocumentWell, HIGHLIGHT_STATEMENTS, SettingsRegistry, TextMarkKind, TextSurfaceHandle};
+use rustide_user_interface::{
+    BreakpointService, ChangedBreakpoints, DocumentEntry, DocumentWell, HIGHLIGHT_STATEMENTS, SettingsRegistry, TextMarkKind, TextSurfaceHandle,
+};
 use rustide_workspace::SourcePosition;
 
 use crate::breakpoint_glyph::{BreakpointGlyph, GlyphState};
@@ -144,7 +146,9 @@ impl BreakpointMarks {
     /// Takes in documents that were opened, or have loaded, and forgets those that were closed. This runs with every change of an open document, so there it
     /// only looks each one up.
     fn follow_documents(&mut self, context: &mut Context<'_, Self>) {
-        let entries = self.documents.read(context).documents();
+        let documents = self.documents.read(context);
+        let second_views = documents.second_views(context);
+        let entries: Vec<&DocumentEntry> = documents.documents().into_iter().chain(&second_views).collect();
         self.texts.retain(|view, text| entries.iter().any(|entry| entry.view().entity_id() == *view && entry.path() == text.path));
         let mut opened = Vec::new();
         for entry in entries {

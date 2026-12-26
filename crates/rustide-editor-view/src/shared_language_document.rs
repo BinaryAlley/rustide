@@ -8,9 +8,9 @@ use std::{
 
 use parking_lot::Mutex;
 use rustide_language::{
-    CompletionCommit, CompletionList, EndedReferenceSearch, FormattedCode, FormattingScope, FormattingStyle, FormattingTrigger, GlobalImports, LanguageDocument, LanguageServiceError, PendingDiagnostics,
-    PendingFormatting, PendingHighlights, PendingInformation, PendingInheritanceMargin, PendingSymbolLocations, PendingUnnecessaryCode, ReferenceSearch,
-    SemanticClassification, SymbolRelation,
+    CompletionCommit, CompletionList, EndedReferenceSearch, FormattedCode, FormattingScope, FormattingStyle, FormattingTrigger, GlobalImports,
+    LanguageDocument, LanguageServiceError, PendingDiagnostics, PendingFormatting, PendingHighlights, PendingInformation, PendingInheritanceMargin,
+    PendingSymbolLocations, PendingUnnecessaryCode, ReferenceSearch, SemanticClassification, SymbolRelation,
 };
 use rustide_text::{ByteOffset, TextChange, TextSnapshot, TextVersion};
 

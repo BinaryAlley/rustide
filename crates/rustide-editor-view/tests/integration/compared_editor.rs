@@ -84,9 +84,10 @@ impl ComparedFixture {
     /// Returns the text at the right with a `¦` at its caret.
     fn marked_text(&self) -> String {
         let right = self.side(ComparedSide::Right);
-        let (mut text, caret) = self.editor.context.read(|app| {
-            right.read(app).model().map_or_else(|| (String::new(), 0), |model| (model.snapshot().to_text(), model.selection().head.get()))
-        });
+        let (mut text, caret) = self
+            .editor
+            .context
+            .read(|app| right.read(app).model().map_or_else(|| (String::new(), 0), |model| (model.snapshot().to_text(), model.selection().head.get())));
         text.insert(caret, '¦');
         text
     }
@@ -142,10 +143,7 @@ fn commit_when_typed_at_the_right_should_put_the_item_into_the_document() {
 fn commit_when_the_language_gives_the_edits_should_put_them_into_the_document() {
     // Arrange
     let item = plane(CompletionInsertion::Complex);
-    let edits = vec![
-        TextEdit::insert(ByteOffset::new(0), "using A;\n"),
-        TextEdit::new(ByteOffset::new(4)..ByteOffset::new(5), "Plane"),
-    ];
+    let edits = vec![TextEdit::insert(ByteOffset::new(0), "using A;\n"), TextEdit::new(ByteOffset::new(4)..ByteOffset::new(5), "Plane")];
     let fixture = ComparedFixture::open("a = 1;\n", "a = ;\n", |service| {
         service.offer_completions(vec![item.clone()]);
         service.commit_item(item.id, edits, None);

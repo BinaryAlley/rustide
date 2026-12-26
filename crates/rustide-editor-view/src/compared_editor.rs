@@ -119,8 +119,8 @@ impl EditorView {
         outcome
     }
 
-    /// Lets `change` change the text that this editor shows at its carets: in the document when this is a second view of one, as [`Self::change_document`] says,
-    /// and otherwise here. Returns what `change` returns, whose places hold for this editor's text too.
+    /// Lets `change` change the text that this editor shows at its carets: in the document when this is a second view of one, as [`Self::change_document`]
+    /// says, and otherwise here. Returns what `change` returns, whose places hold for this editor's text too.
     ///
     /// # Errors
     ///
@@ -173,8 +173,8 @@ impl EditorView {
         Ok(())
     }
 
-    /// Goes to the place of the step that was undone or redone in `document` last, when that led to the text at `version`, which this second view of the document
-    /// has just taken over. Only a view on the screen goes there: that is where somebody wants to see what the step was.
+    /// Goes to the place of the step that was undone or redone in `document` last, when that led to the text at `version`, which this second view of the
+    /// document has just taken over. Only a view on the screen goes there: that is where somebody wants to see what the step was.
     pub(crate) fn show_place_of_step(&mut self, document: &Entity<Self>, version: TextVersion, app: &App) {
         if !self.changes_document() || self.visibility() != DocumentVisibility::Shown {
             return;

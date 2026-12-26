@@ -158,6 +158,18 @@ impl DocumentWell {
         self.recent.first().and_then(|path| self.find(path))
     }
 
+    /// Returns the views of open files that tabs show beside something else, as a comparison does. What marks the texts of files marks these like the tabs, and
+    /// hears of them the same way: the well notifies when one of them comes, goes or changes.
+    pub fn second_views(&self, app: &App) -> Vec<DocumentEntry> {
+        self.documents.iter().filter_map(|document| document.entry.second_view(app)).map(|second| second.entry).collect()
+    }
+
+    /// Returns the view that a command acts in which names no document: the active document, or the view of a file inside it while that has the keyboard.
+    pub fn active_view(&self, app: &App) -> Option<DocumentEntry> {
+        let active = self.active()?;
+        Some(active.second_view(app).filter(|second| second.has_keyboard).map_or_else(|| active.clone(), |second| second.entry))
+    }
+
     /// Returns the open document at `path`.
     pub fn find(&self, path: &Path) -> Option<&DocumentEntry> {
         self.position(path).and_then(|index| self.documents.get(index)).map(|document| &document.entry)

@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 
 use crate::{
     AgentPermissions, CommandDispatcher, DocumentEdits, DocumentSave, DocumentSaveAs, DocumentView, DocumentVisibility, Evaluations, FileAccess, QuestionItem,
-    RecoveredText, SaveTarget, SystemEncoding, TextFromDisk, TextPart, TextStep, TextSurfaceHandle, UndoDirection, UnsavedText, WorkInProgress,
+    RecoveredText, SaveTarget, SecondView, SystemEncoding, TextFromDisk, TextPart, TextStep, TextSurfaceHandle, UndoDirection, UnsavedText, WorkInProgress,
     disk_state::DiskState, document_changer::DocumentChanger,
 };
 
@@ -128,6 +128,8 @@ pub struct DocumentEntry {
     text_parts: DocumentReader<Vec<TextPart>>,
     /// Reads which document the view shows a text of.
     shown_document: DocumentReader<Option<Self>>,
+    /// Reads which view of an open file is inside the view.
+    second_view: DocumentReader<Option<SecondView>>,
     /// Reads how many steps can be undone or redone.
     step_count: DocumentStepReader<usize>,
     /// Reads the names of steps.
@@ -167,8 +169,7 @@ impl DocumentEntry {
         let counted_view = view.clone();
         let named_view = view.clone();
         let versioned_view = view.clone();
-        let stepped_view = view.clone();
-        let listed_view = view.clone();
+        let (stepped_view, listed_view) = (view.clone(), view.clone());
         let (missing_view, observed_view) = (view.clone(), view.clone());
         Self {
             path: view.read(app).path().to_path_buf(),
@@ -203,6 +204,7 @@ impl DocumentEntry {
             text_surface: V::text_surface(view),
             text_parts: reader_in_app(view, V::text_parts),
             shown_document: reader_in_app(view, V::shown_document),
+            second_view: reader_in_app(view, V::second_view),
             step_count: Rc::new(move |direction, reader_app| counted_view.read(reader_app).step_count(direction)),
             step_names: Rc::new(move |direction, range, reader_app| named_view.read(reader_app).step_names(direction, range)),
             step_version: Rc::new(move |reader_app| versioned_view.read(reader_app).step_version()),
@@ -244,6 +246,11 @@ impl DocumentEntry {
     /// lose. Tabs that show something else never have unsaved changes.
     pub(crate) fn closes_with_solution(&self, app: &App) -> bool {
         self.is_file || self.is_dirty(app)
+    }
+
+    /// Returns the view of an open file that the tab shows beside something else ([`DocumentView::second_view`]).
+    pub(crate) fn second_view(&self, app: &App) -> Option<SecondView> {
+        (self.second_view)(app)
     }
 
     /// Returns the document that Undo, Redo and Save act on while this one is active: the one whose text it shows ([`DocumentView::shown_document`]), or
