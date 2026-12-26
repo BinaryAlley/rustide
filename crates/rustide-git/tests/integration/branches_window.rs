@@ -493,3 +493,37 @@ fn status_bar_when_the_picker_opens_should_keep_the_layout_where_it_was() {
     assert_eq!(status_after, Some(status_before), "the status bar stays at the bottom of the window: {status_before:?} -> {status_after:?}");
     assert!(panel.bottom() <= status_before.top(), "the panel opens above the status bar: {panel:?}, {status_before:?}");
 }
+
+/// Covers GITBRANCH-009, GITBRANCH-011 and CTXMENU-010: Shift+F10 and the menu key open the context menu below the row that the keys are on, also when the list
+/// is scrolled, and so does a right click there. With other keys held none opens.
+#[test]
+fn branch_picker_menu_when_the_list_is_scrolled_should_stand_below_its_row() {
+    // Arrange
+    let repository = repository_with_two_branches();
+    for number in 0..40 {
+        repository.git(["branch", &format!("topic-{number:02}")]).expect("git works");
+    }
+    let mut window = window_with_changes(shell_with_repository(&repository));
+    open_picker(&mut window);
+    press(&mut window, "ctrl-shift-f10 alt-menu");
+    let with_other_keys = branches(&window.shell).get("isContextMenuOpen").cloned();
+    press(&mut window, &["down"; 60].join(" "));
+    let last_row = "git-branch-picker-row-41";
+
+    for key in [Some("shift-f10"), Some("menu"), None] {
+        // Act
+        if let Some(pressed) = key {
+            press(&mut window, pressed);
+        } else {
+            right_click(&mut window, last_row);
+        }
+
+        // Assert
+        assert_eq!(branches(&window.shell).get("isContextMenuOpen"), Some(&json!(true)), "case: {key:?}");
+        let row = window.bounds(last_row).expect("the last row is in view");
+        let menu = window.bounds("menu-0").expect("the menu is drawn");
+        assert!((menu.top() - row.bottom()).abs() < px(3.0), "case: {key:?}: {menu:?} is not below {row:?}");
+        press(&mut window, "escape");
+    }
+    assert_eq!(with_other_keys, Some(json!(false)));
+}

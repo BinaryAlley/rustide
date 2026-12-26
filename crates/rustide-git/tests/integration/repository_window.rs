@@ -1901,3 +1901,30 @@ fn render_when_a_commit_message_is_long_and_the_window_small_should_scroll_it_in
     assert!(box_bounds.bottom() <= author_bounds.top() + px(0.5), "the message box ends above the author row: {box_bounds:?} {author_bounds:?}");
     assert!(!short_scroll_bar_drawn, "a short message fits without a scroll bar");
 }
+
+/// Covers GITHISTORY-013, GITHISTORY-060 and CTXMENU-010: Shift+F10 and the menu key open the context menu of the selected branch, and that of the selected
+/// commit, directly below the row.
+#[test]
+fn context_menus_when_opened_with_the_keyboard_should_stand_below_the_selected_row() {
+    // Arrange
+    let mut window = RepositoryWindow::open(example_repository()).expect("the window opens");
+
+    for (row_selector, label) in [("git-branches-row-3", "Checkout"), ("git-history-row-2", "Checkout (--detach)")] {
+        for key in ["shift-f10", "menu"] {
+            window.click_at(row_selector);
+            window.settle();
+            let row = window.bounds(row_selector);
+
+            // Act
+            window.press(key);
+
+            // Assert
+            let labels: Vec<String> = window.context_menu().iter().filter_map(|entry| entry.get("label")?.as_str().map(str::to_owned)).collect();
+            assert_eq!(labels.first().map(String::as_str), Some(label), "{key} on {row_selector}");
+            let menu = window.bounds("menu-0");
+            assert!((menu.top() - row.bottom()).abs() < px(2.0), "{key} on {row_selector}: {menu:?} is not below {row:?}");
+            window.press("escape");
+            assert_eq!(window.context_menu(), Vec::<Value>::new(), "{key} on {row_selector}: Esc closes the menu");
+        }
+    }
+}

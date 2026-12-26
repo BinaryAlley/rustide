@@ -9,7 +9,9 @@ use rustide_theme::Theme;
 use serde_json::{Value, json};
 
 use crate::{
-    changes_window::{ChangesWindow, MESSAGE_BOX, entries, header, in_conflict, joined, modified, row_part, row_selector, sample_files, sample_rows, staged},
+    changes_window::{
+        ChangesWindow, MESSAGE_BOX, entries, header, in_conflict, joined, modified, row_part, row_selector, sample_files, sample_rows, staged, tree,
+    },
     git_shell::{changed, work_folder, work_path},
 };
 
@@ -544,4 +546,24 @@ fn row_when_the_pointer_rests_on_it_should_have_the_fill_of_the_changes_tree() {
             && fill.bottom() <= row.bottom() + px(1.0)),
         "the row has the fill across it: {row:?}, {fills:?}"
     );
+}
+
+/// Covers GITCHANGES-083 and CTXMENU-010: with the keyboard the menu opens directly below the row of the selected file.
+#[test]
+fn context_menu_when_opened_with_the_keyboard_should_stand_below_the_selected_file() {
+    for key in ["shift-f10", "menu"] {
+        // Arrange
+        let mut changes = ChangesWindow::with_files(sample_files()).expect("the window opens");
+        let index = changes.index_of("changes", "Cart.cs").expect("the row is there");
+        changes.click_row("changes", index);
+        let row = changes.bounds(row_selector("changes", index));
+
+        // Act
+        changes.press(key);
+
+        // Assert
+        let menu = changes.bounds("menu-0");
+        assert!((menu.top() - row.bottom()).abs() < px(2.0), "case: {key}: {menu:?} is not below {row:?}");
+        assert!(menu.left() >= changes.bounds(tree("changes")).left() - px(1.0), "case: {key}: {menu:?} is not in the tree");
+    }
 }

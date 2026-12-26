@@ -41,7 +41,7 @@ sources and example names are explained in [shared-behavior.md](shared-behavior.
 - **GITSTASH-020** (stage 5) — **A stash's context menu** (observed): "View Changes"; a line; "Apply" and "Pop", each
   with a submenu; a line; "Drop" with a red cross and the key Delete. The submenus hold "Apply and Restore Staged
   (--index)" and "Apply All as Unstaged", and the same two with "Pop". A double click does what View Changes does
-  (observed).
+  (observed). Shift+F10 and the menu key open the menu of the selected stash (CTXMENU-010).
 - **GITSTASH-021** (stage 5) — **Apply** brings the changes back and keeps the stash; **Pop** removes the stash
   afterwards (observed for Pop). "Restore Staged" brings back staged what was staged; "All as Unstaged" brings
   everything back unstaged (observed for the second).

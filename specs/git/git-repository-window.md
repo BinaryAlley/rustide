@@ -206,7 +206,8 @@ THEMEDARK-175 to THEMEDARK-183.
 
 ### Commands on commits
 
-- **GITHISTORY-060** (stage 6) — **A commit's context menu** (observed):
+- **GITHISTORY-060** (stage 6) — **A commit's context menu** (observed). Shift+F10 and the menu key open that of the
+  selected commit, and in the branch tree that of the selected branch or tag (CTXMENU-010):
 
   | Row | Label | What it does |
   |---|---|---|

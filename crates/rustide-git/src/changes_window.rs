@@ -20,8 +20,8 @@ use rustide_user_interface::{
     ActiveTheme, CommandDispatcher, CommandHandler, DefaultPlace, DialogKey, DockingService, FileAccess, ListScrollBar, MenuGeometry, MenuPopup,
     MenuPopupEvent, MenuRowShape, OPEN_FILE, OutputService, RegistrationError, SettingsRegistry, StatePart, StateRegistry, TextField, TextFieldEvent,
     TextFieldStyle, ToolWindowEntry, ToolWindowId, ToolbarButton, ToolbarButtonBounds, ToolbarItem, TooltipView, TreeColumn, TreeColumns, TreeRow, TreeView,
-    TreeViewEvent, dialog_text_field_style, drop_in_background, icon, icon_of_size, is_context_menu_key, menu_rows_state, move_focus, moving_line,
-    outlined_check_box, register_tool_window, shorten_in_middle, show_tool_window, text_width, to_color, to_pixels, tool_window, toolbar_state,
+    TreeViewEvent, dialog_text_field_style, drop_in_background, icon, icon_of_size, menu_rows_state, move_focus, moving_line, outlined_check_box,
+    register_tool_window, shorten_in_middle, show_tool_window, text_width, to_color, to_pixels, tool_window, toolbar_state,
 };
 
 use crate::{
@@ -1326,10 +1326,7 @@ impl GitChangesWindow {
             context.stop_propagation();
             return;
         }
-        if is_context_menu_key(&event.keystroke) {
-            self.open_context_menu_for_selected(section, context);
-            context.stop_propagation();
-        } else if event.keystroke.key == "delete" && !event.keystroke.modifiers.modified() {
+        if event.keystroke.key == "delete" && !event.keystroke.modifiers.modified() {
             context.stop_propagation();
         }
     }
@@ -1480,19 +1477,6 @@ impl GitChangesWindow {
         }
         if let Some((arguments, _)) = self.row_arguments(section, index) {
             run_command_later(context, SELECT_CHANGE, arguments);
-        }
-        context.notify();
-    }
-
-    /// Opens the context menu of the selected row of `section`, as Shift+F10 and the menu key do (GITCHANGES-083).
-    fn open_context_menu_for_selected(&mut self, section: ChangeSection, context: &mut Context<'_, Self>) {
-        let Some(index) = self.view.selected_row_index(section) else { return };
-        let Some(row) = self.view.row_at(section, index) else { return };
-        self.context_row = Some(ContextRow { section, row });
-        self.pending_context_position = Some(point(px(0.0), px(0.0)));
-        if let Some(tree) = self.trees.get(section_index(section)) {
-            let tree = tree.clone();
-            tree.update(context, |view, tree_context| view.set_context_row(Some(index), tree_context));
         }
         context.notify();
     }

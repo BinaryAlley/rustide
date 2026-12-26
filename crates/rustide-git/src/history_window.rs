@@ -21,8 +21,8 @@ use rustide_theme::Theme;
 use rustide_user_interface::{
     ActiveTheme, CommandDispatcher, CommandHandler, DocumentEntry, DocumentView, DocumentWell, FileAccess, ListScrollBar, MenuPopup, MenuPopupEvent,
     ModalDialog, RowExpansion, SettingsRegistry, StatePart, StateRegistry, TextField, TextFieldEvent, TextFieldStyle, ToolbarButton, ToolbarButtonBounds,
-    ToolbarItem, TooltipView, TreeRow, TreeRowButton, TreeView, TreeViewEvent, dialog_text_field_style, icon, icon_of_size, menu_rows_state, pointer_capture,
-    to_color, to_pixels, toolbar_state,
+    ToolbarItem, TooltipView, TreeRow, TreeRowButton, TreeView, TreeViewEvent, dialog_text_field_style, icon, icon_of_size, is_context_menu_key,
+    menu_rows_state, pointer_capture, show_row_for_menu, to_color, to_pixels, toolbar_state,
 };
 
 use crate::{
@@ -1205,23 +1205,33 @@ impl GitRepositoryWindow {
                 context.stop_propagation();
                 return;
             }
-            let index = self.tree.read(context).selected_index();
-            if key == "f10" && modifiers.shift && !modifiers.control && !modifiers.alt {
-                if let Some(index) = index {
-                    self.tree_context_requested(index, gpui::point(px(0.0), px(0.0)), context);
-                }
-                context.stop_propagation();
-                return;
-            }
             if self.tree.update(context, |view, tree_context| view.key_down(event, tree_context)) {
                 context.stop_propagation();
                 return;
             }
         }
+        if is_context_menu_key(&event.keystroke) && self.window_focus.is_focused(window) {
+            self.open_menu_of_selected_commit(context);
+            context.stop_propagation();
+            return;
+        }
         if key == "escape" && self.is_filtering() {
             run_set_filter(context, "");
             context.stop_propagation();
         }
+    }
+
+    /// Opens the context menu of the selected commit directly below its row, which is scrolled into view first, unless the details of a commit cover the list
+    /// (GITHISTORY-060, CTXMENU-010).
+    fn open_menu_of_selected_commit(&mut self, context: &mut Context<'_, Self>) {
+        if self.details_commit.is_some() && self.is_details_full_height {
+            return;
+        }
+        let (Some(row), Some(commit)) = (self.selected_row_index(), self.selected_commit.clone()) else { return };
+        let row_height = to_pixels(ActiveTheme::of(context).metrics.git_history_row_height);
+        self.pending_context_position = Some(show_row_for_menu(&self.scroll, row, row_height));
+        self.pending_context_target = Some(ContextTarget::Commit(commit));
+        context.notify();
     }
 
     /// Handles a change of the text in the branch filter box (GITHISTORY-016).

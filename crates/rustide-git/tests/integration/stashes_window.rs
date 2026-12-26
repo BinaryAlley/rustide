@@ -3,6 +3,7 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use gpui::px;
 use rustide_commands::CommandId;
 use rustide_git::{ChangeKind, CommitFile, GitOperation, RepositoryPath, Stash, StashApplyMode, fixtures::RepositorySnapshotOverrides};
 use rustide_testkit::Override;
@@ -423,4 +424,25 @@ fn stashes_section_when_header_is_clicked_should_expand_and_collapse_again() {
     // Assert
     assert_eq!(expanded, (Some(json!(true)), true));
     assert_eq!(collapsed, (Some(json!(false)), false));
+}
+
+/// Covers GITSTASH-020 and CTXMENU-010: Shift+F10 and the menu key open the context menu of the selected stash, directly below its row.
+#[test]
+fn stash_context_menu_when_opened_with_the_keyboard_should_stand_below_the_selected_stash() {
+    for key in ["shift-f10", "menu"] {
+        // Arrange
+        let stashes = vec![stash("stash-id", "cart rounding", "stash@{0}", now_seconds() - 60)];
+        let mut changes = ChangesWindow::with_snapshot(&snapshot_with_stashes(stashes)).expect("the window opens");
+        changes.run("git.toggle-changes-section", &[("section", "stashes")]);
+        changes.click(row_selector("stashes", 0));
+        let row = changes.bounds(row_selector("stashes", 0));
+
+        // Act
+        changes.press(key);
+
+        // Assert
+        assert_eq!(entries(changes.field("/contextMenu").as_ref()), ["View Changes", "-", "Apply", "Pop", "-", "Drop"], "case: {key}");
+        let menu = changes.bounds("menu-0");
+        assert!((menu.top() - row.bottom()).abs() < px(2.0), "case: {key}: {menu:?} is not below {row:?}");
+    }
 }

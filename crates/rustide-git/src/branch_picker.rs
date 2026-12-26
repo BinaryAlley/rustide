@@ -16,8 +16,8 @@ use rustide_commands::{CommandArguments, CommandId, MenuCommandRow, MenuItem};
 use rustide_theme::Theme;
 use rustide_user_interface::{
     ActiveTheme, CommandDispatcher, GroupPlace, ListScrollBar, MainWindowOverlay, MenuPopup, MenuPopupEvent, RegistrationError, TextField, TextFieldEvent,
-    TextFieldStyle, ToolbarButtonBounds, TooltipView, icon_of_size, move_focus, popup_backdrop, register_main_window_overlay, shorten_in_middle, text_width,
-    to_color, to_pixels,
+    TextFieldStyle, ToolbarButtonBounds, TooltipView, icon_of_size, is_context_menu_key, move_focus, popup_backdrop, register_main_window_overlay,
+    shorten_in_middle, show_row_for_menu, text_width, to_color, to_pixels,
 };
 
 use crate::{
@@ -99,8 +99,6 @@ pub(crate) struct BranchPicker {
     panel_origin: Point<Pixels>,
     /// How large the picker's panel is.
     panel_size: Size<Pixels>,
-    /// How many pixels down from the panel's top the list begins.
-    list_top: f32,
     /// The subscriptions to the service and the filter box.
     _subscriptions: Vec<Subscription>,
 }
@@ -196,7 +194,6 @@ impl BranchPicker {
             last_tab: BranchTab::Locals,
             panel_origin: Point::default(),
             panel_size: Size::default(),
-            list_top: TOP_HEIGHT + 32.0,
             _subscriptions: vec![subscription, field_subscription],
         }
     }
@@ -328,7 +325,7 @@ impl BranchPicker {
     }
 
     /// Handles the keys of `event` (GITBRANCH-009): Down from the filter box goes into the list, Up and Down move, Enter checks out, Ctrl+Tab changes the tab,
-    /// Tab leads through the controls, Shift+F10 opens the row's menu and Esc closes the picker. Returns whether the picker's visible rows were used.
+    /// Tab leads through the controls, Shift+F10 and the menu key open the row's menu and Esc closes the picker.
     #[expect(clippy::too_many_lines, reason = "the keys of the picker are handled together, in the order of GITBRANCH-009")]
     fn press_key(&mut self, event: &KeyDownEvent, window: &mut Window, context: &mut Context<'_, Self>) {
         let key = event.keystroke.key.as_str();
@@ -342,7 +339,7 @@ impl BranchPicker {
             context.stop_propagation();
             return;
         }
-        if modifiers.shift && key == "f10" {
+        if is_context_menu_key(&event.keystroke) {
             self.open_menu_for_keyboard(window, context);
             context.stop_propagation();
             return;
@@ -438,11 +435,14 @@ impl BranchPicker {
         }
         let row = self.highlighted.or(self.keyboard_start).unwrap_or(0).min(visible.len().saturating_sub(1));
         let Some(branch_index) = visible.get(row).copied() else { return };
-        let theme = ActiveTheme::of(context);
-        let row_height = f32::from(to_pixels(theme.metrics.git_branch_picker_row_height));
-        let x = self.panel_origin.x + px(f32::from(to_pixels(theme.metrics.git_branch_picker_row_highlight_left)) + 4.0);
-        let y = self.panel_origin.y + px(self.list_top + row_height * count_as_f32(row) + row_height);
-        self.open_context_menu(branch_index, point(x, y), window, context);
+        self.open_context_menu(branch_index, self.menu_origin(row, context), window, context);
+    }
+
+    /// Scrolls the row at `visible_index` of the visible rows into view, and returns where its context menu opens: under it (GITBRANCH-011).
+    fn menu_origin(&self, visible_index: usize, app: &App) -> Point<Pixels> {
+        let metrics = &ActiveTheme::of(app).metrics;
+        let left = self.panel_origin.x + to_pixels(metrics.git_branch_picker_row_highlight_left) + px(4.0);
+        point(left, show_row_for_menu(&self.scroll, visible_index, to_pixels(metrics.git_branch_picker_row_height)).y)
     }
 
     /// Returns whether the New Branch button can be pressed: there is a commit and no merge or the like is in progress.
@@ -595,9 +595,9 @@ impl Render for BranchPicker {
         self.panel_size = panel_size;
         let tabs_height = f32::from(to_pixels(metrics.git_branch_picker_tabs_height));
         let line_height = f32::from(to_pixels(metrics.git_branch_picker_list_line_height));
-        self.list_top = TOP_HEIGHT + tabs_height + line_height;
+        let list_top = TOP_HEIGHT + tabs_height + line_height;
         let inner_width = f32::from(panel_size.width) - 2.0;
-        let list_height = (f32::from(panel_size.height) - 2.0 - self.list_top).max(24.0);
+        let list_height = (f32::from(panel_size.height) - 2.0 - list_top).max(24.0);
         if summary.tab == BranchTab::Locals
             && self.needs_current_scroll
             && let Some(current) = &summary.current
@@ -984,17 +984,9 @@ fn render_row(
             MouseButton::Right,
             context.listener(move |this: &mut BranchPicker, _: &MouseDownEvent, menu_window: &mut Window, menu_context: &mut Context<'_, BranchPicker>| {
                 menu_context.stop_propagation();
-                let menu_theme = ActiveTheme::of(menu_context);
-                let menu_row_height = f32::from(to_pixels(menu_theme.metrics.git_branch_picker_row_height));
-                let left = this.panel_origin.x + px(f32::from(to_pixels(menu_theme.metrics.git_branch_picker_row_highlight_left)) + 4.0);
-                let top = this.panel_origin.y + px(this.list_top + menu_row_height * count_as_f32(visible_index) + menu_row_height);
-                this.open_context_menu(branch_index, point(left, top), menu_window, menu_context);
+                let origin = this.menu_origin(visible_index, menu_context);
+                this.open_context_menu(branch_index, origin, menu_window, menu_context);
             }),
         )
         .into_any_element()
-}
-
-/// Returns a count as pixels, capped when there are more than a `u16` can hold.
-fn count_as_f32(count: usize) -> f32 {
-    f32::from(u16::try_from(count).unwrap_or(u16::MAX))
 }

@@ -56,8 +56,8 @@ another. The branch tree of the Git Repository window offers the same commands
   text, without regard to case; words divided by spaces must all be found, in any order (inferred). With no branch left
   the list says "No branch has this name." (decision). Changing the tab keeps the text (inferred).
 - **GITBRANCH-009** (stage 3) — **Keys** (inferred): Down from the filter box goes to the list, Up and Down move, Enter
-  checks the chosen branch out, Ctrl+Tab changes the tab, Tab leads through the controls, Shift+F10 opens the row's
-  menu.
+  checks the chosen branch out, Ctrl+Tab changes the tab, Tab leads through the controls, Shift+F10 and the menu
+  key open the row's menu (CTXMENU-010).
 - **GITBRANCH-010** (stage 3) — **The "..." button** opens a menu with one row, "Manage Branches", with the glyph of
   the Git Repository window (capture). It opens that window (stage 6; public documentation), and is red until then.
 - **GITBRANCH-011** (stage 3) — **A row's context menu** (observed). It opens under the row, or above it when there is
