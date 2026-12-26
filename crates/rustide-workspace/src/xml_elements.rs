@@ -183,10 +183,31 @@ impl<'text> XmlElements<'text> {
     /// Gives the attribute `name` of the element at `index` the value `value`. An attribute that is not there stays so.
     pub fn set_attribute(&self, edits: &mut TextInsertions<'_>, index: usize, name: &str, value: &str) {
         if let Some(place) = self.attribute_place(index, name) {
-            let is_in_single_quotes = self.source(0..place.start).ends_with('\'');
-            let escaped = escape_attribute(value);
-            edits.replace(place, if is_in_single_quotes { escaped.replace('\'', "&apos;") } else { escaped });
+            let written = self.written_at(&place, value);
+            edits.replace(place, written);
         }
+    }
+
+    /// Puts `new` in the place of the bytes `part` of the value of the attribute `name` of the element at `index`, as [`Self::attribute`] returns it. The rest
+    /// of the value stays as it is written.
+    pub fn replace_in_attribute(&self, edits: &mut TextInsertions<'_>, index: usize, name: &str, part: &Range<usize>, new: &str) {
+        if let Some(place) = self.attribute_place(index, name) {
+            let written = self.source(place.clone());
+            let start = place.start.saturating_add(written_length(written, part.start));
+            let end = place.start.saturating_add(written_length(written, part.end));
+            edits.replace(start..end, self.written_at(&place, new));
+        }
+    }
+
+    /// Returns how `value` is written in the attribute whose value is at `place`, which depends on its quotes.
+    pub fn written_at(&self, place: &Range<usize>, value: &str) -> String {
+        let escaped = escape_attribute(value);
+        if self.source(0..place.start).ends_with('\'') { escaped.replace('\'', "&apos;") } else { escaped }
+    }
+
+    /// Returns whether `edited` has the same text, except the values of the attributes `name` of the elements that `may_change` takes.
+    pub fn is_same_without(&self, edited: &XmlElements<'_>, name: &str, may_change: impl Fn(&XmlElement) -> bool) -> bool {
+        self.text_without(name, &may_change) == edited.text_without(name, &may_change)
     }
 
     /// Puts `lines` into the element at `index`, indented as what is in it already. An element that has only one tag gets a second one.
@@ -252,6 +273,18 @@ impl<'text> XmlElements<'text> {
         self.kept_pieces(&may_change).all(|piece| left.any(|other| other == piece))
     }
 
+    /// Returns the parts of the text between the values of the attributes `name` of the elements that `may_change` takes.
+    fn text_without(&self, name: &str, may_change: &impl Fn(&XmlElement) -> bool) -> Vec<&'text str> {
+        let mut parts = Vec::new();
+        let mut copied = 0;
+        for place in self.all().filter(|(_, element)| may_change(element)).filter_map(|(index, _)| self.attribute_place(index, name)) {
+            parts.push(self.source(copied..place.start));
+            copied = place.end;
+        }
+        parts.push(self.source(copied..self.text.len()));
+        parts
+    }
+
     /// Returns how deep each piece is and how it is written, except those that `may_change` takes.
     fn kept_pieces(&self, may_change: &impl Fn(&XmlElements<'_>, usize) -> bool) -> impl Iterator<Item = (usize, &'text str)> {
         self.pieces.iter().filter_map(move |piece| {
@@ -313,6 +346,19 @@ impl<'text> XmlElements<'text> {
 /// Returns `text` as the value of an attribute between double quotes.
 pub fn escape_attribute(text: &str) -> String {
     escape_xml(text).replace('"', "&quot;")
+}
+
+/// Returns how many bytes of `written`, a value as XML holds it, stand for the first `length` bytes of what it means.
+fn written_length(written: &str, length: usize) -> usize {
+    let mut meant = 0_usize;
+    let mut position = 0_usize;
+    while let Some(rest) = written.get(position..).filter(|rest| !rest.is_empty() && meant < length) {
+        let name_length = if rest.starts_with('&') { rest.find(';').map(|end| end.saturating_add(1)) } else { None };
+        let step = name_length.unwrap_or_else(|| rest.chars().next().map_or(1, char::len_utf8));
+        meant = meant.saturating_add(rest.get(..step).map_or(step, |unit| unescape_xml(unit).len()));
+        position = position.saturating_add(step);
+    }
+    position
 }
 
 /// Returns the parts of `written`, a list as XML holds it. A semicolon separates two of them, unless it ends a character's name.

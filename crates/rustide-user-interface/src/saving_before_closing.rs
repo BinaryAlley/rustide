@@ -12,9 +12,9 @@ use rustide_commands::{CommandError, CommandId, CommandOrigin};
 use crate::{
     AgentPermissions, CommandDispatcher, DELETE_FILES, DISCARD_UNSAVED_WORK, DocumentEntry, DocumentError, DocumentWell, EXIT_RUSTIDE, ModalDialog,
     OPEN_SOLUTIONS, Question, QuestionAnswer, QuestionItem, QuestionKind, QuestionService, SaveProblem, SavePurpose, SavedDocuments, StatusMessage,
-    changed_files::{changed_files, save_changed_files},
+    changed_files::{changed_files, save_changed_files, show_saved},
     closing_solution::ClosingSolution,
-    document_commands::{SAVED_MESSAGE, show_failed_saves},
+    document_commands::show_failed_saves,
     exiting::exit_rustide,
     options_window::OptionsWindow,
     saving_as::document_of,
@@ -436,7 +436,7 @@ impl Leaving {
             task_app.update(|saved_app| match ended {
                 Ok(saved) => {
                     if saved.is_any_saved {
-                        StatusMessage::set(saved_app, SAVED_MESSAGE);
+                        show_saved(saved_app);
                     }
                     if self.is_still_there(saved_app) {
                         CommandDispatcher::run_for(saved_app, saved.origin, |origin_app| self.leave_or_show_why_not(origin_app));

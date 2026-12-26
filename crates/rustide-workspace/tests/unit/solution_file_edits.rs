@@ -8,7 +8,7 @@ use std::{
 use proptest::prelude::*;
 
 use crate::{
-    ProjectMapping, ProjectSelection, SolutionConfigurations, SolutionFile, SolutionFileEditError, change_solution_file,
+    ConfigurationRenames, ProjectMapping, ProjectSelection, SolutionConfigurations, SolutionFile, SolutionFileEditError, change_solution_file,
     solution_file_edits::edit_solution_file,
 };
 
@@ -723,6 +723,56 @@ proptest! {
             for line in text.split_inclusive('\n').filter(|line| !["<B", "<P", "{B}", "{b}", "Project=", "Solution = "].iter().any(|part| line.contains(part))) {
                 prop_assert!(lines.any(|other| other == line), "{:?} is lost: {:?}", line, edited);
             }
+        }
+    }
+}
+
+/// Covers BUILDCONFIG-055 and BUILDCONFIG-056: after a renaming and after a swap everything that a `.sln` file says about a pair is about its new name, with
+/// the entries about deploying, and what it says of an unknown project stays.
+#[test]
+fn change_solution_file_when_names_were_renamed_should_let_deploying_go_with_them() {
+    let folder = Path::new("Folder");
+    let path = folder.join("Demo.sln");
+    let rule = |configuration: &str, own: &str| {
+        let key = format!("\t\t{{B}}.{configuration}|Any CPU");
+        format!("{key}.ActiveCfg = {own}|Any CPU\n{key}.Build.0 = {own}|Any CPU\n")
+    };
+    let deploy = |configuration: &str, own: &str| format!("\t\t{{B}}.{configuration}|Any CPU.Deploy.0 = {own}|Any CPU\n");
+    let pair = |name: &str| format!("\t\t{name}|Any CPU = {name}|Any CPU\n");
+    let other = "\t\t{C}.Release|Any CPU.Deploy.0 = Release|Any CPU\n";
+    let text = format!(
+        "Project(\"{{A}}\") = \"App\", \"App.csproj\", \"{{B}}\"\nEndProject\nGlobal\n\tGlobalSection(SolutionConfigurationPlatforms) = preSolution\n{}{}\tEndGlobalSection\n\tGlobalSection(ProjectConfigurationPlatforms) = postSolution\n{}{}{}{other}\tEndGlobalSection\nEndGlobal\n",
+        pair("Debug"),
+        pair("Release"),
+        rule("Debug", "Debug"),
+        rule("Release", "Release"),
+        deploy("Release", "Release"),
+    );
+    let opened = read_configurations(&path, &text);
+    let app = folder.join("App.csproj");
+    let to_live: &[(&str, &str)] = &[("Release", "Live")];
+    let swapped: &[(&str, &str)] = &[("Debug", "Other"), ("Release", "Debug"), ("Other", "Release")];
+    let cases = [("renamed", ["Debug", "Live"], to_live, deploy("Live", "Release")), ("swapped", ["Release", "Debug"], swapped, deploy("Debug", "Release"))];
+    for (case, names, changes, expected) in cases {
+        // Arrange
+        let mut renames = ConfigurationRenames::default();
+        for (old, new) in changes {
+            renames.configurations.rename(old, new);
+        }
+        let was = |name: &str| if names.first() == Some(&name) { "Debug" } else { "Release" };
+        let pairs = names.iter().map(|name| ((*name).to_owned(), "Any CPU".to_owned(), selection(was(name), "Any CPU", true)));
+        let mappings = [(app.clone(), ProjectMapping::new(pairs))].into();
+        let wanted = SolutionConfigurations::new(owned(&names), owned(&["Any CPU"]), mappings).with_renames(renames, HashMap::new());
+
+        // Act
+        let edited = change_solution_file(&path, &text, &opened, &wanted).expect("the file can be changed");
+
+        // Assert
+        assert!(edited.contains(&expected) && edited.contains(other), "case: {case}: {edited}");
+        assert_eq!(edited.matches(".Deploy.0").count(), 2, "case: {case}: {edited}");
+        let read = read_configurations(&path, &edited);
+        for name in names {
+            assert_eq!(read.selection_for(&app, name, "Any CPU").configuration, was(name), "case: {case}: {edited}");
         }
     }
 }

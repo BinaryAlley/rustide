@@ -14,7 +14,7 @@ use rustide_platform::{PathDestination, plain_path, plain_path_on_disk};
 use crate::{
     CommandDispatcher, CommandHandler, DocumentEntry, DocumentError, DocumentFocus, DocumentWell, ExitWork, FileAccess, MaybeStartingCommandHandler,
     NavigationService, PathDialog, StateRegistry, StatusMessage, TabLayout,
-    changed_files::{changed_files, save_changed_files, save_changed_files_only},
+    changed_files::{changed_files, save_changed_files, save_changed_files_only, show_saved},
     document_editors::{editor_for, open_document, set_main_document_well},
     options_window::OptionsWindow,
     register_exit_work,
@@ -481,7 +481,7 @@ fn save_entries_and_files(
             return Err(message);
         }
         if is_any_saved {
-            task_app.update(|status_app| StatusMessage::set(status_app, SAVED_MESSAGE));
+            task_app.update(show_saved);
         }
         Ok(responsible)
     })

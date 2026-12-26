@@ -7,6 +7,8 @@ use quick_xml::{
     events::{BytesStart, Event},
 };
 
+use crate::ConfigurationRenames;
+
 /// The configurations and platforms that a project file names, in its order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectConfigurations {
@@ -14,12 +16,14 @@ pub struct ProjectConfigurations {
     configurations: Vec<String>,
     /// The project's platforms.
     platforms: Vec<String>,
+    /// Which of them were called otherwise in the file.
+    renames: ConfigurationRenames,
 }
 
 impl Default for ProjectConfigurations {
     /// The names a project has when its file names none: `Debug` and `Release`, and `AnyCPU`.
     fn default() -> Self {
-        Self { configurations: vec!["Debug".to_owned(), "Release".to_owned()], platforms: vec!["AnyCPU".to_owned()] }
+        Self::new(vec!["Debug".to_owned(), "Release".to_owned()], vec!["AnyCPU".to_owned()])
     }
 }
 
@@ -91,15 +95,26 @@ impl ProjectConfigurations {
             }
         }
         let defaults = Self::default();
-        Ok(Self {
-            configurations: if configurations.is_empty() { defaults.configurations } else { configurations },
-            platforms: if platforms.is_empty() { defaults.platforms } else { platforms },
-        })
+        Ok(Self::new(
+            if configurations.is_empty() { defaults.configurations } else { configurations },
+            if platforms.is_empty() { defaults.platforms } else { platforms },
+        ))
     }
 
     /// Creates configurations from the names `configurations` and `platforms`, as a project file lists them.
     pub fn new(configurations: Vec<String>, platforms: Vec<String>) -> Self {
-        Self { configurations, platforms }
+        Self { configurations, platforms, renames: ConfigurationRenames::default() }
+    }
+
+    /// Returns the same configurations and platforms, of which `renames` tells what the file calls them.
+    #[must_use]
+    pub fn with_renames(self, renames: ConfigurationRenames) -> Self {
+        Self { renames, ..self }
+    }
+
+    /// Returns which of the names were changed since the file was read or written last (BUILDCONFIG-055).
+    pub const fn renames(&self) -> &ConfigurationRenames {
+        &self.renames
     }
 
     /// Returns the project's configurations.

@@ -170,3 +170,45 @@ fn list_parts_when_a_character_is_written_by_its_name_should_keep_it_in_one_part
     assert_eq!(parts, ["a&b", " c", "", "A"]);
     assert_eq!(unescape_xml("&unknown;"), "&unknown;");
 }
+
+/// Covers BUILDCONFIG-055: a part of a value is replaced where it is written, also behind characters that are written by their name, and the rest stays.
+#[test]
+fn replace_in_attribute_when_the_value_has_escaped_characters_should_replace_only_that_part() {
+    let cases = [
+        ("<A B='&apos;é&#39; == &apos;Old&apos;&amp;'/>", "<A B='&apos;é&#39; == &apos;N&apos;&lt;&quot;&apos;&amp;'/>"),
+        ("<A B=\"'é' == 'Old'&amp;\"/>", "<A B=\"'é' == 'N'&lt;&quot;'&amp;\"/>"),
+    ];
+    for (text, expected) in cases {
+        // Arrange
+        let file = XmlElements::of(text);
+        let value = file.attribute(0, "B").expect("the element has the attribute");
+        let start = value.find("Old").expect("the value has the part");
+        let mut edits = TextInsertions::new(text);
+
+        // Act
+        file.replace_in_attribute(&mut edits, 0, "B", &(start..start + 3), "N'<\"");
+
+        // Assert
+        assert_eq!(edits.finish(), expected);
+    }
+}
+
+/// Covers BUILDCONFIG-056: only the values of the attribute that may change can differ, and only those of the elements that may.
+#[test]
+fn is_same_without_when_something_else_differs_should_return_false() {
+    // Arrange
+    let text = "<A B=\"1\" C=\"1\"><D B=\"1\" /><!-- B=\"1\" --></A>";
+    let is_same = |edited: &str| XmlElements::of(text).is_same_without(&XmlElements::of(edited), "B", |element| element.name == "A");
+
+    // Act
+    let same = [text, "<A B=\"22\" C=\"1\"><D B=\"1\" /><!-- B=\"1\" --></A>"].map(is_same);
+    let other = [
+        "<A B=\"1\" C=\"2\"><D B=\"1\" /><!-- B=\"1\" --></A>",
+        "<A B=\"1\" C=\"1\"><D B=\"2\" /><!-- B=\"1\" --></A>",
+        "<A C=\"1\"><D B=\"1\" /><!-- B=\"1\" --></A>",
+    ]
+    .map(is_same);
+
+    // Assert
+    assert_eq!((same, other), ([true; 2], [false; 3]));
+}

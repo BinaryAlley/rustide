@@ -4,6 +4,7 @@ use std::{collections::HashMap, path::Path};
 
 use crate::{
     NameChanges, ProjectMapping, SolutionConfigurations, SolutionFile, SolutionFileEditError, WorkspaceError,
+    deployment_rules::{rename_sln_deployment, rename_slnx_deployment},
     name_changes::contains,
     sln_edits::{edit_sln, is_sln_kept},
     slnx_edits::{edit_slnx, is_slnx_kept},
@@ -11,8 +12,8 @@ use crate::{
 };
 
 /// Returns the text of the solution file at `path`, which `text` is, with what is different between `opened`, its configurations when they were read or written
-/// last, and `wanted` written into it. What another program has changed meanwhile stays, unless the same was changed here. Without a difference the text is the
-/// same.
+/// last, and `wanted` written into it. What another program has changed meanwhile stays, unless the same was changed here. Whether a project is deployed goes
+/// with the names that `wanted` says were renamed. Without a difference the text is the same.
 ///
 /// # Errors
 ///
@@ -25,16 +26,17 @@ pub fn change_solution_file(
 ) -> Result<String, SolutionFileEditError> {
     let current = parse(path, text)?;
     let merged = merged_configurations(current.configurations(), opened, wanted);
-    let edited = edit_solution_file(path, text, &merged)?;
+    let folder = current.folder();
+    let renamed = if is_slnx(path) { rename_slnx_deployment(folder, text, wanted) } else { rename_sln_deployment(folder, text, wanted) }?;
+    let edited = edit_solution_file(path, &renamed, &merged)?;
     if edited == text {
         return Ok(edited);
     }
     let read = parse(path, &edited).map_err(|_| SolutionFileEditError::WouldLose)?;
-    let folder = current.folder();
     let is_kept = if is_slnx(path) {
-        is_slnx_kept(folder, &XmlElements::of(text), &XmlElements::of(&edited), &merged)
+        is_slnx_kept(folder, &XmlElements::of(&renamed), &XmlElements::of(&edited), &merged)
     } else {
-        is_sln_kept(folder, text, &edited, &merged)
+        is_sln_kept(folder, &renamed, &edited, &merged)
     };
     let is_complete = current.entries() == read.entries() && says(read.configurations(), &merged, &read);
     if is_kept && is_complete { Ok(edited) } else { Err(SolutionFileEditError::WouldLose) }

@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use rustide_workspace::{ProjectConfigurations, ProjectSelection, SolutionConfigurations, SolutionFile};
+use rustide_workspace::{ConfigurationRenames, ProjectConfigurations, ProjectSelection, SolutionConfigurations, SolutionFile};
 
 use crate::configuration_model::{ConfigurationModel, CopiedName, NameProblem};
 
@@ -928,4 +928,60 @@ fn add_projects_when_another_program_changed_another_rule_should_leave_that_to_t
     let of_new = [&model.parsed, &saved].map(|configurations| configurations.selection_for(&new, "Debug", "Any CPU").configuration);
     assert_eq!(of_lib[0], of_lib[1], "nobody changed it here");
     assert_eq!(of_new, ["Release", "Release"]);
+}
+
+/// Returns a model of a solution with the project App, both with the configurations Debug and Release.
+fn model_with_app() -> (ConfigurationModel, PathBuf) {
+    let path = Path::new("Folder").join("Demo.slnx");
+    let solution = SolutionFile::parse(&path, "<Solution><Project Path=\"App.csproj\" /></Solution>").expect("the solution text is valid");
+    let model = ConfigurationModel::from_solution(&solution, &HashMap::new(), &HashMap::new(), &HashMap::new(), None);
+    let app = model.projects.first().expect("the solution has its project").path.clone();
+    (model, app)
+}
+
+/// Covers BUILDCONFIG-055: a name that is taken away, with another one added, was not renamed, neither in the solution nor in a project.
+#[test]
+fn remove_configuration_when_another_one_is_added_should_be_no_renaming() {
+    // Arrange
+    let (mut model, app) = model_with_app();
+
+    // Act
+    model.remove_configuration(None, "Release", true).expect("the configuration can be removed");
+    model.create_configuration("Release", Some("Debug"), true).expect("the configuration can be added");
+    model.rename_configuration(None, "Release", "Live").expect("the configuration can be renamed");
+    model.rename_configuration(Some(&app), "Release", "Live").expect("the project's configuration can be renamed");
+
+    // Assert
+    let project = model.project(&app).expect("the project is there");
+    assert!(project.own.renames().is_empty() && model.renames.is_empty(), "{model:?}");
+    assert!(model.project_renames.values().all(ConfigurationRenames::is_empty), "{model:?}");
+}
+
+/// Covers BUILDCONFIG-055: a renaming that was written does not count for that file again, whichever of the solution file and the project file was written
+/// first, and one that was made meanwhile still does.
+#[test]
+fn note_saved_when_a_name_was_renamed_meanwhile_should_keep_only_that_renaming() {
+    // Arrange
+    let (mut model, app) = model_with_app();
+    model.rename_platform(Some(&app), "AnyCPU", "ARM64").expect("the project's platform can be renamed");
+    model.rename_configuration(Some(&app), "Release", "Test").expect("the project's configuration can be renamed");
+    model.rename_configuration(None, "Release", "Test").expect("the configuration can be renamed");
+    let saved = model.clone();
+    model.rename_configuration(Some(&app), "Test", "Live").expect("the project's configuration can be renamed");
+
+    // Act
+    model.note_saved(&saved);
+    let of_project = model.project(&app).expect("the project is there").own.renames().clone();
+    let saved_project = saved.project(&app).expect("the project is there");
+    let project = model.projects.first_mut().expect("the project is there");
+    project.note_saved(saved_project);
+
+    // Assert
+    assert_eq!(of_project.configurations.renamed().collect::<Vec<_>>(), [("Release", "Live")]);
+    assert_eq!(project.own.renames().configurations.renamed().collect::<Vec<_>>(), [("Test", "Live")]);
+    assert_eq!(project.initial_configurations, ["Debug", "Test"]);
+    assert!(project.is_dirty() && project.own.renames().platforms.renamed().next().is_none());
+    let in_solution = model.project_renames.get(&app).expect("the project has renamings");
+    assert_eq!(in_solution.configurations.renamed().collect::<Vec<_>>(), [("Test", "Live")]);
+    assert!(model.renames.is_empty());
 }

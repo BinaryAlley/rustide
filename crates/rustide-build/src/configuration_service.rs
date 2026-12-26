@@ -19,7 +19,7 @@ use rustide_user_interface::{
     ActiveTheme, AgentPermissions, ChangedFileLister, ChangedFileSaver, ChangedFilesHook, ColumnSorting, CommandDispatcher, CommandEnablement, CommandHandler,
     DELETE_FILES, DebugService, DialogError, FileAccess, GroupPlace, ModalDialog, OPEN_SOLUTIONS, OpenSolutionSaves, Question, QuestionAnswer, QuestionItem,
     QuestionKind, QuestionService, RegistrationError, SolutionEvent, SolutionService, SortValue, StatePart, StateRegistry, StatusMessage, ToolbarButton,
-    ToolbarButtonBounds, ToolbarDropDownBox, ToolbarGroup, ToolbarItem, follow_changed_files, main_document_well, register_changed_files,
+    ToolbarButtonBounds, ToolbarDropDownBox, ToolbarGroup, ToolbarItem, follow_changed_files, main_document_well, note_after_saving, register_changed_files,
     register_toolbar_group,
 };
 use rustide_workspace::{
@@ -30,7 +30,7 @@ use serde_json::{Value, json};
 
 use crate::{
     BuildService, configuration_dialogs,
-    configuration_files::change_project_file,
+    configuration_files::{change_project_file, unclear_names},
     configuration_model::{ConfigurationModel, ModelProject, NameProblem, project_name},
     debug_commands::{
         CHOOSE_PROJECT_PARAMETERS, CLOSE_CONFIGURATION_LIST, CLOSE_CONFIGURATION_MANAGER, CLOSE_LINKED_BROWSERS_LIST, CLOSE_PLATFORM_LIST, CLOSE_START_LIST,
@@ -1440,6 +1440,9 @@ impl ConfigurationService {
                 if this_service
                     .update(task_context, |this, update_context| {
                         this.finish_save(&saved_snapshot, &outcome.written);
+                        for (path, note) in outcome.notes {
+                            note_after_saving(update_context, path, note);
+                        }
                         this.follow_save(outcome.written, update_context);
                         update_context.notify();
                     })
@@ -1463,10 +1466,8 @@ impl ConfigurationService {
         for project in &mut model.projects {
             if written.contains(project.path.as_path())
                 && let Some(saved) = snapshot.projects.iter().find(|saved| saved.path == project.path)
-                && project.own == saved.own
             {
-                project.initial_configurations = saved.own.configurations().to_vec();
-                project.initial_platforms = saved.own.platforms().to_vec();
+                project.note_saved(saved);
             }
         }
     }
@@ -1934,6 +1935,8 @@ struct SavedFiles {
     written: Vec<PathBuf>,
     /// For each file that does not, the message that names it and says why.
     failures: Vec<String>,
+    /// What there is to say about a file that was written, each with its path (BUILDCONFIG-055).
+    notes: Vec<(PathBuf, String)>,
 }
 
 impl SavedFiles {
@@ -1961,7 +1964,13 @@ fn save_model_files(model: &ConfigurationModel, saves: &rustide_workspace::Solut
         outcome.record(&model.solution_path, check(&model.solution_path).and_then(|()| save_solution_file(model, saves)));
     }
     for project in model.projects.iter().filter(|project| project.is_dirty() && is_same_path_in_scope(&project.path, only)) {
-        outcome.record(&project.path, check(&project.path).and_then(|()| save_project_file(project, saves)));
+        let unclear = check(&project.path).and_then(|()| save_project_file(project, saves));
+        if let Ok(names) = &unclear
+            && !names.is_empty()
+        {
+            outcome.notes.push((project.path.clone(), unclear_names_note(&project.path, names)));
+        }
+        outcome.record(&project.path, unclear.map(drop));
     }
     outcome
 }
@@ -1978,15 +1987,22 @@ fn save_solution_file(model: &ConfigurationModel, saves: &rustide_workspace::Sol
     write_changed_text(saves, path, &file.text, &edited)
 }
 
-/// Writes what differs into the project file, or refuses it when that is not safe (BUILDCONFIG-055, BUILDCONFIG-056).
-fn save_project_file(project: &ModelProject, saves: &rustide_workspace::SolutionSaves) -> Result<(), String> {
+/// Writes what differs into the project file, or refuses it when that is not safe (BUILDCONFIG-055, BUILDCONFIG-056). Returns the old names that a condition in
+/// it may still mean.
+fn save_project_file(project: &ModelProject, saves: &rustide_workspace::SolutionSaves) -> Result<Vec<String>, String> {
     let path = &project.path;
     let file = TextFile::read(path).map_err(|error| format!("{} could not be saved: {}", path.display(), error.reason()))?;
     let edited = change_project_file(&file.text, project).map_err(|reason| format!("{} could not be saved: {reason}", path.display()))?;
-    if edited == file.text {
-        return Ok(());
+    if edited != file.text {
+        write_changed_text(saves, path, &file.text, &edited)?;
     }
-    write_changed_text(saves, path, &file.text, &edited)
+    Ok(unclear_names(&file.text, project))
+}
+
+/// Returns what the status bar says of the project file at `path`, in which a condition may still mean one of the old names `names` (BUILDCONFIG-055).
+fn unclear_names_note(path: &Path, names: &[String]) -> String {
+    let names: Vec<String> = names.iter().map(|name| format!("\"{name}\"")).collect();
+    format!("A condition in {} may still mean the old name {}.", path.display(), names.join(" or "))
 }
 
 /// Replaces the whole text of `path` with `edited`, provided it still holds `before` (BUILDCONFIG-053).

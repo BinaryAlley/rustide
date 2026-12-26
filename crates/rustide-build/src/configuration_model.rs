@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use rustide_workspace::{ProjectConfigurations, ProjectMapping, ProjectSelection, SolutionConfigurations, SolutionFile};
+use rustide_workspace::{ConfigurationRenames, NameRenames, ProjectConfigurations, ProjectMapping, ProjectSelection, SolutionConfigurations, SolutionFile};
 
 /// The characters that a configuration or platform name may not contain, because names become folder names and parts of the solution file
 /// (BUILDCONFIG-047).
@@ -86,7 +86,29 @@ impl ModelProject {
 
     /// Returns whether the project file's configurations or platforms differ from what it had when opened.
     pub(crate) fn is_dirty(&self) -> bool {
-        self.own.configurations() != self.initial_configurations.as_slice() || self.own.platforms() != self.initial_platforms.as_slice()
+        let has_other_names = self.own.configurations() != self.initial_configurations.as_slice() || self.own.platforms() != self.initial_platforms.as_slice();
+        has_other_names || !self.own.renames().is_empty()
+    }
+
+    /// Takes in that the project file says now what `saved`, which was this project when the writing began, wanted of it.
+    pub(crate) fn note_saved(&mut self, saved: &Self) {
+        self.initial_configurations = saved.own.configurations().to_vec();
+        self.initial_platforms = saved.own.platforms().to_vec();
+        let later = self.own.renames().since(saved.own.renames());
+        self.own = self.own.clone().with_renames(later);
+    }
+
+    /// Gives the project the names `configurations` and `platforms`.
+    fn set_names(&mut self, configurations: Vec<String>, platforms: Vec<String>) {
+        self.own = ProjectConfigurations::new(configurations, platforms).with_renames(self.own.renames().clone());
+    }
+
+    /// Takes in `change` to the names of `kind`, for the project file and, in `in_solution`, for the solution file, which are written apart from each other.
+    fn note_change(&mut self, in_solution: &mut HashMap<PathBuf, ConfigurationRenames>, kind: NameKind, change: impl Fn(&mut NameRenames)) {
+        let mut renames = self.own.renames().clone();
+        change(kind.renames(&mut renames));
+        self.own = self.own.clone().with_renames(renames);
+        change(kind.renames(in_solution.entry(self.path.clone()).or_default()));
     }
 }
 
@@ -116,6 +138,10 @@ pub(crate) struct ConfigurationModel {
     pub parsed: SolutionConfigurations,
     /// What the mappings were at that time.
     pub parsed_mappings: HashMap<PathBuf, ProjectMapping>,
+    /// What happened to the solution's names since that time (BUILDCONFIG-055).
+    pub renames: ConfigurationRenames,
+    /// What happened to the names of the projects since that time, by project path.
+    pub project_renames: HashMap<PathBuf, ConfigurationRenames>,
 }
 
 impl ConfigurationModel {
@@ -157,6 +183,8 @@ impl ConfigurationModel {
             is_solution_dirty: false,
             revision: 1,
             parsed: parsed.clone(),
+            renames: ConfigurationRenames::default(),
+            project_renames: HashMap::new(),
         }
     }
 
@@ -308,7 +336,8 @@ impl ConfigurationModel {
                     .or_else(|| project.own.configurations().first().cloned());
                 let mut configurations = project.own.configurations().to_vec();
                 configurations.push(name.to_owned());
-                project.own = ProjectConfigurations::new(configurations, project.own.platforms().to_vec());
+                project.set_names(configurations, project.own.platforms().to_vec());
+                project.note_change(&mut self.project_renames, NameKind::Configuration, |noted| noted.add(name));
                 project.copied_configurations.push(CopiedName { name: name.to_owned(), copied_from: copied });
             }
             for platform in &platforms {
@@ -338,6 +367,7 @@ impl ConfigurationModel {
             }
         }
         self.configurations.push(name.to_owned());
+        self.renames.configurations.add(name);
         for (path, configuration, platform, selection) in selections {
             if let Some(mapping) = self.mappings.get_mut(&path) {
                 mapping.insert(&configuration, &platform, selection);
@@ -369,7 +399,8 @@ impl ConfigurationModel {
                     .or_else(|| project.own.platforms().first().cloned());
                 let mut platforms = project.own.platforms().to_vec();
                 platforms.push(name.to_owned());
-                project.own = ProjectConfigurations::new(project.own.configurations().to_vec(), platforms);
+                project.set_names(project.own.configurations().to_vec(), platforms);
+                project.note_change(&mut self.project_renames, NameKind::Platform, |noted| noted.add(name));
                 project.copied_platforms.push(CopiedName { name: name.to_owned(), copied_from: copied });
             }
             for configuration in &configurations {
@@ -399,6 +430,7 @@ impl ConfigurationModel {
             }
         }
         self.platforms.push(name.to_owned());
+        self.renames.platforms.add(name);
         for (path, configuration, platform, selection) in selections {
             if let Some(mapping) = self.mappings.get_mut(&path) {
                 mapping.insert(&configuration, &platform, selection);
@@ -432,7 +464,8 @@ impl ConfigurationModel {
         if let Some(target_project) = self.projects.iter_mut().find(|candidate| candidate.path == path) {
             let mut configurations = target_project.own.configurations().to_vec();
             configurations.push(name.to_owned());
-            target_project.own = ProjectConfigurations::new(configurations, target_project.own.platforms().to_vec());
+            target_project.set_names(configurations, target_project.own.platforms().to_vec());
+            target_project.note_change(&mut self.project_renames, NameKind::Configuration, |noted| noted.add(name));
             target_project.copied_configurations.push(CopiedName { name: name.to_owned(), copied_from });
         }
         if create_in_solution {
@@ -448,6 +481,7 @@ impl ConfigurationModel {
                 }
             }
             self.configurations.push(name.to_owned());
+            self.renames.configurations.add(name);
             for platform in &platforms {
                 for (candidate_path, base) in &selections {
                     let Some(known) = self.projects.iter().find(|known_project| known_project.path == *candidate_path) else { continue };
@@ -491,12 +525,14 @@ impl ConfigurationModel {
         if let Some(target_project) = self.projects.iter_mut().find(|candidate| candidate.path == path) {
             let mut platforms = target_project.own.platforms().to_vec();
             platforms.push(name.to_owned());
-            target_project.own = ProjectConfigurations::new(target_project.own.configurations().to_vec(), platforms);
+            target_project.set_names(target_project.own.configurations().to_vec(), platforms);
+            target_project.note_change(&mut self.project_renames, NameKind::Platform, |noted| noted.add(name));
             target_project.copied_platforms.push(CopiedName { name: name.to_owned(), copied_from });
         }
         if create_in_solution {
             let active_configuration = self.active_configuration.clone();
             self.platforms.push(name.to_owned());
+            self.renames.platforms.add(name);
             for configuration in &configurations {
                 for candidate in &self.projects {
                     let current = self.selection_for_pair(&candidate.path, configuration, &self.active_platform);
@@ -541,6 +577,7 @@ impl ConfigurationModel {
                 new.clone_into(configuration);
             }
         }
+        self.renames.configurations.rename(&old, new);
         self.rename_solution_mappings(NameKind::Configuration, &old, new);
         if self.active_configuration.eq_ignore_ascii_case(&old) {
             new.clone_into(&mut self.active_configuration);
@@ -565,6 +602,7 @@ impl ConfigurationModel {
                 new.clone_into(platform);
             }
         }
+        self.renames.platforms.rename(&old, new);
         self.rename_solution_mappings(NameKind::Platform, &old, new);
         if self.active_platform.eq_ignore_ascii_case(&old) {
             new.clone_into(&mut self.active_platform);
@@ -586,6 +624,7 @@ impl ConfigurationModel {
         }
         let remaining: Vec<String> = self.configurations.iter().filter(|configuration| !configuration.eq_ignore_ascii_case(&old)).cloned().collect();
         self.configurations = remaining;
+        self.renames.configurations.remove(&old);
         self.keep_mappings_of_existing_pairs();
         if self.active_configuration.eq_ignore_ascii_case(&old) {
             self.active_configuration = self.configurations.first().cloned().unwrap_or_default();
@@ -609,6 +648,7 @@ impl ConfigurationModel {
         }
         let remaining: Vec<String> = self.platforms.iter().filter(|platform| !platform.eq_ignore_ascii_case(&old)).cloned().collect();
         self.platforms = remaining;
+        self.renames.platforms.remove(&old);
         self.keep_mappings_of_existing_pairs();
         if self.active_platform.eq_ignore_ascii_case(&old) {
             self.active_platform = self.platforms.first().cloned().unwrap_or_default();
@@ -657,11 +697,18 @@ impl ConfigurationModel {
             mappings.insert(path.clone(), written);
         }
         SolutionConfigurations::new(self.configurations.clone(), self.platforms.clone(), mappings)
+            .with_renames(self.renames.clone(), self.project_renames.clone())
     }
 
     /// Takes in that the solution file says now what `saved`, which was this model when the writing began, wanted of it.
     pub(crate) fn note_saved(&mut self, saved: &Self) {
-        self.parsed = saved.configurations_to_save();
+        self.parsed = saved.configurations_to_save().with_renames(ConfigurationRenames::default(), HashMap::new());
+        self.renames = self.renames.since(&saved.renames);
+        for (path, renames) in &mut self.project_renames {
+            if let Some(written) = saved.project_renames.get(path) {
+                *renames = renames.since(written);
+            }
+        }
         self.parsed_mappings.clone_from(&saved.mappings);
         if self.revision == saved.revision {
             self.is_solution_dirty = false;
@@ -715,7 +762,8 @@ impl ConfigurationModel {
                 NameKind::Platform => target_project.own.platforms().iter().map(rename).collect(),
                 NameKind::Configuration => target_project.own.platforms().to_vec(),
             };
-            target_project.own = ProjectConfigurations::new(configurations, platforms);
+            target_project.set_names(configurations, platforms);
+            target_project.note_change(&mut self.project_renames, kind, |noted| noted.rename(&old_canonical, new));
             let copied = match kind {
                 NameKind::Configuration => &mut target_project.copied_configurations,
                 NameKind::Platform => &mut target_project.copied_platforms,
@@ -756,7 +804,8 @@ impl ConfigurationModel {
                 NameKind::Platform => target_project.own.platforms().iter().filter(|name| keep(name)).cloned().collect(),
                 NameKind::Configuration => target_project.own.platforms().to_vec(),
             };
-            target_project.own = ProjectConfigurations::new(configurations, platforms);
+            target_project.set_names(configurations, platforms);
+            target_project.note_change(&mut self.project_renames, kind, |noted| noted.remove(&old_canonical));
             let copied = match kind {
                 NameKind::Configuration => &mut target_project.copied_configurations,
                 NameKind::Platform => &mut target_project.copied_platforms,
@@ -866,7 +915,8 @@ impl ConfigurationModel {
                     NameKind::Platform => target_project.own.platforms().iter().filter(|name| keep(name)).cloned().collect(),
                     NameKind::Configuration => target_project.own.platforms().to_vec(),
                 };
-                target_project.own = ProjectConfigurations::new(kept_configurations, kept_platforms);
+                target_project.set_names(kept_configurations, kept_platforms);
+                target_project.note_change(&mut self.project_renames, kind, |noted| noted.remove(old));
             }
         }
     }
@@ -900,6 +950,14 @@ impl NameKind {
         match self {
             Self::Configuration => project.configurations(),
             Self::Platform => project.platforms(),
+        }
+    }
+
+    /// Returns what `renames` says of the configurations or the platforms.
+    const fn renames(self, renames: &mut ConfigurationRenames) -> &mut NameRenames {
+        match self {
+            Self::Configuration => &mut renames.configurations,
+            Self::Platform => &mut renames.platforms,
         }
     }
 

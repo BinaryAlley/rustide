@@ -2071,7 +2071,9 @@ fn save_all_when_a_file_is_no_valid_one_any_more_should_leave_it_and_say_why() {
 /// Returns the text of a project file with the configurations `names`, a group for each of `groups`, and a condition with the function `contains`.
 fn project_with_groups(names: &str, groups: &[(&str, &str)], contains: &str) -> String {
     let group = |(name, constant): &(&str, &str)| {
-        format!("  <PropertyGroup Condition=\" '$(Configuration)|$(Platform)'=='{name}|AnyCPU' \">\n    <DefineConstants>{constant}</DefineConstants>\n  </PropertyGroup>\n")
+        format!(
+            "  <PropertyGroup Condition=\" '$(Configuration)|$(Platform)'=='{name}|AnyCPU' \">\n    <DefineConstants>{constant}</DefineConstants>\n  </PropertyGroup>\n"
+        )
     };
     let groups: String = groups.iter().map(group).collect();
     let item = format!("  <ItemGroup Condition=\"$(Configuration.Contains('{contains}'))\">\n    <None Include=\"a.txt\" />\n  </ItemGroup>\n");
@@ -2163,8 +2165,10 @@ fn save_all_when_a_solution_configuration_was_renamed_should_rename_its_deploy_r
     let deployed = "<Project Path=\"App/App.csproj\">\n    <Deploy Solution=\"Release|*\" />\n  </Project>";
     let solution = SOLUTION.replace("<Project Path=\"App/App.csproj\" />", deployed);
     let renaming: &[(&str, &[(&str, &str)])] = &[("build.rename-configuration", &[("oldName", "Release"), ("name", "Live")])];
-    let replacing: &[(&str, &[(&str, &str)])] =
-        &[("build.remove-configuration", &[("name", "Release"), ("removeFromProjects", "false")]), ("build.create-configuration", &[("name", "Live"), ("createInProjects", "false")])];
+    let replacing: &[(&str, &[(&str, &str)])] = &[
+        ("build.remove-configuration", &[("name", "Release"), ("removeFromProjects", "false")]),
+        ("build.create-configuration", &[("name", "Live"), ("createInProjects", "false")]),
+    ];
     for (case, commands, expected) in [("renamed", renaming, "Live|*"), ("replaced", replacing, "Release|*")] {
         // Arrange
         let shell = ConfigShell::new(&solution, &[("App/App.csproj", PROJECT), ("Lib/Lib.csproj", PROJECT)], None);

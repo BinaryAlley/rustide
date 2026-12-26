@@ -81,7 +81,11 @@ fn read_current(folder: &Path, text: &str) -> Result<SolutionConfigurations, Sol
 }
 
 /// Returns the identifier, as it is written, and the path of each project that `file` declares and `configurations` maps.
-fn mapped_projects<'text, 'path>(folder: &Path, file: &SlnLines<'text>, configurations: &'path SolutionConfigurations) -> Vec<(&'text str, &'path Path)> {
+pub(crate) fn mapped_projects<'text, 'path>(
+    folder: &Path,
+    file: &SlnLines<'text>,
+    configurations: &'path SolutionConfigurations,
+) -> Vec<(&'text str, &'path Path)> {
     let declared = file.lines.iter().filter_map(|line| declared_project(line.text));
     let mapped = declared.filter_map(|project| {
         let (path, _) = configurations.mappings().get_key_value(&resolve_path(folder, project.path))?;

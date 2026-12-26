@@ -5,6 +5,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use crate::ConfigurationRenames;
+
 /// The configurations and platforms that a solution file names, in its order, and how each project maps to its own.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SolutionConfigurations {
@@ -14,6 +16,10 @@ pub struct SolutionConfigurations {
     platforms: Vec<String>,
     /// The mapping of each project that the file maps, by the project file's path.
     mappings: HashMap<PathBuf, ProjectMapping>,
+    /// Which configurations and platforms were called otherwise in the file.
+    renames: ConfigurationRenames,
+    /// Which configurations and platforms of the projects were, by the project file's path.
+    project_renames: HashMap<PathBuf, ConfigurationRenames>,
 }
 
 /// How one project is built in the solution's configurations and platforms.
@@ -46,7 +52,23 @@ impl SolutionConfigurations {
     pub fn new(configurations: Vec<String>, platforms: Vec<String>, mappings: HashMap<PathBuf, ProjectMapping>) -> Self {
         let configurations = non_empty_unique(configurations, &[DEFAULT_CONFIGURATION.to_owned(), "Release".to_owned()]);
         let platforms = non_empty_unique(platforms, &[DEFAULT_PLATFORM.to_owned()]);
-        Self { configurations, platforms, mappings }
+        Self { configurations, platforms, mappings, renames: ConfigurationRenames::default(), project_renames: HashMap::new() }
+    }
+
+    /// Returns the same configurations, of which `renames` tells what the file calls those of the solution, and `project_renames` those of its projects.
+    #[must_use]
+    pub fn with_renames(self, renames: ConfigurationRenames, project_renames: HashMap<PathBuf, ConfigurationRenames>) -> Self {
+        Self { renames, project_renames, ..self }
+    }
+
+    /// Returns which names of the solution were changed since the file was read or written last (BUILDCONFIG-055).
+    pub const fn renames(&self) -> &ConfigurationRenames {
+        &self.renames
+    }
+
+    /// Returns which names of the projects were changed since the solution file was read or written last (BUILDCONFIG-055).
+    pub const fn project_renames(&self) -> &HashMap<PathBuf, ConfigurationRenames> {
+        &self.project_renames
     }
 
     /// Returns the solution's configurations, in the file's order.

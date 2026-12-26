@@ -3,10 +3,10 @@
 use std::{collections::HashMap, path::PathBuf};
 
 use proptest::prelude::*;
-use rustide_workspace::{ProjectConfigurations, SolutionFile};
+use rustide_workspace::{ConfigurationRenames, ProjectConfigurations, SolutionFile};
 
 use crate::{
-    configuration_files::{change_project_file, edit_project_file},
+    configuration_files::{change_project_file, edit_project_file, unclear_names},
     configuration_model::{ConfigurationModel, CopiedName, ModelProject},
 };
 
@@ -459,4 +459,115 @@ proptest! {
         let candidates = [without(&changed, ";Live"), without(&changed, "\n      Live")];
         prop_assert!(candidates.contains(&text), "{:?} became {:?}", text, changed);
     }
+}
+
+/// Returns the project App whose file had the configurations Debug and Release and the platforms `AnyCPU` and x86, after `changes` of its names: the
+/// configurations of each pair are renamed.
+fn renamed_project(changes: &[(&str, &str)], platforms: &[(&str, &str)]) -> ModelProject {
+    let owned = |names: &[&str]| -> Vec<String> { names.iter().map(|name| (*name).to_owned()).collect() };
+    let initial = (owned(&["Debug", "Release"]), owned(&["AnyCPU", "x86"]));
+    let after = |names: &[String], renamed: &[(&str, &str)]| -> Vec<String> {
+        renamed.iter().fold(names.to_vec(), |names, (old, new)| names.into_iter().map(|name| if name == *old { (*new).to_owned() } else { name }).collect())
+    };
+    let mut renames = ConfigurationRenames::default();
+    for (old, new) in changes {
+        renames.configurations.rename(old, new);
+    }
+    for (old, new) in platforms {
+        renames.platforms.rename(old, new);
+    }
+    let own = ProjectConfigurations::new(after(&initial.0, changes), after(&initial.1, platforms)).with_renames(renames);
+    ModelProject { initial_configurations: initial.0, initial_platforms: initial.1, ..dirty_project(own, Vec::new(), Vec::new()) }
+}
+
+/// Returns the text of a project file in unusual spellings with the configurations `debug` and `release` and the platform `platform`.
+fn unusual_project(names: &str, platforms: &str, (debug, release, platform): (&str, &str, &str)) -> String {
+    format!(
+        concat!(
+            "\u{FEFF}<Project>\r\n  <!-- <A Condition=\"'$(Configuration)' == 'Release'\" /> -->\n",
+            "  <PropertyGroup><Configurations>{0}</Configurations><Platforms>{1}</Platforms></PropertyGroup>\r\n",
+            "  <PropertyGroup Label='&quot;' Condition = '&apos;$(Configuration)|$(Platform)&apos; == &#39;{3}|{4}&#39; And &quot;&quot; == &quot;&quot;' />\n",
+            "  <ItemGroup><None Include=\"Release\"\n Condition=\"'$(Configuration)'&#x3D;='{2}'\"/></ItemGroup>\n",
+            "  <Choose><When Condition=\"'$(Platform)' == '{4}'\"><PropertyGroup><Release>Release</Release></PropertyGroup></When></Choose>\n",
+            "  <Target Name=\"Release\" Condition=\"'{3}' != '$(Configuration)'\"><Message Text=\"'$(Configuration)' == 'Release'\" /></Target>\r\n",
+            "  <Import Project=\"$(Configuration).props\" Condition=\"Exists('Release.props')\" />\n</Project>"
+        ),
+        names, platforms, debug, release, platform
+    )
+}
+
+/// Covers BUILDCONFIG-055: every condition of the file that compares with an old name gets the new one, on whatever element it stands and however it is
+/// written, and no other byte changes but the lists of the names.
+#[test]
+fn change_project_file_when_names_were_renamed_should_rename_every_condition() {
+    let before = unusual_project("Debug;Release", "AnyCPU;x86", ("Debug", "Release", "x86"));
+    let cases: [(&str, ModelProject, String); 4] = [
+        ("one", renamed_project(&[("Release", "Live")], &[]), unusual_project("Debug;Live", "AnyCPU;x86", ("Debug", "Live", "x86"))),
+        ("both kinds", renamed_project(&[("Release", "A&B")], &[("x86", "ARM")]), unusual_project("Debug;A&amp;B", "AnyCPU;ARM", ("Debug", "A&amp;B", "ARM"))),
+        ("twice", renamed_project(&[("Release", "Test"), ("Test", "Live")], &[]), unusual_project("Debug;Live", "AnyCPU;x86", ("Debug", "Live", "x86"))),
+        (
+            "swapped",
+            renamed_project(&[("Debug", "Other"), ("Release", "Debug"), ("Other", "Release")], &[]),
+            unusual_project("Debug;Release", "AnyCPU;x86", ("Release", "Debug", "x86")),
+        ),
+    ];
+    for (case, project, expected) in cases {
+        // Act
+        let changed = change_project_file(&before, &project);
+
+        // Assert
+        assert_eq!(changed, Ok(expected), "case: {case}");
+    }
+}
+
+/// Covers BUILDCONFIG-055: when a name is taken away and another one is added in its place, the conditions stay as they are.
+#[test]
+fn change_project_file_when_a_name_was_replaced_without_renaming_should_keep_the_conditions() {
+    // Arrange
+    let text = unusual_project("Debug;Release", "AnyCPU", ("Debug", "Release", "x86"));
+
+    // Act
+    let changed = change_project_file(&text, &project_from(&["Debug", "Release"], &["Debug", "Live"]));
+
+    // Assert
+    assert_eq!(changed, Ok(unusual_project("Debug;Live", "AnyCPU", ("Debug", "Release", "x86"))));
+}
+
+/// Covers BUILDCONFIG-055: a new configuration that copies a renamed one gets a copy of its settings, also when it takes over the old name.
+#[test]
+fn change_project_file_when_a_renamed_configuration_was_copied_should_copy_its_settings() {
+    // Arrange
+    let group = |name: &str| format!("  <PropertyGroup Condition=\"'$(Configuration)' == '{name}'\"><A /></PropertyGroup>\n");
+    let file = |names: &str, groups: &str| {
+        format!("<Project>\n  <PropertyGroup><Configurations>{names}</Configurations><Platforms>AnyCPU</Platforms></PropertyGroup>\n{groups}</Project>\n")
+    };
+    let mut renames = ConfigurationRenames::default();
+    renames.configurations.rename("Debug", "Dev");
+    renames.configurations.add("Debug");
+    let own = ProjectConfigurations::new(vec!["Dev".to_owned(), "Debug".to_owned()], vec!["AnyCPU".to_owned()]).with_renames(renames);
+    let project = dirty_project(own, vec![CopiedName { name: "Debug".to_owned(), copied_from: Some("Dev".to_owned()) }], Vec::new());
+
+    // Act
+    let changed = change_project_file(&file("Debug", &group("Debug")), &project).expect("the file can be changed");
+
+    // Assert
+    assert!(changed.contains(&[group("Dev"), group("Debug")].concat()), "{changed}");
+}
+
+/// Covers BUILDCONFIG-055: the old names are told that a condition may still mean, each once, and none that only stands in a comment.
+#[test]
+fn unclear_names_when_a_condition_is_not_understood_should_tell_the_old_names() {
+    // Arrange
+    let project = renamed_project(&[("Release", "Live")], &[("x86", "ARM")]);
+    let text = |condition: &str| format!("<Project><!-- {condition} --><A Condition=\"{condition}\" /><B Condition=\"{condition}\" /></Project>");
+
+    // Act
+    let unclear = [
+        unclear_names(&text("$(Configuration.Contains('Release'))"), &project),
+        unclear_names(&text("'$(Configuration)' == 'Release'"), &project),
+        unclear_names("<Project><!-- $(Configuration.Contains('Release')) --></Project>", &project),
+    ];
+
+    // Assert
+    assert_eq!(unclear, [vec!["Release".to_owned()], Vec::new(), Vec::new()]);
 }
