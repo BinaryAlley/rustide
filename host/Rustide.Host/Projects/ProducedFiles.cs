@@ -9,9 +9,13 @@ namespace Rustide.Host.Projects;
 /// </summary>
 internal sealed class ProducedFiles
 {
-    private readonly Dictionary<string, MemoryStream> _contents = new(ProjectPath.Comparer);
+    /// <summary>How many bytes the files can have together (NEWPROJ-088).</summary>
+    public const long MaximumContentLength = 256L * 1024 * 1024;
+
+    private readonly Dictionary<string, FileContent> _contents = new(ProjectPath.Comparer);
     private readonly List<string> _files = [];
     private readonly HashSet<string> _folders = new(ProjectPath.Comparer);
+    private long _contentLength;
 
     /// <summary>The absolute paths of the files, without <c>.</c> and <c>..</c>, each once, in the order in which they were made.</summary>
     public IReadOnlyList<string> Files => _files;
@@ -19,7 +23,7 @@ internal sealed class ProducedFiles
     /// <summary>The absolute paths of the folders that were made for themselves. That a file needs its folder is not among them.</summary>
     public IReadOnlyCollection<string> Folders => _folders;
 
-    /// <summary>Whether the engine was stopped because it made more files than a plan can hold.</summary>
+    /// <summary>Whether the engine was stopped because it made more files than a plan can hold, or more in them than <see cref="MaximumContentLength"/>.</summary>
     public bool AreTooMany { get; private set; }
 
     /// <summary>Returns the content of the file <paramref name="path"/>.</summary>
@@ -43,9 +47,10 @@ internal sealed class ProducedFiles
         {
             throw new IOException($"A file name cannot have a colon: {file}");
         }
-        MemoryStream content = new();
+        FileContent content = new(this);
         if (!_contents.TryAdd(file, content))
         {
+            _contentLength -= _contents[file].Length;
             _contents[file] = content;
             return content;
         }
@@ -56,5 +61,38 @@ internal sealed class ProducedFiles
         }
         _files.Add(file);
         return content;
+    }
+
+    // Counts what a file is about to grow by, before there is memory for it.
+    private void Grow(long length)
+    {
+        if (_contentLength + length > MaximumContentLength)
+        {
+            AreTooMany = true;
+            throw new IOException($"The kind makes files with more than {MaximumContentLength} bytes together.");
+        }
+        _contentLength += length;
+    }
+
+    // The content of one file. Every other way of writing to a stream leads to one of these three.
+    private sealed class FileContent(ProducedFiles files) : MemoryStream
+    {
+        public override void SetLength(long value)
+        {
+            files.Grow(value - Length);
+            base.SetLength(value);
+        }
+
+        public override void Write(byte[] buffer, int offset, int count)
+        {
+            files.Grow(Math.Max(0, Position + count - Length));
+            base.Write(buffer, offset, count);
+        }
+
+        public override void WriteByte(byte value)
+        {
+            files.Grow(Math.Max(0, Position + 1 - Length));
+            base.WriteByte(value);
+        }
     }
 }

@@ -365,6 +365,20 @@ public sealed class CreateProjectProgramTests(MadeProjectKinds kinds) : IClassFi
         Assert.Equal(new CreationRefusal.NoProject(), noProject);
     }
 
+    /// <summary>Covers NEWPROJ-085 and NEWPROJ-088: few files, but too much in them together.</summary>
+    [Fact]
+    public async Task Create_WhenTheKindMakesTooMuch_ShouldRefuse()
+    {
+        // Arrange
+        string folder = kinds.NewFolder();
+
+        // Act
+        CreationRefusal refusal = await RefusedAsync(folder, kinds.CreateRequest("TooLarge", folder));
+
+        // Assert
+        Assert.Equal(new CreationRefusal.TooManyFiles(), refusal);
+    }
+
     /// <summary>Covers NEWPROJ-084 and NEWPROJ-086: what a cancelled creation left was planned, and nothing is added after the response.</summary>
     [Fact]
     public async Task Create_WhenItIsCancelledInTheMiddle_ShouldStopWithNothingUnplanned()

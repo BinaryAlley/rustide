@@ -61,7 +61,7 @@ internal abstract record CreationRefusal
     /// <param name="Path">The absolute path of the first such file.</param>
     public sealed record AlreadyExists(string Path) : CreationRefusal;
 
-    /// <summary>The kind would write more than <see cref="ProjectMessageLimits.PlannedPathCount"/> files and folders.</summary>
+    /// <summary>The kind would write more than <see cref="ProjectMessageLimits.PlannedPathCount"/> files and folders, or too much in them (NEWPROJ-088).</summary>
     public sealed record TooManyFiles : CreationRefusal;
 
     /// <summary>The kind makes no project file.</summary>

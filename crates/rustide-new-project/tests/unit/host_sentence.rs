@@ -70,6 +70,7 @@ fn refused_when_it_names_no_place_should_say_what_it_is_about() {
         (refused(CreationRefusal::MissingOption { name: name() }), "Warm"),
         (refused(CreationRefusal::InvalidName { name: name() }), "Warm"),
         (refused(CreationRefusal::TooManyFiles), "more files"),
+        (refused(CreationRefusal::TooManyFiles), "256 MB"),
         (refused(CreationRefusal::NoProject), "no project file"),
         (no_kind("console", None, "11.0.101"), "no kind of project called console"),
         (no_kind("console", Some("Fern"), "11.0.101"), "not for Fern"),

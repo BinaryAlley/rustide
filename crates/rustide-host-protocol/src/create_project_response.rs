@@ -108,7 +108,7 @@ pub enum CreationRefusal {
         /// The absolute path of the first such file.
         path: String,
     },
-    /// The kind would write more than [`crate::ProjectMessageLimits::PLANNED_PATH_COUNT`] files and folders.
+    /// The kind would write more than [`crate::ProjectMessageLimits::PLANNED_PATH_COUNT`] files and folders, or too much in them (NEWPROJ-088).
     TooManyFiles,
     /// The kind makes no project file.
     NoProject,
