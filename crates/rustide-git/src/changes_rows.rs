@@ -22,6 +22,7 @@ use crate::{
     },
     changes_model::{ChangeNode, ChangeTrees, VisibleNode, section_at, section_index, section_name, shown_on_one_line},
     changes_view::{ChangesView, SelectedRow},
+    compare_conflict::{COMPARE_CONFLICT, ConflictSides},
 };
 
 /// The rows that the trees of the Git Changes window show, and what is collapsed, held apart from the window so that a tree can build its rows while the
@@ -354,6 +355,10 @@ fn folder_menu(section: ChangeSection, on_row: &impl Fn(CommandId) -> MenuItem, 
 /// Returns the context menu of a file in conflict (GITCONFLICT-020, GITCONFLICT-022, GITCONFLICT-023).
 fn conflict_menu(path: &str, snapshot: Option<&RepositorySnapshot>) -> Vec<MenuItem> {
     let later = |id: &'static str, label: &'static str| MenuItem::CommandRow(MenuCommandRow::new(CommandId::new(id)).with_label(label));
+    let compare = |sides: ConflictSides, label: &'static str| {
+        let row = MenuCommandRow::new(COMPARE_CONFLICT).with_argument("path", path).with_argument("sides", sides.name());
+        MenuItem::CommandRow(row.with_label(label))
+    };
     let ongoing = snapshot.and_then(|snapshot| snapshot.ongoing_operation.as_ref());
     let keep = MenuCommandRow::new(KEEP_CURRENT).with_argument("path", path).with_label("Keep Current (Local)");
     let take = MenuCommandRow::new(TAKE_INCOMING).with_argument("path", path).with_label("Take Incoming (Remote)");
@@ -369,9 +374,9 @@ fn conflict_menu(path: &str, snapshot: Option<&RepositorySnapshot>) -> Vec<MenuI
         MenuItem::Separator,
         later("git.merge", "Merge..."),
         MenuItem::Separator,
-        later("git.compare-current-and-incoming", "Compare Current and Incoming"),
-        later("git.compare-current", "Compare Current (Local)"),
-        later("git.compare-incoming", "Compare Incoming (Remote)"),
+        compare(ConflictSides::CurrentAndIncoming, "Compare Current and Incoming"),
+        compare(ConflictSides::Current, "Compare Current (Local)"),
+        compare(ConflictSides::Incoming, "Compare Incoming (Remote)"),
         MenuItem::Separator,
         MenuItem::CommandRow(keep),
         MenuItem::CommandRow(take),

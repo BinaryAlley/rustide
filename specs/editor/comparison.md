@@ -418,6 +418,13 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   passed over are not read.
 - **COMPARE-076** (CMP-4) — **Files in conflict** compare as GITCONFLICT-020 says, each side named "Current", "Incoming"
   or "Common" with its branch or commit. All are read-only (decision). Where a side deleted the file, COMPARE-064 holds.
+  In detail (decisions):
+  - "Compare Current and Incoming" has Current at the left. The other two have the common version there.
+  - A name reads "Cart.cs (Current, main)". The common version is named "Common" alone, because a merge can come from
+    several commits. Without an operation, as after applying a stash, the other two have no branch either.
+  - Which side is Current is as in GITCONFLICT-023, so in a rebase it is what Git calls "theirs".
+  - The comparison follows the versions while the file is in conflict (COMPARE-051). Resolving the conflict removes them
+    from Git, and the comparison then keeps what it shows.
 - **COMPARE-077** (CMP-4) — **A branch that moves** while compared: the tab keeps the commits it was opened with, and a
   line offers "Compare the Newest" (decision), so a review does not change under the reader. The line stands above the
   comparison, says which branch has moved, and goes away when the branch is back at its commit. A branch that is gone

@@ -1,8 +1,8 @@
-//! Comparisons in which a version from Git's index has part, and how they follow the index (COMPARE-051, COMPARE-071).
+//! Comparisons in which a version from Git's index has part, and how they follow the index (COMPARE-051, COMPARE-071, COMPARE-076).
 
 use std::path::PathBuf;
 
-use gpui::{App, AppContext as _, AsyncApp, Context, WeakEntity};
+use gpui::{App, AppContext as _, AsyncApp, Context, SharedString, WeakEntity};
 use rustide_commands::CommandOrigin;
 use rustide_editor_view::{ComparisonDocument, ComparisonWithFile, EarlierText};
 use rustide_user_interface::{FileAccess, SystemEncoding};
@@ -12,6 +12,7 @@ use crate::{
     changes_rows::absolute_os_path,
     changes_window::short_id,
     compare_commands::NO_STAGED_TEXT,
+    compare_conflict::ConflictSides,
     compared_versions::{AskedComparison, ReadComparison, ReadVersions, ShownVersions, WantedRight, WantedVersion, WantedVersions},
 };
 
@@ -28,6 +29,8 @@ pub(crate) enum IndexComparison {
     CommitWithStaged,
     /// The staged version with the file.
     StagedWithFile,
+    /// Two versions of a file in conflict.
+    Conflict(ConflictSides),
 }
 
 /// An open comparison that follows the index.
@@ -70,23 +73,30 @@ impl IndexComparison {
             absolute_os_path(&snapshot.top_folder, of).ok_or_else(|| format!("{} cannot be opened on this computer.", of.to_shown_text()))
         };
         let path = on_this_computer(place)?;
-        let staged = WantedVersion { revision: Some(IndexStage::Staged.name().to_owned()), place: place.clone(), path: path.clone(), name: STAGED.into() };
-        let (left, right) = match self {
+        let in_stage =
+            |stage: IndexStage, name: SharedString| WantedVersion { revision: Some(stage.name().to_owned()), place: place.clone(), path: path.clone(), name };
+        let staged = in_stage(IndexStage::Staged, STAGED.into());
+        let (left, right, kept_as) = match self {
             Self::CommitWithStaged => {
                 let commit = snapshot.commit.clone().ok_or_else(|| "The repository has no commit to compare with yet.".to_owned())?;
                 let entry = change_in(snapshot, ChangeSection::Staged, place);
                 let earlier_place = entry.and_then(|file| file.old_path.clone()).unwrap_or_else(|| place.clone());
                 let earlier_path = on_this_computer(&earlier_place)?;
                 let left = WantedVersion { name: short_id(&commit).into(), revision: Some(commit), place: earlier_place, path: earlier_path };
-                (left, WantedRight::Version(staged))
+                (left, WantedRight::Version(staged), STAGED_VERSION)
             }
             Self::StagedWithFile => {
                 let is_deleted = change_in(snapshot, ChangeSection::Changes, place).is_some_and(|file| file.kind == ChangeKind::Deleted);
-                (staged, if is_deleted { WantedRight::DeletedFile(path) } else { WantedRight::File(path) })
+                (staged, if is_deleted { WantedRight::DeletedFile(path) } else { WantedRight::File(path) }, STAGED_VERSION)
+            }
+            Self::Conflict(sides) => {
+                change_in(snapshot, ChangeSection::Unmerged, place).ok_or_else(|| "This file is not in conflict.".to_owned())?;
+                let [left, right] = sides.versions(snapshot.ongoing_operation.as_ref()).map(|(stage, name)| in_stage(stage, name));
+                (left, WantedRight::Version(right), sides.kept_as())
             }
         };
         let (top_folder, detection) = (snapshot.top_folder.clone(), SystemEncoding::detection(app));
-        Ok(WantedVersions { top_folder, left, right, detection, kept_as: STAGED_VERSION.to_owned(), commit: None })
+        Ok(WantedVersions { top_folder, left, right, detection, kept_as: kept_as.to_owned(), commit: None })
     }
 }
 

@@ -50,6 +50,7 @@ use crate::{
     commit_files_state::CommitFilesState,
     commit_messages::{CommitMessages, committed_text},
     compare_commands::{OpenComparison, register_compare_with_unmodified},
+    compare_conflict::register_compare_conflict,
     compared_commits_commands::register_compared_commits,
     compared_commits_state::register_compared_commits_state,
     git_commands::{CANCEL_OPERATION, CLOSE_MESSAGE, COMMIT_ENTRY, COMMIT_FILES, NEEDS_COMMIT, REFRESH, RESTORE_DELETED_BRANCH, SET_COMMIT_MESSAGE},
@@ -894,6 +895,7 @@ impl GitService {
         register_git_menu(app, service)?;
         register_compare_with_unmodified(app, service)?;
         register_compare_with_previous(app, service)?;
+        register_compare_conflict(app, service)?;
         register_compared_commits(app, service)?;
         if let Err(reason) = register_compared_commits_state(app) {
             tracing::error!(reason, "the state of compared commits could not be registered");

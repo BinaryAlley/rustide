@@ -497,6 +497,7 @@ const HARMLESS: &[&str] = &[
     "git.commit-or-stash",
     "git.compare-branches",
     "git.compare-commits",
+    "git.compare-conflict",
     "git.compare-newest-commits",
     "git.compare-with-current-branch",
     "git.compare-with-previous",
