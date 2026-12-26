@@ -243,10 +243,10 @@ pub trait DocumentView: Render + Focusable {
         None
     }
 
-    /// Returns the view that this one holds as its main part beside something of its own, as a comparison stands beside the list of the files that can be compared
-    /// (COMPARE-073). Commands and states that belong to such a view then find it in the active tab as if it had the tab for itself
-    /// ([crate::DocumentEntry::main_view]). Whoever holds a view passes on what the shell asks a tab about it: [Self::text_parts], [Self::second_view],
-    /// [Self::shown_document] and [Self::set_visibility]. A view that holds none keeps the default.
+    /// Returns the view that this one holds as its main part beside something of its own, as a comparison stands beside the list of the files that can be
+    /// compared (COMPARE-073). Commands and states that belong to such a view then find it in the active tab as if it had the tab for itself
+    /// ([`crate::DocumentEntry::main_view`]). Whoever holds a view passes on what the shell asks a tab about it: [`Self::text_parts`], [`Self::second_view`],
+    /// [`Self::shown_document`] and [`Self::set_visibility`]. A view that holds none keeps the default.
     fn held_view(&self, _app: &App) -> Option<AnyView> {
         None
     }

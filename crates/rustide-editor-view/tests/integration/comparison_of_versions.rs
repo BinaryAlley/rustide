@@ -141,5 +141,6 @@ fn create_when_a_path_is_closed_to_the_agent_should_refuse() {
     let result = fixture.context.update(|app| CommandDispatcher::run_for(app, CommandOrigin::Agent(None), |agent_app| versions.create(agent_app)));
 
     // Assert
-    assert!(result.is_err());
+    let refusal = result.err().unwrap_or_default();
+    assert!(!refusal.is_empty(), "the agent is told why");
 }

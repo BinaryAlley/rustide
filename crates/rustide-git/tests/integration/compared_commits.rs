@@ -1,6 +1,8 @@
 //! Integration tests for reading two commits or two branches with the installed Git (COMPARE-073, COMPARE-074, COMPARE-106).
 
-use rustide_git::{ChangeKind, ComparedCommits, ComparedNames, ComparedWay, RepositoryReader as _, fixtures::TestRepository};
+use std::fs;
+
+use rustide_git::{ChangeKind, ComparedCommits, ComparedNames, ComparedWay, RepositoryPath, RepositoryReader as _, fixtures::TestRepository};
 
 /// Returns a repository whose branches `main` and `feature` parted at the commit that has `shared.txt`, `old name.txt` and `gone.txt`: `main` has changed
 /// `shared.txt` since, and `feature` has added `added.txt`, renamed `old name.txt` to `folder/new name.txt` and deleted `gone.txt`. `main` is checked out.
@@ -12,7 +14,7 @@ pub(crate) fn repository_with_parted_branches() -> TestRepository {
     repository.commit_file("gone.txt", "gone\n").expect("git works");
     repository.git(["checkout", "--quiet", "-b", "feature"]).expect("git works");
     repository.commit_file("added.txt", "added\n").expect("git works");
-    std::fs::create_dir(repository.path("folder")).expect("the folder is new");
+    fs::create_dir_all(repository.path("folder")).expect("the folder is new");
     repository.git(["mv", "old name.txt", "folder/new name.txt"]).expect("git works");
     repository.git(["rm", "--quiet", "gone.txt"]).expect("git works");
     repository.git(["commit", "--quiet", "-m", "Move and delete"]).expect("git works");
@@ -34,12 +36,17 @@ fn branches(base: &str, compare: &str, way: ComparedWay) -> ComparedNames {
 
 /// Returns the paths of the files that differ, the old path first where there is one.
 fn paths(compared: &ComparedCommits) -> Vec<(Option<String>, String, ChangeKind)> {
-    compared.files.iter().map(|file| (file.old_path.as_ref().map(|path| path.to_shown_text()), file.path.to_shown_text(), file.kind)).collect()
+    compared.files.iter().map(|file| (file.old_path.as_ref().map(RepositoryPath::to_shown_text), file.path.to_shown_text(), file.kind)).collect()
 }
 
 /// Returns the whole id of the commit that `name` stands for.
 fn id_of(repository: &TestRepository, name: &str) -> String {
-    repository.git(["rev-parse", name]).map(|id| id.trim().to_owned()).unwrap_or_default()
+    repository.git(["rev-parse", name]).map_or_default(|id| id.trim().to_owned())
+}
+
+/// Returns the first eight characters of `id`.
+fn shortened(id: &str) -> String {
+    id.chars().take(8).collect()
 }
 
 #[test]
@@ -124,14 +131,14 @@ fn start_compared_read_when_one_commit_comes_from_the_other_should_put_the_older
     let repository = repository_with_parted_branches();
     let (older, newer) = (id_of(&repository, "feature~1"), id_of(&repository, "feature"));
 
-    for names in [[older.clone(), newer.clone()], [newer.clone(), older.clone()], [newer[..8].to_owned(), older[..8].to_uppercase()]] {
+    for names in [[older.clone(), newer.clone()], [newer.clone(), older.clone()], [shortened(&newer), shortened(&older).to_uppercase()]] {
         // Act
         let compared = read(&repository, ComparedNames::Commits(names.clone())).expect("both commits are there");
 
         // Assert
         assert_eq!((&compared.base.commit.id, &compared.compare.commit.id), (&older, &newer), "{names:?}");
         assert_eq!((compared.way, compared.left_commit()), (ComparedWay::Direct, older.as_str()), "{names:?}");
-        assert_eq!(compared.base.title(), older[..8], "{names:?}");
+        assert_eq!(compared.base.title(), shortened(&older), "{names:?}");
     }
 }
 
@@ -143,7 +150,7 @@ fn start_compared_read_when_neither_commit_comes_from_the_other_should_put_the_o
     let commit_at = |seconds: &str| {
         let commit = format!("tree {tree}\nauthor A <a@example.com> 1 +0000\ncommitter A <a@example.com> {seconds} +0000\n\nAt {seconds}\n");
         let id = repository.git_in(&repository.folder(), ["hash-object", "-t", "commit", "-w", "--stdin"], commit.as_bytes());
-        id.map(|text| text.trim().to_owned()).unwrap_or_default()
+        id.map_or_default(|text| text.trim().to_owned())
     };
     let (early, late) = (commit_at("1000000000"), commit_at("1000000001"));
 
@@ -191,7 +198,7 @@ fn start_compared_read_when_both_are_the_same_commit_should_say_so() {
     let main = id_of(&repository, "main");
 
     // Act
-    let result = read(&repository, ComparedNames::Commits([main.clone(), main[..10].to_owned()]));
+    let result = read(&repository, ComparedNames::Commits([main.clone(), shortened(&main)]));
 
     // Assert
     assert_eq!(result, Err("Both are the same commit, so there is nothing to compare.".to_owned()));

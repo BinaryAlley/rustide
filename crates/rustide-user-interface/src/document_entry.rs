@@ -173,8 +173,7 @@ impl DocumentEntry {
         let selection_view = view.clone();
         let counted_view = view.clone();
         let named_view = view.clone();
-        let versioned_view = view.clone();
-        let [stepped_view, listed_view, missing_view, observed_view] = [(); 4].map(|()| view.clone());
+        let [versioned_view, stepped_view, listed_view, missing_view, observed_view] = [(); 5].map(|()| view.clone());
         Self {
             path: view.read(app).path().to_path_buf(),
             is_file: view.read(app).is_file_document(),
@@ -271,7 +270,7 @@ impl DocumentEntry {
         (self.shown_document)(app).unwrap_or_else(|| self.clone())
     }
 
-    /// Returns the view that commands and states of its kind act on: the one that the tab's view holds ([DocumentView::held_view]), or the tab's view itself.
+    /// Returns the view that commands and states of its kind act on: the one that the tab's view holds ([`DocumentView::held_view`]), or the tab's view itself.
     pub fn main_view(&self, app: &App) -> AnyView {
         (self.held_view)(app).unwrap_or_else(|| self.view.clone())
     }

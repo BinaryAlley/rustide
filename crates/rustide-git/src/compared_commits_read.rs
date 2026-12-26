@@ -23,12 +23,7 @@ struct ComparedRead(RepositoryRead);
 /// # Errors
 ///
 /// Returns in a sentence which of the names is unknown, or what Git said.
-pub(crate) fn read_compared(
-    program: GitProgram,
-    top_folder: PathBuf,
-    names: &ComparedNames,
-    running: Arc<RunningProgram>,
-) -> Result<ComparedCommits, String> {
+pub(crate) fn read_compared(program: GitProgram, top_folder: PathBuf, names: &ComparedNames, running: Arc<RunningProgram>) -> Result<ComparedCommits, String> {
     let read = ComparedRead(RepositoryRead::new(program, top_folder, running));
     match names {
         ComparedNames::Branches { base, compare, way } => read.branches(base, compare, *way),

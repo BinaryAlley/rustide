@@ -109,6 +109,25 @@ pub(crate) enum RightSource {
     Text(TextFile),
 }
 
+impl RightSource {
+    /// Opens the editor at the right for the file `file`, with the keyboard shared in `keyboard`. Returns the document, which is that editor when there is
+    /// none, and the editor.
+    fn open(self, file: &Path, keyboard: &KeyboardSide, context: &mut Context<'_, ComparisonDocument>) -> (Entity<EditorView>, Entity<EditorView>) {
+        match self {
+            Self::Document(open) => {
+                hold_document(&open, context);
+                let right = EditorView::open_compared_document(&open, Rc::clone(keyboard), context);
+                (open, right)
+            }
+            Self::Text(text) => {
+                let role = ComparedRole::new(ComparedSide::Right, Rc::clone(keyboard));
+                let right = EditorView::open_compared_text(file.to_path_buf(), text, role, context);
+                (right.clone(), right)
+            }
+        }
+    }
+}
+
 /// How far an editor is scrolled, and how large it draws.
 type SeenView = (f32, f32, Option<ZoomLevel>);
 
@@ -266,19 +285,9 @@ impl ComparisonDocument {
         let ComparisonWithFile { file, earlier_path, earlier_version, earlier_text, version } = comparison;
         let keyboard = Rc::new(Cell::new(ComparedSide::Right));
         let (earlier, earlier_text) = earlier_text.into_side();
-        let role = |side: ComparedSide| ComparedRole::new(side, Rc::clone(&keyboard));
-        let left = open_earlier_text(&earlier_path, earlier_text, role(ComparedSide::Left), context);
-        let (document, right) = match source {
-            RightSource::Document(open) => {
-                hold_document(&open, context);
-                let right = EditorView::open_compared_document(&open, Rc::clone(&keyboard), context);
-                (open, right)
-            }
-            RightSource::Text(text) => {
-                let right = EditorView::open_compared_text(file.clone(), text, role(ComparedSide::Right), context);
-                (right.clone(), right)
-            }
-        };
+        let left_role = ComparedRole::new(ComparedSide::Left, Rc::clone(&keyboard));
+        let left = open_earlier_text(&earlier_path, earlier_text, left_role, context);
+        let (document, right) = source.open(&file, &keyboard, context);
         let subscriptions = vec![
             context.observe(&left, |this, _, observe_context| this.follow_editor(ComparedSide::Left, observe_context)),
             context.observe(&right, |this, _, observe_context| this.follow_editor(ComparedSide::Right, observe_context)),
@@ -812,7 +821,7 @@ pub(crate) fn enable_in_comparison(app: &mut App, id: CommandId, can_run: impl F
     CommandDispatcher::set_enablement(app, id, Rc::new(is_enabled));
 }
 
-/// Returns the comparison in the active tab, also when the tab holds it beside something else ([DocumentView::held_view]).
+/// Returns the comparison in the active tab, also when the tab holds it beside something else ([`DocumentView::held_view`]).
 ///
 /// # Errors
 ///

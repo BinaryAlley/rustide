@@ -6,8 +6,8 @@ use async_channel::Receiver;
 use rustide_text::EncodingDetection;
 
 use crate::{
-    BranchListing, CommitFile, CommitSets, CommittedVersion, ComparedCommits, ComparedNames, GitConfiguration, GitMessage, HistoryReading, HistoryRequest, RefsReading, RepositoryPath,
-    RepositoryReading,
+    BranchListing, CommitFile, CommitSets, CommittedVersion, ComparedCommits, ComparedNames, GitConfiguration, GitMessage, HistoryReading, HistoryRequest,
+    RefsReading, RepositoryPath, RepositoryReading,
 };
 
 /// Reads the state of repositories. [`crate::GitProgram`] does it with the installed Git.
@@ -20,8 +20,8 @@ pub trait RepositoryReader: fmt::Debug + Send + Sync {
     fn start_branch_read(&self, top_folder: &Path) -> RunningBranchRead;
 
     /// Starts reading the two commits or branches that `names` names in the repository at `top_folder` and the files in which they differ, and returns at once
-    /// (COMPARE-073). Names are looked up first, and one that is not found or could be taken for an option of Git is an error (COMPARE-106). The answer is that,
-    /// or what Git said, in a sentence.
+    /// (COMPARE-073). Names are looked up first, and one that is not found or could be taken for an option of Git is an error (COMPARE-106). The answer is
+    /// that, or what Git said, in a sentence.
     fn start_compared_read(&self, _top_folder: &Path, _names: ComparedNames) -> RunningComparedRead {
         let (sender, result) = async_channel::bounded(1);
         let _is_sent: bool = sender.try_send(Err("This reader cannot compare commits.".to_owned())).is_ok();
