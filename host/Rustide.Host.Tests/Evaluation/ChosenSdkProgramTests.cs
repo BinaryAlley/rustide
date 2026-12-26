@@ -149,7 +149,7 @@ public sealed class ChosenSdkProgramTests
     {
         string solutionFolder = Path.GetDirectoryName(solutionPath)!;
         Assert.IsType<HostReadyNotification>(await program.ReceiveAsync());
-        program.Send(new EvaluateProjectsRequest(HostProgram.RequestId, solutionFolder, [Path.Combine(solutionFolder, "Shop.Core", "Shop.Core.csproj")]));
+        program.Send(new EvaluateProjectsRequest(HostProgram.RequestId, solutionPath, [Path.Combine(solutionFolder, "Shop.Core", "Shop.Core.csproj")]));
         program.Send(new OpenWorkspaceRequest(HostProgram.RequestId + 1, solutionPath));
         EvaluationCompletion? evaluated = null;
         EvaluationCompletion? opened = null;
