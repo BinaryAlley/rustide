@@ -280,3 +280,30 @@ fn change_marks_when_asked_again_should_read_committed_text_once_for_each_file_a
     assert_eq!(after_same_commit, 1);
     assert!(shell.reader.committed_file_reads().len() >= 2, "the new commit reads its own version");
 }
+
+/// Covers GITLINK-027, GITLINK-031 and GITLINK-034: files whose committed version is no text, too large, not there or not readable have no marks, and those of
+/// the file that is asked for next are right.
+#[test]
+fn change_marks_when_a_committed_version_has_no_text_should_still_mark_the_next_file() {
+    // Arrange
+    let repository = TestRepository::new().expect("git works");
+    fs::write(repository.path("Picture.png"), b"\x89PNG\r\n\x1A\n\0\0").expect("the file is written");
+    repository.write("Large.txt", &"x".repeat(MAXIMUM_CHANGE_MARK_BYTES.saturating_add(1))).expect("the file is written");
+    repository.write(".gitattributes", "*.fails filter=fails\n").expect("the file is written");
+    repository.write("Note.fails", "a\n").expect("the file is written");
+    repository.commit_file("Note.txt", "a\n").expect("the files are committed");
+    // The user's own configuration, because Rustide waits for a person before it uses a filter that the repository names (GITBASE-103).
+    repository.git(["config", "--global", "filter.fails.smudge", "exit 1"]).expect("git works");
+    repository.git(["config", "--global", "filter.fails.required", "true"]).expect("git works");
+    let shell = shell_with_repository(&repository).expect("the shell reads the repository");
+
+    for name in ["Picture.png", "Large.txt", "Gone.txt", "Note.fails"] {
+        // Act
+        let without = reading_of(&shell, &repository.path(name), "a\n").expect("the provider answers");
+        let next = reading_of(&shell, &repository.path("Note.txt"), "a\nb\n").expect("the provider answers");
+
+        // Assert
+        assert_eq!(without, ChangeMarksReading::NoCommittedVersion, "case: {name}");
+        assert!(matches!(&next, ChangeMarksReading::Marks { changes, .. } if changes.len() == 1), "case: {name}, {next:?}");
+    }
+}

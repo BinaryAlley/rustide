@@ -14,7 +14,7 @@ use rustide_user_interface::{CommandDispatcher, DocumentEntry, FileAccess, Setti
 use rustide_workspace::TextFile;
 
 use crate::{
-    ChangeKind, GitService, RepositoryPath,
+    ChangeKind, CommittedVersion, GitService, RepositoryPath,
     changes_commands::{COMPARE_WITH_UNMODIFIED, TOGGLE_OPEN_AS_DEFAULT_ACTION},
     changes_rows::absolute_os_path,
     changes_window::short_id,
@@ -144,20 +144,20 @@ impl GitService {
 
     /// Reads the version of the last commit that `wanted` names in the background: an empty text for a file that is new, or why there is none. `access` is that
     /// of whoever wants it, for whom both paths are followed first.
-    fn read_committed(&self, wanted: WantedComparison, access: FileAccess, context: &Context<'_, Self>) -> Task<(WantedComparison, Result<String, String>)> {
+    fn read_committed(&self, wanted: WantedComparison, access: FileAccess, context: &Context<'_, Self>) -> Task<(WantedComparison, Result<TextFile, String>)> {
         let (reader, guard) = (self.repository_reader(), self.reading_guard());
         context.background_spawn(async move {
             if let Err(refusal) = access.check_on_disk(&wanted.file).and_then(|()| access.check_on_disk(&wanted.committed_path)) {
                 return (wanted, Err(refusal));
             }
             if wanted.existing == ExistingVersions::Present {
-                return (wanted, Ok(String::new()));
+                return (wanted, Ok(TextFile { text: String::new(), encoding: TextEncoding::Utf8, line_ending: None }));
             }
             if guard.has_to_look() && matches!(guard.look_up(&wanted.top_folder), LookedUp::Waits) {
                 return (wanted, Err("Git reads nothing until you go on in this repository.".to_owned()));
             }
-            let text = reader.read_committed_file_as(&wanted.top_folder, &wanted.commit, &wanted.committed_place, wanted.detection);
-            (wanted, text.ok_or_else(|| "The last commit has no text of this file that can be compared.".to_owned()))
+            let version = reader.read_committed_version(&wanted.top_folder, &wanted.commit, &wanted.committed_place, wanted.detection);
+            (wanted, text_to_compare(version))
         })
     }
 
@@ -199,7 +199,7 @@ impl GitService {
         &mut self,
         view: &WeakEntity<ComparisonDocument>,
         compared: WantedComparison,
-        text: Result<String, String>,
+        text: Result<TextFile, String>,
         context: &mut Context<'_, Self>,
     ) {
         if !self.open_comparisons.iter().any(|known| known.view == *view && known.commit == compared.commit) {
@@ -261,25 +261,30 @@ impl WantedComparison {
     /// # Errors
     ///
     /// Returns why the editor opened none.
-    fn open(self, earlier_text: String, app: &mut App) -> Result<WeakEntity<ComparisonDocument>, String> {
+    fn open(self, earlier_text: TextFile, app: &mut App) -> Result<WeakEntity<ComparisonDocument>, String> {
         let is_deleted = self.existing == ExistingVersions::Committed;
         let comparison = self.into_comparison(earlier_text);
         if is_deleted { comparison.open_deleted(LAST_COMMIT, app) } else { comparison.open_kept_as(LAST_COMMIT, app) }
     }
 
     /// Returns the comparison for the editor, with `earlier_text` as the text of the last commit.
-    fn into_comparison(self, earlier_text: String) -> ComparisonWithFile {
+    fn into_comparison(self, earlier_text: TextFile) -> ComparisonWithFile {
         let (earlier, present) = match self.existing {
             ExistingVersions::Both => (short_id(&self.commit).into(), "Working tree".into()),
             ExistingVersions::Present => (MISSING_VERSION.into(), "Working tree".into()),
             ExistingVersions::Committed => (short_id(&self.commit).into(), MISSING_VERSION.into()),
         };
-        ComparisonWithFile {
-            file: self.file,
-            earlier_path: self.committed_path,
-            earlier_version: earlier,
-            earlier_text: TextFile { text: earlier_text, encoding: TextEncoding::Utf8, line_ending: None },
-            version: present,
-        }
+        ComparisonWithFile { file: self.file, earlier_path: self.committed_path, earlier_version: earlier, earlier_text, version: present }
     }
+}
+
+/// Returns the text of `version`, or that there is none. The sentence goes to the message bar, which agents can read, so it says no more than that
+/// (GITLINK-027, COMPARE-105).
+fn text_to_compare(version: CommittedVersion) -> Result<TextFile, String> {
+    match version {
+        CommittedVersion::Text { file, .. } => return Ok(file),
+        CommittedVersion::Unreadable { message } => tracing::warn!(reason = message.reason(), "the committed version of a file cannot be read"),
+        CommittedVersion::NotText { .. } | CommittedVersion::TooLarge { .. } | CommittedVersion::NotThere => {}
+    }
+    Err("The last commit has no text of this file that can be compared.".to_owned())
 }

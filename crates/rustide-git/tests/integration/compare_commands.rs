@@ -3,13 +3,14 @@
 use std::{
     fs,
     path::{Path, PathBuf},
+    time::SystemTime,
 };
 
 use rustide_commands::{CommandOutcome, MenuItem};
 use rustide_editor_view::{ComparisonDocument, EDITOR_GIT_ROWS};
-use rustide_git::{OPEN_FILE_AS_DEFAULT_ACTION, RepositoryReading, fixtures::RepositorySnapshotOverrides};
+use rustide_git::{CommittedVersion, GitMessage, OPEN_FILE_AS_DEFAULT_ACTION, RepositoryReading, fixtures::RepositorySnapshotOverrides};
 use rustide_testkit::{Override, link_folder};
-use rustide_text::ComparedSide;
+use rustide_text::{ByteOffset, ComparedSide, LineEnding, TextError};
 use rustide_user_interface::{SettingsRegistry, menu_group_rows};
 use serde_json::json;
 
@@ -230,4 +231,87 @@ fn comparison_when_there_is_another_commit_should_show_its_version() {
     changes.git.shell.answer_next(later()).expect("the read is wanted");
     assert_eq!(changes.git.shell.reader.committed_file_reads().len(), reads, "the same commit is not read again");
     assert_eq!(changes.git.shell.context.read(|app| changes.git.shell.documents.read(app).documents().len()), 1);
+}
+
+/// Returns every answer about a committed version that has no text, with what it says that the message bar must not repeat.
+fn versions_without_a_text() -> [(CommittedVersion, &'static str); 4] {
+    let date = Some(SystemTime::UNIX_EPOCH);
+    [
+        (CommittedVersion::NotText { reason: TextError::InvalidUtf8 { offset: ByteOffset::new(4_711) }, size: 81_234, date }, "81"),
+        (CommittedVersion::TooLarge { size: Some(98_765_432), date }, "98"),
+        (CommittedVersion::NotThere, "Cart"),
+        (CommittedVersion::Unreadable { message: GitMessage::from_output(b"fatal: a secret reason") }, "secret"),
+    ]
+}
+
+/// Covers GITLINK-027 and COMPARE-105: a committed version without a text opens no comparison, and the message bar, which agents can read, says neither its
+/// size nor the reason. The next comparison is shown as ever.
+#[test]
+fn compare_with_unmodified_when_the_version_has_no_text_should_say_so_without_details_and_go_on() {
+    for (version, detail) in versions_without_a_text() {
+        // Arrange
+        let mut changes = window_with_committed(None).expect("the window opens");
+        let commit = changes.git.shell.repository()["commit"].as_str().map(str::to_owned).expect("there is a commit");
+        changes.git.shell.reader.answer_committed_version(&commit, "src/Cart.cs", version.clone());
+        changes.git.shell.reader.answer_committed_file(&commit, "src/Basket.cs", Some("class Basket { }\n"));
+
+        // Act
+        changes.run(COMPARE, &[("path", &work_path("src/Cart.cs").to_string_lossy())]);
+        changes.git.window.run_until_parked();
+
+        // Assert
+        let said = changes.bar_text();
+        assert!(said.contains("last commit") && !said.contains(detail), "case: {version:?}, message bar: {said}");
+        assert_eq!(changes.git.shell.open_paths(), Vec::<PathBuf>::new(), "case: {version:?}");
+        changes.run(COMPARE, &[("path", &work_path("src/Basket.cs").to_string_lossy())]);
+        changes.git.window.run_until_parked();
+        assert_eq!(shown_comparison(&changes).map(|(_, text)| text).as_deref(), Some("class Basket { }\n"), "case: {version:?}");
+    }
+}
+
+/// Covers GITLINK-027: the comparison gets the version as Git tells it, with its line ending, whichever one the system has.
+#[test]
+fn compare_with_unmodified_when_the_version_has_a_line_ending_should_hand_it_to_the_comparison() {
+    for (text, expected) in [("a\nb\n", LineEnding::LineFeed), ("a\r\nb\r\n", LineEnding::CarriageReturnLineFeed)] {
+        // Arrange
+        let mut changes = window_with_committed(Some(text)).expect("the window opens");
+
+        // Act
+        changes.run(COMPARE, &[("path", &work_path("src/Cart.cs").to_string_lossy())]);
+        changes.git.window.run_until_parked();
+
+        // Assert
+        let line_ending = changes.git.shell.context.read(|app| {
+            let entry = changes.git.shell.documents.read(app).active()?.clone();
+            let comparison = entry.view().clone().downcast::<ComparisonDocument>().ok()?;
+            Some(comparison.read(app).editor(ComparedSide::Left).read(app).model()?.line_ending())
+        });
+        assert_eq!(line_ending, Some(expected), "case: {text:?}");
+    }
+}
+
+/// Covers GITLINK-027 and COMPARE-051: when the version of a later commit has no text, the open comparison keeps the one it has.
+#[test]
+fn comparison_when_the_version_of_another_commit_has_no_text_should_keep_the_one_it_shows() {
+    // Arrange
+    const LATER: &str = "e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4";
+    for (version, _) in versions_without_a_text() {
+        let mut changes = window_with_committed(Some("class Cart { }\n")).expect("the window opens");
+        changes.git.shell.reader.answer_committed_version(LATER, "src/Cart.cs", version.clone());
+        changes.run(COMPARE, &[("path", &work_path("src/Cart.cs").to_string_lossy())]);
+        changes.git.window.run_until_parked();
+        let names = shown_names(&changes);
+        let overrides =
+            RepositorySnapshotOverrides { commit: Override::Fixed(Some(LATER.to_owned())), files: Override::Fixed(sample_files()), ..Default::default() };
+
+        // Act
+        changes.git.shell.refresh();
+        changes.git.shell.answer_next(RepositoryReading::Ready(Box::new(snapshot_of(overrides)))).expect("the read is wanted");
+        changes.git.window.run_until_parked();
+
+        // Assert
+        assert_eq!(shown_comparison(&changes).map(|(_, text)| text).as_deref(), Some("class Cart { }\n"), "case: {version:?}");
+        assert_eq!(shown_names(&changes), names, "case: {version:?}");
+        assert!(changes.bar_text().contains("last commit"), "case: {version:?}, message bar: {}", changes.bar_text());
+    }
 }

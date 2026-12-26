@@ -200,3 +200,31 @@ fn start_operation_when_ignoring_with_a_locked_index_should_fail_and_change_noth
     assert_ne!(message, "");
     assert_eq!(read_file(&repository, ".gitignore"), None, "nothing was written to .gitignore");
 }
+
+/// Covers GITCHANGES-062 and GITLINK-027: undoing changes brings back a file that is no text, one that is larger than the versions that are read, and one that
+/// is gone, byte for byte.
+#[test]
+fn start_operation_when_undoing_files_without_a_readable_text_should_restore_their_bytes() {
+    // Arrange
+    let picture: &[u8] = b"\x89PNG\r\n\x1A\n\0\0\xFF";
+    let large = "x".repeat(rustide_user_interface::MAXIMUM_CHANGE_MARK_BYTES.saturating_add(1));
+    let committed = [("picture.png", picture), ("large.txt", large.as_bytes()), ("gone.png", picture)];
+    let repository = TestRepository::new().expect("git works");
+    for (name, bytes) in committed {
+        fs::write(repository.path(name), bytes).expect("the folder is writable");
+    }
+    repository.commit_file("note.txt", "note\n").expect("git works");
+    repository.write("picture.png", "changed").expect("the folder is writable");
+    repository.write("large.txt", "changed").expect("the folder is writable");
+    fs::remove_file(repository.path("gone.png")).expect("the file is there");
+
+    // Act
+    let restore = paths(&committed.map(|(name, _)| name));
+    let outcome = run_in_bin(&repository, GitOperation::UndoChanges { restore, delete: Vec::new() });
+
+    // Assert
+    assert_eq!(outcome, Some(OperationOutcome::Succeeded { commit: None }));
+    for (name, bytes) in committed {
+        assert!(fs::read(repository.path(name)).is_ok_and(|restored| restored == bytes), "case: {name}");
+    }
+}
