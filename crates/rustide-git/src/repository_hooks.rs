@@ -9,7 +9,7 @@ use std::{
 use rustide_platform::{PathDestination, path_from_bytes};
 use rustide_user_interface::FileAccess;
 
-use crate::{GitProgram, OperationRunner, history_read::run};
+use crate::{GitProgram, OperationRunner, agent_reach::AgentReach, history_read::run};
 
 /// How the names of the examples end that Git puts beside the hooks. Git never runs them.
 const EXAMPLE_ENDING: &str = "sample";
@@ -18,23 +18,15 @@ const EXAMPLE_ENDING: &str = "sample";
 /// agent that `access` belongs to can put none there: the folder itself, without links, for [`OperationRunner::with_hooks_from`]. Returns `None` when there is
 /// a hook, wherever that is, because a hook often calls files of the work tree, when the agent could add one, or when nobody can say either.
 ///
-/// Every folder in the work tree counts as one that the agent can change, because an operation such as a checkout changes it. Git's own data folder does not.
-/// This runs Git and reads the disk, so it belongs on a background thread.
+/// What the agent can change is for [`AgentReach`] to say. This runs Git and reads the disk, so it belongs on a background thread.
 pub(crate) fn hooks_kept_from_agent(runner: &dyn OperationRunner, top_folder: &Path, access: &FileAccess) -> Option<PathBuf> {
     let named = runner.hooks_folder(top_folder).inspect_err(|problem| tracing::warn!(%problem, "nobody knows where the hooks lie")).ok()?;
-    let top_folder = PathDestination::of(top_folder);
-    let (top_folder, access) = (top_folder.path()?, access.with_followed_folders());
-    let is_kept = |destination: &PathDestination| {
-        destination.path().is_some_and(|path| {
-            let is_in_work_tree = destination.lies_in(top_folder) && !PathDestination::by_name(path).is_in_git_folder();
-            !is_in_work_tree && access.check(path, Some(destination)).is_err()
-        })
-    };
+    let reach = AgentReach::of(top_folder, access)?;
     let destination = PathDestination::of(&named);
     let folder = ordinary_path(destination.path()?);
     // The path is written in another way than it was found, so it has to lead to the same place.
     let is_same = PathDestination::of(&folder).path() == destination.path();
-    (is_same && is_kept(&destination) && !holds_hook(&folder).ok()?).then_some(folder)
+    (is_same && !reach.may_change(&destination) && !holds_hook(&folder).ok()?).then_some(folder)
 }
 
 /// Returns whether there is anything in `folder` that is not one of Git's examples. A folder that is not there holds nothing.

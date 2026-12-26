@@ -13,7 +13,9 @@ use rustide_user_interface::{
 };
 
 use crate::{
-    BranchReference, COMMIT, GitService, OperationRunner,
+    BranchReference, COMMIT, GitService, OperationRunner, RepositoryReader,
+    agent_reach::AgentReach,
+    git_configuration::ProgramUse,
     git_service::STALE_OPERATION_PROBLEM,
     named_places::{refusal_by_name, refusal_on_disk},
     operation_command::OperationCommand,
@@ -45,12 +47,24 @@ pub(crate) struct AgentLookUp {
     pub(crate) places: BTreeSet<PathBuf>,
     /// The repository as it is now.
     pub(crate) state: Arc<RepositoryState>,
-    /// Whose hooks are looked up too, with the top folder of the repository, unless the agent may run programs or they are looked up later.
-    pub(crate) hooks_of: Option<(Arc<dyn OperationRunner>, PathBuf)>,
+    /// Where the programs are looked up too that Git would run, unless the agent may run programs or they are looked up later.
+    pub(crate) programs_of: Option<ProgramSource>,
+}
+
+/// Where to look for the programs that Git runs for an operation: the hooks of a repository, and what its configuration names (GITBASE-101).
+#[derive(Debug)]
+pub(crate) struct ProgramSource {
+    /// What runs the operation.
+    runner: Arc<dyn OperationRunner>,
+    /// What reads the configuration.
+    reader: Arc<dyn RepositoryReader>,
+    /// The top folder of the repository.
+    top_folder: PathBuf,
 }
 
 impl AgentLookUp {
-    /// Finds out whether the agent may use what is at the places, and that no hook is there and the agent can add none. Returns what runs the operation with
+    /// Finds out whether the agent may use what is at the places, that no hook is there and the agent can add none, and that the configuration names no program
+    /// whose doing the agent could have changed. Returns what runs the operation with
     /// the folder of the hooks that was found, or `None` when none was looked up. This reads the disk and can run Git, so it belongs on a background thread.
     ///
     /// # Errors
@@ -61,9 +75,23 @@ impl AgentLookUp {
             refusal_by_name(&self.access, &self.places, snapshot).map_or(Ok(()), Err)?;
         }
         refusal_on_disk(&self.access, &self.places).map_or(Ok(()), Err)?;
-        let Some((runner, top_folder)) = &self.hooks_of else { return Ok(None) };
-        let folder = hooks_kept_from_agent(runner.as_ref(), top_folder, &self.access).ok_or_else(|| permission_refusal(&RUN_PROGRAMS))?;
-        Ok(Some(runner.with_hooks_from(&folder)))
+        let Some(programs) = &self.programs_of else { return Ok(None) };
+        let needs_permission = || permission_refusal(&RUN_PROGRAMS);
+        let folder = hooks_kept_from_agent(programs.runner.as_ref(), &programs.top_folder, &self.access).ok_or_else(needs_permission)?;
+        if programs.names_changeable_program(&self.access) {
+            return Err(needs_permission());
+        }
+        Ok(Some(programs.runner.with_hooks_from(&folder)))
+    }
+}
+
+impl ProgramSource {
+    /// Returns whether the configuration names a program whose doing the agent that `access` belongs to could have changed, or nobody can say.
+    fn names_changeable_program(&self, access: &FileAccess) -> bool {
+        let Some(reach) = AgentReach::of(&self.top_folder, access) else { return true };
+        let read = self.reader.read_configuration(&self.top_folder);
+        let configuration = read.inspect_err(|problem| tracing::warn!(%problem, "nobody knows which programs the configuration of Git names"));
+        configuration.map_or(true, |settings| settings.names_changeable_program(&reach, ProgramUse::Any))
     }
 }
 
@@ -89,19 +117,20 @@ impl GitService {
                 access: FileAccess::of(update_context, claim.origin),
                 places: claim.places.clone(),
                 state: Arc::clone(&this.state),
-                hooks_of: this.hooks_to_look_up(top_folder, update_context),
+                programs_of: this.programs_to_look_up(top_folder, update_context),
             })
             .map_err(|error| error.to_string())?;
         context.background_spawn(async move { look_up.finish() }).await
     }
 
-    /// Returns whose hooks have to be looked up in the repository with the top folder `top_folder` before an agent's operation, or `None` while agents may run
-    /// programs (GITBASE-101).
-    pub(crate) fn hooks_to_look_up(&self, top_folder: &Path, app: &App) -> Option<(Arc<dyn OperationRunner>, PathBuf)> {
+    /// Returns where the programs have to be looked up that Git would run in the repository with the top folder `top_folder` for an agent's operation, or
+    /// `None` while agents may run programs (GITBASE-101).
+    pub(crate) fn programs_to_look_up(&self, top_folder: &Path, app: &App) -> Option<ProgramSource> {
         if AgentPermissions::is_on(app, &RUN_PROGRAMS) {
             return None;
         }
-        self.operation_runner.as_ref().map(|runner| (Arc::clone(runner), top_folder.to_path_buf()))
+        let runner = Arc::clone(self.operation_runner.as_ref()?);
+        Some(ProgramSource { runner, reader: Arc::clone(&self.reader), top_folder: top_folder.to_path_buf() })
     }
 
     /// Checks at the turn of the operation of `claim` in the repository with the top folder `top_folder` what can change up to the last moment, after the

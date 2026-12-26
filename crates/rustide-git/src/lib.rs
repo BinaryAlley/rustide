@@ -5,6 +5,7 @@
 //! one [`RepositorySnapshot`], so all parts show the same state (GITBASE-010).
 
 mod agent_operations;
+mod agent_reach;
 mod author_image_downloader;
 mod author_picture_url;
 mod author_pictures;
@@ -32,6 +33,7 @@ mod changes_rows;
 mod changes_selection;
 mod changes_view;
 mod changes_window;
+mod command_words;
 mod commit_cancellation;
 mod commit_file;
 mod commit_file_tree;
@@ -41,6 +43,7 @@ mod commit_message_files;
 mod commit_messages;
 mod committed_file;
 mod git_commands;
+mod git_configuration;
 mod git_menu;
 mod git_message;
 mod git_operation;
@@ -115,6 +118,7 @@ pub use changed_file::{ChangeKind, ChangeSection, ChangedFile, ConflictKind};
 pub use changes_window::{GIT_CHANGES_WINDOW, register_git_changes_window};
 pub use commit_file::CommitFile;
 pub use git_commands::COMMIT;
+pub use git_configuration::GitConfiguration;
 pub use git_message::GitMessage;
 pub use git_operation::{
     BranchReference, CommitScope, ConflictSide, FailureReason, GitOperation, IdentityScope, OperationOutcome, OperationReport, ResetMode, StashApplyMode,

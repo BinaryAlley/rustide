@@ -9,7 +9,7 @@ use std::{
 use async_channel::{Receiver, Sender};
 use parking_lot::Mutex;
 
-use crate::{BranchListing, CommitFile, GitMessage, RepositoryPath, RepositoryReader, RepositoryReading, RunningBranchRead, RunningRead};
+use crate::{BranchListing, CommitFile, GitConfiguration, GitMessage, RepositoryPath, RepositoryReader, RepositoryReading, RunningBranchRead, RunningRead};
 
 /// The text each committed file answers with, by commit and path.
 type CommittedAnswers = HashMap<(String, Vec<u8>), Option<String>>;
@@ -118,6 +118,10 @@ impl RepositoryReader for FakeRepositoryReader {
             .get(commit)
             .cloned()
             .unwrap_or_else(|| Err(GitMessage::from_output(b"The files of this commit were not answered in the test.")))
+    }
+
+    fn read_configuration(&self, _top_folder: &Path) -> Result<GitConfiguration, String> {
+        Ok(GitConfiguration::default())
     }
 }
 

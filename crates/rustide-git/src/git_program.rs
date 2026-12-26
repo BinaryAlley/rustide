@@ -15,11 +15,13 @@ use rustide_platform::{RecycleBin, hide_console_window, ignores_letter_case};
 use rustide_text::EncodingDetection;
 
 use crate::{
-    CommitFile, CommitSets, GitMessage, GitOperation, HistoryReading, HistoryRequest, OperationRunner, RefsReading, RepositoryPath, RepositoryReader,
-    RunningBranchRead, RunningOperation, RunningRead,
+    CommitFile, CommitSets, GitConfiguration, GitMessage, GitOperation, HistoryReading, HistoryRequest, OperationRunner, RefsReading, RepositoryPath,
+    RepositoryReader, RunningBranchRead, RunningOperation, RunningRead,
     branch_read::read_branch_list,
     commit_cancellation::CommitCancellation,
-    commit_files, committed_file, history_read,
+    commit_files, committed_file,
+    git_configuration::read_configuration,
+    history_read,
     operation_run::OperationRun,
     repository_hooks::{hooks_setting, read_hooks_folder},
     repository_read::RepositoryRead,
@@ -258,6 +260,10 @@ impl RepositoryReader for GitProgram {
 
     fn read_commit_files(&self, top_folder: &Path, commit: &str) -> Result<Vec<CommitFile>, GitMessage> {
         commit_files::read(self, top_folder, commit)
+    }
+
+    fn read_configuration(&self, top_folder: &Path) -> Result<GitConfiguration, String> {
+        read_configuration(self, top_folder)
     }
 
     fn read_refs(&self, top_folder: &Path) -> Result<RefsReading, String> {

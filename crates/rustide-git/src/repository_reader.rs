@@ -5,7 +5,9 @@ use std::{fmt, path::Path};
 use async_channel::Receiver;
 use rustide_text::EncodingDetection;
 
-use crate::{BranchListing, CommitFile, CommitSets, GitMessage, HistoryReading, HistoryRequest, RefsReading, RepositoryPath, RepositoryReading};
+use crate::{
+    BranchListing, CommitFile, CommitSets, GitConfiguration, GitMessage, HistoryReading, HistoryRequest, RefsReading, RepositoryPath, RepositoryReading,
+};
 
 /// Reads the state of repositories. [`crate::GitProgram`] does it with the installed Git.
 pub trait RepositoryReader: fmt::Debug + Send + Sync {
@@ -35,6 +37,15 @@ pub trait RepositoryReader: fmt::Debug + Send + Sync {
     ///
     /// Returns what Git wrote when it could not list the files.
     fn read_commit_files(&self, top_folder: &Path, commit: &str) -> Result<Vec<CommitFile>, GitMessage>;
+
+    /// Reads the configuration that counts in the repository at `top_folder`, from all its files, for finding out which programs it has Git run (GITBASE-101,
+    /// GITBASE-103). Blocks, so it is called on a background thread (AGENTS.md rule 24).
+    ///
+    /// # Errors
+    ///
+    /// Returns what Git said when it could not read it, in a sentence.
+    fn read_configuration(&self, top_folder: &Path) -> Result<GitConfiguration, String>;
+
     /// Reads the branches and tags of the repository at `top_folder`, blocking, so it is called on a background thread (GITHISTORY-011, GITBRANCH-071).
     ///
     /// # Errors

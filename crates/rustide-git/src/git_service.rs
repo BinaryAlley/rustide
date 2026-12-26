@@ -2111,8 +2111,8 @@ impl GitService {
     fn look_up(&self, look_up: LookUp, places: BTreeSet<PathBuf>, earlier: Option<Receiver<()>>, context: &mut Context<'_, Self>) {
         let origin = responsible_origin(&look_up.wanted, context);
         // The hooks matter to an operation, whose turn comes later. Only an answer to a person's question must not be followed at all without them.
-        let hooks_of = if needs_hooks_for_answer(&look_up.wanted, context) { self.hooks_to_look_up(&look_up.wanted.top_folder, context) } else { None };
-        let found_out = AgentLookUp { access: FileAccess::of(context, origin), places, state: Arc::clone(&self.state), hooks_of };
+        let programs_of = if needs_hooks_for_answer(&look_up.wanted, context) { self.programs_to_look_up(&look_up.wanted.top_folder, context) } else { None };
+        let found_out = AgentLookUp { access: FileAccess::of(context, origin), places, state: Arc::clone(&self.state), programs_of };
         context
             .spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
                 let (looked_up, refusal) = task_context
