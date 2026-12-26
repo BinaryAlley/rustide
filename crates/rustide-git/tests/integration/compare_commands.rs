@@ -212,7 +212,7 @@ fn comparison_when_there_is_another_commit_should_show_its_version() {
     // Assert
     let reads = changes.git.shell.reader.committed_file_reads().len();
     assert_eq!(shown_comparison(&changes), Some(("Diff - Cart.cs".to_owned(), "class Cart { int count; }\n".to_owned())));
-    assert!(shown_names(&changes).is_some_and(|[left, _]| left.contains(&LATER[..7])), "{:?}", shown_names(&changes));
+    assert!(shown_names(&changes).is_some_and(|[left, _]| left.contains("e5f6a7b")), "{:?}", shown_names(&changes));
     changes.git.shell.refresh();
     changes.git.shell.answer_next(later()).expect("the read is wanted");
     assert_eq!(changes.git.shell.reader.committed_file_reads().len(), reads, "the same commit is not read again");

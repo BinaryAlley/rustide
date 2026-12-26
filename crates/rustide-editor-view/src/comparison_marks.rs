@@ -7,9 +7,12 @@ use rustide_text::{ComparedSide, LineIndex, TextComparison, TextDifference, Text
 
 use crate::{change_tracking::ScrollBarLayout, editor_geometry::mark_top};
 
+/// Marks with what they were worked out for.
+type PlacedMarks = (MarksPlace, Rc<[Range<f32>]>);
+
 /// The marks in one scroll bar as they were worked out last, and what for.
 #[derive(Debug, Default)]
-pub(crate) struct ComparisonMarks(RefCell<Option<(MarksPlace, Rc<[Range<f32>]>)>>);
+pub(crate) struct ComparisonMarks(RefCell<Option<PlacedMarks>>);
 
 /// What the marks are worked out for, beside the differences.
 #[derive(Debug, Clone)]
@@ -48,7 +51,8 @@ impl ComparisonMarks {
 impl MarksPlace {
     /// Returns whether `other` is the same place. The hints are compared as a whole, without a look at each.
     fn is_same(&self, other: &Self) -> bool {
-        self.version == other.version && Arc::ptr_eq(&self.hints, &other.hints) && self.hint_height == other.hint_height && self.layout == other.layout
+        let is_hint_as_high = self.hint_height.to_bits() == other.hint_height.to_bits();
+        self.version == other.version && Arc::ptr_eq(&self.hints, &other.hints) && is_hint_as_high && self.layout == other.layout
     }
 }
 

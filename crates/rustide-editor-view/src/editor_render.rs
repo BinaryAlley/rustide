@@ -50,7 +50,6 @@ impl EditorView {
         let scroll_bar_width = theme.metrics.editor_scroll_bar_width.get();
         let viewport = self.viewport(theme, window);
         let frame = self.frame_of(model, &geometry, viewport);
-        let caret_row = model.outlining().display_map().row_of_line(snapshot.line_of(model.selection().head));
         let metrics = &theme.metrics;
         let scroll_arrows = self.vertical_arrows(metrics, context);
         let scroll_bar_rows = (geometry.rows_in(viewport.height), scroll_arrows.track(viewport.height).length);
@@ -70,7 +69,6 @@ impl EditorView {
             scroll_bar_change_marks,
             change_mark_metrics: ChangeMarkMetrics::of(metrics),
             difference_marks: self.difference_marks(model, scroll_bar_rows, theme),
-            difference_mark_border: metrics.comparison_scroll_mark_border.get(),
             comparison: ComparisonFrame::build(model, &frame, &geometry, viewport).map(|found| (found, ComparisonMetrics::of(metrics, geometry.scale))),
             frame,
             sticky_lines: EditorFrame::default(),
@@ -89,7 +87,7 @@ impl EditorView {
             scroll_caret_mark: metrics.editor_scroll_caret_mark.get(),
             hint_font: (gpui::font(theme.fonts.user_interface_family), px(theme.fonts.reference_hint_size.get() * zoom.factor())),
             scrolled_height: self.scrolled_height(),
-            rows: (self.scroll_top, self.offset_of_row(caret_row)),
+            rows: (self.scroll_top, self.offset_of_row(model.outlining().display_map().row_of_line(snapshot.line_of(model.selection().head)))),
             is_pane_with_focus,
             is_caret_shown: rests || (is_pane_with_focus && self.focus_handle.is_focused(window) && self.caret_blink.is_visible()),
             is_dragging: is_pane_with_focus && self.drag.is_some(),

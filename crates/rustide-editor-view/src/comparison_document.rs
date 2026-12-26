@@ -103,8 +103,8 @@ pub struct ComparisonDocument {
     /// The document whose text is at the right. It stays open for as long as the comparison is (COMPARE-049).
     /// For a file that does not exist it is the editor at the right, which belongs to no file.
     document: Entity<EditorView>,
-    /// Whether there is a document, because the file exists.
-    has_document: bool,
+    /// What is at the right: the document, or nothing.
+    right_text: RightText,
     /// The line ending of the earlier text, unless it has a single line.
     earlier_line_ending: Option<LineEnding>,
     /// Whether the left text is a new one whose differences are not known, so that the rows known until now do not fit it.
@@ -205,7 +205,7 @@ impl ComparisonDocument {
         let earlier_line_ending = LineEnding::detect(&earlier_text.text);
         let role = |side: ComparedSide| ComparedRole::new(side, Rc::clone(&keyboard));
         let left = EditorView::open_compared_text(earlier_path.clone(), earlier_text, role(ComparedSide::Left), context);
-        let has_document = document.is_some();
+        let right_text = if document.is_some() { RightText::File } else { RightText::Missing };
         let (document, right) = if let Some(open) = document {
             hold_document(&open, context);
             let right = EditorView::open_compared_document(&open, Rc::clone(&keyboard), context);
@@ -227,7 +227,7 @@ impl ComparisonDocument {
             names: [name_of(&earlier_path, &earlier_version), name_of(&file, &version)],
             is_unsaved: document.read(context).is_dirty(),
             document,
-            has_document,
+            right_text,
             earlier_line_ending,
             is_left_text_new: false,
             editors: [left, right],
@@ -245,6 +245,11 @@ impl ComparisonDocument {
         };
         view.compare(context);
         view
+    }
+
+    /// Returns whether the text at the right is that of a document, because the file exists.
+    const fn has_document(&self) -> bool {
+        matches!(self.right_text, RightText::File)
     }
 
     /// Returns the editor of the text on `side`.
@@ -291,7 +296,7 @@ impl ComparisonDocument {
 
     /// Returns what is said about equal texts of which something that is not shown differs (COMPARE-061): their line endings.
     pub fn message(&self, app: &App) -> Option<SharedString> {
-        let is_equal = self.has_document && !self.is_comparing() && self.comparison(app)?.difference_count() == 0;
+        let is_equal = self.has_document() && !self.is_comparing() && self.comparison(app)?.difference_count() == 0;
         let (_, line_ending) = self.document.read(app).written_as()?;
         let earlier = self.earlier_line_ending.filter(|earlier| is_equal && *earlier != line_ending)?;
         Some(format!("The texts are the same. Only the line endings differ: {} and {}.", earlier.name(), line_ending.name()).into())
@@ -583,7 +588,7 @@ impl ComparisonDocument {
             press_context.notify();
         });
         let failure = (side == ComparedSide::Right).then(|| self.failure(context)).flatten();
-        let content = failure.map_or_else(
+        let shown = failure.map_or_else(
             || self.editor(side).clone().into_any_element(),
             |reason| {
                 // The editor is not drawn, but it has the keyboard. A focus that nothing in the window holds would be given back for ever.
@@ -591,7 +596,7 @@ impl ComparisonDocument {
                 div().size_full().track_focus(&focus).child(render_failure(reason, &ActiveTheme::of(context))).into_any_element()
             },
         );
-        div().debug_selector(move || selector.to_owned()).size_full().capture_any_mouse_down(press).child(content).into_any_element()
+        div().debug_selector(move || selector.to_owned()).size_full().capture_any_mouse_down(press).child(shown).into_any_element()
     }
 
     /// Returns the line between the texts, which can be dragged (COMPARE-044).
@@ -767,14 +772,14 @@ impl DocumentView for ComparisonDocument {
         let with_keyboard = self.keyboard_side();
         let part = |side: ComparedSide| {
             let editor = self.editor(side);
-            let changes = (side == ComparedSide::Right && self.has_document).then(|| DocumentEntry::new(editor, app));
+            let changes = (side == ComparedSide::Right && self.has_document()).then(|| DocumentEntry::new(editor, app));
             TextPart { name: side_name(side), surface: TextSurfaceHandle::new(editor), changes }
         };
         vec![part(with_keyboard), part(with_keyboard.other())]
     }
 
     fn shown_document(&self, app: &App) -> Option<DocumentEntry> {
-        self.has_document.then(|| open_document(app, self.document.read(app).file_path()).unwrap_or_else(|| DocumentEntry::new(&self.document, app)))
+        self.has_document().then(|| open_document(app, self.document.read(app).file_path()).unwrap_or_else(|| DocumentEntry::new(&self.document, app)))
     }
 
     fn state(&self, _: &App) -> Value {

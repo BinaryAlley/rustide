@@ -124,7 +124,7 @@ impl ComparisonDocument {
     /// Returns the row of the caret in the side with the keyboard.
     fn caret_row(&self, comparison: &TextComparison, app: &App) -> usize {
         let side = self.keyboard_side();
-        let line = self.editor(side).read(app).model().map(EditorModel::caret_line).unwrap_or_default();
+        let line = self.editor(side).read(app).model().map_or_default(EditorModel::caret_line);
         comparison.row_of(side, line).unwrap_or_else(|| comparison.row_count())
     }
 }

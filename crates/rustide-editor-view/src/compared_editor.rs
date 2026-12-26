@@ -213,11 +213,13 @@ impl EditorView {
         context.notify();
     }
 
-    /// Returns where the differences are in the vertical scroll bar, which shows `visible` rows and whose track is `track` high (COMPARE-039).
-    pub(crate) fn difference_marks(&self, model: &EditorModel, (visible, track): (usize, f32), theme: &Theme) -> Rc<[Range<f32>]> {
-        let Some(role) = self.embedding.compared_role() else { return Rc::from([]) };
+    /// Returns where the differences are in the vertical scroll bar, which shows `visible` rows and whose track is `track` high, and how
+    /// thick the border of each is (COMPARE-039).
+    pub(crate) fn difference_marks(&self, model: &EditorModel, (visible, track): (usize, f32), theme: &Theme) -> (Rc<[Range<f32>]>, f32) {
+        let border = theme.metrics.comparison_scroll_mark_border.get();
+        let Some(role) = self.embedding.compared_role() else { return (Rc::from([]), border) };
         let layout = ScrollBarLayout { rows: self.scrolled_height(), visible, track, minimum: theme.metrics.comparison_scroll_mark_height.get() };
-        role.marks.places(model.version(), model.outlining().display_map(), self.hint_height, layout)
+        (role.marks.places(model.version(), model.outlining().display_map(), self.hint_height, layout), border)
     }
 
     /// Returns the line that stays where it is, and how far below the top of the view its row is.

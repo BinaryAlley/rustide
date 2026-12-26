@@ -28,10 +28,9 @@ pub(crate) struct EditorPaint {
     pub(crate) frame: EditorFrame,
     /// What the comparison with another text adds to it, with its sizes at the zoom, while there is one (COMPARE-030).
     pub(crate) comparison: Option<(ComparisonFrame, ComparisonMetrics)>,
-    /// Where its differences are in the vertical scroll bar, each from its top to its bottom (COMPARE-039).
-    pub(crate) difference_marks: Rc<[Range<f32>]>,
-    /// The thickness of the border of these marks.
-    pub(crate) difference_mark_border: f32,
+    /// Where its differences are in the vertical scroll bar, each from its top to its bottom, and the thickness of the border of these
+    /// marks (COMPARE-039).
+    pub(crate) difference_marks: (Rc<[Range<f32>]>, f32),
     /// The lines that stay at the top, over all of that (STICKY-010).
     pub(crate) sticky_lines: EditorFrame,
     /// The marks of characters that cannot be seen in each of these lines (INVISCHAR-034).
@@ -526,8 +525,8 @@ fn paint_difference_marks(paint: &EditorPaint, at: &impl Fn(f32, f32) -> gpui::P
     let Some((frame, _)) = &paint.comparison else { return };
     let (color, border_color) = frame.scroll_bar_colors(&paint.colors);
     let (bar_width, _) = paint.scroll_bar;
-    let border = paint.difference_mark_border;
-    for mark in paint.difference_marks.iter() {
+    let (marks, border) = &paint.difference_marks;
+    for mark in marks.iter() {
         let mut paint_part = |part: Range<f32>, part_color: ThemeColor| {
             window.paint_quad(fill(Bounds::new(at(0.0, part.start), size(px(bar_width), px(part.end - part.start))), to_color(part_color)));
         };

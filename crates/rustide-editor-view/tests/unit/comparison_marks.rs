@@ -52,7 +52,7 @@ fn places_when_lines_were_added_should_mark_them_at_the_right_only() {
 #[test]
 fn places_when_there_are_many_differences_should_join_those_that_overlap() {
     // Arrange
-    let lines = |word: &str| (0..5_000).map(|number| format!("equal {number}\n{word} {number}\n")).collect::<String>();
+    let lines = |word: &str| (0..5_000).map(|number| format!("equal {number}\n{word} {number}\n")).collect::<Vec<_>>().concat();
     let [left, right] = models(&lines("old"), &lines("new"));
 
     // Act
@@ -69,8 +69,8 @@ fn places_when_there_are_many_differences_should_join_those_that_overlap() {
 #[test]
 fn places_when_most_differences_have_no_lines_here_should_mark_the_one_that_has() {
     // Arrange
-    let many = (0..3_000).map(|number| format!("equal {number}\nremoved\n")).collect::<String>();
-    let few = (0..3_000).map(|number| format!("equal {number}\n")).collect::<String>();
+    let many = (0..3_000).map(|number| format!("equal {number}\nremoved\n")).collect::<Vec<_>>().concat();
+    let few = (0..3_000).map(|number| format!("equal {number}\n")).collect::<Vec<_>>().concat();
     let [_, right] = models(&many, &format!("{few}added\n"));
 
     // Act
