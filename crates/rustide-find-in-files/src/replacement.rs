@@ -7,7 +7,7 @@ use gpui::{App, AppContext as _, AsyncApp, SharedString, WeakEntity};
 use parking_lot::Mutex;
 use rustide_commands::CommandOrigin;
 use rustide_text_search::{ReplacementText, TextPattern};
-use rustide_user_interface::{DocumentEntry, FilesInChange, OpenFiles, OpenSolutionSaves};
+use rustide_user_interface::{AgentPermissions, CHANGE_CLOSED_FILES, CommandDispatcher, DocumentEntry, FilesInChange, OpenFiles, OpenSolutionSaves};
 
 use crate::{
     FindInFiles,
@@ -65,10 +65,16 @@ pub(crate) fn start_replacing(
     // Rustide does not end in the middle of it.
     let under_way = DocumentEntry::saves(app).begin();
     app.spawn(async move |task_app| {
-        if let Some(earlier) = previous {
+        let may_begin = if let Some(earlier) = previous {
             let _closed = earlier.recv().await;
-        }
-        let outcome = replace(service, request, (shared, changes), task_app).await;
+            task_app.update(|begin_app| check_after_waiting(&request, begin_app))
+        } else {
+            Ok(())
+        };
+        let outcome = match may_begin {
+            Ok(()) => replace(service, request, (shared, changes), task_app).await,
+            Err(refusal) => Err(refusal),
+        };
         // Nobody listens any more when something else was searched for meanwhile.
         let _is_unheard: bool = ending.send(outcome).await.is_err();
         drop::<Sender<()>>(end);
@@ -77,6 +83,16 @@ pub(crate) fn start_replacing(
     .detach();
     let working = app.background_spawn(async move { outcomes.recv().await.unwrap_or(Ok(())) });
     (SearchRun::new(run_shared, news, working), ended)
+}
+
+/// Checks whether what `request` says may still begin after it has waited for the replacement before it (MCPOPTIONS-041).
+///
+/// # Errors
+///
+/// Returns what the agent is told that may not have it any more.
+fn check_after_waiting(request: &ReplacementRequest, app: &mut App) -> Result<(), String> {
+    let needs: &[_] = if request.may_write_closed_files { &[&CHANGE_CLOSED_FILES] } else { &[] };
+    CommandDispatcher::run_for(app, request.origin, |origin_app| AgentPermissions::check_going_on(origin_app, needs))
 }
 
 /// Replaces as `request` says, in the closed files first and then in the open ones.
@@ -92,7 +108,8 @@ async fn replace(
 ) -> Result<(), String> {
     let ReplacementRequest { pattern, new_text, files, part, access, may_write_closed_files, origin, description } = request;
     let open_files: HashSet<PathKey> = task_app.update(|app| OpenFiles::now(app).real_paths().iter().map(|path| PathKey::new(path)).collect());
-    let saves = task_app.update(OpenSolutionSaves::now);
+    // No command runs any more, so nobody else says that what an agent replaces counts as written by it (MCPOPTIONS-061).
+    let saves = task_app.update(|app| CommandDispatcher::run_for(app, origin, OpenSolutionSaves::now));
     let work = Arc::new(ReplacementWork {
         shared,
         pattern,
