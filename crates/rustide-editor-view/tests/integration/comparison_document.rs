@@ -790,8 +790,9 @@ fn open_when_the_right_text_cannot_be_read_should_keep_the_keyboard() {
 fn read_again_when_the_text_was_read_should_keep_unsaved_changes() {
     // Arrange
     let fixture = EditorFixture::new().expect("the shell can be set up");
-    let (_, comparison) = compare(&fixture, EARLIER, NOW).expect("the comparison opens");
-    fixture.run("editor.insert-text", &[("text", "typed ")]);
+    let (_, comparison) = compare(&fixture, "one\ntwo old\n", "one\ntwo new\n").expect("the comparison opens");
+    let typed = fixture.run("editor.insert-text", &[("text", "typed ")]);
+    assert_eq!((typed, keyboard_side(&fixture, &comparison)), (CommandOutcome::Completed, ComparedSide::Right));
     let before = side(&fixture, &comparison, ComparedSide::Right).map(|(text, ..)| text);
 
     // Act
