@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 
 use crate::{
     SolutionExplorer,
+    project_references::written_plainly,
     reference_column::{COLUMNS_SETTING, columns_state},
     reference_dialog::ReferenceDialog,
     reference_facts::{ReferenceFacts, add_projects},
@@ -80,11 +81,11 @@ impl SolutionExplorer {
         let form = self.references.as_mut().ok_or_else(|| NO_DIALOG.to_owned())?;
         let key = match arguments.get("project") {
             Some(text) => {
-                let path = Path::new(text);
+                let path = written_plainly(Path::new(text));
                 if path.is_absolute() {
-                    access.check(path, None)?;
+                    access.check(&path, None)?;
                 }
-                let found = form.rows().find(path).filter(|key| form.rows().position(*key).is_some());
+                let found = form.rows().find(&path).filter(|key| form.rows().position(*key).is_some());
                 found.ok_or_else(|| format!("The dialog does not list {text}."))?
             }
             None => self.reference_selection.current_selected(form.rows()).ok_or_else(|| "No project is selected.".to_owned())?,

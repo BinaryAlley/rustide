@@ -99,6 +99,21 @@ fn dialog_commands_when_it_is_open_or_closed_should_say_what_is_wrong() {
     assert_eq!(failed_message(&unknown), "The dialog does not list Sample.Nothing.csproj.");
 }
 
+/// Covers REFS-054 for the dialog: another spelling of a path leads to the row of the same project.
+#[test]
+fn toggle_reference_when_a_path_is_spelled_differently_should_find_the_row() {
+    // Arrange
+    let shell = ReferenceShell::new(0, &[]).expect("the shell can be set up");
+    shell.open("Sample.Library");
+    let spelled = shell.files.files.path("Sample.Library").join("..").join("Sample.Standard").join("Sample.Standard.csproj");
+
+    // Act
+    let outcome = shell.run_as_an_agent(TOGGLE_REFERENCE, &[("project", &spelled.to_string_lossy())]);
+
+    // Assert
+    assert_eq!((outcome, shell.rows()), (CommandOutcome::Completed, vec!["- Sample.Listing".to_owned(), "x Sample.Standard".to_owned()]));
+}
+
 /// Covers REFS-004, REFS-006 and REFS-013: several checks are carried out by one OK, in one operation, and the dialog closes.
 #[test]
 fn confirm_references_when_checks_changed_should_add_and_remove_in_one_step() {

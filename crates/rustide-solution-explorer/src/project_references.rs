@@ -12,7 +12,7 @@ use std::{
 
 use gpui::{App, AppContext as _, Context, Entity, Task, WeakEntity};
 use rustide_commands::{CommandArguments, CommandOrigin};
-use rustide_platform::{PathSet, is_same_path};
+use rustide_platform::{PathSet, is_same_path, normalize_lexically, plain_path};
 use rustide_user_interface::{
     AgentPermissions, CommandDispatcher, DELETE_FILES, DocumentEntry, FileAccess, OpenSolutionSaves, Question, QuestionAnswer, QuestionKind, QuestionService,
     SaveProblem, SavePurpose, StatusMessage, SystemEncoding, WaitingAccess, open_document, permission_refusal, save_documents,
@@ -327,9 +327,9 @@ impl SolutionExplorer {
 
 /// Returns the one of `projects` that `word` names, by its path or by its name in any letter case.
 fn project_called<'projects>(word: &str, projects: &'projects [OtherProject], access: &FileAccess) -> Result<&'projects OtherProject, String> {
-    let path = Path::new(word);
+    let path = written_plainly(Path::new(word));
     let is_meant = |project: &&OtherProject| {
-        if path.is_absolute() { is_same_path(&project.path, path) } else { project.name.to_lowercase() == word.to_lowercase() }
+        if path.is_absolute() { is_same_path(&project.path, &path) } else { project.name.to_lowercase() == word.to_lowercase() }
     };
     let mut found = projects.iter().filter(is_meant);
     match (found.next(), found.next()) {
@@ -338,6 +338,12 @@ fn project_called<'projects>(word: &str, projects: &'projects [OtherProject], ac
         (None, _) if access.is_unrestricted() => Err(format!("{word} is not a project of this solution.")),
         (None, _) => Err(format!("{word} is not a project of this solution, or it lies outside the folders AI agents may use.")),
     }
+}
+
+/// Returns `path`, which somebody has given, as the paths of the projects are written, to find the one that it leads to (REFS-054). The disk is not asked:
+/// where links decide what a `..` means, the name before it goes. The operation finds out itself where a project file leads before it writes.
+pub(crate) fn written_plainly(path: &Path) -> PathBuf {
+    plain_path(path).unwrap_or_else(|| normalize_lexically(path))
 }
 
 /// Returns those of `references` that the tree shows as `name`.
