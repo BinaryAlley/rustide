@@ -16,6 +16,8 @@ use crate::{
     change_tracking::register_change_tracking,
     code_formatting::register_code_formatting,
     comparison_document::register_comparisons,
+    comparison_moving::register_moving,
+    comparison_upper_line::register_upper_line,
     completion_commands::register_completion_commands,
     completion_list_view::register_completion_preferences,
     csharp_options::register_csharp_options,
@@ -138,6 +140,8 @@ fn register_code_features(app: &mut App) -> Result<(), CommandError> {
     register_go_to_line(app)?;
     register_split_editor(app)?;
     register_comparisons(app)?;
+    register_moving(app)?;
+    register_upper_line(app)?;
     register_editor_context_menu(app)?;
     register_symbol_navigation(app)?;
     register_reference_search(app)?;

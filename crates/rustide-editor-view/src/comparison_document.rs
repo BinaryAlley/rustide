@@ -30,7 +30,6 @@ use serde_json::{Value, json};
 use crate::{
     EditorView,
     compared_editor::KeyboardSide,
-    editor_navigation::NavigationReport,
     editor_view::PlaceToShow,
     held_documents::{document_to_compare, give_tab, hold_document},
 };
@@ -45,6 +44,9 @@ const MOVE_PARAMETERS: &[CommandParameter] = &[CommandParameter {
     kind: ParameterKind::Text,
     is_required: true,
 }];
+
+/// The context in which the keys of comparisons are bound.
+pub(crate) const COMPARISON_KEY_CONTEXT: &str = "Comparison";
 
 /// What an agent is told that wants something of a comparison.
 const REFUSED_TO_AGENTS: &str = "Comparisons are not available to agents yet.";
@@ -199,6 +201,16 @@ impl ComparisonDocument {
         self.keyboard.get()
     }
 
+    /// Gives the keyboard to `side`. The focus follows when the tab is drawn.
+    pub(crate) fn give_keyboard(&self, side: ComparedSide) {
+        self.keyboard.set(side);
+    }
+
+    /// Returns how wide the tab was drawn last, in pixels.
+    pub(crate) fn width(&self) -> Option<f32> {
+        self.area.get().map(|area| f32::from(area.size.width))
+    }
+
     /// Returns the document whose text is at the right.
     pub const fn document(&self) -> &Entity<EditorView> {
         &self.document
@@ -311,11 +323,7 @@ impl ComparisonDocument {
         let Some(difference) = comparison.difference(0) else { return };
         let (side, lines) =
             if difference.right_lines.is_empty() { (ComparedSide::Left, difference.left_lines) } else { (ComparedSide::Right, difference.right_lines) };
-        self.keyboard.set(side);
-        let at = TextPosition { line: lines.start, ..TextPosition::default() };
-        self.editor(side).update(context, |view, editor_context| {
-            view.go_to_place(at..at, PlaceToShow::CaretInMiddle, NavigationReport::Nothing, editor_context);
-        });
+        self.put_caret(side, TextPosition { line: lines.start, ..TextPosition::default() }, PlaceToShow::CaretInMiddle, context);
     }
 
     /// Places the rows of the left text beside those of the right one, whose comparison has followed each edit, when these have changed.
@@ -465,18 +473,6 @@ impl ComparisonDocument {
             .into_any_element()
     }
 
-    /// Returns the upper line, which says so while the differences are being looked for (COMPARE-015).
-    fn render_upper_line(&self, theme: &Theme) -> Div {
-        div()
-            .flex_none()
-            .h(to_pixels(theme.metrics.comparison_upper_line_height))
-            .px(to_pixels(theme.metrics.comparison_names_inset))
-            .flex()
-            .items_center()
-            .justify_end()
-            .children(self.is_comparing().then(|| div().text_color(to_color(theme.colors.text_secondary)).child("Comparing...")))
-    }
-
     /// Hands the focus on to the side with the keyboard, when the tab or the other side has it.
     fn hand_focus_on(&self, window: &mut Window, context: &mut Context<'_, Self>) {
         let side = self.keyboard.get();
@@ -520,7 +516,7 @@ pub(crate) fn register_comparisons(app: &mut App) -> Result<(), CommandError> {
 /// # Errors
 ///
 /// Returns that the active tab shows none.
-fn active_comparison(app: &App) -> Result<Entity<ComparisonDocument>, String> {
+pub(crate) fn active_comparison(app: &App) -> Result<Entity<ComparisonDocument>, String> {
     let shown = active_document(app).and_then(|entry| entry.view().clone().downcast::<ComparisonDocument>().ok());
     shown.ok_or_else(|| "The active tab shows no comparison.".to_owned())
 }
@@ -553,6 +549,7 @@ impl Render for ComparisonDocument {
         let divider = Self::render_divider(&theme, context);
         let texts = self.beside(self.render_text(ComparedSide::Left), divider, self.render_text(ComparedSide::Right), &theme);
         div()
+            .key_context(COMPARISON_KEY_CONTEXT)
             .track_focus(&self.focus_handle)
             .size_full()
             .flex()
@@ -561,7 +558,7 @@ impl Render for ComparisonDocument {
             .text_color(to_color(theme.colors.text_primary))
             .font_family(theme.fonts.user_interface_family)
             .text_size(to_pixels(theme.fonts.user_interface_size))
-            .child(self.render_upper_line(&theme))
+            .child(self.render_upper_line(&theme, context))
             .child(names.flex_none().h(to_pixels(theme.metrics.comparison_names_height)))
             .child(
                 div()

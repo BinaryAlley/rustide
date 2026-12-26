@@ -1,0 +1,218 @@
+//! Going from difference to difference and from side to side in a comparison (COMPARE-040, COMPARE-045).
+
+use std::rc::Rc;
+
+use gpui::{App, Context, Entity};
+use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandParameter, ParameterKind};
+use rustide_editor::EditorModel;
+use rustide_text::{ComparedSide, LineIndex, TextComparison, TextDifference, TextPosition};
+use rustide_user_interface::{CommandDispatcher, CommandHandler, StatusMessage};
+
+use crate::{
+    ComparisonDocument,
+    comparison_document::{COMPARISON_KEY_CONTEXT, active_comparison, check_not_agent},
+    editor_navigation::NavigationReport,
+    editor_view::PlaceToShow,
+};
+
+/// Goes to the next difference.
+pub(crate) const NEXT_DIFFERENCE: CommandId = CommandId::new("comparison.next-difference");
+
+/// Goes to the previous difference.
+pub(crate) const PREVIOUS_DIFFERENCE: CommandId = CommandId::new("comparison.previous-difference");
+
+/// Goes to the difference with a number.
+const GO_TO_DIFFERENCE: CommandId = CommandId::new("comparison.go-to-difference");
+
+/// Moves the keyboard to the other side.
+const SWITCH_SIDE: CommandId = CommandId::new("comparison.switch-side");
+
+/// The input of [`GO_TO_DIFFERENCE`].
+const DIFFERENCE_PARAMETERS: &[CommandParameter] = &[CommandParameter {
+    name: "index",
+    description: "The number of the difference, counted from 0 at the top.",
+    kind: ParameterKind::Text,
+    is_required: true,
+}];
+
+/// What the status bar says when there is no difference in the direction (COMPARE-040).
+const NO_MORE_DIFFERENCES: &str = "There are no more differences.";
+
+/// Where a step from the caret's row leads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StepDirection {
+    /// To the next difference that starts below it.
+    Next,
+    /// To the nearest one that starts above it.
+    Previous,
+}
+
+impl ComparisonDocument {
+    /// Goes to the neighboring difference in `direction` from the caret's row, or says that there is none.
+    ///
+    /// # Errors
+    ///
+    /// Returns that the differences are not known yet.
+    fn step(&self, direction: StepDirection, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let comparison = self.comparison(context).ok_or_else(not_compared)?;
+        match neighbor(&comparison, self.caret_row(&comparison, context), direction) {
+            Some(difference) => self.show_difference(difference, context),
+            None => StatusMessage::set(context, NO_MORE_DIFFERENCES),
+        }
+        Ok(())
+    }
+
+    /// Goes to the difference number `index` from the top.
+    ///
+    /// # Errors
+    ///
+    /// Returns that there is none, or that the differences are not known yet.
+    fn go_to_difference(&self, index: usize, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let comparison = self.comparison(context).ok_or_else(not_compared)?;
+        let difference = comparison.difference(index).ok_or_else(|| format!("There is no difference with the number {index}; the first one is 0."))?;
+        self.show_difference(difference, context);
+        Ok(())
+    }
+
+    /// Puts the caret at the start of `difference`, in the side with the keyboard when it has lines there and otherwise in the other one.
+    fn show_difference(&self, difference: TextDifference, context: &mut Context<'_, Self>) {
+        let is_empty_here = match self.keyboard_side() {
+            ComparedSide::Left => difference.left_lines.is_empty(),
+            ComparedSide::Right => difference.right_lines.is_empty(),
+        };
+        let side = if is_empty_here { self.keyboard_side().other() } else { self.keyboard_side() };
+        let lines = match side {
+            ComparedSide::Left => difference.left_lines,
+            ComparedSide::Right => difference.right_lines,
+        };
+        let place = PlaceToShow::CaretAboveRows(difference.rows.len());
+        self.put_caret(side, TextPosition { line: lines.start, ..TextPosition::default() }, place, context);
+    }
+
+    /// Moves the keyboard to the other side, to the row of the caret or the nearest one with text there.
+    ///
+    /// # Errors
+    ///
+    /// Returns that the text is not open yet.
+    fn switch_side(&self, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let (side, other) = (self.keyboard_side(), self.keyboard_side().other());
+        let position = self.editor(side).read(context).model().map(|model| model.snapshot().position_of(model.selection().head)).ok_or_else(not_compared)?;
+        let line = self.comparison(context).map_or(position.line, |comparison| line_beside(&comparison, side, position.line));
+        self.put_caret(other, TextPosition { line, ..position }, PlaceToShow::Caret, context);
+        Ok(())
+    }
+
+    /// Puts the caret of `side`, which gets the keyboard, at `position` and scrolls to `place`.
+    pub(crate) fn put_caret(&self, side: ComparedSide, position: TextPosition, place: PlaceToShow, context: &mut Context<'_, Self>) {
+        self.give_keyboard(side);
+        self.editor(side.other()).update(context, |_, editor_context| editor_context.notify());
+        self.editor(side).update(context, |view, editor_context| {
+            view.go_to_place(position..position, place, NavigationReport::Nothing, editor_context);
+        });
+        context.notify();
+    }
+
+    /// Returns the differences of the texts as they are now, once they were found.
+    pub(crate) fn comparison(&self, app: &App) -> Option<TextComparison> {
+        let model = self.editor(ComparedSide::Right).read(app).model()?;
+        Some(model.outlining().display_map().compared_rows()?.comparison().clone())
+    }
+
+    /// Returns the row of the caret in the side with the keyboard.
+    fn caret_row(&self, comparison: &TextComparison, app: &App) -> usize {
+        let side = self.keyboard_side();
+        let line = self.editor(side).read(app).model().map(EditorModel::caret_line).unwrap_or_default();
+        comparison.row_of(side, line).unwrap_or_else(|| comparison.row_count())
+    }
+}
+
+/// Returns the difference in `direction` from `row`, if there is one.
+fn neighbor(comparison: &TextComparison, row: usize, direction: StepDirection) -> Option<TextDifference> {
+    let nearest = comparison.first_difference_after(row);
+    let at_nearest = comparison.difference(nearest);
+    match direction {
+        StepDirection::Next => at_nearest.filter(|found| found.rows.start > row).or_else(|| comparison.difference(nearest.saturating_add(1))),
+        StepDirection::Previous => {
+            at_nearest.filter(|found| found.rows.start < row).or_else(|| nearest.checked_sub(1).and_then(|before| comparison.difference(before)))
+        }
+    }
+}
+
+/// Returns the line of the other text that is beside `line` of the text on `side`. Where the other text has none, that is the line above the room for it, or
+/// the first line when there is none above.
+fn line_beside(comparison: &TextComparison, side: ComparedSide, line: LineIndex) -> LineIndex {
+    let in_other = |left: LineIndex, right: LineIndex| match side {
+        ComparedSide::Left => right,
+        ComparedSide::Right => left,
+    };
+    let Some(row) = comparison.row_of(side, line) else { return comparison.text(side.other()).last_line() };
+    let beside = comparison.row(row).and_then(|compared| match side {
+        ComparedSide::Left => compared.right,
+        ComparedSide::Right => compared.left,
+    });
+    beside.unwrap_or_else(|| {
+        let end = comparison.difference(comparison.first_difference_after(row)).map(|found| in_other(found.left_lines.end, found.right_lines.end));
+        LineIndex::new(end.map_or(0, LineIndex::get).saturating_sub(1))
+    })
+}
+
+/// Returns why nothing can be done in a comparison yet.
+fn not_compared() -> String {
+    "The texts are not compared yet.".to_owned()
+}
+
+/// Registers the commands that move in the active comparison.
+///
+/// # Errors
+///
+/// Returns [`CommandError::DuplicateId`] when one of them is already registered.
+pub(crate) fn register_moving(app: &mut App) -> Result<(), CommandError> {
+    let steps = [
+        (NEXT_DIFFERENCE, "Next Difference", "F8", "next-message", StepDirection::Next),
+        (PREVIOUS_DIFFERENCE, "Previous Difference", "Shift+F8", "previous-message", StepDirection::Previous),
+    ];
+    for (id, label, shortcut, icon, direction) in steps {
+        let command = in_comparison(Command::new(id, label).with_shortcut(shortcut).with_icon(icon));
+        register(app, command, move |view, _, context| view.step(direction, context))?;
+    }
+    let go_to = in_comparison(Command::new(GO_TO_DIFFERENCE, "Go To Difference").with_parameters(DIFFERENCE_PARAMETERS));
+    register(app, go_to, |view, arguments, context| {
+        let text = arguments.get("index").unwrap_or_default();
+        let index = text.trim().parse().map_err(|_| format!("The number of a difference is a whole number from 0 on, not \"{text}\"."))?;
+        view.go_to_difference(index, context)
+    })?;
+    for id in [NEXT_DIFFERENCE, PREVIOUS_DIFFERENCE, GO_TO_DIFFERENCE] {
+        CommandDispatcher::set_enablement(app, id, Rc::new(|enabled_app| active_comparison(enabled_app).is_ok_and(|view| has_differences(&view, enabled_app))));
+    }
+    let switch = in_comparison(Command::new(SWITCH_SIDE, "Switch Between the Compared Texts").with_shortcut("Ctrl+\\, Ctrl+Tab"));
+    register(app, switch, |view, _, context| view.switch_side(context))?;
+    CommandDispatcher::set_enablement(app, SWITCH_SIDE, Rc::new(|enabled_app| active_comparison(enabled_app).is_ok()));
+    Ok(())
+}
+
+/// Returns `command` with keys that hold only in a comparison, and harmless for agents (COMPARE-104).
+pub(crate) const fn in_comparison(command: Command) -> Command {
+    command.with_shortcut_context(COMPARISON_KEY_CONTEXT).with_agent_access(AgentAccess::Harmless)
+}
+
+/// Registers `command`, which does `run` with the active comparison.
+///
+/// # Errors
+///
+/// Returns [`CommandError::DuplicateId`] when it is already registered.
+fn register(
+    app: &mut App,
+    command: Command,
+    run: impl Fn(&ComparisonDocument, &CommandArguments, &mut Context<'_, ComparisonDocument>) -> Result<(), String> + 'static,
+) -> Result<(), CommandError> {
+    let handler: CommandHandler = Rc::new(move |arguments, run_app| {
+        check_not_agent(run_app)?;
+        active_comparison(run_app)?.update(run_app, |view, context| run(view, arguments, context))
+    });
+    CommandDispatcher::register(app, command, Some(handler))
+}
+
+/// Returns whether `view` shows any difference.
+fn has_differences(view: &Entity<ComparisonDocument>, app: &App) -> bool {
+    view.read(app).comparison(app).is_some_and(|comparison| comparison.difference_count() > 0)
+}

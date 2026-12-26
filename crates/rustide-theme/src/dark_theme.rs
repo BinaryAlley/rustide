@@ -557,6 +557,9 @@ const fn dark_metrics() -> ThemeMetrics {
         comparison_filler_line_distance: LogicalPixels::new(10.0),
         // Together as high as measured (COMPARE-010).
         comparison_upper_line_height: LogicalPixels::new(28.0),
+        comparison_line_count_height: LogicalPixels::new(20.0),
+        comparison_line_count_inset: LogicalPixels::new(6.0),
+        comparison_least_width_with_line_counts: LogicalPixels::new(440.0),
         comparison_names_height: LogicalPixels::new(28.0),
         comparison_names_inset: LogicalPixels::new(8.0),
         comparison_smallest_side_width: LogicalPixels::new(100.0),

@@ -17,6 +17,8 @@ mod committed_edits;
 mod compared_editor;
 mod comparison_document;
 mod comparison_frame;
+mod comparison_moving;
+mod comparison_upper_line;
 mod completion_commands;
 mod completion_description;
 mod completion_hosts;

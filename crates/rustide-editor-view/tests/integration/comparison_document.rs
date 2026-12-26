@@ -2,11 +2,11 @@
 
 use std::{fs, path::PathBuf};
 
-use gpui::Entity;
-use rustide_commands::{CommandOrigin, CommandOutcome};
+use gpui::{App, Entity, Focusable as _, Modifiers, VisualTestContext, px, size};
+use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome};
 use rustide_editor_view::{ComparisonDocument, ComparisonWithFile};
 use rustide_text::{ComparedSide, TextEncoding};
-use rustide_user_interface::{CommandDispatcher, DocumentEntry};
+use rustide_user_interface::{CommandDispatcher, DocumentEntry, MainWindow, SolutionService, StatusMessage, install_key_bindings};
 use rustide_workspace::TextFile;
 
 use crate::editor_fixture::EditorFixture;
@@ -16,6 +16,12 @@ const EARLIER: &str = "one\ntwo\ngone\nthree\nfour old\nfive\n";
 
 /// The text of the file.
 const NOW: &str = "one\ntwo\nthree\nfour new\nfive\n";
+
+/// An earlier text with three differences from [`NOW_WITH_THREE`]: a changed line, a removed one and a changed one.
+const EARLIER_WITH_THREE: &str = "one\ntwo old\nthree\ngone\nfour\nfive old\nsix\n";
+
+/// The text that [`EARLIER_WITH_THREE`] is compared with.
+const NOW_WITH_THREE: &str = "one\ntwo new\nthree\nfour\nfive new\nsix\n";
 
 /// Returns the comparison of `earlier` with the file at `file`.
 fn comparison_of(file: PathBuf, earlier: &str) -> ComparisonWithFile {
@@ -386,4 +392,257 @@ fn state_when_a_comparison_is_open_should_have_no_text() {
     // Assert
     assert!(!state.contains("gone") && !state.contains("three"), "{state}");
     assert!(text.is_none());
+}
+
+/// Returns the comparison that [`EARLIER_WITH_THREE`] and [`NOW_WITH_THREE`] have, open in `fixture`.
+///
+/// # Errors
+///
+/// Returns why there is none.
+fn compare_three(fixture: &EditorFixture) -> Result<Entity<ComparisonDocument>, String> {
+    compare(fixture, EARLIER_WITH_THREE, NOW_WITH_THREE).map(|(_, comparison)| comparison)
+}
+
+/// Returns the side with the keyboard and the 1-based line of its caret.
+fn place(fixture: &EditorFixture, comparison: &Entity<ComparisonDocument>) -> (ComparedSide, usize) {
+    let with_keyboard = keyboard_side(fixture, comparison);
+    (with_keyboard, side(fixture, comparison, with_keyboard).map_or(0, |(_, line, _)| line))
+}
+
+/// Returns the text in the status bar.
+fn status(fixture: &EditorFixture) -> String {
+    fixture.context.read(|app| StatusMessage::text(app).to_string())
+}
+
+/// Opens the main window with the keys of all commands and the focus in `comparison`.
+///
+/// # Errors
+///
+/// Returns that there is no solution service.
+fn open_main_window(fixture: &mut EditorFixture, comparison: &Entity<ComparisonDocument>) -> Result<VisualTestContext, String> {
+    let (docking, documents) = (fixture.docking.clone(), fixture.documents.clone());
+    let solution = fixture.context.read(SolutionService::main).ok_or("the shell has no solution service")?;
+    fixture.context.update(install_key_bindings);
+    let (_, window) = fixture.context.add_window_view(move |window, context| MainWindow::new(solution, docking, documents, window, context));
+    window.update(|activated, app| {
+        activated.activate_window();
+        activated.focus(&comparison.focus_handle(app), app);
+    });
+    window.run_until_parked();
+    Ok(window.clone())
+}
+
+/// Covers COMPARE-040: one after the other is gone to, on the side that has lines there, and at the last one nothing moves and the status bar says so.
+#[test]
+fn next_difference_when_run_should_go_through_all_and_stop_at_the_last() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    let comparison = compare_three(&fixture).expect("the comparison opens");
+    let first = place(&fixture, &comparison);
+
+    // Act
+    let places = [(); 3].map(|()| {
+        let outcome = fixture.run("comparison.next-difference", &[]);
+        (outcome, place(&fixture, &comparison), status(&fixture))
+    });
+
+    // Assert
+    let [second, third, after_the_last] = places;
+    assert_eq!(first, (ComparedSide::Right, 2));
+    assert_eq!((second.0, second.1), (CommandOutcome::Completed, (ComparedSide::Left, 4)), "it was only removed");
+    assert_eq!((third.0, third.1), (CommandOutcome::Completed, (ComparedSide::Left, 6)), "the keyboard stays where the difference has lines");
+    assert_eq!(after_the_last, (CommandOutcome::Completed, (ComparedSide::Left, 6), "There are no more differences.".to_owned()));
+}
+
+/// Covers COMPARE-040: within a difference its start is the previous one, and before the first one nothing moves.
+#[test]
+fn previous_difference_when_run_should_go_to_the_nearest_start_above() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    let (_, comparison) = compare(&fixture, "one\nfour\n", "one\ntwo\nthree\nfour\n").expect("the comparison opens");
+    fixture.run("editor.caret-down", &[]);
+    let within = place(&fixture, &comparison);
+
+    // Act
+    let outcome = fixture.run("comparison.previous-difference", &[]);
+
+    // Assert
+    let start = place(&fixture, &comparison);
+    fixture.run("comparison.previous-difference", &[]);
+    assert_eq!((within, outcome, start), ((ComparedSide::Right, 3), CommandOutcome::Completed, (ComparedSide::Right, 2)));
+    assert_eq!((place(&fixture, &comparison), status(&fixture)), (start, "There are no more differences.".to_owned()));
+}
+
+/// Covers COMPARE-100: a difference is gone to by its number, and a number that none has is refused.
+#[test]
+fn go_to_difference_when_given_a_number_should_take_only_one_that_there_is() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    let comparison = compare_three(&fixture).expect("the comparison opens");
+
+    // Act
+    let outcome = fixture.run("comparison.go-to-difference", &[("index", "2")]);
+
+    // Assert
+    assert_eq!((outcome, place(&fixture, &comparison)), (CommandOutcome::Completed, (ComparedSide::Right, 5)));
+    for refused in ["3", "-1", "two"] {
+        let answer = fixture.run("comparison.go-to-difference", &[("index", refused)]);
+        assert!(matches!(answer, CommandOutcome::Failed { .. }), "case: {refused}: {answer:?}");
+    }
+    assert_eq!(place(&fixture, &comparison), (ComparedSide::Right, 5));
+}
+
+/// Covers COMPARE-040, COMPARE-060 and COMPARE-100: without a difference, and without a comparison, the commands are disabled.
+#[test]
+fn next_difference_when_the_texts_are_equal_should_be_disabled() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    let (_, comparison) = compare(&fixture, NOW, NOW).expect("the comparison opens");
+    let ids = ["comparison.next-difference", "comparison.previous-difference", "comparison.switch-side"].map(CommandId::new);
+    let enabled = |app: &App| ids.map(|id| CommandDispatcher::is_enabled(app, id));
+
+    // Act
+    let in_comparison = fixture.context.read(enabled);
+
+    // Assert
+    let said = fixture.context.read(|app| comparison.read(app).counts_text(app));
+    fixture.open("Other.txt", "other").expect("the file opens");
+    assert_eq!(in_comparison, [false, false, true]);
+    assert_eq!(said, "No changes");
+    assert_eq!(fixture.context.read(enabled), [false; 3]);
+}
+
+/// Covers COMPARE-040: the difference is at a third of the view, or at its top when it is higher than the view.
+#[test]
+fn next_difference_when_it_is_out_of_view_should_scroll_it_to_a_third() {
+    // Arrange
+    let mut fixture = EditorFixture::new().expect("the shell can be set up");
+    let equal = "equal\n".repeat(300);
+    let (_, comparison) = compare(&fixture, &format!("a\n{equal}{equal}"), &format!("b\n{equal}new\n{equal}{}", "high\n".repeat(200))).expect("it opens");
+    let window = fixture.open_window();
+    let scrolled = |of: &EditorFixture| of.context.read(|app| comparison.read(app).scrolled(app));
+
+    // Act
+    fixture.run("comparison.next-difference", &[]);
+    window.run_until_parked();
+
+    // Assert
+    let [left, right] = scrolled(&fixture);
+    fixture.run("comparison.next-difference", &[]);
+    window.run_until_parked();
+    let [_, at_the_high_one] = scrolled(&fixture);
+    assert!(right.0 > 280.0 && right.0 < 298.0, "row 301 is below the top: {right:?}");
+    assert!((left.0 - right.0).abs() < f32::EPSILON, "{left:?} {right:?}");
+    assert!((at_the_high_one.0 - 602.0).abs() < f32::EPSILON, "{at_the_high_one:?}");
+}
+
+/// Covers COMPARE-045: the keyboard goes to the same row, or to the line above the rows that the side lacks, and the column stays where the line reaches.
+#[test]
+fn switch_side_when_run_should_go_to_the_same_row() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    let comparison = compare_three(&fixture).expect("the comparison opens");
+    fixture.run("comparison.next-difference", &[]);
+    let removed = place(&fixture, &comparison);
+
+    // Act
+    let outcome = fixture.run("comparison.switch-side", &[]);
+
+    // Assert
+    let above = place(&fixture, &comparison);
+    fixture.run("comparison.switch-side", &[]);
+    assert_eq!((removed, outcome, above), ((ComparedSide::Left, 4), CommandOutcome::Completed, (ComparedSide::Right, 3)));
+    assert_eq!(place(&fixture, &comparison), (ComparedSide::Left, 3), "the same row, and not the one from before");
+}
+
+/// Covers COMPARE-024, COMPARE-040 and COMPARE-045: the keys work in the text, and a press on an arrow leaves the keyboard there.
+#[test]
+fn keys_when_pressed_in_a_comparison_should_move_in_it() {
+    // Arrange
+    let mut fixture = EditorFixture::new().expect("the shell can be set up");
+    let comparison = compare_three(&fixture).expect("the comparison opens");
+    let mut window = open_main_window(&mut fixture, &comparison).expect("the window opens");
+    window.simulate_keystrokes("f8");
+    let after_next = place(&fixture, &comparison);
+    window.simulate_keystrokes("shift-f8");
+    let after_previous = place(&fixture, &comparison);
+    window.simulate_keystrokes("ctrl-\\ ctrl-tab");
+    let after_switch = place(&fixture, &comparison);
+
+    // Act
+    let button = window.debug_bounds("comparison.next-difference-button").expect("the arrow is drawn");
+    window.simulate_click(button.center(), Modifiers::none());
+
+    // Assert
+    let after_click = place(&fixture, &comparison);
+    window.simulate_keystrokes("f8");
+    assert_eq!((after_next, after_previous, after_switch), ((ComparedSide::Left, 4), (ComparedSide::Left, 2), (ComparedSide::Right, 2)));
+    assert_eq!(after_click, (ComparedSide::Left, 4));
+    assert_eq!(place(&fixture, &comparison), (ComparedSide::Left, 6), "the key still reaches the text");
+}
+
+/// Covers COMPARE-020 and COMPARE-022: the counts are those of the differences and lines, and those of the lines go when the tab is narrow.
+#[test]
+fn upper_line_when_drawn_should_show_the_counts_that_there_is_room_for() {
+    // Arrange
+    let mut fixture = EditorFixture::new().expect("the shell can be set up");
+    let comparison = compare_three(&fixture).expect("the comparison opens");
+    let mut window = fixture.open_window();
+    let parts = [
+        "comparison.previous-difference-button",
+        "comparison.next-difference-button",
+        "comparison-changes",
+        "comparison-removed-lines",
+        "comparison-added-lines",
+    ];
+    let in_order = |of: &mut VisualTestContext| parts.map(|part| of.debug_bounds(part).map(|bounds| bounds.origin.x));
+
+    // Act
+    let wide = in_order(&mut window);
+
+    // Assert
+    window.simulate_resize(size(px(300.0), px(500.0)));
+    window.refresh().expect("the window is open");
+    window.run_until_parked();
+    let narrow = in_order(&mut window);
+    assert!(wide.iter().all(Option::is_some) && wide.is_sorted_by(|first, second| first < second), "{wide:?}");
+    assert_eq!(narrow.map(|part| part.is_some()), [true, true, true, false, false]);
+    assert_eq!(fixture.context.read(|app| comparison.read(app).counts_text(app)), "3 changes");
+}
+
+/// Covers COMPARE-020: what is not built yet is red.
+#[test]
+fn commands_when_their_stage_is_not_built_should_not_be_implemented() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    let ids = ["comparison.toggle-summary", "comparison.toggle-staging-controls", "comparison.set-view-mode"].map(CommandId::new);
+
+    // Act
+    let is_implemented = fixture.context.read(|app| ids.map(|id| CommandDispatcher::is_implemented(app, id)));
+
+    // Assert
+    assert_eq!(is_implemented, [false; 3]);
+    assert!(fixture.context.read(|app| ids.iter().all(|id| CommandDispatcher::command(app, *id).is_some())));
+}
+
+/// Covers COMPARE-104 until agents may move in a comparison: nothing moves for them.
+#[test]
+fn next_difference_when_an_agent_asks_should_move_nothing() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    let comparison = compare_three(&fixture).expect("the comparison opens");
+    let before = place(&fixture, &comparison);
+
+    // Act
+    let outcomes = ["comparison.next-difference", "comparison.previous-difference", "comparison.switch-side"].map(|id| {
+        fixture.context.update(|app| {
+            CommandDispatcher::run_for(app, CommandOrigin::Agent(None), |agent_app| {
+                CommandDispatcher::run(CommandId::new(id), &CommandArguments::default(), agent_app)
+            })
+        })
+    });
+
+    // Assert
+    assert!(outcomes.iter().all(|outcome| *outcome != CommandOutcome::Completed), "{outcomes:?}");
+    assert_eq!(place(&fixture, &comparison), before);
 }

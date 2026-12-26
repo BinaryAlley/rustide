@@ -251,6 +251,12 @@ pub struct ThemeMetrics {
     pub comparison_filler_line_distance: LogicalPixels,
     /// The height of the upper line of a comparison (COMPARE-010).
     pub comparison_upper_line_height: LogicalPixels,
+    /// The height of the ground of a number of lines in it.
+    pub comparison_line_count_height: LogicalPixels,
+    /// The room left and right of the number on that ground, and after the ground.
+    pub comparison_line_count_inset: LogicalPixels,
+    /// The width of a comparison below which the numbers of lines are left out.
+    pub comparison_least_width_with_line_counts: LogicalPixels,
     /// The height of the line with the names of the texts of a comparison (COMPARE-012).
     pub comparison_names_height: LogicalPixels,
     /// The space left of each of those names.

@@ -304,6 +304,8 @@ pub(crate) enum PlaceToShow {
     CaretInMiddle,
     /// The main caret in the middle of the view, also when it was in view already (GODEF-019).
     CaretAlwaysInMiddle,
+    /// The main caret a third of the view below its top, or at its top when the rows from its own on, this many, are more than the view has (COMPARE-040).
+    CaretAboveRows(usize),
     /// A range of the text at a version, beside the box in the corner.
     Range(Range<ByteOffset>, TextVersion),
 }
@@ -1446,6 +1448,10 @@ impl EditorView {
                 self.reveal_caret_in_middle(true);
                 false
             }
+            PlaceToShow::CaretAboveRows(rows) => {
+                self.reveal_caret_above(*rows);
+                false
+            }
             PlaceToShow::Range(range, version) => {
                 self.reveal_range(range, *version);
                 self.corner.is_waiting()
@@ -1470,6 +1476,18 @@ impl EditorView {
             if also_when_in_view || !self.is_caret_row_in_view() {
                 self.scroll_to((row - (shown_rows - 1.0) / 2.0).floor(), self.scroll_left);
             }
+        }
+        self.reveal_caret();
+    }
+
+    /// Scrolls so that the caret's row is a third of the view below its top, or at its top when the view is less than `rows` high.
+    fn reveal_caret_above(&mut self, rows: usize) {
+        self.follow_rows();
+        if let (Some(model), Some(geometry), Some(bounds)) = (self.model(), self.geometry, self.text_bounds.get()) {
+            let row = self.offset_of_row(model.outlining().display_map().row_of_line(model.caret_line()));
+            let shown_rows = geometry.rows_in(f32::from(bounds.size.height));
+            let above = if rows > shown_rows { 0.0 } else { to_float(shown_rows / 3) };
+            self.scroll_to(row - above, self.scroll_left);
         }
         self.reveal_caret();
     }
