@@ -108,7 +108,9 @@ both of 2026-12-19.
   references as they were when it began. When Rustide has added a project or changed references since then:
   - the restore that was remembered for it (RESTORE-045) starts as soon as the running one has ended, unless a build waits;
   - a build that waited restores itself, as without a restore before it, since that is not for nothing (RESTORE-020). It does so
-    in the place of the remembered restore, and none follows, unless that build is cancelled. A build that does not restore
+    in the place of the remembered restore, and none follows, unless that build is cancelled. An agent's build does not take the
+    place of a restore that a person has asked for (RESTORE-045): that one runs first, as the person's, and the build waits for
+    it and leaves its own out when it has succeeded. A build that does not restore
     (RESTORE-031) waits for the remembered restore too, so that it has the packages;
   - whether packages came (RESTORE-012) goes by what the language services know, not by when the added project is read. If
     its packages came after they had loaded the solution, they load it once more, also when the project is read only after the
