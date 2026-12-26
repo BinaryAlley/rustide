@@ -267,3 +267,66 @@ fn edit_project_file_when_copied_groups_are_missing_or_unclosed_should_skip_them
     assert_eq!(edited.matches("<DefineConstants>OPEN</DefineConstants>").count(), 1, "the unclosed group is not copied");
     assert!(edited.contains("<Configurations>Debug;Staging</Configurations>"), "{edited}");
 }
+
+/// Returns the project App with a new configuration Staging that copies nothing.
+fn project_with_staging() -> ModelProject {
+    let own = ProjectConfigurations::new(vec!["Debug".to_owned(), "Staging".to_owned()], vec!["AnyCPU".to_owned()]);
+    dirty_project(own, Vec::new(), Vec::new())
+}
+
+/// Covers BUILDCONFIG-050: the names of the configurations hold for the whole project, so they are not written where a condition, a target or a comment
+/// decides whether they are there.
+#[test]
+fn edit_project_file_when_the_first_group_does_not_always_hold_should_write_the_names_elsewhere() {
+    let cases = [
+        ("a condition", "  <PropertyGroup Condition=\"'$(OS)' == 'Unix'\">\n    <DefineConstants>UNIX</DefineConstants>\n  </PropertyGroup>\n"),
+        ("a target", "  <Target Name=\"Prepare\">\n    <PropertyGroup>\n      <IsPrepared>true</IsPrepared>\n    </PropertyGroup>\n  </Target>\n"),
+        ("a comment", "  <!--\n  <PropertyGroup>\n  </PropertyGroup>\n  -->\n"),
+    ];
+    let mut wrong = Vec::new();
+    for (case, first) in cases {
+        // Arrange
+        let text = format!(
+            "<Project Sdk=\"Microsoft.NET.Sdk\">\n{first}  <PropertyGroup>\n    <TargetFramework>net11.0</TargetFramework>\n  </PropertyGroup>\n</Project>\n"
+        );
+
+        // Act
+        let edited = edit_project_file(&text, &project_with_staging());
+
+        if !edited.contains("<Configurations>Debug;Staging</Configurations>") || !edited.contains(first) {
+            wrong.push(format!("{case}: {edited}"));
+        }
+    }
+
+    // Assert
+    assert!(wrong.is_empty(), "the names stand where they do not always hold:\n{}", wrong.join("\n"));
+}
+
+/// Covers BUILDCONFIG-050: a comment that shows the property stays as it is.
+#[test]
+fn edit_project_file_when_the_property_is_in_a_comment_should_keep_the_comment() {
+    // Arrange
+    let comment = "    <!-- before: <Configurations>Debug;Old</Configurations> -->\n";
+    let text = format!("<Project>\n  <PropertyGroup>\n{comment}    <Configurations>Debug</Configurations>\n  </PropertyGroup>\n</Project>\n");
+
+    // Act
+    let edited = edit_project_file(&text, &project_with_staging());
+
+    // Assert
+    assert!(edited.contains("    <Configurations>Debug;Staging</Configurations>\n"), "{edited}");
+    assert!(edited.contains(comment), "{edited}");
+}
+
+/// Covers BUILDCONFIG-050: a project file whose lines end differently keeps the ending of every line that does not change.
+#[test]
+fn edit_project_file_when_line_endings_are_mixed_should_keep_each() {
+    // Arrange
+    let text =
+        "<Project>\r\n  <!-- one -->\n  <!-- two -->\r\n  <PropertyGroup>\r\n    <Configurations>Debug</Configurations>\r\n  </PropertyGroup>\r\n</Project>\n";
+
+    // Act
+    let edited = edit_project_file(text, &project_with_staging());
+
+    // Assert
+    assert!(edited.contains("  <!-- one -->\n  <!-- two -->\r\n"), "{edited:?}");
+}

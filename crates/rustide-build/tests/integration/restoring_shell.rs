@@ -137,31 +137,18 @@ impl RestoringShell {
 
     /// Reports the project `name` as evaluated, with packages that a restore brings.
     pub(crate) fn evaluate(&self, name: &str) {
+        self.report(name, self.evaluation(name));
+    }
+
+    /// Returns what the language host finds in the project `name`, with packages that a restore brings.
+    pub(crate) fn evaluation(&self, name: &str) -> ProjectEvaluationOutcome {
         let inputs = vec![self.project_path(name).to_string_lossy().into_owned()];
-        self.evaluate_with(name, Some(RestoreFiles { folder: self.results_folder(name).to_string_lossy().into_owned(), inputs }));
+        evaluated(Some(RestoreFiles { folder: self.results_folder(name).to_string_lossy().into_owned(), inputs }))
     }
 
     /// Reports the project `name` as evaluated, with `restore` as what a restore reads and writes.
     pub(crate) fn evaluate_with(&self, name: &str, restore: Option<RestoreFiles>) {
-        let project = EvaluatedProject {
-            is_web_project: false,
-            is_test_project: false,
-            is_sdk_style: true,
-            properties_folder: None,
-            target_frameworks: vec!["net11.0".to_owned()],
-            root_namespace: None,
-            language_version: None,
-            items: Vec::new(),
-            item_patterns: Vec::new(),
-            package_references: Vec::new(),
-            project_references: Vec::new(),
-            framework_references: Vec::new(),
-            analyzers: Vec::new(),
-            start_target: None,
-            restore,
-            input_files: None,
-        };
-        self.report(name, ProjectEvaluationOutcome::Evaluated { project: Box::new(project) });
+        self.report(name, evaluated(restore));
     }
 
     /// Reports `outcome` for the project `name`.
@@ -290,6 +277,29 @@ impl RestoringShell {
         }
         output
     }
+}
+
+/// Returns what the language host finds in a project of which a restore reads and writes `restore`.
+fn evaluated(restore: Option<RestoreFiles>) -> ProjectEvaluationOutcome {
+    let project = EvaluatedProject {
+        is_web_project: false,
+        is_test_project: false,
+        is_sdk_style: true,
+        properties_folder: None,
+        target_frameworks: vec!["net11.0".to_owned()],
+        root_namespace: None,
+        language_version: None,
+        items: Vec::new(),
+        item_patterns: Vec::new(),
+        package_references: Vec::new(),
+        project_references: Vec::new(),
+        framework_references: Vec::new(),
+        analyzers: Vec::new(),
+        start_target: None,
+        restore,
+        input_files: None,
+    };
+    ProjectEvaluationOutcome::Evaluated { project: Box::new(project) }
 }
 
 /// Returns whether `message` cancels the request.
