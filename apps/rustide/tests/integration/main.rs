@@ -113,6 +113,7 @@ mod tests_from_an_untrusted_host;
 mod undecided_versions;
 mod undo_redo;
 mod unfinished_saves;
+mod unsaved_files_and_agents;
 mod variables_and_agents;
 mod variables_from_a_hostile_debugger;
 mod variables_limits_shell;

@@ -83,7 +83,7 @@ fn left_alone(shell: &TestsShell) -> (Vec<(&'static str, Value)>, Vec<String>) {
 }
 
 /// Returns whether the document of the file at `path` is open, and whether it has unsaved changes.
-fn document_at(shell: &TestsShell, path: &Path) -> Option<bool> {
+pub(crate) fn document_at(shell: &TestsShell, path: &Path) -> Option<bool> {
     let documents = shell.state("shell.documents");
     let is_at_path = |document: &&Value| document.get("path").and_then(Value::as_str).is_some_and(|text| Path::new(text) == path);
     documents.get("documents")?.as_array()?.iter().find(is_at_path)?.get("isDirty")?.as_bool()
