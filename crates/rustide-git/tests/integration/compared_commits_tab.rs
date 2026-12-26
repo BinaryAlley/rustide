@@ -7,6 +7,7 @@ use gpui::Focusable as _;
 use rustide_commands::{CommandOrigin, CommandOutcome};
 use rustide_editor_view::{ComparisonDocument, MAXIMUM_COMPARED_BYTES, register_text_editor};
 use rustide_git::{BRANCHES_FROM_MERGE_BASE, fixtures::TestRepository};
+use rustide_testkit::link_folder;
 use rustide_text::ComparedSide;
 use rustide_user_interface::{CommandDispatcher, SettingsRegistry, StatePart, StateRegistry, StatusMessage, active_document};
 use serde_json::{Value, json};
@@ -504,6 +505,83 @@ fn next_difference_when_the_other_files_are_closed_to_the_agent_should_say_that_
     assert_eq!(told, vec![expected; 4]);
 }
 
+/// Puts a link that leads out of the solution's folder in the place of the folder `folder` of `repository`.
+#[expect(clippy::expect_used, reason = "the link must be possible to make, or the test that asks for it fails")]
+fn lead_outside(repository: &TestRepository, folder: &str) {
+    let outside = repository.path("other");
+    fs::create_dir_all(&outside).expect("the folder can be made");
+    fs::remove_dir_all(repository.path(folder)).expect("the folder is there");
+    link_folder(&outside, &repository.path(folder)).expect("a link can be made");
+}
+
+/// Compares `main` with `feature` as [`compare_with_the_solution_in_a_folder`] does, with the files `folder/a.txt`, `folder/lane/b.txt` and `folder/z.txt`
+/// besides, which an agent may use. In the tree the one in `lane` comes first.
+fn compare_with_a_lane() -> (TestRepository, GitShell) {
+    let (repository, mut shell) = compare_with_the_solution_in_a_folder();
+    for name in ["folder/a.txt", "folder/lane/b.txt", "folder/z.txt"] {
+        repository.commit_file(name, "one more\n").expect("the file can be committed");
+    }
+    shell.context.update(register_text_editor).expect("nothing else has registered it");
+    shell.refresh();
+    shell.finish_reading();
+    shell.run("git.compare-with-current-branch", &[("branch", "main")]);
+    finish(&shell);
+    shell.context.run_until_parked();
+    (repository, shell)
+}
+
+/// Reads the state of the files as an agent does that is connected: what it needs is looked up in the background first. Returns whether that took a look, what
+/// a reading before the end of the look says, and the reading.
+fn read_as_connected_agent(shell: &GitShell) -> (bool, Value, Value) {
+    let agent = CommandOrigin::Agent(None);
+    let read = || shell.context.update(|app| CommandDispatcher::run_for(app, agent, |agent_app| StateRegistry::read(agent_app, "comparison.files")));
+    let looking = shell.context.update(|app| CommandDispatcher::run_for(app, agent, |agent_app| StateRegistry::prepare(agent_app, "comparison.files")));
+    let (was_looking, early) = (!looking.is_ready(), read().unwrap_or_default());
+    looking.detach();
+    shell.context.run_until_parked();
+    (was_looking, early, read().unwrap_or_default())
+}
+
+/// Covers COMPARE-105: before each reading by a connected agent the paths are followed anew in the background, so a link that was made while the comparison is
+/// open withholds the files behind it, and until the look has ended all files are withheld.
+#[test]
+fn prepare_when_a_link_was_made_meanwhile_should_withhold_what_is_behind_it() {
+    // Arrange
+    let (repository, shell) = compare_with_a_lane();
+    let (_, _, before) = read_as_connected_agent(&shell);
+    lead_outside(&repository, "folder/lane");
+
+    // Act
+    let (was_looking, early, after) = read_as_connected_agent(&shell);
+
+    // Assert
+    assert!(paths(&before).contains(&"folder/lane/b.txt"), "{before}");
+    assert!(was_looking, "the window does not wait for the disk");
+    assert_eq!(paths(&early), Vec::<&str>::new(), "{early}");
+    assert_eq!(paths(&after), ["folder/a.txt", "folder/open.txt", "folder/z.txt"], "{after}");
+    assert_eq!(after["fileCount"], before["fileCount"]);
+    assert!(paths(&state(&shell, "comparison.files")).contains(&"folder/lane/b.txt"), "the person sees them all");
+}
+
+/// Covers COMPARE-041 and COMPARE-105: going on to the next or the previous file, an agent passes over one that is behind a link that leads outside, without a
+/// word, also when the link was made since anybody looked.
+#[test]
+fn next_difference_when_the_nearest_file_is_behind_a_link_should_pass_over_it_for_an_agent() {
+    // Arrange
+    let (repository, mut shell) = compare_with_a_lane();
+    shell.run("git.choose-compared-file", &[("path", "folder/a.txt")]);
+    finished_comparison(&shell);
+    lead_outside(&repository, "folder/lane");
+
+    // Act
+    let outcomes = [(); 2].map(|()| run_as_agent(&shell, None, &[], "comparison.previous-difference", &[]));
+
+    // Assert
+    let files = finish(&shell);
+    assert_eq!(outcomes, [CommandOutcome::Completed, CommandOutcome::Completed]);
+    assert_eq!(files["chosenFile"]["path"], "folder/a.txt", "{files}");
+    assert_eq!((&files["problem"], shell.context.read(StatusMessage::text).as_ref()), (&Value::Null, "There is no other file to compare."));
+}
 /// Covers COMPARE-077: a branch that moves changes nothing until the newest is asked for.
 #[test]
 fn compare_newest_commits_when_a_branch_has_moved_should_compare_its_newest_commit() {

@@ -45,6 +45,7 @@ mod committed_file;
 mod committed_version;
 mod compare_commands;
 mod compared_commits;
+mod compared_commits_access;
 mod compared_commits_commands;
 mod compared_commits_read;
 mod compared_commits_state;

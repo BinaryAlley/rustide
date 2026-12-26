@@ -2,11 +2,16 @@
 
 use std::rc::Rc;
 
-use gpui::App;
+use gpui::{App, Task};
 use rustide_user_interface::{FileAccess, StatePart, StateRegistry};
 use serde_json::{Value, json};
 
-use crate::{CommitFile, ComparedEnd, RepositoryPath, compared_commits_commands::active_tab, compared_commits_tab::ComparedCommitsTab};
+use crate::{
+    CommitFile, ComparedEnd, RepositoryPath, compared_commits_access::Asker, compared_commits_commands::active_tab, compared_commits_tab::ComparedCommitsTab,
+};
+
+/// The state.
+const COMPARED_FILES: &str = "comparison.files";
 
 /// What agents read about the state.
 const DESCRIPTION: &str = "The two commits or branches that the active tab compares, or null. Its list is `files`: those that differ, from firstFile on out of fileCount, by path, each with its path, its old path when it was renamed or copied, and the letter for what happened to it. A file that is closed to the agent is only { withheld: true }. base is at the left and compare at the right, each with the name of the branch (null for a commit) and its commit, author, date and message. way says what the left texts are: sinceParted, those of mergeBase, or direct, those of base. chosenFile is the file whose comparison comparison.active tells. hasMoved says that a branch is at another commit by now. While isReading is true, the rest is from before. Parts with the same stateNumber belong together.";
@@ -18,15 +23,20 @@ const DESCRIPTION: &str = "The two commits or branches that the active tab compa
 /// Returns why it could not be registered.
 pub(crate) fn register_compared_commits_state(app: &mut App) -> Result<(), &'static str> {
     let reader = |reader_app: &App, part: StatePart| active_tab(reader_app).map_or(Value::Null, |tab| to_json(tab.read(reader_app), part, reader_app));
-    StateRegistry::register_long(app, "comparison.files", DESCRIPTION, Rc::new(reader))
+    StateRegistry::register_long(app, COMPARED_FILES, DESCRIPTION, Rc::new(reader))?;
+    let prepare =
+        |prepare_app: &mut App| active_tab(prepare_app).map_or_else(|| Task::ready(()), |tab| tab.update(prepare_app, ComparedCommitsTab::look_for_reading));
+    StateRegistry::set_preparation(app, COMPARED_FILES, Rc::new(prepare));
+    Ok(())
 }
 
 /// Returns the part `part` of what the state tells of `tab` to whoever reads it.
 fn to_json(tab: &ComparedCommitsTab, part: StatePart, app: &App) -> Value {
     let access = FileAccess::now(app);
+    let asker = Asker { access: &access, places: tab.known_places(app) };
     let compared = tab.compared.as_deref();
     let files = compared.map_or(&[][..], |both| &both.files);
-    let told = |file: &CommitFile| if tab.check(file, &access).is_ok() { file_to_json(file) } else { json!({ "withheld": true }) };
+    let told = |file: &CommitFile| if tab.check(file, asker).is_ok() { file_to_json(file) } else { json!({ "withheld": true }) };
     json!({
         "kind": if tab.is_of_branches() { "branches" } else { "commits" },
         "base": compared.map(|both| end_to_json(&both.base)),

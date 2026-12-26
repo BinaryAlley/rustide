@@ -14,12 +14,12 @@ use std::{
 use gpui::{
     AnyView, App, AppContext as _, AsyncApp, Context, Entity, FocusHandle, Focusable, ScrollHandle, SharedString, Subscription, Task, WeakEntity, Window,
 };
-use rustide_commands::{CommandArguments, CommandId};
+use rustide_commands::{CommandArguments, CommandId, CommandOrigin};
 use rustide_editor_view::{ComparedFileList, ComparedVersion, ComparisonDocument, ComparisonOfVersions, EarlierText, StepDirection};
 use rustide_text::{ComparedSide, EncodingDetection};
 use rustide_user_interface::{
-    ActiveTheme, CommandDispatcher, DocumentEntry, DocumentView, DocumentVisibility, FileAccess, ListScrollBar, SecondView, SystemEncoding, TextPart, TreeView,
-    TreeViewEvent,
+    ActiveTheme, AgentConnections, CommandDispatcher, DocumentEntry, DocumentView, DocumentVisibility, FileAccess, ListScrollBar, SecondView, StatusMessage,
+    SystemEncoding, TextPart, TreeView, TreeViewEvent,
 };
 
 use crate::{
@@ -27,13 +27,30 @@ use crate::{
     changes_rows::absolute_os_path,
     commit_file_tree::{CommitFileTree, CommitTreeRow},
     compare_commands::{CommittedReading, MISSING_VERSION, may_read},
+    compared_commits_access::{Asker, FollowedFiles, FollowedPlaces},
     compared_commits_commands::{CHOOSE_COMPARED_FILE, TOGGLE_COMPARED_FOLDER},
     history_window::{commit_file_tree_row, short_id},
     reading_guard::ReadingGuard,
 };
 
+/// What is said of a name that no file on this computer can have.
+const NO_SUCH_NAME: &str = "This computer cannot have a file with this name.";
+
+/// What is said when there is no file to go on to.
+const NO_OTHER_FILE: &str = "There is no other file to compare.";
+
 /// Both versions of a file, or the sentence that says why they are not compared.
 type ReadVersions = Result<ComparisonOfVersions, String>;
+
+/// Both ends that were read, with what belongs to their files.
+struct ArrangedComparison {
+    /// Both ends and their files.
+    compared: ComparedCommits,
+    /// The rows of the tree of files.
+    rows: Vec<CommitTreeRow>,
+    /// Where the paths of the files lead, when they were read for an agent, which is shown only a file that it may read.
+    places: Option<Arc<FollowedPlaces>>,
+}
 
 /// Two commits or two branches in a tab.
 pub(crate) struct ComparedCommitsTab {
@@ -57,6 +74,10 @@ pub(crate) struct ComparedCommitsTab {
     pub(crate) problem: Option<SharedString>,
     /// The read of both ends that is under way. Dropping it ends it.
     reading: Option<Task<()>>,
+    /// Where the paths of the files were found to lead, for agents.
+    followed: FollowedFiles,
+    /// The look that finds that out for all agents, after both ends were read.
+    following: Option<Task<()>>,
     /// The rows of the tree of files.
     rows: Arc<[CommitTreeRow]>,
     /// The folders that are collapsed, by their paths.
@@ -73,6 +94,8 @@ pub(crate) struct ComparedCommitsTab {
     pub(crate) shown: ShownFile,
     /// The read of the chosen file that is under way.
     reading_file: Option<Task<()>>,
+    /// What looks whether an agent may use the file that it wants to be shown. Until that is known, the one before stays chosen.
+    checking_file: Option<Task<()>>,
     /// The next file, read ahead, or being read.
     ahead: Option<ReadAhead>,
     /// The branches that are at another commit by now, by the names people know.
@@ -170,6 +193,8 @@ impl ComparedCommitsTab {
             compared: None,
             problem: None,
             reading: None,
+            followed: FollowedFiles::default(),
+            following: None,
             rows: Arc::default(),
             collapsed: BTreeSet::new(),
             arranging: None,
@@ -178,6 +203,7 @@ impl ComparedCommitsTab {
             opened: Rc::default(),
             shown: ShownFile::Nothing,
             reading_file: None,
+            checking_file: None,
             ahead: None,
             moved: Vec::new(),
             looking: None,
@@ -201,7 +227,7 @@ impl ComparedCommitsTab {
 
     /// Returns whether both ends or the chosen file are being read.
     pub(crate) const fn is_reading(&self) -> bool {
-        self.reading.is_some() || self.reading_file.is_some()
+        self.reading.is_some() || self.reading_file.is_some() || self.checking_file.is_some()
     }
 
     /// Returns the number that parts of the state with the same content have.
@@ -219,27 +245,100 @@ impl ComparedCommitsTab {
         self.problem.clone().or_else(|| if let ShownFile::Sentence(sentence) = &self.shown { Some(sentence.clone()) } else { None })
     }
 
-    /// Returns whether whoever `access` belongs to may use `file` by the names of both its paths (COMPARE-105).
-    ///
-    /// # Errors
-    ///
-    /// Returns the sentence that an agent gets.
-    pub(crate) fn check(&self, file: &CommitFile, access: &FileAccess) -> Result<(), String> {
-        [file.old_path.as_ref(), Some(&file.path)].into_iter().flatten().try_for_each(|path| self.check_path(path, access))
+    /// Returns where the paths of the files lead as far as that is known for whoever asks right now.
+    pub(crate) fn known_places(&self, app: &App) -> Option<&FollowedPlaces> {
+        self.followed.known_to(CommandDispatcher::origin(app)).map(AsRef::as_ref)
     }
 
-    /// Returns whether whoever `access` belongs to may use the file or folder at `path`. An agent may use none whose place cannot be told, because this
-    /// computer cannot have a file with that name.
+    /// Finds out in the background where the paths of the files lead now, for the reading of an agent that follows: a link can lead elsewhere at any time.
+    /// Until the look has ended, the files are withheld from it. Dropping the task gives the look up.
+    pub(crate) fn look_for_reading(&mut self, context: &mut Context<'_, Self>) -> Task<()> {
+        let access = FileAccess::now(context);
+        if access.is_unrestricted() || self.compared.is_none() {
+            return Task::ready(());
+        }
+        let asker = CommandDispatcher::origin(context);
+        let before = self.followed.known_to(asker).cloned();
+        self.followed.begin(asker, |known| AgentConnections::has_ended(context, known));
+        self.look(asker, access, before, context)
+    }
+
+    /// Follows the paths of the files in the background, as far as whoever `access` belongs to may name them, and keeps for `asker` where they lead. `before`
+    /// is what was known until now.
+    fn look(&self, asker: CommandOrigin, access: FileAccess, before: Option<Arc<FollowedPlaces>>, context: &Context<'_, Self>) -> Task<()> {
+        let Some(compared) = self.compared.clone() else { return Task::ready(()) };
+        let (top_folder, followed) = (self.top_folder.clone(), Arc::clone(&compared));
+        let finding = context.background_spawn(async move {
+            let places = FollowedPlaces::of(&top_folder, &followed.files, &access);
+            let is_as_before = before.is_some_and(|known| known.is_same_as(&places));
+            (Arc::new(places), is_as_before)
+        });
+        context.spawn(async move |tab: WeakEntity<Self>, task_context: &mut AsyncApp| {
+            let (places, is_as_before) = finding.await;
+            let kept = tab.update(task_context, |this, update_context| {
+                // Other files can be compared by now, and those have a look of their own.
+                if !this.compared.as_ref().is_some_and(|now| Arc::ptr_eq(now, &compared)) {
+                    return;
+                }
+                this.followed.keep(asker, places);
+                if !is_as_before {
+                    this.tell(update_context);
+                }
+            });
+            tracing::trace!(is_there = kept.is_ok(), "the paths of the files of two commits were followed");
+        })
+    }
+
+    /// Returns whether `asker` may be told of `file` and use it, by both its paths (COMPARE-105).
     ///
     /// # Errors
     ///
     /// Returns the sentence that an agent gets.
-    fn check_path(&self, path: &RepositoryPath, access: &FileAccess) -> Result<(), String> {
+    pub(crate) fn check(&self, file: &CommitFile, asker: Asker<'_>) -> Result<(), String> {
+        [file.old_path.as_ref(), Some(&file.path)].into_iter().flatten().try_for_each(|path| match absolute_os_path(&self.top_folder, path) {
+            Some(named) => asker.check_told(&named),
+            None if asker.access.is_unrestricted() => Ok(()),
+            None => Err(NO_SUCH_NAME.to_owned()),
+        })
+    }
+
+    /// Returns where the file or folder at `path` lies, when whoever `access` belongs to may name it as far as that is known. An agent may name none whose
+    /// place cannot be told.
+    ///
+    /// # Errors
+    ///
+    /// Returns the sentence that an agent gets.
+    fn check_named(&self, path: &RepositoryPath, access: &FileAccess, app: &App) -> Result<Option<PathBuf>, String> {
+        let asker = Asker { access, places: self.known_places(app) };
         match absolute_os_path(&self.top_folder, path) {
-            Some(named) => access.check(&named, None),
-            None if access.is_unrestricted() => Ok(()),
-            None => Err("This computer cannot have a file with this name.".to_owned()),
+            Some(named) => asker.check_named(&named).map(|()| Some(named)),
+            None if access.is_unrestricted() => Ok(None),
+            None => Err(NO_SUCH_NAME.to_owned()),
         }
+    }
+
+    /// Checks in the background that `paths`, whose names were checked, lead where the agent that runs the command may use them, and then does `work` on its
+    /// behalf. When they do not, the agent is told so with a message, and nothing else happens.
+    fn check_then(
+        paths: Vec<PathBuf>,
+        access: FileAccess,
+        context: &Context<'_, Self>,
+        work: impl FnOnce(&mut Self, Result<(), String>, &mut Context<'_, Self>) + 'static,
+    ) -> Task<()> {
+        let origin = CommandDispatcher::origin(context);
+        let checking = context.background_spawn(async move { paths.iter().try_for_each(|path| access.check_on_disk(path)) });
+        context.spawn(async move |tab: WeakEntity<Self>, task_context: &mut AsyncApp| {
+            let checked = checking.await;
+            let done = task_context.update(|app| {
+                CommandDispatcher::run_for(app, origin, |origin_app| {
+                    if let Err(refusal) = &checked {
+                        StatusMessage::set(origin_app, refusal.clone());
+                    }
+                    tab.update(origin_app, |this, update_context| work(this, checked, update_context))
+                })
+            });
+            tracing::trace!(is_there = done.is_ok(), "the paths that an agent named were followed");
+        })
     }
 
     /// Returns whether the tab compares the same two that `names` names, in either order, in the repository at `top_folder`.
@@ -319,20 +418,35 @@ impl ComparedCommitsTab {
     pub(crate) fn choose(&mut self, path: &RepositoryPath, context: &mut Context<'_, Self>) -> Result<(), String> {
         let access = FileAccess::now(context);
         // First, so that nothing else is said about a file outside (MCPOPTIONS-062).
-        self.check_path(path, &access)?;
+        self.check_named(path, &access, context)?;
         let file = self.file(path).cloned().ok_or_else(|| format!("{} is not one of the files that differ.", path.to_shown_text()))?;
-        self.check(&file, &access)?;
-        self.show(&file, StepDirection::Next, context);
+        let paths = [file.old_path.as_ref(), Some(&file.path)].into_iter().flatten().map(|place| self.check_named(place, &access, context));
+        let named = paths.collect::<Result<Vec<_>, _>>()?.into_iter().flatten().collect();
+        if access.is_unrestricted() {
+            self.show(&file, StepDirection::Next, context);
+            return Ok(());
+        }
+        // A link can lead elsewhere since somebody looked. What is shown stays until it is known that the agent may use the file.
+        self.checking_file = Some(Self::check_then(named, access, context, move |this, checked, update_context| {
+            this.checking_file = None;
+            if checked.is_ok() {
+                this.show(&file, StepDirection::Next, update_context);
+            }
+            this.tell(update_context);
+        }));
+        self.tell(context);
         Ok(())
     }
 
-    /// Returns the nearest file in `direction` from the chosen one, in the order of the tree, that can be compared for whoever `access` belongs to. From a file
-    /// in a collapsed folder it goes on from the folder (COMPARE-041).
-    fn neighbor(&self, direction: StepDirection, access: &FileAccess) -> Option<&CommitFile> {
+    /// Returns the nearest file in `direction` from the chosen one, in the order of the tree, that can be compared for whoever asks right now. From a file in
+    /// a collapsed folder it goes on from the folder (COMPARE-041).
+    fn neighbor(&self, direction: StepDirection, app: &App) -> Option<&CommitFile> {
+        let access = FileAccess::now(app);
+        let asker = Asker { access: &access, places: self.known_places(app) };
         let row = self.chosen_row().or_else(|| self.collapsed_folder_row())?;
         let is_shown_for = |file: &&CommitFile| {
             let has_place = |path: &RepositoryPath| absolute_os_path(&self.top_folder, path).is_some();
-            has_place(&file.path) && file.old_path.as_ref().is_none_or(has_place) && self.check(file, access).is_ok()
+            has_place(&file.path) && file.old_path.as_ref().is_none_or(has_place) && self.check(file, asker).is_ok()
         };
         let file_of = |shown: &CommitTreeRow| self.file(shown.path.as_ref()?);
         match direction {
@@ -354,9 +468,33 @@ impl ComparedCommitsTab {
     ///
     /// Returns that there is none.
     fn go_on(&mut self, direction: StepDirection, context: &mut Context<'_, Self>) -> Result<(), String> {
-        let next = self.neighbor(direction, &FileAccess::now(context)).cloned();
-        let file = next.ok_or_else(|| "There is no other file to compare.".to_owned())?;
-        self.show(&file, direction, context);
+        let access = FileAccess::now(context);
+        let file = self.neighbor(direction, context).cloned().ok_or_else(|| NO_OTHER_FILE.to_owned())?;
+        if access.is_unrestricted() {
+            self.show(&file, direction, context);
+            return Ok(());
+        }
+        // A link can lead elsewhere since somebody looked, and then the file is passed over as others are that are closed to the agent.
+        let asker = CommandDispatcher::origin(context);
+        let looking = self.look(asker, access, self.followed.known_to(asker).cloned(), context);
+        self.checking_file = Some(context.spawn(async move |tab: WeakEntity<Self>, task_context: &mut AsyncApp| {
+            looking.await;
+            let gone_on = task_context.update(|app| {
+                CommandDispatcher::run_for(app, asker, |origin_app| {
+                    tab.update(origin_app, |this, update_context| {
+                        this.checking_file = None;
+                        if let Some(next) = this.neighbor(direction, update_context).cloned() {
+                            this.show(&next, direction, update_context);
+                        } else {
+                            StatusMessage::set(update_context, NO_OTHER_FILE);
+                        }
+                        this.tell(update_context);
+                    })
+                })
+            });
+            tracing::trace!(is_there = gone_on.is_ok(), "an agent went on to another file of two commits");
+        }));
+        self.tell(context);
         Ok(())
     }
 
@@ -366,14 +504,32 @@ impl ComparedCommitsTab {
     ///
     /// Returns why not: an agent may not use the folder, or there is no such folder.
     pub(crate) fn toggle_folder(&mut self, path: &str, context: &mut Context<'_, Self>) -> Result<(), String> {
-        self.check_path(&RepositoryPath::from_bytes(path.as_bytes().to_vec()), &FileAccess::now(context))?;
+        let access = FileAccess::now(context);
+        let named = self.check_named(&RepositoryPath::from_bytes(path.as_bytes().to_vec()), &access, context)?;
         if !self.rows.iter().any(|row| row.is_folder && row.tooltip == path) {
             return Err("There is no such folder among the files that differ.".to_owned());
         }
+        if access.is_unrestricted() {
+            self.toggle_shown_folder(path, context);
+            return Ok(());
+        }
+        let folder = path.to_owned();
+        let checking = Self::check_then(named.into_iter().collect(), access, context, move |this, checked, update_context| {
+            if checked.is_ok() {
+                this.toggle_shown_folder(&folder, update_context);
+            }
+        });
+        // Each such command counts, so a later one does not take the place of this one.
+        checking.detach();
+        Ok(())
+    }
+
+    /// Collapses or expands the folder at `path`, which may be used.
+    fn toggle_shown_folder(&mut self, path: &str, context: &mut Context<'_, Self>) {
         if !self.collapsed.remove(path) {
             self.collapsed.insert(path.to_owned());
         }
-        let Some(compared) = self.compared.clone() else { return Ok(()) };
+        let Some(compared) = self.compared.clone() else { return };
         let collapsed = self.collapsed.clone();
         let building = context.background_spawn(async move { CommitFileTree::build(&compared.files, &collapsed).rows });
         self.arranging = Some(context.spawn(async move |tab: WeakEntity<Self>, task_context: &mut AsyncApp| {
@@ -384,7 +540,6 @@ impl ComparedCommitsTab {
             });
             tracing::trace!(is_there = taken.is_ok(), "the files of a comparison were arranged");
         }));
-        Ok(())
     }
 
     /// Returns the file at `path` among those that differ.
@@ -397,7 +552,7 @@ impl ComparedCommitsTab {
     fn read(&mut self, context: &mut Context<'_, Self>) {
         let origin = CommandDispatcher::origin(context);
         let (reader, guard, top_folder, names) = (Arc::clone(&self.reader), Arc::clone(&self.guard), self.top_folder.clone(), self.names.clone());
-        let collapsed = self.collapsed.clone();
+        let (collapsed, access) = (self.collapsed.clone(), FileAccess::now(context));
         self.looking = None;
         self.reading = Some(context.spawn(async move |tab: WeakEntity<Self>, task_context: &mut AsyncApp| {
             let folder = top_folder.clone();
@@ -415,7 +570,8 @@ impl ComparedCommitsTab {
                 .background_spawn(async move {
                     compared.map(|both| {
                         let rows = CommitFileTree::build(&both.files, &collapsed).rows;
-                        (both, rows)
+                        let places = (!access.is_unrestricted()).then(|| Arc::new(FollowedPlaces::of(&top_folder, &both.files, &access)));
+                        ArrangedComparison { compared: both, rows, places }
                     })
                 })
                 .await;
@@ -428,19 +584,27 @@ impl ComparedCommitsTab {
     }
 
     /// Takes over both ends that were read with the rows of their files, and shows the file that was chosen before, or the topmost one.
-    fn take(&mut self, read: Result<(ComparedCommits, Vec<CommitTreeRow>), String>, context: &mut Context<'_, Self>) {
+    fn take(&mut self, read: Result<ArrangedComparison, String>, context: &mut Context<'_, Self>) {
         self.reading = None;
         self.reading_file = None;
+        self.checking_file = None;
         self.ahead = None;
         self.moved.clear();
+        self.followed = FollowedFiles::default();
+        self.following = None;
         match read {
-            Ok((compared, rows)) => {
+            Ok(ArrangedComparison { compared, rows, places }) => {
                 self.problem = None;
                 self.compared = Some(Arc::new(compared));
                 self.show_rows(rows, context);
-                let access = FileAccess::now(context);
-                let kept = self.chosen_file().filter(|file| self.check(file, &access).is_ok()).cloned();
-                let first = kept.or_else(|| self.files_in_order().find(|file| self.check(file, &access).is_ok()).cloned());
+                let (access, asker) = (FileAccess::now(context), CommandDispatcher::origin(context));
+                if let Some(found) = places {
+                    self.followed.keep(asker, found);
+                } else {
+                    self.following = Some(self.look(asker, access.clone(), None, context));
+                }
+                let is_open = |file: &&CommitFile| self.check(file, Asker { access: &access, places: self.known_places(context) }).is_ok();
+                let first = self.chosen_file().filter(is_open).or_else(|| self.files_in_order().find(is_open)).cloned();
                 if let Some(file) = first {
                     self.show(&file, StepDirection::Next, context);
                 } else {
@@ -500,6 +664,7 @@ impl ComparedCommitsTab {
             }
         });
         self.reading_file = None;
+        self.checking_file = None;
         let access = FileAccess::now(context);
         let ready =
             self.ahead.take_if(|ahead| ahead.path == file.path && ahead.versions.is_some() && access.is_unrestricted()).and_then(|ahead| ahead.versions);
@@ -580,8 +745,7 @@ impl ComparedCommitsTab {
     /// Returns that this computer cannot have a file with its name.
     fn wanted_versions(&self, file: &CommitFile, app: &App) -> Result<WantedVersions, String> {
         let compared = self.compared.as_ref().ok_or_else(|| "Nothing is compared yet.".to_owned())?;
-        let on_this_computer =
-            |path: &RepositoryPath| absolute_os_path(&self.top_folder, path).ok_or_else(|| "This computer cannot have a file with this name.".to_owned());
+        let on_this_computer = |path: &RepositoryPath| absolute_os_path(&self.top_folder, path).ok_or_else(|| NO_SUCH_NAME.to_owned());
         Ok(WantedVersions {
             reader: Arc::clone(&self.reader),
             guard: Arc::clone(&self.guard),
@@ -767,7 +931,7 @@ impl Focusable for ComparedCommitsTab {
 
 impl ComparedFileList for FilesOfTab {
     fn has_file(&self, direction: StepDirection, app: &App) -> bool {
-        self.0.upgrade().is_some_and(|tab| tab.read(app).neighbor(direction, &FileAccess::now(app)).is_some())
+        self.0.upgrade().is_some_and(|tab| tab.read(app).neighbor(direction, app).is_some())
     }
 
     fn open_file(&self, direction: StepDirection, app: &mut App) -> Result<(), String> {
