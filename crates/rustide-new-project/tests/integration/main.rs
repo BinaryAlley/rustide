@@ -19,6 +19,7 @@ mod dialog_second_page_view;
 mod dialog_shell;
 mod dialog_third_page;
 mod dialog_third_page_view;
+mod exiting_while_creating;
 mod listing_kinds;
 mod new_project_shell;
 mod new_solution_that_does_not_load;
