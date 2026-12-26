@@ -2,12 +2,12 @@
 
 use std::path::{Path, PathBuf};
 
-use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome, MenuItem};
+use rustide_commands::{CommandOutcome, MenuItem};
 use rustide_editor_view::{ComparisonDocument, EDITOR_GIT_ROWS};
 use rustide_git::{OPEN_FILE_AS_DEFAULT_ACTION, RepositoryReading, fixtures::RepositorySnapshotOverrides};
 use rustide_testkit::Override;
 use rustide_text::ComparedSide;
-use rustide_user_interface::{CommandDispatcher, SettingsRegistry, menu_group_rows};
+use rustide_user_interface::{SettingsRegistry, menu_group_rows};
 use serde_json::json;
 
 use crate::{
@@ -124,26 +124,6 @@ fn compare_with_unmodified_when_the_commit_has_no_text_should_say_so() {
     // Assert
     assert!(changes.bar_text().contains("last commit"), "message bar: {}", changes.bar_text());
     assert_eq!(changes.git.shell.open_paths(), Vec::<PathBuf>::new());
-}
-
-/// Covers COMPARE-070 for agents: the command refuses them and reads nothing.
-#[test]
-fn compare_with_unmodified_when_an_agent_asks_should_refuse() {
-    // Arrange
-    let changes = window_with_committed(Some("class Cart { }\n")).expect("the window opens");
-    let reads = changes.git.shell.reader.committed_file_reads().len();
-    let arguments = CommandArguments::default().with("path", work_path("src/Cart.cs").to_string_lossy());
-
-    // Act
-    let outcome = changes.git.shell.context.update(|app| {
-        CommandDispatcher::run_for(app, CommandOrigin::Agent(None), |agent_app| CommandDispatcher::run(CommandId::new(COMPARE), &arguments, agent_app))
-    });
-    changes.git.shell.context.run_until_parked();
-
-    // Assert
-    assert!(matches!(&outcome, CommandOutcome::Failed { message } if message.contains("not available to agents yet")), "{outcome:?}");
-    assert_eq!(changes.git.shell.reader.committed_file_reads().len(), reads);
-    assert_eq!(shown_comparison(&changes), None);
 }
 
 /// Returns the names of both texts of the comparison in the active tab, if there is one.

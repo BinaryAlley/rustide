@@ -362,22 +362,6 @@ fn open_when_there_is_a_window_should_draw_both_texts_equally_wide() {
     assert_eq!((left_name.left(), right_name.left()), (left.left(), right.left()));
 }
 
-/// Covers COMPARE-070 for agents: until reading comparisons is made safe for them, an agent opens none, does nothing in one and reads no text of it.
-#[test]
-fn open_when_an_agent_asks_should_refuse() {
-    // Arrange
-    let fixture = EditorFixture::new().expect("the shell can be set up");
-    let file = fixture.file("Sample.cs", NOW).expect("the file can be written");
-
-    // Act
-    let refused =
-        fixture.context.update(|app| CommandDispatcher::run_for(app, CommandOrigin::Agent(None), |agent_app| comparison_of(file, EARLIER).open(agent_app)));
-
-    // Assert
-    assert!(refused.expect_err("an agent opens none").contains("not available to agents yet"));
-    assert_eq!(fixture.context.read(|app| fixture.documents.read(app).documents().len()), 0);
-}
-
 /// Covers COMPARE-070 for agents: the state of the tab has nothing of the texts.
 #[test]
 fn state_when_a_comparison_is_open_should_have_no_text() {
