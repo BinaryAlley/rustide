@@ -20,6 +20,7 @@ use rustide_error_list_window::register_error_list_window;
 use rustide_exception_settings_window::register_exception_settings_window;
 use rustide_find_in_files::{FindInFiles, register_find_windows};
 use rustide_git::{GitService, GitServiceOptions, register_git_changes_window, register_git_repository_window};
+use rustide_immediate_window::register_immediate_window;
 use rustide_memory_profiler_window::{MemoryProfilerService, register_memory_profiler};
 use rustide_output_window::OutputWindow;
 use rustide_platform::{can_show_console_window, show_console_window, system_code_page, windows_bring_an_icon};
@@ -157,6 +158,7 @@ impl Workbench {
         register_exception_settings_window(app, &docking)?;
         register_call_stack_window(app, &docking)?;
         register_variables_windows(app, &documents, &docking)?;
+        register_immediate_window(app, &docking)?;
         // It follows the debugging sessions by itself.
         register_diagnostic_tools_window(app, &docking)?;
         let memory_profiler = register_memory_profiler(app, &solution, &documents, start_profiler)?;

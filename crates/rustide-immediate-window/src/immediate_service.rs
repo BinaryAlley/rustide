@@ -1,0 +1,494 @@
+//! The [`ImmediateService`] type.
+
+use std::{collections::VecDeque, ops::Range};
+
+use gpui::{App, Context, Subscription, Task};
+use rustide_commands::CommandOrigin;
+use rustide_editor::Movement;
+use rustide_user_interface::{
+    AgentConnections, AgentPermissions, CommandDispatcher, DebugPhase, DebugService, DebuggedExpression, OutputPlace, OutputReading, OutputViewport,
+    READ_PROGRAM_OUTPUT, RUN_PROGRAMS, text_between,
+};
+use rustide_workspace::ExpressionAnswer;
+
+use crate::{
+    input_history::InputHistory,
+    input_text::{check_line, check_text, expression_of, has_line_break, runnable_lines},
+    line_kind::LineKind,
+    sheet::{InputMark, Sheet},
+};
+
+/// The Immediate window without its window: the sheet, how the user reads and changes it, and the inputs, which run one after the other in the paused program.
+#[derive(Debug)]
+pub(crate) struct ImmediateService {
+    /// The text.
+    sheet: Sheet,
+    /// The caret, the selection and the scroll position.
+    reading: OutputReading,
+    /// How much of the text fits on the screen.
+    viewport: OutputViewport,
+    /// What a person has run.
+    history: InputHistory,
+    /// How many inputs there were since Rustide began.
+    input_count: u64,
+    /// What is run now.
+    running: Option<RunningInputs>,
+    /// The subscription to the answers.
+    _answers: Subscription,
+}
+
+/// The inputs of one text while they are run.
+#[derive(Debug)]
+struct RunningInputs {
+    /// For whom they are run.
+    origin: CommandOrigin,
+    /// The one that is run, or that was run last.
+    current: InputMark,
+    /// The number of the evaluation whose answer is awaited, or `None` while it is looked up whether the next one may be run.
+    evaluation: Option<u64>,
+    /// The ones behind it.
+    waiting: VecDeque<WaitingInput>,
+    /// Looks up whether the next one may be run.
+    checking: Option<Task<()>>,
+}
+
+/// An input that is still to be run.
+#[derive(Debug)]
+struct WaitingInput {
+    /// Which one it is.
+    mark: InputMark,
+    /// Its text.
+    text: String,
+}
+
+impl ImmediateService {
+    /// Creates the service with an empty sheet. It takes the answers of the debugger from then on.
+    pub(crate) fn new(context: &mut Context<'_, Self>) -> Self {
+        let debugger = DebugService::global(context);
+        let answers = context.subscribe(&debugger, |this, _, event: &DebuggedExpression, answer_context| this.take_answer(event, answer_context));
+        Self {
+            sheet: Sheet::default(),
+            reading: OutputReading::default(),
+            viewport: OutputViewport::default(),
+            history: InputHistory::default(),
+            input_count: 0,
+            running: None,
+            _answers: answers,
+        }
+    }
+
+    /// Returns the text.
+    pub(crate) const fn sheet(&self) -> &Sheet {
+        &self.sheet
+    }
+
+    /// Returns where the caret is, what is selected and what is on the screen.
+    pub(crate) const fn reading(&self) -> &OutputReading {
+        &self.reading
+    }
+
+    /// Returns whether an answer is awaited or a line of the same text is still to be run (IMMEDIATE-012, IMMEDIATE-021).
+    pub(crate) const fn is_evaluating(&self) -> bool {
+        self.running.is_some()
+    }
+
+    /// Takes over how much of the sheet fits on the screen.
+    pub(crate) fn set_viewport(&mut self, viewport: OutputViewport) {
+        self.viewport = viewport;
+        self.reading = self.reading.caught_up(&self.sheet, viewport);
+    }
+
+    /// Changes where the caret is, what is selected or what is on the screen.
+    pub(crate) fn change_reading(&mut self, change: impl FnOnce(&mut OutputReading, &Sheet), context: &mut Context<'_, Self>) {
+        change(&mut self.reading, &self.sheet);
+        context.notify();
+    }
+
+    /// Returns whether text is selected.
+    pub(crate) fn has_selection(&self) -> bool {
+        self.reading.selection(&self.sheet).is_some()
+    }
+
+    /// Returns the selected text.
+    pub(crate) fn selected_text(&self) -> Option<String> {
+        self.reading.selection(&self.sheet).map(|(start, end)| text_between(&self.sheet, start, end))
+    }
+
+    /// Returns which part of the last line is selected, if any of it is.
+    pub(crate) fn selection_in_last_line(&self) -> Option<Range<usize>> {
+        let (start, end) = self.reading.selection(&self.sheet)?;
+        let last = self.sheet.last_index();
+        let from = if start.line == last { start.offset } else { 0 };
+        (end.line == last && end.offset > from).then_some(from..end.offset)
+    }
+
+    /// Puts `text` in the place of the last line, with the caret at its end.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the line cannot have this text ([`check_line`]). It stays as it is then.
+    pub(crate) fn set_last_line(&mut self, text: &str, context: &mut Context<'_, Self>) -> Result<(), String> {
+        check_line(text)?;
+        self.history.leave();
+        self.show_last_line(text.to_owned(), text.len(), context);
+        Ok(())
+    }
+
+    /// Puts `text`, which was typed or pasted, at the caret. What is selected of the last line goes. With the caret on an earlier input, that input is copied
+    /// to the last line, and with the caret on an answer it goes to the end of the last line (IMMEDIATE-008).
+    ///
+    /// # Errors
+    ///
+    /// Returns why the line cannot have this text ([`check_line`]). It stays as it is then.
+    pub(crate) fn insert(&mut self, text: &str, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let (line, offset) = self.with_inserted(text);
+        check_line(&line)?;
+        self.show_last_line(line, offset, context);
+        Ok(())
+    }
+
+    /// Takes away what is selected of the last line, or else as many bytes on `side` of the caret as `length_of` works out from the text there. With the caret
+    /// above the last line nothing happens: the text there does not change (IMMEDIATE-008).
+    pub(crate) fn delete(&mut self, side: DeletedSide, length_of: impl FnOnce(&str) -> usize, context: &mut Context<'_, Self>) {
+        let caret = self.reading.caret(&self.sheet);
+        if caret.line != self.sheet.last_index() {
+            return;
+        }
+        let line = self.sheet.last_line();
+        let deleted = self.selection_in_last_line().unwrap_or_else(|| {
+            let (before, after) = line.split_at_checked(caret.offset).unwrap_or((line, ""));
+            match side {
+                DeletedSide::Before => caret.offset.saturating_sub(length_of(before))..caret.offset,
+                DeletedSide::After => caret.offset..caret.offset.saturating_add(length_of(after)),
+            }
+        });
+        self.remove(deleted, context);
+    }
+
+    /// Takes away what is selected of the last line and returns it.
+    pub(crate) fn cut(&mut self, context: &mut Context<'_, Self>) -> Option<String> {
+        let range = self.selection_in_last_line()?;
+        let cut = self.sheet.last_line().get(range.clone()).map(str::to_owned)?;
+        self.remove(range, context);
+        Some(cut)
+    }
+
+    /// Puts `text` into the last line at the caret. When it has several lines with something to run, all that is then in the last line is run, one line after
+    /// the other.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the sheet cannot have this text, or that there are several lines while an answer is awaited. Nothing changes then.
+    pub(crate) fn paste(&mut self, text: &str, context: &mut Context<'_, Self>) -> Result<(), String> {
+        check_text(text)?;
+        match runnable_lines(text).as_slice() {
+            [] if has_line_break(text) => Ok(()),
+            [] => self.insert(text, context),
+            [line] => self.insert(line, context),
+            _ => {
+                self.check_nothing_awaited()?;
+                let (pasted, _) = self.with_inserted(text);
+                check_text(&pasted)?;
+                self.run_text(&pasted, context);
+                Ok(())
+            }
+        }
+    }
+
+    /// Runs the last line, which is empty then: Enter (IMMEDIATE-003). When the program is not paused, the sheet says so (IMMEDIATE-010, IMMEDIATE-011).
+    ///
+    /// # Errors
+    ///
+    /// Returns that an answer is awaited (IMMEDIATE-012). Nothing changes then.
+    pub(crate) fn run_last_line(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
+        self.check_nothing_awaited()?;
+        let line = self.sheet.last_line().to_owned();
+        self.run_text(&line, context);
+        Ok(())
+    }
+
+    /// Runs `text` for whoever the command in force runs for, one input for each of its lines, and leaves the last line as it is. Returns the number of the
+    /// first input (IMMEDIATE-022).
+    ///
+    /// # Errors
+    ///
+    /// Returns why nothing is run. The sheet and the history are as before then, and the debugger was asked nothing.
+    pub(crate) fn evaluate(&mut self, text: &str, context: &mut Context<'_, Self>) -> Result<u64, String> {
+        check_text(text)?;
+        let lines = runnable_lines(text);
+        let first = lines.first().ok_or_else(|| "The text has nothing to run.".to_owned())?;
+        self.check_nothing_awaited()?;
+        let origin = CommandDispatcher::origin(context);
+        let evaluation = ask(origin, first, context)?;
+        Ok(self.begin(lines, origin, Ok(evaluation), context))
+    }
+
+    /// Gives up the evaluation whose answer is awaited and the lines behind it, and says so in the sheet (IMMEDIATE-012). Without one nothing happens.
+    pub(crate) fn cancel(&mut self, context: &mut Context<'_, Self>) {
+        let Some(running) = self.running.take() else { return };
+        if running.evaluation.is_none() {
+            self.drop_waiting(running, "The evaluation was given up.", context);
+            return;
+        }
+        DebugService::global(context).update(context, |debugger, debug_context| debugger.cancel_evaluation(debug_context));
+        let sentence = if running.waiting.is_empty() { "The evaluation was given up." } else { "The evaluation was given up, and what follows was not run." };
+        self.write(sentence, LineKind::Message, running.current, context);
+    }
+
+    /// Brings the input before into the last line: Up (IMMEDIATE-006).
+    pub(crate) fn show_previous_input(&mut self, context: &mut Context<'_, Self>) {
+        if let Some(input) = self.history.previous(self.sheet.last_line()) {
+            let end = input.len();
+            self.show_last_line(input, end, context);
+        }
+    }
+
+    /// Brings the input after into the last line: Down.
+    pub(crate) fn show_next_input(&mut self, context: &mut Context<'_, Self>) {
+        if let Some(input) = self.history.next() {
+            let end = input.len();
+            self.show_last_line(input, end, context);
+        }
+    }
+
+    /// Empties the last line.
+    pub(crate) fn clear_last_line(&mut self, context: &mut Context<'_, Self>) {
+        self.history.leave();
+        self.show_last_line(String::new(), 0, context);
+    }
+
+    /// Takes everything above the last line away. The history stays (IMMEDIATE-009).
+    pub(crate) fn clear(&mut self, context: &mut Context<'_, Self>) {
+        self.sheet.clear();
+        self.reading = self.reading.caught_up(&self.sheet, self.viewport);
+        context.notify();
+    }
+
+    /// Checks that a new input can be run.
+    ///
+    /// # Errors
+    ///
+    /// Returns that the answer to the one before is awaited.
+    fn check_nothing_awaited(&self) -> Result<(), String> {
+        if self.is_evaluating() { Err("The answer to the input before is still awaited. Esc gives it up.".to_owned()) } else { Ok(()) }
+    }
+
+    /// Returns what the last line is with `text` at the caret, and where the caret is then.
+    fn with_inserted(&self, text: &str) -> (String, usize) {
+        let caret = self.reading.caret(&self.sheet);
+        let (line, replaced) = match self.sheet.line(caret.line) {
+            Some(earlier) if earlier.kind == LineKind::Input => (earlier.text.as_str(), caret.offset..caret.offset),
+            Some(_) => (self.sheet.last_line(), self.sheet.last_line().len()..self.sheet.last_line().len()),
+            None => (self.sheet.last_line(), self.selection_in_last_line().unwrap_or(caret.offset..caret.offset)),
+        };
+        let (before, after) = (line.get(..replaced.start).unwrap_or_default(), line.get(replaced.end..).unwrap_or_default());
+        (format!("{before}{text}{after}"), before.len().saturating_add(text.len()))
+    }
+
+    /// Takes the bytes `range` of the last line away and puts the caret there.
+    fn remove(&mut self, range: Range<usize>, context: &mut Context<'_, Self>) {
+        let line = self.sheet.last_line();
+        let start = range.start;
+        let left = format!("{}{}", line.get(..start).unwrap_or_default(), line.get(range.end..).unwrap_or_default());
+        self.show_last_line(left, start, context);
+    }
+
+    /// Puts `text` in the place of the last line and the caret before its byte `offset`, in view.
+    fn show_last_line(&mut self, text: String, offset: usize, context: &mut Context<'_, Self>) {
+        let is_at_end = offset == text.len();
+        self.sheet.set_last_line(text);
+        if is_at_end {
+            // The caret goes with the end from now on, so that it stays in view when an answer comes.
+            self.reading.move_caret(Movement::DocumentEnd, false, &self.sheet);
+        } else {
+            let place = OutputPlace { line: self.sheet.last_index(), offset };
+            self.reading.place_caret(place, false, &self.sheet);
+            self.reading.reveal(place, &self.sheet);
+        }
+        context.notify();
+    }
+
+    /// Runs the lines of `text`, which a person typed, and empties the last line.
+    fn run_text(&mut self, text: &str, context: &mut Context<'_, Self>) {
+        self.clear_last_line(context);
+        let lines = runnable_lines(text);
+        let Some(first) = lines.first() else { return };
+        let origin = CommandDispatcher::origin(context);
+        let asked = ask(origin, first, context);
+        self.begin(lines, origin, asked, context);
+    }
+
+    /// Begins to run `lines`, of which the first one is evaluated already or was refused as `asked` says, and returns its number.
+    fn begin(&mut self, lines: Vec<String>, origin: CommandOrigin, asked: Result<u64, String>, context: &mut Context<'_, Self>) -> u64 {
+        let is_from_agent = matches!(origin, CommandOrigin::Agent(_));
+        let first = self.input_count.saturating_add(1);
+        if !is_from_agent {
+            lines.iter().for_each(|line| self.history.record(line));
+        }
+        let mut number = self.input_count;
+        let numbered = lines.into_iter().map(|text| {
+            number = number.saturating_add(1);
+            WaitingInput { mark: InputMark { number, is_from_agent }, text }
+        });
+        let waiting: VecDeque<WaitingInput> = numbered.collect();
+        self.input_count = number;
+        self.take_turn(
+            RunningInputs { origin, current: InputMark { number: first, is_from_agent }, evaluation: None, waiting, checking: None },
+            asked,
+            context,
+        );
+        first
+    }
+
+    /// Writes the next input of `running`. It is evaluated already, with the number in `asked`, or was refused for the reason there, which is written below it;
+    /// what is behind it is not run then.
+    fn take_turn(&mut self, mut running: RunningInputs, asked: Result<u64, String>, context: &mut Context<'_, Self>) {
+        match asked {
+            Ok(evaluation) => {
+                let Some(input) = running.waiting.pop_front() else { return };
+                self.write(&input.text, LineKind::Input, input.mark, context);
+                running.current = input.mark;
+                running.evaluation = Some(evaluation);
+                self.running = Some(running);
+            }
+            Err(reason) => self.drop_waiting(running, &reason, context),
+        }
+    }
+
+    /// Writes the next input of `running` and below it that it was not run, nor what follows, for the reason that the sentence `reason` tells.
+    fn drop_waiting(&mut self, mut running: RunningInputs, reason: &str, context: &mut Context<'_, Self>) {
+        let Some(input) = running.waiting.pop_front() else { return };
+        self.write(&input.text, LineKind::Input, input.mark, context);
+        let dropped = if running.waiting.is_empty() { "This was not run." } else { "This and what follows was not run." };
+        self.write(&format!("{dropped} {reason}"), LineKind::Message, input.mark, context);
+    }
+
+    /// Writes what came of the evaluation that is awaited, and goes on with the next input.
+    fn take_answer(&mut self, event: &DebuggedExpression, context: &mut Context<'_, Self>) {
+        let Some(mut running) = self.running.take_if(|running| running.evaluation == Some(event.number)) else { return };
+        self.write_answer(&event.answer, running.current, context);
+        running.evaluation = None;
+        if running.waiting.is_empty() {
+            return;
+        }
+        if !running.current.is_from_agent {
+            self.run_next(running, context);
+            return;
+        }
+        // What an agent sent is checked again before each line, also against what another Rustide has written into the settings file (IMMEDIATE-025).
+        if let Err(reason) = check_agent(running.origin, context) {
+            self.drop_waiting(running, &reason, context);
+            return;
+        }
+        let followed = AgentPermissions::follow_settings_file(context);
+        running.checking = Some(context.spawn(async move |this, task_context| {
+            followed.await;
+            if let Err(error) = this.update(task_context, Self::run_checked) {
+                tracing::debug!(%error, "the sheet went before its next input was run");
+            }
+        }));
+        self.running = Some(running);
+    }
+
+    /// Runs the next input of an agent once the settings file was looked at, if the agent still may.
+    fn run_checked(&mut self, context: &mut Context<'_, Self>) {
+        let Some(mut running) = self.running.take_if(|running| running.evaluation.is_none()) else { return };
+        if let Some(task) = running.checking.take() {
+            // It is the task that calls this.
+            task.detach();
+        }
+        match check_agent(running.origin, context) {
+            Ok(()) => self.run_next(running, context),
+            Err(reason) => self.drop_waiting(running, &reason, context),
+        }
+    }
+
+    /// Has the next input of `running` evaluated.
+    fn run_next(&mut self, running: RunningInputs, context: &mut Context<'_, Self>) {
+        let asked = running.waiting.front().map_or(Err(String::new()), |input| ask(running.origin, &input.text, context));
+        self.take_turn(running, asked, context);
+    }
+
+    /// Writes `answer` below the input `input` (IMMEDIATE-004, IMMEDIATE-005).
+    fn write_answer(&mut self, answer: &ExpressionAnswer, input: InputMark, context: &mut Context<'_, Self>) {
+        match answer {
+            ExpressionAnswer::Value { text, members, other_count } => {
+                self.write(text, LineKind::Answer, input, context);
+                match members {
+                    Ok(listed) => {
+                        listed.iter().for_each(|member| self.write(&format!("    {}: {}", member.name, member.value), LineKind::Answer, input, context))
+                    }
+                    Err(reason) => self.write(reason, LineKind::Message, input, context),
+                }
+                match other_count {
+                    0 => {}
+                    1 => self.write("1 more member is not shown.", LineKind::Message, input, context),
+                    count => self.write(&format!("{count} more members are not shown."), LineKind::Message, input, context),
+                }
+            }
+            ExpressionAnswer::Refused { words } => self.write(words, LineKind::Error, input, context),
+            ExpressionAnswer::Unreadable { reason } => self.write(reason, LineKind::Message, input, context),
+            ExpressionAnswer::RanOn => self.write("The program ran on before there was an answer.", LineKind::Message, input, context),
+            ExpressionAnswer::SessionEnded => self.write("The program ended before there was an answer.", LineKind::Message, input, context),
+        }
+    }
+
+    /// Writes `text` above the last line, which stays in view when it was.
+    fn write(&mut self, text: &str, kind: LineKind, input: InputMark, context: &mut Context<'_, Self>) {
+        let was_in_view = self.reading.visible_lines(&self.sheet).contains(&self.sheet.last_index());
+        self.sheet.write(text, kind, input);
+        if was_in_view && !self.reading.is_following() {
+            let caret = self.reading.caret(&self.sheet);
+            let last = OutputPlace { line: self.sheet.last_index(), offset: 0 };
+            self.reading.reveal(if caret.line == last.line { caret } else { last }, &self.sheet);
+        }
+        context.notify();
+    }
+}
+
+/// On which side of the caret something is deleted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DeletedSide {
+    /// Before it: Backspace.
+    Before,
+    /// Behind it: Delete.
+    After,
+}
+
+/// Has the input `line` evaluated in the paused program for `origin`, and returns the number of the evaluation.
+///
+/// # Errors
+///
+/// Returns why not, as a sentence. It has the word for the state of the session when that is the reason (DEBUGRUN-075).
+fn ask(origin: CommandOrigin, line: &str, app: &mut App) -> Result<u64, String> {
+    let phase = DebugService::phase(app);
+    match phase {
+        DebugPhase::Paused => {}
+        DebugPhase::Stopped => return Err("It needs a paused program, and nothing is debugged: the debugging session is stopped.".to_owned()),
+        DebugPhase::Starting | DebugPhase::Running => {
+            return Err(format!("The program has to be paused: the debugging session is {}.", phase.name()));
+        }
+    }
+    let expression = expression_of(line).to_owned();
+    let debugger = DebugService::global(app);
+    let asked = CommandDispatcher::run_for(app, origin, |origin_app| debugger.update(origin_app, |service, context| service.evaluate(expression, context)));
+    asked.map_err(|error| format!("The debugger cannot run it now: {error}."))
+}
+
+/// Checks that a further line of the agent `origin` may be run (IMMEDIATE-025).
+///
+/// # Errors
+///
+/// Returns why not, as a sentence that names a permission that is missing.
+fn check_agent(origin: CommandOrigin, app: &App) -> Result<(), String> {
+    if AgentConnections::has_ended(app, origin) {
+        return Err("The connection of the agent has ended.".to_owned());
+    }
+    if !AgentPermissions::is_mcp_on(app) {
+        return Err("MCP was switched off.".to_owned());
+    }
+    match [RUN_PROGRAMS, READ_PROGRAM_OUTPUT].iter().find(|permission| !AgentPermissions::is_on(app, permission)) {
+        Some(permission) => Err(format!("The permission {} was switched off.", permission.name)),
+        None => Ok(()),
+    }
+}

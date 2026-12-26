@@ -1,0 +1,14 @@
+//! The Immediate window: a sheet of text whose last line is run in the paused program, with the answers below each other, a history of what a person has run,
+//! and a context menu.
+//!
+//! The answers come from the debugger through [`rustide_user_interface::DebugService`]. The behavior is specified in `specs/debugger/immediate.md`.
+
+mod immediate_service;
+mod immediate_window;
+mod input_history;
+mod input_text;
+mod line_kind;
+mod sheet;
+mod window_commands;
+
+pub use immediate_window::{IMMEDIATE_WINDOW, register_immediate_window};

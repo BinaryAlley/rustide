@@ -32,6 +32,7 @@ const CRATE_ROLES: [(&str, CrateRole); 38] = [
     ("rustide-find-in-files", CrateRole::Layered(Layer::Features)),
     ("rustide-git", CrateRole::Layered(Layer::Features)),
     ("rustide-error-list-window", CrateRole::Layered(Layer::Features)),
+    ("rustide-immediate-window", CrateRole::Layered(Layer::Features)),
     ("rustide-memory-profiler-window", CrateRole::Layered(Layer::Features)),
     ("rustide-output-window", CrateRole::Layered(Layer::Features)),
     ("rustide-quick-find", CrateRole::Layered(Layer::Features)),

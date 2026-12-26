@@ -4767,6 +4767,7 @@ dependencies = [
  "rustide-git",
  "rustide-heap-snapshot",
  "rustide-host-protocol",
+ "rustide-immediate-window",
  "rustide-language",
  "rustide-memory-profiler-window",
  "rustide-output-window",
@@ -5142,6 +5143,22 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "rustide-immediate-window"
+version = "0.0.0"
+dependencies = [
+ "gpui",
+ "rustide-commands",
+ "rustide-debug-adapter",
+ "rustide-editor",
+ "rustide-text",
+ "rustide-theme",
+ "rustide-user-interface",
+ "rustide-workspace",
+ "serde_json",
+ "tracing",
 ]
 
 [[package]]

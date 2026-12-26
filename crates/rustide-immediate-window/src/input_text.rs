@@ -1,0 +1,66 @@
+//! What can be run in the sheet: which texts are taken, their lines, and what of a line the debugger is asked (IMMEDIATE-003, IMMEDIATE-022).
+
+use std::iter;
+
+use rustide_text::disguises;
+
+/// The most characters that a text can have.
+const MAXIMUM_CHARACTERS: usize = 65_536;
+
+/// Checks that the sheet can take `text`: it is not too long, and shows what it is.
+///
+/// # Errors
+///
+/// Returns why not, as a sentence that repeats nothing of the text.
+pub(crate) fn check_text(text: &str) -> Result<(), String> {
+    if text.chars().nth(MAXIMUM_CHARACTERS).is_some() {
+        return Err("The text has more than 65,536 characters.".to_owned());
+    }
+    if text.chars().any(|character| disguises(character) && !matches!(character, '\t' | '\n' | '\r')) {
+        return Err("The text has a character that cannot be seen, so the sheet could show something else than what is run.".to_owned());
+    }
+    Ok(())
+}
+
+/// Checks that the last line can take `text`: the sheet can take it, and it has no line break.
+///
+/// # Errors
+///
+/// Returns why not, as a sentence that repeats nothing of the text.
+pub(crate) fn check_line(text: &str) -> Result<(), String> {
+    check_text(text)?;
+    if has_line_break(text) { Err("The last line takes one line of text.".to_owned()) } else { Ok(()) }
+}
+
+/// Returns whether `text` has a line break.
+pub(crate) fn has_line_break(text: &str) -> bool {
+    text.contains(['\n', '\r'])
+}
+
+/// Returns the lines of `text`, which end with LF, CRLF or CR. A line break at the very end begins no further line.
+pub(crate) fn split_lines(text: &str) -> impl Iterator<Item = &str> + Clone {
+    let ended = text.strip_suffix("\r\n").or_else(|| text.strip_suffix(['\n', '\r'])).unwrap_or(text);
+    let mut rest = Some(ended);
+    iter::from_fn(move || {
+        let current = rest.take()?;
+        let Some((line, after)) = current.find(['\n', '\r']).and_then(|position| current.split_at_checked(position)) else { return Some(current) };
+        rest = after.strip_prefix("\r\n").or_else(|| after.strip_prefix(['\n', '\r']));
+        Some(line)
+    })
+}
+
+/// Returns the lines of `text` that have something to run.
+pub(crate) fn runnable_lines(text: &str) -> Vec<String> {
+    split_lines(text).filter(|line| !expression_of(line).is_empty()).map(str::to_owned).collect()
+}
+
+/// Returns what the debugger is asked for `line`: the line without the question mark that can stand in front, which the debugger does not know. It is empty
+/// when there is nothing to run.
+pub(crate) fn expression_of(line: &str) -> &str {
+    let trimmed = line.trim();
+    trimmed.strip_prefix('?').map_or(trimmed, str::trim_start)
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/input_text.rs"]
+mod tests;
