@@ -18,6 +18,7 @@ mod choosing_versions;
 mod closed_folders;
 mod closed_output_searches;
 mod comparison_for_agents;
+mod comparison_ways_for_agents;
 mod crash_shell;
 mod dangerous_commands;
 mod debug_limits_shell;

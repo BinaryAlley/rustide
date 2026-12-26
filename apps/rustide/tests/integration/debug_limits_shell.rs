@@ -405,7 +405,7 @@ fn file_name(path: &str) -> String {
 }
 
 /// Returns the breakpoints that `value` holds at any depth, sorted.
-fn listed_breakpoints(value: &Value) -> Vec<ListedBreakpoint> {
+pub(crate) fn listed_breakpoints(value: &Value) -> Vec<ListedBreakpoint> {
     let mut found = Vec::new();
     collect_breakpoints(value, &mut found);
     found.sort();

@@ -23,29 +23,29 @@ use tempfile::TempDir;
 use crate::{edit_shell::EditShell, editor_context_menu::read_state};
 
 /// The state with the active comparison (COMPARE-101).
-const ACTIVE: &str = "comparison.active";
+pub(crate) const ACTIVE: &str = "comparison.active";
 
 /// The earlier text: its third line was removed since, and a word of its fifth line changed.
-const EARLIER: &str = "one\ntwo\nremoved-5512\nthree\nfour before-5512\nfive\n";
+pub(crate) const EARLIER: &str = "one\ntwo\nremoved-5512\nthree\nfour before-5512\nfive\n";
 
 /// The text of the file.
-const NOW: &str = "one\ntwo\nthree\nfour after-7391\nfive\n";
+pub(crate) const NOW: &str = "one\ntwo\nthree\nfour after-7391\nfive\n";
 
 /// What only the earlier text says.
-const EARLIER_WORDS: [&str; 2] = ["removed-5512", "before-5512"];
+pub(crate) const EARLIER_WORDS: [&str; 2] = ["removed-5512", "before-5512"];
 
 /// What only the text of the file says.
-const NOW_WORDS: [&str; 1] = ["after-7391"];
+pub(crate) const NOW_WORDS: [&str; 1] = ["after-7391"];
 
 /// The name of the earlier version's file. No other file has it.
-const EARLIER_NAME: &str = "Ledger5512.cs";
+pub(crate) const EARLIER_NAME: &str = "Ledger5512.cs";
 
 /// The name of the file. No other file has it.
-const NOW_NAME: &str = "Vault7391.cs";
+pub(crate) const NOW_NAME: &str = "Vault7391.cs";
 
 /// Where one of the two files of a comparison lies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Place {
+pub(crate) enum Place {
     /// In the solution's folder.
     Inside,
     /// In a folder beside the solution's.
@@ -61,7 +61,7 @@ enum Place {
 }
 
 /// The places that are closed to an agent of the solution's folder, each with what it is.
-const CLOSED_PLACES: [(&str, Place); 5] = [
+pub(crate) const CLOSED_PLACES: [(&str, Place); 5] = [
     ("outside", Place::Outside),
     ("outside, through the parent folder", Place::ThroughTheParentFolder),
     ("outside, through a link", Place::ThroughALink),
@@ -89,9 +89,9 @@ const MOVING_COMMANDS: [(&str, &[(&str, &str)]); 4] = [
 ];
 
 /// The workbench with an empty solution, and a folder outside the solution's.
-struct ComparisonShell {
+pub(crate) struct ComparisonShell {
     /// The workbench and its window.
-    shell: EditShell,
+    pub(crate) shell: EditShell,
     /// The folder outside; removed when the shell is dropped.
     outside: TempDir,
 }
@@ -102,7 +102,7 @@ impl ComparisonShell {
     /// # Errors
     ///
     /// Returns why one of them could not be made.
-    fn new() -> Result<Self, Box<dyn Error>> {
+    pub(crate) fn new() -> Result<Self, Box<dyn Error>> {
         let shell = EditShell::new()?;
         let outside = tempfile::tempdir()?;
         for folder in [".git", ".rt"] {
@@ -115,7 +115,7 @@ impl ComparisonShell {
     }
 
     /// Returns the path of the file `name` in `place`.
-    fn path(&self, place: Place, name: &str) -> PathBuf {
+    pub(crate) fn path(&self, place: Place, name: &str) -> PathBuf {
         let folder = self.shell.folder();
         match place {
             Place::Inside => folder.join(name),
@@ -160,7 +160,7 @@ impl ComparisonShell {
     /// # Errors
     ///
     /// Returns that the active tab shows something else.
-    fn active(&self) -> Result<gpui::Entity<ComparisonDocument>, &'static str> {
+    pub(crate) fn active(&self) -> Result<gpui::Entity<ComparisonDocument>, &'static str> {
         let entry = self.shell.context.read(|app| self.shell.workbench.documents.read(app).active().cloned()).ok_or("no tab is open")?;
         entry.view().clone().downcast().map_err(|_| "the active tab is no comparison")
     }
@@ -170,7 +170,7 @@ impl ComparisonShell {
     /// # Errors
     ///
     /// Returns that there is none.
-    fn right_text(&self) -> Result<String, &'static str> {
+    pub(crate) fn right_text(&self) -> Result<String, &'static str> {
         let comparison = self.active()?;
         self.shell.context.read(|app| {
             let model = comparison.read(app).editor(ComparedSide::Right).read(app).model().ok_or("the right text is not there")?;
@@ -179,7 +179,7 @@ impl ComparisonShell {
     }
 
     /// Returns [`ACTIVE`] as an agent reads it that may use the solution's folder, or null when there is no such state.
-    fn read_active(&self) -> Value {
+    pub(crate) fn read_active(&self) -> Value {
         read_state(&self.shell, ACTIVE)
     }
 
@@ -190,7 +190,7 @@ impl ComparisonShell {
     }
 
     /// Runs the command `id` with the arguments `pairs` as an agent, and lets what it started come to its end.
-    fn run_as_an_agent(&self, id: &str, pairs: &[(&str, &str)]) -> AutomationResponse {
+    pub(crate) fn run_as_an_agent(&self, id: &str, pairs: &[(&str, &str)]) -> AutomationResponse {
         let arguments: BTreeMap<String, String> = pairs.iter().map(|(name, value)| ((*name).to_owned(), (*value).to_owned())).collect();
         let response = self.shell.context.update(|app| answer_request(AutomationRequest::RunCommand { command: id.to_owned(), arguments }, app));
         self.shell.settle();
@@ -198,7 +198,7 @@ impl ComparisonShell {
     }
 
     /// Returns every state that automation lists, with its name, as an agent reads them.
-    fn read_everything(&self) -> Vec<(String, String)> {
+    pub(crate) fn read_everything(&self) -> Vec<(String, String)> {
         let listed = self.shell.context.update(|app| answer_request(AutomationRequest::ListStates, app));
         let AutomationResponse::States { states } = listed else { return Vec::new() };
         states.into_iter().map(|state| (state.id.clone(), read_state(&self.shell, &state.id).to_string())).collect()
@@ -238,17 +238,17 @@ fn told_words<'word>(told: &str, words: &[&'word str]) -> Vec<&'word str> {
 }
 
 /// Returns the names of the states in `told` that hold one of `words`.
-fn states_with<'told>(told: &'told [(String, String)], words: &[&str]) -> Vec<&'told str> {
+pub(crate) fn states_with<'told>(told: &'told [(String, String)], words: &[&str]) -> Vec<&'told str> {
     told.iter().filter(|(_, value)| !told_words(value, words).is_empty()).map(|(id, _)| id.as_str()).collect()
 }
 
 /// Returns the differences that `state` holds.
-fn differences(state: &Value) -> Vec<Value> {
+pub(crate) fn differences(state: &Value) -> Vec<Value> {
     state.get("differences").and_then(Value::as_array).cloned().unwrap_or_default()
 }
 
 /// Returns whether `response` says that a command did not run, in the words of `refusal`.
-fn is_refused(response: &AutomationResponse, refusal: &str) -> bool {
+pub(crate) fn is_refused(response: &AutomationResponse, refusal: &str) -> bool {
     matches!(response, AutomationResponse::CommandRun { outcome: RunOutcome::Failed { message } } if message.contains(refusal))
 }
 
