@@ -90,6 +90,12 @@ both of 2026-12-19.
   however the project spells it. When a project is made from more than 10,000 files, the host names none of them, only the
   folder, and the packages count as not known (RESTORE-046). A folder that cannot be a path takes nothing away from the
   project or from the others.
+- **RESTORE-054** — **What a running restore does not know** (decision, 2026-12-26). A restore knows the projects and
+  references as they were when it began. When Rustide has added a project or changed references since then:
+  - a build that waited for it (RESTORE-020) restores itself, as without a restore before it, since that is not for nothing;
+  - whether packages came (RESTORE-012) goes by what the language services know, not by when the added project is read. If
+    its packages came after they had loaded the solution, they load it once more, also when the project is read only after the
+    restore. If its packages were there already, nothing is loaded again.
 
 ### Settings
 

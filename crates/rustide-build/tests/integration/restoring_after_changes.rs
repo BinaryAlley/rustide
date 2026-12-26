@@ -68,7 +68,7 @@ fn count_loads(restoring: &RestoringShell, host: &mut FakeHostProcess) -> Option
     Some(host.received().iter().filter(|message| matches!(message, MessageToHost::OpenWorkspaceRequest(_))).count())
 }
 
-/// Covers RESTORE-012 and NEWPROJ-062: a project is added, its packages come, and only then does the language host say what is in it. The language services
+/// Covers RESTORE-012 and RESTORE-054: a project is added, its packages come, and only then does the language host say what is in it. The language services
 /// have to load the solution once more, since they loaded it for the addition while the packages were missing.
 #[test]
 fn restore_when_an_added_project_is_read_after_it_should_load_the_language_services_again() {
@@ -93,7 +93,7 @@ fn restore_when_an_added_project_is_read_after_it_should_load_the_language_servi
     assert!(after > Some(1), "the packages came, and the language services were asked to load the solution {before:?} and then {after:?} times in all");
 }
 
-/// Covers RESTORE-012 and NEWPROJ-062: the packages of an added project are there already, and the project is read while the restore still runs. The restore
+/// Covers RESTORE-012 and RESTORE-054: the packages of an added project are there already, and the project is read while the restore still runs. The restore
 /// changed nothing, so nothing is loaded again after it, which in a large solution would read every project once more.
 #[test]
 fn restore_when_an_added_project_is_read_meanwhile_and_nothing_came_should_not_load_again() {
@@ -116,7 +116,7 @@ fn restore_when_an_added_project_is_read_meanwhile_and_nothing_came_should_not_l
     assert_eq!(count_loads(&restoring, &mut host), Some(1), "only the addition itself has the solution loaded");
 }
 
-/// Covers RESTORE-020 and NEWPROJ-062: a project is added while the packages are restored, and that restore does not know it. A build that waits for the
+/// Covers RESTORE-020 and RESTORE-054: a project is added while the packages are restored, and that restore does not know it. A build that waits for the
 /// restore has to restore once more, since that is not for nothing.
 #[test]
 fn build_solution_when_a_project_was_added_during_the_restore_should_restore_its_packages() {
