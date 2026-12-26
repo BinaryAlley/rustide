@@ -9,8 +9,8 @@ use gpui::{
 use rustide_commands::{AgentPermission, Command, CommandArguments, CommandError, CommandId, CommandOutcome, MenuItem};
 use rustide_user_interface::{
     CommandDispatcher, CommandHandler, DockSide, DockingService, ExitWork, FileAccess, GroupPlace, ListSelection, MenuGroup, MenuPopup, MenuPopupEvent,
-    NavigationService, OPEN_FILE, OptionsEntry, OptionsItem, OptionsPage, OptionsSetting, QuestionService, REOPEN_DOCUMENTS, RegistrationError, SelectedItems,
-    SelectedKind, Setting, SettingsRegistry, SolutionEvent, SolutionExplorerProviders, SolutionService, StatePart, StateRegistry, StatusMessage,
+    NavigationService, OPEN_FILE, OptionsEntry, OptionsItem, OptionsPage, OptionsSetting, PathDialog, QuestionService, REOPEN_DOCUMENTS, RegistrationError,
+    SelectedItems, SelectedKind, Setting, SettingsRegistry, SolutionEvent, SolutionExplorerProviders, SolutionService, StatePart, StateRegistry, StatusMessage,
     ToolWindowEntry, ToolWindowId, ToolWindowNavigation, ToolWindowSaving, ToolbarButton, ToolbarItem, TreeMenuNode, TreeRow, TreeStatus, TreeView,
     TreeViewEvent, drop_in_background, menu_rows_state, moving_line, register_column_commands, register_exit_work, register_menu_group, register_options_page,
     register_tool_window, show_in_preview, tool_window, tool_window_toolbar, toolbar_state,
@@ -23,11 +23,11 @@ use crate::{
     expansion::Expansion,
     explorer_commands::{
         ADD_EXISTING_PROJECT, ADD_NEW_FOLDER, ADD_NEW_ITEM, ADD_NEW_PROJECT, ADD_PROJECT_REFERENCE, ADD_PROJECT_TO_SOLUTION, BACK, CANCEL_NEW_ITEM,
-        CANCEL_REFERENCES, CLEAR_SEARCH, CLOSE_SEARCH_OPTIONS, COLLAPSE_ALL, COLLAPSE_ALL_DESCENDANTS, COLLAPSE_NODE, CONFIRM_NEW_ITEM, CONFIRM_REFERENCES,
-        COPY_FULL_PATH, CREATE_PROJECT_IN_SOLUTION, DELETE, EDIT_PROJECT_FILE, EXPAND_ALL_DESCENDANTS, EXPAND_NODE, FILE_NESTING, FORWARD, HOME, KEY_CONTEXT,
-        OPEN, PENDING_CHANGES_FILTER, PREVIEW_SELECTED_ITEMS, PROPERTIES, REMOVE, SEARCH, SEARCH_FOR, SEARCH_OPTIONS, SEARCH_REFERENCES,
-        SEARCH_WITHIN_EXTERNAL_ITEMS, SELECT_NODE, SELECT_REFERENCE, SELECT_STARTUP_ITEM, SET_AS_STARTUP_PROJECT, SET_NEW_ITEM_NAME, SHOW_ALL_FILES,
-        STOP_FILE_OPERATION, SWITCH_VIEWS, SYNC_WITH_ACTIVE_DOCUMENT, TOGGLE_REFERENCE, build_solution_placeholder, explorer_commands,
+        CANCEL_REFERENCES, CLEAR_SEARCH, CLOSE_SEARCH_OPTIONS, COLLAPSE_ALL, COLLAPSE_ALL_DESCENDANTS, COLLAPSE_NODE, COMPARE_FILES, COMPARE_WITH,
+        CONFIRM_NEW_ITEM, CONFIRM_REFERENCES, COPY_FULL_PATH, CREATE_PROJECT_IN_SOLUTION, DELETE, EDIT_PROJECT_FILE, EXPAND_ALL_DESCENDANTS, EXPAND_NODE,
+        FILE_NESTING, FORWARD, HOME, KEY_CONTEXT, OPEN, PENDING_CHANGES_FILTER, PREVIEW_SELECTED_ITEMS, PROPERTIES, REMOVE, SEARCH, SEARCH_FOR, SEARCH_OPTIONS,
+        SEARCH_REFERENCES, SEARCH_WITHIN_EXTERNAL_ITEMS, SELECT_NODE, SELECT_REFERENCE, SELECT_STARTUP_ITEM, SET_AS_STARTUP_PROJECT, SET_NEW_ITEM_NAME,
+        SHOW_ALL_FILES, STOP_FILE_OPERATION, SWITCH_VIEWS, SYNC_WITH_ACTIVE_DOCUMENT, TOGGLE_REFERENCE, build_solution_placeholder, explorer_commands,
         restore_packages_placeholder,
     },
     explorer_search::{ExplorerSearch, SEARCHES_EXTERNAL_ITEMS},
@@ -288,9 +288,11 @@ impl SolutionExplorer {
             let needs = Rc::new(move |arguments: &CommandArguments, needs_app: &App| Ok(adding.read(needs_app).needs_to_add(id, arguments, needs_app)));
             CommandDispatcher::set_agent_needs(app, id, needs);
         }
-        let enablements: [(CommandId, ExplorerEnablement); 11] = [
+        let enablements: [(CommandId, ExplorerEnablement); 12] = [
             // Without the feature that starts projects there is nothing that a startup project could be chosen for.
             (SET_AS_STARTUP_PROJECT, |_this, enabled_app| CommandDispatcher::is_implemented(enabled_app, SELECT_STARTUP_ITEM)),
+            // The same holds for the feature that shows comparisons.
+            (COMPARE_WITH, |_this, enabled_app| CommandDispatcher::is_implemented(enabled_app, COMPARE_FILES)),
             (ADD_NEW_PROJECT, |this, enabled_app| this.can_add_project_here(CREATE_PROJECT_IN_SOLUTION, enabled_app)),
             (ADD_EXISTING_PROJECT, |this, enabled_app| this.can_add_project_here(ADD_PROJECT_TO_SOLUTION, enabled_app)),
             (ADD_NEW_ITEM, Self::can_add_item_here),
@@ -939,6 +941,25 @@ fn preview_selected_file(explorer: &Entity<SolutionExplorer>, app: &mut App) {
     }
 }
 
+/// Asks for a file and compares it, as the left one, with the file of the node that `arguments` name, or of the selected one, in `explorer` (COMPARE-066). The
+/// status bar says why when they cannot be compared.
+fn compare_with(explorer: &Entity<SolutionExplorer>, arguments: &CommandArguments, app: &mut App) -> Result<(), String> {
+    let right = explorer.read(app).path_to_open(arguments.get("node"), OpenedNode::File)?;
+    // Before the user looks for a file in vain.
+    if !CommandDispatcher::is_implemented(app, COMPARE_FILES) {
+        return Err("nothing is installed that compares files".to_owned());
+    }
+    PathDialog::File("Compare").ask(app, move |left, compared_app| {
+        let paths = CommandArguments::default().with("leftPath", left.to_string_lossy()).with("rightPath", right.to_string_lossy());
+        match CommandDispatcher::run(COMPARE_FILES, &paths, compared_app) {
+            CommandOutcome::Completed | CommandOutcome::Started { .. } | CommandOutcome::Asked { .. } => Ok(()),
+            CommandOutcome::NotImplemented { message } | CommandOutcome::Failed { message } => Err(message),
+            CommandOutcome::Unknown => Err("nothing is installed that compares files".to_owned()),
+        }
+    });
+    Ok(())
+}
+
 /// Chooses the project of the node that `arguments` name, or of the selected one, in `explorer`, as the startup project (STARTBAR-013). The feature that
 /// starts projects keeps the choice: this runs its command with the project's file.
 fn set_as_startup_project(explorer: &Entity<SolutionExplorer>, arguments: &CommandArguments, app: &mut App) -> Result<(), String> {
@@ -1045,6 +1066,7 @@ fn handler_for(id: CommandId, explorer: &Entity<SolutionExplorer>) -> Option<Com
         OPEN => Rc::new(move |arguments, app| open_node(&explorer, arguments, OpenedNode::File, app)),
         EDIT_PROJECT_FILE => Rc::new(move |arguments, app| open_node(&explorer, arguments, OpenedNode::Project, app)),
         SET_AS_STARTUP_PROJECT => Rc::new(move |arguments, app| set_as_startup_project(&explorer, arguments, app)),
+        COMPARE_WITH => Rc::new(move |arguments, app| compare_with(&explorer, arguments, app)),
         EXPAND_NODE => Rc::new(move |arguments, app| {
             explorer.update(app, |this, context| this.set_node_expanded(arguments.get("node").unwrap_or_default(), true, context))
         }),

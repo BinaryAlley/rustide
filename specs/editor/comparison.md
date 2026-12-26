@@ -280,7 +280,8 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
 ### Two files of the user
 
 - **COMPARE-065** (CMP-3) — **Compare Selected** (SECTX-023) is for exactly two selected files. The one selected last is
-  the right one (decision; documentation does not say).
+  the right one (decision; documentation does not say). It waits for a Solution Explorer in which more than one node can be
+  selected; until then its row is nowhere to be seen.
 - **COMPARE-066** (CMP-3) — **Compare With...** asks for the other file with a file picker. The file it was run on is the
   right one and can be edited; the chosen one is the left one and cannot (documented). The same file chosen twice is
   refused with a message (decision). The left text is read when the comparison opens, and again when the same two files are

@@ -98,6 +98,10 @@ const TREE_CONTEXT: &str = "SolutionExplorer && !TextField";
 pub(crate) const BUILD_SOLUTION: CommandId = CommandId::new("build.build-solution");
 /// A project's context menu: Set as Startup Project, which chooses the project as the startup item does (STARTBAR-013).
 pub(crate) const SET_AS_STARTUP_PROJECT: CommandId = CommandId::new("solution-explorer.set-as-startup-project");
+/// A file's context menu: Compare With..., which asks for the other file (COMPARE-066).
+pub(crate) const COMPARE_WITH: CommandId = CommandId::new("solution-explorer.compare-with");
+/// Compares two files. The feature that shows comparisons brings it; [`COMPARE_WITH`] runs it with the chosen file and the file of its node.
+pub(crate) const COMPARE_FILES: CommandId = CommandId::new("comparison.compare-files");
 /// Chooses the startup project (STARTBAR-044). The feature that starts projects brings it; [`SET_AS_STARTUP_PROJECT`] runs it with the project of its node.
 pub(crate) const SELECT_STARTUP_ITEM: CommandId = CommandId::new("debug.select-startup-item");
 /// The menus of the solution and of a solution folder: Add > New Project (NEWPROJ-002).
@@ -297,7 +301,6 @@ const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 66] = [
     ("solution-explorer.view-in-browser", "View in Browser", None, Some("browser-window")),
     ("solution-explorer.browse-with", "Browse With...", None, None),
     ("solution-explorer.open-with", "Open With...", None, None),
-    ("solution-explorer.compare-with", "Compare With...", None, None),
     ("solution-explorer.open-containing-folder", "Open Containing Folder", None, None),
     ("solution-explorer.task-runner-explorer", "Task Runner Explorer", None, None),
     ("solution-explorer.configure-external-tools", "Configure External Tools...", None, None),
@@ -329,6 +332,7 @@ pub(crate) fn command_id(suffix: &str) -> CommandId {
         PENDING_CHANGES_FILTER,
         OPEN,
         EDIT_PROJECT_FILE,
+        COMPARE_WITH,
         SELECT_NODE,
         EXPAND_NODE,
         COLLAPSE_NODE,
@@ -361,6 +365,9 @@ pub(crate) fn explorer_commands() -> Vec<Command> {
         Command::new(OPEN, "Open").with_icon("go-to").with_parameters(OPTIONAL_NODE_PARAMETERS),
         Command::new(EDIT_PROJECT_FILE, "Edit Project File").with_icon("go-to").with_parameters(OPTIONAL_NODE_PARAMETERS),
         Command::new(SET_AS_STARTUP_PROJECT, "Set as Startup Project").with_parameters(OPTIONAL_NODE_PARAMETERS),
+        Command::new(COMPARE_WITH, "Compare With...").with_parameters(OPTIONAL_NODE_PARAMETERS).with_agent_access(AgentAccess::UserOnly {
+            reason: "Only the user can run this command, because it asks for a file with the system's file picker.",
+        }),
         Command::new(SELECT_NODE, "Select Node").with_parameters(NODE_PARAMETERS),
         Command::new(EXPAND_NODE, "Expand Node").with_parameters(NODE_PARAMETERS),
         Command::new(COLLAPSE_NODE, "Collapse Node").with_parameters(NODE_PARAMETERS),
@@ -471,9 +478,6 @@ fn agent_access(id: &str) -> AgentAccess {
         | "solution-explorer.update-packages"
         | "solution-explorer.open-in-terminal"
         | "solution-explorer.view-in-browser" => AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS)]),
-        "solution-explorer.compare-with" => {
-            AgentAccess::UserOnly { reason: "Only the user can run this command, because it asks for a file with the system's file picker." }
-        }
         "solution-explorer.publish" => AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS), PermissionNeed::Always(&PUSH)]),
         "solution-explorer.delete" => AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&DELETE_FILES)]),
         "solution-explorer.paste" => AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&READ_THE_CLIPBOARD)]),
