@@ -138,8 +138,8 @@ All of it is a decision of 2026-12-25.
   is started again: it reads all files anew.
 - **DIAG-017** — **Project files are not covered.** A project or solution file, `Directory.Build.props`, `Directory.Packages.props` or an
   `.editorconfig` file may be named like any other, and the host ignores it: what it says counts once the solution or the
-  project is loaded again, as before. Changes that other programs make are not noticed either. A watcher of the
-  disk that comes later sends the same message.
+  project is loaded again, which Rustide does by itself after a Git operation (OUTSIDE-070, OUTSIDE-073). Changes that
+  other programs make are not noticed either. A watcher of the disk that comes later sends the same message.
 
 ### The lines (stage 1)
 

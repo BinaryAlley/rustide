@@ -34,6 +34,10 @@ both of 2026-12-19.
   changed, nor is the time of any other file (decision, 2026-12-19).
 - **RESTORE-004** (stage 2) — The same happens when a project file or one it imports has changed on disk and names other
   packages (OUTSIDE-070) (decision).
+  In detail (decision, 2026-12-26): once the changed projects have been read again, Rustide looks as RESTORE-003 says, so a
+  project file that is newer than the last restore is enough. It looks once for all of them, after a build or a restore
+  that runs. A change like this is a new reason, so it looks also after a restore that has failed (RESTORE-014). What runs
+  meanwhile does not know of the change (RESTORE-054). Not yet so for changes by other programs (OUTSIDE-001).
 
 ### What the user sees
 

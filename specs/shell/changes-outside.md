@@ -315,17 +315,38 @@ Stages 1 and 2 are what stage 2 of the Git specs waits for (GITBASE-052). Stage 
   For older projects the product asks; Rustide treats all alike, decision). So are the files it imports, such as
   `Directory.Build.props` and `Directory.Packages.props`, for every project that uses them. Several changes within half
   a second make one evaluation per project.
+  *How it is found, for the changes of a Git operation of Rustide* (decision, 2026-12-26):
+  - The files that OUTSIDE-066 compares are also compared, in the background, with the files that each project was made
+    from when it was last read, those included that were looked for and were not there. A project of which nobody knows
+    these files, such as one that could not be read, is read again when its own file changed or one that a build takes by
+    its name (MCPOPTIONS-061).
+  - Only these projects are evaluated, and then the language services load the solution again, once for all of them.
+  - Nobody has asked for this reading, so it is Rustide's own (MCPOPTIONS-065). While the solution loads it waits.
+  - Not yet so: changes by other programs, and saving such a file in an editor of Rustide, cause no reading
+    (OUTSIDE-001). An `.editorconfig` file, `global.json` and `NuGet.config` count only when the solution is loaded again,
+    unless a project names them itself.
 - **OUTSIDE-071** (stage 3) — **The old contents stay until the new ones are there.** The project's rows are then
   changed as OUTSIDE-062 says, and the language services get the new files and references. Open documents stay open,
   also when they no longer belong to the project (decision).
 - **OUTSIDE-072** (stage 3) — **A project file that cannot be evaluated**, for example with conflict markers in it,
   keeps its last contents in the tree. Its node is marked like a project that failed to load, and the status bar says
   which file is wrong and why. It is tried again at the next change (decision).
+  In detail (decision, 2026-12-26): the node has the text and the icon of SETREE-042 and counts as not loaded, but keeps
+  its place, its key and the rows below it, and has no row that repeats its text. Commands that need the project as it is
+  are refused as for one that failed to load. An evaluation that gives no answer at all, because the language host
+  stopped, changes nothing.
 - **OUTSIDE-073** (stage 3) — **The solution file** is read again in the same way, without a question: projects and
   solution folders appear, go or move, and all others keep their state (decision). The product asks "Reload" or
   "Ignore", with Reload as the default; it then opens the solution again: the tabs and the expanded nodes come back, the
   undo and navigation histories are gone, and the startup project is selected (observed). A solution file that cannot be
   read leaves the tree as it is, with a message in the status bar.
+  In detail (decision, 2026-12-26):
+  - Only the new projects are read. The startup project and the active configuration and platform stay as long as the
+    file still has them; else the ones that a solution opened for the first time would have take their place. A startup
+    project that comes back is the startup project again, unless another one was chosen.
+  - The configurations are those of the file, unless some were changed in Rustide and are not saved yet: these stay, and
+    saving them goes by BUILDCONFIG-053.
+  - The new projects are neither selected nor expanded.
 - **OUTSIDE-074** (stage 3) — **A solution or project file that is gone**: the solution stays open as it was. The
   project is marked as failed, with the reason. Until the file is back, commands that would write it are refused with a
   message (decision).
