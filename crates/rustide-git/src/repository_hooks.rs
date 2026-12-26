@@ -3,10 +3,10 @@
 use std::{
     ffi::OsString,
     fs, io,
-    path::{Component, MAIN_SEPARATOR_STR, Path, PathBuf, Prefix},
+    path::{MAIN_SEPARATOR_STR, Path, PathBuf},
 };
 
-use rustide_platform::{PathDestination, path_from_bytes};
+use rustide_platform::{PathDestination, ordinary_path, path_from_bytes};
 use rustide_user_interface::FileAccess;
 
 use crate::{GitProgram, OperationRunner, agent_reach::AgentReach, history_read::run};
@@ -42,20 +42,6 @@ fn holds_hook(folder: &Path) -> io::Result<bool> {
         }
     }
     Ok(false)
-}
-
-/// Returns `path` as people and Git write it: without the beginning `\\?\` that Windows gives a path which was followed to its end.
-fn ordinary_path(path: &Path) -> PathBuf {
-    let mut components = path.components();
-    let Some(Component::Prefix(prefix)) = components.next() else { return path.to_path_buf() };
-    let start = match prefix.kind() {
-        Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) => format!("{}:", char::from(letter)),
-        Prefix::UNC(server, share) | Prefix::VerbatimUNC(server, share) => format!(r"\\{}\{}", server.to_string_lossy(), share.to_string_lossy()),
-        Prefix::Verbatim(_) | Prefix::DeviceNS(_) => return path.to_path_buf(),
-    };
-    let mut ordinary = PathBuf::from(start);
-    ordinary.extend(components);
-    ordinary
 }
 
 /// Asks `program` from which folder it takes the hooks of the repository with the top folder `top_folder`, by every configuration file that counts there.
