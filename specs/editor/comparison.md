@@ -334,24 +334,45 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
 - **COMPARE-072** (CMP-4) — **A file of a commit** compares the version before with that of the commit (observed), inside
   the commit's details (GITHISTORY-050) or in a tab. For the first commit the left side does not exist. A merge is
   compared with its first parent, and the line above the texts says so (decision).
-- **COMPARE-073** (CMP-4) — **Two commits or two branches** open one tab, "Comparing A with B" (published). At its left
-  is the comparison of the chosen file, at first the topmost. At its right is a part headed "Comparing Branches" or
-  "Comparing Commits" with (published): "Base:" and "Compare:", each with the name and short id as a link to the commit,
-  its message in a box, author and date; then "Changes" with the number of files and their tree (GITCHANGES-045,
-  GITCHANGES-081, GITCHANGES-082). "Switch Branches", at the upper right, swaps the two (published for the link;
-  inferred for what it does).
+- **COMPARE-073** (CMP-4) — **Two commits or two branches** open one tab, "Comparing A with B" (published), where A is
+  Base and B is Compare. At its left is the comparison of the chosen file, at first the topmost. At its right is a part
+  headed "Comparing Branches" or "Comparing Commits" with (published): "Base:" and "Compare:", each with the name and
+  short id as a link to the commit, its message in a box, author and date; then "Changes" with the number of files and
+  their tree (GITCHANGES-045, GITCHANGES-081, GITCHANGES-082). "Switch Branches", at the upper right, swaps the two
+  (published for the link; inferred for what it does). In detail (decisions):
+  - Both texts are versions that Git keeps, so neither can be edited. A renamed file has its old path at the left and is
+    one row of the tree with the new one. A file that one side does not have is empty there, "(Does not exist)".
+  - A version that is no text is not shown as one: a sentence stands in place of the comparison.
+  - The same two compared again bring their tab to the front and read both ends anew. Without a difference the tab says
+    "Both have the same files.".
+  - What Git cannot do is said in the tab in place of the comparison, with what Git said. Closing the tab ends what Git
+    still reads for it.
+  - Two commits have no "Switch Branches", because the older one is always Base (COMPARE-074).
 - **COMPARE-074** (CMP-4) — **Which is which.** Base is the left side. For "Compare with Current Branch" the chosen
   branch is Base and the current one Compare (published: "BugFix with main"). For two commits the older one is Base,
-  whatever was clicked first (decision). The two ends are compared directly, not from where the branches parted
-  (inferred); so what only the base has shows as removed.
+  whatever was clicked first: the one from which the other comes, or else the one with the earlier committer date
+  (decision). Two commits are compared directly.
+  - **Two branches are compared from where they parted** at first (decision): the texts at the left are those of the
+    commit that both have in common, their merge base, so only what Compare changed shows, as in a pull request. When
+    there are several such commits, Git's choice counts.
+  - Below the two ends the part has the choice "Changes since the branches parted" and "Direct comparison". Direct, the
+    texts at the left are those of Base, and what only Base has shows as removed. What a person chooses is remembered
+    as the setting `comparison.branches-from-merge-base` (on at first) for the comparisons opened after that.
+  - Branches without a commit in common are compared directly, and the part says "These branches have no commit in
+    common.". The choice is disabled then.
+  - The state says which way it is and names the merge base (COMPARE-102). A command can name the way with its argument
+    `way` (`sinceParted`, `direct`); this, and what an agent chooses, holds for the tab and changes no setting.
 - **COMPARE-075** (CMP-4) — **Moving through the files** (decision). Up and Down in the tree choose a file, and its
   comparison follows without taking the keyboard; Enter goes into the text. The next file in the tree is read ahead.
   The tree, not the comparison, remembers which files were opened: their names are dimmed until the tab is closed.
+  While a file is being read, the one before it stays, so nothing flickers; when files are gone through quickly, those
+  passed over are not read.
 - **COMPARE-076** (CMP-4) — **Files in conflict** compare as GITCONFLICT-020 says, each side named "Current", "Incoming"
   or "Common" with its branch or commit. All are read-only (decision). Where a side deleted the file, COMPARE-064 holds.
 - **COMPARE-077** (CMP-4) — **A branch that moves** while compared: the tab keeps the commits it was opened with, and a
-  line offers "Compare the Newest" (decision), so a review does not change under the reader.
-
+  line offers "Compare the Newest" (decision), so a review does not change under the reader. The line stands above the
+  comparison, says which branch has moved, and goes away when the branch is back at its commit. A branch that is gone
+  counts as one that has not moved. Two commits never move.
 ### Parts of a file
 
 - **COMPARE-080** (CMP-5) — **Stage one difference.** Pointing at a difference in a comparison of the working file shows
@@ -401,7 +422,8 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
 
 - **COMPARE-090** (CMP-3; CMP-5 for the last) — **Kept from the comparison itself** (decision; the product keeps them
   too, observed for the mode): `comparison.view-mode` (`sideBySide`, `inline`, `leftOnly`, `rightOnly`; first value),
-  `comparison.ignore-trim-whitespace` (on), `comparison.synchronize-views` (on), `comparison.show-staging-controls` (on).
+  `comparison.ignore-trim-whitespace` (on), `comparison.synchronize-views` (on), `comparison.show-staging-controls` (on),
+  `comparison.branches-from-merge-base` (on; COMPARE-074).
   They have no row on a page of the options window.
 - **COMPARE-091** (CMP-3) — **Difference display mode** (OPTEDITOR-002; documented), `comparison.display-mode`:
   "Whole line" (`wholeLine`, the default) fills the width of the view; "Code contour" (`codeContour`) fills each line
@@ -437,8 +459,14 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   | `solution-explorer.compare-with` | asks for the other file | | CMP-3 |
   | `git.compare-with-unmodified` | `path`, `section` | | CMP-2, `section` CMP-4 |
   | `git.compare-with-previous` | `path`, `commit` | | CMP-4 |
-  | `git.compare-commits`, `git.compare-branches` | the two names | | CMP-4 |
-  | `git.compare-with-current-branch` | the branch | | CMP-4 |
+  | `git.compare-commits` | `commit`, `other-commit`: their ids | | CMP-4 |
+  | `git.compare-branches` | `branch`: Base; `with`: Compare, the current branch when left out; `way` (COMPARE-074) | | CMP-4 |
+  | `git.compare-with-current-branch` | `branch`: Base; `way` | | CMP-4 |
+  | `git.choose-compared-file` | `path`, below the top folder | | CMP-4 |
+  | `git.toggle-compared-folder` | `path`, below the top folder | | CMP-4 |
+  | `git.switch-compared-branches`, enabled for two branches | | | CMP-4 |
+  | `git.set-compared-way`, enabled for two branches with a commit in common | `way` | | CMP-4 |
+  | `git.compare-newest-commits`, enabled after a branch has moved | | | CMP-4 |
   | `git.compare-conflict` | `path`, `sides` (`currentAndIncoming`, `current`, `incoming`) | | CMP-4 |
   | `comparison.toggle-staging-controls` | | | CMP-5 |
   | `git.stage-difference`, `git.unstage-difference`, `git.undo-difference` | COMPARE-103 | | CMP-5 |
@@ -456,8 +484,12 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   `reason`, `size` in bytes and `date` in seconds since 1970, null when not known; it is null for a side with a text.
   `message` is then what the upper line says. What is not known is null: the encoding of a version without a text, and
   `differenceCount` before the texts were compared.
-- **COMPARE-102** (CMP-4) — **State `comparison.files`**, a long state for the tab of COMPARE-073: its list `files` with
-  path, old path and letter; both ends with name, commit, author, date and message; and the chosen file.
+- **COMPARE-102** (CMP-4) — **State `comparison.files`**, a long state for the tab of COMPARE-073, null when the active
+  tab is none: its list `files` with `path`, `oldPath` and `letter`; `fileCount` and `firstFile`; `kind` (`branches`,
+  `commits`); both ends, `base` and `compare`, with `name` (null for a commit), `commit`, `author`, `date` and
+  `message`; `way` (`sinceParted`, `direct`) and `mergeBase`; `chosenFile`; `isReading`, `problem`; `hasMoved`
+  (COMPARE-077); `stateNumber`, the same for parts that belong together. `comparison.active` tells the comparison of the
+  chosen file as in a tab of its own, with the commit as the version of each side.
 - **COMPARE-103** (CMP-5) — **The three commands for parts** take `path`, `index` of the difference, `leftVersion` and
   `rightVersion` as COMPARE-101 gave them, and, for lines only, `firstLine` and `lastLine` of the right text or
   `firstRemovedLine` and `lastRemovedLine` of the left one. Without arguments they take the difference with the caret.
@@ -467,6 +499,7 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   | Commands | For an agent |
   |---|---|
   | opening a comparison, moving in it, options; reading the states | harmless, within its folders (COMPARE-105) |
+  | the commands of COMPARE-073 to COMPARE-077 | harmless; a file is shown for it only within its folders |
   | `window.move-comparison-divider` | harmless, within its folders |
   | `solution-explorer.compare-with`, which opens a file picker | user only; an agent uses `comparison.compare-files` |
   | `git.stage-difference`, `git.unstage-difference` | as `git.stage` and `git.unstage`, with GITBASE-101 and GITBASE-102 |
@@ -500,10 +533,16 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
     else is looked at. Otherwise "disabled right now" would tell whether there are differences. Menus and toolbars show
     these commands to the agent as disabled, always.
   - Searching in a comparison stays closed to agents for now, and so do the words that a person searched for there.
+  - In `comparison.files` a file of which one path is closed to the agent is `{ "withheld": true }` at its place in the
+    list, and nothing else; it counts in `fileCount`. As `chosenFile` it is the same.
+  - A comparison of branches that an agent opens chooses the topmost file that it may read, or none.
+    `git.choose-compared-file` refuses any other with the sentence of the closed place, whether or not the file is in
+    the list.
 - **COMPARE-106** (CMP-4) — **Names of commits and branches** as arguments are looked up in the repository first, and what
   is not found, or begins with "-", is refused, so that no argument is taken for an option of Git. Reading a version
-  starts no program that the repository names, except as GITBASE-097 allows (decision).
-
+  starts no program that the repository names, except as GITBASE-097 allows (decision). A branch is one of this
+  repository or, when it has none of that name, one of the server; nothing else that Git can read as a commit counts. A
+  commit is named by at least four digits of its id, never by an expression such as `HEAD~1`.
 ### Speed
 
 - **COMPARE-110** (CMP-1, CMP-2) — **Budgets** (AGENTS.md rule 46; decision), each for two texts of 100,000 lines with
@@ -520,8 +559,7 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   | two texts of 100,000 lines without an equal line | 1,000 ms |
 - **COMPARE-111** (CMP-2) — Only the rows on the screen are drawn and colored; nothing on the UI thread grows with the
   length of the texts or the number of differences (AGENTS.md rule 24; decision). A list of 10,000 changed files in
-  COMPARE-073 opens as Git Changes does.
-
+  COMPARE-073 opens as Git Changes does: read, sorted and made into a tree in the background, and drawn row by row.
 ## Measurements
 
 Captures of the Dark theme at 100% display scaling, read pixel by pixel; "published" is a published screenshot of about
