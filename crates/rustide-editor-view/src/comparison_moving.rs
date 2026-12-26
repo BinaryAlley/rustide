@@ -63,7 +63,7 @@ impl ComparisonDocument {
     /// # Errors
     ///
     /// Returns that the differences are not known yet.
-    fn step(&self, direction: StepDirection, context: &mut Context<'_, Self>) -> Result<(), String> {
+    fn step(&mut self, direction: StepDirection, context: &mut Context<'_, Self>) -> Result<(), String> {
         let comparison = self.comparison(context).ok_or_else(not_compared)?;
         let found = match self.mode.only_side() {
             Some(side) => neighbor_alone(&comparison, side, self.caret_line(context), direction),
@@ -81,7 +81,7 @@ impl ComparisonDocument {
     /// # Errors
     ///
     /// Returns that there is none, or that the differences are not known yet.
-    fn go_to_difference(&self, index: usize, context: &mut Context<'_, Self>) -> Result<(), String> {
+    fn go_to_difference(&mut self, index: usize, context: &mut Context<'_, Self>) -> Result<(), String> {
         let comparison = self.comparison(context).ok_or_else(not_compared)?;
         let difference = comparison.difference(index).ok_or_else(|| format!("There is no difference with the number {index}; the first one is 0."))?;
         self.show_difference(&comparison, difference, context);
@@ -89,8 +89,8 @@ impl ComparisonDocument {
     }
 
     /// Puts the caret at the start of `difference`, in the side with the keyboard when it has lines there and otherwise in the other one, or where
-    /// it is in the text that is shown alone.
-    fn show_difference(&self, comparison: &TextComparison, difference: TextDifference, context: &mut Context<'_, Self>) {
+    /// it is in the text that is shown alone. The other side comes along, also while each scrolls by itself (COMPARE-043).
+    fn show_difference(&mut self, comparison: &TextComparison, difference: TextDifference, context: &mut Context<'_, Self>) {
         if let Some(side) = self.mode.only_side() {
             let place = PlaceToShow::CaretAboveRows(difference.rows.len());
             self.put_caret(side, TextPosition { line: stop_line(comparison, &difference, side), ..TextPosition::default() }, place, context);
@@ -107,6 +107,7 @@ impl ComparisonDocument {
         };
         let place = PlaceToShow::CaretAboveRows(difference.rows.len());
         self.put_caret(side, TextPosition { line: lines.start, ..TextPosition::default() }, place, context);
+        self.bring_together(side, context);
     }
 
     /// Moves the keyboard to the other side, to the row of the caret or the nearest one with text there.
@@ -246,7 +247,7 @@ pub(crate) const fn in_comparison(command: Command) -> Command {
 fn register(
     app: &mut App,
     command: Command,
-    run: impl Fn(&ComparisonDocument, &CommandArguments, &mut Context<'_, ComparisonDocument>) -> Result<(), String> + 'static,
+    run: impl Fn(&mut ComparisonDocument, &CommandArguments, &mut Context<'_, ComparisonDocument>) -> Result<(), String> + 'static,
 ) -> Result<(), CommandError> {
     let handler: CommandHandler = Rc::new(move |arguments, run_app| {
         let comparison = active_comparison(run_app)?;

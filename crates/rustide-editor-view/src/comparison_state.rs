@@ -49,6 +49,7 @@ impl ComparisonDocument {
             "message": self.failure(app).or_else(|| self.message(app)).map(|message| message.to_string()),
             "mode": self.mode.name(),
             "ignoresTrimWhitespace": self.options.ignores_white_space(),
+            "synchronizesViews": self.options.synchronizes_views,
             "keyboardSide": side_name(self.keyboard_side()),
             "left": self.side_state(ComparedSide::Left, app),
             "right": self.side_state(ComparedSide::Right, app),

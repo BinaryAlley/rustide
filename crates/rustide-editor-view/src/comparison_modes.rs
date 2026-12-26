@@ -133,7 +133,12 @@ impl ComparisonDocument {
                 self.editor(side).update(context, |_, editor_context| editor_context.notify());
             }
         }
-        self.options = ComparisonOptions::now(context);
+        let options = ComparisonOptions::now(context);
+        let is_joined_again = options.synchronizes_views && !self.options.synchronizes_views;
+        self.options = options;
+        if is_joined_again {
+            self.bring_together(self.keyboard_side(), context);
+        }
         self.compare(context);
         self.follow_mode(context);
     }

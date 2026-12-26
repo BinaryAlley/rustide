@@ -506,6 +506,7 @@ impl ComparisonDocument {
         self.scroll_together(ComparedSide::Right, context);
         if mem::take(&mut self.shows_first_difference) && is_untouched {
             self.show_first_difference(comparison, context);
+            self.bring_together(self.keyboard_side(), context);
         }
         context.notify();
     }
@@ -545,7 +546,7 @@ impl ComparisonDocument {
     }
 
     /// Brings the other editor to the rows, the columns and the zoom of the one on `side`, when that has moved since both were brought together
-    /// (COMPARE-042, COMPARE-044).
+    /// (COMPARE-042, COMPARE-044). While each side scrolls by itself, only the zoom goes along (COMPARE-043).
     fn scroll_together(&mut self, side: ComparedSide, context: &mut Context<'_, Self>) {
         // A text that is shown alone has rows of its own, which are not those of the other one.
         if self.is_left_text_new || self.mode.only_side().is_some() {
@@ -561,11 +562,20 @@ impl ComparisonDocument {
             return;
         }
         let (top, left, zoom) = moved;
+        // Each side scrolls by itself, unless both are to be brought together now.
+        let (seen_top, _, seen_zoom) = seen;
+        let is_apart = self.mode == ComparisonMode::SideBySide && !self.options.synchronizes_views && !seen_top.is_nan();
+        if is_apart && zoom == seen_zoom {
+            self.seen = SIDES.map(|each| view_of(self.editor(each), context));
+            return;
+        }
         self.editor(side.other()).clone().update(context, |view, editor_context| {
             if let Some(zoom) = zoom {
                 view.take_zoom(zoom, editor_context);
             }
-            view.scroll_to(top, left);
+            if !is_apart {
+                view.scroll_to(top, left);
+            }
             editor_context.notify();
         });
         // The other one stops at the end of its text while the differences are not known, which is no scrolling of its own.

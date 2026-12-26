@@ -1,6 +1,8 @@
 //! Integration tests for the options of a comparison (COMPARE-004, COMPARE-025, COMPARE-043, COMPARE-061, COMPARE-090, COMPARE-093).
 
+use gpui::Entity;
 use rustide_commands::CommandOutcome;
+use rustide_editor_view::ComparisonDocument;
 use rustide_text::ComparedSide;
 use rustide_user_interface::StateRegistry;
 use serde_json::Value;
@@ -12,6 +14,9 @@ use crate::{
 
 /// The command that switches whether white space at the ends of lines counts.
 const TOGGLE_IGNORE_TRIM_WHITESPACE: &str = "comparison.toggle-ignore-trim-whitespace";
+
+/// The command that switches whether both sides scroll together.
+const TOGGLE_SYNCHRONIZED_VIEWS: &str = "comparison.toggle-synchronized-views";
 
 /// Returns what the state of the active comparison says under `field`.
 fn told(fixture: &EditorFixture, field: &str) -> Value {
@@ -95,6 +100,77 @@ fn message_when_only_white_space_at_the_ends_of_lines_differs_should_say_so() {
     }
 }
 
+/// Returns how far the left and the right text are scrolled, in rows, and their zoom.
+fn seen(fixture: &EditorFixture, comparison: &Entity<ComparisonDocument>) -> [(f32, Option<u16>); 2] {
+    fixture.context.read(|app| comparison.read(app).scrolled(app)).map(|(top, _, zoom)| (top, zoom))
+}
+
+/// Covers COMPARE-043, COMPARE-044 and COMPARE-101: each side scrolls by itself, with one zoom, until both are brought together to the side with the keyboard.
+#[test]
+fn toggle_synchronized_views_when_run_should_let_each_side_scroll_by_itself() {
+    // Arrange
+    let mut fixture = EditorFixture::new().expect("the shell can be set up");
+    let lines = "line\n".repeat(300);
+    let comparison = compare(&fixture, &format!("old\n{lines}gone\n{lines}"), &format!("new\n{lines}{lines}")).expect("the comparison opens").1;
+    let window = open_main_window(&mut fixture, &comparison).expect("the window opens");
+    let scroll = |rows: usize| {
+        for _ in 0..rows {
+            assert_eq!(fixture.run("editor.scroll-line-down", &[]), CommandOutcome::Completed);
+        }
+        seen(&fixture, &comparison)
+    };
+    let together = scroll(20);
+
+    // Act
+    let outcome = fixture.run(TOGGLE_SYNCHRONIZED_VIEWS, &[]);
+
+    // Assert
+    assert_eq!(outcome, CommandOutcome::Completed);
+    assert_eq!(told(&fixture, "synchronizesViews"), false);
+    let [(left_before, _), (right_before, _)] = together;
+    assert!(left_before > 0.0 && left_before.to_bits() == right_before.to_bits());
+    let [(left, _), (right, _)] = scroll(50);
+    assert!(left.to_bits() == left_before.to_bits() && right > right_before, "only the side with the keyboard moved: {left} and {right}");
+    assert_eq!(fixture.run("editor.set-zoom", &[("percent", "120")]), CommandOutcome::Completed);
+    let [(_, left_zoom), (_, right_zoom)] = seen(&fixture, &comparison);
+    assert_eq!((left_zoom, right_zoom), (Some(120), Some(120)), "the zoom is one for both");
+
+    assert_eq!(fixture.run("comparison.next-difference", &[]), CommandOutcome::Completed);
+    window.run_until_parked();
+    let [(left_there, _), (right_there, _)] = seen(&fixture, &comparison);
+    assert!(left_there > left && left_there.to_bits() == right_there.to_bits(), "a step to a difference brings both there: {left_there} and {right_there}");
+
+    let apart = scroll(10);
+    assert_eq!(fixture.run(TOGGLE_SYNCHRONIZED_VIEWS, &[]), CommandOutcome::Completed);
+    let with_keyboard = match fixture.context.read(|app| comparison.read(app).keyboard_side()) {
+        ComparedSide::Left => apart[0],
+        ComparedSide::Right => apart[1],
+    };
+    assert_ne!(apart[0], apart[1]);
+    assert_eq!(seen(&fixture, &comparison), [with_keyboard; 2]);
+}
+
+/// Covers COMPARE-053: both texts in one editor are always scrolled as one.
+#[test]
+fn toggle_synchronized_views_when_both_texts_are_in_one_editor_should_change_nothing() {
+    // Arrange
+    let mut fixture = EditorFixture::new().expect("the shell can be set up");
+    let lines = "line\n".repeat(300);
+    let comparison = compare(&fixture, &format!("old\n{lines}"), &format!("new\n{lines}")).expect("the comparison opens").1;
+    let _window = open_main_window(&mut fixture, &comparison).expect("the window opens");
+    assert_eq!(fixture.run("comparison.show-inline", &[]), CommandOutcome::Completed);
+    assert_eq!(fixture.run(TOGGLE_SYNCHRONIZED_VIEWS, &[]), CommandOutcome::Completed);
+
+    // Act
+    let outcome = fixture.run("editor.scroll-line-down", &[]);
+
+    // Assert
+    assert_eq!(outcome, CommandOutcome::Completed);
+    let [left, right] = seen(&fixture, &comparison);
+    assert!(left.0 > 0.0);
+    assert_eq!(left, right);
+}
+
 /// Covers COMPARE-021: the options have keys.
 #[test]
 fn keys_when_pressed_in_a_comparison_should_switch_the_option() {
@@ -103,10 +179,12 @@ fn keys_when_pressed_in_a_comparison_should_switch_the_option() {
     let comparison = compare_three(&fixture).expect("the comparison opens");
     let mut window = open_main_window(&mut fixture, &comparison).expect("the window opens");
 
-    // Act
-    window.simulate_keystrokes("ctrl-\\ ctrl-space");
-    window.run_until_parked();
+    for (keys, option) in [("ctrl-\\ ctrl-space", "ignoresTrimWhitespace"), ("ctrl-\\ ctrl-down", "synchronizesViews")] {
+        // Act
+        window.simulate_keystrokes(keys);
+        window.run_until_parked();
 
-    // Assert
-    assert_eq!(told(&fixture, "ignoresTrimWhitespace"), false);
+        // Assert
+        assert_eq!(told(&fixture, option), false, "{option}");
+    }
 }
