@@ -19,6 +19,8 @@ pub(crate) struct MappedStretch {
     pub(crate) differences: Range<usize>,
     /// The number of its difference now, or that of the next one when it is empty.
     pub(crate) first_index: usize,
+    /// How many lines of the left text are in differences above it now.
+    pub(crate) removed_before: usize,
 }
 
 impl MappedStretch {
@@ -30,7 +32,7 @@ impl MappedStretch {
         changes.sort_by_key(|change| (change.compared.rows.start, change.compared.rows.end));
         let mut stretches: Vec<Self> = Vec::new();
         for change in joined(changes) {
-            stretches.push(Self::after(stretches.last(), change));
+            stretches.push(Self::after(found, stretches.last(), change));
         }
         stretches
     }
@@ -38,6 +40,12 @@ impl MappedStretch {
     /// Returns the number of the first difference below this stretch.
     pub(crate) fn next_index(&self) -> usize {
         self.first_index + usize::from(!self.current.rows.is_empty())
+    }
+
+    /// Returns how many lines of the left text are now in the differences above the one that was found as number `found_index`, below this stretch and above
+    /// the next.
+    pub(crate) fn removed_above(&self, found: &FoundDifferences, found_index: usize) -> usize {
+        self.removed_before + self.current.left.len() + (found.removed_before(found_index) - found.removed_before(self.differences.end))
     }
 
     /// Returns where `stretch`, which was found below this one and above the next, is now.
@@ -50,7 +58,7 @@ impl MappedStretch {
     }
 
     /// Creates the stretch for `change`, below `before`.
-    fn after(before: Option<&Self>, change: Change) -> Self {
+    fn after(found: &FoundDifferences, before: Option<&Self>, change: Change) -> Self {
         let Change { compared, differences, left, right } = change;
         let start = before.map_or_else(|| compared.clone(), |before| before.moved(&compared));
         let left_count = compared.left.len() + left.added - left.removed;
@@ -61,7 +69,8 @@ impl MappedStretch {
             rows: start.rows.start..start.rows.start + left_count.max(right_count),
         };
         let first_index = before.map_or(differences.start, |before| before.next_index() + (differences.start - before.differences.end));
-        Self { compared, current, differences, first_index }
+        let removed_before = before.map_or_else(|| found.removed_before(differences.start), |before| before.removed_above(found, differences.start));
+        Self { compared, current, differences, first_index, removed_before }
     }
 }
 

@@ -28,8 +28,8 @@ pub(crate) struct FoundDifferences {
     with_removed: Vec<usize>,
     /// The numbers of those that have lines of the right text, in order.
     with_added: Vec<usize>,
-    /// How many lines of the left text are in differences.
-    removed_count: usize,
+    /// For each difference, how many lines of the left text are in it and those above it.
+    removed_through: Vec<usize>,
     /// How many lines of the right text are in differences.
     added_count: usize,
     /// The marks of changed words in the left text, in order.
@@ -70,7 +70,12 @@ impl FoundDifferences {
             return None;
         }
         let row_count = comparison.rows().len();
-        let removed_count = differences.iter().map(|difference| difference.left.len()).sum();
+        let mut removed = 0;
+        let count_removed = |difference: &Stretch| {
+            removed += difference.left.len();
+            removed
+        };
+        let removed_through = differences.iter().map(count_removed).collect();
         let added_count = differences.iter().map(|difference| difference.right.len()).sum();
         let with_lines = |side: ComparedSide| {
             let numbered = differences.iter().enumerate();
@@ -78,7 +83,7 @@ impl FoundDifferences {
         };
         let (with_removed, with_added) = (with_lines(ComparedSide::Left), with_lines(ComparedSide::Right));
         let (left, right) = (left.clone(), right.clone());
-        Some(Self { left, right, differences, row_count, with_removed, with_added, removed_count, added_count, left_words, right_words, hidden_lines })
+        Some(Self { left, right, differences, row_count, with_removed, with_added, removed_through, added_count, left_words, right_words, hidden_lines })
     }
 
     /// Returns the text on `side`.
@@ -90,11 +95,16 @@ impl FoundDifferences {
     }
 
     /// Returns how many lines on `side` are in differences.
-    pub(crate) const fn changed_line_count(&self, side: ComparedSide) -> usize {
+    pub(crate) fn changed_line_count(&self, side: ComparedSide) -> usize {
         match side {
-            ComparedSide::Left => self.removed_count,
+            ComparedSide::Left => self.removed_before(self.differences.len()),
             ComparedSide::Right => self.added_count,
         }
+    }
+
+    /// Returns how many lines of the left text are in the differences above the one with the number `index`.
+    pub(crate) fn removed_before(&self, index: usize) -> usize {
+        index.checked_sub(1).and_then(|last| self.removed_through.get(last)).copied().unwrap_or_default()
     }
 
     /// Returns the number of the first difference from the number `index` on that has lines on `side`.

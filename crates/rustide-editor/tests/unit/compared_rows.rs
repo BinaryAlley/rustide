@@ -4,7 +4,7 @@ use std::sync::atomic::AtomicBool;
 
 use rustide_text::{ByteOffset, ComparedSide, LineEnding, TextComparison, TextEdit, TextSnapshot, TextVersion, WhiteSpaceAtEnds};
 
-use crate::{ComparedRows, DisplayRow, EditorModel, EditorSettings};
+use crate::{ComparedRows, DisplayRow, EditorModel, EditorSettings, RowArrangement, RowGap};
 
 /// Returns the model of `right`, whose rows are placed beside those of `left`.
 fn compared_model(left: &str, right: &str) -> EditorModel {
@@ -75,4 +75,36 @@ fn set_compared_rows_when_there_are_none_any_more_should_place_the_rows_by_thems
 
     // Assert
     assert_eq!(offsets(&model), [0.0]);
+}
+
+/// Covers COMPARE-053.
+#[test]
+fn place_of_when_the_rows_are_joined_should_leave_room_for_the_removed_lines_above_the_added_ones() {
+    // Arrange
+    let mut model = compared_model("a\nb\nc\nd", "a\nx\nd");
+    let rows = model.outlining().display_map().compared_rows().expect("the text is compared").clone();
+    let left = rows.clone().on_side(ComparedSide::Left).with_arrangement(RowArrangement::Joined);
+
+    // Act
+    model.set_compared_rows(Some(rows.with_arrangement(RowArrangement::Joined)));
+
+    // Assert
+    assert_eq!(offsets(&model), [0.0, 3.0, 4.0], "b and c are above x");
+    assert_eq!([0, 1, 2, 3].map(|line| left.place_of(DisplayRow::new(line))), [0, 1, 2, 4], "x is above d");
+}
+
+/// Covers COMPARE-054.
+#[test]
+fn place_of_when_a_text_is_alone_should_leave_no_room() {
+    // Arrange
+    let mut model = compared_model("a\nb\nc\nd", "a\nx\nd");
+    let rows = model.outlining().display_map().compared_rows().expect("the text is compared").clone();
+    let beside = rows.with_hints_beside([DisplayRow::new(1)].into()).with_gap_beside(Some(RowGap { row: DisplayRow::new(1), rows: 5 }));
+
+    // Act
+    model.set_compared_rows(Some(beside.with_arrangement(RowArrangement::Alone)));
+
+    // Assert
+    assert_eq!(offsets(&model), [0.0, 1.0, 2.0]);
+    assert!(model.outlining().display_map().filler_rows(0.0..9.0, 0.75).is_empty());
 }

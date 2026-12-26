@@ -90,6 +90,53 @@ impl TextComparison {
         Some(before.rows.end + (line.get() - before.lines(side).end))
     }
 
+    /// Returns how many rows there are when both texts are joined to one, in which each line that differs has a row of its own (COMPARE-053).
+    pub fn joined_row_count(&self) -> usize {
+        self.right.snapshot().line_count() + self.removed_before(self.difference_count())
+    }
+
+    /// Returns the row number `index` of the joined texts, or `None` past the last one. In a difference the lines of the left text come first.
+    pub fn joined_row(&self, index: usize) -> Option<ComparedRow> {
+        if index >= self.joined_row_count() {
+            return None;
+        }
+        let next = self.first_index_where(|number, stretch| stretch.right.end + self.removed_before(number) + stretch.left.len() > index);
+        let removed_before = self.removed_before(next);
+        if let Some((stretch, distance)) = self.stretch(next).and_then(|found| index.checked_sub(found.right.start + removed_before).map(|distance| (found, distance)))
+        {
+            return Some(match distance.checked_sub(stretch.left.len()) {
+                None => ComparedRow { left: Some(LineIndex::new(stretch.left.start + distance)), right: None, is_equal: false },
+                Some(added) => ComparedRow { left: None, right: Some(LineIndex::new(stretch.right.start + added)), is_equal: false },
+            });
+        }
+        let before = self.stretch_before(next);
+        let right = index - removed_before;
+        Some(ComparedRow { left: Some(LineIndex::new(before.left.end + (right - before.right.end))), right: Some(LineIndex::new(right)), is_equal: true })
+    }
+
+    /// Returns the row of the joined texts that `line` of the text on `side` is in, or `None` past its last line.
+    pub fn joined_row_of(&self, side: ComparedSide, line: LineIndex) -> Option<usize> {
+        if line.get() >= self.text(side).line_count() {
+            return None;
+        }
+        let next = self.first_difference_where(|stretch| stretch.lines(side).end > line.get());
+        let removed_before = self.removed_before(next);
+        if let Some(stretch) = self.stretch(next).filter(|stretch| stretch.lines(side).start <= line.get()) {
+            return Some(match side {
+                ComparedSide::Left => stretch.right.start + removed_before + (line.get() - stretch.left.start),
+                ComparedSide::Right => line.get() + removed_before + stretch.left.len(),
+            });
+        }
+        let before = self.stretch_before(next);
+        Some(before.right.end + (line.get() - before.lines(side).end) + removed_before)
+    }
+
+    /// Returns whether `line` of the text on `side` is in a difference.
+    pub fn is_changed(&self, side: ComparedSide, line: LineIndex) -> bool {
+        let next = self.first_difference_where(|stretch| stretch.lines(side).end > line.get());
+        self.stretch(next).is_some_and(|stretch| stretch.lines(side).start <= line.get())
+    }
+
     /// Returns how many differences there are.
     pub fn difference_count(&self) -> usize {
         let found_count = self.found.differences.len();
@@ -198,12 +245,27 @@ impl TextComparison {
 
     /// Returns the number of the first difference that `is_wanted` holds for, as it does for all after it, or how many there are.
     fn first_difference_where(&self, is_wanted: impl Fn(&Stretch) -> bool) -> usize {
+        self.first_index_where(|_, stretch| is_wanted(stretch))
+    }
+
+    /// Returns what [`Self::first_difference_where`] does, for a condition that is told the number of each difference too.
+    fn first_index_where(&self, is_wanted: impl Fn(usize, &Stretch) -> bool) -> usize {
         let (mut start, mut end) = (0, self.difference_count());
         while start < end {
             let middle = start.midpoint(end);
-            if self.stretch(middle).is_some_and(|stretch| is_wanted(&stretch)) { end = middle } else { start = middle + 1 }
+            if self.stretch(middle).is_some_and(|stretch| is_wanted(middle, &stretch)) { end = middle } else { start = middle + 1 }
         }
         start
+    }
+
+    /// Returns how many lines of the left text are in the differences above the one with the number `index`.
+    fn removed_before(&self, index: usize) -> usize {
+        let change_count = self.changes.partition_point(|change| change.first_index <= index);
+        let Some(change) = change_count.checked_sub(1).and_then(|last| self.changes.get(last)) else { return self.found.removed_before(index) };
+        match index.checked_sub(change.next_index()) {
+            Some(distance) => change.removed_above(&self.found, change.differences.end + distance),
+            None => change.removed_before,
+        }
     }
 }
 

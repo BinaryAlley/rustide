@@ -87,7 +87,7 @@ pub use caret_steps::{character_length_after, character_length_before, home_offs
 pub use classification_map::ClassificationMap;
 pub use classification_to_update::{ClassificationToUpdate, UpdatedClassification};
 pub use column_layout::ColumnLayout;
-pub use compared_rows::ComparedRows;
+pub use compared_rows::{ComparedRows, RowArrangement};
 pub use completion_history::CompletionHistory;
 pub use completion_matching::matched_parts;
 pub use completion_session::{

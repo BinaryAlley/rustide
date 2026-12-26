@@ -518,6 +518,35 @@ proptest! {
         prop_assert!(rows.iter().filter(is_other).count() <= edit_count.iter().sum::<usize>());
     }
 
+    /// Covers COMPARE-053: with one text above the other each line has a row of its own, the removed lines of a difference before the added ones.
+    #[test]
+    fn joined_row_when_given_any_edits_should_put_removed_lines_before_added_ones(
+        left in texts(), right in texts(), left_edits in edits(), right_edits in edits(),
+    ) {
+        // Arrange
+        let comparison = compare(&left, &right, WhiteSpaceAtEnds::Counted);
+        let (mut left_buffer, mut right_buffer) = (TextBuffer::new(&left), TextBuffer::new(&right));
+        apply_all(&mut left_buffer, &left_edits);
+        apply_all(&mut right_buffer, &right_edits);
+        let on_the_right = comparison.mapped(ComparedSide::Right, &right_buffer).expect("the buffer knows the version");
+        let mapped = on_the_right.mapped(ComparedSide::Left, &left_buffer).expect("the buffer knows the version");
+        let equal_rows = rows(&mapped).into_iter().filter(|row| row.is_equal).count();
+
+        // Act
+        let joined: Vec<ComparedRow> = (0..mapped.joined_row_count()).filter_map(|index| mapped.joined_row(index)).collect();
+
+        // Assert
+        prop_assert_eq!(mapped.joined_row(mapped.joined_row_count()), None);
+        prop_assert_eq!(joined.len(), equal_rows + mapped.changed_line_count(ComparedSide::Left) + mapped.changed_line_count(ComparedSide::Right));
+        for (index, row) in joined.iter().enumerate() {
+            prop_assert_eq!(row.is_equal, row.left.is_some() && row.right.is_some());
+            for (side, line) in [(ComparedSide::Left, row.left), (ComparedSide::Right, row.right)] {
+                prop_assert!(line.is_none_or(|line| mapped.joined_row_of(side, line) == Some(index)), "{:?} in {}", row, index);
+            }
+        }
+        prop_assert!(!joined.windows(2).any(|pair| pair[0].left.is_none() && pair[1].right.is_none()), "{:?}", joined);
+    }
+
     #[test]
     fn first_difference_with_lines_when_given_any_edits_should_be_the_first_that_has_some(
         left in texts(), right in texts(), left_edits in edits(), right_edits in edits(),

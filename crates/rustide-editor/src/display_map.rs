@@ -105,7 +105,7 @@ impl DisplayMap {
         let Some(compared) = &self.compared else { return Vec::new() };
         let mut found: Vec<Range<f32>> = Vec::new();
         let mut goes_on = false;
-        for place in self.compared_place_at(compared, offsets.start.max(0.0), hint_height).0..compared.comparison().row_count() {
+        for place in self.compared_place_at(compared, offsets.start.max(0.0), hint_height).0..compared.row_count() {
             let hints = self.hints_above_place(compared, place);
             let top = to_float(place.saturating_add(self.gap_rows_above_place(compared, place))) + to_float(hints) * hint_height;
             if top >= offsets.end {
