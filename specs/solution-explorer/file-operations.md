@@ -606,6 +606,12 @@ operations must look and work the same.
   may use" in the place of the target, and for an item that failed "an item outside the folders AI agents may use" with the reason "The
   item could not be added.", which the status bar says then too. The number, how far it is and the result can be read. The folders are
   those that the agent has when it reads. No permission opens it, and a person reads all of it.
+  - **The dialog** (decision, 2026-12-26). While a person has New Item open for such a folder, `solution-explorer.new-item`
+    has "a folder outside the folders AI agents may use" as `folder`, and null as `name` and `message`; whether Add is
+    enabled can be read. An agent's Add is refused with the sentence of MCPOPTIONS-059, before what is wrong with the name.
+  - **Refused at once** (decision, 2026-12-26). When a person's command to add an item or a reference (REFS-056) there is
+    refused before an operation begins, such as for a name given twice, the status bar tells an agent "The item could not
+    be added." or "The references could not be changed." instead of the reason.
 - **FILEOP-216** (stage 1) — After a list of items that failed or was stopped, what was made is in the tree, but is
   neither opened nor selected. While the New Item dialog is open, adding by name through a command is refused
   (decision, 2026-12-19).
