@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use rustide_platform::normalize_lexically;
 use rustide_text::TextSnapshot;
 use rustide_text_search::SearchedParts;
+use rustide_user_interface::LineFiles;
 
 use crate::path_key::PathKey;
 
@@ -30,10 +31,38 @@ pub(crate) enum TextSource {
     Document(TextSnapshot),
     /// The same, but only matches in these parts count. They are in this text, so it is searched as it was even when it was edited since.
     Part(TextSnapshot, SearchedParts),
+    /// From a tool window whose lines are about files, as it was when the search began. With `parts` only matches in those count.
+    ToolWindow {
+        /// The text.
+        text: TextSnapshot,
+        /// The parts, if only some of it is searched.
+        parts: Option<SearchedParts>,
+        /// The files that its lines are about.
+        files: LineFiles,
+    },
     /// From the disk.
     Disk,
     /// From nowhere, for this reason: the file counts as unread.
     Closed(String),
+}
+
+impl TextSource {
+    /// Returns the parts in which alone matches count, or `None` when they count everywhere.
+    pub(crate) const fn parts(&self) -> Option<&SearchedParts> {
+        match self {
+            Self::Part(_, parts) => Some(parts),
+            Self::ToolWindow { parts, .. } => parts.as_ref(),
+            Self::Document(_) | Self::Disk | Self::Closed(_) => None,
+        }
+    }
+
+    /// Returns the text when somebody showed it as the search began.
+    pub(crate) const fn shown_text(&self) -> Option<&TextSnapshot> {
+        match self {
+            Self::Document(text) | Self::Part(text, _) | Self::ToolWindow { text, .. } => Some(text),
+            Self::Disk | Self::Closed(_) => None,
+        }
+    }
 }
 
 impl FileToSearch {

@@ -1,7 +1,8 @@
 //! The [`SearchResult`] type.
 
-use std::ops::Range;
+use std::{ops::Range, path::PathBuf};
 
+use rustide_user_interface::LineFiles;
 use rustide_workspace::SourcePosition;
 
 use crate::line_cursor::LineCursor;
@@ -36,6 +37,8 @@ pub(crate) struct SearchResult {
     pub(crate) width: usize,
     /// The offset at which `text` begins in the text of the file.
     start: usize,
+    /// The file that the line is about, when it is one of a tool window that says so (OUTPUT-063).
+    pub(crate) file: Option<PathBuf>,
 }
 
 impl SearchResult {
@@ -57,6 +60,7 @@ impl SearchResult {
             is_cut: cut.is_some(),
             highlights: Vec::new(),
             start: line.start().saturating_add(trimmed_start).saturating_add(part.start),
+            file: None,
         };
         // A match that begins in the line break is shown too, as an empty one at the end of the line.
         result.highlights.push(result.highlight_of(found));
@@ -70,6 +74,11 @@ impl SearchResult {
         if !highlight.is_empty() || is_empty_inside {
             self.highlights.push(highlight);
         }
+    }
+
+    /// Takes from `files` the file that the line is about.
+    pub(crate) fn take_file(&mut self, files: &LineFiles) {
+        self.file = usize::try_from(self.position.line).ok().and_then(|number| files.file_of(number.checked_sub(1)?));
     }
 
     /// Returns the offset of the first match in the text of the file, as far as it is in the part that is shown.

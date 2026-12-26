@@ -413,7 +413,7 @@ impl ResultsWindow {
         let access = FileAccess::now(app);
         let row = |position: usize| {
             let state = row_state(set, (list.rows(), position), self.is_text)?;
-            Some(without_closed_text(state, &list.rows().row(position)?.content, &access))
+            Some(without_closed_text(state, &list.rows().row(position)?.content, (&access, app)))
         };
         let rows: Vec<Value> = in_view.filter_map(row).collect();
         json!({
@@ -500,10 +500,10 @@ fn select_only(key: ResultRowKey, app: &mut App) {
     tracing::debug!(%key, ?outcome, "Find Results");
 }
 
-/// Returns `state`, that of a row with `content`, without the text of its line when somebody with `access` is not told it (MCPOPTIONS-054).
-fn without_closed_text(mut state: Value, content: &ResultRowContent<'_>, access: &FileAccess) -> Value {
+/// Returns `state`, that of a row with `content`, without the text of its line when somebody with `access` is not told it (MCPOPTIONS-054, OUTPUT-063).
+fn without_closed_text(mut state: Value, content: &ResultRowContent<'_>, (access, app): (&FileAccess, &App)) -> Value {
     let withheld = match content {
-        ResultRowContent::Result { file, .. } => file.withheld_text(access),
+        ResultRowContent::Result { file, result, .. } => file.withheld_text(result, access, app),
         ResultRowContent::Search(_) | ResultRowContent::Group { .. } => None,
     };
     if let Some((fields, words)) = state.as_object_mut().zip(withheld) {

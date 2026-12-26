@@ -20,7 +20,7 @@ use rustide_workspace::SourcePosition;
 use crate::{
     edited_files::{EditedFile, EditedFiles},
     file_text::FileText,
-    file_to_search::{FileToSearch, TextSource},
+    file_to_search::FileToSearch,
     files_to_search::FilesToSearch,
     line_cursor::LineCursor,
     path_key::PathKey,
@@ -244,8 +244,7 @@ impl SharedStep {
             }
         };
         let CurrentText { text: FileText::Text(text), first_edit, .. } = current else { return None };
-        let parts = if let TextSource::Part(_, parts) = &file.source { Some(parts) } else { None };
-        let found = look.wanted.find(&text, (pattern, parts), &self.is_stopped)?;
+        let found = look.wanted.find(&text, (pattern, file.source.parts()), &self.is_stopped)?;
         let mut line = LineCursor::new(&text);
         line.advance_to(found.start);
         let start = line.position_of(found.start);

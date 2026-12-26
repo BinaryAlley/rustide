@@ -95,7 +95,7 @@ impl ResultSet {
     /// # Errors
     ///
     /// Returns that there is none, that the results are withheld from the agent that copies, or that one is in a file from a folder that is closed to agents
-    /// (MCPOPTIONS-054).
+    /// (MCPOPTIONS-054) or is a line of a tool window about such a file (OUTPUT-063).
     pub(crate) fn copy_selected(&self, app: &App) -> Result<(), String> {
         self.check_reading(app)?;
         let rows = self.results.rows();
@@ -105,9 +105,12 @@ impl ResultSet {
         positions.sort_unstable();
         let access = FileAccess::now(app);
         if !access.is_unrestricted() {
-            let files = positions.iter().filter_map(|(_, position)| Some(self.results.at(*position)?.file)).filter(|file| !file.is_of_tool_window());
-            for file in files {
-                access.check_not_closed(&file.path, Some(&file.destination))?;
+            for listed in positions.iter().filter_map(|(_, position)| self.results.at(*position)) {
+                if listed.file.is_of_tool_window() {
+                    listed.file.withheld_text(listed.result, &access, app).map_or(Ok(()), Err)?;
+                } else {
+                    access.check_not_closed(&listed.file.path, Some(&listed.file.destination))?;
+                }
             }
         }
         let line = |(_, position)| {

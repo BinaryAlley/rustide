@@ -6,7 +6,7 @@ use gpui::{AppContext as _, Context, Entity, Window};
 use rustide_editor::{TextMarks, text_columns};
 use rustide_text::{Bias, ByteOffset, TextSnapshot, TextVersion};
 use rustide_user_interface::{
-    CornerBox, CoveredCorner, MarkedText, OutputPlace, OutputReading, OutputScroll, OutputViewport, ScrollPlace, Span, TextMarkKind, TextSurface,
+    CornerBox, CoveredCorner, LineFiles, MarkedText, OutputPlace, OutputReading, OutputScroll, OutputViewport, ScrollPlace, Span, TextMarkKind, TextSurface,
     TextSurfaceFocus, TypingReceiver, drop_in_background, first_beside_corner, first_to_show, to_count, to_float,
 };
 use rustide_workspace::{OUTPUT_TAB_SIZE, OutputSnapshot};
@@ -113,6 +113,12 @@ impl OutputWindow {
     /// Returns the text that features search, or `None` while it is that of another output than the chosen one, or from before that was emptied.
     fn current_text(&self) -> Option<&SearchableText> {
         self.searchable.as_ref().filter(|text| text.output().is_some() && text.output() == self.chosen && self.reading.is_of(text.lines()))
+    }
+
+    /// Returns which files the messages in the lines of the text that features search are about, or `None` while there is no such text (OUTPUT-063).
+    pub(crate) fn line_files(&self) -> Option<LineFiles> {
+        let lines = self.current_text()?.lines().clone();
+        Some(LineFiles::new(move |index| Some(lines.line(index)?.message?.place.as_ref()?.path.clone())))
     }
 
     /// Returns where `place` is in the text that features search, with what finds the place in its lines.

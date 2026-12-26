@@ -47,10 +47,7 @@ impl SelectedMatch {
         let edit = new_text.for_pattern(&pattern).edit_at(&text.to_text(), &pattern, &start.selection)?;
         access.prepare();
         files.check(&access).and_then(|()| access.follow(&path).map(drop)).ok()?;
-        let has_selection = |source: &TextSource| match source {
-            TextSource::Part(_, parts) => parts.contains(&edit.range),
-            TextSource::Document(_) | TextSource::Disk | TextSource::Closed(_) => true,
-        };
+        let has_selection = |source: &TextSource| source.parts().is_none_or(|parts| parts.contains(&edit.range));
         let is_searched = files.into_ordered(&Arc::default()).any(|file| file.key == start.key && has_selection(&file.source));
         is_searched.then_some(edit)
     }

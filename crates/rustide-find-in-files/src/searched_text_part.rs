@@ -133,9 +133,11 @@ impl SearchedTextPart {
     /// Returns that the text is gone.
     pub(crate) fn to_search(&self, app: &App) -> Result<FileToSearch, String> {
         let Self { owner, text, parts, .. } = self.moved(app)?;
-        let source = match parts {
-            Some(searched) => TextSource::Part(text, searched),
-            None => TextSource::Document(text),
+        let files = self.tool_window().and_then(|id| ToolWindowText::of_tool_window(app, id)?.files(app));
+        let source = match (files, parts) {
+            (Some(files), parts) => TextSource::ToolWindow { text, parts, files },
+            (None, Some(searched)) => TextSource::Part(text, searched),
+            (None, None) => TextSource::Document(text),
         };
         Ok(match owner {
             TextOwner::Document(path) => FileToSearch::new(&path, source),

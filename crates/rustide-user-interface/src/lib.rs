@@ -134,6 +134,7 @@ mod indicator_margin;
 mod key_bindings;
 mod language_host;
 mod language_knowledge;
+mod line_files;
 mod line_selection;
 mod list_cell;
 mod list_column;
@@ -485,6 +486,7 @@ pub use indicator_margin::{IndicatorMargin, MarginBox, MarginBoxLines, MarginMen
 pub use key_bindings::{RunCommandAction, install_key_bindings};
 pub use language_host::LanguageHost;
 pub use language_knowledge::LanguageKnowledge;
+pub use line_files::LineFiles;
 pub use line_selection::{LinePlace, LineSelection};
 pub use list_cell::ListCell;
 pub use list_column::{ColumnWidth, ListColumn};

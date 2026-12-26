@@ -2,11 +2,12 @@
 //!
 //! [`TextSurface`]: rustide_user_interface::TextSurface
 
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, path::PathBuf, rc::Rc};
 
 use gpui::{AppContext as _, Focusable as _, Modifiers};
 use rustide_text::{Bias, ByteOffset};
-use rustide_user_interface::{ScrollPlace, TextSurfaceFocus, TextSurfaceHandle, TypingReceiver};
+use rustide_user_interface::{LineFiles, ScrollPlace, TextSurfaceFocus, TextSurfaceHandle, ToolWindowText, TypingReceiver};
+use rustide_workspace::{FilePlace, OutputEntry, OutputMessage, Severity};
 use serde_json::json;
 
 use crate::{
@@ -460,4 +461,29 @@ fn visible_range_when_scrolled_should_be_that_of_the_lines_drawn() {
     let (first, last) = (drawn.first().copied().unwrap_or_default(), drawn.last().copied().unwrap_or_default());
     assert!(first == 100 && last > first, "drawn: {drawn:?}");
     assert_eq!(visible, Some(shell.line(first).start..shell.line(last).end));
+}
+
+/// Covers OUTPUT-063: the window says which files the messages in the lines of the searched text are about, for that text also when more is written later. A
+/// line without a place, and one that is not there, are about none.
+#[test]
+fn files_when_lines_are_messages_should_name_the_files_of_the_text_at_that_moment() {
+    // Arrange
+    let message = |name: &str| {
+        let place = FilePlace { path: PathBuf::from(name), line: 1, column: None };
+        OutputEntry { message: Some(OutputMessage { severity: Severity::Error, place: Some(place) }), ..plain(name) }
+    };
+    let (shell, output) = SurfaceShell::with_lines([plain("begun"), message("a.cs")]).expect("the shell can be set up");
+    let files_now = || shell.read(|_, app| ToolWindowText::all(app).find_map(|(_, text)| text.files(app)));
+
+    // Act
+    let before = files_now().expect("the lines have files");
+    output.append([message("b.cs")]);
+    shell.shell.settle();
+    let after = files_now().expect("the lines have files");
+
+    // Assert
+    let named = |files: &LineFiles| [0, 1, 2, 3].map(|index| files.file_of(index));
+    let [first, second] = ["a.cs", "b.cs"].map(|name| Some(PathBuf::from(name)));
+    assert_eq!(named(&before), [None, first.clone(), None, None]);
+    assert_eq!(named(&after), [None, first, second, None]);
 }

@@ -2,6 +2,7 @@
 
 use std::{path::PathBuf, sync::atomic::AtomicBool};
 
+use gpui::App;
 use regex::Regex;
 use rustide_platform::PathDestination;
 use rustide_user_interface::FileAccess;
@@ -14,6 +15,7 @@ use crate::{
     path_key::PathKey,
     replaced_files::UnwrittenFile,
     search_access::SearchAccess,
+    search_result::SearchResult,
 };
 
 /// What a search found out about one file.
@@ -73,10 +75,14 @@ impl FoundFile {
         self.path.as_os_str().is_empty()
     }
 
-    /// Returns why somebody with `access` is not told the text of the lines that were found: the file is in a folder that is closed to agents
-    /// (MCPOPTIONS-054). `None` means that they are told.
-    pub(crate) fn withheld_text(&self, access: &FileAccess) -> Option<String> {
-        if self.is_of_tool_window() { None } else { access.check_text(&self.path, Some(&self.destination)).err() }
+    /// Returns why somebody with `access` is not told the text of the line of `result`, which was found here: the file is in a folder that is closed to agents
+    /// (MCPOPTIONS-054), or the line of a tool window is about such a file (OUTPUT-063). `None` means that they are told.
+    pub(crate) fn withheld_text(&self, result: &SearchResult, access: &FileAccess, app: &App) -> Option<String> {
+        if self.is_of_tool_window() {
+            access.check_listed_text(app, result.file.as_deref()?).err()
+        } else {
+            access.check_text(&self.path, Some(&self.destination)).err()
+        }
     }
 
     /// Returns the name of the file without its folder, or the whole path when it does not end in a name.
@@ -112,10 +118,14 @@ impl SearchedFile {
             FileText::Binary => return Some(Self::LeftOut),
             FileText::Unread(reason) => return Some(Self::Unread(UnreadFile { path: file.path, reason })),
         };
-        let lines = match &file.source {
-            TextSource::Part(_, parts) => MatchingLines::find_within(&text, (pattern, parts), should_keep_results, is_stopped)?,
-            TextSource::Document(_) | TextSource::Disk | TextSource::Closed(_) => MatchingLines::find(&text, pattern, should_keep_results, is_stopped)?,
+        let mut lines = if let Some(parts) = file.source.parts() {
+            MatchingLines::find_within(&text, (pattern, parts), should_keep_results, is_stopped)?
+        } else {
+            MatchingLines::find(&text, pattern, should_keep_results, is_stopped)?
         };
+        if let TextSource::ToolWindow { files, .. } = &file.source {
+            lines.results.iter_mut().for_each(|result| result.take_file(files));
+        }
         let matching_line_count = lines.count;
         let found = (!lines.results.is_empty()).then(|| {
             let destination = destination.unwrap_or_else(|| PathDestination::of(&file.path));
@@ -167,7 +177,7 @@ pub(crate) fn text_of(file: &FileToSearch, access: &SearchAccess, edited_files: 
         return unread(reason.clone());
     }
     // What a tool window shows is in no file, and whether it may be read was asked when the search was planned.
-    if let (true, TextSource::Document(text) | TextSource::Part(text, _)) = (file.is_of_tool_window(), &file.source) {
+    if let (true, Some(text)) = (file.is_of_tool_window(), file.source.shown_text()) {
         return CurrentText { text: FileText::Text(text.to_text()), first_edit: None, destination: Some(PathDestination::by_name(&file.path)) };
     }
     let destination = match access.follow(&file.path) {
@@ -184,7 +194,7 @@ pub(crate) fn text_of(file: &FileToSearch, access: &SearchAccess, edited_files: 
         let in_the_editor = match (&edited, &file.source) {
             (Some(known), _) => known.text.as_ref(),
             (None, TextSource::Document(text)) => Some(text),
-            (None, TextSource::Disk | TextSource::Part(..) | TextSource::Closed(_)) => None,
+            (None, TextSource::Disk | TextSource::Part(..) | TextSource::ToolWindow { .. } | TextSource::Closed(_)) => None,
         };
         if let Some(text) = in_the_editor {
             return CurrentText { text: FileText::Text(text.to_text()), first_edit, destination };

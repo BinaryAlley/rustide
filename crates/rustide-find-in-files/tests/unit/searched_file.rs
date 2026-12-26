@@ -11,7 +11,7 @@ use regex::Regex;
 use rustide_commands::CommandOrigin;
 use rustide_text::{TextSnapshot, TextVersion};
 use rustide_text_search::SearchedParts;
-use rustide_user_interface::{CommandDispatcher, FileAccess};
+use rustide_user_interface::{ClosedFolder, ClosedFolders, CommandDispatcher, FileAccess, LineFiles};
 use tempfile::TempDir;
 
 use crate::{
@@ -100,6 +100,43 @@ fn search_when_the_file_was_edited_meanwhile_should_search_its_text_of_now() {
             let found = searched.as_ref().and_then(SearchedFile::found).expect("the text is found");
             assert_eq!(found.lines.results.iter().map(|result| result.position.line).collect::<Vec<_>>(), [expected_line], "{edited:?}");
             assert_eq!(found.first_edit, Some(7), "{edited:?}");
+        }
+    }
+}
+
+/// Covers OUTPUT-063 with FINDFILES-064: each result in a tool window whose lines are about files keeps the file of its line, in all of the text and in parts
+/// of it. The text of a line about a file in a folder that is closed is withheld from an agent, and told to a person.
+#[test]
+fn search_when_the_lines_of_a_tool_window_are_about_files_should_withhold_those_about_closed_ones() {
+    // Arrange
+    let context = TestAppContext::single();
+    let folder = TempDir::new().expect("a temporary folder can be created");
+    let paths = ["closed/Cart.cs", "Open.cs"].map(|name| folder.path().join(name));
+    context.update(|app| ClosedFolders::close(app, ClosedFolder::new(folder.path().join("closed"), "The folder is closed.")));
+    let pattern = Regex::new("Total").expect("the expression is valid");
+    let text = TextSnapshot::new("Total\nTotal\nTotal", TextVersion::default());
+    let from_the_second_line: SearchedParts = "6-17".parse().expect("the part is valid");
+
+    for (parts, expected) in [(None, vec![Some(0), Some(1), None]), (Some(from_the_second_line), vec![Some(1), None])] {
+        let known = paths.clone();
+        let files = LineFiles::new(move |index| known.get(index).cloned());
+        let source = TextSource::ToolWindow { text: text.clone(), parts, files };
+        let file = FileToSearch { key: PathKey::new(Path::new("Build")), path: PathBuf::new(), source };
+
+        // Act
+        let searched = SearchedFile::search(file, &pattern, (&access_of(CommandOrigin::User), &EditedFiles::default()), true, &AtomicBool::new(false));
+
+        // Assert
+        let found = searched.as_ref().and_then(SearchedFile::found).expect("the text is found");
+        let named: Vec<Option<PathBuf>> = found.lines.results.iter().map(|result| result.file.clone()).collect();
+        assert_eq!(named, expected.iter().map(|index| index.and_then(|known| paths.get(known).cloned())).collect::<Vec<_>>());
+        for origin in [CommandOrigin::User, CommandOrigin::Agent(None)] {
+            let withheld: Vec<bool> = context.read(|app| {
+                let access = FileAccess::of(app, origin);
+                found.lines.results.iter().map(|result| found.withheld_text(result, &access, app).is_some()).collect()
+            });
+            let is_agent = matches!(origin, CommandOrigin::Agent(_));
+            assert_eq!(withheld, expected.iter().map(|index| is_agent && *index == Some(0)).collect::<Vec<_>>(), "{origin:?}");
         }
     }
 }

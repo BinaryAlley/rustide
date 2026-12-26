@@ -118,12 +118,13 @@ impl OutputWindow {
     pub fn register_tool_window(window: &Entity<Self>, docking: &Entity<DockingService>, app: &mut App) -> Result<(), RegistrationError> {
         let entry = ToolWindowEntry::new("Output", window, app);
         let service = window.read(app).service.clone();
-        let asked = service.clone();
+        let (asked, read) = (service.clone(), window.downgrade());
         let text = ToolWindowText::new(TextSurfaceHandle::new(window), move |reader_app| service.read(reader_app).chosen_name().map(SharedString::new_static))
             .with_permission(move |item, reader_app| {
                 let outputs = asked.read(reader_app);
                 outputs.permission_of(item.map_or_else(|| outputs.chosen_name(), output_of_item)?)
-            });
+            })
+            .with_files(move |reader_app| read.upgrade()?.read(reader_app).line_files());
         let registered = tool_window(entry, PLACE).with_navigation(navigation(window)).with_edit_commands(EDIT_COMMANDS).with_text(text);
         register_tool_window(app, docking, OUTPUT_WINDOW, registered, show_command())?;
         Ok(())

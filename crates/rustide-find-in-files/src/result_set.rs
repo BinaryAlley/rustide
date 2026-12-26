@@ -541,8 +541,8 @@ impl ResultSet {
         Some((results.places_to_move(edited, edits), first_edit))
     }
 
-    /// Returns the state of the results with those of `part` (FINDFILES-062). Of a line in a file from a closed folder an agent is told only the place
-    /// (MCPOPTIONS-054).
+    /// Returns the state of the results with those of `part` (FINDFILES-062). Of a line in a file from a closed folder, or in a tool window about such a file,
+    /// an agent is told only the place (MCPOPTIONS-054, OUTPUT-063).
     pub(crate) fn state(&self, part: StatePart, app: &App) -> Value {
         let mut state = self.results.to_json(part, &self.edits, &self.selection);
         if let Some(fields) = state.as_object_mut() {
@@ -550,7 +550,7 @@ impl ResultSet {
             if !access.is_unrestricted() {
                 let results = fields.get_mut("results").and_then(Value::as_array_mut);
                 for (position, result) in (part.start()..).zip(results.into_iter().flatten()) {
-                    let withheld = self.results.at(position).and_then(|listed| listed.file.withheld_text(&access));
+                    let withheld = self.results.at(position).and_then(|listed| listed.file.withheld_text(listed.result, &access, app));
                     if let Some((told, words)) = result.as_object_mut().zip(withheld) {
                         told.insert("text".to_owned(), Value::Null);
                         told.insert("highlights".to_owned(), Value::Null);
