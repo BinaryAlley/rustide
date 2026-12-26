@@ -232,7 +232,8 @@ image pixels from the pane's left and top border in the main capture, a pane 448
 - **GITCHANGES-054** (stage 1) — **Default action.** A double click on a file shows a comparison with its unmodified
   version, as a preview (observed). It opens the file in the editor instead when the menu row that chooses between the
   two says so (GITCHANGES-080), and when there are no two versions to compare: the file is new or in conflict
-  (GITCONFLICT-012) (decision). A deleted file cannot be opened: the message bar then says
+  (GITCONFLICT-012) (decision). That file opens as a preview too (DOCWELL-052), while the row Open of the context menu
+  gives it an ordinary tab (decision). A deleted file cannot be opened: the message bar then says
   that the file is deleted (decision). A double click on a folder expands or collapses it (inferred).
 - **GITCHANGES-055** (stage 1) — What is expanded and the scroll position stay when the state is read again
   (GITBASE-015). When a staged or unstaged file leaves its section, the selection goes to the row after it, so that

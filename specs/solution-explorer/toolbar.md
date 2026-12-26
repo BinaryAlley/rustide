@@ -79,8 +79,13 @@ does not include.
   milestone 1 there is no editor; the button is shown and marked unsupported.
 - **SETOOL-013** — **Properties** (Alt+Enter) shows the selected node's properties. In milestone 1 it is shown and
   marked unsupported.
-- **SETOOL-014** — **Preview Selected Items** opens the selected file in a preview tab. In milestone 1 it is shown and
-  marked unsupported.
+- **SETOOL-014** — **Preview Selected Items** switches the setting `solution-explorer.preview-selected-files` (OPTENV-014),
+  off by default, and looks pressed while it is on (decision). While it is on, selecting a file in the tree, by a click or
+  with the arrow keys, shows it in the preview tab (DOCWELL-050), and the focus stays in the tree. Switching it on shows
+  the file that is selected (decision). Opening a file as before, such as by a double click, gives it an ordinary tab. That a
+  click with Alt selects without showing, as the product's option says, is not built yet. For an agent the command
+  `solution-explorer.select-node` does the same as a click. The setting `document-well.open-new-files-as-preview`
+  goes before it: while that is off, selecting shows nothing (the product's option depends on that one).
 
 ### Back, Forward and Home
 

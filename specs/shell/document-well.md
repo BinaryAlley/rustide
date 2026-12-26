@@ -466,14 +466,42 @@ drop-downs".
   and, while a list is open, `list`: `{ box, highlighted, firstVisibleRow, items }`, where each item is
   `{ text, kind, accessibility, icon }` in the list's order (DOCWELL-046).
 
-### Preview tab (later)
+### Preview tab
 
 - **DOCWELL-023** — A document can be opened as a preview: its tab appears on the right side of the tab strip, and it
-  becomes an ordinary open document when it is edited or opened explicitly (public documentation). Its look is open
-  (question 9). The multi-row capture shows, alone at the right end of the last row just before the tab list button,
-  a tab with an inactive tab's stripe and fill, a brighter label and two light gray glyph buttons (a small box with a
-  raised corner, then a close cross); that this is a preview tab and the first glyph its keep-open button is inferred
-  (question 12).
+  becomes an ordinary open document when it is edited or opened explicitly (public documentation). The tab stands alone
+  at the right end of the last row, just before the tab list button, and always shows; the other tabs get the room that
+  it leaves (observed, answers 9 and 12). In tab order it is the last one (decision). It looks like any other tab, active
+  or not, with one difference: in the place of the pin it has the glyph of Keep Tab Open, a small box with a raised
+  corner, before the close cross (observed). Both glyphs always show, unlike those of other tabs
+  (DOCWELL-010), since the first one tells that the tab is a preview (captures, answers 9 and 12; that it is so at any
+  time is a decision).
+- **DOCWELL-050** — **One preview.** The well has one preview tab at most (observed, [go-to-definition.md](../editor/go-to-definition.md),
+  answer 3). Opening another document as a preview takes its place: the document that was there closes, as if by its
+  close button. Opening something as a preview that is open already goes to its tab, which stays what it is (decision).
+- **DOCWELL-051** — **Keeping it.** The preview becomes an ordinary tab, at the place of a new one (DOCWELL-004;
+  observed), and stays active if it was:
+  - by **Keep Tab Open** (`window.keep-tab-open`, Ctrl+Alt+Home), whose glyph has the tooltip "Keep Tab Open
+    (Ctrl+Alt+Home)" (observed). Without a `path` it keeps the preview, active or not; it is disabled while there is
+    none, and does nothing to a tab that is an ordinary one (decision);
+  - by a double click on its tab (decision);
+  - when its text, or that of the document it shows beside something else, as a comparison does, is changed. A document
+    with unsaved changes is never a preview: one that has them when it is opened gets an ordinary tab at once (decision);
+  - when it is opened as an ordinary document, such as by a double click in the Solution Explorer or File > Open;
+  - when its tab is pinned or moved to another place by a command (decision). It cannot be dragged along the strip
+    (decision).
+- **DOCWELL-052** — **What opens as a preview**: a comparison (COMPARE-013); a file that the default action of Git
+  Changes opens (GITCHANGES-054); a file that going to a symbol opens (GODEF-002; observed); a file that is shown while
+  the focus stays in a list of results (FINDFILES-034, FINDREF-013; observed); and the selected file of the Solution
+  Explorer (SETOOL-014). All else opens an ordinary tab.
+- **DOCWELL-053** — **Settings** (OPTENV-014). `document-well.open-new-files-as-preview`, on by default: when it is off,
+  whatever opens as a preview gets an ordinary tab, and a preview that is there stays one.
+  `document-well.preview-files-in-find-results`, on by default: whether the files of a list of results do. Both count
+  from the next document on.
+- **DOCWELL-054** — **In all else it is a tab like the others**: closing, saving, the order of use, navigating backward
+  and the tab list. What is remembered of a solution leaves it out, so it does not come back after a restart (decision).
+- **DOCWELL-055** — **Automation.** Each document in `shell.documents` has `isPreview`. `file.open-file` takes `preview`,
+  true or false (the default), which opens the file as a preview.
 
 ## Measurements
 
