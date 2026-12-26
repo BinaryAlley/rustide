@@ -48,9 +48,9 @@ struct ForeignCarets {
 }
 
 impl EditorView {
-    /// Opens `text`, a version of the file at `path`, as the left text of a comparison.
-    pub(crate) fn open_compared_text(path: PathBuf, text: TextFile, keyboard: KeyboardSide, app: &mut App) -> Entity<Self> {
-        let embedding = Embedding::compared(ComparedRole::new(ComparedSide::Left, keyboard), FileAccess::now(app));
+    /// Opens `text`, a version of the file at `path` that no document has, as the text of a comparison that has `role`.
+    pub(crate) fn open_compared_text(path: PathBuf, text: TextFile, role: ComparedRole, app: &mut App) -> Entity<Self> {
+        let embedding = Embedding::compared(role, FileAccess::now(app));
         Self::open_as(path, embedding, TextSource::Given(text), app)
     }
 
@@ -92,7 +92,8 @@ impl EditorView {
         context: &mut Context<'_, Self>,
         change: impl FnOnce(&mut Self, &mut Context<'_, Self>) -> Result<(), String>,
     ) -> Result<(), String> {
-        let document = self.embedding.followed_editor().ok_or_else(|| "The document of this comparison is not open yet.".to_owned())?;
+        let document =
+            self.embedding.followed_editor().ok_or_else(|| "The text at the right cannot be changed now, because its file is not open.".to_owned())?;
         // It may have changed since this editor heard of it last.
         self.follow_source_change(&document, context);
         let have_moved = {

@@ -646,3 +646,121 @@ fn next_difference_when_an_agent_asks_should_move_nothing() {
     assert!(outcomes.iter().all(|outcome| *outcome != CommandOutcome::Completed), "{outcomes:?}");
     assert_eq!(place(&fixture, &comparison), before);
 }
+
+/// Covers COMPARE-061: texts that are equal but for their line endings say so, and those that are equal in that too say nothing.
+#[test]
+fn message_when_only_the_line_endings_differ_should_name_them() {
+    for (earlier, expected) in
+        [("one\r\ntwo\r\n", Some("The texts are the same. Only the line endings differ: CRLF and LF.")), ("one\ntwo\n", None), ("one\r\nother\r\n", None)]
+    {
+        // Arrange
+        let mut fixture = EditorFixture::new().expect("the shell can be set up");
+        let (_, comparison) = compare(&fixture, earlier, "one\ntwo\n").expect("the comparison opens");
+
+        // Act
+        let message = fixture.context.read(|app| comparison.read(app).message(app));
+
+        // Assert
+        let mut window = fixture.open_window();
+        assert_eq!(message.as_deref(), expected, "case: {earlier:?}");
+        assert_eq!(window.debug_bounds("comparison-message").is_some(), expected.is_some(), "case: {earlier:?}");
+    }
+}
+
+/// Covers COMPARE-064: a file that is new has an empty text at its left, and all its lines are added.
+#[test]
+fn open_when_there_is_no_earlier_version_should_show_all_lines_as_added() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+
+    // Act
+    let (_, comparison) = compare(&fixture, "", "one\n\ntwo\n").expect("the comparison opens");
+
+    // Assert
+    let counts = fixture.context.read(|app| {
+        let compared = comparison.read(app).editor(ComparedSide::Right).read(app).model()?.outlining().display_map().compared_rows()?.comparison().clone();
+        Some((compared.changed_line_count(ComparedSide::Left), compared.changed_line_count(ComparedSide::Right)))
+    });
+    assert_eq!(counts, Some((0, 3)), "no removed line, and every line of the file added");
+}
+
+/// Covers COMPARE-064: a deleted file has an empty text at the right that cannot be edited, and no file is written or opened for it.
+#[test]
+fn open_deleted_when_the_file_is_gone_should_show_all_lines_as_removed() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    let file = fixture.file("Gone.cs", "").expect("the file can be written");
+    fs::remove_file(&file).expect("the file is there");
+
+    // Act
+    let opened = fixture.context.update(|app| comparison_of(file.clone(), "one\ntwo\n").open_deleted("the last commit", app).map(drop));
+
+    // Assert
+    fixture.wait_for_structure();
+    let comparison = active_comparison(&fixture).expect("the comparison is active");
+    fixture.context.update(|app| comparison.update(app, |view, context| view.editor(ComparedSide::Right).focus_handle(context)));
+    fixture.run("comparison.switch-side", &[]);
+    let typed = fixture.run("editor.insert-text", &[("text", "new")]);
+    assert_eq!(opened, Ok(()));
+    assert_eq!(keyboard_side(&fixture, &comparison), ComparedSide::Right);
+    assert_eq!(side(&fixture, &comparison, ComparedSide::Right).map(|(text, ..)| text), Ok(String::new()));
+    assert_eq!(difference_count(&fixture, &comparison, ComparedSide::Left), Some(1));
+    assert!(matches!(typed, CommandOutcome::Failed { .. }), "{typed:?}");
+    assert!(!file.exists() && title(&fixture) == Ok("Diff - Sample.cs".replace("Sample", "Gone")));
+}
+
+/// Covers COMPARE-051: another earlier version takes the place of the one at the left, with its name, and what is in view stays.
+#[test]
+fn open_kept_as_when_the_tab_is_there_should_take_the_new_earlier_version() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    let file = fixture.file("Sample.cs", NOW).expect("the file can be written");
+    let open = |earlier: &str, version: &'static str| {
+        let comparison = ComparisonWithFile { earlier_version: version.into(), ..comparison_of(file.clone(), earlier) };
+        let opened = fixture.context.update(|app| comparison.open_kept_as("the last commit", app).map(drop));
+        fixture.wait_for_structure();
+        opened
+    };
+    open(EARLIER, "a1b2c3d4").expect("the comparison opens");
+    let comparison = active_comparison(&fixture).expect("the comparison is active");
+    fixture.run("comparison.go-to-difference", &[("index", "1")]);
+    let before = place(&fixture, &comparison);
+
+    // Act
+    let outcome = open("one\ntwo\nthree\nfour old\nfive\n", "e5f6a7b8");
+
+    // Assert
+    assert_eq!((outcome, active_comparison(&fixture)), (Ok(()), Ok(comparison.clone())));
+    assert_eq!(side(&fixture, &comparison, ComparedSide::Left).map(|(text, ..)| text), Ok("one\ntwo\nthree\nfour old\nfive\n".to_owned()));
+    assert_eq!([ComparedSide::Left, ComparedSide::Right].map(|each| difference_count(&fixture, &comparison, each)), [Some(1); 2]);
+    assert_eq!(fixture.context.read(|app| comparison.read(app).name(ComparedSide::Left)), "Sample.cs (e5f6a7b8)");
+    assert_eq!(before, (ComparedSide::Left, 5));
+    assert_eq!(fixture.context.read(|app| fixture.documents.read(app).documents().len()), 1);
+}
+
+/// Covers COMPARE-063: a text that cannot be read says why, the other one stays readable, and reading it again shows it once it can be read.
+#[test]
+fn read_again_when_the_right_text_can_be_read_now_should_compare_it() {
+    // Arrange
+    let mut fixture = EditorFixture::new().expect("the shell can be set up");
+    let file = fixture.file("Sample.cs", "").expect("the file can be written");
+    fs::remove_file(&file).expect("the file is there");
+    fixture.context.update(|app| comparison_of(file.clone(), EARLIER).open(app)).expect("the comparison opens");
+    fixture.wait_for_structure();
+    let comparison = active_comparison(&fixture).expect("the comparison is active");
+    let mut window = fixture.open_window();
+    let said = |of: &EditorFixture| of.context.read(|app| (comparison.read(app).failure(app), comparison.read(app).counts_text(app)));
+    let failed = said(&fixture);
+    let is_link_drawn = window.debug_bounds("comparison.read-again-button").is_some();
+    fs::write(&file, NOW).expect("the file can be written");
+
+    // Act
+    let outcome = fixture.run("comparison.read-again", &[]);
+
+    // Assert
+    fixture.wait_for_structure();
+    assert!(failed.0.is_some_and(|reason| reason.contains("Sample.cs")) && failed.1 == "Not compared" && is_link_drawn);
+    assert_eq!(side(&fixture, &comparison, ComparedSide::Left).map(|(text, ..)| text), Ok(EARLIER.to_owned()));
+    assert_eq!((outcome, said(&fixture)), (CommandOutcome::Completed, (None, "2 changes".into())));
+    assert!(!fixture.context.read(|app| CommandDispatcher::is_enabled(app, CommandId::new("comparison.read-again"))));
+}

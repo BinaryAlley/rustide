@@ -10,7 +10,7 @@ use rustide_user_interface::{CommandDispatcher, ToolbarButton, TooltipView, to_c
 
 use crate::{
     ComparisonDocument,
-    comparison_moving::{NEXT_DIFFERENCE, PREVIOUS_DIFFERENCE, in_comparison},
+    comparison_moving::{NEXT_DIFFERENCE, PREVIOUS_DIFFERENCE, READ_AGAIN, in_comparison},
 };
 
 /// Chooses how the texts are shown (COMPARE-052), which is not built yet.
@@ -26,12 +26,21 @@ impl ComparisonDocument {
     /// Returns what the upper line says about the number of differences: that it is not known yet (COMPARE-015), the number, or that there are none
     /// (COMPARE-060).
     pub fn counts_text(&self, app: &App) -> SharedString {
+        if self.failure(app).is_some() {
+            return "Not compared".into();
+        }
         match self.comparison(app).filter(|_| !self.is_comparing()).map(|comparison| comparison.difference_count()) {
             None => "Comparing...".into(),
             Some(0) => "No changes".into(),
             Some(1) => "1 change".into(),
             Some(count) => format!("{count} changes").into(),
         }
+    }
+
+    /// Returns the line under the upper one that says what differs in equal texts, if there is something (COMPARE-061).
+    pub(crate) fn render_message(&self, theme: &Theme, app: &App) -> Option<Div> {
+        let line = div().debug_selector(|| "comparison-message".to_owned()).flex_none().px(to_pixels(theme.metrics.comparison_names_inset));
+        self.message(app).map(|message| line.child(message))
     }
 
     /// Returns the upper line.
@@ -75,6 +84,13 @@ impl ComparisonDocument {
             .child(toolbar_separator(app))
             .child(step(SET_VIEW_MODE, "gear", "Comparison Options").with_drop_down())
     }
+}
+
+/// Returns what stands in the place of a text that cannot be read for `reason`, with the way to read it again (COMPARE-063).
+pub(crate) fn render_failure(reason: SharedString, theme: &Theme) -> AnyElement {
+    let read_again = ToolbarButton::without_icon(READ_AGAIN, "Try Again", "Read This Text Again").keeping_focus();
+    let shape = div().size_full().flex().flex_col().items_start().p(to_pixels(theme.metrics.comparison_names_inset));
+    shape.child(div().max_w_full().child(reason)).child(read_again).into_any_element()
 }
 
 /// Returns the number of lines `text` on `ground`, or `None` without one. It has `tooltip`, and is called `selector` in tests.
