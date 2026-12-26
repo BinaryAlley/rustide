@@ -36,6 +36,9 @@ of this project). Labels in quotes are the observed ones. The examples use a sol
 - **NEWPROJ-003** (stage 1) — **The dialog** is one window over the main window, which cannot be used meanwhile. It has a cross and a button
   for maximizing, and no title text. Its pages follow each other in the same window with "Back" and "Next"; the last page has
   "Create" in the place of "Next" (observed). Esc closes it on every page without creating anything (observed on the last page).
+- **NEWPROJ-116** (stage 1) — **Who hears the keys** (decision, 2026-12-26). No key is ever without an effect because what had the focus is no longer there. Only what is drawn takes part in the order of
+  Tab: the list of the kinds, for example, does not while a sentence stands in its place. When the control with the focus goes away, the focus goes to the first control of the page. An open list closes when
+  another page is shown, when the focus leaves it, for example with Alt+S, and when the box that it belongs to goes away.
 
 ### First page: the kind of project
 
@@ -61,6 +64,10 @@ of this project). Labels in quotes are the observed ones. The examples use a sol
   own program as its current folder, whoever starts it and wherever, so that no file beside which Rustide happens to be started chooses an SDK or anything else for it.
 - **NEWPROJ-058** (stage 1) — **One row for each kind and language**, also when several versions of .NET offer it: each version of the SDK
   brings its own edition of the kind, and the framework chosen on the third page decides which edition is used (decision, 2026-12-26).
+- **NEWPROJ-117** (stage 1) — **Two kinds with the same short name and language** (decision, 2026-12-26), such as one of the SDK and one that the user has installed under the name `console`, are both offered.
+  The dialog tells them apart by their `group` (NEWPROJ-082): what is clicked is what is selected, created, and listed among the kinds used last. For the commands and states of an agent nothing changes.
+- **NEWPROJ-118** (stage 1) — **"Visual Basic"** (decision, 2026-12-26) is what the labels and the filter of the languages say for the language that the .NET SDK calls `VB`. The search finds it by both.
+  The mark in the picture (NEWPROJ-070), the commands and their values keep the short form.
 - **NEWPROJ-059** (stage 2) — The kinds that come with optional parts of the SDK (workloads, such as those for phones) are offered too. Until
   then they are missing (decision, 2026-12-26).
 - **NEWPROJ-012** (stage 1) — **A row** (observed) has an icon at the left, the name, below it the description, which wraps to a second line when
@@ -134,7 +141,7 @@ of this project). Labels in quotes are the observed ones. The examples use a sol
 - **NEWPROJ-019** (stage 1) — **What the page remembers**: the three filters, for the next time the dialog is opened, in the same session and later;
   not the search text (observed; it was not tried whether canceling keeps a changed filter: it does, decision).
 - **NEWPROJ-103** (stage 1) — **While the SDK is asked** (decision, 2026-12-26). Asking for the kinds takes seconds the first time. Until the answer is there, a sentence
-  in the place of the list says so. The kinds that the same folder had the last time in this session are shown at once instead, and can be used, while a short line beside
+  in the place of the list says so. The kinds that the same folder had the last time in this session are shown at once instead, also when other folders were asked in between, and can be used, while a short line beside
   the buttons says that the SDK is being asked; when its answer comes, the selected kind stays selected if it is still there. The dialog's listing is one of
   its own: `new-project.list-kinds` neither ends it nor reads it, and closing the dialog ends it.
 - **NEWPROJ-104** (stage 1) — **The first place** (decision, 2026-12-26). Until a location is remembered (NEWPROJ-030) it is the folder for sources in the user's folder, `source/repos`,
@@ -191,17 +198,18 @@ of this project). Labels in quotes are the observed ones. The examples use a sol
   list of the location holds the locations used before (inferred; not opened, since it is the operator's).
 - **NEWPROJ-113** (stage 1) — **Where it is kept** (decision, 2026-12-26). The last ten locations, the box for the same directory and the kinds used last (NEWPROJ-112) are kept in a file of their
   own, `new-project.json`, in the folder of the settings, so that they are there after Rustide was started again. That folder is closed to AI agents, and what is in the file is no setting:
-  it is on no page of the options and in no state but the dialog's, where only a person reads it (NEWPROJ-102). Several instances of Rustide can use the file at once, and none loses what another
+  it is on no page of the options and in no state but the dialog's, where only a person reads it (NEWPROJ-102). A location counts as the same in every spelling that the file system takes for the same, so that it stands in the list once. Several instances of Rustide can use the file at once, and none loses what another
   wrote. A file that makes no sense is kept under another name and a new one is begun; one of a newer Rustide stays as it is. Rustide waits up to two seconds for
-  the file when it exits.
+  the file when it exits. When the dialog was opened before the file was read, the remembered location and the box for the same directory are taken over as soon as they are there, each unless the user has changed it
+  already. A creation that could not be written is kept, and written together with the next one.
 - **NEWPROJ-106** (stage 1) — **When the disk is asked** (decision, 2026-12-26). What only the disk knows (NEWPROJ-021, NEWPROJ-029, and whether the drive or the share of the
   location is there) is looked at in the background after every change, with the checks that creating makes itself (NEWPROJ-094). One look goes on at a time, and an answer to what is no
   longer in the boxes is dropped. Until the answer to what is in them is there, "Next" is disabled. A missing drive or share is said at the location, everything else below the line with the folder: also a
   solution file that is there already, a file in the place of a folder, and an open solution file that cannot be written. The number of a suggested name leaves out the names that projects of the open solution have, too, when
-  the project goes there. A project name that the open solution has already is wrong like any other (Edge cases).
+  the project goes there. As long as the name is a suggestion, its number is sought again whenever the location, the choice between a new solution and the open one, or the open solution changes; a name that the user has typed is never changed. A project name that the open solution has already is wrong like any other (Edge cases).
 - **NEWPROJ-107** (stage 1) — **Keys of the second page** (decision, 2026-12-26). Tab goes through the boxes from top to bottom, "...", the check box, "Back" and the button that goes on; what is disabled or not shown is left out. Space or Down opens the list
   of "Solution", and Down in the box of the location opens the list of the locations used before; without any the box has no arrow. Space presses the check box, "..." and the buttons. Enter goes on, unless "..." or
-  "Back" has the focus, which it presses. Going back puts the focus into the list of the kinds, on the selected one.
+  "Back" has the focus, which it presses. Going back puts the focus into the list of the kinds, on the selected one. When the window has no room for all boxes, the page scrolls to the one that Tab goes to.
 - **NEWPROJ-108** (stage 1) — **While a page is open** (decision, 2026-12-26). When the kind that was chosen is no longer among the kinds that the SDK tells (NEWPROJ-103), the dialog goes back to the first page. When the open
   solution closes or another one takes its place while "Add to solution" is chosen, the choice goes back to "Create new solution"; a dialog that was opened for the open solution closes.
 
@@ -209,7 +217,7 @@ of this project). Labels in quotes are the observed ones. The examples use a sol
 
 - **NEWPROJ-035** (stage 1) — **Parts** (observed). The heading is "Additional information", then the kind and its labels as on the second page, then the options,
   one below the other. The first is "Framework", a drop-down list. A round blue "i" beside an option has a tooltip that says
-  what it does. A kind without any option skips the page, and the second page has "Create" (inferred).
+  what it does; a name that is too long for the window is cut, so that the "i" stays inside. A kind without any option skips the page, and the second page has "Create" (inferred).
 - **NEWPROJ-036** (stage 1) — **Frameworks**: the versions that the kind offers in all its editions (NEWPROJ-058), oldest first, .NET Standard in front.
   An SDK brings the edition of its own version only, so an older .NET is there when an SDK of that version is installed too. A
   console program offered the two .NET versions, a library also two versions of .NET Standard
@@ -231,7 +239,7 @@ of this project). Labels in quotes are the observed ones. The examples use a sol
   differs from the value that an option has by itself is told to the SDK, and what the kind demands; an option without an effect is not told. While a demanded value is missing, "Create" is disabled and a sentence below the box says so.
   Once a project was created by a person, its framework is the first choice for every kind that offers it, and its options for the same kind and language, as long as Rustide runs.
 - **NEWPROJ-110** (stage 1) — **Keys of the third page** (decision, 2026-12-26). The first option has the focus. Tab goes through the options from top to bottom, "Back" and "Create"; what is disabled is left out. Space or Down opens a list, Space presses a check box
-  and the buttons. Enter creates, unless "Back" has the focus, which it presses. Going back puts the focus into the box of the project name.
+  and the buttons. Enter creates, unless "Back" has the focus, which it presses. Going back puts the focus into the box of the project name. When the window has no room for all options, the page scrolls to the one that Tab goes to.
 
 ### Creating
 
@@ -355,11 +363,11 @@ of this project). Labels in quotes are the observed ones. The examples use a sol
 - **NEWPROJ-102** (stage 1) — **The dialog for agents** (decision, 2026-12-26; AGENTS.md rules 22, 61 and 63). Everything in the dialog is done by commands that begin with
   `new-project.`, and all of them are for people only: what an agent types into it would tell it what is on the disk outside its folders, and the list can hold kinds that the user installed. An
   agent has `new-project.list-kinds`, `file.new-project` and `file.add-new-project`, which do everything the dialog can. The first page has
-  `search` (`text`), `set-filter` (`filter`: `language`, `platform` or `projectType`; `value`, left out for all), `clear-filters`, `select-kind` (`kind`, `language`), `select-used-kind` (the same, for the kinds used last) and `next`,
+  `search` (`text`), `set-filter` (`filter`: `language`, `platform` or `projectType`; `value`, left out for all), `clear-filters`, `select-kind` (`kind`, `language`, and `group` for one of several that share both, NEWPROJ-117), `select-used-kind` (the same, for the kinds used last) and `next`,
   which goes on to the second page. That one has `set-project-name`, `set-location` and `set-solution-name` (each with `text`), `choose-location` (the dialog of the system for a folder), `set-solution` (`solution`: `new` or
   `open`), `set-same-directory` (`value`: `true` or `false`), `back`, `choose-options` ("Next", on to the third page) and `create` ("Create", for a kind without any option). The third page has `set-framework` (`framework`), `set-option` (`name`, `value`), `back` and `create`. `close-message` closes the message about a failure (NEWPROJ-111). A command of a page that is not shown fails. `close-dialog` works on every page. The state `new-project.dialog` is `null` while the dialog is closed. It is a long state (LONGSTATE-001) whose list is `kinds`, those that
   the list shows, with `kindCount` and `firstKind`; the others are `page` (`kind`, `place` or `options`), `heading`, `purpose` (`new` or `add`), `solutionFolder`, `isListing`, `listMessage` (what stands in the place of the
-  list), `search`, `filters`, `filterValues`, `usedKinds` (the kinds used last, each `kind` and `language`), `selectedKind`, `canGoOn`, `isCreating` and `failure` (the message about a failure, or `null`). `place` is there on the second page and `null` on the others. It has
+  list), `search`, `filters`, `filterValues`, `usedKinds` (the kinds used last, each `kind` and `language`), `selectedKind` (these two and `kinds` have `group` as well for a kind that shares its short name and language with another one), `canGoOn`, `isCreating` and `failure` (the message about a failure, or `null`). `place` is there on the second page and `null` on the others. It has
   `projectName`, `location`, `locations` (those used before, the last one first), `solution` (`new` or `open`), `canChooseSolution`, `solutionName`, `canChangeSolutionName`, `isSameDirectory` (these three are `null` where they are not shown), `folder` (what the line
   says, or `null` while something is wrong), `isLooking` (whether the disk is being asked), and the sentences `projectNameProblem`, `locationProblem`, `solutionNameProblem` and `folderProblem`, each `null` while nothing is wrong. `options` is there on the third page and `null` on the others. It has `framework`, `frameworks` (each `value` and `name`) and `options`, a list with
   `name`, `displayName`, `description`, `type` (`choice`, `yesNo`, `text` or `number`), `choices` (each `value` and `displayName`), `value`, `canChange` (whether it has an effect) and `problem`. An agent reads `page`,
