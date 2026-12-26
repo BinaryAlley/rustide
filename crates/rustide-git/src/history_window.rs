@@ -36,7 +36,7 @@ use crate::{
     history_author::{color_index, initials},
     history_commands::{
         AMEND_COMMIT_MESSAGE, CANCEL_EDIT_COMMIT_MESSAGE, CANCEL_NEW_TAG, CANCEL_SQUASH, CHECKOUT_BRANCH, CLEAR_TOGGLED_BRANCHES, CLOSE_COMMIT_DETAILS,
-        COMPARE_WITH_UNMODIFIED, CONFIRM_NEW_TAG, CONFIRM_SQUASH, COPY_COMMIT_DETAILS, COPY_COMMIT_ID, EDIT_COMMIT_MESSAGE, FETCH, GO_TO_CHILD, GO_TO_PARENT,
+        COMPARE_WITH_PREVIOUS, CONFIRM_NEW_TAG, CONFIRM_SQUASH, COPY_COMMIT_DETAILS, COPY_COMMIT_ID, EDIT_COMMIT_MESSAGE, FETCH, GO_TO_CHILD, GO_TO_PARENT,
         GRAPH_COLOR_NAMES, KEY_CONTEXT, MANAGE_BRANCHES, NEW_TAG, OPEN_COMMIT_DETAILS_IN_TAB, PULL, PUSH, REVERT_COMMIT, SELECT_BRANCH, SELECT_COMMIT,
         SELECT_COMMIT_WITH_CTRL, SET_BRANCH_FILTER, SET_HISTORY_FILTER, SET_NEW_TAG_MESSAGE, SET_NEW_TAG_NAME, SET_SQUASH_MESSAGE, SHOW_COMMIT_DETAILS,
         SHOW_NEW_TAG_DIALOG, SHOW_SQUASH_DIALOG, SQUASH_COMMITS, SYNC, TOGGLE_BRANCH_FOLDER, TOGGLE_BRANCH_IN_HISTORY, TOGGLE_BRANCHES_PANE,
@@ -1369,7 +1369,7 @@ impl GitRepositoryWindow {
                 if let Some(CommitTreeRow { path: Some(path), is_folder: false, .. }) = rows.get(*index)
                     && let Some(absolute) = self.absolute_path(context, path)
                 {
-                    run_command_later(context, COMPARE_WITH_UNMODIFIED, CommandArguments::default().with("path", absolute.to_string_lossy().into_owned()));
+                    run_command_later(context, COMPARE_WITH_PREVIOUS, CommandArguments::default().with("path", absolute.to_string_lossy().into_owned()));
                 }
             }
             TreeViewEvent::ButtonPressed { .. } | TreeViewEvent::HeadingClicked(_) => {}

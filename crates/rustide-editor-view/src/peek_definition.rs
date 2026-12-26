@@ -337,7 +337,7 @@ fn peeked_file(app: &App) -> Result<SymbolLocation, String> {
 /// Opens the menu of the file's tab where `event` pressed it (PEEK-028).
 fn open_tab_menu(event: &MouseDownEvent, window: &mut Window, app: &mut App) {
     let Ok(host) = peek_host(app) else { return };
-    app.update_entity(&host, |_, context| EditorView::defer_open_context_menu(peek_tab_menu(), event.position, window, context));
+    app.update_entity(&host, |_, context| EditorView::defer_open_context_menu(|_| peek_tab_menu(), event.position, window, context));
 }
 
 impl EditorView {

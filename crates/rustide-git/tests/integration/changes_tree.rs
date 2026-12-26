@@ -602,7 +602,7 @@ fn rows_when_a_renamed_file_old_name_holds_a_line_break_should_keep_the_three_li
 }
 
 /// Covers GITCHANGES-080, NOTDONE-002 and NOTDONE-005: the "..." button of a section is marked as not implemented exactly while no row of its menu
-/// works; the rows of the view, the filter and the comparison work from stage 2 on except the comparison, so the button is no longer red.
+/// works; the rows of the view, the filter and the comparison work, so the button is no longer red.
 #[test]
 fn section_options_when_a_row_of_its_menu_is_implemented_should_no_longer_be_marked() {
     // Arrange
@@ -622,6 +622,6 @@ fn section_options_when_a_row_of_its_menu_is_implemented_should_no_longer_be_mar
 
     // Assert
     assert!(works("git.toggle-changes-list-view") && works("git.toggle-changes-filter"), "rows of the menu work: {rows:?}");
-    assert!(!works("git.toggle-open-as-default-action"), "the row that compares files is red until L1: {rows:?}");
+    assert!(works("git.toggle-open-as-default-action"), "the row that chooses between opening and comparing works: {rows:?}");
     assert_eq!(state, (Some(json!(true)), false), "rows work, so the button is no longer red");
 }

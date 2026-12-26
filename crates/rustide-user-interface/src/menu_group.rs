@@ -116,10 +116,17 @@ pub fn register_menu_group_rows(app: &mut App, id: &'static str, rows: SubmenuRo
     Ok(())
 }
 
+/// Returns the rows that a feature gives the group `id` right now ([`register_menu_group_rows`]), or `None` when no feature does. A context menu that holds a
+/// place for the rows of another feature, such as the Git submenu of the editor (GITLINK-025), asks for them with this each time it opens.
+pub fn menu_group_rows(id: &str, app: &App) -> Option<Vec<MenuItem>> {
+    let registered = app.try_global::<SubmenuRows>()?;
+    let (_, rows) = registered.groups.iter().find(|(known, _)| *known == id)?;
+    Some(rows(app))
+}
+
 /// Returns the rows that `group` has now.
 fn group_rows(group: &MenuGroup, app: &App) -> Vec<MenuItem> {
-    let reader = app.try_global::<SubmenuRows>().and_then(|registered| registered.groups.iter().find(|(known, _)| *known == group.id));
-    reader.map_or_else(|| group.items.clone(), |(_, rows)| rows(app))
+    menu_group_rows(group.id, app).unwrap_or_else(|| group.items.clone())
 }
 
 /// Rows that a feature adds to a menu of the menu strip or to one of its submenus, with a separator before and after them where other groups stand.

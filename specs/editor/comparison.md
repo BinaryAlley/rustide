@@ -215,7 +215,9 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   read-only. A key that would change a read-only text does nothing, and the status bar says why (decision, as PEEK-007).
 - **COMPARE-049** (CMP-2) — **It is the document itself** (GITLINK-013; decision). The right side is a second view of
   the open document: its unsaved text, its undo history, its saving, its breakpoints. Without an open document the
-  comparison opens it and holds it; closing the last view of an unsaved document asks as ever (EDITOR-121).
+  comparison opens it and holds it; closing the last view of an unsaved document asks as ever (EDITOR-121). A document
+  that the comparison opened has no tab of its own while it is unchanged; its first change gives it one, behind the
+  comparison, so that saving, closing and recovery treat it as any other document (decision).
 - **COMPARE-050** (CMP-2) — **Following an edit** (decision). The edited line is drawn at once, with its old fill mapped
   forward. The differences are worked out again in the background after each edit and replace the old ones together, so
   colors do not flicker and rows do not jump twice. The edited row stays where it is on the screen.

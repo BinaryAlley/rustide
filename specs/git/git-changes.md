@@ -230,8 +230,9 @@ image pixels from the pane's left and top border in the main capture, a pane 448
   default action (GITCHANGES-054). Delete does nothing, as it could be taken for deleting the file or for undoing its
   changes (decision). Tab leads from part to part in the order of GITCHANGES-003 (inferred).
 - **GITCHANGES-054** (stage 1) — **Default action.** A double click on a file shows a comparison with its unmodified
-  version, as a preview (observed). Until comparing exists (GITLINK-010) it opens the file in the editor, and the menu
-  row that chooses between the two is red (GITCHANGES-080). A deleted file cannot be opened: the message bar then says
+  version, as a preview (observed). It opens the file in the editor instead when the menu row that chooses between the
+  two says so (GITCHANGES-080), and when there are no two versions to compare: the file is new or in conflict
+  (GITCONFLICT-012) (decision). A deleted file cannot be opened: the message bar then says
   that the file is deleted (decision). A double click on a folder expands or collapses it (inferred).
 - **GITCHANGES-055** (stage 1) — What is expanded and the scroll position stay when the state is read again
   (GITBASE-015). When a staged or unstaged file leaves its section, the selection goes to the row after it, so that
@@ -297,7 +298,7 @@ image pixels from the pane's left and top border in the main capture, a pane 448
 
   | Row | Label | Icon | What it does (inferred) |
   |---|---|---|---|
-  | 1 | Open File as Default Action | none; a check mark while on | switches the default action between opening the file and comparing it (GITCHANGES-054); red until L1 |
+  | 1 | Open File as Default Action | none; a check mark while on | switches the default action between opening the file and comparing it (GITCHANGES-054); off by default; the setting `git.open-file-as-default-action` keeps it (decision) |
   | — | | | |
   | 2 | Switch to List View | three lines with dots before them, light gray | shows the files without folders; the row then reads "Switch to Tree View" |
   | — | | | |

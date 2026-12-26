@@ -25,6 +25,13 @@ pub const CHANGES_LIST_VIEW: Setting<bool> = Setting {
     description: "Show the files of the Git Changes window as a list with Name and Path columns instead of a tree.",
 };
 
+/// Whether a double click or Enter on a changed file opens it, instead of comparing it with its unmodified version (GITCHANGES-054, GITCHANGES-080).
+pub const OPEN_FILE_AS_DEFAULT_ACTION: Setting<bool> = Setting {
+    name: "git.open-file-as-default-action",
+    default: false,
+    description: "Open a changed file when it is double-clicked in the Git Changes window. When this is off, it is compared with its unmodified version.",
+};
+
 /// Whether the filter box of the sections of the Git Changes window is shown (GITCHANGES-080, GITCHANGES-082).
 pub const CHANGES_FILTER_SHOWN: Setting<bool> =
     Setting { name: "git.changes-filter-shown", default: false, description: "Show the filter box of the Git Changes window." };
@@ -87,6 +94,7 @@ pub(crate) fn register_git_settings(app: &mut App) {
         COMMIT_ALL_INCLUDES_NEW_FILES,
         ASK_BEFORE_USING_UNSAVED_FILES,
         CHANGES_LIST_VIEW,
+        OPEN_FILE_AS_DEFAULT_ACTION,
         CHANGES_FILTER_SHOWN,
         COMMIT_CHANGES_AFTER_MERGE,
         ALLOW_FORCE_PUSH,

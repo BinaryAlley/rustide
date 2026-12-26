@@ -4,7 +4,7 @@
 use gpui::{App, AppContext as _, Context, KeyDownEvent, MouseDownEvent, Pixels, Point, Window, point};
 use rustide_commands::{AgentAccess, Command, CommandError, CommandId, MenuItem, PermissionNeed};
 use rustide_editor::Selection;
-use rustide_user_interface::{CommandDispatcher, MenuPopup, MenuPopupEvent, RUN_PROGRAMS, is_context_menu_key, outlining_menu_items};
+use rustide_user_interface::{CommandDispatcher, MenuPopup, MenuPopupEvent, RUN_PROGRAMS, is_context_menu_key, menu_group_rows, outlining_menu_items};
 
 use crate::{
     EditorView,
@@ -104,8 +104,12 @@ pub(crate) fn register_editor_context_menu(app: &mut App) -> Result<(), CommandE
     Ok(())
 }
 
+/// The rows of the Git submenu of the editor's context menu, as an identifier for [`register_menu_group_rows`](rustide_user_interface::register_menu_group_rows):
+/// a feature gives them for the active document (GITLINK-025). Without such a feature the submenu is empty and marked as not implemented.
+pub const EDITOR_GIT_ROWS: &str = "editor.context-menu.git";
+
 /// Returns the rows of the editor's context menu, as the capture shows them without the Copilot row (EDCTX-001, EDCTX-002).
-pub(crate) fn editor_context_menu() -> Vec<MenuItem> {
+pub(crate) fn editor_context_menu(app: &App) -> Vec<MenuItem> {
     vec![
         MenuItem::Command(CommandId::new(QUICK_ACTIONS)),
         MenuItem::Command(RENAME),
@@ -141,18 +145,24 @@ pub(crate) fn editor_context_menu() -> Vec<MenuItem> {
         MenuItem::Separator,
         MenuItem::Submenu { label: "Outlining", items: outlining_menu_items() },
         MenuItem::Separator,
-        MenuItem::Submenu { label: "Git", items: Vec::new() },
+        MenuItem::Submenu { label: "Git", items: menu_group_rows(EDITOR_GIT_ROWS, app).unwrap_or_default() },
     ]
 }
 
 impl EditorView {
-    /// Opens a context menu with the rows `items` at `position` in the window after the current update, so that reading the active editor for
-    /// the visibility of the menu's commands does not happen while this editor is being updated (EDCTX-003).
-    pub(crate) fn defer_open_context_menu(items: Vec<MenuItem>, position: Point<Pixels>, window: &mut Window, context: &mut Context<'_, Self>) {
+    /// Opens a context menu with the rows that `items` returns at `position` in the window after the current update, so that reading the active editor for
+    /// the rows and for the visibility of their commands does not happen while this editor is being updated (EDCTX-003).
+    pub(crate) fn defer_open_context_menu(
+        items: impl FnOnce(&App) -> Vec<MenuItem> + 'static,
+        position: Point<Pixels>,
+        window: &mut Window,
+        context: &mut Context<'_, Self>,
+    ) {
         let view = context.weak_entity();
         window.defer(context, move |deferred_window, app| {
             let Ok(press_beside) = view.update(app, |_, view_context| Self::press_beside_menus(view_context)) else { return };
-            let popup = app.new(|popup_context| MenuPopup::new(items, position, deferred_window, popup_context).handing_on(press_beside));
+            let rows = items(app);
+            let popup = app.new(|popup_context| MenuPopup::new(rows, position, deferred_window, popup_context).handing_on(press_beside));
             let Ok(()) = view.update(app, |editor, view_context| {
                 let subscription = view_context.subscribe(&popup, |this, _, event: &MenuPopupEvent, popup_context| match event {
                     MenuPopupEvent::Dismissed => {

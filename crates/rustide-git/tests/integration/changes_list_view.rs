@@ -18,8 +18,8 @@ fn list_names(outline: &[String]) -> Vec<String> {
     outline.iter().map(|line| line.trim_start().to_owned()).collect()
 }
 
-/// Covers GITCHANGES-080: both sections have the same menu, row 1 is still not implemented and has a check mark, the menu opens under its button and ends
-/// near the window's right edge, and its rows switch the list view and the filter.
+/// Covers GITCHANGES-080: both sections have the same menu, row 1 works and has no check mark, because a file is compared by default (GITCHANGES-054), the menu
+/// opens under its button and ends near the window's right edge, and its rows switch the list view and the filter.
 #[test]
 fn section_menu_when_opened_should_open_under_its_button_near_the_right_edge_and_toggle_the_view_and_filter() {
     // Arrange
@@ -47,8 +47,8 @@ fn section_menu_when_opened_should_open_under_its_button_near_the_right_edge_and
 
     // Assert
     assert_eq!(row_labels, ["Open File as Default Action", "Switch to List View", "Show Filter"], "{drop_down}");
-    assert_eq!(first_row.get("isChecked"), Some(&json!(true)), "the default action is on: {first_row}");
-    assert_eq!(first_row.get("isImplemented"), Some(&json!(false)));
+    assert_eq!(first_row.get("isChecked"), Some(&json!(false)), "the default action compares: {first_row}");
+    assert_eq!(first_row.get("isImplemented"), Some(&json!(true)));
     assert!(menu.top() >= opener.bottom() - px(1.0), "below its button: {menu:?}, {opener:?}");
     assert!(opener.bottom() <= header_bounds.bottom() + px(1.0), "the button is in the header: {opener:?}, {header_bounds:?}");
     assert!(content.right() - menu.right() <= px(16.0) && menu.right() <= content.right(), "near the right edge: {menu:?}, {content:?}");

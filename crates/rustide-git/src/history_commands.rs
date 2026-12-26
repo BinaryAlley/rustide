@@ -130,12 +130,12 @@ pub(crate) const SYNC: CommandId = CommandId::new("git.sync");
 pub(crate) const COMPARE_BRANCHES: CommandId = CommandId::new("git.compare-branches");
 /// Compares two commits (L1).
 pub(crate) const COMPARE_COMMITS: CommandId = CommandId::new("git.compare-commits");
-/// Compares a file with its unmodified version (L1).
-pub(crate) const COMPARE_WITH_UNMODIFIED: CommandId = CommandId::new("git.compare-with-unmodified");
+/// Compares a file of a commit with its version before (COMPARE-072).
+pub(crate) const COMPARE_WITH_PREVIOUS: CommandId = CommandId::new("git.compare-with-previous");
 /// Annotates a file (L4).
 pub(crate) const TOGGLE_ANNOTATE: CommandId = CommandId::new("git.toggle-annotate");
-/// Switches the default action between opening and comparing, shown until L1 (GITCHANGES-080).
-pub(crate) const TOGGLE_OPEN_AS_DEFAULT_ACTION: CommandId = CommandId::new("git.toggle-open-as-default-action");
+/// Switches the default action for the files of a commit between opening and comparing, whose comparison does not exist yet (GITCHANGES-080, COMPARE-072).
+pub(crate) const TOGGLE_OPEN_COMMIT_FILE_AS_DEFAULT_ACTION: CommandId = CommandId::new("git.toggle-open-commit-file-as-default-action");
 /// Shows the files of a commit without folders (GITCHANGES-080).
 pub(crate) const TOGGLE_CHANGES_LIST_VIEW: CommandId = CommandId::new("git.toggle-changes-list-view");
 /// Shows or hides the filter box of the files of a commit (GITCHANGES-080).
@@ -403,7 +403,7 @@ pub(crate) fn commit_file_context_menu(path: &str) -> Vec<MenuItem> {
     vec![
         MenuItem::CommandRow(MenuCommandRow::new(OPEN_CHANGED_FILE).with_label("Open").with_argument("path", path)),
         MenuItem::CommandRow(MenuCommandRow::new(VIEW_FILE_HISTORY).with_label("View History").with_argument("path", path)),
-        MenuItem::CommandRow(MenuCommandRow::new(COMPARE_WITH_UNMODIFIED).with_label("Compare with Previous...").with_argument("path", path)),
+        MenuItem::CommandRow(MenuCommandRow::new(COMPARE_WITH_PREVIOUS).with_label("Compare with Previous...").with_argument("path", path)),
         MenuItem::CommandRow(MenuCommandRow::new(TOGGLE_ANNOTATE).with_label("Blame (Annotate)")),
     ]
 }
@@ -445,7 +445,7 @@ pub(crate) fn details_more_menu(commit: &str, is_head: bool) -> Vec<MenuItem> {
 /// Returns the rows of the "..." menu of the Changes section of the commit details (GITHISTORY-050, GITCHANGES-080).
 pub(crate) fn details_changes_menu() -> Vec<MenuItem> {
     vec![
-        MenuItem::CommandRow(MenuCommandRow::new(TOGGLE_OPEN_AS_DEFAULT_ACTION).with_check_mark(true)),
+        MenuItem::CommandRow(MenuCommandRow::new(TOGGLE_OPEN_COMMIT_FILE_AS_DEFAULT_ACTION).with_check_mark(true)),
         MenuItem::Separator,
         MenuItem::Command(TOGGLE_CHANGES_LIST_VIEW),
         MenuItem::Separator,

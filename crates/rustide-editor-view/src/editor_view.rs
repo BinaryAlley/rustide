@@ -1816,7 +1816,7 @@ impl EditorView {
     /// Returns `state` with the context menu rows and whether the menu is open added (EDCTX-007).
     fn with_context_menu(&self, mut state: Value, app: &App) -> Value {
         if let Some(fields) = state.as_object_mut() {
-            fields.insert("contextMenu".to_owned(), menu_rows_state(&editor_context_menu(), app));
+            fields.insert("contextMenu".to_owned(), menu_rows_state(&editor_context_menu(app), app));
             fields.insert("isContextMenuOpen".to_owned(), self.context_menu.is_some().into());
         }
         state

@@ -1190,7 +1190,7 @@ fn details_file_context_menu_should_offer_open_history_and_the_later_stage_rows_
     assert_eq!(labels, ["Open", "View History", "Compare with Previous...", "Blame (Annotate)"], "{menu:?}");
     let by_command = |command: &str| menu.iter().find(|row| row.get("command") == Some(&json!(command))).cloned().unwrap_or_default();
     assert_eq!(by_command("git.view-file-history").get("isImplemented"), Some(&json!(true)), "{menu:?}");
-    assert_eq!(by_command("git.compare-with-unmodified").get("isImplemented"), Some(&json!(false)), "the comparison belongs to L1: {menu:?}");
+    assert_eq!(by_command("git.compare-with-previous").get("isImplemented"), Some(&json!(false)), "the comparison belongs to L1: {menu:?}");
     assert_eq!(by_command("git.toggle-annotate").get("isImplemented"), Some(&json!(false)), "annotate belongs to L4: {menu:?}");
     let history_row = by_command("git.view-file-history");
     assert!(

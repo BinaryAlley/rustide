@@ -21,6 +21,7 @@ gpui.workspace = true
 md-5.workspace = true
 parking_lot.workspace = true
 rustide-commands.workspace = true
+rustide-editor-view.workspace = true
 rustide-platform.workspace = true
 rustide-testkit = { workspace = true, optional = true }
 rustide-text.workspace = true

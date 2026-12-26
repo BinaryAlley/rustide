@@ -308,6 +308,7 @@ fn file_menu(section: ChangeSection, file_kind: ChangeKind, on_row: &impl Fn(Com
         }
     }
     rows.push(MenuItem::Separator);
+    let compare = MenuItem::CommandRow(MenuCommandRow::new(COMPARE_WITH_UNMODIFIED).with_argument("path", path));
     if is_untracked {
         rows.extend([
             MenuItem::DisabledCommand(VIEW_FILE_HISTORY),
@@ -315,7 +316,7 @@ fn file_menu(section: ChangeSection, file_kind: ChangeKind, on_row: &impl Fn(Com
             MenuItem::DisabledCommand(TOGGLE_ANNOTATE),
         ]);
     } else {
-        rows.extend([MenuItem::Command(VIEW_FILE_HISTORY), MenuItem::Command(COMPARE_WITH_UNMODIFIED), MenuItem::Command(TOGGLE_ANNOTATE)]);
+        rows.extend([MenuItem::Command(VIEW_FILE_HISTORY), compare, MenuItem::Command(TOGGLE_ANNOTATE)]);
     }
     rows.push(MenuItem::Separator);
     if is_untracked {

@@ -49,6 +49,7 @@ use crate::{
     changes_selection::{SelectedPath, SelectedRows},
     commit_files_state::CommitFilesState,
     commit_messages::{CommitMessages, committed_text},
+    compare_commands::register_compare_with_unmodified,
     git_commands::{CANCEL_OPERATION, CLOSE_MESSAGE, COMMIT_ENTRY, COMMIT_FILES, NEEDS_COMMIT, REFRESH, RESTORE_DELETED_BRANCH, SET_COMMIT_MESSAGE},
     git_menu::register_git_menu,
     git_settings::{COMMIT_CHANGES_AFTER_MERGE, register_git_settings},
@@ -881,8 +882,12 @@ impl GitService {
         Self::register_states(service, app);
         register_git_status_bar(app, service);
         register_git_menu(app, service)?;
+        register_compare_with_unmodified(app, service)?;
         if let Err(error) = solution_explorer_provider::register(app, service) {
             tracing::warn!(%error, "the Solution Explorer shows nothing of Git");
+        }
+        if let Err(error) = solution_explorer_provider::register_editor_rows(app, service) {
+            tracing::warn!(%error, "the editor's context menu shows nothing of Git");
         }
         Self::register_exit(service, app);
         let guard = Arc::clone(&service.read(app).guard);
@@ -928,6 +933,11 @@ impl GitService {
     /// Returns what reads the repository in the background, for the Git Repository window's history and branches (GITHISTORY-037).
     pub(crate) fn repository_reader(&self) -> Arc<dyn RepositoryReader> {
         Arc::clone(&self.reader)
+    }
+
+    /// Returns what tells whether Rustide may read by itself (GITBASE-103).
+    pub(crate) fn reading_guard(&self) -> Arc<ReadingGuard> {
+        Arc::clone(&self.guard)
     }
 
     /// Returns the downloaded picture of the author with `email`, if one arrived (GITHISTORY-035).

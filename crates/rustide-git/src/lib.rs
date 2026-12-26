@@ -42,6 +42,7 @@ mod commit_files_state;
 mod commit_message_files;
 mod commit_messages;
 mod committed_file;
+mod compare_commands;
 mod git_commands;
 mod git_configuration;
 mod git_menu;
@@ -130,8 +131,8 @@ pub use git_service::GitService;
 pub use git_service_options::GitServiceOptions;
 pub use git_settings::{
     ALLOW_FORCE_PUSH, ASK_BEFORE_USING_UNSAVED_FILES, CHANGES_FILTER_SHOWN, CHANGES_LIST_VIEW, CHECK_OUT_BRANCHES_WITH_DOUBLE_CLICK_OR_ENTER,
-    COMMIT_ALL_INCLUDES_NEW_FILES, COMMIT_CHANGES_AFTER_MERGE, DOWNLOAD_AUTHOR_IMAGES, RESTORE_GIT_REPOSITORY_WINDOW, SHOW_TOOLBAR_FETCH, SHOW_TOOLBAR_PULL,
-    SHOW_TOOLBAR_PUSH, SHOW_TOOLBAR_SYNC,
+    COMMIT_ALL_INCLUDES_NEW_FILES, COMMIT_CHANGES_AFTER_MERGE, DOWNLOAD_AUTHOR_IMAGES, OPEN_FILE_AS_DEFAULT_ACTION, RESTORE_GIT_REPOSITORY_WINDOW,
+    SHOW_TOOLBAR_FETCH, SHOW_TOOLBAR_PULL, SHOW_TOOLBAR_PUSH, SHOW_TOOLBAR_SYNC,
 };
 pub use git_version::GitVersion;
 pub use history_types::{

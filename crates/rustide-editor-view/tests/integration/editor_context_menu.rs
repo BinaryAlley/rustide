@@ -3,9 +3,10 @@
 
 use std::{cell::Cell, ops::Range, rc::Rc, slice};
 
-use gpui::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, point, px};
-use rustide_commands::{Command, CommandArguments, CommandAvailability, CommandId, CommandOutcome};
-use rustide_user_interface::{CommandDispatcher, CommandHandler};
+use gpui::{App, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, point, px};
+use rustide_commands::{Command, CommandArguments, CommandAvailability, CommandId, CommandOutcome, MenuItem};
+use rustide_editor_view::EDITOR_GIT_ROWS;
+use rustide_user_interface::{CommandDispatcher, CommandHandler, register_menu_group_rows};
 use serde_json::{Value, json};
 
 use crate::{
@@ -316,4 +317,22 @@ fn context_menu_when_opened_with_the_keyboard_should_stand_below_the_caret() {
         assert!(below > px(4.0) && below < px(20.0), "case: {key}: {menu:?} is not directly below the caret after {before_caret:?}");
         assert!((menu.left() - before_caret.x).abs() < px(12.0), "case: {key}: {menu:?} is not at the caret after {before_caret:?}");
     }
+}
+
+/// Covers GITLINK-025 and AGENTS.md rule 57: the Git submenu has the rows that a feature gives it, read each time.
+#[test]
+fn context_menu_when_a_feature_gives_the_git_rows_should_show_them_in_the_submenu() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    fixture.open("Use.cs", "class Use { }\n").expect("the file opens");
+    let given = Rc::new(|_: &App| vec![MenuItem::Command(CommandId::new("edit.copy"))]);
+
+    // Act
+    let registered = fixture.context.update(|app| register_menu_group_rows(app, EDITOR_GIT_ROWS, given));
+    let row = row_with_label(&fixture, "Git");
+
+    // Assert
+    assert_eq!(registered, Ok(()));
+    assert_eq!(row.pointer("/rows/0/command"), Some(&json!("edit.copy")), "{row}");
+    assert_eq!(row.get("isImplemented"), Some(&json!(true)));
 }

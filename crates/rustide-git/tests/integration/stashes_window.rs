@@ -258,7 +258,7 @@ fn stash_details_links_when_clicked_should_run_the_commands_of_the_stash() {
     changes.double_click("git-stash-files-row-0");
     changes.git.window.run_until_parked();
     let status = changes.git.shell.context.read(StatusMessage::text).to_string();
-    let compare_implemented = changes.git.shell.context.read(|app| CommandDispatcher::is_implemented(app, CommandId::new("git.compare-with-unmodified")));
+    let compare_implemented = changes.git.shell.context.read(|app| CommandDispatcher::is_implemented(app, CommandId::new("git.compare-with-previous")));
 
     // Assert
     assert_eq!(applied, GitOperation::ApplyStash { stash: "stash-id".to_owned(), mode: StashApplyMode::AllUnstaged });

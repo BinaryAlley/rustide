@@ -29,11 +29,11 @@ use crate::{
     bar_message::BarMessage,
     branch_picker_state::BranchPickerPlace,
     changes_commands::{
-        ABORT_OPERATION, ADDITIONAL_OPERATIONS, COLLAPSE_ALL_CHANGES, COMMIT_ALL, COMMIT_AND_PUSH, COMMIT_AND_SYNC, COMMIT_STAGED, CONTINUE_OPERATION,
-        CREATE_REPOSITORY, DROP_ALL_STASHES, DROP_STASH, EXPAND_ALL_CHANGES, FETCH, OPEN_CHANGED_FILE, PULL, PUSH_REMOTE, SELECT_CHANGE, SET_CHANGES_FILTER,
-        SKIP_COMMIT, STAGE_ALL, SYNC, TOGGLE_AMEND, TOGGLE_CHANGES_FILTER, TOGGLE_CHANGES_LIST_VIEW, TOGGLE_CHANGES_NODE, TOGGLE_CHANGES_SECTION, UNSTAGE_ALL,
-        commit_menu, commit_or_stash_command, placeholder_commands, section_menu, show_command, stash_context_menu, toolbar_menu, view_stash_changes_command,
-        window_commands,
+        ABORT_OPERATION, ADDITIONAL_OPERATIONS, COLLAPSE_ALL_CHANGES, COMMIT_ALL, COMMIT_AND_PUSH, COMMIT_AND_SYNC, COMMIT_STAGED, COMPARE_WITH_UNMODIFIED,
+        CONTINUE_OPERATION, CREATE_REPOSITORY, DROP_ALL_STASHES, DROP_STASH, EXPAND_ALL_CHANGES, FETCH, OPEN_CHANGED_FILE, PULL, PUSH_REMOTE, SELECT_CHANGE,
+        SET_CHANGES_FILTER, SKIP_COMMIT, STAGE_ALL, SYNC, TOGGLE_AMEND, TOGGLE_CHANGES_FILTER, TOGGLE_CHANGES_LIST_VIEW, TOGGLE_CHANGES_NODE,
+        TOGGLE_CHANGES_SECTION, UNSTAGE_ALL, commit_menu, commit_or_stash_command, placeholder_commands, section_menu, show_command, stash_context_menu,
+        toolbar_menu, view_stash_changes_command, window_commands,
     },
     changes_model::{
         ChangeTrees, SectionSort, SortColumn, TREE_SECTIONS, VisibleNode, section_at, section_index, section_name, section_of_name, shown_on_one_line,
@@ -43,7 +43,9 @@ use crate::{
     commit_messages::committed_text,
     git_commands::{CANCEL_OPERATION, CLOSE_MESSAGE, SET_COMMIT_MESSAGE, SHOW_BRANCH_PICKER, VIEW_GIT_REPOSITORY, VIEW_STASH_CHANGES},
     git_service::{OUTPUT_NAME, RunningOperationStatus},
-    git_settings::{CHANGES_FILTER_SHOWN, CHANGES_LIST_VIEW, SHOW_TOOLBAR_FETCH, SHOW_TOOLBAR_PULL, SHOW_TOOLBAR_PUSH, SHOW_TOOLBAR_SYNC},
+    git_settings::{
+        CHANGES_FILTER_SHOWN, CHANGES_LIST_VIEW, OPEN_FILE_AS_DEFAULT_ACTION, SHOW_TOOLBAR_FETCH, SHOW_TOOLBAR_PULL, SHOW_TOOLBAR_PUSH, SHOW_TOOLBAR_SYNC,
+    },
     named_places::NamedPlaces,
     operation_command::STASHES_KEY_CONTEXT,
     repository_state::{FileCounts, RepositoryState},
@@ -1271,7 +1273,7 @@ impl GitChangesWindow {
                 }));
             }
             let is_open = info.section.is_some_and(|section| self.is_popup(PopupKind::Section(section)));
-            let rows = section_menu();
+            let rows = section_menu(SettingsRegistry::get(app, &OPEN_FILE_AS_DEFAULT_ACTION));
             buttons.push(serde_json::json!({
                 "kind": "button",
                 "command": "git.section-options",
@@ -1454,10 +1456,26 @@ impl GitChangesWindow {
         let Some((arguments, is_file)) = self.row_arguments(section, index) else { return };
         if is_file {
             let path = arguments.get("path").unwrap_or_default().to_owned();
-            run_command_later(context, OPEN_CHANGED_FILE, CommandArguments::default().with("path", path));
+            let command = self.default_action(&path, context);
+            run_command_later(context, command, CommandArguments::default().with("path", path));
         } else {
             run_command_later(context, TOGGLE_CHANGES_NODE, arguments);
         }
+    }
+
+    /// Returns what Enter or a double click does with the changed file at `path`: it is compared with its unmodified version, or opened when
+    /// the setting says so and when there is no pair to compare: it is new, in conflict (GITCONFLICT-012), or deleted, which opening says.
+    fn default_action(&self, path: &str, app: &App) -> CommandId {
+        let state = self.service.read(app).state();
+        let place = state.snapshot().and_then(|snapshot| Some((snapshot, snapshot.named_place(path).ok()??)));
+        let has_both = place.is_some_and(|(snapshot, named)| {
+            snapshot
+                .files
+                .iter()
+                .filter(|file| file.path == named)
+                .all(|file| !matches!(file.kind, ChangeKind::Added | ChangeKind::Deleted | ChangeKind::InConflict(_)))
+        });
+        if has_both && !SettingsRegistry::get(app, &OPEN_FILE_AS_DEFAULT_ACTION) { COMPARE_WITH_UNMODIFIED } else { OPEN_CHANGED_FILE }
     }
 
     /// Runs the command of a button of the row at `index`, such as Stage or Unstage (GITCHANGES-052).
@@ -1658,7 +1676,7 @@ impl GitChangesWindow {
     fn open_section_menu(&mut self, section: ChangeSection, bounds: &ToolbarButtonBounds, window: &mut Window, context: &mut Context<'_, Self>) {
         let theme = ActiveTheme::of(context);
         let border = to_pixels(theme.metrics.git_changes_border);
-        let rows = section_menu();
+        let rows = section_menu(SettingsRegistry::get(context, &OPEN_FILE_AS_DEFAULT_ACTION));
         let shapes: Vec<MenuRowShape> =
             rows.iter().map(|item| if matches!(item, MenuItem::Separator) { MenuRowShape::Separator } else { MenuRowShape::Item }).collect();
         let longest_label = rows
@@ -1885,7 +1903,7 @@ fn ongoing_text(operation: &OngoingOperation, has_conflicts: bool) -> String {
 }
 
 /// Returns the short form of the commit `commit`, of eight characters (GITCHANGES-020).
-fn short_id(commit: &str) -> String {
+pub(crate) fn short_id(commit: &str) -> String {
     commit.chars().take(8).collect()
 }
 
@@ -3010,7 +3028,7 @@ impl GitChangesWindow {
             let bounds = ToolbarButtonBounds::default();
             let click_bounds = Rc::clone(&bounds);
             let tip_bounds = Rc::clone(&bounds);
-            let is_implemented = CommandDispatcher::is_menu_implemented(context, &section_menu());
+            let is_implemented = CommandDispatcher::is_menu_implemented(context, &section_menu(SettingsRegistry::get(context, &OPEN_FILE_AS_DEFAULT_ACTION)));
             let glyph = chevron_with_wash("additional-operations", !is_implemented, theme, window);
             let selector_debug = selector.clone();
             let button = div()

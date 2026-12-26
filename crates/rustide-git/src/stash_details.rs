@@ -16,7 +16,7 @@ use rustide_workspace::FileKind;
 
 use crate::{
     GitService, RepositoryPath, Stash,
-    changes_commands::{APPLY_STASH, COMPARE_WITH_UNMODIFIED, DROP_STASH, POP_STASH},
+    changes_commands::{APPLY_STASH, COMPARE_WITH_PREVIOUS, DROP_STASH, POP_STASH},
     changes_model::{ChangeNode, SectionTree, committed_files_tree, shown_on_one_line},
     changes_rows::absolute_path_text,
     changes_window::GIT_CHANGES_WINDOW,
@@ -168,7 +168,7 @@ impl StashDetailsWindow {
                 };
                 let path = absolute_path_text(&top_folder, Some(&node.path));
                 let arguments = CommandArguments::default().with("path", path);
-                let outcome = CommandDispatcher::run(COMPARE_WITH_UNMODIFIED, &arguments, context);
+                let outcome = CommandDispatcher::run(COMPARE_WITH_PREVIOUS, &arguments, context);
                 tracing::debug!(?outcome, "a file of a stash was asked to be compared");
             }
             TreeViewEvent::Selected(_)

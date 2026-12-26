@@ -504,7 +504,7 @@ impl EditorView {
 impl Render for EditorView {
     fn render(&mut self, window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
         if let Some(position) = self.pending_context_menu.take() {
-            Self::defer_open_context_menu(editor_context_menu(), position, window, context);
+            Self::defer_open_context_menu(editor_context_menu, position, window, context);
         }
         // The view may have scrolled by the wheel or the scroll bar to text the semantic pass has not classified yet.
         self.refresh_semantics(context);

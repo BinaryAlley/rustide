@@ -329,7 +329,7 @@ fn state_when_a_node_is_selected_should_show_the_git_submenu_of_its_context_menu
             "git.undo-changes | Undo Changes | true",
             "---",
             "git.view-file-history | View History | true",
-            "git.compare-with-unmodified | Compare with Unmodified... | false",
+            "git.compare-with-unmodified | Compare with Unmodified... | true",
             "git.toggle-annotate | Blame (Annotate) | false",
             "---",
             "git.ignore-and-untrack | Ignore and Untrack item | true",

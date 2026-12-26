@@ -89,7 +89,7 @@ impl EditorView {
             view.take_keyboard(context);
             let items = (margin.menu)(&path, line, context);
             if !items.is_empty() {
-                Self::defer_open_context_menu(items, event.position, window, context);
+                Self::defer_open_context_menu(move |_| items, event.position, window, context);
             }
         }
     }

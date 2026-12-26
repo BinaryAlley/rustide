@@ -45,10 +45,14 @@ pub(crate) const UNDO_CHANGES: CommandId = CommandId::new("git.undo-changes");
 pub(crate) const VIEW_FILE_HISTORY: CommandId = CommandId::new("git.view-file-history");
 /// Compares a file with its unmodified version, shown until L1 (GITCHANGES-083).
 pub(crate) const COMPARE_WITH_UNMODIFIED: CommandId = CommandId::new("git.compare-with-unmodified");
+/// Compares a file of a commit or a stash with its version before (COMPARE-072).
+pub(crate) const COMPARE_WITH_PREVIOUS: CommandId = CommandId::new("git.compare-with-previous");
 /// Annotates a file, shown until L4 (GITCHANGES-083).
 pub(crate) const TOGGLE_ANNOTATE: CommandId = CommandId::new("git.toggle-annotate");
 /// Switches the default action between opening and comparing, shown until L1 (GITCHANGES-080).
 pub(crate) const TOGGLE_OPEN_AS_DEFAULT_ACTION: CommandId = CommandId::new("git.toggle-open-as-default-action");
+/// Switches the same for the files of a commit, whose comparison does not exist yet (COMPARE-072).
+pub(crate) const TOGGLE_OPEN_COMMIT_FILE_AS_DEFAULT_ACTION: CommandId = CommandId::new("git.toggle-open-commit-file-as-default-action");
 /// Shows the files of a section without folders (GITCHANGES-080).
 pub(crate) const TOGGLE_CHANGES_LIST_VIEW: CommandId = CommandId::new("git.toggle-changes-list-view");
 /// Shows or hides the filter box of a section (GITCHANGES-080).
@@ -181,8 +185,8 @@ pub(crate) fn placeholder_commands() -> Vec<Command> {
     let mut commands: Vec<Command> = undecided_commands().into_iter().map(Command::not_implemented).collect();
     commands.extend(
         [
-            (TOGGLE_OPEN_AS_DEFAULT_ACTION, "Open File as Default Action", None),
-            (COMPARE_WITH_UNMODIFIED, "Compare with Unmodified...", Some("compare")),
+            (TOGGLE_OPEN_COMMIT_FILE_AS_DEFAULT_ACTION, "Open File as Default Action", None),
+            (COMPARE_WITH_PREVIOUS, "Compare with Previous...", Some("compare")),
             (TOGGLE_ANNOTATE, "Blame (Annotate)", Some("annotate")),
             (VIEW_FILE_HISTORY, "View History", Some("view-history")),
         ]
@@ -211,10 +215,10 @@ fn undecided_commands() -> Vec<Command> {
         .collect()
 }
 
-/// Returns the rows of the "..." menu of a section (GITCHANGES-080).
-pub(crate) fn section_menu() -> Vec<MenuItem> {
+/// Returns the rows of the "..." menu of a section, with a check mark at the first while opening is the default action (GITCHANGES-080).
+pub(crate) fn section_menu(opens_files: bool) -> Vec<MenuItem> {
     vec![
-        MenuItem::CommandRow(MenuCommandRow::new(TOGGLE_OPEN_AS_DEFAULT_ACTION).with_check_mark(true)),
+        MenuItem::CommandRow(MenuCommandRow::new(TOGGLE_OPEN_AS_DEFAULT_ACTION).with_check_mark(opens_files)),
         MenuItem::Separator,
         MenuItem::Command(TOGGLE_CHANGES_LIST_VIEW),
         MenuItem::Separator,

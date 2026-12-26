@@ -7,10 +7,14 @@ use std::{
     rc::Rc,
 };
 
-use gpui::{App, Subscription};
+use gpui::{App, Entity, Subscription};
 use rustide_commands::{CommandId, MenuCommandRow, MenuItem};
+use rustide_editor_view::EDITOR_GIT_ROWS;
 use rustide_platform::{DISKS_USUALLY_IGNORE_CASE, normalize_lexically, part_key};
-use rustide_user_interface::{RegistrationError, SolutionExplorerProvider, TreeMenuNode, TreeStatus, register_solution_explorer_provider};
+use rustide_user_interface::{
+    DocumentEntry, RegistrationError, SolutionExplorerProvider, TreeMenuNode, TreeStatus, active_document, register_menu_group_rows,
+    register_solution_explorer_provider,
+};
 use rustide_workspace::NodeKind;
 
 use crate::{
@@ -32,7 +36,7 @@ const COMMIT_OR_STASH: CommandId = CommandId::new("git.commit-or-stash");
 /// # Errors
 ///
 /// Returns [`RegistrationError::DuplicateProvider`] when a provider with Git's identifier is registered already.
-pub(crate) fn register(app: &mut App, git_service: &gpui::Entity<GitService>) -> Result<(), RegistrationError> {
+pub(crate) fn register(app: &mut App, git_service: &Entity<GitService>) -> Result<(), RegistrationError> {
     let weak = git_service.downgrade();
     let status_service = weak.clone();
     let changes_service = weak.clone();
@@ -124,6 +128,25 @@ fn menu_rows(service: &GitService, node: TreeMenuNode<'_>) -> Vec<MenuItem> {
             Vec::new()
         }
     }
+}
+
+/// Gives the Git submenu of the editor's context menu the rows of the active document's file, when it is one of the repository (GITLINK-025). It does not keep
+/// `service` alive.
+///
+/// # Errors
+///
+/// Returns [`RegistrationError::DuplicateGroup`] when a feature already gives that submenu its rows.
+pub(crate) fn register_editor_rows(app: &mut App, service: &Entity<GitService>) -> Result<(), RegistrationError> {
+    let known = service.downgrade();
+    let rows = Rc::new(move |rows_app: &App| {
+        let (Some(upgraded), Some(entry)) = (known.upgrade(), active_document(rows_app).filter(DocumentEntry::is_file_document)) else { return Vec::new() };
+        let state = upgraded.read(rows_app).state();
+        match (state.snapshot(), state.solution_explorer_status()) {
+            (Some(snapshot), Some(status)) if repository_path(snapshot, entry.path()).is_some() => file_menu(snapshot, status, entry.path()),
+            (Some(_) | None, Some(_) | None) => Vec::new(),
+        }
+    });
+    register_menu_group_rows(app, EDITOR_GIT_ROWS, rows)
 }
 
 /// Returns the rows of the Git submenu of a file (GITLINK-025).

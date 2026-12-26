@@ -177,12 +177,13 @@ fn buttons_when_clicked_should_stage_or_unstage_what_they_stand_for() {
     }
 }
 
-/// Covers GITCHANGES-053 and GITCHANGES-054: a click selects a row, its chevron collapses a folder, and a double click opens a file or turns a folder around.
+/// Covers GITCHANGES-053 and GITCHANGES-054: a click selects a row, its chevron collapses a folder, and a double click opens a new file or turns a folder
+/// around.
 #[test]
 fn click_when_rows_are_clicked_should_select_toggle_and_open() {
     // Arrange
     let mut changes = ChangesWindow::with_files(sample_files()).expect("the window opens");
-    let [folder, file] = ["src", "Cart.cs"].map(|name| changes.index_of("changes", name).expect("the row is there"));
+    let [folder, file] = ["src", "logo.png"].map(|name| changes.index_of("changes", name).expect("the row is there"));
 
     // Act
     changes.click_row("changes", file);
@@ -194,8 +195,8 @@ fn click_when_rows_are_clicked_should_select_toggle_and_open() {
     changes.double_click(row_selector("changes", folder));
 
     // Assert
-    assert_eq!(after_click, (vec!["Cart.cs".to_owned()], 0));
-    assert_eq!(opened, [work_path("src/Cart.cs")]);
+    assert_eq!(after_click, (vec!["logo.png".to_owned()], 0));
+    assert_eq!(opened, [work_path("samples/images/logo.png")]);
     assert_eq!(collapsed, Some(json!(false)));
     assert_eq!(changes.outline("changes"), sample_rows(), "the folder is open again");
 }
@@ -332,13 +333,18 @@ fn context_menu_when_a_file_is_right_clicked_should_have_the_rows_for_it() {
         changed("new.txt", ChangeSection::Changes, ChangeKind::Added),
     ];
     let now = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect::<Vec<_>>();
-    let compare = ["-", "View History", "Compare with Unmodified...", "Blame (Annotate)", "-"];
-    let of_known = [now(&["Undo Changes"]), later(&compare), now(&["Ignore and Untrack item"])].concat();
+    let compare = |compared: &'static str| [later(&["-", "View History"]), now(&[compared]), later(&["Blame (Annotate)", "-"])].concat();
+    let of_known = [now(&["Undo Changes"]), compare("Compare with Unmodified..."), now(&["Ignore and Untrack item"])].concat();
     let cases = [
-        ("staged", "staged.txt", [now(&["Open", "Unstage"]), later(&compare), now(&["Ignore and Untrack item"])].concat()),
+        ("staged", "staged.txt", [now(&["Open", "Unstage"]), compare("Compare with Unmodified..."), now(&["Ignore and Untrack item"])].concat()),
         ("changes", "modified.txt", [now(&["Open", "Stage"]), of_known.clone()].concat()),
         ("changes", "deleted.txt", [now(&["Open (disabled)", "Stage"]), of_known].concat()),
-        ("changes", "new.txt", [now(&["Open", "Stage"]), later(&compare), now(&["Delete", "Ignore this local item", "Ignore this extension"])].concat()),
+        (
+            "changes",
+            "new.txt",
+            [now(&["Open", "Stage"]), compare("Compare with Unmodified... (disabled)"), now(&["Delete", "Ignore this local item", "Ignore this extension"])]
+                .concat(),
+        ),
     ];
 
     for (section, name, expected) in cases {
@@ -447,9 +453,9 @@ fn context_menu_when_a_folder_is_right_clicked_should_collapse_and_expand_all() 
     assert_eq!(changes.outline("staged").len(), 3, "the other section stays as it is");
 }
 
-/// Covers GITCHANGES-080 and GITBASE-070: the menu of a section opens under its button, though all its rows come later.
+/// Covers GITCHANGES-080 and GITBASE-070: the menu of a section opens under its button, and all its rows work.
 #[test]
-fn section_menu_when_its_button_is_clicked_should_show_the_rows_of_later_stages() {
+fn section_menu_when_its_button_is_clicked_should_show_its_rows() {
     // Arrange
     let mut changes = ChangesWindow::with_files(sample_files()).expect("the window opens");
     let button = "git-section-changes-menu-button";
@@ -460,7 +466,7 @@ fn section_menu_when_its_button_is_clicked_should_show_the_rows_of_later_stages(
 
     // Assert
     let (menu, opener, section) = (changes.bounds("menu-0"), changes.bounds(button), changes.bounds(header("changes")));
-    assert_eq!(rows, ["Open File as Default Action (not implemented)", "-", "Switch to List View", "-", "Show Filter"]);
+    assert_eq!(rows, ["Open File as Default Action", "-", "Switch to List View", "-", "Show Filter"]);
     assert!(menu.top() >= opener.bottom() - px(1.0) && opener.bottom() <= section.bottom() + px(1.0), "below its button: {menu:?}, {opener:?}, {section:?}");
     assert_eq!(changes.section("changes", "isExpanded"), Some(json!(true)), "the header was not clicked");
 }

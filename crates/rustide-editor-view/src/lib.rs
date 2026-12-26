@@ -126,6 +126,7 @@ pub use completion_hosts::{CompletionHost, HOSTED_LIST_KEY_CONTEXT, register_com
 pub use completion_popup::CompletedWordPlace;
 pub use completion_words::{is_name_character, opens_after_deleting, opens_after_typing, word_end_after, word_start_before};
 pub use editor_commands::editor_of;
+pub use editor_context_menu::EDITOR_GIT_ROWS;
 pub use editor_view::EditorView;
 pub use embedded_box::{EmbeddedBox, EmbeddedBoxFinisher};
 pub use embedded_drag::EmbeddedResize;
