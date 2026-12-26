@@ -1,7 +1,7 @@
 //! The [`EvaluationGate`] type.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     mem,
     path::{Path, PathBuf},
     sync::{Arc, Weak},
@@ -50,6 +50,9 @@ struct GateState {
     solution: Option<PathBuf>,
     /// The notes that were made since the open solution was opened, by the names of their files. What is known here decides about them.
     noted: HashMap<String, Noted>,
+    /// The notes that are settled but could not be deleted, by the names of their files. They count no longer in this session, until an agent makes them
+    /// again.
+    undeletable: HashSet<String>,
     /// What people have accepted whose notes are still to be taken away.
     accepted: Vec<Acceptance>,
     /// How often a write of an agent has begun or ended.
@@ -124,6 +127,12 @@ impl GateState {
     /// Returns whether the note `name` is about something that a person who accepted everything before the write `since` has not seen.
     fn is_newer(&self, name: &str, since: u64) -> bool {
         self.noted.get(name).is_some_and(|noted| noted.number >= since || self.writing.contains_key(&noted.number))
+    }
+
+    /// Takes in that the note `name` was made for `noted`. It counts from now on, also when it was settled before.
+    fn take_note(&mut self, name: String, noted: Noted) {
+        self.undeletable.remove(&name);
+        self.noted.insert(name, noted);
     }
 }
 
@@ -294,13 +303,17 @@ impl EvaluationGate {
     pub fn repository_note(&self, top_folder: &Path) -> Option<RepositoryNote> {
         let notes = self.0.lock().notes.clone()?;
         let _turn = notes.take_turn();
-        let found = match notes.notes_for(&NotedPlace::of_repository(top_folder)) {
+        let mut found = match notes.notes_for(&NotedPlace::of_repository(top_folder)) {
             Ok(found) => found,
             Err(error) => {
                 tracing::warn!(%error, "the notes about what AI agents have written could not be read");
                 return Some(RepositoryNote { folders: Vec::new(), is_unreadable: true });
             }
         };
+        {
+            let state = self.0.lock();
+            found.retain(|each| !state.undeletable.contains(&each.name));
+        }
         if found.is_empty() {
             return None;
         }
@@ -350,11 +363,15 @@ impl EvaluationGate {
         }
     }
 
-    /// Takes away the notes in the files `names`.
+    /// Takes away the notes in the files `names`. One that cannot be deleted counts no longer in this session.
     fn forget(&self, notes: &AgentNotes, names: Vec<String>) {
         for name in names {
-            notes.remove(&name);
-            self.0.lock().noted.remove(&name);
+            let is_gone = notes.remove(&name);
+            let mut state = self.0.lock();
+            state.noted.remove(&name);
+            if !is_gone {
+                state.undeletable.insert(name);
+            }
         }
     }
 
@@ -374,7 +391,8 @@ impl EvaluationGate {
         let open = self.0.lock().solution.clone();
         let is_open = open.is_some_and(|path| follow(&path) == place.path());
         let state = self.0.lock();
-        names.iter().any(|name| !is_open || !state.noted.contains_key(name))
+        let is_known = |name: &String| state.undeletable.contains(name) || (is_open && state.noted.contains_key(name));
+        !names.iter().all(is_known)
     }
 
     /// Notes that an agent begins to write what `change` names. It counts from now on until a person evaluates the whole solution after the returned value
@@ -470,7 +488,7 @@ impl AgentWriting {
         // A solution that was opened meanwhile has to find the note as any other.
         if state.solution == solution {
             let unsure_files = is_unsure.then(|| change.files.clone());
-            state.noted.insert(name, Noted { kind: NoteKind::Projects, number: self.number, unsure_files });
+            state.take_note(name, Noted { kind: NoteKind::Projects, number: self.number, unsure_files });
         }
         Ok(())
     }
@@ -496,7 +514,7 @@ impl AgentWriting {
                 tracing::warn!(%error, "what an AI agent writes in a repository could not be noted");
                 AgentNoteError::Repository
             })?;
-            self.gate.0.lock().noted.insert(name, Noted { kind: NoteKind::Repository, number: self.number, unsure_files: None });
+            self.gate.0.lock().take_note(name, Noted { kind: NoteKind::Repository, number: self.number, unsure_files: None });
         }
         Ok(())
     }

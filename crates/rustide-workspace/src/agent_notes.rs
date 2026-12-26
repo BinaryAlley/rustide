@@ -215,13 +215,16 @@ impl AgentNotes {
         Ok(notes)
     }
 
-    /// Takes away the note in the file `name`. One that is gone already is fine, and the log tells of one that stays.
-    pub(crate) fn remove(&self, name: &str) {
-        let Some(path) = self.folder.as_ref().map(|folder| folder.join(name)) else { return };
+    /// Takes away the note in the file `name`, and returns whether it is gone. One that was gone already is fine, and the log tells of one that stays.
+    pub(crate) fn remove(&self, name: &str) -> bool {
+        let Some(path) = self.folder.as_ref().map(|folder| folder.join(name)) else { return true };
         match fs::remove_file(path) {
-            Ok(()) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => tracing::warn!(%error, "a note about what an AI agent has written could not be removed"),
+            Ok(()) => true,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => true,
+            Err(error) => {
+                tracing::warn!(%error, "a note about what an AI agent has written could not be removed");
+                false
+            }
         }
     }
 }
