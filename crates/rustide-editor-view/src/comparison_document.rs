@@ -15,7 +15,9 @@ use gpui::{
     AnyElement, App, AppContext as _, Bounds, Context, Div, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
     ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task, WeakEntity, Window, canvas, div, px,
 };
-use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandOrigin, CommandParameter, ParameterKind};
+use rustide_commands::{
+    AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandOrigin, CommandParameter, Guarded, ParameterKind, ReadingNeeds,
+};
 use rustide_editor::{ComparedRows, DisplayRow, EditorModel, RowGap, Selection, ZoomLevel};
 use rustide_platform::is_same_path;
 use rustide_text::{ComparedSide, LineEnding, TextComparison, TextEncoding, TextPosition, TextVersion, WhiteSpaceAtEnds};
@@ -87,8 +89,10 @@ pub struct ComparisonWithFile {
 /// What a comparison shows at its right.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RightText {
-    /// The file.
+    /// The file, compared with an earlier version of it.
     File,
+    /// The file, compared with another one, so that neither text has a version (COMPARE-066).
+    BesideOtherFile,
     /// Nothing, because the file does not exist any more.
     Missing,
 }
@@ -109,8 +113,8 @@ pub struct ComparisonDocument {
     pub(crate) followed: FollowedPaths,
     /// The identifier under which the document well keeps the tab.
     identifier: PathBuf,
-    /// The title without the star.
-    title: SharedString,
+    /// The title without the star, with what an agent needs to read it.
+    title: Guarded<SharedString>,
     /// The names of the texts with their versions, the left one first (COMPARE-012), each with its full path for the tooltip.
     names: [(SharedString, SharedString); 2],
     /// The document whose text is at the right. It stays open for as long as the comparison is (COMPARE-049).
@@ -193,6 +197,19 @@ impl ComparisonWithFile {
         self.open_in_tab(identifier, RightText::Missing, app)
     }
 
+    /// Shows the comparison as [`Self::open`] does when the text at the left is that of another file and not an earlier version. What the versions are called
+    /// is not shown then (COMPARE-012).
+    ///
+    /// # Errors
+    ///
+    /// Returns what [`Self::open`] returns.
+    pub(crate) fn open_with_other_file(self, app: &mut App) -> Result<(), String> {
+        // The path of the other file can be closed to agents, which can read what the tab is kept as.
+        let number = number_of_name(&format!("file:{}", self.earlier_path.display()), app);
+        let identifier = PathBuf::from(format!("comparison:{number}:{}", self.file.display()));
+        self.open_in_tab(identifier, RightText::BesideOtherFile, app).map(drop)
+    }
+
     /// Shows the comparison in the tab kept as `identifier`, a new one as a preview (COMPARE-013).
     fn open_in_tab(self, identifier: PathBuf, right: RightText, app: &mut App) -> Result<WeakEntity<ComparisonDocument>, String> {
         let access = FileAccess::now(app);
@@ -206,10 +223,10 @@ impl ComparisonWithFile {
             return Ok(view.downgrade());
         }
         let document = match right {
-            RightText::File => Some(document_to_compare(&self.file, app)?),
+            RightText::File | RightText::BesideOtherFile => Some(document_to_compare(&self.file, app)?),
             RightText::Missing => None,
         };
-        let view = app.new(|context| ComparisonDocument::new(self, identifier, document, &well, context));
+        let view = app.new(|context| ComparisonDocument::new(self, (identifier, right), document, &well, context));
         let entry = DocumentEntry::new(&view, app);
         well.update(app, |open, context| open.open_as_preview(entry, context));
         Ok(view.downgrade())
@@ -217,10 +234,11 @@ impl ComparisonWithFile {
 }
 
 impl ComparisonDocument {
-    /// Creates the tab kept as `identifier` with `comparison`, whose file is open in `document` when it exists, beside the tabs of `well`.
+    /// Creates the tab kept as `identifier` with `comparison`, which has `right_text` at its right and whose file is open in `document` when it exists, beside
+    /// the tabs of `well`.
     fn new(
         comparison: ComparisonWithFile,
-        identifier: PathBuf,
+        (identifier, right_text): (PathBuf, RightText),
         document: Option<Entity<EditorView>>,
         well: &Entity<DocumentWell>,
         context: &mut Context<'_, Self>,
@@ -230,7 +248,6 @@ impl ComparisonDocument {
         let earlier_line_ending = LineEnding::detect(&earlier_text.text);
         let role = |side: ComparedSide| ComparedRole::new(side, Rc::clone(&keyboard));
         let left = EditorView::open_compared_text(earlier_path.clone(), earlier_text, role(ComparedSide::Left), context);
-        let right_text = if document.is_some() { RightText::File } else { RightText::Missing };
         let (document, right) = if let Some(open) = document {
             hold_document(&open, context);
             let right = EditorView::open_compared_document(&open, Rc::clone(&keyboard), context);
@@ -257,7 +274,7 @@ impl ComparisonDocument {
             joined_selection: None,
             options_menu: OptionsMenu::default(),
             identifier,
-            title: format!("Diff - {}", file_name(&file)).into(),
+            title: title_of(right_text, &earlier_path, &file),
             versions: [earlier_version.clone(), version.clone()],
             followed: FollowedPaths::default(),
             names: [name_of(&earlier_path, &earlier_version), name_of(&file, &version)],
@@ -287,7 +304,12 @@ impl ComparisonDocument {
 
     /// Returns whether the text at the right is that of a document, because the file exists.
     pub(crate) const fn has_document(&self) -> bool {
-        matches!(self.right_text, RightText::File)
+        !matches!(self.right_text, RightText::Missing)
+    }
+
+    /// Returns whether the texts are those of two files and not versions of one.
+    pub(crate) const fn is_of_two_files(&self) -> bool {
+        matches!(self.right_text, RightText::BesideOtherFile)
     }
 
     /// Returns the editor of the text on `side`.
@@ -685,6 +707,9 @@ impl ComparisonDocument {
             ComparedSide::Left => (left.clone(), "comparison-name-left"),
             ComparedSide::Right => (right.clone(), "comparison-name-right"),
         };
+        // One editor for both files has both names above it (COMPARE-012).
+        let is_of_both = self.is_of_two_files() && self.mode == ComparisonMode::Inline;
+        let name = if is_of_both { format!("{} vs. {name}", self.name(ComparedSide::Left)).into() } else { name };
         div()
             .id(selector)
             .debug_selector(move || selector.to_owned())
@@ -744,6 +769,11 @@ impl ComparisonDocument {
             .cursor_col_resize()
             .on_mouse_down(MouseButton::Left, context.listener(Self::press_divider))
             .into_any_element()
+    }
+
+    /// Returns `title` with a star while the document has unsaved changes (COMPARE-011).
+    fn with_star(&self, title: SharedString) -> SharedString {
+        if self.is_unsaved { format!("{title}*").into() } else { title }
     }
 
     /// Hands the focus on to the side with the keyboard, when the tab or the other side has it.
@@ -808,8 +838,20 @@ fn view_of(editor: &Entity<EditorView>, app: &App) -> SeenView {
     (view.scroll_top, view.scroll_left, view.model().map(EditorModel::zoom))
 }
 
-/// Returns the name of the file at `path` with `version`, and the full path for the tooltip.
+/// Returns the title of a comparison that has `right` at its right: with the names of both files when it is of two. No agent reads that one, because the title
+/// is the same for all of them and one can have the folder of the file at `left` closed; `comparison.active` tells the names (COMPARE-011, COMPARE-105).
+fn title_of(right: RightText, left: &Path, file: &Path) -> Guarded<SharedString> {
+    match right {
+        RightText::File | RightText::Missing => Guarded::open(format!("Diff - {}", file_name(file)).into()),
+        RightText::BesideOtherFile => Guarded::new(format!("Compare - {} vs. {}", file_name(left), file_name(file)).into(), ReadingNeeds::of_closed_file()),
+    }
+}
+
+/// Returns the name of the file at `path` with `version`, if it has one, and the full path for the tooltip.
 fn name_of(path: &Path, version: &str) -> (SharedString, SharedString) {
+    if version.is_empty() {
+        return (file_name(path).into(), path.display().to_string().into());
+    }
     (format!("{} ({version})", file_name(path)).into(), path.display().to_string().into())
 }
 
@@ -873,7 +915,12 @@ impl Focusable for ComparisonDocument {
 impl DocumentView for ComparisonDocument {
     fn title(&self) -> SharedString {
         // The document's own tab is asked about its changes, so this one only shows that there are some (COMPARE-011).
-        if self.is_unsaved { format!("{}*", self.title).into() } else { self.title.clone() }
+        let title = if self.is_of_two_files() { format!("Compare - {}", self.name(ComparedSide::Right)).into() } else { self.title.unguarded().clone() };
+        self.with_star(title)
+    }
+
+    fn guarded_title(&self) -> Option<Guarded<SharedString>> {
+        self.is_of_two_files().then(|| self.title.clone().map(|title| self.with_star(title)))
     }
 
     fn tooltip(&self) -> SharedString {

@@ -16,6 +16,7 @@ use crate::{
     change_tracking::register_change_tracking,
     code_formatting::register_code_formatting,
     comparison_document::register_comparisons,
+    comparison_files::register_comparing_files,
     comparison_modes::register_modes,
     comparison_moving::register_moving,
     comparison_state::register_comparison_state,
@@ -142,6 +143,7 @@ fn register_code_features(app: &mut App) -> Result<(), CommandError> {
     register_go_to_line(app)?;
     register_split_editor(app)?;
     register_comparisons(app)?;
+    register_comparing_files(app)?;
     register_moving(app)?;
     register_comparison_state(app)?;
     register_upper_line(app)?;

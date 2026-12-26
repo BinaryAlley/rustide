@@ -76,11 +76,7 @@ fn message_when_only_white_space_at_the_ends_of_lines_differs_should_say_so() {
     let cases = [
         ("one\ntwo", "one \ntwo", "The texts are the same. Only white space at the start or end of 1 line differs."),
         ("one\ntwo", " one\n two", "The texts are the same. Only white space at the start or end of 2 lines differs."),
-        (
-            "one\r\ntwo\r\n",
-            "one\n two\n",
-            "The texts are the same. Only the line endings, CRLF and LF, and white space at the start or end of 1 line differ.",
-        ),
+        ("one\r\ntwo\r\n", "one\n two\n", "The texts are the same. Only the line endings, CRLF and LF, and white space at the start or end of 1 line differ."),
     ];
 
     for (earlier, now, expected) in cases {

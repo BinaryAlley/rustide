@@ -195,8 +195,7 @@ impl ComparisonDocument {
         let is_caret = leaving.map_or(selection.is_empty(), |caret| caret.mode == SelectionMode::Move);
         let went_on = known.filter(|joined| !is_caret && selection_on(joined.put, changed).anchor == selection.anchor);
         let head = leaving.map_or_else(|| in_shown_text(&comparison, (changed, selection.head)), |caret| (changed.other(), caret.head));
-        let anchor =
-            if is_caret { head } else { went_on.map_or_else(|| in_shown_text(&comparison, (changed, selection.anchor)), |joined| joined.anchor) };
+        let anchor = if is_caret { head } else { went_on.map_or_else(|| in_shown_text(&comparison, (changed, selection.anchor)), |joined| joined.anchor) };
         let put = [ComparedSide::Left, ComparedSide::Right].map(|side| Selection::new(place_in(&comparison, anchor, side), place_in(&comparison, head, side)));
         let (keyboard_side, _) = head;
         for side in [ComparedSide::Left, ComparedSide::Right] {

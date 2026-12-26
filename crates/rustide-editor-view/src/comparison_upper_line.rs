@@ -55,9 +55,11 @@ impl ComparisonDocument {
 
     /// Returns the line under the upper one that says what differs in equal texts, if there is something (COMPARE-061).
     pub(crate) fn render_message(&self, theme: &Theme, app: &App) -> Option<Div> {
-        let line = div().debug_selector(|| "comparison-message".to_owned()).flex_none().flex().items_center().px(to_pixels(theme.metrics.comparison_names_inset));
+        let line =
+            div().debug_selector(|| "comparison-message".to_owned()).flex_none().flex().items_center().px(to_pixels(theme.metrics.comparison_names_inset));
         let show_them = self.lines_hidden_in_equal_texts(app).filter(|hidden| *hidden > 0).map(|_| {
-            let button = ToolbarButton::without_icon(TOGGLE_IGNORE_TRIM_WHITESPACE, "Show Them", "Count White Space at the Start and End of Lines").keeping_focus();
+            let button =
+                ToolbarButton::without_icon(TOGGLE_IGNORE_TRIM_WHITESPACE, "Show Them", "Count White Space at the Start and End of Lines").keeping_focus();
             div().debug_selector(|| "comparison-show-white-space".to_owned()).child(button)
         });
         self.message(app).map(|message| line.child(message).children(show_them))

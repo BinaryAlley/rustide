@@ -14,7 +14,11 @@ use rustide_user_interface::{DocumentVisibility, FileAccess, TextStep};
 use rustide_workspace::TextFile;
 
 use crate::{
-    EditorView, change_tracking::ScrollBarLayout, comparison_marks::ComparisonMarks, editor_view::TextSource, embedded_editor::Embedding,
+    EditorView,
+    change_tracking::ScrollBarLayout,
+    comparison_marks::ComparisonMarks,
+    editor_view::TextSource,
+    embedded_editor::Embedding,
     joined_selection::{LeavingCaret, MixedSelection},
 };
 

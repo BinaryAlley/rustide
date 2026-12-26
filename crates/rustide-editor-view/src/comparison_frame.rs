@@ -304,8 +304,8 @@ impl SideColors {
     }
 }
 
-/// Returns how high the hint above `line` is, an added line, when removed lines are right above it in the same editor, so that the hint stands within the difference
-/// (COMPARE-053).
+/// Returns how high the hint above `line` is, an added line, when removed lines are right above it in the same editor, so that the hint stands within the
+/// difference (COMPARE-053).
 fn room_below_removed_lines(display: &DisplayMap, compared: &ComparedRows, line: LineIndex, geometry: &EditorGeometry) -> f32 {
     if compared.arrangement() != RowArrangement::Joined || compared.side() == ComparedSide::Left || !display.has_hint(display.row_of_line(line)) {
         return 0.0;
