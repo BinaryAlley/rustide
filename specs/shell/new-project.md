@@ -299,7 +299,8 @@ of this project). Labels in quotes are the observed ones. The examples use a sol
   same. `new-project.additions` then says why as `restoreRefusal`. After an addition of a person the status bar says it too, and that the next build can fail without them; after one of an agent it does not.
   For a project outside the agent's folders (NEWPROJ-073) the agent reads "The packages were not restored." in the place of the reason.
   All of this holds for a project that is created in the open solution as well: the call comes after the solution has taken the projects in, `new-project.creations`
-  has `restoreRefusal`, and the place that counts for the agent is the one of NEWPROJ-099. For a new solution there is no second call besides the one after opening, and
+  has `restoreRefusal`, and the place that counts for the agent is the one of NEWPROJ-099. Of a creation that a
+  person began, also one inside its folders, an agent reads "The packages were not restored." in the place of the reason, which can name any open document. For a new solution there is no second call besides the one after opening, and
   `restoreRefusal` is left out. No message says any more that the next build restores the packages.
 - **NEWPROJ-101** (stage 1) — **A new solution that cannot be loaded** (decision, 2026-12-26). The creation has succeeded, because everything is on the disk; its message says so and
   then why the solution was not loaded, so that the reason is not covered by the success. An agent reads the reason only as NEWPROJ-099 lets it.
