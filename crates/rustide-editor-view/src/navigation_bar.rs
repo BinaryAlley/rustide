@@ -989,7 +989,7 @@ impl EditorView {
 
     /// Returns whether the navigation bar shows (DOCWELL-047). An embedded editor has none (PEEK-005).
     pub(crate) fn navigation_bar_is_visible(&self, app: &App) -> bool {
-        !self.embedding.is_inside()
+        !self.embedding.is_peeked()
             && SettingsRegistry::get(app, &SHOW_NAVIGATION_BAR)
             && self.model().is_some_and(|model| model.navigation_outline().is_some())
     }

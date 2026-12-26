@@ -8,7 +8,7 @@ use rustide_commands::{AgentAccess, Command, CommandError, CommandId, CommandPar
 use rustide_editor::EditorModel;
 use rustide_user_interface::{CommandDispatcher, CommandEnablement, CommandHandler, DocumentEntry, READ_THE_CLIPBOARD, active_document, open_document};
 
-use crate::{EditorView, embedded_editor::editor_with_keyboard, focused_commands::FocusedAction};
+use crate::{ComparisonDocument, EditorView, comparison_document::check_not_agent, embedded_editor::editor_with_keyboard, focused_commands::FocusedAction};
 
 /// The key context of the editor: its commands' shortcuts work only while an editor holds the focus.
 pub(crate) const KEY_CONTEXT: &str = "Editor";
@@ -502,12 +502,24 @@ pub(crate) fn target_editor(path: Option<&str>, app: &App) -> Result<Entity<Edit
 pub(crate) fn document_editor(path: Option<&str>, app: &App) -> Result<Entity<EditorView>, String> {
     match path {
         Some(path) => editor_of(&open_document(app, Path::new(path)).ok_or_else(|| format!("{path} is not open."))?),
-        None => editor_of(&active_document(app).ok_or_else(|| "No document is open.".to_owned())?),
+        None => editor_in_use(&active_document(app).ok_or_else(|| "No document is open.".to_owned())?, app),
     }
 }
 
-/// Returns the text editor that shows the document `entry`.
+/// Returns the text editor that a command acts on which names no document, while `entry` is the active one: its editor, or the side of a comparison that has
+/// the keyboard (COMPARE-046).
 ///
+/// # Errors
+///
+/// Returns why there is none: another editor shows the document, or an agent wants something of a comparison.
+pub(crate) fn editor_in_use(entry: &DocumentEntry, app: &App) -> Result<Entity<EditorView>, String> {
+    let Ok(comparison) = entry.view().clone().downcast::<ComparisonDocument>() else { return editor_of(entry) };
+    check_not_agent(app)?;
+    let shown = comparison.read(app);
+    Ok(shown.editor(shown.keyboard_side()).clone())
+}
+
+/// Returns the text editor that shows the document `entry`.///
 /// # Errors
 ///
 /// Returns why there is none: another editor shows it.

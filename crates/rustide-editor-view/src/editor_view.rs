@@ -27,7 +27,9 @@ use rustide_editor::{
 use rustide_language::{DocumentDiagnostics, FormattingTrigger, LanguageDocument, LanguageService, LanguageServiceError};
 use rustide_platform::PathDestination;
 use rustide_syntax::{ClassificationUpdate, DocumentClassifier};
-use rustide_text::{Bias, ByteOffset, EncodingDetection, LineEnding, LineIndex, ReversibleEdits, TextEncoding, TextPosition, TextSnapshot, TextVersion};
+use rustide_text::{
+    Bias, ByteOffset, ComparedSide, EncodingDetection, LineEnding, LineIndex, ReversibleEdits, TextEncoding, TextPosition, TextSnapshot, TextVersion,
+};
 use rustide_user_interface::{
     ActiveTheme, CaretBlink, DocumentSave, DocumentSaveAs, DocumentVisibility, FileAccess, FilesInChange, HeldRepeat, LanguageKnowledge, MenuPopup,
     OpenSolutionSaves, ReadingTurns, RecoveredText, SaveTarget, SettingsRegistry, Span, StatusMessage, SurfaceCorner, SystemEncoding, TextField,
@@ -263,6 +265,10 @@ pub(crate) enum TextSource {
     Followed(FollowedText),
     /// From nowhere: it is a new document with this name, which has no file.
     New(SharedString),
+    /// This one, for the left text of a comparison.
+    Given(TextFile),
+    /// From an open document that is still being read and hands its text over when it has it, for the right text of a comparison.
+    Awaited,
 }
 
 /// The text of a document as it is written into a file.
@@ -525,6 +531,8 @@ impl EditorView {
             match source {
                 TextSource::File => view.load(context),
                 TextSource::Followed(text) => view.follow(text, context),
+                TextSource::Given(text) => view.finish_load(Ok(text), context),
+                TextSource::Awaited => {}
                 TextSource::New(name) => {
                     view.new_name = Some(name);
                     view.finish_load(Ok(TextFile { text: String::new(), encoding: TextEncoding::Utf8, line_ending: None }), context);
@@ -603,6 +611,10 @@ impl EditorView {
     /// Returns why the text cannot be changed: the document is closed to the agent on whose behalf something happens, or the file is not open.
     pub(crate) fn model_to_change(&mut self, app: &App) -> Result<&mut EditorModel, String> {
         self.check_access(app)?;
+        if self.changes_document() {
+            // What can be done in a comparison goes through `change_document`.
+            return Err("This cannot be done in a comparison yet. Open the file by itself for it.".to_owned());
+        }
         self.model_mut()
     }
 
@@ -674,7 +686,7 @@ impl EditorView {
         // An embedded editor that showed the text of a document until that closed keeps what it has beside its text.
         let kept = self.place_to_keep(context);
         // An embedded editor zooms by itself (EDITOR-140).
-        let zoom = if self.embedding.is_inside() { ZoomLevel::NORMAL } else { SettingsRegistry::get(context, &LAST_ZOOM) };
+        let zoom = if self.embedding.is_peeked() { ZoomLevel::NORMAL } else { SettingsRegistry::get(context, &LAST_ZOOM) };
         let mut marked_block = None;
         let opened = result.map(|file| {
             let indentation = Indentation::detect(&file.text).unwrap_or(Indentation::Spaces);
@@ -718,6 +730,7 @@ impl EditorView {
             Err(message) => DocumentState::Failed(message),
         };
         self.apply_followed_settings(context);
+        self.stop_outlining_in_comparison();
         self.marks = EditorMarks::default();
         self.change_tracking_loaded(context);
         self.show_or_hide_hints(context);
@@ -735,6 +748,10 @@ impl EditorView {
     /// Starts asking the language service about the text through `document`, its view of the text when another editor has the file open, or through one that
     /// the language service of the file opens for this editor.
     fn open_language_document(&mut self, document: Option<SharedLanguageDocument>, context: &Context<'_, Self>) {
+        // The language service knows the file as it is now, and nothing of an earlier version (COMPARE-036).
+        if self.compared_side() == Some(ComparedSide::Left) {
+            return;
+        }
         let Some(snapshot) = self.model().map(EditorModel::snapshot) else { return };
         let document = document.or_else(|| {
             let service = self.language_service.take().or_else(|| language_service_for(context, &self.path))?;
@@ -1258,6 +1275,12 @@ impl EditorView {
             // An agent could put the text into a file of its own (MCPOPTIONS-054).
             FileAccess::now(context).check_not_closed(&self.path, self.destination.as_ref())?;
         }
+        if self.compared_side().is_some() && matches!(action, EditorAction::Outlining(_)) {
+            return Err("All lines of a comparison are shown, so none can be collapsed.".to_owned());
+        }
+        if self.changes_document() && action.changes_text() {
+            return self.change_document(context, |view, document_context| view.run_editor_action(action, arguments, document_context));
+        }
         let page = self.rows_beside_sticky_lines(action, self.rows_of_caret_page());
         let first_row = self.first_whole_uncovered_row().get();
         let anchor = self.outlining_anchor(action, arguments);
@@ -1380,7 +1403,7 @@ impl EditorView {
         };
         if let (Some(zoom), Ok(model)) = (zoom, self.model_mut()) {
             model.set_zoom(zoom);
-            if !self.embedding.is_inside() {
+            if !self.embedding.is_peeked() {
                 remember_zoom(context, zoom);
             }
         }

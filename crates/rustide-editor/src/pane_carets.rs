@@ -39,6 +39,12 @@ impl PaneCarets {
         self.version
     }
 
+    /// Returns the carets for another model that holds the same text, where that text is at `version`.
+    #[must_use]
+    pub fn for_same_text(self, version: TextVersion) -> Self {
+        Self { version, ..self }
+    }
+
     /// Returns `selections` of the text at `version`, with nothing under way.
     pub(crate) const fn new(selections: Selections, version: TextVersion) -> Self {
         Self { selections, column_selection: None, expansions: Vec::new(), inserted_pairs: Vec::new(), version }

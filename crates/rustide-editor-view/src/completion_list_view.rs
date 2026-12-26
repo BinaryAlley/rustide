@@ -255,6 +255,9 @@ impl EditorView {
     /// Returns why no list can be asked for: the file is not open, something is selected or the words at the carets differ, or no language service gives
     /// completions for it.
     pub(crate) fn ask_for_completion(&mut self, trigger: CompletionTrigger, opening: CompletionOpening, context: &mut Context<'_, Self>) -> Result<(), String> {
+        if self.compared_side().is_some() {
+            return Err("There is no completion list in a comparison yet.".to_owned());
+        }
         let model = self.model().ok_or_else(|| format!("{} is not open.", self.file_path().display()))?;
         let snapshot = model.snapshot();
         let caret = model.selection().head;

@@ -124,6 +124,8 @@ pub struct DocumentEntry {
     go_to_position_in_middle: DocumentSetter<TextPosition>,
     /// The text for features that mark it or put a box over it, or `None` when the editor shows none.
     text_surface: Option<TextSurfaceHandle>,
+    /// Reads which document the view shows a text of.
+    shown_document: DocumentReader<Option<Self>>,
     /// Reads how many steps can be undone or redone.
     step_count: DocumentStepReader<usize>,
     /// Reads the names of steps.
@@ -166,8 +168,7 @@ impl DocumentEntry {
         let versioned_view = view.clone();
         let stepped_view = view.clone();
         let listed_view = view.clone();
-        let missing_view = view.clone();
-        let observed_view = view.clone();
+        let (missing_view, observed_view) = (view.clone(), view.clone());
         Self {
             path: view.read(app).path().to_path_buf(),
             is_file: view.read(app).is_file_document(),
@@ -199,6 +200,7 @@ impl DocumentEntry {
             select_range: setter(view, V::select_range),
             go_to_position_in_middle: setter(view, V::go_to_position_in_middle),
             text_surface: V::text_surface(view),
+            shown_document: reader_in_app(view, V::shown_document),
             step_count: Rc::new(move |direction, reader_app| counted_view.read(reader_app).step_count(direction)),
             step_names: Rc::new(move |direction, range, reader_app| named_view.read(reader_app).step_names(direction, range)),
             step_version: Rc::new(move |reader_app| versioned_view.read(reader_app).step_version()),
@@ -240,6 +242,13 @@ impl DocumentEntry {
     /// lose. Tabs that show something else never have unsaved changes.
     pub(crate) fn closes_with_solution(&self, app: &App) -> bool {
         self.is_file || self.is_dirty(app)
+    }
+
+    /// Returns the document that Undo, Redo and Save act on while this one is active: the one whose text it shows ([`DocumentView::shown_document`]), or
+    /// itself. For an agent it is always this one.
+    pub(crate) fn changed_by_commands(&self, app: &App) -> Self {
+        let is_for_agent = matches!(CommandDispatcher::origin(app), CommandOrigin::Agent(_));
+        (self.shown_document)(app).filter(|_| !is_for_agent).unwrap_or_else(|| self.clone())
     }
 
     /// Returns the view.

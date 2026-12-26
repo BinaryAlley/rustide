@@ -30,10 +30,14 @@ const SAME_PLACE: f32 = 0.02;
 pub(crate) struct DrawnCaret(Option<(TopRow, bool)>);
 
 impl EditorView {
-    /// Returns how many lines stay in a view of `whole_rows` whole rows (STICKY-004), and which.
+    /// Returns how many lines stay in a view of `whole_rows` whole rows (STICKY-004), and which. In a comparison there are none (COMPARE-038).
     fn sticky_limit(&self, whole_rows: usize) -> StickyLimit {
         let settings = self.followed_settings;
-        let count = if settings.is_on(EditorSwitch::StickyScroll) { settings.sticky_lines.maximum.get().min(whole_rows / 2) } else { 0 };
+        let count = if settings.is_on(EditorSwitch::StickyScroll) && self.compared_side().is_none() {
+            settings.sticky_lines.maximum.get().min(whole_rows / 2)
+        } else {
+            0
+        };
         StickyLimit { count, preferred: settings.sticky_lines.preferred }
     }
 

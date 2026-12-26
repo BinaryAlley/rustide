@@ -55,7 +55,7 @@ impl EditorView {
         let scroll_arrows = self.vertical_arrows(metrics, context);
         let scroll_bar_rows = (geometry.rows_in(viewport.height), scroll_arrows.track(viewport.height).length);
         let (change_marks, scroll_bar_change_marks, mark_tooltips) = self.change_mark_frame(theme, model, &frame, &geometry, scroll_bar_rows);
-        let is_pane_with_focus = self.holds_focused_pane();
+        let (rests, is_pane_with_focus) = (self.rests_in_comparison(), self.holds_focused_pane() && !self.rests_in_comparison());
         let paint = EditorPaint {
             searched_area: self.marks.searched_area(model, &frame, (&geometry, viewport)),
             marks: self.marks.behind_text(model, &frame, (&geometry, viewport), metrics.editor_caret_width.get(), &theme.colors),
@@ -89,7 +89,7 @@ impl EditorView {
             scrolled_height: self.scrolled_height(),
             rows: (self.scroll_top, self.offset_of_row(caret_row)),
             is_pane_with_focus,
-            is_caret_shown: is_pane_with_focus && self.focus_handle.is_focused(window) && self.caret_blink.is_visible(),
+            is_caret_shown: rests || (is_pane_with_focus && self.focus_handle.is_focused(window) && self.caret_blink.is_visible()),
             is_dragging: is_pane_with_focus && self.drag.is_some(),
             view: context.entity(),
             typing_receiver: self.typing_receiver.clone(),
@@ -413,7 +413,7 @@ impl EditorView {
         let colors = &theme.colors;
         let metrics = &theme.metrics;
         // An embedded editor zooms with the wheel and the commands, and has no zoom box (PEEK-005).
-        let zoom_box = (!self.embedding.is_inside()).then(|| {
+        let zoom_box = (!self.embedding.is_peeked()).then(|| {
             div()
                 .id("editor-zoom-box")
                 .debug_selector(|| "editor-zoom-box".to_owned())
@@ -514,7 +514,7 @@ impl Render for EditorView {
         self.follow_navigation_focus(self.focus_handle.is_focused(window));
         self.take_wanted_navigation_focus(window, context);
         let mut theme = ActiveTheme::of(context);
-        if self.embedding.is_inside() {
+        if self.embedding.is_peeked() {
             // An embedded editor is the same editor on another background (PEEK-005).
             theme.colors.editor_surface = theme.colors.embedded_editor_surface;
         }

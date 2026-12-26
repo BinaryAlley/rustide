@@ -409,6 +409,9 @@ impl EditorView {
     /// as it is becomes the lower one, with the focus (SPLIT-005). The new pane starts at the zoom of the editor, which the lower pane keeps (SPLIT-023).
     /// The upper pane gets `share` of the height, or what the lower one leaves of it when that has half of the editor (SPLIT-004).
     fn split_in_two(&mut self, share: Option<&str>, context: &mut Context<'_, Self>) -> Result<(), String> {
+        if self.compared_side().is_some() {
+            return Err("A comparison cannot be split.".to_owned());
+        }
         let share = share.map_or_else(|| Ok(self.share_of_half(context)), parse_share)?;
         let model = self.model_mut()?;
         let (version, zoom) = (model.version(), model.zoom());

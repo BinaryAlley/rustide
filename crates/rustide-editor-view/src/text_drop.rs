@@ -178,6 +178,9 @@ impl EditorView {
         context: &mut Context<'_, Self>,
         change: impl FnOnce(&mut EditorModel) -> Result<(), EditorError>,
     ) -> Result<(), String> {
+        if self.changes_document() {
+            return self.change_document(context, |view, document_context| view.change_and_follow(document_context, change));
+        }
         let model = self.model_to_change(context)?;
         let version = model.version();
         change(model).map_err(|error| error.to_string())?;

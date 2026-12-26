@@ -49,7 +49,7 @@ impl EditTarget {
         Self::text_field(app)
             .map(Self::TextField)
             .or_else(|| ToolWindowHistory::in_use(app).map(Self::ToolWindowHistory))
-            .or_else(|| active_document(app).map(Box::new).map(Self::Document))
+            .or_else(|| active_document(app).map(|entry| Self::Document(Box::new(entry.changed_by_commands(app)))))
     }
 
     /// Returns the text field in use, as the command that runs now may know it: none for an agent's command while the field is for the user only.

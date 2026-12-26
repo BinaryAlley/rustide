@@ -105,7 +105,7 @@ impl SaveService {
     /// FILECMD-022, FILECMD-024).
     pub(crate) fn documents_to_save(&self, app: &App) -> Vec<DocumentEntry> {
         match self.tool_window_in_use(app) {
-            None => self.documents.read(app).active().filter(|entry| entry.is_dirty(app)).cloned().into_iter().collect(),
+            None => self.documents.read(app).active().map(|entry| entry.changed_by_commands(app)).filter(|entry| entry.is_dirty(app)).into_iter().collect(),
             Some(tool_window) => {
                 changed_documents(&self.documents, app).into_iter().filter(|entry| (tool_window.saving.saves_file)(entry.path(), app)).collect()
             }

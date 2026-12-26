@@ -82,7 +82,7 @@ impl EditorView {
     /// Returns whether the bottom bar has something to say about the typing mode: only while the document overwrites (OVERWRITE-030).
     fn tells_typing_mode(&self) -> bool {
         let is_overwriting = self.model().is_some_and(|model| model.typing_mode() == TypingMode::Overwriting);
-        is_overwriting && !self.embedding.is_inside() && self.followed_settings.shows_in_bottom_bar(EditorSwitch::ShowTypingMode)
+        is_overwriting && !self.embedding.is_peeked() && self.followed_settings.shows_in_bottom_bar(EditorSwitch::ShowTypingMode)
     }
 
     /// Returns how much room the item takes in the bottom bar, with the gap beside it: none while there is no item.

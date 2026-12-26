@@ -11,8 +11,8 @@ use rustide_workspace::{DocumentPlace, FileFingerprint, FileKind};
 use serde_json::Value;
 
 use crate::{
-    DocumentSave, DocumentSaveAs, DocumentVisibility, RecoveredText, SaveTarget, TextFromDisk, TextStep, TextSurfaceHandle, UndoDirection, UnsavedText,
-    file_icon,
+    DocumentEntry, DocumentSave, DocumentSaveAs, DocumentVisibility, RecoveredText, SaveTarget, TextFromDisk, TextStep, TextSurfaceHandle, UndoDirection,
+    UnsavedText, file_icon,
 };
 
 /// The view of an open document, implemented by every document editor. The document well shows it under a tab.
@@ -210,6 +210,12 @@ pub trait DocumentView: Render + Focusable {
     where
         Self: Sized,
     {
+        None
+    }
+
+    /// Returns the document that the view shows a text of beside something else, as a comparison does, so that a person's Undo, Redo and Save act on that
+    /// document. A view that is the document itself, or shows none, keeps the default. Agents name the document instead.
+    fn shown_document(&self, _app: &App) -> Option<DocumentEntry> {
         None
     }
 

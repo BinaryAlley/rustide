@@ -1,0 +1,196 @@
+//! The two editors of a comparison: the left one, which has a text of its own that nobody can change, and the right one, a second view of an open document
+//! (COMPARE-036, COMPARE-046 to COMPARE-050).
+//!
+//! The right one follows the text of the document as an embedded editor does. What changes the text at its carets is done in the document, with these carets in
+//! the place of the document's own, so that there is one text with one history. The new text comes back the way it always does.
+
+use std::{cell::Cell, path::PathBuf, rc::Rc};
+
+use gpui::{App, Context, Entity};
+use rustide_editor::{ComparedRows, PaneCarets, Selections, TypingMode, ZoomLevel};
+use rustide_text::{ComparedSide, LineIndex};
+use rustide_user_interface::FileAccess;
+use rustide_workspace::TextFile;
+
+use crate::{EditorView, editor_view::TextSource, embedded_editor::Embedding};
+
+/// Which side of a comparison has the keyboard, shared by the comparison and its two editors.
+pub(crate) type KeyboardSide = Rc<Cell<ComparedSide>>;
+
+/// What an editor knows about the comparison that it is in.
+pub(crate) struct ComparedRole {
+    /// Which of the texts it shows.
+    pub(crate) side: ComparedSide,
+    /// Which side has the keyboard.
+    pub(crate) keyboard: KeyboardSide,
+    /// Where the last change left the carets. Typing that goes on there goes on with the step of the document's history.
+    last_carets: Option<Selections>,
+}
+
+impl ComparedRole {
+    /// Returns the role of the editor on `side`.
+    pub(crate) const fn new(side: ComparedSide, keyboard: KeyboardSide) -> Self {
+        Self { side, keyboard, last_carets: None }
+    }
+}
+
+/// What a change in a document takes over from the editor in which the user made it.
+struct ForeignCarets {
+    /// The carets, for the text that both editors have.
+    carets: PaneCarets,
+    /// What typing does.
+    typing_mode: TypingMode,
+    /// Whether the carets have moved since the last change, which ends a run of typing.
+    have_moved: bool,
+}
+
+impl EditorView {
+    /// Opens `text`, a version of the file at `path`, as the left text of a comparison.
+    pub(crate) fn open_compared_text(path: PathBuf, text: TextFile, keyboard: KeyboardSide, app: &mut App) -> Entity<Self> {
+        let embedding = Embedding::compared(ComparedRole::new(ComparedSide::Left, keyboard), FileAccess::now(app));
+        Self::open_as(path, embedding, TextSource::Given(text), app)
+    }
+
+    /// Opens a second view of `document` as the right text of a comparison. It shows the text as soon as the document has one.
+    pub(crate) fn open_compared_document(document: &Entity<Self>, keyboard: KeyboardSide, app: &mut App) -> Entity<Self> {
+        let embedding = Embedding::compared(ComparedRole::new(ComparedSide::Right, keyboard), FileAccess::now(app));
+        let path = document.read(app).file_path().to_path_buf();
+        let followed = document.downgrade();
+        let text = document.update(app, |view, _| view.text_to_follow(followed));
+        let editor = Self::open_as(path, embedding, text.map_or(TextSource::Awaited, TextSource::Followed), app);
+        Self::register_embedded(&editor, app);
+        editor
+    }
+
+    /// Returns which text of a comparison this editor shows, if it is in one.
+    pub(crate) fn compared_side(&self) -> Option<ComparedSide> {
+        self.embedding.compared_role().map(|role| role.side)
+    }
+
+    /// Returns whether this editor is in a comparison and the other side has the keyboard. Its caret then stays visible, without blinking and without the
+    /// frame of its line (COMPARE-046).
+    pub(crate) fn rests_in_comparison(&self) -> bool {
+        self.embedding.compared_role().is_some_and(|role| role.keyboard.get() != role.side)
+    }
+
+    /// Returns whether this editor is a second view of a document, in which what changes the text is done.
+    pub(crate) fn changes_document(&self) -> bool {
+        self.compared_side() == Some(ComparedSide::Right)
+    }
+
+    /// Lets `change` change the document of which this editor is a second view, at the carets of this editor, and takes the text and the carets over. The
+    /// document's own carets and what is in view there stay at their text.
+    ///
+    /// # Errors
+    ///
+    /// Returns why nothing changed: what `change` says, or the text is not open.
+    pub(crate) fn change_document(
+        &mut self,
+        context: &mut Context<'_, Self>,
+        change: impl FnOnce(&mut Self, &mut Context<'_, Self>) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let document = self.embedding.followed_editor().ok_or_else(|| "The document of this comparison is not open yet.".to_owned())?;
+        // It may have changed since this editor heard of it last.
+        self.follow_source_change(&document, context);
+        let have_moved = {
+            let selections = self.model_mut()?.selections().clone();
+            self.embedding.compared_role().is_none_or(|role| role.last_carets.as_ref() != Some(&selections))
+        };
+        let model = self.model_mut()?;
+        let mut carets = PaneCarets::at_start(model.version());
+        model.exchange_carets(&mut carets);
+        let mut foreign = ForeignCarets { carets, typing_mode: model.typing_mode(), have_moved };
+        let outcome = document.update(context, |view, document_context| view.change_at(&mut foreign, change, document_context));
+        self.follow_source_change(&document, context);
+        let changed = self.model_mut()?;
+        changed.exchange_carets(&mut foreign.carets.for_same_text(changed.version()));
+        changed.set_typing_mode(foreign.typing_mode);
+        let selections = changed.selections().clone();
+        if let Some(role) = self.embedding.compared_role_mut() {
+            role.last_carets = Some(selections);
+        }
+        self.reveal_caret();
+        self.restart_caret_blink(context);
+        context.notify();
+        outcome
+    }
+
+    /// Lets `change` change this document with `foreign` in the place of its own carets, and puts into `foreign` where that left them.
+    ///
+    /// # Errors
+    ///
+    /// Returns what `change` says, or that the text is not open.
+    fn change_at(
+        &mut self,
+        foreign: &mut ForeignCarets,
+        change: impl FnOnce(&mut Self, &mut Context<'_, Self>) -> Result<(), String>,
+        context: &mut Context<'_, Self>,
+    ) -> Result<(), String> {
+        self.close_completion(context);
+        let top_line = self.top_line();
+        let scroll_left = self.scroll_left;
+        let model = self.model_mut()?;
+        let own_mode = model.typing_mode();
+        model.set_typing_mode(foreign.typing_mode);
+        if foreign.have_moved {
+            model.end_typing_run();
+        }
+        foreign.carets = foreign.carets.clone().for_same_text(model.version());
+        model.exchange_carets(&mut foreign.carets);
+        let outcome = change(self, context);
+        let changed = self.model_mut()?;
+        changed.exchange_carets(&mut foreign.carets);
+        // A command that switches what typing does switches it for the document.
+        let is_switched = changed.typing_mode() != foreign.typing_mode;
+        if is_switched {
+            foreign.typing_mode = changed.typing_mode();
+        } else {
+            changed.set_typing_mode(own_mode);
+        }
+        self.keep_top_line(top_line);
+        self.scroll_left = scroll_left;
+        outcome
+    }
+
+    /// Lets the text have no regions that can be collapsed, when it is one of a comparison (COMPARE-038).
+    pub(crate) fn stop_outlining_in_comparison(&mut self) {
+        if self.compared_side().is_some()
+            && let Ok(model) = self.model_mut()
+        {
+            model.stop_outlining();
+        }
+    }
+
+    /// Draws the text at `zoom`, with the line at the top where it was.
+    pub(crate) fn take_zoom(&mut self, zoom: ZoomLevel, context: &mut Context<'_, Self>) {
+        let Ok(model) = self.model_mut() else { return };
+        if model.zoom() != zoom {
+            model.set_zoom(zoom);
+            self.show_zoom(context);
+            context.notify();
+        }
+    }
+
+    /// Places the rows as `rows` says, for the texts as they are now. The line of the caret stays where it is on the screen when it is in view, and otherwise
+    /// the line at the top (COMPARE-015, COMPARE-050).
+    pub(crate) fn place_beside(&mut self, rows: ComparedRows, context: &mut Context<'_, Self>) {
+        let anchor = self.line_to_keep();
+        let Ok(model) = self.model_mut() else { return };
+        model.set_compared_rows(Some(rows));
+        if let Some((line, below_top)) = anchor.filter(|_| self.scroll_top > 0.0) {
+            self.keep_line_at(line, below_top);
+        } else {
+            self.follow_rows();
+        }
+        context.notify();
+    }
+
+    /// Returns the line that stays where it is, and how far below the top of the view its row is.
+    fn line_to_keep(&self) -> Option<(LineIndex, f32)> {
+        let model = self.model()?;
+        let display = model.outlining().display_map();
+        let is_caret_kept = !self.rests_in_comparison() && self.is_caret_row_in_view();
+        let line = if is_caret_kept { model.caret_line() } else { display.line_of_row(self.row_at_top()) };
+        Some((line, self.offset_of_row(display.row_of_line(line)) - self.scroll_top))
+    }
+}

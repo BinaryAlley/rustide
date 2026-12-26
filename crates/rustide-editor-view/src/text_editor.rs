@@ -15,6 +15,7 @@ use crate::{
     EditorView, LanguageSupport,
     change_tracking::register_change_tracking,
     code_formatting::register_code_formatting,
+    comparison_document::register_comparisons,
     completion_commands::register_completion_commands,
     completion_list_view::register_completion_preferences,
     csharp_options::register_csharp_options,
@@ -23,6 +24,7 @@ use crate::{
     editor_options::register_editor_options,
     followed_settings::register_followed_settings,
     go_to_line::register_go_to_line,
+    held_documents::held_document,
     horizontal_scroll_bar::HORIZONTAL_SCROLL_BAR_LOCATION,
     inheritance_margin::register_inheritance_margin,
     invisible_characters::register_white_space_command,
@@ -135,6 +137,7 @@ fn register_code_features(app: &mut App) -> Result<(), CommandError> {
     register_white_space_command(app)?;
     register_go_to_line(app)?;
     register_split_editor(app)?;
+    register_comparisons(app)?;
     register_editor_context_menu(app)?;
     register_symbol_navigation(app)?;
     register_reference_search(app)?;
@@ -155,7 +158,8 @@ const fn opens_any_file(_: &Path) -> bool {
 
 /// Opens the file at `path` in an editor.
 fn open_document(path: PathBuf, app: &mut App) -> DocumentEntry {
-    let view = EditorView::open(path, app);
+    // A comparison may have it open already, and a file is open once (COMPARE-049).
+    let view = held_document(&path, app).unwrap_or_else(|| EditorView::open(path, app));
     DocumentEntry::new(&view, app)
 }
 

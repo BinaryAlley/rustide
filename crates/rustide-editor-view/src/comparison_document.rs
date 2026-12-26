@@ -1,0 +1,629 @@
+//! The [`ComparisonDocument`] type: a tab with two texts beside each other (COMPARE-010 to COMPARE-015, COMPARE-042 to COMPARE-050).
+
+use std::{
+    cell::Cell,
+    fmt, mem,
+    path::{Path, PathBuf},
+    rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+
+use gpui::{
+    AnyElement, App, AppContext as _, Bounds, Context, Div, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
+    ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, canvas, div, px,
+};
+use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandOrigin, CommandParameter, ParameterKind};
+use rustide_editor::{ComparedRows, DisplayRow, EditorModel, ZoomLevel};
+use rustide_platform::is_same_path;
+use rustide_text::{ComparedSide, TextComparison, TextPosition, TextVersion, WhiteSpaceAtEnds};
+use rustide_theme::Theme;
+use rustide_user_interface::{
+    ActiveTheme, CommandDispatcher, DocumentEntry, DocumentView, DocumentVisibility, DocumentWell, DocumentWellEvent, TooltipView, active_document,
+    main_document_well, open_document, pointer_capture, to_color, to_pixels,
+};
+use rustide_workspace::TextFile;
+use serde_json::{Value, json};
+
+use crate::{
+    EditorView,
+    compared_editor::KeyboardSide,
+    editor_navigation::NavigationReport,
+    editor_view::PlaceToShow,
+    held_documents::{document_to_compare, give_tab, hold_document},
+};
+
+/// Moves the line between the two texts, as dragging it does (COMPARE-044).
+pub(crate) const MOVE_COMPARISON_DIVIDER: CommandId = CommandId::new("window.move-comparison-divider");
+
+/// The input of [`MOVE_COMPARISON_DIVIDER`].
+const MOVE_PARAMETERS: &[CommandParameter] = &[CommandParameter {
+    name: "share",
+    description: "The left text's part of the width that both texts have together: a number above 0 and below 1.",
+    kind: ParameterKind::Text,
+    is_required: true,
+}];
+
+/// What an agent is told that wants something of a comparison.
+const REFUSED_TO_AGENTS: &str = "Comparisons are not available to agents yet.";
+
+/// Both sides, the left one first.
+const SIDES: [ComparedSide; 2] = [ComparedSide::Left, ComparedSide::Right];
+
+/// A comparison of an earlier version of a file with the file itself, for whoever has versions of files, such as a version control system.
+///
+/// # The contract
+///
+/// A feature provides the text of the earlier version, which it has read in the background, and what the version is called. [`Self::open`] shows it in a tab at
+/// the left of the file. The editor knows nothing about where the version is from.
+///
+/// It gets in return: the right side is the open document itself, with its unsaved text, its steps to undo and its saving, and the differences follow each
+/// edit. When the same version of the file is compared already, that tab is shown. Agents are refused, and nothing of the texts is in the state that
+/// automation reads.
+#[derive(Debug, Clone)]
+pub struct ComparisonWithFile {
+    /// The file.
+    pub file: PathBuf,
+    /// What the file is called in this version, which differs when it was renamed since. Its extension tells the language.
+    pub earlier_path: PathBuf,
+    /// What the earlier version is called, such as the short id of a commit.
+    pub earlier_version: SharedString,
+    /// The text of the earlier version.
+    pub earlier_text: TextFile,
+    /// What the file as it is now is called, such as "Working tree".
+    pub version: SharedString,
+}
+
+/// How far an editor is scrolled, and how large it draws.
+type SeenView = (f32, f32, Option<ZoomLevel>);
+
+/// The two editors of a comparison with what is above them.
+pub struct ComparisonDocument {
+    /// The identifier under which the document well keeps the tab.
+    identifier: PathBuf,
+    /// The title without the star.
+    title: SharedString,
+    /// The names of the texts with their versions, the left one first (COMPARE-012), each with its full path for the tooltip.
+    names: [(SharedString, SharedString); 2],
+    /// The document whose text is at the right. It stays open for as long as the comparison is (COMPARE-049).
+    document: Entity<EditorView>,
+    /// The editors, the left one first.
+    editors: [Entity<EditorView>; 2],
+    /// Which side has the keyboard.
+    keyboard: KeyboardSide,
+    /// The focus handle of the tab, which hands the focus on to that side.
+    focus_handle: FocusHandle,
+    /// How far each editor was scrolled when both were brought together last.
+    seen: [SeenView; 2],
+    /// The rows of the right text that the left one was last placed beside: its version and the hints.
+    placed_beside: Option<(TextVersion, Arc<[DisplayRow]>)>,
+    /// The versions of both texts whose differences are found or being looked for.
+    compared: Option<(TextVersion, TextVersion)>,
+    /// What looks for the differences, and what stops it.
+    comparing: Option<(Task<()>, Arc<AtomicBool>)>,
+    /// Whether the first difference is still to be shown, which it is when it is found, unless somebody has scrolled by then (COMPARE-015).
+    shows_first_difference: bool,
+    /// The left text's part of the width (COMPARE-044).
+    left_share: f32,
+    /// How far right of its left edge the pointer holds the line between the texts, while it is dragged.
+    drag: Option<Pixels>,
+    /// Where the texts were drawn last, with the line between them.
+    area: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// Whether the document has unsaved changes.
+    is_unsaved: bool,
+    /// Follow both editors, the document and the open tabs.
+    _subscriptions: Vec<Subscription>,
+}
+
+impl ComparisonWithFile {
+    /// Shows the comparison in a tab, or the tab that shows it already.
+    ///
+    /// # Errors
+    ///
+    /// Returns why it was not opened: an agent wants it, or there is no main window.
+    pub fn open(self, app: &mut App) -> Result<(), String> {
+        check_not_agent(app)?;
+        let well = main_document_well(app).ok_or_else(|| "There is no window to show a comparison in.".to_owned())?;
+        let identifier = PathBuf::from(format!("comparison:{}:{}", self.earlier_version, self.file.display()));
+        if well.read(app).find(&identifier).is_some() {
+            return well.update(app, |open, context| open.activate(&identifier, context)).map_err(|error| error.to_string());
+        }
+        let document = document_to_compare(&self.file, app)?;
+        let view = app.new(|context| ComparisonDocument::new(self, identifier, document, &well, context));
+        let entry = DocumentEntry::new(&view, app);
+        well.update(app, |open, context| open.open(entry, context));
+        Ok(())
+    }
+}
+
+impl ComparisonDocument {
+    /// Creates the tab kept as `identifier` with `comparison`, whose file is open in `document`, beside the tabs of `well`.
+    fn new(
+        comparison: ComparisonWithFile,
+        identifier: PathBuf,
+        document: Entity<EditorView>,
+        well: &Entity<DocumentWell>,
+        context: &mut Context<'_, Self>,
+    ) -> Self {
+        let ComparisonWithFile { file, earlier_path, earlier_version, earlier_text, version } = comparison;
+        hold_document(&document, context);
+        let keyboard = Rc::new(Cell::new(ComparedSide::Right));
+        let left = EditorView::open_compared_text(earlier_path.clone(), earlier_text, Rc::clone(&keyboard), context);
+        let right = EditorView::open_compared_document(&document, Rc::clone(&keyboard), context);
+        let subscriptions = vec![
+            context.observe(&left, |this, _, observe_context| this.follow_editor(ComparedSide::Left, observe_context)),
+            context.observe(&right, |this, _, observe_context| this.follow_editor(ComparedSide::Right, observe_context)),
+            context.observe(&document, |this, _, observe_context| this.follow_document(observe_context)),
+            context.subscribe(well, |this, _, event: &DocumentWellEvent, event_context| this.follow_tabs(event, event_context)),
+        ];
+        let name = |path: &Path, of_version: &str| {
+            let full: SharedString = path.display().to_string().into();
+            (SharedString::from(format!("{} ({of_version})", file_name(path))), full)
+        };
+        let mut view = Self {
+            identifier,
+            title: format!("Diff - {}", file_name(&file)).into(),
+            names: [name(&earlier_path, &earlier_version), name(&file, &version)],
+            is_unsaved: document.read(context).is_dirty(),
+            document,
+            editors: [left, right],
+            keyboard,
+            focus_handle: context.focus_handle(),
+            seen: [(0.0, 0.0, None); 2],
+            placed_beside: None,
+            compared: None,
+            comparing: None,
+            shows_first_difference: true,
+            left_share: 0.5,
+            drag: None,
+            area: Rc::default(),
+            _subscriptions: subscriptions,
+        };
+        view.compare(context);
+        view
+    }
+
+    /// Returns the editor of the text on `side`.
+    pub const fn editor(&self, side: ComparedSide) -> &Entity<EditorView> {
+        let [left, right] = &self.editors;
+        match side {
+            ComparedSide::Left => left,
+            ComparedSide::Right => right,
+        }
+    }
+
+    /// Returns which side has the keyboard: what commands act on (COMPARE-046).
+    pub fn keyboard_side(&self) -> ComparedSide {
+        self.keyboard.get()
+    }
+
+    /// Returns the document whose text is at the right.
+    pub const fn document(&self) -> &Entity<EditorView> {
+        &self.document
+    }
+
+    /// Returns whether the differences are still being looked for.
+    pub const fn is_comparing(&self) -> bool {
+        self.comparing.is_some()
+    }
+
+    /// Returns how far each text is scrolled, in rows and columns, and its zoom in percent, the left one first.
+    pub fn scrolled(&self, app: &App) -> [(f32, f32, Option<u16>); 2] {
+        SIDES.map(|side| {
+            let (top, left, zoom) = view_of(self.editor(side), app);
+            (top, left, zoom.map(ZoomLevel::get))
+        })
+    }
+
+    /// Returns the left text's part of the width that both have together.
+    pub const fn left_share(&self) -> f32 {
+        self.left_share
+    }
+
+    /// Brings everything up to date after the editor on `side` changed: its scrolling and zoom go to the other side, an edited text is compared anew, and the
+    /// left rows stay beside the right ones.
+    fn follow_editor(&mut self, side: ComparedSide, context: &mut Context<'_, Self>) {
+        self.compare(context);
+        self.place_left_beside_right(context);
+        self.scroll_together(side, context);
+        context.notify();
+    }
+
+    /// Takes in whether the document has unsaved changes. One that has gets a tab of its own, so that everything that asks about unsaved changes, saves or
+    /// recovers them finds it there (COMPARE-049).
+    fn follow_document(&mut self, context: &mut Context<'_, Self>) {
+        let is_unsaved = self.document.read(context).is_dirty();
+        if is_unsaved == self.is_unsaved {
+            return;
+        }
+        self.is_unsaved = is_unsaved;
+        context.notify();
+        if is_unsaved {
+            let (document, identifier) = (self.document.clone(), self.identifier.clone());
+            context.defer(move |app| give_tab(&document, &identifier, app));
+        }
+    }
+
+    /// Reads the file again when the document's tab closed and its changes were given up, because the comparison goes on showing the document.
+    fn follow_tabs(&mut self, event: &DocumentWellEvent, context: &mut Context<'_, Self>) {
+        match event {
+            DocumentWellEvent::ChangesDiscarded(path) if is_same_path(path, self.document.read(context).file_path()) => {
+                self.comparing = None;
+                self.document.update(context, EditorView::load);
+            }
+            DocumentWellEvent::ChangesDiscarded(_) | DocumentWellEvent::Activated(_) | DocumentWellEvent::Closed(_) | DocumentWellEvent::PathChanged { .. } => {
+            }
+        }
+    }
+
+    /// Looks for the differences between the texts as they are now, in the background, unless that is done or under way. What was looked for before is of no
+    /// use any more. Until the result is there, the old differences stay, moved along with the edits (COMPARE-050).
+    fn compare(&mut self, context: &mut Context<'_, Self>) {
+        let [Some(left), Some(right)] = self.editors.each_ref().map(|editor| editor.read(context).model().map(EditorModel::snapshot)) else { return };
+        let versions = (left.version(), right.version());
+        // A document that was read again has a new text, which can have the number of the old one, and no rows beside the other text yet.
+        let has_rows = self.editor(ComparedSide::Right).read(context).model().is_some_and(|model| model.outlining().display_map().compared_rows().is_some());
+        if self.compared == Some(versions) && (has_rows || self.comparing.is_some()) {
+            return;
+        }
+        if let Some((_, is_stopped)) = self.comparing.take() {
+            is_stopped.store(true, Ordering::Relaxed);
+        }
+        self.compared = Some(versions);
+        let is_stopped = Arc::new(AtomicBool::new(false));
+        let stops = Arc::clone(&is_stopped);
+        let found = context.background_spawn(async move { TextComparison::try_new(&left, &right, WhiteSpaceAtEnds::Counted, &stops) });
+        let task = context.spawn(async move |view, task_context| {
+            let Some(comparison) = found.await else { return };
+            let shown = view.update(task_context, |this, update_context| this.show_differences(&comparison, versions, update_context));
+            if let Err(error) = shown {
+                tracing::debug!(%error, "a comparison closed before its texts were compared");
+            }
+        });
+        self.comparing = Some((task, is_stopped));
+    }
+
+    /// Shows `comparison`, found for the texts at `versions`, on both sides together.
+    fn show_differences(&mut self, comparison: &TextComparison, versions: (TextVersion, TextVersion), context: &mut Context<'_, Self>) {
+        if self.compared != Some(versions) {
+            return;
+        }
+        self.comparing = None;
+        let is_untouched = SIDES.iter().all(|side| {
+            let (top, left, _) = view_of(self.editor(*side), context);
+            top <= 0.0 && left <= 0.0
+        });
+        let rows = ComparedRows::new(comparison.clone(), ComparedSide::Right);
+        self.editor(ComparedSide::Right).clone().update(context, |view, editor_context| view.place_beside(rows, editor_context));
+        self.placed_beside = None;
+        self.place_left_beside_right(context);
+        self.scroll_together(ComparedSide::Right, context);
+        if mem::take(&mut self.shows_first_difference) && is_untouched {
+            self.show_first_difference(comparison, context);
+        }
+        context.notify();
+    }
+
+    /// Puts the caret in the first line of the first difference, in the right text, or in the left one when nothing was added there (COMPARE-014).
+    fn show_first_difference(&self, comparison: &TextComparison, context: &mut Context<'_, Self>) {
+        let Some(difference) = comparison.difference(0) else { return };
+        let (side, lines) =
+            if difference.right_lines.is_empty() { (ComparedSide::Left, difference.left_lines) } else { (ComparedSide::Right, difference.right_lines) };
+        self.keyboard.set(side);
+        let at = TextPosition { line: lines.start, ..TextPosition::default() };
+        self.editor(side).update(context, |view, editor_context| {
+            view.go_to_place(at..at, PlaceToShow::CaretInMiddle, NavigationReport::Nothing, editor_context);
+        });
+    }
+
+    /// Places the rows of the left text beside those of the right one, whose comparison has followed each edit, when these have changed.
+    fn place_left_beside_right(&mut self, context: &mut Context<'_, Self>) {
+        let right = self.editor(ComparedSide::Right).read(context).model();
+        let Some((rows, display, version)) = right.and_then(|model| {
+            let display = model.outlining().display_map();
+            Some((display.compared_rows()?.comparison().clone(), display.all_hint_rows(), model.version()))
+        }) else {
+            return;
+        };
+        let is_placed = self.placed_beside.as_ref().is_some_and(|(known, hints)| *known == version && Arc::ptr_eq(hints, &display));
+        if is_placed {
+            return;
+        }
+        self.placed_beside = Some((version, Arc::clone(&display)));
+        let beside = ComparedRows::new(rows, ComparedSide::Left).with_hints_beside(display);
+        self.editor(ComparedSide::Left).clone().update(context, |view, editor_context| view.place_beside(beside, editor_context));
+    }
+
+    /// Brings the other editor to the rows, the columns and the zoom of the one on `side`, when that has moved since both were brought together
+    /// (COMPARE-042, COMPARE-044).
+    fn scroll_together(&mut self, side: ComparedSide, context: &mut Context<'_, Self>) {
+        let moved = view_of(self.editor(side), context);
+        let [seen_left, seen_right] = self.seen;
+        let seen = match side {
+            ComparedSide::Left => seen_left,
+            ComparedSide::Right => seen_right,
+        };
+        if moved == seen {
+            return;
+        }
+        let (top, left, zoom) = moved;
+        self.editor(side.other()).clone().update(context, |view, editor_context| {
+            if let Some(zoom) = zoom {
+                view.take_zoom(zoom, editor_context);
+            }
+            view.scroll_to(top, left);
+            editor_context.notify();
+        });
+        // The other one stops at the end of its text while the differences are not known, which is no scrolling of its own.
+        self.seen = SIDES.map(|each| view_of(self.editor(each), context));
+    }
+
+    /// Gives the left text `share` of the width. How little each side can have depends on how wide they are drawn ([`Self::kept_share`]).
+    fn move_divider(&mut self, share: f32, context: &mut Context<'_, Self>) {
+        let theme = ActiveTheme::of(context);
+        self.left_share = self.kept_share(share, &theme);
+        context.notify();
+    }
+
+    /// Returns `share` changed so that each side keeps its least width where the texts are drawn, or half when there is no room for both (COMPARE-044).
+    fn kept_share(&self, share: f32, theme: &Theme) -> f32 {
+        let Some(room) = self.room(theme) else { return share };
+        let least = theme.metrics.comparison_smallest_side_width.get() / room;
+        if least >= 0.5 { 0.5 } else { share.clamp(least, 1.0 - least) }
+    }
+
+    /// Returns the width that both texts have together, once they were drawn.
+    fn room(&self, theme: &Theme) -> Option<f32> {
+        Some(f32::from(self.area.get()?.size.width) - theme.metrics.splitter_width.get()).filter(|room| *room > 0.0)
+    }
+
+    /// Takes a press on the line between the texts, which begins to drag it. A double click makes both equally wide again.
+    fn press_divider(&mut self, event: &MouseDownEvent, _: &mut Window, context: &mut Context<'_, Self>) {
+        if event.click_count == 2 {
+            self.drag = None;
+            context.defer(|app| run_move(0.5, app));
+            return;
+        }
+        let theme = ActiveTheme::of(context);
+        let Some((area, room)) = self.area.get().zip(self.room(&theme)) else { return };
+        self.drag = Some(event.position.x - area.origin.x - px(self.left_share * room));
+        context.notify();
+    }
+
+    /// Returns the element that follows the pointer anywhere in the window while the line between the texts is dragged. Each step runs the command.
+    fn render_drag(&self, context: &Context<'_, Self>) -> Option<AnyElement> {
+        let grab = self.drag?;
+        let (moved, released) = (context.entity(), context.entity());
+        Some(pointer_capture(
+            move |event, _, app| {
+                let view = moved.read(app);
+                let Some((area, room)) = view.area.get().zip(view.room(&ActiveTheme::of(app))) else { return };
+                run_move(f32::from(event.position.x - grab - area.origin.x) / room, app);
+            },
+            move |_, _, app| {
+                released.update(app, |view, release_context| {
+                    view.drag = None;
+                    release_context.notify();
+                });
+            },
+        ))
+    }
+
+    /// Returns the line with the name of the text on `side` (COMPARE-012), as wide as that text.
+    fn render_name(&self, side: ComparedSide, theme: &Theme) -> AnyElement {
+        let [left, right] = &self.names;
+        let ((name, full_path), selector) = match side {
+            ComparedSide::Left => (left.clone(), "comparison-name-left"),
+            ComparedSide::Right => (right.clone(), "comparison-name-right"),
+        };
+        div()
+            .id(selector)
+            .debug_selector(move || selector.to_owned())
+            .size_full()
+            .px(to_pixels(theme.metrics.comparison_names_inset))
+            .flex()
+            .items_center()
+            .child(div().min_w_0().truncate().child(name))
+            .tooltip(TooltipView::builder(full_path))
+            .into_any_element()
+    }
+
+    /// Returns `left` and `right` beside each other as wide as the texts, with `divider` between them.
+    fn beside(&self, left: AnyElement, divider: AnyElement, right: AnyElement, theme: &Theme) -> Div {
+        let share = self.kept_share(self.left_share, theme);
+        let part = |content: AnyElement, grow: f32| {
+            let mut placed = div().flex_basis(px(0.0)).min_w_0().h_full().overflow_hidden().child(content);
+            placed.style().flex_grow = Some(grow);
+            placed
+        };
+        div().flex().w_full().child(part(left, share)).child(divider).child(part(right, 1.0 - share))
+    }
+
+    /// Returns the editor of the text on `side`, which fills its place.
+    fn render_text(&self, side: ComparedSide) -> AnyElement {
+        let selector = match side {
+            ComparedSide::Left => "comparison-text-left",
+            ComparedSide::Right => "comparison-text-right",
+        };
+        div().debug_selector(move || selector.to_owned()).size_full().child(self.editor(side).clone()).into_any_element()
+    }
+
+    /// Returns the line between the texts, which can be dragged (COMPARE-044).
+    fn render_divider(theme: &Theme, context: &Context<'_, Self>) -> AnyElement {
+        div()
+            .id("comparison-divider")
+            .debug_selector(|| "comparison-divider".to_owned())
+            .flex_none()
+            .w(to_pixels(theme.metrics.splitter_width))
+            .h_full()
+            .bg(to_color(theme.colors.tool_window_background))
+            .occlude()
+            .cursor_col_resize()
+            .on_mouse_down(MouseButton::Left, context.listener(Self::press_divider))
+            .into_any_element()
+    }
+
+    /// Returns the upper line, which says so while the differences are being looked for (COMPARE-015).
+    fn render_upper_line(&self, theme: &Theme) -> Div {
+        div()
+            .flex_none()
+            .h(to_pixels(theme.metrics.comparison_upper_line_height))
+            .px(to_pixels(theme.metrics.comparison_names_inset))
+            .flex()
+            .items_center()
+            .justify_end()
+            .children(self.is_comparing().then(|| div().text_color(to_color(theme.colors.text_secondary)).child("Comparing...")))
+    }
+
+    /// Hands the focus on to the side with the keyboard, when the tab or the other side has it.
+    fn hand_focus_on(&self, window: &mut Window, context: &mut Context<'_, Self>) {
+        let side = self.keyboard.get();
+        if self.focus_handle.is_focused(window) || self.editor(side.other()).focus_handle(context).is_focused(window) {
+            let handle = self.editor(side).focus_handle(context);
+            window.defer(context, move |deferred_window, app| deferred_window.focus(&handle, app));
+        }
+    }
+}
+
+/// Checks that a person wants something of a comparison, and not an agent.
+///
+/// # Errors
+///
+/// Returns what the agent is told.
+pub(crate) fn check_not_agent(app: &App) -> Result<(), String> {
+    if matches!(CommandDispatcher::origin(app), CommandOrigin::Agent(_)) { Err(REFUSED_TO_AGENTS.to_owned()) } else { Ok(()) }
+}
+
+/// Registers the command that moves the line between two compared texts.
+///
+/// # Errors
+///
+/// Returns [`CommandError::DuplicateId`] when it is already registered.
+pub(crate) fn register_comparisons(app: &mut App) -> Result<(), CommandError> {
+    let command = Command::new(MOVE_COMPARISON_DIVIDER, "Move Comparison Divider").with_parameters(MOVE_PARAMETERS);
+    CommandDispatcher::set_enablement(app, MOVE_COMPARISON_DIVIDER, Rc::new(|enabled_app| active_comparison(enabled_app).is_ok()));
+    let run = Rc::new(|arguments: &CommandArguments, run_app: &mut App| {
+        check_not_agent(run_app)?;
+        let text = arguments.get("share").ok_or_else(|| "The argument share is missing.".to_owned())?;
+        let share = text.trim().parse::<f32>().ok().filter(|share| *share > 0.0 && *share < 1.0);
+        let share = share.ok_or_else(|| format!("The share of the left text is a number above 0 and below 1, such as 0.5, not \"{text}\"."))?;
+        active_comparison(run_app)?.update(run_app, |view, context| view.move_divider(share, context));
+        Ok(())
+    });
+    CommandDispatcher::register(app, command, Some(run))
+}
+
+/// Returns the comparison in the active tab.
+///
+/// # Errors
+///
+/// Returns that the active tab shows none.
+fn active_comparison(app: &App) -> Result<Entity<ComparisonDocument>, String> {
+    let shown = active_document(app).and_then(|entry| entry.view().clone().downcast::<ComparisonDocument>().ok());
+    shown.ok_or_else(|| "The active tab shows no comparison.".to_owned())
+}
+
+/// Runs the command that gives the left text `share` of the width, or as much of it as the command takes.
+fn run_move(share: f32, app: &mut App) {
+    let share = share.clamp(f32::EPSILON, 1.0 - f32::EPSILON);
+    let outcome = CommandDispatcher::run(MOVE_COMPARISON_DIVIDER, &CommandArguments::default().with("share", share.to_string()), app);
+    tracing::trace!(?outcome, "the line between two compared texts was dragged");
+}
+
+/// Returns how far `editor` is scrolled, and its zoom once it has a text.
+fn view_of(editor: &Entity<EditorView>, app: &App) -> SeenView {
+    let view = editor.read(app);
+    (view.scroll_top, view.scroll_left, view.model().map(EditorModel::zoom))
+}
+
+/// Returns the name of the file at `path`.
+fn file_name(path: &Path) -> String {
+    path.file_name().map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned())
+}
+
+impl Render for ComparisonDocument {
+    fn render(&mut self, window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
+        self.hand_focus_on(window, context);
+        let theme = ActiveTheme::of(context);
+        let area = Rc::clone(&self.area);
+        let gap = div().flex_none().w(to_pixels(theme.metrics.splitter_width)).into_any_element();
+        let names = self.beside(self.render_name(ComparedSide::Left, &theme), gap, self.render_name(ComparedSide::Right, &theme), &theme);
+        let divider = Self::render_divider(&theme, context);
+        let texts = self.beside(self.render_text(ComparedSide::Left), divider, self.render_text(ComparedSide::Right), &theme);
+        div()
+            .track_focus(&self.focus_handle)
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(to_color(theme.colors.tool_window_background))
+            .text_color(to_color(theme.colors.text_primary))
+            .font_family(theme.fonts.user_interface_family)
+            .text_size(to_pixels(theme.fonts.user_interface_size))
+            .child(self.render_upper_line(&theme))
+            .child(names.flex_none().h(to_pixels(theme.metrics.comparison_names_height)))
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .child(canvas(move |bounds, _, _| area.set(Some(bounds)), |_, (), _, _| {}).absolute().size_full())
+                    .child(texts.h_full()),
+            )
+            .children(self.render_drag(context))
+    }
+}
+
+impl fmt::Debug for ComparisonDocument {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("ComparisonDocument").field("identifier", &self.identifier).finish_non_exhaustive()
+    }
+}
+
+impl Focusable for ComparisonDocument {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl DocumentView for ComparisonDocument {
+    fn title(&self) -> SharedString {
+        // The document's own tab is asked about its changes, so this one only shows that there are some (COMPARE-011).
+        if self.is_unsaved { format!("{}*", self.title).into() } else { self.title.clone() }
+    }
+
+    fn path(&self) -> &Path {
+        &self.identifier
+    }
+
+    fn is_file_document(&self) -> bool {
+        false
+    }
+
+    fn icon_name(&self) -> &'static str {
+        "compare"
+    }
+
+    fn is_dirty(&self) -> bool {
+        false
+    }
+
+    fn save(&mut self, _: &mut Context<'_, Self>) -> Task<Result<(), String>> {
+        Task::ready(Ok(()))
+    }
+
+    fn shown_document(&self, app: &App) -> Option<DocumentEntry> {
+        Some(open_document(app, self.document.read(app).file_path()).unwrap_or_else(|| DocumentEntry::new(&self.document, app)))
+    }
+
+    fn state(&self, _: &App) -> Value {
+        json!({ "kind": "comparison", "isComparing": self.is_comparing() })
+    }
+
+    fn set_visibility(&mut self, visibility: DocumentVisibility, context: &mut Context<'_, Self>) {
+        for editor in &self.editors {
+            editor.update(context, |view, editor_context| view.set_visibility(visibility, editor_context));
+        }
+    }
+}

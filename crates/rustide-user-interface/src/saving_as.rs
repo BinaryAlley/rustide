@@ -46,7 +46,8 @@ const NOT_IN_NAMES: &[char] = &['\\', '/', ':', '*', '?', '"', '<', '>', '|'];
 pub(crate) fn register_save_as(app: &mut App, documents: &Entity<DocumentWell>, service: &Entity<SaveService>) -> Result<(), CommandError> {
     let (documents, service) = (documents.clone(), service.clone());
     let save: MaybeStartingCommandHandler = Rc::new(move |arguments, handler_app| {
-        let document = documents.read(handler_app).active().cloned().ok_or_else(|| DocumentError::NoDocument.to_string())?;
+        let active = documents.read(handler_app).active().cloned().ok_or_else(|| DocumentError::NoDocument.to_string())?;
+        let document = active.changed_by_commands(handler_app);
         save_as(document, arguments, handler_app)?;
         Ok(SaveService::number_for_agent(&service, true, handler_app))
     });

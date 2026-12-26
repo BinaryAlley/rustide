@@ -12,18 +12,20 @@ use gpui::{
 };
 use rustide_editor::{DisplayRow, EditorModel, EditorSettings, RegionIndex, Selection};
 use rustide_platform::{PathDestination, is_same_path};
-use rustide_text::{Bias, ByteOffset, EncodingDetection, LineEnding, LineIndex, TextEncoding, TextSnapshot, TextVersion};
+use rustide_text::{Bias, ByteOffset, ComparedSide, EncodingDetection, LineEnding, LineIndex, TextEncoding, TextSnapshot, TextVersion};
 use rustide_theme::{Theme, ThemeMetrics};
-use rustide_user_interface::{ActiveTheme, DocumentVisibility, FileAccess, TextSurfaceFocus, open_document, to_color};
+use rustide_user_interface::{ActiveTheme, DocumentVisibility, FileAccess, SettingsRegistry, TextSurfaceFocus, open_document, to_color};
 use rustide_workspace::SourcePosition;
 
 use crate::{
     EditorView,
+    compared_editor::ComparedRole,
     editor_geometry::{EditorGeometry, RowSize, rows_to_hold, to_float},
     editor_view::{STRUCTURE_DELAY, TextSource},
     embedded_drag::EmbeddedEdges,
     embedded_part::EmbeddedPart,
     kept_view::KeptView,
+    last_zoom::LAST_ZOOM,
     shared_language_document::SharedLanguageDocument,
     split_editor::SplitPane,
 };
@@ -112,8 +114,10 @@ pub(crate) struct Embedding {
 
 /// What an embedded editor knows about where it is.
 struct InsideHost {
-    /// The editor it is embedded in.
-    host: WeakEntity<EditorView>,
+    /// The editor it is embedded in; `None` for an editor of a comparison.
+    host: Option<WeakEntity<EditorView>>,
+    /// What it knows about the comparison that it is in; `None` for an editor in another editor.
+    compared: Option<ComparedRole>,
     /// What the one may do who asked for it, on whose behalf the file is read.
     access: FileAccess,
     /// The place to show as soon as the text is there.
@@ -206,12 +210,40 @@ impl Global for EmbeddedEditors {}
 impl Embedding {
     /// Returns what an editor has that is embedded in `host`, reads its file with `access` and shows `place`.
     fn inside(host: WeakEntity<EditorView>, access: FileAccess, place: SourcePosition) -> Self {
-        Self { inside: Some(InsideHost { host, access, place: Some(place), marked_block: None, followed: None }), ..Self::default() }
+        Self {
+            inside: Some(InsideHost { host: Some(host), compared: None, access, place: Some(place), marked_block: None, followed: None }),
+            ..Self::default()
+        }
     }
 
-    /// Returns whether this is an embedded editor.
+    /// Returns what an editor of a comparison has that is there as `role` and reads its file with `access`.
+    pub(crate) fn compared(role: ComparedRole, access: FileAccess) -> Self {
+        Self { inside: Some(InsideHost { host: None, compared: Some(role), access, place: None, marked_block: None, followed: None }), ..Self::default() }
+    }
+
+    /// Returns whether this is an embedded editor or one of a comparison, and not the editor of a document.
     pub(crate) const fn is_inside(&self) -> bool {
         self.inside.is_some()
+    }
+
+    /// Returns whether this is an editor embedded in another editor.
+    pub(crate) fn is_peeked(&self) -> bool {
+        self.inside.as_ref().is_some_and(|inside| inside.compared.is_none())
+    }
+
+    /// Returns what the editor knows about the comparison that it is in, if it is in one.
+    pub(crate) fn compared_role(&self) -> Option<&ComparedRole> {
+        self.inside.as_ref()?.compared.as_ref()
+    }
+
+    /// Returns what the editor knows about the comparison that it is in, to change it.
+    pub(crate) fn compared_role_mut(&mut self) -> Option<&mut ComparedRole> {
+        self.inside.as_mut()?.compared.as_mut()
+    }
+
+    /// Returns the editor whose text this one shows, while there is one.
+    pub(crate) fn followed_editor(&self) -> Option<Entity<EditorView>> {
+        self.inside.as_ref()?.followed.as_ref()?.source.upgrade()
     }
 
     /// Returns how high the editor embedded in this one is with its strip, in pixels.
@@ -226,20 +258,25 @@ impl Embedding {
 
     /// Returns the editor that an embedded editor is in, while there is one.
     pub(crate) fn host(&self) -> Option<Entity<EditorView>> {
-        self.inside.as_ref()?.host.upgrade()
+        self.inside.as_ref()?.host.as_ref()?.upgrade()
     }
 
-    /// Checks that the text can be changed, which the text of an embedded editor cannot (PEEK-007).
+    /// Checks that the text can be changed, which the text of an embedded editor and the left text of a comparison cannot (PEEK-007, COMPARE-048).
     ///
     /// # Errors
     ///
-    /// Returns what the status bar says about an embedded editor on the file at `path`.
+    /// Returns what the status bar says about such an editor on the file at `path`.
     pub(crate) fn check_writable(&self, path: &Path) -> Result<(), String> {
-        if self.inside.is_none() {
+        let Some(inside) = &self.inside else { return Ok(()) };
+        let side = inside.compared.as_ref().map(|role| role.side);
+        if side == Some(ComparedSide::Right) {
             return Ok(());
         }
         let file = path.file_name().map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned());
-        Err(format!("The peek view shows {file} read-only. Promote it to a document to edit it."))
+        Err(match side {
+            Some(_) => format!("This is an earlier version of {file}, which cannot be changed. Edit the text at the right."),
+            None => format!("The peek view shows {file} read-only. Promote it to a document to edit it."),
+        })
     }
 
     /// Returns whether an embedded editor shows the text of an open document, and not that of its file.
@@ -278,8 +315,13 @@ impl EditorView {
             })
         };
         let editor = Self::open_as(path, Embedding::inside(host, access, place), text.map_or(TextSource::File, TextSource::Followed), context);
-        context.default_global::<EmbeddedEditors>().editors.push(editor.downgrade());
+        Self::register_embedded(&editor, context);
         editor
+    }
+
+    /// Lets `editor` be found by a document that opens its file.
+    pub(crate) fn register_embedded(editor: &Entity<Self>, app: &mut App) {
+        app.default_global::<EmbeddedEditors>().editors.push(editor.downgrade());
     }
 
     /// Shows `embedded` below its line, in place of the editor that was embedded before, gives it the keyboard, and scrolls no further than it takes to show
@@ -299,6 +341,9 @@ impl EditorView {
     ///
     /// Returns why nothing was embedded: the text of this editor is not open, or a box has to stay. Everything is as it was then.
     pub(crate) fn embed_part(&mut self, embedded: EmbeddedPart, line: LineIndex, context: &mut Context<'_, Self>) -> Result<(), String> {
+        if self.compared_side().is_some() {
+            return Err("Nothing can be shown between the lines of a comparison yet.".to_owned());
+        }
         let metrics = ActiveTheme::of(context).metrics;
         let visibility = self.visibility();
         self.model_mut()?;
@@ -446,8 +491,14 @@ impl EditorView {
         self.embedding.follows_document()
     }
 
-    /// Tells the host of an embedded editor that the editor inside has the keyboard, and an editor of a document that its own text has it.
+    /// Tells the host of an embedded editor that the editor inside has the keyboard, a comparison which of its texts has it, and an editor of a document that
+    /// its own text has it.
     pub(crate) fn take_keyboard(&mut self, context: &mut Context<'_, Self>) {
+        if let Some(role) = self.embedding.compared_role() {
+            role.keyboard.set(role.side);
+            context.notify();
+            return;
+        }
         match self.embedding.host() {
             Some(host) => host.update(context, |view, host_context| view.set_keyboard_inside(true, host_context)),
             None => self.set_keyboard_inside(false, context),
@@ -455,7 +506,7 @@ impl EditorView {
     }
 
     /// Returns what an embedded editor needs to show this document's text, or `None` while the text is not open.
-    fn text_to_follow(&mut self, source: WeakEntity<Self>) -> Option<FollowedText> {
+    pub(crate) fn text_to_follow(&mut self, source: WeakEntity<Self>) -> Option<FollowedText> {
         let language_document = self.language_document_to_follow();
         let written_as = self.written_as()?;
         let model = self.model()?;
@@ -518,6 +569,9 @@ impl EditorView {
         };
         let kept = self.place_to_keep(context);
         let mut model = EditorModel::of_snapshot(text.snapshot.clone(), text.written_as.1, text.settings);
+        if self.compared_side().is_some() {
+            model.set_zoom(SettingsRegistry::get(context, &LAST_ZOOM));
+        }
         let marked_block = kept.and_then(|place| place.put(&mut model));
         self.set_marked_block(marked_block);
         self.set_followed(Some(FollowedSource {
@@ -555,7 +609,7 @@ impl EditorView {
     /// Brings the text up to that of the document `source`, edit by edit and at the cost of those edits, so that the caret, the marked block and the line
     /// at the top of the view stay at their text wherever a change edits the document, in one place or in many (PEEK-006, PEEK-008, PEEK-017). Nothing of
     /// it is kept as a step to undo, since this text is never edited by itself (PEEK-007). When the edits are not known, the whole text is taken over anew.
-    fn follow_source_change(&mut self, source: &Entity<Self>, context: &mut Context<'_, Self>) {
+    pub(crate) fn follow_source_change(&mut self, source: &Entity<Self>, context: &mut Context<'_, Self>) {
         let Some(known) = self.embedding.inside.as_ref().and_then(|inside| inside.followed.as_ref()).map(|followed| followed.version) else { return };
         // The document says that it changed whenever anything of it did; mostly its text is the same.
         let newer = source.read(context).model().filter(|model| model.version() != known).map(|model| (model.version(), model.edits_since(known)));
@@ -655,7 +709,7 @@ impl EditorView {
     /// Shows the text of the document or embedded editor that has this embedded editor's file open, if there is one, and returns whether it does (PEEK-006).
     /// The editor of a document never follows another.
     pub(crate) fn follow_open_text(&mut self, context: &mut Context<'_, Self>) -> bool {
-        if !self.embedding.is_inside() {
+        if !self.embedding.is_inside() || self.compared_side() == Some(ComparedSide::Left) {
             return false;
         }
         let Some(source) = editor_with_file(self.file_path(), context.entity_id(), context) else { return false };
