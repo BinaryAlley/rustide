@@ -8,8 +8,8 @@ use rustide_commands::CommandOrigin;
 use rustide_workspace::FileFingerprint;
 
 use crate::{
-    CommandDispatcher, DELETE_FILES, DocumentEntry, DocumentSave, EXIT_RUSTIDE, OPEN_SOLUTIONS, Question, QuestionAnswer, QuestionError, QuestionId,
-    QuestionKind, QuestionService, SaveTarget,
+    AwaitedAnswer, CommandDispatcher, DELETE_FILES, DocumentEntry, DocumentSave, EXIT_RUSTIDE, OPEN_SOLUTIONS, Question, QuestionAnswer, QuestionError,
+    QuestionKind, SaveTarget,
     changed_on_disk::{item_for, load_replacing},
     document_commands::save_failure_message,
     saving_as::{choose_file, save_to_file},
@@ -79,7 +79,7 @@ impl SavePurpose {
     pub const SAVING: Self = Self { kind: SAVE_OVER_CHANGES, go_on_check: None };
 
     /// The documents are saved before something else, such as a build. `check` is called for each answer after which that would go on, on behalf of the one for
-    /// whom it would, and returns why that one may not have it, if so. What it must not do is what [`QuestionService`] says of a check.
+    /// whom it would, and returns why that one may not have it, if so. What it must not do is what [`crate::QuestionService`] says of a check.
     pub fn before(check: impl Fn(&mut App) -> Result<(), String> + 'static) -> Self {
         Self { kind: SAVE_OVER_CHANGES, go_on_check: Some(Rc::new(check)) }
     }
@@ -134,7 +134,7 @@ impl SaveProblem {
 /// for an agent they stay unsaved, and the end says so (FILECMD-052).
 ///
 /// The returned task ends when all of them are saved or loaded and what waited for that can go on, or with why it must not. The status bar is left to the
-/// caller, except for what Load from Disk says. Dropping the task can stop what is not saved yet.
+/// caller, except for what Load from Disk says. Dropping the task can stop what is not saved yet, and closes the question.
 pub fn save_documents(documents: Vec<DocumentEntry>, purpose: SavePurpose, app: &mut App) -> Task<Result<SavedDocuments, SaveProblem>> {
     let mut round = SavingRound { purpose, origin: CommandDispatcher::origin(app), is_any_saved: false, failures: Vec::new() };
     let (files, new): (Vec<_>, Vec<_>) = documents.into_iter().partition(DocumentEntry::is_file_document);
@@ -289,20 +289,16 @@ impl SavingRound {
     ///
     /// Returns that the answer is Cancel, or why Rustide cannot ask now, such as because another question is open.
     async fn ask(&mut self, changed: &[(DocumentEntry, FileFingerprint)], app: &mut AsyncApp) -> Result<Answer, SaveProblem> {
-        let (sender, receiver) = async_channel::bounded(1);
         let documents: Vec<DocumentEntry> = changed.iter().map(|(document, _)| document.clone()).collect();
-        let answered = move |answer: &'static str, answer_app: &mut App| {
-            if sender.try_send((answer, CommandDispatcher::origin(answer_app))).is_err() {
-                tracing::debug!("a question about saving was answered after nobody waited for it any more");
+        let asked = match app.update(|ask_app| self.ask_about(documents.clone(), ask_app)) {
+            Ok(asked) => asked,
+            Err(error) => {
+                let mut failures = mem::take(&mut self.failures);
+                failures.push(format!("{} {error}", not_saved_message(&documents)));
+                return Err(SaveProblem::Failed(failures.join("; ")));
             }
         };
-        let asked = app.update(|ask_app| self.ask_about(documents.clone(), answered, ask_app));
-        if let Err(error) = asked {
-            let mut failures = mem::take(&mut self.failures);
-            failures.push(format!("{} {error}", not_saved_message(&documents)));
-            return Err(SaveProblem::Failed(failures.join("; ")));
-        }
-        let Ok((answer, origin)) = receiver.recv().await else { return Err(self.cancelled(&documents)) };
+        let Some((answer, origin)) = asked.given().await else { return Err(self.cancelled(&documents)) };
         self.origin = origin;
         if answer == SAVE_MINE.id {
             Ok(Answer::SaveMine)
@@ -313,17 +309,12 @@ impl SavingRound {
         }
     }
 
-    /// Opens the question about `documents`, whose answer `answered` gets.
+    /// Opens the question about `documents`, which closes when nobody waits for its answer any more.
     ///
     /// # Errors
     ///
     /// Returns why it cannot be asked.
-    fn ask_about(
-        &self,
-        documents: Vec<DocumentEntry>,
-        answered: impl FnOnce(&'static str, &mut App) + 'static,
-        app: &mut App,
-    ) -> Result<QuestionId, QuestionError> {
+    fn ask_about(&self, documents: Vec<DocumentEntry>, app: &mut App) -> Result<AwaitedAnswer, QuestionError> {
         let question = question_about(&documents, &self.purpose, self.origin, app);
         let go_on_check = self.purpose.go_on_check.clone();
         let check = move |answer: &'static str, check_app: &mut App| {
@@ -335,7 +326,7 @@ impl SavingRound {
             }
             go_on_check.as_ref().map_or(Ok(()), |check| check(check_app))
         };
-        CommandDispatcher::run_for(app, self.origin, |origin_app| QuestionService::ask_with_check(origin_app, question, check, answered))
+        AwaitedAnswer::ask(app, question, check)
     }
 
     /// Returns what the saving ends with when `documents` stay as they are.

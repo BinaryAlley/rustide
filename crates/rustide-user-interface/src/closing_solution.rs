@@ -72,7 +72,7 @@ pub(crate) fn open_solution_beside_documents(solution: &Entity<SolutionService>,
 
 impl ClosingSolution {
     /// Names what is open in `solution` now as what is to close before `next` is opened, if there is a next one.
-    fn new(solution: &Entity<SolutionService>, next: Option<PathBuf>, app: &App) -> Self {
+    pub(crate) fn new(solution: &Entity<SolutionService>, next: Option<PathBuf>, app: &App) -> Self {
         Self { solution: solution.clone(), closing_count: solution.read(app).closing_count(), next }
     }
 
@@ -81,7 +81,7 @@ impl ClosingSolution {
     /// # Errors
     ///
     /// Returns that there is no document well.
-    fn leaving(self, app: &App) -> Result<Leaving, String> {
+    pub(crate) fn leaving(self, app: &App) -> Result<Leaving, String> {
         let documents = main_document_well(app).ok_or_else(|| "No document well is open.".to_owned())?;
         Ok(Leaving::of_solution(documents, self, app))
     }

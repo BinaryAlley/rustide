@@ -44,7 +44,8 @@ impl Global for MainSolution {}
 /// What [`SolutionService`] tells those who subscribe to it, besides that something changed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SolutionEvent {
-    /// Rustide itself added a project to the open solution. The session has it already, as one that is loading, and the tree shows it soon.
+    /// Rustide itself added a project to the open solution, or has just created the solution with it. The session has it already, and the tree shows it soon if
+    /// it does not yet.
     ProjectAdded {
         /// The file of the project.
         path: PathBuf,
@@ -604,6 +605,14 @@ impl SolutionService {
             gate.set_inputs(project, None);
         }
         Some(added)
+    }
+
+    /// Tells whoever subscribed that the project at `project`, which the open solution has, was created together with the solution, as
+    /// [`Self::take_changed_solution`] tells it of one that was added (NEWPROJ-043).
+    pub fn tell_created(&self, project: PathBuf, context: &mut Context<'_, Self>) {
+        if self.session.as_ref().is_some_and(|session| session.project_state(&project).is_some()) {
+            context.emit(SolutionEvent::ProjectAdded { path: project });
+        }
     }
 
     /// Records that the project at `project` could not be read because of `reason`, if it is still loading. One that was read before stays as it was then.

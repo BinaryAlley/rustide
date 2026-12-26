@@ -8,7 +8,7 @@ use std::{
 use gpui::{App, Global, SharedString};
 use rustide_commands::{CommandId, Guarded, ReadingNeeds};
 
-use crate::{AgentPermissions, DebugService, FileAccess, file_sentences::FileSentences, lost_documents::LostDocuments};
+use crate::{AgentPermissions, DebugService, FileAccess, TextByReader, file_sentences::FileSentences, lost_documents::LostDocuments};
 
 /// The most messages that are kept for those who may not read the one that shows. Of more, the oldest but the one that everybody may read is forgotten.
 const EARLIER_LIMIT: usize = 16;
@@ -56,13 +56,8 @@ enum NamedFiles {
     Lost(LostDocuments),
     /// A file in each sentence.
     Sentences(FileSentences),
-    /// Files that the whole text is about, so that somebody who may not use each of them is told another text.
-    Whole {
-        /// The files.
-        files: Vec<PathBuf>,
-        /// The other text.
-        instead: SharedString,
-    },
+    /// The whole text is another one for some agents.
+    Whole(TextByReader),
 }
 
 impl Global for StatusMessage {}
@@ -85,7 +80,7 @@ impl Message {
             NamedFiles::None => None,
             NamedFiles::Lost(lost) => Some(lost.message_for(access)?),
             NamedFiles::Sentences(sentences) => Some(sentences.message_for(access)?),
-            NamedFiles::Whole { files, instead } => files.iter().any(|file| access.check(file, None).is_err()).then(|| instead.to_string()),
+            NamedFiles::Whole(text) => Some(text.for_reader(access).to_owned()),
         };
         if let Some(text) = told {
             return Some(Self { text: text.into(), ..self.clone() });
@@ -144,8 +139,15 @@ impl StatusMessage {
 
     /// Shows `text`, which can name each of `files`. An agent that may not use all of them reads `instead`, which names none (REFS-056).
     pub fn set_naming_files(app: &mut App, text: impl Into<SharedString>, files: Vec<PathBuf>, instead: impl Into<SharedString>) {
-        let files = if files.is_empty() { NamedFiles::None } else { NamedFiles::Whole { files, instead: instead.into() } };
-        Self::show(app, Guarded::open(Message { files, ..Message::about(text, None) }));
+        let text = TextByReader::new(text.into());
+        Self::set_by_reader(app, if files.is_empty() { text } else { text.or_without(files, instead.into()) });
+    }
+
+    /// Shows `text`, in whose place some agents read another one.
+    pub fn set_by_reader(app: &mut App, text: TextByReader) {
+        let shown = text.text().to_owned();
+        let files = if text.is_for_everybody() { NamedFiles::None } else { NamedFiles::Whole(text) };
+        Self::show(app, Guarded::open(Message { files, ..Message::about(shown, None) }));
     }
 
     /// Shows `text` in the status bar until the next message; a click on it runs `command`, such as the one that shows more about what the text says.
