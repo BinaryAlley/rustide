@@ -230,6 +230,7 @@ being completed, "the place" is where the program is paused.
   - The host gets what the debugger would get: the line without the question mark and the white space in front of it
     (IMMEDIATE-003).
   - The place is that of the current call, which is the one chosen in the Call Stack or else the newest (VARIABLES-060).
+    The debugger tells its column in UTF-16 code units (DEBUGRUN-044).
     It goes with the text when the document has been edited since the pause; the version is that of the text as it is
     now.
   - No list opens and the host is asked nothing while the program is not paused, when the current call has no source,

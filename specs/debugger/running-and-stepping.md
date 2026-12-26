@@ -452,7 +452,8 @@ The stages are shared by the three specs of this folder.
 - **DEBUGRUN-043** (stage 1) — All marks go when the program runs on or the session ends (observed for the end).
 - **DEBUGRUN-044** (stage 1) — **Where the next statement is** comes from the debugger (decision): it is the place of
   the newest frame of the thread that paused, with the file, and the line and the column at which the statement begins
-  and ends. The debugger counts lines and columns from one, and columns in UTF-16 code units, as its protocol says. The
+  and ends. The debugger counts lines and columns from one, and columns in UTF-16 code units, as its protocol says
+  (observed with netcoredbg 3.2.0, on a line with characters of two, three and four bytes before the statement). The
   mark is set once the debugger has listed the frames, on the text that the open document has then, and moves with
   edits from there on (DEBUGRUN-035). A statement whose end the debugger does not tell is marked from its beginning to
   the end of its line, and one whose beginning column it does not tell from the first character of its line that is

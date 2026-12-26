@@ -20,6 +20,7 @@ mod output_line_kinds;
 mod output_text;
 mod real_debugger;
 mod real_debugger_breakpoints;
+mod real_debugger_columns;
 mod real_debugger_exceptions;
 mod real_debugger_expressions;
 mod real_debugger_running_to_a_place;
