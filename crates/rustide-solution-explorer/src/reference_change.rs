@@ -49,7 +49,7 @@ impl ReferenceChange {
     /// among the projects of `session` that they may use: of another one they were told no name (REFS-056).
     pub(crate) fn files_named_in(&self, message: &str, session: Option<&SolutionSession>, access: &FileAccess) -> Vec<PathBuf> {
         let own = iter::once(&self.project).chain(&self.added).chain(&self.removed).cloned();
-        let others = session.map(|open| open.solution().project_paths()).unwrap_or_default().into_iter().filter(|path| access.check(path, None).is_ok());
+        let others = session.map_or_default(|open| open.solution().project_paths()).into_iter().filter(|path| access.check(path, None).is_ok());
         own.chain(others).filter(|path| message.contains(&project_name(path))).collect()
     }
 }

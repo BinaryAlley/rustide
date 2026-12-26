@@ -194,7 +194,7 @@ impl ReferenceForm {
         let mut state = json!({
             "project": own.map(|project| &project.name),
             "projectPath": own.map(|project| &project.path),
-            "searchText": Some(&self.search_text).filter(|_| is_search_told),
+            "searchText": is_search_told.then_some(&self.search_text),
             "rows": part.read_items(keys.iter().skip(part.start()).map(|key| row(*key))),
             "firstRow": part.start(),
             "rowCount": keys.len(),
