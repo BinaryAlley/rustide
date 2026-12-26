@@ -488,13 +488,13 @@ fn request_when_an_expression_is_evaluated_should_return_the_values_of_the_test_
     let unknown = evaluate("price");
 
     // Assert
-    assert_eq!(known, [value("1"), value("2"), value("2")]);
+    assert_eq!(known, ["1", "2", "2"].map(|text| Some(Ok(value(text)))));
     assert!(matches!(unknown, Some(Err(DebugAdapterError::RequestRefused { .. }))), "unexpected answer: {unknown:?}");
 }
 
 /// Returns the answer that an expression has the value `text`, which has no members.
-fn value(text: &str) -> Option<Result<AdapterResponse, DebugAdapterError>> {
-    Some(Ok(AdapterResponse::Value(EvaluatedValue { text: text.to_owned(), members: None, named_count: None })))
+fn value(text: &str) -> AdapterResponse {
+    AdapterResponse::Value(EvaluatedValue { text: text.to_owned(), members: None, named_count: None })
 }
 
 /// A debugger that answers by itself says of a value to which the test gave a set that its members are the variables of that set.
@@ -533,7 +533,7 @@ fn hold_next_value_when_the_expression_is_evaluated_twice_should_give_the_first_
     let late = fake_adapter.wait_for(held);
 
     // Assert
-    assert_eq!((meanwhile, late), (value("fresh"), value("stale")));
+    assert_eq!((meanwhile, late), (Some(Ok(value("fresh"))), Some(Ok(value("stale")))));
 }
 
 /// A debugger that answers by itself answers about a set with the body that the test gave, whatever part was asked for.

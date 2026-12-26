@@ -71,14 +71,14 @@ fn evaluate_when_a_real_program_is_paused_should_answer_what_the_debugger_can() 
     let without_a_value = evaluate(&mut paused, "gates.Clear()");
     assert!(matches!(&without_a_value, Some(ExpressionAnswer::Value { text, .. }) if text.contains("no value")), "{without_a_value:?}");
     let list = evaluate(&mut paused, "gates");
-    assert_eq!(told_member(&list, "Count"), Some(("{System.Collections.Generic.List<int>}", "0")), "{list:?}");
+    assert_eq!(told_member(list.as_ref(), "Count"), Some(("{System.Collections.Generic.List<int>}", "0")), "{list:?}");
     let thrown = evaluate(&mut paused, "Fail()");
-    assert_eq!(told_member(&thrown, "Message"), Some(("{System.FormatException}", "\"no pears\"")), "{thrown:?}");
+    assert_eq!(told_member(thrown.as_ref(), "Message"), Some(("{System.FormatException}", "\"no pears\"")), "{thrown:?}");
     assert_eq!(evaluate(&mut paused, "depth"), plain("4"));
 }
 
 /// Returns the value that `answer` tells, and that of its member `name`.
-fn told_member<'answer>(answer: &'answer Option<ExpressionAnswer>, name: &str) -> Option<(&'answer str, &'answer str)> {
+fn told_member<'answer>(answer: Option<&'answer ExpressionAnswer>, name: &str) -> Option<(&'answer str, &'answer str)> {
     let Some(ExpressionAnswer::Value { text, members: Ok(members), .. }) = answer else { return None };
     members.iter().find(|member| member.name == name).map(|member| (text.as_str(), member.value.as_str()))
 }

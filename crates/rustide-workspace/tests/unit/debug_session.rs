@@ -2155,12 +2155,15 @@ fn cancel_expression_when_one_is_evaluated_should_drop_its_answer() {
     assert_eq!((cancelled, evaluated(&played)), (Some(AdapterRequest::Cancel { request_id: sequence }), Vec::new()));
 }
 
+/// What makes a paused program go on.
+type WayOn = fn(&mut PlayedSession);
+
 /// Covers IMMEDIATE-012 with DEBUGRUN-027: Continue does not wait behind an evaluation. It is given up before, and told as over once, and so it is when the
 /// debugger says that the program runs or has paused anew.
 #[test]
 fn evaluate_when_the_program_goes_on_should_tell_that_there_is_no_answer() {
     // Arrange
-    let ways: [(&str, fn(&mut PlayedSession)); 3] = [
+    let ways: [(&str, WayOn); 3] = [
         ("Continue", |played| played.run(DebugSession::resume).expect("a paused program can run on")),
         ("it runs", |played| played.report(DebugAdapterEvent::Resumed { thread_id: Some(MAIN_THREAD) })),
         ("it pauses anew", |played| played.report(paused(PauseReason::Step, Some(MAIN_THREAD)))),

@@ -116,7 +116,7 @@ fn evaluate_when_the_program_is_paused_should_tell_the_answer_and_that_variables
     let second = evaluate("nothing");
     let has_refusal = debugged.wait_until(|_| told.borrow().len() >= 4);
     let third = evaluate("depth");
-    let given_up = [(); 2].map(|()| debugged.command(|service, context| service.cancel_evaluation(context)));
+    let given_up = [(); 2].map(|()| debugged.command(DebugService::cancel_evaluation));
 
     // Assert
     assert_eq!(without_a_session, Err(DebugServiceError::NoSession));
