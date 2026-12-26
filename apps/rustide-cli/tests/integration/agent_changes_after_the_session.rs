@@ -19,6 +19,9 @@ use crate::{
 /// How the status bar begins while Rustide waits for a person (MCPOPTIONS-065).
 const WAITING: &str = "Rustide has not read the projects again, because an AI agent changed files that they are built from.";
 
+/// What Rustide answers about a document whose text is not there yet.
+const LOADING: &str = "is still loading.";
+
 /// The pause between two questions.
 const PAUSE: Duration = Duration::from_millis(20);
 
@@ -91,15 +94,30 @@ fn has_opened(program: &mut Program) -> Option<bool> {
     None
 }
 
+/// Calls the tool `name` of `program` with `arguments`, again and again while Rustide answers that the document is still loading, and returns whether it has
+/// run. A refusal of any other kind ends that at once.
+fn has_run_once_loaded(program: &mut Program, name: &str, arguments: &Value) -> bool {
+    for _ in 0..LOOK_COUNT {
+        let Ok(response) = program.request(&tool_call(1, name, arguments)) else { return false };
+        let (_, is_error) = tool_result(Some(&response));
+        if !is_error {
+            return true;
+        }
+        if !response.to_string().contains(LOADING) {
+            return false;
+        }
+        thread::park_timeout(PAUSE);
+    }
+    false
+}
+
 /// Has the agent of `program` type into the file at `path` and save it, and returns whether the file has changed.
 fn write_as_the_agent(program: &mut Program, path: &Path) -> bool {
     let before = fs::read(path).unwrap_or_default();
-    let steps = [
-        call(program, "command_file_open-file", &json!({ "path": path })),
-        call(program, "command_editor_insert-text", &json!({ "text": " " })),
-        call(program, "command_file_save", &json!({})),
-    ];
-    if steps.iter().any(|(_, is_error)| *is_error) {
+    let has_run = has_run_once_loaded(program, "command_file_open-file", &json!({ "path": path }))
+        && has_run_once_loaded(program, "command_editor_insert-text", &json!({ "text": " " }))
+        && has_run_once_loaded(program, "command_file_save", &json!({}));
+    if !has_run {
         return false;
     }
     for _ in 0..LOOK_COUNT {
