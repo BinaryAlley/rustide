@@ -17,6 +17,8 @@ pub struct ThemeFonts {
     pub editor_fallback_families: &'static [&'static str],
     /// The size of editor text at 100% zoom.
     pub editor_size: LogicalPixels,
+    /// The size of the user interface font in the heading of a dialog that is as large as a window of its own (NEWPROJ-001).
+    pub dialog_heading_size: LogicalPixels,
     /// The size of the user interface font in reference hints at 100% zoom, about three quarters of the editor's size (REFHINT-003).
     pub reference_hint_size: LogicalPixels,
     /// The size of the user interface font in what stands behind a line of code, at 100% zoom (THEMEDARK-620).

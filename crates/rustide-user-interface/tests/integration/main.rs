@@ -7,6 +7,7 @@ mod auto_hidden_windows;
 mod breakpoint_service;
 mod bringing_forward;
 mod bringing_forward_over_the_user;
+mod card_list;
 mod changed_files_of_agents;
 mod changed_on_disk;
 mod checked_question;

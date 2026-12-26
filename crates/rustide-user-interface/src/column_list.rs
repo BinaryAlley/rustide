@@ -40,6 +40,9 @@ const LETTERS_AROUND: usize = 32;
 /// Returns the selection that a list draws.
 type SelectionReader<R> = Rc<dyn for<'app> Fn(&'app App) -> &'app ListSelection<R>>;
 
+/// Draws what stands in the row at a position, over its whole width ([`ColumnList::with_cards`]).
+pub type CardDrawer<R> = fn(&R, usize, &Window, &App) -> AnyElement;
+
 /// What a [`ColumnList`] shows of its rows.
 pub struct ColumnListContent<R: ListRows> {
     /// The columns, left to right.
@@ -181,6 +184,7 @@ struct FrameColumns {
 ///   and expands a group when its row is activated.
 /// - Its groups can also have a strip at the left with their expanders ([`Self::with_groups`]), for one level or several ([`Self::set_group_depth`]). A click
 ///   on such an expander is a [`ColumnListPointerEvent`] of its own, as is the row that the pointer is on ([`Self::with_hovered_rows`]).
+/// - Its rows can be cards ([`Self::with_cards`]): the owner draws what stands in each, over its whole width, and the list does everything else.
 /// - What a person sees can be read: [`Self::columns_state`], [`Self::rows_state`] and [`Self::message`] are for the owner's state.
 pub struct ColumnList<R: ListRows> {
     /// What the list is called in element ids and debug selectors, such as `error-list`.
@@ -227,6 +231,8 @@ pub struct ColumnList<R: ListRows> {
     message: Option<SharedString>,
     /// The height of its rows, when it is not the one of every list.
     own_row_height: Option<LogicalPixels>,
+    /// What draws the rows, when they are cards and not cells beside each other.
+    card: Option<CardDrawer<R>>,
     /// How many levels of groups the strip at the left has room for, behind which the first heading begins, or `None` when its rows stand in no groups.
     group_depth: Option<usize>,
     /// Whether the owner is told which row the pointer is on.
@@ -299,6 +305,7 @@ impl<R: ListRows> ColumnList<R> {
             focus_handle,
             message: None,
             own_row_height: None,
+            card: None,
             group_depth: None,
             tells_hovered_rows: false,
             hovered_row: None,
@@ -315,6 +322,24 @@ impl<R: ListRows> ColumnList<R> {
     pub const fn with_row_height(mut self, height: LogicalPixels) -> Self {
         self.own_row_height = Some(height);
         self
+    }
+
+    /// Returns the list as one whose rows are cards that `draw` fills, without headings: such as one with a picture, a name and a sentence below it
+    /// (NEWPROJ-012). The row under the pointer has the fill of a selected one, and the selected one a dotted outline while the list has the focus. The cells
+    /// are still the text of the rows for the state.
+    #[must_use]
+    pub const fn with_cards(mut self, draw: CardDrawer<R>) -> Self {
+        self.card = Some(draw);
+        self.look = ColumnListLook::Rows;
+        self
+    }
+
+    /// Makes every row `height` tall from now on, for an owner whose rows need more room or less than before.
+    pub fn set_row_height(&mut self, height: LogicalPixels, context: &mut Context<'_, Self>) {
+        if self.own_row_height != Some(height) {
+            self.own_row_height = Some(height);
+            context.notify();
+        }
     }
 
     /// Returns the list as one whose rows stand in groups (GODEF-017): at its left is a strip for the marks of the groups, the expander of a group's row
@@ -1072,12 +1097,19 @@ impl<R: ListRows> ColumnList<R> {
         let selection = (list.selection)(app);
         let row_height = list.row_height(app);
         let is_focused = list.is_context_menu_open || list.focus_handle.is_focused(window);
-        let selected_fill = to_color(if is_focused { theme.colors.highlight_fill } else { theme.colors.unfocused_selection_fill });
+        let unfocused_fill = if list.card.is_some() { theme.colors.card_unfocused_selection_fill } else { theme.colors.unfocused_selection_fill };
+        let selected_fill = to_color(if is_focused { theme.colors.highlight_fill } else { unfocused_fill });
         let with_keys = range.filter_map(|position| list.rows.key_at(position).map(|key| (position, key)));
         with_keys
             .map(|(position, key)| {
                 let is_selected = selection.contains(key);
                 let fill = is_selected.then_some(selected_fill);
+                if let Some(draw) = list.card {
+                    let outline = (is_selected && is_focused).then(|| dotted_outline(to_color(theme.colors.focus_outline)).top_0().left_0());
+                    let hover_fill = to_color(theme.colors.highlight_fill);
+                    let row = list.render_row(entity, (position, key)).relative().h(row_height).when_some(fill, Styled::bg);
+                    return row.hover(move |style| style.bg(hover_fill)).child(draw(&list.rows, position, window, app)).children(outline).into_any_element();
+                }
                 let (cells, row_fill) = match list.look {
                     ColumnListLook::Table | ColumnListLook::Rows => {
                         (list.render_cells(entity, (position, key, is_selected), &frame.shown, theme, window), fill)
@@ -1405,12 +1437,13 @@ impl<R: ListRows> Render for ColumnList<R> {
             ColumnListLook::Text | ColumnListLook::Rows => None,
         };
         let dragging = self.render_drag(context);
+        let background = if self.card.is_some() { theme.colors.card_list_fill } else { theme.colors.tool_window_background };
         div()
             .id(self.name)
             .flex()
             .flex_col()
             .size_full()
-            .bg(to_color(theme.colors.tool_window_background))
+            .bg(to_color(background))
             .text_color(to_color(theme.colors.text_primary))
             .children(headings)
             .child(self.render_area(frame, &theme, context).when_some(text_font, |text, font| text.font(font).text_size(px(theme.fonts.editor_size.get()))))

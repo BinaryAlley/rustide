@@ -481,6 +481,56 @@ pub struct ThemeMetrics {
     pub reference_name_width: LogicalPixels,
     /// The height of a row in the table of that dialog.
     pub reference_row_height: LogicalPixels,
+    /// The width of each button in the title bar of a dialog that is as large as a window of its own.
+    pub wide_dialog_title_button_width: LogicalPixels,
+    /// The width at which the dialog for new projects opens (specs/shell/new-project.md, Measurements).
+    pub project_dialog_width: LogicalPixels,
+    /// The height at which that dialog opens.
+    pub project_dialog_height: LogicalPixels,
+    /// The width down to which that dialog can be made narrower.
+    pub project_dialog_minimum_width: LogicalPixels,
+    /// The height down to which that dialog can be made lower.
+    pub project_dialog_minimum_height: LogicalPixels,
+    /// The space between the edges of that dialog and what is in it, and between its large parts.
+    pub project_dialog_margin: LogicalPixels,
+    /// The height of the line with the heading of that dialog.
+    pub project_dialog_heading_height: LogicalPixels,
+    /// The most that the part beside the list of the kinds is wide.
+    pub project_dialog_side_width: LogicalPixels,
+    /// The width of the box that searches the kinds.
+    pub project_dialog_search_width: LogicalPixels,
+    /// How far that box begins below the title bar.
+    pub project_dialog_search_top: LogicalPixels,
+    /// The width of each filter over the list of the kinds.
+    pub project_dialog_filter_width: LogicalPixels,
+    /// The space between the filters, and above and below them.
+    pub project_dialog_filter_gap: LogicalPixels,
+    /// The width of the buttons of that dialog.
+    pub project_dialog_button_width: LogicalPixels,
+    /// The height of the buttons of that dialog.
+    pub project_dialog_button_height: LogicalPixels,
+    /// The width and the height of the picture of a kind of project (NEWPROJ-070).
+    pub project_kind_picture_size: LogicalPixels,
+    /// The height of a kind in the list when the description of each fits into one line.
+    pub project_kind_row_height: LogicalPixels,
+    /// The height of a kind in the list when some description needs two lines.
+    pub project_kind_tall_row_height: LogicalPixels,
+    /// How far the picture of a kind stands from the left edge of its row.
+    pub project_kind_picture_left: LogicalPixels,
+    /// How far the texts of a kind begin behind the left edge of its row.
+    pub project_kind_text_left: LogicalPixels,
+    /// The space above and below what stands in the row of a kind.
+    pub project_kind_row_inset: LogicalPixels,
+    /// The height of a line of text in the row of a kind.
+    pub project_kind_line_height: LogicalPixels,
+    /// The height of a small label of a kind.
+    pub project_kind_label_height: LogicalPixels,
+    /// The space between two labels, and between them and the text above.
+    pub project_kind_label_gap: LogicalPixels,
+    /// The space at both sides of the text in a label.
+    pub project_kind_label_padding: LogicalPixels,
+    /// How round the corners of a label are.
+    pub project_kind_label_rounding: LogicalPixels,
     /// The width of the dialog that asks for the name and e-mail address of commits (GITBASE-043).
     pub identity_dialog_width: LogicalPixels,
     /// The width of the dialog that says a push was refused (GITREMOTE-042).

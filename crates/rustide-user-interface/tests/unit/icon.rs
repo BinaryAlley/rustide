@@ -2,7 +2,7 @@
 
 use rustide_workspace::{FileKind, ProjectKind, Severity};
 
-use crate::{file_icon, icon_asset_path, project_icon, severity_icon};
+use crate::{file_icon, icon::project_kind_picture_path, icon_asset_path, project_icon, severity_icon};
 
 #[test]
 fn icon_asset_path_when_scale_differs_should_pick_the_smallest_size_that_is_large_enough() {
@@ -29,6 +29,21 @@ fn icon_asset_path_when_an_icon_is_drawn_at_half_size_should_pick_its_own_export
 
         // Assert
         assert_eq!(path, format!("icons/{size}/status-plus.png"), "case: {scale_factor}");
+    }
+}
+
+/// Covers NEWPROJ-070: a picture is never drawn from a smaller one, as long as there is a larger one.
+#[test]
+fn project_kind_picture_path_when_the_size_differs_should_pick_the_smallest_one_that_is_large_enough() {
+    // Arrange
+    let cases = [(20.0, 28), (28.0, 28), (28.5, 35), (42.0, 42), (56.0, 56), (84.0, 84), (112.0, 84)];
+
+    for (size, expected) in cases {
+        // Act
+        let path = project_kind_picture_path("console", size);
+
+        // Assert
+        assert_eq!(path, format!("icons/project-kinds/{expected}/console.png"), "case: {size}");
     }
 }
 

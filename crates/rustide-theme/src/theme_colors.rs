@@ -67,6 +67,14 @@ pub struct ThemeColors {
     pub check_box_hover_fill: ThemeColor,
     /// The border of a check box under the pointer (THEMEDARK-120).
     pub check_box_hover_border: ThemeColor,
+    /// The fill of a dialog that is as large as a window of its own (specs/shell/new-project.md, Measurements).
+    pub wide_dialog_fill: ThemeColor,
+    /// The fill behind a list whose rows are cards (specs/shell/new-project.md, Measurements).
+    pub card_list_fill: ThemeColor,
+    /// The fill of the selected card while its list does not have the focus (specs/shell/new-project.md, Measurements).
+    pub card_unfocused_selection_fill: ThemeColor,
+    /// The fill of the small labels in a card (specs/shell/new-project.md, Measurements).
+    pub card_label_fill: ThemeColor,
     /// The fill of the selected tree row while the tree does not have the focus (THEMEDARK-122).
     pub unfocused_selection_fill: ThemeColor,
     /// The fill of a highlighted row: a tree row with a context menu, a highlighted menu row or menu strip item.
