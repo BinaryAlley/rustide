@@ -17,6 +17,12 @@ this list (see `docs/technical/templates/RustConventions.md`).
 - **Edit**: a replacement of a range of text with other text (`TextEdit`). Results worked out for an older version are
   **mapped** through the edits made since, or dropped.
 - **Buffer**: the current snapshot and the history of edits that version mapping needs (`TextBuffer`).
+- **Text comparison**: two texts beside each other, the left and the right **side** (`ComparedSide`), in **rows**
+  (`ComparedRow`), with their differences and the changed words in them (`TextComparison`).
+- **Difference**: neighboring lines that differ between two texts, with an equal line or an end of the texts on both
+  sides of them (`TextDifference`).
+- **Hidden line** of a comparison: one that is equal only because white space at the ends of lines is ignored
+  (`WhiteSpaceAtEnds`).
 
 ## Editor
 

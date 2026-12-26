@@ -376,3 +376,23 @@ unit = "ms"
 platforms = ["windows", "linux", "macos"]
 status = "not_measured"
 reason = "An open snapshot is not kept in files yet, which is stage 2 of the Memory Profiler."
+
+[[budget]]
+id = "comparison.all_differences_100k"
+description = "Working out all differences by line and by word between two texts of 100,000 lines with 1,000 differences."
+source = "COMPARE-110"
+measurement = "comparison.all_differences_100k_ms"
+target = 300
+unit = "ms"
+platforms = ["windows", "linux", "macos"]
+status = "measured"
+
+[[budget]]
+id = "comparison.nothing_equal_100k"
+description = "Working out the differences between two texts of 100,000 lines without an equal line."
+source = "COMPARE-110"
+measurement = "comparison.nothing_equal_100k_ms"
+target = 1000
+unit = "ms"
+platforms = ["windows", "linux", "macos"]
+status = "measured"

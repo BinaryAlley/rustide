@@ -181,6 +181,16 @@ has the next object in its cache. Only all retained sizes are measured of it, wi
 - **`memory_profiler.sorted_objects_1m_ms`** and **`memory_profiler.what_holds_1m_ms`.** The objects of the largest type sorted by
   what they retain, and What Holds It for the slowest of 20 of these objects. The budget is 0.1 seconds for each.
 
+### `comparison` — `comparison.*_100k_ms`
+
+The engine that finds the differences between two versions of a text (COMPARE-110), without a window: `TextComparison::try_new` on
+made texts of 100,000 lines, with white space at the ends of lines ignored, which is the more work. Reading the texts is not part of
+it. Each comparison runs five times and the slowest counts.
+
+- **`comparison.all_differences_100k_ms`.** 1,000 differences spread over the texts, by line and by word: changed lines, by
+  themselves and three together, and removed ones. The budget is 300 ms.
+- **`comparison.nothing_equal_100k_ms`.** Two texts without an equal line. The budget is 1 second.
+
 ## Not measured yet
 
 The budgets of MEMPROF-131 for 10 million objects, and those for snapshots in files, are in `budgets.toml` with the reason why they

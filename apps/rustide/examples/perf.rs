@@ -1,10 +1,13 @@
 //! The measurement harness behind `cargo xtask perf`: it measures the editor typing and scrolling budgets (AGENTS.md rule 46), typing while the Task List
 //! follows the document (TASKLIST-024), typing above many breakpoints (BREAKPOINT-070), huge answers in the Immediate window (IMMEDIATE-005), the Git
-//! state budgets (GITBASE-021) and those of the Memory Profiler (MEMPROF-131) in a headless Rustide, and prints what it measured as JSON.
+//! state budgets (GITBASE-021), those of the Memory Profiler (MEMPROF-131) and finding the differences between two texts (COMPARE-110) in a headless
+//! Rustide, and prints what it measured as JSON.
 //!
 //! Every mode runs the real views and services of Rustide in the test application context (a deterministic, headless platform), in a release build. What is
 //! timed in each mode is described in `perf/README.md`.
 
+#[path = "perf/comparison.rs"]
+mod comparison;
 #[path = "perf/immediate_window.rs"]
 mod immediate_window;
 #[path = "perf/memory_profiler.rs"]
@@ -51,6 +54,7 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 
 use crate::{
+    comparison::measure_comparisons,
     immediate_window::measure_huge_answers,
     memory_profiler::{HeapShape, measure_snapshot},
 };
@@ -109,7 +113,7 @@ const DEBUGGER_PATIENCE: Duration = Duration::from_secs(600);
 fn main() -> anyhow::Result<()> {
     let arguments: Vec<String> = env::args().skip(1).collect();
     let mode = arguments.first().ok_or_else(|| {
-        anyhow!("no harness mode given: editor, editor-host, task-list, breakpoints, immediate-window, git-real, git-state or memory-profiler")
+        anyhow!("no harness mode given: editor, editor-host, task-list, breakpoints, immediate-window, git-real, git-state, memory-profiler or comparison")
     })?;
     let options = Options::parse(arguments.get(1..).unwrap_or_default())?;
     let output = match mode.as_str() {
@@ -121,8 +125,11 @@ fn main() -> anyhow::Result<()> {
         "git-real" => measure_git_real(&options)?,
         "git-state" => measure_git_state(&options)?,
         "memory-profiler" => measure_memory_profiler()?,
+        "comparison" => measure_comparison()?,
         unknown => {
-            bail!("unknown harness mode `{unknown}`: editor, editor-host, task-list, breakpoints, immediate-window, git-real, git-state or memory-profiler")
+            bail!(
+                "unknown harness mode `{unknown}`: editor, editor-host, task-list, breakpoints, immediate-window, git-real, git-state, memory-profiler or comparison"
+            )
         }
     };
     let value = serde_json::json!({ "measurements": &output.measurements, "not_measured": &output.not_measured });
@@ -414,6 +421,15 @@ fn measure_editor(options: &Options) -> anyhow::Result<MeasurementOutput> {
     let mut output = MeasurementOutput::default();
     output.set("editor.typing.p99_ms", p99);
     output.set("editor.scrolling.dropped_frames", count_to_f64(dropped));
+    Ok(output)
+}
+
+/// Measures finding the differences between two texts of 100,000 lines (COMPARE-110).
+fn measure_comparison() -> anyhow::Result<MeasurementOutput> {
+    let figures = measure_comparisons()?;
+    let mut output = MeasurementOutput::default();
+    output.set("comparison.all_differences_100k_ms", figures.all_differences);
+    output.set("comparison.nothing_equal_100k_ms", figures.nothing_equal);
     Ok(output)
 }
 

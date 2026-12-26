@@ -5,9 +5,9 @@ use std::{cell::RefCell, ffi::OsStr, fs};
 use tempfile::TempDir;
 
 use crate::{
-    budget::Platform,
+    budget::{Budget, Platform, parse_budgets},
     budget_result::{MeasurementResults, format_report},
-    perf::{finish_report, print_report, repository_root, run_perf_in, run_perf_with},
+    perf::{finish_report, needed_modes, print_report, repository_root, run_perf_in, run_perf_with},
     reference_files::{ReferenceSizes, References},
 };
 
@@ -173,6 +173,22 @@ fn needed_modes_when_a_memory_profiler_budget_is_measured_should_run_the_memory_
         assert_eq!(calls.borrow().as_slice(), ["memory-profiler"], "{measurement}");
         assert_eq!((report.failure_count, report.measured_count), (0, 1), "{measurement}");
     }
+}
+
+/// Covers COMPARE-110: the budgets for finding differences are in the repository's file and are measured by one mode of their own.
+#[test]
+fn needed_modes_when_the_comparison_budgets_are_measured_should_run_the_comparison_mode_once() {
+    // Arrange
+    let budgets = parse_budgets(include_str!("../../../../perf/budgets.toml")).expect("perf/budgets.toml is valid");
+    let of_comparison: Vec<Budget> = budgets.into_iter().filter(|budget| budget.measurement().starts_with("comparison.")).collect();
+
+    // Act
+    let modes = needed_modes(&of_comparison, Platform::Windows);
+
+    // Assert
+    assert_eq!(modes, ["comparison"]);
+    let targets: Vec<(&str, Option<f64>)> = of_comparison.iter().map(|budget| (budget.measurement(), budget.target())).collect();
+    assert_eq!(targets, [("comparison.all_differences_100k_ms", Some(300.0)), ("comparison.nothing_equal_100k_ms", Some(1_000.0))]);
 }
 
 #[test]
