@@ -2,6 +2,7 @@
 
 mod added_projects;
 mod agent_access;
+mod agent_builds_after_saving;
 mod build_menu;
 mod build_shell;
 mod build_windows;

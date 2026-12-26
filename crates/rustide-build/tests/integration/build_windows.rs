@@ -6,7 +6,9 @@ use std::io;
 use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome};
 use rustide_host_protocol::BuildOutcome;
 use rustide_user_interface::{
-    AUTO_HIDE, CLOSE_TOOL_WINDOW, CommandDispatcher, DOCK_TOOL_WINDOW, FLOAT, SHOW_TOOL_WINDOW, Setting, SettingsRegistry, SolutionBuilds, ToolWindowId,
+    AUTO_HIDE, CLOSE_TOOL_WINDOW, CommandDispatcher, DOCK_TOOL_WINDOW, FLOAT, RUN_PROGRAMS, SHOW_TOOL_WINDOW, Setting, SettingsRegistry, SolutionBuilds,
+    ToolWindowId,
+    fixtures::{switch_agent_permissions_on, switch_mcp},
 };
 use serde_json::{Value, json};
 
@@ -139,15 +141,17 @@ fn build_when_the_window_in_use_is_covered_should_move_the_focus_to_the_one_show
     assert_eq!((after_start, after_failure), (true, true), "in use: {:?}", window_in_use(&shell));
 }
 
-/// Starts a build as the first step of a run of tests that `origin` started, and returns it as the host sees it.
+/// Starts a build as the first step of a run of tests that `origin` started, and returns it as the host sees it. The user has MCP and Run Programs on from
+/// then on, because an agent's build is asked again right before its process starts (MCPOPTIONS-066).
 ///
 /// # Errors
 ///
 /// Returns what did not happen.
 fn start_build_of_run(shell: &BuildShell, origin: CommandOrigin) -> io::Result<PlayedBuild> {
-    let permissions = shell.context.read(|app| CommandDispatcher::permissions(app).iter().map(|permission| permission.name).collect());
     let outcome = shell.context.update(|app| {
-        CommandDispatcher::run_with_permissions(app, origin, permissions, |origin_app| {
+        switch_mcp(app, true);
+        switch_agent_permissions_on(app, &[RUN_PROGRAMS.name]);
+        CommandDispatcher::run_for(app, origin, |origin_app| {
             SolutionBuilds::as_step(origin_app, |step_app| CommandDispatcher::run(CommandId::new(BUILD_SOLUTION), &CommandArguments::default(), step_app))
         })
     });

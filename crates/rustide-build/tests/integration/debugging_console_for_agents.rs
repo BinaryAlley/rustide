@@ -9,7 +9,7 @@ use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcom
 use rustide_debug_adapter::fixtures::{FakeDebugAdapter, FakeDebuggedProgram};
 use rustide_debug_console::{ConsoleEvent, fixtures::FakeConsoleWindow};
 use rustide_host_protocol::BuildOutcome;
-use rustide_user_interface::{CommandDispatcher, READ_PROGRAM_OUTPUT, StatePart, StateRegistry};
+use rustide_user_interface::{CommandDispatcher, READ_PROGRAM_OUTPUT, RUN_PROGRAMS, StatePart, StateRegistry, fixtures::switch_agent_permissions_off};
 use serde_json::{Value, json};
 
 use crate::{
@@ -177,7 +177,7 @@ fn commands_when_listed_should_have_none_that_types_into_the_window() {
 fn start_when_an_agent_may_not_run_programs_should_open_no_window() {
     // Arrange
     let shell = ConsoleShell::new(FakeDebugAdapter::answering()).expect("the shell can be set up");
-    let every_other: Vec<&'static str> = every_other_permission(&shell).into_iter().filter(|&name| name != rustide_user_interface::RUN_PROGRAMS.name).collect();
+    let every_other: Vec<&'static str> = every_other_permission(&shell).into_iter().filter(|&name| name != RUN_PROGRAMS.name).collect();
 
     // Act
     let outcome = for_agent(&shell, &every_other, |app| CommandDispatcher::run(CommandId::new(START), &CommandArguments::default(), app));
@@ -188,18 +188,18 @@ fn start_when_an_agent_may_not_run_programs_should_open_no_window() {
     assert_eq!(shell.consoles.asked(), Vec::<String>::new());
 }
 
-/// Covers DEBUGRUN-149 with MCPOPTIONS-066: Run Programs is on when the agent runs the command and off when the build has ended. No window opens and no
-/// debugger starts, and the start says that it did not run.
-///
-/// What is missing: the second look at the permission, which comes with MCPOPTIONS-066.
+/// Covers DEBUGRUN-149 with MCPOPTIONS-066: Run Programs is on until the process of the build has started and off when the build has ended. No window opens
+/// and no debugger starts, and the start says that it did not run.
 #[test]
 fn start_when_running_programs_is_off_again_after_the_build_should_open_no_window() {
     // Arrange
     let shell = ConsoleShell::new(FakeDebugAdapter::answering()).expect("the shell can be set up");
-    let outcome = shell.debugging.run_as_allowed_agent(START);
+    shell.debugging.let_agents_run_programs();
+    let outcome = shell.debugging.run_as_agent(START);
     let mut build = shell.debugging.started_build(&outcome).expect("the build starts");
 
     // Act
+    shell.debugging.shell.context.update(|app| switch_agent_permissions_off(app, &[RUN_PROGRAMS.name]));
     build.send_response(BuildOutcome::Succeeded, [1, 0, 2, 0]).expect("the build is followed");
     let is_given_up = shell.debugging.shell.wait_until_shown(|_| shell.debugging.newest_start().get("state") == Some(&json!("notStarted")));
 
