@@ -2,13 +2,16 @@
 
 use std::{collections::VecDeque, path::PathBuf};
 
-use rustide_user_interface::{FileAccess, OUTSIDE_PROJECT};
+use rustide_user_interface::{FileAccess, OUTSIDE_PROJECT, with_restore_refusal};
 use serde_json::{Value, json};
 
 use crate::error::AdditionProblem;
 
 /// How many additions are remembered.
 const REMEMBERED_COUNT: usize = 20;
+
+/// What an agent is told in the place of the reason why nothing was restored, when it may not use the project (NEWPROJ-073).
+const UNNAMED_REFUSAL: &str = "The packages were not restored.";
 
 /// The additions of projects that ran last and the one that runs: one at a time (NEWPROJ-066, NEWPROJ-068).
 #[derive(Debug, Default)]
@@ -32,6 +35,8 @@ struct Addition {
     result: AdditionResult,
     /// What the status bar said about it last.
     message: String,
+    /// Why the packages were not restored after it, if they should have been (NEWPROJ-062).
+    restore_refusal: Option<String>,
 }
 
 /// How an addition ended, or that it runs.
@@ -82,7 +87,14 @@ impl AdditionLog {
     /// Records that the project at `project` begins to be added, about which the status bar says `message`, and returns the number of the addition.
     pub(crate) fn start(&mut self, project: PathBuf, message: String) -> u64 {
         self.last_number = self.last_number.saturating_add(1);
-        self.additions.push_back(Addition { number: self.last_number, project, solution: None, result: AdditionResult::Running, message });
+        self.additions.push_back(Addition {
+            number: self.last_number,
+            project,
+            solution: None,
+            result: AdditionResult::Running,
+            message,
+            restore_refusal: None,
+        });
         if self.additions.len() > REMEMBERED_COUNT {
             self.additions.pop_front();
         }
@@ -101,6 +113,13 @@ impl AdditionLog {
         let Some(addition) = self.additions.back_mut() else { return };
         addition.result = AdditionResult::of(outcome);
         addition.message = outcome.as_ref().map_or_else(ToString::to_string, Clone::clone);
+    }
+
+    /// Records that the last addition has succeeded, but the packages were not restored after it because of `refusal` (NEWPROJ-062).
+    pub(crate) fn set_restore_refusal(&mut self, refusal: String) {
+        if let Some(addition) = self.additions.back_mut() {
+            addition.restore_refusal = Some(refusal);
+        }
     }
 
     /// Returns whether a project is being added now.
@@ -127,7 +146,8 @@ impl AdditionLog {
 impl Addition {
     /// Returns the addition as state.
     fn to_json(&self) -> Value {
-        json!({ "number": self.number, "project": self.project.to_string_lossy(), "result": self.result.word(), "message": self.message })
+        let state = json!({ "number": self.number, "project": self.project.to_string_lossy(), "result": self.result.word(), "message": self.message });
+        with_restore_refusal(state, self.restore_refusal.as_deref())
     }
 
     /// Returns the addition as state for whoever has `access`.
@@ -135,7 +155,8 @@ impl Addition {
         if [&self.project].into_iter().chain(&self.solution).all(|file| access.check(file, None).is_ok()) {
             return self.to_json();
         }
-        json!({ "number": self.number, "project": OUTSIDE_PROJECT, "result": self.result.word(), "message": self.result.unnamed_message() })
+        let state = json!({ "number": self.number, "project": OUTSIDE_PROJECT, "result": self.result.word(), "message": self.result.unnamed_message() });
+        with_restore_refusal(state, self.restore_refusal.as_ref().map(|_| UNNAMED_REFUSAL))
     }
 }
 

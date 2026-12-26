@@ -131,7 +131,7 @@ impl ProjectAdditions {
             number
         });
         let closing_count = service.read(app).closing_count();
-        let mut run = AdditionRun { service, closing_count, wanted, origin: CommandDispatcher::origin(app) };
+        let mut run = AdditionRun { service, closing_count, wanted, origin: CommandDispatcher::origin(app), restore_refusal: None };
         let (additions, folder) = (additions.clone(), folder.map(str::to_owned));
         app.spawn(async move |task_app: &mut AsyncApp| {
             let outcome = run.carry_out(task_app).await;
@@ -152,6 +152,9 @@ impl ProjectAdditions {
         SolutionBuilds::release(app, HOLDER);
         additions.update(app, |adding, context| {
             adding.log.finish(outcome);
+            if let Some(refusal) = &run.restore_refusal {
+                adding.log.set_restore_refusal(refusal.clone());
+            }
             context.notify();
         });
         if let Err(problem) = outcome

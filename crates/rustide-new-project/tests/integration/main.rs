@@ -8,5 +8,6 @@ mod adding_with_picker;
 mod adding_with_unsaved_edits;
 mod new_project_shell;
 mod real_host;
+mod restoring_after_adding;
 mod solution_goes_meanwhile;
 mod when_projects_can_be_added;

@@ -5,8 +5,8 @@ use rustide_commands::{AgentPermission, CommandOrigin};
 use rustide_platform::is_same_path;
 use rustide_user_interface::{
     AgentPermissions, CommandDispatcher, DebugService, DocumentEntry, FileAccess, OPEN_SOLUTIONS, OpenSolutionSaves, Question, QuestionAnswer, QuestionError,
-    QuestionKind, QuestionService, SaveProblem, SavePurpose, SolutionService, WaitingAccess, changed_files, open_document, save_changed_files_only,
-    save_documents,
+    QuestionKind, QuestionService, SaveProblem, SavePurpose, SolutionService, WaitingAccess, changed_files, open_document, restore_packages_after_change,
+    save_changed_files_only, save_documents,
 };
 
 use crate::{addition_log::AdditionResult, error::AdditionProblem, wanted_project::WantedProject};
@@ -42,6 +42,8 @@ pub(crate) struct AdditionRun {
     pub wanted: WantedProject,
     /// On whose behalf it goes on: whoever began it, or the agent that answered a person's question.
     pub origin: CommandOrigin,
+    /// Why the packages were not restored after the project was added, if they should have been (NEWPROJ-062).
+    pub restore_refusal: Option<String>,
 }
 
 impl AdditionRun {
@@ -69,18 +71,35 @@ impl AdditionRun {
         let written = self.wanted.clone();
         let solution = app.background_executor().spawn(async move { written.write(&added, &access_now, &saves) }).await?;
         drop((following, under_way));
-        // Until packages are restored by themselves (RESTORE-041), the next build does it (NEWPROJ-067).
-        let message = format!("{} was added to the solution. The next build restores its packages.", self.wanted.name());
+        let mut message = format!("{} was added to the solution.", self.wanted.name());
         app.update(|taking_app| {
             if self.is_solution_open(taking_app) {
                 // Before the solution is told: when it has to wait for a person, it says so, and that stays (NEWPROJ-074).
                 self.wanted.tell(message.clone(), AdditionResult::Succeeded, taking_app);
                 CommandDispatcher::run_for(taking_app, self.origin, |origin_app| {
                     self.service.update(origin_app, |service, context| service.take_changed_solution(solution, context));
+                    message = self.restore_packages(message.clone(), origin_app);
                 });
             }
         });
         Ok(message)
+    }
+
+    /// Restores the packages, now that the project is in the solution, and returns what the status bar has said about the addition: `added`, or for a person
+    /// also why nothing is restored. The addition has succeeded all the same (NEWPROJ-062).
+    fn restore_packages(&mut self, added: String, app: &mut App) -> String {
+        let mut refused = None;
+        self.restore_refusal = restore_packages_after_change(app, |reason, _| {
+            refused = Some(format!("{added} Its packages may be missing until the next build, because they were not restored now. {reason}"));
+        });
+        if self.restore_refusal.is_none() || refused.is_some() {
+            // While packages are restored the bar beside the text says so, and the text goes on saying what was done (NEWPROJ-067).
+            let message = refused.unwrap_or(added);
+            self.wanted.tell(message.clone(), AdditionResult::Succeeded, app);
+            return message;
+        }
+        // The text may say by now that Rustide waits for a person, which stays (NEWPROJ-074).
+        added
     }
 
     /// Returns whether the solution is still the one that was open at the beginning.

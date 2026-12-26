@@ -77,7 +77,7 @@ pub fn register_new_project(app: &mut App, solution: &Entity<SolutionService>, p
     for group in groups {
         register_menu_group(app, group)?;
     }
-    let description = "The last projects that were added to the solution, oldest first: each with its number, the project file, the result, which is running, succeeded, cancelled or failed, and what the status bar says about it.";
+    let description = "The last projects that were added to the solution, oldest first: each with its number, the project file, the result, which is running, succeeded, cancelled or failed, and what the status bar says about it. When the packages could not be restored after a project was added, restoreRefusal says why.";
     StateRegistry::register(app, ADDITIONS_STATE, description, Rc::new(move |reader_app| additions.read(reader_app).to_json_for(&FileAccess::now(reader_app))))
         .map_err(|id| RegistrationError::DuplicateState { id })
 }
