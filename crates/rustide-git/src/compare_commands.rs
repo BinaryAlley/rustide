@@ -1,13 +1,16 @@
 //! Compare with Unmodified: Git reads a file's version in the last commit and hands it to the editor, which shows it beside the file (GITLINK-010 to
 //! GITLINK-013, COMPARE-070).
 
-use std::{path::PathBuf, rc::Rc};
+use std::{
+    path::{Path, PathBuf},
+    rc::Rc,
+};
 
 use gpui::{App, AppContext as _, AsyncApp, Context, Entity, Task, WeakEntity};
-use rustide_commands::{Command, CommandArguments, CommandError, CommandOrigin, CommandParameter, ParameterKind};
+use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandOrigin, CommandParameter, ParameterKind};
 use rustide_editor_view::{ComparisonDocument, ComparisonWithFile};
 use rustide_text::{EncodingDetection, TextEncoding};
-use rustide_user_interface::{CommandDispatcher, DocumentEntry, SettingsRegistry, SystemEncoding, active_document};
+use rustide_user_interface::{CommandDispatcher, DocumentEntry, FileAccess, SettingsRegistry, SystemEncoding, active_document};
 use rustide_workspace::TextFile;
 
 use crate::{
@@ -81,11 +84,11 @@ struct WantedComparison {
 /// Returns [`CommandError::DuplicateId`] when one of them is already registered.
 pub(crate) fn register_compare_with_unmodified(app: &mut App, service: &Entity<GitService>) -> Result<(), CommandError> {
     let compared = service.downgrade();
-    let command = Command::new(COMPARE_WITH_UNMODIFIED, "Compare with Unmodified...").with_icon("compare").with_parameters(PARAMETERS);
+    let command = Command::new(COMPARE_WITH_UNMODIFIED, "Compare with Unmodified...")
+        .with_icon("compare")
+        .with_parameters(PARAMETERS)
+        .with_agent_access(AgentAccess::Harmless);
     let run = Rc::new(move |arguments: &CommandArguments, run_app: &mut App| {
-        if matches!(CommandDispatcher::origin(run_app), CommandOrigin::Agent(_)) {
-            return Err("Comparisons are not available to agents yet.".to_owned());
-        }
         let known = compared.upgrade().ok_or_else(|| "The Git feature has ended.".to_owned())?;
         known.update(run_app, |git, context| git.compare_with_unmodified(arguments.get("path"), context))
     });
@@ -100,19 +103,33 @@ pub(crate) fn register_compare_with_unmodified(app: &mut App, service: &Entity<G
 
 impl GitService {
     /// Shows the version of the last commit of the file at `path`, or of that of the active document, beside the file, once it is read. What goes wrong then
-    /// is said in the message bar.
+    /// is said in the message bar. For an agent the file and the path that it had in the commit must both be in its folders (COMPARE-105): their names decide
+    /// here, and where they lead is looked up before Git reads anything.
     ///
     /// # Errors
     ///
-    /// Returns why nothing is compared: there is no usable repository or no commit, or the path names no file that can be compared.
+    /// Returns why nothing is compared: there is no usable repository or no commit, the path names no file that can be compared, or an agent may not use it.
     fn compare_with_unmodified(&mut self, path: Option<&str>, context: &mut Context<'_, Self>) -> Result<(), String> {
-        let wanted = self.wanted_comparison(path, context).inspect_err(|message| self.show_information(message.clone(), context))?;
-        let reading = self.read_committed(wanted, context);
+        let (origin, access) = (CommandDispatcher::origin(context), FileAccess::now(context));
+        if let Some(named) = path.map(Path::new).filter(|named| named.is_absolute()) {
+            // First, so that nothing else is said about a file outside (MCPOPTIONS-062).
+            access.check(named, None)?;
+        }
+        let wanted = self.wanted_comparison(path, context).inspect_err(|message| {
+            if !matches!(origin, CommandOrigin::Agent(_)) {
+                self.show_information(message.clone(), context);
+            }
+        })?;
+        access.check(&wanted.file, None)?;
+        access.check(&wanted.committed_path, None)?;
+        let reading = self.read_committed(wanted, access, context);
         context
             .spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
                 let (compared, text) = reading.await;
                 let (file, commit) = (compared.file.clone(), compared.commit.clone());
-                let shown = text.map_err(str::to_owned).and_then(|earlier_text| task_context.update(|app| compared.open(earlier_text, app)));
+                let shown = text.and_then(|earlier_text| {
+                    task_context.update(|app| CommandDispatcher::run_for(app, origin, |origin_app| compared.open(earlier_text, origin_app)))
+                });
                 let followed = service.update(task_context, |git, update_context| match shown {
                     Ok(view) => git.follow_comparison(OpenComparison { view, file, commit }, update_context),
                     Err(message) => git.show_information(message, update_context),
@@ -125,18 +142,22 @@ impl GitService {
         Ok(())
     }
 
-    /// Reads the version of the last commit that `wanted` names in the background: an empty text for a file that is new, or why there is none.
-    fn read_committed(&self, wanted: WantedComparison, context: &Context<'_, Self>) -> Task<(WantedComparison, Result<String, &'static str>)> {
+    /// Reads the version of the last commit that `wanted` names in the background: an empty text for a file that is new, or why there is none. `access` is that
+    /// of whoever wants it, for whom both paths are followed first.
+    fn read_committed(&self, wanted: WantedComparison, access: FileAccess, context: &Context<'_, Self>) -> Task<(WantedComparison, Result<String, String>)> {
         let (reader, guard) = (self.repository_reader(), self.reading_guard());
         context.background_spawn(async move {
+            if let Err(refusal) = access.check_on_disk(&wanted.file).and_then(|()| access.check_on_disk(&wanted.committed_path)) {
+                return (wanted, Err(refusal));
+            }
             if wanted.existing == ExistingVersions::Present {
                 return (wanted, Ok(String::new()));
             }
             if guard.has_to_look() && matches!(guard.look_up(&wanted.top_folder), LookedUp::Waits) {
-                return (wanted, Err("Git reads nothing until you go on in this repository."));
+                return (wanted, Err("Git reads nothing until you go on in this repository.".to_owned()));
             }
             let text = reader.read_committed_file_as(&wanted.top_folder, &wanted.commit, &wanted.committed_place, wanted.detection);
-            (wanted, text.ok_or("The last commit has no text of this file that can be compared."))
+            (wanted, text.ok_or_else(|| "The last commit has no text of this file that can be compared.".to_owned()))
         })
     }
 
@@ -159,7 +180,8 @@ impl GitService {
         }
         for (view, file) in outdated {
             let Ok(wanted) = self.wanted_comparison(file.to_str(), context) else { continue };
-            let reading = self.read_committed(wanted, context);
+            // This goes on with what is open, whoever has opened it. Agents are told of it by the paths as they are then.
+            let reading = self.read_committed(wanted, FileAccess::of(context, CommandOrigin::Rustide), context);
             context
                 .spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
                     let (compared, text) = reading.await;
@@ -177,7 +199,7 @@ impl GitService {
         &mut self,
         view: &WeakEntity<ComparisonDocument>,
         compared: WantedComparison,
-        text: Result<String, &'static str>,
+        text: Result<String, String>,
         context: &mut Context<'_, Self>,
     ) {
         if !self.open_comparisons.iter().any(|known| known.view == *view && known.commit == compared.commit) {

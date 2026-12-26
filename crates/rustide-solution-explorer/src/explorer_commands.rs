@@ -471,6 +471,9 @@ fn agent_access(id: &str) -> AgentAccess {
         | "solution-explorer.update-packages"
         | "solution-explorer.open-in-terminal"
         | "solution-explorer.view-in-browser" => AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS)]),
+        "solution-explorer.compare-with" => {
+            AgentAccess::UserOnly { reason: "Only the user can run this command, because it asks for a file with the system's file picker." }
+        }
         "solution-explorer.publish" => AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS), PermissionNeed::Always(&PUSH)]),
         "solution-explorer.delete" => AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&DELETE_FILES)]),
         "solution-explorer.paste" => AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&READ_THE_CLIPBOARD)]),

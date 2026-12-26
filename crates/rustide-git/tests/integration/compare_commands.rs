@@ -1,18 +1,22 @@
 //! Integration tests for Compare with Unmodified (GITLINK-010, GITLINK-012, GITCHANGES-054, COMPARE-070).
 
-use std::path::{Path, PathBuf};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 use rustide_commands::{CommandOutcome, MenuItem};
 use rustide_editor_view::{ComparisonDocument, EDITOR_GIT_ROWS};
 use rustide_git::{OPEN_FILE_AS_DEFAULT_ACTION, RepositoryReading, fixtures::RepositorySnapshotOverrides};
-use rustide_testkit::Override;
+use rustide_testkit::{Override, link_folder};
 use rustide_text::ComparedSide;
 use rustide_user_interface::{SettingsRegistry, menu_group_rows};
 use serde_json::json;
 
 use crate::{
-    changes_window::{ChangesWindow, row_selector, sample_files, snapshot_of},
-    git_shell::work_path,
+    agent_folders::run_as_agent,
+    changes_window::{ChangesWindow, modified, row_selector, sample_files, snapshot_of},
+    git_shell::{GitShell, work_path},
 };
 
 /// The command.
@@ -124,6 +128,35 @@ fn compare_with_unmodified_when_the_commit_has_no_text_should_say_so() {
     // Assert
     assert!(changes.bar_text().contains("last commit"), "message bar: {}", changes.bar_text());
     assert_eq!(changes.git.shell.open_paths(), Vec::<PathBuf>::new());
+}
+
+/// Covers COMPARE-105 and MCPOPTIONS-059: a file whose name is in the agent's folders, but which a link leads out of them, is not compared for it. The link is
+/// followed before Git reads anything.
+#[test]
+fn compare_with_unmodified_when_a_link_leads_out_of_the_agents_folders_should_read_and_show_nothing() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a folder can be created");
+    let (repository, outside) = (folder.path().join("Repository"), folder.path().join("Outside"));
+    fs::create_dir_all(&repository).and_then(|()| fs::create_dir_all(&outside)).expect("the folders can be created");
+    fs::write(outside.join("secret.txt"), "secret\n").expect("the file can be written");
+    link_folder(&outside, &repository.join("link")).expect("a folder can be linked");
+    let snapshot = snapshot_of(RepositorySnapshotOverrides {
+        top_folder: Override::Fixed(repository.clone()),
+        files: Override::Fixed(vec![modified("link/secret.txt")]),
+        ..RepositorySnapshotOverrides::default()
+    });
+    let mut shell = GitShell::new().expect("the service can be created");
+    shell.open_solution(&repository);
+    shell.answer_next(RepositoryReading::Ready(Box::new(snapshot))).expect("the repository is read");
+    let changes = ChangesWindow::new(shell).expect("the window opens");
+    let path = repository.join("link").join("secret.txt");
+
+    // Act
+    run_as_agent(&changes.git.shell, None, &[], COMPARE, &[("path", &path.to_string_lossy())]);
+
+    // Assert
+    assert_eq!(changes.git.shell.reader.committed_file_reads().len(), 0);
+    assert_eq!(shown_comparison(&changes), None);
 }
 
 /// Returns the names of both texts of the comparison in the active tab, if there is one.
