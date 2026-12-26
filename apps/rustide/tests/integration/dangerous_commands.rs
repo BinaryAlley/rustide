@@ -1533,20 +1533,23 @@ fn read_the_clipboard_when_shown_should_say_what_can_be_private() {
     assert_eq!(READ_THE_CLIPBOARD.description, "Agents may read and paste what you copied, also in other programs. That can be private, such as a password.");
 }
 
-/// Covers MCPOPTIONS-060: every command that pastes needs the permission, also one that is added later or does nothing yet. Copying and cutting need none.
+/// Covers MCPOPTIONS-060: every command that pastes needs the permission or is for the user only (IMMEDIATE-020), also one that is added later or does
+/// nothing yet. Copying and cutting need none.
 #[test]
 fn create_when_called_should_limit_every_command_that_pastes() {
     // Act
     let commands = with_workbench(|app| CommandDispatcher::commands(app)).expect("the workbench is created once");
 
     // Assert
-    let needs_the_clipboard = |command: &Command| needs_of(command).contains(&PermissionNeed::Always(&READ_THE_CLIPBOARD));
+    let is_limited = |command: &Command| {
+        matches!(command.agent_access, AgentAccess::UserOnly { .. }) || needs_of(command).contains(&PermissionNeed::Always(&READ_THE_CLIPBOARD))
+    };
     let is_pasting = |command: &Command| {
         let text = format!("{} {}", command.id, command.label).to_lowercase();
         text.contains("paste") || text.contains("clipboard history")
     };
     let pasting: Vec<&Command> = commands.iter().filter(|command| is_pasting(command)).collect();
-    let open: Vec<&str> = pasting.iter().filter(|command| !needs_the_clipboard(command)).map(|command| command.id.as_str()).collect();
+    let open: Vec<&str> = pasting.iter().filter(|command| !is_limited(command)).map(|command| command.id.as_str()).collect();
     assert!(pasting.len() >= 3, "{pasting:?}");
     assert_eq!(open, Vec::<&str>::new(), "these paste without the permission");
     for id in ["edit.copy", "edit.cut", "edit.line-cut", "solution-explorer.copy", "solution-explorer.copy-full-path"] {

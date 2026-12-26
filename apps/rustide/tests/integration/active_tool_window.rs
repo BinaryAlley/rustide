@@ -3,7 +3,7 @@
 
 use std::error::Error;
 
-use gpui::{Bounds, Modifiers, MouseButton, Pixels, Point, point, px};
+use gpui::{Bounds, Modifiers, MouseButton, Pixels, Point, point, px, size};
 use rustide_theme::Theme;
 use rustide_user_interface::{ErrorListService, OutputService, ToolWindowId, ToolWindowInUse, to_color};
 use rustide_workspace::{EntryPlace, ErrorListEntry, OutputEntry, Severity, SourcePosition};
@@ -62,7 +62,7 @@ struct PanelShell {
 }
 
 impl PanelShell {
-    /// Opens the workbench with the focus in the document.
+    /// Opens the workbench with the focus in the document, in a window that is high enough for all tool windows in rows.
     ///
     /// # Errors
     ///
@@ -84,6 +84,7 @@ impl PanelShell {
         });
         source.publish();
         shell.run("find-in-files.find-all", &[("text", "cart"), ("lookIn", "current-document")]);
+        shell.window.simulate_resize(size(px(1_280.0), px(2_400.0)));
         shell.settle();
         Ok(Self { shell })
     }
