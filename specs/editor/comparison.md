@@ -1,0 +1,487 @@
+# Comparing two versions of a text
+
+Observed in: Visual Studio 2022 (version not recorded), Windows, Dark theme as captured
+Observer: agent session, 2026-12-26, which operated nothing and read captures made on 2026-12-17 to 2026-12-19
+Sources: operator-provided captures of the product and those of an Observer session, both with the setting "right file
+only" (not kept in the repository);
+https://learn.microsoft.com/en-us/visualstudio/ide/compare-with (page dated 2026-10-08: comparing two files, modes,
+summary; its two screenshots); https://learn.microsoft.com/en-us/visualstudio/version-control/git-line-staging (page
+dated 2026-10-08: staging lines, the view under a mark; its screenshots);
+https://learn.microsoft.com/en-us/visualstudio/version-control/git-browse-repository (page dated 2026-10-13: commits and
+branches; its screenshot of two branches);
+https://learn.microsoft.com/en-us/visualstudio/ide/options-text-editor-advanced (page dated 2026-10-13: settings);
+https://learn.microsoft.com/en-us/visualstudio/ide/default-keyboard-shortcuts-in-visual-studio (page dated 2026-10-15);
+https://devblogs.microsoft.com/visualstudio/line-staging-interactive-staging/ (2022-02-17);
+https://devblogs.microsoft.com/visualstudio/comparing-files-in-visual-studio/ (its screenshot in a light theme)
+
+## Summary
+
+A comparison shows two versions of a text and marks what was removed, added and changed, down to the words. A person uses
+it to review work before committing it, to read a commit or a branch of somebody else, and to compare any two files. It
+belongs to the editor and knows nothing of Git: whoever opens it hands in two texts with their names. Which texts Git
+hands in is in [../git/connections-to-other-features.md](../git/connections-to-other-features.md) (GITLINK).
+
+Each requirement names its source: **observed** (the captures), **documented** (public documentation), **published** (a
+published screenshot), **inferred**, or **decision**.
+
+**Stages.** CMP-1: finding the differences. CMP-2: side by side. CMP-3: the other modes, options, two files of the user.
+CMP-4: reviewing staged changes, commits, branches and conflicts. CMP-5: parts of a file and the view under a mark.
+CMP-6: annotate. A control whose stage is not built is red (AGENTS.md rule 30).
+
+**Words.** The **left** text is the older one, the **right** text the newer one. A **difference** is a run of
+neighboring lines that are removed, added or both. A **filler row** is an empty row that keeps equal lines level.
+
+## Requirements
+
+### Finding the differences
+
+- **COMPARE-001** (CMP-1) — **By line.** Two lines are equal when their texts are, with upper and lower case and all
+  spaces, but for COMPARE-004. A removed line is only in the left text, an added one only in the right. Every line of
+  both texts is in the result exactly once and in order (decision).
+- **COMPARE-002** (CMP-1) — **Pairing of rows** (published, both screenshots of two files). Equal lines are in the same
+  row. Within a difference the first removed line is beside the first added line, the second beside the second, and so
+  on; the shorter side is filled up at its **end** with filler rows. Lines are not paired by how similar they are
+  (inferred).
+- **COMPARE-003** (CMP-1) — **By word** (observed and published for the look; decision for the rules). In a difference
+  with lines on both sides, the removed lines as a whole are compared with the added lines as a whole:
+  - A word is a run of letters, digits and underscores, a run of white space, or any other single character. A changed
+    word is marked whole, also when only one letter of it differs (published).
+  - Changed words that touch each other are one mark, white space between them included when it is changed too
+    (observed: `, string Color` is one mark). White space that is the same on both sides separates two marks
+    (published).
+  - A mark never runs over the end of a line, and does not cover white space at the start of a line unless that alone
+    is what changed.
+  - When the two sides have nothing in common but white space, no words are marked and the lines count as wholly removed
+    and wholly added.
+  - A difference with more than 1,000 lines or 100,000 characters on a side is not compared by word, and is drawn like
+    one that has nothing in common.
+- **COMPARE-004** (CMP-1) — **Ignoring white space.** While "Ignore Trim Whitespace" is on (observed: on), spaces and
+  tabs at the start and at the end of a line do not count; those inside a line do. Documentation only speaks of the end
+  of a line; that the start counts too is inferred from "trim" (open question 1). A line that differs in this only is an
+  equal line: it has no color, and each side shows its own text. Because this can hide a changed indentation, the
+  number of such lines is told (COMPARE-025) (decision).
+- **COMPARE-005** (CMP-1) — **Line endings and encoding** never make a difference (decision, as FILECMD-043). A line
+  break at the end of the text does: without it the text has one line less. COMPARE-061 says when only the kind of line
+  ending differs.
+- **COMPARE-006** (CMP-1) — **Versions and cancelling** (AGENTS.md rules 24 to 26; decision). Comparing runs away from
+  the UI thread, takes two snapshots, and its result names the versions of both. A comparison that is no longer needed,
+  because a text or an option has changed or the tab was closed, is cancelled and stops soon. A result for old versions
+  is mapped forward or dropped, never shown for the wrong lines.
+- **COMPARE-007** (CMP-1) — **Never longer than sensible** (decision). The time grows about as the length of the texts,
+  whatever they hold. With very many changes the result may mark more lines than needed; it is still correct: taking out
+  the removed lines and putting in the added ones gives the right text.
+- **COMPARE-008** (CMP-1) — **One mechanism** (AGENTS.md rule 58; decision). The margin marks of EDITOR-133, the
+  comparison of FILECMD-043 and this spec find their differences with the same code. Each keeps its own rules for white
+  space: the margin marks ignore nothing.
+
+### The tab
+
+- **COMPARE-010** (CMP-2) — **A document tab** shows the comparison. From top to bottom it has the upper line
+  (COMPARE-020), a line with the names of the texts, and for each text an editor with its navigation bar, scroll bars and
+  bottom bar (observed; published for two sides).
+- **COMPARE-011** (CMP-2) — **Title.** "Diff - " and the file's name for two versions of one file, with the commit's short id after it when the right one is of a commit
+  (observed), "Compare - "
+  and "left vs. right" for two files, with the middle cut out when it is too long (published). A star follows while the
+  right text is not saved (observed). The tooltip gives both names and full paths (decision). This replaces the title
+  that GITLINK-012 had chosen: what is compared stands above the texts.
+- **COMPARE-012** (CMP-2) — **Names above the texts** (observed; published for two sides). Each side has the file's name
+  and, in parentheses, the version: "(Working tree)", "(Staged)", or a commit's short id (observed for the first and the
+  last). The left side of a comparison with the last commit has its short id too (decision; the product has "HEAD",
+  published). With one editor for both, the line reads "left vs. right" for two files (published), and the name and
+  version of the right text for two versions of one file (observed). A renamed file has its old name at the left
+  (decision).
+- **COMPARE-013** (CMP-2) — **Preview and reuse.** A comparison opened from a list or a menu is a preview tab (observed;
+  DOCWELL-023), so clicking through the files of a review leaves one tab. Editing it or "Keep Tab Open" makes it an
+  ordinary one. Opening the same two versions again goes to the tab that is there (inferred). A comparison and an
+  ordinary tab of the same file can be open together (observed).
+- **COMPARE-014** (CMP-2) — **Where it opens** (observed): at the first difference, with the caret at its first line in
+  the right text, or in the left one when nothing was added. A command that names a line opens it there.
+- **COMPARE-015** (CMP-2) — **While it is worked out** (decision): both texts show at once, without colors for
+  differences, and the counts are replaced by "Comparing...". When the result comes, the row at the top of the view stays
+  where it is, unless nobody has scrolled yet; then the first difference is shown.
+- **COMPARE-016** (CMP-2) — **After a restart** (decision) a kept comparison of files or commits opens again from the
+  names of its texts. When one of them is gone, the tab says so (COMPARE-063).
+
+### The upper line
+
+- **COMPARE-020** (CMP-2) — **What it holds**, from left to right (observed, but for the tooltips, which are ours
+  except the one marked):
+
+  | Part | Look | What it does | Tooltip | Stage |
+  |---|---|---|---|---|
+  | Previous | arrow up | COMPARE-040 | "Previous Difference (Shift+F8)" | CMP-2 |
+  | Next | arrow down | COMPARE-040 | "Next Difference (F8)" | CMP-2 |
+  | "13 changes" | text | the number of differences, "1 change" for one | as COMPARE-025 | CMP-2 |
+  | "-15" | on a red ground | the number of removed lines | "Removed lines" | CMP-2 |
+  | "+142" | on a green ground | the number of added lines | "Added lines" | CMP-2 |
+  | "Stage All" | plus | `git.stage` for the file | "Stage All Changes of This File" | CMP-5 |
+  | "Undo All" | arrow curving back | `git.undo-changes`, with its question | "Undo All Changes of This File" | CMP-5 |
+  | *(free room)* | | | | |
+  | "Show Staging Controls" | square with a slash | COMPARE-084 | "Toggle staging controls visibility" (observed) | CMP-5 |
+  | "Summary" | page with plus and minus | COMPARE-055 | "Show Only What Differs (Ctrl+\\, Ctrl+5)" | CMP-3 |
+  | *(line)* | | | | |
+  | Options | gear with a small arrow | COMPARE-021 | "Comparison Options" | CMP-3 |
+
+  "Unstage All" with a minus takes the place of "Stage All" and "Undo All" for staged changes (inferred). Comparisons in
+  which nothing can be staged have none of the three and no "Show Staging Controls" (observed for a commit).
+- **COMPARE-021** (CMP-3) — **The menu of the gear** (observed): "Inline Mode" (Ctrl+\\, Ctrl+1), "Side-By-Side Mode"
+  (Ctrl+\\, Ctrl+2), "Left File Only" (Ctrl+\\, Ctrl+3), "Right File Only" (Ctrl+\\, Ctrl+4); a line; "Ignore Trim
+  Whitespace" (Ctrl+\\, Ctrl+Space), "Auto-Synchronize Views" (Ctrl+\\, Ctrl+Down Arrow). The chosen mode, and each of
+  the last two that is on, has a frame around its icon. Click on the gear or its arrow opens the menu (decision).
+- **COMPARE-022** (CMP-2) — **When it gets narrow** (decision), labels go before parts do: first the texts of the
+  buttons, which keep their tooltips, then the counts of lines. The arrows and the gear always stay.
+- **COMPARE-023** (CMP-2) — The product also shows a toolbar for comparing in the main window while one is active
+  (observed). Rustide has none, since it repeats the upper line (decision).
+- **COMPARE-024** (CMP-2) — **The keyboard** (decision). The upper line does not take the keyboard, so pressing a button
+  leaves the caret where it is. Everything it does is a command (COMPARE-100), with a shortcut, in the text's context
+  menu or in the command search.
+- **COMPARE-025** (CMP-3) — **What is hidden is told** (decision). While lines are equal only because white space is
+  ignored, the tooltip of the number of changes says how many, for example "2 more lines differ only in white space at
+  their start or end". When there is no other difference, COMPARE-061 says it in the open.
+
+### Looks
+
+- **COMPARE-030** (CMP-2) — **Colors.** Each is a theme token; the values are under Measurements. Rustide has only the
+  Dark theme; the light values are kept for when it has another.
+
+  | Token | Used for | Source |
+  |---|---|---|
+  | `comparison.removed-line` | removed line without marked words | observed for the same fill; published |
+  | `comparison.removed-line-with-words` | removed line with marked words | published |
+  | `comparison.removed-word`, `comparison.removed-word-border` | the words | published |
+  | `comparison.added-line` | added line without marked words | observed |
+  | `comparison.added-line-with-words` | added line with marked words | observed |
+  | `comparison.added-word`, `comparison.added-word-border` | the words | observed |
+  | `comparison.filler-line` | slanted lines of filler rows | published |
+  | `comparison.sign` | "−" and "+" | observed |
+- **COMPARE-031** (CMP-2) — **A line that differs** is filled over the whole width of the view, not only of its text
+  (observed; "Whole line", COMPARE-091). Left of the text, in a strip of its own 8 px wide, stands "−" for a removed and
+  "+" for an added line (observed; documented). The strip always has the stronger fill, also beside a line with marked
+  words (observed). Rows of one difference join without a gap (observed).
+- **COMPARE-032** (CMP-2) — **Marked words** are filled boxes over the row's height with a 2 px border (observed).
+- **COMPARE-033** (CMP-2) — **Filler rows** have the editor's background with thin lines slanted like "/" (published).
+  They have no line number, no sign and no caret, and nothing in them can be selected.
+- **COMPARE-034** (CMP-2) — **Drawn over it** (observed): the text with its syntax colors, the caret line's frame, find
+  results and squiggles. The caret line keeps the difference's fill. A selection is drawn over all fills (decision).
+- **COMPARE-035** (CMP-2) — **Not by color alone** (decision). The signs, the borders of words and the slanted lines tell
+  added, removed and missing apart without red and green. Text has a contrast of at least 4.5 to 1 on every fill, where
+  the syntax color has it on the plain background.
+- **COMPARE-036** (CMP-2) — **Syntax colors on both sides** (published). Each text is colored by the language of its
+  file name. The right text, when it is the open document, has what that document has: colors by meaning, squiggles and
+  reference hints (observed). Every other text has the first pass only and no diagnostics, because no project holds it
+  (decision). Without a language it is plain.
+- **COMPARE-037** (CMP-2) — **Rows of different height** (published for hints). When one side has something above a line,
+  such as a reference hint, the other side leaves the same room there, so lines stay level. Text is not wrapped in a
+  comparison while two texts are side by side (decision).
+- **COMPARE-038** (CMP-2) — **Folding.** A comparison has no outlining marks, and nothing in it is collapsed (observed).
+  What is collapsed in the document's own tab stays so there. Sticky headers are not shown (decision).
+- **COMPARE-039** (CMP-2) — **Marks on the scroll bar** (observed; published for the left side). Each difference has a
+  mark over the whole width of the vertical scroll bar, at the place of its lines: green at the right side, red at the
+  left. It has a border at half strength and a fill at about a third, and is at least 3 px high. The caret's mark is
+  drawn over it. With one editor for both, both kinds are on its bar (published). For many differences marks that would
+  overlap are drawn as one (decision).
+
+### Moving and scrolling
+
+- **COMPARE-040** (CMP-2) — **Next and previous difference**: F8 and Shift+F8 (documented) and the arrows. They go from
+  the caret's row to the start of the next or previous difference, put the caret there and scroll it to a third of the
+  view's height, or to the top when it is higher than the view. At the last one nothing moves, and the status bar says
+  "There are no more differences." (decision). They are disabled when there are none. In a comparison these keys mean
+  this; elsewhere they keep their meaning.
+- **COMPARE-041** (CMP-4) — **On to the next file** (decision). In a comparison that belongs to a list of files
+  (COMPARE-073), F8 at the last difference says "Press F8 again for the next file.", and the second press opens that
+  one. Shift+F8 does the same backwards and arrives at the last difference. After the last file it says that there are
+  no more.
+- **COMPARE-042** (CMP-2) — **Scrolling together.** While "Auto-Synchronize Views" is on, which it is at first
+  (observed), both sides show the same rows, whichever is scrolled and however; sideways too (decision). Filler rows
+  make both sides equally high.
+- **COMPARE-043** (CMP-3) — Off, each side scrolls by itself, and filler rows stay. Switching it on again brings the
+  other side to the rows of the one with the keyboard. F8 always brings both sides to the difference (decision).
+- **COMPARE-044** (CMP-2) — **The two sides** are equally wide at first (published). The line between them can be
+  dragged; each side keeps at least 100 px; a double click makes them equal again. Zoom is the same for both (decision).
+- **COMPARE-045** (CMP-2) — **From side to side**: Ctrl+\\, Ctrl+Tab moves the keyboard to the other side (documented),
+  to the same row, or to the nearest one with text (decision).
+
+### Working in the texts
+
+- **COMPARE-046** (CMP-2) — **Each side is an editor** with a caret and a selection of its own; the side with the
+  keyboard draws its caret line (published: both carets shown). Selecting, copying, Go To Line, the context menu and the
+  navigation bar act on that side. Copying gives the text only, without signs and filler rows. Selecting in one side
+  leaves the other's selection alone (decision).
+- **COMPARE-047** (CMP-2) — **Find** (Ctrl+F) opens the find box in the side with the keyboard and searches that text
+  (decision). Replace works only in a text that can be edited.
+- **COMPARE-048** (CMP-2) — **Which side can be edited** (documented). The left text never. The right one when it is a
+  file on the disk: the working file, or the file the user began from (COMPARE-066). Versions that Git keeps are
+  read-only. A key that would change a read-only text does nothing, and the status bar says why (decision, as PEEK-007).
+- **COMPARE-049** (CMP-2) — **It is the document itself** (GITLINK-013; decision). The right side is a second view of
+  the open document: its unsaved text, its undo history, its saving, its breakpoints. Without an open document the
+  comparison opens it and holds it; closing the last view of an unsaved document asks as ever (EDITOR-121).
+- **COMPARE-050** (CMP-2) — **Following an edit** (decision). The edited line is drawn at once, with its old fill mapped
+  forward. The differences are worked out again in the background after each edit and replace the old ones together, so
+  colors do not flicker and rows do not jump twice. The edited row stays where it is on the screen.
+- **COMPARE-051** (CMP-2) — **Following Git and the disk** (GITLINK-002). When the version a side stands for is another
+  one now, after a commit, a stage or a switch of branches, that side is read again. A commit named by its id never
+  changes. A file changed by another program follows OUTSIDE-011.
+
+### Modes
+
+- **COMPARE-052** (CMP-3) — **Four modes** (observed for the names; documented). Side by side is the first choice
+  (published). The choice is a setting (COMPARE-090) and holds for all comparisons from then on (observed: every
+  comparison came in the mode chosen once). Changing it keeps the caret and the row at the top.
+- **COMPARE-053** (CMP-3) — **Inline**: one editor with both texts (published). In a difference the removed lines come
+  first, then the added ones; there are no filler rows. Line numbers are those of the right text, and removed lines have
+  none. Removed lines can be selected and copied, but not edited (decision). A selection that touches both kinds copies
+  what is seen, and typing over it is refused (decision). Find searches both.
+- **COMPARE-054** (CMP-3) — **Left only and right only**: one text with its own marks, line numbers and signs, without
+  filler rows (observed for the right one). What only the other text has is not shown at its place; the counts still
+  tell it (observed). F8 stops there too, at the line that follows (decision).
+- **COMPARE-055** (CMP-3) — **Summary** shows only the stretches that differ (documented). Around each, three equal lines
+  stay; what is hidden between is one row that says, for example, "42 equal lines" and shows them when clicked or with
+  Enter (decision). It works in all four modes. F8 and Find work as ever: Find opens what hides a hit (decision).
+  Summary belongs to the tab and is off when a comparison opens (decision).
+- **COMPARE-056** (CMP-3) — The caret's place, the selection and unsaved edits survive every change of mode and option
+  (decision).
+
+### Special texts
+
+- **COMPARE-060** (CMP-2) — **Equal texts** show without colors. The counts read "No changes", and the arrows are
+  disabled (decision).
+- **COMPARE-061** (CMP-2) — **Equal but for something not shown** (decision). A line under the upper one says so, for
+  example "The texts are the same. Only the line endings differ: CRLF and LF.", or that only the encoding, the byte
+  order mark or white space at the start or end of lines differs. For white space a link "Show Them" switches the option
+  off.
+- **COMPARE-062** (CMP-2) — **No text, or too large** (GITLINK-014; decision). In place of a text its side shows size,
+  date if known, and the reason. The upper line says "The versions differ." or "The versions are the same." Pictures are
+  not compared as pictures.
+- **COMPARE-063** (CMP-2) — **A file that vanishes** (decision). When the right file is deleted while compared, its open
+  document stays as any other does (changes-outside.md). When a text cannot be read at all, its side says which and why,
+  with a link "Try Again"; the other side stays readable.
+- **COMPARE-064** (CMP-2) — **New and deleted files** (GITLINK-011): the missing side is empty and named "(Does not
+  exist)". All lines of the other are added or removed. In Side-By-Side Mode both sides show (decision).
+
+### Two files of the user
+
+- **COMPARE-065** (CMP-3) — **Compare Selected** (SECTX-023) is for exactly two selected files. The one selected last is
+  the right one (decision; documentation does not say).
+- **COMPARE-066** (CMP-3) — **Compare With...** asks for the other file with a file picker. The file it was run on is the
+  right one and can be edited; the chosen one is the left one and cannot (documented). The same file chosen twice is
+  refused with a message (decision).
+
+### Reviewing
+
+- **COMPARE-070** (CMP-2) — **Compare with Unmodified** opens a comparison for GITLINK-010, from Git Changes, Solution
+  Explorer and the editor. A double click in Git Changes does so (GITCHANGES-054).
+- **COMPARE-071** (CMP-4) — **Staged changes** compare the committed version with the staged one, both read-only, and a
+  file that was changed again after staging compares the staged version with the working file (GITLINK-011).
+- **COMPARE-072** (CMP-4) — **A file of a commit** compares the version before with that of the commit (observed), inside
+  the commit's details (GITHISTORY-050) or in a tab. For the first commit the left side does not exist. A merge is
+  compared with its first parent, and the line above the texts says so (decision).
+- **COMPARE-073** (CMP-4) — **Two commits or two branches** open one tab, "Comparing A with B" (published). At its left
+  is the comparison of the chosen file, at first the topmost. At its right is a part headed "Comparing Branches" or
+  "Comparing Commits" with (published): "Base:" and "Compare:", each with the name and short id as a link to the commit,
+  its message in a box, author and date; then "Changes" with the number of files and their tree (GITCHANGES-045,
+  GITCHANGES-081, GITCHANGES-082). "Switch Branches", at the upper right, swaps the two (published for the link;
+  inferred for what it does).
+- **COMPARE-074** (CMP-4) — **Which is which.** Base is the left side. For "Compare with Current Branch" the chosen
+  branch is Base and the current one Compare (published: "BugFix with main"). For two commits the older one is Base,
+  whatever was clicked first (decision). The two ends are compared directly, not from where the branches parted
+  (inferred); so what only the base has shows as removed.
+- **COMPARE-075** (CMP-4) — **Moving through the files** (decision). Up and Down in the tree choose a file, and its
+  comparison follows without taking the keyboard; Enter goes into the text. The next file in the tree is read ahead.
+  The tree, not the comparison, remembers which files were opened: their names are dimmed until the tab is closed.
+- **COMPARE-076** (CMP-4) — **Files in conflict** compare as GITCONFLICT-020 says, each side named "Current", "Incoming"
+  or "Common" with its branch or commit. All are read-only (decision). Where a side deleted the file, COMPARE-064 holds.
+- **COMPARE-077** (CMP-4) — **A branch that moves** while compared: the tab keeps the commits it was opened with, and a
+  line offers "Compare the Newest" (decision), so a review does not change under the reader.
+
+### Parts of a file
+
+- **COMPARE-080** (CMP-5) — **Stage one difference.** Pointing at a difference in a comparison of the working file shows
+  a button at the right end of its first line, "Stage Change" with a plus (documented; published). It puts just this
+  difference into the next commit. The rest stays in Changes, and the file shows in both sections (GITCHANGES-050).
+- **COMPARE-081** (CMP-5) — **Unstage one difference** the same way in a comparison of staged changes, "Unstage Change"
+  with a minus (documented for lines). The working file does not change.
+- **COMPARE-082** (CMP-5) — **Undo one difference** (observed in the view under a mark). It puts the left lines in the
+  place of the right ones, as one edit of the open document and one step of its history. It is not saved, so nothing is
+  lost for good and nothing is asked (decision).
+- **COMPARE-083** (CMP-5) — **Lines instead of a difference.** With a selection in a difference the actions take only the
+  selected lines and name them: "Stage Line 10", "Stage Lines 12-13", "Undo Line 10", "Unstage Line 10" (observed for the
+  first three; documented for unstaging lines). With an added line goes the removed one that stands beside it
+  (COMPARE-002); a removed line beside a filler row goes by itself when it is selected (decision).
+- **COMPARE-084** (CMP-5) — **Show Staging Controls** switches the buttons over the text off and on (documented). It is a
+  setting, on at first (documented). The commands work either way.
+- **COMPARE-085** (CMP-5) — **From the keyboard and the menu** (decision). The text's context menu begins with "Stage
+  Change", "Unstage Change" and "Undo Change" for the difference with the caret, those that apply. They have no
+  shortcuts.
+- **COMPARE-086** (CMP-5) — **Only what was seen** (AGENTS.md rule 25; decision). Each action names the versions of both
+  texts it was made for. When one has changed and the difference cannot be mapped forward, nothing is done, and a message
+  says that the file has changed. Staging saves the document first, as `git.stage` does. The staged text keeps its line
+  endings, encoding and last line as Git would store them, and nothing but the chosen lines differs from before.
+- **COMPARE-087** (CMP-5) — **The view under a mark** (GITLINK-033). A click on a change mark, Alt+F8 or "Peek
+  Difference" in the context menu of a changed line (documented) opens a view under the line, over the width of the
+  text, in the way of the peek view (PEEK-004, PEEK-027): 28 rows high at first, with a blue line at its top (observed).
+  - It holds the comparison with the last commit for the whole file, scrolled to this change, without the names of the
+    texts and the navigation bar (observed), in the mode of COMPARE-052.
+  - Its upper line names the lines: "Stage Line 10" and "Undo Line 10" in place of "Stage All" and "Undo All"
+    (observed). They follow the difference that F8 goes to (inferred).
+  - A tab at its upper right corner has the title, the button "Promote to Document" (Ctrl+Alt+Home, documented) and a
+    cross. Esc closes it (observed). The mark's bar runs on beside the view (observed).
+  - It is the same document, so editing works in it (observed: the light bulb shows there). When the last difference
+    under it is gone, it stays open and says "No changes" (decision).
+  - Files with the marks of "File changes" (GITLINK-034) have no such view: Alt+F8 says why in the status bar
+    (decision).
+- **COMPARE-088** (CMP-5) — **One click or two** (documented): the setting of COMPARE-094 says whether a click, a double
+  click or nothing opens it from the margin. Alt+F8 always does.
+
+### Annotate
+
+- **COMPARE-089** (CMP-6) — Annotating is GITLINK-040 to GITLINK-045. "Compare with Previous..." in its context menu and
+  in that of a commit's file (GITHISTORY-050) opens the comparison of COMPARE-072 for the block's commit, at the block's
+  first line (decision). It is disabled for the commit in which the file began (observed: dimmed).
+
+### Settings
+
+- **COMPARE-090** (CMP-3; CMP-5 for the last) — **Kept from the comparison itself** (decision; the product keeps them
+  too, observed for the mode): `comparison.view-mode` (`sideBySide`, `inline`, `leftOnly`, `rightOnly`; first value),
+  `comparison.ignore-trim-whitespace` (on), `comparison.synchronize-views` (on), `comparison.show-staging-controls` (on).
+  They have no row on a page of the options window.
+- **COMPARE-091** (CMP-3) — **Difference display mode** (OPTEDITOR-002; documented), `comparison.display-mode`:
+  "Whole line" (`wholeLine`, the default) fills the width of the view; "Code contour" (`codeContour`) fills each line
+  only to its last character; "Block outline" (`blockOutline`) draws lines and words as outlined boxes without a fill;
+  "Mixed outline" (`mixedOutline`) draws lines as outlined boxes and words filled. Outlines have the border colors of
+  the words; a run of lines has one outline (decision).
+- **COMPARE-092** (CMP-3) — **Show the difference overview margin** (OPTEDITOR-002) stays red: documentation says that it
+  is a margin beside the scroll bar with red for removed and green for added, on by default; the operator has it off, and
+  no source shows it (open question 2).
+- **COMPARE-093** (CMP-3) — A changed setting takes effect at once in every open comparison (decision).
+- **COMPARE-094** (CMP-5) — **Click to peek in margin** (OPTEDITOR-002; documented), `comparison.open-from-margin`:
+  "Single click" (`singleClick`, the default), "Double click" (`doubleClick`), "Off" (`off`).
+
+### Commands and state
+
+- **COMPARE-100** (as in the table) — **Commands.** They act on the active comparison, or on the view of COMPARE-087 when
+  it has the keyboard; without one they are disabled. Their keys hold only there.
+
+  | Id | Arguments | Shortcut | Stage |
+  |---|---|---|---|
+  | `comparison.next-difference`, `comparison.previous-difference` | | F8, Shift+F8 | CMP-2 |
+  | `comparison.go-to-difference` | `index`, from 0 | | CMP-2 |
+  | `comparison.switch-side` | | Ctrl+\\, Ctrl+Tab | CMP-2 |
+  | `comparison.set-view-mode` | `mode` | the four of COMPARE-021 | CMP-3 |
+  | `comparison.toggle-ignore-trim-whitespace` | | Ctrl+\\, Ctrl+Space | CMP-3 |
+  | `comparison.toggle-synchronized-views` | | Ctrl+\\, Ctrl+Down Arrow | CMP-3 |
+  | `comparison.toggle-summary` | | Ctrl+\\, Ctrl+5 | CMP-3 |
+  | `comparison.compare-files` | `leftPath`, `rightPath` | | CMP-3 |
+  | `solution-explorer.compare-selected` | | | CMP-3 |
+  | `solution-explorer.compare-with` | asks for the other file | | CMP-3 |
+  | `git.compare-with-unmodified` | `path`, `section` | | CMP-2, `section` CMP-4 |
+  | `git.compare-with-previous` | `path`, `commit` | | CMP-4 |
+  | `git.compare-commits`, `git.compare-branches` | the two names | | CMP-4 |
+  | `git.compare-with-current-branch` | the branch | | CMP-4 |
+  | `git.compare-conflict` | `path`, `sides` (`currentAndIncoming`, `current`, `incoming`) | | CMP-4 |
+  | `comparison.toggle-staging-controls` | | | CMP-5 |
+  | `git.stage-difference`, `git.unstage-difference`, `git.undo-difference` | COMPARE-103 | | CMP-5 |
+  | `git.peek-difference` | `path`, `line` | Alt+F8 | CMP-5 |
+- **COMPARE-101** (CMP-2) — **State `comparison.active`**, a long state (LONGSTATE-001), null without a comparison. Its
+  list is `differences`: for each its `index`, `kind` (`added`, `removed`, `changed`), the first line and the number of
+  lines on each side, the texts of those lines, and the marked words as ranges in bytes of their line. Next to it:
+  `differenceCount` and `firstDifference`; for each side its name, path, version (commit, `staged` or `workingTree`),
+  the version of its snapshot, whether it can be edited, its line endings and encoding; the numbers of added and removed
+  lines and of those hidden by COMPARE-004; the mode and options; `isComputing`; the message of COMPARE-061 to
+  COMPARE-063; the current difference, the side with the keyboard, and each side's caret and selection.
+- **COMPARE-102** (CMP-4) — **State `comparison.files`**, a long state for the tab of COMPARE-073: its list `files` with
+  path, old path and letter; both ends with name, commit, author, date and message; and the chosen file.
+- **COMPARE-103** (CMP-5) — **The three commands for parts** take `path`, `index` of the difference, `leftVersion` and
+  `rightVersion` as COMPARE-101 gave them, and, for lines only, `firstLine` and `lastLine` of the right text or
+  `firstRemovedLine` and `lastRemovedLine` of the left one. Without arguments they take the difference with the caret.
+  When the versions are no longer those, COMPARE-086 holds.
+- **COMPARE-104** (CMP-2, CMP-5 for the last two rows) — **What an agent may do** (ADR 0006; decision):
+
+  | Commands | For an agent |
+  |---|---|
+  | opening a comparison, moving in it, options; reading the states | harmless, within its folders (COMPARE-105) |
+  | `solution-explorer.compare-with`, which opens a file picker | user only; an agent uses `comparison.compare-files` |
+  | `git.stage-difference`, `git.unstage-difference` | as `git.stage` and `git.unstage`, with GITBASE-101 and GITBASE-102 |
+  | `git.undo-difference` | Discard Unsaved Work, although Undo brings it back: the history ends with the document |
+- **COMPARE-105** (CMP-2) — **What an agent may read** (AGENTS.md rule 63; decision). Both files of a comparison must lie
+  in the folders of its connection (MCPOPTIONS-059), and not in Git's own folder (GITBASE-098). A version from Git may be
+  read when the path it had then lies there, also after a rename. When the user has opened a comparison with a side
+  outside, the state gives the agent neither text, name nor path of that side, nor the differences, and says only that
+  the comparison is not open to it (MCPOPTIONS-062).
+- **COMPARE-106** (CMP-4) — **Names of commits and branches** as arguments are looked up in the repository first, and what
+  is not found, or begins with "-", is refused, so that no argument is taken for an option of Git. Reading a version
+  starts no program that the repository names, except as GITBASE-097 allows (decision).
+
+### Speed
+
+- **COMPARE-110** (CMP-1, CMP-2) — **Budgets** (AGENTS.md rule 46; decision), each for two texts of 100,000 lines with
+  1,000 differences spread over them, in a release build. They go into `perf/budgets.toml`:
+
+  | What | At most |
+  |---|---|
+  | working out all differences, by line and word | 300 ms |
+  | from the command to both texts on the screen, once they are read | 100 ms |
+  | from the end of an edit to the new differences on the screen | 350 ms |
+  | typing in the right side, keystroke to painted frame, 99th percentile | 16 ms |
+  | scrolling both sides together, dropped frames at 60 Hz | 0 |
+  | going to the next difference, or changing the mode, to the painted frame | 50 ms |
+  | two texts of 100,000 lines without an equal line | 1,000 ms |
+- **COMPARE-111** (CMP-2) — Only the rows on the screen are drawn and colored; nothing on the UI thread grows with the
+  length of the texts or the number of differences (AGENTS.md rule 24; decision). A list of 10,000 changed files in
+  COMPARE-073 opens as Git Changes does.
+
+## Measurements
+
+Captures of the Dark theme at 100% display scaling, read pixel by pixel; "published" is a published screenshot of about
+twice the size, whose lengths are halved.
+
+| Item | Dark | Light (published) | How measured |
+|---|---|---|---|
+| Removed line, no words marked; ground of "-15" | #3C0000 | #FF9999 for the ground | capture for the ground; published for the line |
+| Removed line with marked words | #2D0000 | #FFCCCC | published |
+| Removed words, fill and border | #3C0000, #FF6666 | #FF9999, #FF6764 | published |
+| Added line, no words marked; ground of "+142" | #265E4D | #D7E3BC | capture |
+| Added line with marked words | #15352C | #EBF1DD | capture |
+| Added words, fill and border | #265E4D, #76923C | #D7E3BC, #77974A | capture |
+| Strip with the sign | 8 px wide; #265E4D and #3C0000 | #D7E3BC, #FF9999 | capture; published for the red one |
+| Sign | #DCDCDC | the text color | capture |
+| Border of words | 2 px | 2 px | capture |
+| Slanted lines of filler rows | #413F41 on #1E1E1E, 1 px, every 10 px | #AAA4AF on #FFFFFF, every 10 px | published |
+| Mark on the scroll bar, border | words' border at 50%: #526035 on #2E2E2E, 2 px above and below | the same way | capture; published for the red one |
+| Mark on the scroll bar, fill | line's fill at 35%: #2A463D on #2E2E2E | the same way | capture; published for the red one |
+| Mark for one line | 3 px high, border color only | — | capture |
+| Upper line and names of the texts, together | 56 px high, #1F1F1F | #F7F9FE | capture |
+| Grounds of the counts | 20 px high | 20 px | capture |
+| View under a mark | upper line 30 px; blue line above it 1 px, #007ACC | — | capture |
+
+The light values come from an older screenshot. #265E4D and #3C0000 are those of THEMEDARK-303; the changed words named
+there, #256954, are the merge editor's.
+
+## Edge cases
+
+- **A very long line**: colored and compared by word up to the limit of COMPARE-003; scrolled sideways like any other.
+- **Only upper and lower case differ**: a difference, with the word marked.
+- **A line moved** to another place: removed there and added here; moves are not recognized.
+- **Tabs against spaces** at the start of a line: equal while white space is ignored, and told (COMPARE-025).
+- **A right text with unsaved edits against the last commit**: the unsaved text counts (GITLINK-013).
+- **The same file in a comparison and in its own tab**: an edit in one shows in the other at once.
+- **An undo in the document's own tab** changes the comparison as any edit does.
+- **A solution is closed**: its comparisons close with its documents.
+- **A file with conflict markers** against the last commit: the markers are added lines.
+
+## Out of scope
+
+- The merge editor (GITCONFLICT-040), which gets a spec of its own.
+- One view with the changed lines of many files, which newer versions of the product have (documented).
+- Comments on lines, reviews and pull requests of a hosting service.
+- Comparing with the clipboard, comparing folders, and pictures as pictures.
+- Starting a comparison from the command line of the desktop app.
+
+## Open questions
+
+1. Does "Ignore Trim Whitespace" also ignore white space at the start of a line (COMPARE-004)? Please capture a
+   comparison, in Side-By-Side Mode, of a committed C# file in which one line was only indented further and another only
+   got spaces at its end, once with the option on and once off. Until then both ends count as ignored.
+2. What does the difference overview margin look like (COMPARE-092)? Please switch on Tools > Options > Text Editor >
+   Advanced > "Show the difference overview margin" and capture the right edge of a side-by-side comparison with a
+   removed, an added and a changed line. Until then the setting stays red.

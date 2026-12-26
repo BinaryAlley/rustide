@@ -34,10 +34,9 @@ the extension point it needs exists ([shared-behavior.md](shared-behavior.md), S
 - **GITLINK-010** (L1) — **Compare with Unmodified** shows a file's last committed version and its present text side by
   side in a document tab (observed). It is run from the Git Changes window (a double click, GITCHANGES-054,
   or the context menu), the Git submenu of Solution Explorer and that of the editor (GITLINK-025).
-- **GITLINK-011** (L1) — The comparison itself, with its colors, its side-by-side and inline modes, its navigation (F8
-  and Shift+F8 for the next and previous difference, public documentation) and its margins, is a feature of the editor
-  and needs its own spec. It also serves SECTX-023, which compares any two files. This spec only says which texts Git
-  gives it:
+- **GITLINK-011** (L1) — The comparison itself, with its colors, modes, navigation, commands and state, is a feature of
+  the editor: [../editor/comparison.md](../editor/comparison.md) (COMPARE). It also serves SECTX-023, which compares any
+  two files. This spec only says which texts Git gives it:
 
   | Opened from | Left | Right |
   |---|---|---|
@@ -49,22 +48,22 @@ the extension point it needs exists ([shared-behavior.md](shared-behavior.md), S
   | a new file | empty | the present text |
   | a deleted file | the committed version | empty |
 
-- **GITLINK-012** (L1) — The tab's title names the file and what is compared, for example "Customer.cs (last commit)"
-  (decision; the product writes "Diff - " and the file's name, with a commit's short id after it for an older version,
-  observed). It is a preview tab (observed). Choosing the same comparison again goes to its tab (inferred).
+- **GITLINK-012** (L1) — The tab's title is "Diff - " and the file's name (observed; changed 2026-12-26, before it named
+  what is compared, which now stands above the texts, COMPARE-011 and COMPARE-012). For an older version the product adds
+  the commit's short id (observed), and so does Rustide. Preview and reuse of the tab: COMPARE-013.
 - **GITLINK-013** (L1) — The present text is that of the open document, unsaved changes included, and the comparison
   follows each edit; the comparing runs away from the UI thread (AGENTS.md rule 24; decision).
 - **GITLINK-014** (L1) — A file that is no text, or larger than the editor opens, is compared as a whole only: a line
-  says whether the two versions differ (decision).
+  says whether the two versions differ (decision; COMPARE-062).
 - **GITLINK-016** (L1) — **Compare with Current Branch** (GITBRANCH-011) opens a list of the files that differ between
   two branches, as the tree of GITCHANGES-045, beside the comparison of the chosen one (public documentation).
-  **Compare Commits** is the same for two commits.
-- **GITLINK-018** (L1) — **Staging parts of a file**: pointing at a difference offers to stage it (public
-  documentation); unstaging and undoing just that difference are offered the same way (observed for undoing, in the view
-  of GITLINK-033). It needs the
-  comparison first and can come after it.
-- **GITLINK-019** (L1) — Automation: `git.compare-with-unmodified` (`path`), `git.compare-branches` and
-  `git.compare-commits` (the two names). What is compared and the differences are state of the comparison feature.
+  **Compare Commits** is the same for two commits. The tab, and which of the two is at the left, are in COMPARE-073 to
+  COMPARE-077.
+- **GITLINK-018** (L1) — **Staging parts of a file**, unstaging and undoing them are in COMPARE-080 to COMPARE-086. The
+  Git feature does the work, and the comparison shows what is offered.
+- **GITLINK-019** (L1) — Automation: the commands `git.compare-...` and those for parts of a file are in COMPARE-100 and
+  COMPARE-103, what an agent may do and read in COMPARE-104 to COMPARE-106. What is compared and the differences are
+  state of the comparison feature (COMPARE-101, COMPARE-102).
 
 ### L2: Solution Explorer
 
@@ -126,13 +125,9 @@ the extension point it needs exists ([shared-behavior.md](shared-behavior.md), S
   text is decoded as the editor decodes a file: a UTF-8 byte order mark is removed and UTF-16 is decoded by its mark, so
   a file saved with a mark compares equal to the editor's text and shows no marks when nothing changed (operator,
   2026-12-22).
-- **GITLINK-033** (L3) — A click on a mark, or Alt+F8, opens a view in the text under the change, over the width of the
-  text (observed). It holds the comparison of GITLINK-010 for the whole file, scrolled to this change; in its upper line
-  are the buttons for the previous and the next difference, the number of changes, of deleted and of added lines, and
-  buttons that stage or undo just these lines and name them, such as "Stage Line 10" and "Undo Lines 12-13" (observed).
-  The mark's bar runs on beside the view, whose upper right corner has a tab with the file's name, a pushpin and a
-  cross; Esc closes it (observed). The tooltip of a mark says "Added" or "Deleted" and the shortcut (observed). It needs
-  L1 and comes after it.
+- **GITLINK-033** (L3) — A click on a mark, or Alt+F8, opens a view in the text under the change (observed) with the
+  comparison against the last commit. The view is in COMPARE-087 and COMPARE-088. The tooltip of a mark says "Added" or
+  "Deleted" and the shortcut (observed). It needs L1 and comes after it.
 - **GITLINK-034** (L3) — Files outside the repository, ignored files and new files get the marks of "File changes"
   (EDITOR-134). Files above the size the editor colors have no marks (decision).
 
@@ -168,7 +163,7 @@ the extension point it needs exists ([shared-behavior.md](shared-behavior.md), S
 
 ## Out of scope
 
-- The comparison's own look and commands (GITLINK-011), and the merge editor (GITCONFLICT-040).
+- The comparison's own look and commands ([../editor/comparison.md](../editor/comparison.md)), and the merge editor (GITCONFLICT-040).
 
 ## Open questions
 
