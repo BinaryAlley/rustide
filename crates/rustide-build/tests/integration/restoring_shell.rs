@@ -114,7 +114,8 @@ impl RestoringShell {
         self.start_opening_for(CommandOrigin::User, &[])
     }
 
-    /// Starts opening the solution as [`RestoringShell::start_opening`] does, on behalf of `origin`, which has the permissions called `names` if it is an agent.
+    /// Starts opening the solution as [`RestoringShell::start_opening`] does, on behalf of `origin`, which has the permissions called `names` if it is an
+    /// agent.
     ///
     /// # Errors
     ///

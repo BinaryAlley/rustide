@@ -1,6 +1,6 @@
-//! Hostile-input tests for restoring packages with an agent at work (RESTORE-048 to RESTORE-050 and RESTORE-052 in specs/packages/restore-on-open.md). A project
-//! file that an agent has written may name packages, and restoring runs targets of packages and of the project, so every way to a restore is tried: by itself,
-//! by a build, by the command and by the one call of features.
+//! Hostile-input tests for restoring packages with an agent at work (RESTORE-048 to RESTORE-050 and RESTORE-052 in specs/packages/restore-on-open.md). A
+//! project file that an agent has written may name packages, and restoring runs targets of packages and of the project, so every way to a restore is tried: by
+//! itself, by a build, by the command and by the one call of features.
 
 use std::{collections::BTreeSet, fs};
 
@@ -171,43 +171,59 @@ fn restore_when_an_agent_has_both_permissions_should_not_end_the_waiting() {
     }
 }
 
-/// Has an agent with Run Programs build while packages are restored, makes `change`, ends the restore, and checks that the build has ended as failed without
-/// having started, with `expected` in what is told about it.
-fn assert_waiting_build_is_refused(change: impl FnOnce(&RestoringShell), expected: &str) {
-    // Arrange
-    let restoring = RestoringShell::new(&["Shop.Web"]).expect("the shell can be set up");
-    let mut restore = restoring.open_and_restore().expect("the packages are restored");
-    let asked = run_as_agent(&restoring, &[RUN_PROGRAMS.name], |app| run_command(app, BUILD_SOLUTION));
-
-    // Act
+/// Has an agent with Run Programs build while packages are restored, makes `change`, and ends the restore.
+///
+/// # Errors
+///
+/// Returns what did not happen, or why the agent could not ask for the build.
+fn end_restore_before_the_build_of_an_agent(change: impl FnOnce(&RestoringShell)) -> Result<RestoringShell, String> {
+    let restoring = RestoringShell::new(&["Shop.Web"])?;
+    let mut restore = restoring.open_and_restore()?;
+    run_as_agent(&restoring, &[RUN_PROGRAMS.name], |app| run_command(app, BUILD_SOLUTION))?;
     change(&restoring);
-    restoring.succeed(&mut restore).expect("the restore ends");
+    restoring.succeed(&mut restore)?;
+    Ok(restoring)
+}
 
-    // Assert
-    assert_eq!(asked, Ok(()));
+/// Checks that the build that waited in `restoring` has ended as failed without having started, with `expected` in what is told about it.
+fn assert_build_is_refused(restoring: &RestoringShell, expected: &str) {
     assert!(restoring.starts_nothing(), "the build was started");
     assert_eq!(restoring.shell.wait_for_end(), "failed");
-    let told = told(&restoring);
+    let told = told(restoring);
     assert!(told.contains("This did not run.") && told.contains(expected), "{told}");
 }
 
 /// Covers RESTORE-049, MCPOPTIONS-041 and MCPOPTIONS-066: an agent's build that waits for a restore is asked again when its turn comes.
 #[test]
 fn build_solution_when_run_programs_is_off_after_the_restore_should_end_the_build_of_an_agent() {
-    assert_waiting_build_is_refused(|restoring| allow(restoring, &[]), RUN_PROGRAMS.name);
+    // Act
+    let restoring = end_restore_before_the_build_of_an_agent(|waiting| allow(waiting, &[])).expect("the build waits for the restore");
+
+    // Assert
+    assert_build_is_refused(&restoring, RUN_PROGRAMS.name);
 }
 
 /// Covers RESTORE-049 and MCPOPTIONS-043: when MCP itself was switched off, that is what is said.
 #[test]
 fn build_solution_when_mcp_is_off_after_the_restore_should_end_the_build_of_an_agent() {
-    assert_waiting_build_is_refused(|restoring| restoring.shell.context.update(|app| switch_mcp(app, false)), MCP_IS_OFF);
+    // Act
+    let switch_off = |waiting: &RestoringShell| waiting.shell.context.update(|app| switch_mcp(app, false));
+    let restoring = end_restore_before_the_build_of_an_agent(switch_off).expect("the build waits for the restore");
+
+    // Assert
+    assert_build_is_refused(&restoring, MCP_IS_OFF);
 }
 
 /// Covers RESTORE-049 and MCPOPTIONS-061: what an agent writes meanwhile makes the build need Open Solutions too.
 #[test]
 fn build_solution_when_an_agent_has_written_before_the_restore_ends_should_end_the_build_of_an_agent() {
-    assert_waiting_build_is_refused(write_as_agent, OPEN_SOLUTIONS.name);
+    // Act
+    let restoring = end_restore_before_the_build_of_an_agent(write_as_agent).expect("the build waits for the restore");
+
+    // Assert
+    assert_build_is_refused(&restoring, OPEN_SOLUTIONS.name);
 }
+
 /// Covers RESTORE-049: with Open Solutions an agent's build goes on after a restore, although an agent has written meanwhile.
 #[test]
 fn build_solution_when_an_agent_may_still_build_after_the_restore_should_start() {
@@ -337,6 +353,10 @@ fn build_solution_when_an_agent_writes_while_a_person_builds_should_restore_noth
 }
 
 /// Has an agent with Open Solutions open the solution, whose packages are missing, and makes `change` before the tree is complete.
+///
+/// # Errors
+///
+/// Returns why it does not open.
 fn open_as_agent(change: impl FnOnce(&RestoringShell)) -> Result<RestoringShell, String> {
     let restoring = RestoringShell::new(&["Shop.Web"])?;
     allow(&restoring, &[OPEN_SOLUTIONS.name]);
@@ -351,7 +371,7 @@ fn open_as_agent(change: impl FnOnce(&RestoringShell)) -> Result<RestoringShell,
 /// Checks that nothing is restored by itself in `restoring`, which an agent has opened, and that a person can have it done.
 fn assert_only_a_person_restores(restoring: &RestoringShell) {
     assert!(restoring.starts_nothing(), "it was restored for the agent");
-    assert_eq!(restoring.state()["isRunning"], json!(false));
+    assert_eq!(restoring.state().get("isRunning"), Some(&json!(false)));
     assert_eq!(restoring.shell.run(RESTORE), CommandOutcome::Completed);
     assert!(restoring.take_restore().is_ok(), "nothing was restored for a person");
 }
@@ -421,39 +441,54 @@ fn restore_state_when_a_project_is_outside_the_folders_of_an_agent_should_be_rea
     assert!(read_as_agent(&restoring, "error-list.entries").to_string().contains("Unable to find package Tiny"), "the Error List keeps the error back");
 }
 
-/// Has the restore of a project in a closed folder fail, and checks that a person reads `words` in the state `id` and an agent does not.
-fn assert_withheld_from_an_agent(id: &str, words: &str) {
-    // Arrange
-    let restoring = RestoringShell::new(&["Shop.Web", CLOSED_PROJECT]).expect("the shell can be set up");
-    let mut restore = restoring.open_and_restore().expect("the packages are restored");
+/// Has the restore of a project in a closed folder fail, and returns the state `id` as a person and as an agent read it.
+///
+/// # Errors
+///
+/// Returns what did not happen.
+fn read_after_a_failure_in_a_closed_folder(id: &str) -> Result<[String; 2], String> {
+    let restoring = RestoringShell::new(&["Shop.Web", CLOSED_PROJECT])?;
+    let mut restore = restoring.open_and_restore()?;
     let error = restoring.package_error(CLOSED_PROJECT, SECRET);
-
-    // Act
-    restore.send_outputs(0, vec![error]).expect("the engine reads");
-    restoring.end(&mut restore, BuildOutcome::Failed).expect("the restore ends");
-
-    // Assert
-    assert!(restoring.shell.wait_until_shown(|shell| !shell.entries().is_empty()), "the error was never shown");
-    let by_person = restoring.shell.context.read(|app| StateRegistry::read(app, id)).unwrap_or_default().to_string();
-    let by_agent = read_as_agent(&restoring, id).to_string();
-    assert!(by_person.contains(words), "a person does not read it: {by_person}");
-    assert!(!by_agent.contains(words), "an agent reads it: {by_agent}");
+    restore.send_outputs(0, vec![error]).map_err(|failure| failure.to_string())?;
+    restoring.end(&mut restore, BuildOutcome::Failed)?;
+    if !restoring.shell.wait_until_shown(|shell| !shell.entries().is_empty()) {
+        return Err("the error was never shown".to_owned());
+    }
+    let by_person = restoring.shell.context.read(|app| StateRegistry::read(app, id)).unwrap_or_default();
+    Ok([by_person.to_string(), read_as_agent(&restoring, id).to_string()])
 }
 
 /// Covers RESTORE-052 and MCPOPTIONS-054: the Error List keeps words about a project in a closed folder from an agent.
 #[test]
 fn error_list_when_a_project_in_a_closed_folder_is_not_restored_should_be_withheld_from_an_agent() {
-    assert_withheld_from_an_agent("error-list.entries", SECRET);
+    // Act
+    let [by_person, by_agent] = read_after_a_failure_in_a_closed_folder("error-list.entries").expect("the restore fails");
+
+    // Assert
+    assert!(by_person.contains(SECRET), "a person does not read it: {by_person}");
+    assert!(!by_agent.contains(SECRET), "an agent reads it: {by_agent}");
 }
 
 /// Covers RESTORE-052 and MCPOPTIONS-054: so does the state of the restore.
 #[test]
 fn restore_state_when_a_project_in_a_closed_folder_is_not_restored_should_be_withheld_from_an_agent() {
-    assert_withheld_from_an_agent("packages.restore", SECRET);
+    // Act
+    let [by_person, by_agent] = read_after_a_failure_in_a_closed_folder("packages.restore").expect("the restore fails");
+
+    // Assert
+    assert!(by_person.contains(SECRET), "a person does not read it: {by_person}");
+    assert!(!by_agent.contains(SECRET), "an agent reads it: {by_agent}");
 }
 
 /// Covers RESTORE-052 and MCPOPTIONS-054: so does the status bar, which names the project.
 #[test]
 fn status_bar_when_a_project_in_a_closed_folder_is_not_restored_should_be_withheld_from_an_agent() {
-    assert_withheld_from_an_agent("shell.status-bar", "The packages of Hidden");
+    // Act
+    let [by_person, by_agent] = read_after_a_failure_in_a_closed_folder("shell.status-bar").expect("the restore fails");
+
+    // Assert
+    let sentence = "The packages of Hidden";
+    assert!(by_person.contains(sentence), "a person does not read it: {by_person}");
+    assert!(!by_agent.contains(sentence), "an agent reads it: {by_agent}");
 }
