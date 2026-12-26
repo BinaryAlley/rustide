@@ -62,6 +62,11 @@ pub trait DocumentView: Render + Focusable {
         None
     }
 
+    /// Returns what the tooltip of the tab says: the whole path. A document that is not a file says what it shows.
+    fn tooltip(&self) -> SharedString {
+        self.path().display().to_string().into()
+    }
+
     /// Returns the path of the document's file.
     ///
     /// A document that is not a file, such as the Git Repository window, returns the identifier under which the document well keeps its tab and with which

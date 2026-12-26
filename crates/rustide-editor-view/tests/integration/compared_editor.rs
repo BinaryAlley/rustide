@@ -1,14 +1,15 @@
-//! Behavior tests for the text at the right of a comparison as an editor of the open document (COMPARE-036, COMPARE-037 and COMPARE-049 in
+//! Behavior tests for the text at the right of a comparison as an editor of the open document (COMPARE-011, COMPARE-036, COMPARE-037 and COMPARE-049 in
 //! specs/editor/comparison.md).
 
-use std::{path::PathBuf, sync::Arc};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 
-use gpui::Entity;
+use gpui::{Entity, Modifiers};
 use rustide_commands::CommandOutcome;
 use rustide_editor::fixtures::FakeStructureProvider;
 use rustide_editor_view::{ComparisonDocument, ComparisonWithFile, EditorView, LanguageSupport, register_language};
 use rustide_language::{
-    CompletionInsertion, CompletionItem, CompletionItemKind, FormattingTrigger, LanguageService, ReferenceCount,
+    CompletionInsertion, CompletionItem, CompletionItemKind, Diagnostic, DiagnosticSeverity, DocumentDiagnostics, FormattingTrigger, LanguageService,
+    ReferenceCount,
     fixtures::{CompletionItemFixture, CompletionItemOverrides, FakeLanguageService},
 };
 use rustide_testkit::Override;
@@ -269,4 +270,63 @@ fn hints_when_the_document_has_declarations_should_show_at_the_right_only() {
     let (left, right) = (hint_count_and_end(ComparedSide::Left), hint_count_and_end(ComparedSide::Right));
     assert_eq!(left.map(|(shows_hints, _)| shows_hints), Some(false));
     assert_eq!(left.map(|(_, end)| end), right.map(|(_, end)| end));
+}
+
+/// Covers COMPARE-049: what is wrong with the document is marked at the right, though the document has no tab, and moves with the text.
+#[test]
+fn diagnostics_when_the_document_has_no_tab_should_show_at_the_right_and_move_with_the_text() {
+    // Arrange
+    let wrong = |start: usize| DocumentDiagnostics {
+        diagnostics: vec![Diagnostic {
+            range: ByteOffset::new(start)..ByteOffset::new(start + 5),
+            severity: DiagnosticSeverity::Error,
+            id: "CS0246".into(),
+            message: "Nothing is called so.".into(),
+            help_address: None,
+        }],
+        ..DocumentDiagnostics::default()
+    };
+    let shell = ComparedFixture::open("class Older;\n", "class Plane;\n", |service| service.report_diagnostics(wrong(6))).expect("the comparison opens");
+    shell.editor.context.executor().advance_clock(Duration::from_secs(1));
+    shell.editor.context.run_until_parked();
+    let found = |shell: &ComparedFixture| shell.state().get("diagnostics").map(ToString::to_string).unwrap_or_default();
+    let tabs = shell.editor.context.read(|app| shell.editor.documents.read(app).documents().len());
+
+    // Act
+    let opened = found(&shell);
+    shell.put_caret(0);
+    shell.editor.run("editor.insert-text", &[("text", "\n")]);
+    let moved = found(&shell);
+
+    // Assert
+    assert_eq!(tabs, 1, "only the comparison has a tab");
+    assert!(opened.contains("CS0246"), "{opened}");
+    assert!(moved.contains("CS0246"), "{moved}");
+    assert_ne!(opened, moved, "the place has moved");
+}
+
+/// Covers COMPARE-011: the tooltip of the tab gives both names and full paths, each in a line of its own.
+#[test]
+fn tooltip_when_the_pointer_rests_on_the_tab_should_give_both_names_and_paths() {
+    // Arrange
+    let mut shell = ComparedFixture::open("class Older;\n", "class Plane;\n", |_| {}).expect("the comparison opens");
+    shell.editor.run("editor.insert-text", &[("text", "\n")]);
+    let mut window = shell.editor.open_window();
+    let mut height_at = |selector: &'static str| {
+        let tab = window.debug_bounds(selector)?;
+        window.simulate_mouse_move(tab.center(), None, Modifiers::none());
+        window.executor().advance_clock(Duration::from_secs(1));
+        window.run_until_parked();
+        window.debug_bounds("tooltip").map(|bounds| bounds.size.height)
+    };
+
+    // Act
+    let of_document = height_at("document-tab-Use.cs").expect("the document's tab has a tooltip");
+    let of_comparison = height_at("document-tab-Diff - Use.cs*").expect("the comparison's tab has a tooltip");
+    let text = shell.editor.context.read(|app| shell.comparison.read(app).tooltip());
+
+    // Assert
+    let path = shell.file.display();
+    assert_eq!(text.to_string(), format!("Use.cs (a1b2c3d4): {path}\nUse.cs (Working tree): {path}"));
+    assert!(of_comparison > of_document, "two lines are higher than one: {of_comparison} and {of_document}");
 }

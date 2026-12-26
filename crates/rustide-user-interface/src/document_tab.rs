@@ -53,6 +53,8 @@ pub(crate) struct DocumentTab {
     path: PathBuf,
     /// The document's file name.
     title: SharedString,
+    /// What its tooltip says.
+    tooltip: SharedString,
     /// Its label, its width and which buttons it has room for.
     measure: TabMeasure,
     /// How the tab is drawn.
@@ -60,9 +62,9 @@ pub(crate) struct DocumentTab {
 }
 
 impl DocumentTab {
-    /// Creates the tab of the document called `title` at `path`.
-    pub(crate) const fn new(path: PathBuf, title: SharedString, measure: TabMeasure, state: TabState) -> Self {
-        Self { path, title, measure, state }
+    /// Creates the tab of the document called `title` at `path`, with what its tooltip says.
+    pub(crate) const fn new(path: PathBuf, title: SharedString, tooltip: SharedString, measure: TabMeasure, state: TabState) -> Self {
+        Self { path, title, tooltip, measure, state }
     }
 
     /// Returns the document's path.
@@ -82,7 +84,7 @@ impl DocumentTab {
 
     /// Returns the tab at `place`: the active tab is filled with the tab color; an inactive tab is a stripe in the tab color and a dark fill. Without a color,
     /// the active tab has a gray fill under a line in the accent color, and an inactive one has no stripe; nothing in them moves (DOCWELL-040). A press on it
-    /// keeps its tooltip away, the whole path.
+    /// keeps its tooltip away.
     pub(crate) fn render(&self, place: &TabPlace<'_>, theme: &Theme, window: &mut Window, app: &mut App) -> AnyElement {
         let colors = &theme.colors;
         let metrics = &theme.metrics;
@@ -111,9 +113,9 @@ impl DocumentTab {
             })
             .on_mouse_up(MouseButton::Middle, move |_, _, release_app| run_with_path(CLOSE_DOCUMENT, &middle_path, release_app));
         let content = self.render_content(&path_text, place, theme, window, app);
-        let full_path = SharedString::from(path_text.clone());
+        let tooltip = self.tooltip.clone();
         // The tab remembers a press too, so that its own tooltip does not take the place of that of the button that was pressed.
-        let tab = TooltipMemory::attach(tab, &format!("document-tab-{path_text}"), move |_| full_path.clone(), false, window, app);
+        let tab = TooltipMemory::attach(tab, &format!("document-tab-{path_text}"), move |_| tooltip.clone(), false, window, app);
         let label_inset = metrics.document_tab_label_inset.get();
         if self.state.is_active {
             let (fill, text) = self.state.color.map_or((colors.document_tab_uncolored_fill, colors.document_tab_uncolored_text), |color| {

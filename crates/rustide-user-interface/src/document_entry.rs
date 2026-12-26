@@ -76,6 +76,8 @@ pub struct DocumentEntry {
     title: DocumentReader<SharedString>,
     /// Reads the tab's name when it is kept from AI agents.
     guarded_title: DocumentReader<Option<Guarded<SharedString>>>,
+    /// Reads what the tooltip of the tab says.
+    tooltip: DocumentReader<SharedString>,
     /// Reads the name of the document's icon.
     icon_name: DocumentReader<&'static str>,
     /// Reads whether there are unsaved changes.
@@ -169,8 +171,7 @@ impl DocumentEntry {
         let counted_view = view.clone();
         let named_view = view.clone();
         let versioned_view = view.clone();
-        let (stepped_view, listed_view) = (view.clone(), view.clone());
-        let (missing_view, observed_view) = (view.clone(), view.clone());
+        let [stepped_view, listed_view, missing_view, observed_view] = [(); 4].map(|()| view.clone());
         Self {
             path: view.read(app).path().to_path_buf(),
             is_file: view.read(app).is_file_document(),
@@ -178,6 +179,7 @@ impl DocumentEntry {
             focus_handle: view.read(app).focus_handle(app),
             title: reader(view, V::title),
             guarded_title: reader(view, V::guarded_title),
+            tooltip: reader(view, V::tooltip),
             icon_name: reader(view, V::icon_name),
             is_dirty: Rc::new(move |reader_app| dirty_view.read(reader_app).is_dirty()),
             loss_on_closing: reader_in_app(view, V::loss_on_closing),
@@ -246,6 +248,11 @@ impl DocumentEntry {
     /// lose. Tabs that show something else never have unsaved changes.
     pub(crate) fn closes_with_solution(&self, app: &App) -> bool {
         self.is_file || self.is_dirty(app)
+    }
+
+    /// Returns what the tooltip of the tab says ([`DocumentView::tooltip`]).
+    pub(crate) fn tooltip(&self, app: &App) -> SharedString {
+        (self.tooltip)(app)
     }
 
     /// Returns the view of an open file that the tab shows beside something else ([`DocumentView::second_view`]).

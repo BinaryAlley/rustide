@@ -774,6 +774,11 @@ impl DocumentView for ComparisonDocument {
         if self.is_unsaved { format!("{}*", self.title).into() } else { self.title.clone() }
     }
 
+    fn tooltip(&self) -> SharedString {
+        let [(left_name, left_path), (right_name, right_path)] = &self.names;
+        format!("{left_name}: {left_path}\n{right_name}: {right_path}").into()
+    }
+
     fn path(&self) -> &Path {
         &self.identifier
     }
