@@ -289,7 +289,7 @@ of this project). Labels in quotes are the observed ones. The examples use a sol
 - **NEWPROJ-061** (stage 1) — **Only in its folder** (decision, 2026-12-26). A kind that would write a file outside the folder of NEWPROJ-023, or over a file that exists,
   is refused before anything is written, for people and agents alike. For agents the place that the location leads to on the disk
   counts, as for a solution (RECENTSLN-012).
-- **NEWPROJ-062** (stage 1) — **Restoring for an agent** (decision, 2026-12-26). A new solution is restored as after opening it (RESTORE-041). After adding a project to the open
+- **NEWPROJ-062** (stage 1) — **Restoring the packages** (decision, 2026-12-26). A new solution is restored as after opening it (RESTORE-041). After adding a project to the open
   solution the packages are restored with the one call of RESTORE-045: for a person at once, for an agent only when it has Run Programs (BUILDBASE-054), and
   not when the solution has gone meanwhile (NEWPROJ-075). When nothing may be restored, the project is there without them and the addition has succeeded all the
   same. `new-project.additions` then says why as `restoreRefusal`. After an addition of a person the status bar says it too, and that the packages may be missing
