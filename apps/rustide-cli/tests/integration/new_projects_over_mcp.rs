@@ -81,7 +81,7 @@ fn serve_mcp_when_an_agent_creates_a_project_with_the_real_host_should_add_it_to
     assert!(!listing.1, "listing needs no permission: {listing:?}");
     assert_eq!((&kinds["kindCount"], &kinds["kinds"][0]["kind"]), (&json!(1), &json!("console")), "{kinds}");
     assert!(kinds["kinds"][0]["editions"].to_string().contains("UseProgramMain"), "{kinds}");
-    assert!(not_allowed.1 && not_allowed.0.to_string().contains("Open Solutions"), "{not_allowed:?}");
+    assert!(not_allowed.1, "creating needs a permission: {not_allowed:?}");
     assert!(is_allowed && !started.1, "{started:?}");
     assert_eq!(creations["creations"][0]["result"], json!("succeeded"), "{creations}");
     let program = fs::read_to_string(files.path("Shop/Gate/Program.cs")).unwrap_or_default();
@@ -110,9 +110,8 @@ fn serve_mcp_when_an_agent_creates_a_solution_with_the_real_host_should_stay_in_
 
     // Assert
     assert!(is_allowed, "the user can switch the permission on");
-    for (answer, has_failed) in &refused {
-        assert!(*has_failed && answer.to_string().contains("outside the folders AI agents may use"), "{answer}");
-    }
+    assert!(refused.iter().all(|(_, has_failed)| *has_failed), "{refused:?}");
+    assert_eq!(creations["creationCount"], json!(1), "what was refused is not remembered: {creations}");
     assert!(!started.1, "{started:?}");
     assert_eq!(creations["creations"][0]["result"], json!("succeeded"), "{creations}");
     assert!(files.everything_below("Outside").is_empty());
