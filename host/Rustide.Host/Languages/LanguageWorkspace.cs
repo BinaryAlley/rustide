@@ -25,6 +25,8 @@ internal sealed class LanguageWorkspace : IDisposable
     private readonly AdhocWorkspace _looseWorkspace = new();
     private readonly Dictionary<string, MirroredDocument> _documents = new(StringComparer.Ordinal);
     private readonly Dictionary<string, LatestCompletionList> _completionLists = new(StringComparer.Ordinal);
+    // The latest list of an input at a place of each document, which stands beside that of the document itself (IMMEDIATE-032).
+    private readonly Dictionary<string, LatestCompletionList> _inputCompletionLists = new(StringComparer.Ordinal);
     private readonly Dictionary<string, CancellationTokenSource> _warmUps = new(StringComparer.Ordinal);
     private uint _nextCompletionEntryId;
     private ulong _nextOpening;
@@ -413,49 +415,14 @@ internal sealed class LanguageWorkspace : IDisposable
         }
         // The document is read: the rest runs off the thread that reads the frontend's messages.
         await Task.Yield();
-        CompletionService? service = CompletionService.GetService(roslynDocument);
-        if (service is null)
-        {
-            return new CompletionOutcome.Failed("the document's language offers no completion");
-        }
         try
         {
-            Microsoft.CodeAnalysis.Completion.CompletionTrigger roslynTrigger;
-            if (trigger is CompletionTrigger.Typed { Character: var typed })
+            CompletionList? list = await ListAsync(roslynDocument, (int)position, trigger, cancellationToken).ConfigureAwait(false);
+            if (list is null)
             {
-                // Roslyn triggers on one UTF-16 code unit; a character outside the BMP opens no list.
-                if (typed.Length != 1)
-                {
-                    return Empty(position);
-                }
-                roslynTrigger = Microsoft.CodeAnalysis.Completion.CompletionTrigger.CreateInsertionTrigger(typed[0]);
-                SourceText text = await roslynDocument.GetTextAsync(cancellationToken).ConfigureAwait(false);
-                if (!service.ShouldTriggerCompletion(text, (int)position, roslynTrigger))
-                {
-                    return Empty(position);
-                }
+                return Empty(position);
             }
-            else
-            {
-                roslynTrigger = Microsoft.CodeAnalysis.Completion.CompletionTrigger.Invoke;
-            }
-            CompletionList list = await service.GetCompletionsAsync(roslynDocument, (int)position, roslynTrigger, cancellationToken: cancellationToken).ConfigureAwait(false);
-            List<CompletionEntry> entries = new(list.ItemsList.Count);
-            Dictionary<uint, CompletionItem> items = new(list.ItemsList.Count);
-            lock (_lock)
-            {
-                foreach (CompletionItem item in list.ItemsList)
-                {
-                    uint id = _nextCompletionEntryId++;
-                    items[id] = item;
-                    entries.Add(CompletionEntries.EntryOf(item, id));
-                }
-                // A document that was closed meanwhile, also one that is open again, has no list from before (COMPLETION-183).
-                if (_documents.TryGetValue(path, out MirroredDocument? current) && current.Opening == opening)
-                {
-                    _completionLists[path] = new LatestCompletionList(version, roslynDocument, list.Span, items);
-                }
-            }
+            IReadOnlyList<CompletionEntry> entries = KeepList(_completionLists, path, opening, version, roslynDocument, list, CompletionEntries.EntryOf);
             return new CompletionOutcome.Completed((uint)list.Span.Start, (uint)list.Span.End, entries, list.SuggestionModeItem is not null);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -464,15 +431,103 @@ internal sealed class LanguageWorkspace : IDisposable
         }
     }
 
-    /// <summary>Describes an entry of the latest completion list of the open document at <paramref name="path"/>.</summary>
+    /// <summary>
+    /// Makes the completion list of <paramref name="input"/>, a text that is in no document, as if it stood at
+    /// <paramref name="place"/> of the open document at <paramref name="path"/>, where a program is paused
+    /// (specs/debugger/immediate.md, IMMEDIATE-030 to IMMEDIATE-033). It works on a copy of the document: neither the document
+    /// nor its latest list changes. The list replaces that of the input before.
+    /// </summary>
+    /// <param name="path">The document's absolute path.</param>
+    /// <param name="version">The version of the text the place refers to.</param>
+    /// <param name="place">Where the statement begins that runs next, in UTF-16 code units.</param>
+    /// <param name="input">The text to complete, and the caret in it.</param>
+    /// <param name="trigger">What was typed in the input, or that the list was asked for.</param>
+    /// <param name="cancellationToken">Cancels the request.</param>
+    /// <returns>
+    /// The list, in the offsets of the input, with no entries when nothing is offered at its caret or nothing is known at the place;
+    /// or cancelled when the document is not open at that version or the request was cancelled; or failed when the place, the
+    /// caret or the input itself is not one that can be completed. The message repeats nothing of the input.
+    /// </returns>
+    public async Task<CompletionOutcome> CompleteInputAsync(
+        string path, ulong version, uint place, CompletionInput input, CompletionTrigger trigger, CancellationToken cancellationToken)
+    {
+        using IDisposable waiting = _backgroundWork.GiveWay();
+        Document? roslynDocument;
+        SourceText text;
+        ulong opening;
+        lock (_lock)
+        {
+            if (!_documents.TryGetValue(path, out MirroredDocument? document) || document.Version != version)
+            {
+                return new CompletionOutcome.Cancelled();
+            }
+            text = document.Text;
+            opening = document.Opening;
+            roslynDocument = (document.IsLoose ? _looseSolution : _solution)?.GetDocument(document.Id);
+        }
+        if (roslynDocument is null)
+        {
+            return new CompletionOutcome.Cancelled();
+        }
+        // The document is read: the rest runs off the thread that reads the frontend's messages.
+        await Task.Yield();
+        if (place > text.Length)
+        {
+            return new CompletionOutcome.Failed($"the place {place} is outside the text, which is {text.Length} code units long");
+        }
+        if (CompletionInputs.ReasonAgainst(input) is { } reason)
+        {
+            return new CompletionOutcome.Failed(reason);
+        }
+        try
+        {
+            SyntaxNode? root = await roslynDocument.GetSyntaxRootAsync(cancellationToken).ConfigureAwait(false);
+            if (root is null || PausedPlace.WithInput(root, text, (int)place, input.Text) is not { } paused)
+            {
+                return Empty(input.Caret);
+            }
+            // Every project that has the file gets the copy, because Roslyn asks all of them at the same position.
+            DocumentId[] holders = [roslynDocument.Id, .. roslynDocument.GetLinkedDocumentIds()];
+            Document copy = roslynDocument.Project.Solution.WithDocumentText([.. holders], paused.Text).GetDocument(roslynDocument.Id) ?? roslynDocument;
+            CompletionList? list = await ListAsync(copy, paused.InputStart + (int)input.Caret, trigger, cancellationToken).ConfigureAwait(false);
+            if (list is null)
+            {
+                return Empty(input.Caret);
+            }
+            IReadOnlyList<CompletionEntry> entries = KeepList(
+                _inputCompletionLists,
+                path,
+                opening,
+                version,
+                copy,
+                list,
+                (item, id) => CompletionInputs.EntryOf(item, id) is { } entry && (entry.Kind != "localOrParameter" || entry.DisplayText != paused.LocalWithoutValue) ? entry : null);
+            if (entries.Count == 0)
+            {
+                return Empty(input.Caret);
+            }
+            return new CompletionOutcome.Completed(
+                (uint)Math.Clamp(list.Span.Start - paused.InputStart, 0, input.Text.Length),
+                (uint)Math.Clamp(list.Span.End - paused.InputStart, 0, input.Text.Length),
+                entries,
+                list.SuggestionModeItem is not null);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return new CompletionOutcome.Cancelled();
+        }
+    }
+
+    /// <summary>Describes an entry of the latest completion list of the open document at <paramref name="path"/>, or of the latest one of an input there.</summary>
     /// <param name="path">The document's absolute path.</param>
     /// <param name="entryId">The entry's identifier.</param>
     /// <param name="cancellationToken">Cancels the request.</param>
-    /// <returns>The description; or cancelled when the entry is not in the document's latest list or the request was cancelled.</returns>
+    /// <returns>The description; or cancelled when the entry is in neither list or the request was cancelled.</returns>
     public async Task<CompletionDescriptionOutcome> DescribeCompletionAsync(string path, uint entryId, CancellationToken cancellationToken)
     {
         using IDisposable waiting = _backgroundWork.GiveWay();
-        if (!TryGetLatestEntry(path, entryId, out LatestCompletionList? list, out CompletionItem? item))
+        if (!TryGetLatestEntry(_completionLists, path, entryId, out LatestCompletionList? list, out CompletionItem? item)
+            && !TryGetLatestEntry(_inputCompletionLists, path, entryId, out list, out item))
         {
             return new CompletionDescriptionOutcome.Cancelled();
         }
@@ -506,7 +561,7 @@ internal sealed class LanguageWorkspace : IDisposable
     public async Task<CompletionCommitOutcome> CommitCompletionAsync(string path, ulong version, uint entryId, string? commitCharacter, CancellationToken cancellationToken)
     {
         using IDisposable waiting = _backgroundWork.GiveWay();
-        if (!TryGetLatestEntry(path, entryId, out LatestCompletionList? list, out CompletionItem? item) || list.Version != version)
+        if (!TryGetLatestEntry(_completionLists, path, entryId, out LatestCompletionList? list, out CompletionItem? item) || list.Version != version)
         {
             return new CompletionCommitOutcome.Cancelled();
         }
@@ -1074,6 +1129,7 @@ internal sealed class LanguageWorkspace : IDisposable
     {
         _documents.Remove(path);
         _completionLists.Remove(path);
+        _inputCompletionLists.Remove(path);
         StopWarmUpLocked(path);
         if (document.IsLoose)
         {
@@ -1307,6 +1363,65 @@ internal sealed class LanguageWorkspace : IDisposable
         }
     }
 
+    /// <summary>
+    /// Asks Roslyn for the list at <paramref name="position"/> of <paramref name="document"/>, or returns <see langword="null"/>
+    /// when what was typed opens none there.
+    /// </summary>
+    private static async Task<CompletionList?> ListAsync(Document document, int position, CompletionTrigger trigger, CancellationToken cancellationToken)
+    {
+        CompletionService service = CompletionService.GetService(document) ?? throw new InvalidOperationException("the document's language offers no completion");
+        Microsoft.CodeAnalysis.Completion.CompletionTrigger roslynTrigger = Microsoft.CodeAnalysis.Completion.CompletionTrigger.Invoke;
+        if (trigger is CompletionTrigger.Typed { Character: var typed })
+        {
+            // Roslyn triggers on one UTF-16 code unit; a character outside the BMP opens no list.
+            if (typed.Length != 1)
+            {
+                return null;
+            }
+            roslynTrigger = Microsoft.CodeAnalysis.Completion.CompletionTrigger.CreateInsertionTrigger(typed[0]);
+            SourceText text = await document.GetTextAsync(cancellationToken).ConfigureAwait(false);
+            if (!service.ShouldTriggerCompletion(text, position, roslynTrigger))
+            {
+                return null;
+            }
+        }
+        return await service.GetCompletionsAsync(document, position, roslynTrigger, cancellationToken: cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Keeps <paramref name="list"/> in <paramref name="lists"/> as the latest one of the document at <paramref name="path"/>, and
+    /// returns its entries: what <paramref name="entryOf"/> makes of each item, without those it makes nothing of.
+    /// </summary>
+    private IReadOnlyList<CompletionEntry> KeepList(
+        Dictionary<string, LatestCompletionList> lists,
+        string path,
+        ulong opening,
+        ulong version,
+        Document document,
+        CompletionList list,
+        Func<CompletionItem, uint, CompletionEntry?> entryOf)
+    {
+        List<CompletionEntry> entries = new(list.ItemsList.Count);
+        Dictionary<uint, CompletionItem> items = new(list.ItemsList.Count);
+        lock (_lock)
+        {
+            foreach (CompletionItem item in list.ItemsList)
+            {
+                if (entryOf(item, _nextCompletionEntryId) is { } entry)
+                {
+                    items[_nextCompletionEntryId++] = item;
+                    entries.Add(entry);
+                }
+            }
+            // A document that was closed meanwhile, also one that is open again, has no list from before (COMPLETION-183).
+            if (_documents.TryGetValue(path, out MirroredDocument? current) && current.Opening == opening)
+            {
+                lists[path] = new LatestCompletionList(version, document, list.Span, items);
+            }
+        }
+        return entries;
+    }
+
     /// <summary>A document the frontend has open.</summary>
     /// <param name="Version">The version of its text.</param>
     /// <param name="Text">Its text.</param>
@@ -1316,15 +1431,20 @@ internal sealed class LanguageWorkspace : IDisposable
     private static CompletionOutcome.Completed Empty(uint position) => new(position, position, [], false);
 
     /// <summary>
-    /// Finds an entry of the latest completion list of the document at <paramref name="path"/>. The returned item is a copy
+    /// Finds an entry of the latest completion list in <paramref name="lists"/> of the document at <paramref name="path"/>. The returned item is a copy
     /// that nobody else has, with the span of that list: Roslyn shares its items for types that are not imported between
     /// all lists of the process, whatever their workspace, and moves them to the span of the list made last.
     /// </summary>
-    private bool TryGetLatestEntry(string path, uint entryId, [NotNullWhen(true)] out LatestCompletionList? list, [NotNullWhen(true)] out CompletionItem? item)
+    private bool TryGetLatestEntry(
+        Dictionary<string, LatestCompletionList> lists,
+        string path,
+        uint entryId,
+        [NotNullWhen(true)] out LatestCompletionList? list,
+        [NotNullWhen(true)] out CompletionItem? item)
     {
         lock (_lock)
         {
-            if (_completionLists.TryGetValue(path, out list) && list.Items.TryGetValue(entryId, out CompletionItem? shared))
+            if (lists.TryGetValue(path, out list) && list.Items.TryGetValue(entryId, out CompletionItem? shared))
             {
                 // Only a changed property makes a copy, and only a new list sets the span of its items.
                 item = shared.WithIsComplexTextEdit(!shared.IsComplexTextEdit).WithIsComplexTextEdit(shared.IsComplexTextEdit);

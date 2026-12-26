@@ -196,7 +196,9 @@ internal sealed class HostSession(TextReader input, MessageWriter output, TextWr
         CompletionOutcome outcome;
         try
         {
-            outcome = await _workspace.CompleteAsync(request.Path, request.Version, request.Position, request.Trigger, cancellationToken).ConfigureAwait(false);
+            outcome = request.Input is { } input
+                ? await _workspace.CompleteInputAsync(request.Path, request.Version, request.Position, input, request.Trigger, cancellationToken).ConfigureAwait(false)
+                : await _workspace.CompleteAsync(request.Path, request.Version, request.Position, request.Trigger, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
