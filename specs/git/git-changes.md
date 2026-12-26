@@ -306,7 +306,8 @@ image pixels from the pane's left and top border in the main capture, a pane 448
   | 3 | Show Filter | none | shows the filter box (GITCHANGES-082); the row then reads "Hide Filter" |
 
   Staged Changes has the same menu (observed). Both sections share the settings, which are kept over a restart (ADR
-  0004) (decision). The menu opens under its button and ends near the window's right edge (capture).
+  0004) (decision). The menu opens under its button and ends near the window's right edge (capture). The tab of two
+  commits or branches shares the settings of rows 2 and 3 (COMPARE-078) (decision).
 - **GITCHANGES-081** (stage 2) — **List view** (observed): one row for each file in two columns, "Name", with the
   file's glyph, and "Path" in dimmer text, which is the repository folder's name and the file's folder; the letter stays
   at the right edge. A row of headings stands above, in each section. At first the rows are sorted by path, which a

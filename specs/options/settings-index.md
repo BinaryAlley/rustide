@@ -354,7 +354,7 @@ They are changed where they are used, and are settings like all others (ADR 0004
 | Recover Unsaved Work | `recovery.columns`, the widths and the order of the columns | RECOVER-048 |
 | Memory Profiler | `memory-profiler.program-columns`, `memory-profiler.type-columns`, `memory-profiler.object-columns`, `memory-profiler.comparison-columns`: the widths and the order of the columns of each table, and which are shown | MEMPROF-007 |
 | Output | `output.word-wrap` | OUTPUT-033 |
-| Git Changes | the default action (`git.open-file-as-default-action`), list or tree | GITCHANGES-080 |
+| Git Changes | the default action (`git.open-file-as-default-action`); list or tree (`git.changes-list-view`) and whether the filter box is shown (`git.changes-filter-shown`), both shared with the tab of two commits or branches | GITCHANGES-080, COMPARE-078 |
 
 ## Out of scope
 

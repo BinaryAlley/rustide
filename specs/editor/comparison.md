@@ -432,6 +432,20 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   line offers "Compare the Newest" (decision), so a review does not change under the reader. The line stands above the
   comparison, says which branch has moved, and goes away when the branch is back at its commit. A branch that is gone
   counts as one that has not moved. Two commits never move.
+- **COMPARE-078** (CMP-4) — **The files as a tree or a list, and the filter** of COMPARE-073 are as GITCHANGES-080 to
+  GITCHANGES-082 say for the Git Changes window (published that the tab has them). In detail (decisions):
+  - A "..." button stands at the right end of the line "Changes". Its menu has "Switch to List View" and "Show Filter",
+    which change their labels as in Git Changes. "Open File as Default Action" is left out: the files are compared here.
+  - Whether a tree or a list is shown, and whether the filter box is shown, are the settings of the Git Changes window,
+    `git.changes-list-view` and `git.changes-filter-shown`. Both windows share them and change together. The text of the
+    filter and the order of the list belong to each tab and are not kept.
+  - Showing the filter from this menu puts the keyboard into the box of the tab, and not into those of Git Changes.
+    Hiding it, wherever that is done, empties it.
+  - The line reads "Changes (3 of 119)" while the filter has a text. Folders without a file that is shown are left out.
+  - The chosen file stays chosen, and its comparison stays, when the filter leaves it out. A command can still choose
+    such a file.
+  - F8 and Shift+F8 (COMPARE-041) go through the files in the order that is shown, and pass over those that the filter
+    leaves out. From a file that is left out they go on from the place that it would have.
 ### Parts of a file
 
 - **COMPARE-080** (CMP-5) — **Stage one difference.** Pointing at a difference in a comparison of the working file shows
@@ -522,7 +536,11 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   | `git.compare-branches` | `branch`: Base; `with`: Compare, the current branch when left out; `way` (COMPARE-074) | | CMP-4 |
   | `git.compare-with-current-branch` | `branch`: Base; `way` | | CMP-4 |
   | `git.choose-compared-file` | `path`, below the top folder | | CMP-4 |
-  | `git.toggle-compared-folder` | `path`, below the top folder | | CMP-4 |
+  | `git.toggle-compared-folder`, for the tree only | `path`, below the top folder | | CMP-4 |
+  | `git.toggle-changes-list-view`, that of the Git Changes window | | | CMP-4 |
+  | `git.toggle-compared-filter`: shows or hides the filter box (COMPARE-078) | | | CMP-4 |
+  | `git.set-compared-filter`, which shows the box when the text is not empty | `text` | | CMP-4 |
+  | `git.sort-compared-files`, for the list only; sorted by it already, the order turns around | `column` (`name`, `path`) | | CMP-4 |
   | `git.switch-compared-branches`, enabled for two branches | | | CMP-4 |
   | `git.set-compared-way`, enabled for two branches with a commit in common | `way` | | CMP-4 |
   | `git.compare-newest-commits`, enabled after a branch has moved | | | CMP-4 |
@@ -549,7 +567,11 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   `commits`); both ends, `base` and `compare`, with `name` (null for a commit), `commit`, `author`, `date` and
   `message`; `way` (`sinceParted`, `direct`) and `mergeBase`; `chosenFile`; `isReading`, `problem`; `hasMoved`
   (COMPARE-077); `stateNumber`, the same for parts that belong together. `comparison.active` tells the comparison of the
-  chosen file as in a tab of its own, with the commit as the version of each side.
+  chosen file as in a tab of its own, with the commit as the version of each side. How the files are shown
+  (COMPARE-078) is told by `view` (`tree`, `list`), `sort` with `column` and `isAscending`, null for the tree, and
+  `filter` with `text`, `isShown`, `isFiltering` and `shownCount`, null while the box is hidden and empty. `shownCount`
+  is the number of files that the filter leaves, null without a text and while they are counted. `files` and
+  `fileCount` are always those of all files, by path, as in GITCHANGES-092.
 - **COMPARE-103** (CMP-5) — **The three commands for parts** take `path`, `index` of the difference, `leftVersion` and
   `rightVersion` as COMPARE-101 gave them, and, for lines only, `firstLine` and `lastLine` of the right text or
   `firstRemovedLine` and `lastRemovedLine` of the left one. Without arguments they take the difference with the caret.
@@ -595,6 +617,9 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   - Searching in a comparison stays closed to agents for now, and so do the words that a person searched for there.
   - In `comparison.files` a file of which one path is closed to the agent is `{ "withheld": true }` at its place in the
     list, and nothing else; it counts in `fileCount`. As `chosenFile` it is the same.
+  - A filter (COMPARE-078) tells an agent nothing about a withheld file, or trying out texts would give its name away:
+    `shownCount` counts for it only the files that are open to it. No answer of a command depends on whether the filter
+    leaves a withheld file, and `git.toggle-compared-folder` knows a folder whether or not the filter leaves it.
   - Where the paths of the listed files lead counts as well as their names: one that leads outside through a link is
     withheld like any other closed file. The links are followed in the background; until that is known, the files are
     withheld. When an agent chooses a file and it turns out only then that it is closed, what the tab shows stays, and
@@ -626,6 +651,7 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
 - **COMPARE-111** (CMP-2) — Only the rows on the screen are drawn and colored; nothing on the UI thread grows with the
   length of the texts or the number of differences (AGENTS.md rule 24; decision). A list of 10,000 changed files in
   COMPARE-073 opens as Git Changes does: read, sorted and made into a tree in the background, and drawn row by row.
+  Filtering, sorting and counting them happen in the background too.
 ## Measurements
 
 Captures of the Dark theme at 100% display scaling, read pixel by pixel; "published" is a published screenshot of about
