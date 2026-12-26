@@ -583,7 +583,14 @@ impl ComparisonDocument {
             press_context.notify();
         });
         let failure = (side == ComparedSide::Right).then(|| self.failure(context)).flatten();
-        let content = failure.map_or_else(|| self.editor(side).clone().into_any_element(), |reason| render_failure(reason, &ActiveTheme::of(context)));
+        let content = failure.map_or_else(
+            || self.editor(side).clone().into_any_element(),
+            |reason| {
+                // The editor is not drawn, but it has the keyboard. A focus that nothing in the window holds would be given back for ever.
+                let focus = self.editor(side).focus_handle(context);
+                div().size_full().track_focus(&focus).child(render_failure(reason, &ActiveTheme::of(context))).into_any_element()
+            },
+        );
         div().debug_selector(move || selector.to_owned()).size_full().capture_any_mouse_down(press).child(content).into_any_element()
     }
 

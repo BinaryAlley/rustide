@@ -764,3 +764,23 @@ fn read_again_when_the_right_text_can_be_read_now_should_compare_it() {
     assert_eq!((outcome, said(&fixture)), (CommandOutcome::Completed, (None, "2 changes".into())));
     assert!(!fixture.context.read(|app| CommandDispatcher::is_enabled(app, CommandId::new("comparison.read-again"))));
 }
+
+/// Covers COMPARE-063: the side whose text cannot be read keeps the keyboard, so that the main window does not look for a place for it again and again.
+#[test]
+fn open_when_the_right_text_cannot_be_read_should_keep_the_keyboard() {
+    // Arrange
+    let mut fixture = EditorFixture::new().expect("the shell can be set up");
+    let file = fixture.file("Sample.cs", "").expect("the file can be written");
+    fs::remove_file(&file).expect("the file is there");
+    fixture.context.update(|app| comparison_of(file, EARLIER).open(app)).expect("the comparison opens");
+    fixture.wait_for_structure();
+    let comparison = active_comparison(&fixture).expect("the comparison is active");
+
+    // Act
+    let mut window = open_main_window(&mut fixture, &comparison).expect("the window opens");
+
+    // Assert
+    let right = fixture.context.read(|app| comparison.read(app).editor(ComparedSide::Right).focus_handle(app));
+    assert!(window.debug_bounds("comparison.read-again-button").is_some(), "the way to read it again is drawn");
+    assert!(window.update(|shown, _| right.is_focused(shown)), "the side has the keyboard");
+}
