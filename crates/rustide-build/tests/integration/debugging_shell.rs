@@ -56,6 +56,9 @@ pub(crate) const DEBUGGED_PROCESS_ID: u32 = 4242;
 /// The number by which the fake debugger knows the one thread of its program.
 pub(crate) const MAIN_THREAD: i64 = 1;
 
+/// What the status bar says once the debugger of the tests has listed no calls for a paused program.
+const NO_CALLS: &str = "The debugger listed no calls";
+
 /// The build shell with the solution of the programs Zeta and Alpha open, a debugger that answers by itself, and a starter that takes the programs which are
 /// started without the debugger.
 pub(crate) struct DebuggingShell {
@@ -109,6 +112,8 @@ impl DebuggingShell {
             other => return Err(format!("{other} is no state of a session")),
         };
         let is_there = if program.is_some() { debugging.wait_for_session(state) } else { debugging.session().get("state") == Some(&json!(state)) };
+        // The debugger is asked for the calls of a paused program, and its answer would come into the status bar at any moment of the test otherwise.
+        let is_there = is_there && (state != "paused" || debugging.shell.wait_until(|waiting| waiting.status_bar().contains(NO_CALLS)));
         if is_there { Ok((debugging, program)) } else { Err(format!("the session is not {state}: {}", debugging.session())) }
     }
 
