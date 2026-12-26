@@ -6,7 +6,7 @@ use gpui::App;
 use rustide_commands::ReadingNeeds;
 
 use crate::{
-    Question, VersionComparison,
+    Question, TextByReader, VersionComparison,
     question_service::{AnswerCheck, Answered},
 };
 
@@ -22,12 +22,14 @@ pub struct PreparedQuestion {
     pub(crate) comparison: Option<VersionComparison>,
     /// What an agent needs to read the text of the question.
     pub(crate) text_needs: ReadingNeeds,
+    /// The text of the question as each reader is told it, when that is not the same for everybody.
+    pub(crate) text_by_reader: Option<TextByReader>,
 }
 
 impl PreparedQuestion {
     /// Creates one that asks `question`; `answered` gets the identifier of the answer, as with [`crate::QuestionService::ask`].
     pub fn new(question: Question, answered: impl FnOnce(&'static str, &mut App) + 'static) -> Self {
-        Self { question, answered: Box::new(answered), check: None, comparison: None, text_needs: ReadingNeeds::default() }
+        Self { question, answered: Box::new(answered), check: None, comparison: None, text_needs: ReadingNeeds::default(), text_by_reader: None }
     }
 
     /// Returns it with `needs` as what an agent needs to read the text of the question, for a text that repeats something which is kept from agents. An agent
@@ -35,6 +37,13 @@ impl PreparedQuestion {
     #[must_use]
     pub fn with_text_needs(self, needs: ReadingNeeds) -> Self {
         Self { text_needs: needs, ..self }
+    }
+
+    /// Returns it with `text`, which holds the text of the question for a person, as what the state tells each reader in its place, for a text that names
+    /// files.
+    #[must_use]
+    pub(crate) fn with_text_by_reader(self, text: TextByReader) -> Self {
+        Self { text_by_reader: Some(text), ..self }
     }
 
     /// Returns it with `comparison` in place of the list of items, for a question about two versions of one file (QUESTION-010).

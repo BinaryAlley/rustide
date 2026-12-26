@@ -13,7 +13,7 @@ use std::{
 use async_channel::Sender;
 use parking_lot::Mutex;
 use rustide_host_protocol::{BuildOutcome, BuildProject, BuildSeverity, BuildStartedNotification, ProjectBuildFinishedNotification, ProjectNumber};
-use rustide_user_interface::StatePart;
+use rustide_user_interface::{FileAccess, FileSentences, StatePart};
 use serde_json::{Value, json};
 
 use crate::{
@@ -54,7 +54,7 @@ struct RecordContent {
     /// What has become of it.
     state: BuildState,
     /// Why it could not begin, if it could not.
-    reason: Option<String>,
+    reason: Option<FileSentences>,
     /// What the host said when it started to build.
     started: Option<BuildStartedNotification>,
     /// How long it took, once it has ended.
@@ -190,12 +190,12 @@ impl BuildRecord {
     }
 
     /// Returns why the build could not begin, if it could not.
-    pub(crate) fn reason(&self) -> Option<String> {
+    pub(crate) fn reason(&self) -> Option<FileSentences> {
         self.content.lock().reason.clone()
     }
 
     /// Takes note that the build cannot begin, because of `reason`.
-    pub(crate) fn refuse(&self, reason: String) {
+    pub(crate) fn refuse(&self, reason: FileSentences) {
         {
             let mut content = self.content.lock();
             content.state = BuildState::NotStarted;
@@ -343,8 +343,8 @@ impl BuildRecord {
         }
     }
 
-    /// Returns the build as the state `build.status` shows the running or last one.
-    pub(crate) fn to_status_json(&self) -> Value {
+    /// Returns the build as the state `build.status` shows the running or last one to somebody with `access`.
+    pub(crate) fn to_status_json(&self, access: &FileAccess) -> Value {
         let content = self.content.lock();
         let started = content.started.as_ref();
         json!({
@@ -354,7 +354,7 @@ impl BuildRecord {
             "configuration": started.map(|known| &known.configuration),
             "platform": started.map(|known| &known.platform),
             "state": content.state.name(),
-            "reason": content.reason,
+            "reason": content.reason.as_ref().and_then(|reason| reason.message_for(access)),
             "startedAt": started.map(|known| &known.started_at),
             "durationMilliseconds": self.milliseconds(&content),
             "projectCount": content.project_count(),

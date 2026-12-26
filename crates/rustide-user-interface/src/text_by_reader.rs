@@ -2,6 +2,8 @@
 
 use std::path::PathBuf;
 
+use rustide_platform::PathDestination;
+
 use crate::FileAccess;
 
 /// A text for a person, with what an AI agent reads in its place when the text tells something that is kept from that agent.
@@ -23,6 +25,8 @@ enum Condition {
     Always,
     /// When it may not use each of these files.
     Unusable(Vec<PathBuf>),
+    /// When it may not use what is there, where a path was found to lead.
+    UnusablePlace(PathDestination),
 }
 
 impl TextByReader {
@@ -42,6 +46,14 @@ impl TextByReader {
     #[must_use]
     pub fn or_without(mut self, files: Vec<PathBuf>, other: impl Into<String>) -> Self {
         self.others.push((Condition::Unusable(files), other.into()));
+        self
+    }
+
+    /// Returns the text with `other` in its place for an agent that may not use what is at `destination`, where a path was found to lead, and to which nothing
+    /// that was added before applies. How the path is written does not count.
+    #[must_use]
+    pub(crate) fn or_without_place(mut self, destination: PathDestination, other: impl Into<String>) -> Self {
+        self.others.push((Condition::UnusablePlace(destination), other.into()));
         self
     }
 
@@ -75,6 +87,7 @@ impl TextByReader {
         let applies = |condition: &Condition| match condition {
             Condition::Always => true,
             Condition::Unusable(files) => files.iter().any(|file| access.check(file, None).is_err()),
+            Condition::UnusablePlace(destination) => access.check_destination(destination).is_err(),
         };
         self.others.iter().find(|(condition, _)| applies(condition)).map_or(&self.text, |(_, other)| other)
     }

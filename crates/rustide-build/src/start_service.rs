@@ -15,9 +15,9 @@ use rustide_commands::CommandOrigin;
 use rustide_debug_adapter::LaunchRequest;
 use rustide_host_protocol::StartTarget;
 use rustide_user_interface::{
-    CommandDispatcher, DebugProgress, DebugService, DebugServiceError, DebugStart, DebuggerStarter, DocumentEdits, DocumentEditsEvent, Evaluations,
-    PlaceStarter, RegistrationError, RunPlace, SettingsRegistry, SolutionBuilds, SolutionService, StateRegistry, StatusMessage, refresh_main_window_overlays,
-    register_place_starter,
+    CommandDispatcher, DebugProgress, DebugService, DebugServiceError, DebugStart, DebuggerStarter, DocumentEdits, DocumentEditsEvent, Evaluations, FileAccess,
+    FileSentences, PlaceStarter, RegistrationError, RunPlace, SettingsRegistry, SolutionBuilds, SolutionService, StateRegistry, StatusMessage,
+    refresh_main_window_overlays, register_place_starter,
 };
 use rustide_workspace::{EvaluationWork, LateEnvironment, ProjectState};
 use serde_json::{Value, json};
@@ -208,14 +208,14 @@ impl StartService {
 
     /// Goes on with the start `number` of a restart after the files were saved, as `saved` says: ends the program of the start `debugged_number`, unless it has
     /// ended by itself, and builds. When a file was not saved, the program is left as it is (DEBUGRUN-124).
-    fn restart_saved(&mut self, number: u64, debugged_number: u64, saved: Result<(), String>, context: &mut Context<'_, Self>) {
+    fn restart_saved(&mut self, number: u64, debugged_number: u64, saved: Result<(), FileSentences>, context: &mut Context<'_, Self>) {
         // The solution may have been closed meanwhile.
         let Some(item) = self.starts.iter().find(|start| start.number == number && start.state == StartState::Saving).map(|start| start.item.clone()) else {
             return;
         };
         let built = saved
-            .map_err(|reason| format!("not every file was saved: {}", reason.trim_end_matches('.')))
-            .and_then(|()| self.end_and_build(&item, debugged_number, context).map_err(|reason| reason.trim_end_matches('.').to_owned()));
+            .map_err(|reason| reason.within("not every file was saved: ", "."))
+            .and_then(|()| self.end_and_build(&item, debugged_number, context).map_err(FileSentences::from));
         match built {
             Ok(build_number) => {
                 if let Some(start) = self.starts.iter_mut().find(|start| start.number == number) {
@@ -224,7 +224,7 @@ impl StartService {
                 }
                 Self::tell(context);
             }
-            Err(cause) => self.give_up(number, format!("{} was not started again: {cause}.", item.name), context),
+            Err(cause) => self.give_up(number, cause.within(&format!("{} was not started again: ", item.name), "."), context),
         }
     }
 
@@ -325,7 +325,7 @@ impl StartService {
             Some((BuildState::Cancelled, _)) => self.refuse(number, "the build was cancelled", context),
             // The status bar names the file that could not be saved here too (BUILD-021).
             Some((BuildState::NotStarted, Some(reason))) => {
-                self.refuse(number, &format!("the build did not start: {}", reason.trim_end_matches('.')), context);
+                self.refuse_because(number, reason.within("the build did not start: ", "."), context);
             }
             Some((BuildState::NotStarted, None)) | None => self.refuse(number, "the build did not start", context),
         }
@@ -349,15 +349,21 @@ impl StartService {
 
     /// Gives up the start `number`, whose program is not started because of `cause`, and says so in the status bar (STARTBAR-022).
     fn refuse(&mut self, number: u64, cause: &str, context: &mut Context<'_, Self>) {
+        self.refuse_because(number, cause.to_owned().into(), context);
+    }
+
+    /// Does what [`Self::refuse`] does for a `cause` that can name files.
+    fn refuse_because(&mut self, number: u64, cause: FileSentences, context: &mut Context<'_, Self>) {
         let Some(start) = self.starts.iter().find(|start| start.number == number) else { return };
-        let reason = format!("{} was not started, because {cause}.", start.item.name);
+        let reason = cause.within(&format!("{} was not started, because ", start.item.name), ".");
         self.give_up(number, reason, context);
     }
 
     /// Gives up the start `number` for `reason`, which the status bar says.
-    fn give_up(&mut self, number: u64, reason: String, context: &mut Context<'_, Self>) {
+    fn give_up(&mut self, number: u64, reason: impl Into<FileSentences>, context: &mut Context<'_, Self>) {
+        let reason = reason.into();
         let Some(start) = self.starts.iter_mut().find(|start| start.number == number) else { return };
-        StatusMessage::set(context, reason.clone());
+        StatusMessage::set_about_files(context, reason.clone());
         start.state = StartState::NotStarted { reason };
         Self::tell(context);
     }
@@ -508,11 +514,11 @@ impl StartService {
         Self::tell(context);
     }
 
-    /// Returns the state `debug.starts` (STARTBAR-043).
-    fn state(&self) -> Value {
+    /// Returns the state `debug.starts` for somebody with `access` (STARTBAR-043).
+    fn state(&self, access: &FileAccess) -> Value {
         json!({
             "isStarting": self.is_starting(),
-            "starts": self.starts.iter().map(StartRecord::to_json).collect::<Vec<Value>>(),
+            "starts": self.starts.iter().map(|start| start.to_json(access)).collect::<Vec<Value>>(),
         })
     }
 }
@@ -541,7 +547,7 @@ enum StartState {
     /// The program was not started.
     NotStarted {
         /// Why, as a sentence.
-        reason: String,
+        reason: FileSentences,
     },
 }
 
@@ -606,13 +612,13 @@ impl StartRecord {
         is_with_debugger && matches!(self.state, StartState::Starting | StartState::Running { .. })
     }
 
-    /// Returns the start as the state `debug.starts` lists it.
-    fn to_json(&self) -> Value {
+    /// Returns the start as the state `debug.starts` lists it for somebody with `access`.
+    fn to_json(&self, access: &FileAccess) -> Value {
         let (reason, process_id, exit_code) = match &self.state {
             StartState::Saving | StartState::Building | StartState::Starting => (None, None, None),
             StartState::Running { process_id } => (None, *process_id, None),
             StartState::Ended { process_id, exit_code } => (None, *process_id, *exit_code),
-            StartState::NotStarted { reason } => (Some(reason.as_str()), None, None),
+            StartState::NotStarted { reason } => (reason.message_for(access), None, None),
         };
         let mut start = json!({
             "number": self.number,
@@ -735,7 +741,7 @@ pub(crate) fn register_starts(
         app,
         "debug.starts",
         "Whether a start still waits for its build or for its program to start; and the last 20 starts of the startup project, the newest first, each with its number, the project's path and name, whether it runs with the debugger, the number of its build, which is null while there is none yet, its state (saving, building, starting, running, ended or notStarted), the reason when it was not started, the process id of what was started, and the exit code when it has ended and the code is known.",
-        Rc::new(move |reader_app| service.read(reader_app).state()),
+        Rc::new(move |reader_app| service.read(reader_app).state(&FileAccess::now(reader_app))),
     )
     .map_err(|id| RegistrationError::DuplicateState { id })
 }

@@ -8,9 +8,9 @@ use parking_lot::Mutex;
 use rustide_commands::{Command, CommandError, CommandOrigin};
 use rustide_host_protocol::{BuildSolutionRequest, RequestId, RestoreChoice};
 use rustide_user_interface::{
-    AgentPermissions, CommandDispatcher, CommandEnablement, DebugService, DockingService, DocumentWell, Evaluations, ExitWork, GroupPlace, OutputService,
-    RUN_PROGRAMS, RegistrationError, SavePurpose, SettingsRegistry, SolutionBuildEvent, SolutionBuilds, SolutionService, StatePart, StateRegistry,
-    StatusBarGroup, StatusBarItem, StatusBarSide, StatusMessage, TaskbarButton, WindowActivation, drop_in_background, register_exit_work,
+    AgentPermissions, CommandDispatcher, CommandEnablement, DebugService, DockingService, DocumentWell, Evaluations, ExitWork, FileAccess, FileSentences,
+    GroupPlace, OutputService, RUN_PROGRAMS, RegistrationError, SavePurpose, SettingsRegistry, SolutionBuildEvent, SolutionBuilds, SolutionService, StatePart,
+    StateRegistry, StatusBarGroup, StatusBarItem, StatusBarSide, StatusMessage, TaskbarButton, WindowActivation, drop_in_background, register_exit_work,
     register_status_bar_group, save_changed_documents_before_work,
 };
 use rustide_workspace::{EvaluationClearance, EvaluationWork, OutputText};
@@ -273,7 +273,7 @@ impl BuildService {
             app,
             "build.status",
             "Whether a build runs; the running or last build with its number, kind, scope, configuration, platform, state (running, cancelling, succeeded, failed, cancelled, or notStarted with the reason), start, duration, the numbers of its projects by result, of errors and of warnings, and the project started last; and the last 20 builds that ended, the newest first.",
-            Rc::new(move |reader_app| shown.read(reader_app).status()),
+            Rc::new(move |reader_app| shown.read(reader_app).status(&FileAccess::now(reader_app))),
         )?;
         let listed = service.clone();
         StateRegistry::register_long(
@@ -341,7 +341,7 @@ impl BuildService {
     }
 
     /// Returns the state of the build `number`, and why it could not begin if so, while that is the running or last build or one of those kept before it.
-    pub(crate) fn state_of(&self, number: u64) -> Option<(BuildState, Option<String>)> {
+    pub(crate) fn state_of(&self, number: u64) -> Option<(BuildState, Option<FileSentences>)> {
         let current = self.current.as_ref().map(|build| &build.record);
         current.into_iter().chain(&self.earlier).find(|record| record.number() == number).map(|record| (record.state(), record.reason()))
     }
@@ -359,14 +359,14 @@ impl BuildService {
     /// Starts saving the changed files before a build (BUILD-020), and asks first when another program has changed one of them. The task ends with the one on
     /// whose behalf the build goes on, which is the agent that has answered a person's question (BUILD-074), or with why not all of them were saved
     /// (BUILD-021).
-    pub(crate) fn save_files(&mut self, context: &mut Context<'_, Self>) -> Task<Result<CommandOrigin, String>> {
+    pub(crate) fn save_files(&mut self, context: &mut Context<'_, Self>) -> Task<Result<CommandOrigin, FileSentences>> {
         save_changed_documents_before_work(&self.documents, SavePurpose::before(check_may_run_programs), context)
     }
 
     /// Starts to build the solution once the files are saved, which `save` starts, and returns the number of the build.
     fn build_after(
         &mut self,
-        save: impl FnOnce(&mut Self, &mut Context<'_, Self>) -> Task<Result<CommandOrigin, String>>,
+        save: impl FnOnce(&mut Self, &mut Context<'_, Self>) -> Task<Result<CommandOrigin, FileSentences>>,
         context: &mut Context<'_, Self>,
     ) -> Result<u64, String> {
         self.check_may_build(context)?;
@@ -401,20 +401,27 @@ impl BuildService {
     /// Goes on with the build of `record` after the changed files were saved, on behalf of the one that `saved` names, unless it was cancelled meanwhile. When
     /// one could not be saved, the build does not start, and what is shown of the last one stays (BUILD-021). The same holds when that one may not build any
     /// more, which is asked right before the process starts (MCPOPTIONS-066).
-    fn begin(&mut self, record: &Arc<BuildRecord>, request: BuildSolutionRequest, saved: Result<CommandOrigin, String>, context: &mut Context<'_, Self>) {
+    fn begin(
+        &mut self,
+        record: &Arc<BuildRecord>,
+        request: BuildSolutionRequest,
+        saved: Result<CommandOrigin, FileSentences>,
+        context: &mut Context<'_, Self>,
+    ) {
         if record.state() != BuildState::Waiting {
             return;
         }
         let Some(build) = self.current.as_mut().filter(|build| build.record.number() == record.number()) else { return };
         // What was saved for the build is part of what a person builds, and is accepted by that.
+        let saved = saved.inspect_err(|reason| SolutionBuilds::note_not_started(context, record.number(), reason.clone()));
         let cleared = saved.and_then(|origin| {
             SolutionBuilds::go_on_for(context, record.number(), origin);
-            Evaluations::clear_for(context, origin, EvaluationWork::Build).map(|clearance| (clearance, origin))
+            Evaluations::clear_for(context, origin, EvaluationWork::Build).map(|clearance| (clearance, origin)).map_err(FileSentences::from)
         });
         let (clearance, origin) = match cleared {
             Ok(allowed) => allowed,
             Err(reason) => {
-                StatusMessage::set(context, reason.clone());
+                StatusMessage::set_about_files(context, reason.clone());
                 record.refuse(reason);
                 self.show_status(false, context);
                 return;
@@ -627,13 +634,13 @@ impl BuildService {
         }
     }
 
-    /// Returns the state `build.status` (BUILD-070).
-    fn status(&self) -> Value {
+    /// Returns the state `build.status` for somebody with `access` (BUILD-070).
+    fn status(&self, access: &FileAccess) -> Value {
         let current = self.current.as_ref().map(|build| &build.record);
         let recent: Vec<Value> = current.into_iter().chain(&self.earlier).filter_map(|record| record.to_summary_json()).take(RECENT_BUILD_COUNT).collect();
         json!({
             "isRunning": current.is_some_and(|record| record.state().is_running()),
-            "current": current.map(|record| record.to_status_json()),
+            "current": current.map(|record| record.to_status_json(access)),
             "recent": recent,
         })
     }

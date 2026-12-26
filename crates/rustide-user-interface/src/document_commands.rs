@@ -12,16 +12,17 @@ use rustide_commands::{Command, CommandArguments, CommandError, CommandId, Comma
 use rustide_platform::{PathDestination, plain_path, plain_path_on_disk};
 
 use crate::{
-    CommandDispatcher, CommandHandler, DocumentEntry, DocumentError, DocumentFocus, DocumentWell, ExitWork, FileAccess, MaybeStartingCommandHandler,
-    NavigationService, PathDialog, StateRegistry, StatusMessage, TabLayout,
-    changed_files::{changed_files, save_changed_files, save_changed_files_only, show_saved},
+    CommandDispatcher, CommandHandler, DocumentEntry, DocumentError, DocumentFocus, DocumentWell, ExitWork, FileAccess, FileSentences,
+    MaybeStartingCommandHandler, NavigationService, PathDialog, StateRegistry, StatusMessage, TabLayout,
+    changed_files::{changed_files, save_changed_files_by_file, show_saved},
     document_editors::{editor_for, open_document, set_main_document_well},
+    failed_save::FailedSave,
     options_window::OptionsWindow,
     register_exit_work,
     save_service::{SaveService, changed_documents},
     saving_as::register_save_as,
     saving_before_closing::{close_or_ask, register_saving_questions},
-    saving_documents::{SaveProblem, SavePurpose, save_documents},
+    saving_documents::{FailedSaving, SavePurpose, save_documents_by_file},
 };
 
 /// File > Open > File... (Ctrl+O): opens a file in the editor registered for it.
@@ -155,7 +156,7 @@ fn register_save_commands(app: &mut App, documents: &Entity<DocumentWell>) -> Re
             let read_service = save_service.read(handler_app);
             (read_service.documents_to_save(handler_app), read_service.selected_changed_file_paths(handler_app))
         };
-        let extra = save_changed_files_only(handler_app, &scope);
+        let extra = save_changed_files_by_file(handler_app, Some(&scope));
         let number = SaveService::number_for_agent(&save_service, !entries.is_empty() || !extra.is_empty(), handler_app);
         start_saving_with(entries, &scope, extra, handler_app).map(|()| number)
     });
@@ -170,7 +171,7 @@ fn register_save_commands(app: &mut App, documents: &Entity<DocumentWell>) -> Re
     let save_all: MaybeStartingCommandHandler = Rc::new(move |_, handler_app| {
         let entries = changed_documents(&save_all_documents, handler_app);
         let files = changed_files(handler_app);
-        let extra = save_changed_files(handler_app);
+        let extra = save_changed_files_by_file(handler_app, None);
         let number = SaveService::number_for_agent(&service, !entries.is_empty() || !extra.is_empty(), handler_app);
         start_saving_with(entries, &files, extra, handler_app).map(|()| number)
     });
@@ -392,14 +393,16 @@ fn prompt_and_open(documents: &Entity<DocumentWell>, app: &mut App) -> Result<()
 /// user needs what `purpose` says too. After Cancel the task ends with which files were not saved (OUTSIDE-041).
 pub fn save_changed_documents(documents: &Entity<DocumentWell>, purpose: SavePurpose, app: &mut App) -> Task<Result<(), String>> {
     let saving = save_changed_documents_before_work(documents, purpose, app);
-    app.spawn(async move |_| saving.await.map(drop))
+    app.spawn(async move |_| saving.await.map(drop).map_err(|reason| reason.message().unwrap_or_default()))
 }
 
 /// Starts saving as [`save_changed_documents`] does, for a feature that does something afterwards that an agent may not simply do, such as starting a program.
 /// The task ends with the one on whose behalf that goes on: whoever wanted it, or the agent that answered a question of a person about the saving (BUILD-074).
-pub fn save_changed_documents_before_work(documents: &Entity<DocumentWell>, purpose: SavePurpose, app: &mut App) -> Task<Result<CommandOrigin, String>> {
+/// Otherwise it ends with why something was not saved, which tells each reader only what they may know. The feature shows it with
+/// [`StatusMessage::set_about_files`] and its states with [`FileSentences::message_for`] (FILECMD-053).
+pub fn save_changed_documents_before_work(documents: &Entity<DocumentWell>, purpose: SavePurpose, app: &mut App) -> Task<Result<CommandOrigin, FileSentences>> {
     let entries = changed_documents(documents, app).into_iter().filter(DocumentEntry::is_file_document).collect();
-    let extra = save_changed_files(app);
+    let extra = save_changed_files_by_file(app, None);
     save_entries_and_files(entries, purpose, extra, app)
 }
 
@@ -424,7 +427,7 @@ pub fn save_document(path: &Path, app: &mut App) -> Result<Option<u64>, String> 
 ///
 /// Returns which of the documents and files the agent that runs the command may not save, and why: each once, the files by their names (MCPOPTIONS-054,
 /// BUILDCONFIG-054). The others are saved all the same.
-fn start_saving_with(entries: Vec<DocumentEntry>, files: &[PathBuf], extra: Vec<Task<Result<(), String>>>, app: &mut App) -> Result<(), String> {
+fn start_saving_with(entries: Vec<DocumentEntry>, files: &[PathBuf], extra: Vec<Task<Result<(), Vec<FailedSave>>>>, app: &mut App) -> Result<(), String> {
     let access = FileAccess::now(app);
     let mut refused: Vec<String> =
         entries.iter().filter_map(|entry| entry.check_access(app).err().map(|refusal| save_failure_message(entry.full_name(app), &refusal))).collect();
@@ -445,40 +448,48 @@ fn start_saving_with(entries: Vec<DocumentEntry>, files: &[PathBuf], extra: Vec<
 fn save_entries_and_files(
     entries: Vec<DocumentEntry>,
     purpose: SavePurpose,
-    extra: Vec<Task<Result<(), String>>>,
+    extra: Vec<Task<Result<(), Vec<FailedSave>>>>,
     app: &mut App,
-) -> Task<Result<CommandOrigin, String>> {
+) -> Task<Result<CommandOrigin, FileSentences>> {
     let origin = CommandDispatcher::origin(app);
     if entries.is_empty() && extra.is_empty() {
         return Task::ready(Ok(origin));
     }
     let has_files = !extra.is_empty();
-    let saving = save_documents(entries.clone(), purpose, app);
+    let is_waited_for = purpose.is_waited_for();
+    let saving = save_documents_by_file(entries.clone(), purpose, app);
     app.spawn(async move |task_app| {
         let saved = saving.await;
         let mut failures = Vec::new();
         for task in extra {
-            if let Err(error) = task.await {
-                failures.push(error);
+            if let Err(mut failed) = task.await {
+                failures.append(&mut failed);
             }
         }
         let is_any_saved = has_files || saved.as_ref().is_ok_and(|documents| documents.is_any_saved);
         let responsible = saved.as_ref().map_or(origin, |documents| documents.origin);
         let cancelled = match saved {
             Ok(_) => None,
-            Err(SaveProblem::Cancelled(message)) => Some(message),
-            Err(SaveProblem::Failed(message)) => {
-                failures.insert(0, message);
+            Err(FailedSaving::Cancelled(failure)) => Some(failure),
+            Err(FailedSaving::Failed(mut failed)) => {
+                failed.append(&mut failures);
+                failures = failed;
                 None
             }
         };
         if !failures.is_empty() {
-            let message = failures.join("; ");
-            task_app.update(|status_app| show_failed_saves(message.clone(), &entries, (origin, has_files), status_app));
-            return Err(message);
+            if !is_waited_for {
+                let message = FailedSave::join(&failures);
+                task_app.update(|status_app| show_failed_saves(message, &entries, (origin, has_files), status_app));
+            }
+            let reason = FailedSave::into_sentences(failures, task_app).await;
+            if is_waited_for {
+                task_app.update(|status_app| StatusMessage::set_about_files(status_app, reason.clone()));
+            }
+            return Err(reason);
         }
-        if let Some(message) = cancelled {
-            return Err(message);
+        if let Some(failure) = cancelled {
+            return Err(FailedSave::into_sentences(vec![failure], task_app).await);
         }
         if is_any_saved {
             task_app.update(show_saved);

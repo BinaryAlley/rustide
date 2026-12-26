@@ -8,7 +8,7 @@ use std::{
 use gpui::{App, Global, SharedString};
 use rustide_commands::{CommandId, Guarded, ReadingNeeds};
 
-use crate::{AgentPermissions, DebugService, FileAccess, TextByReader, file_sentences::FileSentences, lost_documents::LostDocuments};
+use crate::{AgentPermissions, DebugService, FileAccess, FileSentences, TextByReader, lost_documents::LostDocuments};
 
 /// The most messages that are kept for those who may not read the one that shows. Of more, the oldest but the one that everybody may read is forgotten.
 const EARLIER_LIMIT: usize = 16;
@@ -130,10 +130,11 @@ impl StatusMessage {
     }
 
     /// Shows `sentences`, or nothing when there are none. An agent reads only those about files that it may use, and the message before them when it may read
-    /// none (RECOVER-061).
-    pub(crate) fn set_about_files(app: &mut App, sentences: FileSentences) {
+    /// none (RECOVER-061). Of files that could not be saved it reads that there are others (FILECMD-053).
+    pub fn set_about_files(app: &mut App, sentences: FileSentences) {
         if let Some(text) = sentences.message() {
-            Self::show(app, Guarded::open(Message { files: NamedFiles::Sentences(sentences), ..Message::about(text, None) }));
+            let files = if sentences.is_for_everybody() { NamedFiles::None } else { NamedFiles::Sentences(sentences) };
+            Self::show(app, Guarded::open(Message { files, ..Message::about(text, None) }));
         }
     }
 

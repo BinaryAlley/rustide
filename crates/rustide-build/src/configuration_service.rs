@@ -19,8 +19,8 @@ use rustide_user_interface::{
     ActiveTheme, AgentPermissions, ChangedFileLister, ChangedFileSaver, ChangedFilesHook, ColumnSorting, CommandDispatcher, CommandEnablement, CommandHandler,
     DELETE_FILES, DebugService, DialogError, FileAccess, GroupPlace, ModalDialog, OPEN_SOLUTIONS, OpenSolutionSaves, Question, QuestionAnswer, QuestionItem,
     QuestionKind, QuestionService, RegistrationError, SolutionEvent, SolutionService, SortValue, StatePart, StateRegistry, StatusMessage, ToolbarButton,
-    ToolbarButtonBounds, ToolbarDropDownBox, ToolbarGroup, ToolbarItem, follow_changed_files, main_document_well, note_after_saving, register_changed_files,
-    register_toolbar_group,
+    ToolbarButtonBounds, ToolbarDropDownBox, ToolbarGroup, ToolbarItem, follow_changed_files, main_document_well, note_after_saving, note_failed_save,
+    register_changed_files, register_toolbar_group,
 };
 use rustide_workspace::{
     ProjectConfigurations, ProjectState, RememberedConfiguration, RememberedConfigurationsFile, SolutionEntry, SolutionFile, SolutionSession, TextFile,
@@ -1443,6 +1443,9 @@ impl ConfigurationService {
                         for (path, note) in outcome.notes {
                             note_after_saving(update_context, path, note);
                         }
+                        for (path, message) in &outcome.failures {
+                            note_failed_save(update_context, path.clone(), message.clone());
+                        }
                         this.follow_save(outcome.written, update_context);
                         update_context.notify();
                     })
@@ -1450,7 +1453,8 @@ impl ConfigurationService {
                 {
                     tracing::debug!("a configuration save ended after the configuration service was gone");
                 }
-                if outcome.failures.is_empty() { Ok(()) } else { Err(outcome.failures.join("; ")) }
+                let messages: Vec<String> = outcome.failures.into_iter().map(|(_, message)| message).collect();
+                if messages.is_empty() { Ok(()) } else { Err(messages.join("; ")) }
             }))
         })
     }
@@ -1934,7 +1938,7 @@ struct SavedFiles {
     /// The files that hold the model's changes now.
     written: Vec<PathBuf>,
     /// For each file that does not, the message that names it and says why.
-    failures: Vec<String>,
+    failures: Vec<(PathBuf, String)>,
     /// What there is to say about a file that was written, each with its path (BUILDCONFIG-055).
     notes: Vec<(PathBuf, String)>,
 }
@@ -1944,7 +1948,7 @@ impl SavedFiles {
     fn record(&mut self, path: &Path, result: Result<(), String>) {
         match result {
             Ok(()) => self.written.push(path.to_path_buf()),
-            Err(failure) => self.failures.push(failure),
+            Err(failure) => self.failures.push((path.to_path_buf(), failure)),
         }
     }
 }

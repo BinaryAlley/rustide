@@ -106,6 +106,7 @@ mod exit_work;
 mod exiting;
 mod expression_list;
 mod expression_target;
+mod failed_save;
 mod file_access;
 mod file_searches;
 mod file_sentences;
@@ -221,6 +222,7 @@ mod question_row_text;
 mod question_service;
 mod quiet_moment;
 mod reading_turns;
+mod recent_solution_places;
 mod recent_solutions;
 mod recovered_text;
 mod recovering_documents;
@@ -391,7 +393,7 @@ pub use caret_keys::{TextKey, VisibleRows, text_key};
 pub use cell_tone::CellTone;
 pub use change_marks::{ChangeMarkKind, ChangeMarkProvider, ChangeMarks, ChangeMarksReading, LineChange, MAXIMUM_CHANGE_MARK_BYTES, line_changes};
 pub use changed_files::{
-    ChangedFileLister, ChangedFileSaver, ChangedFilesHook, changed_files, note_after_saving, register_changed_files, save_changed_files_only,
+    ChangedFileLister, ChangedFileSaver, ChangedFilesHook, changed_files, note_after_saving, note_failed_save, register_changed_files, save_changed_files_only,
 };
 pub use changed_on_disk::follow_changed_files;
 pub use check_box::{check_box, mixed_check_box, outlined_check_box, radio_button};
@@ -476,6 +478,7 @@ pub use expression_list::ExpressionList;
 pub use expression_target::{EXPRESSIONS_LABEL, Expression, ExpressionTarget};
 pub use file_access::{FileAccess, GIT_FOLDER_REFUSAL, OUTSIDE_PROJECT, OUTSIDE_REFUSAL};
 pub use file_searches::{FileSearchEnd, FileSearchFollower, FileSearchOutcome, FileSearches};
+pub use file_sentences::FileSentences;
 pub use files_in_change::{FileHold, FilesInChange};
 pub use floating_drag::FloatingMove;
 pub use floating_host::FloatingHost;

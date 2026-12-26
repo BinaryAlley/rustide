@@ -5,6 +5,8 @@ use std::{mem, path::PathBuf, sync::Arc};
 use gpui::{App, AppContext as _, Entity, EventEmitter, Global};
 use rustide_commands::CommandOrigin;
 
+use crate::FileSentences;
+
 /// The application's record of what features tell each other about builds.
 struct MainSolutionBuilds(Entity<SolutionBuilds>);
 
@@ -51,6 +53,9 @@ pub enum SolutionBuildEvent {
 /// - **On whose behalf a build goes on.** An agent can answer a question that Rustide asks during the build of a person, and then the build goes on for that
 ///   agent. The feature that builds says so with [`Self::go_on_for`], for every build, before it asks for the clearance of the build. A feature that starts
 ///   programs after a build asks [`Self::origin_of`] and goes on for that one, so that the answer never lends an agent the rights of a person (BUILD-074).
+/// - **A build that did not start.** When a file could not be saved, the feature that builds says why with [`Self::note_not_started`] before it reports the end
+///   of that build. A feature for which the build was a step shows that with [`Self::reason_not_started`], which tells each reader only of the files that they
+///   may use (FILECMD-053).
 #[derive(Debug, Default)]
 pub struct SolutionBuilds {
     /// Whether a build that is started now is a step of something else.
@@ -59,6 +64,8 @@ pub struct SolutionBuilds {
     running: Option<u64>,
     /// The build that was the last one to go on after its files were saved, and on whose behalf it did.
     origin: Option<(u64, CommandOrigin)>,
+    /// The last build that did not start, and why.
+    not_started: Option<(u64, FileSentences)>,
     /// Who holds builds off, each with the reason, in the order in which they began to.
     holds: Vec<(&'static str, &'static str)>,
 }
@@ -99,6 +106,17 @@ impl SolutionBuilds {
     pub fn origin_of(app: &App, number: u64) -> Option<CommandOrigin> {
         let (known, origin) = app.try_global::<MainSolutionBuilds>()?.0.read(app).origin?;
         (known == number).then_some(origin)
+    }
+
+    /// Notes that the build `number` does not start because of `reason`, which says which files could not be saved. Only the feature that builds calls this.
+    pub fn note_not_started(app: &mut App, number: u64, reason: FileSentences) {
+        Self::global(app).update(app, |builds, _| builds.not_started = Some((number, reason)));
+    }
+
+    /// Returns why the build `number` did not start, or `None` when nobody has said so, or when a later build did not start either.
+    pub fn reason_not_started(app: &App, number: u64) -> Option<FileSentences> {
+        let (known, reason) = app.try_global::<MainSolutionBuilds>()?.0.read(app).not_started.as_ref()?;
+        (*known == number).then(|| reason.clone())
     }
 
     /// Returns whether a build of the open solution runs now.

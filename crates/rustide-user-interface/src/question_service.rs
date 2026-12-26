@@ -7,8 +7,8 @@ use rustide_commands::{AgentPermission, CommandArguments, CommandOrigin, Reading
 use serde_json::{Value, json};
 
 use crate::{
-    AgentConnections, AgentPermissions, CommandDispatcher, ExitProgress, PreparedQuestion, Question, QuestionAnswer, QuestionError, QuestionId, QuestionKind,
-    StatePart,
+    AgentConnections, AgentPermissions, CommandDispatcher, ExitProgress, FileAccess, PreparedQuestion, Question, QuestionAnswer, QuestionError, QuestionId,
+    QuestionKind, StatePart, TextByReader,
     asked_question::AskedQuestion,
     exiting::{exit_progress, watch_system_exit},
     open_comparison::{ComparedLines, OpenComparison},
@@ -160,6 +160,8 @@ struct OpenQuestion {
     comparison: Option<OpenComparison>,
     /// What an agent needs to read its text.
     text_needs: ReadingNeeds,
+    /// Its text as each reader is told it, when that is not the same for everybody.
+    text_by_reader: Option<TextByReader>,
 }
 
 impl fmt::Debug for QuestionService {
@@ -239,7 +241,7 @@ impl QuestionService {
     ///
     /// Returns what [`Self::ask`] returns.
     pub(crate) fn ask_prepared(app: &mut App, prepared: PreparedQuestion) -> Result<QuestionId, QuestionError> {
-        let PreparedQuestion { question, answered, check, comparison, text_needs } = prepared;
+        let PreparedQuestion { question, answered, check, comparison, text_needs, text_by_reader } = prepared;
         let is_abandoned = AgentConnections::has_ended(app, question.origin);
         // Without this, the feature would get no answer when the operating system ends Rustide.
         watch_system_exit(app);
@@ -268,7 +270,7 @@ impl QuestionService {
             let comparison = comparison.map(|versions| OpenComparison::new(versions, app));
             let opening = app.default_global::<Self>();
             opening.is_window_waiting = is_window_waiting;
-            opening.open = Some(OpenQuestion { asked: Rc::new(asked), answered, check, comparison, text_needs });
+            opening.open = Some(OpenQuestion { asked: Rc::new(asked), answered, check, comparison, text_needs, text_by_reader });
             if is_window_waiting {
                 QuietMoment::want(app);
             }
@@ -482,14 +484,21 @@ impl QuestionService {
             |question| {
                 let comparison = Self::comparison(app).map_or(Value::Null, |open| open.to_json(part, app));
                 let mut told = question.to_json(part, &comparison, is_on, app);
-                if let Err(withheld) = Self::check_text(app)
-                    && let Some(text) = told.get_mut("question")
-                {
-                    *text = withheld.into();
+                if let Some(text) = told.get_mut("question") {
+                    if let Err(withheld) = Self::check_text(app) {
+                        *text = withheld.into();
+                    } else if let Some(by_reader) = Self::text_by_reader(app) {
+                        *text = by_reader.for_reader(&FileAccess::now(app)).into();
+                    }
                 }
                 told
             },
         )
+    }
+
+    /// Returns the text of the open question for each reader, when that is not the same for everybody.
+    fn text_by_reader(app: &App) -> Option<&TextByReader> {
+        app.try_global::<Self>()?.open.as_ref()?.text_by_reader.as_ref()
     }
 
     /// Checks whether whoever reads right now may have the text of the open question.

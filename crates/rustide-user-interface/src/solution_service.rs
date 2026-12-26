@@ -20,9 +20,12 @@ use rustide_workspace::{
 
 use crate::{
     AgentFolders, AgentPermissions, CommandDispatcher, DebugService, ErrorListService, Evaluations, FileAccess, FolderPlace, LanguageHost, LanguageKnowledge,
-    NavigationService, OpenSolutionSaves, OutputService, RecentSolutions, SolutionBuilds, SolutionDocuments, SolutionState, StatusMessage, UnfinishedSaves,
-    check_no_program_is_debugged, drop_in_background, workspace_load::WorkspaceLoad,
+    NavigationService, OpenSolutionSaves, OutputService, RecentSolutions, SolutionBuilds, SolutionDocuments, SolutionState, StatusMessage, TextByReader,
+    UnfinishedSaves, check_no_program_is_debugged, drop_in_background, recent_solution_places::RecentSolutionPlaces, workspace_load::WorkspaceLoad,
 };
+
+/// What an agent reads in place of why a solution that it is not told of cannot be loaded (RECENTSLN-013).
+const NOT_LOADED: &str = "The solution could not be loaded.";
 
 /// Why a project cannot be read without a language host.
 const NO_HOST: &str = "There is no language host that could read the project.";
@@ -87,7 +90,9 @@ pub struct SolutionService {
     /// (BUILDCONFIG-021).
     is_load_outdated: bool,
     /// What the status bar says about how the load ended, from the load's last event until the tree covers that event.
-    outcome: Option<SharedString>,
+    outcome: Option<TextByReader>,
+    /// The solution that was opened last, by which each reader is told how that ended, if its path is known.
+    opened_path: Option<PathBuf>,
     /// Why the solution that was opened last could not be loaded, until it closes.
     load_failure: Option<SharedString>,
     /// The task that applies the load's events.
@@ -141,6 +146,7 @@ impl SolutionService {
             load: None,
             is_load_outdated: false,
             outcome: None,
+            opened_path: None,
             load_failure: None,
             load_task: None,
             build_task: None,
@@ -309,7 +315,7 @@ impl SolutionService {
     /// That is known once the settings have been read.
     pub fn open_for_session(&mut self, path: PathBuf, context: &mut Context<'_, Self>) {
         let settings = AgentPermissions::follow_settings_file(context);
-        StatusMessage::set(context, opening_message(&path));
+        show_opening(&path, context);
         self.access_task = Some(context.spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
             settings.await;
             let opened = service.update(task_context, |this, update_context| {
@@ -339,7 +345,7 @@ impl SolutionService {
             self.start(path, clearance, origin, context);
             return;
         }
-        StatusMessage::set(context, opening_message(&path));
+        show_opening(&path, context);
         let (checked_path, looking) = (path.clone(), clearance.clone());
         let check = context.background_spawn(async move {
             access.check_on_disk(&checked_path)?;
@@ -368,9 +374,12 @@ impl SolutionService {
     /// solution, or another opening, gives it up.
     pub(crate) fn look_before_opening(&mut self, path: PathBuf, go_on: impl FnOnce(&mut App) + 'static, context: &mut Context<'_, Self>) {
         let (access, origin) = (FileAccess::now(context), CommandDispatcher::origin(context));
-        let message = opening_message(&path);
-        StatusMessage::set(context, message.clone());
-        let look = context.background_spawn(async move { check_can_open(&path, &access) });
+        let message = show_opening(&path, context);
+        let looked_at = path.clone();
+        let look = context.background_spawn(async move {
+            access.check_on_disk(&looked_at).map_err(NotOpened::Refused)?;
+            SolutionLoad::check(&looked_at).map_err(|error| NotOpened::NotLoaded(not_loaded_message(&error)))
+        });
         self.access_task = Some(context.spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
             let found = look.await;
             // One update, so that nobody who observes the service sees the old solution as the one that was wanted.
@@ -385,7 +394,11 @@ impl SolutionService {
                         StatusMessage::take_back(app, &message);
                         CommandDispatcher::run_for(app, origin, go_on);
                     }
-                    Err(reason) => StatusMessage::set(app, reason),
+                    Err(NotOpened::Refused(refusal)) => StatusMessage::set(app, refusal),
+                    Err(NotOpened::NotLoaded(reason)) => {
+                        let told = RecentSolutionPlaces::text_about(app, &path, reason, NOT_LOADED);
+                        StatusMessage::set_by_reader(app, told);
+                    }
                 }
             });
         }));
@@ -422,7 +435,8 @@ impl SolutionService {
         let path = if path.is_absolute() { path } else { path::absolute(&path).unwrap_or(path) };
         self.close(context);
         self.opener = opener;
-        StatusMessage::set(context, opening_message(&path));
+        self.opened_path = Some(path.clone());
+        show_opening(&path, context);
         self.unread_workspace = Some((path.clone(), clearance.clone()));
         let is_loading = LanguageHost::client(context).is_some();
         LanguageKnowledge::set_loading(context, is_loading);
@@ -507,6 +521,7 @@ impl SolutionService {
         self.load = None;
         self.is_load_outdated = false;
         self.outcome = None;
+        self.opened_path = None;
         self.load_failure = None;
         self.unread_workspace = None;
         self.configuration = None;
@@ -519,6 +534,7 @@ impl SolutionService {
         SolutionState::set_solution(context, None);
         let closed = self.session.take().map(|session| (session, self.tree.take()));
         StatusMessage::set(context, StatusMessage::READY);
+        RecentSolutions::follow_places(context);
         context.notify();
         if let Some(closed) = closed {
             drop_in_background(closed, context);
@@ -963,7 +979,8 @@ impl SolutionService {
             applied_count += 1;
             match event {
                 SolutionLoadEvent::SolutionRead(solution) => {
-                    StatusMessage::set(context, format!("Loading the projects of {}...", solution.name()));
+                    let loading = format!("Loading the projects of {}...", solution.name());
+                    StatusMessage::set_naming_files(context, loading, vec![solution.path().to_path_buf()], "Loading the projects of a solution...");
                     let folder = FolderPlace::with_followed_path(solution.folder(), solution.followed_folder().map(Path::to_path_buf));
                     AgentFolders::set_solution(context, Some(folder));
                     Evaluations::gate(context).set_projects(solution.project_paths());
@@ -988,10 +1005,10 @@ impl SolutionService {
                 SolutionLoadEvent::SaveRecovered { target, temporary_path, recovery } => {
                     self.take_in(RecoveredSave { target, temporary_path, recovery }, context);
                 }
-                SolutionLoadEvent::Finished => self.outcome = Some(StatusMessage::READY.into()),
+                SolutionLoadEvent::Finished => self.outcome = Some(TextByReader::new(StatusMessage::READY)),
                 SolutionLoadEvent::Failed(error) if self.is_load_outdated => {
                     tracing::warn!(%error, "the first reading of the projects failed after a later one had replaced it");
-                    self.outcome = Some(StatusMessage::READY.into());
+                    self.outcome = Some(TextByReader::new(StatusMessage::READY));
                 }
                 SolutionLoadEvent::Failed(error) => {
                     if self.unread_workspace.take().is_some() {
@@ -1000,9 +1017,12 @@ impl SolutionService {
                     if let Some(session) = &mut self.session {
                         session.fail_loading_projects(&error.to_string());
                     }
-                    let message = SharedString::from(not_loaded_message(&error));
-                    self.load_failure = Some(message.clone());
-                    self.outcome = Some(message);
+                    let message = not_loaded_message(&error);
+                    self.load_failure = Some(message.clone().into());
+                    self.outcome = Some(match &self.opened_path {
+                        Some(path) => RecentSolutionPlaces::text_about(context, path, message, NOT_LOADED),
+                        None => TextByReader::new(message),
+                    });
                 }
             }
         }
@@ -1049,7 +1069,8 @@ impl SolutionService {
             }));
         } else if let Some(outcome) = self.outcome.take() {
             self.load = None;
-            StatusMessage::set(context, outcome);
+            StatusMessage::set_by_reader(context, outcome);
+            RecentSolutions::follow_places(context);
             self.compare_files(context);
         }
     }
@@ -1097,6 +1118,23 @@ fn note_inputs(project: &Path, outcome: Option<&ProjectEvaluationOutcome>, app: 
     };
     Evaluations::gate(app).set_inputs(project, inputs.map(|files| files.iter().map(PathBuf::from).collect()));
     Evaluations::settle_notes(app);
+}
+
+/// Why a solution that was looked at is not opened.
+enum NotOpened {
+    /// Whoever wants it may not use it. The sentence tells nothing of the file.
+    Refused(String),
+    /// It cannot be loaded, for this reason, which names it.
+    NotLoaded(String),
+}
+
+/// Says in the status bar that the solution at `path` is opened, and returns what a person reads there. An agent reads the path only of a solution that it is
+/// told of (RECENTSLN-013).
+fn show_opening(path: &Path, app: &mut App) -> String {
+    let message = opening_message(path);
+    let told = RecentSolutionPlaces::text_about(app, path, message.clone(), "Opening a solution...");
+    StatusMessage::set_by_reader(app, told);
+    message
 }
 
 /// Returns what the status bar says while the solution at `path` is opened.

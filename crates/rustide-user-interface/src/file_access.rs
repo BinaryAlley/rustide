@@ -100,6 +100,15 @@ impl FileAccess {
         known.map(drop).ok_or_else(|| OUTSIDE_REFUSAL.to_owned())
     }
 
+    /// Checks whether somebody may be told of what a path was found to lead to, however the path itself is written (RECENTSLN-013).
+    ///
+    /// # Errors
+    ///
+    /// Returns why not, as the sentence that the agent gets that wants to use the file.
+    pub(crate) fn check_destination(&self, destination: &PathDestination) -> Result<(), String> {
+        self.limits.as_ref().map_or(Ok(()), |limits| limits.check_followed(destination))
+    }
+
     /// Checks that the file at `path` is in no folder that is closed to agents, without asking the disk. `destination` is where the path was found to lead, if
     /// somebody looked. A document that the user has open is no secret from an agent wherever else its file lies (MCPOPTIONS-059), so this alone decides
     /// whether the agent may take its text.

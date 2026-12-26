@@ -15,12 +15,11 @@ use rustide_workspace::{LeftCopyId, RecoveryError};
 use serde_json::{Value, json};
 
 use crate::{
-    ColumnList, DocumentWell, ExitProgress, FileAccess, ListRows as _, ModalDialog, SettingsRegistry, SolutionService, StatusMessage, UnsavedWork,
-    WindowActivation,
+    ColumnList, DocumentWell, ExitProgress, FileAccess, FileSentences, ListRows as _, ModalDialog, SettingsRegistry, SolutionService, StatusMessage,
+    UnsavedWork, WindowActivation,
     closing_solution::open_solution_beside_documents,
     copies_on_disk::{FoundCopies, find_copies, list_copies},
     exit_progress,
-    file_sentences::FileSentences,
     offered_copy::{CopyRemark, OfferedCopy},
     recovering_documents::{OldCopy, read_copies, recover_document},
     recovery_choice::{RecoveryChoice, RecoveryRows},

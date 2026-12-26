@@ -17,8 +17,8 @@ use serde_json::{Value, json};
 
 use crate::{
     CommandDispatcher, ExitWork, FileAccess, Question, QuestionAnswer, QuestionKind, QuestionService, Setting, SettingsRegistry, SolutionService,
-    StateRegistry, StatusMessage, closing_solution::open_solution_at, listed_item_count::ListedItemCount, register_exit_work, register_submenu_rows,
-    shorten_in_middle,
+    StateRegistry, StatusMessage, closing_solution::open_solution_at, file_access::WITHHELD_TEXT, listed_item_count::ListedItemCount,
+    prepared_question::PreparedQuestion, recent_solution_places::RecentSolutionPlaces, register_exit_work, register_submenu_rows, shorten_in_middle,
 };
 
 /// The label of the submenu of the File menu (RECENTSLN-001).
@@ -41,6 +41,9 @@ pub(crate) const ITEM_COUNT: Setting<ListedItemCount> = Setting {
     default: ListedItemCount::DEFAULT,
     description: "How many solutions the File menu lists under Recent Projects and Solutions, from 1 to 24.",
 };
+
+/// What an agent reads in place of the name and the folder of a solution that it is not told of (RECENTSLN-013).
+const OUTSIDE_SOLUTION: &str = "A solution outside the folders AI agents may use";
 
 /// How many characters of a folder a row shows.
 const FOLDER_LENGTH: f32 = 60.0;
@@ -95,7 +98,10 @@ impl RecentSolutions {
         let file_task = app.background_spawn(keep_file(RecentSolutionsFile::new(folder), ordered, results));
         let result_task = app.spawn(async move |task_app: &mut AsyncApp| {
             while let Ok(result) = done.recv().await {
-                task_app.update(|result_app| result_app.update_global::<Self, _>(|this, _| this.take(result)));
+                task_app.update(|result_app| {
+                    result_app.update_global::<Self, _>(|this, _| this.take(result));
+                    Self::follow_places(result_app);
+                });
             }
         });
         let earlier = mem::take(app.default_global::<Self>());
@@ -114,14 +120,16 @@ impl RecentSolutions {
         }
     }
 
-    /// Returns the rows of the submenu with the recent solutions (RECENTSLN-001, RECENTSLN-006).
+    /// Returns the rows of the submenu with the recent solutions (RECENTSLN-001, RECENTSLN-006), as whoever reads them now is told of them (RECENTSLN-013).
     pub(crate) fn menu_rows(app: &App) -> Vec<MenuItem> {
         let shown = Self::shown(app);
         if shown.is_empty() {
             return vec![MenuItem::CommandRow(MenuCommandRow::new(OPEN_RECENT_SOLUTION).with_label("(None)").available_when(false))];
         }
+        let access = FileAccess::now(app);
         let rows = shown.iter().zip(1_u32..).map(|(path, place)| {
-            let row = MenuCommandRow::new(OPEN_RECENT_SOLUTION).with_argument("place", &place.to_string()).with_own_label(row_label(place, path));
+            let label = if RecentSolutionPlaces::is_told(app, path, &access) { row_label(place, path) } else { format!("{place} {OUTSIDE_SOLUTION}") };
+            let row = MenuCommandRow::new(OPEN_RECENT_SOLUTION).with_argument("place", &place.to_string()).with_own_label(label);
             MenuItem::CommandRow(if let Some(digit) = char::from_digit(place, 10) { row.with_access_key(digit) } else { row })
         });
         rows.collect()
@@ -139,10 +147,17 @@ impl RecentSolutions {
     /// Returns the identifier of the state when it is registered already.
     pub(crate) fn register_state(app: &mut App) -> Result<(), &'static str> {
         let read = |reader_app: &App| {
-            let rows = Self::shown(reader_app).iter().zip(1_u32..).map(|(path, place)| json!({ "place": place, "path": path.to_string_lossy() }));
+            let access = FileAccess::now(reader_app);
+            let rows = Self::shown(reader_app).iter().zip(1_u32..).map(|(path, place)| {
+                if RecentSolutionPlaces::is_told(reader_app, path, &access) {
+                    json!({ "place": place, "path": path.to_string_lossy() })
+                } else {
+                    json!({ "place": place, "withheld": WITHHELD_TEXT })
+                }
+            });
             Value::Array(rows.collect())
         };
-        let description = "The solutions that were open last, as the File menu lists them, the last one first: each with its place, which file.open-recent-solution takes, and its path.";
+        let description = "The solutions that were open last, as the File menu lists them, the last one first: each with its place, which file.open-recent-solution takes, and its path, or withheld with the reason in place of the path of one outside the folders AI agents may use.";
         StateRegistry::register(app, "shell.recentSolutions", description, Rc::new(read))
     }
 
@@ -154,6 +169,9 @@ impl RecentSolutions {
 
     /// Makes `change` in the list, and in the background in the file. What observes the list hears of it (GITBAR-013).
     fn change(app: &mut App, change: RecentSolutionChange) {
+        match &change {
+            RecentSolutionChange::Opened(path) | RecentSolutionChange::Removed(path) => RecentSolutionPlaces::forget(app, path),
+        }
         app.update_default_global::<Self, _>(|this, _| {
             change.apply(&mut this.solutions);
             if let Some(orders) = &this.orders {
@@ -163,6 +181,13 @@ impl RecentSolutions {
                 }
             }
         });
+    }
+
+    /// Finds out in the background where the solutions of the list lead, as far as nobody knows (RECENTSLN-013). This happens when the file with the list was
+    /// read or written, and for a list that is not kept when a solution has loaded or closes, so that it takes nothing from the start of a load.
+    pub(crate) fn follow_places(app: &mut App) {
+        let paths = Self::paths(app).to_vec();
+        RecentSolutionPlaces::follow(app, &paths);
     }
 
     /// Takes over `result`, with the changes that are not in the file yet on top.
@@ -280,11 +305,14 @@ async fn keep_file(file: RecentSolutionsFile, ordered: Receiver<FileOrder>, resu
 ///
 /// Returns why nothing can be asked now.
 fn offer_to_remove(path: PathBuf, app: &mut App) -> Result<(), String> {
+    let text = format!("{} no longer exists. Take it off the list of recent solutions?", path.display());
+    let told =
+        RecentSolutionPlaces::text_about(app, &path, text.clone(), format!("{OUTSIDE_SOLUTION} no longer exists. Take it off the list of recent solutions?"));
     let question = Question {
         kind: MISSING_SOLUTION.id,
         origin: CommandDispatcher::origin(app),
         title: "Solution Not Found".into(),
-        text: format!("{} no longer exists. Take it off the list of recent solutions?", path.display()).into(),
+        text: text.into(),
         items: Vec::new(),
         note: None,
         labels: vec![(REMOVE.id, "Remove".into()), (KEEP.id, "Keep".into())],
@@ -294,7 +322,7 @@ fn offer_to_remove(path: PathBuf, app: &mut App) -> Result<(), String> {
             RecentSolutions::change(answer_app, RecentSolutionChange::Removed(path));
         }
     };
-    QuestionService::ask(app, question, answered).map(drop).map_err(|error| error.to_string())
+    QuestionService::ask_prepared(app, PreparedQuestion::new(question, answered).with_text_by_reader(told)).map(drop).map_err(|error| error.to_string())
 }
 
 /// Returns the label of the row at `place` for the solution at `path`: its place, its name and its folder, which loses its middle when it is long.

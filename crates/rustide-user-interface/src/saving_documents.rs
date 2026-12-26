@@ -1,7 +1,7 @@
 //! Saving documents without losing what another program has written into their files: [`save_documents`] (specs/shell/changes-outside.md, OUTSIDE-024,
 //! OUTSIDE-031, OUTSIDE-040 to OUTSIDE-042, OUTSIDE-046, OUTSIDE-102 and OUTSIDE-105), and giving new documents a file (FILECMD-051).
 
-use std::{fmt, mem, rc::Rc};
+use std::{fmt, mem, path::PathBuf, rc::Rc};
 
 use gpui::{App, AsyncApp, Task};
 use rustide_commands::CommandOrigin;
@@ -12,6 +12,7 @@ use crate::{
     QuestionKind, SaveTarget,
     changed_on_disk::{item_for, load_replacing},
     document_commands::save_failure_message,
+    failed_save::FailedSave,
     saving_as::{choose_file, save_to_file},
     saving_before_closing::{CANCEL, LOAD_FROM_DISK},
 };
@@ -90,7 +91,7 @@ impl SavePurpose {
     }
 
     /// Returns whether something goes on once everything is saved, which one document that is not saved is enough to stop.
-    fn is_waited_for(&self) -> bool {
+    pub(crate) fn is_waited_for(&self) -> bool {
         self.go_on_check.is_some() || self.kind.id == SAVE_OVER_CHANGES_BEFORE_EXIT.id
     }
 }
@@ -122,6 +123,24 @@ impl SaveProblem {
     }
 }
 
+/// Why documents are not all saved, with the files that each reason names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum FailedSaving {
+    /// Some could not be saved or loaded.
+    Failed(Vec<FailedSave>),
+    /// Whoever was asked chose Cancel.
+    Cancelled(FailedSave),
+}
+
+impl From<FailedSaving> for SaveProblem {
+    fn from(failed: FailedSaving) -> Self {
+        match failed {
+            FailedSaving::Failed(failures) => Self::Failed(FailedSave::join(&failures)),
+            FailedSaving::Cancelled(failure) => Self::Cancelled(failure.message),
+        }
+    }
+}
+
 /// Saves `documents` on behalf of whoever wants it now. Every way of saving goes through this, so this is the one place that decides whether to ask: when
 /// another program has changed the file of one, nothing is written over it. The others are saved first, then one question lists those (OUTSIDE-040,
 /// OUTSIDE-041):
@@ -136,6 +155,12 @@ impl SaveProblem {
 /// The returned task ends when all of them are saved or loaded and what waited for that can go on, or with why it must not. The status bar is left to the
 /// caller, except for what Load from Disk says. Dropping the task can stop what is not saved yet, and closes the question.
 pub fn save_documents(documents: Vec<DocumentEntry>, purpose: SavePurpose, app: &mut App) -> Task<Result<SavedDocuments, SaveProblem>> {
+    let saving = save_documents_by_file(documents, purpose, app);
+    app.spawn(async move |_| saving.await.map_err(SaveProblem::from))
+}
+
+/// Does what [`save_documents`] does, and ends with the files that each reason names when not all were saved.
+pub(crate) fn save_documents_by_file(documents: Vec<DocumentEntry>, purpose: SavePurpose, app: &mut App) -> Task<Result<SavedDocuments, FailedSaving>> {
     let mut round = SavingRound { purpose, origin: CommandDispatcher::origin(app), is_any_saved: false, failures: Vec::new() };
     let (files, new): (Vec<_>, Vec<_>) = documents.into_iter().partition(DocumentEntry::is_file_document);
     let saving = round.start(files.into_iter().map(|document| (document, None)).collect(), app);
@@ -167,7 +192,7 @@ struct SavingRound {
     /// Whether any was saved.
     is_any_saved: bool,
     /// What the status bar has to say about those that could not be saved or loaded.
-    failures: Vec<String>,
+    failures: Vec<FailedSave>,
 }
 
 impl SavingRound {
@@ -190,7 +215,7 @@ impl SavingRound {
     /// # Errors
     ///
     /// Returns that the answer is Cancel, or why Rustide cannot ask.
-    async fn save_files(&mut self, mut saving: Vec<SavingDocument>, app: &mut AsyncApp) -> Result<(), SaveProblem> {
+    async fn save_files(&mut self, mut saving: Vec<SavingDocument>, app: &mut AsyncApp) -> Result<(), FailedSaving> {
         loop {
             let changed = self.finish(saving, app).await;
             if changed.is_empty() {
@@ -206,11 +231,12 @@ impl SavingRound {
                     });
                 }
                 Answer::Load => {
-                    let loaded = changed.into_iter().map(|(document, _)| document).collect();
+                    let loaded: Vec<DocumentEntry> = changed.into_iter().map(|(document, _)| document).collect();
+                    let files = paths_of(&loaded);
                     let answering = self.origin;
                     let loading = app.update(|load_app| CommandDispatcher::run_for(load_app, answering, |origin_app| load_replacing(loaded, origin_app)));
-                    if let Err(problem) = loading.await {
-                        self.failures.push(problem);
+                    if let Err(message) = loading.await {
+                        self.failures.push(FailedSave { message, files });
                     }
                     return Ok(());
                 }
@@ -224,15 +250,17 @@ impl SavingRound {
     /// # Errors
     ///
     /// Returns which of them were not saved because the user chose no file.
-    async fn save_new(&mut self, new: Vec<DocumentEntry>, app: &mut AsyncApp) -> Result<(), SaveProblem> {
-        let mut without_file = Vec::new();
+    async fn save_new(&mut self, new: Vec<DocumentEntry>, app: &mut AsyncApp) -> Result<(), FailedSaving> {
+        let (mut without_file, mut files) = (Vec::new(), Vec::new());
         for document in new {
             if self.purpose.is_waited_for() && !(self.failures.is_empty() && without_file.is_empty()) {
                 break;
             }
             let name = app.update(|name_app| CommandDispatcher::run_for(name_app, self.origin, |origin_app| document.full_name(origin_app)));
+            let own_path = document.path().to_path_buf();
             if matches!(self.origin, CommandOrigin::Agent(_)) {
-                self.failures.push(save_failure_message(name, "it has no file yet, and only the user can choose one"));
+                let message = save_failure_message(name, "it has no file yet, and only the user can choose one");
+                self.failures.push(FailedSave { message, files: vec![own_path] });
                 continue;
             }
             let asked = app.update(|ask_app| CommandDispatcher::run_for(ask_app, self.origin, |origin_app| choose_file(&document, origin_app)));
@@ -240,8 +268,10 @@ impl SavingRound {
                 Ok(choosing) => choosing.await,
                 Err(reason) => Err(reason),
             };
+            let mut named = vec![own_path];
             let saved = match chosen {
                 Ok(Some(path)) => {
+                    named.push(path.clone());
                     // The dialog has asked about a file that is there.
                     let target = SaveTarget { path, may_replace: true };
                     let saving =
@@ -250,20 +280,22 @@ impl SavingRound {
                 }
                 Ok(None) => {
                     without_file.push(name);
+                    files.append(&mut named);
                     continue;
                 }
                 Err(reason) => Err(SaveProblem::Failed(save_failure_message(name, &reason))),
             };
             match saved {
                 Ok(()) => self.is_any_saved = true,
-                Err(problem) => self.failures.push(problem.into_message()),
+                Err(problem) => self.failures.push(FailedSave { message: problem.into_message(), files: named }),
             }
         }
         if without_file.is_empty() || !self.failures.is_empty() {
             return Ok(());
         }
         let verb = if without_file.len() == 1 { "was" } else { "were" };
-        Err(SaveProblem::Cancelled(format!("{} {verb} not saved, because no file was chosen.", without_file.join(", "))))
+        let message = format!("{} {verb} not saved, because no file was chosen.", without_file.join(", "));
+        Err(FailedSaving::Cancelled(FailedSave { message, files }))
     }
 
     /// Waits until everything in `saving` has ended, and returns the documents that were not saved because another program has changed their files, with the
@@ -276,7 +308,7 @@ impl SavingRound {
                 Ok(DocumentSave::ChangedOnDisk(fingerprint)) => changed.push((document, fingerprint)),
                 Err(reason) => {
                     let name = app.update(|name_app| CommandDispatcher::run_for(name_app, self.origin, |origin_app| document.full_name(origin_app)));
-                    self.failures.push(save_failure_message(name, &reason));
+                    self.failures.push(FailedSave { message: save_failure_message(name, &reason), files: vec![document.path().to_path_buf()] });
                 }
             }
         }
@@ -288,14 +320,14 @@ impl SavingRound {
     /// # Errors
     ///
     /// Returns that the answer is Cancel, or why Rustide cannot ask now, such as because another question is open.
-    async fn ask(&mut self, changed: &[(DocumentEntry, FileFingerprint)], app: &mut AsyncApp) -> Result<Answer, SaveProblem> {
+    async fn ask(&mut self, changed: &[(DocumentEntry, FileFingerprint)], app: &mut AsyncApp) -> Result<Answer, FailedSaving> {
         let documents: Vec<DocumentEntry> = changed.iter().map(|(document, _)| document.clone()).collect();
         let asked = match app.update(|ask_app| self.ask_about(documents.clone(), ask_app)) {
             Ok(asked) => asked,
             Err(error) => {
                 let mut failures = mem::take(&mut self.failures);
-                failures.push(format!("{} {error}", not_saved_message(&documents)));
-                return Err(SaveProblem::Failed(failures.join("; ")));
+                failures.push(FailedSave { message: format!("{} {error}", not_saved_message(&documents)), files: paths_of(&documents) });
+                return Err(FailedSaving::Failed(failures));
             }
         };
         let Some((answer, origin)) = asked.given().await else { return Err(self.cancelled(&documents)) };
@@ -330,11 +362,11 @@ impl SavingRound {
     }
 
     /// Returns what the saving ends with when `documents` stay as they are.
-    fn cancelled(&mut self, documents: &[DocumentEntry]) -> SaveProblem {
+    fn cancelled(&mut self, documents: &[DocumentEntry]) -> FailedSaving {
         if self.failures.is_empty() {
-            return SaveProblem::Cancelled(not_saved_message(documents));
+            return FailedSaving::Cancelled(FailedSave { message: not_saved_message(documents), files: paths_of(documents) });
         }
-        SaveProblem::Failed(mem::take(&mut self.failures).join("; "))
+        FailedSaving::Failed(mem::take(&mut self.failures))
     }
 
     /// Returns what the saving ends with when nothing is left to do.
@@ -342,13 +374,18 @@ impl SavingRound {
     /// # Errors
     ///
     /// Returns what could not be saved or loaded.
-    fn end(self) -> Result<SavedDocuments, SaveProblem> {
+    fn end(self) -> Result<SavedDocuments, FailedSaving> {
         if self.failures.is_empty() {
             Ok(SavedDocuments { origin: self.origin, is_any_saved: self.is_any_saved })
         } else {
-            Err(SaveProblem::Failed(self.failures.join("; ")))
+            Err(FailedSaving::Failed(self.failures))
         }
     }
+}
+
+/// Returns the paths of `documents`.
+fn paths_of(documents: &[DocumentEntry]) -> Vec<PathBuf> {
+    documents.iter().map(|document| document.path().to_path_buf()).collect()
 }
 
 /// Returns the question which version of the files of `documents` is kept, which `origin` causes by saving for `purpose` (OUTSIDE-040).
