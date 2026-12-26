@@ -1,6 +1,6 @@
 //! The [`ChoicesKeeper`] type.
 
-use std::{collections::VecDeque, path::PathBuf, time::Duration};
+use std::{collections::VecDeque, mem, path::PathBuf, time::Duration};
 
 use async_channel::{Receiver, Sender};
 use gpui::{App, AppContext as _, AsyncApp, Entity, Task};
@@ -53,9 +53,7 @@ impl ChoicesKeeper {
 
     /// Returns what is remembered after `result`, with the creations that are not in the file yet on top, or `None` when the file could not be used.
     pub(crate) fn take(&mut self, result: FileResult) -> Option<RememberedCreations> {
-        if result.is_of_creation {
-            self.unwritten.pop_front();
-        }
+        self.unwritten.drain(..result.written_count.min(self.unwritten.len()));
         let mut remembered = RememberedCreations::of(result.choices?);
         for creation in &self.unwritten {
             remembered.note(creation);
@@ -87,31 +85,36 @@ enum FileOrder {
 /// What came of reading the file or of writing a creation into it.
 #[derive(Debug)]
 pub(crate) struct FileResult {
-    /// Whether it was a creation.
-    is_of_creation: bool,
+    /// How many creations were written, the ones noted first.
+    written_count: usize,
     /// What the file holds now, or `None` when that failed.
     choices: Option<ProjectChoices>,
 }
 
-/// Reads `file`, then does what is `ordered`, and tells what came of each in `results`.
+/// Reads `file`, then does what is `ordered`, and tells what came of each in `results`. A creation that could not be written is written with the next one.
 async fn keep_file(file: ProjectChoicesFile, ordered: Receiver<FileOrder>, results: Sender<FileResult>) {
-    let mut outcome = Some((false, file.read()));
+    let mut unwritten: Vec<NotedCreation> = Vec::new();
+    let mut outcome = Some((0, file.read()));
     loop {
-        if let Some((is_of_creation, read)) = outcome.take() {
+        if let Some((written_count, read)) = outcome.take() {
             let choices = read.inspect_err(|error| tracing::warn!(%error, "the choices for new projects are not up to date")).ok();
-            if results.send(FileResult { is_of_creation, choices }).await.is_err() {
+            if results.send(FileResult { written_count, choices }).await.is_err() {
                 return;
             }
         }
         let Ok(order) = ordered.recv().await else { return };
         match order {
             FileOrder::Note(creation) => {
+                unwritten.push(*creation);
                 let written = file.change(|choices| {
                     let mut remembered = RememberedCreations::of(choices.clone());
-                    remembered.note(&creation);
+                    for noted in &unwritten {
+                        remembered.note(noted);
+                    }
                     *choices = remembered.to_choices();
                 });
-                outcome = Some((true, written));
+                let written_count = if written.is_ok() { mem::take(&mut unwritten).len() } else { 0 };
+                outcome = Some((written_count, written));
             }
             FileOrder::Tell(done) => {
                 if done.send(()).await.is_err() {

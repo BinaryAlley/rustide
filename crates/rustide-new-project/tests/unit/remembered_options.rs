@@ -15,6 +15,7 @@ fn wanted(language: Option<&str>, framework: Option<&str>, options: &[&str]) -> 
     WantedCreation {
         kind: "console".to_owned(),
         language: language.map(str::to_owned),
+        group: None,
         framework: framework.map(str::to_owned),
         name: "River".to_owned(),
         project_folder: PathBuf::from("River"),
@@ -38,7 +39,7 @@ fn note_when_projects_are_created_should_keep_the_last_choices() {
 
     // Assert
     let names = |language: Option<&str>| {
-        let name = KindName { kind: "console".to_owned(), language: language.map(str::to_owned) };
+        let name = KindName { kind: "console".to_owned(), language: language.map(str::to_owned), group: None };
         remembered.of(&name).iter().map(|option| option.name.clone()).collect::<Vec<_>>()
     };
     assert_eq!(remembered.framework(), Some("net9.0"));

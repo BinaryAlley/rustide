@@ -28,6 +28,7 @@ fn gate(folder: &TempDir) -> WantedCreation {
     WantedCreation {
         kind: "console".to_owned(),
         language: None,
+        group: None,
         framework: None,
         name: "Gate".to_owned(),
         project_folder: solution.join("Gate"),

@@ -12,7 +12,7 @@ fn location(name: &str) -> String {
 
 /// Returns the kind `kind` for `language`.
 fn used(kind: &str, language: Option<&str>) -> UsedProjectKind {
-    UsedProjectKind { kind: kind.to_owned(), language: language.map(str::to_owned) }
+    UsedProjectKind { kind: kind.to_owned(), language: language.map(str::to_owned), group: None }
 }
 
 #[test]
@@ -145,4 +145,22 @@ fn change_when_a_newer_rustide_wrote_the_file_should_fail_and_leave_it() {
     let expected = Err(ProjectChoicesFileError::Newer { path: file.path().to_path_buf(), format: 2 });
     assert_eq!((result, file.read()), (expected.clone(), expected));
     assert_eq!(fs::read_to_string(file.path()).ok(), Some(newer));
+}
+
+/// Covers NEWPROJ-117: the group of a kind is kept, and a kind of an older file, or with a group that makes no sense, has none.
+#[test]
+fn read_when_kinds_have_a_group_should_return_it() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be made");
+    let file = ProjectChoicesFile::new(folder.path());
+    let kinds = json!([{ "kind": "console", "group": "Own" }, { "kind": "river" }, { "kind": "lake", "group": 7 }]);
+    fs::write(file.path(), json!({ "format": 1, "kinds": kinds }).to_string()).expect("the file can be written");
+    let own = UsedProjectKind { group: Some("Own".to_owned()), ..used("console", None) };
+
+    // Act
+    let read = file.read().expect("the file can be read");
+
+    // Assert
+    assert_eq!(read.kinds, [own, used("river", None), used("lake", None)]);
+    assert_eq!(file.change(|choices| choices.is_same_directory = true).map(|choices| choices.kinds), Ok(read.kinds));
 }

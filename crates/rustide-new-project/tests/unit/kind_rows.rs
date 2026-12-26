@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use rustide_host_protocol::OfferedProjectKind;
 use rustide_user_interface::ListRows as _;
 
 use crate::{
@@ -47,7 +48,7 @@ fn find_when_a_kind_is_named_should_need_both_its_name_and_its_language() {
 
     for (kind, language, expected) in cases {
         // Act
-        let found = rows.find(&KindName { kind: kind.to_owned(), language: language.map(str::to_owned) });
+        let found = rows.find(&KindName { kind: kind.to_owned(), language: language.map(str::to_owned), group: None });
 
         // Assert
         assert_eq!(found, expected, "case: {kind} {language:?}");
@@ -65,4 +66,36 @@ fn values_when_kinds_share_them_should_have_each_once() {
 
     // Assert
     assert_eq!(values, [vec!["C#", "F#"], vec!["Linux", "macOS", "Windows"], vec!["Common"]]);
+}
+
+/// Covers NEWPROJ-117: with a group only the kind of that group is found, without one the first that has the name, and both are known to have a double.
+#[test]
+fn find_when_two_kinds_share_a_name_should_tell_them_apart_by_the_group() {
+    // Arrange
+    let own = OfferedProjectKind { group: "Own".to_owned(), short_names: vec!["water".to_owned(), "CONSOLE".to_owned()], ..offered_kind("water", Some("C#")) };
+    let rows = KindRows::new(&[offered_kind("console", Some("C#")), own, offered_kind("console", Some("F#"))]);
+    let cases = [(None, Some(0)), (Some("Own"), Some(1)), (Some("River.console"), Some(0)), (Some("Gone"), None)];
+
+    for (group, expected) in cases {
+        // Act
+        let found = rows.find(&KindName { kind: "console".to_owned(), language: Some("C#".to_owned()), group: group.map(str::to_owned) });
+
+        // Assert
+        assert_eq!(found, expected, "case: {group:?}");
+    }
+    assert_eq!(rows.shown_rows().map(|row| row.has_double).collect::<Vec<_>>(), [true, true, false]);
+}
+
+/// Covers NEWPROJ-112: the rows of the kinds used last keep their order, and two names of one kind are one row.
+#[test]
+fn only_when_two_names_mean_one_kind_should_have_it_once() {
+    // Arrange
+    let rows = rows();
+    let name = |kind: &str, group: Option<&str>| KindName { kind: kind.to_owned(), language: None, group: group.map(str::to_owned) };
+
+    // Act
+    let only = rows.only(&[name("river", None), name("river", Some("River.river")), name("brook", None)]);
+
+    // Assert
+    assert_eq!((only.row_count(), only.key_at(0), only.position(2), only.position(0)), (1, Some(2), Some(0), None));
 }

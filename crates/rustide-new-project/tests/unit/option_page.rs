@@ -59,6 +59,7 @@ fn created(kind: &str, framework: &str, (name, value): (&str, &str)) -> WantedCr
     WantedCreation {
         kind: kind.to_owned(),
         language: None,
+        group: Some(format!("River.{kind}")),
         framework: Some(framework.to_owned()),
         name: "River".to_owned(),
         project_folder: PathBuf::from("River"),

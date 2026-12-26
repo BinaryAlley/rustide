@@ -198,7 +198,7 @@ impl OptionsPageView {
 }
 
 /// Scrolls `scroll` just as far as it takes to show `control`, and returns whether that moved anything.
-fn scroll_into_view(scroll: &ScrollHandle, control: Bounds<Pixels>) -> bool {
+pub fn scroll_into_view(scroll: &ScrollHandle, control: Bounds<Pixels>) -> bool {
     let (view, offset) = (scroll.bounds(), scroll.offset());
     let hidden = if control.top() < view.top() { control.top() - view.top() } else { (control.bottom() - view.bottom()).max(px(0.0)) };
     scroll.set_offset(point(offset.x, offset.y - hidden));

@@ -24,7 +24,7 @@ use crate::{
     error::{AdditionProblem, CreationProblem},
     followed_creation::{FollowedCreation, KeptFiles},
     host_sentence::{NOT_CREATED, broken_off, no_kind, refused, sdk_failed, tells_of_kind},
-    kind_listings::{is_called, is_for_language},
+    kind_listings::{is_called, is_for_language, is_of_group},
     kind_name::KindName,
     kind_request::{ListedKinds, request_kinds},
     open_solution_work::{NEEDS, OpenSolutionWork},
@@ -158,7 +158,12 @@ impl CreationRun {
         self.check_disk(app).await?;
         let listed = request_kinds(&self.options, &self.wanted.project_folder, self.is_an_agents(), &self.stop, app).await?;
         let kind = self.kind_among(listed)?;
-        self.kind = Some(KindName::of(&kind));
+        let name = KindName::of(&kind);
+        // From here on it is the kind that was found, however the command has called it.
+        self.wanted.kind.clone_from(&name.kind);
+        self.wanted.language.clone_from(&name.language);
+        self.wanted.group.clone_from(&name.group);
+        self.kind = Some(name);
         let language = kind.language.clone();
         app.update(|log_app| self.creations.update(log_app, |creations, _| creations.log_mut().set_language(language)));
         self.save_unsaved(app).await?;
@@ -186,17 +191,20 @@ impl CreationRun {
         self.stop.or_stopped(checked).await?.map_err(CreationProblem::failed)
     }
 
-    /// Returns the kind among `listed` that is wanted (NEWPROJ-089).
+    /// Returns the kind among `listed` that is wanted (NEWPROJ-089, NEWPROJ-117).
     ///
     /// # Errors
     ///
     /// Returns that there is none.
     fn kind_among(&self, listed: ListedKinds) -> Result<OfferedProjectKind, CreationProblem> {
-        let WantedCreation { kind: name, language, .. } = &self.wanted;
-        let rows: Vec<OfferedProjectKind> = listed.kinds.into_iter().filter(|kind| is_called(kind, name)).collect();
+        let WantedCreation { kind: name, language, group, .. } = &self.wanted;
+        let is_named = |kind: &OfferedProjectKind| group.as_ref().map_or_else(|| is_called(kind, name), |group| is_of_group(kind, group));
+        let rows: Vec<OfferedProjectKind> = listed.kinds.into_iter().filter(is_named).collect();
         let is_offered = !rows.is_empty();
         let found = if let Some(language) = language {
             rows.into_iter().find(|kind| is_for_language(kind, language))
+        } else if group.is_some() {
+            rows.into_iter().find(|kind| kind.language.is_none())
         } else {
             let usual = rows.iter().position(|kind| is_for_language(kind, USUAL_LANGUAGE)).unwrap_or_default();
             rows.into_iter().nth(usual)

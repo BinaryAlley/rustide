@@ -38,8 +38,8 @@ pub(crate) struct DialogWindow {
     back_focus: FocusHandle,
     /// The focus of the button that goes on.
     next_focus: FocusHandle,
-    /// The subscriptions to the dialog, the theme and Alt+S.
-    _subscriptions: [Subscription; 3],
+    /// The subscriptions to the dialog, the theme, Alt+S and the loss of the focus.
+    _subscriptions: [Subscription; 4],
 }
 
 impl DialogWindow {
@@ -74,7 +74,8 @@ impl DialogWindow {
         let subscriptions = [
             context.observe_in(&dialog, window, |this, _, dialog_window, dialog_context| this.follow_page(dialog_window, dialog_context)),
             context.observe_global::<ActiveTheme>(|_, theme_context| theme_context.notify()),
-            watch_search_key(kinds.read(context).search_focus(context), move |app| asked.read(app).is_on(DialogPage::Kind), window, context),
+            watch_search_key(kinds.clone(), move |app| asked.read(app).is_on(DialogPage::Kind), window, context),
+            context.on_focus_lost(window, |this, lost_window, lost_context| this.focus_first(lost_window, lost_context)),
         ];
         let [back_focus, next_focus] = [(); 2].map(|()| context.focus_handle());
         Self { dialog, kinds, place, options, page: DialogPage::Kind, back_focus, next_focus, _subscriptions: subscriptions }
@@ -90,11 +91,28 @@ impl DialogWindow {
         self.page = page;
         match page {
             DialogPage::Kind => {
-                let list_focus = self.kinds.read(context).list_focus().clone();
+                let list_focus = self.kinds.read(context).list_focus(context);
                 window.focus(&list_focus, context);
             }
             DialogPage::Place => self.place.update(context, |place, place_context| place.begin(window, place_context)),
             DialogPage::Options => self.options.update(context, |options, options_context| options.begin(window, options_context)),
+        }
+    }
+
+    /// Gives the focus to the first control of the page, since the one that had it is not drawn any more (NEWPROJ-116).
+    fn focus_first(&self, window: &mut Window, context: &mut Context<'_, Self>) {
+        if let Some(first) = self.controls(context).first() {
+            window.focus(first, context);
+        }
+    }
+
+    /// Scrolls the page to the control that has the focus.
+    fn scroll_to_focus(&self, window: &Window, app: &App) {
+        match self.page {
+            // Only its lists scroll.
+            DialogPage::Kind => {}
+            DialogPage::Place => self.place.read(app).scroll_to_focus(window, app),
+            DialogPage::Options => self.options.read(app).scroll_to_focus(window),
         }
     }
 
@@ -157,10 +175,11 @@ impl DialogWindow {
                 Some(DialogKey::Press) if is_at_next => self.go_on(context),
                 Some(direction @ (DialogKey::NextControl | DialogKey::PreviousControl)) => {
                     move_focus(&self.controls(context), direction == DialogKey::NextControl, window, context);
+                    self.scroll_to_focus(window, context);
                 }
                 // The list is above the button (NEWPROJ-017).
                 None if is_at_next && self.page == DialogPage::Kind && ["up", "down"].contains(&event.keystroke.key.as_str()) => {
-                    let list_focus = self.kinds.read(context).list_focus().clone();
+                    let list_focus = self.kinds.read(context).list_focus(context);
                     window.focus(&list_focus, context);
                 }
                 Some(DialogKey::Press) | None => return,
@@ -230,15 +249,15 @@ pub(crate) fn dialog_heading(text: &'static str, theme: &Theme) -> Div {
         .child(text)
 }
 
-/// Gives the search box, whose focus is `search_focus`, the focus when Alt+S is pressed in `window` (NEWPROJ-014). Shortcuts of the main window can begin with
+/// Gives the search box of `kinds` the focus when Alt+S is pressed in `window` (NEWPROJ-014). Shortcuts of the main window can begin with
 /// the same keys and would wait for the next one, which was meant for the box, so this comes before them.
-fn watch_search_key(search_focus: FocusHandle, is_first_page: impl Fn(&App) -> bool + 'static, window: &Window, app: &mut App) -> Subscription {
+fn watch_search_key(kinds: Entity<KindPageView>, is_first_page: impl Fn(&App) -> bool + 'static, window: &Window, app: &mut App) -> Subscription {
     let dialog = window.window_handle();
     app.intercept_keystrokes(move |event, key_window, key_app| {
         let modifiers = event.keystroke.modifiers;
         if key_window.window_handle() == dialog && is_first_page(key_app) && event.keystroke.key == "s" && modifiers.alt && modifiers.number_of_modifiers() == 1
         {
-            key_window.focus(&search_focus, key_app);
+            kinds.update(key_app, |page, page_context| page.focus_search(key_window, page_context));
             key_app.stop_propagation();
         }
     })

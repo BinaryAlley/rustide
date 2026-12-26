@@ -276,13 +276,18 @@ pub(crate) fn is_called(kind: &OfferedProjectKind, name: &str) -> bool {
     kind.short_names.iter().any(|known| is_same_word(known, name))
 }
 
+/// Returns whether `group` is what the .NET SDK names `kind` by, in any letter case (NEWPROJ-117).
+pub(crate) fn is_of_group(kind: &OfferedProjectKind, group: &str) -> bool {
+    is_same_word(&kind.group, group)
+}
+
 /// Returns whether `kind` is for `language`, in any letter case.
 pub(crate) fn is_for_language(kind: &OfferedProjectKind, language: &str) -> bool {
     kind.language.as_ref().is_some_and(|known| is_same_word(known, language))
 }
 
 /// Returns whether two words are the same but for their letter case.
-fn is_same_word(first: &str, second: &str) -> bool {
+pub(crate) fn is_same_word(first: &str, second: &str) -> bool {
     first.to_lowercase() == second.to_lowercase()
 }
 

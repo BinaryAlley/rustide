@@ -11,6 +11,7 @@ mod choices_keeper;
 mod creation_ground;
 mod creation_log;
 mod creation_run;
+mod description_widths;
 mod dialog_commands;
 mod dialog_form;
 mod dialog_state;

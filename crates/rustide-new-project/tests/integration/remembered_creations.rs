@@ -101,7 +101,7 @@ fn dialog_when_the_file_cannot_be_used_should_remember_for_this_session() {
         dialog.open(NEW).expect("the dialog opens");
         assert_eq!(dialog.used(), ["classlib C#"], "case: {case}");
         let written = file.read().map_or_default(|choices| choices.kinds);
-        let expected = UsedProjectKind { kind: "classlib".to_owned(), language: Some("C#".to_owned()) };
+        let expected = UsedProjectKind { kind: "classlib".to_owned(), language: Some("C#".to_owned()), group: Some("River.classlib".to_owned()) };
         assert_eq!(written, if is_replaced { vec![expected] } else { Vec::new() }, "case: {case}");
         assert_eq!(fs::read_to_string(file.path()).is_ok_and(|now| now == text), !is_replaced, "case: {case}");
         assert_ne!(dialog.state(), Value::Null, "case: {case}");

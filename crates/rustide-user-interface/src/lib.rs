@@ -533,6 +533,7 @@ pub use options_commands::SHOW_OPTIONS;
 pub use options_entry::OptionsEntry;
 pub use options_item::{OptionsHeading, OptionsItem, OptionsItemSource};
 pub use options_page::OptionsPage;
+pub use options_page_view::scroll_into_view;
 pub use options_registry::{register_options_entry, register_options_page};
 pub use options_setting::OptionsSetting;
 pub use options_text::OptionsText;

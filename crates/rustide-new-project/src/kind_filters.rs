@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::kind_row::KindRow;
+use crate::{kind_row::KindRow, usual_kind::language_text};
 
 /// What the three filters are set to, each to a value or to none, which leaves out nothing. They are remembered (NEWPROJ-019).
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -82,6 +82,14 @@ impl KindFilter {
             Self::Language => "All languages",
             Self::Platform => "All platforms",
             Self::ProjectType => "All project types",
+        }
+    }
+
+    /// Returns how `value`, one of its values, is written (NEWPROJ-118).
+    pub(crate) const fn text_of(self, value: &str) -> &str {
+        match self {
+            Self::Language => language_text(value),
+            Self::Platform | Self::ProjectType => value,
         }
     }
 

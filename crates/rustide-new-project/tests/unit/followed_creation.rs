@@ -58,6 +58,7 @@ impl Following {
         let wanted = WantedCreation {
             kind: "console".to_owned(),
             language: None,
+            group: None,
             framework: None,
             name: "Gate".to_owned(),
             project_folder: project.clone(),

@@ -7,7 +7,6 @@ use serde_json::{Map, Value, json};
 use crate::{
     dialog_form::DialogPage,
     kind_filters::{KindFilter, KindFilters},
-    kind_name::KindName,
     kind_row::KindRow,
     kind_rows::KindRows,
     new_project_dialog::NewProjectDialog,
@@ -34,8 +33,8 @@ pub(crate) fn dialog_state(dialog: &NewProjectDialog, used: &KindRows, access: &
         "search": for_person(json!(page.search_text())),
         "filters": for_person(filters_state(page.filters())),
         "filterValues": for_person(values_state(page.rows())),
-        "usedKinds": for_person(used.shown_rows().map(|row| name_state(&row.name)).collect()),
-        "selectedKind": for_person(json!(dialog.selected_kind().map(|row| name_state(&row.name)))),
+        "usedKinds": for_person(used.shown_rows().map(name_state).collect()),
+        "selectedKind": for_person(json!(dialog.selected_kind().map(name_state))),
         // After the first page it says something about the disk.
         "canGoOn": (is_a_persons || form.page == DialogPage::Kind).then(|| dialog.can_go_on()),
         "place": (is_a_persons && form.page == DialogPage::Place).then(|| place_state(&form.place)),
@@ -110,18 +109,27 @@ fn values_state(rows: &KindRows) -> Value {
     KindFilter::ALL.into_iter().map(|filter| (filter.word().to_owned(), json!(rows.values(filter)))).collect::<Map<_, _>>().into()
 }
 
-/// Returns what tells a kind apart from the others.
-fn name_state(name: &KindName) -> Value {
-    json!({ "kind": name.kind, "language": name.language })
+/// Returns what tells the kind in `row` apart from the others.
+fn name_state(row: &KindRow) -> Value {
+    with_group(row, json!({ "kind": row.name.kind, "language": row.name.language }))
+}
+
+/// Returns `state`, what is said of the kind in `row`, with its group when nothing else tells it apart (NEWPROJ-117).
+fn with_group(row: &KindRow, mut state: Value) -> Value {
+    if let Some(fields) = state.as_object_mut().filter(|_| row.has_double) {
+        fields.insert("group".to_owned(), json!(row.kind.group));
+    }
+    state
 }
 
 /// Returns what a person sees in `row`.
 fn row_state(row: &KindRow) -> Value {
-    json!({
+    let state = json!({
         "kind": row.name.kind,
         "language": row.name.language,
         "name": row.kind.name,
         "description": row.description,
         "labels": row.labels().collect::<Vec<_>>(),
-    })
+    });
+    with_group(row, state)
 }

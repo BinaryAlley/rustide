@@ -27,7 +27,7 @@ impl RememberedKinds {
 
     /// Takes over that a person has created a project of the kind called `name`.
     pub(crate) fn note(&mut self, name: &KindName) {
-        self.names.retain(|known| known != name);
+        self.names.retain(|known| !known.is_same_kind(name));
         self.names.insert(0, name.clone());
         self.names.truncate(KIND_COUNT);
     }

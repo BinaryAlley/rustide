@@ -56,3 +56,21 @@ fn of_word_when_a_word_is_given_should_find_its_filter() {
     assert!(KindFilter::ALL.into_iter().all(|filter| KindFilter::of_word(filter.word()) == Some(filter)));
     assert_eq!(KindFilter::of_word("color"), None);
 }
+
+/// Covers NEWPROJ-118: only the language that the .NET SDK writes short is written out.
+#[test]
+fn text_of_when_the_language_is_written_short_should_write_it_out() {
+    let cases = [
+        (KindFilter::Language, "VB", "Visual Basic"),
+        (KindFilter::Language, "C#", "C#"),
+        (KindFilter::Platform, "Linux", "Linux"),
+        (KindFilter::ProjectType, "VB", "VB"),
+    ];
+    for (filter, value, expected) in cases {
+        // Act
+        let text = filter.text_of(value);
+
+        // Assert
+        assert_eq!(text, expected, "case: {filter:?} {value}");
+    }
+}

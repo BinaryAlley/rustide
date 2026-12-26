@@ -15,7 +15,9 @@ use rustide_user_interface::{
 };
 
 use crate::{
+    description_widths::DescriptionWidths,
     dialog_commands::{CLEAR_FILTERS, NEXT, SEARCH, SELECT_KIND, SELECT_USED_KIND, SET_FILTER, run_later},
+    dialog_form::DialogPage,
     dialog_window::dialog_heading,
     kind_card::{kind_card, used_kind_card},
     kind_filters::KindFilter,
@@ -58,6 +60,10 @@ pub(crate) struct KindPageView {
     filter_places: Rc<RefCell<[Bounds<Pixels>; 3]>>,
     /// The kind that was selected when the page was refreshed last, to show another one once it is.
     selected: Option<usize>,
+    /// Whether there are kinds used last.
+    has_used_kinds: bool,
+    /// How wide the descriptions are.
+    description_widths: DescriptionWidths,
     /// The subscriptions to the dialog, the lists and the search box.
     _subscriptions: [Subscription; 4],
 }
@@ -107,6 +113,8 @@ impl KindPageView {
             open_filter: None,
             filter_places: Rc::default(),
             selected: None,
+            has_used_kinds: false,
+            description_widths: DescriptionWidths::default(),
             _subscriptions: subscriptions,
         };
         view.refresh(context);
@@ -118,16 +126,29 @@ impl KindPageView {
         self.field.focus_handle(app)
     }
 
-    /// Returns the focus of the list.
-    pub(crate) const fn list_focus(&self) -> &FocusHandle {
-        &self.list_focus
+    /// Returns the focus of the list, or that of the search box while a sentence stands in the place of the list (NEWPROJ-116).
+    pub(crate) fn list_focus(&self, app: &App) -> FocusHandle {
+        if self.has_list(app) { self.list_focus.clone() } else { self.search_focus(app) }
     }
 
-    /// Returns the focus of each control, in the order of Tab.
+    /// Returns the focus of each control that is drawn, in the order of Tab.
     pub(crate) fn controls(&self, app: &App) -> Vec<FocusHandle> {
         let filters = self.filter_focuses.iter().cloned();
-        let used = (self.dialog.read(app).used_kinds(app).row_count() > 0).then(|| self.used_focus.clone());
-        [self.search_focus(app), self.clear_focus.clone()].into_iter().chain(filters).chain([self.list_focus.clone()]).chain(used).collect()
+        let list = self.has_list(app).then(|| self.list_focus.clone());
+        let used = self.has_used_kinds.then(|| self.used_focus.clone());
+        [self.search_focus(app), self.clear_focus.clone()].into_iter().chain(filters).chain(list).chain(used).collect()
+    }
+
+    /// Returns whether the list is drawn, and no sentence in its place.
+    fn has_list(&self, app: &App) -> bool {
+        self.dialog.read(app).form().is_some_and(|form| form.kinds.message().is_none())
+    }
+
+    /// Gives the search box the focus (NEWPROJ-014). An open list closes, since the focus leaves it (NEWPROJ-116).
+    pub(crate) fn focus_search(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
+        self.open_filter = None;
+        window.focus(&self.search_focus(context), context);
+        context.notify();
     }
 
     /// Returns whether the list of a filter is open, which gets the keys then.
@@ -163,11 +184,15 @@ impl KindPageView {
     fn refresh(&mut self, context: &mut Context<'_, Self>) {
         context.notify();
         let dialog = self.dialog.read(context);
+        if !dialog.is_on(DialogPage::Kind) {
+            self.open_filter = None;
+        }
         let Some(form) = dialog.form() else { return };
         let (rows, searched, used) = (form.kinds.rows().clone(), form.kinds.search_text().to_owned(), dialog.used_kinds(context));
         let selected = dialog.selection().current_selected(&rows);
         let moved_to = selected.filter(|_| selected != self.selected);
         self.selected = selected;
+        self.has_used_kinds = used.row_count() > 0;
         self.used_list.update(context, |list, list_context| {
             let is_among_them = moved_to.filter(|key| used.position(*key).is_some());
             list.set_rows(used, None, list_context);
@@ -218,7 +243,8 @@ impl KindPageView {
         let form = self.dialog.read(context).form();
         if let Some(row) = form.and_then(|form| form.kinds.rows().row(key)) {
             let named = CommandArguments::default().with("kind", row.name.kind.clone());
-            let arguments = row.name.language.iter().fold(named, |known, language| known.with("language", language.clone()));
+            let of_language = row.name.language.iter().fold(named, |known, language| known.with("language", language.clone()));
+            let arguments = of_language.with("group", row.kind.group.clone());
             run_later(selecting, arguments, context);
         }
     }
@@ -239,8 +265,10 @@ impl KindPageView {
             MenuChoice { label: label.into(), is_checked: chosen == value, command: SET_FILTER, arguments }
         };
         let values = form.kinds.rows().values(filter);
-        let choices: Vec<MenuChoice> =
-            [choice(filter.all_text().to_owned(), None)].into_iter().chain(values.iter().map(|value| choice(value.clone(), Some(value.as_str())))).collect();
+        let choices: Vec<MenuChoice> = [choice(filter.all_text().to_owned(), None)]
+            .into_iter()
+            .chain(values.iter().map(|value| choice(filter.text_of(value).to_owned(), Some(value.as_str()))))
+            .collect();
         let place = KindFilter::ALL.into_iter().zip(*self.filter_places.borrow()).find(|(other, _)| *other == filter).map(|(_, bounds)| bounds);
         let Some(place) = place else { return };
         self.open_filter = Some(open_list(choices, (place, FILTER_ROW_NAME), |this: &mut Self| this.open_filter = None, window, context));
@@ -249,7 +277,7 @@ impl KindPageView {
     /// Returns the box of `filter`, which has the place `index` among them. It has neither a fill nor a border until it has the focus.
     fn render_filter(&self, (index, filter): (usize, KindFilter), theme: &Theme, window: &Window, context: &Context<'_, Self>) -> Div {
         let form = self.dialog.read(context).form();
-        let value = form.and_then(|form| form.kinds.filters().value(filter)).unwrap_or_else(|| filter.all_text());
+        let value = form.and_then(|form| form.kinds.filters().value(filter)).map_or_else(|| filter.all_text(), |value| filter.text_of(value));
         let text = SharedString::from(value.to_owned());
         let places = Rc::clone(&self.filter_places);
         let note_place = move |bounds, _: &mut Window, _: &mut App| {
@@ -340,7 +368,7 @@ impl KindPageView {
         let heading = dialog.form().map_or("", |form| form.heading());
         let is_listing = dialog.form().is_some_and(|form| form.kinds.is_listing());
         let place = div().flex_1().min_h_0().w_full();
-        let used = if dialog.used_kinds(context).row_count() > 0 {
+        let used = if self.has_used_kinds {
             place.track_focus(&self.used_focus).child(self.used_list.clone())
         } else {
             let sentence = "The kinds of projects that you have used stand here.";
@@ -358,8 +386,10 @@ impl Render for KindPageView {
         let margin = to_pixels(metrics.project_dialog_margin);
         let side_width = side_width(window, metrics);
         let list_width = window.viewport_size().width - margin * 3.0 - side_width;
-        let tallest = self.dialog.read(context).form().map(|form| needs_tall_rows(form.kinds.rows(), list_width, &theme, window));
-        let row_height = if tallest.unwrap_or_default() { metrics.project_kind_tall_row_height } else { metrics.project_kind_row_height };
+        let rows = self.dialog.read(context).form().map_or_default(|form| form.kinds.rows().clone());
+        let font = (theme.fonts.user_interface_family, to_pixels(theme.fonts.user_interface_size));
+        let widest = self.description_widths.widest(&rows, font, |text| text_width(window, &theme, text));
+        let row_height = if widest > description_room(list_width, metrics) { metrics.project_kind_tall_row_height } else { metrics.project_kind_row_height };
         self.list.update(context, |list, list_context| list.set_row_height(row_height, list_context));
         let main_part = div().flex_1().min_w_0().flex().flex_col().child(self.render_top(&theme, window, context)).child(self.render_list(&theme, context));
         div()
@@ -377,13 +407,11 @@ fn side_width(window: &Window, metrics: &ThemeMetrics) -> Pixels {
     (window.viewport_size().width * SIDE_PART).min(to_pixels(metrics.project_dialog_side_width))
 }
 
-/// Returns whether the description of one of `rows` does not fit into one line of a list that is `list_width` wide. All rows are of one height then, so that
-/// only those in view are ever drawn.
-fn needs_tall_rows(rows: &KindRows, list_width: Pixels, theme: &Theme, window: &Window) -> bool {
-    let metrics = &theme.metrics;
+/// Returns how much room the description of a kind has in one line of a list that is `list_width` wide. When one needs more, all rows are higher, so that only
+/// those in view are ever drawn.
+fn description_room(list_width: Pixels, metrics: &ThemeMetrics) -> Pixels {
     // One margin behind the text, and as much for the scroll bar.
-    let room = list_width - to_pixels(metrics.project_kind_text_left) - to_pixels(metrics.project_dialog_margin) * 2.0;
-    rows.shown_rows().any(|row| text_width(window, theme, &row.description) > room)
+    list_width - to_pixels(metrics.project_kind_text_left) - to_pixels(metrics.project_dialog_margin) * 2.0
 }
 
 /// Returns what the list has of each kind as text. What a person sees is drawn by [`kind_card`].

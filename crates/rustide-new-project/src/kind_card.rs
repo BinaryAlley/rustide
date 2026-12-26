@@ -4,7 +4,7 @@ use gpui::{AnyElement, App, Div, HighlightStyle, InteractiveElement as _, IntoEl
 use rustide_theme::Theme;
 use rustide_user_interface::{ActiveTheme, project_kind_picture, to_color, to_pixels};
 
-use crate::kind_rows::KindRows;
+use crate::{kind_rows::KindRows, usual_kind::language_text};
 
 /// How many lines the description of a kind can have.
 const DESCRIPTION_LINE_COUNT: usize = 2;
@@ -49,7 +49,7 @@ pub(crate) fn kind_card(rows: &KindRows, position: usize, window: &Window, app: 
 pub(crate) fn used_kind_card(rows: &KindRows, position: usize, _window: &Window, app: &App) -> AnyElement {
     let Some(row) = rows.row_at(position) else { return div().into_any_element() };
     let theme = ActiveTheme::of(app);
-    let language = row.kind.language.clone().map(|name| kind_label(name, &theme).flex_none());
+    let language = row.kind.language.as_deref().map(|name| kind_label(language_text(name).to_owned(), &theme).flex_none());
     div()
         .size_full()
         .flex()

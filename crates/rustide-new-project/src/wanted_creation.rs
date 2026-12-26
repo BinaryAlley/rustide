@@ -19,6 +19,8 @@ pub(crate) struct WantedCreation {
     pub kind: String,
     /// The language, if one was given.
     pub language: Option<String>,
+    /// What the .NET SDK names the kind by, if that is known, as in the dialog. The short name does not count then (NEWPROJ-117).
+    pub group: Option<String>,
     /// The value of the framework, if one was given.
     pub framework: Option<String>,
     /// The name of the project.
@@ -87,7 +89,7 @@ impl WantedCreation {
         if project_folder.to_string_lossy().chars().count() > ProjectMessageLimits::PATH_LENGTH {
             return Err("The location has too many characters.".to_owned());
         }
-        Ok(Self { kind, language: given("language"), framework, name, project_folder, options, solution })
+        Ok(Self { kind, language: given("language"), group: None, framework, name, project_folder, options, solution })
     }
 
     /// Returns it with `framework` and `options` as what was chosen on the third page of the dialog.

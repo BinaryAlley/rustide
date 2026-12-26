@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use gpui::{App, Context, Entity, Subscription, Task};
 use rustide_commands::CommandOrigin;
+use rustide_platform::PathMap;
 use rustide_user_interface::{FileAccess, ListRows as _, ListSelection, ModalDialog, PathDialog, SelectionChange, SolutionService, drop_in_background};
 use rustide_workspace::SolutionSession;
 
@@ -55,8 +56,8 @@ pub(crate) struct NewProjectDialog {
     selection: ListSelection<KindRows>,
     /// The window.
     window: Option<ModalDialog>,
-    /// The kinds that the .NET SDK had the last time, with the folder that had chosen it.
-    known_kinds: Option<(PathBuf, ListedKinds)>,
+    /// The kinds that the .NET SDK had the last time, by the folder that had chosen it.
+    known_kinds: PathMap<ListedKinds>,
     /// What is looking at the disk for the second page, while something is.
     looking: Option<Task<()>>,
     /// The number of the creation that the dialog has begun, while it goes on.
@@ -80,7 +81,10 @@ impl NewProjectDialog {
         let subscriptions = [
             context.observe(solution, |this, _, solution_context| this.follow_solution(solution_context)),
             context.observe(listings, |this, _, listing_context| this.follow_listing(listing_context)),
-            context.observe(creations, |this, _, creation_context| this.follow_creation(creation_context)),
+            context.observe(creations, |this, _, creation_context| {
+                this.follow_creation(creation_context);
+                this.follow_remembered(creation_context);
+            }),
         ];
         Self {
             solution: solution.clone(),
@@ -90,7 +94,7 @@ impl NewProjectDialog {
             form: None,
             selection: ListSelection::default(),
             window: None,
-            known_kinds: None,
+            known_kinds: PathMap::default(),
             looking: None,
             creating: None,
             message: None,
@@ -114,7 +118,7 @@ impl NewProjectDialog {
         }
         this.creations.read(app).check_can_create(purpose.is_for_open_solution(), app)?;
         let folder = this.sdk_folder(&purpose, app);
-        let known = this.known_kinds.as_ref().filter(|(known_folder, _)| *known_folder == folder).map(|(_, listed)| listed.clone());
+        let known = this.known_kinds.get(&folder).cloned();
         let listings = this.listings.clone();
         let window = DialogWindow::open(dialog, app).map_err(|error| error.to_string())?;
         let filters = remembered_filters(app);
@@ -483,6 +487,17 @@ impl NewProjectDialog {
         }
     }
 
+    /// Takes over what the creations remember now, which can come late from its file (NEWPROJ-113).
+    fn follow_remembered(&mut self, context: &mut Context<'_, Self>) {
+        let is_creating = self.is_creating();
+        let Some(form) = self.form.as_mut().filter(|_| !is_creating) else { return };
+        // The kinds used last can be others too.
+        context.notify();
+        if form.place.follow_remembered(self.creations.read(context).places()) {
+            self.follow_place(context);
+        }
+    }
+
     /// Looks at everything on the second page again after a change, and asks the disk about it in the background (NEWPROJ-106). While a project is created that
     /// waits, since the project itself is in the way then.
     fn follow_place(&mut self, context: &mut Context<'_, Self>) {
@@ -567,7 +582,7 @@ impl NewProjectDialog {
         let Some(form) = self.form.as_mut().filter(|form| form.kinds.is_listing() && listing != DialogListing::Running) else { return };
         form.kinds.follow(&listing);
         if let DialogListing::Listed(listed) = listing {
-            self.known_kinds = Some((folder, listed));
+            self.known_kinds.insert(&folder, listed);
         }
         let kept = selected.and_then(|name| {
             let rows = self.form.as_ref()?.kinds.rows();

@@ -71,6 +71,11 @@ pub(crate) fn picture_of(kind: &OfferedProjectKind) -> &'static str {
     UsualKind::of(kind).map_or(if is_blazor_part { "class-library" } else { OTHER_PICTURE }, |usual| usual.picture)
 }
 
+/// Returns `language` as people write it (NEWPROJ-118).
+pub(crate) const fn language_text(language: &str) -> &str {
+    if language.eq_ignore_ascii_case("VB") { "Visual Basic" } else { language }
+}
+
 /// Returns the name of the mark that lies over the picture of a kind for `language`, if there is one for it.
 pub(crate) fn language_mark(language: &str) -> Option<&'static str> {
     match language.to_lowercase().as_str() {

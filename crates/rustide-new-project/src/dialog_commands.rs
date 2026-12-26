@@ -105,22 +105,17 @@ const KIND_COMMANDS: &[(Command, DialogAction)] = &[
         set_filter,
     ),
     (command(CLEAR_FILTERS, "Clear All", &[]), |dialog, _, context| dialog.clear_filters(context)),
-    (
-        command(
-            SELECT_KIND,
-            "Select Kind of Project",
-            &[parameter("kind", "A short name of the kind."), optional("language", "The language of the kind, unless it is for none.")],
-        ),
-        |dialog, arguments, context| dialog.select_kind(&kind_named(arguments), context),
-    ),
-    (
-        command(
-            SELECT_USED_KIND,
-            "Select Kind of Project Used Last",
-            &[parameter("kind", "A short name of the kind."), optional("language", "The language of the kind, unless it is for none.")],
-        ),
-        |dialog, arguments, context| dialog.select_used_kind(&kind_named(arguments), context),
-    ),
+    (command(SELECT_KIND, "Select Kind of Project", KIND_PARAMETERS), |dialog, arguments, context| dialog.select_kind(&kind_named(arguments), context)),
+    (command(SELECT_USED_KIND, "Select Kind of Project Used Last", KIND_PARAMETERS), |dialog, arguments, context| {
+        dialog.select_used_kind(&kind_named(arguments), context)
+    }),
+];
+
+/// What names a kind (NEWPROJ-117).
+const KIND_PARAMETERS: &[CommandParameter] = &[
+    parameter("kind", "A short name of the kind."),
+    optional("language", "The language of the kind, unless it is for none."),
+    optional("group", "The group that the state new-project.dialog has for a kind that shares its short name and its language with another one."),
 ];
 
 /// The commands of the second page with what they do.
@@ -283,8 +278,8 @@ fn text_of(arguments: &CommandArguments) -> &str {
 
 /// Returns the kind that `arguments` name.
 fn kind_named(arguments: &CommandArguments) -> KindName {
-    let language = arguments.get("language").filter(|language| !language.is_empty());
-    KindName { kind: arguments.get("kind").unwrap_or_default().to_owned(), language: language.map(str::to_owned) }
+    let given = |name: &str| arguments.get(name).filter(|text| !text.is_empty()).map(str::to_owned);
+    KindName { kind: given("kind").unwrap_or_default(), language: given("language"), group: given("group") }
 }
 
 /// Returns the command `id` of the dialog, called `label`, with `parameters`.

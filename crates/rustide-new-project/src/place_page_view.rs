@@ -1,10 +1,13 @@
 //! The [`PlacePageView`] type.
 
+use std::path::Path;
+
 use gpui::{
     App, AppContext as _, Bounds, Context, Div, Entity, FocusHandle, Focusable as _, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
-    ParentElement as _, Pixels, Render, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
+    ParentElement as _, Pixels, Render, ScrollHandle, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
 };
 use rustide_commands::{CommandArguments, CommandId};
+use rustide_platform::is_same_path;
 use rustide_theme::Theme;
 use rustide_user_interface::{
     ActiveTheme, DialogButton, DialogButtonRole, MenuChoice, TextField, TextFieldEvent, TooltipView, dialog_text_field_style, icon, to_color, to_pixels,
@@ -15,7 +18,9 @@ use crate::{
     dialog_form::DialogPage,
     dialog_window::dialog_heading,
     new_project_dialog::NewProjectDialog,
-    page_part::{ControlLook, NotedPlace, OpenList, box_place, check_row, field_box, kind_line, labelled, list_box, note_place, open_list, problem_row},
+    page_part::{
+        ControlLook, NotedPlace, OpenList, box_place, check_row, field_box, kind_line, labelled, list_box, note_place, open_list, problem_row, scroll_to_focus,
+    },
     place_page::{PlacePage, ProjectGoal},
 };
 
@@ -42,10 +47,14 @@ pub(crate) struct PlacePageView {
     solution_focus: FocusHandle,
     /// The focus of the check box.
     same_directory_focus: FocusHandle,
-    /// The open list, if one is.
-    open_list: Option<OpenList>,
+    /// The open list, if one is, and the box that it belongs to.
+    open_list: Option<(ListBox, OpenList)>,
     /// Where the boxes with a list were drawn last.
     list_places: ListPlaces,
+    /// Where the parts of the page were drawn last.
+    part_places: PartPlaces,
+    /// How far the page is scrolled.
+    scroll: ScrollHandle,
     /// The subscriptions to the dialog and the three boxes.
     _subscriptions: [Subscription; 4],
 }
@@ -57,6 +66,30 @@ struct ListPlaces {
     location: NotedPlace,
     /// The box with a new solution and the open one.
     solution: NotedPlace,
+}
+
+/// A box with a list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ListBox {
+    /// That of the location.
+    Location,
+    /// That with a new solution and the open one.
+    Solution,
+}
+
+/// Where the parts of the page were drawn last, each with its label and what is wrong with it.
+#[derive(Debug, Clone, Default)]
+struct PartPlaces {
+    /// The project name.
+    name: NotedPlace,
+    /// The location with its button.
+    location: NotedPlace,
+    /// The list with a new solution and the open one.
+    solution: NotedPlace,
+    /// The solution name.
+    solution_name: NotedPlace,
+    /// The check box.
+    same_directory: NotedPlace,
 }
 
 impl PlacePageView {
@@ -80,6 +113,8 @@ impl PlacePageView {
             same_directory_focus: context.focus_handle(),
             open_list: None,
             list_places: ListPlaces::default(),
+            part_places: PartPlaces::default(),
+            scroll: ScrollHandle::new(),
             _subscriptions: subscriptions,
         };
         view.refresh(context);
@@ -100,6 +135,22 @@ impl PlacePageView {
         let same_directory = place.is_same_directory().map(|_| self.same_directory_focus.clone());
         let first = [self.name.focus_handle(app), self.location.focus_handle(app), self.browse_focus.clone()];
         first.into_iter().chain(solution).chain(solution_name).chain(same_directory).collect()
+    }
+
+    /// Scrolls to the part that has the focus (NEWPROJ-107).
+    pub(crate) fn scroll_to_focus(&self, window: &Window, app: &App) {
+        let fields = [&self.name, &self.location, &self.solution_name].map(|field| field.focus_handle(app));
+        let [name, location, solution_name] = &fields;
+        let places = &self.part_places;
+        let parts = [
+            (name, &places.name),
+            (location, &places.location),
+            (&self.browse_focus, &places.location),
+            (&self.solution_focus, &places.solution),
+            (solution_name, &places.solution_name),
+            (&self.same_directory_focus, &places.same_directory),
+        ];
+        scroll_to_focus(&self.scroll, parts, window);
     }
 
     /// Returns whether a list is open, which gets the keys then.
@@ -145,6 +196,11 @@ impl PlacePageView {
     /// Shows the page as it is now.
     fn refresh(&mut self, context: &mut Context<'_, Self>) {
         context.notify();
+        let has_solution_box = self.place(context).is_some_and(PlacePage::is_goal_free);
+        let is_box_gone = |owner: ListBox| owner == ListBox::Solution && !has_solution_box;
+        if !self.dialog.read(context).is_on(DialogPage::Place) || self.open_list.as_ref().is_some_and(|(owner, _)| is_box_gone(*owner)) {
+            self.open_list = None;
+        }
         let Some(place) = self.place(context) else { return };
         let (name, location, solution_name) = (place.name().to_owned(), place.location(), place.solution_name());
         let is_free = !self.dialog.read(context).is_creating();
@@ -188,7 +244,7 @@ impl PlacePageView {
             command: SET_SOLUTION,
             arguments: CommandArguments::default().with("solution", goal.word()),
         });
-        self.show_list(choices.to_vec(), self.list_places.solution.get(), window, context);
+        self.show_list(choices.to_vec(), (ListBox::Solution, self.list_places.solution.get()), window, context);
     }
 
     /// Opens the list of the locations used before.
@@ -197,18 +253,19 @@ impl PlacePageView {
         let current = place.location();
         let choice = |location: &String| MenuChoice {
             label: location.clone().into(),
-            is_checked: *location == current,
+            is_checked: is_same_path(Path::new(location), Path::new(&current)),
             command: SET_LOCATION,
             arguments: CommandArguments::default().with("text", location.clone()),
         };
         let choices = place.locations().iter().map(choice).collect();
-        self.show_list(choices, self.list_places.location.get(), window, context);
+        self.show_list(choices, (ListBox::Location, self.list_places.location.get()), window, context);
     }
 
-    /// Opens a list of `choices` below the box at `place`, unless a project is being created.
-    fn show_list(&mut self, choices: Vec<MenuChoice>, place: Bounds<Pixels>, window: &mut Window, context: &mut Context<'_, Self>) {
+    /// Opens a list of `choices` below the box `owner` at `place`, unless a project is being created.
+    fn show_list(&mut self, choices: Vec<MenuChoice>, (owner, place): (ListBox, Bounds<Pixels>), window: &mut Window, context: &mut Context<'_, Self>) {
         if !self.dialog.read(context).is_creating() {
-            self.open_list = Some(open_list(choices, (place, CHOICE_NAME), |this: &mut Self| this.open_list = None, window, context));
+            let list = open_list(choices, (place, CHOICE_NAME), |this: &mut Self| this.open_list = None, window, context);
+            self.open_list = Some((owner, list));
         }
     }
 
@@ -282,7 +339,7 @@ impl PlacePageView {
         let look = self.look("project-place-same-directory", &self.same_directory_focus, window, context);
         let row = check_row(SAME_DIRECTORY_LABEL.into(), is_checked, &look, theme)
             .on_click(context.listener(|this, _, _, click_context| this.press_same_directory(click_context)));
-        div().flex().child(div().flex_none().track_focus(&self.same_directory_focus).child(row))
+        div().flex().child(div().min_w_0().track_focus(&self.same_directory_focus).child(row)).child(note_place(&self.part_places.same_directory))
     }
 
     /// Returns everything below the heading and the kind.
@@ -290,11 +347,15 @@ impl PlacePageView {
         let problems = place.problems();
         let wrong = |sentence: &Option<String>, name: &'static str| sentence.as_ref().map(|text| problem_row(name, "error", text, theme, window));
         let name = self.render_field(&self.name, ("project-place-name", "The name of the project"), problems.name.is_some(), window, context);
-        let solution = place.is_goal_free().then(|| labelled(div().child("Solution"), self.render_solution(place.goal(), theme, window, context), None, theme));
+        let solution = place.is_goal_free().then(|| {
+            labelled(div().child("Solution"), self.render_solution(place.goal(), theme, window, context), None, theme)
+                .child(note_place(&self.part_places.solution))
+        });
         let solution_name = place.solution_name().map(|_| {
             let names = ("project-place-solution-name", "The name of the solution");
             let shown = self.render_field(&self.solution_name, names, problems.solution_name.is_some(), window, context);
             labelled(div().child("Solution name"), box_place(shown, theme), wrong(&problems.solution_name, "project-place-solution-name-problem"), theme)
+                .child(note_place(&self.part_places.solution_name))
         });
         let same_directory = place.is_same_directory().map(|is_checked| self.render_same_directory(is_checked, theme, window, context));
         let folder = place.folder().map(|folder| {
@@ -312,12 +373,19 @@ impl PlacePageView {
                 .children(in_the_way)
         });
         let location = self.render_location(place, theme, window, context);
+        let places = &self.part_places;
         div()
             .flex()
             .flex_col()
             .gap(to_pixels(theme.metrics.project_dialog_box_gap))
-            .child(labelled(div().child("Project name"), box_place(name, theme), wrong(&problems.name, "project-place-name-problem"), theme))
-            .child(labelled(div().child("Location"), location, wrong(&problems.location, "project-place-location-problem"), theme))
+            .child(
+                labelled(div().child("Project name"), box_place(name, theme), wrong(&problems.name, "project-place-name-problem"), theme)
+                    .child(note_place(&places.name)),
+            )
+            .child(
+                labelled(div().child("Location"), location, wrong(&problems.location, "project-place-location-problem"), theme)
+                    .child(note_place(&places.location)),
+            )
             .children(solution)
             .children(solution_name)
             .children(same_directory)
@@ -335,10 +403,11 @@ impl Render for PlacePageView {
             .id("project-place-page")
             .size_full()
             .overflow_y_scroll()
+            .track_scroll(&self.scroll)
             .child(dialog_heading(heading, &theme))
             .child(div().pt(gap).pb(gap).child(kind_line(self.dialog.read(context).selected_kind(), "project-place-kind", &theme)))
             .children(boxes);
-        div().size_full().child(page).children(self.open_list.as_ref().map(|(popup, _)| popup.clone()))
+        div().size_full().child(page).children(self.open_list.as_ref().map(|(_, (popup, _))| popup.clone()))
     }
 }
 

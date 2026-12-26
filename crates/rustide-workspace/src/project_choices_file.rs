@@ -18,7 +18,7 @@ const LOCATIONS: &str = "locations";
 /// The name of the box for the same directory in the file.
 const SAME_DIRECTORY: &str = "sameDirectory";
 
-/// The name of the kinds in the file, each of which has a [`KIND`] and a [`LANGUAGE`].
+/// The name of the kinds in the file, each of which has a [`KIND`], a [`LANGUAGE`] and a [`GROUP`].
 const KINDS: &str = "kinds";
 
 /// The name of the short name of a kind.
@@ -26,6 +26,9 @@ const KIND: &str = "kind";
 
 /// The name of the language of a kind, which is null for a kind that is for none.
 const LANGUAGE: &str = "language";
+
+/// The name of what the .NET SDK names a kind by, which is null when that is not known.
+const GROUP: &str = "group";
 
 /// The file beside the settings that keeps what was chosen for the projects that were created last (NEWPROJ-113). Several Rustides can use it at once.
 ///
@@ -77,7 +80,7 @@ impl ProjectChoicesFile {
             change(&mut choices);
             choices.locations.truncate(Self::CAPACITY);
             choices.kinds.truncate(Self::CAPACITY);
-            let kinds = choices.kinds.iter().map(|used| json!({ KIND: used.kind, LANGUAGE: used.language })).collect();
+            let kinds = choices.kinds.iter().map(|used| json!({ KIND: used.kind, LANGUAGE: used.language, GROUP: used.group })).collect();
             kept.insert(FORMAT.to_owned(), CURRENT_FORMAT.into());
             kept.insert(LOCATIONS.to_owned(), json!(choices.locations));
             kept.insert(SAME_DIRECTORY.to_owned(), choices.is_same_directory.into());
@@ -111,8 +114,9 @@ fn choices_in(kept: &Map<String, Value>) -> ProjectChoices {
 /// Returns the kind that `entry` names, if it is one.
 fn kind_in(entry: &Value) -> Option<UsedProjectKind> {
     let kind = entry.get(KIND)?.as_str().filter(|name| !name.is_empty())?.to_owned();
+    let group = entry.get(GROUP).and_then(Value::as_str).map(str::to_owned);
     match entry.get(LANGUAGE) {
-        None | Some(Value::Null) => Some(UsedProjectKind { kind, language: None }),
-        Some(language) => Some(UsedProjectKind { kind, language: Some(language.as_str()?.to_owned()) }),
+        None | Some(Value::Null) => Some(UsedProjectKind { kind, language: None, group }),
+        Some(language) => Some(UsedProjectKind { kind, language: Some(language.as_str()?.to_owned()), group }),
     }
 }

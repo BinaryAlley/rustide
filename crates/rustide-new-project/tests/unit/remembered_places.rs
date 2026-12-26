@@ -3,6 +3,7 @@
 use std::{env, path::Path};
 
 use rustide_commands::CommandArguments;
+use rustide_platform::is_same_path;
 
 use super::LOCATION_COUNT;
 use crate::{remembered_places::RememberedPlaces, wanted_creation::WantedCreation};
@@ -57,4 +58,21 @@ fn note_when_the_project_goes_into_an_open_solution_should_remember_nothing() {
 
     // Assert
     assert_eq!(places.locations(), [""; 0]);
+}
+
+/// Covers NEWPROJ-113: a location that is written in another letter case stands in the list once where the file system takes both for the same.
+#[test]
+fn note_when_a_location_is_spelled_differently_should_compare_as_the_file_system_does() {
+    // Arrange
+    let mut places = RememberedPlaces::default();
+    let [first, second] = ["shop", "SHOP"].map(|location| wanted(location, false, None).expect("the place can be used"));
+    let [one, other] = ["shop", "SHOP"].map(|location| env::temp_dir().join(location));
+
+    // Act
+    places.note(&first);
+    places.note(&second);
+
+    // Assert
+    assert_eq!(places.locations().len(), if is_same_path(&one, &other) { 1 } else { 2 });
+    assert_eq!(places.locations().first().map(String::as_str), other.to_str());
 }

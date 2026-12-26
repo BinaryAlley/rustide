@@ -33,6 +33,7 @@ fn wanted(folder: &Path) -> WantedCreation {
     WantedCreation {
         kind: "console".to_owned(),
         language: None,
+        group: None,
         framework: None,
         name: "Zanzibar".to_owned(),
         project_folder: folder.join("Zanzibar"),

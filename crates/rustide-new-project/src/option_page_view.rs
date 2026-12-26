@@ -4,7 +4,7 @@ use std::mem;
 
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, Context, Div, ElementId, Entity, FocusHandle, Focusable as _, InteractiveElement as _, IntoElement, KeyDownEvent,
-    MouseButton, ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
+    MouseButton, ParentElement as _, Pixels, Render, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
     prelude::FluentBuilder as _,
 };
 use rustide_commands::CommandArguments;
@@ -18,7 +18,9 @@ use crate::{
     dialog_window::dialog_heading,
     new_project_dialog::NewProjectDialog,
     option_page::{OptionPage, OptionRow},
-    page_part::{ControlLook, NotedPlace, OpenList, box_place, check_row, field_box, kind_line, labelled, list_box, open_list, problem_row},
+    page_part::{
+        ControlLook, NotedPlace, OpenList, box_place, check_row, field_box, kind_line, labelled, list_box, note_place, open_list, problem_row, scroll_to_focus,
+    },
 };
 
 /// What tests find the rows of an open list as, with their index behind it.
@@ -36,10 +38,14 @@ pub(crate) struct OptionPageView {
     framework_focus: FocusHandle,
     /// Where the box of the framework was drawn last.
     framework_place: NotedPlace,
+    /// Where that box was drawn last with its label.
+    framework_row: NotedPlace,
     /// The control of each option, in the order of the page.
     controls: Vec<OptionControl>,
-    /// The open list, if one is.
-    open_list: Option<OpenList>,
+    /// The open list, if one is, and the name of the option that it belongs to, or none for the framework.
+    open_list: Option<(Option<String>, OpenList)>,
+    /// How far the page is scrolled.
+    scroll: ScrollHandle,
     /// The subscription to the dialog.
     _subscription: Subscription,
 }
@@ -51,8 +57,10 @@ struct OptionControl {
     name: String,
     /// The focus.
     focus: FocusHandle,
-    /// Where it was drawn last.
+    /// Where its box was drawn last.
     place: NotedPlace,
+    /// Where all of it was drawn last, with its label and what is wrong with it.
+    row: NotedPlace,
     /// The box to type into, for a text or a number.
     field: Option<(Entity<TextField>, Subscription)>,
 }
@@ -62,7 +70,16 @@ impl OptionPageView {
     pub(crate) fn new(dialog: Entity<NewProjectDialog>, context: &mut Context<'_, Self>) -> Self {
         let subscription = context.observe(&dialog, |this, _, dialog_context| this.refresh(dialog_context));
         let framework_focus = context.focus_handle();
-        Self { dialog, framework_focus, framework_place: NotedPlace::default(), controls: Vec::new(), open_list: None, _subscription: subscription }
+        Self {
+            dialog,
+            framework_focus,
+            framework_place: NotedPlace::default(),
+            framework_row: NotedPlace::default(),
+            controls: Vec::new(),
+            open_list: None,
+            scroll: ScrollHandle::new(),
+            _subscription: subscription,
+        }
     }
 
     /// Gives the first option the focus (NEWPROJ-110).
@@ -79,6 +96,12 @@ impl OptionPageView {
         let framework = page.framework().map(|_| self.framework_focus.clone());
         let usable = page.rows().iter().zip(&self.controls).filter(|(row, _)| row.is_usable).map(|(_, control)| control.focus.clone());
         framework.into_iter().chain(usable).collect()
+    }
+
+    /// Scrolls to the option that has the focus (NEWPROJ-110).
+    pub(crate) fn scroll_to_focus(&self, window: &Window) {
+        let options = self.controls.iter().map(|control| (&control.focus, &control.row));
+        scroll_to_focus(&self.scroll, [(&self.framework_focus, &self.framework_row)].into_iter().chain(options), window);
     }
 
     /// Returns whether a list is open, which gets the keys then.
@@ -118,6 +141,9 @@ impl OptionPageView {
     /// Shows the page as it is now.
     fn refresh(&mut self, context: &mut Context<'_, Self>) {
         context.notify();
+        if self.open_list.as_ref().is_some_and(|(owner, _)| !self.has_list_box(owner.as_deref(), context)) {
+            self.open_list = None;
+        }
         let Some(rows) = self.page(context).map(|page| page.rows().to_vec()) else { return };
         let is_creating = self.dialog.read(context).is_creating();
         let mut known = mem::take(&mut self.controls);
@@ -140,6 +166,14 @@ impl OptionPageView {
         }
     }
 
+    /// Returns whether the page is shown and has a box with a list for the option called `owner` that can be used, or for the framework without a name.
+    fn has_list_box(&self, owner: Option<&str>, app: &App) -> bool {
+        self.page(app).is_some_and(|page| match owner {
+            None => page.framework().is_some(),
+            Some(name) => page.rows().iter().any(|row| row.option.name == name && row.is_usable && !is_typed(row)),
+        })
+    }
+
     /// Creates the control of the option in `row`.
     fn control(row: &OptionRow, context: &mut Context<'_, Self>) -> OptionControl {
         let name = row.option.name.clone();
@@ -160,7 +194,7 @@ impl OptionPageView {
             (field, subscription)
         });
         let focus = field.as_ref().map_or_else(|| context.focus_handle(), |(shown, _)| shown.focus_handle(context));
-        OptionControl { name, focus, place: NotedPlace::default(), field }
+        OptionControl { name, focus, place: NotedPlace::default(), row: NotedPlace::default(), field }
     }
 
     /// Checks the check box of the option at `index`, or takes the mark away.
@@ -181,7 +215,7 @@ impl OptionPageView {
             arguments: CommandArguments::default().with("framework", value),
         };
         let choices = page.frameworks().into_iter().map(|framework| choice(&framework.value, &framework.name)).collect();
-        self.show_list(choices, self.framework_place.get(), window, context);
+        self.show_list(choices, (None, self.framework_place.get()), window, context);
     }
 
     /// Opens the list of the values of the option at `index`, when it has an effect.
@@ -194,15 +228,16 @@ impl OptionPageView {
             command: SET_OPTION,
             arguments: option_arguments(&row.option.name, choice.value.clone()),
         });
-        let choices = choices.collect();
+        let (choices, owner) = (choices.collect(), row.option.name.clone());
         let Some(place) = self.controls.get(index).map(|control| control.place.get()) else { return };
-        self.show_list(choices, place, window, context);
+        self.show_list(choices, (Some(owner), place), window, context);
     }
 
-    /// Opens a list of `choices` below the box at `place`, unless a project is being created.
-    fn show_list(&mut self, choices: Vec<MenuChoice>, place: Bounds<Pixels>, window: &mut Window, context: &mut Context<'_, Self>) {
+    /// Opens a list of `choices` below the box at `place`, which belongs to the option called `owner`, unless a project is being created.
+    fn show_list(&mut self, choices: Vec<MenuChoice>, (owner, place): (Option<String>, Bounds<Pixels>), window: &mut Window, context: &mut Context<'_, Self>) {
         if !self.dialog.read(context).is_creating() {
-            self.open_list = Some(open_list(choices, (place, CHOICE_NAME), |this: &mut Self| this.open_list = None, window, context));
+            let list = open_list(choices, (place, CHOICE_NAME), |this: &mut Self| this.open_list = None, window, context);
+            self.open_list = Some((owner, list));
         }
     }
 
@@ -222,7 +257,10 @@ impl OptionPageView {
                 this.show_frameworks(press_window, press_context);
             }),
         );
-        Some(labelled(signed("Framework".into(), &look, Some(FRAMEWORK_DESCRIPTION), theme, window), framework_box, None, theme))
+        Some(
+            labelled(signed("Framework".into(), &look, Some(FRAMEWORK_DESCRIPTION), theme, window), framework_box, None, theme)
+                .child(note_place(&self.framework_row)),
+        )
     }
 
     /// Returns the control of the option in `row`, the one at `index`, with its label and its sign.
@@ -240,8 +278,8 @@ impl OptionPageView {
             (ProjectKindOptionType::YesNo, _) => {
                 let box_row = check_row(label, row.is_checked(), &look, theme);
                 let pressed = box_row.on_click(context.listener(move |this, _, _, click_context| this.press_check_box(index, click_context)));
-                let line = div().flex_none().track_focus(&control.focus).child(pressed);
-                return Some(sign_line(line, &look, description, theme, window));
+                let line = div().min_w_0().track_focus(&control.focus).child(pressed);
+                return Some(sign_line(line, &look, description, theme, window).child(note_place(&control.row)));
             }
             (_, Some((field, _))) => field_box(field, SharedString::default(), &look, problem.is_some(), window, context),
             (ProjectKindOptionType::Choice { .. } | ProjectKindOptionType::Text | ProjectKindOptionType::Number, None) => {
@@ -262,7 +300,7 @@ impl OptionPageView {
                 }),
             )
         });
-        Some(labelled(signed(label, &look, description, theme, window), place, problem, theme))
+        Some(labelled(signed(label, &look, description, theme, window), place, problem, theme).child(note_place(&control.row)))
     }
 }
 
@@ -282,10 +320,11 @@ impl Render for OptionPageView {
             .id("project-option-page")
             .size_full()
             .overflow_y_scroll()
+            .track_scroll(&self.scroll)
             .child(dialog_heading(heading, &theme))
             .child(div().pt(gap).pb(gap).child(kind_line(dialog.selected_kind(), "project-kind", &theme)))
             .child(div().flex().flex_col().gap(to_pixels(theme.metrics.project_dialog_box_gap)).children(options));
-        div().size_full().child(page).children(self.open_list.as_ref().map(|(popup, _)| popup.clone()))
+        div().size_full().child(page).children(self.open_list.as_ref().map(|(_, (popup, _))| popup.clone()))
     }
 }
 

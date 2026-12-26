@@ -5,7 +5,7 @@ use crate::{kind_name::KindName, remembered_kinds::RememberedKinds};
 
 /// Returns the name of the kind `kind` for `language`.
 fn name(kind: &str, language: Option<&str>) -> KindName {
-    KindName { kind: kind.to_owned(), language: language.map(str::to_owned) }
+    KindName { kind: kind.to_owned(), language: language.map(str::to_owned), group: None }
 }
 
 #[test]
@@ -37,4 +37,21 @@ fn note_when_many_kinds_are_used_should_keep_the_last_ones() {
     assert_eq!(kinds.names().len(), KIND_COUNT);
     assert_eq!(kinds.names().first(), Some(&name(&KIND_COUNT.to_string(), None)));
     assert!(!kinds.names().contains(&name("0", None)));
+}
+
+/// Covers NEWPROJ-112 and NEWPROJ-117: kinds of different groups are different ones, and a name without a group, from an older file, is replaced by one with
+/// it.
+#[test]
+fn note_when_the_groups_differ_should_keep_both_kinds() {
+    // Arrange
+    let of_group = |group: &str| KindName { group: Some(group.to_owned()), ..name("console", Some("C#")) };
+    let mut kinds = RememberedKinds::new(vec![name("console", Some("C#"))]);
+
+    // Act
+    for used in ["River", "Own", "River"] {
+        kinds.note(&of_group(used));
+    }
+
+    // Assert
+    assert_eq!(kinds.names(), [of_group("River"), of_group("Own")]);
 }

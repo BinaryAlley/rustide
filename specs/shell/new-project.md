@@ -65,7 +65,7 @@ of this project). Labels in quotes are the observed ones. The examples use a sol
 - **NEWPROJ-058** (stage 1) — **One row for each kind and language**, also when several versions of .NET offer it: each version of the SDK
   brings its own edition of the kind, and the framework chosen on the third page decides which edition is used (decision, 2026-12-26).
 - **NEWPROJ-117** (stage 1) — **Two kinds with the same short name and language** (decision, 2026-12-26), such as one of the SDK and one that the user has installed under the name `console`, are both offered.
-  The dialog tells them apart by their `group` (NEWPROJ-082): what is clicked is what is selected, created, and listed among the kinds used last. For the commands and states of an agent nothing changes.
+  The dialog tells them apart by their `group` (NEWPROJ-082), in any letter case like the other names: what is clicked is what is selected, created, and listed among the kinds used last. For the commands and states of an agent nothing changes.
 - **NEWPROJ-118** (stage 1) — **"Visual Basic"** (decision, 2026-12-26) is what the labels and the filter of the languages say for the language that the .NET SDK calls `VB`. The search finds it by both.
   The mark in the picture (NEWPROJ-070), the commands and their values keep the short form.
 - **NEWPROJ-059** (stage 2) — The kinds that come with optional parts of the SDK (workloads, such as those for phones) are offered too. Until

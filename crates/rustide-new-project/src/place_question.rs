@@ -16,7 +16,7 @@ pub(crate) enum PlaceQuestion {
     /// Which names are taken in this folder, to suggest one that is free (NEWPROJ-021).
     TakenNames(PathBuf),
     /// Whether this can be created (NEWPROJ-029).
-    Ground(WantedCreation),
+    Ground(Box<WantedCreation>),
 }
 
 /// What the disk says to a [`PlaceQuestion`].

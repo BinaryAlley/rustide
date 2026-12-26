@@ -18,4 +18,6 @@ pub struct UsedProjectKind {
     pub kind: String,
     /// The language, or `None` when the kind is for none.
     pub language: Option<String>,
+    /// What the .NET SDK names the kind by together with the language, or `None` when that is not known.
+    pub group: Option<String>,
 }

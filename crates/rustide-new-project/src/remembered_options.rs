@@ -1,7 +1,5 @@
 //! The [`RememberedOptions`] type.
 
-use std::collections::HashMap;
-
 use rustide_host_protocol::ChosenProjectOption;
 
 use crate::{kind_name::KindName, wanted_creation::WantedCreation};
@@ -12,7 +10,7 @@ pub(crate) struct RememberedOptions {
     /// The last framework.
     framework: Option<String>,
     /// What was chosen the last time for each kind.
-    options: HashMap<KindName, Vec<ChosenProjectOption>>,
+    options: Vec<(KindName, Vec<ChosenProjectOption>)>,
 }
 
 impl RememberedOptions {
@@ -23,7 +21,7 @@ impl RememberedOptions {
 
     /// Returns what was chosen the last time for the kind called `name`.
     pub(crate) fn of(&self, name: &KindName) -> &[ChosenProjectOption] {
-        self.options.get(name).map_or(&[], Vec::as_slice)
+        self.options.iter().find(|(known, _)| known.is_same_kind(name)).map_or(&[], |(_, options)| options.as_slice())
     }
 
     /// Takes over the choices of `wanted`, which a person has created.
@@ -31,7 +29,9 @@ impl RememberedOptions {
         if wanted.framework.is_some() {
             self.framework.clone_from(&wanted.framework);
         }
-        self.options.insert(KindName { kind: wanted.kind.clone(), language: wanted.language.clone() }, wanted.options.clone());
+        let name = KindName { kind: wanted.kind.clone(), language: wanted.language.clone(), group: wanted.group.clone() };
+        self.options.retain(|(known, _)| !known.is_same_kind(&name));
+        self.options.push((name, wanted.options.clone()));
     }
 }
 

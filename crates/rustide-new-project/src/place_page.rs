@@ -49,6 +49,8 @@ pub(crate) struct PlacePage {
     locations: Vec<String>,
     /// Whether the new solution and the project go into the same directory.
     is_same_directory: bool,
+    /// What of this the user has changed.
+    changed: ChangedBoxes,
     /// What is wrong, as far as that is known without the disk.
     problems: PlaceProblems,
     /// What is to be created, when nothing is wrong so far.
@@ -79,13 +81,22 @@ pub(crate) enum ProjectGoal {
     OpenSolution,
 }
 
+/// Which of the boxes that begin with what is remembered the user has changed (NEWPROJ-113).
+#[derive(Debug, Clone, Copy, Default)]
+struct ChangedBoxes {
+    /// The location of a new solution.
+    is_location_changed: bool,
+    /// The box for the same directory.
+    is_same_directory_changed: bool,
+}
+
 /// Where the project name comes from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Naming {
     /// Its number is still sought: this is the name without it.
     Suggesting(String),
-    /// It was suggested.
-    Suggested,
+    /// It was suggested: this is the name without its number.
+    Suggested(String),
     /// The user has typed it.
     Typed,
 }
@@ -103,12 +114,13 @@ impl PlacePage {
             goal: if is_for_open_solution { ProjectGoal::OpenSolution } else { ProjectGoal::NewSolution },
             kind: None,
             name: String::new(),
-            naming: Naming::Suggested,
+            naming: Naming::Suggested(String::new()),
             solution_name: None,
             new_location: first.or_else(|| projects_folder.map(text_of)).unwrap_or_default(),
             open_location: None,
             locations: remembered.locations().to_vec(),
             is_same_directory: remembered.is_same_directory(),
+            changed: ChangedBoxes::default(),
             problems: PlaceProblems::default(),
             wanted: None,
             has_answer: false,
@@ -128,6 +140,22 @@ impl PlacePage {
         }
     }
 
+    /// Takes over what is `remembered` now, as far as the user has not changed it, and returns whether that changed something in the boxes (NEWPROJ-113).
+    pub(crate) fn follow_remembered(&mut self, remembered: &RememberedPlaces) -> bool {
+        remembered.locations().clone_into(&mut self.locations);
+        let last = remembered.locations().first().filter(|last| !self.changed.is_location_changed && **last != self.new_location);
+        let is_other_location = last.is_some();
+        if let Some(last) = last {
+            self.new_location.clone_from(last);
+            self.seek_name_again();
+        }
+        let is_other_directory = !self.changed.is_same_directory_changed && self.is_same_directory != remembered.is_same_directory();
+        if is_other_directory {
+            self.is_same_directory = remembered.is_same_directory();
+        }
+        is_other_location || is_other_directory
+    }
+
     /// Returns the file of the solution that is open, if one is.
     pub(crate) fn open_solution(&self) -> Option<&Path> {
         self.open_solution.as_deref()
@@ -139,6 +167,7 @@ impl PlacePage {
         self.open_solution = solution;
         self.open_location = None;
         self.goal = ProjectGoal::NewSolution;
+        self.seek_name_again();
     }
 
     /// Returns where the project goes.
@@ -160,7 +189,10 @@ impl PlacePage {
         if !self.is_goal_free {
             return Err("There is no choice between a new solution and the open one here.".to_owned());
         }
-        self.goal = goal;
+        if self.goal != goal {
+            self.goal = goal;
+            self.seek_name_again();
+        }
         Ok(())
     }
 
@@ -213,10 +245,17 @@ impl PlacePage {
 
     /// Makes `location` the location.
     pub(crate) fn set_location(&mut self, location: &str) {
+        if self.location() == location {
+            return;
+        }
         match self.goal {
-            ProjectGoal::NewSolution => location.clone_into(&mut self.new_location),
+            ProjectGoal::NewSolution => {
+                location.clone_into(&mut self.new_location);
+                self.changed.is_location_changed = true;
+            }
             ProjectGoal::OpenSolution => self.open_location = Some(location.to_owned()),
         }
+        self.seek_name_again();
     }
 
     /// Returns the locations used before, the last one first.
@@ -240,6 +279,7 @@ impl PlacePage {
         }
         if self.is_same_directory != is_same_directory {
             self.is_same_directory = is_same_directory;
+            self.changed.is_same_directory_changed = true;
             self.solution_name = None;
         }
         Ok(())
@@ -271,15 +311,17 @@ impl PlacePage {
         if matches!(self.naming, Naming::Suggesting(_)) {
             return self.plain_location().ok().map(PlaceQuestion::TakenNames);
         }
-        self.wanted.clone().filter(|_| !self.has_answer).map(PlaceQuestion::Ground)
+        self.wanted.clone().filter(|_| !self.has_answer).map(|wanted| PlaceQuestion::Ground(Box::new(wanted)))
     }
 
     /// Looks at everything again as far as that goes without the disk, with `open` as the solution that is open.
     pub(crate) fn check(&mut self, open: Option<&SolutionFile>) {
         self.has_answer = false;
-        if self.plain_location().is_err() && matches!(self.naming, Naming::Suggesting(_)) {
+        if self.plain_location().is_err()
+            && let Naming::Suggesting(base) = &self.naming
+        {
             // There is no folder to look for a free number in.
-            self.naming = Naming::Suggested;
+            self.naming = Naming::Suggested(base.clone());
         }
         let is_new = self.goal == ProjectGoal::NewSolution;
         self.problems = PlaceProblems {
@@ -294,7 +336,9 @@ impl PlacePage {
         }
         match WantedCreation::of(&self.arguments(), self.solution_file()) {
             Ok(wanted) => match open.filter(|_| !is_new).map_or(Ok(()), |solution| wanted.check_place_in(solution)) {
-                Ok(()) => self.wanted = Some(wanted),
+                Ok(()) => self.wanted = Some(WantedCreation { group: self.kind.as_ref().and_then(|name| name.group.clone()), ..wanted }),
+                // Another name is on its way.
+                Err(_) if matches!(self.naming, Naming::Suggesting(_)) => {}
                 Err(reason) => self.problems.name = Some(reason),
             },
             // With names that can be used only the length of the whole path is left.
@@ -312,7 +356,7 @@ impl PlacePage {
                 let is_free = |name: &String| !taken.contains(&location.join(name)) && solution.is_none_or(|file| is_name_free(file, &location, name));
                 let free = (1..=u64::MAX).map(|number| format!("{base}{number}")).find(is_free);
                 self.name = free.unwrap_or_else(|| base.clone());
-                self.naming = Naming::Suggested;
+                self.naming = Naming::Suggested(base.clone());
                 self.check(open);
             }
             PlaceAnswer::Free => self.has_answer = true,
@@ -324,6 +368,16 @@ impl PlacePage {
                 self.has_answer = true;
                 self.problems.folder = Some(reason);
             }
+        }
+    }
+
+    /// Has the number of a suggested name sought again, since other names can be taken now. A name that the user has typed stays (NEWPROJ-106).
+    fn seek_name_again(&mut self) {
+        // Before a kind was chosen there is no name.
+        if let Naming::Suggested(base) = &self.naming
+            && self.kind.is_some()
+        {
+            self.naming = Naming::Suggesting(base.clone());
         }
     }
 

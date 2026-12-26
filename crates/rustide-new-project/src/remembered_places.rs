@@ -1,5 +1,8 @@
 //! The [`RememberedPlaces`] type.
 
+use std::path::Path;
+
+use rustide_platform::is_same_path;
 use rustide_workspace::ProjectChoicesFile;
 
 use crate::wanted_creation::{SolutionPlace, WantedCreation};
@@ -35,9 +38,9 @@ impl RememberedPlaces {
     /// Takes over the place of `wanted`, which a person has created. What went into a solution that was open does not count.
     pub(crate) fn note(&mut self, wanted: &WantedCreation) {
         let SolutionPlace::New { folder, .. } = &wanted.solution else { return };
-        let Some(location) = folder.parent().map(|parent| parent.to_string_lossy().into_owned()) else { return };
-        self.locations.retain(|known| *known != location);
-        self.locations.insert(0, location);
+        let Some(location) = folder.parent() else { return };
+        self.locations.retain(|known| !is_same_path(Path::new(known), location));
+        self.locations.insert(0, location.to_string_lossy().into_owned());
         self.locations.truncate(LOCATION_COUNT);
         self.is_same_directory = wanted.project_folder == *folder;
     }

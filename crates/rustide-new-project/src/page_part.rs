@@ -3,12 +3,13 @@
 use std::{cell::Cell, rc::Rc};
 
 use gpui::{
-    App, AppContext as _, Bounds, Context, Div, ElementId, Entity, InteractiveElement as _, ParentElement as _, Pixels, SharedString, Stateful, Styled as _,
-    Subscription, Window, canvas, div, point, prelude::FluentBuilder as _, px, transparent_black,
+    App, AppContext as _, Bounds, Context, Div, ElementId, Entity, FocusHandle, InteractiveElement as _, ParentElement as _, Pixels, ScrollHandle,
+    SharedString, Stateful, Styled as _, Subscription, Window, canvas, div, point, prelude::FluentBuilder as _, px, transparent_black,
 };
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, MenuChoice, MenuPopup, MenuPopupEvent, TextField, dialog_drop_down_box, dialog_text_box, icon, outlined_check_box, to_color, to_pixels,
+    ActiveTheme, MenuChoice, MenuPopup, MenuPopupEvent, TextField, dialog_drop_down_box, dialog_text_box, icon, outlined_check_box, scroll_into_view, to_color,
+    to_pixels,
 };
 
 use crate::{kind_card::kind_label, kind_row::KindRow};
@@ -16,8 +17,8 @@ use crate::{kind_card::kind_label, kind_row::KindRow};
 /// Where something was drawn last.
 pub(crate) type NotedPlace = Rc<Cell<Bounds<Pixels>>>;
 
-/// An open list, with the subscription that closes it.
-pub(crate) type OpenList = (Entity<MenuPopup>, Subscription);
+/// An open list, with the subscriptions that close it.
+pub(crate) type OpenList = (Entity<MenuPopup>, Option<Subscription>);
 
 /// What a control on a page is found as, whether it has the focus, and whether it can be used.
 #[derive(Debug, Clone)]
@@ -30,7 +31,8 @@ pub(crate) struct ControlLook {
     pub is_enabled: bool,
 }
 
-/// Opens a list of `choices` below the box at `place`, whose rows tests find as `row_name` with their index behind it. `close` is called when it closes.
+/// Opens a list of `choices` below the box at `place`, whose rows tests find as `row_name` with their index behind it. `close` is called when it closes,
+/// which it also does when the focus leaves it (NEWPROJ-116).
 pub(crate) fn open_list<View: 'static>(
     choices: Vec<MenuChoice>,
     (place, row_name): (Bounds<Pixels>, &'static str),
@@ -47,7 +49,20 @@ pub(crate) fn open_list<View: 'static>(
         }
     });
     context.notify();
-    (popup, subscription)
+    let (focus, list) = (window.focused(context), popup.downgrade());
+    let subscriptions = focus.map(|focus| {
+        let own = focus.clone();
+        let leaving = context.on_focus_out(&focus, window, move |view, _, left_window, left_context| {
+            // Another window can be in use now. Then the box gets the focus back.
+            let is_dismissed = own.is_focused(left_window) && list.update(left_context, |shown, list_context| shown.dismiss(left_window, list_context)).is_ok();
+            if !is_dismissed {
+                close(view);
+                left_context.notify();
+            }
+        });
+        Subscription::join(subscription, leaving)
+    });
+    (popup, subscriptions)
 }
 
 /// Returns the name of the kind in `row` with its labels, which tests find as `selector`.
@@ -102,12 +117,13 @@ pub(crate) fn check_row(label: SharedString, is_checked: bool, look: &ControlLoo
     div()
         .id(ElementId::Name(look.selector.clone()))
         .debug_selector(move || selector)
+        .min_w_0()
         .flex()
         .items_center()
         .gap(to_pixels(metrics.options_check_box_label_gap))
         .when(!look.is_enabled, |disabled| disabled.text_color(to_color(colors.text_dim)))
-        .child(square)
-        .child(div().border_1().border_color(outline).child(label))
+        .child(div().flex_none().child(square))
+        .child(div().min_w_0().truncate().border_1().border_color(outline).child(label))
 }
 
 /// Returns `content` below `label`, with the sentence `problem` below it if something is wrong.
@@ -130,6 +146,13 @@ pub(crate) fn problem_row(name: impl Into<String>, glyph: &str, sentence: &str, 
         .text_color(to_color(theme.colors.project_dialog_wrong_box))
         .child(div().flex_none().child(icon(glyph, window)))
         .child(div().flex_1().min_w_0().child(SharedString::from(sentence.to_owned())))
+}
+
+/// Scrolls `scroll` just as far as it takes to show the first of `places` whose control has the focus (NEWPROJ-107, NEWPROJ-110).
+pub(crate) fn scroll_to_focus<'page>(scroll: &ScrollHandle, places: impl IntoIterator<Item = (&'page FocusHandle, &'page NotedPlace)>, window: &Window) {
+    if let Some((_, place)) = places.into_iter().find(|(focus, _)| focus.is_focused(window)) {
+        scroll_into_view(scroll, place.get());
+    }
 }
 
 /// Returns what notes in `noted` where the element around it is drawn.
