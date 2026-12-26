@@ -377,6 +377,18 @@ impl ComparisonDocument {
         }
     }
 
+    /// Returns what stands above the text on `side` (COMPARE-012).
+    pub fn name_above(&self, side: ComparedSide, app: &App) -> SharedString {
+        let name = self.name(side);
+        // One editor for both has both names above it, unless they are versions of a file that has kept its name (COMPARE-012).
+        let is_renamed = self.earlier_path.file_name() != self.document().read(app).file_path().file_name();
+        if self.drawn_mode(app) != ComparisonMode::Inline || !(self.is_of_two_files() || is_renamed) {
+            return name;
+        }
+        let between = if self.is_of_two_files() { "vs." } else { "\u{2192}" };
+        format!("{} {between} {name}", self.name(ComparedSide::Left)).into()
+    }
+
     /// Shows the earlier version that `comparison` has in place of the one at the left, unless it is that. What is in view stays (COMPARE-051).
     pub fn take_earlier_version(&mut self, comparison: ComparisonWithFile, context: &mut Context<'_, Self>) {
         let ComparisonWithFile { earlier_path, earlier_version, earlier_text, .. } = comparison;
@@ -664,7 +676,8 @@ impl ComparisonDocument {
         let shown = match mode {
             ComparisonMode::SideBySide => {
                 let gap = div().flex_none().w(to_pixels(theme.metrics.splitter_width)).into_any_element();
-                let names = self.beside(self.render_name(ComparedSide::Left, mode, theme), gap, self.render_name(ComparedSide::Right, mode, theme), theme);
+                let names =
+                    self.beside(self.render_name(ComparedSide::Left, theme, context), gap, self.render_name(ComparedSide::Right, theme, context), theme);
                 let divider = Self::render_divider(theme, context);
                 return [names, self.beside(self.render_text(ComparedSide::Left, context), divider, self.render_text(ComparedSide::Right, context), theme)];
             }
@@ -672,7 +685,7 @@ impl ComparisonDocument {
             // The removed lines are drawn over the room for them in the editor of the right text.
             ComparisonMode::Inline | ComparisonMode::RightOnly => ComparedSide::Right,
         };
-        [div().w_full().child(self.render_name(shown, mode, theme)), div().w_full().child(self.render_text(shown, context))]
+        [div().w_full().child(self.render_name(shown, theme, context)), div().w_full().child(self.render_text(shown, context))]
     }
 
     /// Gives the left text `share` of the width. How little each side can have depends on how wide they are drawn ([`Self::kept_share`]).
@@ -726,16 +739,14 @@ impl ComparisonDocument {
         ))
     }
 
-    /// Returns the line with the name of the text on `side` (COMPARE-012), as wide as that text, when both are drawn in `mode`.
-    fn render_name(&self, side: ComparedSide, mode: ComparisonMode, theme: &Theme) -> AnyElement {
-        let [left, right] = &self.names;
-        let ((name, full_path), selector) = match side {
+    /// Returns the line with the name of the text on `side` (COMPARE-012), as wide as that text.
+    fn render_name(&self, side: ComparedSide, theme: &Theme, app: &App) -> AnyElement {
+        let [(_, left), (_, right)] = &self.names;
+        let (full_path, selector) = match side {
             ComparedSide::Left => (left.clone(), "comparison-name-left"),
             ComparedSide::Right => (right.clone(), "comparison-name-right"),
         };
-        // One editor for both files has both names above it (COMPARE-012).
-        let is_of_both = self.is_of_two_files() && mode == ComparisonMode::Inline;
-        let name = if is_of_both { format!("{} vs. {name}", self.name(ComparedSide::Left)).into() } else { name };
+        let name = self.name_above(side, app);
         div()
             .id(selector)
             .debug_selector(move || selector.to_owned())

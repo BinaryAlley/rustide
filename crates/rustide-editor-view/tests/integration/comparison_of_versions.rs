@@ -448,3 +448,32 @@ fn step_when_the_file_has_no_differences_should_go_on_where_another_file_is() {
         assert_eq!(*list.opened.borrow(), [StepDirection::Next], "{case}");
     }
 }
+
+/// Covers COMPARE-012: with one editor for both, the line above names both versions of a renamed file, also when the texts are equal.
+#[test]
+fn name_above_when_a_renamed_file_is_shown_in_one_editor_should_name_both_versions() {
+    let cases = [
+        ("renamed", "Ledger.cs", "inline", "Ledger.cs (a1b2c3d4) \u{2192} Sample.cs (e5f6a7b8)"),
+        ("not renamed", "Sample.cs", "inline", "Sample.cs (e5f6a7b8)"),
+        ("renamed, side by side", "Ledger.cs", "sideBySide", "Sample.cs (e5f6a7b8)"),
+        ("renamed, only the right text", "Ledger.cs", "rightOnly", "Sample.cs (e5f6a7b8)"),
+    ];
+    for (case, old_name, mode, expected) in cases {
+        // Arrange
+        let fixture = EditorFixture::new().expect("the shell can be set up");
+        let old_path = fixture.file(old_name, "the file before\n").expect("the file can be written");
+        let equal = || text_in("equal\n", TextEncoding::Utf8);
+        let create = |mut versions: ComparisonOfVersions, app: &mut App| {
+            versions.left.path = old_path;
+            versions.create(app)
+        };
+        let comparison = hold_created(&fixture, (equal(), equal()), create).expect("the comparison is created");
+
+        // Act
+        let outcome = fixture.run("comparison.set-view-mode", &[("mode", mode)]);
+
+        // Assert
+        let name = fixture.context.read(|app| comparison.read(app).name_above(ComparedSide::Right, app));
+        assert_eq!((outcome, name.as_ref()), (CommandOutcome::Completed, expected), "case: {case}");
+    }
+}
