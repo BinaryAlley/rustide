@@ -198,7 +198,8 @@ choice of this project). Labels in quotes are the observed ones. The examples us
 - **REFS-056** (stage 1) — **What a person does and an agent reads** (decision, 2026-12-26). Nothing that a person does
   with references tells an agent the name or the path of a project outside its folders, and no permission opens it:
   - while the dialog lists such a project, a text that a person has typed in its search box is withheld: `searchText` is
-    null, and `withheld` says why. What the agent has typed itself it reads as it is;
+    null, `withheld` says why, and the sentence that nothing was found is left out. What the agent has typed itself it
+    reads as it is;
   - when such a project is selected, the selected row is null. That it is checked can be read;
   - a dialog that a person opened for such a project tells an agent neither its name nor its path, and its OK is refused;
   - in the status bar and in `solution-explorer.file-operations`, a reason that may name such a project reads "The

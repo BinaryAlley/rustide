@@ -134,9 +134,22 @@ impl SampleSolutionFolder {
 
     /// Reports everything: the solution, each project as it is on disk, and the end.
     pub fn finish_everything(&self) {
+        self.finish_everything_with(&[]);
+    }
+
+    /// Reports everything as [`Self::finish_everything`] does, and `others`, projects by the paths of their files wherever these lie, each with the projects
+    /// that it references. One of them that is a project of this folder is reported this way only.
+    pub fn finish_everything_with(&self, others: &[(PathBuf, Vec<PathBuf>)]) {
         self.read_solution();
         for project in &self.projects {
-            self.evaluate_project(project);
+            if !others.iter().any(|(path, _)| *path == self.project_path(project)) {
+                self.evaluate_project(project);
+            }
+        }
+        for (path, references) in others {
+            let project_references = references.iter().map(|referenced| referenced.to_string_lossy().into_owned()).collect();
+            let outcome = ProjectEvaluationOutcome::Evaluated { project: Box::new(EvaluatedProject { project_references, ..project_of(&[]) }) };
+            self.send(SolutionLoadEvent::ProjectEvaluated { project_path: path.clone(), outcome });
         }
         self.send(SolutionLoadEvent::Finished);
     }

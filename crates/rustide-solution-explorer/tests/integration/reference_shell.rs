@@ -1,11 +1,19 @@
 //! [`ReferenceShell`]: the shell with a solution on disk whose projects reference one another, for the tests of project references
 //! (specs/solution-explorer/references.md).
 
-use std::{collections::BTreeSet, fs, io, path::Path};
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+};
 
 use gpui::App;
 use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome};
-use rustide_user_interface::{CommandDispatcher, StateRegistry};
+use rustide_user_interface::{
+    CommandDispatcher, StateRegistry,
+    fixtures::{switch_agent_permissions_off, switch_agent_permissions_on, switch_mcp},
+    register_shell_states,
+};
+use rustide_workspace::fixtures::SampleSolutionFolder;
 use serde_json::Value;
 
 use crate::file_shell::FileShell;
@@ -73,6 +81,30 @@ impl ReferenceShell {
         Ok(Self { files })
     }
 
+    /// Sets up the shell with a solution of the projects that `prepare` returns, each by the path of its file, wherever it lies, with the projects that it
+    /// references. `prepare` gets the folder of the solution, for links in it. The files of the projects are written, and the state of the status bar can be
+    /// read.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the shell or the solution could not be set up.
+    pub(crate) fn with_projects(prepare: impl FnOnce(&SampleSolutionFolder) -> io::Result<Vec<(PathBuf, Vec<PathBuf>)>>) -> Result<Self, String> {
+        let files = FileShell::loading(0)?;
+        let projects = prepare(&files.files).map_err(|error| error.to_string())?;
+        for (path, referenced) in &projects {
+            let entries: Vec<String> = referenced.iter().map(|project| format!("<ProjectReference Include=\"{}\" />", project.to_string_lossy())).collect();
+            let group = if entries.is_empty() { String::new() } else { format!("<ItemGroup>{}</ItemGroup>", entries.concat()) };
+            write_project(path, &format!("<Project Sdk=\"Microsoft.NET.Sdk\">{group}</Project>\n")).map_err(|error| error.to_string())?;
+        }
+        let elements: Vec<String> = projects.iter().map(|(path, _)| format!("<Project Path=\"{}\" />", path.to_string_lossy())).collect();
+        fs::write(files.files.path("SampleSolution.slnx"), format!("<Solution>{}</Solution>", elements.concat())).map_err(|error| error.to_string())?;
+        files.files.finish_everything_with(&projects);
+        files.shell.context.run_until_parked();
+        let solution = files.shell.solution.clone();
+        files.shell.context.update(|app| register_shell_states(app, &solution)).map_err(str::to_owned)?;
+        Ok(Self { files })
+    }
+
     /// Returns the full path of the file of `project`, as text.
     pub(crate) fn path(&self, project: &str) -> String {
         self.files.files.project_path(project).to_string_lossy().into_owned()
@@ -88,23 +120,40 @@ impl ReferenceShell {
         self.files.shell.run(id, pairs)
     }
 
-    /// Runs the command `id` with `pairs` as an agent without a connection, which may use the solution's folder only, and lets what it started finish.
-    pub(crate) fn run_as_an_agent(&self, id: &'static str, pairs: &[(&str, &str)]) -> CommandOutcome {
+    /// Runs the command `id` with `pairs` as an agent without a connection, which may use the solution's folder only, and lets nothing else happen yet.
+    pub(crate) fn start_as_an_agent(&self, id: &'static str, pairs: &[(&str, &str)]) -> CommandOutcome {
         let arguments = pairs.iter().fold(CommandArguments::default(), |arguments, (name, value)| arguments.with(*name, *value));
         let run = |app: &mut App| CommandDispatcher::run(CommandId::new(id), &arguments, app);
-        let outcome = self.files.shell.context.update(|app| CommandDispatcher::run_for(app, CommandOrigin::Agent(None), run));
+        self.files.shell.context.update(|app| CommandDispatcher::run_for(app, CommandOrigin::Agent(None), run))
+    }
+
+    /// Runs the command `id` with `pairs` as [`Self::start_as_an_agent`] does, and lets what it started finish.
+    pub(crate) fn run_as_an_agent(&self, id: &'static str, pairs: &[(&str, &str)]) -> CommandOutcome {
+        let outcome = self.start_as_an_agent(id, pairs);
         self.files.shell.context.run_until_parked();
         outcome
     }
 
-    /// Runs the command `id` with `pairs` as an agent without a connection for which the permissions `names` are on, and lets what it started finish.
+    /// Runs the command `id` with `pairs` as an agent without a connection, and lets what it started finish. Until then the user has MCP and the permissions
+    /// `names` on, because what an agent has started is checked again when its turn comes (MCPOPTIONS-041).
     pub(crate) fn run_as_an_agent_with(&self, names: &[&'static str], id: &'static str, pairs: &[(&str, &str)]) -> CommandOutcome {
-        let arguments = pairs.iter().fold(CommandArguments::default(), |arguments, (name, value)| arguments.with(*name, *value));
-        let run = |app: &mut App| CommandDispatcher::run(CommandId::new(id), &arguments, app);
-        let permissions: BTreeSet<&'static str> = names.iter().copied().collect();
-        let outcome = self.files.shell.context.update(|app| CommandDispatcher::run_with_permissions(app, CommandOrigin::Agent(None), permissions, run));
-        self.files.shell.context.run_until_parked();
+        self.switch_on(names);
+        let outcome = self.run_as_an_agent(id, pairs);
+        self.switch_off(names);
         outcome
+    }
+
+    /// Switches MCP and the permissions `names` on, as the user does.
+    pub(crate) fn switch_on(&self, names: &[&str]) {
+        self.files.shell.context.update(|app| {
+            switch_mcp(app, true);
+            switch_agent_permissions_on(app, names);
+        });
+    }
+
+    /// Switches the permissions `names` off, as the user does. MCP stays on.
+    pub(crate) fn switch_off(&self, names: &[&str]) {
+        self.files.shell.context.update(|app| switch_agent_permissions_off(app, names));
     }
 
     /// Adds references of `project` to `projects`, as an agent does it, but as a person.
@@ -129,7 +178,12 @@ impl ReferenceShell {
 
     /// Returns the state of the dialog as an agent without a connection reads it.
     pub(crate) fn dialog_for_an_agent(&self) -> Value {
-        let read = |app: &mut App| StateRegistry::read(app, "solution-explorer.references").unwrap_or_default();
+        self.state_for_an_agent("solution-explorer.references")
+    }
+
+    /// Returns the state `name` as an agent without a connection reads it.
+    pub(crate) fn state_for_an_agent(&self, name: &str) -> Value {
+        let read = |app: &mut App| StateRegistry::read(app, name).unwrap_or_default();
         self.files.shell.context.update(|app| CommandDispatcher::run_for(app, CommandOrigin::Agent(None), read))
     }
 
