@@ -5,22 +5,26 @@ use std::{
     fs,
     path::{Path, PathBuf},
     rc::Rc,
+    sync::Arc,
 };
 
 use gpui::{AnyView, App, AppContext as _, Context, Entity, FocusHandle, Focusable, IntoElement, ParentElement as _, Render, SharedString, Task, Window, div};
 use rustide_commands::{CommandId, CommandOrigin, CommandOutcome};
+use rustide_editor::fixtures::FakeStructureProvider;
 use rustide_editor_view::{
-    ComparedFileList, ComparedVersion, ComparisonDocument, ComparisonOfVersions, EarlierText, SameVersionCheck, StepDirection, VersionReading,
-    VersionWithoutText,
+    ComparedFileList, ComparedVersion, ComparisonDocument, ComparisonOfVersions, EarlierText, LanguageSupport, SameVersionCheck, StepDirection, VersionReading,
+    VersionWithoutText, register_language,
 };
+use rustide_language::{LanguageService, ReferenceCount, fixtures::FakeLanguageService};
 use rustide_text::{ComparedSide, TextEncoding};
-use rustide_user_interface::{CommandDispatcher, DocumentEntry, DocumentView, StateRegistry, active_document};
+use rustide_user_interface::{CommandDispatcher, DocumentEntry, DocumentView, StateRegistry, active_document, register_indicator_margin};
 use rustide_workspace::TextFile;
 use serde_json::{Value, json};
 
 use crate::{
     comparison_document::{place, status},
     editor_fixture::EditorFixture,
+    indicator_margin::{Presses, margin},
 };
 
 /// A tab that holds a comparison.
@@ -446,6 +450,56 @@ fn step_when_the_file_has_no_differences_should_go_on_where_another_file_is() {
         // Assert
         assert_eq!((enabled, told), ([true, false], ("Press F8 again for the next file.".to_owned(), 0)), "{case}");
         assert_eq!(*list.opened.borrow(), [StepDirection::Next], "{case}");
+    }
+}
+
+/// Covers COMPARE-036: a version from Git at the right is no text of a project, so the language service is not asked about it, it has no reference hints, and
+/// its margin takes no marks. It keeps its own text also while the file is open in a tab.
+#[test]
+fn create_when_the_language_knows_declarations_should_ask_nothing_about_the_versions() {
+    for is_file_open in [false, true] {
+        // Arrange
+        let mut fixture = EditorFixture::new().expect("the shell can be set up");
+        let service = Arc::new(FakeLanguageService::default());
+        service.count_name("Shelf", ReferenceCount { count: 1, has_more: false });
+        let registered: Arc<dyn LanguageService> = Arc::<FakeLanguageService>::clone(&service);
+        let support = LanguageSupport {
+            can_handle: |path| path.extension().is_some_and(|extension| extension == "cs"),
+            structure_provider: Some(Arc::new(FakeStructureProvider)),
+            line_comment: None,
+            classifier: None,
+            language_service: Some(registered),
+            indentation_provider: None,
+            bracket_pairs: None,
+            opening_brace_style: None,
+            new_file_contents: None,
+        };
+        fixture
+            .context
+            .update(|app| {
+                register_language(app, support);
+                register_indicator_margin(app, margin(&Presses::default()))
+            })
+            .expect("nothing else has registered a margin");
+        if is_file_open {
+            fixture.open("Sample.cs", "class Other\n{\n}\n").expect("the file opens");
+            fixture.settle();
+        }
+        let asked_before = service.count_calls().len();
+
+        // Act
+        let comparison = hold(&fixture, "class Shelf\n{\n}\n", "class Shelf\n{\n    void Fill();\n}\n").expect("the comparison is created");
+        fixture.settle();
+
+        // Assert
+        let states = fixture.context.read(|app| [ComparedSide::Left, ComparedSide::Right].map(|side| comparison.read(app).editor(side).read(app).state(app)));
+        let texts = states.each_ref().map(|state| state["text"].as_str().unwrap_or_default().to_owned());
+        assert_eq!(texts, ["class Shelf\n{\n}\n", "class Shelf\n{\n    void Fill();\n}\n"], "file open: {is_file_open}");
+        let has_hints = states.each_ref().map(|state| state["referenceHints"].as_array().is_some_and(|hints| !hints.is_empty()));
+        assert_eq!((has_hints, service.count_calls().len()), ([false; 2], asked_before), "file open: {is_file_open}");
+        let mut window = fixture.open_window();
+        assert!(window.debug_bounds("comparison-text-right").is_some(), "the comparison is drawn");
+        assert!(window.debug_bounds("editor-indicator-margin-1").is_none(), "file open: {is_file_open}");
     }
 }
 

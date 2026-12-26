@@ -7,7 +7,6 @@ use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement as _, MouseButton, MouseDownEvent, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled, Window, div, px,
 };
-use rustide_text::ComparedSide;
 use rustide_theme::{LogicalPixels, Theme};
 use rustide_user_interface::{IndicatorMargin, icon_of_size};
 
@@ -17,8 +16,8 @@ impl EditorView {
     /// Returns an invisible element over the margin of each row in `paint`, which takes the pointer there. There are none in a file whose language does not say
     /// where a program can pause, and none while no feature has registered the margin.
     pub(crate) fn render_indicator_margin(&self, paint: &EditorPaint, theme: &Theme, window: &Window, context: &mut Context<'_, Self>) -> Vec<AnyElement> {
-        // The earlier text of a comparison has other lines than the file, whose places a feature would take them for.
-        if self.compared_side() == Some(ComparedSide::Left) {
+        // A version in a comparison has other lines than the file, whose places a feature would take them for (COMPARE-036).
+        if self.shows_version() {
             return Vec::new();
         }
         let Some(margin) = IndicatorMargin::of(context) else { return Vec::new() };

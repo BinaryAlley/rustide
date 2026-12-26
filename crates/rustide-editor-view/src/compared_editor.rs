@@ -30,6 +30,8 @@ pub(crate) type KeyboardSide = Rc<Cell<ComparedSide>>;
 pub(crate) struct ComparedRole {
     /// Which of the texts it shows.
     pub(crate) side: ComparedSide,
+    /// Whether the text is a version that no document has, such as one from Git, and not that of an open document.
+    is_version: bool,
     /// Which side has the keyboard.
     pub(crate) keyboard: KeyboardSide,
     /// Where the last change left the carets. Typing that goes on there goes on with the step of the document's history.
@@ -47,7 +49,7 @@ pub(crate) struct ComparedRole {
 impl ComparedRole {
     /// Returns the role of the editor on `side`.
     pub(crate) fn new(side: ComparedSide, keyboard: KeyboardSide) -> Self {
-        Self { side, keyboard, last_carets: None, marks: ComparisonMarks::default(), other: None, mixed: None, leaving: None }
+        Self { side, is_version: false, keyboard, last_carets: None, marks: ComparisonMarks::default(), other: None, mixed: None, leaving: None }
     }
 }
 
@@ -64,7 +66,7 @@ struct ForeignCarets {
 impl EditorView {
     /// Opens `text`, a version of the file at `path` that no document has, as the text of a comparison that has `role`.
     pub(crate) fn open_compared_text(path: PathBuf, text: TextFile, role: ComparedRole, app: &mut App) -> Entity<Self> {
-        let embedding = Embedding::compared(role, FileAccess::now(app));
+        let embedding = Embedding::compared(ComparedRole { is_version: true, ..role }, FileAccess::now(app));
         Self::open_as(path, embedding, TextSource::Given(text), app)
     }
 
@@ -82,6 +84,12 @@ impl EditorView {
     /// Returns which text of a comparison this editor shows, if it is in one.
     pub(crate) fn compared_side(&self) -> Option<ComparedSide> {
         self.embedding.compared_role().map(|role| role.side)
+    }
+
+    /// Returns whether this editor shows a version in a comparison that no document has. The language service and the features that go by the lines of the
+    /// file know nothing of such a text (COMPARE-036).
+    pub(crate) fn shows_version(&self) -> bool {
+        self.embedding.compared_role().is_some_and(|role| role.is_version)
     }
 
     /// Returns whether this editor is in a comparison and the other side has the keyboard. Its caret then stays visible, without blinking and without the

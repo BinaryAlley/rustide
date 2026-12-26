@@ -27,7 +27,7 @@ use rustide_editor::{
 use rustide_language::{DocumentDiagnostics, FormattingTrigger, LanguageDocument, LanguageService, LanguageServiceError};
 use rustide_platform::PathDestination;
 use rustide_syntax::{ClassificationUpdate, DocumentClassifier};
-use rustide_text::{Bias, ByteOffset, ComparedSide, EncodingDetection, LineEnding, LineIndex, ReversibleEdits, TextEncoding, TextPosition, TextSnapshot, TextVersion};
+use rustide_text::{Bias, ByteOffset, EncodingDetection, LineEnding, LineIndex, ReversibleEdits, TextEncoding, TextPosition, TextSnapshot, TextVersion};
 use rustide_user_interface::{
     ActiveTheme, CaretBlink, DocumentSave, DocumentSaveAs, DocumentVisibility, FileAccess, FilesInChange, HeldRepeat, LanguageKnowledge, MenuPopup,
     OpenSolutionSaves, ReadingTurns, RecoveredText, SaveTarget, SettingsRegistry, Span, StatusMessage, SurfaceCorner, SystemEncoding, TextField,
@@ -762,8 +762,8 @@ impl EditorView {
     /// Starts asking the language service about the text through `document`, its view of the text when another editor has the file open, or through one that
     /// the language service of the file opens for this editor.
     fn open_language_document(&mut self, document: Option<SharedLanguageDocument>, context: &Context<'_, Self>) {
-        // The language service knows the file as it is now, and nothing of an earlier version (COMPARE-036).
-        if self.compared_side() == Some(ComparedSide::Left) {
+        // The language service knows the file as it is now, and nothing of another version (COMPARE-036).
+        if self.shows_version() {
             return;
         }
         let Some(snapshot) = self.model().map(EditorModel::snapshot) else { return };

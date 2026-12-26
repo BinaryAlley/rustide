@@ -712,7 +712,7 @@ impl EditorView {
     /// Shows the text of the document or embedded editor that has this embedded editor's file open, if there is one, and returns whether it does (PEEK-006).
     /// The editor of a document never follows another.
     pub(crate) fn follow_open_text(&mut self, context: &mut Context<'_, Self>) -> bool {
-        if !self.embedding.is_inside() || self.compared_side() == Some(ComparedSide::Left) {
+        if !self.embedding.is_inside() || self.shows_version() {
             return false;
         }
         let Some(source) = editor_with_file(self.file_path(), context.entity_id(), context) else { return false };

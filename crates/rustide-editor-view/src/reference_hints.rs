@@ -85,9 +85,9 @@ impl EditorView {
     }
 
     /// Returns whether this editor shows hints when the setting is on: that of a document, and the second view of one in a comparison (COMPARE-036). An
-    /// embedded editor (PEEK-005) and the earlier text of a comparison have none.
+    /// embedded editor (PEEK-005) and a version that no document has, at either side of a comparison, have none.
     fn can_have_hints(&self) -> bool {
-        !self.embedding.is_inside() || self.changes_document()
+        !self.embedding.is_inside() || (self.changes_document() && !self.shows_version())
     }
 
     /// Tells the counting what has changed in this document since it was told last, and lets it go on.

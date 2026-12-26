@@ -30,10 +30,10 @@ impl Render for MarginBox {
 }
 
 /// The presses that the margin has told of: the name of the file and the line.
-type Presses = Rc<RefCell<Vec<(PathBuf, u32)>>>;
+pub(crate) type Presses = Rc<RefCell<Vec<(PathBuf, u32)>>>;
 
 /// Returns a margin that notes presses in `presses`, and has a box and a menu beside line 2.
-fn margin(presses: &Presses) -> IndicatorMargin {
+pub(crate) fn margin(presses: &Presses) -> IndicatorMargin {
     let noted = Rc::clone(presses);
     IndicatorMargin {
         pointed_icon: "show-next-statement",
