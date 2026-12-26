@@ -92,6 +92,19 @@ Positions are main window coordinates as in MAINWIN-003, recovered from the boxe
   such configuration or platform: the one whose configuration name matches, whatever its platform, otherwise the first
   one the project lists (public documentation for new configurations; inferred for this case). Names are compared
   ignoring case (public documentation).
+- **BUILDCONFIG-024** (stage 2) — **The language host finds the pair of each project** (decision, 2026-12-26), for building,
+  evaluating and its language services in one place, from the solution file as it is on the disk then: the pair that the file
+  gives the project, also when the project is not built in it; for a project of which the file says nothing, or that is not in it, the pair of
+  the same names, with `AnyCPU` for "Any CPU". A solution pair that the file does not have counts as one of which it says
+  nothing. When the file cannot be read, evaluating goes on in the pair of the same names and does not fail for that.
+- **BUILDCONFIG-025** (stage 2) — **What the messages say** (decision, 2026-12-26; protocol version 24). The request to evaluate projects has the solution's
+  absolute path as `solutionPath` in the place of its folder; the folder follows from it. For a folder that is open without a solution
+  it is the path of the project itself. `configuration` and `platform` are always those of the solution, from the first reading on, so that the
+  first and every later reading agree; without them the solution's default counts (BUILDCONFIG-020). The host refuses a request whose
+  path is not absolute, as it does with project paths.
+- **BUILDCONFIG-026** (stage 2) — **The language services** use for each project the symbols and references of its own pair. Two
+  projects that need each other keep their reference whatever pairs they have. A change of the solution pair that changes no
+  project's pair needs no new load (inferred; it may load all the same as long as that is not measured to matter).
 
 ### Configuration Manager
 
@@ -330,7 +343,4 @@ product is still open.
 2. *Answered (observed, 2026-12-18):* BUILDCONFIG-042 and BUILDCONFIG-043.
 3. *Answered (observed, 2026-12-18):* the product asks too, with the name in the question and Yes and No, Yes being the
    default. Rustide asks with Cancel as the default (BUILDCONFIG-046).
-4. *Open (2026-12-26):* a project that the solution file maps to another configuration or platform, such as a solution's
-   x64 to a project's AnyCPU, is evaluated in the names of the solution and not in its own pair (BUILDCONFIG-021). The
-   language host cannot know better: the request to evaluate names neither the solution file nor a pair for each project.
-   Its language services load all projects of a solution with one pair.
+4. *Answered (decision, 2026-12-26):* BUILDCONFIG-024 to BUILDCONFIG-026.
