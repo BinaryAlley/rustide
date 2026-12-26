@@ -202,6 +202,15 @@ impl HostedConsole {
         screens.take(1).any(|screen| screen.lines().iter().any(|line| line.contains(text)))
     }
 
+    /// Waits until the console has drawn `text`, its title included, and returns whether it has.
+    pub(crate) fn wait_for_drawn(&self, text: &str) -> bool {
+        let deadline = Instant::now() + PATIENCE;
+        while !self.console.drawn().contains(text) && Instant::now() < deadline {
+            thread::park_timeout(Duration::from_millis(5));
+        }
+        self.console.drawn().contains(text)
+    }
+
     /// Waits until the host has ended, so that its window is closed, and returns its exit code; `None` when it stays.
     pub(crate) fn wait_for_close(&self) -> Option<u32> {
         self.console.wait(PATIENCE).ok().flatten()

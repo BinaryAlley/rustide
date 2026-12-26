@@ -809,8 +809,9 @@ runtime runs in the program before any code of the program.
   - when the build fails, or the start is given up before (STARTBAR-022, DEBUGRUN-085);
   - on Linux and macOS, where DEBUGRUN-006 holds. Nothing is said there, since nothing failed.
 - **DEBUGRUN-141** (stage 1) — **What the window is.** Its title is at first the path of the program, as when the program is
-  started by itself; the program may change it. The program reads what is typed there, and its standard output and standard
-  error show there and nowhere else.
+  started by itself; the program may change it. When the program has ended and the window stays, the title
+  becomes "Rustide Debug Console" at once, whatever it was (observed; our own words; decision, 2026-12-26). The program
+  reads what is typed there, and its standard output and standard error show there and nowhere else.
   - **Output "Debug"** still gets everything that the debugger reports: modules, threads, exceptions, messages of
     breakpoints, and what the program writes for a debugger, such as with `Debug.WriteLine`. Rustide hides nothing that the
     debugger passes on: when code took its streams before the hook ran, what it writes comes there, as without a window.

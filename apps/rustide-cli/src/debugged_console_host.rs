@@ -9,7 +9,7 @@ use std::{
 };
 
 use rustide_debug_console::{
-    CONSOLE_PIPE_VARIABLE, CONSOLE_PROTOCOL_VERSION, CONSOLE_SECRET_VARIABLE, ConsoleScreen, ConsoleSecret, MAXIMUM_MESSAGE_LENGTH, MessageFromConsole,
+    CONSOLE_PIPE_VARIABLE, CONSOLE_PROTOCOL_VERSION, CONSOLE_SECRET_VARIABLE, ConsoleScreen, ConsoleSecret, HostConversation, MessageFromConsole,
     MessageToConsoleHost,
 };
 use rustide_platform::{LocalConnection, OwnConsole};
@@ -25,6 +25,9 @@ const CONNECTION_PAUSE: Duration = Duration::from_millis(10);
 
 /// The option that closes the window by itself, as its page calls it (OPTDEBUG-033).
 const CLOSING_OPTION: &str = "Automatically close the console when debugging stops";
+
+/// The title of the window once the program has ended (DEBUGRUN-141).
+const ENDED_TITLE: &str = "Rustide Debug Console";
 
 /// Keeps the console of this process for a debugged program until Rustide lets go of it, or until the user has pressed a key when the program has ended.
 ///
@@ -68,23 +71,16 @@ struct DebuggedConsoleHost {
 impl DebuggedConsoleHost {
     /// Does what Rustide says and tells it what the window shows, until the window is to close.
     fn run(&mut self) -> io::Result<()> {
-        let mut line = Vec::new();
+        let mut conversation = HostConversation::default();
         let mut piece = [0; 4_096];
         loop {
             match self.connection.read(&mut piece, SCREEN_TURN) {
-                Ok(0) => return Ok(()),
+                Ok(0) => return conversation.finish().map_err(io::Error::other),
                 Ok(count) => {
-                    for byte in piece.iter().take(count) {
-                        if *byte != b'\n' {
-                            line.push(*byte);
-                        } else if self.obey(serde_json::from_slice(&line)?)? == NextStep::Close {
+                    for message in conversation.receive(piece.get(..count).unwrap_or_default()).map_err(io::Error::other)? {
+                        if self.obey(message)? == NextStep::Close {
                             return Ok(());
-                        } else {
-                            line.clear();
                         }
-                    }
-                    if line.len() > MAXIMUM_MESSAGE_LENGTH {
-                        return Err(io::ErrorKind::InvalidData.into());
                     }
                 }
                 Err(error) if error.kind() == io::ErrorKind::TimedOut => {}
@@ -100,13 +96,13 @@ impl DebuggedConsoleHost {
     /// Does what `message` says, and returns what follows.
     fn obey(&mut self, message: MessageToConsoleHost) -> io::Result<NextStep> {
         match message {
-            MessageToConsoleHost::Welcome { version, .. } if version != CONSOLE_PROTOCOL_VERSION => Err(io::ErrorKind::InvalidData.into()),
             MessageToConsoleHost::Welcome { title, .. } => {
                 OwnConsole::set_title(&title)?;
                 Ok(NextStep::GoOn)
             }
             MessageToConsoleHost::Ended { closes: true, .. } => Ok(NextStep::Close),
             MessageToConsoleHost::Ended { exit_code, .. } => {
+                OwnConsole::set_title(ENDED_TITLE)?;
                 OwnConsole::ask(&closing_words(self.process_id, exit_code))?;
                 self.key = Some(thread::Builder::new().name("key".to_owned()).spawn(OwnConsole::wait_for_key)?);
                 Ok(NextStep::GoOn)

@@ -19,8 +19,8 @@ fn open_empty() -> Result<HostedConsole, String> {
     HostedConsole::open("C:\\Shop\\Shop.exe", Path::new("no-hook.dll"), None)
 }
 
-/// Covers DEBUGRUN-141 and DEBUGRUN-142: the window has the title that Rustide says. When the program has ended, it says which process
-/// that was and with which code it ended, tells Rustide that it shows this, and stays until any key is pressed.
+/// Covers DEBUGRUN-141 and DEBUGRUN-142: the window has the title that Rustide says, and another one from the end on. When the program has ended, it says which
+/// process that was and with which code it ended, tells Rustide that it shows this, and stays until any key is pressed.
 #[test]
 fn main_when_the_program_has_ended_should_say_so_and_close_on_any_key() {
     for (exit_code, key, expected) in [
@@ -31,6 +31,8 @@ fn main_when_the_program_has_ended_should_say_so_and_close_on_any_key() {
     ] {
         // Arrange
         let mut hosted = open_empty().expect("the host greets");
+        let is_titled = hosted.wait_for_drawn("C:\\Shop\\Shop.exe");
+        let is_titled_early = hosted.console.drawn().contains("Rustide Debug Console");
 
         // Act
         for message in [MessageToConsoleHost::Running { process_id: 4711 }, MessageToConsoleHost::Ended { exit_code, closes: false }] {
@@ -44,7 +46,8 @@ fn main_when_the_program_has_ended_should_say_so_and_close_on_any_key() {
         // Assert
         assert!(is_told, "{exit_code:?}: {:?}", hosted.told);
         assert_eq!((closed_before, exit), (None, Some(0)), "{exit_code:?}");
-        assert!(hosted.console.drawn().contains("C:\\Shop\\Shop.exe"), "no title: {}", hosted.console.drawn().escape_debug());
+        assert!(is_titled && !is_titled_early, "the title is wrong at first: {}", hosted.console.drawn().escape_debug());
+        assert!(hosted.wait_for_drawn("Rustide Debug Console"), "the title stays: {}", hosted.console.drawn().escape_debug());
     }
 }
 
