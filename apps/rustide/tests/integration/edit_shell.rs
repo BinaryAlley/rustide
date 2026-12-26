@@ -45,8 +45,10 @@ pub(crate) struct EditShell {
     pub(crate) context: TestAppContext,
     /// The main window.
     pub(crate) window: VisualTestContext,
-    /// The folder the files are in; removed when the shell is dropped.
-    folder: tempfile::TempDir,
+    /// The folder the files are in.
+    folder: PathBuf,
+    /// The same folder when the shell made it itself; removed when the shell is dropped.
+    _temporary: Option<tempfile::TempDir>,
     /// What the window shows.
     pub(crate) workbench: Workbench,
 }
@@ -68,14 +70,24 @@ impl EditShell {
     ///
     /// Returns why the workbench, the solution's file or the window could not be made.
     pub(crate) fn with_solution(solution_text: &str, git_options: GitServiceOptions) -> Result<Self, Box<dyn Error>> {
+        let temporary = tempfile::tempdir()?;
+        let shell = Self::in_folder(temporary.path().to_owned(), solution_text, git_options)?;
+        Ok(Self { _temporary: Some(temporary), ..shell })
+    }
+
+    /// Creates the workbench as [`EditShell::with_solution`] does, with the solution in `folder`, which the caller has made and removes.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the workbench, the solution's file or the window could not be made.
+    pub(crate) fn in_folder(folder: PathBuf, solution_text: &str, git_options: GitServiceOptions) -> Result<Self, Box<dyn Error>> {
         let context = TestAppContext::single();
         let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
-        let folder = tempfile::tempdir()?;
         let workbench = context.update(|app| {
-            SolutionState::start(app, Some(folder.path().join(COMPUTER_FOLDER)));
+            SolutionState::start(app, Some(folder.join(COMPUTER_FOLDER)));
             Workbench::create_with_git(app, options, git_options)
         })?;
-        let solution = folder.path().join("Sample.slnx");
+        let solution = folder.join("Sample.slnx");
         fs::write(&solution, solution_text)?;
         let (signal, loaded) = async_channel::bounded::<()>(1);
         let _subscription = context.update(|app| {
@@ -90,7 +102,7 @@ impl EditShell {
         context.update(|app| CommandDispatcher::run(CommandId::new("file.open-project-solution"), &arguments, app));
         context.executor().allow_parking();
         let _closed = context.foreground_executor().block_test(loaded.recv());
-        wait_for_the_end_of_the_language_host(&context, folder.path())?;
+        wait_for_the_end_of_the_language_host(&context, &folder)?;
         context.update(|app| {
             let bounds = main_window_bounds(app, false);
             open_main_window(app, &workbench, bounds);
@@ -100,12 +112,12 @@ impl EditShell {
         let mut window = VisualTestContext::from_window(window_handle, &context);
         window.update(|opened, _| opened.activate_window());
         window.run_until_parked();
-        Ok(Self { context, window, folder, workbench })
+        Ok(Self { context, window, folder, _temporary: None, workbench })
     }
 
     /// Returns the solution's folder, which the files are in.
     pub(crate) fn folder(&self) -> &Path {
-        self.folder.path()
+        &self.folder
     }
 
     /// Writes `text` to the file `name`, opens it in the text editor, which then has the focus, and returns its path.
@@ -114,7 +126,7 @@ impl EditShell {
     ///
     /// Returns why the file could not be written.
     pub(crate) fn open(&self, name: &str, text: &str) -> Result<String, Box<dyn Error>> {
-        let path = self.folder.path().join(name);
+        let path = self.folder.join(name);
         fs::write(&path, text)?;
         let path = path.to_string_lossy().into_owned();
         self.run("file.open-file", &[("path", &path)]);

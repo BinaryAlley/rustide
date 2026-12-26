@@ -41,7 +41,7 @@ const TARGET_WORDS: [&str; 2] = ["treasure-4406", "Target4406;"];
 const COMPARE_FILES: &str = "comparison.compare-files";
 
 /// What an agent is told about the folder in which Rustide remembers things (MCPOPTIONS-054).
-const RUSTIDES_FOLDER_REFUSAL: &str = "This did not run. AI agents cannot change Rustide's own settings files.";
+pub(crate) const RUSTIDES_FOLDER_REFUSAL: &str = "This did not run. AI agents cannot change Rustide's own settings files.";
 
 /// Where the two files of a comparison lie in which an agent may work at the right: the earlier path may be closed to it (COMPARE-105).
 const OPEN_AT_THE_RIGHT: [(Place, Place); 3] = [(Place::Inside, Place::Inside), (Place::Outside, Place::Inside), (Place::InGitsFolder, Place::Inside)];
@@ -123,7 +123,7 @@ const fn refusal_for(place: Place) -> &'static str {
 }
 
 /// Returns whether `response` says that a command ran or was started.
-const fn has_run(response: &AutomationResponse) -> bool {
+pub(crate) const fn has_run(response: &AutomationResponse) -> bool {
     matches!(response, AutomationResponse::CommandRun { outcome: RunOutcome::Completed { .. } | RunOutcome::Started { .. } })
 }
 

@@ -114,6 +114,15 @@ impl ComparisonShell {
         Ok(Self { shell, outside })
     }
 
+    /// Returns what the tests of comparisons ask about, for the workbench `shell`, with a folder outside.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the folder could not be made.
+    pub(crate) fn around(shell: EditShell) -> Result<Self, Box<dyn Error>> {
+        Ok(Self { shell, outside: tempfile::tempdir()? })
+    }
+
     /// Returns the path of the file `name` in `place`.
     pub(crate) fn path(&self, place: Place, name: &str) -> PathBuf {
         let folder = self.shell.folder();
@@ -155,14 +164,14 @@ impl ComparisonShell {
         Ok(self.active().map(drop)?)
     }
 
-    /// Returns the comparison in the active tab.
+    /// Returns the comparison in the active tab, also when the tab holds it beside something else.
     ///
     /// # Errors
     ///
     /// Returns that the active tab shows something else.
     pub(crate) fn active(&self) -> Result<gpui::Entity<ComparisonDocument>, &'static str> {
         let entry = self.shell.context.read(|app| self.shell.workbench.documents.read(app).active().cloned()).ok_or("no tab is open")?;
-        entry.view().clone().downcast().map_err(|_| "the active tab is no comparison")
+        self.shell.context.read(|app| entry.main_view(app)).downcast().map_err(|_| "the active tab is no comparison")
     }
 
     /// Returns the text at the right of the active comparison.
