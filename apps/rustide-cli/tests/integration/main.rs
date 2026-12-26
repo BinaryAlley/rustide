@@ -13,6 +13,8 @@ mod debugged_console;
 #[cfg(windows)]
 mod debugged_console_host;
 #[cfg(windows)]
+mod debugged_console_host_messages;
+#[cfg(windows)]
 mod debugged_console_program;
 mod debugging_over_mcp;
 mod debugging_session_over_mcp;

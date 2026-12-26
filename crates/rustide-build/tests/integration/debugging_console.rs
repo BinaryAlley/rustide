@@ -48,8 +48,10 @@ fn start_when_the_program_is_a_console_program_should_open_a_window_and_tell_the
         // Assert
         assert_eq!(shell.consoles.asked(), [PROGRAM], "{command}");
         let window = window.expect("the window was opened before the debugger was started");
-        program.wait_for_request(|request| matches!(request, rustide_debug_adapter::AdapterRequest::Launch(_)));
+        // The application asks the debugger to launch the program only while it is let run, so a wait on this thread alone would wait in vain.
+        assert!(shell.debugging.shell.wait_until(|_| launch_of(&program).is_some()), "{command}: the debugger was not asked to launch the program");
         let environment = launch_of(&program).map_or_default(|launch| launch.environment);
+        assert!(!window.environment().is_empty(), "{command}: the window has nothing for its program");
         assert!(window.environment().iter().all(|(name, value)| environment.get(name) == Some(value)), "{command}: the program got {environment:?}");
     }
 }

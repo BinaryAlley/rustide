@@ -855,10 +855,11 @@ runtime runs in the program before any code of the program.
   - either breaks the rules of DEBUGRUN-147 and DEBUGRUN-148.
 
   The hook lets no exception out, waits at most 5 seconds for the connection, and leaves the program's streams as they were
-  unless all of them can be replaced. When the host goes later, the line says that Rustide cannot follow the window any more, and
-  the session goes on. That line comes only when the program still runs 2 seconds later, because closing the window by hand ends
-  both (decision, 2026-12-25). The time in which the window opens counts as that in which the debugger is being started, so Stop
-  Debugging gives the start up (DEBUGRUN-085).
+  unless all of them can be replaced. When the host goes later, the line says that Rustide cannot follow the window any more, or, when
+  the program had not moved into it yet, that it runs without one, and the session goes on. That line comes once, and only when the
+  program still runs or is paused 2 seconds later, because closing the window by hand ends both; one that ends within them leaves
+  no line and no `reason` (DEBUGRUN-149; decision, 2026-12-25). The time in which the window opens counts as that in which the
+  debugger is being started, so Stop Debugging gives the start up (DEBUGRUN-085).
 - **DEBUGRUN-146** (stage 1) — **Who may connect.** Rustide listens at a named pipe for one window. Its name is drawn at random
   for each, it did not exist before, it takes no connection from another computer, and only the user has rights to it.
   - **Two secrets**, one for the host and one for the hook, each of 256 random bits of the operating system, written as 64
@@ -882,12 +883,18 @@ runtime runs in the program before any code of the program.
   | hook | `{"type":"moved"}` | when all three streams are those of the window |
   | hook | `{"type":"notMoved","step":"joinConsole","systemError":5}` | otherwise; `step` is `leaveConsole`, `joinConsole`, `openStreams` or `other`, and `systemError` is the number of the operating system, or null |
 
+  Rustide tells the host in this order: `welcome`, `running`, `ended`. `processId` is a whole number of 32 bits without a sign, just as
+  the debugger has told it; the host only shows it, and does not ask whether there is such a process. When the debugger never tells
+  one, `running` is left out, and the window names no process at the end (DEBUGRUN-142).
+
   The hook sends its two messages and closes the connection. Rustide never answers it. The host closes its window when the connection ends,
   whatever was said before.
 - **DEBUGRUN-148** (stage 1) — **What is wrong with a message.** A connection that breaks one of these is closed, nothing of what
   was wrong is taken, and nothing after it is read: a greeting of more than 1,024 bytes; another message of more than 2 MiB; a line that is
   no message or not UTF-8; another version; a secret that is not known or was used; a message out of its order, a second one of
   those that come once, or one that belongs to the other side; and an end in the middle of a line.
+  - **It holds for both sides.** The host closes its window when Rustide breaks one of these, and so does it when `welcome` is not the
+    first that it is told, or when anything but the end of the connection follows `ended`.
   - **A program that writes without end** cannot fill Rustide: of screens that it has not looked at yet, Rustide keeps the newest
     and at most one that was already on its way. The host sends a screen, never what scrolled past.
   - **What a screen may hold**: the last 300 lines, and of each the first 1,000 characters; Rustide drops the rest. Control

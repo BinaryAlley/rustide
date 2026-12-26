@@ -76,6 +76,37 @@ fn serve_when_the_host_greets_should_welcome_it_and_pass_on_what_it_is_told() {
     assert_eq!(ended, "{\"type\":\"ended\",\"exitCode\":3,\"closes\":false}\n");
 }
 
+/// Covers DEBUGRUN-147: the host hears of the process after its welcome and before the end, each as a line of its own, also when both are told at once.
+#[test]
+fn serve_when_the_process_and_the_end_are_told_should_pass_them_on_in_order() {
+    // Arrange
+    let (window, mut host, ..) = served().expect("the host is let in");
+
+    // Act
+    for message in [MessageToConsoleHost::Running { process_id: 4711 }, MessageToConsoleHost::Ended { exit_code: None, closes: true }] {
+        window.messages.try_send(message).expect("the window is open");
+    }
+    let mut told = String::new();
+    while told.lines().count() < 3 {
+        let read = read_line(&mut host);
+        if read.is_empty() {
+            break;
+        }
+        told.push_str(&read);
+    }
+
+    // Assert
+    let lines: Vec<&str> = told.lines().collect();
+    assert_eq!(
+        lines,
+        [
+            "{\"type\":\"welcome\",\"version\":1,\"title\":\"Shop.exe\"}",
+            "{\"type\":\"running\",\"processId\":4711}",
+            "{\"type\":\"ended\",\"exitCode\":null,\"closes\":true}",
+        ]
+    );
+}
+
 /// Covers DEBUGRUN-146: the secret of the host is not enough. Another process than the one that Rustide started gets no answer, and is no host.
 #[test]
 fn serve_when_another_process_shows_the_secret_of_the_host_should_not_let_it_in() {
@@ -144,8 +175,10 @@ fn window_when_it_is_let_go_should_end_the_connection_of_the_host() {
     // Act
     drop(window);
     let rest = read_line(&mut host);
+    // A pipe that is only busy with the last one who tried cannot be opened either, so only the error says that it is gone.
+    let is_gone = || LocalConnection::open(&path).is_err_and(|error| error.kind() == ErrorKind::NotFound);
     let begin = Instant::now();
-    while LocalConnection::open(&path).is_ok() && begin.elapsed() < PATIENCE {
+    while !is_gone() && begin.elapsed() < PATIENCE {
         thread::yield_now();
     }
 
@@ -153,7 +186,7 @@ fn window_when_it_is_let_go_should_end_the_connection_of_the_host() {
     assert!(welcome.contains("welcome"), "no welcome: {welcome}");
     assert_eq!(rest, "", "something came instead of the end");
     assert!(host.write_all(b"{\"type\":\"screen\",\"lines\":[]}\n", PATIENCE).is_err(), "the connection is still there");
-    assert!(LocalConnection::open(&path).is_err(), "the pipe is still there");
+    assert!(is_gone(), "the pipe is still there");
 }
 
 /// Covers DEBUGRUN-148: a program that writes without end while Rustide has no time to look fills nothing: the newest screen is there, and besides it at most

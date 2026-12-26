@@ -1,6 +1,11 @@
 //! Behavior tests for how long the console window of a debugged program lives (specs/debugger/running-and-stepping.md, DEBUGRUN-141 to DEBUGRUN-145): Restart,
 //! the next start, a silent startup hook, and the option that closes the window (specs/options/pages/debugging.md, OPTDEBUG-033).
 
+use std::{
+    thread,
+    time::{Duration, Instant},
+};
+
 use rustide_debug_adapter::fixtures::FakeDebugAdapter;
 use rustide_debug_console::{ConsoleEvent, HookStep, MessageToConsoleHost, fixtures::FakeConsoleWindow};
 use rustide_host_protocol::BuildOutcome;
@@ -20,6 +25,28 @@ const CLOSE_CONSOLE: Setting<bool> = Setting { name: "debug.close-console-when-s
 
 /// An option that gives the program a variable, as the test changes it.
 const SUPPRESS_OPTIMIZATION: Setting<bool> = Setting { name: "debug.suppress-optimization", default: false, description: "The test's own view of it." };
+
+/// A time on the application's clock that is over shortly before a program has outlived its console host for 2 seconds.
+const JUST_BEFORE_THE_LIMIT: Duration = Duration::from_millis(1_900);
+
+/// What brings [`JUST_BEFORE_THE_LIMIT`] shortly past the 2 seconds.
+const PAST_THE_LIMIT: Duration = Duration::from_millis(200);
+
+/// How long a test waits for another thread. It only guards against a test hanging.
+const PATIENCE: Duration = Duration::from_secs(60);
+
+/// Lets the application work until `is_met` holds, without any time passing on its clock, and returns whether that happened.
+fn wait_with_the_clock_still(shell: &ConsoleShell, is_met: impl Fn() -> bool) -> bool {
+    let deadline = Instant::now() + PATIENCE;
+    while Instant::now() < deadline {
+        shell.debugging.shell.context.run_until_parked();
+        if is_met() {
+            return true;
+        }
+        thread::park_timeout(Duration::from_millis(5));
+    }
+    false
+}
 
 /// Returns the lines of the output about a console window.
 fn lines_about_the_window(shell: &ConsoleShell) -> Vec<String> {
@@ -273,6 +300,72 @@ fn session_when_the_window_is_closed_by_hand_should_end_without_a_warning() {
     // Assert
     assert!(is_closed && has_ended);
     assert_eq!(lines_about_the_window(&shell), Vec::<String>::new());
+}
+
+/// Covers DEBUGRUN-145: when the host has gone, nothing is said before 2 seconds are over. Then one line says that the window is not followed any more, if the
+/// program still runs, also while it is paused. A program that had not moved into the window yet runs without one.
+#[test]
+fn session_when_the_program_outlives_its_console_host_should_say_so_once_after_2_seconds() {
+    for (has_moved, is_paused, expected) in [
+        (true, false, "Rustide cannot follow the console window of Zeta any more"),
+        (true, true, "Rustide cannot follow the console window of Zeta any more"),
+        (false, false, "Zeta runs without a console window"),
+    ] {
+        // Arrange
+        let case = format!("moved: {has_moved}, paused: {is_paused}");
+        let shell = ConsoleShell::new(FakeDebugAdapter::answering()).expect("the shell can be set up");
+        let (window, program) = shell.start_with_window().expect("the program runs with a window");
+        if has_moved {
+            window.tell(ConsoleEvent::ProgramMoved);
+        }
+        if is_paused {
+            program.pause("breakpoint");
+            assert!(shell.debugging.wait_for_pause(1), "{case}: {}", shell.debugging.session());
+        }
+
+        // Act
+        drop(window);
+        let is_closed = wait_with_the_clock_still(&shell, || shell.debugging.shell.state(CONSOLE_STATE).get("isOpen") == Some(&json!(false)));
+        shell.debugging.shell.context.executor().advance_clock(JUST_BEFORE_THE_LIMIT);
+        shell.debugging.shell.context.run_until_parked();
+        let state_before = shell.debugging.shell.state(CONSOLE_STATE);
+        let lines_before = lines_about_the_window(&shell);
+        shell.debugging.shell.context.executor().advance_clock(PAST_THE_LIMIT);
+        let is_said = wait_with_the_clock_still(&shell, || !lines_about_the_window(&shell).is_empty());
+        shell.debugging.shell.settle();
+
+        // Assert
+        assert!(is_closed, "{case}: {state_before}");
+        assert_eq!((state_before, lines_before), (json!({"isOpen": false}), Vec::new()), "{case}: said too early");
+        let lines = lines_about_the_window(&shell);
+        assert!(is_said && lines.len() == 1 && lines.iter().all(|line| line.contains(expected)), "{case}: {lines:?}");
+        let state = shell.debugging.shell.state(CONSOLE_STATE);
+        let reason = state.get("reason").and_then(Value::as_str).unwrap_or_default();
+        assert!(reason.contains(expected), "{case}: {state}");
+        assert_eq!(shell.debugging.session().get("state"), Some(&json!(if is_paused { "paused" } else { "running" })), "{case}");
+    }
+}
+
+/// Covers DEBUGRUN-145: a program that ends within the 2 seconds after its host was closed with it, so nothing is said, neither then nor later.
+#[test]
+fn session_when_the_program_ends_within_2_seconds_after_its_console_host_should_say_nothing() {
+    // Arrange
+    let shell = ConsoleShell::new(FakeDebugAdapter::answering()).expect("the shell can be set up");
+    let (window, program) = shell.start_with_window().expect("the program runs with a window");
+    window.tell(ConsoleEvent::ProgramMoved);
+
+    // Act
+    drop(window);
+    let is_closed = wait_with_the_clock_still(&shell, || shell.debugging.shell.state(CONSOLE_STATE).get("isOpen") == Some(&json!(false)));
+    shell.debugging.shell.context.executor().advance_clock(JUST_BEFORE_THE_LIMIT);
+    program.exit(-1_073_741_510);
+    let has_ended = wait_with_the_clock_still(&shell, || shell.debugging.session().get("state") == Some(&json!("stopped")));
+    shell.debugging.shell.settle();
+
+    // Assert
+    assert!(is_closed && has_ended, "{}", shell.debugging.session());
+    assert_eq!(lines_about_the_window(&shell), Vec::<String>::new());
+    assert_eq!(shell.debugging.shell.state(CONSOLE_STATE), json!({"isOpen": false}));
 }
 
 /// Covers DEBUGRUN-143: a window whose debugger does not start is let go, because no program will come.

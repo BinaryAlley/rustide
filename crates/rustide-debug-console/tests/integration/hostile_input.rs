@@ -69,7 +69,7 @@ fn receive_when_the_greeting_is_wrong_should_return_the_matching_error() {
 fn receive_when_a_later_message_is_wrong_should_return_the_matching_error() {
     // Arrange
     let not_moved = b"{\"type\":\"notMoved\",\"step\":\"other\",\"systemError\":null}\n".to_vec();
-    let cases: [(&str, &str, Vec<u8>, ConsoleError); 12] = [
+    let cases: [(&str, &str, Vec<u8>, ConsoleError); 13] = [
         ("a second greeting", HOST_SECRET, greeting(HOST_SECRET), ConsoleError::UnexpectedMessage),
         ("the greeting of the other", HOST_SECRET, greeting(HOOK_SECRET), ConsoleError::UnexpectedMessage),
         ("a move told by the host", HOST_SECRET, MOVED.to_vec(), ConsoleError::UnexpectedMessage),
@@ -78,6 +78,7 @@ fn receive_when_a_later_message_is_wrong_should_return_the_matching_error() {
         ("a second move", HOOK_SECRET, [MOVED, MOVED].concat(), ConsoleError::UnexpectedMessage),
         ("moved and not moved", HOOK_SECRET, [MOVED, &not_moved].concat(), ConsoleError::UnexpectedMessage),
         ("a message of Rustide", HOST_SECRET, b"{\"type\":\"ended\",\"exitCode\":0,\"closes\":true}\n".to_vec(), ConsoleError::InvalidMessage),
+        ("the process, which Rustide tells", HOST_SECRET, b"{\"type\":\"running\",\"processId\":4711}\n".to_vec(), ConsoleError::InvalidMessage),
         ("an unknown field", HOST_SECRET, b"{\"type\":\"screen\",\"lines\":[],\"title\":\"x\"}\n".to_vec(), ConsoleError::InvalidMessage),
         ("a wrong type", HOST_SECRET, b"{\"type\":\"screen\",\"lines\":\"Name?\"}\n".to_vec(), ConsoleError::InvalidMessage),
         ("two messages in one line", HOOK_SECRET, b"{\"type\":\"moved\"}{\"type\":\"moved\"}\n".to_vec(), ConsoleError::InvalidMessage),

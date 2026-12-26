@@ -8,6 +8,7 @@ use crate::MessageToConsoleHost;
 fn message() -> impl Strategy<Value = MessageToConsoleHost> {
     prop_oneof![
         (0..=u32::MAX, "\\PC{0,64}").prop_map(|(version, title)| MessageToConsoleHost::Welcome { version, title }),
+        (0..=u32::MAX).prop_map(|process_id| MessageToConsoleHost::Running { process_id }),
         (option::of(any::<i64>()), any::<bool>()).prop_map(|(exit_code, closes)| MessageToConsoleHost::Ended { exit_code, closes }),
     ]
 }
