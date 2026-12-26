@@ -48,12 +48,27 @@ The operating system keeps everything the host starts together (`StartedPrograms
 
 The built files are looked through and run one after the other. A project that runs its tests with Microsoft.Testing.Platform only is named in the output as not supported. A test whose cases are only known when it runs reports a result for each case, under the name of that case, and gets one result made of all of them: the worst outcome, the sum of the durations, and the messages, stack traces and written texts one after another. The test platform does not say which case is the last of a test, so this result is sent when the tests of the built file are done, and not at all when the run is cancelled before. A test that ended under its own name has its result at once; if a test framework lets such a test end once more, that is a line in the output.
 
+## Listing kinds of projects and creating a project
+
+Started with the argument `projects`, the same program lists the kinds of projects that `dotnet new` knows, or creates one project, and does nothing else (NEWPROJ-080 to NEWPROJ-088 in `specs/shell/new-project.md`). The frontend starts a new process each time:
+
+1. The host announces itself and waits for one `listProjectKindsRequest` or one `createProjectRequest`. It ignores a second one and any other request, with a line on standard error.
+2. It checks the names and folders of the request (`ProjectPlaceRule`) and finds the .NET SDK for the folder. When a `global.json` applies, a second, short process of the host does that (`SdkLocator`), because the .NET runtime writes to standard output when the SDK that is asked for is missing.
+3. It loads the template engine of that SDK, the library behind `dotnet new` (`ProjectKindEngine`). Like MSBuild, the engine is not shipped with the host: the host is compiled against the engine of the oldest SDK we support.
+4. For a list it describes each kind with its editions and options (`ProjectKindReader`). The condition of an option is told as the combinations of values for which the engine says that it holds (`OptionCondition`).
+5. For a creation the engine makes the project and the empty solution in memory (`ProducedFiles`). The host checks every place (`CreationPlan`), sends the plan, and only then writes (`CreationWriter`), looking at each place once more: it never writes over a file and never follows a link inside the project's folder.
+6. It sends the response, which is the last message, and exits with code 0 when its input is closed. If the input is closed before, it stops first.
+
+The engine sees the disk through `KindFileSystem`, which lets it write to its cache only and ends each call after a cancellation. The settings of `dotnet new` are only read. A file of the cache is replaced in one step, so several hosts can share a cache, and a damaged one is built again. No code and no script of a kind runs: the steps that a kind asks for after its files are there are named in the response.
+
+The host relies on four things that the kinds of the .NET SDK define: the option `Framework`, the option `skipRestore`, the short name `sln` of the kind that makes a solution, and the identifiers of the steps for restoring, adding to a solution and opening a file.
+
 ## Layout
 
-- `Rustide.Host/` is the program. `Protocol/` holds the messages and their JSON framing, `Evaluation/` holds the evaluation of projects with MSBuild and finds their empty folders, `Building/` holds the build mode, `Testing/` holds the test mode, and `Languages/` holds the language services: the Roslyn workspace with the mirrored documents, the mapping of Roslyn's classification names to Rustide's, and the coloring of regular expressions and JSON in strings, which Roslyn's public classifier does not do.
+- `Rustide.Host/` is the program. `Protocol/` holds the messages and their JSON framing, `Evaluation/` holds the evaluation of projects with MSBuild and finds their empty folders, `Building/` holds the build mode, `Testing/` holds the test mode, `Projects/` holds the mode for listing kinds of projects and creating a project, and `Languages/` holds the language services: the Roslyn workspace with the mirrored documents, the mapping of Roslyn's classification names to Rustide's, and the coloring of regular expressions and JSON in strings, which Roslyn's public classifier does not do.
 - `Rustide.ConsoleHook/` is no part of the host, but is built and published beside it. The .NET runtime of a debugged console program loads it before any code of the program, and it moves the program into the console window that Rustide has opened. It must never keep a program from running, so it needs only what every program needs, `System.Runtime` in the version of .NET Core 3.0, which is the first that runs startup hooks. That is why it calls Windows for what .NET could do as well.
 - `Rustide.Host.WorkerLogging/` is the only code of ours that MSBuild loads into its worker processes, so it targets the oldest .NET version and the oldest MSBuild whose SDKs we support. It includes `QuietTasks`, the list of tasks that do not count as work. A new task of the .NET SDK that runs in a build with nothing to do has to be added there, or every project counts as built.
-- `Rustide.Host.Tests/` holds the xUnit tests: the exact wire format, hostile input, end-to-end evaluation of projects written into a temporary folder, builds of such projects with the real program, and finding and running the tests of a built sample solution with it.
+- `Rustide.Host.Tests/` holds the xUnit tests: the exact wire format, hostile input, end-to-end evaluation of projects written into a temporary folder, builds of such projects with the real program, finding and running the tests of a built sample solution with it, and listing kinds of projects and creating projects with it.
 
 ## Building and testing
 

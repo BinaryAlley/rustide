@@ -1,6 +1,7 @@
 using System.Text;
 using Rustide.Host;
 using Rustide.Host.Building;
+using Rustide.Host.Evaluation;
 using Rustide.Host.Projects;
 using Rustide.Host.Protocol;
 using Rustide.Host.Testing;
@@ -9,6 +10,13 @@ using Rustide.Host.Testing;
 // or a library, goes to standard error instead.
 Stream protocolOutput = Console.OpenStandardOutput();
 Console.SetOut(Console.Error);
+
+if (args is [SdkLocator.Argument, var folder])
+{
+    // Only this program starts itself this way, and it reads nothing but the answer.
+    SdkLocator.Answer(folder, protocolOutput);
+    return 0;
+}
 
 using StreamReader input = new(Console.OpenStandardInput(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), detectEncodingFromByteOrderMarks: false);
 MessageWriter output = new(protocolOutput);

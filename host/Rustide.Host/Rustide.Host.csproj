@@ -20,6 +20,9 @@
     <PackageReference Include="Microsoft.CodeAnalysis.Workspaces.MSBuild" Version="5.12.0" />
     <!-- The client of the test platform's protocol. It starts the test platform of the located .NET SDK as a program of its own. -->
     <PackageReference Include="Microsoft.TestPlatform.TranslationLayer" Version="18.13.0" />
+    <!-- The template engine behind `dotnet new`, compiled against the oldest .NET SDK we support; at run time the located SDK's own engine is loaded, like its MSBuild. -->
+    <PackageReference Include="Microsoft.TemplateEngine.Edge" Version="10.0.100" ExcludeAssets="runtime" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.TemplateEngine.Orchestrator.RunnableProjects" Version="10.0.100" ExcludeAssets="runtime" PrivateAssets="all" />
   </ItemGroup>
 
   <ItemGroup>

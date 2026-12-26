@@ -34,11 +34,10 @@ internal static class MSBuildRegistration
             {
                 return true;
             }
-            VisualStudioInstanceQueryOptions queryOptions = new() { DiscoveryTypes = DiscoveryType.DotNetSdk, WorkingDirectory = solutionFolder };
             VisualStudioInstance? sdk;
             try
             {
-                sdk = MSBuildLocator.QueryVisualStudioInstances(queryOptions).FirstOrDefault();
+                sdk = SdkLocator.Query(solutionFolder);
             }
             catch (Exception exception)
             {
@@ -53,6 +52,23 @@ internal static class MSBuildRegistration
             MSBuildLocator.RegisterInstance(sdk);
             SdkFolder = sdk.MSBuildPath;
             return true;
+        }
+    }
+
+    /// <summary>
+    /// Registers the .NET SDK in <paramref name="sdkFolder"/>, which <see cref="SdkLocator.FindAsync"/> has found. Once
+    /// registered, later calls keep that registration.
+    /// </summary>
+    /// <param name="sdkFolder">The folder of the SDK.</param>
+    public static void Register(string sdkFolder)
+    {
+        lock (RegistrationLock)
+        {
+            if (!MSBuildLocator.IsRegistered)
+            {
+                MSBuildLocator.RegisterMSBuildPath(sdkFolder);
+                SdkFolder = sdkFolder;
+            }
         }
     }
 }
