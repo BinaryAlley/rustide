@@ -9,12 +9,16 @@ use std::{
 
 use gpui::App;
 use rustide_commands::{AgentConnectionId, CommandOrigin};
+use rustide_host_protocol::MessageToHost;
 use rustide_text::{ByteOffset, LineIndex, TextEncoding, TextPosition};
 use rustide_user_interface::{
-    AgentFolders, CommandDispatcher, FolderPlace, LanguageHost, OPEN_SOLUTIONS, OpenSolutionSaves, SolutionState, StatusMessage,
+    AgentFolders, CommandDispatcher, Evaluations, FolderPlace, LanguageHost, OPEN_SOLUTIONS, OpenSolutionSaves, SolutionState, StatusMessage,
     fixtures::{expect_other_threads, switch_agent_permissions_on, switch_mcp},
 };
-use rustide_workspace::fixtures::{FakeLanguageHost, SampleSolutionFolder, SolutionOnDisk};
+use rustide_workspace::{
+    EvaluationWork,
+    fixtures::{FakeLanguageHost, SampleSolutionFolder, SolutionOnDisk},
+};
 
 use crate::{fake_document_view::report_insertion, file_command_shell::FileCommandShell};
 
@@ -550,6 +554,45 @@ fn add_items_when_an_agent_of_another_session_has_written_a_project_file_should_
     assert_eq!((opening, written), (Opening::Loaded, Ok(())));
     assert_eq!(first.shell.status(), WAITING);
     assert!(host.try_next_start().is_none(), "a language host was started for what the agent has written");
+}
+
+/// Covers MCPOPTIONS-065 and MCPOPTIONS-067: loading the solution again for the language services waits too, when an agent of another session has written, and
+/// is made up for once a person goes on.
+#[test]
+fn change_references_when_an_agent_of_another_session_has_written_should_load_the_solution_once_a_person_goes_on() {
+    // Arrange
+    let sample = SampleSolutionFolder::new(0).expect("the files can be written");
+    let private = tempfile::tempdir().expect("a temporary folder can be created");
+    let fake_host = FakeLanguageHost::default();
+    let client = fake_host.client();
+    let [first, second] = [(); 2].map(|()| Session::start(Some(private.path().join("Rustide"))));
+    let mut host = fake_host.start_with_workspace(&client).expect("the host starts");
+    first.run_for(CommandOrigin::User, |app| {
+        LanguageHost::set(app, client.clone());
+        first.shell.solution.update(app, |service, context| service.open_load(sample.load(), context));
+    });
+    sample.finish_everything();
+    first.shell.context.run_until_parked();
+    second.open(CommandOrigin::User, &sample.path("SampleSolution.slnx"));
+    let library = sample.project_path("Sample.Library");
+    second.write(AGENT, &library, "<Project Sdk=\"Microsoft.NET.Sdk\"></Project>\n").expect("the agent can write");
+
+    // Act
+    first.run_for(CommandOrigin::Rustide, |app| {
+        first.shell.solution.update(app, |service, context| service.change_references(&library, &[sample.project_path("Sample.Standard")], &[], context));
+    });
+    host.told_changes(&client).expect("the client's messages arrive");
+    first.shell.context.run_until_parked();
+    let status = first.shell.status();
+    let solution = sample.path("SampleSolution.slnx").to_string_lossy().into_owned();
+    let is_load = |message: &MessageToHost| matches!(message, MessageToHost::OpenWorkspaceRequest(request) if request.solution_path == solution);
+    let was_loaded = host.received().iter().any(is_load);
+    first.run_for(CommandOrigin::User, |app| Evaluations::clear_for(app, CommandOrigin::User, EvaluationWork::Build).map(drop)).expect("a person may build");
+    first.shell.context.run_until_parked();
+
+    // Assert
+    assert_eq!((status.as_str(), was_loaded), (WAITING, false));
+    assert!(host.receive_until(is_load).is_some(), "the language services stay without the solution");
 }
 
 /// Covers MCPOPTIONS-067, "The same file is noted once, however often it is written".
