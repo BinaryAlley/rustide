@@ -423,14 +423,20 @@ impl BuildService {
 
     /// Asks the process of a build whose files are saved to build, once no restore of the packages runs any more. After one that succeeded and knew the
     /// solution as it is now there is nothing left to restore (RESTORE-020, RESTORE-054). A build that does not restore lets a remembered restore go first
-    /// (RESTORE-045). A build of an agent that waited for one and lacks something by now ends as failed, without a process (RESTORE-049).
+    /// (RESTORE-045), and an agent's build lets one go first that a person has asked for. A build of an agent that waited for one and lacks something by now
+    /// ends as failed, without a process (RESTORE-049).
     fn go_on_after_restore(&mut self, context: &mut Context<'_, Self>) {
         let restore = self.restore.read(context);
         let (is_restoring, is_restored) = (restore.is_running(), restore.has_restored_everything(context));
         let Some(build) = self.current.as_mut().filter(|_| !is_restoring) else { return };
         let Some(waiting) = build.waiting.take().filter(|_| build.record.state() == BuildState::Running) else { return };
         let choice = if build.has_waited && is_restored { RestoreChoice::LeaveOut } else { waiting.request.restore };
-        if choice == RestoreChoice::LeaveOut && self.restore.update(context, RestoreService::start_later) {
+        let is_for_agent = matches!(waiting.origin, CommandOrigin::Agent(_));
+        let goes_first = self.restore.update(context, |service, service_context| match choice {
+            RestoreChoice::LeaveOut => service.start_later(service_context),
+            RestoreChoice::Run | RestoreChoice::Only => is_for_agent && service.start_later_for_person(service_context),
+        });
+        if goes_first {
             build.waiting = Some(waiting);
             build.has_waited = true;
             self.show_status(true, context);

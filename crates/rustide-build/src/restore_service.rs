@@ -197,13 +197,13 @@ impl RestoreService {
         register_status_bar_group(app, StatusBarGroup { id: "packages.running", side: StatusBarSide::Running, place: GroupPlace::new(200), items })
     }
 
-    /// Registers the state (RESTORE-040).
+    /// Registers the state (RESTORE-040, RESTORE-055).
     fn register_state(service: &Entity<Self>, app: &mut App) -> Result<(), &'static str> {
         let shown = service.clone();
         StateRegistry::register(
             app,
             RESTORE_PACKAGES.as_str(),
-            "Whether the packages of the open solution are being restored; what started the running or last restore (opening, which means Rustide itself, or command); how it ended (succeeded, failed or cancelled); and the projects whose packages could not be restored, each with its name, path and reasons. Of a project in a folder that is closed to AI agents, an agent reads no reasons, and withheld says so.",
+            "Whether the packages of the open solution are being restored; what started the running or last restore (opening, which means Rustide itself, or command); how it ended (succeeded, failed or cancelled); isAnotherRemembered, only while another restore is to follow what runs now; and the projects whose packages could not be restored, each with its name, path and reasons. Of a project in a folder that is closed to AI agents, an agent reads no reasons, and withheld says so.",
             Rc::new(move |reader_app| shown.read(reader_app).status(reader_app)),
         )
     }
@@ -265,12 +265,17 @@ impl RestoreService {
         let current = self.current.as_ref();
         let result = current.filter(|restore| restore.is_over).map(|restore| restore.record.state().name());
         let failed: Vec<Value> = current.map_or_default(|restore| restore.record.failed_projects()).iter().map(|project| project.to_json(app)).collect();
-        json!({
+        let mut status = json!({
             "isRunning": self.is_running(),
             "startedBy": current.map(|restore| restore.cause.name()),
             "result": result,
             "failedProjects": failed,
-        })
+        });
+        // Who has asked for it is said to nobody (RESTORE-055).
+        if let Some(fields) = status.as_object_mut().filter(|_| !self.later.is_empty()) {
+            fields.insert("isAnotherRemembered".to_owned(), json!(true));
+        }
+        status
     }
 
     /// Restores the packages because someone asked for it, whether it seems needed or not (RESTORE-022).
@@ -290,7 +295,15 @@ impl RestoreService {
         }
         let origin = CommandDispatcher::origin(context);
         let cleared = Evaluations::clear(context, EvaluationWork::Build).map(|clearance| self.later.add(origin, clearance));
+        context.notify();
         cleared.is_ok()
+    }
+
+    /// Starts the restore that was remembered if a person has asked for it and it may start now, and returns whether it did. It stays remembered while what an
+    /// agent has written waits for a person (RESTORE-054).
+    pub(crate) fn start_later_for_person(&mut self, context: &mut Context<'_, Self>) -> bool {
+        let may_start = self.later.is_for_person() && Evaluations::clear_for_rustide(context, EvaluationWork::Build).is_ok();
+        may_start && self.start_later(context)
     }
 
     /// Starts the restore that was remembered, if one was, and returns whether it did. What a person has asked for starts as something that Rustide does by

@@ -4,11 +4,12 @@
 use std::time::SystemTime;
 
 use rustide_host_protocol::{BuildOutcome, RestoreChoice};
-use rustide_user_interface::{exit_rustide, restore_packages};
+use rustide_user_interface::{OPEN_SOLUTIONS, RUN_PROGRAMS, exit_rustide, restore_packages};
 use serde_json::json;
 
 use crate::{
     build_shell::{BUILD_SOLUTION, CANCEL, PlayedBuild},
+    restoring_for_agents::{WAITING, run_as_agent, run_command, write_as_agent},
     restoring_shell::{CANCEL_RESTORE, RESTORE, RESTORING, RestoringShell},
 };
 
@@ -338,4 +339,58 @@ fn restore_when_a_project_is_read_later_and_nothing_came_should_not_load_again()
 
     // Assert
     assert_eq!(load_start(&restoring), before);
+}
+
+/// Covers RESTORE-054: an agent's build does not take the place of what a person has asked for. That runs first, as the person's, and the build restores
+/// itself only when that brought nothing.
+#[test]
+fn build_solution_when_an_agent_builds_should_let_the_restore_of_a_person_go_first() {
+    let cases = [(BuildOutcome::Succeeded, RestoreChoice::LeaveOut), (BuildOutcome::Failed, RestoreChoice::Run), (BuildOutcome::Cancelled, RestoreChoice::Run)];
+    for (outcome, expected) in cases {
+        // Arrange
+        let (restoring, mut restore) = ask_during_a_restore().expect("the call is remembered");
+        change_references(&restoring);
+        run_as_agent(&restoring, &[RUN_PROGRAMS.name], |app| run_command(app, BUILD_SOLUTION)).expect("the build waits");
+
+        // Act
+        restoring.write_all_results().expect("the files can be written");
+        restore.send_response(BuildOutcome::Succeeded, [0; 4]).expect("the restore can end");
+
+        // Assert
+        let mut next = take_next_restore(&restoring).expect("the person's restore comes before the build");
+        assert!(restoring.starts_nothing(), "{outcome:?}: the build did not wait");
+        if outcome == BuildOutcome::Cancelled {
+            restoring.shell.run(CANCEL_RESTORE);
+        }
+        next.send_response(outcome, [0; 4]).expect("the restore can end");
+        restoring.shell.settle();
+        let mut build = restoring.shell.take_started_build().expect("the build starts");
+        assert_eq!(build.request.restore, expected, "{outcome:?}");
+        build.send_response(BuildOutcome::Succeeded, [1, 0, 0, 0]).expect("the build can end");
+        assert_eq!(restoring.shell.wait_for_end(), "succeeded", "{outcome:?}");
+        assert!(restoring.starts_nothing(), "{outcome:?}: something else followed");
+    }
+}
+
+/// Covers RESTORE-045 and RESTORE-054: what an agent wrote keeps the person's restore from going first, so the build of an agent that may restores itself. When
+/// that is cancelled, the person's is still there, and waits for the person.
+#[test]
+fn cancel_when_an_agent_builds_what_an_agent_wrote_should_leave_the_restore_of_a_person_waiting() {
+    // Arrange
+    let (restoring, mut restore) = ask_during_a_restore().expect("the call is remembered");
+    change_references(&restoring);
+    write_as_agent(&restoring);
+    run_as_agent(&restoring, &[RUN_PROGRAMS.name, OPEN_SOLUTIONS.name], |app| run_command(app, BUILD_SOLUTION)).expect("the build waits");
+    restoring.succeed(&mut restore).expect("the restore ends");
+    let mut build = restoring.shell.take_started_build().expect("the build starts");
+
+    // Act
+    restoring.shell.run(CANCEL);
+    build.send_response(BuildOutcome::Cancelled, [0; 4]).expect("the build can end");
+
+    // Assert
+    assert_eq!((build.request.restore, restoring.shell.wait_for_end()), (RestoreChoice::Run, "cancelled".to_owned()));
+    assert!(restoring.starts_nothing(), "what an agent wrote was restored for the person");
+    let said = restoring.shell.status_bar();
+    assert!(said.starts_with(WAITING), "the person's restore is forgotten: {said}");
 }
